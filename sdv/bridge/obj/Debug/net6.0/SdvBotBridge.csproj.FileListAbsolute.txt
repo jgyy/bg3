@@ -1,9 +1,0 @@
-/home/jegoh/Documents/repo/sdv/bridge/bin/Debug/net6.0/SdvBotBridge.deps.json
-/home/jegoh/Documents/repo/sdv/bridge/bin/Debug/net6.0/SdvBotBridge.dll
-/home/jegoh/Documents/repo/sdv/bridge/obj/Debug/net6.0/SdvBotBridge.csproj.AssemblyReference.cache
-/home/jegoh/Documents/repo/sdv/bridge/obj/Debug/net6.0/SdvBotBridge.GeneratedMSBuildEditorConfig.editorconfig
-/home/jegoh/Documents/repo/sdv/bridge/obj/Debug/net6.0/SdvBotBridge.AssemblyInfoInputs.cache
-/home/jegoh/Documents/repo/sdv/bridge/obj/Debug/net6.0/SdvBotBridge.AssemblyInfo.cs
-/home/jegoh/Documents/repo/sdv/bridge/obj/Debug/net6.0/SdvBotBridge.csproj.CoreCompileInputs.cache
-/home/jegoh/Documents/repo/sdv/bridge/obj/Debug/net6.0/SdvBotBridge.sourcelink.json
-/home/jegoh/Documents/repo/sdv/bridge/obj/Debug/net6.0/SdvBotBridge.dll

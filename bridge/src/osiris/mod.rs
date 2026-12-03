@@ -73,6 +73,9 @@ static DIV_QUERY: AtomicUsize = AtomicUsize::new(0);
 /// The type of the engine's `Call` and `Query` callbacks.
 type DivFn = unsafe extern "C" fn(u32, *mut ArgDesc) -> bool;
 
+/// The `COsiris` object (the `this` the engine passes to `COsiris::Event`), 0 until the first event.
+static OSIRIS: AtomicUsize = AtomicUsize::new(0);
+
 /// Set when a story was (re)loaded: the tick timer must be started again.
 static REARM: AtomicBool = AtomicBool::new(true);
 /// Milliseconds (since the bridge started) of the last tick, to restart a timer that stopped.
@@ -225,6 +228,7 @@ fn story_loaded(how: &str, ok: bool) {
 #[export_name = "_ZN7COsiris5EventEjP16COsiArgumentDesc"]
 pub unsafe extern "C" fn hook_event(this: *mut c_void, id: u32, args: *mut ArgDesc) -> u64 {
     crate::start();
+    OSIRIS.store(this as usize, Ordering::Relaxed);
     let real = real!("_ZN7COsiris5EventEjP16COsiArgumentDesc");
     let is_tick = crate::guard("event", false, || on_event(id, args));
     let r = if real == 0 {
@@ -318,6 +322,38 @@ fn run(div: usize, name: &str, values: &[Value]) -> Result<(bool, Vec<Value>), S
         g(f.id, list.head())
     };
     Ok((ok, list.values()))
+}
+
+/// The kind of a built-in from its handle's low three bits: 1 a call, 2 a query, 3 an event.
+pub fn kind(id: u32) -> &'static str {
+    match id & 7 {
+        1 => "call",
+        2 => "query",
+        3 => "event",
+        _ => "other",
+    }
+}
+
+/// Sends the story the event `name` as the engine would (on the story's thread): what the story does when, say, the
+/// player asks a character to talk (`DialogStartRequested(character, player)`). Answers what `COsiris::Event` did.
+pub fn raise(name: &str, values: &[Value]) -> Result<bool, String> {
+    let f = find(name, values.len())?;
+    if kind(f.id) != "event" {
+        return Err(format!("{name} is not an event"));
+    }
+    let this = OSIRIS.load(Ordering::Relaxed);
+    let real = real!("_ZN7COsiris5EventEjP16COsiArgumentDesc");
+    if this == 0 || real == 0 {
+        return Err("the story has not received an event yet".into());
+    }
+    let mut list = ArgList::build(&f.types, values).map_err(|e| format!("{name}: {}", e.0))?;
+    // SAFETY: the engine's own Osiris object and Event function, with an argument list built for this event; this
+    // runs on the story's thread between two of the engine's events.
+    let r = unsafe {
+        let g: unsafe extern "C" fn(*mut c_void, u32, *mut ArgDesc) -> u64 = std::mem::transmute(real);
+        g(this as *mut c_void, f.id, list.head())
+    };
+    Ok(r & 0xff != 0)
 }
 
 /// How many stories were loaded or started since the game started.

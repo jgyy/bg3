@@ -1,0 +1,24 @@
+# User service that keeps the bot (and through it, Baldur's Gate 3) running.
+#
+#   cargo build --release
+#   target/release/bg3bot service install     # writes ~/.config/systemd/user/bg3bot.service for this checkout
+#   target/release/bg3bot service enable      # starts it now and at every login
+#   journalctl --user -u bg3bot -f
+#
+# The bot starts the game itself (the native build, on the integrated GPU, with the bridge preloaded) and restarts it
+# when it crashes or freezes. Steam must be running and logged in.
+
+[Unit]
+Description=Baldur's Gate 3 bot
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+WorkingDirectory=@REPO@
+# systemd-inhibit keeps the machine from idling to sleep while the bot plays.
+ExecStart=/usr/bin/systemd-inhibit --what=idle:sleep --who=bg3bot --why="Playing Baldur's Gate 3" @REPO@/target/release/bg3bot
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=graphical-session.target

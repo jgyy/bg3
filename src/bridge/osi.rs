@@ -35,6 +35,21 @@ fn f(args: &[Value], i: usize) -> f64 {
     args.get(i).and_then(Value::as_f64).unwrap_or(0.0)
 }
 
+/// What the bot sees of a character from afar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sighting {
+    /// the character
+    pub name: String,
+    /// whether the one looking sees it as an enemy
+    pub enemy: bool,
+    /// whether it is dead
+    pub dead: bool,
+    /// its level
+    pub level: i64,
+    /// where it is
+    pub at: Option<Pos>,
+}
+
 /// Value `i` of a query's answer as an integer.
 fn n(args: &[Value], i: usize) -> i64 {
     args.get(i).and_then(Value::as_i64).unwrap_or(0)
@@ -97,9 +112,139 @@ impl Bridge {
         Ok(self.query("QuestUpdateIsUnlocked", &[json!(character), json!(quest), json!(step), Value::Null])?.is_some_and(|a| n(&a, 3) != 0))
     }
 
-    /// Ends the active character's turn in combat.
+    /// The characters within `radius` of `obj` (the engine names each through an `EntityEvent`, read back here).
+    pub fn characters_around(&self, obj: &str, radius: f64) -> Result<Vec<String>, BridgeError> {
+        let start = self.events(i64::MAX)?.last;
+        let tag = format!("bg3bot_around_{start}");
+        let done = format!("{tag}_done");
+        if !self.call("IterateCharactersAround", &[json!(obj), json!(radius), json!(tag), json!(done)])? {
+            return Ok(Vec::new());
+        }
+        let mut found = Vec::new();
+        let mut cursor = start;
+        for _ in 0..20 {
+            let page = self.events(cursor)?;
+            cursor = page.last.max(cursor);
+            let mut finished = false;
+            for e in &page.events {
+                if e.name == "EntityEvent" && e.s(1) == tag {
+                    found.push(e.s(0).to_string());
+                }
+                if e.s(1) == done || e.s(0) == done {
+                    finished = true;
+                }
+            }
+            if finished {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        Ok(found)
+    }
+
+    /// Looks at many characters at once (in batches): how `looker` sees them.
+    pub fn survey(&self, looker: &str, names: &[String]) -> Result<Vec<Sighting>, BridgeError> {
+        let mut out = Vec::new();
+        for chunk in names.chunks(50) {
+            let mut asks = Vec::new();
+            for n in chunk {
+                asks.push(json!({ "query": "IsEnemy", "args": [looker, n, null] }));
+                asks.push(json!({ "query": "IsDead", "args": [n, null] }));
+                asks.push(json!({ "query": "GetLevel", "args": [n, null] }));
+                asks.push(json!({ "query": "GetPosition", "args": [n, null, null, null] }));
+            }
+            let answers = self.batch(&asks)?;
+            let args = |k: usize| answers.get(k).filter(|v| v.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|v| v.get("args")).and_then(Value::as_array);
+            for (i, n) in chunk.iter().enumerate() {
+                let int = |k: usize, at: usize| args(4 * i + k).and_then(|a| a.get(at)).and_then(Value::as_i64);
+                out.push(Sighting {
+                    name: n.clone(),
+                    enemy: int(0, 2) == Some(1),
+                    dead: int(1, 1) == Some(1),
+                    level: int(2, 1).unwrap_or(0),
+                    at: args(4 * i + 3).map(|a| [f(a, 1), f(a, 2), f(a, 3)]),
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Whether `a` sees `b` as an enemy.
+    pub fn is_enemy(&self, a: &str, b: &str) -> Result<bool, BridgeError> {
+        Ok(self.query("IsEnemy", &[json!(a), json!(b), Value::Null])?.is_some_and(|r| n(&r, 2) != 0))
+    }
+
+    /// The distance between two objects.
+    pub fn distance(&self, a: &str, b: &str) -> Result<Option<f64>, BridgeError> {
+        Ok(self.query("GetDistanceTo", &[json!(a), json!(b), Value::Null])?.map(|r| f(&r, 2)))
+    }
+
+    /// Makes `attacker` attack `target` (walking into reach first).
+    pub fn attack(&self, attacker: &str, target: &str) -> Result<bool, BridgeError> {
+        self.call("Attack", &[json!(attacker), json!(target), json!(0)])
+    }
+
+    /// Makes `character` use an item (a door, a lever, a device); `EntityEvent(character, event)` when done.
+    pub fn use_item(&self, character: &str, item: &str, event: &str) -> Result<bool, BridgeError> {
+        self.call("Use", &[json!(character), json!(item), json!(0), json!(0), json!(event)])
+    }
+
+    /// Whether a character knows a spell (`Projectile_FireBolt` ...).
+    pub fn has_spell(&self, character: &str, spell: &str) -> Result<bool, BridgeError> {
+        Ok(self.query("HasSpell", &[json!(character), json!(spell), Value::Null])?.is_some_and(|a| n(&a, 2) != 0))
+    }
+
+    /// Makes a character cast a spell (or use an action such as `Target_MainHandAttack`) at a target.
+    pub fn use_spell(&self, caster: &str, spell: &str, target: &str) -> Result<bool, BridgeError> {
+        self.call("UseSpell", &[json!(caster), json!(spell), json!(target), json!(target), json!(0)])
+    }
+
+    /// Asks `npc` to talk to `player` the way a click on them does (the story picks the dialog).
+    pub fn talk(&self, npc: &str, player: &str) -> Result<bool, BridgeError> {
+        self.raise("DialogStartRequested", &[json!(npc), json!(player)])
+    }
+
+    /// Whether `character` is in the party.
+    pub fn in_party(&self, character: &str) -> Result<bool, BridgeError> {
+        Ok(self.query("IsPartyMember", &[json!(character), json!(0), Value::Null])?.is_some_and(|a| n(&a, 2) != 0))
+    }
+
+    /// The nearest position within `radius` of `at` where `character` can stand (None when there is none).
+    pub fn valid_position(&self, at: Pos, radius: f64, character: &str) -> Result<Option<Pos>, BridgeError> {
+        let args = [json!(at[0]), json!(at[1]), json!(at[2]), json!(radius), json!(character), json!(0), Value::Null, Value::Null, Value::Null];
+        Ok(self.query("FindValidPosition", &args)?.map(|a| [f(&a, 6), f(&a, 7), f(&a, 8)]))
+    }
+
+    /// Places `character` at a position at once (only to free one stuck where the walk cannot reach).
+    pub fn teleport(&self, character: &str, to: Pos) -> Result<bool, BridgeError> {
+        self.call("TeleportToPosition", &[json!(character), json!(to[0]), json!(to[1]), json!(to[2]), json!(""), json!(0), json!(0), json!(0), json!(0), json!(1)])
+    }
+
+    /// Ends the active character's turn in combat (the game ends only the turn of the character under control: it
+    /// is taken under control first).
     pub fn end_turn(&self, character: &str) -> Result<bool, BridgeError> {
+        self.control(character)?;
         self.call("EndTurn", &[json!(character)])
+    }
+
+    /// A character's level.
+    pub fn level(&self, character: &str) -> Result<Option<i64>, BridgeError> {
+        Ok(self.query("GetLevel", &[json!(character), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)))
+    }
+
+    /// How much of an action resource a character has (`SpellSlot` of a level, `Rage`, `ActionPoint` ...).
+    pub fn resource(&self, character: &str, name: &str, level: i64) -> Result<Option<f64>, BridgeError> {
+        Ok(self.query("GetActionResourceValuePersonal", &[json!(character), json!(name), json!(level), Value::Null])?.and_then(|a| a.get(3).and_then(Value::as_f64)))
+    }
+
+    /// Whether a character has a status (`RAGE` ...) on.
+    pub fn has_status(&self, character: &str, status: &str) -> Result<bool, BridgeError> {
+        Ok(self.query("HasActiveStatus", &[json!(character), json!(status), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1))
+    }
+
+    /// Takes a party member under control (as clicking their portrait does).
+    pub fn control(&self, character: &str) -> Result<bool, BridgeError> {
+        self.call("MakePlayerActive", &[json!(character)])
     }
 }
 

@@ -81,13 +81,20 @@ pub fn default_bridge() -> PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("libbg3bridge.so"))).unwrap_or_else(|| PathBuf::from("target/release/libbg3bridge.so"))
 }
 
-/// The pids of processes whose name (`/proc/PID/comm`) is one of `names`.
+/// Whether a process has exited and waits only to be reaped (a zombie).
+fn is_zombie(pid: i32) -> bool {
+    // `/proc/PID/stat`: "pid (comm) state ..."; the comm may hold spaces and parentheses, so read after the last ')'.
+    fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with('Z')))
+}
+
+/// The pids of running processes (zombies left out) whose name (`/proc/PID/comm`) is one of `names`.
 pub fn pids_named(names: &[&str]) -> Vec<i32> {
     let Ok(dir) = fs::read_dir("/proc") else { return Vec::new() };
     let mut out: Vec<i32> = dir
         .flatten()
         .filter_map(|e| e.file_name().to_str().and_then(|s| s.parse::<i32>().ok()))
         .filter(|pid| fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| names.contains(&c.trim_end())))
+        .filter(|pid| !is_zombie(*pid))
         .collect();
     out.sort_unstable();
     out
@@ -101,7 +108,8 @@ pub fn game_pids() -> Vec<i32> {
 /// The newest `sniper_platform_*` folder's 64-bit library folder in Steam's runtime, if any.
 fn sniper_libs(steam: &Path) -> Option<PathBuf> {
     let runtime = steam.join("steamapps/common/SteamLinuxRuntime_sniper");
-    let mut platforms: Vec<PathBuf> = fs::read_dir(&runtime).ok()?.flatten().map(|e| e.path()).filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("sniper_platform_"))).collect();
+    let mut platforms: Vec<PathBuf> =
+        fs::read_dir(&runtime).ok()?.flatten().map(|e| e.path()).filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("sniper_platform_"))).collect();
     platforms.sort();
     platforms.into_iter().rev().map(|p| p.join("files/lib/x86_64-linux-gnu")).find(|d| d.join("libssl.so.1.1").exists())
 }
@@ -187,9 +195,12 @@ impl Launcher {
                 Ok(())
             });
         }
-        let child = cmd.spawn()?;
-        log_info!(LOG, "started the game (pid {}) {}", child.id(), if self.igpu { "on the integrated GPU" } else { "" });
-        Ok(child.id())
+        let mut child = cmd.spawn()?;
+        let pid = child.id();
+        log_info!(LOG, "started the game (pid {pid}) {}", if self.igpu { "on the integrated GPU" } else { "" });
+        // Reaped when it exits, so that it does not linger as a zombie of the bot's.
+        let _ = std::thread::Builder::new().name("bg3-reaper".into()).spawn(move || child.wait());
+        Ok(pid)
     }
 }
 

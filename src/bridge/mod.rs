@@ -110,6 +110,10 @@ impl Event {
     pub fn i(&self, i: usize) -> i64 {
         self.args.get(i).and_then(Value::as_i64).unwrap_or(0)
     }
+    /// Argument `i` as a number (0 when it is not one).
+    pub fn f(&self, i: usize) -> f64 {
+        self.args.get(i).and_then(Value::as_f64).unwrap_or(0.0)
+    }
 }
 
 /// A page of events.
@@ -200,6 +204,13 @@ impl Bridge {
             return Ok(None);
         }
         Ok(Some(v.get("args").and_then(Value::as_array).cloned().unwrap_or_default()))
+    }
+
+    /// Sends the story the event `name` as the engine would (`DialogStartRequested(npc, player)`: the player asks the
+    /// character to talk); whether the story took it.
+    pub fn raise(&self, name: &str, args: &[Value]) -> Result<bool, BridgeError> {
+        let v = self.post("/osi", &json!({ "event": name, "args": args }))?;
+        Ok(v.get("ok").and_then(Value::as_bool).unwrap_or(false))
     }
 
     /// Runs several calls and queries in one pass of the story's thread; each one's answer (`{ok, args}` or

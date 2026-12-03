@@ -6,7 +6,7 @@
 //! | `GET /` | `{ok, bridge, version, pid, frame, stories, functions, tick_ms, speed, clocks}` |
 //! | `GET /functions` | the loaded story's built-ins: `[{name, id, types}]` |
 //! | `GET /events?since=N&max=M` | `{events: [{seq, name, args, ms}], last}` |
-//! | `POST /osi` `{call\|query: NAME, args: [...]}` | `{ok, args}` (a query's out-parameters filled in) |
+//! | `POST /osi` `{call\|query\|event: NAME, args: [...]}` | `{ok, args}` (a query's out-parameters filled in; an event is sent to the story as the engine sends it) |
 //! | `POST /osi/batch` `[{call\|query: ...}, ...]` | `[{ok, args} \| {error}]`, all run in one pass of the story's thread |
 //! | `POST /input` `[INPUT, ...]` | `{due}`: the frame the last input is due on (see [`crate::sdl::Input`]) |
 //! | `GET /sdl` | the window, the frame, the bot's mouse, whether the window really has the focus |
@@ -217,13 +217,16 @@ struct Configure {
     speed: Option<f64>,
 }
 
-/// One Osiris call or query from the bot.
+/// One Osiris call, query or event from the bot.
 #[derive(Deserialize)]
 struct OsiRequest {
     /// a call's name
     call: Option<String>,
     /// a query's name
     query: Option<String>,
+    /// an event's name (sent to the story as the engine would)
+    #[serde(default)]
+    event: Option<String>,
     /// the arguments (null for a query's out-parameters)
     #[serde(default)]
     args: Vec<Value>,
@@ -232,10 +235,11 @@ struct OsiRequest {
 impl OsiRequest {
     /// Runs it (on the story's thread).
     fn run(self) -> Result<Value, String> {
-        match (self.call, self.query) {
-            (Some(name), None) => osiris::call(&name, &self.args).map(|ok| json!({ "ok": ok })),
-            (None, Some(name)) => osiris::query(&name, &self.args).map(|(ok, args)| json!({ "ok": ok, "args": args })),
-            _ => Err("give either call or query".into()),
+        match (self.call, self.query, self.event) {
+            (Some(name), None, None) => osiris::call(&name, &self.args).map(|ok| json!({ "ok": ok })),
+            (None, Some(name), None) => osiris::query(&name, &self.args).map(|(ok, args)| json!({ "ok": ok, "args": args })),
+            (None, None, Some(name)) => osiris::raise(&name, &self.args).map(|ok| json!({ "ok": ok })),
+            _ => Err("give one of call, query or event".into()),
         }
     }
 }
@@ -261,8 +265,8 @@ mod tests {
     fn unknown_paths_and_bad_bodies_are_refused() {
         assert_eq!(route(&req("GET", "/nope", "")).unwrap_err().0, 404);
         assert_eq!(route(&req("POST", "/input", "{")).unwrap_err().0, 400);
-        assert!(OsiRequest { call: None, query: None, args: vec![] }.run().is_err());
-        assert!(OsiRequest { call: Some("Nope".into()), query: None, args: vec![] }.run().is_err());
+        assert!(OsiRequest { call: None, query: None, event: None, args: vec![] }.run().is_err());
+        assert!(OsiRequest { call: Some("Nope".into()), query: None, event: None, args: vec![] }.run().is_err());
     }
 
     #[test]

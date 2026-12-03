@@ -1,0 +1,210 @@
+//! Keeps the game and the bot going: starts the game (or attaches to the one running), plays step by step, and deals
+//! with what goes wrong around it.
+//!
+//! - **Battery**: below 40% the game is saved (F5, quicksave) and stopped; play resumes at 90% (see [`super::power`]).
+//! - **Crash**: the game's crash reporter is closed and the game started again; it goes on from the latest save.
+//! - **Hang**: a game that draws no frame for [`HANG`] is stopped and started again.
+//! - **Sound**: muted while the game is not on screen, full volume when it is (see [`super::audio`]).
+//! - **Frame rate**: measured while playing; under 30 frames a second on average over [`FPS_WINDOW`], the next start
+//!   uses the next step down of the graphics ladder (see [`super::settings`]).
+//!
+//! Only one game ever runs: the bot starts one only when no `bg3` process exists, and a stop waits until none is left.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use serde_json::json;
+
+use super::audio::Muter;
+use super::launch::{self, Launcher};
+use super::power::{self, Gate};
+use super::settings;
+use crate::base::{sleep, stopped, Interrupted};
+use crate::bridge::{Bridge, BridgeError};
+use crate::logging::Logger;
+use crate::play::{Player, Step};
+use crate::{log_debug, log_error, log_info, log_warning};
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.supervisor");
+
+/// A game drawing no frame for this long is restarted.
+pub const HANG: Duration = Duration::from_secs(180);
+/// How long a start may take before the bridge answers.
+pub const START_TIMEOUT: Duration = Duration::from_secs(240);
+/// The span over which the frame rate is averaged.
+pub const FPS_WINDOW: Duration = Duration::from_secs(120);
+/// The least average frame rate accepted.
+pub const MIN_FPS: f64 = 30.0;
+
+/// How the supervisor runs.
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// how to start the game
+    pub launcher: Launcher,
+    /// never start or stop the game (attach to one started by hand)
+    pub no_launch: bool,
+    /// stop after this many steps (tests, a short run)
+    pub max_steps: Option<u64>,
+    /// pause between steps
+    pub pace: Duration,
+}
+
+/// The supervisor.
+pub struct Supervisor {
+    /// how it runs
+    opts: Options,
+    /// the player
+    pub player: Player,
+    /// the battery gate
+    gate: Gate,
+    /// the sound
+    muter: Muter,
+    /// the last frame count seen and when it last changed
+    frames: Option<(i64, Instant)>,
+    /// the frame count and time at the start of the current frame-rate window
+    fps_window: Option<(i64, Instant)>,
+}
+
+/// The file holding the graphics ladder's step.
+fn ladder_file(state_dir: &std::path::Path) -> PathBuf {
+    state_dir.join("graphics_step")
+}
+
+/// The graphics ladder's step kept in the state folder (0 when none).
+pub fn ladder_step(state_dir: &std::path::Path) -> usize {
+    std::fs::read_to_string(ladder_file(state_dir)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0).min(settings::STEPS)
+}
+
+impl Supervisor {
+    /// A supervisor with these options.
+    pub fn new(opts: Options) -> Self {
+        let bridge = Bridge::new(opts.launcher.port);
+        Supervisor { player: Player::new(bridge, Some(opts.launcher.state_dir.clone())), opts, gate: Gate::default(), muter: Muter::new(), frames: None, fps_window: None }
+    }
+
+    /// Starts the game unless one runs, then waits for the bridge.
+    fn ensure_game(&mut self) -> Result<bool, Interrupted> {
+        if self.player.bridge.ping().is_ok() {
+            return Ok(true);
+        }
+        if launch::close_crash_reporter() {
+            log_warning!(LOG, "the game crashed: closing its crash reporter and starting it again");
+            launch::stop_game(Duration::from_secs(20));
+        }
+        if self.opts.no_launch {
+            sleep(Duration::from_secs(5))?;
+            return Ok(false);
+        }
+        if launch::game_pids().is_empty() {
+            let step = ladder_step(&self.opts.launcher.state_dir);
+            match settings::apply(&settings::path(), step) {
+                Ok(true) => log_info!(LOG, "graphics settings set (ladder step {step})"),
+                Ok(false) => {}
+                Err(e) => log_warning!(LOG, "could not write the graphics settings: {e}"),
+            }
+            if let Err(e) = self.opts.launcher.start() {
+                log_error!(LOG, "{e}");
+                sleep(Duration::from_secs(30))?;
+                return Ok(false);
+            }
+            self.frames = None;
+            self.fps_window = None;
+        }
+        let started = Instant::now();
+        while started.elapsed() < START_TIMEOUT {
+            sleep(Duration::from_secs(2))?;
+            if self.player.bridge.ping().is_ok() {
+                log_info!(LOG, "the bridge answers");
+                return Ok(true);
+            }
+            if launch::game_pids().is_empty() {
+                log_warning!(LOG, "the game exited while starting");
+                return Ok(false);
+            }
+        }
+        log_warning!(LOG, "the game did not answer within {}s: restarting it", START_TIMEOUT.as_secs());
+        launch::stop_game(Duration::from_secs(20));
+        Ok(false)
+    }
+
+    /// Saves (quicksave) and stops the game to let the battery charge.
+    fn pause_for_battery(&mut self) -> Result<(), Interrupted> {
+        if !launch::game_pids().is_empty() {
+            log_info!(LOG, "battery below {}%: saving and stopping the game until it is back at {}%", power::LOW, power::HIGH);
+            if self.player.state.level.is_some() && !self.player.state.in_combat() {
+                let _ = self.player.bridge.input(&json!([{ "key": "f5" }]));
+                sleep(Duration::from_secs(8))?;
+            }
+            launch::stop_game(Duration::from_secs(30));
+        }
+        sleep(Duration::from_secs(60))
+    }
+
+    /// Checks that frames are drawn and how fast; restarts a hung game.
+    fn watch_frames(&mut self) -> Result<(), BridgeError> {
+        let sdl = self.player.bridge.sdl()?;
+        self.muter.follow(sdl.focused);
+        match self.frames {
+            Some((n, at)) if n == sdl.frame => {
+                if at.elapsed() > HANG && !self.opts.no_launch {
+                    log_warning!(LOG, "no frame drawn for {}s: restarting the game", HANG.as_secs());
+                    launch::stop_game(Duration::from_secs(20));
+                    self.frames = None;
+                }
+            }
+            _ => self.frames = Some((sdl.frame, Instant::now())),
+        }
+        let playing = self.player.state.level.is_some();
+        match self.fps_window {
+            Some((n0, t0)) if playing && t0.elapsed() >= FPS_WINDOW => {
+                let fps = (sdl.frame - n0) as f64 / t0.elapsed().as_secs_f64();
+                log_debug!(LOG, "{fps:.1} frames a second");
+                if fps < MIN_FPS {
+                    let dir = &self.opts.launcher.state_dir;
+                    let step = (ladder_step(dir) + 1).min(settings::STEPS);
+                    log_warning!(LOG, "{fps:.1} frames a second, under {MIN_FPS}: the next start uses graphics step {step}");
+                    let _ = std::fs::write(ladder_file(dir), step.to_string());
+                }
+                self.fps_window = Some((sdl.frame, Instant::now()));
+            }
+            Some(_) if playing => {}
+            _ => self.fps_window = Some((sdl.frame, Instant::now())),
+        }
+        Ok(())
+    }
+
+    /// Runs until stopped (Ctrl+C), the step limit, or the end of the playthrough.
+    pub fn run(&mut self) -> Result<Step, Interrupted> {
+        let mut steps = 0u64;
+        loop {
+            if stopped() {
+                return Err(Interrupted);
+            }
+            if !self.opts.no_launch && !self.gate.may_play(power::battery()) {
+                self.pause_for_battery()?;
+                continue;
+            }
+            if !self.ensure_game()? {
+                continue;
+            }
+            if let Err(e) = self.watch_frames() {
+                log_debug!(LOG, "{e}");
+            }
+            match self.player.step() {
+                Ok(Step::Finished) => {
+                    log_info!(LOG, "the credits rolled: the playthrough is complete");
+                    return Ok(Step::Finished);
+                }
+                Ok(step) => log_debug!(LOG, "{step:?}"),
+                Err(e) if e.busy() => log_debug!(LOG, "{e}"),
+                Err(e) => log_debug!(LOG, "{e}"),
+            }
+            steps += 1;
+            if self.opts.max_steps.is_some_and(|m| steps >= m) {
+                return Ok(Step::Waited("step limit reached".into()));
+            }
+            sleep(self.opts.pace)?;
+        }
+    }
+}

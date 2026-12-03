@@ -11,6 +11,7 @@
 //! their address (`id`), and an action first checks that the element is still in a live view's tree.
 
 pub mod reflect;
+pub mod text;
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, c_void, CStr, CString};
@@ -97,9 +98,27 @@ mod names {
     pub const SELECTOR: &str = "_ZN6Noesis8Selector18StaticGetClassTypeEPNS_7TypeTagIS0_EE";
     /// `Noesis::RangeBase::StaticGetClassType(TypeTag*)`
     pub const RANGE_BASE: &str = "_ZN6Noesis9RangeBase18StaticGetClassTypeEPNS_7TypeTagIS0_EE";
+    /// `Noesis::Run::StaticGetClassType(TypeTag*)`
+    pub const RUN: &str = "_ZN6Noesis3Run18StaticGetClassTypeEPNS_7TypeTagIS0_EE";
+    /// `Noesis::Span::StaticGetClassType(TypeTag*)`
+    pub const SPAN: &str = "_ZN6Noesis4Span18StaticGetClassTypeEPNS_7TypeTagIS0_EE";
+    /// `Noesis::Run::GetText() const`
+    pub const RUN_TEXT: &str = "_ZNK6Noesis3Run7GetTextEv";
+    /// `Noesis::TextBlock::GetInlines() const` (read for its field's offset only)
+    pub const TEXT_BLOCK_INLINES: &str = "_ZNK6Noesis9TextBlock10GetInlinesEv";
+    /// `Noesis::Span::GetInlines() const` (read for its field's offset only)
+    pub const SPAN_INLINES: &str = "_ZNK6Noesis4Span10GetInlinesEv";
+    /// `Noesis::BaseCollection::Count() const` (read for its field's offset only)
+    pub const COLLECTION_COUNT: &str = "_ZNK6Noesis14BaseCollection5CountEv";
+    /// `Noesis::BaseCollection::GetComponent(unsigned) const` (read for its field's offset only)
+    pub const COLLECTION_GET: &str = "_ZNK6Noesis14BaseCollection12GetComponentEj";
+    /// `Noesis::MenuItem::StaticGetClassType(TypeTag*)`
+    pub const MENU_ITEM: &str = "_ZN6Noesis8MenuItem18StaticGetClassTypeEPNS_7TypeTagIS0_EE";
+    /// `Noesis::MenuItem::OnItemClicked()`
+    pub const MENU_ITEM_CLICK: &str = "_ZN6Noesis8MenuItem13OnItemClickedEv";
 
     /// Every name above.
-    pub const ALL: [&str; 36] = [
+    pub const ALL: [&str; 45] = [
         VIEW_VTABLE,
         VIEW_UPDATE,
         VIEW_UPDATE_THUNK,
@@ -136,6 +155,15 @@ mod names {
         TOGGLE_BUTTON,
         SELECTOR,
         RANGE_BASE,
+        RUN,
+        SPAN,
+        RUN_TEXT,
+        TEXT_BLOCK_INLINES,
+        SPAN_INLINES,
+        COLLECTION_COUNT,
+        COLLECTION_GET,
+        MENU_ITEM,
+        MENU_ITEM_CLICK,
     ];
 }
 
@@ -158,6 +186,12 @@ struct Classes {
     selector: usize,
     /// `Noesis::RangeBase`
     range_base: usize,
+    /// `Noesis::Run`
+    run: usize,
+    /// `Noesis::Span`
+    span: usize,
+    /// `Noesis::MenuItem`
+    menu_item: usize,
 }
 
 /// A point, as Noesis passes it (two floats, in a vector register when returned).
@@ -230,8 +264,14 @@ struct Fns {
     set_range_value: unsafe extern "C" fn(usize, f32),
     /// the reflection functions
     reflect: reflect::Reflect,
+    /// `Run::GetText`
+    run_text: unsafe extern "C" fn(usize) -> *const c_char,
+    /// where inline text lives (None when the accessors' code was not as expected: inline text then reads empty)
+    text_layout: Option<text::Layout>,
     /// each checked class's `StaticGetClassType`, in [`Classes`]' order
-    static_classes: [usize; 8],
+    static_classes: [usize; 11],
+    /// `MenuItem::OnItemClicked`
+    menu_item_click: unsafe extern "C" fn(usize),
     /// the classes checked against, found on the UI thread on first use (Noesis registers types lazily, and its
     /// type registry must not be touched from another thread)
     classes: OnceLock<Classes>,
@@ -253,6 +293,9 @@ impl Fns {
                     toggle_button: static_class(c[5]),
                     selector: static_class(c[6]),
                     range_base: static_class(c[7]),
+                    run: static_class(c[8]),
+                    span: static_class(c[9]),
+                    menu_item: static_class(c[10]),
                 }
             }
         })
@@ -331,7 +374,13 @@ fn lookup_all() -> Result<(Fns, elf::Symbol, usize, usize), String> {
                 a(names::TOGGLE_BUTTON),
                 a(names::SELECTOR),
                 a(names::RANGE_BASE),
+                a(names::RUN),
+                a(names::SPAN),
+                a(names::MENU_ITEM),
             ],
+            menu_item_click: fp(a(names::MENU_ITEM_CLICK)),
+            run_text: fp(a(names::RUN_TEXT)),
+            text_layout: text::layout(a(names::TEXT_BLOCK_INLINES), a(names::SPAN_INLINES), a(names::COLLECTION_COUNT), a(names::COLLECTION_GET)),
             classes: OnceLock::new(),
         }
     };
@@ -411,22 +460,38 @@ unsafe extern "C" fn hook_update_thunk(iview: usize, time: f64) -> u64 {
     r
 }
 
-/// Notes the view as alive and runs the bot's UI jobs.
+thread_local! {
+    /// The view whose update the UI thread is in (0 outside one): the only view a UI job may touch, since another
+    /// view the bridge saw lately may have been destroyed since.
+    static CURRENT_VIEW: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Notes the view as seen and runs the bot's UI jobs, which may read and act on this view only.
 fn after_update(view: usize) {
     if let Ok(mut views) = VIEWS.lock() {
         views.get_or_insert_with(HashMap::new).insert(view, Instant::now());
     }
+    CURRENT_VIEW.with(|c| c.set(view));
     crate::jobs::UI.run_all();
+    CURRENT_VIEW.with(|c| c.set(0));
 }
 
-/// The views updated lately.
+/// The view a UI job may use: the one being updated now (none outside a view's update).
 fn live_views() -> Vec<usize> {
-    let Ok(mut guard) = VIEWS.lock() else { return Vec::new() };
+    let v = CURRENT_VIEW.with(|c| c.get());
+    if v == 0 {
+        Vec::new()
+    } else {
+        vec![v]
+    }
+}
+
+/// How many views updated lately (for the status only: these addresses are never followed).
+fn recent_views() -> usize {
+    let Ok(mut guard) = VIEWS.lock() else { return 0 };
     let views = guard.get_or_insert_with(HashMap::new);
     views.retain(|_, t| t.elapsed() < ALIVE);
-    let mut v: Vec<usize> = views.keys().copied().collect();
-    v.sort_unstable();
-    v
+    views.len()
 }
 
 /// The functions, if found.
@@ -500,12 +565,41 @@ impl<'a> Element<'a> {
             Some([origin.x, origin.y, corner.x - origin.x, corner.y - origin.y])
         }
     }
-    /// Its own text (a TextBlock's or TextBox's), if any.
+    /// The text of the inlines held at `owner + field` (runs, and spans of runs), `depth` spans deep.
+    fn inline_text(&self, owner: usize, field: usize, depth: u32) -> String {
+        let Some(layout) = self.f.text_layout else { return String::new() };
+        if depth > 8 {
+            return String::new();
+        }
+        let classes = self.f.classes();
+        let mut out = String::new();
+        // SAFETY: `owner` is a live TextBlock or Span; its inlines are live Noesis objects.
+        unsafe {
+            for item in text::inlines(owner, field, &layout) {
+                let class = reflect::class_of(item);
+                if reflect::derives(self.f.reflect, class, classes.run) {
+                    out.push_str(&string((self.f.run_text)(item)));
+                } else if reflect::derives(self.f.reflect, class, classes.span) {
+                    out.push_str(&self.inline_text(item, layout.span_inlines, depth + 1));
+                } else {
+                    out.push(' ');
+                }
+            }
+        }
+        out
+    }
+
+    /// Its own text (a TextBlock's or TextBox's, a TextBlock's inlines when its `Text` is empty), if any.
     fn text(&self) -> Option<String> {
         // SAFETY: each getter is called only on its own class.
         unsafe {
             if self.is(self.f.classes().text_block) {
-                Some(string((self.f.text_block_text)(self.at)))
+                let t = string((self.f.text_block_text)(self.at));
+                if !t.is_empty() {
+                    return Some(t);
+                }
+                let field = self.f.text_layout.map(|l| l.text_block_inlines).unwrap_or(0);
+                Some(if field == 0 { t } else { self.inline_text(self.at, field, 0).trim().to_string() })
             } else if self.is(self.f.classes().text_box) {
                 Some(string((self.f.text_box_text)(self.at)))
             } else {
@@ -515,7 +609,8 @@ impl<'a> Element<'a> {
     }
     /// Whether it is something the bot can act on.
     fn interactive(&self) -> bool {
-        self.is(self.f.classes().base_button) || self.is(self.f.classes().selector) || self.is(self.f.classes().range_base) || self.is(self.f.classes().text_box)
+        let c = self.f.classes();
+        self.is(c.base_button) || self.is(c.selector) || self.is(c.range_base) || self.is(c.text_box) || self.is(c.menu_item)
     }
     /// What it shows and its state, without its children.
     fn info(&self) -> Map<String, Value> {
@@ -777,9 +872,12 @@ pub fn act(action: &Action) -> Result<Value, String> {
     Ok(Value::Object(e.info()))
 }
 
-/// Clicks a button the way its own input does.
+/// Clicks a button (or a menu item) the way its own input does.
 fn click(e: Element<'_>) -> Result<Element<'_>, String> {
-    if e.is(e.f.classes().toggle_button) {
+    if e.is(e.f.classes().menu_item) {
+        // SAFETY: a MenuItem.
+        unsafe { (e.f.menu_item_click)(e.at) };
+    } else if e.is(e.f.classes().toggle_button) {
         // SAFETY: a ToggleButton.
         unsafe { (e.f.toggle_click)(e.at) };
     } else if e.is(e.f.classes().base_button) {
@@ -796,7 +894,7 @@ pub fn status() -> Value {
     json!({
         "available": FNS.get().is_some_and(Option::is_some),
         "hooked": ORIG_UPDATE.load(Ordering::Relaxed) != 0 || ORIG_UPDATE_THUNK.load(Ordering::Relaxed) != 0,
-        "views": live_views().len(),
+        "views": recent_views(),
         "frames": crate::jobs::UI.runs(),
     })
 }

@@ -1,13 +1,11 @@
-//! Small helpers every module uses: reading the game's JSON, a seeded random number generator, the clocks and
-//! stopping cleanly on Ctrl+C or SIGTERM.
+//! Small helpers every module uses: reading the bridge's JSON leniently, the
+//! clock, and stopping cleanly on Ctrl+C or SIGTERM.
 
 pub mod lenient;
-pub mod random;
 pub mod signals;
 pub mod value;
 
-pub use random::Random;
-pub use signals::{clock, monotonic, set_pulse, sleep, stopped, Interrupted};
+pub use signals::{install_handlers, monotonic, sleep, stopped, Interrupted};
 pub use value::JsonExt;
 
 /// Seconds since the Unix epoch.

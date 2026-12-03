@@ -1,0 +1,231 @@
+//! The screens around the game: the main menu, the difficulty, character creation, pop-ups, the pause menu.
+//!
+//! Each screen is told by its widget (a top-level `ls.UIWidget` of the UI tree: `MainMenu`, `DMSettings`,
+//! `CharacterCreation` ...). The decisions are pure: [`decide`] reads a [`Screen`] and answers the one [`Act`] to do,
+//! which the player carries out. A new playthrough is Explorer difficulty (the story before the fights) with the
+//! default custom character (a High Elf Barbarian named Tav); a game with saves goes on from the latest one.
+
+use crate::bridge::ui::{Node, Screen};
+
+/// One thing to do on a screen.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Act {
+    /// press a button
+    Click {
+        /// the button's id
+        id: i64,
+        /// why, for the log
+        why: &'static str,
+    },
+    /// pick an item of a list
+    Select {
+        /// the list's id
+        id: i64,
+        /// the item
+        index: i64,
+        /// why, for the log
+        why: &'static str,
+    },
+    /// press a key
+    Key {
+        /// the key's name
+        key: &'static str,
+        /// why, for the log
+        why: &'static str,
+    },
+    /// nothing to do on this screen yet (it is loading or animating)
+    Wait {
+        /// why, for the log
+        why: &'static str,
+    },
+}
+
+/// What the screens' decisions depend on besides the screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Context {
+    /// which save a load picks: 0 the newest, 1 the one before ... (the party fell on the newer ones)
+    pub saves_back: i64,
+    /// whether the bot just asked for something the game asks to confirm (a journey, a rest)
+    pub confirm: bool,
+}
+
+/// Buttons of pop-ups the bot is willing to press, best first.
+const POPUP_ANSWERS: [&str; 10] = ["Don't Reset", "Continue", "OK", "Ok", "Accept", "Confirm", "Yes", "Close", "Got it", "Skip"];
+
+/// The click on `node`, if it is a button the bot can press.
+fn click(node: Option<&Node>, why: &'static str) -> Option<Act> {
+    node.filter(|n| n.is_button()).map(|n| Act::Click { id: n.id, why })
+}
+
+/// The one thing to do on the screens around the game, or None when the screen is the game itself (or unknown).
+pub fn decide(screen: &Screen, context: &Context) -> Option<Act> {
+    if let Some(act) = popup(screen) {
+        return Some(act);
+    }
+    if let Some(w) = screen.widget("Dialog_box").filter(|_| game_over(screen)) {
+        let load = w.walk().into_iter().find(|n| n.is_button() && n.texts().contains(&"Load Game"));
+        return click(load, "the party fell: loading a save").or(Some(Act::Wait { why: "the game is over" }));
+    }
+    if let Some(act) = question(screen, context) {
+        return Some(act);
+    }
+    if screen.has_widget("LoadGame") {
+        // The newest save is the one picked when the list opens.
+        if let Some(list) = screen.named("PlaythroughSavegames") {
+            let wanted = context.saves_back.min(list.count.unwrap_or(1) - 1).max(0);
+            if list.selected != Some(wanted) {
+                return Some(Act::Select { id: list.id, index: wanted, why: "picking an older save (the party fell on the newer ones)" });
+            }
+        }
+        return click(screen.button("LoadSaveBtn"), "loading the save").or(Some(Act::Wait { why: "the saves are listed" }));
+    }
+    if screen.has_widget("GameOptions") {
+        return click(screen.button("CloseButtonBottom").or_else(|| screen.button_with_text("Back")), "leaving the options");
+    }
+    if screen.has_widget("GameMenu") {
+        return click(screen.button("ResumeButton"), "closing the pause menu");
+    }
+    if screen.has_widget("MainMenu") {
+        return main_menu(screen);
+    }
+    if screen.has_widget("DMSettings") {
+        return difficulty(screen);
+    }
+    if screen.has_widget("CharacterCreation") {
+        return character_creation(screen);
+    }
+    None
+}
+
+/// Whether the screen shows the game over (the whole party fell).
+pub fn game_over(screen: &Screen) -> bool {
+    screen.widget("Dialog_box").is_some_and(|w| w.texts().contains(&"Game Over"))
+}
+
+/// A yes-or-no question of the game (`Dialog_box`): yes when the bot asked for what it confirms (a journey, a rest),
+/// else no; a notice there is closed.
+fn question(screen: &Screen, context: &Context) -> Option<Act> {
+    let w = screen.widget("Dialog_box")?;
+    let button = |text: &str| w.walk().into_iter().find(|n| n.is_button() && n.texts().contains(&text)).map(|n| n.id);
+    if let (Some(yes), Some(no)) = (button("Yes"), button("No")) {
+        return Some(if context.confirm { Act::Click { id: yes, why: "confirming what the bot asked for" } } else { Act::Click { id: no, why: "declining a question the bot did not ask for" } });
+    }
+    // A notice with one way to close it (a party member not ready to travel ...).
+    POPUP_ANSWERS.iter().find_map(|a| button(a)).map(|id| Act::Click { id, why: "closing a notice" })
+}
+
+/// A pop-up with a button the bot knows to press (a tutorial reset question, a notice).
+fn popup(screen: &Screen) -> Option<Act> {
+    for widget in ["MessageBox", "GenericMessageBox", "CharacterCreation", "GameOptions", "MainMenu"] {
+        let Some(w) = screen.widget(widget) else { continue };
+        for answer in POPUP_ANSWERS {
+            if let Some(b) = w.walk().into_iter().find(|n| n.is_button() && n.texts().contains(&answer) && n.name == "Btn") {
+                return Some(Act::Click { id: b.id, why: "answering a pop-up" });
+            }
+        }
+    }
+    if let Some(w) = screen.widget("MessageBox").or_else(|| screen.widget("GenericMessageBox")) {
+        for answer in POPUP_ANSWERS {
+            if let Some(b) = w.walk().into_iter().find(|n| n.is_button() && n.texts().contains(&answer)) {
+                return Some(Act::Click { id: b.id, why: "answering a message" });
+            }
+        }
+    }
+    None
+}
+
+/// The main menu: go on from the latest save, else start a new game.
+fn main_menu(screen: &Screen) -> Option<Act> {
+    click(screen.button("ContinueButton").or_else(|| screen.button_with_text("Continue")), "continuing the latest save")
+        .or_else(|| click(screen.button("NewGameButton"), "starting a new game"))
+        .or(Some(Act::Wait { why: "the main menu is not ready" }))
+}
+
+/// The difficulty: Explorer, then start.
+fn difficulty(screen: &Screen) -> Option<Act> {
+    let list = screen.named("PresetList")?;
+    if list.selected != Some(0) {
+        return Some(Act::Select { id: list.id, index: 0, why: "choosing Explorer difficulty" });
+    }
+    click(screen.button("ConfirmBtn"), "starting the game")
+}
+
+/// Character creation: the default character, its default name, the default guardian, then off.
+fn character_creation(screen: &Screen) -> Option<Act> {
+    click(screen.button("ventureForth"), "venturing forth")
+        .or_else(|| click(screen.button("namingToCompanion"), "keeping the name"))
+        .or_else(|| click(screen.button("GameplayProceedButton"), "keeping the default character"))
+        .or(Some(Act::Wait { why: "character creation is loading" }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::base::lenient;
+    use crate::bridge::ui::View;
+    use serde_json::{json, Value};
+
+    /// A screen holding one widget with these children.
+    fn screen(widget: &str, children: Value) -> Screen {
+        let view: View = lenient::model(&json!({"view": 1, "tree": {"id": 1, "type": "ls.UICanvas", "children": [
+            {"id": 2, "type": "ls.UIWidget", "name": widget, "children": children}]}}));
+        Screen::new(vec![view])
+    }
+
+    /// A button.
+    fn button(id: i64, name: &str, text: &str, enabled: bool) -> Value {
+        json!({"id": id, "type": "ls.LSButton", "name": name, "enabled": enabled, "children": [{"id": id + 1000, "type": "TextBlock", "text": text}]})
+    }
+
+    #[test]
+    fn the_main_menu_continues_or_starts_anew() {
+        let fresh = screen("MainMenu", json!([button(10, "NewGameButton", "New Game", true), button(11, "LoadGameButton", "Load Game", false)]));
+        assert_eq!(decide(&fresh, &Context::default()), Some(Act::Click { id: 10, why: "starting a new game" }));
+        let saved = screen("MainMenu", json!([button(9, "ContinueButton", "Continue", true), button(10, "NewGameButton", "New Game", true)]));
+        assert_eq!(decide(&saved, &Context::default()), Some(Act::Click { id: 9, why: "continuing the latest save" }));
+    }
+
+    #[test]
+    fn explorer_is_chosen_then_the_game_starts() {
+        let balanced = screen("DMSettings", json!([{"id": 5, "type": "ListBox", "name": "PresetList", "selected": 1, "count": 5}, button(6, "ConfirmBtn", "Start Game", true)]));
+        assert_eq!(decide(&balanced, &Context::default()), Some(Act::Select { id: 5, index: 0, why: "choosing Explorer difficulty" }));
+        let explorer = screen("DMSettings", json!([{"id": 5, "type": "ListBox", "name": "PresetList", "selected": 0, "count": 5}, button(6, "ConfirmBtn", "Start Game", true)]));
+        assert_eq!(decide(&explorer, &Context::default()), Some(Act::Click { id: 6, why: "starting the game" }));
+    }
+
+    #[test]
+    fn character_creation_goes_through_its_pages() {
+        let first = screen("CharacterCreation", json!([button(20, "GameplayProceedButton", "", true)]));
+        assert_eq!(decide(&first, &Context::default()), Some(Act::Click { id: 20, why: "keeping the default character" }));
+        let naming = screen("CharacterCreation", json!([button(21, "namingToCompanion", "", true), button(22, "Btn", "Don't Reset", true)]));
+        assert_eq!(decide(&naming, &Context::default()), Some(Act::Click { id: 22, why: "answering a pop-up" }), "the pop-up first");
+        let last = screen("CharacterCreation", json!([button(23, "ventureForth", "", true)]));
+        assert_eq!(decide(&last, &Context::default()), Some(Act::Click { id: 23, why: "venturing forth" }));
+    }
+
+    #[test]
+    fn a_fallen_party_loads_the_newest_save() {
+        let over = screen("Dialog_box", json!([{"id": 40, "type": "TextBlock", "name": "Title", "text": "Game Over"}, button(41, "Btn", "Main Menu", true), button(42, "Btn", "Load Game", true)]));
+        assert_eq!(decide(&over, &Context::default()), Some(Act::Click { id: 42, why: "the party fell: loading a save" }));
+        let saves = screen(
+            "LoadGame",
+            json!([{"id": 45, "type": "ls.LSListBox", "name": "PlaythroughSavegames", "selected": 0, "count": 8}, button(43, "CloseBtn", "Cancel", true), button(44, "LoadSaveBtn", "Load Game", true)]),
+        );
+        assert_eq!(decide(&saves, &Context::default()), Some(Act::Click { id: 44, why: "loading the save" }));
+        assert_eq!(decide(&saves, &Context { saves_back: 2, confirm: false }), Some(Act::Select { id: 45, index: 2, why: "picking an older save (the party fell on the newer ones)" }));
+        assert_eq!(decide(&saves, &Context { saves_back: 20, confirm: false }), Some(Act::Select { id: 45, index: 7, why: "picking an older save (the party fell on the newer ones)" }));
+    }
+
+    #[test]
+    fn a_question_is_answered_yes_only_when_the_bot_asked() {
+        let q = screen("Dialog_box", json!([{"id": 50, "type": "TextBlock", "text": "Do you want to end the day?"}, button(51, "Btn", "Yes", true), button(52, "Btn", "No", true)]));
+        assert_eq!(decide(&q, &Context { saves_back: 0, confirm: true }), Some(Act::Click { id: 51, why: "confirming what the bot asked for" }));
+        assert_eq!(decide(&q, &Context::default()), Some(Act::Click { id: 52, why: "declining a question the bot did not ask for" }));
+    }
+
+    #[test]
+    fn menus_in_the_way_are_closed_and_the_game_itself_is_left_alone() {
+        assert_eq!(decide(&screen("GameMenu", json!([button(30, "ResumeButton", "Resume", true)])), &Context::default()), Some(Act::Click { id: 30, why: "closing the pause menu" }));
+        assert_eq!(decide(&screen("HotBar", json!([])), &Context::default()), None);
+    }
+}

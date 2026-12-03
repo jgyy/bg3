@@ -1,0 +1,225 @@
+//! What the bot knows about the game, kept up to date from the story's events (see [`crate::bridge::Event`]).
+//!
+//! The engine tells the story everything that happens: a level loaded (`LevelGameplayStarted`), a character joined
+//! the party, a dialog started or ended, a combat started, a character's turn started or ended, a quest step was
+//! unlocked, the credits ended. The bot reads every event once, in order, and keeps the parts it plays by.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::bridge::osi::guid;
+use crate::bridge::Event;
+
+/// What the bot knows about the game.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GameState {
+    /// the newest event read
+    pub cursor: i64,
+    /// stories loaded since the game started (a load clears what the old story said)
+    pub stories: i64,
+    /// the level being played (`TUT_Avernus_C` ...), once its gameplay started
+    pub level: Option<String>,
+    /// characters in the party (GUIDs), as the events told
+    pub party: BTreeSet<String>,
+    /// dialogs running now: dialog resource and instance
+    pub dialogs: BTreeMap<i64, String>,
+    /// combats running now (by combat GUID)
+    pub combats: BTreeSet<String>,
+    /// the characters whose turn is running in combat (GUIDs; party members next in the initiative share a turn)
+    pub turns: BTreeSet<String>,
+    /// how many combat and turn events came (a fight's progress: a fight with none for long has stalled)
+    pub fight_events: i64,
+    /// each quest's unlocked steps, in the order they came
+    pub quests: BTreeMap<String, Vec<String>>,
+    /// story flags seen set (and not cleared since)
+    pub flags: BTreeSet<String>,
+    /// characters seen dying (GUIDs)
+    pub dead: BTreeSet<String>,
+    /// the credits rolled: the playthrough is complete
+    pub credits: bool,
+    /// a movie (cutscene) started and has not finished
+    pub movie: bool,
+    /// characters in camp (GUIDs): sent there by a rest, back with the camp's way out
+    pub camp: BTreeSet<String>,
+    /// characters able to take a short rest now (GUIDs; the game allows two between long rests)
+    pub short_rest: BTreeSet<String>,
+    /// a long rest started and has not finished
+    pub resting: bool,
+}
+
+impl GameState {
+    /// Takes in one event.
+    pub fn apply(&mut self, e: &Event) {
+        self.cursor = self.cursor.max(e.seq);
+        match e.name.as_str() {
+            "bg3bot:StoryLoaded" => {
+                let stories = self.stories + 1;
+                let credits = self.credits;
+                *self = GameState { cursor: self.cursor, stories, credits, ..GameState::default() };
+            }
+            "LevelGameplayStarted" => self.level = Some(e.s(0).to_string()),
+            "LevelUnloading" => {
+                if self.level.as_deref() == Some(e.s(0)) {
+                    self.level = None;
+                }
+            }
+            "CharacterJoinedParty" => {
+                self.party.insert(guid(e.s(0)).to_string());
+            }
+            "CharacterLeftParty" => {
+                self.party.remove(guid(e.s(0)));
+            }
+            "DialogStarted" => {
+                self.dialogs.insert(e.i(1), e.s(0).to_string());
+            }
+            "DialogEnded" => {
+                self.dialogs.remove(&e.i(1));
+            }
+            "CombatStarted" => {
+                self.fight_events += 1;
+                self.combats.insert(guid(e.s(0)).to_string());
+            }
+            "CombatEnded" => {
+                self.fight_events += 1;
+                self.combats.remove(guid(e.s(0)));
+                if self.combats.is_empty() {
+                    self.turns.clear();
+                }
+            }
+            "TurnStarted" => {
+                self.fight_events += 1;
+                self.turns.insert(guid(e.s(0)).to_string());
+            }
+            "TurnEnded" => {
+                self.fight_events += 1;
+                self.turns.remove(guid(e.s(0)));
+            }
+            "QuestUpdateUnlocked" | "SubQuestUpdateUnlocked" => {
+                let steps = self.quests.entry(e.s(1).to_string()).or_default();
+                if !steps.iter().any(|s| s == e.s(2)) {
+                    steps.push(e.s(2).to_string());
+                }
+            }
+            "QuestAccepted" => {
+                self.quests.entry(e.s(1).to_string()).or_default();
+            }
+            "FlagSet" => {
+                self.flags.insert(e.s(0).to_string());
+            }
+            "FlagCleared" => {
+                self.flags.remove(e.s(0));
+            }
+            "Died" => {
+                self.dead.insert(guid(e.s(0)).to_string());
+            }
+            "Resurrected" => {
+                self.dead.remove(guid(e.s(0)));
+            }
+            "TeleportedToCamp" => {
+                self.camp.insert(guid(e.s(0)).to_string());
+            }
+            "TeleportedFromCamp" => {
+                self.camp.remove(guid(e.s(0)));
+            }
+            "ShortRestCapable" => {
+                if e.i(1) == 1 {
+                    self.short_rest.insert(guid(e.s(0)).to_string());
+                } else {
+                    self.short_rest.remove(guid(e.s(0)));
+                }
+            }
+            "LongRestStarted" => self.resting = true,
+            "LongRestFinished" | "LongRestCancelled" | "LongRestStartFailed" => self.resting = false,
+            "CreditsEnded" => self.credits = true,
+            "MovieStarted" => self.movie = true,
+            "MovieFinished" | "MoviePlaylistFinished" => self.movie = false,
+            _ => {}
+        }
+    }
+
+    /// Takes in events, oldest first (those already read are skipped).
+    pub fn apply_all(&mut self, events: &[Event]) {
+        let after = self.cursor;
+        for e in events.iter().filter(|e| e.seq > after) {
+            self.apply(e);
+        }
+    }
+
+    /// Whether a quest step was unlocked.
+    pub fn has_step(&self, quest: &str, step: &str) -> bool {
+        self.quests.get(quest).is_some_and(|s| s.iter().any(|x| x == step))
+    }
+
+    /// Whether a flag (by name, the GUID part ignored) was seen set.
+    pub fn has_flag(&self, name: &str) -> bool {
+        self.flags.iter().any(|f| f == name || f.starts_with(&format!("{name}_")))
+    }
+
+    /// Whether a combat is running.
+    pub fn in_combat(&self) -> bool {
+        !self.combats.is_empty()
+    }
+
+    /// Whether a dialog is running.
+    pub fn in_dialog(&self) -> bool {
+        !self.dialogs.is_empty()
+    }
+
+    /// Whether `character` is in camp.
+    pub fn in_camp(&self, character: &str) -> bool {
+        self.camp.contains(guid(character))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    /// An event.
+    fn ev(seq: i64, name: &str, args: &[Value]) -> Event {
+        Event { seq, name: name.into(), args: args.to_vec(), ms: 0 }
+    }
+
+    #[test]
+    fn events_build_the_state() {
+        let mut s = GameState::default();
+        s.apply_all(&[
+            ev(1, "bg3bot:StoryLoaded", &[json!("load"), json!(true)]),
+            ev(2, "LevelGameplayStarted", &[json!("TUT_Avernus_C"), json!(0)]),
+            ev(3, "CharacterJoinedParty", &[json!("S_Player_Laezel_58a69333-40bf-8358-1d17-fff240d7fb12")]),
+            ev(4, "DialogStarted", &[json!("TUT_Start_X"), json!(5)]),
+            ev(5, "QuestUpdateUnlocked", &[json!("Elves_x"), json!("TUT_NautiloidEscape"), json!("Start")]),
+            ev(6, "CombatStarted", &[json!("Combat_1")]),
+            ev(7, "TurnStarted", &[json!("S_Player_Laezel_58a69333-40bf-8358-1d17-fff240d7fb12")]),
+            ev(8, "FlagSet", &[json!("TUT_Start_State_AvatarWokeUp_001_67326df5-8ad8-43f2-a92a-138f2e21c1c2"), json!("NULL"), json!(0)]),
+        ]);
+        assert_eq!(s.level.as_deref(), Some("TUT_Avernus_C"));
+        assert!(s.party.contains("58a69333-40bf-8358-1d17-fff240d7fb12"));
+        assert!(s.in_dialog() && s.in_combat());
+        assert!(s.has_step("TUT_NautiloidEscape", "Start"));
+        assert!(s.has_flag("TUT_Start_State_AvatarWokeUp_001"));
+        assert!(s.turns.contains("58a69333-40bf-8358-1d17-fff240d7fb12"));
+        s.apply_all(&[ev(9, "DialogEnded", &[json!("TUT_Start_X"), json!(5)]), ev(10, "CombatEnded", &[json!("Combat_1")])]);
+        assert!(!s.in_dialog() && !s.in_combat() && s.turns.is_empty());
+        s.apply_all(&[ev(3, "CharacterLeftParty", &[json!("S_Player_Laezel_58a69333-40bf-8358-1d17-fff240d7fb12")])]);
+        assert_eq!(s.party.len(), 1, "an old event is not read twice");
+    }
+
+    #[test]
+    fn rests_and_the_camp_are_followed() {
+        let host = "Elves_Female_High_Player_6575b236-e351-4acc-8867-be9d97342808";
+        let mut s = GameState::default();
+        s.apply_all(&[ev(1, "ShortRestCapable", &[json!(host), json!(1)]), ev(2, "LongRestStarted", &[]), ev(3, "TeleportedToCamp", &[json!(host)])]);
+        assert!(s.resting && s.in_camp("6575b236-e351-4acc-8867-be9d97342808") && s.short_rest.contains("6575b236-e351-4acc-8867-be9d97342808"));
+        s.apply_all(&[ev(4, "LongRestFinished", &[]), ev(5, "TeleportedFromCamp", &[json!(host)]), ev(6, "ShortRestCapable", &[json!(host), json!(0)])]);
+        assert!(!s.resting && !s.in_camp(host) && s.short_rest.is_empty());
+    }
+
+    #[test]
+    fn a_new_story_forgets_the_old_one_but_not_the_credits() {
+        let mut s = GameState { credits: true, ..Default::default() };
+        s.apply(&ev(1, "LevelGameplayStarted", &[json!("WLD_Main_A")]));
+        s.apply(&ev(2, "bg3bot:StoryLoaded", &[json!("load"), json!(true)]));
+        assert_eq!((s.level.clone(), s.stories, s.credits), (None, 1, true));
+    }
+}
