@@ -1,0 +1,332 @@
+//! The story engine, Osiris (`libOsiris.so`).
+//!
+//! The game calls `libOsiris.so` through the dynamic linker, so defining one of its exported functions here puts
+//! the bridge in front of it: the bridge does its part and calls the real one (found with `dlsym(RTLD_NEXT)`).
+//!
+//! - `COsiris::RegisterDIVFunctions` hands Osiris the engine's callbacks; the bridge keeps the two it needs: `Call`
+//!   and `Query`, through which the story runs the engine's built-in calls and queries (`TeleportToPosition`,
+//!   `GetPosition` ...).
+//! - `COsiris::GetFunctionMappings` answers the engine which built-ins the loaded story declares, with their handles
+//!   and parameter types; the bridge keeps a copy (its [`Function`] catalog).
+//! - `COsiris::Event` is every event the engine sends the story (`TurnStarted`, `DialogStarted`, `Died` ...): the
+//!   bridge logs it for the bot and, on the story's own thread, runs the bot's waiting jobs ([`crate::jobs::STORY`]).
+//! - `COsiris::Load` and `COsiris::InitGame` mark a story being loaded or started.
+//!
+//! To keep the story's thread passing through the bridge even when nothing happens, the bridge runs a repeating
+//! story timer (`TimerLaunch`, answered by the `TimerFinished` event).
+
+pub mod args;
+pub mod events;
+
+use std::collections::HashMap;
+use std::ffi::{c_char, c_void, CStr};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::RwLock;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use serde_json::Value;
+
+use args::{ArgDesc, ArgList};
+
+/// One built-in the loaded story declares (a call, a query or an event).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Function {
+    /// its name
+    pub name: String,
+    /// its handle: what `Call`, `Query` and `Event` take
+    pub id: u32,
+    /// its parameters' Osiris types
+    pub types: Vec<u16>,
+}
+
+/// What `COsiris::GetFunctionMappings` hands out per function (24 bytes, from its code).
+#[repr(C)]
+pub struct MappingInfo {
+    /// the name
+    pub name: *const c_char,
+    /// the handle
+    pub id: u32,
+    /// how many parameters
+    pub params: u32,
+    /// each parameter's type, one byte each
+    pub types: *const u8,
+}
+
+/// The loaded story's built-ins, by name and arity and by handle.
+#[derive(Default)]
+struct Catalog {
+    /// name and parameter count to function
+    by_key: HashMap<(String, usize), Function>,
+    /// handle to function
+    by_id: HashMap<u32, Function>,
+}
+
+/// The catalog of the story loaded now (empty before the first story loads).
+static CATALOG: RwLock<Option<Catalog>> = RwLock::new(None);
+
+/// The engine's `Call` callback (0 until registered).
+static DIV_CALL: AtomicUsize = AtomicUsize::new(0);
+/// The engine's `Query` callback (0 until registered).
+static DIV_QUERY: AtomicUsize = AtomicUsize::new(0);
+
+/// The type of the engine's `Call` and `Query` callbacks.
+type DivFn = unsafe extern "C" fn(u32, *mut ArgDesc) -> bool;
+
+/// Set when a story was (re)loaded: the tick timer must be started again.
+static REARM: AtomicBool = AtomicBool::new(true);
+/// Milliseconds (since the bridge started) of the last tick, to restart a timer that stopped.
+static LAST_TICK_MS: AtomicU64 = AtomicU64::new(0);
+/// How many stories were loaded or started since the game started.
+static STORIES: AtomicU64 = AtomicU64::new(0);
+
+/// The name of the bridge's timer.
+pub const TICK_TIMER: &str = "bg3bot_tick";
+/// How often the tick timer fires, in milliseconds of game time.
+const TICK_MS: i32 = 50;
+
+thread_local! {
+    /// Set while this thread runs the bot's jobs (so that events they cause do not run jobs again).
+    static IN_JOBS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// When the bridge started, for [`LAST_TICK_MS`].
+fn epoch() -> Instant {
+    /// The first time this was asked.
+    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    *EPOCH.get_or_init(Instant::now)
+}
+
+/// The real function behind one of the hooks, found once with `dlsym(RTLD_NEXT)` (0 when missing).
+macro_rules! real {
+    ($name:literal) => {{
+        static REAL: AtomicUsize = AtomicUsize::new(0);
+        let mut p = REAL.load(Ordering::Relaxed);
+        if p == 0 {
+            // SAFETY: dlsym with RTLD_NEXT and a valid C string only looks the name up.
+            p = unsafe { libc::dlsym(libc::RTLD_NEXT, concat!($name, "\0").as_ptr() as *const c_char) } as usize;
+            REAL.store(p, Ordering::Relaxed);
+        }
+        p
+    }};
+}
+
+/// Hook: the engine registers its callbacks with Osiris (`COsiris::RegisterDIVFunctions(TOsirisInitFunction*)`).
+///
+/// # Safety
+/// Called by the game with its Osiris object and a valid table of five function pointers.
+#[export_name = "_ZN7COsiris20RegisterDIVFunctionsEP19TOsirisInitFunction"]
+pub unsafe extern "C" fn hook_register_div_functions(this: *mut c_void, fns: *const usize) -> u64 {
+    crate::start();
+    if !fns.is_null() {
+        DIV_CALL.store(*fns.add(1), Ordering::Release);
+        DIV_QUERY.store(*fns.add(2), Ordering::Release);
+        crate::log!("osiris: engine callbacks registered (call {:#x}, query {:#x})", *fns.add(1), *fns.add(2));
+    }
+    let real = real!("_ZN7COsiris20RegisterDIVFunctionsEP19TOsirisInitFunction");
+    if real == 0 {
+        return 0;
+    }
+    let f: unsafe extern "C" fn(*mut c_void, *const usize) -> u64 = std::mem::transmute(real);
+    f(this, fns)
+}
+
+/// Hook: the engine asks which built-ins the story declares (`COsiris::GetFunctionMappings(MappingInfo**, unsigned*)`).
+///
+/// # Safety
+/// Called by the game with valid out-pointers.
+#[export_name = "_ZN7COsiris19GetFunctionMappingsEPP11MappingInfoPj"]
+pub unsafe extern "C" fn hook_get_function_mappings(this: *mut c_void, out: *mut *mut MappingInfo, count: *mut u32) -> u64 {
+    let real = real!("_ZN7COsiris19GetFunctionMappingsEPP11MappingInfoPj");
+    if real == 0 {
+        return 0;
+    }
+    let f: unsafe extern "C" fn(*mut c_void, *mut *mut MappingInfo, *mut u32) -> u64 = std::mem::transmute(real);
+    let r = f(this, out, count);
+    if !out.is_null() && !count.is_null() {
+        let (list, n) = (*out, *count as usize);
+        crate::guard("learn functions", (), || learn(list, n));
+    }
+    r
+}
+
+/// Copies the engine's function mappings into the catalog.
+///
+/// # Safety
+/// `list` must point at `n` valid mappings (or be null).
+unsafe fn learn(list: *const MappingInfo, n: usize) {
+    if list.is_null() {
+        return;
+    }
+    let mut cat = Catalog::default();
+    for i in 0..n {
+        let m = &*list.add(i);
+        if m.name.is_null() {
+            continue;
+        }
+        let name = CStr::from_ptr(m.name).to_string_lossy().into_owned();
+        let types = if m.types.is_null() { Vec::new() } else { std::slice::from_raw_parts(m.types, m.params as usize).iter().map(|&t| u16::from(t)).collect() };
+        let f = Function { name: name.clone(), id: m.id, types };
+        cat.by_key.insert((name, f.types.len()), f.clone());
+        cat.by_id.insert(f.id, f);
+    }
+    crate::log!("osiris: {} built-ins in the story", cat.by_id.len());
+    if let Ok(mut slot) = CATALOG.write() {
+        *slot = Some(cat);
+    }
+}
+
+/// Hook: a story is loaded from a save (`COsiris::Load(COsiSmartBuf&)`).
+///
+/// # Safety
+/// Called by the game with its Osiris object and buffer.
+#[export_name = "_ZN7COsiris4LoadER12COsiSmartBuf"]
+pub unsafe extern "C" fn hook_load(this: *mut c_void, buf: *mut c_void) -> u64 {
+    crate::start();
+    let real = real!("_ZN7COsiris4LoadER12COsiSmartBuf");
+    if real == 0 {
+        return 0;
+    }
+    let f: unsafe extern "C" fn(*mut c_void, *mut c_void) -> u64 = std::mem::transmute(real);
+    let r = f(this, buf);
+    story_loaded("load", r & 0xff != 0);
+    r
+}
+
+/// Hook: a new story starts (`COsiris::InitGame()`).
+///
+/// # Safety
+/// Called by the game with its Osiris object.
+#[export_name = "_ZN7COsiris8InitGameEv"]
+pub unsafe extern "C" fn hook_init_game(this: *mut c_void) -> u64 {
+    crate::start();
+    let real = real!("_ZN7COsiris8InitGameEv");
+    if real == 0 {
+        return 0;
+    }
+    let f: unsafe extern "C" fn(*mut c_void) -> u64 = std::mem::transmute(real);
+    let r = f(this);
+    story_loaded("init", r & 0xff != 0);
+    r
+}
+
+/// Notes a story (re)load: the tick must be restarted, and the bot is told through the event log.
+fn story_loaded(how: &str, ok: bool) {
+    STORIES.fetch_add(1, Ordering::Relaxed);
+    REARM.store(true, Ordering::Release);
+    crate::log!("osiris: story {how} ({})", if ok { "ok" } else { "failed" });
+    events::push_bridge("StoryLoaded", vec![Value::from(how), Value::from(ok)]);
+}
+
+/// Hook: the engine sends the story an event (`COsiris::Event(unsigned, COsiArgumentDesc*)`).
+///
+/// # Safety
+/// Called by the game, on the story's thread, with a valid argument list.
+#[export_name = "_ZN7COsiris5EventEjP16COsiArgumentDesc"]
+pub unsafe extern "C" fn hook_event(this: *mut c_void, id: u32, args: *mut ArgDesc) -> u64 {
+    crate::start();
+    let real = real!("_ZN7COsiris5EventEjP16COsiArgumentDesc");
+    let is_tick = crate::guard("event", false, || on_event(id, args));
+    let r = if real == 0 {
+        0
+    } else {
+        let f: unsafe extern "C" fn(*mut c_void, u32, *mut ArgDesc) -> u64 = std::mem::transmute(real);
+        f(this, id, args)
+    };
+    crate::guard("story jobs", (), || after_event(is_tick));
+    r
+}
+
+/// Logs the event; answers whether it was the bridge's own tick.
+///
+/// # Safety
+/// `args` must be a valid argument list.
+unsafe fn on_event(id: u32, args: *const ArgDesc) -> bool {
+    let name = name_of(id);
+    let values = args::read_list(args);
+    let is_tick = name.as_deref() == Some("TimerFinished") && values.first().and_then(Value::as_str) == Some(TICK_TIMER);
+    if is_tick {
+        LAST_TICK_MS.store(epoch().elapsed().as_millis() as u64, Ordering::Relaxed);
+    } else {
+        events::push(name.unwrap_or_else(|| format!("#{id:#x}")), values);
+    }
+    is_tick
+}
+
+/// After an event: keeps the tick going and runs the bot's jobs (never inside jobs already running).
+fn after_event(is_tick: bool) {
+    if IN_JOBS.with(|f| f.get()) {
+        return;
+    }
+    IN_JOBS.with(|f| f.set(true));
+    let now = epoch().elapsed().as_millis() as u64;
+    let stale = now.saturating_sub(LAST_TICK_MS.load(Ordering::Relaxed)) > 3000;
+    if is_tick || REARM.swap(false, Ordering::AcqRel) || stale {
+        if !is_tick {
+            crate::log!("osiris: starting the tick timer");
+        }
+        LAST_TICK_MS.store(now, Ordering::Relaxed);
+        if let Err(e) = call("TimerLaunch", &[Value::from(TICK_TIMER), Value::from(TICK_MS)]) {
+            crate::log!("osiris: no tick: {e}");
+        }
+    }
+    crate::jobs::STORY.run_all();
+    IN_JOBS.with(|f| f.set(false));
+}
+
+/// The name of the built-in with handle `id`, if the catalog knows it.
+pub fn name_of(id: u32) -> Option<String> {
+    CATALOG.read().ok()?.as_ref()?.by_id.get(&id).map(|f| f.name.clone())
+}
+
+/// Every built-in of the loaded story (empty before one loads).
+pub fn functions() -> Vec<Function> {
+    let Ok(guard) = CATALOG.read() else { return Vec::new() };
+    let mut v: Vec<Function> = guard.as_ref().map(|c| c.by_id.values().cloned().collect()).unwrap_or_default();
+    v.sort_by(|a, b| a.name.cmp(&b.name).then(a.types.len().cmp(&b.types.len())));
+    v
+}
+
+/// The built-in `name` taking `arity` parameters.
+fn find(name: &str, arity: usize) -> Result<Function, String> {
+    let guard = CATALOG.read().map_err(|_| "catalog poisoned".to_string())?;
+    let cat = guard.as_ref().ok_or("no story loaded")?;
+    cat.by_key.get(&(name.to_string(), arity)).cloned().ok_or_else(|| format!("no built-in {name}/{arity}"))
+}
+
+/// Runs the built-in call `name` with `values` (on the story's thread); answers whether the engine accepted it.
+pub fn call(name: &str, values: &[Value]) -> Result<bool, String> {
+    run(DIV_CALL.load(Ordering::Acquire), name, values).map(|(ok, _)| ok)
+}
+
+/// Runs the built-in query `name` (on the story's thread). `values` holds the in-parameters and a null for each
+/// out-parameter; answers whether the query succeeded and every parameter's value after it.
+pub fn query(name: &str, values: &[Value]) -> Result<(bool, Vec<Value>), String> {
+    run(DIV_QUERY.load(Ordering::Acquire), name, values)
+}
+
+/// Runs a built-in through the engine callback `div`.
+fn run(div: usize, name: &str, values: &[Value]) -> Result<(bool, Vec<Value>), String> {
+    if div == 0 {
+        return Err("the engine has not registered with Osiris yet".into());
+    }
+    let f = find(name, values.len())?;
+    let mut list = ArgList::build(&f.types, values).map_err(|e| format!("{name}: {}", e.0))?;
+    // SAFETY: `div` is the engine's own Call or Query callback, `list` a valid argument list for this function.
+    let ok = unsafe {
+        let g: DivFn = std::mem::transmute(div);
+        g(f.id, list.head())
+    };
+    Ok((ok, list.values()))
+}
+
+/// How many stories were loaded or started since the game started.
+pub fn stories() -> u64 {
+    STORIES.load(Ordering::Relaxed)
+}
+
+/// Milliseconds since the story's thread last passed through the bridge's tick (None before the first).
+pub fn since_tick() -> Option<Duration> {
+    let last = LAST_TICK_MS.load(Ordering::Relaxed);
+    (last != 0).then(|| Duration::from_millis((epoch().elapsed().as_millis() as u64).saturating_sub(last)))
+}

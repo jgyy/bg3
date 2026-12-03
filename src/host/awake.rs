@@ -12,15 +12,15 @@ use crate::logging::Logger;
 use crate::{log_info, log_warning};
 
 /// The logger of this module.
-static LOG: Logger = Logger::new("sdvbot.awake");
+static LOG: Logger = Logger::new("bg3bot.awake");
 
 /// The reason given for holding the lock.
-const WHY: &str = "Playing Stardew Valley";
+const WHY: &str = "Playing Baldur's Gate 3";
 
 /// The helpers that can hold a lock: (program, its arguments before the command it runs).
 fn helpers() -> Vec<(&'static str, Vec<String>)> {
     vec![
-        ("systemd-inhibit", vec!["--what=idle:sleep".into(), "--who=sdvbot".into(), format!("--why={WHY}"), "--mode=block".into()]),
+        ("systemd-inhibit", vec!["--what=idle:sleep".into(), "--who=bg3bot".into(), format!("--why={WHY}"), "--mode=block".into()]),
         ("kde-inhibit", vec!["--power".into(), "--screenSaver".into()]),
         ("gnome-session-inhibit", vec!["--inhibit".into(), "idle:suspend".into(), "--reason".into(), WHY.into()]),
     ]

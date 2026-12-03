@@ -33,8 +33,8 @@ pub fn home() -> std::path::PathBuf {
 /// Where the bot keeps its logs and what it learns, unless `--log-dir` says otherwise.
 pub fn default_state_dir() -> std::path::PathBuf {
     match std::env::var_os("XDG_STATE_HOME") {
-        Some(dir) if !dir.is_empty() => std::path::PathBuf::from(dir).join("sdvbot"),
-        _ => home().join(".local").join("state").join("sdvbot"),
+        Some(dir) if !dir.is_empty() => std::path::PathBuf::from(dir).join("bg3bot"),
+        _ => home().join(".local").join("state").join("bg3bot"),
     }
 }
 
@@ -66,13 +66,13 @@ mod tests {
 
     #[test]
     fn quoting_keeps_paths_readable() {
-        assert_eq!(url_quote("Data/Crops"), "Data/Crops");
-        assert_eq!(url_quote("Pierre's Shop"), "Pierre%27s%20Shop");
+        assert_eq!(url_quote("Mods/Gustav"), "Mods/Gustav");
+        assert_eq!(url_quote("Baldur's Gate"), "Baldur%27s%20Gate");
     }
 
     #[test]
     fn fingerprints_differ() {
-        assert_ne!(fnv1a(b"spring 1"), fnv1a(b"spring 2"));
+        assert_ne!(fnv1a(b"act 1"), fnv1a(b"act 2"));
         assert_eq!(fnv1a(b""), 0xcbf2_9ce4_8422_2325);
     }
 }

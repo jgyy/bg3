@@ -2,7 +2,7 @@
 //! `#[serde(default)]` (a field left out takes its default) and name one of these with `deserialize_with` on each
 //! field, so that a field of another type than expected (a number sent as a float or a string, a flag as 0 or 1, a
 //! list as null, an object as nothing at all) reads as its default instead of failing the whole answer. One odd field
-//! never blanks the farmer's view of the world.
+//! never blanks the bot.s view of the game.
 //!
 //! Scalars are read through `JsonExt` (`int`, `float`, `flag`, `text` ...); nested models through [`nested`] and
 //! [`opt`], which read an object as the model and anything else as nothing; lists of models through [`list`] and
@@ -42,6 +42,16 @@ pub fn int_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error>
 /// A number as a float (0.0 for anything that is not a number).
 pub fn float<'de, D: Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
     Ok(any(d)?.float())
+}
+
+/// A number as a float when it is one; `None` for null and anything else.
+pub fn float_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+    Ok(any(d)?.as_f64())
+}
+
+/// The items of a list as they came (open JSON: event arguments); none for anything that is not a list.
+pub fn any_list<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Value>, D::Error> {
+    Ok(any(d)?.list().to_vec())
 }
 
 /// True only for `true` and numbers other than 0.
@@ -84,30 +94,20 @@ pub fn flags<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<bool>, D::Error> {
     Ok(any(d)?.list().iter().map(JsonExt::flag).collect())
 }
 
-/// Tiles sent as `[[x, y], ...]` (items that are not a pair of numbers skipped).
-pub fn tiles<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<(i64, i64)>, D::Error> {
-    Ok(tiles_of(&any(d)?))
+/// Rectangles sent as `[x, y, width, height]` (more items ignored); `None` for anything shorter.
+pub fn rect<'de, D: Deserializer<'de>>(d: D) -> Result<Option<[f64; 4]>, D::Error> {
+    Ok(rect_of(&any(d)?))
 }
 
-/// The tiles of a list `[[x, y], ...]`, as [`tiles`] reads them.
-pub fn tiles_of(v: &Value) -> Vec<(i64, i64)> {
-    v.list().iter().filter_map(tile_of).collect()
-}
-
-/// A tile sent as `[x, y]`; `None` for anything else.
-pub fn tile<'de, D: Deserializer<'de>>(d: D) -> Result<Option<(i64, i64)>, D::Error> {
-    Ok(tile_of(&any(d)?))
-}
-
-/// A tile `[x, y]` (more items after the two are ignored); `None` for anything else.
-fn tile_of(v: &Value) -> Option<(i64, i64)> {
+/// A rectangle `[x, y, width, height]`, as [`rect`] reads it.
+pub fn rect_of(v: &Value) -> Option<[f64; 4]> {
     match v.list() {
-        [x, y, ..] => Some((x.int(), y.int())),
+        [x, y, w, h, ..] => Some([x.float(), y.float(), w.float(), h.float()]),
         _ => None,
     }
 }
 
-/// An object of numbers by name (`{"Pierre": 50}`), each read as [`int`] reads one.
+/// An object of numbers by name (`{"Gale": 50}`), each read as [`int`] reads one.
 pub fn ints<'de, D: Deserializer<'de>>(d: D) -> Result<HashMap<String, i64>, D::Error> {
     Ok(any(d)?.entries().map(|(k, n)| (k.clone(), n.int())).collect())
 }
@@ -347,7 +347,7 @@ mod tests {
     #[serde(default)]
     struct Place {
         #[serde(deserialize_with = "flag")]
-        farm: bool,
+        dark: bool,
         #[serde(deserialize_with = "list")]
         spots: Vec<Spot>,
         #[serde(deserialize_with = "slots")]
@@ -358,8 +358,8 @@ mod tests {
         home: Spot,
         #[serde(deserialize_with = "entries")]
         by_name: Vec<(String, Spot)>,
-        #[serde(deserialize_with = "tiles")]
-        grass: Vec<(i64, i64)>,
+        #[serde(deserialize_with = "rect")]
+        frame: Option<[f64; 4]>,
         #[serde(deserialize_with = "sent")]
         left_out: Option<Vec<Spot>>,
         #[serde(deserialize_with = "sent")]
@@ -369,24 +369,24 @@ mod tests {
     #[test]
     fn what_comes_in_another_shape_reads_as_a_default() {
         let p: Place = model(&json!({
-            "farm": 1,
+            "dark": 1,
             "spots": [{"x": 2.7, "kind": 5}, null, 3, {"x": "4"}],
             "slots": [null, {"x": 1}],
             "bin": "none",
             "home": [1, 2],
             "by_name": {"a": {"x": 1, "w": 3}, "b": 7},
-            "grass": [[1, 2], [3], "x", [4, 5, 6]],
+            "frame": [1, 2.5, "x", 4, 5],
             "left_out": null,
             "sent_empty": [],
             "extra": {"ignored": true}
         }));
-        assert!(p.farm);
+        assert!(p.dark);
         assert_eq!(p.spots, vec![Spot { x: 2, kind: "5".into(), w: 2 }, Spot { x: 4, kind: String::new(), w: 2 }]);
         assert_eq!(p.slots, vec![None, Some(Spot { x: 1, kind: String::new(), w: 2 })]);
         assert_eq!(p.bin, None);
         assert_eq!(p.home, Spot::default());
         assert_eq!(p.by_name, vec![("a".to_string(), Spot { x: 1, kind: String::new(), w: 3 })]);
-        assert_eq!(p.grass, vec![(1, 2), (4, 5)]);
+        assert_eq!(p.frame, Some([1.0, 2.5, 0.0, 4.0]));
         assert_eq!((p.left_out, p.sent_empty), (None, Some(Vec::new())), "a list left out is not an empty one");
         let table: Table<Spot> = model(&json!({"b": {"x": 1}, "a": {"x": 2}, "c": 3}));
         assert_eq!(table.0.iter().map(|(k, s)| (k.as_str(), s.x)).collect::<Vec<_>>(), vec![("b", 1), ("a", 2)], "in the order sent");

@@ -1,0 +1,274 @@
+//! The bridge's HTTP server: `127.0.0.1`, port `$BG3BOT_PORT` (15541 by default), one request per connection, JSON
+//! in and out.
+//!
+//! | Request | Answer |
+//! |---|---|
+//! | `GET /` | `{ok, bridge, version, pid, frame, stories, functions, tick_ms, speed, clocks}` |
+//! | `GET /functions` | the loaded story's built-ins: `[{name, id, types}]` |
+//! | `GET /events?since=N&max=M` | `{events: [{seq, name, args, ms}], last}` |
+//! | `POST /osi` `{call\|query: NAME, args: [...]}` | `{ok, args}` (a query's out-parameters filled in) |
+//! | `POST /osi/batch` `[{call\|query: ...}, ...]` | `[{ok, args} \| {error}]`, all run in one pass of the story's thread |
+//! | `POST /input` `[INPUT, ...]` | `{due}`: the frame the last input is due on (see [`crate::sdl::Input`]) |
+//! | `GET /sdl` | the window, the frame, the bot's mouse, whether the window really has the focus |
+//! | `GET /ui` | whether the UI hooks are in place, how many views are alive |
+//! | `POST /ui/tree` `{hidden?, all?, max_depth?}` | every live view's visual tree (see [`crate::ui::dump`]) |
+//! | `POST /ui/find` `{text, exact?}` | shown elements with that text, each with the button around it |
+//! | `POST /ui/act` `{click: {id}} \| {click_text: {text}} \| {select: {id, index}} \| ...` | the element acted on |
+//! | `POST /configure` `{keep_focus?, exclusive?, speed?}` | `{ok}` |
+//!
+//! Errors answer `{error}` with status 400 (a bad request), 404 or 503 (the game thread did not run the job).
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::jobs::{STORY, UI};
+use crate::{osiris, sdl, speed, ui};
+
+/// The port when `BG3BOT_PORT` does not say.
+pub const DEFAULT_PORT: u16 = 15541;
+/// How long a request waits for the story's thread.
+const STORY_WAIT: Duration = Duration::from_secs(8);
+/// How long a request waits for the UI's thread.
+const UI_WAIT: Duration = Duration::from_secs(5);
+/// The largest body accepted.
+const MAX_BODY: usize = 4 << 20;
+
+/// Starts the server on its own thread.
+pub fn spawn() {
+    let port = std::env::var("BG3BOT_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT);
+    let started = std::thread::Builder::new().name("bg3bridge-http".into()).spawn(move || match TcpListener::bind(("127.0.0.1", port)) {
+        Ok(listener) => {
+            crate::log!("server: listening on 127.0.0.1:{port}");
+            for stream in listener.incoming().flatten() {
+                let _ = std::thread::Builder::new().name("bg3bridge-req".into()).spawn(move || crate::guard("request", (), || serve(stream)));
+            }
+        }
+        Err(e) => crate::log!("server: cannot listen on {port}: {e}"),
+    });
+    if let Err(e) = started {
+        crate::log!("server: no thread: {e}");
+    }
+}
+
+/// A parsed request.
+struct Request {
+    /// `GET` or `POST`
+    method: String,
+    /// the path without the query
+    path: String,
+    /// the query string's pairs
+    query: Vec<(String, String)>,
+    /// the body
+    body: Vec<u8>,
+}
+
+impl Request {
+    /// A query parameter.
+    fn param(&self, key: &str) -> Option<&str> {
+        self.query.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    }
+}
+
+/// Reads one request from `stream`.
+fn read_request(stream: &TcpStream) -> Option<Request> {
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).ok()?;
+    let mut parts = line.split_whitespace();
+    let method = parts.next()?.to_string();
+    let target = parts.next()?.to_string();
+    let mut length = 0usize;
+    loop {
+        let mut h = String::new();
+        if reader.read_line(&mut h).ok()? == 0 || h == "\r\n" || h == "\n" {
+            break;
+        }
+        if let Some((k, v)) = h.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                length = v.trim().parse().ok()?;
+            }
+        }
+    }
+    if length > MAX_BODY {
+        return None;
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).ok()?;
+    let (path, qs) = target.split_once('?').unwrap_or((target.as_str(), ""));
+    let query = qs.split('&').filter(|p| !p.is_empty()).map(|p| p.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())).unwrap_or((p.to_string(), String::new()))).collect();
+    Some(Request { method, path: path.to_string(), query, body })
+}
+
+/// Answers one connection.
+fn serve(mut stream: TcpStream) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let Some(req) = read_request(&stream) else { return };
+    let (status, body) = match route(&req) {
+        Ok(v) => (200, v),
+        Err((status, msg)) => (status, json!({ "error": msg })),
+    };
+    let text = body.to_string();
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        404 => "Not Found",
+        _ => "Service Unavailable",
+    };
+    let _ = write!(stream, "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len());
+}
+
+/// A failed request: the status and a message.
+type Failure = (u16, String);
+
+/// Reads the body as JSON of type `T`.
+fn body<T: for<'de> Deserialize<'de>>(req: &Request) -> Result<T, Failure> {
+    serde_json::from_slice(&req.body).map_err(|e| (400, format!("bad body: {e}")))
+}
+
+/// Answers a request.
+fn route(req: &Request) -> Result<Value, Failure> {
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/") => Ok(json!({
+            "ok": true,
+            "bridge": "bg3bridge",
+            "version": env!("CARGO_PKG_VERSION"),
+            "pid": std::process::id(),
+            "frame": sdl::frame(),
+            "stories": osiris::stories(),
+            "functions": osiris::functions().len(),
+            "tick_ms": osiris::since_tick().map(|d| d.as_millis() as u64),
+            "speed": speed::get(),
+            "clocks": speed::clocks_used(),
+        })),
+        ("GET", "/functions") => Ok(serde_json::to_value(osiris::functions()).unwrap_or(Value::Null)),
+        ("GET", "/events") => {
+            let since = req.param("since").and_then(|s| s.parse().ok()).unwrap_or(0);
+            let max = req.param("max").and_then(|s| s.parse().ok()).unwrap_or(2000);
+            let (events, last) = osiris::events::since(since, max);
+            Ok(json!({ "events": events, "last": last }))
+        }
+        ("POST", "/osi") => {
+            let one: OsiRequest = body(req)?;
+            STORY.ask(STORY_WAIT, move || one.run()).ok_or((503, "the story's thread did not run the request (no story loaded?)".to_string()))?.map_err(|e| (400, e))
+        }
+        ("POST", "/osi/batch") => {
+            let many: Vec<OsiRequest> = body(req)?;
+            let answers = STORY.ask(STORY_WAIT, move || many.into_iter().map(|r| r.run().unwrap_or_else(|e| json!({ "error": e }))).collect::<Vec<Value>>());
+            answers.map(Value::from).ok_or((503, "the story's thread did not run the request (no story loaded?)".to_string()))
+        }
+        ("POST", "/input") => {
+            let inputs: Vec<sdl::Input> = body(req)?;
+            let due = sdl::send(&inputs).map_err(|e| (400, e))?;
+            Ok(json!({ "due": due, "frame": sdl::frame() }))
+        }
+        ("GET", "/sdl") => Ok(sdl::status()),
+        ("GET", "/ui") => Ok(ui::status()),
+        ("POST", "/ui/tree") => {
+            let opts: ui::DumpOptions = if req.body.is_empty() { ui::DumpOptions { hidden: false, all: false, max_depth: None } } else { body(req)? };
+            on_ui(move || ui::dump(&opts))
+        }
+        ("POST", "/ui/find") => {
+            let q: FindRequest = body(req)?;
+            on_ui(move || ui::find(&q.text, q.exact))
+        }
+        ("POST", "/ui/act") => {
+            let action: ui::Action = body(req)?;
+            on_ui(move || ui::act(&action))
+        }
+        ("POST", "/configure") => {
+            let c: Configure = body(req)?;
+            sdl::configure(c.keep_focus, c.exclusive);
+            if let Some(s) = c.speed {
+                speed::set(s);
+            }
+            Ok(json!({ "ok": true }))
+        }
+        _ => Err((404, format!("no {} {}", req.method, req.path))),
+    }
+}
+
+/// Runs `f` on the UI's thread.
+fn on_ui(f: impl FnOnce() -> Result<Value, String> + Send + 'static) -> Result<Value, Failure> {
+    UI.ask(UI_WAIT, f).ok_or((503, "the UI's thread did not run the request".to_string()))?.map_err(|e| (400, e))
+}
+
+/// `POST /ui/find`'s body.
+#[derive(Deserialize)]
+struct FindRequest {
+    /// the text looked for
+    text: String,
+    /// only elements showing exactly that text (else: containing it)
+    #[serde(default)]
+    exact: bool,
+}
+
+/// `POST /configure`'s body.
+#[derive(Deserialize)]
+struct Configure {
+    /// never tell the game it lost the focus
+    keep_focus: Option<bool>,
+    /// drop the real mouse and keyboard
+    exclusive: Option<bool>,
+    /// the game's speed
+    speed: Option<f64>,
+}
+
+/// One Osiris call or query from the bot.
+#[derive(Deserialize)]
+struct OsiRequest {
+    /// a call's name
+    call: Option<String>,
+    /// a query's name
+    query: Option<String>,
+    /// the arguments (null for a query's out-parameters)
+    #[serde(default)]
+    args: Vec<Value>,
+}
+
+impl OsiRequest {
+    /// Runs it (on the story's thread).
+    fn run(self) -> Result<Value, String> {
+        match (self.call, self.query) {
+            (Some(name), None) => osiris::call(&name, &self.args).map(|ok| json!({ "ok": ok })),
+            (None, Some(name)) => osiris::query(&name, &self.args).map(|(ok, args)| json!({ "ok": ok, "args": args })),
+            _ => Err("give either call or query".into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A request with this method, path and query.
+    fn req(method: &str, target: &str, body: &str) -> Request {
+        let (path, qs) = target.split_once('?').unwrap_or((target, ""));
+        let query = qs.split('&').filter(|p| !p.is_empty()).filter_map(|p| p.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        Request { method: method.into(), path: path.into(), query, body: body.as_bytes().to_vec() }
+    }
+
+    #[test]
+    fn the_ping_answers_without_a_game() {
+        let v = route(&req("GET", "/", "")).unwrap();
+        assert_eq!(v["bridge"], "bg3bridge");
+    }
+
+    #[test]
+    fn unknown_paths_and_bad_bodies_are_refused() {
+        assert_eq!(route(&req("GET", "/nope", "")).unwrap_err().0, 404);
+        assert_eq!(route(&req("POST", "/input", "{")).unwrap_err().0, 400);
+        assert!(OsiRequest { call: None, query: None, args: vec![] }.run().is_err());
+        assert!(OsiRequest { call: Some("Nope".into()), query: None, args: vec![] }.run().is_err());
+    }
+
+    #[test]
+    fn events_read_from_the_query() {
+        osiris::events::push("Ping".into(), vec![]);
+        let v = route(&req("GET", "/events?since=0&max=5", "")).unwrap();
+        assert!(v["last"].as_u64().unwrap() >= 1);
+    }
+}

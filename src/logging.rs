@@ -2,7 +2,7 @@
 //! that is rotated by size, and a way for tests to read what was logged.
 //!
 //! ```ignore
-//! static LOG: Logger = Logger::new("sdvbot.learn");
+//! static LOG: Logger = Logger::new("bg3bot.play");
 //! log_warning!(LOG, "could not read {} ({}); starting afresh", path.display(), e);
 //! let (out, records) = logging::capture(|| risky());          // tests: what this thread logged meanwhile
 //! ```
@@ -47,7 +47,7 @@ impl Level {
 /// One record logged: by which logger, how serious, and what.
 #[derive(Clone, Debug)]
 pub struct Record {
-    /// The logger's name (`sdvbot.isle`).
+    /// The logger's name (`bg3bot.menus`).
     pub logger: &'static str,
     /// How serious it is.
     pub level: Level,
@@ -56,13 +56,13 @@ pub struct Record {
 }
 
 impl Record {
-    /// A record as tests compare it: "WARNING:sdvbot.learn:message".
+    /// A record as tests compare it: "WARNING:bg3bot.play:message".
     pub fn output(&self) -> String {
         format!("{}:{}:{}", self.level.name(), self.logger, self.message)
     }
 }
 
-/// A named logger (`sdvbot.fish`): records go to the handlers [`configure`] set.
+/// A named logger (`bg3bot.combat`): records go to the handlers [`configure`] set.
 pub struct Logger {
     /// The name its records carry.
     pub name: &'static str,

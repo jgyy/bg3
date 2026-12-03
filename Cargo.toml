@@ -1,18 +1,22 @@
+[workspace]
+members = [".", "bridge"]
+resolver = "2"
+
 [package]
-name = "sdvbot"
+name = "bg3bot"
 version = "0.1.0"
 edition = "2021"
-description = "A bot that plays Stardew Valley around the clock, aiming for 100% Perfection"
+description = "A bot that plays Baldur's Gate 3 from a new game to the end credits"
 license = "MIT"
 readme = "README.md"
-default-run = "sdvbot"
+default-run = "bg3bot"
 
 [lib]
-name = "sdvbot"
+name = "bg3bot"
 path = "src/lib.rs"
 
 [[bin]]
-name = "sdvbot"
+name = "bg3bot"
 path = "src/main.rs"
 
 [[test]]

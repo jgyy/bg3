@@ -1,0 +1,18 @@
+[package]
+name = "bg3bridge"
+version = "0.1.0"
+edition = "2021"
+description = "The in-game half of bg3bot: a library preloaded into Baldur's Gate 3 that lets the bot see and play it"
+license = "MIT"
+publish = false
+
+[lib]
+name = "bg3bridge"
+path = "src/lib.rs"
+# cdylib: the library preloaded into the game; rlib: for the unit tests.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+libc = "0.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }

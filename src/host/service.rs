@@ -1,16 +1,16 @@
-//! `sdvbot service ...`: install the systemd user service and turn it on or off (killing the bot does not stop it: the
+//! `bg3bot service ...`: install the systemd user service and turn it on or off (killing the bot does not stop it: the
 //! unit restarts it).
 
 use std::path::Path;
 
 /// The systemd user unit's name.
-pub const UNIT: &str = "sdvbot";
+pub const UNIT: &str = "bg3bot";
 
 /// What each action asks systemctl to do (`stop` lasts until the next login; `disable` also keeps it from starting then).
 pub const ACTIONS: [(&str, &[&str]); 5] =
     [("status", &["status", "--no-pager", "--lines=0"]), ("start", &["start"]), ("stop", &["stop"]), ("enable", &["enable", "--now"]), ("disable", &["disable", "--now"])];
 
-/// What `sdvbot service` is asked to do.
+/// What `bg3bot service` is asked to do.
 #[derive(clap::Subcommand, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServiceAction {
     /// Write the unit file for this checkout and reload systemd
@@ -52,7 +52,7 @@ pub fn systemctl_args(action: &str) -> Option<Vec<String>> {
 
 /// The unit file for this checkout: the template with the repository's path filled in.
 pub fn unit_text(repo: &Path) -> std::io::Result<String> {
-    let template = std::fs::read_to_string(repo.join("systemd").join("sdvbot.service"))?;
+    let template = std::fs::read_to_string(repo.join("systemd").join("bg3bot.service"))?;
     Ok(template.replace("@REPO@", &repo.to_string_lossy()))
 }
 
@@ -71,14 +71,14 @@ fn run(args: &[String]) -> i32 {
     }
 }
 
-/// Run `sdvbot service <action>` for the checkout at `repo`; the process exit code.
+/// Run `bg3bot service <action>` for the checkout at `repo`; the process exit code.
 pub fn main(action: ServiceAction, repo: &Path) -> i32 {
     let action = action.name();
     if action == "install" {
         let text = match unit_text(repo) {
             Ok(t) => t,
             Err(e) => {
-                eprintln!("could not read systemd/sdvbot.service: {e}");
+                eprintln!("could not read systemd/bg3bot.service: {e}");
                 return 1;
             }
         };
@@ -90,7 +90,7 @@ pub fn main(action: ServiceAction, repo: &Path) -> i32 {
         println!("Installed {}/{UNIT}.service", dir.display());
         let code = run(&["systemctl".into(), "--user".into(), "daemon-reload".into()]);
         if code == 0 {
-            println!("Start it now and at every login with: sdvbot service enable");
+            println!("Start it now and at every login with: bg3bot service enable");
         }
         return code;
     }
@@ -102,7 +102,7 @@ pub fn main(action: ServiceAction, repo: &Path) -> i32 {
     if code == 0 {
         match action {
             "stop" => println!("The bot is stopped until you start it again or log in next time. The game keeps running."),
-            "disable" => println!("The bot is stopped and will not start at login. Start it again with: sdvbot service enable"),
+            "disable" => println!("The bot is stopped and will not start at login. Start it again with: bg3bot service enable"),
             "enable" => println!("The bot is started now and at every login."),
             _ => {}
         }
@@ -116,7 +116,7 @@ mod tests {
 
     #[test]
     fn systemctl_lines() {
-        assert_eq!(systemctl_args("enable").unwrap(), vec!["systemctl", "--user", "enable", "--now", "sdvbot"]);
+        assert_eq!(systemctl_args("enable").unwrap(), vec!["systemctl", "--user", "enable", "--now", "bg3bot"]);
         assert_eq!(systemctl_args("status").unwrap()[2], "status");
         assert!(systemctl_args("explode").is_none());
     }
@@ -124,7 +124,7 @@ mod tests {
     #[test]
     fn the_unit_names_the_checkout() {
         let text = unit_text(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
-        assert!(text.contains(&format!("{}/target/release/sdvbot", env!("CARGO_MANIFEST_DIR"))));
+        assert!(text.contains(&format!("{}/target/release/bg3bot", env!("CARGO_MANIFEST_DIR"))));
         assert!(!text.contains("@REPO@"));
     }
 }
