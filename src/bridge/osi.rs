@@ -35,6 +35,9 @@ fn f(args: &[Value], i: usize) -> f64 {
     args.get(i).and_then(Value::as_f64).unwrap_or(0.0)
 }
 
+/// The tag the player's own characters (the avatars) carry.
+const AVATAR_TAG: &str = "AVATAR_306b9b05-1057-4770-aa17-01af21acd650";
+
 /// What the bot sees of a character from afar.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sighting {
@@ -64,6 +67,31 @@ impl Bridge {
     /// The character the player controls (the host's), as a GUID.
     pub fn host_character(&self) -> Result<Option<String>, BridgeError> {
         Ok(self.query("GetHostCharacter", &[Value::Null])?.map(|a| s(&a, 0)).filter(|g| !g.is_empty()))
+    }
+
+    /// Whether a character is the player's own (the avatar made in character creation, not a companion).
+    pub fn is_avatar(&self, character: &str) -> Result<bool, BridgeError> {
+        Ok(self.query("IsTagged", &[json!(character), json!(AVATAR_TAG), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1))
+    }
+
+    /// The player's avatar: the character under control if it is the avatar, else the avatar found around it (the
+    /// game's host is whoever is under control, and a fight hands control to each party member in turn).
+    pub fn avatar(&self) -> Result<Option<String>, BridgeError> {
+        let Some(host) = self.host_character()? else { return Ok(None) };
+        if self.is_avatar(&host)? {
+            return Ok(Some(host));
+        }
+        let around = self.characters_around(&host, 2000.0)?;
+        for chunk in around.chunks(100) {
+            let asks: Vec<Value> = chunk.iter().map(|c| json!({ "query": "IsTagged", "args": [c, AVATAR_TAG, null] })).collect();
+            let answers = self.batch(&asks)?;
+            for (c, a) in chunk.iter().zip(&answers) {
+                if a.get("args").and_then(Value::as_array).and_then(|x| x.get(2)).and_then(Value::as_i64) == Some(1) {
+                    return Ok(Some(guid(c).to_string()));
+                }
+            }
+        }
+        Ok(Some(host))
     }
 
     /// Where an object is.
@@ -189,6 +217,11 @@ impl Bridge {
         self.call("Use", &[json!(character), json!(item), json!(0), json!(0), json!(event)])
     }
 
+    /// An item made from `template` in `character`'s own inventory, if any.
+    pub fn item_in_inventory(&self, template: &str, character: &str) -> Result<Option<String>, BridgeError> {
+        Ok(self.query("GetItemByTemplateInInventory", &[json!(template), json!(character), Value::Null])?.map(|a| s(&a, 2)).filter(|i| !i.is_empty()))
+    }
+
     /// Whether a character knows a spell (`Projectile_FireBolt` ...).
     pub fn has_spell(&self, character: &str, spell: &str) -> Result<bool, BridgeError> {
         Ok(self.query("HasSpell", &[json!(character), json!(spell), Value::Null])?.is_some_and(|a| n(&a, 2) != 0))
@@ -215,16 +248,15 @@ impl Bridge {
         Ok(self.query("FindValidPosition", &args)?.map(|a| [f(&a, 6), f(&a, 7), f(&a, 8)]))
     }
 
-    /// Places `character` at a position at once (only to free one stuck where the walk cannot reach).
-    pub fn teleport(&self, character: &str, to: Pos) -> Result<bool, BridgeError> {
-        self.call("TeleportToPosition", &[json!(character), json!(to[0]), json!(to[1]), json!(to[2]), json!(""), json!(0), json!(0), json!(0), json!(0), json!(1)])
-    }
-
-    /// Ends the active character's turn in combat (the game ends only the turn of the character under control: it
-    /// is taken under control first).
+    /// Ends the active character's turn in combat as a player does: taken under control, marked done, End Turn
+    /// pressed (Space).
     pub fn end_turn(&self, character: &str) -> Result<bool, BridgeError> {
         self.control(character)?;
-        self.call("EndTurn", &[json!(character)])
+        let ended = self.call("EndTurn", &[json!(character)])?;
+        // `EndTurn` marks the member done; the turn (shared by party members next to each other in the initiative)
+        // goes on until the player presses End Turn, as the HUD's key does.
+        self.input(&json!([{ "key": "space" }]))?;
+        Ok(ended)
     }
 
     /// A character's level.

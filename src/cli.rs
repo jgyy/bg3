@@ -78,8 +78,11 @@ pub enum Command {
     Service(ServiceAction),
 }
 
+/// The game's speed when none is given.
+const SPEED: f64 = 2.0;
+
 /// How the game is started and played.
-#[derive(clap::Args, Debug, Clone, Default)]
+#[derive(clap::Args, Debug, Clone)]
 pub struct RunArgs {
     /// never start or stop the game (attach to one started by hand)
     #[arg(long)]
@@ -93,12 +96,21 @@ pub struct RunArgs {
     /// run on the discrete GPU instead of the integrated one
     #[arg(long)]
     pub dgpu: bool,
-    /// how many times faster than normal the game's clock runs
-    #[arg(long, default_value_t = 1.0)]
+    /// how many times faster than normal the game runs (its clocks run faster; 1 is normal)
+    #[arg(long, default_value_t = SPEED)]
     pub speed: f64,
     /// stop after this many steps
     #[arg(long)]
     pub steps: Option<u64>,
+    /// start a new playthrough (the main menu's New Game) instead of going on from the latest save
+    #[arg(long)]
+    pub new_game: bool,
+}
+
+impl Default for RunArgs {
+    fn default() -> Self {
+        RunArgs { no_launch: false, game_dir: None, bridge: None, dgpu: false, speed: SPEED, steps: None, new_game: false }
+    }
 }
 
 impl RunArgs {
@@ -172,9 +184,20 @@ pub fn main(args: Vec<String>) -> i32 {
     match cli.command.unwrap_or(Command::Run(RunArgs::default())) {
         Command::Run(run) => {
             setup_logging(&state_dir, cli.verbose);
+            let _lock = match crate::host::lock::BotLock::take(&state_dir) {
+                Ok(Some(lock)) => lock,
+                Ok(None) => {
+                    eprintln!("another bot is already running (it holds {}): one at a time", state_dir.join("bot.lock").display());
+                    return 1;
+                }
+                Err(e) => {
+                    eprintln!("could not take the bot's lock in {}: {e}", state_dir.display());
+                    return 1;
+                }
+            };
             install_handlers();
             let _awake = awake::KeepAwake::start();
-            let opts = supervisor::Options { launcher: run.launcher(cli.port, state_dir), no_launch: run.no_launch, max_steps: run.steps, pace: Duration::from_millis(250) };
+            let opts = supervisor::Options { launcher: run.launcher(cli.port, state_dir), no_launch: run.no_launch, max_steps: run.steps, pace: Duration::from_millis(250), new_game: run.new_game };
             match Supervisor::new(opts).run() {
                 Ok(Step::Finished) => {
                     println!("The playthrough is complete: the credits rolled.");

@@ -1,45 +1,130 @@
-//! Walking the party across a level: in hops, together, and clear of chasms.
+//! Walking the party across a level as a player would: in short walks, together, and clear of chasms.
 //!
-//! A far target is approached one hop at a time (at most [`HOP`] metres): a single far order makes the engine put the
-//! character there at once, alone, and the party should meet what is on the way. Each hop's end is a spot where the
-//! character can stand (`FindValidPosition`), nearer the target, and not deep below both ends of the walk: that is
-//! the floor of a chasm, and a fall into one kills. When the straight line has no such spot (a chasm or a cliff in
-//! the way), turns off it are tried, then shorter hops. A chasm a party member fell into (`EnteredChasm`) is
-//! remembered, and no hop ends near it again. The companions walk along to spots around the host's.
+//! The engine walks a character to a spot up to about 56 m away; an order farther than that (60 m and more, as
+//! measured), or one whose path winds too far round, puts the character there at once, a teleport no player has. So no
+//! order sends anyone farther than [`MAX_ORDER`], a far target is approached one short hop of at most [`HOP`] metres at
+//! a time, and a walker seen moving faster than anyone runs is logged as an error and its hop's end never used again. Each hop ends at a spot
+//! where the character can stand (`FindValidPosition`), nearer the target, and not deep below both ends of the walk
+//! (the floor of a chasm: a fall there kills). When the straight line has no such spot, turns off it are tried, then
+//! shorter hops. A hop that stalls (the walker stops short, blocked) marks its end as a dead end for this target, so
+//! the next hop goes another way; when every way nearer is a dead end, a step sideways or back around the obstacle is
+//! taken, to a spot not stood on yet. The engine also moves a character at once to a spot it has no path to, so every
+//! hop goes along a straight line checked for ground to walk on all the way (no wall, gap or ledge across it). The next hop is ordered as soon as the last one arrives or stalls: no waiting.
+//! Far targets are walked along a way planned over the ground around the walker ([`super::path`]: A* over a grid of
+//! spots to stand on; a fine grid near the target, or when a coarse one leads nowhere), the farthest planned spot
+//! within a hop whose straight line stays on the planned grid's ground and is found walkable being the next hop's
+//! end; the step-by-step search above is what is left when no way is planned. A chasm a party member fell into
+//! (`EnteredChasm`) is remembered, and no hop ends near it again, nor near enemies the party fell to. The companions walk
+//! along to spots around the host's; one left farther behind walks back in hops of its own.
 
 use std::time::{Duration, Instant};
 
 use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
-use crate::log_info;
 use crate::logging::Logger;
 use crate::play::Player;
+use crate::{log_error, log_info};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.travel");
 
-/// How far one walking order goes.
-pub const HOP: f64 = 30.0;
-/// Turns off the straight line tried for a hop, in degrees, best first (around a chasm or a cliff).
-const TURNS: [f64; 7] = [0.0, 30.0, -30.0, 60.0, -60.0, 80.0, -80.0];
+/// How far one hop goes (short: the engine also moves a character at once when its path, not only the straight line,
+/// is too long, and a short hop rarely needs a long way round).
+pub const HOP: f64 = 20.0;
+/// The farthest a single order may send a character (the engine walks up to about 56 m; farther, it teleports).
+pub const MAX_ORDER: f64 = 30.0;
+/// Turns off the straight line tried for a hop nearer the target, in degrees, best first.
+const TURNS: [f64; 7] = [0.0, 25.0, -25.0, 50.0, -50.0, 75.0, -75.0];
+/// Turns tried for a step around an obstacle (sideways or back), in degrees.
+const AROUND: [f64; 7] = [100.0, -100.0, 130.0, -130.0, 160.0, -160.0, 180.0];
 /// How far below both ends of a walk a spot may be: deeper is the floor of a chasm.
 const DROP: f64 = 6.0;
 /// How far from a chasm a party member fell into no hop may end.
 const CHASM_BERTH: f64 = 12.0;
-/// How near a target must be for the engine's own path to it to be used when no hop is found.
-const NEAR_ENOUGH: f64 = 150.0;
+/// How wide a berth enemies too strong for the party are given (they see the party from about that far).
+const DANGER_BERTH: f64 = 25.0;
+/// How near a dead end (or a spot already stood on, for a step around) a hop may not end.
+const DEAD_END: f64 = 4.0;
+/// How long a walker may stand still before its walk counts as stalled.
+const STALL: Duration = Duration::from_millis(1800);
+/// How close to its end a walk counts as arrived.
+const ARRIVED: f64 = 2.0;
+/// How fast a walker may seem to go between two looks before it counts as moved at once (a run is about 5 m/s).
+const TOO_FAST: f64 = 12.0;
+/// A move farther than this between two looks is a level's change (a new map), not a teleport.
+const NEW_MAP: f64 = 400.0;
 /// How far a companion may be from the host before being called back.
 const STRAY: f64 = 25.0;
-/// How long the host may stand still while walking to a target before it is moved next to it.
-pub const STUCK: Duration = Duration::from_secs(180);
+/// How long the host may get no nearer its target before the ways tried are forgotten and tried afresh.
+pub const STUCK: Duration = Duration::from_secs(120);
+
+/// A walk under way.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Walk {
+    /// where it ends
+    to: Pos,
+    /// where the walker was last seen
+    last: Pos,
+    /// when the walker was last seen moving
+    moved: Instant,
+    /// when the walker was last looked at
+    looked: Instant,
+}
+
+/// How the walk under way goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Walking {
+    /// no walk was ordered
+    Idle,
+    /// the walker is on its way
+    Underway,
+    /// the walker got there
+    Arrived,
+    /// the walker stopped short (its end is now a dead end)
+    Stalled,
+}
+
+/// A way planned across the ground (see [`super::path`]).
+#[derive(Debug, Clone)]
+struct Plan {
+    /// the spots still to pass, in order
+    steps: Vec<Pos>,
+    /// when it was planned
+    made: Instant,
+}
+
+/// How long a planned way is followed before it is planned again (the ground near the walker is better known).
+const PLAN_AGE: Duration = Duration::from_secs(90);
+/// How near the target the fine grid plans the way (its square, centred between the walker and the target, holds
+/// both and the ground around).
+const FINE_NEAR: f64 = 70.0;
+/// How much nearer the target a coarse plan must lead to be followed (else the fine grid is tried).
+const PROGRESS: f64 = 5.0;
+/// How far from the target (height counted) a fine plan may end before the coarse grid is asked for a way round from
+/// farther off (out of a valley under the target, say).
+const FAR_END: f64 = 15.0;
 
 /// What the walking remembers.
 #[derive(Debug, Clone, Default)]
 pub struct Travel {
+    /// the way planned to the target, if any
+    plan: Option<Plan>,
     /// where party members fell into a chasm (kept across loads: the chasms stay where they are)
     pub chasms: Vec<Pos>,
-    /// where the host was last seen moving, and when
-    pub last_move: Option<(Pos, Instant)>,
+    /// the host's walk under way
+    walk: Option<Walk>,
+    /// the target the dead ends and the spots stood on are for
+    towards: String,
+    /// hop ends the host could not get to, on the way to the target
+    dead_ends: Vec<Pos>,
+    /// hop ends the host got to, on the way to the target
+    visited: Vec<Pos>,
+    /// the nearest the host got to the target, and when
+    pub nearest: Option<(f64, Instant)>,
+    /// where enemies too strong for the party stand (looked up when a way is planned)
+    danger: Vec<Pos>,
+    /// the ground the fine grid last found (hops and the companions' walks keep to it where it reaches)
+    ground: Option<super::path::Ground>,
 }
 
 impl Travel {
@@ -51,31 +136,157 @@ impl Travel {
         }
     }
 
-    /// Whether `p` is near a known chasm.
+    /// Whether `p` is near a known chasm, or near enemies too strong for the party.
     fn near_chasm(&self, p: Pos) -> bool {
-        self.chasms.iter().any(|c| flat_distance(*c, p) < CHASM_BERTH)
+        self.chasms.iter().any(|c| flat_distance(*c, p) < CHASM_BERTH) || self.danger.iter().any(|d| flat_distance(*d, p) < DANGER_BERTH)
+    }
+
+    /// Forgets the walk under way and the ways tried (a game loaded: the party stands elsewhere).
+    pub fn loaded(&mut self) {
+        self.walk = None;
+        self.forget_ways();
+    }
+
+    /// Forgets the ways tried (a new target, or a fresh try).
+    pub fn forget_ways(&mut self) {
+        self.dead_ends.clear();
+        self.visited.clear();
+        self.nearest = None;
+        self.plan = None;
+        self.ground = None;
     }
 }
 
-/// A spot to walk to on the way from `from` to `to`: where `who` can stand, nearer the target, not down a chasm;
-/// None when there is none around.
-fn next_spot(player: &Player, who: &str, from: Pos, to: Pos) -> Result<Option<Pos>, BridgeError> {
+/// How the host's walk goes (a stalled walk's end becomes a dead end).
+pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
+    let Some(mut w) = player.travel.walk else { return Ok(Walking::Idle) };
+    let Some(at) = player.bridge.position(who)? else { return Ok(Walking::Idle) };
+    let step = flat_distance(at, w.last);
+    // (Height counts: the engine may put a walker on a floor far below, as well as far off.)
+    let jump = distance3(at, w.last);
+    let speed = jump / w.looked.elapsed().as_secs_f64().max(0.05);
+    w.looked = Instant::now();
+    if speed > TOO_FAST * player.speed.max(1.0) && jump > 3.0 && jump < NEW_MAP {
+        // The engine moved the walker at once (a path too long for it to walk): no hop may end here again.
+        log_error!(LOG, "{who} moved {step:.0} m at {speed:.0} m/s: the engine moved it at once, not walking; {:?} is a dead end", w.to);
+        player.travel.dead_ends.push(w.to);
+    }
+    if flat_distance(at, w.to) <= ARRIVED {
+        player.travel.walk = None;
+        return Ok(Walking::Arrived);
+    }
+    if step > 0.3 {
+        w.last = at;
+        w.moved = Instant::now();
+        player.travel.walk = Some(w);
+        return Ok(Walking::Underway);
+    }
+    player.travel.walk = Some(w);
+    if w.moved.elapsed() < STALL {
+        return Ok(Walking::Underway);
+    }
+    player.travel.walk = None;
+    player.travel.dead_ends.push(w.to);
+    Ok(Walking::Stalled)
+}
+
+/// How far apart the line of a hop is sampled for ground to walk on.
+const SAMPLE: f64 = 2.0;
+/// The heights around the walk's at which each sample of a hop's line must answer somewhere (ground at the walk's
+/// height or a little above it).
+const ON_GROUND: [f64; 3] = [0.0, 2.0, 4.0];
+/// The heights below the walk's at which each sample must not answer somewhere (rock under the ground: a column that
+/// answers all the way down is a thin floor over a deep one, or open air).
+const UNDER_GROUND: [f64; 4] = [-3.0, -6.0, -9.0, -12.0];
+/// How many samples in a row a hop's line may cross that answer all the way down (a bridge or stairs of a few metres).
+const MAX_SOFT: usize = 3;
+
+/// Whether the straight line from `from` to `to` can be walked: every [`SAMPLE`] metres there is ground under the line
+/// near the walk's height. `FindValidPosition` answers from a little below a floor upwards (over a void, a cliff face
+/// or a building's inside, at no height), so a sample must answer at or a little above the walk's height and not
+/// answer somewhere below it (else it is open air over a floor far down, where the engine would put the walker at
+/// once). The engine moves a character at once to a spot it cannot walk to; a hop is ordered only along a line found
+/// walkable.
+fn clear_line(player: &Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
+    let d = flat_distance(from, to);
+    let n = (d / SAMPLE).ceil().max(1.0) as usize;
+    let looks: Vec<f64> = ON_GROUND.iter().chain(UNDER_GROUND.iter()).copied().collect();
+    let mut asks = Vec::new();
+    for i in 1..=n {
+        let t = i as f64 / n as f64;
+        let (x, z) = (from[0] + (to[0] - from[0]) * t, from[2] + (to[2] - from[2]) * t);
+        let y = from[1] + (to[1] - from[1]) * t;
+        for dy in &looks {
+            asks.push(serde_json::json!({ "query": "FindValidPosition", "args": [x, y + dy, z, 1.0, who, 0, null, null, null] }));
+        }
+    }
+    let answers = player.bridge.batch(&asks)?;
+    let answered = |k: usize| answers.get(k).and_then(|a| a.get("ok")).and_then(serde_json::Value::as_bool) == Some(true);
+    let k = looks.len();
+    // A sample answering all the way down is a thin floor over a deep one, or open air: a few in a row are crossed (a
+    // bridge, stairs), more are not, and the line never ends on one.
+    let mut soft_run = 0;
+    for i in 0..n {
+        if !(0..ON_GROUND.len()).any(|h| answered(i * k + h)) {
+            return Ok(false);
+        }
+        if (ON_GROUND.len()..k).any(|h| !answered(i * k + h)) {
+            soft_run = 0;
+        } else {
+            soft_run += 1;
+            if soft_run > MAX_SOFT || i + 1 == n {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// Whether `who` can walk the straight line from `from` to `to`: on the fine grid's ground where the grid reaches, and
+/// found walkable ([`clear_line`]).
+fn walkable(player: &Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
+    if player.travel.ground.as_ref().and_then(|g| g.clear(from, to)) == Some(false) {
+        return Ok(false);
+    }
+    clear_line(player, who, from, to)
+}
+
+/// A spot to walk to on the way from `from` to `to`: where `who` can stand, at most a hop away, not down a chasm and,
+/// with `ways` (the host's walk), not a dead end; nearer the target if any is, else (with `ways`) a step around.
+fn next_spot(player: &Player, who: &str, from: Pos, to: Pos, ways: bool) -> Result<Option<Pos>, BridgeError> {
+    let t = &player.travel;
     let d = flat_distance(from, to);
     let floor = from[1].min(to[1]) - DROP;
-    let safe = |p: &Pos| p[1] >= floor && !player.travel.near_chasm(*p);
+    let near = |list: &[Pos], p: &Pos| list.iter().any(|e| flat_distance(*e, *p) < DEAD_END);
+    let free = |p: &Pos| p[1] >= floor && !t.near_chasm(*p) && !(ways && near(&t.dead_ends, p)) && flat_distance(from, *p) <= MAX_ORDER;
     if d <= HOP {
-        if let Some(p) = player.bridge.valid_position(to, 4.0, who)?.filter(safe) {
-            return Ok(Some(p));
+        if let Some(p) = player.bridge.valid_position(to, 4.0, who)?.filter(free) {
+            if walkable(player, who, from, p)? {
+                return Ok(Some(p));
+            }
         }
     }
     let heading = (to[2] - from[2]).atan2(to[0] - from[0]);
+    let guess = |length: f64, turn: f64| {
+        let a = heading + turn.to_radians();
+        [from[0] + length * a.cos(), from[1] + (to[1] - from[1]) * length / d.max(1.0), from[2] + length * a.sin()]
+    };
     for length in [HOP, HOP / 2.0, HOP / 4.0] {
         let length = length.min(d);
         for turn in TURNS {
-            let a = heading + turn.to_radians();
-            let guess = [from[0] + length * a.cos(), from[1] + (to[1] - from[1]) * length / d.max(1.0), from[2] + length * a.sin()];
-            let Some(p) = player.bridge.valid_position(guess, 5.0, who)? else { continue };
-            if safe(&p) && flat_distance(p, to) < d - 1.0 {
+            let Some(p) = player.bridge.valid_position(guess(length, turn), 5.0, who)? else { continue };
+            if free(&p) && flat_distance(p, to) < d - 1.0 && walkable(player, who, from, p)? {
+                return Ok(Some(p));
+            }
+        }
+    }
+    if !ways {
+        return Ok(None);
+    }
+    for length in [HOP / 2.0, HOP] {
+        for turn in AROUND {
+            let Some(p) = player.bridge.valid_position(guess(length, turn), 5.0, who)? else { continue };
+            if free(&p) && !near(&t.visited, &p) && walkable(player, who, from, p)? {
                 return Ok(Some(p));
             }
         }
@@ -83,21 +294,157 @@ fn next_spot(player: &Player, who: &str, from: Pos, to: Pos) -> Result<Option<Po
     Ok(None)
 }
 
-/// Walks `who` one hop towards `target`, the companions along; whether a hop was found.
-pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<bool, BridgeError> {
+/// Whether `who` can walk straight up to `target` (to a step short of it: the target itself may stand on no ground,
+/// an item on a table, a character on a ledge): an order that makes the engine walk there is safe.
+pub fn reachable(player: &Player, who: &str, target: &str) -> Result<bool, BridgeError> {
     let (Some(from), Some(to)) = (player.bridge.position(who)?, player.bridge.position(target)?) else { return Ok(false) };
     let d = flat_distance(from, to);
-    let Some(at) = next_spot(player, who, from, to)? else {
-        if d < NEAR_ENOUGH {
-            // No spot found on the way: the engine's own path to the target (it walks around what is in the way).
-            log_info!(LOG, "{name}: no spot on the way: walking straight to {target} ({d:.0} m to go)");
-            return player.bridge.move_to_object(who, target, "Run", "bg3bot_walk");
+    if d <= 1.5 {
+        return Ok(true);
+    }
+    let k = (d - 1.5) / d;
+    let short = [from[0] + (to[0] - from[0]) * k, to[1], from[2] + (to[2] - from[2]) * k];
+    walkable(player, who, from, short)
+}
+
+/// Walks `who` (a companion) a hop towards `to`; whether it walks.
+fn step_towards(player: &mut Player, who: &str, to: Pos) -> Result<bool, BridgeError> {
+    let Some(from) = player.bridge.position(who)? else { return Ok(false) };
+    if flat_distance(from, to) <= MAX_ORDER - 2.0 && walkable(player, who, from, to)? {
+        return player.bridge.move_to(who, to, "Run", "bg3bot_follow");
+    }
+    match next_spot(player, who, from, to, false)? {
+        Some(at) => player.bridge.move_to(who, at, "Run", "bg3bot_follow"),
+        None => Ok(false),
+    }
+}
+
+/// The distance between two positions, height counted.
+fn distance3(a: Pos, b: Pos) -> f64 {
+    (flat_distance(a, b).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+}
+
+/// Plans the way from `from` to `to`: over the coarse grid for a far target, over the fine grid (centred between the
+/// walker and the target) for a near one or when the coarse way leads no nearer.
+fn plan(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<(), BridgeError> {
+    // Enemies too strong for the party: where they stand now (the dead are no danger; the far ones no matter).
+    let mut danger = Vec::new();
+    for name in player.story.hunt.too_strong.clone() {
+        if player.bridge.is("IsDead", &name)? {
+            continue;
         }
-        log_info!(LOG, "{name}: no safe spot towards {target} ({d:.0} m to go)");
+        if let Some(at) = player.bridge.position(&name)?.filter(|at| flat_distance(*at, from) < 300.0) {
+            danger.push(at);
+        }
+    }
+    // (The walker's own spot is never ruled out: it must be able to walk away.)
+    player.travel.danger = danger.into_iter().filter(|d| flat_distance(*d, from) > DANGER_BERTH).collect();
+    let d = flat_distance(from, to);
+    let (mut steps, mut fine) = plan_with(player, who, from, to)?;
+    let end = |s: &Option<Vec<Pos>>| s.as_ref().and_then(|s| s.last()).map_or(f64::MAX, |e| distance3(*e, to));
+    let gain = |s: &Option<Vec<Pos>>| d - s.as_ref().and_then(|s| s.last()).map_or(d, |e| flat_distance(*e, to));
+    let blocked = if d <= FINE_NEAR { end(&steps) > FAR_END } else { gain(&steps) < PROGRESS };
+    if !player.travel.danger.is_empty() && blocked {
+        // The only way on passes enemies the party fell to: it is taken all the same (the story goes on no other way).
+        log_info!(LOG, "{who}: no way round the enemies too strong for the party: going past them");
+        player.travel.danger.clear();
+        (steps, fine) = plan_with(player, who, from, to)?;
+    }
+    if fine.is_some() {
+        log_info!(LOG, "{who}: planned a way of {} spots ({:.0} m short of the target)", steps.as_ref().map_or(0, Vec::len), end(&steps).min(9999.0));
+        player.travel.ground = fine;
+    }
+    player.travel.plan = steps.map(|steps| Plan { steps, made: Instant::now() });
+    Ok(())
+}
+
+/// Plans the way from `from` to `to` keeping clear of what the walking knows to avoid: the planned spots, and the fine
+/// grid's ground when the fine grid was surveyed.
+fn plan_with(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<(Option<Vec<Pos>>, Option<super::path::Ground>), BridgeError> {
+    let d = flat_distance(from, to);
+    let (steps, fine) = {
+        let t = &player.travel;
+        let bad = |p: Pos| t.near_chasm(p) || t.dead_ends.iter().any(|e| flat_distance(*e, p) < DEAD_END);
+        let mut steps = None;
+        if d > FINE_NEAR {
+            let ground = super::path::survey(&player.bridge, who, super::path::COARSE, from, from, to[1], &bad)?;
+            steps = super::path::way(&ground, to).filter(|s| s.last().is_some_and(|end| flat_distance(*end, to) < d - PROGRESS));
+        }
+        let mut fine = None;
+        if steps.is_none() {
+            let centre = if d <= FINE_NEAR { [(from[0] + to[0]) / 2.0, from[1], (from[2] + to[2]) / 2.0] } else { from };
+            let ground = super::path::survey(&player.bridge, who, super::path::FINE, centre, from, to[1], &bad)?;
+            steps = super::path::way(&ground, to);
+            fine = Some(ground);
+            let end = |s: &Option<Vec<Pos>>| s.as_ref().and_then(|s| s.last()).map_or(f64::MAX, |e| distance3(*e, to));
+            if d <= FINE_NEAR && end(&steps) > FAR_END {
+                // The fine square holds no way there: the coarse one, wider, may hold one round.
+                let ground = super::path::survey(&player.bridge, who, super::path::COARSE, from, from, to[1], &bad)?;
+                let wide = super::path::way(&ground, to);
+                if end(&wide) < end(&steps) - PROGRESS {
+                    log_info!(LOG, "{who}: the fine grid holds no way there; the coarse grid's leads nearer");
+                    steps = wide;
+                }
+            }
+        }
+        (steps, fine)
+    };
+    Ok((steps, fine))
+}
+
+/// The next spot on the way planned to `to` (planned afresh when there is none, it ran out or grew old): the farthest
+/// planned spot within a hop that the walker can walk straight to; None when no way is planned or none is walkable
+/// (then the planned way is dropped, its first spot a dead end).
+fn follow_plan(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Option<Pos>, BridgeError> {
+    if player.travel.plan.as_ref().is_none_or(|p| p.steps.is_empty() || p.made.elapsed() > PLAN_AGE) {
+        plan(player, who, from, to)?;
+    }
+    let Some(steps) = player.travel.plan.as_ref().map(|p| p.steps.clone()) else { return Ok(None) };
+    let within: Vec<usize> = (0..steps.len()).filter(|&i| flat_distance(from, steps[i]) <= HOP).collect();
+    for &i in within.iter().rev() {
+        if walkable(player, who, from, steps[i])? {
+            if let Some(plan) = player.travel.plan.as_mut() {
+                plan.steps.drain(..=i);
+            }
+            return Ok(Some(steps[i]));
+        }
+    }
+    if let Some(first) = steps.first() {
+        player.travel.dead_ends.push(*first);
+    }
+    player.travel.plan = None;
+    Ok(None)
+}
+
+/// Walks `who` (the host) one hop towards `target`, the companions along; whether a hop was found.
+pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<bool, BridgeError> {
+    let (Some(from), Some(to)) = (player.bridge.position(who)?, player.bridge.position(target)?) else { return Ok(false) };
+    if player.travel.towards != target {
+        player.travel.towards = target.to_string();
+        player.travel.forget_ways();
+    }
+    let d = flat_distance(from, to);
+    match player.travel.nearest {
+        Some((best, _)) if d >= best - 1.0 => {}
+        _ => player.travel.nearest = Some((d, Instant::now())),
+    }
+    let direct = if d <= HOP { next_spot(player, who, from, to, true)? } else { None };
+    let planned = match direct {
+        Some(p) => Some(p),
+        None => follow_plan(player, who, from, to)?,
+    };
+    let at = match planned {
+        Some(p) => Some(p),
+        None => next_spot(player, who, from, to, true)?,
+    };
+    let Some(at) = at else {
+        log_info!(LOG, "{name}: no way on towards {target} from here ({d:.0} m to go)");
         return Ok(false);
     };
     log_info!(LOG, "{name}: walking towards {target} ({d:.0} m to go)");
     player.bridge.move_to(who, at, "Run", "bg3bot_walk")?;
+    player.travel.walk = Some(Walk { to: at, last: from, moved: Instant::now(), looked: Instant::now() });
+    player.travel.visited.push(at);
     let floor = at[1] - DROP;
     let mut slot = 0.0;
     for member in super::party(player)? {
@@ -107,26 +454,20 @@ pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<b
         slot += 1.0;
         let around = [at[0] + 1.8 * (slot * 2.1_f64).cos(), at[1], at[2] + 1.8 * (slot * 2.1_f64).sin()];
         let spot = player.bridge.valid_position(around, 4.0, &member)?.filter(|p| p[1] >= floor && !player.travel.near_chasm(*p)).unwrap_or(at);
-        player.bridge.move_to(&member, spot, "Run", "bg3bot_follow")?;
+        step_towards(player, &member, spot)?;
     }
     Ok(true)
 }
 
-/// Whether the host stood still for longer than [`STUCK`] (and notes where it is now).
-pub fn stuck(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
-    let Some(pos) = player.bridge.position(host)? else { return Ok(false) };
-    match player.travel.last_move {
-        Some((p, t)) if flat_distance(p, pos) < 1.0 => Ok(t.elapsed() > STUCK),
-        _ => {
-            player.travel.last_move = Some((pos, Instant::now()));
-            Ok(false)
-        }
-    }
+/// Whether the host got no nearer its target for longer than [`STUCK`].
+pub fn stuck(player: &Player) -> bool {
+    player.travel.nearest.is_some_and(|(_, t)| t.elapsed() > STUCK)
 }
 
-/// Calls back companions that strayed (a recruited companion stays where they were met until told to come along);
-/// whether any was called.
+/// Calls back companions that strayed (a recruited companion stays where they were met until told to come along),
+/// each a hop at a time; whether any was called.
 pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
+    let Some(at) = player.bridge.position(host)? else { return Ok(false) };
     let mut called = false;
     for member in super::party(player)? {
         if same(&member, host) || player.bridge.is("IsInCombat", &member)? {
@@ -134,11 +475,16 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
         }
         if player.bridge.distance(&member, host)?.is_some_and(|d| d > STRAY) {
             log_info!(LOG, "calling {member} back to the party");
-            player.bridge.move_to_object(&member, host, "Run", "bg3bot_regroup")?;
-            called = true;
+            called |= step_towards(player, &member, at)?;
         }
     }
     Ok(called)
+}
+
+/// Brings `who` (a party member out of a fight) a hop nearer `ally` (one in it).
+pub fn join(player: &mut Player, who: &str, ally: &str) -> Result<bool, BridgeError> {
+    let Some(at) = player.bridge.position(ally)? else { return Ok(false) };
+    step_towards(player, who, at)
 }
 
 #[cfg(test)]
@@ -154,4 +500,7 @@ mod tests {
         assert!(t.near_chasm([-40.0, 30.0, 500.0]));
         assert!(!t.near_chasm([-3.9, 33.5, 475.6]));
     }
+
+    /// No order goes as far as the engine teleports.
+    const _: () = assert!(HOP < MAX_ORDER && MAX_ORDER < 56.0);
 }

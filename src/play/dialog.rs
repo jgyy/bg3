@@ -42,9 +42,39 @@ pub fn answers(screen: &Screen) -> Vec<Answer> {
 }
 
 /// Answers that would send a companion away, or start a fight: never picked while another answer is offered.
-const NEVER: &[&str] = &["journey separately", "part ways", "without you", "go alone", "leave the party", "[attack]", "you should leave", "get lost"];
+const NEVER: &[&str] = &[
+    "journey separately",
+    "part ways",
+    "without you",
+    "go alone",
+    "leave the party",
+    "wait for me in camp",
+    "remain in the camp",
+    "stay in camp",
+    "rather than on the road",
+    "travel together again later",
+    "change my class",
+    "hireling",
+    "[attack]",
+    "you should leave",
+    "get lost",
+];
 /// The ways out of a conversation that needs nothing from the bot, best first.
-const WAYS_OUT: &[&str] = &["leave.", "turn to other matters", "changed my mind", "another time", "(end conversation)", "let's go", "never mind"];
+const WAYS_OUT: &[&str] = &[
+    "leave.",
+    "turn to other matters",
+    "changed my mind",
+    "another time",
+    "(end conversation)",
+    "not getting involved",
+    "none of my business",
+    "not my concern",
+    "on my way",
+    "walk away",
+    "keep moving",
+    "let's go",
+    "never mind",
+];
 
 /// Whether a dialog is a companion's idle chat (`ShadowHeart_InParty`, a camp chat): nothing there moves the story.
 pub fn idle_chat(dialog: &str) -> bool {
@@ -116,7 +146,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     let (prefer, avoid) = player.story.dialog_wishes(&player.state);
     // A conversation the walkthrough wants nothing from (an idle chat, a stranger's door on the way) is left when it
     // can be: the first answer may open a door on a fight the party is not ready for.
-    let pick = if chatting || prefer.is_empty() { way_out(&offered) } else { None };
+    // An answer the walkthrough wishes for comes first, even in an idle chat (a companion left in camp asked along).
+    let wished = choose(&offered, &prefer, &avoid).filter(|&i| prefer.iter().any(|p| offered[i].text.to_lowercase().contains(&p.to_lowercase())));
+    let pick = wished.or_else(|| if chatting || prefer.is_empty() { way_out(&offered) } else { None });
     let Some(i) = pick.or_else(|| choose(&offered, &prefer, &avoid)) else { return Ok(Step::Waited("no answer to pick".into())) };
     let pick = &offered[i];
     if player.story.last_answer.as_ref().is_some_and(|(id, t)| *id == pick.id && t.elapsed() < Duration::from_secs(2)) {
@@ -146,6 +178,7 @@ mod tests {
         assert_eq!(way_out(&a), Some(2));
         assert_eq!(choose(&a[..2], &[], &[]), Some(0));
         assert_eq!(choose(&offered(&["1. We should journey separately for now.", "2. Tell me more."]), &[], &[]), Some(1));
+        assert_eq!(way_out(&offered(&["1. I won't let you hurt this woman.", "2. I'm not getting involved.", "3. Tell the truth."])), Some(1));
     }
 
     #[test]

@@ -38,6 +38,8 @@ pub enum Done {
     Flag(&'static str),
     /// the host is at least this level
     Level(i64),
+    /// the named objective was given up (nothing more to gain from it)
+    GivenUp(&'static str),
 }
 
 /// One objective.
@@ -60,10 +62,10 @@ pub struct Objective {
 }
 
 /// Answers that bring a companion along.
-const RECRUIT: &[&str] = &["join", "come with", "travel with", "together", "with me", "come along", "we could use", "need all the help"];
+const RECRUIT: &[&str] = &["join", "come with", "travel with", "together", "with me", "come along", "we could use", "need all the help", "stay with me", "rejoin"];
 
 /// Answers that pull Gale out of the portal and bring him along.
-const GALE_ANSWERS: &[&str] = &["pull", "grab", "help", "join", "come with", "travel with", "together", "with me"];
+const GALE_ANSWERS: &[&str] = &["pull", "grab", "help", "join", "come with", "travel with", "together", "with me", "stay with me", "rejoin"];
 
 /// Shadowheart.
 pub const SHADOWHEART: &str = "S_Player_ShadowHeart_3ed74f06-3c60-42dc-83f6-f034cb47c679";
@@ -73,6 +75,8 @@ pub const LAEZEL: &str = "S_Player_Laezel_58a69333-40bf-8358-1d17-fff240d7fb12";
 pub const LAEZEL_CAGE: &str = "S_CHA_CageBottom_S_LT_PLT_CHA_CageBottom_106fde0f-c09d-8920-3204-dc169a0ef008";
 /// Gale.
 pub const GALE: &str = "S_Player_Gale_ad9af97d-75da-406a-ae13-7071c563f604";
+/// Isobel, the cleric whose light shelters the Last Light Inn from the shadow curse.
+pub const ISOBEL: &str = "S_GLO_Isobel_263bfbfc-6160-46f4-a9e1-1089cdb5c211";
 
 /// The main line, in order.
 pub const MAIN_LINE: &[Objective] = &[
@@ -122,7 +126,7 @@ pub const MAIN_LINE: &[Objective] = &[
         in_combat: false,
     },
     // The Mountain Pass warns a party below level 5 ("bitterly difficult"): experience first.
-    Objective { name: "gain experience", level: "WLD_Main_A", goal: Goal::Hunt, done: Done::Level(4), prefer: &[], avoid: &[], in_combat: false },
+    Objective { name: "gain experience", level: "WLD_Main_A", goal: Goal::Hunt, done: Done::Level(5), prefer: &[], avoid: &[], in_combat: false },
     // GLO_LevelSwap_PostEA.txt: the plains' teleporter to the Mountain Pass (CRE_Main_A).
     Objective {
         name: "take the road to the Mountain Pass",
@@ -133,6 +137,9 @@ pub const MAIN_LINE: &[Objective] = &[
         avoid: &[],
         in_combat: false,
     },
+    // The Mountain Pass: its undead (a ghast and giant skeletons of level 6) guard the trail down to Act 2: experience
+    // first, from what the pass has that the party can take on (given up when nothing is left).
+    Objective { name: "gain experience in the Mountain Pass", level: "CRE_Main_A", goal: Goal::Hunt, done: Done::Level(5), prefer: &[], avoid: &[], in_combat: false },
     // The Mountain Pass's way down into the Shadow-Cursed Lands (SCL_Main_A): Act 2.
     Objective {
         name: "go down to the Shadow-Cursed Lands",
@@ -143,6 +150,9 @@ pub const MAIN_LINE: &[Objective] = &[
         avoid: &[],
         in_combat: false,
     },
+    // Act 2 (SCL_Main_A): the shadow-cursed lands; the Last Light Inn (Act2_HAV_*.txt), where Isobel's light keeps the
+    // curse off, is where the Harpers are and the act's quests start.
+    Objective { name: "reach the Last Light Inn", level: "SCL_Main_A", goal: Goal::Reach(ISOBEL, 20.0), done: Done::Near(ISOBEL, 25.0), prefer: &[], avoid: &[], in_combat: false },
 ];
 
 #[cfg(test)]

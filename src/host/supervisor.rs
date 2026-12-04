@@ -48,6 +48,8 @@ pub struct Options {
     pub max_steps: Option<u64>,
     /// pause between steps
     pub pace: Duration,
+    /// start a new playthrough instead of going on from the latest save
+    pub new_game: bool,
 }
 
 /// The supervisor.
@@ -64,6 +66,8 @@ pub struct Supervisor {
     frames: Option<(i64, Instant)>,
     /// the frame count and time at the start of the current frame-rate window
     fps_window: Option<(i64, Instant)>,
+    /// whether the running game was told its speed
+    speed_set: bool,
 }
 
 /// The file holding the graphics ladder's step.
@@ -80,14 +84,34 @@ impl Supervisor {
     /// A supervisor with these options.
     pub fn new(opts: Options) -> Self {
         let bridge = Bridge::new(opts.launcher.port);
-        Supervisor { player: Player::new(bridge, Some(opts.launcher.state_dir.clone())), opts, gate: Gate::default(), muter: Muter::new(), frames: None, fps_window: None }
+        let mut player = Player::new(bridge, Some(opts.launcher.state_dir.clone()));
+        player.new_game = opts.new_game;
+        player.speed = opts.launcher.speed;
+        Supervisor { player, opts, gate: Gate::default(), muter: Muter::new(), frames: None, fps_window: None, speed_set: false }
+    }
+
+    /// Tells a newly answering bridge how fast the game runs (all its clocks: the wall clock paces it).
+    fn set_speed(&mut self) {
+        if self.speed_set {
+            return;
+        }
+        let speed = self.opts.launcher.speed;
+        match self.player.bridge.configure(&serde_json::json!({ "clocks": [0, 1, 4, 5, 6, 7], "speed": speed })) {
+            Ok(()) => {
+                log_info!(LOG, "the game runs at {speed}x");
+                self.speed_set = true;
+            }
+            Err(e) => log_warning!(LOG, "could not set the game's speed: {e}"),
+        }
     }
 
     /// Starts the game unless one runs, then waits for the bridge.
     fn ensure_game(&mut self) -> Result<bool, Interrupted> {
         if self.player.bridge.ping().is_ok() {
+            self.set_speed();
             return Ok(true);
         }
+        self.speed_set = false;
         if launch::close_crash_reporter() {
             log_warning!(LOG, "the game crashed: closing its crash reporter and starting it again");
             launch::stop_game(Duration::from_secs(20));

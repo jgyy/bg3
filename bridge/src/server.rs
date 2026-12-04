@@ -142,6 +142,7 @@ fn route(req: &Request) -> Result<Value, Failure> {
             "functions": osiris::functions().len(),
             "tick_ms": osiris::since_tick().map(|d| d.as_millis() as u64),
             "speed": speed::get(),
+            "fast_clocks": speed::fast_clocks(),
             "clocks": speed::clocks_used(),
         })),
         ("GET", "/functions") => Ok(serde_json::to_value(osiris::functions()).unwrap_or(Value::Null)),
@@ -182,6 +183,9 @@ fn route(req: &Request) -> Result<Value, Failure> {
         ("POST", "/configure") => {
             let c: Configure = body(req)?;
             sdl::configure(c.keep_focus, c.exclusive);
+            if let Some(ids) = c.clocks {
+                speed::set_clocks(&ids);
+            }
             if let Some(s) = c.speed {
                 speed::set(s);
             }
@@ -215,6 +219,8 @@ struct Configure {
     exclusive: Option<bool>,
     /// the game's speed
     speed: Option<f64>,
+    /// the clocks that run fast (by id)
+    clocks: Option<Vec<u32>>,
 }
 
 /// One Osiris call, query or event from the bot.

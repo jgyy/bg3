@@ -44,6 +44,10 @@ pub struct GameState {
     pub short_rest: BTreeSet<String>,
     /// a long rest started and has not finished
     pub resting: bool,
+    /// how many long rests ended (finished, called off, or failed to start)
+    pub rests_ended: i64,
+    /// the sequence number of each character's last spell or attack cast or refused (GUIDs): an action done
+    pub casts: BTreeMap<String, i64>,
 }
 
 impl GameState {
@@ -127,8 +131,14 @@ impl GameState {
                     self.short_rest.remove(guid(e.s(0)));
                 }
             }
+            "CastedSpell" | "CastSpellFailed" => {
+                self.casts.insert(guid(e.s(0)).to_string(), e.seq);
+            }
             "LongRestStarted" => self.resting = true,
-            "LongRestFinished" | "LongRestCancelled" | "LongRestStartFailed" => self.resting = false,
+            "LongRestFinished" | "LongRestCancelled" | "LongRestStartFailed" => {
+                self.resting = false;
+                self.rests_ended += 1;
+            }
             "CreditsEnded" => self.credits = true,
             "MovieStarted" => self.movie = true,
             "MovieFinished" | "MoviePlaylistFinished" => self.movie = false,

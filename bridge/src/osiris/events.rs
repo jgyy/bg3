@@ -29,6 +29,9 @@ static LOG: Mutex<(VecDeque<Event>, u64)> = Mutex::new((VecDeque::new(), 0));
 
 /// Keeps an event from the engine.
 pub fn push(name: String, args: Vec<Value>) {
+    if NOISE.contains(&name.as_str()) {
+        return;
+    }
     let ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or_default();
     if let Ok(mut log) = LOG.lock() {
         log.1 += 1;
@@ -39,6 +42,9 @@ pub fn push(name: String, args: Vec<Value>) {
         }
     }
 }
+
+/// Events not kept: an aura retried every frame floods the log with them (hundreds a second), and the bot needs none.
+const NOISE: [&str; 2] = ["StatusAttempt", "StatusAttemptFailed"];
 
 /// Keeps a note of the bridge's own (named `bg3bot:NAME`).
 pub fn push_bridge(name: &str, args: Vec<Value>) {

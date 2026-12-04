@@ -47,10 +47,28 @@ pub struct Context {
     pub saves_back: i64,
     /// whether the bot just asked for something the game asks to confirm (a journey, a rest)
     pub confirm: bool,
+    /// whether a new playthrough is wanted (to the main menu, then New Game)
+    pub new_game: bool,
+    /// whether a save is to be loaded (by the pause menu's Load)
+    pub reload: bool,
+    /// why the last act on a screen was done, when it was done a moment ago
+    pub just_did: Option<&'static str>,
 }
+
+/// Why the camp's supplies are chosen (the act after it starts the rest).
+const CHOOSE_SUPPLIES: &str = "choosing the camp supplies";
 
 /// Buttons of pop-ups the bot is willing to press, best first.
 const POPUP_ANSWERS: [&str; 10] = ["Don't Reset", "Continue", "OK", "Ok", "Accept", "Confirm", "Yes", "Close", "Got it", "Skip"];
+
+impl Act {
+    /// Why it is done.
+    pub fn why(&self) -> &'static str {
+        match self {
+            Act::Click { why, .. } | Act::Select { why, .. } | Act::Key { why, .. } | Act::Wait { why } => why,
+        }
+    }
+}
 
 /// The click on `node`, if it is a button the bot can press.
 fn click(node: Option<&Node>, why: &'static str) -> Option<Act> {
@@ -79,13 +97,40 @@ pub fn decide(screen: &Screen, context: &Context) -> Option<Act> {
         }
         return click(screen.button("LoadSaveBtn"), "loading the save").or(Some(Act::Wait { why: "the saves are listed" }));
     }
+    if let Some(w) = screen.widget("MakeCamp") {
+        // The long rest's supplies: chosen by the game (Auto-Select), then the rest started (a partial one when the
+        // supplies fall short).
+        let short = w.texts().iter().any(|t| t.split_once('/').is_some_and(|(a, b)| a.trim().parse::<u32>().ok() < b.trim().parse::<u32>().ok()));
+        if short && context.just_did != Some(CHOOSE_SUPPLIES) {
+            if let Some(act) = click(screen.button("AutoSelectBtn"), CHOOSE_SUPPLIES) {
+                return Some(act);
+            }
+        }
+        return click(screen.button("StartRestBtn"), "starting the long rest").or(Some(Act::Wait { why: "the camp is set up" }));
+    }
+    if screen.has_widget("ReactionDecisionPopup") {
+        // A reaction the game asks about (the fight waits on it): declined, the fight goes on.
+        return click(screen.button("DoNotReactButton"), "declining a reaction").or(Some(Act::Wait { why: "a reaction is asked" }));
+    }
+    if screen.has_widget("SplashScreen") {
+        return Some(Act::Key { key: "space", why: "passing the splash screen (press any key)" });
+    }
     if screen.has_widget("GameOptions") {
         return click(screen.button("CloseButtonBottom").or_else(|| screen.button_with_text("Back")), "leaving the options");
     }
     if screen.has_widget("GameMenu") {
+        if context.new_game {
+            return click(screen.button("MainMenuButton"), "leaving for the main menu (a new playthrough)");
+        }
+        if context.reload {
+            return click(screen.button("LoadGameButton"), "loading a save from the pause menu");
+        }
         return click(screen.button("ResumeButton"), "closing the pause menu");
     }
     if screen.has_widget("MainMenu") {
+        if context.new_game {
+            return click(screen.button("NewGameButton"), "starting a new playthrough").or(Some(Act::Wait { why: "the main menu is not ready" }));
+        }
         return main_menu(screen);
     }
     if screen.has_widget("DMSettings") {
@@ -108,7 +153,11 @@ fn question(screen: &Screen, context: &Context) -> Option<Act> {
     let w = screen.widget("Dialog_box")?;
     let button = |text: &str| w.walk().into_iter().find(|n| n.is_button() && n.texts().contains(&text)).map(|n| n.id);
     if let (Some(yes), Some(no)) = (button("Yes"), button("No")) {
-        return Some(if context.confirm { Act::Click { id: yes, why: "confirming what the bot asked for" } } else { Act::Click { id: no, why: "declining a question the bot did not ask for" } });
+        return Some(if context.confirm || context.new_game {
+            Act::Click { id: yes, why: "confirming what the bot asked for" }
+        } else {
+            Act::Click { id: no, why: "declining a question the bot did not ask for" }
+        });
     }
     // A notice with one way to close it (a party member not ready to travel ...).
     POPUP_ANSWERS.iter().find_map(|a| button(a)).map(|id| Act::Click { id, why: "closing a notice" })
@@ -212,15 +261,46 @@ mod tests {
             json!([{"id": 45, "type": "ls.LSListBox", "name": "PlaythroughSavegames", "selected": 0, "count": 8}, button(43, "CloseBtn", "Cancel", true), button(44, "LoadSaveBtn", "Load Game", true)]),
         );
         assert_eq!(decide(&saves, &Context::default()), Some(Act::Click { id: 44, why: "loading the save" }));
-        assert_eq!(decide(&saves, &Context { saves_back: 2, confirm: false }), Some(Act::Select { id: 45, index: 2, why: "picking an older save (the party fell on the newer ones)" }));
-        assert_eq!(decide(&saves, &Context { saves_back: 20, confirm: false }), Some(Act::Select { id: 45, index: 7, why: "picking an older save (the party fell on the newer ones)" }));
+        assert_eq!(decide(&saves, &Context { saves_back: 2, ..Context::default() }), Some(Act::Select { id: 45, index: 2, why: "picking an older save (the party fell on the newer ones)" }));
+        assert_eq!(decide(&saves, &Context { saves_back: 20, ..Context::default() }), Some(Act::Select { id: 45, index: 7, why: "picking an older save (the party fell on the newer ones)" }));
     }
 
     #[test]
     fn a_question_is_answered_yes_only_when_the_bot_asked() {
         let q = screen("Dialog_box", json!([{"id": 50, "type": "TextBlock", "text": "Do you want to end the day?"}, button(51, "Btn", "Yes", true), button(52, "Btn", "No", true)]));
-        assert_eq!(decide(&q, &Context { saves_back: 0, confirm: true }), Some(Act::Click { id: 51, why: "confirming what the bot asked for" }));
+        assert_eq!(decide(&q, &Context { confirm: true, ..Context::default() }), Some(Act::Click { id: 51, why: "confirming what the bot asked for" }));
         assert_eq!(decide(&q, &Context::default()), Some(Act::Click { id: 52, why: "declining a question the bot did not ask for" }));
+    }
+
+    #[test]
+    fn the_long_rest_takes_supplies_then_starts() {
+        let camp = |picked: &str| {
+            screen("MakeCamp", json!([{"id": 70, "type": "TextBlock", "text": picked}, button(71, "AutoSelectBtn", "Auto-Select", true), button(72, "StartRestBtn", "Long Rest", true)]))
+        };
+        assert_eq!(decide(&camp("0/40"), &Context::default()), Some(Act::Click { id: 71, why: CHOOSE_SUPPLIES }));
+        assert_eq!(decide(&camp("40/40"), &Context::default()), Some(Act::Click { id: 72, why: "starting the long rest" }));
+        let after = Context { just_did: Some(CHOOSE_SUPPLIES), ..Context::default() };
+        assert_eq!(decide(&camp("0/40"), &after), Some(Act::Click { id: 72, why: "starting the long rest" }), "no supplies: a partial rest");
+    }
+
+    #[test]
+    fn a_reaction_asked_for_is_declined() {
+        let popup = screen("ReactionDecisionPopup", json!([{"id": 60, "type": "ToggleButton", "name": "ReactButton"}, button(61, "DoNotReactButton", "Do Not React", true)]));
+        assert_eq!(decide(&popup, &Context::default()), Some(Act::Click { id: 61, why: "declining a reaction" }));
+    }
+
+    #[test]
+    fn the_splash_screen_is_passed_with_a_key() {
+        assert_eq!(decide(&screen("SplashScreen", json!([])), &Context::default()), Some(Act::Key { key: "space", why: "passing the splash screen (press any key)" }));
+    }
+
+    #[test]
+    fn a_new_playthrough_goes_by_the_main_menu() {
+        let fresh = Context { new_game: true, ..Context::default() };
+        let paused = screen("GameMenu", json!([button(30, "ResumeButton", "Resume", true), button(31, "MainMenuButton", "Main Menu", true)]));
+        assert_eq!(decide(&paused, &fresh), Some(Act::Click { id: 31, why: "leaving for the main menu (a new playthrough)" }));
+        let menu = screen("MainMenu", json!([button(9, "ContinueButton", "Continue", true), button(10, "NewGameButton", "New Game", true)]));
+        assert_eq!(decide(&menu, &fresh), Some(Act::Click { id: 10, why: "starting a new playthrough" }));
     }
 
     #[test]
