@@ -17,8 +17,13 @@
 //! spots to stand on; a fine grid near the target, or when a coarse one leads nowhere), the farthest planned spot
 //! within a hop whose straight line stays on the planned grid's ground and is found walkable being the next hop's
 //! end; the step-by-step search above is what is left when no way is planned. A chasm a party member fell into
-//! (`EnteredChasm`) is remembered, and no hop ends near it again, nor near enemies the party fell to. The companions walk
-//! along to spots around the host's; one left farther behind walks back in hops of its own.
+//! (`EnteredChasm`) is remembered, and no hop ends near it again, nor near enemies the party fell to.
+//!
+//! The companions follow the host by themselves, as a player's party does (the engine walks them along, and makes
+//! them jump the gaps the host jumped), for as long as they are linked to the host's group. An order of the bot's own
+//! to a companion (a fight's, a call back) unlinks it, so out of a fight every companion near the host is linked
+//! again; one the following left far behind (unlinked, or stopped by a gap) is led back by the map's way, a hop at a
+//! time, and one that cannot be brought back is left where it is for a while: the host goes on.
 
 use std::time::{Duration, Instant};
 
@@ -58,6 +63,17 @@ const TOO_FAST: f64 = 12.0;
 const NEW_MAP: f64 = 400.0;
 /// How far a companion may be from the host before being called back.
 const STRAY: f64 = 25.0;
+/// How near the host a companion that is not linked to its group is called before it is linked.
+const LINK_NEAR: f64 = 8.0;
+/// How long a companion called back is given before it is called again.
+const RECALL: Duration = Duration::from_secs(3);
+/// How long a companion called back may stand where it is before it is left there (the way back may be long and
+/// lead away from the host at first: what counts is that it walks).
+const NO_NEARER: Duration = Duration::from_secs(20);
+/// How long a companion may be on its way back before it is left where it got to.
+const LONG_WAY: Duration = Duration::from_secs(240);
+/// How long a companion that could not be brought back is left where it is.
+const LEFT_BEHIND: Duration = Duration::from_secs(300);
 /// How long the host may get no nearer its target before the ways tried are forgotten and tried afresh.
 pub const STUCK: Duration = Duration::from_secs(120);
 
@@ -72,6 +88,21 @@ pub(crate) struct Walk {
     pub(crate) moved: Instant,
     /// when the walker was last looked at
     pub(crate) looked: Instant,
+    /// whether it is a jump or a climb (the walker moves faster than it runs)
+    pub(crate) leap: bool,
+}
+
+/// A companion being called back to the party.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Recall {
+    /// when it was last called
+    called: Instant,
+    /// since when it is being called
+    since: Instant,
+    /// where it was last seen to have walked on, and when
+    walked: (Pos, Instant),
+    /// since when it is left where it is (it could not be brought back)
+    left: Option<Instant>,
 }
 
 /// How the walk under way goes.
@@ -130,6 +161,8 @@ pub struct Travel {
     danger: Vec<Pos>,
     /// the ground the fine grid last found (hops and the companions' walks keep to it where it reaches)
     ground: Option<super::path::Ground>,
+    /// companions being called back to the party
+    recalls: std::collections::HashMap<String, Recall>,
 }
 
 impl Travel {
@@ -172,7 +205,7 @@ pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
     let jump = distance3(at, w.last);
     let speed = jump / w.looked.elapsed().as_secs_f64().max(0.05);
     w.looked = Instant::now();
-    if speed > TOO_FAST * player.speed.max(1.0) && jump > 3.0 && jump < NEW_MAP {
+    if !w.leap && speed > TOO_FAST * player.speed.max(1.0) && jump > 3.0 && jump < NEW_MAP {
         // The engine moved the walker at once (a path too long for it to walk): no hop may end here again.
         log_error!(LOG, "{who} moved {step:.0} m at {speed:.0} m/s: the engine moved it at once, not walking; {:?} is a dead end", w.to);
         player.travel.dead_ends.push(w.to);
@@ -444,7 +477,6 @@ pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<b
         Some(true) => {
             if let Some(walk) = player.travel.walk {
                 player.travel.visited.push(walk.to);
-                follow(player, who, walk.to)?;
             }
             return Ok(true);
         }
@@ -469,26 +501,9 @@ pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<b
     };
     log_info!(LOG, "{name}: walking towards {target} ({d:.0} m to go)");
     player.bridge.move_to(who, at, "Run", "bg3bot_walk")?;
-    player.travel.walk = Some(Walk { to: at, last: from, moved: Instant::now(), looked: Instant::now() });
+    player.travel.walk = Some(Walk { to: at, last: from, moved: Instant::now(), looked: Instant::now(), leap: false });
     player.travel.visited.push(at);
-    follow(player, who, at)?;
     Ok(true)
-}
-
-/// Sends the companions (those out of a fight) walking to spots around `at`, where the host `who` is headed.
-fn follow(player: &mut Player, who: &str, at: Pos) -> Result<(), BridgeError> {
-    let floor = at[1] - DROP;
-    let mut slot = 0.0;
-    for member in super::party(player)? {
-        if same(&member, who) || player.bridge.is("IsInCombat", &member)? {
-            continue;
-        }
-        slot += 1.0;
-        let around = [at[0] + 1.8 * (slot * 2.1_f64).cos(), at[1], at[2] + 1.8 * (slot * 2.1_f64).sin()];
-        let spot = player.bridge.valid_position(around, 4.0, &member)?.filter(|p| p[1] >= floor && !player.travel.near_chasm(*p)).unwrap_or(at);
-        step_towards(player, &member, spot)?;
-    }
-    Ok(())
 }
 
 /// Whether the host got no nearer its target for longer than [`STUCK`].
@@ -496,8 +511,14 @@ pub fn stuck(player: &Player) -> bool {
     player.travel.nearest.is_some_and(|(_, t)| t.elapsed() > STUCK)
 }
 
-/// Calls back companions that strayed (a recruited companion stays where they were met until told to come along),
-/// each a hop at a time; whether any was called.
+/// Whether `member` is linked to `host`'s group (linked members follow the host by themselves).
+fn linked(player: &Player, member: &str, host: &str) -> Result<bool, BridgeError> {
+    Ok(player.bridge.query("InSamePartyGroup", &[serde_json::json!(member), serde_json::json!(host), serde_json::Value::Null])?.and_then(|a| a.get(2).and_then(serde_json::Value::as_i64)) == Some(1))
+}
+
+/// Keeps the party together: every companion out of a fight is linked to the host's group (an order of the bot's own
+/// unlinked it), and one the following left behind is led back by the map's way, a hop at a time; whether the host
+/// should wait for one being led back.
 pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
     let Some(at) = player.bridge.position(host)? else { return Ok(false) };
     let mut called = false;
@@ -505,9 +526,44 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
         if same(&member, host) || player.bridge.is("IsInCombat", &member)? {
             continue;
         }
-        if player.bridge.distance(&member, host)?.is_some_and(|d| d > STRAY) {
-            log_info!(LOG, "calling {member} back to the party");
-            called |= step_towards(player, &member, at)?;
+        let d = player.bridge.distance(&member, host)?.unwrap_or(0.0);
+        let mut together = linked(player, &member, host)?;
+        if !together && d <= STRAY {
+            // (The engine links none from afar: then it is called nearer first.)
+            player.bridge.call("AttachToPartyGroup", &[serde_json::json!(member), serde_json::json!(host)])?;
+            together = linked(player, &member, host)?;
+            if together {
+                log_info!(LOG, "{member} is linked to the party again");
+            }
+        }
+        if d <= STRAY && (together || d <= LINK_NEAR) {
+            player.travel.recalls.remove(&member);
+            continue;
+        }
+        let now = Instant::now();
+        let Some(stands) = player.bridge.position(&member)? else { continue };
+        let recall = player.travel.recalls.entry(member.clone()).or_insert(Recall { called: now - RECALL, since: now, walked: (stands, now), left: None });
+        if recall.left.is_some_and(|t| t.elapsed() < LEFT_BEHIND) {
+            continue;
+        }
+        if recall.left.take().is_some() {
+            (recall.since, recall.walked) = (now, (stands, now));
+        } else if distance3(stands, recall.walked.0) > 2.0 {
+            recall.walked = (stands, now);
+        }
+        if recall.walked.1.elapsed() > NO_NEARER || recall.since.elapsed() > LONG_WAY {
+            log_info!(LOG, "{member} cannot be brought back to the party ({d:.0} m off): going on without it for a while");
+            recall.left = Some(now);
+            continue;
+        }
+        called = true;
+        if recall.called.elapsed() < RECALL {
+            continue;
+        }
+        recall.called = now;
+        log_info!(LOG, "calling {member} back to the party ({d:.0} m off)");
+        if super::chart::lead(player, &member, at)?.is_none() {
+            step_towards(player, &member, at)?;
         }
     }
     Ok(called)

@@ -37,7 +37,8 @@ screen, and do one thing:
   soon as the game says the action is done;
 - the story (`story/`): the walkthrough's objectives in order (`walkthrough`: use the Nautiloid's helm, recruit
   Shadowheart, Lae'zel and Gale, drive off the goblin raid, gain experience, take the road to the Mountain Pass ...),
-  hunting enemies the party can beat for experience (`hunt`), levels and rests (`upkeep`: short rest, then long
+  hunting the enemies the party outweighs for experience (`hunt`: hit points times levels, side against side), levels
+  and rests (`upkeep`: short rest, then long
   rest in camp, leave camp), and walking (`travel`).
 
 **Walking is a player's walking.** The engine walks a character up to about 56 m; a farther order, or one to a spot
@@ -47,9 +48,15 @@ be walkable. The bot never teleports anyone.
 **The map** (`src/map/`) is the game's own, read from its packages (`Data/*.pak`) as a player reads the map: each
 level's walkability grid (`Ai/aigrid.data`: half-metre cells with their floor heights, several floors where decks lie
 over one another) and its objects (`Items/_merged.lsf`: doors and ladders among them). The way to a target is an A*
-search over the grid's cells; the host walks it hop by hop, opens a closed door on it, and climbs a ladder where no
-walk joins two floors. Where a level has no map the walking feels its way instead, by asking the engine which spots a
+search over the grid's cells; the host walks it hop by hop, opens a closed door on it, climbs a ladder where no walk
+joins two floors, and jumps where a void no wider than a jump parts the ground (a broken bridge: the grid tells a void
+from a wall). Where a level has no map the walking feels its way instead, by asking the engine which spots a
 character can stand on (in hops around dead ends, clear of chasms).
+
+**The party follows by itself**, as a player's does: the engine walks the companions after the host and makes them
+jump where the host jumped, for as long as they are linked to the host's group. An order of the bot's own to a
+companion (a fight's) unlinks it, so out of a fight the bot links everyone near again, and leads back by the map's
+way whoever was left far behind.
 
 **The host** (`host/`): starts the game on the integrated GPU (the NVIDIA GPU stays asleep), only ever one copy,
 with lowered graphics (FSR at 50% render resolution) and a frame-rate ladder (lower settings while the average is

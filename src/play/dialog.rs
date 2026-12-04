@@ -59,6 +59,11 @@ const NEVER: &[&str] = &[
     "you should leave",
     "get lost",
 ];
+/// Words of answers that start a fight: where one is offered, the conversation is a stand-off.
+const THREATS: &[&str] = &["attack", "kill", "draw your weapon", "strike first"];
+/// Answers that talk a stand-off down, best first.
+const CALMING: &[&str] = &["[persuasion]", "no threat", "[deception]", "[insight]"];
+
 /// The ways out of a conversation that needs nothing from the bot, best first.
 const WAYS_OUT: &[&str] = &[
     "leave.",
@@ -101,6 +106,12 @@ pub fn choose(offered: &[Answer], prefer: &[&str], avoid: &[&str]) -> Option<usi
         }
     }
     let avoided = |t: &String| never(t) || avoid.iter().any(|a| t.contains(&a.to_lowercase())) || t.ends_with("(end conversation)");
+    // A stand-off (an answer offered would start a fight): talked down, by whichever answer does that best.
+    if lower.iter().any(|t| THREATS.iter().any(|w| t.contains(w))) {
+        if let Some(i) = CALMING.iter().find_map(|c| lower.iter().position(|t| t.contains(c) && !avoided(t))) {
+            return Some(i);
+        }
+    }
     lower.iter().position(|t| !avoided(t)).or_else(|| lower.iter().position(|t| !never(t))).or(Some(0))
 }
 
@@ -148,7 +159,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // can be: the first answer may open a door on a fight the party is not ready for.
     // An answer the walkthrough wishes for comes first, even in an idle chat (a companion left in camp asked along).
     let wished = choose(&offered, &prefer, &avoid).filter(|&i| prefer.iter().any(|p| offered[i].text.to_lowercase().contains(&p.to_lowercase())));
-    let pick = wished.or_else(|| if chatting || prefer.is_empty() { way_out(&offered) } else { None });
+    let pick = wished.or_else(|| if chatting || !player.story.in_talks() { way_out(&offered) } else { None });
     let Some(i) = pick.or_else(|| choose(&offered, &prefer, &avoid)) else { return Ok(Step::Waited("no answer to pick".into())) };
     let pick = &offered[i];
     if player.story.last_answer.as_ref().is_some_and(|(id, t)| *id == pick.id && t.elapsed() < Duration::from_secs(2)) {
@@ -187,6 +198,13 @@ mod tests {
         assert_eq!(choose(&a, &["help"], &[]), Some(1));
         assert_eq!(choose(&a, &[], &[]), Some(1), "no attack when another answer is offered");
         assert_eq!(choose(&offered(&["[ATTACK] Kill it."]), &[], &[]), Some(0), "the only answer");
+        let stand_off = offered(&[
+            "1. [SLEIGHT OF HAND] Silently hold his stare and discreetly prepare to attack.",
+            "2. [INSIGHT] You want something from me.",
+            "3. [INTIMIDATION] ROAR.",
+            "4. [PERSUASION] I pose no threat.",
+        ]);
+        assert_eq!(choose(&stand_off, &[], &["prepare to attack"]), Some(3), "a stand-off is talked down");
         assert_eq!(choose(&[], &[], &[]), None);
     }
 }

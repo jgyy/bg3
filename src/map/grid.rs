@@ -8,7 +8,9 @@
 //! the centimetre), and a cell under a piece of furniture is blocked.
 //!
 //! The file knows the level as it is built: a closed door or a lowered lift is not in it (see [`super::route`] for
-//! what joins floors, and [`super::objects`] for doors).
+//! what joins floors, and [`super::objects`] for doors). The cells that are no ground (a wall's foot, a cliff's lip,
+//! furniture) are kept too, by their heights: a place with neither ground nor such a cell near a height is a void
+//! there (a chasm, the gap of a broken bridge), which a character may jump across where a wall would stop it.
 
 use std::collections::HashMap;
 
@@ -21,8 +23,12 @@ pub const CELL: f64 = 0.5;
 const RECORD: usize = 16;
 /// How much height one step of a cell's height is, in metres.
 const HEIGHT_STEP: f32 = 0.02;
-/// Flag bits of which any makes a cell no ground to walk on (walls, voids, furniture, what only flies cross).
-const BLOCKED: u32 = 0x80ff;
+/// Flag bits of which any makes a cell no ground to walk on (walls, voids, furniture, what only flies cross, and in
+/// the top byte the deep water nobody stands in). Measured against the running game, flag value by flag value, by
+/// asking it whether a character can stand on cells of each: the bits left out (`0x8`, `0x40`, `0x100`, `0x800`,
+/// `0x4000`, `0x10000`) mark ground a character does stand on; a band of `0x40` cells lies right across the road
+/// down from the Mountain Pass.
+const BLOCKED: u32 = 0xff00_80b7;
 /// How close two floors of one place are to be the same floor (patches overlap at their edges).
 const SAME_FLOOR: f32 = 0.3;
 /// How far apart in height two neighbouring cells may be and still be walked between (a stair, a slope).
@@ -40,6 +46,8 @@ pub struct Grid {
     places: HashMap<(i32, i32), (u32, u8)>,
     /// the floors' heights, place after place, lowest first
     heights: Vec<f32>,
+    /// each place with cells that are no ground (walls, lips, furniture): the heights of those cells
+    solid: HashMap<(i32, i32), Vec<f32>>,
 }
 
 /// The place of the grid a position is in.
@@ -55,6 +63,7 @@ impl Grid {
         let patches = u32_at(bytes, at) as usize;
         at += 4;
         let mut cells: Vec<(i32, i32, f32)> = Vec::new();
+        let mut solid: HashMap<(i32, i32), Vec<f32>> = HashMap::new();
         for _ in 0..patches {
             let head = bytes.get(at..at + 106).ok_or("the file ends inside a patch")?;
             let (wide, deep) = (u32_at(head, 4) as usize, u32_at(head, 8) as usize);
@@ -73,13 +82,21 @@ impl Grid {
             let records = unlz4(&inner, wide * deep * RECORD)?;
             let (east, north) = ((f64::from(corner[0]) / CELL).round() as i32, (f64::from(corner[2]) / CELL).round() as i32);
             for (n, cell) in records.as_chunks::<RECORD>().0.iter().enumerate() {
+                let y = corner[1] + f32::from(u16_at(cell, 8)) * HEIGHT_STEP;
+                let place = (east + (n % wide) as i32, north + (n / wide) as i32);
                 if u32_at(cell, 0) & BLOCKED == 0 {
-                    let y = corner[1] + f32::from(u16_at(cell, 8)) * HEIGHT_STEP;
-                    cells.push((east + (n % wide) as i32, north + (n / wide) as i32, y));
+                    cells.push((place.0, place.1, y));
+                } else {
+                    let at = solid.entry(place).or_default();
+                    if !at.iter().any(|h| (h - y).abs() < SAME_FLOOR) {
+                        at.push(y);
+                    }
                 }
             }
         }
-        Ok(Grid::of(cells))
+        let mut grid = Grid::of(cells);
+        grid.solid = solid;
+        Ok(grid)
     }
 
     /// A grid of these walkable cells (east, north, floor height).
@@ -155,6 +172,17 @@ impl Grid {
         best.map(|(_, node)| node)
     }
 
+    /// Notes a cell that is no ground (a wall's foot, a lip) at a place and height.
+    pub fn block(&mut self, east: i32, north: i32, y: f32) {
+        self.solid.entry((east, north)).or_default().push(y);
+    }
+
+    /// Whether a place is a void near a height: neither ground nor a cell that is no ground within `reach` of `y`
+    /// (nothing there but a drop).
+    pub fn void(&self, east: i32, north: i32, y: f32, reach: f32) -> bool {
+        self.floors(east, north).iter().all(|h| (h - y).abs() > reach) && self.solid.get(&(east, north)).is_none_or(|cells| cells.iter().all(|h| (h - y).abs() > reach))
+    }
+
     /// Whether the straight line between two floors is ground all the way: every quarter metre of it lies on a cell
     /// whose floor is a step at most from the one before.
     pub fn clear(&self, from: Node, to: Node) -> bool {
@@ -222,9 +250,12 @@ pub(crate) mod tests {
     fn the_file_s_cells_become_floors() {
         // A deck at 17 m (3 by 2 cells, one of them a wall) and, under its first cells, a hold at 2 m.
         let deck = patch(3, [10.0, 16.0, -20.0], &[(0, 50), (0, 50), (0x8005, 0), (0, 51), (0x180, 50), (0x800, 52)]);
-        let hold = patch(2, [10.0, 1.0, -20.0], &[(0, 50), (0x0f00_0000, 50)]);
+        let hold = patch(2, [10.0, 1.0, -20.0], &[(0, 50), (0x0001_0000, 50)]);
         let grid = Grid::parse(&file(&[deck, hold])).unwrap();
         assert_eq!(grid.len(), 6);
+        // Deep water is no ground; the marks the game puts on ground it lets a character stand on are.
+        let shore = patch(4, [50.0, 0.0, 50.0], &[(0x1900_0000, 10), (0x40, 10), (0x8, 10), (0x80, 10)]);
+        assert_eq!(Grid::parse(&file(&[shore])).unwrap().len(), 2);
         assert_eq!(grid.floors(20, -40), [2.0, 17.0], "the hold under the deck, lowest first");
         assert_eq!(grid.floors(22, -40), [] as [f32; 0], "a wall");
         assert_eq!(grid.floors(21, -39), [] as [f32; 0], "a cell under furniture");
@@ -234,6 +265,9 @@ pub(crate) mod tests {
         assert_eq!(grid.nearest([10.3, 16.5, -19.7], 2.0), Some((20, -40, 1)), "the deck, not the hold");
         assert_eq!(grid.nearest([10.3, 3.0, -19.7], 2.0), Some((20, -40, 0)));
         assert_eq!(grid.nearest([30.0, 17.0, -19.7], 2.0), None);
+        assert!(!grid.void(22, -40, 16.5, 2.0), "a wall is no void");
+        assert!(grid.void(22, -40, 2.0, 2.0), "under the wall, at the hold's height, nothing");
+        assert!(grid.void(40, -40, 17.0, 2.0) && !grid.void(20, -40, 17.0, 2.0));
         assert!(Grid::parse(&file(&[])).unwrap().is_empty());
         assert!(Grid::parse(&[0u8; 60]).is_err() || Grid::parse(&[0u8; 60]).unwrap().is_empty());
     }

@@ -15,6 +15,11 @@ pub enum Goal {
     Reach(&'static str, f64),
     /// attack an object (a cage to break, a door to smash)
     Attack(&'static str),
+    /// take an item: picked up where it lies, or out of whatever holds it (a body, a chest)
+    Take(&'static str),
+    /// use these items one after another, in this order (the buttons of a puzzle); begun again when the objective is
+    /// not done after the last
+    UseEach(&'static [&'static str]),
     /// hunt the enemies the party can beat, for their experience (see [`super::hunt`])
     Hunt,
 }
@@ -32,6 +37,8 @@ pub enum Done {
     Near(&'static str, f64),
     /// an object is destroyed
     Destroyed(&'static str),
+    /// a character is dead
+    Dead(&'static str),
     /// either is done
     Either(&'static Done, &'static Done),
     /// a global story flag is set
@@ -77,6 +84,14 @@ pub const LAEZEL_CAGE: &str = "S_CHA_CageBottom_S_LT_PLT_CHA_CageBottom_106fde0f
 pub const GALE: &str = "S_Player_Gale_ad9af97d-75da-406a-ae13-7071c563f604";
 /// Isobel, the cleric whose light shelters the Last Light Inn from the shadow curse.
 pub const ISOBEL: &str = "S_GLO_Isobel_263bfbfc-6160-46f4-a9e1-1089cdb5c211";
+/// Jaheira, who leads the Harpers at the Last Light Inn.
+pub const JAHEIRA: &str = "S_Player_Jaheira_91b6b200-7d00-4d62-8dc9-99e8339dfa1a";
+/// Branthos, the Harper who leads the ambush of the drider's convoy.
+const BRANTHOS: &str = "S_SCL_Drider_Harper_Melee_000_b9f6bb1e-f4cd-4bb3-a7f0-80aad9bae8c8";
+/// Kar'niss, the drider who leads the Absolute's convoys through the shadows by his moonlantern.
+const DRIDER: &str = "S_SCL_Drider_aa59ce01-3d2e-42e8-a539-c07e0ea292ab";
+/// The drider's moonlantern, a pixie caught inside it.
+const MOONLANTERN: &str = "S_GLO_DriderMoonlantern_4591d212-8f1b-4b85-880c-dc94f76702f4";
 
 /// The main line, in order.
 pub const MAIN_LINE: &[Objective] = &[
@@ -127,13 +142,15 @@ pub const MAIN_LINE: &[Objective] = &[
     },
     // The Mountain Pass warns a party below level 5 ("bitterly difficult"): experience first.
     Objective { name: "gain experience", level: "WLD_Main_A", goal: Goal::Hunt, done: Done::Level(5), prefer: &[], avoid: &[], in_combat: false },
-    // GLO_LevelSwap_PostEA.txt: the plains' teleporter to the Mountain Pass (CRE_Main_A).
+    // GLO_LevelSwap_PostEA.txt: the plains' teleporter to the Mountain Pass (CRE_Main_A). The road passes the bridge
+    // where a githyanki patrol questions the party (Lae'zel answers for it): told the truth, the patrol's captain has
+    // the party killed; played along with, the patrol flies off.
     Objective {
         name: "take the road to the Mountain Pass",
         level: "WLD_Main_A",
         goal: Goal::Use("S_PLA_TeleporterToCrecheFromPlains_016525f4-0ddd-4cf1-85ab-3feaa6f6292a"),
         done: Done::LeftLevel("WLD_Main_A"),
-        prefer: &[],
+        prefer: &["play along"],
         avoid: &[],
         in_combat: false,
     },
@@ -150,9 +167,70 @@ pub const MAIN_LINE: &[Objective] = &[
         avoid: &[],
         in_combat: false,
     },
-    // Act 2 (SCL_Main_A): the shadow-cursed lands; the Last Light Inn (Act2_HAV_*.txt), where Isobel's light keeps the
-    // curse off, is where the Harpers are and the act's quests start.
-    Objective { name: "reach the Last Light Inn", level: "SCL_Main_A", goal: Goal::Reach(ISOBEL, 20.0), done: Done::Near(ISOBEL, 25.0), prefer: &[], avoid: &[], in_combat: false },
+    // Act 2 (SCL_Main_A): the shadow-cursed lands. The Last Light Inn (Act2_HAV_EnteringHaven.txt): Jaheira holds
+    // the party at the gate until it has talked its way in.
+    Objective {
+        name: "enter the Last Light Inn",
+        level: "SCL_Main_A",
+        goal: Goal::Reach(JAHEIRA, 5.0),
+        done: Done::Flag("HAV_EnteringHaven_State_GainedAccess_07c776da-353a-9050-e9be-c42d51a99412"),
+        prefer: &["artefact", "not your enemy", "mean no harm", "truth"],
+        avoid: &[],
+        in_combat: false,
+    },
+    // Act2_HAV_TakingIsobel.txt: Isobel's blessing keeps the curse off the party outside the inn (not in the town's
+    // blight); asking her the way to Moonrise sends the Harpers to the bridge.
+    Objective {
+        name: "ask Isobel for her blessing",
+        level: "SCL_Main_A",
+        goal: Goal::Talk(ISOBEL),
+        done: Done::Flag("HAV_TakingIsobel_Event_GiveOintment_efb6aed5-fd07-433b-b0c5-b980bf77bb2c"),
+        prefer: &["protect", "blessing", "curse", "moonrise"],
+        avoid: &[],
+        in_combat: false,
+    },
+    // Marcus comes for her as that conversation ends: the inn stands while she does.
+    Objective {
+        name: "defend Isobel",
+        level: "SCL_Main_A",
+        goal: Goal::Talk(ISOBEL),
+        done: Done::Flag("HAV_TakingIsobel_State_DefendedIsobel_0d0255e4-dd08-47d7-9b40-cce21ec4a5bd"),
+        prefer: &["protect", "defend", "won't let", "stand with"],
+        avoid: &["take her", "she's yours", "step aside"],
+        in_combat: false,
+    },
+    // Act2_SCL_Drider.txt: the Harpers go to the bridge once Isobel or Jaheira has spoken of the way to Moonrise.
+    Objective {
+        name: "take the Harpers' mission",
+        level: "SCL_Main_A",
+        goal: Goal::Talk(JAHEIRA),
+        done: Done::Flag("SCL_Drider_State_HarpersWaitingAtBridge_94c5a554-2eee-470c-ab0a-c69264a25eb0"),
+        prefer: &["moonrise", "lantern", "harpers", "ambush", "plan", "help"],
+        avoid: &[],
+        in_combat: false,
+    },
+    // Branthos at the bridge offers the ambush, goes to its place with his Harpers, and springs it when spoken to
+    // there: the drider's convoy comes, and is fought with four Harpers beside the party.
+    Objective {
+        name: "ambush the drider with the Harpers",
+        level: "SCL_Main_A",
+        goal: Goal::Talk(BRANTHOS),
+        done: Done::Dead(DRIDER),
+        prefer: &["ambush", "join", "help", "ready", "with you"],
+        avoid: &["side with the drider", "warn"],
+        in_combat: false,
+    },
+    // GLO_Pixie.txt: the pixie in the drider's lantern speaks as it is picked up; freed and asked, she wards the
+    // whole party against the curse, the town's blight too, for as long as it stays in these lands.
+    Objective {
+        name: "take the drider's moonlantern and free its pixie",
+        level: "SCL_Main_A",
+        goal: Goal::Take(MOONLANTERN),
+        done: Done::Flag("GLO_Pixie_State_ShieldActive_1225b030-2183-4033-8bcd-819be1bb9e61"),
+        prefer: &["free", "release", "protect", "blessing", "curse", "shield"],
+        avoid: &["keep you", "stay in"],
+        in_combat: false,
+    },
 ];
 
 #[cfg(test)]
@@ -163,7 +241,11 @@ mod tests {
     fn every_objective_names_a_guid() {
         for o in MAIN_LINE {
             let target = match o.goal {
-                Goal::Use(t) | Goal::Talk(t) | Goal::Reach(t, _) | Goal::Attack(t) => t,
+                Goal::Use(t) | Goal::Talk(t) | Goal::Reach(t, _) | Goal::Attack(t) | Goal::Take(t) => t,
+                Goal::UseEach(items) => {
+                    assert!(!items.is_empty() && items.iter().all(|t| t.len() > 36 && t.as_bytes()[t.len() - 37] == b'_'), "{}", o.name);
+                    continue;
+                }
                 Goal::Hunt => continue,
             };
             assert!(target.len() > 36 && target.as_bytes()[target.len() - 37] == b'_', "{}: {target}", o.name);

@@ -82,6 +82,12 @@ pub struct Combat {
     /// party members whose bonus action was seen to in their running turn, and when it was taken with the newest event
     /// then (None: none taken)
     bonus: BTreeMap<String, Option<(Instant, i64)>>,
+    /// downed party members someone went to help up, and when (by GUID: one helper is enough)
+    helped: BTreeMap<String, Instant>,
+    /// how many strikes each party member took in its running turn (an action left over is another strike)
+    strikes: BTreeMap<String, u32>,
+    /// fighters who surged in this fight (by GUID: an action surge comes back with a short rest)
+    pub surged: std::collections::BTreeSet<String>,
 }
 
 /// The share of their hit points a character has (None when unknown or dead).
@@ -159,6 +165,15 @@ fn bonus_spell(player: &mut Player, who: &str) -> Result<Option<(&'static str, S
     if player.bridge.has_spell(who, "Shout_SecondWind")? && health(player, who)?.is_some_and(|(_, share)| share < 0.5) {
         return Ok(Some(("Shout_SecondWind", who.to_string())));
     }
+    if !player.combat.surged.contains(guid(who)) && player.bridge.has_spell(who, "Shout_ActionSurge")? {
+        // A fighter's action surge (a second action this turn), once the enemy is in reach of its blows.
+        if let Some((enemy, _)) = nearest_enemy(player, who)? {
+            if player.bridge.distance(who, &enemy)?.is_some_and(|d| d <= COMBAT_WALK + 1.5) {
+                player.combat.surged.insert(guid(who).to_string());
+                return Ok(Some(("Shout_ActionSurge", who.to_string())));
+            }
+        }
+    }
     Ok(None)
 }
 
@@ -166,6 +181,7 @@ fn bonus_spell(player: &mut Player, who: &str) -> Result<Option<(&'static str, S
 fn nearest_enemy(player: &Player, who: &str) -> Result<Option<(String, f64)>, BridgeError> {
     // The weakest enemy in reach (the party's blows go to one enemy at a time, which falls sooner), else the nearest.
     let mut nearest: Option<(f64, String)> = None;
+    let mut unseen: Option<(f64, String)> = None;
     let mut weakest: Option<(i64, f64, String)> = None;
     for c in player.bridge.characters_around(who, SIGHT)? {
         if same(&c, who) || player.state.dead.contains(guid(&c)) {
@@ -175,6 +191,13 @@ fn nearest_enemy(player: &Player, who: &str) -> Result<Option<(String, f64)>, Br
             continue;
         }
         let d = player.bridge.distance(who, &c)?.unwrap_or(f64::MAX);
+        if unseen.as_ref().is_none_or(|(bd, _)| d < *bd) {
+            unseen = Some((d, c.clone()));
+        }
+        // One out of sight (behind a wall, outside a window) cannot be struck: left for those in sight.
+        if player.bridge.query("CanSee", &[json!(who), json!(c), serde_json::Value::Null])?.and_then(|a| a.get(2).and_then(serde_json::Value::as_i64)) != Some(1) {
+            continue;
+        }
         if nearest.as_ref().is_none_or(|(bd, _)| d < *bd) {
             nearest = Some((d, c.clone()));
         }
@@ -185,7 +208,20 @@ fn nearest_enemy(player: &Player, who: &str) -> Result<Option<(String, f64)>, Br
             }
         }
     }
-    let Some(enemy) = weakest.map(|(_, _, c)| c).or(nearest.map(|(_, c)| c)) else { return Ok(None) };
+    // (With none in sight, the nearest out of sight: walked towards.)
+    let Some(enemy) = weakest.map(|(_, _, c)| c).or(nearest.map(|(_, c)| c)).or(unseen.map(|(_, c)| c)) else { return Ok(None) };
+    // One put to sleep is left to it while another stands (a blow wakes it): the nearest that is awake instead.
+    let enemy = if player.bridge.has_status(&enemy, "SLEEP")? {
+        let mut awake: Option<(f64, String)> = None;
+        for (c, d) in enemies_near(player, who, SIGHT)? {
+            if awake.as_ref().is_none_or(|(best, _)| d < *best) && !player.bridge.has_status(&c, "SLEEP")? {
+                awake = Some((d, c));
+            }
+        }
+        awake.map_or(enemy, |(_, c)| c)
+    } else {
+        enemy
+    };
     let height = match (player.bridge.position(who)?, player.bridge.position(&enemy)?) {
         (Some(a), Some(b)) => (b[1] - a[1]).abs(),
         _ => 0.0,
@@ -205,6 +241,15 @@ fn enemies_near(player: &Player, who: &str, radius: f64) -> Result<Vec<(String, 
     }
     Ok(out)
 }
+
+/// The most hit points an enemy may have to fall to a wizard's sleep (the spell's own limit).
+const SLEEP_MOST: i64 = 24;
+/// The least hit points an enemy has to be worth putting to sleep.
+const SLEEP_LEAST: i64 = 8;
+/// How many enemies in reach make a crowd worth thinning with sleep.
+const SLEEP_CROWD: usize = 3;
+/// How many strikes a party member takes in one turn at most (its action, an action surge, an extra attack).
+const MAX_STRIKES: u32 = 3;
 
 /// Names of the undead (turned by a cleric).
 const UNDEAD: [&str; 6] = ["Ghoul", "Ghast", "Skeleton", "Zombie", "Undead", "Wight"];
@@ -227,6 +272,26 @@ fn control_spell(player: &mut Player, who: &str) -> Result<Option<(&'static str,
             return Ok(Some(("Shout_TurnUndead", who.to_string())));
         }
     }
+    if player.bridge.has_spell(who, "Target_Sleep")? && player.bridge.resource(who, "SpellSlot", 1)?.unwrap_or(0.0) >= 1.0 {
+        // A wizard's sleep takes an enemy of little life out of the fight for two rounds: worth a slot against a
+        // crowd, on the one with the most life that can sleep (the undead cannot; one nearly dead is struck down).
+        let near = enemies_near(player, who, SPELL_RANGE)?;
+        if near.len() >= SLEEP_CROWD {
+            let mut best: Option<(i64, String)> = None;
+            for (c, _) in near {
+                let hp = player.bridge.hitpoints(&c)?.unwrap_or(0);
+                if undead(&c) || !(SLEEP_LEAST..=SLEEP_MOST).contains(&hp) || player.bridge.has_status(&c, "SLEEP")? {
+                    continue;
+                }
+                if best.as_ref().is_none_or(|(h, _)| hp > *h) {
+                    best = Some((hp, c));
+                }
+            }
+            if let Some((_, target)) = best {
+                return Ok(Some(("Target_Sleep", target)));
+            }
+        }
+    }
     if !player.combat.held.contains(guid(who)) && player.bridge.has_spell(who, "Target_HoldPerson")? && player.bridge.resource(who, "SpellSlot", 2)?.unwrap_or(0.0) >= 1.0 {
         let mut strongest: Option<(i64, String)> = None;
         for (c, _) in enemies_near(player, who, SPELL_RANGE)? {
@@ -246,10 +311,14 @@ fn control_spell(player: &mut Player, who: &str) -> Result<Option<(&'static str,
     Ok(None)
 }
 
-/// A party member other than `who` who is down (0 hit points, not dead) within reach.
+/// How long a downed party member someone went to help is left to that helper (the help takes a moment to land).
+const HELP_TIME: Duration = Duration::from_secs(10);
+
+/// A party member other than `who` who is down (0 hit points, not dead) within reach, and whom nobody is helping
+/// up already.
 fn downed_ally(player: &mut Player, who: &str) -> Result<Option<String>, BridgeError> {
     for ally in story::party(player)? {
-        if same(&ally, who) || player.bridge.is("IsDead", &ally)? {
+        if same(&ally, who) || player.bridge.is("IsDead", &ally)? || player.combat.helped.get(guid(&ally)).is_some_and(|t| t.elapsed() < HELP_TIME) {
             continue;
         }
         if player.bridge.hitpoints(&ally)? == Some(0) && player.bridge.distance(who, &ally)?.is_some_and(|d| d < 18.0) {
@@ -305,8 +374,20 @@ fn act_for(player: &mut Player, who: &str) -> Result<Option<Step>, BridgeError> 
         if !landed && t.elapsed() < ACTION_TIME {
             return Ok(None);
         }
+        // An action left over (a fighter's surge, a second attack): another strike before the turn ends.
+        let strikes = player.combat.strikes.get(who).copied().unwrap_or(0);
+        if landed
+            && strikes < MAX_STRIKES
+            && (player.bridge.resource(who, "ActionPoint", 0)?.unwrap_or(0.0) >= 1.0 || player.bridge.has_status(who, "EXTRA_ATTACK")?)
+            && nearest_enemy(player, who)?.is_some()
+        {
+            player.combat.strikes.insert(who.to_string(), strikes + 1);
+            player.combat.acted.remove(who);
+            return Ok(None);
+        }
         player.bridge.end_turn(who)?;
         player.combat.acted.remove(who);
+        player.combat.strikes.remove(who);
         player.combat.bonus.remove(who);
         player.combat.ended.insert(who.to_string(), Instant::now());
         // The engine says when the next turn starts; until then this one is taken as over.
@@ -351,6 +432,7 @@ fn act_for(player: &mut Player, who: &str) -> Result<Option<Step>, BridgeError> 
         }
     }
     if let Some(ally) = downed_ally(player, who)? {
+        player.combat.helped.insert(guid(&ally).to_string(), Instant::now());
         log_info!(LOG, "{who} helps {ally} up");
         player.bridge.call("UseSpell", &[json!(who), json!("Target_Help"), json!(ally), json!(ally), json!(0)])?;
         return Ok(Some(Step::Acted(format!("helped {ally} up"))));
@@ -380,7 +462,10 @@ fn act_for(player: &mut Player, who: &str) -> Result<Option<Step>, BridgeError> 
             let near = [from[0] + (to[0] - from[0]) * k, from[1], from[2] + (to[2] - from[2]) * k];
             // (Only to a spot the engine places on the ground near the walker: one it does not is open air over some
             // floor far below, where the engine would put the walker at once.)
-            let Some(at) = player.bridge.valid_position(near, 2.0, who)?.filter(|p| (p[1] - from[1]).abs() < 4.0) else {
+            // By the level's map where there is one (the way round a wall or up a slope), else straight at the enemy.
+            let by_map = story::chart::approach(player, who, to, walk)?;
+            let straight = if by_map.is_some() { None } else { player.bridge.valid_position(near, 2.0, who)?.filter(|p| (p[1] - from[1]).abs() < 4.0) };
+            let Some(at) = by_map.or(straight) else {
                 log_info!(LOG, "{who} finds no ground to walk on towards {enemy}: ending the turn");
                 player.combat.acted.remove(who);
                 player.combat.bonus.remove(who);
@@ -588,6 +673,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     }
     let turns: Vec<String> = player.state.turns.iter().cloned().collect();
     player.combat.acted.retain(|c, _| turns.contains(c));
+    player.combat.strikes.retain(|c, _| turns.contains(c));
     player.combat.bonus.retain(|c, _| turns.contains(c));
     player.combat.closing.retain(|c, _| turns.contains(c));
     let mut any = false;

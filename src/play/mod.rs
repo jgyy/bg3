@@ -371,6 +371,11 @@ impl Player {
                         self.bad_saves += 1;
                     }
                     log_info!(LOG, "party members lie dead with no gold to raise them: loading a save ({} skipped)", self.bad_saves);
+                    // Whoever the party just fought cost it a member: too strong for it, as if the whole party fell.
+                    self.story.hunt.fell();
+                    for foe in std::mem::take(&mut self.combat.foes) {
+                        self.story.hunt.too_strong.insert(foe);
+                    }
                     self.falls += 1;
                     self.last_fall = Some(Instant::now());
                     self.reload = true;
@@ -386,8 +391,11 @@ impl Player {
         }
         if self.fighting && !self.state.in_combat() {
             self.fighting = false;
-            self.combat.foes.clear();
+            // What the fallen carried is the party's to take (a fight lost is loaded away, and its bodies with it).
+            let foes = std::mem::take(&mut self.combat.foes);
+            self.story.loot.fallen(foes);
             self.combat.summoned.clear();
+            self.combat.surged.clear();
             self.combat.held.clear();
             self.combat.turned.clear();
             let host = self.story.host().map(str::to_string);

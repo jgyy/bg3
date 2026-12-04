@@ -11,7 +11,9 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 pub mod chart;
+pub mod gear;
 pub mod hunt;
+pub mod loot;
 pub mod path;
 pub mod travel;
 pub mod upkeep;
@@ -45,6 +47,12 @@ const REJOIN: f64 = 40.0;
 /// How close the character walks before using an item (a player's character walks up to it; the engine's use does not
 /// walk).
 const USE_RANGE: f64 = 6.0;
+/// How long one use of a sequence is given before the next.
+const SEQUENCE_STEP: Duration = Duration::from_secs(4);
+/// How long after the last use of a sequence it is begun again, the objective not being done.
+const SEQUENCE_AGAIN: Duration = Duration::from_secs(15);
+/// How close the character walks to an item, or to what holds it, before taking it.
+const TAKE_RANGE: f64 = 3.0;
 /// How close the character walks before attacking an object (a cantrip reaches 18 m).
 const ATTACK_RANGE: f64 = 15.0;
 
@@ -52,7 +60,7 @@ const ATTACK_RANGE: f64 = 15.0;
 const RANGED_CANTRIPS: [&str; 4] = ["Projectile_FireBolt", "Projectile_RayOfFrost", "Projectile_EldritchBlast", "Target_SacredFlame"];
 
 /// Answers no objective wants: they start a fight or end a conversation that may matter.
-const ALWAYS_AVOID: &[&str] = &["[attack]", "attack them", "kill"];
+const ALWAYS_AVOID: &[&str] = &["[attack]", "attack them", "prepare to attack", "attack him", "attack her", "draw your weapon", "kill"];
 
 /// The walkthrough's progress.
 #[derive(Debug, Clone, Default)]
@@ -76,6 +84,15 @@ pub struct Story {
 
     /// the hunt for experience
     pub hunt: hunt::Hunt,
+    /// the bodies to loot
+    pub loot: loot::Loot,
+    /// the armour the party wears
+    pub gear: gear::Gear,
+    /// the items of a sequence used so far: the objective, how many, and when the last was used
+    sequence: Option<(&'static str, usize, Instant)>,
+    /// the party as last asked of the game, and when (asked afresh after a moment: each question costs a tick of
+    /// the story's thread, and the party is asked about many times a step)
+    party: Option<(Instant, Vec<String>)>,
     /// fast travel (by the map's waypoints)
     pub waypoints: waypoint::Waypoints,
     /// the answers an errand under way looks for in dialogs (a companion to raise: Withers' resurrection)
@@ -89,6 +106,9 @@ impl Story {
         self.errand = None;
         self.upkeep.loaded();
         self.waypoints.loaded();
+        self.loot.loaded();
+        self.party = None;
+        self.sequence = None;
     }
 
     /// The objective pursued now, if any.
@@ -118,6 +138,12 @@ impl Story {
         };
         (prefer, avoid)
     }
+
+    /// Whether the conversations met now are the objective's own (a companion to recruit, someone to talk to, an
+    /// errand's): those are seen through; any other is left when a way out is offered.
+    pub fn in_talks(&self) -> bool {
+        self.errand.is_some() || self.current().is_some_and(|o| matches!(o.goal, Goal::Talk(_) | Goal::Take(_)) || matches!(o.done, Done::InParty(_)))
+    }
 }
 
 /// The host character (the player's avatar), asked of the game once.
@@ -131,14 +157,23 @@ pub fn host(player: &mut Player) -> Result<Option<String>, BridgeError> {
 /// The companions the walkthrough recruits.
 pub const COMPANIONS: [&str; 3] = [walkthrough::SHADOWHEART, walkthrough::LAEZEL, walkthrough::GALE];
 
+/// How long the party's list is taken to hold.
+const PARTY_AGE: Duration = Duration::from_millis(1500);
+
 /// The party: the host and the living companions in it.
 pub fn party(player: &mut Player) -> Result<Vec<String>, BridgeError> {
+    if let Some((asked, list)) = &player.story.party {
+        if asked.elapsed() < PARTY_AGE {
+            return Ok(list.clone());
+        }
+    }
     let mut out: Vec<String> = host(player)?.into_iter().collect();
     for c in COMPANIONS {
         if player.bridge.in_party(c)? && !player.bridge.is("IsDead", c)? {
             out.push(c.to_string());
         }
     }
+    player.story.party = Some((Instant::now(), out.clone()));
     Ok(out)
 }
 
@@ -151,22 +186,30 @@ fn level(player: &mut Player, host: &str) -> Result<Option<String>, BridgeError>
 }
 
 /// Whether a done-test holds.
-fn holds(player: &Player, host: &str, level: &str, done: &Done) -> Result<bool, BridgeError> {
+fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bool, BridgeError> {
     Ok(match *done {
         Done::LeftLevel(l) => level != l,
         Done::InParty(c) => player.bridge.in_party(c)?,
         Done::Step(q, s) => player.state.has_step(q, s) || player.bridge.quest_step(host, q, s)?,
         Done::Near(obj, r) => player.bridge.distance(host, obj)?.is_some_and(|d| d <= r),
         Done::Destroyed(obj) => player.bridge.is("IsDestroyed", obj)?,
+        Done::Dead(who) => player.bridge.is("IsDead", who)?,
         Done::Either(a, b) => holds(player, host, level, a)? || holds(player, host, level, b)?,
-        Done::Flag(flag) => player.state.flags.contains(flag) || player.bridge.flag(flag, NULL_GUID)?,
+        Done::Flag(flag) => {
+            // (A flag found set is kept as if its setting had been heard: not asked about again at every step.)
+            let set = player.state.flags.contains(flag) || player.bridge.flag(flag, NULL_GUID)?;
+            if set {
+                player.state.flags.insert(flag.to_string());
+            }
+            set
+        }
         Done::Level(n) => player.bridge.level(host)?.is_some_and(|l| l >= n),
         Done::GivenUp(name) => player.story.given_up.contains_key(name),
     })
 }
 
 /// Whether an objective is done.
-fn done(player: &Player, host: &str, level: &str, o: &Objective) -> Result<bool, BridgeError> {
+fn done(player: &mut Player, host: &str, level: &str, o: &Objective) -> Result<bool, BridgeError> {
     holds(player, host, level, &o.done)
 }
 
@@ -175,8 +218,8 @@ fn done(player: &Player, host: &str, level: &str, o: &Objective) -> Result<bool,
 pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>, BridgeError> {
     let Some(host) = host(player)? else { return Ok(None) };
     let Some(level) = level(player, &host)? else { return Ok(None) };
-    for o in MAIN_LINE.iter().filter(|o| o.level == level && !player.story.given_up.contains_key(o.name)) {
-        if !done(player, &host, &level, o)? {
+    for o in MAIN_LINE.iter().filter(|o| o.level == level) {
+        if !player.story.given_up.contains_key(o.name) && !done(player, &host, &level, o)? {
             return Ok(Some((o, host)));
         }
     }
@@ -198,7 +241,8 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
 /// The target of a goal (a hunt's changes as it goes).
 fn target(goal: &Goal) -> Option<&'static str> {
     match *goal {
-        Goal::Use(t) | Goal::Talk(t) | Goal::Reach(t, _) | Goal::Attack(t) => Some(t),
+        Goal::Use(t) | Goal::Talk(t) | Goal::Reach(t, _) | Goal::Attack(t) | Goal::Take(t) => Some(t),
+        Goal::UseEach(items) => items.first().copied(),
         Goal::Hunt => None,
     }
 }
@@ -250,6 +294,53 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
         }
         Goal::Reach(obj, _) => {
             travel::hop(player, who, obj, o.name)?;
+        }
+        Goal::UseEach(items) => {
+            let (used, since) = match player.story.sequence {
+                Some((name, used, since)) if name == o.name => (used, since),
+                _ => (0, Instant::now() - SEQUENCE_STEP),
+            };
+            if since.elapsed() < SEQUENCE_STEP {
+                return Ok(Step::Waited(format!("{}: the last one is settling", o.name)));
+            }
+            let Some(&item) = items.get(used) else {
+                // All used and the objective not done (a wrong start, a use that did not take): once more from the first.
+                if since.elapsed() > SEQUENCE_AGAIN {
+                    log_info!(LOG, "{}: all used and nothing came of it: once more from the first", o.name);
+                    player.story.sequence = Some((o.name, 0, Instant::now() - SEQUENCE_STEP));
+                }
+                return Ok(Step::Waited(format!("{}: all used", o.name)));
+            };
+            if player.bridge.distance(who, item)?.unwrap_or(f64::MAX) > USE_RANGE {
+                player.story.sequence = Some((o.name, used, since));
+                travel::hop(player, who, item, o.name)?;
+            } else {
+                log_info!(LOG, "{}: {who} uses {item} ({} of {})", o.name, used + 1, items.len());
+                player.bridge.use_item(who, item, "bg3bot_use")?;
+                player.story.sequence = Some((o.name, used + 1, Instant::now()));
+            }
+        }
+        Goal::Take(item) => {
+            // Where it is: lying in the world, or in something (a body, a chest), which is walked up to instead.
+            let holder = player.bridge.query("GetInventoryOwner", &[serde_json::json!(item), serde_json::Value::Null])?.and_then(|a| a.get(1).and_then(serde_json::Value::as_str).map(str::to_string));
+            let holder = holder.filter(|h| !h.is_empty() && !h.starts_with("NULL_"));
+            match holder {
+                Some(holder) if player.bridge.in_party(&holder)? => return Ok(Step::Waited(format!("{}: the party has it", o.name))),
+                Some(holder) if player.bridge.distance(who, &holder)?.unwrap_or(f64::MAX) > TAKE_RANGE => {
+                    travel::hop(player, who, &holder, o.name)?;
+                }
+                Some(holder) => {
+                    log_info!(LOG, "{}: {who} takes {item} out of {holder}", o.name);
+                    player.bridge.call("ToInventory", &[serde_json::json!(item), serde_json::json!(who), serde_json::json!(1), serde_json::json!(1), serde_json::json!(1)])?;
+                }
+                None if player.bridge.distance(who, item)?.unwrap_or(f64::MAX) > TAKE_RANGE => {
+                    travel::hop(player, who, item, o.name)?;
+                }
+                None => {
+                    log_info!(LOG, "{}: {who} picks up {item}", o.name);
+                    player.bridge.call("Pickup", &[serde_json::json!(who), serde_json::json!(item), serde_json::json!("bg3bot_take"), serde_json::json!(1)])?;
+                }
+            }
         }
         Goal::Hunt => {
             if let Some(step) = hunt::order(player, who, o.name)? {
@@ -348,7 +439,27 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     if let Some(step) = upkeep::step(player, screen, &host)? {
         return Ok(step);
     }
-    if travel::regroup(player, &host)? {
+    if !player.state.in_combat() && !player.state.in_dialog() {
+        // The turn-based mode the game forces on the party as the shadow curse first touches it is left, as a
+        // player leaves it (in it every walk ends after a few metres).
+        for member in party(player)? {
+            if player.bridge.is("IsInForceTurnBasedMode", &member)? {
+                log_info!(LOG, "{member} leaves the forced turn-based mode");
+                player.bridge.call("ForceTurnBasedMode", &[serde_json::json!(member), serde_json::json!(0)])?;
+            }
+        }
+        if let Some(step) = gear::light(player, &host)? {
+            return Ok(step);
+        }
+        if let Some(step) = loot::step(player, &host)? {
+            return Ok(step);
+        }
+        if let Some(step) = gear::step(player, &host)? {
+            return Ok(step);
+        }
+    }
+    // (In camp everybody stands where they like: nobody is called.)
+    if !player.state.in_camp(&host) && travel::regroup(player, &host)? {
         player.story.last_order = Some(Instant::now());
         return Ok(Step::Acted("called the party together".into()));
     }
@@ -367,6 +478,9 @@ mod tests {
         let (prefer, avoid) = s.dialog_wishes(&GameState::default());
         assert!(prefer.contains(&"join"));
         assert!(avoid.contains(&"[attack]"));
+        assert!(s.in_talks(), "a companion's recruiting is seen through");
+        s.current = Some(("take the road to the Mountain Pass", Instant::now()));
+        assert!(!s.in_talks() && s.dialog_wishes(&GameState::default()).0.contains(&"play along"));
         assert_eq!(target(&Goal::Talk("S_x")), Some("S_x"));
         assert_eq!(target(&Goal::Hunt), None);
     }

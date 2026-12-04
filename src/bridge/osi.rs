@@ -49,6 +49,8 @@ pub struct Sighting {
     pub dead: bool,
     /// its level
     pub level: i64,
+    /// its hit points
+    pub hp: i64,
     /// where it is
     pub at: Option<Pos>,
 }
@@ -170,27 +172,59 @@ impl Bridge {
         Ok(found)
     }
 
+    /// The items in `obj`'s inventory (the engine names each through an `EntityEvent`, read back here).
+    pub fn inventory(&self, obj: &str) -> Result<Vec<String>, BridgeError> {
+        let start = self.events(i64::MAX)?.last;
+        let tag = format!("bg3bot_inventory_{start}");
+        let done = format!("{tag}_done");
+        if !self.call("IterateInventory", &[json!(obj), json!(tag), json!(done)])? {
+            return Ok(Vec::new());
+        }
+        let mut found = Vec::new();
+        let mut cursor = start;
+        for _ in 0..20 {
+            let page = self.events(cursor)?;
+            cursor = page.last.max(cursor);
+            let mut finished = false;
+            for e in &page.events {
+                if e.name == "EntityEvent" && e.s(1) == tag {
+                    found.push(e.s(0).to_string());
+                }
+                if e.s(1) == done || e.s(0) == done {
+                    finished = true;
+                }
+            }
+            if finished {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        Ok(found)
+    }
+
     /// Looks at many characters at once (in batches): how `looker` sees them.
     pub fn survey(&self, looker: &str, names: &[String]) -> Result<Vec<Sighting>, BridgeError> {
         let mut out = Vec::new();
-        for chunk in names.chunks(50) {
+        for chunk in names.chunks(40) {
             let mut asks = Vec::new();
             for n in chunk {
                 asks.push(json!({ "query": "IsEnemy", "args": [looker, n, null] }));
                 asks.push(json!({ "query": "IsDead", "args": [n, null] }));
                 asks.push(json!({ "query": "GetLevel", "args": [n, null] }));
                 asks.push(json!({ "query": "GetPosition", "args": [n, null, null, null] }));
+                asks.push(json!({ "query": "GetHitpoints", "args": [n, null] }));
             }
             let answers = self.batch(&asks)?;
             let args = |k: usize| answers.get(k).filter(|v| v.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|v| v.get("args")).and_then(Value::as_array);
             for (i, n) in chunk.iter().enumerate() {
-                let int = |k: usize, at: usize| args(4 * i + k).and_then(|a| a.get(at)).and_then(Value::as_i64);
+                let int = |k: usize, at: usize| args(5 * i + k).and_then(|a| a.get(at)).and_then(Value::as_i64);
                 out.push(Sighting {
                     name: n.clone(),
                     enemy: int(0, 2) == Some(1),
                     dead: int(1, 1) == Some(1),
                     level: int(2, 1).unwrap_or(0),
-                    at: args(4 * i + 3).map(|a| [f(a, 1), f(a, 2), f(a, 3)]),
+                    hp: int(4, 1).unwrap_or(0),
+                    at: args(5 * i + 3).map(|a| [f(a, 1), f(a, 2), f(a, 3)]),
                 });
             }
         }
