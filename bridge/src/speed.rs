@@ -7,8 +7,41 @@
 //! longer chosen keeps the time it gained. The game paces itself by the wall clock (`CLOCK_REALTIME`, as measured:
 //! the steady clocks alone change nothing), so all of them run fast by default (`gettimeofday` too); `configure`'s
 //! `clocks` chooses others. `BG3BOT_SPEED` sets the starting speed; the bot changes it through `configure`.
+//!
+//! A fast clock runs ahead of the real one, further every second, and the kernel knows only the real one. So a wait
+//! *until* a time read off a fast clock (`pthread_cond_timedwait`, `sem_timedwait` ...) must be told the real time at
+//! which the game's clock will show it ([`real_deadline`], used by [`crate::waits`]): handed on as given, it would
+//! last as long as the game has been running fast, and the next one twice that (a loading screen at 0% for minutes).
+//! The bridge's own threads read real time ([`real_time_here`]): their waits are the bridge's, not the game's; and
+//! what the bridge times or stamps itself uses [`real_ms`] and [`real_unix_ms`].
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+thread_local! {
+    /// Set on the bridge's own threads: they read real time.
+    static OWN_THREAD: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Makes this thread (one of the bridge's own) read real time whatever the game's speed.
+pub fn real_time_here() {
+    let _ = OWN_THREAD.try_with(|own| own.set(true));
+}
+
+/// Whether this thread is one of the bridge's own.
+fn own_thread() -> bool {
+    OWN_THREAD.try_with(Cell::get).unwrap_or(false)
+}
+
+/// Real time on the steady clock, in milliseconds (for what the bridge times itself).
+pub fn real_ms() -> u64 {
+    real_ns(libc::CLOCK_MONOTONIC) / 1_000_000
+}
+
+/// Real time since the Unix epoch, in milliseconds (for what the bridge stamps itself).
+pub fn real_unix_ms() -> u64 {
+    real_ns(libc::CLOCK_REALTIME) / 1_000_000
+}
 
 /// The clocks that may run fast (by id): `CLOCK_REALTIME`, `CLOCK_MONOTONIC`, `CLOCK_MONOTONIC_RAW`,
 /// `CLOCK_REALTIME_COARSE`, `CLOCK_MONOTONIC_COARSE`, `CLOCK_BOOTTIME` (not the CPU-time clocks).
@@ -95,6 +128,52 @@ fn game_ns(i: usize, r: u64) -> u64 {
     }
 }
 
+/// How fast clock number `i` runs now, in thousandths.
+fn rate(i: usize) -> u64 {
+    if FAST.load(Ordering::Acquire) & (1 << CLOCKS[i]) != 0 {
+        SPEED_MILLI.load(Ordering::Acquire).max(1)
+    } else {
+        1000
+    }
+}
+
+/// A wait longer than this (ten years, in nanoseconds) is a wait for ever: its deadline is left as given.
+const FOR_EVER: i64 = 315_360_000_000_000_000;
+
+/// The real time (nanoseconds, on the clock it was counted on) at which a wait until `deadline` must end. The caller
+/// read `deadline` off one of `clocks` (when it cannot say which, the one whose time now is nearest), most likely
+/// through the bridge's fast clock: the time left on the game's clock is counted down at the game's speed. None when
+/// the deadline is to be handed on as given: on a bridge thread, on a clock that never ran fast, or counted on the
+/// real clock after all (a time the real clock has yet to reach although the game's has long passed it).
+pub fn real_deadline(clocks: &[libc::clockid_t], deadline: i64) -> Option<i64> {
+    if own_thread() {
+        return None;
+    }
+    let mut nearest: Option<(usize, i64, i64)> = None;
+    for &clock in clocks {
+        let Some(i) = index(clock) else { continue };
+        let real = real_ns(clock);
+        let game = game_ns(i, real) as i64;
+        if nearest.is_none_or(|(_, _, best)| (deadline - game).abs() < (deadline - best).abs()) {
+            nearest = Some((i, real as i64, game));
+        }
+    }
+    let (i, real_now, game_now) = nearest?;
+    if REAL_BASE[i].load(Ordering::Acquire) == 0 {
+        return None;
+    }
+    let left = deadline - game_now;
+    if left >= 0 {
+        return (left < FOR_EVER).then(|| real_now + (left as i128 * 1000 / rate(i) as i128) as i64);
+    }
+    let real_left = deadline - real_now;
+    if real_left > 0 && real_left < -left {
+        return None;
+    }
+    // Past already on the game's clock: the wait ends at once.
+    Some(real_now)
+}
+
 /// Changes the speed and the clocks that run fast together: every clock is rebased first, so none jumps.
 fn change(speed_milli: u64, fast: u64) {
     let bases: Vec<(u64, u64)> = (0..CLOCKS.len())
@@ -164,7 +243,7 @@ pub unsafe extern "C" fn clock_gettime(clock: libc::clockid_t, tp: *mut libc::ti
     let Some(f) = real() else { return -1 };
     let r = f(clock, tp);
     let Some(i) = index(clock) else { return r };
-    if r == 0 && REAL_BASE[i].load(Ordering::Relaxed) != 0 {
+    if r == 0 && REAL_BASE[i].load(Ordering::Relaxed) != 0 && !own_thread() {
         if let Some(ts) = tp.as_mut() {
             let g = game_ns(i, ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64);
             ts.tv_sec = (g / 1_000_000_000) as libc::time_t;
@@ -195,12 +274,69 @@ pub unsafe extern "C" fn gettimeofday(tv: *mut libc::timeval, tz: *mut libc::c_v
     r
 }
 
+/// Held by each test that changes the speed (the speed is the process's: such tests run one at a time).
+#[cfg(test)]
+pub(crate) static TEST_SPEED: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The time `clock` shows through the hook.
+    fn hooked(clock: libc::clockid_t) -> i64 {
+        let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        assert_eq!(unsafe { clock_gettime(clock, &mut ts) }, 0);
+        ts.tv_sec * 1_000_000_000 + ts.tv_nsec
+    }
+
+    #[test]
+    fn a_deadline_on_a_fast_clock_is_met_at_the_game_s_speed() {
+        let _one_at_a_time = TEST_SPEED.lock().unwrap_or_else(|e| e.into_inner());
+        set(4.0);
+        // Let the game's clock run ahead of the real one (three times a real 100 ms: 300 ms ahead).
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        for clock in [libc::CLOCK_REALTIME, libc::CLOCK_MONOTONIC] {
+            let (real_now, game_now) = (real_ns(clock) as i64, hooked(clock));
+            assert!(game_now - real_now > 250_000_000, "the fast clock is ahead");
+            // 400 ms of game time are 100 ms of real time, whichever of the two clocks the caller meant.
+            let real = real_deadline(&[libc::CLOCK_REALTIME, libc::CLOCK_MONOTONIC], game_now + 400_000_000).unwrap();
+            assert!((90_000_000..120_000_000).contains(&(real - real_now)), "{} ms", (real - real_now) / 1_000_000);
+            // A deadline just missed ends the wait at once.
+            let real = real_deadline(&[clock], game_now - 1_000_000).unwrap();
+            assert!((real - real_now).abs() < 20_000_000);
+            // A time counted on the real clock (which the game's has long passed) is left alone.
+            assert_eq!(real_deadline(&[clock], real_now + 50_000_000), None);
+        }
+        // A wait for ever stays one.
+        assert_eq!(real_deadline(&[libc::CLOCK_REALTIME], i64::MAX - 5), None);
+        set(1.0);
+        // Slowed down, the game's clock keeps its lead: its deadlines are still its own.
+        let (real_now, game_now) = (real_ns(libc::CLOCK_MONOTONIC) as i64, hooked(libc::CLOCK_MONOTONIC));
+        let real = real_deadline(&[libc::CLOCK_MONOTONIC], game_now + 100_000_000).unwrap();
+        assert!((90_000_000..120_000_000).contains(&(real - real_now)));
+    }
+
+    #[test]
+    fn the_bridge_s_own_threads_read_real_time() {
+        let _one_at_a_time = TEST_SPEED.lock().unwrap_or_else(|e| e.into_inner());
+        set(4.0);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let ahead = std::thread::spawn(|| {
+            real_time_here();
+            let lead = hooked(libc::CLOCK_MONOTONIC) - real_ns(libc::CLOCK_MONOTONIC) as i64;
+            (lead, real_deadline(&[libc::CLOCK_MONOTONIC], hooked(libc::CLOCK_MONOTONIC) + 1_000_000))
+        })
+        .join()
+        .unwrap();
+        assert!(ahead.0.abs() < 20_000_000, "{} ms ahead on a bridge thread", ahead.0 / 1_000_000);
+        assert_eq!(ahead.1, None, "a bridge thread's deadlines are real already");
+        assert!(hooked(libc::CLOCK_MONOTONIC) - real_ns(libc::CLOCK_MONOTONIC) as i64 > 100_000_000, "the game's threads read the fast clock");
+        set(1.0);
+    }
+
     #[test]
     fn the_clocks_run_faster_without_jumping() {
+        let _one_at_a_time = TEST_SPEED.lock().unwrap_or_else(|e| e.into_inner());
         let raw = index(4).unwrap();
         let wall = index(0).unwrap();
         let before = game_ns(raw, real_ns(4));

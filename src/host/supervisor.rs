@@ -75,6 +75,28 @@ fn ladder_file(state_dir: &std::path::Path) -> PathBuf {
     state_dir.join("graphics_step")
 }
 
+/// The file whose presence asks for a new playthrough (`bg3bot run --detach --new-game` leaves it for the service's
+/// bot): kept until that playthrough has started, however often the bot is started again before.
+fn new_game_file(state_dir: &std::path::Path) -> PathBuf {
+    state_dir.join("new_game")
+}
+
+/// Asks the bot that runs next in `state_dir` for a new playthrough.
+pub fn ask_new_game(state_dir: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(state_dir)?;
+    std::fs::write(new_game_file(state_dir), "a new playthrough was asked for: the bot removes this file once it has started\n")
+}
+
+/// Takes back a wish for a new playthrough in `state_dir`.
+pub fn forget_new_game(state_dir: &std::path::Path) {
+    let _ = std::fs::remove_file(new_game_file(state_dir));
+}
+
+/// Whether a new playthrough was asked for in `state_dir` and has not started yet.
+pub fn new_game_asked(state_dir: &std::path::Path) -> bool {
+    new_game_file(state_dir).exists()
+}
+
 /// The graphics ladder's step kept in the state folder (0 when none).
 pub fn ladder_step(state_dir: &std::path::Path) -> usize {
     std::fs::read_to_string(ladder_file(state_dir)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0).min(settings::STEPS)
@@ -87,6 +109,8 @@ impl Supervisor {
         let mut player = Player::new(bridge, Some(opts.launcher.state_dir.clone()));
         player.new_game = opts.new_game;
         player.speed = opts.launcher.speed;
+        // The game's own files give the maps the walking goes by.
+        player.travel.chart.maps.game_dir = Some(opts.launcher.game_dir.clone());
         Supervisor { player, opts, gate: Gate::default(), muter: Muter::new(), frames: None, fps_window: None, speed_set: false }
     }
 
@@ -215,7 +239,13 @@ impl Supervisor {
             if let Err(e) = self.watch_frames() {
                 log_debug!(LOG, "{e}");
             }
-            match self.player.step() {
+            let step = self.player.step();
+            if self.opts.new_game && !self.player.new_game {
+                // The new playthrough has started: a bot started again goes on with it instead of starting another.
+                self.opts.new_game = false;
+                forget_new_game(&self.opts.launcher.state_dir);
+            }
+            match step {
                 Ok(Step::Finished) => {
                     log_info!(LOG, "the credits rolled: the playthrough is complete");
                     return Ok(Step::Finished);

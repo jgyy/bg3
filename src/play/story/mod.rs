@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+pub mod chart;
 pub mod hunt;
 pub mod path;
 pub mod travel;
@@ -206,8 +207,10 @@ fn target(goal: &Goal) -> Option<&'static str> {
 pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, BridgeError> {
     player.story.last_order = Some(Instant::now());
     match o.goal {
-        Goal::Use(_) if matches!(o.done, Done::InParty(c) if player.bridge.distance(who, c)?.is_some_and(|d| d < REJOIN)) => {
-            // A companion met before and left behind (in camp): asked to come along again.
+        Goal::Use(_) if matches!(o.done, Done::InParty(c) if player.bridge.distance(who, c)?.is_some_and(|d| d < REJOIN) && !player.bridge.is("IsInvisible", c)?) => {
+            // A companion met before and left behind (in camp): asked to come along again. (One not met yet may
+            // stand right here unseen, as Gale does inside his portal until the shrine is used: that one is no one
+            // to ask.)
             let Done::InParty(c) = o.done else { return Ok(Step::Waited("no companion".into())) };
             if player.state.in_dialog() || player.story.dialog_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(6)) {
                 return Ok(Step::Waited("a dialog is running or just ended".into()));

@@ -15,7 +15,7 @@ README.md for how it works. `sdv/` is the old Stardew Valley bot, kept only as r
 | Resource management | RAII: files and sockets close on `Drop` |
 | Data models | `serde` / `serde_json` with `#[derive(Serialize, Deserialize)]` for every model: what is written to disk (`memory.json`: `play::memory::Memory`) and what the bridge sends (events, the UI tree, answers). Bridge models read leniently: `#[serde(default)]` plus a `base::lenient` reader on each field, so a missing or mistyped field is its default; a bridge shape that differs from the model goes through a private `Raw...` struct and `#[serde(from = ...)]`. `serde_json::Value` is left only where JSON is open-ended: the bridge's answers before they are read into a model, Osiris arguments (strings and numbers of any built-in), and outgoing action parameters |
 | Package manager | cargo, with `Cargo.toml` and `Cargo.lock` committed |
-| CLI | `clap` derive API with subcommands and typed arguments (`src/cli.rs`: `run [--new-game] [--speed X]`, `launch`, `stop`, `status`, `ui`, `osi call\|query NAME ARGS..`, `events`, `settings`, `service <action>`) |
+| CLI | `clap` derive API with subcommands and typed arguments (`src/cli.rs`: `run [--detach] [--new-game] [--speed X]`, `launch`, `stop`, `status`, `ui`, `osi call\|query NAME ARGS..`, `events`, `settings`, `service <action>`) |
 | Progress bars | `indicatif` for long command-line work (none at present) |
 | Run | `cargo run --release -- <cmd>` |
 | Tests | `#[cfg(test)]` unit tests beside the code, integration tests in `tests/`; run with `cargo test --release` |

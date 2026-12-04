@@ -1,12 +1,14 @@
-# User service that keeps the bot (and through it, Baldur's Gate 3) running.
+# The systemd user service that keeps the bot (and through it, Baldur's Gate 3) playing in the background.
 #
-#   cargo build --release
-#   target/release/bg3bot service install     # writes ~/.config/systemd/user/bg3bot.service for this checkout
-#   target/release/bg3bot service enable      # starts it now and at every login
-#   journalctl --user -u bg3bot -f
+# The bot holds this file and installs it itself, as ~/.config/systemd/user/bg3bot.service, with its own path and
+# options for the command below:
 #
-# The bot starts the game itself (the native build, on the integrated GPU, with the bridge preloaded) and restarts it
-# when it crashes or freezes. Steam must be running and logged in.
+#   bg3bot run --detach        # install the unit and play in the background (run's other options are kept in it)
+#   bg3bot service status      # also: stop, restart, logs, enable (start at every login), disable, uninstall
+#
+# The bot starts the game itself (the native build, on the integrated GPU, with the bridge preloaded) in a systemd
+# scope of its own, so stopping or restarting the bot leaves the game running; it restarts a game that crashed or
+# froze. While it runs it keeps the machine awake and the screen unlocked. Steam must be running and logged in.
 
 [Unit]
 Description=Baldur's Gate 3 bot
@@ -14,11 +16,15 @@ After=graphical-session.target
 PartOf=graphical-session.target
 
 [Service]
-WorkingDirectory=@REPO@
-# systemd-inhibit keeps the machine from idling to sleep while the bot plays.
-ExecStart=/usr/bin/systemd-inhibit --what=idle:sleep --who=bg3bot --why="Playing Baldur's Gate 3" @REPO@/target/release/bg3bot
+ExecStart=@EXEC@
+# Started again when it dies ...
 Restart=always
 RestartSec=15
+# ... but not after exit code 0: the playthrough is complete (or --steps ran out).
+RestartPreventExitStatus=0
+# Exit code 130 is the bot told to stop (SIGTERM): a clean end, not a failure.
+SuccessExitStatus=130
+TimeoutStopSec=30
 
 [Install]
 WantedBy=graphical-session.target

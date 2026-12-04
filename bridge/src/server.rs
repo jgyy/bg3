@@ -40,11 +40,17 @@ const MAX_BODY: usize = 4 << 20;
 /// Starts the server on its own thread.
 pub fn spawn() {
     let port = std::env::var("BG3BOT_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT);
+    // (The server's threads read real time: how long a request waits for a game thread is the bridge's own business.)
     let started = std::thread::Builder::new().name("bg3bridge-http".into()).spawn(move || match TcpListener::bind(("127.0.0.1", port)) {
         Ok(listener) => {
+            speed::real_time_here();
             crate::log!("server: listening on 127.0.0.1:{port}");
             for stream in listener.incoming().flatten() {
-                let _ = std::thread::Builder::new().name("bg3bridge-req".into()).spawn(move || crate::guard("request", (), || serve(stream)));
+                let request = move || {
+                    speed::real_time_here();
+                    crate::guard("request", (), || serve(stream))
+                };
+                let _ = std::thread::Builder::new().name("bg3bridge-req".into()).spawn(request);
             }
         }
         Err(e) => crate::log!("server: cannot listen on {port}: {e}"),

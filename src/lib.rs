@@ -11,7 +11,8 @@
 //!
 //! - [`bridge`] talks to the game: the HTTP client, the UI tree, typed Osiris built-ins,
 //! - [`play`] plays: menus, dialogs, combat turns, and the walkthrough of the story,
-//! - [`host`] keeps the game going: starting it on the integrated GPU, its settings and sound, the battery, crashes.
+//! - [`host`] keeps the game going: starting it on the integrated GPU, its settings and sound, the battery, crashes,
+//! - [`map`] reads the game's own files for what a player sees on the map: a level's ground, its doors and ladders.
 
 pub mod base;
 pub mod logging;
@@ -19,4 +20,5 @@ pub mod logging;
 pub mod bridge;
 pub mod cli;
 pub mod host;
+pub mod map;
 pub mod play;

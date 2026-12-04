@@ -1,7 +1,7 @@
 //! The command line: `bg3bot [run]` plays; the other commands look at or poke the running game.
 
-use std::path::PathBuf;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
 use serde_json::Value;
@@ -12,7 +12,7 @@ use crate::bridge::{Bridge, DEFAULT_PORT};
 use crate::host::launch::{self, Launcher};
 use crate::host::service::{self, ServiceAction};
 use crate::host::supervisor::{self, Supervisor};
-use crate::host::{awake, settings};
+use crate::host::{awake, lock, settings};
 use crate::logging::{self, Handler, Level, RotatingFile, Sink, DEFAULT_FORMAT};
 use crate::play::Step;
 
@@ -38,10 +38,10 @@ pub struct Cli {
 #[derive(Subcommand, Debug)]
 pub enum Command {
     /// Play: start the game (or attach to it) and play until the credits
-    Run(RunArgs),
+    Run(PlayArgs),
     /// Start the game (on the integrated GPU, with the bridge) and return
     Launch(RunArgs),
-    /// Stop the game
+    /// Stop playing: the bot (its service, or one in a terminal) and the game
     Stop,
     /// What the running game shows: the bridge, the level, the party, the quests
     Status,
@@ -73,9 +73,20 @@ pub enum Command {
         #[arg(long, default_value_t = 0)]
         step: usize,
     },
-    /// Install or control the systemd user service
+    /// Control the bot playing in the background (the systemd user service `run --detach` starts)
     #[command(subcommand)]
     Service(ServiceAction),
+}
+
+/// Playing: how the game is started and played, and whether in the background.
+#[derive(clap::Args, Debug, Clone, Default)]
+pub struct PlayArgs {
+    /// how the game is started and played
+    #[command(flatten)]
+    pub run: RunArgs,
+    /// play in the background, as a systemd user service that outlives this terminal (see `bg3bot service`)
+    #[arg(long)]
+    pub detach: bool,
 }
 
 /// The game's speed when none is given.
@@ -127,10 +138,59 @@ impl RunArgs {
     }
 }
 
-/// Sends the log to the terminal and to `bot.log` in the state folder.
+/// A path as the service's bot must be given it: absolute (the service does not start in this folder).
+fn absolute(path: &Path) -> String {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().into_owned()
+}
+
+/// The words after `bg3bot` that have the service's bot play as this command line asks: the state folder and the
+/// game's folder spelled out (the service has neither this folder nor this shell's variables), and `--detach` and
+/// `--new-game` (asked for once, not every time the bot is started again) left out.
+fn service_words(port: u16, state_dir: &Path, verbose: bool, run: &RunArgs) -> Vec<String> {
+    let mut words = Vec::new();
+    if port != DEFAULT_PORT {
+        words.extend(["--port".to_string(), port.to_string()]);
+    }
+    words.extend(["--log-dir".to_string(), absolute(state_dir)]);
+    if verbose {
+        words.push("--verbose".into());
+    }
+    words.push("run".into());
+    if run.no_launch {
+        words.push("--no-launch".into());
+    }
+    let game_dir = run.game_dir.clone().or_else(|| std::env::var_os("BG3_GAME_DIR").filter(|d| !d.is_empty()).map(PathBuf::from));
+    if let Some(dir) = game_dir {
+        words.extend(["--game-dir".to_string(), absolute(&dir)]);
+    }
+    if let Some(bridge) = &run.bridge {
+        words.extend(["--bridge".to_string(), absolute(bridge)]);
+    }
+    if run.dgpu {
+        words.push("--dgpu".into());
+    }
+    if (run.speed - SPEED).abs() > f64::EPSILON {
+        words.extend(["--speed".to_string(), run.speed.to_string()]);
+    }
+    if let Some(steps) = run.steps {
+        words.extend(["--steps".to_string(), steps.to_string()]);
+    }
+    words
+}
+
+/// Whether what the bot writes to its standard error goes to systemd's journal (which stamps every line itself):
+/// `JOURNAL_STREAM` names that stream, and is inherited by whatever a service starts, so the stream is compared.
+fn stderr_is_journal() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Some((device, inode)) = std::env::var("JOURNAL_STREAM").ok().and_then(|v| v.split_once(':').and_then(|(d, i)| Some((d.parse::<u64>().ok()?, i.parse::<u64>().ok()?)))) else { return false };
+    std::fs::metadata("/proc/self/fd/2").is_ok_and(|m| m.dev() == device && m.ino() == inode)
+}
+
+/// Sends the log to the terminal (or the journal) and to `bot.log` in the state folder.
 fn setup_logging(dir: &std::path::Path, verbose: bool) {
     let level = if verbose { Level::Debug } else { Level::Info };
-    let mut handlers = vec![Handler { sink: Sink::Stderr, level: Level::Info, format: "%(datetime)s %(levelname)s %(message)s".into() }];
+    let format = if stderr_is_journal() { "%(levelname)s %(message)s" } else { "%(datetime)s %(levelname)s %(message)s" };
+    let mut handlers = vec![Handler { sink: Sink::Stderr, level: Level::Info, format: format.into() }];
     match RotatingFile::new(dir.join("bot.log"), 20 << 20, 3) {
         Ok(f) => handlers.push(Handler { sink: Sink::File(f), level, format: DEFAULT_FORMAT.into() }),
         Err(e) => eprintln!("cannot write {}: {e}", dir.join("bot.log").display()),
@@ -181,8 +241,9 @@ pub fn main(args: Vec<String>) -> i32 {
     };
     let state_dir = cli.log_dir.clone().unwrap_or_else(default_state_dir);
     let bridge = Bridge::new(cli.port);
-    match cli.command.unwrap_or(Command::Run(RunArgs::default())) {
-        Command::Run(run) => {
+    match cli.command.unwrap_or(Command::Run(PlayArgs::default())) {
+        Command::Run(play) if play.detach => detach(cli.port, &state_dir, cli.verbose, &play.run),
+        Command::Run(PlayArgs { run, .. }) => {
             setup_logging(&state_dir, cli.verbose);
             let _lock = match crate::host::lock::BotLock::take(&state_dir) {
                 Ok(Some(lock)) => lock,
@@ -197,7 +258,8 @@ pub fn main(args: Vec<String>) -> i32 {
             };
             install_handlers();
             let _awake = awake::KeepAwake::start();
-            let opts = supervisor::Options { launcher: run.launcher(cli.port, state_dir), no_launch: run.no_launch, max_steps: run.steps, pace: Duration::from_millis(250), new_game: run.new_game };
+            let new_game = run.new_game || supervisor::new_game_asked(&state_dir);
+            let opts = supervisor::Options { launcher: run.launcher(cli.port, state_dir), no_launch: run.no_launch, max_steps: run.steps, pace: Duration::from_millis(250), new_game };
             match Supervisor::new(opts).run() {
                 Ok(Step::Finished) => {
                     println!("The playthrough is complete: the credits rolled.");
@@ -224,15 +286,7 @@ pub fn main(args: Vec<String>) -> i32 {
                 }
             }
         }
-        Command::Stop => {
-            if launch::stop_game(Duration::from_secs(20)) {
-                println!("the game is stopped");
-                0
-            } else {
-                eprintln!("the game is still running");
-                1
-            }
-        }
+        Command::Stop => stop(&state_dir),
         Command::Status => status(&bridge),
         Command::Ui { json } => match bridge.ui() {
             Ok(views) => {
@@ -292,7 +346,61 @@ pub fn main(args: Vec<String>) -> i32 {
                 1
             }
         },
-        Command::Service(action) => service::main(action, &std::env::current_dir().unwrap_or_default()),
+        Command::Service(action) => service::main(action),
+    }
+}
+
+/// `bg3bot run --detach`: hands the playing over to the service.
+fn detach(port: u16, state_dir: &Path, verbose: bool, run: &RunArgs) -> i32 {
+    if run.new_game {
+        if let Err(e) = supervisor::ask_new_game(state_dir) {
+            eprintln!("could not ask for a new playthrough in {}: {e}", state_dir.display());
+            return 1;
+        }
+    }
+    match service::detach(&service_words(port, state_dir, verbose, run), state_dir) {
+        Ok(()) => 0,
+        Err(e) => {
+            if run.new_game {
+                // Nothing was started: the wish for a new playthrough must not wait for some later bot.
+                supervisor::forget_new_game(state_dir);
+            }
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+/// `bg3bot stop`: the bot first (it would start the game again), then the game.
+fn stop(state_dir: &Path) -> i32 {
+    match service::stop_if_active() {
+        Ok(true) => println!("the bot's service is stopped"),
+        Ok(false) => {}
+        Err(e) => eprintln!("{e}"),
+    }
+    match lock::holder(state_dir) {
+        Some(pid) if pid > 0 => {
+            // SAFETY: kill only sends a signal.
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+            let asked = Instant::now();
+            while lock::holder(state_dir).is_some() && asked.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            if lock::holder(state_dir).is_some() {
+                eprintln!("the bot (pid {pid}) is still running: it would start the game again");
+                return 1;
+            }
+            println!("the bot (pid {pid}) is stopped");
+        }
+        Some(_) => eprintln!("a bot is still running (it does not say which): it will start the game again"),
+        None => {}
+    }
+    if launch::stop_game(Duration::from_secs(20)) {
+        println!("the game is stopped");
+        0
+    } else {
+        eprintln!("the game is still running");
+        1
     }
 }
 
@@ -339,8 +447,47 @@ mod tests {
     #[test]
     fn the_command_line_parses() {
         let c = Cli::try_parse_from(["bg3bot", "run", "--no-launch", "--steps", "3"]).unwrap();
-        assert!(matches!(c.command, Some(Command::Run(RunArgs { no_launch: true, steps: Some(3), .. }))));
+        assert!(matches!(c.command, Some(Command::Run(PlayArgs { run: RunArgs { no_launch: true, steps: Some(3), .. }, detach: false }))));
+        let c = Cli::try_parse_from(["bg3bot", "run", "--detach", "--new-game"]).unwrap();
+        assert!(matches!(c.command, Some(Command::Run(PlayArgs { run: RunArgs { new_game: true, .. }, detach: true }))));
+        assert!(Cli::try_parse_from(["bg3bot", "launch", "--detach"]).is_err(), "only playing is done in the background");
+        let c = Cli::try_parse_from(["bg3bot", "service", "restart"]).unwrap();
+        assert!(matches!(c.command, Some(Command::Service(ServiceAction::Restart))));
         let c = Cli::try_parse_from(["bg3bot", "osi", "query", "GetPosition", "S_x", "_", "_", "_"]).unwrap();
         assert!(matches!(c.command, Some(Command::Osi { .. })));
+    }
+
+    #[test]
+    fn the_service_s_bot_gets_the_options_but_not_the_one_time_wishes() {
+        let state = Path::new("/var/tmp/bg3bot-state");
+        let plain = service_words(DEFAULT_PORT, state, false, &RunArgs { game_dir: Some("/games/bg3".into()), ..RunArgs::default() });
+        assert_eq!(plain, ["--log-dir", "/var/tmp/bg3bot-state", "run", "--game-dir", "/games/bg3"]);
+        let run = RunArgs { no_launch: true, game_dir: Some("/games/bg3".into()), bridge: Some("libbridge.so".into()), dgpu: true, speed: 3.5, steps: Some(9), new_game: true };
+        let words = service_words(DEFAULT_PORT + 1, state, true, &run);
+        let here = std::env::current_dir().unwrap().join("libbridge.so");
+        let expected = [
+            "--port",
+            &(DEFAULT_PORT + 1).to_string(),
+            "--log-dir",
+            "/var/tmp/bg3bot-state",
+            "--verbose",
+            "run",
+            "--no-launch",
+            "--game-dir",
+            "/games/bg3",
+            "--bridge",
+            here.to_str().unwrap(),
+            "--dgpu",
+            "--speed",
+            "3.5",
+            "--steps",
+            "9",
+        ]
+        .map(String::from);
+        assert_eq!(words, expected);
+        // What the service is given reads back as the same options, without the one-time ones.
+        let c = Cli::try_parse_from(std::iter::once("bg3bot".to_string()).chain(words)).unwrap();
+        assert!(c.verbose && c.port == DEFAULT_PORT + 1);
+        assert!(matches!(c.command, Some(Command::Run(PlayArgs { run: RunArgs { no_launch: true, dgpu: true, steps: Some(9), new_game: false, .. }, detach: false }))));
     }
 }

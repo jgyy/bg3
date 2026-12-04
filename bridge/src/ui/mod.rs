@@ -17,7 +17,6 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -308,10 +307,10 @@ static FNS: OnceLock<Option<Fns>> = OnceLock::new();
 static ORIG_UPDATE: AtomicUsize = AtomicUsize::new(0);
 /// The original `IView::Update` thunk (0 until hooked).
 static ORIG_UPDATE_THUNK: AtomicUsize = AtomicUsize::new(0);
-/// Views and when each last updated.
-static VIEWS: Mutex<Option<HashMap<usize, Instant>>> = Mutex::new(None);
-/// How recently a view must have updated to count as alive.
-const ALIVE: Duration = Duration::from_millis(1500);
+/// Views and when each last updated (milliseconds of real time: the UI's thread reads a clock that may run fast).
+static VIEWS: Mutex<Option<HashMap<usize, u64>>> = Mutex::new(None);
+/// How recently (in milliseconds) a view must have updated to count as alive.
+const ALIVE: u64 = 1500;
 
 /// Finds Noesis's functions and hooks `View::Update` (once; slow: it reads the executable's symbol table).
 pub fn install() {
@@ -469,7 +468,7 @@ thread_local! {
 /// Notes the view as seen and runs the bot's UI jobs, which may read and act on this view only.
 fn after_update(view: usize) {
     if let Ok(mut views) = VIEWS.lock() {
-        views.get_or_insert_with(HashMap::new).insert(view, Instant::now());
+        views.get_or_insert_with(HashMap::new).insert(view, crate::speed::real_ms());
     }
     CURRENT_VIEW.with(|c| c.set(view));
     crate::jobs::UI.run_all();
@@ -490,7 +489,8 @@ fn live_views() -> Vec<usize> {
 fn recent_views() -> usize {
     let Ok(mut guard) = VIEWS.lock() else { return 0 };
     let views = guard.get_or_insert_with(HashMap::new);
-    views.retain(|_, t| t.elapsed() < ALIVE);
+    let now = crate::speed::real_ms();
+    views.retain(|_, updated| now.saturating_sub(*updated) < ALIVE);
     views.len()
 }
 

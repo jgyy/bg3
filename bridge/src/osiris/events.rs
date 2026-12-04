@@ -1,9 +1,8 @@
-//! The events the engine sent the story, kept for the bot (`GET /events?since=N`): the newest 20,000, each with a
-//! sequence number so the bot reads every event once.
+//! The events the engine sent the story, kept for the bot (`GET /events?since=N`): the newest 100,000 (a level's
+//! start sends some 70,000 within moments), each with a sequence number so the bot reads every event once.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -17,12 +16,12 @@ pub struct Event {
     pub name: String,
     /// its arguments
     pub args: Vec<Value>,
-    /// when it came, in milliseconds since the Unix epoch
+    /// when it came, in milliseconds since the Unix epoch (real time, whatever the game's speed)
     pub ms: u64,
 }
 
 /// How many events are kept.
-const CAP: usize = 20_000;
+const CAP: usize = 100_000;
 
 /// The kept events and the last sequence number given out.
 static LOG: Mutex<(VecDeque<Event>, u64)> = Mutex::new((VecDeque::new(), 0));
@@ -32,7 +31,7 @@ pub fn push(name: String, args: Vec<Value>) {
     if NOISE.contains(&name.as_str()) {
         return;
     }
-    let ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or_default();
+    let ms = crate::speed::real_unix_ms();
     if let Ok(mut log) = LOG.lock() {
         log.1 += 1;
         let seq = log.1;

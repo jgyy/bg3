@@ -1,5 +1,8 @@
 //! Walking the party across a level as a player would: in short walks, together, and clear of chasms.
 //!
+//! Where the game's files give the level's map, the way is found on it ([`super::chart`]: the real ground, doors and
+//! ladders); what follows is the walking that feels its way, for a level without one.
+//!
 //! The engine walks a character to a spot up to about 56 m away; an order farther than that (60 m and more, as
 //! measured), or one whose path winds too far round, puts the character there at once, a teleport no player has. So no
 //! order sends anyone farther than [`MAX_ORDER`], a far target is approached one short hop of at most [`HOP`] metres at
@@ -60,15 +63,15 @@ pub const STUCK: Duration = Duration::from_secs(120);
 
 /// A walk under way.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Walk {
+pub(crate) struct Walk {
     /// where it ends
-    to: Pos,
+    pub(crate) to: Pos,
     /// where the walker was last seen
-    last: Pos,
+    pub(crate) last: Pos,
     /// when the walker was last seen moving
-    moved: Instant,
+    pub(crate) moved: Instant,
     /// when the walker was last looked at
-    looked: Instant,
+    pub(crate) looked: Instant,
 }
 
 /// How the walk under way goes.
@@ -112,7 +115,9 @@ pub struct Travel {
     /// where party members fell into a chasm (kept across loads: the chasms stay where they are)
     pub chasms: Vec<Pos>,
     /// the host's walk under way
-    walk: Option<Walk>,
+    pub(crate) walk: Option<Walk>,
+    /// walking by the level's map, where the game's files give one
+    pub chart: super::chart::Chart,
     /// the target the dead ends and the spots stood on are for
     towards: String,
     /// hop ends the host could not get to, on the way to the target
@@ -149,6 +154,7 @@ impl Travel {
 
     /// Forgets the ways tried (a new target, or a fresh try).
     pub fn forget_ways(&mut self) {
+        self.chart.forget_way();
         self.dead_ends.clear();
         self.visited.clear();
         self.nearest = None;
@@ -187,6 +193,7 @@ pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
     }
     player.travel.walk = None;
     player.travel.dead_ends.push(w.to);
+    player.travel.chart.forget_way();
     Ok(Walking::Stalled)
 }
 
@@ -245,6 +252,10 @@ fn clear_line(player: &Player, who: &str, from: Pos, to: Pos) -> Result<bool, Br
 /// Whether `who` can walk the straight line from `from` to `to`: on the fine grid's ground where the grid reaches, and
 /// found walkable ([`clear_line`]).
 fn walkable(player: &Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
+    // The level's map knows its ground for sure: where there is one, it decides.
+    if let Some(clear) = super::chart::clear(player, from, to) {
+        return Ok(clear);
+    }
     if player.travel.ground.as_ref().and_then(|g| g.clear(from, to)) == Some(false) {
         return Ok(false);
     }
@@ -428,6 +439,21 @@ pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<b
         Some((best, _)) if d >= best - 1.0 => {}
         _ => player.travel.nearest = Some((d, Instant::now())),
     }
+    // By the level's map, where the game's files give one: the way is known, doors and ladders with it.
+    match super::chart::hop(player, who, from, to, target, name)? {
+        Some(true) => {
+            if let Some(walk) = player.travel.walk {
+                player.travel.visited.push(walk.to);
+                follow(player, who, walk.to)?;
+            }
+            return Ok(true);
+        }
+        Some(false) => {
+            log_info!(LOG, "{name}: no way on towards {target} from here ({d:.0} m to go)");
+            return Ok(false);
+        }
+        None => {}
+    }
     let direct = if d <= HOP { next_spot(player, who, from, to, true)? } else { None };
     let planned = match direct {
         Some(p) => Some(p),
@@ -445,6 +471,12 @@ pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<b
     player.bridge.move_to(who, at, "Run", "bg3bot_walk")?;
     player.travel.walk = Some(Walk { to: at, last: from, moved: Instant::now(), looked: Instant::now() });
     player.travel.visited.push(at);
+    follow(player, who, at)?;
+    Ok(true)
+}
+
+/// Sends the companions (those out of a fight) walking to spots around `at`, where the host `who` is headed.
+fn follow(player: &mut Player, who: &str, at: Pos) -> Result<(), BridgeError> {
     let floor = at[1] - DROP;
     let mut slot = 0.0;
     for member in super::party(player)? {
@@ -456,7 +488,7 @@ pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<b
         let spot = player.bridge.valid_position(around, 4.0, &member)?.filter(|p| p[1] >= floor && !player.travel.near_chasm(*p)).unwrap_or(at);
         step_towards(player, &member, spot)?;
     }
-    Ok(true)
+    Ok(())
 }
 
 /// Whether the host got no nearer its target for longer than [`STUCK`].

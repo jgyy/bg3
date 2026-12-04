@@ -42,6 +42,8 @@ pub enum Step {
 /// The most saves back the bot goes (beyond, it plays on from where it is).
 const MAX_FALLS: i64 = 5;
 
+/// How long a dialog the events tell of may stay off the screen before it counts as over.
+const STALE_DIALOG: Duration = Duration::from_secs(15);
 /// How long the bot may do nothing but wait before it tries to unstick the game.
 const IDLE: Duration = Duration::from_secs(90);
 
@@ -87,6 +89,8 @@ pub struct Player {
     pub speed: f64,
     /// since when the bot has done nothing but wait
     waiting_since: Option<Instant>,
+    /// since when the events tell of a dialog that the screen does not show
+    dialog_unshown: Option<Instant>,
     /// when a key was last pressed to unstick the game, and how many so far
     last_nudge: Option<Instant>,
     /// how many keys were pressed to unstick the game
@@ -132,6 +136,7 @@ impl Player {
             new_game: false,
             speed: 1.0,
             waiting_since: None,
+            dialog_unshown: None,
             last_nudge: None,
             nudges: 0,
             memory: None,
@@ -229,6 +234,12 @@ impl Player {
                 continue;
             }
             let n = page.events.len();
+            if self.state.cursor > 0 && page.events.first().is_some_and(|e| e.seq > self.state.cursor + 1) {
+                // The bridge keeps only its newest events, and a level's start sends more than it keeps: what was
+                // under way by events that come in pairs (a dialog started, to be ended) may have ended unheard.
+                log_warning!(LOG, "{} story events were lost (the game sent more than the bridge keeps): the dialogs believed running are forgotten", page.events[0].seq - self.state.cursor - 1);
+                self.state.dialogs.clear();
+            }
             for e in page.events.iter().filter(|e| e.seq > self.state.cursor && e.name == "EnteredChasm") {
                 let faller = e.s(0);
                 let ours = story::COMPANIONS.iter().any(|c| crate::bridge::osi::same(c, faller)) || self.story.host().is_some_and(|h| crate::bridge::osi::same(h, faller));
@@ -280,6 +291,15 @@ impl Player {
             return Ok(Step::Finished);
         }
         let screen = Screen::new(self.bridge.ui()?);
+        if screen.has_widget("Dialogue") || !self.state.in_dialog() {
+            self.dialog_unshown = None;
+        } else if self.dialog_unshown.get_or_insert_with(Instant::now).elapsed() > STALE_DIALOG {
+            // A dialog the events tell of that the screen has not shown for this long is over (its end went unheard)
+            // or is no conversation (a remark in passing): the bot does not stand waiting for it.
+            log_info!(LOG, "no dialog on screen for {} s: the {} believed running are over", STALE_DIALOG.as_secs(), self.state.dialogs.len());
+            self.state.dialogs.clear();
+            self.dialog_unshown = None;
+        }
         if self.state.in_dialog() || screen.has_widget("Dialogue") {
             self.story.dialog_seen = Some(Instant::now());
         }

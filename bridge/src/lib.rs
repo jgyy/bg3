@@ -19,7 +19,8 @@
 //!   controls do.
 //! - [`server`]: the HTTP server; [`jobs`] hands each request to the thread that may run it (the story's thread for
 //!   Osiris, the main thread for input, the UI's thread for the UI) and waits for its answer.
-//! - [`speed`]: the game's clock, which can run faster than real time.
+//! - [`speed`]: the game's clock, which can run faster than real time; [`waits`] keeps the game's waits until a time
+//!   right when it does.
 //!
 //! Nothing runs until the game process itself calls into one of these functions, so the library is inert in the
 //! helper processes the game starts (which inherit `LD_PRELOAD`).
@@ -32,6 +33,7 @@ pub mod sdl;
 pub mod server;
 pub mod speed;
 pub mod ui;
+pub mod waits;
 
 use std::sync::Once;
 
@@ -49,7 +51,11 @@ pub(crate) fn start() {
         speed::init_from_env();
         server::spawn();
         // Reading the executable's symbol table takes a moment: not on a game thread.
-        if let Err(e) = std::thread::Builder::new().name("bg3bridge-ui".into()).spawn(ui::install) {
+        let install = || {
+            speed::real_time_here();
+            ui::install();
+        };
+        if let Err(e) = std::thread::Builder::new().name("bg3bridge-ui".into()).spawn(install) {
             crate::log!("ui: no thread: {e}");
         }
     });

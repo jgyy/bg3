@@ -5,7 +5,6 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The open log file, once [`open`] has run.
 static LOG: Mutex<Option<File>> = Mutex::new(None);
@@ -34,12 +33,13 @@ pub fn open() {
 
 /// Writes one line.
 pub fn line(args: std::fmt::Arguments) {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    // (Real time, on whichever thread: the game's threads read a clock that may run fast.)
+    let now = crate::speed::real_unix_ms();
     // SAFETY: gettid takes no arguments and cannot fail.
     let tid = unsafe { libc::gettid() };
     if let Ok(mut slot) = LOG.lock() {
         if let Some(f) = slot.as_mut() {
-            let _ = writeln!(f, "{}.{:03} [{tid}] {args}", now.as_secs(), now.subsec_millis());
+            let _ = writeln!(f, "{}.{:03} [{tid}] {args}", now / 1000, now % 1000);
         }
     }
 }

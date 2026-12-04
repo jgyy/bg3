@@ -1,0 +1,173 @@
+//! What the bot knows of a level before walking it, read from the game's own files as a player reads the map: the
+//! ground a character can walk on ([`grid`]), the level's objects ([`objects`]: its doors and ladders are among
+//! them) and the way across it ([`route`]). The files are in the game's packages ([`pak`]).
+
+pub mod grid;
+pub mod objects;
+pub mod pak;
+pub mod route;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use crate::logging::Logger;
+use crate::{log_info, log_warning};
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.map");
+
+/// The mods a level's files are in, the one whose files count first (it is loaded last).
+const MODS: [&str; 3] = ["GustavX", "GustavDev", "Gustav"];
+
+/// Why a level's map could not be read.
+#[derive(Debug, thiserror::Error)]
+pub enum MapError {
+    /// No package holds the level's grid.
+    #[error("no package in {0} holds the ground of level {1}")]
+    NoGrid(PathBuf, String),
+    /// A package could not be read.
+    #[error(transparent)]
+    Pak(#[from] pak::PakError),
+    /// The grid is not what this reads.
+    #[error("the ground of level {0}: {1}")]
+    Grid(String, String),
+}
+
+/// A level's map.
+#[derive(Debug, Default)]
+pub struct LevelMap {
+    /// its walkable ground
+    pub grid: grid::Grid,
+    /// its objects
+    pub objects: Vec<objects::Object>,
+}
+
+/// Reads the map of `level` from the packages of the game in `game_dir`.
+pub fn load(game_dir: &Path, level: &str) -> Result<LevelMap, MapError> {
+    let data = game_dir.join("Data");
+    let paks = pak::packages(&data);
+    // The grid: of the package of the highest priority that has one, and there of the mod that counts first.
+    let mut ground: Option<((u8, usize), &pak::Pak, &pak::Entry)> = None;
+    let mut items: Vec<objects::Object> = Vec::new();
+    for pak in &paks {
+        for (rank, name) in MODS.iter().rev().enumerate() {
+            if let Some(entry) = pak.find(&format!("Mods/{name}/Levels/{level}/Ai/aigrid.data")) {
+                if ground.as_ref().is_none_or(|(best, _, _)| (pak.priority, rank) > *best) {
+                    ground = Some(((pak.priority, rank), pak, entry));
+                }
+            }
+            // The objects: every mod's and every package's, each object once.
+            for kind in ["Levels", "Globals"] {
+                let Some(entry) = pak.find(&format!("Mods/{name}/{kind}/{level}/Items/_merged.lsf")) else { continue };
+                match pak.read(entry).map_err(|e| e.to_string()).and_then(|bytes| objects::parse(&bytes)) {
+                    Ok(found) => items.extend(found),
+                    Err(e) => log_warning!(LOG, "the objects of {level} in {}: {e}", entry.name),
+                }
+            }
+        }
+    }
+    let (_, pak, entry) = ground.ok_or_else(|| MapError::NoGrid(data.clone(), level.to_string()))?;
+    let grid = grid::Grid::parse(&pak.read(entry)?).map_err(|e| MapError::Grid(level.to_string(), e))?;
+    items.sort_by(|a, b| a.guid.cmp(&b.guid));
+    items.dedup_by(|a, b| a.guid == b.guid);
+    Ok(LevelMap { grid, objects: items })
+}
+
+/// The maps read so far, by level: each is read once, when the party first walks the level.
+#[derive(Debug, Clone, Default)]
+pub struct Maps {
+    /// the game's folder (None: no maps, the walking feels its way)
+    pub game_dir: Option<PathBuf>,
+    /// the levels read (None for one that could not be)
+    read: HashMap<String, Option<Arc<LevelMap>>>,
+}
+
+impl Maps {
+    /// The map of `level`, read the first time it is asked for; None when the game's files do not give one.
+    pub fn of(&mut self, level: &str) -> Option<Arc<LevelMap>> {
+        if let Some(known) = self.read.get(level) {
+            return known.clone();
+        }
+        let map = self.game_dir.as_ref().and_then(|dir| match load(dir, level) {
+            Ok(map) => {
+                log_info!(LOG, "the map of {level}: {} m2 of ground to walk on, {} objects", map.grid.len() / 4, map.objects.len());
+                Some(Arc::new(map))
+            }
+            Err(e) => {
+                log_warning!(LOG, "no map of {level} ({e}): the walking feels its way");
+                None
+            }
+        });
+        self.read.insert(level.to_string(), map.clone());
+        map
+    }
+
+    /// The map of `level` if it was read already.
+    pub fn peek(&self, level: &str) -> Option<Arc<LevelMap>> {
+        self.read.get(level).cloned().flatten()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_level_s_map_comes_from_the_mod_and_the_package_that_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("Data");
+        std::fs::create_dir_all(&data).unwrap();
+        let ground = |cells: &[(i32, i32, f32)]| {
+            // (One patch at the origin: each cell a record with no flags and its height in steps of 2 cm.)
+            let wide = cells.iter().map(|c| c.0).max().unwrap_or(0) + 1;
+            let deep = cells.iter().map(|c| c.1).max().unwrap_or(0) + 1;
+            let mut records = vec![0u8; (wide * deep) as usize * 16];
+            for r in records.as_chunks_mut::<16>().0 {
+                r[..4].copy_from_slice(&0x8005u32.to_le_bytes());
+            }
+            for &(e, n, y) in cells {
+                let at = (e + n * wide) as usize * 16;
+                records[at..at + 4].copy_from_slice(&0u32.to_le_bytes());
+                records[at + 8..at + 10].copy_from_slice(&((y / 0.02) as u16).to_le_bytes());
+            }
+            let inner = lz4_flex::block::compress(&records);
+            let stored = miniz_oxide::deflate::compress_to_vec_zlib(&inner, 6);
+            let mut patch = 1u32.to_le_bytes().to_vec();
+            patch.extend((wide as u32).to_le_bytes());
+            patch.extend((deep as u32).to_le_bytes());
+            patch.extend([0u8; 12]);
+            patch.extend([b'0'; 36]);
+            patch.push(0);
+            patch.extend([b'0'; 36]);
+            patch.push(0);
+            patch.extend((inner.len() as u32).to_le_bytes());
+            patch.extend((stored.len() as u32).to_le_bytes());
+            patch.extend(stored);
+            grid::tests::file(&[patch])
+        };
+        let old = ground(&[(0, 0, 1.0)]);
+        let new = ground(&[(0, 0, 1.0), (1, 0, 1.0), (2, 0, 1.0)]);
+        let door = objects::tests::file(&[("S_Door", "691bc533-4696-4df1-aaca-55fe647b8678")]);
+        let ladder = objects::tests::file(&[("TOOL_Ladder", "a8e40469-0efa-4077-b125-47058511202e"), ("S_Door", "691bc533-4696-4df1-aaca-55fe647b8678")]);
+        pak::tests::write_package(
+            &data.join("Gustav.pak"),
+            &[
+                ("Mods/Gustav/Levels/L_A/Ai/aigrid.data", old),
+                ("Mods/GustavDev/Levels/L_A/Ai/aigrid.data", new),
+                ("Mods/Gustav/Levels/L_A/Items/_merged.lsf", door),
+                ("Mods/GustavDev/Levels/L_A/Items/_merged.lsf", ladder),
+            ],
+            0,
+            true,
+        );
+        let map = load(dir.path(), "L_A").unwrap();
+        assert_eq!(map.grid.len(), 3, "the later mod's ground");
+        assert_eq!(map.objects.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["S_Door", "TOOL_Ladder"], "every mod's objects, each once");
+        assert!(matches!(load(dir.path(), "L_B"), Err(MapError::NoGrid(..))));
+        // Read once, and remembered when there is none.
+        let mut maps = Maps { game_dir: Some(dir.path().to_path_buf()), ..Maps::default() };
+        assert!(maps.of("L_A").is_some() && maps.of("L_B").is_none() && maps.of("L_B").is_none());
+        assert!(Maps::default().of("L_A").is_none(), "without the game's folder there are no maps");
+    }
+}

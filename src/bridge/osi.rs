@@ -212,9 +212,17 @@ impl Bridge {
         self.call("Attack", &[json!(attacker), json!(target), json!(0)])
     }
 
-    /// Makes `character` use an item (a door, a lever, a device); `EntityEvent(character, event)` when done.
+    /// Makes `character` use an item (a door, a lever, a device); `EntityEvent(character, event)` when done. The
+    /// two numbers are the story's own for a use (`Use(_Npc, _Door, 1, 0, ...)` in its scripts): with the first 0, as
+    /// measured on the Nautiloid's doors, the use is reported done and the door stays shut.
     pub fn use_item(&self, character: &str, item: &str, event: &str) -> Result<bool, BridgeError> {
-        self.call("Use", &[json!(character), json!(item), json!(0), json!(0), json!(event)])
+        self.call("Use", &[json!(character), json!(item), json!(1), json!(0), json!(event)])
+    }
+
+    /// Makes `character` use an item it ends up on (a ladder to climb, as the story's scripts use one: `1, 1`);
+    /// `EntityEvent(character, event)` when done.
+    pub fn climb(&self, character: &str, item: &str, event: &str) -> Result<bool, BridgeError> {
+        self.call("Use", &[json!(character), json!(item), json!(1), json!(1), json!(event)])
     }
 
     /// An item made from `template` in `character`'s own inventory, if any.

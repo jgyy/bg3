@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::RwLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -93,11 +93,9 @@ thread_local! {
     static IN_JOBS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// When the bridge started, for [`LAST_TICK_MS`].
-fn epoch() -> Instant {
-    /// The first time this was asked.
-    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    *EPOCH.get_or_init(Instant::now)
+/// Milliseconds of real time (the story's thread reads a clock that may run fast), for [`LAST_TICK_MS`]; never 0.
+fn now_ms() -> u64 {
+    crate::speed::real_ms().max(1)
 }
 
 /// The real function behind one of the hooks, found once with `dlsym(RTLD_NEXT)` (0 when missing).
@@ -250,7 +248,7 @@ unsafe fn on_event(id: u32, args: *const ArgDesc) -> bool {
     let values = args::read_list(args);
     let is_tick = name.as_deref() == Some("TimerFinished") && values.first().and_then(Value::as_str) == Some(TICK_TIMER);
     if is_tick {
-        LAST_TICK_MS.store(epoch().elapsed().as_millis() as u64, Ordering::Relaxed);
+        LAST_TICK_MS.store(now_ms(), Ordering::Relaxed);
     } else {
         events::push(name.unwrap_or_else(|| format!("#{id:#x}")), values);
     }
@@ -263,7 +261,7 @@ fn after_event(is_tick: bool) {
         return;
     }
     IN_JOBS.with(|f| f.set(true));
-    let now = epoch().elapsed().as_millis() as u64;
+    let now = now_ms();
     let stale = now.saturating_sub(LAST_TICK_MS.load(Ordering::Relaxed)) > 3000;
     if is_tick || REARM.swap(false, Ordering::AcqRel) || stale {
         if !is_tick {
@@ -364,5 +362,5 @@ pub fn stories() -> u64 {
 /// Milliseconds since the story's thread last passed through the bridge's tick (None before the first).
 pub fn since_tick() -> Option<Duration> {
     let last = LAST_TICK_MS.load(Ordering::Relaxed);
-    (last != 0).then(|| Duration::from_millis((epoch().elapsed().as_millis() as u64).saturating_sub(last)))
+    (last != 0).then(|| Duration::from_millis(now_ms().saturating_sub(last)))
 }

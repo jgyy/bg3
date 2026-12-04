@@ -1,5 +1,5 @@
-//! Stopping cleanly: Ctrl+C and systemd's SIGTERM set a flag that every wait checks, so the bot finishes the request it
-//! is in and returns instead of dying mid-write.
+//! Stopping cleanly: Ctrl+C, systemd's SIGTERM and a closed terminal's SIGHUP set a flag that every wait checks, so the
+//! bot finishes the request it is in and returns instead of dying mid-write.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
@@ -10,7 +10,7 @@ static STOPPED: AtomicBool = AtomicBool::new(false);
 /// When the monotonic clock started (the first time it was read).
 static START: OnceLock<Instant> = OnceLock::new();
 
-/// We were told to stop (Ctrl+C or SIGTERM).
+/// We were told to stop (Ctrl+C, SIGTERM or SIGHUP).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("interrupted")]
 pub struct Interrupted;
@@ -20,11 +20,11 @@ extern "C" fn on_signal(_: libc::c_int) {
     STOPPED.store(true, Ordering::SeqCst);
 }
 
-/// Route SIGINT and SIGTERM to the stop flag (once per process).
+/// Route SIGINT, SIGTERM and SIGHUP (the terminal the bot ran in was closed) to the stop flag (once per process).
 pub fn install_handlers() {
-    unsafe {
-        libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
-        libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
+    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        // SAFETY: the handler only stores to an atomic, which a signal handler may do.
+        unsafe { libc::signal(signal, on_signal as *const () as libc::sighandler_t) };
     }
 }
 
