@@ -1,11 +1,13 @@
-//! What the bot keeps across runs, in the state folder's `memory.json`: where the chasms are, and the enemies too
-//! strong for the party or out of its reach. A game restarts and the bot with it; neither moves a chasm.
+//! What the bot keeps across runs, in the state folder's `memory.json`: where the chasms are, the enemies too
+//! strong for the party or out of its reach, and what the party spent since its rests. A game restarts and the bot
+//! with it; neither moves a chasm, nor gives a spell slot back.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::combat::budget::Ledger;
 use crate::log_warning;
 use crate::logging::Logger;
 
@@ -21,6 +23,9 @@ pub struct Memory {
     /// enemies the party fell to or could not reach (names)
     #[serde(default)]
     pub too_strong: BTreeSet<String>,
+    /// what the party spent since its rests (spell slots, what else a rest brings back)
+    #[serde(default)]
+    pub spent: Ledger,
 }
 
 impl Memory {
@@ -58,7 +63,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = Memory::path(dir.path());
         assert_eq!(Memory::load(&path), Memory::default());
-        let m = Memory { chasms: vec![[-45.7, 6.2, 505.3]], too_strong: ["S_Gnoll".to_string()].into() };
+        let mut m = Memory { chasms: vec![[-45.7, 6.2, 505.3]], too_strong: ["S_Gnoll".to_string()].into(), spent: Ledger::default() };
+        m.spent.spent.entry("ad9af97d-75da-406a-ae13-7071c563f604".into()).or_default().insert("SpellSlot1".into(), 2);
         m.save(&path);
         assert_eq!(Memory::load(&path), m);
         std::fs::write(&path, "{").unwrap();

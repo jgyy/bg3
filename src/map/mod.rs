@@ -1,11 +1,13 @@
 //! What the bot knows of a level before walking it, read from the game's own files as a player reads the map: the
 //! ground a character can walk on ([`grid`]), the level's objects ([`objects`]: its doors and ladders are among
-//! them) and the way across it ([`route`]). The files are in the game's packages ([`pak`]).
+//! them) and the way across it ([`route`]); and its rules' data ([`stats`]: armours, spells). The files are in the game's
+//! packages ([`pak`]).
 
 pub mod grid;
 pub mod objects;
 pub mod pak;
 pub mod route;
+pub mod stats;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

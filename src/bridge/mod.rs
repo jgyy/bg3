@@ -128,6 +128,12 @@ pub struct EventPage {
     pub last: i64,
 }
 
+/// How long an answer asked for ahead holds.
+const AHEAD: Duration = Duration::from_millis(600);
+
+/// Answers asked for ahead: each query (its name and arguments, as text), when it was answered, and the answer.
+type Ahead = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Option<Vec<Value>>)>>>;
+
 /// The connection to the bridge.
 #[derive(Debug, Clone)]
 pub struct Bridge {
@@ -135,12 +141,14 @@ pub struct Bridge {
     addr: SocketAddr,
     /// how long a request may take
     timeout: Duration,
+    /// answers asked for ahead, many in one request (see [`Bridge::ask_ahead`])
+    ahead: Ahead,
 }
 
 impl Bridge {
     /// The bridge on `127.0.0.1:port`.
     pub fn new(port: u16) -> Self {
-        Bridge { addr: SocketAddr::from(([127, 0, 0, 1], port)), timeout: Duration::from_secs(15) }
+        Bridge { addr: SocketAddr::from(([127, 0, 0, 1], port)), timeout: Duration::from_secs(15), ahead: Ahead::default() }
     }
 
     /// One request; the answer's status and body.
@@ -190,8 +198,39 @@ impl Bridge {
         Ok(lenient::model(&self.get("/sdl")?))
     }
 
+    /// What a query asked ahead is kept under.
+    fn ahead_key(name: &str, args: &[Value]) -> String {
+        format!("{name}{}", Value::from(args.to_vec()))
+    }
+
+    /// Forgets the answers asked for ahead (something was done that may change them).
+    fn forget_ahead(&self) {
+        if let Ok(mut ahead) = self.ahead.lock() {
+            ahead.clear();
+        }
+    }
+
+    /// Asks many queries in one request (one pass of the story's thread, where each asked alone costs one), and
+    /// keeps their answers for a moment: [`Bridge::query`] gives them out to whoever asks the same within it. For a
+    /// stretch of code that is about to ask many small things one by one.
+    pub fn ask_ahead(&self, asks: &[(&str, Vec<Value>)]) -> Result<(), BridgeError> {
+        let requests: Vec<Value> = asks.iter().map(|(name, args)| json!({ "query": name, "args": args })).collect();
+        let answers = self.batch(&requests)?;
+        let now = std::time::Instant::now();
+        if let Ok(mut ahead) = self.ahead.lock() {
+            ahead.retain(|_, (at, _)| at.elapsed() < AHEAD);
+            for ((name, args), answer) in asks.iter().zip(&answers) {
+                let ok = answer.get("ok").and_then(Value::as_bool).unwrap_or(false);
+                let values = ok.then(|| answer.get("args").and_then(Value::as_array).cloned().unwrap_or_default());
+                ahead.insert(Self::ahead_key(name, args), (now, values));
+            }
+        }
+        Ok(())
+    }
+
     /// Runs the built-in call `name`; whether the engine accepted it.
     pub fn call(&self, name: &str, args: &[Value]) -> Result<bool, BridgeError> {
+        self.forget_ahead();
         let v = self.post("/osi", &json!({ "call": name, "args": args }))?;
         Ok(v.get("ok").and_then(Value::as_bool).unwrap_or(false))
     }
@@ -199,6 +238,13 @@ impl Bridge {
     /// Runs the built-in query `name` (a null for each out-parameter); every parameter's value after it, or None when
     /// the query failed (the engine's "no").
     pub fn query(&self, name: &str, args: &[Value]) -> Result<Option<Vec<Value>>, BridgeError> {
+        if let Ok(ahead) = self.ahead.lock() {
+            if let Some((at, answer)) = ahead.get(&Self::ahead_key(name, args)) {
+                if at.elapsed() < AHEAD {
+                    return Ok(answer.clone());
+                }
+            }
+        }
         let v = self.post("/osi", &json!({ "query": name, "args": args }))?;
         if !v.get("ok").and_then(Value::as_bool).unwrap_or(false) {
             return Ok(None);
@@ -209,6 +255,7 @@ impl Bridge {
     /// Sends the story the event `name` as the engine would (`DialogStartRequested(npc, player)`: the player asks the
     /// character to talk); whether the story took it.
     pub fn raise(&self, name: &str, args: &[Value]) -> Result<bool, BridgeError> {
+        self.forget_ahead();
         let v = self.post("/osi", &json!({ "event": name, "args": args }))?;
         Ok(v.get("ok").and_then(Value::as_bool).unwrap_or(false))
     }

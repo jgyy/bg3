@@ -53,10 +53,21 @@ const CHASM_BERTH: f64 = 12.0;
 const DANGER_BERTH: f64 = 25.0;
 /// How near a dead end (or a spot already stood on, for a step around) a hop may not end.
 const DEAD_END: f64 = 4.0;
+/// How near the end of the walk under way a new walk's end is the same spot (nothing new is ordered).
+pub(crate) const SAME_SPOT: f64 = 1.0;
+/// How often the log is told where the walking goes.
+const SAY_EVERY: Duration = Duration::from_secs(4);
 /// How long a walker may stand still before its walk counts as stalled.
 const STALL: Duration = Duration::from_millis(1800);
 /// How close to its end a walk counts as arrived.
 const ARRIVED: f64 = 2.0;
+/// How far from its walk's end a walker is when the next walk is ordered, for a game running at normal speed: a
+/// walker that is only sent on once it has arrived stands still between two walks (the bot looks a few times a
+/// second, and has the party to see to). Scaled by the game's speed: the faster the game, the farther a walker gets
+/// between two looks.
+const AHEAD: f64 = 3.0;
+/// How long a walk ordered is given before the next is ordered ahead of its end (no order upon order).
+const ORDERED: Duration = Duration::from_millis(350);
 /// How fast a walker may seem to go between two looks before it counts as moved at once (a run is about 5 m/s).
 const TOO_FAST: f64 = 12.0;
 /// A move farther than this between two looks is a level's change (a new map), not a teleport.
@@ -90,6 +101,8 @@ pub(crate) struct Walk {
     pub(crate) looked: Instant,
     /// whether it is a jump or a climb (the walker moves faster than it runs)
     pub(crate) leap: bool,
+    /// when it was ordered
+    pub(crate) ordered: Instant,
 }
 
 /// A companion being called back to the party.
@@ -112,6 +125,9 @@ pub enum Walking {
     Idle,
     /// the walker is on its way
     Underway,
+    /// the walker is on its way and near its walk's end: the next walk is ordered now, so that it never stops
+    /// between two
+    Nearing,
     /// the walker got there
     Arrived,
     /// the walker stopped short (its end is now a dead end)
@@ -163,6 +179,9 @@ pub struct Travel {
     ground: Option<super::path::Ground>,
     /// companions being called back to the party
     recalls: std::collections::HashMap<String, Recall>,
+    /// when the walking last told the log where it goes (walks are ordered several a second: the log hears of one
+    /// now and then)
+    said: Option<Instant>,
 }
 
 impl Travel {
@@ -177,6 +196,19 @@ impl Travel {
     /// Whether `p` is near a known chasm, or near enemies too strong for the party.
     fn near_chasm(&self, p: Pos) -> bool {
         self.chasms.iter().any(|c| flat_distance(*c, p) < CHASM_BERTH) || self.danger.iter().any(|d| flat_distance(*d, p) < DANGER_BERTH)
+    }
+
+    /// Tells the log where the walking goes, now and then (not at every walk ordered).
+    pub(crate) fn say(&mut self, what: String) {
+        if self.said.is_none_or(|t| t.elapsed() >= SAY_EVERY) {
+            self.said = Some(Instant::now());
+            log_info!(LOG, "{what}");
+        }
+    }
+
+    /// The target the walk under way is for.
+    pub(crate) fn towards(&self) -> &str {
+        &self.towards
     }
 
     /// Forgets the walk under way and the ways tried (a game loaded: the party stands elsewhere).
@@ -218,7 +250,8 @@ pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
         w.last = at;
         w.moved = Instant::now();
         player.travel.walk = Some(w);
-        return Ok(Walking::Underway);
+        let near = !w.leap && w.ordered.elapsed() >= ORDERED && flat_distance(at, w.to) <= AHEAD * player.speed.max(1.0);
+        return Ok(if near { Walking::Nearing } else { Walking::Underway });
     }
     player.travel.walk = Some(w);
     if w.moved.elapsed() < STALL {
@@ -499,9 +532,13 @@ pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<b
         log_info!(LOG, "{name}: no way on towards {target} from here ({d:.0} m to go)");
         return Ok(false);
     };
-    log_info!(LOG, "{name}: walking towards {target} ({d:.0} m to go)");
+    if player.travel.walk.is_some_and(|w| flat_distance(w.to, at) < SAME_SPOT) {
+        // (Already on its way there: nothing new to order.)
+        return Ok(true);
+    }
+    player.travel.say(format!("{name}: walking towards {target} ({d:.0} m to go)"));
     player.bridge.move_to(who, at, "Run", "bg3bot_walk")?;
-    player.travel.walk = Some(Walk { to: at, last: from, moved: Instant::now(), looked: Instant::now(), leap: false });
+    player.travel.walk = Some(Walk { to: at, last: from, moved: Instant::now(), looked: Instant::now(), leap: false, ordered: Instant::now() });
     player.travel.visited.push(at);
     Ok(true)
 }

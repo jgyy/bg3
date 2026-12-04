@@ -13,8 +13,8 @@
 //! hand.
 //!
 //! How well an armour protects is in the game's own data (`Stats/Generated/Data/Armor.txt` of each mod: an armour's
-//! class, whether the wearer's dexterity adds to it and up to how much; an entry takes what it does not say from the
-//! entry it is `using`), read once from the game's packages.
+//! class, whether the wearer's dexterity adds to it and up to how much), read once from the game's packages
+//! ([`crate::map::stats`]).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -24,16 +24,14 @@ use serde_json::{json, Value};
 
 use crate::bridge::osi::same;
 use crate::bridge::BridgeError;
+use crate::log_info;
 use crate::logging::Logger;
-use crate::map::pak;
+use crate::map::stats::{self, Stats};
 use crate::play::{Player, Step};
-use crate::{log_info, log_warning};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.gear");
 
-/// The mods whose armours are read, a later one's entries replacing an earlier one's.
-const MODS: [&str; 5] = ["Shared", "SharedDev", "Gustav", "GustavDev", "GustavX"];
 /// The slot of body armour.
 const BODY: &str = "Breast";
 /// How long after a check the gear is not checked again.
@@ -83,60 +81,17 @@ impl Armour {
     }
 }
 
-/// One entry of the data as written: what it is `using`, and its own fields.
-#[derive(Debug, Clone, Default)]
-struct Entry {
-    /// the entry it takes the rest from
-    using: Option<String>,
-    /// its own fields
-    fields: HashMap<String, String>,
-}
-
-/// Reads the entries of one `Armor.txt` into `entries` (an entry read again replaces the one before).
-fn parse(text: &str, entries: &mut HashMap<String, Entry>) {
-    let quoted = |line: &str| -> Vec<String> { line.split('"').skip(1).step_by(2).map(str::to_string).collect() };
-    let mut name: Option<String> = None;
-    for line in text.lines() {
-        let line = line.trim();
-        let words = quoted(line);
-        if line.starts_with("new entry") {
-            name = words.first().cloned();
-            if let Some(n) = &name {
-                entries.insert(n.clone(), Entry::default());
-            }
-        } else if let Some(entry) = name.as_ref().and_then(|n| entries.get_mut(n)) {
-            if line.starts_with("using") {
-                entry.using = words.first().cloned();
-            } else if line.starts_with("data") && words.len() >= 2 {
-                entry.fields.insert(words[0].clone(), words[1].clone());
-            }
-        }
-    }
-}
-
-/// A field of an entry, its own or that of the entries it is using.
-fn field<'a>(entries: &'a HashMap<String, Entry>, name: &str, key: &str) -> Option<&'a str> {
-    let mut at = entries.get(name)?;
-    for _ in 0..12 {
-        if let Some(value) = at.fields.get(key) {
-            return Some(value);
-        }
-        at = entries.get(at.using.as_deref()?)?;
-    }
-    None
-}
-
 /// The body armours among the entries, by name.
-fn armours(entries: &HashMap<String, Entry>) -> HashMap<String, Armour> {
+fn armours(stats: &Stats) -> HashMap<String, Armour> {
     let mut out = HashMap::new();
-    for name in entries.keys() {
-        if field(entries, name, "Slot") != Some(BODY) {
+    for name in stats.names() {
+        if stats.field(name, "Slot") != Some(BODY) {
             continue;
         }
-        let Some(class) = field(entries, name, "ArmorClass").and_then(|c| c.parse().ok()) else { continue };
-        let dexterity = field(entries, name, "Armor Class Ability") == Some("Dexterity");
-        let cap = field(entries, name, "Ability Modifier Cap").and_then(|c| c.parse().ok());
-        let plain = field(entries, name, "ArmorType").is_none_or(|t| t == "None" || t == "Cloth");
+        let Some(class) = stats.field(name, "ArmorClass").and_then(|c| c.parse().ok()) else { continue };
+        let dexterity = stats.field(name, "Armor Class Ability") == Some("Dexterity");
+        let cap = stats.field(name, "Ability Modifier Cap").and_then(|c| c.parse().ok());
+        let plain = stats.field(name, "ArmorType").is_none_or(|t| t == "None" || t == "Cloth");
         out.insert(name.clone(), Armour { class, dexterity, cap, plain });
     }
     out
@@ -144,21 +99,7 @@ fn armours(entries: &HashMap<String, Entry>) -> HashMap<String, Armour> {
 
 /// The body armours of the game in `game_dir`, read from its packages.
 fn load(game_dir: &Path) -> HashMap<String, Armour> {
-    let paks = pak::packages(&game_dir.join("Data"));
-    let mut entries = HashMap::new();
-    for name in MODS {
-        let path = format!("Public/{name}/Stats/Generated/Data/Armor.txt");
-        // (A patch's copy of the file, in a package of a higher priority, is read after the one it patches.)
-        let mut found: Vec<(&pak::Pak, &pak::Entry)> = paks.iter().filter_map(|p| p.find(&path).map(|e| (p, e))).collect();
-        found.sort_by_key(|(p, _)| p.priority);
-        for (pak, entry) in found {
-            match pak.read(entry) {
-                Ok(bytes) => parse(&String::from_utf8_lossy(&bytes), &mut entries),
-                Err(e) => log_warning!(LOG, "{path}: {e}"),
-            }
-        }
-    }
-    let out = armours(&entries);
+    let out = armours(&stats::read(game_dir, &["Armor.txt"]));
     log_info!(LOG, "{} body armours in the game's data", out.len());
     out
 }
@@ -367,9 +308,9 @@ type "Armor"
 data "Slot" "Boots"
 data "ArmorClass" "0"
 "#;
-        let mut entries = HashMap::new();
-        parse(text, &mut entries);
-        let known = armours(&entries);
+        let mut stats = Stats::default();
+        stats.parse(text);
+        let known = armours(&stats);
         assert_eq!(known.len(), 3, "the body armours with a class: boots and the bare base are none");
         let plate = known["ARM_HalfPlate_Githyanki"];
         assert_eq!(plate, Armour { class: 15, dexterity: true, cap: Some(2), plain: false });

@@ -39,10 +39,11 @@ const WALK_SHORT: f64 = 25.0;
 /// How many enemies are looked up on the map in one step (each a search of the level's ground).
 const LOOKUPS: usize = 6;
 /// How many times the party's weight a group's may be: the story's easiest difficulty gives the party more than its
-/// numbers tell (a pack of four gnolls two levels above the party, three quarters of its weight, fell without a
-/// party member going down; a pack of eight weighing three times the party, and still one and a half times it a
-/// level later, killed the host in a few rounds), and a group the party falls to is not sought again.
-const ODDS: f64 = 1.3;
+/// numbers tell (twice the hit points), but each of its members has one action a turn (a pack of four gnolls two
+/// levels above the party, three quarters of its weight, fell without a party member going down; a pack of eight
+/// weighing three times the party, and still one and a half times it a level later, killed the host in a few
+/// rounds), and a group the party falls to is not sought again.
+const ODDS: f64 = 0.9;
 /// How many levels above the host an enemy may be (higher, its blows fell a party member each).
 const LEVELS_ABOVE: i64 = 3;
 /// Cantrips that strike from afar, best first.
@@ -50,8 +51,10 @@ const RANGED: [&str; 3] = ["Projectile_FireBolt", "Projectile_RayOfFrost", "Targ
 /// Names of enemies never hunted: out of reach of a walk or in a den full of stronger ones (the Underdark, the
 /// Zhentarim's hideout, the spiders' depths under the blighted village, the hag's lair), or people of the story whose
 /// deaths change it (the Emerald Grove's druids and tieflings, the goblin camp, whose every goblin would rise at the
-/// first blow, the cast that travels the whole story: githyanki patrols, Raphael ...).
-const OUT_OF_REACH: [&str; 7] = ["S_UND_", "S_PLA_ZhentDungeon_", "S_FOR_Bottomless_", "S_HAG_Hag_", "S_DEN_", "S_GLO_", "S_GOB_"];
+/// first blow, the cast that travels the whole story: githyanki patrols, Raphael ...), or, in the shadow-cursed lands,
+/// those of the town under the curse's blight, of Moonrise Towers (the story's to fight, in its time), of the temple
+/// under the town and of the colony under the towers.
+const OUT_OF_REACH: [&str; 11] = ["S_UND_", "S_PLA_ZhentDungeon_", "S_FOR_Bottomless_", "S_HAG_Hag_", "S_DEN_", "S_GLO_", "S_GOB_", "S_TWN_", "S_MOO_", "S_SHA_", "S_COL_"];
 
 /// The hunt's knowledge.
 #[derive(Debug, Clone, Default)]
@@ -60,6 +63,8 @@ pub struct Hunt {
     sightings: Vec<Sighting>,
     /// when they were looked at
     surveyed: Option<Instant>,
+    /// the level they were looked at in
+    surveyed_in: Option<String>,
     /// enemies the party fell to, and those with them (kept across loads and runs)
     pub too_strong: BTreeSet<String>,
     /// enemies the party could not get nearer to (for this run: another way may reach them later)
@@ -71,6 +76,11 @@ pub struct Hunt {
 }
 
 impl Hunt {
+    /// The enemy hunted now, if any.
+    pub fn prey(&self) -> Option<&str> {
+        self.prey.as_deref()
+    }
+
     /// Notes that the party fell: the prey hunted, and those with it, are too strong.
     pub fn fell(&mut self) {
         let Some(prey) = self.prey.take() else { return };
@@ -117,10 +127,14 @@ impl Hunt {
 /// Hunts: walks to the prey and attacks it; None when there is no prey the party can take on.
 pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>, BridgeError> {
     let Some(from) = player.bridge.position(who)? else { return Ok(Some(Step::Waited("the host is nowhere".into()))) };
-    if player.story.hunt.surveyed.is_none_or(|t| t.elapsed() > SURVEY_EVERY) {
+    // (Looked at afresh in a new level: what was seen in the last one is not here.)
+    let level = player.state.level.clone();
+    if player.story.hunt.surveyed.is_none_or(|t| t.elapsed() > SURVEY_EVERY) || player.story.hunt.surveyed_in != level {
         let around = player.bridge.characters_around(who, SURVEY_RADIUS)?;
         player.story.hunt.sightings = player.bridge.survey(who, &around)?;
         player.story.hunt.surveyed = Some(Instant::now());
+        player.story.hunt.surveyed_in = level;
+        player.story.hunt.prey = None;
     }
     let host_level = player.bridge.level(who)?.unwrap_or(1);
     let (mut party_levels, mut party_hp) = (0, 0);

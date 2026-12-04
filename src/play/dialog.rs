@@ -133,6 +133,8 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     player.story.last_skip = Some(Instant::now());
     let check = w.texts().into_iter().take(3).collect::<Vec<_>>().join(" / ");
     log_info!(LOG, "rolling the dice: {check}");
+    let offered: Vec<String> = w.walk().into_iter().filter(|n| n.is_button()).map(|n| format!("{}{:?}", n.name, n.texts())).collect();
+    log_debug!(LOG, "the roll's screen: {:?}; its buttons: {offered:?}", w.texts());
     let (x, y) = (x.round() as i64, y.round() as i64);
     player.bridge.input(&json!([{ "move": [x - 8, y - 8] }, { "wait": 4 }, { "click": [x, y] }]))?;
     Ok(Some(Step::Acted("rolled the dice".into())))

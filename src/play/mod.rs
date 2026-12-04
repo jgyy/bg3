@@ -44,6 +44,22 @@ const MAX_FALLS: i64 = 5;
 
 /// How long a dialog the events tell of may stay off the screen before it counts as over.
 const STALE_DIALOG: Duration = Duration::from_secs(15);
+/// How soon after a load a wrong outcome found set means the save itself holds it.
+const UNDO_FRESH: Duration = Duration::from_secs(20);
+/// How often the flags that tell an objective went wrong are asked about.
+const UNDO_EVERY: Duration = Duration::from_secs(5);
+/// How many times a save is loaded to take one objective back.
+const MAX_UNDO: u32 = 10;
+/// A dialog not on screen for this long may be shown to another party member (see `Player::shown_elsewhere`).
+const DIALOG_ELSEWHERE: Duration = Duration::from_millis(1500);
+/// How often the party is asked who of it is in a conversation.
+const DIALOG_SEEK_EVERY: Duration = Duration::from_secs(3);
+/// How long the quickload key is given to start loading before the save is loaded by the menus instead.
+const QUICKLOAD_TIME: Duration = Duration::from_secs(4);
+/// How long after a quickload that did not start the key is not tried again.
+const QUICKLOAD_AGAIN: Duration = Duration::from_secs(60);
+/// How long the same act on a screen is not repeated (the screen may be changing).
+const SAME_ACT: Duration = Duration::from_millis(1200);
 /// How long the bot may do nothing but wait before it tries to unstick the game.
 const IDLE: Duration = Duration::from_secs(90);
 
@@ -85,12 +101,22 @@ pub struct Player {
     no_fight_since: Option<Instant>,
     /// whether a new playthrough is wanted: the game is left for the main menu, and New Game started there
     pub new_game: bool,
-    /// how many times faster than normal the game runs
+    /// how many times faster than normal the game runs now
     pub speed: f64,
+    /// whether a cutscene or a conversation plays (the host runs the game at normal speed through those)
+    pub cutscene: bool,
     /// since when the bot has done nothing but wait
     waiting_since: Option<Instant>,
     /// since when the events tell of a dialog that the screen does not show
     dialog_unshown: Option<Instant>,
+    /// when the party was last asked who of it is in a conversation
+    dialog_sought: Option<Instant>,
+    /// when a game was last loaded
+    loaded_at: Option<Instant>,
+    /// how many times a save was loaded to take back the objective pursued now
+    undone: u32,
+    /// when the flags that tell an objective went wrong were last asked about
+    undo_asked: Option<Instant>,
     /// when a key was last pressed to unstick the game, and how many so far
     last_nudge: Option<Instant>,
     /// how many keys were pressed to unstick the game
@@ -106,6 +132,8 @@ pub struct Player {
     pub bad_saves: i64,
     /// whether a game was loaded and not looked at yet (party members dead right after a load: the save is bad)
     just_loaded: bool,
+    /// when the quickload key was last pressed
+    quickload: Option<Instant>,
 }
 
 impl Player {
@@ -135,18 +163,25 @@ impl Player {
             no_fight_since: None,
             new_game: false,
             speed: 1.0,
+            cutscene: false,
             waiting_since: None,
             dialog_unshown: None,
+            dialog_sought: None,
+            loaded_at: None,
+            undone: 0,
+            undo_asked: None,
             last_nudge: None,
             nudges: 0,
             memory: None,
             keep_fallen: false,
             bad_saves: 0,
             just_loaded: false,
+            quickload: None,
         };
         if let Some((_, kept)) = &memory {
             player.travel.chasms = kept.chasms.clone();
             player.story.hunt.too_strong = kept.too_strong.clone();
+            player.combat.ledger = kept.spent.clone();
         }
         player.memory = memory;
         player
@@ -217,7 +252,7 @@ impl Player {
     /// Keeps what the bot learned across runs, when it changed.
     fn remember(&mut self) {
         let Some((path, kept)) = &mut self.memory else { return };
-        let now = memory::Memory { chasms: self.travel.chasms.clone(), too_strong: self.story.hunt.too_strong.clone() };
+        let now = memory::Memory { chasms: self.travel.chasms.clone(), too_strong: self.story.hunt.too_strong.clone(), spent: self.combat.ledger.clone() };
         if now != *kept {
             now.save(path);
             *kept = now;
@@ -282,17 +317,80 @@ impl Player {
         Ok(())
     }
 
+    /// What the objective was after went wrong beyond mending (one of its `undo` flags is set: a roll failed and a
+    /// talk became a fight): taken back, as a player loads the save before it. Where the save itself holds the wrong
+    /// outcome (the flag is found set right after a load), or after [`MAX_UNDO`] tries, the objective is given up and
+    /// the story goes on without it. The step, or None when nothing went wrong.
+    fn undo(&mut self) -> Result<Option<Step>, BridgeError> {
+        let Some(o) = self.story.current().filter(|o| !o.undo.is_empty()) else { return Ok(None) };
+        let mut wrong = o.undo.iter().copied().find(|flag| self.state.flags.contains(*flag));
+        if wrong.is_none() && self.undo_asked.is_none_or(|t| t.elapsed() >= UNDO_EVERY) {
+            // (Set before the bot looked, or before the save was made: asked about now and then.)
+            self.undo_asked = Some(Instant::now());
+            for flag in o.undo {
+                if self.bridge.flag(flag, story::NULL_GUID)? {
+                    wrong = Some(flag);
+                    break;
+                }
+            }
+        }
+        let Some(flag) = wrong else { return Ok(None) };
+        if self.loaded_at.is_some_and(|t| t.elapsed() < UNDO_FRESH) || self.undone >= MAX_UNDO {
+            log_info!(LOG, "{flag} is set, and no save at hand takes it back ({} loaded for it): {} is given up", self.undone, o.name);
+            self.story.give_up(o.name);
+            self.undone = 0;
+            return Ok(None);
+        }
+        self.undone += 1;
+        log_info!(LOG, "{flag} is set: {} went wrong: loading the last save (try {})", o.name, self.undone + 1);
+        self.reload = true;
+        Ok(Some(Step::Acted(format!("{}: taken back", o.name))))
+    }
+
+    /// A conversation the events tell of that the screen does not show may be a companion's: somebody spoke to it in
+    /// passing, and the game shows a conversation only to the one in it (meanwhile that companion cannot move, and
+    /// the party can leave for nowhere). The player clicks that companion's portrait: so does the bot, and answers.
+    /// The step, or None when no other party member is in a conversation.
+    fn shown_elsewhere(&mut self) -> Result<Option<Step>, BridgeError> {
+        let unshown = self.dialog_unshown.get_or_insert_with(Instant::now).elapsed();
+        if unshown < DIALOG_ELSEWHERE || self.dialog_sought.is_some_and(|t| t.elapsed() < DIALOG_SEEK_EVERY) {
+            return Ok(None);
+        }
+        self.dialog_sought = Some(Instant::now());
+        let selected = self.bridge.host_character()?.unwrap_or_default();
+        for member in story::party(self)? {
+            if crate::bridge::osi::same(&member, &selected) {
+                continue;
+            }
+            let Some(instance) = self.bridge.speaks_in(&member)? else { continue };
+            if !self.state.dialogs.contains_key(&instance) {
+                continue;
+            }
+            log_info!(LOG, "{member} is in a conversation the screen does not show: selecting it to answer");
+            self.bridge.control(&member)?;
+            self.dialog_unshown = None;
+            return Ok(Some(Step::Acted("selected the party member somebody speaks to".into())));
+        }
+        Ok(None)
+    }
+
     /// Decides and does one thing.
     fn decide(&mut self) -> Result<Step, BridgeError> {
         self.read_events()?;
+        self.combat.rested(self.state.short_rests, self.state.long_rests);
         self.remember();
         self.check_fight()?;
         if self.state.credits {
             return Ok(Step::Finished);
         }
         let screen = Screen::new(self.bridge.ui()?);
+        // A conversation (they are played as scenes) or a film: the story's own pace. (A scene without the HUD is
+        // told in `no_hud`.)
+        self.cutscene = screen.has_widget("Dialogue") || self.state.movie;
         if screen.has_widget("Dialogue") || !self.state.in_dialog() {
             self.dialog_unshown = None;
+        } else if let Some(step) = self.shown_elsewhere()? {
+            return Ok(step);
         } else if self.dialog_unshown.get_or_insert_with(Instant::now).elapsed() > STALE_DIALOG {
             // A dialog the events tell of that the screen has not shown for this long is over (its end went unheard)
             // or is no conversation (a remark in passing): the bot does not stand waiting for it.
@@ -327,6 +425,12 @@ impl Player {
             reload: self.reload,
             just_did: self.last_act.as_ref().filter(|(_, t)| t.elapsed() < Duration::from_secs(10)).map(|(a, _)| a.why()),
         };
+        if menus::game_over(&screen) && !screen.has_widget("LoadGame") {
+            // The party fell: on from the last quicksave, by its key where that works on this screen.
+            if let Some(step) = self.quickload()? {
+                return Ok(step);
+            }
+        }
         if let Some(act) = menus::decide(&screen, &context) {
             self.no_hud_since = None;
             return self.perform(act);
@@ -359,6 +463,8 @@ impl Player {
             self.reload = false;
             self.keep_fallen = false;
             self.just_loaded = true;
+            self.loaded_at = Some(Instant::now());
+            self.quickload = None;
             self.story.loaded();
             self.travel.loaded();
         }
@@ -386,7 +492,11 @@ impl Player {
             self.just_loaded = false;
         }
         if self.reload {
-            // A save is to be loaded: by the pause menu's Load (the menus pick the save).
+            // A save is to be loaded: the last quicksave by its key, any other by the pause menu's Load (the menus
+            // pick the save).
+            if let Some(step) = self.quickload()? {
+                return Ok(step);
+            }
             return self.perform(Act::Key { key: "escape", why: "opening the pause menu (to load a save)" });
         }
         if self.fighting && !self.state.in_combat() {
@@ -394,10 +504,7 @@ impl Player {
             // What the fallen carried is the party's to take (a fight lost is loaded away, and its bodies with it).
             let foes = std::mem::take(&mut self.combat.foes);
             self.story.loot.fallen(foes);
-            self.combat.summoned.clear();
-            self.combat.surged.clear();
-            self.combat.held.clear();
-            self.combat.turned.clear();
+            self.combat.fight_over();
             let host = self.story.host().map(str::to_string);
             if let Some(host) = host {
                 let alive = self.bridge.hitpoints(&host)?.is_some_and(|hp| hp > 0);
@@ -430,6 +537,9 @@ impl Player {
                 }
             }
         }
+        if let Some(step) = self.undo()? {
+            return Ok(step);
+        }
         self.fighting = self.state.in_combat();
         if self.state.in_combat() {
             if let Some(step) = combat::step(self, &screen)? {
@@ -444,6 +554,7 @@ impl Player {
     fn no_hud(&mut self, screen: &Screen) -> Result<Step, BridgeError> {
         if self.state.in_dialog() {
             self.no_hud_since = None;
+            self.cutscene = true;
             if self.story.last_skip.is_none_or(|t| t.elapsed() >= Duration::from_millis(1500)) {
                 self.story.last_skip = Some(Instant::now());
                 self.bridge.input(&json!([{ "key": "space" }]))?;
@@ -453,6 +564,9 @@ impl Player {
         }
         let since = *self.no_hud_since.get_or_insert_with(Instant::now);
         let in_story = self.state.level.is_some() || self.state.movie;
+        // (In a level and no HUD: a scene plays. A loading screen, the game's `root` widget, may go as fast as it
+        // can.)
+        self.cutscene |= in_story && !screen.has_widget("root");
         let recently_skipped = self.last_skip.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
         if in_story && since.elapsed() > Duration::from_secs(2) && !recently_skipped {
             self.last_skip = Some(Instant::now());
@@ -463,10 +577,30 @@ impl Player {
         Ok(Step::Waited(format!("loading or a cutscene ({})", screen.widgets().join(", "))))
     }
 
-    /// Carries out a screen's act (the same one is not repeated within three seconds: the screen may be changing).
+    /// Loads the last quicksave by its key, where the newest save is the one wanted: the game then loads at once,
+    /// where its Load screen first reads every save there is (some eight seconds with thirty of them). The step, or
+    /// None when the key is no way now (an older save is wanted, or the key was pressed and nothing came of it: the
+    /// menus load the save).
+    fn quickload(&mut self) -> Result<Option<Step>, BridgeError> {
+        if self.bad_saves > 0 {
+            return Ok(None);
+        }
+        match self.quickload {
+            Some(pressed) if pressed.elapsed() < QUICKLOAD_TIME => Ok(Some(Step::Waited("the last quicksave is asked for".into()))),
+            Some(pressed) if pressed.elapsed() < QUICKLOAD_AGAIN => Ok(None),
+            _ => {
+                self.quickload = Some(Instant::now());
+                // (The game asks whether to load: the bot is the one asking.)
+                self.asked = Some(Instant::now());
+                self.perform(Act::Key { key: "f8", why: "loading the last quicksave" }).map(Some)
+            }
+        }
+    }
+
+    /// Carries out a screen's act (the same one is not repeated at once: the screen may be changing).
     pub fn perform(&mut self, act: Act) -> Result<Step, BridgeError> {
         if !matches!(act, Act::Wait { .. }) {
-            if self.last_act.as_ref().is_some_and(|(a, t)| *a == act && t.elapsed() < Duration::from_secs(3)) {
+            if self.last_act.as_ref().is_some_and(|(a, t)| *a == act && t.elapsed() < SAME_ACT) {
                 return Ok(Step::Waited("waiting for the screen to change".into()));
             }
             self.last_act = Some((act.clone(), Instant::now()));
@@ -474,6 +608,9 @@ impl Player {
         match act {
             Act::Click { id, why } => {
                 log_info!(LOG, "{why}");
+                if why == menus::PARTIAL_REST {
+                    self.combat.partial_rest = true;
+                }
                 self.bridge.ui_act(&json!({ "click": { "id": id } }))?;
                 Ok(Step::Acted(why.into()))
             }

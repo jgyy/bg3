@@ -68,6 +68,8 @@ pub struct Waypoints {
     refused: Option<Instant>,
     /// which round of re-clicks the waypoint last had (counted in [`RECLICK`]s since the first click)
     reclicked: u64,
+    /// the waypoint a travel is wanted to, by its name on the map (None: any untried one of the region)
+    wanted: Option<String>,
 }
 
 impl Waypoints {
@@ -93,6 +95,21 @@ pub fn start(player: &mut Player, target: &str) -> bool {
     true
 }
 
+/// Starts a fast travel to the waypoint named `place` on the map (in whatever region: a journey the walkthrough asks
+/// for); whether one is started (not while one is under way, nor right after the game refused one).
+pub fn travel(player: &mut Player, place: &str) -> bool {
+    let w = &mut player.story.waypoints;
+    if w.stage != Stage::Idle || w.refused.is_some_and(|t| t.elapsed() < RETRY) {
+        return false;
+    }
+    log_info!(LOG, "fast travel to {place}, by the map");
+    w.wanted = Some(place.to_string());
+    w.stage = Stage::Opening(None);
+    // (A journey to another region is asked about: the bot is the one asking.)
+    player.asked = Some(Instant::now());
+    true
+}
+
 /// Goes on with a fast travel under way; the step, or None when none is.
 pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, BridgeError> {
     let stage = player.story.waypoints.stage.clone();
@@ -115,13 +132,27 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                 return Ok(Some(Step::Waited("the map opens".into())));
             }
             let region = player.state.level.as_deref().and_then(|l| REGIONS.iter().find(|(lvl, _)| *lvl == l)).map(|(_, name)| *name);
-            let Some(pick) = choose(screen, region, &player.story.waypoints.tried) else {
-                log_info!(LOG, "no waypoint of the region left to try");
-                player.story.waypoints.tried.push(String::new());
+            let wanted = player.story.waypoints.wanted.take();
+            let pick = match &wanted {
+                Some(place) => named(screen, place),
+                None => choose(screen, region, &player.story.waypoints.tried),
+            };
+            let Some(pick) = pick else {
+                match wanted {
+                    Some(place) => {
+                        log_info!(LOG, "the map shows no waypoint named {place}");
+                        player.story.waypoints.refused = Some(Instant::now());
+                    }
+                    None => {
+                        log_info!(LOG, "no waypoint of the region left to try");
+                        player.story.waypoints.tried.push(String::new());
+                    }
+                }
                 player.story.waypoints.stage = Stage::Idle;
                 player.bridge.input(&json!([{ "key": "escape" }]))?;
                 return Ok(Some(Step::Acted("closed the map".into())));
             };
+            player.asked = Some(Instant::now());
             chain(player)?;
             log_info!(LOG, "fast travel to {}", pick.1);
             player.story.waypoints.tried.push(pick.1.clone());
@@ -199,6 +230,12 @@ fn chain(player: &mut Player) -> Result<(), BridgeError> {
     Ok(())
 }
 
+/// The button of the waypoint named `place` on the map (its id and name), in whatever region.
+fn named(screen: &Screen, place: &str) -> Option<(i64, String)> {
+    let map = screen.widget("JournalMap")?;
+    map.walk().into_iter().find(|n| n.name == "WaypointEntryButton" && n.first_text() == Some(place)).map(|n| (n.id, place.to_string()))
+}
+
 /// The waypoint button to click on the map (its id and name): the first of the region's group not tried yet.
 fn choose(screen: &Screen, region: Option<&str>, tried: &[String]) -> Option<(i64, String)> {
     let map = screen.widget("JournalMap")?;
@@ -254,5 +291,7 @@ mod tests {
         assert_eq!(choose(&screen, Some("Githyanki Crèche"), &[]), Some((12, "Trielta Crags".to_string())));
         assert_eq!(choose(&screen, Some("Githyanki Crèche"), &["Trielta Crags".to_string()]), Some((13, "Rosymorn Monastery".to_string())));
         assert_eq!(choose(&screen, Some("Wilderness"), &["Overgrown Ruins".to_string(), "Roadside Cliffs".to_string()]), None);
+        assert_eq!(named(&screen, "Roadside Cliffs"), Some((11, "Roadside Cliffs".to_string())), "a named one, whatever the region");
+        assert_eq!(named(&screen, "Blighted Village"), None);
     }
 }

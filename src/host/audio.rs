@@ -32,22 +32,33 @@ pub fn game_streams(listing: &Value) -> Vec<(i64, bool)> {
         .unwrap_or_default()
 }
 
+/// How often the sound server is asked for streams the game opened since the last look.
+const RECHECK: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Keeps the game's sound in step with whether it is on screen.
 #[derive(Debug, Default)]
 pub struct Muter {
     /// what was last set (None before the first time)
     muted: Option<bool>,
+    /// when the sound server was last asked for the game's streams
+    asked: Option<std::time::Instant>,
 }
 
 impl Muter {
     /// A muter that has set nothing yet.
     pub fn new() -> Self {
-        Muter { muted: None }
+        Muter { muted: None, asked: None }
     }
 
     /// Mutes the game when it is not `shown`, unmutes it at full volume when it is. Answers whether a stream was
     /// changed. Streams the game opens later are caught on the next call.
     pub fn follow(&mut self, shown: bool) -> bool {
+        // The sound server is asked (a program started each time) when the game comes on or goes off the screen,
+        // and now and then besides, for the streams the game opened since: not at every step of the bot.
+        if self.muted == Some(!shown) && self.asked.is_some_and(|t| t.elapsed() < RECHECK) {
+            return false;
+        }
+        self.asked = Some(std::time::Instant::now());
         let Some(listing) = pactl_json(&["list", "sink-inputs"]) else { return false };
         let mut changed = false;
         for (index, muted) in game_streams(&listing) {

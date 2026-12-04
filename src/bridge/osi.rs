@@ -290,17 +290,6 @@ impl Bridge {
         Ok(self.query("FindValidPosition", &args)?.map(|a| [f(&a, 6), f(&a, 7), f(&a, 8)]))
     }
 
-    /// Ends the active character's turn in combat as a player does: taken under control, marked done, End Turn
-    /// pressed (Space).
-    pub fn end_turn(&self, character: &str) -> Result<bool, BridgeError> {
-        self.control(character)?;
-        let ended = self.call("EndTurn", &[json!(character)])?;
-        // `EndTurn` marks the member done; the turn (shared by party members next to each other in the initiative)
-        // goes on until the player presses End Turn, as the HUD's key does.
-        self.input(&json!([{ "key": "space" }]))?;
-        Ok(ended)
-    }
-
     /// A character's level.
     pub fn level(&self, character: &str) -> Result<Option<i64>, BridgeError> {
         Ok(self.query("GetLevel", &[json!(character), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)))
@@ -314,6 +303,12 @@ impl Bridge {
     /// Whether a character has a status (`RAGE` ...) on.
     pub fn has_status(&self, character: &str, status: &str) -> Result<bool, BridgeError> {
         Ok(self.query("HasActiveStatus", &[json!(character), json!(status), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1))
+    }
+
+    /// The conversation `character` is in (its instance), or None when it is in none.
+    pub fn speaks_in(&self, character: &str) -> Result<Option<i64>, BridgeError> {
+        let answer = self.query("SpeakerGetDialog", &[json!(character), json!(0), Value::Null, Value::Null])?;
+        Ok(answer.and_then(|a| a.get(3).and_then(Value::as_i64)))
     }
 
     /// Takes a party member under control (as clicking their portrait does).

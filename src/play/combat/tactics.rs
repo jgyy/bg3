@@ -1,0 +1,440 @@
+//! A fight's choices: whom to strike, with what, and which spells are worth what they cost.
+//!
+//! The enemies around are looked at once a decision (one batch of questions): who is alive, how far, how hurt, in
+//! sight or not. The party's blows go to one enemy at a time (the weakest within what the striker reaches this turn,
+//! which falls sooner), unless the walkthrough names who must fall first (a fight's leader: the others are his to
+//! command, or the fight ends with him). Spells are chosen for what they do to the fight: a healing word for an ally
+//! in danger, a rage before the first blow, a spiritual weapon when the fight is worth a slot, sleep against a crowd,
+//! hold person on the strongest humanoid, a guiding bolt while the slots last, else a cantrip.
+
+use serde_json::{json, Value};
+
+use super::budget::Cost;
+use super::{can_cast, Turn};
+use crate::bridge::osi::{guid, same, Pos};
+use crate::bridge::BridgeError;
+use crate::play::{story, Player};
+
+/// How far around a character enemies are looked for (an enemy may have run off; the party walks after it).
+const SIGHT: f64 = 80.0;
+/// How far a spell strikes from at most (a cantrip's or a guiding bolt's 18 m).
+pub const SPELL_RANGE: f64 = 18.0;
+/// How near an enemy must be to be struck with a weapon (the engine steps the striker the last of it).
+pub const MELEE_REACH: f64 = 3.5;
+/// How much higher or lower than the striker an enemy may stand to be struck with a weapon.
+const MELEE_HEIGHT: f64 = 3.0;
+/// Below this share of their hit points, an ally is healed.
+const LOW: f64 = 0.35;
+/// Below this share of its own hit points, a healer heals itself.
+const OWN_LOW: f64 = 0.5;
+/// Below this share of their hit points, someone the walkthrough wants kept alive is healed.
+const GUARDED_LOW: f64 = 0.6;
+/// How far a healing word reaches.
+const HEAL_RANGE: f64 = 18.0;
+/// How near the undead a cleric's turning reaches.
+pub const TURN_RANGE: f64 = 9.0;
+/// Below this share of their hit points, a party member with no healing coming drinks a potion.
+const DRINK: f64 = 0.3;
+/// How many hit points an enemy alone must have for a spiritual weapon to be worth its slot.
+const WEAPON_WORTH: i64 = 25;
+/// The most hit points an enemy may have to fall to a wizard's sleep (the spell's own limit).
+const SLEEP_MOST: i64 = 24;
+/// The least hit points an enemy has to be worth putting to sleep.
+const SLEEP_LEAST: i64 = 8;
+/// How many enemies in reach make a crowd worth thinning with sleep.
+const SLEEP_CROWD: usize = 3;
+/// A cleric's blindness.
+const BLINDNESS: &str = "Target_Blindness";
+/// A cleric's command to halt (the one commanded loses its next turn).
+const HALT: &str = "Target_Command_Halt";
+/// How many hit points an enemy has at least to be worth blinding.
+const BLIND_WORTH: i64 = 60;
+/// How far a downed ally may be to be helped up this turn or the next.
+const HELP_FAR: f64 = 18.0;
+/// How long a downed party member someone went to help is left to that helper (the help takes a moment to land).
+const HELP_TIME: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The companions who fight from afar (Gale the wizard, Shadowheart the cleric).
+const CASTERS: [&str; 2] = ["ad9af97d-75da-406a-ae13-7071c563f604", "3ed74f06-3c60-42dc-83f6-f034cb47c679"];
+/// Ranged cantrips, best first: cast by casters, and by anyone whose enemy is out of reach.
+const CANTRIPS: [&str; 4] = ["Projectile_FireBolt", "Target_SacredFlame", "Projectile_RayOfFrost", "Projectile_EldritchBlast"];
+/// Spells that strike from afar with a spell slot, best first, and how many slots of their level are kept back (a
+/// cleric keeps one for a healing word).
+const SLOT_SPELLS: [(&str, f64); 4] = [("Projectile_ScorchingRay", 0.0), ("Projectile_ChromaticOrb", 0.0), ("Projectile_MagicMissile", 0.0), ("Projectile_GuidingBolt", 1.0)];
+/// A barbarian's rages, the one of its path first.
+const RAGES: [&str; 2] = ["Shout_Rage_Frenzy", "Shout_Rage"];
+/// The statuses of a barbarian in a rage.
+const RAGING: [&str; 4] = ["RAGE", "RAGE_FRENZY", "RAGE_FRENZY_2", "RAGE_2"];
+/// The healing potions, best first (their templates).
+const POTIONS: [&str; 3] = [
+    "CONS_Potion_Healing_A_Supreme_7d78f227-e8d4-486d-8121-25cf0bee751d",
+    "CONS_Potion_Healing_A_Greater_e3b95c96-dc26-40fe-bfc0-baa05e1abd20",
+    "CONS_Potion_Healing_A_d47006e9-8a51-453d-b200-9e0d42e9bbab",
+];
+/// Names of the undead (turned by a cleric).
+const UNDEAD: [&str; 6] = ["Ghoul", "Ghast", "Skeleton", "Zombie", "Undead", "Wight"];
+/// Names of humanoids (held by a cleric's hold person).
+const HUMANOIDS: [&str; 9] = ["Gith", "Bandit", "Cultist", "Drow", "Duergar", "Zhent", "Human", "Goblin", "Orc"];
+/// Every spell and action the choices below may make: which of them a party member knows is asked once a turn.
+const SPELLS: [&str; 23] = [
+    "Target_HealingWord",
+    "Shout_Rage_Frenzy",
+    "Shout_Rage",
+    "Target_SpiritualWeapon",
+    "Shout_SecondWind",
+    "Shout_ActionSurge",
+    "Target_FrenziedStrike",
+    "Shout_TurnUndead",
+    "Target_Sleep",
+    "Target_HoldPerson",
+    "Projectile_ScorchingRay",
+    "Projectile_ChromaticOrb",
+    "Projectile_MagicMissile",
+    "Projectile_GuidingBolt",
+    "Projectile_FireBolt",
+    "Target_SacredFlame",
+    "Projectile_RayOfFrost",
+    "Projectile_EldritchBlast",
+    "Shout_Dash",
+    "Target_Help",
+    "Target_MainHandAttack",
+    "Target_Blindness",
+    "Target_Command_Halt",
+];
+
+/// An enemy in a fight, as one party member sees it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Foe {
+    /// who it is
+    pub name: String,
+    /// how far it is
+    pub distance: f64,
+    /// its hit points
+    pub hp: i64,
+    /// whether the one looking sees it
+    pub seen: bool,
+    /// where it is
+    pub at: Pos,
+    /// whether it sleeps (a blow would wake it)
+    pub asleep: bool,
+}
+
+/// The living enemies of `who` within sight.
+pub fn foes(player: &Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
+    let around: Vec<String> = player.bridge.characters_around(who, SIGHT)?.into_iter().filter(|c| !same(c, who) && !player.state.dead.contains(guid(c))).collect();
+    let mut out = Vec::new();
+    for chunk in around.chunks(30) {
+        let mut asks = Vec::new();
+        for c in chunk {
+            asks.push(json!({ "query": "IsEnemy", "args": [who, c, null] }));
+            asks.push(json!({ "query": "IsDead", "args": [c, null] }));
+            asks.push(json!({ "query": "GetDistanceTo", "args": [who, c, null] }));
+            asks.push(json!({ "query": "CanSee", "args": [who, c, null] }));
+            asks.push(json!({ "query": "GetHitpoints", "args": [c, null] }));
+            asks.push(json!({ "query": "GetPosition", "args": [c, null, null, null] }));
+            asks.push(json!({ "query": "HasActiveStatus", "args": [c, "SLEEP", null] }));
+        }
+        let answers = player.bridge.batch(&asks)?;
+        let arg = |k: usize, at: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.get("args")).and_then(|a| a.get(at));
+        for (i, c) in chunk.iter().enumerate() {
+            let int = |k: usize, at: usize| arg(7 * i + k, at).and_then(Value::as_i64);
+            let num = |k: usize, at: usize| arg(7 * i + k, at).and_then(Value::as_f64);
+            if int(0, 2) != Some(1) || int(1, 1) == Some(1) {
+                continue;
+            }
+            let (Some(x), Some(y), Some(z)) = (num(5, 1), num(5, 2), num(5, 3)) else { continue };
+            out.push(Foe { name: c.clone(), distance: num(2, 2).unwrap_or(f64::MAX), hp: int(4, 1).unwrap_or(i64::MAX), seen: int(3, 2) == Some(1), at: [x, y, z], asleep: int(6, 2) == Some(1) });
+        }
+    }
+    Ok(out)
+}
+
+/// Which of the spells and actions the choices here may make `who` knows.
+pub fn known(player: &Player, who: &str) -> Result<Vec<&'static str>, BridgeError> {
+    let asks: Vec<Value> = SPELLS.iter().map(|spell| json!({ "query": "HasSpell", "args": [who, spell, null] })).collect();
+    let answers = player.bridge.batch(&asks)?;
+    Ok(SPELLS.iter().zip(&answers).filter(|(_, a)| a.get("args").and_then(|a| a.get(2)).and_then(Value::as_i64) == Some(1)).map(|(spell, _)| *spell).collect())
+}
+
+/// Whether `who` fights from afar.
+pub fn caster(who: &str) -> bool {
+    CASTERS.contains(&guid(who))
+}
+
+/// Whether an enemy's name says it is undead.
+pub fn undead(name: &str) -> bool {
+    UNDEAD.iter().any(|u| name.contains(u))
+}
+
+/// Whether `foe` stands where a weapon in the hand of someone at `here` strikes it.
+pub fn in_reach(here: Pos, foe: &Foe) -> bool {
+    foe.distance <= MELEE_REACH && (foe.at[1] - here[1]).abs() <= MELEE_HEIGHT
+}
+
+/// Whom to strike: the first of those the walkthrough wants down first (`focus`; walked towards when out of sight),
+/// else the weakest in sight within `reach` (what the striker gets to this turn), else the nearest in sight, else the
+/// nearest (walked towards). Those in `skip` (found out of reach this turn) are passed over, and so are the sleeping
+/// while another is awake.
+pub fn target<'a>(foes: &'a [Foe], focus: &[&str], skip: &[String], reach: f64) -> Option<&'a Foe> {
+    let open: Vec<&Foe> = foes.iter().filter(|e| !skip.contains(&e.name)).collect();
+    if let Some(wanted) = focus.iter().find_map(|f| open.iter().find(|e| same(&e.name, f))) {
+        return Some(wanted);
+    }
+    let awake = open.iter().any(|e| !e.asleep);
+    let pool: Vec<&Foe> = open.into_iter().filter(|e| !awake || !e.asleep).collect();
+    let nearest = |seen: bool| pool.iter().filter(|e| e.seen || !seen).min_by(|a, b| a.distance.total_cmp(&b.distance)).copied();
+    let weakest = pool.iter().filter(|e| e.seen && e.distance <= reach).min_by(|a, b| a.hp.cmp(&b.hp).then(a.distance.total_cmp(&b.distance))).copied();
+    weakest.or_else(|| nearest(true)).or_else(|| nearest(false))
+}
+
+/// The share of their hit points a character has (None when unknown or dead).
+fn health(player: &Player, who: &str) -> Result<Option<f64>, BridgeError> {
+    match (player.bridge.hitpoints(who)?, player.bridge.max_hitpoints(who)?) {
+        (Some(hp), Some(max)) if max > 0 && !player.bridge.is("IsDead", who)? => Ok(Some(hp as f64 / max as f64)),
+        _ => Ok(None),
+    }
+}
+
+/// The share of their hit points each of `names` has, and how far each is from `who` (None for the dead and the
+/// unknown), asked of the game in one go.
+fn healths(player: &Player, who: &str, names: &[&str]) -> Result<Vec<Option<(f64, f64)>>, BridgeError> {
+    let mut asks = Vec::new();
+    for n in names {
+        asks.push(json!({ "query": "GetHitpoints", "args": [n, null] }));
+        asks.push(json!({ "query": "GetMaxHitpoints", "args": [n, null] }));
+        asks.push(json!({ "query": "IsDead", "args": [n, null] }));
+        asks.push(json!({ "query": "GetDistanceTo", "args": [who, n, null] }));
+    }
+    let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
+    let arg = |k: usize, at: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.get("args")).and_then(|a| a.get(at));
+    Ok((0..names.len())
+        .map(|i| {
+            let (hp, max) = (arg(4 * i, 1).and_then(Value::as_i64)?, arg(4 * i + 1, 1).and_then(Value::as_i64)?);
+            let dead = arg(4 * i + 2, 1).and_then(Value::as_i64) == Some(1);
+            let d = arg(4 * i + 3, 2).and_then(Value::as_f64).unwrap_or(f64::MAX);
+            (max > 0 && !dead).then(|| (hp as f64 / max as f64, d))
+        })
+        .collect())
+}
+
+/// Whether `who` is in a rage.
+fn raging(player: &Player, who: &str) -> Result<bool, BridgeError> {
+    for status in RAGING {
+        if player.bridge.has_status(who, status)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// A bonus action.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Bonus {
+    /// a spell on a target, and what it costs
+    Spell(&'static str, String, Cost),
+    /// a healing potion to drink (the item)
+    Drink(String),
+}
+
+/// The bonus action `who` should take before its action, if any: a healing word for an ally in danger (the party's,
+/// or whoever the walkthrough wants kept alive: `guard`), a healing potion when in danger itself, a rage when a blow
+/// can follow it (an enemy within `reach`), a spiritual weapon when the fight is worth its slot, a second wind.
+pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reach: f64, guard: &[&str]) -> Result<Option<Bonus>, BridgeError> {
+    let own = health(player, who)?;
+    if let Some(cost) = can_cast(player, who, t, "Target_HealingWord", 0.0)? {
+        let mut worst: Option<(f64, String)> = None;
+        // (The healer itself sooner than the others: with it down, nobody is healed.)
+        let allies: Vec<(String, f64)> =
+            story::party(player)?.into_iter().map(|a| if same(&a, who) { (a, OWN_LOW) } else { (a, LOW) }).chain(guard.iter().map(|g| (g.to_string(), GUARDED_LOW))).collect();
+        let names: Vec<&str> = allies.iter().map(|(a, _)| a.as_str()).collect();
+        let shares = healths(player, who, &names)?;
+        for ((ally, low), state) in allies.into_iter().zip(shares) {
+            let Some((share, d)) = state else { continue };
+            let near = same(&ally, who) || d <= HEAL_RANGE;
+            // (Measured against its own threshold: the nearer to it, the less urgent.)
+            if share <= low && near && worst.as_ref().is_none_or(|(w, _)| share / low < *w) {
+                worst = Some((share / low, ally));
+            }
+        }
+        if let Some((_, ally)) = worst {
+            return Ok(Some(Bonus::Spell("Target_HealingWord", ally, cost)));
+        }
+    }
+    if t.bonus > 0 && own.is_some_and(|share| share <= DRINK) {
+        for potion in POTIONS {
+            if let Some(item) = player.bridge.item_in_inventory(potion, who)? {
+                return Ok(Some(Bonus::Drink(item)));
+            }
+        }
+    }
+    if foes.iter().any(|e| e.distance <= reach) && !raging(player, who)? {
+        for rage in RAGES {
+            if let Some(cost) = can_cast(player, who, t, rage, 0.0)? {
+                return Ok(Some(Bonus::Spell(rage, who.to_string(), cost)));
+            }
+        }
+    }
+    if !player.combat.summoned.contains(guid(who)) {
+        if let Some(cost) = can_cast(player, who, t, "Target_SpiritualWeapon", 0.0)? {
+            // A spiritual weapon fights beside the cleric for the rest of the fight: summoned once, by an enemy in
+            // sight, when the fight is more than one weak enemy.
+            let near = foes.iter().filter(|e| e.seen && e.distance <= cost.range.unwrap_or(SPELL_RANGE)).min_by(|a, b| a.distance.total_cmp(&b.distance));
+            if let Some(enemy) = near.filter(|e| foes.len() >= 2 || e.hp >= WEAPON_WORTH) {
+                player.combat.summoned.insert(guid(who).to_string());
+                return Ok(Some(Bonus::Spell("Target_SpiritualWeapon", enemy.name.clone(), cost)));
+            }
+        }
+    }
+    if own.is_some_and(|share| share < 0.5) {
+        if let Some(cost) = can_cast(player, who, t, "Shout_SecondWind", 0.0)? {
+            return Ok(Some(Bonus::Spell("Shout_SecondWind", who.to_string(), cost)));
+        }
+    }
+    Ok(None)
+}
+
+/// The bonus action `who` (standing at `here`) should take once its action is spent, if any: a berserker's frenzied
+/// strike at an enemy in reach.
+pub fn bonus_after(player: &Player, who: &str, t: &Turn, foes: &[Foe], focus: &[&str], here: Pos) -> Result<Option<Bonus>, BridgeError> {
+    let Some(cost) = can_cast(player, who, t, "Target_FrenziedStrike", 0.0)? else { return Ok(None) };
+    let near: Vec<Foe> = foes.iter().filter(|e| in_reach(here, e)).cloned().collect();
+    let Some(enemy) = target(&near, focus, &[], MELEE_REACH) else { return Ok(None) };
+    Ok(raging(player, who)?.then(|| Bonus::Spell("Target_FrenziedStrike", enemy.name.clone(), cost)))
+}
+
+/// A spell that takes enemies out of the fight, when one is worth it: a cleric's turn undead when the undead press
+/// close (once a fight), a wizard's sleep against a crowd, a cleric's hold person on the strongest humanoid in reach
+/// (once a fight; the undead are not held, whatever their name says: a cultist's ghoul is no person).
+pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<(&'static str, String, Cost)>, BridgeError> {
+    if !player.combat.turned.contains(guid(who)) && foes.iter().filter(|e| e.distance <= TURN_RANGE && undead(&e.name)).count() >= 2 {
+        if let Some(cost) = can_cast(player, who, t, "Shout_TurnUndead", 0.0)? {
+            player.combat.turned.insert(guid(who).to_string());
+            return Ok(Some(("Shout_TurnUndead", who.to_string(), cost)));
+        }
+    }
+    let near: Vec<&Foe> = foes.iter().filter(|e| e.seen && e.distance <= SPELL_RANGE).collect();
+    if near.len() >= SLEEP_CROWD {
+        // A wizard's sleep takes an enemy of little life out of the fight for two rounds: worth a slot against a
+        // crowd, on the one with the most life that can sleep (the undead cannot; one nearly dead is struck down).
+        let best = near.iter().filter(|e| !undead(&e.name) && (SLEEP_LEAST..=SLEEP_MOST).contains(&e.hp) && !e.asleep).max_by_key(|e| e.hp);
+        if let Some(enemy) = best {
+            if let Some(cost) = can_cast(player, who, t, "Target_Sleep", 0.0)? {
+                return Ok(Some(("Target_Sleep", enemy.name.clone(), cost)));
+            }
+        }
+    }
+    // A fight's heavy hitter (the one with the most life, where it has much) is kept from striking: blinded once
+    // (it strikes half as true for as long as it fails to shake that off), then commanded to halt turn after turn
+    // while the slots last (a turn lost each time its will fails it: no blow of the party's does as much).
+    if let Some(enemy) = near.iter().filter(|e| e.hp >= BLIND_WORTH).max_by_key(|e| e.hp) {
+        let blinded = (guid(who).to_string(), BLINDNESS.to_string());
+        if !player.combat.used.contains(&blinded) {
+            if let Some(cost) = can_cast(player, who, t, BLINDNESS, 0.0)? {
+                player.combat.used.insert(blinded);
+                return Ok(Some((BLINDNESS, enemy.name.clone(), cost)));
+            }
+        }
+        if !undead(&enemy.name) && !player.bridge.has_status(&enemy.name, "COMMAND_HALT")? {
+            if let Some(cost) = can_cast(player, who, t, HALT, 0.0)? {
+                return Ok(Some((HALT, enemy.name.clone(), cost)));
+            }
+        }
+    }
+    if !player.combat.held.contains(guid(who)) {
+        if let Some(cost) = can_cast(player, who, t, "Target_HoldPerson", 0.0)? {
+            let own = player.bridge.level(who)?.unwrap_or(1);
+            let mut strongest: Option<(i64, &Foe)> = None;
+            for e in near.iter().filter(|e| HUMANOIDS.iter().any(|h| e.name.contains(h)) && !undead(&e.name)) {
+                let level = player.bridge.level(&e.name)?.unwrap_or(0);
+                // (Worth a slot on one at least the caster's match.)
+                if level >= own && strongest.as_ref().is_none_or(|(l, _)| level > *l) {
+                    strongest = Some((level, e));
+                }
+            }
+            if let Some((_, enemy)) = strongest {
+                player.combat.held.insert(guid(who).to_string());
+                return Ok(Some(("Target_HoldPerson", enemy.name.clone(), cost)));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The spell `who` strikes with from afar, if it has one it can pay for: a damaging spell while its slots last (a
+/// fight is won by its first rounds), else a cantrip; with `cantrip`, a cantrip only.
+pub fn ranged(player: &Player, who: &str, t: &Turn, cantrip: bool) -> Result<Option<(&'static str, Cost)>, BridgeError> {
+    if !cantrip {
+        for (spell, keep) in SLOT_SPELLS {
+            if let Some(cost) = can_cast(player, who, t, spell, keep)? {
+                return Ok(Some((spell, cost)));
+            }
+        }
+    }
+    for spell in CANTRIPS {
+        if let Some(cost) = can_cast(player, who, t, spell, 0.0)? {
+            return Ok(Some((spell, cost)));
+        }
+    }
+    Ok(None)
+}
+
+/// A party member other than `who` who is down (0 hit points, not dead) near enough to be helped up soon, and whom
+/// nobody is helping up already; with how far it is.
+pub fn downed_ally(player: &mut Player, who: &str) -> Result<Option<(String, f64)>, BridgeError> {
+    for ally in story::party(player)? {
+        if same(&ally, who) || player.bridge.is("IsDead", &ally)? || player.combat.helped.get(guid(&ally)).is_some_and(|t| t.elapsed() < HELP_TIME) {
+            continue;
+        }
+        if player.bridge.hitpoints(&ally)? == Some(0) {
+            if let Some(d) = player.bridge.distance(who, &ally)?.filter(|d| *d < HELP_FAR) {
+                return Ok(Some((ally, d)));
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An enemy with these hit points at this distance, in sight or not.
+    fn foe(name: &str, hp: i64, distance: f64, seen: bool) -> Foe {
+        Foe { name: name.into(), distance, hp, seen, at: [distance, 0.0, 0.0], asleep: false }
+    }
+
+    #[test]
+    fn the_weakest_in_reach_is_struck_unless_the_walkthrough_names_another() {
+        let marcus = "S_HAV_FlamingSpy_acb1dd9e-952b-4281-8e30-ec6f671493a6";
+        let foes = vec![foe("S_Ghoul_1", 30, 4.0, true), foe("S_Ghoul_2", 12, 15.0, true), foe(marcus, 70, 12.0, true), foe("S_Ghoul_3", 5, 40.0, true), foe("S_Ghoul_4", 2, 6.0, false)];
+        assert_eq!(target(&foes, &[], &[], 18.0).map(|e| e.name.as_str()), Some("S_Ghoul_2"), "a caster's reach: the weakest in sight within it");
+        assert_eq!(target(&foes, &[], &[], 9.0).map(|e| e.name.as_str()), Some("S_Ghoul_1"), "a walker's reach: the one it gets to");
+        assert_eq!(target(&foes, &[marcus], &[], 9.0).map(|e| e.name.as_str()), Some(marcus), "the leader first, wherever he stands");
+        assert_eq!(target(&foes, &[marcus], &[marcus.to_string(), "S_Ghoul_1".to_string()], 9.0).map(|e| e.name.as_str()), Some("S_Ghoul_2"), "out of reach: the nearest other in sight");
+        let hidden = vec![foe("S_Ghoul_4", 2, 6.0, false), foe(marcus, 70, 3.0, false)];
+        assert_eq!(target(&hidden, &[marcus], &[], 9.0).map(|e| e.name.as_str()), Some(marcus), "none in sight: the nearest, walked towards");
+        let behind = vec![foe("S_Ghoul_1", 30, 4.0, true), foe(marcus, 70, 12.0, false)];
+        assert_eq!(target(&behind, &[marcus], &[], 9.0).map(|e| e.name.as_str()), Some(marcus), "the leader out of sight: walked towards");
+        assert_eq!(target(&[], &[marcus], &[], 9.0), None);
+    }
+
+    #[test]
+    fn the_sleeping_are_left_to_it_while_another_stands() {
+        let mut foes = vec![foe("S_Goblin_1", 9, 3.0, true), foe("S_Goblin_2", 20, 5.0, true)];
+        foes[0].asleep = true;
+        assert_eq!(target(&foes, &[], &[], 9.0).map(|e| e.name.as_str()), Some("S_Goblin_2"));
+        foes[1].asleep = true;
+        assert_eq!(target(&foes, &[], &[], 9.0).map(|e| e.name.as_str()), Some("S_Goblin_1"), "all asleep: the weakest all the same");
+    }
+
+    #[test]
+    fn a_weapon_reaches_who_stands_near_on_the_same_floor() {
+        let mut flying = foe("S_HAV_FlyingGhoul_001", 30, 2.0, true);
+        assert!(in_reach([0.0, 0.0, 0.0], &flying));
+        flying.at[1] = 6.0;
+        assert!(!in_reach([0.0, 0.0, 0.0], &flying), "overhead");
+        assert!(!in_reach([0.0, 0.0, 0.0], &foe("S_Far", 30, 5.0, true)));
+        assert!(caster("S_Player_Gale_ad9af97d-75da-406a-ae13-7071c563f604") && !caster("S_Player_Laezel_58a69333-40bf-8358-1d17-fff240d7fb12"));
+        assert!(undead("S_HAV_FlyingGhoul_001") && !undead("S_HAV_FlamingSpy"));
+    }
+}

@@ -57,6 +57,8 @@ pub struct Context {
 
 /// Why the camp's supplies are chosen (the act after it starts the rest).
 const CHOOSE_SUPPLIES: &str = "choosing the camp supplies";
+/// Why a long rest is started without the supplies for it (it brings back half of what a whole one does).
+pub const PARTIAL_REST: &str = "starting a partial rest (the camp's supplies fall short)";
 
 /// Buttons of pop-ups the bot is willing to press, best first.
 const POPUP_ANSWERS: [&str; 10] = ["Don't Reset", "Continue", "OK", "Ok", "Accept", "Confirm", "Yes", "Close", "Got it", "Skip"];
@@ -106,7 +108,12 @@ pub fn decide(screen: &Screen, context: &Context) -> Option<Act> {
                 return Some(act);
             }
         }
-        return click(screen.button("StartRestBtn"), "starting the long rest").or(Some(Act::Wait { why: "the camp is set up" }));
+        return click(screen.button("StartRestBtn"), if short { PARTIAL_REST } else { "starting the long rest" }).or(Some(Act::Wait { why: "the camp is set up" }));
+    }
+    if screen.has_widget("Donate") {
+        // The screen where a party member is handed something out of the packs (Gale asking for a magic item to
+        // consume): the bot has picked nothing to give, and the screen holds the game up until it is closed.
+        return click(screen.button("CloseBtn"), "closing the donation screen (nothing is given)").or(Some(Act::Wait { why: "the donation screen is up" }));
     }
     if screen.has_widget("ReactionDecisionPopup") {
         // A reaction the game asks about (the fight waits on it): declined, the fight goes on.
@@ -280,13 +287,19 @@ mod tests {
         assert_eq!(decide(&camp("0/40"), &Context::default()), Some(Act::Click { id: 71, why: CHOOSE_SUPPLIES }));
         assert_eq!(decide(&camp("40/40"), &Context::default()), Some(Act::Click { id: 72, why: "starting the long rest" }));
         let after = Context { just_did: Some(CHOOSE_SUPPLIES), ..Context::default() };
-        assert_eq!(decide(&camp("0/40"), &after), Some(Act::Click { id: 72, why: "starting the long rest" }), "no supplies: a partial rest");
+        assert_eq!(decide(&camp("0/40"), &after), Some(Act::Click { id: 72, why: PARTIAL_REST }), "no supplies: a partial rest");
     }
 
     #[test]
     fn a_reaction_asked_for_is_declined() {
         let popup = screen("ReactionDecisionPopup", json!([{"id": 60, "type": "ToggleButton", "name": "ReactButton"}, button(61, "DoNotReactButton", "Do Not React", true)]));
         assert_eq!(decide(&popup, &Context::default()), Some(Act::Click { id: 61, why: "declining a reaction" }));
+    }
+
+    #[test]
+    fn a_donation_screen_is_closed() {
+        let donate = screen("Donate", json!([button(80, "CloseBtn", "", true), button(81, "DonateBtn", "Donate", false)]));
+        assert_eq!(decide(&donate, &Context::default()), Some(Act::Click { id: 80, why: "closing the donation screen (nothing is given)" }));
     }
 
     #[test]

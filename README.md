@@ -16,7 +16,8 @@ The bot is Rust (`src/`); inside the game it works through a bridge, a Rust libr
 - **Noesis** (the game's UI): it reads the UI tree (widgets, buttons, texts, lists) on the UI thread and clicks,
   selects and types through the controls' own methods;
 - **the clocks** (`clock_gettime`, `gettimeofday`): the game paces itself by the wall clock, so running every clock
-  faster runs the game faster (`--speed`, 2x by default). A fast clock runs ahead of the real one, so the waits the
+  faster runs the game faster (`--speed`, 4x by default; the bot sets normal speed while a cutscene or a
+  conversation plays, and the game's speed again a moment after). A fast clock runs ahead of the real one, so the waits the
   game makes *until* a time (`pthread_cond_timedwait`, `sem_timedwait` and their kin) are handed the real time at
   which the game's clock will show it; left as they were, each such wait lasted as long as the game had been running
   (a loading screen at 0% for minutes, a "verifying mods" step that never seemed to end).
@@ -29,21 +30,33 @@ screen, and do one thing:
 
 - the screens around the game (`menus`): splash, main menu (Continue, or New Game with `--new-game`), Explorer
   difficulty, the default character, pop-ups and questions (yes only to what the bot asked for: a journey, a rest),
-  the game over (load the newest save, older ones after repeated falls);
+  the game over (the last quicksave by its key, older saves through the Load list after repeated falls);
 - dialogs (`dialog`): skip lines, roll the dice, pick answers (the walkthrough's wishes, else a way out of a
-  conversation it wants nothing from; never send a companion away);
-- fights (`combat`): on each party member's turn a bonus action (healing word, rage, second wind), then the story's
-  need, help a downed ally, or attack the nearest enemy (cantrips and guiding bolt from afar), then end the turn as
-  soon as the game says the action is done;
+  conversation it wants nothing from; never send a companion away). The game shows a conversation only to the one
+  in it: when somebody speaks to a companion in passing, the bot selects that companion and answers (left
+  unanswered, the companion cannot move and the party can leave for nowhere);
+- fights (`combat/`): on each party member's turn what a player's turn holds and no more: one action (the story's
+  need, a downed ally helped up, a spell that takes enemies out of the fight, else a strike at the enemy the party
+  focuses on, or at the one the walkthrough names as the fight's leader), one bonus action (healing word, rage,
+  spiritual weapon, second wind, a berserker's frenzied strike), the metres the game allows (a dash when they do not
+  reach), then the turn is ended. The story's calls the bot acts through cost a character nothing in the engine's
+  books, so the bot keeps a player's books itself (`combat/budget`): what each spell costs is read from the game's
+  own data, and the spell slots, rages and once-a-rest abilities spent are kept in `memory.json` until the rest that
+  brings them back;
 - the story (`story/`): the walkthrough's objectives in order (`walkthrough`: use the Nautiloid's helm, recruit
   Shadowheart, Lae'zel and Gale, drive off the goblin raid, gain experience, take the road to the Mountain Pass ...),
   hunting the enemies the party outweighs for experience (`hunt`: hit points times levels, side against side), levels
-  and rests (`upkeep`: short rest, then long
-  rest in camp, leave camp), and walking (`travel`).
+  and rests (`upkeep`: short rest, then long rest in camp, leave camp; a long rest first when an objective leads
+  into a hard fight and the party is worn), and walking (`travel`). Where the walkthrough names an outcome as
+  beyond mending (a failed roll that turns a talk into a fight the party cannot win), the bot loads the last save
+  and tries again, as a player does, and gives the objective up after ten tries.
 
 **Walking is a player's walking.** The engine walks a character up to about 56 m; a farther order, or one to a spot
 it has no path to, moves the character there at once, so no order goes farther than a 20 m hop along ground known to
-be walkable. The bot never teleports anyone.
+be walkable. The bot never teleports anyone. The host walks on without a stop: the next hop is ordered as it nears
+the end of the one under way, and the party is seen to (rests, loot, stragglers) every few seconds while it walks,
+with everything that takes asked of the game in one request. Between regions it travels as a player does, by the
+exits and, to a waypoint it has found, by the map.
 
 **The map** (`src/map/`) is the game's own, read from its packages (`Data/*.pak`) as a player reads the map: each
 level's walkability grid (`Ai/aigrid.data`: half-metre cells with their floor heights, several floors where decks lie

@@ -89,8 +89,8 @@ pub struct PlayArgs {
     pub detach: bool,
 }
 
-/// The game's speed when none is given.
-const SPEED: f64 = 2.0;
+/// The game's speed when none is given (cutscenes and conversations play at normal speed whatever it is).
+const SPEED: f64 = 4.0;
 
 /// How the game is started and played.
 #[derive(clap::Args, Debug, Clone)]
@@ -107,7 +107,7 @@ pub struct RunArgs {
     /// run on the discrete GPU instead of the integrated one
     #[arg(long)]
     pub dgpu: bool,
-    /// how many times faster than normal the game runs (its clocks run faster; 1 is normal)
+    /// how many times faster than normal the game runs outside cutscenes (its clocks run faster; 1 is normal)
     #[arg(long, default_value_t = SPEED)]
     pub speed: f64,
     /// stop after this many steps
@@ -259,7 +259,7 @@ pub fn main(args: Vec<String>) -> i32 {
             install_handlers();
             let _awake = awake::KeepAwake::start();
             let new_game = run.new_game || supervisor::new_game_asked(&state_dir);
-            let opts = supervisor::Options { launcher: run.launcher(cli.port, state_dir), no_launch: run.no_launch, max_steps: run.steps, pace: Duration::from_millis(250), new_game };
+            let opts = supervisor::Options { launcher: run.launcher(cli.port, state_dir), no_launch: run.no_launch, max_steps: run.steps, pace: Duration::from_millis(100), new_game };
             match Supervisor::new(opts).run() {
                 Ok(Step::Finished) => {
                     println!("The playthrough is complete: the credits rolled.");

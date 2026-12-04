@@ -9,6 +9,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::bridge::osi::guid;
 use crate::bridge::Event;
 
+/// How many of a character's last spells and attacks are kept.
+const CASTS_KEPT: usize = 8;
+
+/// A spell or an attack a character was seen to cast, or to be refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cast {
+    /// the event's sequence number
+    pub seq: i64,
+    /// the spell (`Projectile_FireBolt`, `Target_MainHandAttack` ...)
+    pub spell: String,
+    /// whether the game refused it
+    pub refused: bool,
+}
+
 /// What the bot knows about the game.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GameState {
@@ -46,8 +60,14 @@ pub struct GameState {
     pub resting: bool,
     /// how many long rests ended (finished, called off, or failed to start)
     pub rests_ended: i64,
-    /// the sequence number of each character's last spell or attack cast or refused (GUIDs): an action done
-    pub casts: BTreeMap<String, i64>,
+    /// each character's last few spells and attacks, cast or refused (GUIDs), oldest first
+    pub casts: BTreeMap<String, Vec<Cast>>,
+    /// how many turns started, whoever's
+    pub turn_starts: i64,
+    /// how many short rests the party's members took, each counted
+    pub short_rests: i64,
+    /// how many long rests finished
+    pub long_rests: i64,
 }
 
 impl GameState {
@@ -91,6 +111,7 @@ impl GameState {
             }
             "TurnStarted" => {
                 self.fight_events += 1;
+                self.turn_starts += 1;
                 self.turns.insert(guid(e.s(0)).to_string());
             }
             "TurnEnded" => {
@@ -132,12 +153,20 @@ impl GameState {
                 }
             }
             "CastedSpell" | "CastSpellFailed" => {
-                self.casts.insert(guid(e.s(0)).to_string(), e.seq);
+                let kept = self.casts.entry(guid(e.s(0)).to_string()).or_default();
+                kept.push(Cast { seq: e.seq, spell: e.s(1).to_string(), refused: e.name == "CastSpellFailed" });
+                if kept.len() > CASTS_KEPT {
+                    kept.remove(0);
+                }
             }
+            "ShortRested" => self.short_rests += 1,
             "LongRestStarted" => self.resting = true,
             "LongRestFinished" | "LongRestCancelled" | "LongRestStartFailed" => {
                 self.resting = false;
                 self.rests_ended += 1;
+                if e.name == "LongRestFinished" {
+                    self.long_rests += 1;
+                }
             }
             "CreditsEnded" => self.credits = true,
             "MovieStarted" => self.movie = true,
@@ -152,6 +181,15 @@ impl GameState {
         for e in events.iter().filter(|e| e.seq > after) {
             self.apply(e);
         }
+    }
+
+    /// What became of a spell or an attack `who` was ordered after event `seq` (`ordered` tells whether a spell's name
+    /// is the one ordered): Some(false) once it was cast, Some(true) when the game refused it, None while neither is
+    /// heard. (A character also casts and is refused things nobody ordered: an attack of opportunity that found no
+    /// one in reach. Only the one ordered counts.)
+    pub fn outcome(&self, who: &str, seq: i64, ordered: impl Fn(&str) -> bool) -> Option<bool> {
+        let since = self.casts.get(guid(who))?.iter().filter(|c| c.seq > seq && ordered(&c.spell));
+        since.map(|c| c.refused).min()
     }
 
     /// Whether a quest step was unlocked.
@@ -223,6 +261,27 @@ mod tests {
         assert!(s.resting && s.in_camp("6575b236-e351-4acc-8867-be9d97342808") && s.short_rest.contains("6575b236-e351-4acc-8867-be9d97342808"));
         s.apply_all(&[ev(4, "LongRestFinished", &[]), ev(5, "TeleportedFromCamp", &[json!(host)]), ev(6, "ShortRestCapable", &[json!(host), json!(0)])]);
         assert!(!s.resting && !s.in_camp(host) && s.short_rest.is_empty());
+        s.apply_all(&[ev(7, "ShortRested", &[json!(host)]), ev(8, "LongRestStarted", &[]), ev(9, "LongRestCancelled", &[])]);
+        assert_eq!((s.short_rests, s.long_rests, s.rests_ended), (1, 1, 2), "a rest called off is no rest");
+    }
+
+    #[test]
+    fn casts_refused_and_turns_started_are_counted() {
+        let gale = "S_Player_Gale_ad9af97d-75da-406a-ae13-7071c563f604";
+        let mut s = GameState::default();
+        s.apply_all(&[ev(1, "TurnStarted", &[json!(gale)]), ev(2, "CastedSpell", &[json!(gale), json!("Projectile_FireBolt")]), ev(3, "TurnStarted", &[json!("S_Goblin_1")])]);
+        let bolt = |spell: &str| spell == "Projectile_FireBolt";
+        assert_eq!((s.turn_starts, s.outcome(gale, 1, bolt), s.outcome(gale, 2, bolt)), (2, Some(false), None));
+        s.apply(&ev(4, "CastSpellFailed", &[json!(gale), json!("Target_MainHandAttack")]));
+        assert_eq!(s.outcome(gale, 2, bolt), None, "an attack of opportunity refused is not the bolt ordered");
+        s.apply(&ev(5, "CastSpellFailed", &[json!(gale), json!("Projectile_FireBolt")]));
+        assert_eq!(s.outcome(gale, 2, bolt), Some(true));
+        s.apply(&ev(6, "CastedSpell", &[json!(gale), json!("Projectile_FireBolt")]));
+        assert_eq!(s.outcome(gale, 2, bolt), Some(false), "cast after all: that counts");
+        for seq in 7..30 {
+            s.apply(&ev(seq, "CastedSpell", &[json!(gale), json!("Projectile_FireBolt")]));
+        }
+        assert_eq!(s.casts[guid(gale)].len(), CASTS_KEPT);
     }
 
     #[test]

@@ -27,6 +27,14 @@ static LOG: Logger = Logger::new("bg3bot.upkeep");
 const LEVEL_EVERY: Duration = Duration::from_secs(60);
 /// Below this share of their hit points, a party member calls for a rest.
 const HURT: f64 = 0.5;
+/// How long after leaving camp the party stands in the world again.
+const SETTLED: Duration = Duration::from_secs(5);
+/// The share of their hit points every party member has when the party is fresh enough for a hard fight.
+const FRESH: f64 = 0.9;
+/// The share of their spell slots the casters have when the party is fresh enough for a hard fight.
+const FRESH_SLOTS: f64 = 0.75;
+/// The share of the casters' spell slots below which the party takes a long rest.
+const SLOTS_LOW: f64 = 0.2;
 /// How long after asking for a rest it is not asked again (the rest takes a while to start).
 const REST_EVERY: Duration = Duration::from_secs(90);
 /// How long a long rest asked for may take before the bot stops waiting for it (camp, the night's scenes, the rest).
@@ -75,12 +83,22 @@ pub struct Upkeep {
     last_help: Option<Instant>,
     /// whether someone was helped up since the last save (the save waits until all are up)
     helped: bool,
+    /// the objective the party last rested for before pursuing it (a hard fight is gone into rested, once)
+    rested_for: Option<&'static str>,
+    /// when the party last left camp (the game is saved once it stands in the world again)
+    left_camp: Option<Instant>,
+    /// when the party was last looked at for the day's spells
+    day_spells: Option<Instant>,
+    /// the day's spell just cast, until it is seen to have taken hold
+    day_cast: Option<DayCast>,
+    /// the day's spells that did not take hold (who, which): not cast again in this run
+    day_refused: std::collections::BTreeSet<(String, &'static str)>,
 }
 
 impl Upkeep {
     /// Forgets what was under way (a game loaded: a rest asked for, a night's talks, a raising are gone with it).
     pub fn loaded(&mut self) {
-        *self = Upkeep { last_level_up: self.last_level_up, ..Upkeep::default() };
+        *self = Upkeep { last_level_up: self.last_level_up, day_refused: std::mem::take(&mut self.day_refused), ..Upkeep::default() };
     }
 }
 
@@ -153,8 +171,7 @@ fn level_up(player: &mut Player) -> Result<(), BridgeError> {
 /// The rest the party needs now, if any.
 fn rest_needed(player: &mut Player, host: &str) -> Result<Option<Rest>, BridgeError> {
     let mut hurt = None;
-    let mut slots = 0.0;
-    let mut casters = 0;
+    let (mut left, mut full) = (0.0, 0.0);
     for member in super::party(player)? {
         if let (Some(hp), Some(max)) = (player.bridge.hitpoints(&member)?, player.bridge.max_hitpoints(&member)?) {
             // (The dead need raising, not rest: a rest does not bring them back.)
@@ -163,8 +180,10 @@ fn rest_needed(player: &mut Player, host: &str) -> Result<Option<Rest>, BridgeEr
             }
         }
         if CASTERS.iter().any(|c| crate::bridge::osi::same(c, &member)) {
-            casters += 1;
-            slots += player.bridge.resource(&member, "SpellSlot", 1)?.unwrap_or(0.0);
+            // (What the casters have left by the bot's own books: the engine charges the story's calls nothing.)
+            let (has, rested) = crate::play::combat::budget::slots(player, &member)?;
+            left += has;
+            full += rested;
         }
     }
     if let Some(why) = hurt {
@@ -172,8 +191,23 @@ fn rest_needed(player: &mut Player, host: &str) -> Result<Option<Rest>, BridgeEr
         log_info!(LOG, "{why}: {} rest", if short { "short" } else { "long" });
         return Ok(Some(if short { Rest::Short } else { Rest::Long }));
     }
-    if casters > 0 && slots < 1.0 {
-        log_info!(LOG, "the casters are out of spell slots: long rest");
+    // A fight the walkthrough knows to be a hard one is gone into rested: a long rest first (once for the
+    // objective: what a rest does not mend, another will not either), when the party is not near its best.
+    if let Some(name) = player.story.current().filter(|o| o.rested && player.story.upkeep.rested_for != Some(o.name)).map(|o| o.name) {
+        let mut worn = full > 0.0 && left < FRESH_SLOTS * full;
+        for member in super::party(player)? {
+            if let (Some(hp), Some(max)) = (player.bridge.hitpoints(&member)?, player.bridge.max_hitpoints(&member)?) {
+                worn |= max > 0 && (hp as f64) < FRESH * max as f64;
+            }
+        }
+        player.story.upkeep.rested_for = Some(name);
+        if worn {
+            log_info!(LOG, "{name}: a hard fight ahead and the party is worn ({left:.0} of {full:.0} spell slots left): long rest first");
+            return Ok(Some(Rest::Long));
+        }
+    }
+    if full > 0.0 && left <= SLOTS_LOW * full {
+        log_info!(LOG, "the casters are nearly out of spell slots ({left:.0} of {full:.0} left): long rest");
         return Ok(Some(Rest::Long));
     }
     Ok(None)
@@ -210,6 +244,8 @@ fn night(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     }
     log_info!(LOG, "the camp's night: ending the day");
     player.story.upkeep.talked.clear();
+    // (The game asks whether the day is to end: the bot is the one asking for it.)
+    player.asked = Some(Instant::now());
     player.bridge.raise("EndTheDayRequested", &[json!(host)])?;
     Ok(Some(Step::Acted("ended the day".into())))
 }
@@ -249,6 +285,65 @@ fn raise_the_fallen(player: &mut Player, screen: &Screen, host: &str, in_camp: b
     Ok(None)
 }
 
+/// What the minimap calls the camp.
+const CAMPSITE: &str = "Campsite";
+/// The spells that last the day, and the status each leaves: cast once the party is rested by whoever knows them (an
+/// aid for all who stand near its caster). (No mage armour: it is for those who wear no armour, and the party's
+/// wizard wears what it found.)
+const DAY_SPELLS: [(&str, &str); 1] = [("Shout_Aid", "AID")];
+/// How often the party is looked at for the day's spells.
+const DAY_SPELLS_EVERY: Duration = Duration::from_secs(30);
+/// How long a day's spell is given to take hold before its caster is looked at.
+const DAY_SPELL_TIME: Duration = Duration::from_secs(4);
+
+/// A day's spell just cast, until it is seen to have taken hold.
+#[derive(Debug, Clone)]
+struct DayCast {
+    /// who cast it
+    caster: String,
+    /// the spell
+    spell: &'static str,
+    /// the status it leaves on its caster
+    status: &'static str,
+    /// what was written down for it
+    paid: crate::play::combat::budget::Cost,
+}
+
+/// Casts the next of the day's spells that a party member knows, lacks, and has a slot for (written down as in a
+/// fight); the step, or None when there is none to cast now. A spell that did not take hold (its caster was walking,
+/// or the game refused it) costs nothing after all, and is left for this run.
+fn day_spells(player: &mut Player) -> Result<Option<Step>, BridgeError> {
+    if player.story.upkeep.day_spells.is_some_and(|t| t.elapsed() < DAY_SPELLS_EVERY) {
+        return Ok(None);
+    }
+    player.story.upkeep.day_spells = Some(Instant::now());
+    if let Some(cast) = player.story.upkeep.day_cast.take() {
+        if !player.bridge.has_status(&cast.caster, cast.status)? {
+            log_info!(LOG, "{}'s {} did not take hold: its cost is given back, and it is left be", cast.caster, cast.spell);
+            player.combat.ledger.refund(&cast.caster, &cast.paid, cast.spell);
+            player.story.upkeep.day_refused.insert((cast.caster, cast.spell));
+        }
+    }
+    player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
+    for (spell, status) in DAY_SPELLS {
+        let cost = player.combat.costs.of(spell);
+        for member in super::party(player)? {
+            if player.story.upkeep.day_refused.contains(&(member.clone(), spell)) || !player.bridge.has_spell(&member, spell)? || player.bridge.has_status(&member, status)? {
+                continue;
+            }
+            let Some(paid) = crate::play::combat::budget::payable(player, &member, spell, &cost, 0.0)? else { continue };
+            log_info!(LOG, "{member} casts {spell} for the day");
+            player.combat.ledger.charge(&member, &paid, spell);
+            player.bridge.use_spell(&member, spell, &member)?;
+            player.story.upkeep.day_cast = Some(DayCast { caster: member, spell, status, paid });
+            // (Looked at again soon: whether it took hold, and the next of the day's spells.)
+            player.story.upkeep.day_spells = Some(Instant::now() - DAY_SPELLS_EVERY + DAY_SPELL_TIME);
+            return Ok(Some(Step::Acted(format!("cast {spell} for the day"))));
+        }
+    }
+    Ok(None)
+}
+
 /// Clicks a menu item of the HUD by name; whether it was there.
 fn click(player: &mut Player, screen: &Screen, name: &str) -> Result<bool, BridgeError> {
     let Some(id) = screen.named(name).map(|n| n.id) else { return Ok(false) };
@@ -279,6 +374,13 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         return Ok(Some(step));
     }
     level_up(player)?;
+    if !player.state.in_camp(host) && screen.widget("Minimap").is_some_and(|w| w.texts().contains(&CAMPSITE)) {
+        // (A save made in camp was loaded: no event told of the way there, but the map names the place.)
+        log_info!(LOG, "the map says {CAMPSITE}: the party is in camp");
+        for member in super::party(player)? {
+            player.state.camp.insert(crate::bridge::osi::guid(&member).to_string());
+        }
+    }
     let in_camp = player.state.in_camp(host);
     if let Some(step) = raise_the_fallen(player, screen, host, in_camp)? {
         return Ok(Some(step));
@@ -300,6 +402,17 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         }
         return Ok(None);
     }
+    if !in_camp && player.story.upkeep.left_camp.is_some_and(|t| t.elapsed() > SETTLED) {
+        // Back from camp, rested: kept (a fall in the fight ahead is taken up again from here, rested).
+        player.story.upkeep.left_camp = None;
+        log_info!(LOG, "back from camp: saving the game (quicksave)");
+        player.save()?;
+    }
+    if !in_camp {
+        if let Some(step) = day_spells(player)? {
+            return Ok(Some(step));
+        }
+    }
     if in_camp {
         // A companion waiting in camp (left behind) is asked along again before the camp is left (the walkthrough's
         // recruiting objective does the asking).
@@ -314,6 +427,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         player.story.upkeep.last_leave = Some(Instant::now());
         if click(player, screen, "GoToCampItem")? {
             log_info!(LOG, "the party rested: leaving camp");
+            player.story.upkeep.left_camp = Some(Instant::now());
             return Ok(Some(Step::Acted("left camp".into())));
         }
     }

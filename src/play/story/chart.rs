@@ -349,7 +349,7 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
     if let Leg::Use(ladder, top) = first {
         log_info!(LOG, "{name}: {who} takes the ladder {ladder}");
         player.bridge.climb(who, ladder, "bg3bot_climb")?;
-        player.travel.walk = Some(Walk { to: *top, last: from, moved: Instant::now(), looked: Instant::now(), leap: true });
+        player.travel.walk = Some(Walk { to: *top, last: from, moved: Instant::now(), looked: Instant::now(), leap: true, ordered: Instant::now() });
         return Ok(Some(true));
     }
     if let Leg::Jump(landing) = first {
@@ -357,13 +357,13 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
         let edge = if climbing || nearest >= way.legs.len() { from } else { end(&way.legs[nearest]) };
         if flat_distance(edge, from) > TAKE_OFF {
             player.bridge.move_to(who, edge, "Run", "bg3bot_walk")?;
-            player.travel.walk = Some(Walk { to: edge, last: from, moved: Instant::now(), looked: Instant::now(), leap: false });
+            player.travel.walk = Some(Walk { to: edge, last: from, moved: Instant::now(), looked: Instant::now(), leap: false, ordered: Instant::now() });
             return Ok(Some(true));
         }
         log_info!(LOG, "{name}: {who} jumps the gap to {landing:?} ({:.1} m)", flat_distance(from, *landing));
         jump(player, who, *landing)?;
         player.travel.chart.jumping = Some((*landing, Instant::now()));
-        player.travel.walk = Some(Walk { to: *landing, last: from, moved: Instant::now(), looked: Instant::now(), leap: true });
+        player.travel.walk = Some(Walk { to: *landing, last: from, moved: Instant::now(), looked: Instant::now(), leap: true, ordered: Instant::now() });
         return Ok(Some(true));
     }
     // The walk ahead: the cells up to the next ladder, a hop at most from the host.
@@ -374,7 +374,7 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
             if flat_distance(end(&ahead[0]), from) <= LADDER_USE * 2.0 {
                 log_info!(LOG, "{name}: {who} takes the ladder {ladder}");
                 player.bridge.climb(who, ladder, "bg3bot_climb")?;
-                player.travel.walk = Some(Walk { to: *top, last: from, moved: Instant::now(), looked: Instant::now(), leap: true });
+                player.travel.walk = Some(Walk { to: *top, last: from, moved: Instant::now(), looked: Instant::now(), leap: true, ordered: Instant::now() });
                 return Ok(Some(true));
             }
         }
@@ -406,9 +406,13 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
     }
     // The farthest cell of the walk the host can walk straight to.
     let Some(spot) = farthest_clear(&map.grid, here, &walk[..limit.max(1)]) else { return Ok(Some(false)) };
-    log_info!(LOG, "{name}: walking towards {target} by the map ({:.0} m to go)", flat_distance(from, to));
+    if player.travel.walk.is_some_and(|w| flat_distance(w.to, spot) < super::travel::SAME_SPOT) {
+        // (Already on its way there: nothing new to order.)
+        return Ok(Some(true));
+    }
+    player.travel.say(format!("{name}: walking towards {target} by the map ({:.0} m to go)", flat_distance(from, to)));
     player.bridge.move_to(who, spot, "Run", "bg3bot_walk")?;
-    player.travel.walk = Some(Walk { to: spot, last: from, moved: Instant::now(), looked: Instant::now(), leap: false });
+    player.travel.walk = Some(Walk { to: spot, last: from, moved: Instant::now(), looked: Instant::now(), leap: false, ordered: Instant::now() });
     Ok(Some(true))
 }
 

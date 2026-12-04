@@ -36,6 +36,8 @@ pub const START_TIMEOUT: Duration = Duration::from_secs(240);
 pub const FPS_WINDOW: Duration = Duration::from_secs(120);
 /// The least average frame rate accepted.
 pub const MIN_FPS: f64 = 30.0;
+/// How long after a cutscene's end the game goes back to its speed.
+const AFTER_CUTSCENE: Duration = Duration::from_millis(800);
 
 /// How the supervisor runs.
 #[derive(Debug, Clone)]
@@ -66,8 +68,10 @@ pub struct Supervisor {
     frames: Option<(i64, Instant)>,
     /// the frame count and time at the start of the current frame-rate window
     fps_window: Option<(i64, Instant)>,
-    /// whether the running game was told its speed
-    speed_set: bool,
+    /// the speed the running game was last told (None: not told yet)
+    speed_now: Option<f64>,
+    /// since when no cutscene plays (the game goes back to its speed a moment after one ends)
+    calm_since: Option<Instant>,
 }
 
 /// The file holding the graphics ladder's step.
@@ -111,19 +115,32 @@ impl Supervisor {
         player.speed = opts.launcher.speed;
         // The game's own files give the maps the walking goes by.
         player.travel.chart.maps.game_dir = Some(opts.launcher.game_dir.clone());
-        Supervisor { player, opts, gate: Gate::default(), muter: Muter::new(), frames: None, fps_window: None, speed_set: false }
+        Supervisor { player, opts, gate: Gate::default(), muter: Muter::new(), frames: None, fps_window: None, speed_now: None, calm_since: None }
     }
 
-    /// Tells a newly answering bridge how fast the game runs (all its clocks: the wall clock paces it).
+    /// Keeps the game at its speed (all its clocks: the wall clock paces it): the speed asked for while it is played,
+    /// normal speed while a cutscene or a conversation plays (told a moment after one ends: a conversation's shots
+    /// come and go).
     fn set_speed(&mut self) {
-        if self.speed_set {
+        let calm = match self.player.cutscene {
+            true => {
+                self.calm_since = None;
+                false
+            }
+            false => self.calm_since.get_or_insert_with(Instant::now).elapsed() >= AFTER_CUTSCENE,
+        };
+        let speed = if self.player.cutscene || !calm && self.speed_now == Some(1.0) { 1.0 } else { self.opts.launcher.speed };
+        if self.speed_now == Some(speed) {
             return;
         }
-        let speed = self.opts.launcher.speed;
         match self.player.bridge.configure(&serde_json::json!({ "clocks": [0, 1, 4, 5, 6, 7], "speed": speed })) {
             Ok(()) => {
-                log_info!(LOG, "the game runs at {speed}x");
-                self.speed_set = true;
+                match self.speed_now {
+                    None => log_info!(LOG, "the game runs at {speed}x (cutscenes and conversations at 1x)"),
+                    Some(_) => log_debug!(LOG, "the game runs at {speed}x"),
+                }
+                self.speed_now = Some(speed);
+                self.player.speed = speed;
             }
             Err(e) => log_warning!(LOG, "could not set the game's speed: {e}"),
         }
@@ -135,7 +152,7 @@ impl Supervisor {
             self.set_speed();
             return Ok(true);
         }
-        self.speed_set = false;
+        self.speed_now = None;
         if launch::close_crash_reporter() {
             log_warning!(LOG, "the game crashed: closing its crash reporter and starting it again");
             launch::stop_game(Duration::from_secs(20));
@@ -240,6 +257,7 @@ impl Supervisor {
                 log_debug!(LOG, "{e}");
             }
             let step = self.player.step();
+            self.set_speed();
             if self.opts.new_game && !self.player.new_game {
                 // The new playthrough has started: a bot started again goes on with it instead of starting another.
                 self.opts.new_game = false;
