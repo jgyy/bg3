@@ -66,8 +66,36 @@ fn text(value: &[u8]) -> String {
     String::from_utf8_lossy(&value[..end]).into_owned()
 }
 
-/// The objects of an `_merged.lsf` file.
-pub fn parse(bytes: &[u8]) -> Result<Vec<Object>, String> {
+/// A node of an LSF file: its kind, the node it lies in, and those of its attributes that were asked for.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Raw {
+    /// what the node is (`GameObjects`, `Transform`, `Points`)
+    pub kind: String,
+    /// the node it lies in (its place among the file's nodes; negative for a root)
+    pub parent: i32,
+    /// its attributes, each a name and the value's bytes
+    pub values: Vec<(String, Vec<u8>)>,
+}
+
+impl Raw {
+    /// The bytes of the attribute `key`, when the node has it.
+    pub fn value(&self, key: &str) -> Option<&[u8]> {
+        self.values.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_slice())
+    }
+
+    /// The attribute `key` as text.
+    pub fn text(&self, key: &str) -> Option<String> {
+        self.value(key).map(text)
+    }
+
+    /// The attribute `key` as numbers (each four bytes: a height, a position's three, a point's two).
+    pub fn numbers(&self, key: &str) -> Vec<f32> {
+        self.value(key).map(|v| v.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect()).unwrap_or_default()
+    }
+}
+
+/// The nodes of an `_merged.lsf` file, in the file's order, each with those of its attributes named in `wanted`.
+pub(super) fn nodes(bytes: &[u8], wanted: &[&str]) -> Result<Vec<Raw>, String> {
     if bytes.get(..4) != Some(b"LSOF") || u32_at(bytes, 4) < 6 {
         return Err("not an LSF file of version 6 or later".into());
     }
@@ -80,16 +108,14 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Object>, String> {
     let attributes = section(bytes, &mut at, size(6), size(7))?;
     let values = section(bytes, &mut at, size(8), size(9))?;
     let name = |index: u32| table.get((index >> 16) as usize).and_then(|chain| chain.get((index & 0xffff) as usize)).map_or("", String::as_str);
-    // Each attribute: its name, its node and where its value lies.
-    let (node_size, attribute_size) = if layout == LINKED { (16, 16) } else { (12, 12) };
-    let node_names: Vec<&str> = nodes.chunks_exact(node_size).map(|n| name(u32_at(n, 0))).collect();
-    let mut found: Vec<(Option<String>, Option<String>)> = vec![(None, None); node_names.len()];
-    let note = |found: &mut Vec<(Option<String>, Option<String>)>, node: usize, key: &str, value: &[u8]| {
+    // Each attribute: its name, its node and where its value lies. (A node names its parent after its own name in
+    // the linked layout, after its first attribute in the other.)
+    let (node_size, attribute_size, parent_at) = if layout == LINKED { (16, 16, 4) } else { (12, 12, 8) };
+    let mut found: Vec<Raw> = nodes.chunks_exact(node_size).map(|n| Raw { kind: name(u32_at(n, 0)).to_string(), parent: u32_at(n, parent_at) as i32, values: Vec::new() }).collect();
+    let note = |found: &mut Vec<Raw>, node: usize, key: &str, value: &[u8]| {
         if let Some(slot) = found.get_mut(node) {
-            match key {
-                "Name" => slot.0 = Some(text(value)),
-                "MapKey" => slot.1 = Some(text(value)),
-                _ => {}
+            if wanted.contains(&key) {
+                slot.values.push((key.to_string(), value.to_vec()));
             }
         }
     };
@@ -118,7 +144,16 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Object>, String> {
             start += length;
         }
     }
-    Ok(node_names.iter().zip(found).filter(|(kind, _)| **kind == "GameObjects").filter_map(|(_, (name, guid))| Some(Object { name: name?, guid: guid.filter(|g| g.len() == 36)? })).collect())
+    Ok(found)
+}
+
+/// The objects of an `_merged.lsf` file.
+pub fn parse(bytes: &[u8]) -> Result<Vec<Object>, String> {
+    Ok(nodes(bytes, &["Name", "MapKey"])?
+        .iter()
+        .filter(|n| n.kind == "GameObjects")
+        .filter_map(|n| Some(Object { name: n.text("Name")?, guid: n.text("MapKey").filter(|g| g.len() == 36)? }))
+        .collect())
 }
 
 #[cfg(test)]

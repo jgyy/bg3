@@ -11,10 +11,16 @@
 //! what joins floors, and [`super::objects`] for doors). The cells that are no ground (a wall's foot, a cliff's lip,
 //! furniture) are kept too, by their heights: a place with neither ground nor such a cell near a height is a void
 //! there (a chasm, the gap of a broken bridge), which a character may jump across where a wall would stop it.
+//!
+//! Nor does the file know where the story kills: ground inside one of the level's deadly spaces
+//! ([`super::zones`]) is taken out of the grid ([`Grid::doom`]), the ground right beside it is marked as an edge
+//! (walked only where there is no other, and never in one straight stretch from afar), and no jump goes through
+//! such a space.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::pak::{u16_at, u32_at, unlz4, unzlib};
+use super::zones::Zone;
 use crate::bridge::osi::Pos;
 
 /// The width of a cell, in metres.
@@ -29,10 +35,23 @@ const HEIGHT_STEP: f32 = 0.02;
 /// `0x4000`, `0x10000`) mark ground a character does stand on; a band of `0x40` cells lies right across the road
 /// down from the Mountain Pass.
 const BLOCKED: u32 = 0xff00_80b7;
+/// The flags of a cell under something low lying across a floor (rubble, a fallen beam: found as a band of such
+/// cells across the terrace before Rosymorn Monastery): nobody stands or walks there, but a jump clears it.
+const HURDLE: u32 = 0x0100_0000;
+/// The flag of ground the game's own walking shuns: a character stands and walks there, but the engine leads a
+/// walk round such cells where it can (the rim of a platform in the Gauntlet of Shar's Faith-Leap trial: a walk
+/// ordered straight across it went round it instead, over the hall's deadly floor).
+const SHUNNED: u32 = 0x40;
 /// How close two floors of one place are to be the same floor (patches overlap at their edges).
 const SAME_FLOOR: f32 = 0.3;
 /// How far apart in height two neighbouring cells may be and still be walked between (a stair, a slope).
 pub const STEP: f32 = 0.75;
+/// How high above the ground it starts from or lands on a jump rises at most.
+const JUMP_RISE: f64 = 2.5;
+/// How near a deadly space a spot is by it, in metres (there only the map's way is walked).
+const PERIL: f64 = 12.0;
+/// How wide a berth a jump's line gives a deadly space, in metres.
+const JUMP_BERTH: f64 = 1.0;
 /// The most cells a patch may have (the game's are 128 by 128 at most).
 const MAX_PATCH: usize = 1 << 20;
 
@@ -48,6 +67,14 @@ pub struct Grid {
     heights: Vec<f32>,
     /// each place with cells that are no ground (walls, lips, furniture): the heights of those cells
     solid: HashMap<(i32, i32), Vec<f32>>,
+    /// each place with cells under something low that a jump clears: the heights of those cells
+    hurdles: HashMap<(i32, i32), Vec<f32>>,
+    /// the level's deadly spaces
+    zones: Vec<Zone>,
+    /// the places right beside ground that a deadly space took out of the grid
+    edges: HashSet<(i32, i32)>,
+    /// the places with ground the game's own walking shuns (once the deadly spaces are known: those by one only)
+    shunned: HashSet<(i32, i32)>,
 }
 
 /// The place of the grid a position is in.
@@ -64,6 +91,8 @@ impl Grid {
         at += 4;
         let mut cells: Vec<(i32, i32, f32)> = Vec::new();
         let mut solid: HashMap<(i32, i32), Vec<f32>> = HashMap::new();
+        let mut hurdles: HashMap<(i32, i32), Vec<f32>> = HashMap::new();
+        let mut shunned: HashSet<(i32, i32)> = HashSet::new();
         for _ in 0..patches {
             let head = bytes.get(at..at + 106).ok_or("the file ends inside a patch")?;
             let (wide, deep) = (u32_at(head, 4) as usize, u32_at(head, 8) as usize);
@@ -86,16 +115,24 @@ impl Grid {
                 let place = (east + (n % wide) as i32, north + (n / wide) as i32);
                 if u32_at(cell, 0) & BLOCKED == 0 {
                     cells.push((place.0, place.1, y));
+                    if u32_at(cell, 0) & SHUNNED != 0 {
+                        shunned.insert(place);
+                    }
                 } else {
                     let at = solid.entry(place).or_default();
                     if !at.iter().any(|h| (h - y).abs() < SAME_FLOOR) {
                         at.push(y);
+                    }
+                    if u32_at(cell, 0) == HURDLE {
+                        hurdles.entry(place).or_default().push(y);
                     }
                 }
             }
         }
         let mut grid = Grid::of(cells);
         grid.solid = solid;
+        grid.hurdles = hurdles;
+        grid.shunned = shunned;
         Ok(grid)
     }
 
@@ -183,8 +220,99 @@ impl Grid {
         self.floors(east, north).iter().all(|h| (h - y).abs() > reach) && self.solid.get(&(east, north)).is_none_or(|cells| cells.iter().all(|h| (h - y).abs() > reach))
     }
 
+    /// Notes a cell under something low that a jump clears, at a place and height (it is no ground either).
+    pub fn hurdle(&mut self, east: i32, north: i32, y: f32) {
+        self.block(east, north, y);
+        self.hurdles.entry((east, north)).or_default().push(y);
+    }
+
+    /// Whether a place holds something low that a jump clears, within `reach` of height `y`.
+    pub fn hurdled(&self, east: i32, north: i32, y: f32, reach: f32) -> bool {
+        self.hurdles.get(&(east, north)).is_some_and(|cells| cells.iter().any(|h| (h - y).abs() <= reach))
+    }
+
+    /// Takes the ground inside the level's deadly spaces out of the grid (it is kept as cells that are no ground:
+    /// no void to jump across either), and marks the places right beside it as edges.
+    pub fn doom(&mut self, zones: Vec<Zone>) {
+        let bounds: Vec<[f64; 4]> = zones.iter().map(Zone::bounds).collect();
+        // (Ground the game's walking shuns matters by a deadly space only: there a walk led round it may kill.)
+        let mut shunned = std::mem::take(&mut self.shunned);
+        shunned.retain(|&(east, north)| {
+            let (x, z) = ((f64::from(east) + 0.5) * CELL, (f64::from(north) + 0.5) * CELL);
+            bounds.iter().any(|b| x >= b[0] - PERIL && x <= b[1] + PERIL && z >= b[2] - PERIL && z <= b[3] + PERIL)
+        });
+        if zones.is_empty() {
+            return;
+        }
+        let mut kept: Vec<(i32, i32, f32)> = Vec::with_capacity(self.heights.len());
+        let mut doomed: Vec<(i32, i32, f32)> = Vec::new();
+        for (&(east, north), &(start, count)) in &self.places {
+            let (x, z) = ((f64::from(east) + 0.5) * CELL, (f64::from(north) + 0.5) * CELL);
+            let over: Vec<&Zone> = zones.iter().zip(&bounds).filter(|(_, b)| x >= b[0] && x <= b[1] && z >= b[2] && z <= b[3]).map(|(zone, _)| zone).filter(|zone| zone.over(x, z)).collect();
+            for &y in &self.heights[start as usize..start as usize + usize::from(count)] {
+                if over.iter().any(|zone| f64::from(y) >= zone.low && f64::from(y) <= zone.high) {
+                    doomed.push((east, north, y));
+                } else {
+                    kept.push((east, north, y));
+                }
+            }
+        }
+        let (solid, hurdles) = (std::mem::take(&mut self.solid), std::mem::take(&mut self.hurdles));
+        *self = Grid { solid, hurdles, zones, shunned, ..Grid::of(kept) };
+        for (east, north, y) in doomed {
+            self.block(east, north, y);
+            for (de, dn) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+                if self.floor_near(east + de, north + dn, y, STEP).is_some() {
+                    self.edges.insert((east + de, north + dn));
+                }
+            }
+        }
+    }
+
+    /// Notes ground the game's own walking shuns at a place.
+    pub fn shun(&mut self, east: i32, north: i32) {
+        self.shunned.insert((east, north));
+    }
+
+    /// How many places lie right beside ground a deadly space took out of the grid.
+    pub fn edges(&self) -> usize {
+        self.edges.len()
+    }
+
+    /// Whether a place lies right beside ground a deadly space took out of the grid.
+    pub fn edgy(&self, east: i32, north: i32) -> bool {
+        self.edges.contains(&(east, north))
+    }
+
+    /// Whether a spot lies by a deadly space: within a dozen metres of its outline's bounds and of its heights.
+    pub fn perilous(&self, at: Pos) -> bool {
+        self.zones.iter().any(|zone| {
+            let b = zone.bounds();
+            at[0] >= b[0] - PERIL && at[0] <= b[1] + PERIL && at[2] >= b[2] - PERIL && at[2] <= b[3] + PERIL && at[1] >= zone.low - PERIL && at[1] <= zone.high + PERIL
+        })
+    }
+
+    /// Whether a jump from one spot to another passes through, or right by, a deadly space: anywhere along its line
+    /// on the ground plan, at any height between the lower spot's and a jump's rise above the higher one's.
+    pub fn deadly(&self, from: Pos, to: Pos) -> bool {
+        if self.zones.is_empty() {
+            return false;
+        }
+        let (low, high) = (from[1].min(to[1]), from[1].max(to[1]) + JUMP_RISE);
+        let length = ((to[0] - from[0]).powi(2) + (to[2] - from[2]).powi(2)).sqrt();
+        let samples = (length / (CELL / 2.0)).ceil().max(1.0) as usize;
+        self.zones.iter().filter(|zone| zone.low <= high && zone.high >= low).any(|zone| {
+            (0..=samples).any(|i| {
+                let t = i as f64 / samples as f64;
+                zone.near(from[0] + (to[0] - from[0]) * t, from[2] + (to[2] - from[2]) * t, JUMP_BERTH)
+            })
+        })
+    }
+
     /// Whether the straight line between two floors is ground all the way: every quarter metre of it lies on a cell
-    /// whose floor is a step at most from the one before.
+    /// whose floor is a step at most from the one before, and none of it past the walker's own place on a deadly
+    /// space's edge, or by such a space on ground the game's walking shuns (there the way is walked cell by cell:
+    /// the engine's own way to a spot farther off may leave the line).
     pub fn clear(&self, from: Node, to: Node) -> bool {
         let (a, b) = (self.position(from), self.position(to));
         let length = ((b[0] - a[0]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
@@ -193,6 +321,9 @@ impl Grid {
         for i in 1..=samples {
             let t = i as f64 / samples as f64;
             let (east, north) = place_of(a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t);
+            if (east, north) != (from.0, from.1) && (self.edgy(east, north) || self.shunned.contains(&(east, north))) {
+                return false;
+            }
             match self.floor_near(east, north, height, STEP) {
                 Some(node) => height = self.position(node)[1] as f32,
                 None => return false,
@@ -277,6 +408,36 @@ pub(crate) mod tests {
         let grid = Grid::of(vec![(0, 0, 5.0), (0, 0, 5.1), (0, 0, 9.0), (1, 0, 5.0)]);
         assert_eq!(grid.floors(0, 0), [5.0, 9.0]);
         assert_eq!(grid.len(), 3);
+    }
+
+    #[test]
+    fn a_deadly_space_takes_its_ground_and_marks_its_edge() {
+        // A floor of 12 by 12 cells at 3 m, and over its middle a deadly square of 2 m (cells 4 to 7) from 2.5 to
+        // 3.5 m; a second, in the air above the whole floor from 5 m up.
+        let cells: Vec<(i32, i32, f32)> = (0..12).flat_map(|i| (0..12).map(move |j| (i, j, 3.0))).collect();
+        let mut grid = Grid::of(cells);
+        grid.doom(vec![crate::map::zones::tests::square(3.0, 3.0, 1.0, 2.5, 3.5), crate::map::zones::tests::square(3.0, 3.0, 4.0, 5.0, 9.0)]);
+        assert_eq!(grid.len(), 144 - 16, "the ground inside is gone, the ground under the air above is not");
+        assert!(grid.floors(5, 5).is_empty() && !grid.void(5, 5, 3.0, 2.0), "no ground, and no void to jump");
+        assert!(grid.edgy(3, 5) && grid.edgy(3, 3) && !grid.edgy(2, 5) && !grid.edgy(5, 5));
+        assert_eq!(grid.edges(), 20);
+        // A line along the edge is not clear from afar; one a cell farther out is.
+        assert!(!grid.clear((3, 0, 0), (3, 11, 0)) && grid.clear((2, 0, 0), (2, 11, 0)));
+        assert!(grid.clear((3, 5, 0), (2, 5, 0)), "off the edge, from the walker's own place");
+        // No jump through the air above, nor over the deadly ground; one clear of both is none of the grid's worry.
+        assert!(grid.deadly([0.25, 3.0, 0.25], [5.75, 3.0, 0.25]), "under the space in the air: a jump rises");
+        assert!(!grid.deadly([20.0, 3.0, 20.0], [24.0, 3.0, 20.0]));
+        let mut low = Grid::of(vec![(0, 0, 3.0)]);
+        low.doom(vec![crate::map::zones::tests::square(3.0, 3.0, 1.0, -9.0, -5.0)]);
+        assert!(!low.deadly([0.0, 3.0, 3.0], [6.0, 3.0, 3.0]), "a space far below is not jumped into");
+        assert_eq!(low.len(), 1);
+        // Ground the game's walking shuns is walked cell by cell by a deadly space, and as any other far from one.
+        let mut shy = Grid::of((0..12).flat_map(|i| (0..12).map(move |j| (i, j, 3.0))).chain((200..212).map(|i| (i, 0, 3.0))).collect());
+        shy.shun(0, 5);
+        shy.shun(205, 0);
+        shy.doom(vec![crate::map::zones::tests::square(3.0, 3.0, 1.0, 2.5, 3.5)]);
+        assert!(!shy.clear((0, 0, 0), (0, 11, 0)) && shy.clear((0, 5, 0), (0, 6, 0)) && shy.clear((200, 0, 0), (211, 0, 0)));
+        assert!(grid.perilous([10.0, 3.0, 3.0]) && !grid.perilous([40.0, 3.0, 3.0]) && !Grid::default().perilous([3.0, 3.0, 3.0]));
     }
 
     #[test]

@@ -24,6 +24,14 @@ pub enum Goal {
     Hunt,
     /// travel to a waypoint the party has found, by the map (its name there), whatever region it is in
     Travel(&'static str),
+    /// an item each party member tries once, one after another, until the objective is done (a stuck lever each may
+    /// put their strength to once); given up when all have tried
+    TryEach(&'static str),
+    /// ride a platform: the whole party stands by the lever on it, then the host uses it; where the platform stands
+    /// elsewhere, the nearest of the levers that call it is used first
+    Ride(&'static str, &'static [&'static str]),
+    /// set gems the party carries in an altar's sockets: the altar, the gems that fit it, and how many it takes
+    Socket(&'static str, &'static [&'static str], usize),
 }
 
 /// When an objective is done.
@@ -53,6 +61,24 @@ pub enum Done {
     Unset(&'static str),
     /// a door (or whatever opens) is open
     Opened(&'static str),
+    /// the host stands lower than this height
+    Below(f64),
+    /// the host stands higher than this height
+    Above(f64),
+    /// the host is farther than some metres from an object
+    Far(&'static str, f64),
+    /// a story flag is set on an object (the flag, then the object)
+    On(&'static str, &'static str),
+    /// an item is there to see (the story has brought it forth)
+    There(&'static str),
+    /// an item is in the pack of one of the party
+    Held(&'static str),
+    /// an item is in nobody's pack of the party
+    Lacks(&'static str),
+    /// the host is below this level (what the objective asks is beyond the party for now: it is left until then)
+    Under(i64),
+    /// somebody (or something) is not there to see any more (the story has taken it away)
+    Gone(&'static str),
 }
 
 /// One objective.
@@ -87,15 +113,41 @@ pub struct Objective {
     /// whether the game is left unsaved when this objective begins (it carries on what the one before began, and
     /// what goes wrong in it is taken back to before both)
     pub unsaved: bool,
+    /// whether the host pursues it alone: the others are parted from its group and stay where they stand (a walk
+    /// only one may take: those who follow take their own way, and where every step off the way kills, they die)
+    pub alone: bool,
+    /// who must not see the host while it pursues it (they set back whom they see: the host goes hidden, and
+    /// steps on only where none of them looks)
+    pub unseen: &'static [&'static str],
+    /// whether a check of the host's lies ahead (a talk that turns on one roll): the cleric's guidance is kept on
+    /// it while it walks there
+    pub guided: bool,
 }
 
 /// An objective with nothing wished for in dialogs or fights.
 const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) -> Objective {
-    Objective { name, level, goal, done, prefer: &[], avoid: &[], in_combat: false, focus: &[], guard: &[], wards: &[], rested: false, undo: &[], unsaved: false }
+    Objective {
+        name,
+        level,
+        goal,
+        done,
+        prefer: &[],
+        avoid: &[],
+        in_combat: false,
+        focus: &[],
+        guard: &[],
+        wards: &[],
+        rested: false,
+        undo: &[],
+        unsaved: false,
+        alone: false,
+        unseen: &[],
+        guided: false,
+    }
 }
 
 /// Answers that bring a companion along.
-const RECRUIT: &[&str] = &["join", "come with", "travel with", "together", "with me", "come along", "we could use", "need all the help", "stay with me", "rejoin"];
+pub(crate) const RECRUIT: &[&str] = &["join", "come with", "travel with", "together", "with me", "come along", "we could use", "need all the help", "stay with me", "rejoin"];
 
 /// Answers that pull Gale out of the portal and bring him along.
 const GALE_ANSWERS: &[&str] = &["pull", "grab", "help", "join", "come with", "travel with", "together", "with me", "stay with me", "rejoin"];
@@ -142,6 +194,8 @@ const DRIDER_ANSWERS: &[&str] = &[
 ];
 /// The answers that would have the party fight the convoy, or follow it lanternless to Moonrise.
 const DRIDER_AVOID: &[&str] = &["attack the drider", "let's go", "roar", "take that light", "never mind me"];
+/// The bell the pixie gives the party to call her with.
+const PIXIE_BELL: &str = "S_GLO_PixieBell_8c99b6c7-51b1-4784-9412-d927c4d77fdc";
 /// Answers that free the pixie and ask for her ward.
 const PIXIE_ANSWERS: &[&str] = &["free", "release", "protect", "blessing", "curse", "shield"];
 /// The flag set once the party has gone down from the Thorm mausoleum into the Gauntlet of Shar.
@@ -153,6 +207,12 @@ const MAUSOLEUM_BUTTONS: &[&str] = &[
     "S_SHA_MausoleumPuzzle_Button_001_d3c4b3b1-8bf7-4e7c-8024-6edb6c4b12d1",
     "S_SHA_MausoleumPuzzle_Button_002_5973dbc4-3094-4a05-9d69-c8a514e4151c",
 ];
+/// When Isobel is not spoken to: she was taken, or the pixie's ward already keeps the curse off the party.
+const ISOBEL_LEFT_BE: Done = Done::Either(&Done::Flag(ISOBEL_TAKEN), &Done::Flag(PIXIE_WARD));
+/// The door of the Thorm mausoleum (it leads to the mausoleum's halls, far off on the level's map).
+const MAUSOLEUM_DOOR: &str = "S_TELEPORTDOOR_Invisible_A_MausoleumEntry_2716d53b-ec00-4e80-a638-6475576eb5c1";
+/// How far from its buttons the mausoleum's halls reach at most.
+const MAUSOLEUM_WIDE: f64 = 150.0;
 /// When the Harpers are no way to the drider's lantern: Isobel was taken (they fell with the inn), or the convoy
 /// already waits for the party alone.
 const NO_HARPERS: Done = Done::Either(&Done::Flag(ISOBEL_TAKEN), &Done::Flag(CONVOY_FOUND));
@@ -162,6 +222,156 @@ const BRANTHOS: &str = "S_SCL_Drider_Harper_Melee_000_b9f6bb1e-f4cd-4bb3-a7f0-80
 const DRIDER: &str = "S_SCL_Drider_aa59ce01-3d2e-42e8-a539-c07e0ea292ab";
 /// The drider's moonlantern, a pixie caught inside it.
 const MOONLANTERN: &str = "S_GLO_DriderMoonlantern_4591d212-8f1b-4b85-880c-dc94f76702f4";
+
+/// The lever at the upper station of the Mountain Pass's cable car (Act1b_CRE_Exterior.txt): it calls the car up, once
+/// someone has pulled it free (a roll of strength against 15, one try each).
+const CAR_UP_LEVER: &str = "S_CRE_ElevatorUpLever_000_c4d746c1-22e4-4dfd-9be9-33e40428850a";
+/// The lever at the car's lower station, by the monastery: it calls the car down.
+const CAR_DOWN_LEVER: &str = "S_CRE_ElevatorDownLever_000_6a5065f7-72d0-48a3-9871-4659d7243cf9";
+/// The lever on the car itself: it sends the car to its other station.
+const CAR_LEVER: &str = "S_CRE_ElevatorLever_000_893fcb67-a68d-4471-8dd5-28e66f907ae3";
+/// The flag set once the car's lever is pulled free.
+const CAR_FREE: &str = "CRE_Exterior_State_FerryActive_6d076322-51c2-461f-bf29-8b44e4dca804";
+/// The height between the pass's trail (the car's upper station is at 49 m) and the monastery's grounds (its lower
+/// station at 24 m).
+const CAR_MIDWAY: f64 = 40.0;
+/// The lever by the gate of the githyanki crèche under the monastery (Act1b_CRE_Monastery_Misc.txt: it opens the
+/// gate, which the crèche's guards lock behind them).
+const CRECHE_GATE_LEVER: &str = "S_CRE_GateLever_70baea23-075a-49cf-8cba-37860ed6d3c5";
+/// The crèche's gate.
+const CRECHE_GATE: &str = "S_CRE_MonasteryMainDoor_b50ee98d-848b-45f6-a4cb-335d28092aa7";
+/// The door behind the gate that leads into the crèche (its halls lie a long way off on the level's map).
+const CRECHE_WAY_IN: &str = "S_TELEPORT_CrecheDungonEntrance_f1e59d69-7dfd-42aa-b0eb-45e2db3129bc";
+/// The door inside the crèche that leads back out to the monastery.
+const CRECHE_WAY_OUT: &str = "S_TELEPORT_GithCrecheDungeon_453fce48-cd37-45c9-b51c-cc2f56e691e5";
+/// The waypoint inside the crèche, by its entrance (what tells that the party is in the crèche).
+const CRECHE_WAYPOINT: &str = "S_CRE_Creche_Waypoint_b1af9325-0132-412e-b30a-c1a23d815ead";
+/// How far from its waypoint the crèche's halls reach at most (the monastery is some 1,500 m off).
+const CRECHE_WIDE: f64 = 400.0;
+/// Whether the party is inside the crèche.
+const IN_CRECHE: Done = Done::Near(CRECHE_WAYPOINT, CRECHE_WIDE);
+/// When the party has no business at the monastery and in the crèche (any more): it has the level the pass's hunts
+/// are for, or the crèche's hunt found nothing left that the party can take on.
+const MONASTERY_DONE: Done = Done::Either(&Done::Level(5), &Done::GivenUp("gain experience in the githyanki crèche"));
+
+/// The two death shepherds among the undead on the Mountain Pass's trail down to Act 2.
+const DEATH_SHEPHERDS: [&str; 2] = ["S_CRE_CultistsUndead_GiantSkeleton_000_09f52656-f262-48a2-bdbb-949264077dc4", "S_CRE_CultistsUndead_GiantSkeleton_001_d5aec90b-aa86-4c8a-b27d-53002d0f659e"];
+
+/// The statue of the Gauntlet's Faith-Leap trial, and the gem at the trial's end.
+const FAITH_LEAP: &str = "S_SHA_PathOfDarknessTrial_ff2af557-dbc2-4e27-9c02-f13b25dbe86e";
+/// The Faith-Leap trial's gem.
+const FAITH_LEAP_GEM: &str = "S_SHA_TrialGem_002_b8dda6e3-8cb8-4287-81a4-0ac5260859c7";
+/// The stone at the end of the Faith-Leap trial's path (it takes its user back to the trial's start).
+const FAITH_LEAP_END: &str = "S_SHA_PathOfDarknessTrial_Goal_26c3ff42-4e78-4e4c-a700-bf17052714f6";
+/// How far from the stone at its end the Faith-Leap trial's hall reaches (the dais it begins on lies beyond).
+const FAITH_LEAP_HALL: f64 = 41.0;
+/// The height above which the host is out of the Faith-Leap trial's hall (the stone at the path's end sets its user
+/// down on the floor above).
+const FAITH_LEAP_ROOF: f64 = -20.0;
+/// The key to the door before the Soft-Step trial's gem.
+const SOFT_STEP_KEY: &str = "S_SHA_LightTrialGoalKey_c3daa5ff-0f98-4cff-adcf-cb9cf9d8f993";
+/// The button that slides open the wall across the dark way through the Soft-Step trial's hall, and the wall.
+const SOFT_STEP_BUTTON: &str = "S_SHA_LightTrial_SecretSlidingWallButton_815b344a-0acd-40f8-867b-c0ce1d426aaf";
+/// The wall across the dark way through the Soft-Step trial's hall.
+const SOFT_STEP_WALL: &str = "S_SHA_LightTrial_SecretSlidingWall_8b379499-f6c5-479a-9e2b-2e2b51868dde";
+/// The locked door before the Soft-Step trial's gem.
+const SOFT_STEP_DOOR: &str = "S_SHA_LightTrial_GoalDoor_b4422935-6cb2-4390-82e1-a8d9ad3bc46b";
+/// The Soft-Step trial is won.
+const SOFT_STEP_OVER: Done = Done::On(TRIAL_PASSED, SOFT_STEP);
+/// The gem in the orthon's lair.
+const ORTHON_GEM: &str = "S_SHA_TrialGem_006_7fbf6a88-bce1-49e0-a216-0cb2ce23b0eb";
+/// The orthon Yurgir.
+const ORTHON: &str = "S_GLO_Orthon_1dc8091d-2af6-4d33-9268-998ef266d19c";
+/// The altar above the Gauntlet's shaft: one gem in it wakes the disc.
+const UPPER_ALTAR: &str = "S_LOW_UpperAltar_a856b852-e53d-4b3a-bfb8-5215d9a77141";
+/// The altar at the shaft's foot: three gems in it open the Nightsong's door.
+const LOWER_ALTAR: &str = "S_SHA_LowerAltar_1a25fac4-dfb3-4103-91e2-e977c03681de";
+/// The gems the altars take.
+const UMBRAL_GEMS: [&str; 4] = [SOFT_STEP_GEM, SELF_SAME_GEM, FAITH_LEAP_GEM, ORTHON_GEM];
+/// The disc is awake.
+const DISC_UNLOCKED: &str = "SHA_Upper_State_DiscUnlocked_4b056ce5-e145-4d90-8451-0ff502e11898";
+/// The Nightsong's door is open.
+const NIGHTSONG_OPEN: &str = "SHA_Trials_Event_UnlockNightsongChamber_8e857d0c-990b-4029-aa28-f5b935fb8c0f";
+/// The pool behind the Nightsong's door: the way into the Shadowfell.
+const SHADOWFELL_POOL: &str = "S_SHA_NightsongPrison_ShadowfellEntranceHelper_1fc893ad-277f-4bb3-914c-9bdef4ff0385";
+/// The portal out of the Shadowfell, there once the Nightsong's fate is decided.
+const SHADOWFELL_EXIT: &str = "S_SHA_NightsongPrison_ExitPortal_3e872c6c-95d1-47ef-85b5-bfa835ebb525";
+/// The party is in the Shadowfell.
+const IN_THE_SHADOWFELL: &str = "SHA_NightsongPrison_State_PlayerEnteredPrison_f2cbe7cf-5223-4522-a649-879d08638282";
+/// The Nightsong's fate is decided.
+const NIGHTSONG_FATE: &str = "SHA_NightsongPrison_State_NightsongFateDecided_4a61bbda-83ef-2738-e366-d3d3a4fa75e3";
+/// The Nightsong was killed for good.
+const NIGHTSONG_KILLED: &str = "SHA_NightsongPrison_Event_PermanentlyKillNightsong_097792de-6bd1-e7c9-77d3-fe6419e3170a";
+/// The party stood against the necromancer.
+const NECROMANCER_BETRAYED: &str = "SHA_NightsongPrison_State_PlayerBetrayedNecro_ed6e37a5-ea65-cf0b-f70b-8e9e2a7e4ed2";
+/// The necromancer Balthazar.
+const NECROMANCER: &str = "S_SHA_Necromancer_53651a9f-7ea8-444f-ba2d-224390b72f7d";
+/// The Nightsong.
+const NIGHTSONG: &str = "S_GLO_Nightsong_6c55edb0-901b-4ba4-b9e8-3475a8392d9b";
+/// The stone on the disc that sends it down the shaft.
+const DISC_DOWN: &str = "S_SHA_Disc_ControlStone_Nightsong_ec5dd167-4149-4bf0-a1d5-7c533ec802b1";
+/// The stone at the shaft's head that calls the disc up.
+const DISC_CALL: &str = "S_SHA_Disc_SummonStone_Entrance_c6487f7b-8dc3-42ac-8e63-b3534be96281";
+/// A height between the shaft's head and its foot.
+const SHAFT_MIDWAY: f64 = -40.0;
+/// A rat of the temple, by the door the party came in through.
+const RAT_BY_THE_DOOR: &str = "S_SHA_LastJusticiar_Rat_Extinguisher_994e54d3-d40a-4381-be80-7dddc6ac8b6d";
+/// Another, on guard in the hall behind it.
+const RAT_ON_GUARD: &str = "S_SHA_LastJusticiar_Rat_Guard_002_b72a495b-d570-4b7e-bbf9-3ac57ea175ba";
+/// The rat the others send to talk.
+const RAT_ENVOY: &str = "S_SHA_LastJusticiar_Rat_Diplorat_ab07a441-2d97-493a-b516-7a4094877303";
+/// A place the rats watch, by the temple's waypoint: their envoy comes forth to who stands there.
+const RATS_PARLEY: &str = "S_SHA_LastJusticiar_NegotiationArea_000_4245d3a0-9469-4c11-9fb4-eed3b22af177";
+/// The rats' lair: who walks in is given their last word.
+const RATS_LAIR: &str = "S_SHA_LastJusticiar_UltimatumDialogTrigger_2da51c13-8e94-4da2-aef0-9a0802d7b335";
+/// The last justiciar, who hides as the rats.
+const LAST_JUSTICIAR: &str = "S_SHA_LastJusticiar_594ba359-ce55-4b54-9efc-94eca306c540";
+/// The rats have seen one of theirs killed.
+const RATS_PANICKED: &str = "SHA_LastJusticiar_State_RatsPanicked_f9d36246-2278-4905-bea1-1452a30cdce7";
+/// The rats hide and send their envoy.
+const RATS_NEGOTIATION: &str = "SHA_LastJusticiar_State_RatsNegotiation_ae2cc45a-dd79-452c-ad7e-311d867b151d";
+/// The rats call the party to their lair.
+const RATS_ULTIMATUM: &str = "SHA_LastJusticiar_State_Ultimatum_05b19df2-2521-4fca-a540-41103a267d32";
+/// The rats fight.
+const RATS_HOSTILE: &str = "SHA_LastJusticiar_State_Hostile_ed6bc07d-6041-49c3-9fc5-bc604bc8543b";
+/// The last justiciar stands there himself.
+const JUSTICIAR_APPEARED: &str = "SHA_LastJusticiar_State_JusticiarAppeared_1bb2fe4b-2c35-48d8-93ed-3e9e834557f6";
+/// The last justiciar is dead.
+const JUSTICIAR_KILLED: &str = "SHA_LastJusticiar_State_KilledJusticiar_95b1ac4a-c978-3288-a192-d294b70229c4";
+/// The party made its peace with the rats (and the justiciar is not to be had).
+const RATS_TRUCE: &str = "SHA_LastJusticiar_State_PlayerTruce_1d54b03b-926a-c36d-7480-e29659f6c506";
+/// The party took the rats' treasure for its peace.
+const RATS_SHARING: &str = "SHA_LastJusticiar_State_SharedTreasure_bbd04557-5cae-4802-aa7e-9cb86af7b698";
+/// The rats fight, or what comes after.
+const RATS_AT_WAR: Done = Done::Either(&Done::Flag(RATS_HOSTILE), &Done::Either(&Done::Flag(JUSTICIAR_APPEARED), &Done::Flag(JUSTICIAR_KILLED)));
+/// The rats call the party to their lair, or what comes after.
+const RATS_CALLING: Done = Done::Either(&Done::Flag(RATS_ULTIMATUM), &RATS_AT_WAR);
+/// The rats send their envoy, or what comes after.
+const RATS_TALKING: Done = Done::Either(&Done::Flag(RATS_NEGOTIATION), &RATS_CALLING);
+/// The rats have seen one of theirs killed, or what comes after.
+const RATS_AFRAID: Done = Done::Either(&Done::Flag(RATS_PANICKED), &RATS_TALKING);
+/// The orthon is defeated.
+const ORTHON_DEFEATED: &str = "SHA_Orthon_State_Defeated_f9b8bab6-c2ce-4051-9a3f-5b6c7846ff34";
+/// The answers that keep the talk with the orthon peaceful (his contract is with the last justiciar, not the party).
+const ORTHON_ANSWERS: &[&str] = &["justiciar is dead", "killed the last", "last justiciar", "justiciar", "contract", "help you", "no quarrel", "peace", "leave"];
+/// The shadows that watch the Soft-Step trial's hall.
+const SOFT_STEP_SHADOWS: [&str; 2] = ["S_SHA_LightTrial_Shadow_000_fb9095d7-e399-4cdb-b90a-e4dba3451882", "S_SHA_LightTrial_Shadow_001_f4ef2c8e-02fd-4382-a395-4bebc674881d"];
+/// The statue of the Self-Same trial.
+const SELF_SAME: &str = "S_SHA_MentalTortureTrial_98811843-1086-4931-a3bd-3fef817347fe";
+/// The stone at the end of the Self-Same trial's hall.
+const SELF_SAME_END: &str = "S_SHA_MentalTortureTrial_Goal_d2476415-7639-480e-b7da-7afa8c71e4b6";
+/// The Self-Same trial's gem.
+const SELF_SAME_GEM: &str = "S_SHA_TrialGem_001_3c29b3b3-65ec-4d47-b689-e5eca053602b";
+/// The statue of the Soft-Step trial.
+const SOFT_STEP: &str = "S_SHA_ObjectOfDarknessTrial_3892d0a6-24f4-402e-8b51-03ba8cfb4429";
+/// The Soft-Step trial's gem.
+const SOFT_STEP_GEM: &str = "S_SHA_TrialGem_000_5e3d0d3b-6fcf-48b8-a10c-580ff4efd1ff";
+/// The flag a trial's statue carries while its trial runs.
+const TRIAL_BEGUN: &str = "SHA_Trials_State_TrialInProgress_87772420-50d7-4937-85ec-95c42fd9fd14";
+/// The flag a trial's statue carries once its trial is won.
+const TRIAL_PASSED: &str = "SHA_Trials_Event_TrialPassed_a2bf1d24-4f81-4bae-ac3f-68a5760d122c";
+/// Answers that begin a trial at its statue.
+const TRIAL_ANSWERS: &[&str] = &["offer", "blood", "begin", "trial"];
 
 /// The main line, in order.
 pub const MAIN_LINE: &[Objective] = &[
@@ -195,11 +405,41 @@ pub const MAIN_LINE: &[Objective] = &[
         prefer: &["play along"],
         ..plain("take the road to the Mountain Pass", "WLD_Main_A", Goal::Use("S_PLA_TeleporterToCrecheFromPlains_016525f4-0ddd-4cf1-85ab-3feaa6f6292a"), Done::LeftLevel("WLD_Main_A"))
     },
-    // The Mountain Pass: its undead (a ghast and giant skeletons of level 6) guard the trail down to Act 2: experience
-    // first, from what the pass has that the party can take on (given up when nothing is left).
+    // The Mountain Pass. Its trail ends at a cable car down to Rosymorn Monastery, where what the pass has for a
+    // party short of experience is (kobolds drunk in the cellar, weak and each worth what a githyanki is; the
+    // githyanki's own guards): the car's lever is pulled free, then the party rides down.
+    plain("free the cable car's lever", "CRE_Main_A", Goal::TryEach(CAR_UP_LEVER), Done::Either(&Done::Flag(CAR_FREE), &Done::Either(&Done::Below(CAR_MIDWAY), &MONASTERY_DONE))),
+    plain(
+        "ride the cable car down to the monastery",
+        "CRE_Main_A",
+        Goal::Ride(CAR_LEVER, &[CAR_UP_LEVER, CAR_DOWN_LEVER]),
+        Done::Either(&Done::Below(CAR_MIDWAY), &Done::Either(&Done::GivenUp("free the cable car's lever"), &MONASTERY_DONE)),
+    ),
+    // Its undead (a ghast, ghouls and giant skeletons of level 6) guard the trail down to Act 2: experience first,
+    // from what the pass has that the party can take on (given up when nothing is left).
     plain("gain experience in the Mountain Pass", "CRE_Main_A", Goal::Hunt, Done::Level(5)),
+    // Under the monastery lies the githyanki crèche: its warriors are of level 5 and more and worth much, and on
+    // the story's easiest difficulty of little life. Its two guards lock the gate behind them; the lever beside it
+    // opens it, and the door behind leads in. (Hunted by what the party can take on, like anywhere; left when
+    // nothing is.)
+    plain("open the gate of the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_GATE_LEVER), Done::Either(&Done::Opened(CRECHE_GATE), &Done::Either(&IN_CRECHE, &MONASTERY_DONE))),
+    plain("enter the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_WAY_IN), Done::Either(&IN_CRECHE, &MONASTERY_DONE)),
+    plain("gain experience in the githyanki crèche", "CRE_Main_A", Goal::Hunt, Done::Level(5)),
+    plain("leave the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_WAY_OUT), Done::Far(CRECHE_WAYPOINT, CRECHE_WIDE)),
+    // (Back up from the monastery: the trail down to Act 2 starts above.)
+    plain("ride the cable car back up to the trail", "CRE_Main_A", Goal::Ride(CAR_LEVER, &[CAR_UP_LEVER, CAR_DOWN_LEVER]), Done::Above(CAR_MIDWAY)),
     // The Mountain Pass's way down into the Shadow-Cursed Lands (SCL_Main_A): Act 2.
-    plain("go down to the Shadow-Cursed Lands", "CRE_Main_A", Goal::Use("S_CRE_TeleporterToSCL02_45ddbbd7-9316-477a-8e37-1d11256b40f6"), Done::LeftLevel("CRE_Main_A")),
+    // (The trail passes undead that fell a party of level 3 every time it came by: the party goes rested, and
+    // strikes down the two death shepherds first, giant skeletons that raise every ghoul felled beside them.)
+    Objective {
+        rested: true,
+        focus: &DEATH_SHEPHERDS,
+        ..plain("go down to the Shadow-Cursed Lands", "CRE_Main_A", Goal::Use("S_CRE_TeleporterToSCL02_45ddbbd7-9316-477a-8e37-1d11256b40f6"), Done::LeftLevel("CRE_Main_A"))
+    },
+    // (GLO_Pixie.txt: the pixie's ward ends when the party leaves these lands, and her bell calls her back. Rung
+    // before anything else here: without the ward the curse wears the party down, and much of what follows takes
+    // the ward for granted. She wants her rhyme said, "Oh, my lovely Dolly thrice ...": nothing else moves her.)
+    Objective { prefer: &["lovely dolly thrice"], ..plain("ring the pixie's bell for her ward", "SCL_Main_A", Goal::Use(PIXIE_BELL), Done::Either(&Done::Flag(PIXIE_WARD), &Done::Lacks(PIXIE_BELL))) },
     // Act 2 (SCL_Main_A): the shadow-cursed lands. Act2_SCL_Drider.txt: the drider's convoy carries the moonlantern
     // that crosses the town's blight, a pixie caught inside it. A party that walks the road in from the pass alone
     // brings the convoy to its ambush spot, and the drider speaks to whoever stands there (SCL_Drider_PlayersAmbush):
@@ -245,6 +485,10 @@ pub const MAIN_LINE: &[Objective] = &[
             Done::Either(&Done::Flag("HAV_EnteringHaven_State_GainedAccess_07c776da-353a-9050-e9be-c42d51a99412"), &Done::Flag(ISOBEL_TAKEN)),
         )
     },
+    // (A party the pixie already wards has no need of the blessing, and leaves Isobel be for now: the talk brings
+    // Marcus, 126 hit points strong, and his ghouls down on her at once; a party of level 4 lost her within a
+    // minute, and the inn with her, whose every defender then turned on it. To do before the Shadowfell, by a
+    // stronger party: she dies when the party enters it with her unsaved.)
     // Act2_HAV_TakingIsobel.txt: Isobel's blessing keeps the curse off the party outside the inn (not in the town's
     // blight), and the Harpers at the bridge only take a blessed party along. Marcus comes for her as that
     // conversation ends, with six winged ghouls, and strikes her first: so before it she is warded (a warding bond
@@ -254,12 +498,7 @@ pub const MAIN_LINE: &[Objective] = &[
         guard: &[ISOBEL],
         wards: &["Target_WardingBond", "Target_Sanctuary"],
         rested: true,
-        ..plain(
-            "ask Isobel for her blessing",
-            "SCL_Main_A",
-            Goal::Talk(ISOBEL),
-            Done::Either(&Done::Flag("HAV_TakingIsobel_Event_GiveOintment_efb6aed5-fd07-433b-b0c5-b980bf77bb2c"), &Done::Flag(ISOBEL_TAKEN)),
-        )
+        ..plain("ask Isobel for her blessing", "SCL_Main_A", Goal::Talk(ISOBEL), Done::Either(&Done::Flag("HAV_TakingIsobel_Event_GiveOintment_efb6aed5-fd07-433b-b0c5-b980bf77bb2c"), &ISOBEL_LEFT_BE))
     },
     // The inn stands only if Marcus and every one of his ghouls fall before she does
     // (Act2_HAV_TakingIsobel_Capture.txt); when she falls its people turn on the party, the shadows lay siege to
@@ -268,7 +507,7 @@ pub const MAIN_LINE: &[Objective] = &[
         prefer: &["protect", "defend", "won't let", "stand with"],
         avoid: &["take her", "she's yours", "step aside"],
         guard: &[ISOBEL],
-        ..plain("defend Isobel", "SCL_Main_A", Goal::Talk(ISOBEL), Done::Either(&Done::Flag("HAV_TakingIsobel_State_DefendedIsobel_0d0255e4-dd08-47d7-9b40-cce21ec4a5bd"), &Done::Flag(ISOBEL_TAKEN)))
+        ..plain("defend Isobel", "SCL_Main_A", Goal::Talk(ISOBEL), Done::Either(&Done::Flag("HAV_TakingIsobel_State_DefendedIsobel_0d0255e4-dd08-47d7-9b40-cce21ec4a5bd"), &ISOBEL_LEFT_BE))
     },
     // A party without the lantern still has the Harpers' way to it, where the story left it open: a party that
     // walked the road into these lands before meeting any Harper has brought the convoy out alone (the Harpers'
@@ -284,13 +523,10 @@ pub const MAIN_LINE: &[Objective] = &[
         avoid: &["side with the drider", "warn", "wait here", "too late", "need time"],
         ..plain("ambush the drider with the Harpers", "SCL_Main_A", Goal::Talk(BRANTHOS), Done::Either(&Done::Dead(DRIDER), &NO_HARPERS))
     },
-    // The drider (level 6, with a convoy of goblins) and what lies beyond are meant for a party of level 5 and more:
-    // experience first, from what these lands hold that the party can take on.
-    plain("gain experience in the shadow-cursed lands", "SCL_Main_A", Goal::Hunt, Done::Level(5)),
-    // A party still short of that level, with nothing left here that it can take on, goes back by the map to where
-    // it can still grow: the wilderness it hurried through (its hunt there is the wilderness's own objective, and
-    // the road back the same as the first time). Once that hunt too has nothing left, the party makes do.
-    plain("go back to the wilderness for experience", "SCL_Main_A", Goal::Travel("Blighted Village"), Done::Either(&Done::Level(5), &Done::GivenUp("gain experience"))),
+    // The drider (level 6, with a convoy of goblins) and what lies beyond are meant for a party of level 5 and more,
+    // the temple under the town for one of level 6: experience first, from what these lands hold that the party can
+    // take on.
+    plain("gain experience in the shadow-cursed lands", "SCL_Main_A", Goal::Hunt, Done::Level(6)),
     // Without the Harpers: the convoy comes to its ambush spot for a party that walks into the road alone, and is
     // fought there for the lantern.
     plain("find the drider's convoy", "SCL_Main_A", Goal::Reach(CONVOY_ALONE, 3.0), Done::Either(&Done::Flag(CONVOY_FOUND), &Done::Dead(DRIDER))),
@@ -305,6 +541,17 @@ pub const MAIN_LINE: &[Objective] = &[
         ..plain("fight the drider's convoy for his lantern", "SCL_Main_A", Goal::Attack(DRIDER), Done::Either(&Done::Dead(DRIDER), &Done::Flag(LANTERN_GIVEN)))
     },
     Objective { prefer: PIXIE_ANSWERS, avoid: &["keep you", "stay in"], ..plain("take the drider's moonlantern and free its pixie", "SCL_Main_A", Goal::Take(MOONLANTERN), Done::Flag(PIXIE_WARD)) },
+    // The mausoleum's halls lie far off on the level's map, behind its door (a way in that is no walk): the door is
+    // walked up to and used.
+    plain(
+        "enter the Thorm mausoleum",
+        "SCL_Main_A",
+        Goal::Use(MAUSOLEUM_DOOR),
+        Done::Either(
+            &Done::Near("S_SHA_MausoleumPuzzle_Button_000_fe4be1c0-e975-47b0-a8b0-4c842d9adaba", MAUSOLEUM_WIDE),
+            &Done::Either(&Done::Opened("S_SHA_Mausoleum_SecretDoor_000_5c9a72eb-fe02-404c-ad4f-4cb44c6fae73"), &Done::Flag(IN_GAUNTLET)),
+        ),
+    ),
     // Act2_SHA_Mausoleum.txt: the Thorm mausoleum in the cursed town (the pixie's ward holds there). Its three
     // buttons pressed in order open the secret doors; behind them a gem takes the party down into the Gauntlet of
     // Shar, where the Nightsong is kept. Nothing at Moonrise is needed first (Act2_MOO_Misc.txt: the assault only
@@ -324,6 +571,130 @@ pub const MAIN_LINE: &[Objective] = &[
         Goal::Use("S_SHA_Crypt_TrapDefuser_03ba50b7-b34d-4416-9e90-72d6d8bb08c4"),
         Done::Opened("S_SHA_Crypt_DoorToWestCrypt_220e44f0-85df-40d1-9519-404837d84ce8"),
     ),
+    // Act2_SHA_Trials_Generics.txt: the Gauntlet's three trials, each begun by an offering of blood at its statue,
+    // each won by taking the umbral gem at its end; the gems open the way down to the Nightsong. The Faith-Leap
+    // trial is a walk over a path no eye sees (the map knows it: what is not the path lies in the level's deadly
+    // spaces, and the air above the hall's floor does too: nobody jumps there); the Self-Same trial a fight with
+    // the party's doubles (the gem is not there to take before the last of them falls); the Soft-Step trial a walk
+    // past watching shadows (seen, the walker is set back at the start: the party goes hidden, and veiled if it can).
+    Objective {
+        prefer: TRIAL_ANSWERS,
+        ..plain("begin the Faith-Leap trial", "SCL_Main_A", Goal::Use(FAITH_LEAP), Done::Either(&Done::On(TRIAL_BEGUN, FAITH_LEAP), &Done::On(TRIAL_PASSED, FAITH_LEAP)))
+    },
+    Objective { unsaved: true, alone: true, ..plain("take the Faith-Leap trial's gem", "SCL_Main_A", Goal::Take(FAITH_LEAP_GEM), Done::On(TRIAL_PASSED, FAITH_LEAP)) },
+    // (Back by the stone at the path's end, lit once the trial is won: it sets its user down where the trial began.
+    // Alone still: the others wait there, and would cross the hall's floor to a host they are linked to.)
+    Objective {
+        unsaved: true,
+        alone: true,
+        ..plain("come back from the Faith-Leap trial", "SCL_Main_A", Goal::Use(FAITH_LEAP_END), Done::Either(&Done::Far(FAITH_LEAP_END, FAITH_LEAP_HALL), &Done::Above(FAITH_LEAP_ROOF)))
+    },
+    Objective {
+        prefer: TRIAL_ANSWERS,
+        rested: true,
+        ..plain(
+            "begin the Self-Same trial",
+            "SCL_Main_A",
+            Goal::Use(SELF_SAME),
+            Done::Either(&Done::On(TRIAL_BEGUN, SELF_SAME), &Done::Either(&Done::On(TRIAL_PASSED, SELF_SAME), &Done::There(SELF_SAME_GEM))),
+        )
+    },
+    // (The doubles wait in ambush down the trial's hall: the party walks up to the stone at its end, and the gem
+    // is brought forth when the last of them falls.)
+    Objective {
+        unsaved: true,
+        ..plain("face the doubles of the Self-Same trial", "SCL_Main_A", Goal::Use(SELF_SAME_END), Done::Either(&Done::There(SELF_SAME_GEM), &Done::On(TRIAL_PASSED, SELF_SAME)))
+    },
+    Objective { unsaved: true, ..plain("take the Self-Same trial's gem", "SCL_Main_A", Goal::Take(SELF_SAME_GEM), Done::On(TRIAL_PASSED, SELF_SAME)) },
+    Objective { prefer: TRIAL_ANSWERS, ..plain("begin the Soft-Step trial", "SCL_Main_A", Goal::Use(SOFT_STEP), Done::Either(&Done::On(TRIAL_BEGUN, SOFT_STEP), &Done::On(TRIAL_PASSED, SOFT_STEP))) },
+    // (The gem lies behind a locked door at the hall's far end. Its key lies by the hall's middle; the dark way
+    // there leads through a wall that a button beside it slides open.)
+    Objective {
+        unsaved: true,
+        unseen: &SOFT_STEP_SHADOWS,
+        ..plain("take the key of the Soft-Step trial", "SCL_Main_A", Goal::Take(SOFT_STEP_KEY), Done::Either(&Done::Held(SOFT_STEP_KEY), &SOFT_STEP_OVER))
+    },
+    Objective {
+        unsaved: true,
+        unseen: &SOFT_STEP_SHADOWS,
+        ..plain("open the hidden wall of the Soft-Step trial", "SCL_Main_A", Goal::Use(SOFT_STEP_BUTTON), Done::Either(&Done::Opened(SOFT_STEP_WALL), &SOFT_STEP_OVER))
+    },
+    Objective {
+        unsaved: true,
+        unseen: &SOFT_STEP_SHADOWS,
+        ..plain("unlock the door to the Soft-Step trial's gem", "SCL_Main_A", Goal::Use(SOFT_STEP_DOOR), Done::Either(&Done::Opened(SOFT_STEP_DOOR), &SOFT_STEP_OVER))
+    },
+    Objective { unsaved: true, unseen: &SOFT_STEP_SHADOWS, ..plain("take the Soft-Step trial's gem", "SCL_Main_A", Goal::Take(SOFT_STEP_GEM), Done::On(TRIAL_PASSED, SOFT_STEP)) },
+    // Act2_SHA_Trials_Generics.txt: the altar above the temple's shaft takes one gem and wakes the disc that rides
+    // down it; the altar at the shaft's foot takes three and opens the Nightsong's door. Four gems in all: the
+    // trials gave three, and the first goes into the upper altar.
+    plain("wake the Gauntlet's disc with a gem", "SCL_Main_A", Goal::Socket(UPPER_ALTAR, &UMBRAL_GEMS, 1), Done::Flag(DISC_UNLOCKED)),
+    // Act2_SHA_OrthonLair.txt, Act2_SHA_LastJusticiar.txt: the fourth gem lies in the lair of the orthon Yurgir,
+    // who owns it: level 10, with eight merregons and a displacer beast, and a party of level 4 fell to him each
+    // time it took the gem or failed the check his talk turns on. But he is bound here by a contract, to kill the
+    // last of the temple's dark justiciars, who hides from him as the rats that run about the temple. Rats die at a
+    // touch: after the first the others panic, after the second they hide and send an envoy; the envoy dead, they
+    // call the party down to their lair for a last word, then come at it in waves (one or two hit points each),
+    // and when the last has fallen the justiciar himself stands there. With him dead the orthon's contract is
+    // done: told of it he is fetched home by his master with all his band, and the gem is nobody's.
+    plain("kill a rat of the Gauntlet", "SCL_Main_A", Goal::Attack(RAT_BY_THE_DOOR), Done::Either(&Done::Dead(RAT_BY_THE_DOOR), &RATS_AFRAID)),
+    plain("kill another rat of the Gauntlet", "SCL_Main_A", Goal::Attack(RAT_ON_GUARD), Done::Either(&Done::Dead(RAT_ON_GUARD), &RATS_TALKING)),
+    // (The envoy comes forth where the party stands in one of the places the rats watch, out of a fight.)
+    plain("wait for the rats' envoy", "SCL_Main_A", Goal::Reach(RATS_PARLEY, 3.0), Done::Either(&Done::There(RAT_ENVOY), &RATS_CALLING)),
+    Objective {
+        prefer: &["attack", "no deal", "never", "refuse", "i'd rather"],
+        avoid: &["truce", "deal", "share", "agree", "accept", "peace", "leave you"],
+        undo: &[RATS_TRUCE, RATS_SHARING],
+        ..plain("kill the rats' envoy", "SCL_Main_A", Goal::Attack(RAT_ENVOY), Done::Either(&Done::Dead(RAT_ENVOY), &RATS_CALLING))
+    },
+    // (Their lair lies under the hall of the trials: down the broken floor to a ledge and down again, climbs the
+    // map knows from the walkthrough's own table, `chart::CLIMBS`.)
+    Objective { rested: true, ..plain("go down to the rats' lair", "SCL_Main_A", Goal::Reach(RATS_LAIR, 6.0), RATS_AT_WAR) },
+    Objective {
+        prefer: &["attack", "die", "kill", "end this"],
+        avoid: &["ally", "help you", "together", "spare", "agree", "deal", "join"],
+        ..plain("kill the last justiciar", "SCL_Main_A", Goal::Attack(LAST_JUSTICIAR), Done::Flag(JUSTICIAR_KILLED))
+    },
+    Objective {
+        prefer: ORTHON_ANSWERS,
+        avoid: &["attack", "kill you", "fight", "die", "shar"],
+        ..plain("tell the orthon the last justiciar is dead", "SCL_Main_A", Goal::Talk(ORTHON), Done::Either(&Done::Gone(ORTHON), &Done::Either(&Done::Flag(ORTHON_DEFEATED), &Done::Held(ORTHON_GEM))))
+    },
+    plain("take the orthon's gem", "SCL_Main_A", Goal::Take(ORTHON_GEM), Done::Either(&Done::Held(ORTHON_GEM), &Done::Flag(NIGHTSONG_OPEN))),
+    plain("ride the disc down the Gauntlet's shaft", "SCL_Main_A", Goal::Ride(DISC_DOWN, &[DISC_CALL]), Done::Either(&Done::Below(SHAFT_MIDWAY), &Done::Flag(NIGHTSONG_OPEN))),
+    plain("open the Nightsong's door with three gems", "SCL_Main_A", Goal::Socket(LOWER_ALTAR, &UMBRAL_GEMS, 3), Done::Flag(NIGHTSONG_OPEN)),
+    // Act2_SHA_NightsongPrison.txt: behind the door a pool leads into the Shadowfell, where the Nightsong is held.
+    // Using it asks whether the party is gathered, then whether it is ready (there is no way back to what the
+    // lands still held: the act's point of no return), and takes all of it there. Shadowheart has her say at the
+    // pool when the party never fetched the spear she was to kill with: the party goes on without it.
+    Objective {
+        prefer: &["enter", "step into", "ready", "go on", "let's go", "insist", "without"],
+        avoid: &["not yet", "wait", "look for", "find the spear", "turn back", "leave"],
+        rested: true,
+        ..plain("step into the pool to the Shadowfell", "SCL_Main_A", Goal::Use(SHADOWFELL_POOL), Done::Either(&Done::Flag(IN_THE_SHADOWFELL), &Done::Flag(NIGHTSONG_FATE)))
+    },
+    // The necromancer Balthazar stands by her, come to take her to Moonrise for his master (who cannot die while
+    // she is held): the party refuses him, and he raises his dead against it.
+    Objective {
+        prefer: &["won't let", "not let you", "stop you", "free her", "over my", "no."],
+        avoid: &["take her", "help you", "agree", "as you wish", "she's yours"],
+        ..plain(
+            "refuse the necromancer the Nightsong",
+            "SCL_Main_A",
+            Goal::Talk(NIGHTSONG),
+            Done::Either(&Done::Flag(NECROMANCER_BETRAYED), &Done::Either(&Done::Dead(NECROMANCER), &Done::Flag(NIGHTSONG_FATE))),
+        )
+    },
+    plain("kill the necromancer", "SCL_Main_A", Goal::Attack(NECROMANCER), Done::Either(&Done::Dead(NECROMANCER), &Done::Flag(NIGHTSONG_FATE))),
+    // With him dead her fate is Shadowheart's to decide (she was sent to kill her): left to choose for herself,
+    // told twice that the choice is hers, she spares her. Forbidding her turns on a hard check and may lose her.
+    Objective {
+        prefer: &["your choice", "trust you", "up to you", "your decision", "you decide", "free her", "release"],
+        avoid: &["kill", "do it", "shar", "persuasion", "stop", "don't", "forbid"],
+        undo: &[NIGHTSONG_KILLED],
+        ..plain("see the Nightsong freed", "SCL_Main_A", Goal::Talk(NIGHTSONG), Done::Flag(NIGHTSONG_FATE))
+    },
+    plain("leave the Shadowfell", "SCL_Main_A", Goal::Use(SHADOWFELL_EXIT), Done::Unset(IN_THE_SHADOWFELL)),
 ];
 
 #[cfg(test)]
@@ -371,7 +742,7 @@ mod tests {
     fn every_objective_names_a_guid() {
         for o in MAIN_LINE {
             let target = match o.goal {
-                Goal::Use(t) | Goal::Talk(t) | Goal::Reach(t, _) | Goal::Attack(t) | Goal::Take(t) => t,
+                Goal::Use(t) | Goal::Talk(t) | Goal::Reach(t, _) | Goal::Attack(t) | Goal::Take(t) | Goal::TryEach(t) | Goal::Ride(t, _) | Goal::Socket(t, ..) => t,
                 Goal::UseEach(items) => {
                     assert!(!items.is_empty() && items.iter().all(|t| t.len() > 36 && t.as_bytes()[t.len() - 37] == b'_'), "{}", o.name);
                     continue;

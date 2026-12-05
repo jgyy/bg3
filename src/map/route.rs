@@ -6,7 +6,8 @@
 //! bridge, a crack in a floor) is joined by a jump straight across it: from the ground's edge, over places with
 //! nothing at that height, to ground at about that height (a wall is no void: its foot is in the grid). The search is
 //! for the shortest way that keeps a little off the walls and walks where it can; when the target cannot be reached,
-//! it ends at the ground that leaves the least to go.
+//! it ends at the ground that leaves the least to go. Ground inside a deadly space is no ground ([`Grid::doom`]):
+//! the way keeps to the middle of the ground beside one, and no jump goes through one.
 
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
@@ -28,16 +29,31 @@ const WALL_COST: f32 = 0.6;
 const CLIMB_COST: f32 = 4.0;
 /// How far around a spot to keep off (a door that stays shut, a jump that failed) no cell is walked or landed on.
 const KEEP_OFF: f64 = 1.5;
+/// What a cell on a deadly space's edge costs more than open ground, in metres (the way keeps to the middle of what
+/// ground there is beside such a space).
+const EDGE_COST: f32 = 4.0;
+/// How wide a berth the way gives a danger (enemies too strong for the walker's party see it from about that far).
+pub const DANGER_BERTH: f64 = 32.0;
+/// What a cell within a danger's berth costs more than open ground, in metres: a way round that is not some six
+/// times as long is taken instead; where there is none, the way passes the danger all the same.
+const DANGER_COST: f32 = 2.5;
 /// The farthest a jump goes, between the middles of the cells it joins (anyone's jump goes this far).
 pub const MAX_JUMP: f64 = 5.0;
 /// What a jump costs besides its length, in metres (a walk not much longer is taken instead).
 const JUMP_COST: f32 = 6.0;
 /// How far above the ground jumped from a jump may land.
 const JUMP_UP: f32 = 1.0;
-/// How far below the ground jumped from a jump may land.
-const JUMP_DOWN: f32 = 2.5;
+/// How far below the ground jumped from a jump may land (a drop no deeper hurts nobody: the way down into the
+/// orthon's lair in the Gauntlet of Shar is one of 2.8 m).
+const JUMP_DOWN: f32 = 3.2;
 /// How near the jump's height a cell is in its way (ground, or a wall's foot).
 const IN_THE_WAY: f32 = 2.0;
+/// How far above the ground jumped from a jump up a ledge may land (a step too high to walk: a low wall's top, a
+/// terrace's edge).
+const LEDGE_UP: f32 = 2.2;
+/// What a jump up or down a ledge costs besides its height, in metres (a walk round is taken where there is one: the
+/// map does not tell what stands on a ledge's edge).
+const LEDGE_COST: f32 = 14.0;
 /// How many cells that are no ground a void's edge may have at each end (a bridge's broken lip).
 const LIP: i32 = 3;
 /// The mark of a jump among the links a cell was reached by.
@@ -108,7 +124,8 @@ fn ends(grid: &Grid, link: &Link) -> Option<(Node, Node)> {
 }
 
 /// Where a jump from `node` (at `height`) in the direction (`de`, `dn`) lands, and how many cells off: the first ground
-/// at about that height past a void, the void's lips aside; None when ground, a wall or nothing within a jump is there.
+/// at about that height past a void, the void's lips aside, or the first ground a drop below past a ledge's lip; None
+/// when ground, a wall or nothing within a jump is there.
 fn jump(grid: &Grid, node: Node, height: f32, de: i32, dn: i32) -> Option<(Node, i32)> {
     let length = if de != 0 && dn != 0 { std::f64::consts::SQRT_2 } else { 1.0 } * CELL;
     let reach = (MAX_JUMP / length).floor() as i32;
@@ -118,10 +135,15 @@ fn jump(grid: &Grid, node: Node, height: f32, de: i32, dn: i32) -> Option<(Node,
         let (east, north) = (node.0 + k * de, node.1 + k * dn);
         let landing =
             grid.floors(east, north).iter().enumerate().filter(|(_, h)| **h - height <= JUMP_UP && height - **h <= JUMP_DOWN).min_by(|a, b| (a.1 - height).abs().total_cmp(&(b.1 - height).abs()));
-        if let Some((floor, _)) = landing {
-            return (voids > 0 && k >= 2).then_some(((east, north, floor as u8), k));
+        if let Some((floor, h)) = landing {
+            // (Across a void; or, with no void between, down off a ledge whose lip the walker cannot stand on: a
+            // drop too deep to step down, the lower floor right past the lip. A wall has a foot like a lip's: the
+            // engine lets nobody jump through one, and a jump that does not land is not tried again.)
+            let drop = voids == 0 && height - *h > STEP;
+            return ((voids > 0 || drop) && k >= 2).then_some(((east, north, floor as u8), k));
         }
-        if grid.void(east, north, height, IN_THE_WAY) {
+        // (What lies low across a floor is cleared as a void is.)
+        if grid.void(east, north, height, IN_THE_WAY) || grid.hurdled(east, north, height, STEP) {
             if far_lip > 0 {
                 return None;
             }
@@ -141,10 +163,48 @@ fn jump(grid: &Grid, node: Node, height: f32, de: i32, dn: i32) -> Option<(Node,
     None
 }
 
+/// Where a jump from `node` (at `height`) over the ledge right beside it in the direction (`de`, `dn`) lands: on the
+/// floor a step too high to walk onto, or on the one below a drop too deep to walk down, a cell in from the ledge's
+/// edge where the floor goes on (not on its very lip); None when no such floor is there.
+fn ledge(grid: &Grid, node: Node, height: f32, de: i32, dn: i32) -> Option<Node> {
+    let (east, north) = (node.0 + de, node.1 + dn);
+    let over = |h: f32| (h - height > STEP && h - height <= LEDGE_UP) || (height - h > STEP && height - h <= JUMP_DOWN);
+    let floor = grid.floors(east, north).iter().copied().filter(|h| over(*h)).min_by(|a, b| (a - height).abs().total_cmp(&(b - height).abs()))?;
+    let lip = grid.floor_near(east, north, floor, 0.01)?;
+    Some(grid.floor_near(east + de, north + dn, floor, STEP).unwrap_or(lip))
+}
+
 /// The way from `from` to `to` over `grid`, using `links` where no walk joins the floors and keeping off the spots
 /// in `shut` (doors that stay shut, jumps that failed); None when the walker stands on no ground the grid knows.
 pub fn route(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos]) -> Option<Route> {
+    route_wary(grid, from, to, links, shut, &[])
+}
+
+/// [`route`], keeping clear of the spots in `danger` where another way is not much longer.
+pub fn route_wary(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos], danger: &[Pos]) -> Option<Route> {
+    // (A danger by the target is walked up to. One the walker already stands within the berth of is kept no
+    // nearer to than the walker stands now: it has to get away, and may not go deeper in.)
+    let danger: Vec<(Pos, f64)> = danger.iter().copied().filter(|d| distance(*d, to) > DANGER_BERTH).map(|d| (d, DANGER_BERTH.min(distance(d, from) - 1.0))).collect();
+    let wary = |p: Pos| if danger.iter().any(|(d, berth)| distance(p, *d) <= *berth) { DANGER_COST } else { 0.0 };
     let start = grid.nearest(from, START_REACH)?;
+    // (A walker that stands within a spot's keep-off already is kept no nearer to it than it stands: it has to get
+    // away from there.)
+    // (Kept by place: a way past many such spots asks of every cell it looks at whether it is one to keep off.)
+    let mut off: HashMap<(i32, i32), Vec<(Pos, f64)>> = HashMap::new();
+    for s in shut {
+        let berth = KEEP_OFF.min(distance(*s, grid.position(start)) - 0.25);
+        if berth <= 0.0 {
+            continue;
+        }
+        let (east, north) = super::grid::place_of(s[0], s[2]);
+        let span = (berth / CELL).ceil() as i32;
+        for de in -span..=span {
+            for dn in -span..=span {
+                off.entry((east + de, north + dn)).or_default().push((*s, berth));
+            }
+        }
+    }
+    let kept_off = |n: Node| off.get(&(n.0, n.1)).is_some_and(|spots| spots.iter().any(|(s, berth)| distance(grid.position(n), *s) <= *berth));
     let goal = grid.nearest(to, GOAL_REACH);
     let joins: Vec<(Node, Node, usize)> = links.iter().enumerate().filter_map(|(i, l)| ends(grid, l).map(|(a, b)| (a, b, i))).collect();
     // What each cell reached cost, where it was reached from, and by which link (if by one).
@@ -171,7 +231,7 @@ pub fn route(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos]) -> O
         let mut next: Vec<(Node, f32, Option<usize>)> = Vec::with_capacity(10);
         for (de, dn) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
             let Some(n) = beside(de, dn) else { continue };
-            if !shut.is_empty() && shut.iter().any(|s| distance(grid.position(n), *s) <= KEEP_OFF) {
+            if kept_off(n) {
                 continue;
             }
             if de != 0 && dn != 0 && (beside(de, 0).is_none() || beside(0, dn).is_none()) {
@@ -180,7 +240,8 @@ pub fn route(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos]) -> O
             let rise = (grid.position(n)[1] as f32 - height).abs();
             let walls = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter(|(e, d)| grid.floor_near(n.0 + e, n.1 + d, height, STEP).is_none()).count();
             let length = if de != 0 && dn != 0 { std::f32::consts::SQRT_2 } else { 1.0 } * CELL as f32;
-            next.push((n, length + 0.3 * rise + if walls > 0 { WALL_COST } else { 0.0 }, None));
+            let edge = if grid.edgy(n.0, n.1) { EDGE_COST } else { 0.0 };
+            next.push((n, length + 0.3 * rise + if walls > 0 { WALL_COST } else { 0.0 } + edge + wary(grid.position(n)), None));
         }
         // Where the ground ends: a jump across the void, if ground lies within one.
         for (de, dn) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
@@ -188,11 +249,30 @@ pub fn route(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos]) -> O
                 continue;
             }
             let Some((n, cells)) = jump(grid, node, height, de, dn) else { continue };
-            if !shut.is_empty() && shut.iter().any(|s| distance(grid.position(n), *s) <= KEEP_OFF) {
+            if grid.deadly(here, grid.position(n)) {
+                continue; // no jump through a space the story kills in
+            }
+            if kept_off(n) {
                 continue;
             }
             let length = if de != 0 && dn != 0 { std::f32::consts::SQRT_2 } else { 1.0 } * CELL as f32 * cells as f32;
-            next.push((n, length + JUMP_COST, Some(JUMPED)));
+            // (A drop off a ledge costs what a ledge costs: a walk round is taken where there is one.)
+            let drop = height - grid.position(n)[1] as f32 > STEP;
+            next.push((n, length + if drop { LEDGE_COST } else { JUMP_COST }, Some(JUMPED)));
+        }
+        // Where a ledge parts two floors: a jump up onto it, or down off it.
+        for (de, dn) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            if beside(de, dn).is_some() {
+                continue;
+            }
+            let Some(n) = ledge(grid, node, height, de, dn) else { continue };
+            if grid.deadly(here, grid.position(n)) {
+                continue;
+            }
+            if kept_off(n) {
+                continue;
+            }
+            next.push((n, (grid.position(n)[1] as f32 - height).abs() + LEDGE_COST, Some(JUMPED)));
         }
         for &(a, b, i) in &joins {
             for (near, far) in [(a, b), (b, a)] {
@@ -236,6 +316,22 @@ mod tests {
     /// The middle of a cell at a height.
     fn spot(east: i32, north: i32, y: f64) -> Pos {
         [(f64::from(east) + 0.5) * CELL, y, (f64::from(north) + 0.5) * CELL]
+    }
+
+    #[test]
+    fn a_drop_past_a_ledge_s_lip_is_jumped_down_and_not_up() {
+        // A terrace at 5 m and a yard 2.8 m below it, the terrace's lip (two cells nobody stands on) between.
+        let mut cells = room(0, 0, 10, 6, 5.0);
+        cells.extend(room(12, 0, 10, 6, 2.2));
+        let mut grid = Grid::of(cells);
+        for north in 0..6 {
+            grid.block(10, north, 5.0);
+            grid.block(11, north, 5.0);
+        }
+        let (up, down) = (spot(2, 3, 5.0), spot(18, 3, 2.2));
+        let way = route(&grid, up, down, &[], &[]).unwrap();
+        assert!(way.short < 0.1 && way.legs.iter().filter(|l| matches!(l, Leg::Jump(_))).count() == 1, "one jump down: {way:?}");
+        assert!(route(&grid, down, up, &[], &[]).unwrap().short > 4.0, "and no way back up it");
     }
 
     #[test]
@@ -315,6 +411,83 @@ mod tests {
         let mut deep = room(0, 0, 4, 20, 30.0);
         deep.extend(room(0, 27, 4, 20, 20.0));
         assert!(route(&Grid::of(deep), from, spot(1, 45, 20.0), &[], &[]).unwrap().short > 7.0);
+    }
+
+    #[test]
+    fn a_ledge_is_jumped_up_and_down_where_no_walk_leads_round() {
+        // A yard at 10 m and a terrace at 11.7 m right beside it (a ledge too high to step up).
+        let mut cells = room(0, 0, 20, 8, 10.0);
+        cells.extend(room(20, 0, 20, 8, 11.7));
+        let grid = Grid::of(cells.clone());
+        let (below, above) = (spot(2, 4, 10.0), spot(38, 4, 11.7));
+        let up = route(&grid, below, above, &[], &[]).unwrap();
+        assert!(up.short < 0.1, "up the ledge");
+        let jumps: Vec<&Leg> = up.legs.iter().filter(|l| matches!(l, Leg::Jump(_))).collect();
+        assert_eq!(jumps.len(), 1);
+        assert!(matches!(jumps[0], Leg::Jump(p) if (p[1] - 11.7).abs() < 0.01 && (p[0] - spot(21, 4, 11.7)[0]).abs() < 0.01), "it lands a cell in from the edge");
+        let down = route(&grid, above, below, &[], &[]).unwrap();
+        assert!(down.short < 0.1 && down.legs.iter().filter(|l| matches!(l, Leg::Jump(_))).count() == 1, "and down it");
+        // A ramp not far round is walked instead.
+        let mut ramped = cells;
+        for i in 0..8 {
+            ramped.extend(room(19, 8 + i, 2, 1, 10.0 + 0.24 * (i + 1) as f32));
+        }
+        ramped.extend(room(0, 8, 19, 8, 10.0));
+        ramped.extend(room(21, 8, 19, 8, 11.7));
+        let round = route(&Grid::of(ramped), spot(2, 4, 10.0), spot(38, 12, 11.7), &[], &[]).unwrap();
+        assert!(round.short < 0.1);
+        // A wall 4 m high is no ledge.
+        let mut high = room(0, 0, 20, 8, 10.0);
+        high.extend(room(20, 0, 20, 8, 14.0));
+        assert!(route(&Grid::of(high), below, spot(38, 4, 14.0), &[], &[]).unwrap().short > 5.0);
+    }
+
+    #[test]
+    fn what_lies_low_across_a_floor_is_jumped() {
+        // A terrace 8 cells wide running east, a band of rubble 4 cells (2 m) thick right across it.
+        let mut cells = room(0, 0, 20, 8, 15.0);
+        cells.extend(room(24, 0, 20, 8, 15.0));
+        let mut walled = Grid::of(cells.clone());
+        let mut grid = Grid::of(cells);
+        for east in 20..24 {
+            for north in 0..8 {
+                grid.hurdle(east, north, 15.0);
+                walled.block(east, north, 15.0);
+            }
+        }
+        let (from, to) = (spot(2, 4, 15.0), spot(40, 4, 15.0));
+        let way = route(&grid, from, to, &[], &[]).unwrap();
+        assert!(way.short < 0.1, "over the rubble");
+        assert_eq!(way.legs.iter().filter(|l| matches!(l, Leg::Jump(_))).count(), 1);
+        assert!(route(&walled, from, to, &[], &[]).unwrap().short > 7.0, "a wall of the same width stops the way");
+    }
+
+    #[test]
+    fn a_danger_is_given_a_berth_where_another_way_is_not_much_longer() {
+        // A field 200 cells (100 m) square; the straight way from south to north passes a danger at its middle.
+        let grid = Grid::of(room(0, 0, 200, 200, 0.0));
+        let (from, to, danger) = (spot(100, 2, 0.0), spot(100, 197, 0.0), spot(100, 100, 0.0));
+        let nearest = |way: &Route| way.legs.iter().map(|l| if let Leg::Walk(p) = l { distance(*p, danger) } else { f64::MAX }).fold(f64::MAX, f64::min);
+        let straight = route(&grid, from, to, &[], &[]).unwrap();
+        assert!(straight.short < 0.1 && nearest(&straight) < 2.0);
+        let round = route_wary(&grid, from, to, &[], &[], &[danger]).unwrap();
+        assert!(round.short < 0.1 && nearest(&round) > DANGER_BERTH - 1.0, "round it: {}", nearest(&round));
+        // A corridor 10 cells wide leaves no way round: the danger is passed.
+        let corridor = Grid::of(room(95, 0, 10, 200, 0.0));
+        let past = route_wary(&corridor, from, to, &[], &[], &[danger]).unwrap();
+        assert!(past.short < 0.1 && nearest(&past) < 3.0);
+        // A danger by the target is walked up to.
+        let hunted = route_wary(&grid, from, to, &[], &[], &[spot(100, 190, 0.0)]).unwrap();
+        assert!(hunted.short < 0.1);
+        // A walker within a shut spot's keep-off gets away from it, and round it.
+        let beside = spot(108, 100, 0.0);
+        let round = route(&grid, beside, to, &[], &[spot(110, 100, 0.0)]).unwrap();
+        assert!(round.short < 0.1 && !round.legs.is_empty(), "away from the spot and on: {round:?}");
+        // A walker already within a danger's berth goes no nearer it on its way.
+        let inside = spot(100, 60, 0.0);
+        let away = route_wary(&grid, inside, to, &[], &[], &[danger]).unwrap();
+        let start = distance(inside, danger);
+        assert!(away.short < 0.1 && nearest(&away) > start - 2.0, "no deeper in: {} against {start}", nearest(&away));
     }
 
     #[test]

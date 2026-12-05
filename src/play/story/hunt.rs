@@ -3,13 +3,12 @@
 //! Act 2 is meant for a party of level 5; the walkthrough's main line alone leaves it far below. So, before leaving a
 //! region, the party hunts: the characters around the host (`IterateCharactersAround`, a wide circle) that the host
 //! sees as enemies, alive, a few levels above the host at most, and in a group (those within a few metres of each
-//! other) the party outweighs: a side's weight is its hit points times its levels, both summed (how long it stands
-//! times how hard it strikes), so a few strong enemies with little life left to them (the story's easiest difficulty
-//! gives enemies less) are fair prey, and worth the most experience. Enemies in dens below ground (the Underdark, the
-//! Zhentarim's hideout ...) are left alone: no walk leads there, and stronger ones wait there. The party walks to the
-//! nearest and attacks it; the fight is the combat's. A group the party fell to is remembered as too strong (across
-//! loads) and not sought again, and so is prey the party cannot get nearer to for a few minutes (down a well, behind a
-//! locked door). With no such prey left, the hunt is over.
+//! other) the party can be expected to beat ([`beatable`]: how many rounds the party needs to strike the group down,
+//! and how much the group strikes back meanwhile, against the life the party has). Enemies in dens below ground (the
+//! Underdark, the Zhentarim's hideout ...) are left alone: no walk leads there, and stronger ones wait there. The
+//! party walks to the nearest and attacks it; the fight is the combat's. A group the party fell to is remembered as
+//! too strong (across loads) and not sought again, and prey the map shows no way to, or the walk finds none to, is
+//! left at once (down a well, behind a locked door). With no such prey left, the hunt is over.
 
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -28,33 +27,68 @@ static LOG: Logger = Logger::new("bg3bot.hunt");
 const SURVEY_RADIUS: f64 = 1500.0;
 /// How long the party may fail to get nearer its prey before the prey is taken as out of reach.
 const NO_NEARER: Duration = Duration::from_secs(90);
+/// How far the host may have moved since the enemies around were looked at before they are looked at again.
+const SURVEY_MOVED: f64 = 150.0;
 /// How often the enemies around are looked at again.
 const SURVEY_EVERY: Duration = Duration::from_secs(120);
 /// How close enemies are to count as one group (an encounter's members stand within about this of each other).
 const GROUP: f64 = 20.0;
+/// How far above or below each other enemies may stand and still be one group (a floor above is another room).
+const GROUP_HEIGHT: f64 = 4.5;
 /// How near the prey the host attacks it (from farther, it walks on).
 const STRIKE: f64 = 14.0;
 /// How far from its prey the map's way may end: farther, no walk leads to the prey.
 const WALK_SHORT: f64 = 25.0;
 /// How many enemies are looked up on the map in one step (each a search of the level's ground).
 const LOOKUPS: usize = 6;
-/// How many times the party's weight a group's may be: the story's easiest difficulty gives the party more than its
-/// numbers tell (twice the hit points), but each of its members has one action a turn (a pack of four gnolls two
-/// levels above the party, three quarters of its weight, fell without a party member going down; a pack of eight
-/// weighing three times the party, and still one and a half times it a level later, killed the host in a few
-/// rounds), and a group the party falls to is not sought again.
-const ODDS: f64 = 0.9;
+/// What a party member strikes for in a round, for each of its levels (a party of four of level 3 was seen to strike
+/// for some 33 hit points a round: a barbarian's two blows, a fighter's one, a guiding bolt and a fire bolt, at the
+/// rate they land).
+const STRIKES: f64 = 2.75;
+/// The least one enemy costs the party to strike down, in hit points (a blow that fells a weak one is spent whole).
+const LEAST_BLOW: f64 = 7.0;
+/// What an enemy strikes for in a round, at the rate its blows land: so much, so much more for each of its levels,
+/// and so much for each of its hit points (the big ones hit hardest, whatever their level says).
+const STRIKES_BACK: (f64, f64, f64) = (1.8, 1.0, 0.05);
+/// The share of a group's blows that land before it is struck down (the weakest fall first: its numbers thin fast).
+const STANDING: f64 = 0.55;
+/// The share of its hit points the party may be expected to lose in a fight it takes on (the dice may go against it,
+/// and some enemies do more than strike: a ghoul's claws paralyse).
+const AT_STAKE: f64 = 0.6;
+/// How much more of its hit points a party with no safer prey left puts at stake before it gives the hunt up (a
+/// fight it may lose is taken back by a save; a party that goes on too weak loses every fight after).
+const BOLD: f64 = 1.5;
+/// How near its prey the host waits for the party members behind it.
+const GATHER: f64 = 40.0;
+/// How near the host a party member is when the party is together.
+const TOGETHER: f64 = 14.0;
+/// How long the host waits for the party to gather before it goes on without whoever is not there.
+const GATHER_TIME: Duration = Duration::from_secs(20);
+/// How many waypoints of the region the hunt travels to, looking for a walk to its prey.
+const TRAVELS: u32 = 3;
+/// How many times the host casts at a prey no walk leads to before the prey is left.
+const SHOTS: u32 = 3;
+/// How many times the walk to a prey may find no way on before the prey is left.
+const NO_WAY: u32 = 3;
 /// How many levels above the host an enemy may be (higher, its blows fell a party member each).
 const LEVELS_ABOVE: i64 = 3;
 /// Cantrips that strike from afar, best first.
 const RANGED: [&str; 3] = ["Projectile_FireBolt", "Projectile_RayOfFrost", "Target_SacredFlame"];
-/// Names of enemies never hunted: out of reach of a walk or in a den full of stronger ones (the Underdark, the
-/// Zhentarim's hideout, the spiders' depths under the blighted village, the hag's lair), or people of the story whose
-/// deaths change it (the Emerald Grove's druids and tieflings, the goblin camp, whose every goblin would rise at the
-/// first blow, the cast that travels the whole story: githyanki patrols, Raphael ...), or, in the shadow-cursed lands,
-/// those of the town under the curse's blight, of Moonrise Towers (the story's to fight, in its time), of the temple
-/// under the town and of the colony under the towers.
-const OUT_OF_REACH: [&str; 11] = ["S_UND_", "S_PLA_ZhentDungeon_", "S_FOR_Bottomless_", "S_HAG_Hag_", "S_DEN_", "S_GLO_", "S_GOB_", "S_TWN_", "S_MOO_", "S_SHA_", "S_COL_"];
+/// Names of enemies never hunted: in dens no walk leads to and full of stronger ones (the Underdark, the Zhentarim's
+/// hideout, the spiders' depths under the blighted village), or people of the story whose deaths change it (the
+/// goblin camp, whose every goblin would rise at the first blow, the cast that travels the whole story: githyanki
+/// patrols, Raphael ...), or, in the shadow-cursed lands, those of the town under the curse's blight, of Moonrise
+/// Towers (the story's to fight, in its time), of the temple under the town and of the colony under the towers.
+/// (Whoever else the host sees as an enemy is one: the grove's druids are, once they have turned on the party.)
+const OUT_OF_REACH: [&str; 9] = ["S_UND_", "S_PLA_ZhentDungeon_", "S_FOR_Bottomless_", "S_GLO_", "S_GOB_", "S_TWN_", "S_MOO_", "S_SHA_", "S_COL_"];
+
+/// Those of the places out of reach that are prey all the same: the temple's own dead, who stand in its halls and
+/// have no part in its story (the justiciars of the Gauntlet of Shar's library and of its first hall), and the
+/// goblin camp, once the party is beyond what its story could change (it came back to the wilderness from the
+/// lands beyond for the experience it passed by: the hunt weighs the camp's groups as it does any), and the
+/// cursed town's shadows, which the pixie's ward lets the party walk among (the town's masters are weighed as too
+/// strong, or remembered so).
+const IN_REACH: [&str; 4] = ["S_SHA_SilentLibrary_", "S_SHA_TadpoledSkeletons_", "S_GOB_", "S_TWN_"];
 
 /// The hunt's knowledge.
 #[derive(Debug, Clone, Default)]
@@ -65,6 +99,10 @@ pub struct Hunt {
     surveyed: Option<Instant>,
     /// the level they were looked at in
     surveyed_in: Option<String>,
+    /// where the host stood when they were looked at
+    surveyed_at: Option<Pos>,
+    /// how many waypoints the hunt travelled to for prey no walk led to (since it last found prey a walk leads to)
+    travels: u32,
     /// enemies the party fell to, and those with them (kept across loads and runs)
     pub too_strong: BTreeSet<String>,
     /// enemies the party could not get nearer to (for this run: another way may reach them later)
@@ -73,6 +111,12 @@ pub struct Hunt {
     prey: Option<String>,
     /// the nearest the party got to its prey, and when
     nearest: Option<(f64, Instant)>,
+    /// how many times the walk to the prey found no way on
+    no_way: u32,
+    /// since when the host waits near its prey for the party members behind it
+    gathering: Option<Instant>,
+    /// how many times the host cast at its prey from afar without a fight starting
+    shots: u32,
 }
 
 impl Hunt {
@@ -85,8 +129,8 @@ impl Hunt {
     pub fn fell(&mut self) {
         let Some(prey) = self.prey.take() else { return };
         let at = self.sightings.iter().find(|s| s.name == prey).and_then(|s| s.at);
-        for s in &self.sightings {
-            if s.name == prey || at.zip(s.at).is_some_and(|(a, b)| flat_distance(a, b) < GROUP) {
+        for s in self.sightings.iter().filter(|s| s.enemy && !s.dead) {
+            if s.name == prey || at.zip(s.at).is_some_and(|(a, b)| together(a, b)) {
                 log_info!(LOG, "{} is too strong for the party", s.name);
                 self.too_strong.insert(s.name.clone());
             }
@@ -94,25 +138,29 @@ impl Hunt {
         self.surveyed = None;
     }
 
-    /// The prey to hunt: the nearest enemy the party can take on, with its group (`power` is the party's weight: its
-    /// hit points times its levels, both summed).
-    fn choose(&self, from: Pos, host_level: i64, power: f64, dead: &BTreeSet<String>) -> Option<Sighting> {
-        let alive: Vec<&Sighting> =
-            self.sightings.iter().filter(|s| s.enemy && !s.dead && s.at.is_some() && !dead.contains(guid(&s.name)) && !OUT_OF_REACH.iter().any(|p| s.name.starts_with(p))).collect();
+    /// The prey to hunt: the nearest enemy the party can take on, with its group (`party`: the party's levels and its
+    /// hit points, both summed).
+    fn choose(&self, from: Pos, host_level: i64, party: (i64, i64), dead: &BTreeSet<String>) -> Option<Sighting> {
+        self.choose_staking(from, host_level, party, dead, 1.0)
+    }
+
+    /// [`Hunt::choose`], with `bold` times the usual share of the party's hit points at stake.
+    fn choose_staking(&self, from: Pos, host_level: i64, party: (i64, i64), dead: &BTreeSet<String>, bold: f64) -> Option<Sighting> {
+        let out_of_reach = |name: &str| OUT_OF_REACH.iter().any(|p| name.starts_with(p)) && !IN_REACH.iter().any(|p| name.starts_with(p));
+        let alive: Vec<&Sighting> = self.sightings.iter().filter(|s| s.enemy && !s.dead && s.at.is_some() && !dead.contains(guid(&s.name)) && !out_of_reach(&s.name)).collect();
         let mut best: Option<(f64, &Sighting)> = None;
         for s in &alive {
             let Some(at) = s.at else { continue };
             if self.too_strong.contains(&s.name) || self.unreachable.contains(&s.name) {
                 continue;
             }
-            let group: Vec<&&Sighting> = alive.iter().filter(|o| o.at.is_some_and(|p| flat_distance(p, at) < GROUP)).collect();
+            let group: Vec<&&Sighting> = alive.iter().filter(|o| o.at.is_some_and(|p| together(p, at))).collect();
             // (A group is fought as one: with a member too high, or one the party fell to, it is left whole.)
             if group.iter().any(|o| o.level > host_level + LEVELS_ABOVE || self.too_strong.contains(&o.name)) {
                 continue;
             }
-            // A group's weight: how long it stands (its hit points) times how hard it strikes (its levels).
-            let weight = group.iter().map(|o| o.hp.max(1) as f64).sum::<f64>() * group.iter().map(|o| o.level.max(1) as f64).sum::<f64>();
-            if weight > power * ODDS {
+            let foes: Vec<(i64, i64)> = group.iter().map(|o| (o.level, o.hp)).collect();
+            if !beatable_staking(party, &foes, bold) {
                 continue;
             }
             let d = flat_distance(from, at);
@@ -124,15 +172,43 @@ impl Hunt {
     }
 }
 
+/// Whether two enemies standing at `a` and `b` are of one group (one fight): near each other, on one floor.
+fn together(a: Pos, b: Pos) -> bool {
+    flat_distance(a, b) < GROUP && (a[1] - b[1]).abs() < GROUP_HEIGHT
+}
+
+/// Whether a party of these levels and hit points (both summed) can be expected to beat a group of enemies (each
+/// one's level and hit points): the rounds the party needs to strike the group down (what each enemy costs to fell,
+/// against what the party strikes for in a round), what the group strikes for meanwhile (less and less as its
+/// members fall), and whether the party has the life to take that with some to spare.
+pub fn beatable(party: (i64, i64), foes: &[(i64, i64)]) -> bool {
+    beatable_staking(party, foes, 1.0)
+}
+
+/// [`beatable`], with `bold` times the usual share of the party's hit points at stake.
+fn beatable_staking(party: (i64, i64), foes: &[(i64, i64)], bold: f64) -> bool {
+    let (levels, hp) = (party.0.max(1) as f64, party.1.max(1) as f64);
+    let rounds = foes.iter().map(|&(_, hp)| (hp as f64).max(LEAST_BLOW)).sum::<f64>() / (STRIKES * levels);
+    let blows: f64 = foes.iter().map(|&(level, hp)| STRIKES_BACK.0 + STRIKES_BACK.1 * level.max(1) as f64 + STRIKES_BACK.2 * hp.max(0) as f64).sum();
+    rounds * blows * STANDING <= hp * AT_STAKE * bold
+}
+
 /// Hunts: walks to the prey and attacks it; None when there is no prey the party can take on.
 pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>, BridgeError> {
     let Some(from) = player.bridge.position(who)? else { return Ok(Some(Step::Waited("the host is nowhere".into()))) };
     // (Looked at afresh in a new level: what was seen in the last one is not here.)
     let level = player.state.level.clone();
-    if player.story.hunt.surveyed.is_none_or(|t| t.elapsed() > SURVEY_EVERY) || player.story.hunt.surveyed_in != level {
+    // (And afresh a long way from where the last look was taken: a door may lead to halls far off on the same map.)
+    let moved = player.story.hunt.surveyed_at.is_none_or(|at| flat_distance(at, from) > SURVEY_MOVED);
+    if player.story.hunt.surveyed.is_none_or(|t| t.elapsed() > SURVEY_EVERY) || player.story.hunt.surveyed_in != level || moved {
         let around = player.bridge.characters_around(who, SURVEY_RADIUS)?;
         player.story.hunt.sightings = player.bridge.survey(who, &around)?;
         player.story.hunt.surveyed = Some(Instant::now());
+        // (From another place, what no walk led to may be within one.)
+        if moved {
+            player.story.hunt.unreachable.clear();
+        }
+        player.story.hunt.surveyed_at = Some(from);
         player.story.hunt.surveyed_in = level;
         player.story.hunt.prey = None;
     }
@@ -142,10 +218,12 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         party_levels += player.bridge.level(&m)?.unwrap_or(1);
         party_hp += player.bridge.max_hitpoints(&m)?.unwrap_or(1);
     }
-    let power = (party_levels * party_hp) as f64;
+    let party = (party_levels, party_hp);
     let mut lookups = 0;
     let prey = loop {
-        let Some(prey) = player.story.hunt.choose(from, host_level, power, &player.state.dead) else {
+        // (Nothing safe left: a harder fight, before the hunt is given up.)
+        let safe = player.story.hunt.choose(from, host_level, party, &player.state.dead);
+        let Some(prey) = safe.or_else(|| player.story.hunt.choose_staking(from, host_level, party, &player.state.dead, BOLD)) else {
             player.story.hunt.prey = None;
             return Ok(None);
         };
@@ -159,6 +237,14 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             None => None,
         };
         if short.is_some_and(|s| s > WALK_SHORT) {
+            // (From another waypoint of the region a walk may lead there: the party stands where the map has no
+            // way out, down a ledge it jumped. A few are tried before the prey is left.)
+            if player.story.hunt.travels < TRAVELS && super::waypoint::start(player, &prey.name) {
+                player.story.hunt.travels += 1;
+                player.story.hunt.unreachable.clear();
+                log_info!(LOG, "{name}: no walk leads to {} from here: by the map to another waypoint of the region", prey.name);
+                return Ok(Some(Step::Acted("fast travel".into())));
+            }
             log_info!(LOG, "{name}: no walk leads to {} (the map's way ends {:.0} m short): leaving it", prey.name, short.unwrap_or_default());
             player.story.hunt.unreachable.insert(prey.name.clone());
             lookups += 1;
@@ -168,8 +254,12 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             continue;
         }
         log_info!(LOG, "{name}: hunting {} (level {})", prey.name, prey.level);
+        player.story.hunt.travels = 0;
         player.story.hunt.prey = Some(prey.name.clone());
         player.story.hunt.nearest = None;
+        player.story.hunt.no_way = 0;
+        player.story.hunt.gathering = None;
+        player.story.hunt.shots = 0;
         break prey;
     };
     let d = player.bridge.distance(who, &prey.name)?.unwrap_or(f64::MAX);
@@ -184,13 +274,50 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         }
         _ => player.story.hunt.nearest = Some((d, Instant::now())),
     }
+    if d <= GATHER && !player.state.in_combat() {
+        // The party goes into a fight together: near the prey the host waits for whoever fell behind (a jump the
+        // others took their time over), and brings them up, before it walks on into the enemy's sight.
+        let behind = travel::strays(player, who, TOGETHER)?;
+        if behind.is_empty() {
+            player.story.hunt.gathering = None;
+        } else if player.story.hunt.gathering.get_or_insert_with(Instant::now).elapsed() < GATHER_TIME {
+            for member in &behind {
+                travel::join(player, member, who)?;
+            }
+            return Ok(Some(Step::Waited(format!("the party gathers before the fight ({} behind)", behind.len()))));
+        }
+    }
     if d > STRIKE {
-        travel::hop(player, who, &prey.name, name)?;
+        if travel::hop(player, who, &prey.name, name)? {
+            player.story.hunt.no_way = 0;
+        } else if !player.state.in_combat() {
+            // No way on: the prey is left, not stood before (a wall the map knows, a door no one opens).
+            player.story.hunt.no_way += 1;
+            if player.story.hunt.no_way >= NO_WAY {
+                log_info!(LOG, "{name}: no way leads on to {} ({d:.0} m off): leaving it and those with it", prey.name);
+                let hunt = &mut player.story.hunt;
+                let with: Vec<String> = hunt.sightings.iter().filter(|s| s.name == prey.name || prey.at.zip(s.at).is_some_and(|(a, b)| together(a, b))).map(|s| s.name.clone()).collect();
+                hunt.unreachable.extend(with);
+                hunt.prey = None;
+                player.travel.forget_ways();
+                return Ok(Some(Step::Acted("left prey no way leads to".into())));
+            }
+        }
     } else if travel::reachable(player, who, &prey.name)? {
         log_info!(LOG, "{name}: attacking {}", prey.name);
         player.bridge.attack(who, &prey.name)?;
     } else if let Some(spell) = RANGED.iter().copied().find(|s| player.bridge.has_spell(who, s).unwrap_or(false)) {
-        // No walk leads up to it: struck from here (the fight that starts brings it, or the party, nearer).
+        // No walk leads up to it: struck from here (the fight that starts brings it, or the party, nearer). A
+        // few casts that start no fight did not reach it (a floor between, a wall): it is left, and those with it.
+        player.story.hunt.shots += 1;
+        if player.story.hunt.shots > SHOTS {
+            log_info!(LOG, "{name}: {} is out of the party's reach here (no walk leads to it, no spell strikes it): leaving it and those with it", prey.name);
+            let hunt = &mut player.story.hunt;
+            let with: Vec<String> = hunt.sightings.iter().filter(|s| s.name == prey.name || prey.at.zip(s.at).is_some_and(|(a, b)| together(a, b))).map(|s| s.name.clone()).collect();
+            hunt.unreachable.extend(with);
+            hunt.prey = None;
+            return Ok(Some(Step::Acted("left prey out of reach".into())));
+        }
         log_info!(LOG, "{name}: casting {spell} at {}", prey.name);
         player.bridge.use_spell(who, spell, &prey.name)?;
     } else {
@@ -209,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn the_nearest_group_the_party_outweighs_is_hunted() {
+    fn the_nearest_group_the_party_can_beat_is_hunted() {
         let mut h = Hunt {
             sightings: vec![
                 enemy("S_Gnoll_1", 4, 15, 50.0),
@@ -218,23 +345,43 @@ mod tests {
                 enemy("S_Devourer_1", 1, 8, 300.0),
                 enemy("S_Devourer_2", 1, 8, 302.0),
                 enemy("S_UND_Boar", 1, 5, 10.0),
-                enemy("S_DEN_DruidGuard", 1, 5, 11.0),
+                enemy("S_GOB_Guard", 1, 5, 11.0),
                 enemy("S_Ogre", 6, 10, 20.0),
             ],
             ..Default::default()
         };
         let dead = BTreeSet::new();
-        // (The weights below are the party's as the odds count them.) A party weighing 800: the gnolls (30 hit points, 8 levels: 240) are
-        // fair prey though two levels above; the Underdark is out of reach, the ogre too high.
-        assert_eq!(h.choose([0.0; 3], 2, 800.0 / ODDS, &dead).map(|s| s.name), Some("S_Gnoll_1".into()));
-        // A weaker party leaves the gnolls for the bugbear (60).
-        assert_eq!(h.choose([0.0; 3], 2, 200.0 / ODDS, &dead).map(|s| s.name), Some("S_Bugbear".into()));
+        // A party of two of level 2 (40 hit points): the gnolls are fair prey though two levels above; the Underdark
+        // and the goblin camp are out of reach, the ogre too high.
+        assert_eq!(h.choose([0.0; 3], 2, (4, 40), &dead).map(|s| s.name), Some("S_Gnoll_1".into()));
+        // Two of level 1 with 30 hit points between them leave the gnolls for the bugbear.
+        assert_eq!(h.choose([0.0; 3], 1, (2, 30), &dead).map(|s| s.name), Some("S_Bugbear".into()));
         h.prey = Some("S_Bugbear".into());
         h.fell();
-        assert_eq!(h.choose([0.0; 3], 2, 200.0 / ODDS, &dead).map(|s| s.name), Some("S_Devourer_1".into()));
-        assert_eq!(h.choose([0.0; 3], 2, 20.0 / ODDS, &dead), None, "a party of that little weight takes on no pair (32)");
-        let swarm = Hunt { sightings: (0..10).map(|i| enemy(&format!("S_Gremishka_{i}"), 1, 5, 50.0 + i as f64)).collect(), ..Default::default() };
-        assert!(swarm.choose([0.0; 3], 3, 400.0 / ODDS, &dead).is_none(), "ten of them weigh 500: numbers count twice");
-        assert!(swarm.choose([0.0; 3], 3, 600.0 / ODDS, &dead).is_some());
+        assert_eq!(h.choose([0.0; 3], 1, (2, 30), &dead).map(|s| s.name), Some("S_Devourer_1".into()));
+        assert_eq!(h.choose([0.0; 3], 1, (1, 6), &dead), None, "one of that little life takes on no pair");
+    }
+
+    #[test]
+    fn a_fight_is_weighed_by_its_rounds_and_its_blows() {
+        // The party as it stood before the Mountain Pass: four of level 3, 213 hit points between them.
+        let party = (12, 213);
+        // The gnoll pack on the road (a flind of 59 hit points, five gnolls, two hyenas): some four rounds.
+        let gnolls = [(5, 59), (4, 14), (4, 12), (4, 14), (4, 15), (4, 8), (1, 8), (1, 8)];
+        assert!(beatable(party, &gnolls));
+        // The undead at the pass's foot (a ghast, four ghouls, two giant skeletons) felled that party every time.
+        let undead = [(6, 37), (3, 22), (3, 22), (3, 22), (3, 22), (6, 49), (6, 49)];
+        assert!(!beatable(party, &undead));
+        // The crèche's two guards at the monastery's door are fair prey; five hook horrors are not.
+        assert!(beatable(party, &[(5, 22), (5, 28)]));
+        assert!(!beatable(party, &[(4, 52), (4, 52), (4, 52), (4, 52), (5, 22)]));
+        // A party two levels on takes the undead on.
+        assert!(beatable((20, 330), &undead));
+        // The monastery's twelve drunk kobolds are a fight for a party with nothing safer left.
+        let kobolds: Vec<(i64, i64)> = (0..12).map(|_| (5, 8)).collect();
+        assert!(!beatable(party, &kobolds) && beatable_staking(party, &kobolds, BOLD) && !beatable_staking(party, &undead, BOLD));
+        // A swarm costs a blow each, however weak its members.
+        let swarm: Vec<(i64, i64)> = (0..20).map(|_| (1, 2)).collect();
+        assert!(!beatable((4, 40), &swarm) && beatable(party, &swarm[..8]));
     }
 }

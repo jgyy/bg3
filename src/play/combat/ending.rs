@@ -98,6 +98,8 @@ pub(super) fn finish(player: &mut Player, who: &str, t: &mut Turn, why: &'static
             }
             return Ok((Some(Step::Waited("the turn's end: selecting the member".into())), false));
         }
+        // (Ended by the story's call instead: the fight would wait on a turn nobody can end.)
+        player.bridge.call("EndTurn", &[json!(who)])?;
         return Ok((Some(ended(player, who, why, " (the game does not select it)")), true));
     }
     player.combat.ending = Some(who.to_string());

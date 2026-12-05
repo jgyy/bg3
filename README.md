@@ -37,23 +37,30 @@ screen, and do one thing:
   unanswered, the companion cannot move and the party can leave for nowhere);
 - fights (`combat/`): on each party member's turn what a player's turn holds and no more: one action (the story's
   need, a downed ally helped up, a spell that takes enemies out of the fight, else a strike at the enemy the party
-  focuses on, or at the one the walkthrough names as the fight's leader), one bonus action (healing word, rage,
+  focuses on: whoever was seen to raise the fallen first, then the one the walkthrough names as the fight's leader,
+  else the weakest in reach; walked right up to before a blow), one bonus action (healing word, rage,
   spiritual weapon, second wind, a berserker's frenzied strike), the metres the game allows (a dash when they do not
-  reach), then the turn is ended. The story's calls the bot acts through cost a character nothing in the engine's
+  reach), then the turn is ended (a member who is down has its turn ended too, once the others it shares the turn
+  with have ended theirs: the game waits for it like anybody's). The story's calls the bot acts through cost a character nothing in the engine's
   books, so the bot keeps a player's books itself (`combat/budget`): what each spell costs is read from the game's
   own data, and the spell slots, rages and once-a-rest abilities spent are kept in `memory.json` until the rest that
-  brings them back;
+  brings them back (a save loaded takes the books back to what they were when the game was saved);
 - the story (`story/`): the walkthrough's objectives in order (`walkthrough`: use the Nautiloid's helm, recruit
   Shadowheart, Lae'zel and Gale, drive off the goblin raid, gain experience, take the road to the Mountain Pass ...),
-  hunting the enemies the party outweighs for experience (`hunt`: hit points times levels, side against side), levels
+  hunting the enemies the party can be expected to beat, for experience (`hunt`: the rounds the party needs to
+  strike a group down against what the group strikes for meanwhile; a harder fight before the hunt is given up; the
+  party gathers before it walks into the enemy's sight), levels
   and rests (`upkeep`: short rest, then long rest in camp, leave camp; a long rest first when an objective leads
   into a hard fight and the party is worn), and walking (`travel`). Where the walkthrough names an outcome as
   beyond mending (a failed roll that turns a talk into a fight the party cannot win), the bot loads the last save
-  and tries again, as a player does, and gives the objective up after ten tries.
+  and tries again, as a player does, and gives the objective up after ten tries. A party member who falls for good is raised with a scroll of revivify
+  when a living member carries one (read from beside the body), else by Withers for gold, else an older save is
+  loaded; a save that opens in a fight already lost is skipped for the one before it.
 
 **Walking is a player's walking.** The engine walks a character up to about 56 m; a farther order, or one to a spot
 it has no path to, moves the character there at once, so no order goes farther than a 20 m hop along ground known to
-be walkable. The bot never teleports anyone. The host walks on without a stop: the next hop is ordered as it nears
+be walkable. The bot never teleports anyone, and whatever is done at arm's length (a talk, in camp too, a lever, a chest, a
+body to loot, a fallen friend to help up, a blow) is walked right up to first. The host walks on without a stop: the next hop is ordered as it nears
 the end of the one under way, and the party is seen to (rests, loot, stragglers) every few seconds while it walks,
 with everything that takes asked of the game in one request. Between regions it travels as a player does, by the
 exits and, to a waypoint it has found, by the map.
@@ -63,8 +70,52 @@ level's walkability grid (`Ai/aigrid.data`: half-metre cells with their floor he
 over one another) and its objects (`Items/_merged.lsf`: doors and ladders among them). The way to a target is an A*
 search over the grid's cells; the host walks it hop by hop, opens a closed door on it, climbs a ladder where no walk
 joins two floors, and jumps where a void no wider than a jump parts the ground (a broken bridge: the grid tells a void
-from a wall). Where a level has no map the walking feels its way instead, by asking the engine which spots a
+from a wall), over what lies low across a floor (rubble: the grid marks it), and up or down a ledge too high to step
+where no walk leads round. The way keeps clear of the enemies the party fell to where another is not much longer. A
+platform is ridden as a player rides it (the Mountain Pass's cable car: its stuck lever pulled free, a try of
+strength for each party member with the cleric's guidance, then everybody aboard before the host pulls the lever on
+it; nobody is ordered anywhere while it moves). Where a level has no map the walking feels its way instead, by asking the engine which spots a
 character can stand on (in hops around dead ends, clear of chasms).
+
+The map also knows **where the story kills**: the level's triggers (`Triggers/_merged.lsf`) named `...DeathTrigger...`
+are boxes and flat shapes whose ground is taken off the grid, whose edges the way keeps off, and through which no jump
+goes (`src/map/zones.rs`). That is all the Gauntlet of Shar's Faith-Leap trial is: a hall whose floor is deadly but
+for the unseen path, and whose air is deadly to whoever jumps. By such a space only the map's way is walked, ground
+the engine's own walking shuns (flag `0x40`: a platform's rim) is crossed cell by cell (a walk ordered straight
+across it was led round it, over the deadly floor), and the host goes alone: those who follow take the engine's way.
+Secret doors and walls that stand shut, and the plates and pits that set off traps, are kept off too.
+
+A drop off a ledge is jumped down where the lower floor lies right past the ledge's lip (up to 3.2 m: the way into the
+orthon's lair), and a hunt whose prey no walk leads to from where the party stands tries the region's other waypoints
+before it leaves the prey. What is beyond the party for now is left until it is stronger (the orthon and his gem, below
+level 6): the walkthrough's objectives can wait on the party's level.
+
+**Foraging.** The chests, crates and packs a level is furnished with that nobody owns, that stand unlocked with
+something in them, are walked up to and emptied as a fallen enemy is: those near the host's way as it goes, and all
+within a long walk when the party is at a hunt (a party with nothing to eat rests by halves and loses the fights
+after). Bait is left alone (an ambush's chest), and so are plain barrels.
+
+**Trading.** When the party's packs hold less camp supplies than a whole night's rest takes (forty) and the purse
+allows, the host goes to the trader of the land it is in (the Harper quartermaster at Last Light, in the
+shadow-cursed lands), walks right up, opens the trade and buys supply packs as a player does: a double-click on the
+pack among the wares, Balance Offer, Barter. The wares' window names nothing, so the pack is known by its place
+(the wares lie in the order of the trader's pack) and checked by the price the offer comes to before the barter;
+whatever does not add up closes the window and leaves the trader for a while. With a night's supplies to spare,
+the party rests whole before a hunt.
+
+**Climbs and sockets.** Scenery a character climbs (a rock face, the rubble of a fallen floor) is in none of the
+files the map reads: the few the walkthrough needs are listed in `chart::CLIMBS`, foot and head, and the route
+takes them as it takes a ladder (the walk goes on to the other end and the game's own path takes the climb). An
+altar's sockets are filled standing at the altar: the game's window for it takes the gems by a drag, and what
+the drag ends in (the story told that the gems were set, the gems gone from the pack) is what the bot does.
+
+**Unseen.** Where watchers set back whom they see (the Soft-Step trial's shadows), whoever in the party can veil
+itself (pass without trace) goes, alone and hidden, with the game at its own pace: the game is asked which spots of
+the hall are lit, and the way keeps to the dark (a stretch of light with no way round is crossed in one step, when no
+watcher is near or looks). A potion of invisibility in the walker's pack is drunk first. What a trial needs is in the
+walkthrough as it is in the game: the key, the button of the hidden wall, the locked door, then the gem. A prize the
+story has not yet brought forth is never taken (the Self-Same trial's gem is there to take once the party's doubles
+have fallen).
 
 **The party follows by itself**, as a player's does: the engine walks the companions after the host and makes them
 jump where the host jumped, for as long as they are linked to the host's group. An order of the bot's own to a

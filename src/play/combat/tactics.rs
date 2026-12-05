@@ -33,6 +33,10 @@ const GUARDED_LOW: f64 = 0.6;
 const HEAL_RANGE: f64 = 18.0;
 /// How near the undead a cleric's turning reaches.
 pub const TURN_RANGE: f64 = 9.0;
+/// The status of an undead turned (it flees, and does nothing, until it is struck or the turning wears off).
+const TURNED: &str = "TURNED";
+/// How many undead make a pack a cleric walks up to, to turn it.
+pub const TURN_PACK: usize = 3;
 /// Below this share of their hit points, a party member with no healing coming drinks a potion.
 const DRINK: f64 = 0.3;
 /// How many hit points an enemy alone must have for a spiritual weapon to be worth its slot.
@@ -43,12 +47,26 @@ const SLEEP_MOST: i64 = 24;
 const SLEEP_LEAST: i64 = 8;
 /// How many enemies in reach make a crowd worth thinning with sleep.
 const SLEEP_CROWD: usize = 3;
+/// The most hit points an enemy has that one blow of the party's is sure to fell.
+const ONE_BLOW: i64 = 8;
 /// A cleric's blindness.
 const BLINDNESS: &str = "Target_Blindness";
 /// A cleric's command to halt (the one commanded loses its next turn).
 const HALT: &str = "Target_Command_Halt";
-/// How many hit points an enemy has at least to be worth blinding.
-const BLIND_WORTH: i64 = 60;
+/// How many hit points an enemy has at least to be worth blinding (a giant skeleton of 49 strikes twice a round).
+const BLIND_WORTH: i64 = 40;
+/// A cleric's bless: its two best strikers hit more often for the whole fight.
+pub const BLESS: &str = "Target_Bless";
+/// A cleric's spirit guardians (radiant), and the status of a cleric they surround.
+pub const GUARDIANS: &str = "Shout_SpiritGuardians_Radiant";
+/// The status of a cleric its spirit guardians surround.
+pub const GUARDED: &str = "SPIRIT_GUARDIANS_RADIANT_AURA";
+/// How far from the cleric its spirit guardians reach, in metres.
+pub const GUARDIANS_REACH: f64 = 3.0;
+/// How many enemies a fight has for the spirit guardians to be worth their slot.
+const GUARDIANS_CROWD: usize = 2;
+/// How many enemies make a fight long enough for a bless to be worth its slot and the action.
+const BLESS_CROWD: usize = 4;
 /// How far a downed ally may be to be helped up this turn or the next.
 const HELP_FAR: f64 = 18.0;
 /// How long a downed party member someone went to help is left to that helper (the help takes a moment to land).
@@ -58,6 +76,12 @@ const HELP_TIME: std::time::Duration = std::time::Duration::from_secs(10);
 const CASTERS: [&str; 2] = ["ad9af97d-75da-406a-ae13-7071c563f604", "3ed74f06-3c60-42dc-83f6-f034cb47c679"];
 /// Ranged cantrips, best first: cast by casters, and by anyone whose enemy is out of reach.
 const CANTRIPS: [&str; 4] = ["Projectile_FireBolt", "Target_SacredFlame", "Projectile_RayOfFrost", "Projectile_EldritchBlast"];
+/// A cleric's own cantrip: cast with its wisdom, where the fire bolt its blood gave it goes by an intelligence it
+/// has little of.
+const CLERIC_CANTRIP: &str = "Target_SacredFlame";
+/// A barbarian's reckless attack: a blow that lands far more often (and leaves the barbarian open until its next
+/// turn: with twice the life the story's easiest difficulty gives the party, a trade worth making every time).
+pub const RECKLESS: &str = "Target_RecklessAttack";
 /// Spells that strike from afar with a spell slot, best first, and how many slots of their level are kept back (a
 /// cleric keeps one for a healing word).
 const SLOT_SPELLS: [(&str, f64); 4] = [("Projectile_ScorchingRay", 0.0), ("Projectile_ChromaticOrb", 0.0), ("Projectile_MagicMissile", 0.0), ("Projectile_GuidingBolt", 1.0)];
@@ -76,7 +100,10 @@ const UNDEAD: [&str; 6] = ["Ghoul", "Ghast", "Skeleton", "Zombie", "Undead", "Wi
 /// Names of humanoids (held by a cleric's hold person).
 const HUMANOIDS: [&str; 9] = ["Gith", "Bandit", "Cultist", "Drow", "Duergar", "Zhent", "Human", "Goblin", "Orc"];
 /// Every spell and action the choices below may make: which of them a party member knows is asked once a turn.
-const SPELLS: [&str; 23] = [
+const SPELLS: [&str; 26] = [
+    RECKLESS,
+    BLESS,
+    GUARDIANS,
     "Target_HealingWord",
     "Shout_Rage_Frenzy",
     "Shout_Rage",
@@ -115,14 +142,15 @@ pub struct Foe {
     pub seen: bool,
     /// where it is
     pub at: Pos,
-    /// whether it sleeps (a blow would wake it)
+    /// whether it is out of the fight for now and a blow would bring it back (asleep, or an undead turned)
     pub asleep: bool,
 }
 
-/// The living enemies of `who` within sight.
+/// The living enemies of `who` within sight: those in a fight only, when any of them is in one.
 pub fn foes(player: &Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
     let around: Vec<String> = player.bridge.characters_around(who, SIGHT)?.into_iter().filter(|c| !same(c, who) && !player.state.dead.contains(guid(c))).collect();
     let mut out = Vec::new();
+    let mut fighting: Vec<String> = Vec::new();
     for chunk in around.chunks(30) {
         let mut asks = Vec::new();
         for c in chunk {
@@ -133,18 +161,35 @@ pub fn foes(player: &Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
             asks.push(json!({ "query": "GetHitpoints", "args": [c, null] }));
             asks.push(json!({ "query": "GetPosition", "args": [c, null, null, null] }));
             asks.push(json!({ "query": "HasActiveStatus", "args": [c, "SLEEP", null] }));
+            asks.push(json!({ "query": "HasActiveStatus", "args": [c, TURNED, null] }));
+            asks.push(json!({ "query": "IsInCombat", "args": [c, null] }));
         }
         let answers = player.bridge.batch(&asks)?;
         let arg = |k: usize, at: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.get("args")).and_then(|a| a.get(at));
         for (i, c) in chunk.iter().enumerate() {
-            let int = |k: usize, at: usize| arg(7 * i + k, at).and_then(Value::as_i64);
-            let num = |k: usize, at: usize| arg(7 * i + k, at).and_then(Value::as_f64);
+            let int = |k: usize, at: usize| arg(9 * i + k, at).and_then(Value::as_i64);
+            let num = |k: usize, at: usize| arg(9 * i + k, at).and_then(Value::as_f64);
             if int(0, 2) != Some(1) || int(1, 1) == Some(1) {
                 continue;
             }
             let (Some(x), Some(y), Some(z)) = (num(5, 1), num(5, 2), num(5, 3)) else { continue };
-            out.push(Foe { name: c.clone(), distance: num(2, 2).unwrap_or(f64::MAX), hp: int(4, 1).unwrap_or(i64::MAX), seen: int(3, 2) == Some(1), at: [x, y, z], asleep: int(6, 2) == Some(1) });
+            if int(8, 1) == Some(1) {
+                fighting.push(c.clone());
+            }
+            out.push(Foe {
+                name: c.clone(),
+                distance: num(2, 2).unwrap_or(f64::MAX),
+                hp: int(4, 1).unwrap_or(i64::MAX),
+                seen: int(3, 2) == Some(1),
+                at: [x, y, z],
+                asleep: int(6, 2) == Some(1) || int(7, 2) == Some(1),
+            });
         }
+    }
+    // (While enemies are in the fight, those who are not, a hall away or a floor below, are left alone: a turn spent
+    // running at them is a turn the fight's own enemies have free.)
+    if !fighting.is_empty() {
+        out.retain(|f| fighting.contains(&f.name));
     }
     Ok(out)
 }
@@ -181,7 +226,8 @@ pub fn target<'a>(foes: &'a [Foe], focus: &[&str], skip: &[String], reach: f64) 
         return Some(wanted);
     }
     let awake = open.iter().any(|e| !e.asleep);
-    let pool: Vec<&Foe> = open.into_iter().filter(|e| !awake || !e.asleep).collect();
+    // (One a single blow fells is struck all the same: it does not come back.)
+    let pool: Vec<&Foe> = open.into_iter().filter(|e| !awake || !e.asleep || e.hp <= ONE_BLOW).collect();
     let nearest = |seen: bool| pool.iter().filter(|e| e.seen || !seen).min_by(|a, b| a.distance.total_cmp(&b.distance)).copied();
     let weakest = pool.iter().filter(|e| e.seen && e.distance <= reach).min_by(|a, b| a.hp.cmp(&b.hp).then(a.distance.total_cmp(&b.distance))).copied();
     weakest.or_else(|| nearest(true)).or_else(|| nearest(false))
@@ -312,6 +358,27 @@ pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe]) -> Result
             return Ok(Some(("Shout_TurnUndead", who.to_string(), cost)));
         }
     }
+    // A cleric of the fifth level calls its spirit guardians against more than one enemy (once a fight): they wear
+    // down every enemy within three metres of it, turn after turn, and the cleric then keeps among the enemies
+    // (see `super`). They take its whole mind: no blessing beside them.
+    let guarded = (guid(who).to_string(), GUARDIANS.to_string());
+    if foes.len() >= GUARDIANS_CROWD && !player.combat.used.contains(&guarded) {
+        if let Some(cost) = can_cast(player, who, t, GUARDIANS, 0.0)? {
+            player.combat.used.insert(guarded.clone());
+            return Ok(Some((GUARDIANS, who.to_string(), cost)));
+        }
+    }
+    // Against a crowd, the party's strikers are blessed first (once a fight: its two targets are whoever leads
+    // the party and, by the caster's own hand, the fighter beside them, see `super::cast`).
+    let blessed = (guid(who).to_string(), BLESS.to_string());
+    if foes.len() >= BLESS_CROWD && !player.combat.used.contains(&blessed) && !player.combat.used.contains(&guarded) {
+        if let (Some(cost), Some(host)) = (can_cast(player, who, t, BLESS, 1.0)?, player.story.host().map(str::to_string)) {
+            if !same(&host, who) && !player.bridge.is("IsDead", &host)? {
+                player.combat.used.insert(blessed);
+                return Ok(Some((BLESS, host, cost)));
+            }
+        }
+    }
     let near: Vec<&Foe> = foes.iter().filter(|e| e.seen && e.distance <= SPELL_RANGE).collect();
     if near.len() >= SLEEP_CROWD {
         // A wizard's sleep takes an enemy of little life out of the fight for two rounds: worth a slot against a
@@ -370,7 +437,8 @@ pub fn ranged(player: &Player, who: &str, t: &Turn, cantrip: bool) -> Result<Opt
             }
         }
     }
-    for spell in CANTRIPS {
+    let cleric = same(who, story::walkthrough::SHADOWHEART);
+    for spell in cleric.then_some(CLERIC_CANTRIP).into_iter().chain(CANTRIPS) {
         if let Some(cost) = can_cast(player, who, t, spell, 0.0)? {
             return Ok(Some((spell, cost)));
         }
@@ -425,6 +493,13 @@ mod tests {
         assert_eq!(target(&foes, &[], &[], 9.0).map(|e| e.name.as_str()), Some("S_Goblin_2"));
         foes[1].asleep = true;
         assert_eq!(target(&foes, &[], &[], 9.0).map(|e| e.name.as_str()), Some("S_Goblin_1"), "all asleep: the weakest all the same");
+        // A turned ghoul with next to no life left is struck down while it flees; one with more is left to flee.
+        let mut undead = vec![foe("S_Ghoul_1", 5, 3.0, true), foe("S_Skeleton", 40, 5.0, true), foe("S_Ghoul_2", 20, 4.0, true)];
+        undead[0].asleep = true;
+        undead[2].asleep = true;
+        assert_eq!(target(&undead, &[], &[], 9.0).map(|e| e.name.as_str()), Some("S_Ghoul_1"));
+        undead[0].hp = 15;
+        assert_eq!(target(&undead, &[], &[], 9.0).map(|e| e.name.as_str()), Some("S_Skeleton"));
     }
 
     #[test]

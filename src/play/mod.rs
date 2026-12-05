@@ -12,6 +12,7 @@ pub mod memory;
 pub mod menus;
 pub mod state;
 pub mod story;
+pub mod trade;
 
 use std::time::{Duration, Instant};
 
@@ -41,6 +42,10 @@ pub enum Step {
 
 /// The most saves back the bot goes (beyond, it plays on from where it is).
 const MAX_FALLS: i64 = 5;
+/// How long after a save is asked for the game has it written, if it lives on.
+const SAVE_LANDS: Duration = Duration::from_secs(20);
+/// How many times the party may fall from the newest save before an older one is loaded.
+const SAME_SAVE_FALLS: i64 = 2;
 
 /// How long a dialog the events tell of may stay off the screen before it counts as over.
 const STALE_DIALOG: Duration = Duration::from_secs(15);
@@ -86,6 +91,8 @@ pub struct Player {
     pub chores: chores::Chores,
     /// what the walking remembers (the chasms)
     pub travel: story::travel::Travel,
+    /// what the trading remembers (the trade under way)
+    pub trade: trade::Trade,
     /// how often the party fell since the story last moved on (each fall loads an older save)
     pub falls: i64,
     /// when the bot last did something the game asks it to confirm (a journey to another region, a rest): a yes-or-no
@@ -95,6 +102,8 @@ pub struct Player {
     fighting: bool,
     /// how many stories (games loaded) the state had seen at the last step
     stories_seen: i64,
+    /// whether the bot has looked at the game's stories yet (what runs at its first look was not loaded by it)
+    looked: bool,
     /// whether a save is to be loaded (companions fell for good in a fight won without the gold to raise them)
     reload: bool,
     /// since when the host has been out of the fight the state believes in
@@ -105,6 +114,8 @@ pub struct Player {
     pub speed: f64,
     /// whether a cutscene or a conversation plays (the host runs the game at normal speed through those)
     pub cutscene: bool,
+    /// whether the story is at something that needs the game at its own pace (a walk past watchers)
+    pub careful: bool,
     /// since when the bot has done nothing but wait
     waiting_since: Option<Instant>,
     /// since when the events tell of a dialog that the screen does not show
@@ -134,6 +145,15 @@ pub struct Player {
     just_loaded: bool,
     /// when the quickload key was last pressed
     quickload: Option<Instant>,
+    /// what the party had spent when the game was last saved (a save loaded takes the party back to it)
+    saved_ledger: combat::budget::Ledger,
+    /// what the party had spent at the save before the last, and when the last was asked for: kept until the game
+    /// is seen to live on past the save (a game that dies as it saves comes back at the save before)
+    saved_before: Option<(Instant, combat::budget::Ledger)>,
+    /// when the game was last saved (the game hears no key for a moment while it saves)
+    pub saved_at: Option<Instant>,
+    /// whether the save last loaded opened in the middle of a fight
+    loaded_into_fight: bool,
 }
 
 impl Player {
@@ -154,16 +174,19 @@ impl Player {
             last_act: None,
             chores: chores::Chores::new(state_dir),
             travel: story::travel::Travel::default(),
+            trade: trade::Trade::default(),
             falls: 0,
             last_fall: None,
             asked: None,
             fighting: false,
             stories_seen: 0,
+            looked: false,
             reload: false,
             no_fight_since: None,
             new_game: false,
             speed: 1.0,
             cutscene: false,
+            careful: false,
             waiting_since: None,
             dialog_unshown: None,
             dialog_sought: None,
@@ -177,8 +200,14 @@ impl Player {
             bad_saves: 0,
             just_loaded: false,
             quickload: None,
+            saved_ledger: combat::budget::Ledger::default(),
+            saved_before: None,
+            saved_at: None,
+            loaded_into_fight: false,
         };
         if let Some((_, kept)) = &memory {
+            player.saved_ledger = kept.saved_spent.clone();
+            player.story.restore_given_up(&kept.given_up);
             player.travel.chasms = kept.chasms.clone();
             player.story.hunt.too_strong = kept.too_strong.clone();
             player.combat.ledger = kept.spent.clone();
@@ -192,19 +221,22 @@ impl Player {
     /// know is put in it, and a fight the host is no longer in is over.
     fn check_fight(&mut self) -> Result<(), BridgeError> {
         let Some(host) = self.story.host().map(str::to_string) else { return Ok(()) };
-        let fighting = match self.bridge.is("IsInCombat", &host) {
+        // (Anybody of the party: a host that is down is in no fight by the engine's word, while the others fight on.)
+        let fighters = match self.fighters(&host) {
             Ok(f) => f,
             // The story is paused (a game over, a loading screen): nothing to check against now.
             Err(e) if e.busy() || matches!(e, BridgeError::Unavailable(_)) => return Ok(()),
             Err(e) => return Err(e),
         };
+        let fighting = !fighters.is_empty();
+        let host = fighters.first().cloned().unwrap_or(host);
         if fighting && !self.state.in_combat() {
             if let Some(c) = self.bridge.query("CombatGetGuidFor", &[json!(host), serde_json::Value::Null])?.and_then(|a| a.get(1).and_then(|v| v.as_str()).map(str::to_string)) {
-                log_info!(LOG, "the host is in a fight the events did not tell of ({c})");
+                log_info!(LOG, "the party is in a fight the events did not tell of ({c})");
                 self.state.combats.insert(crate::bridge::osi::guid(&c).to_string());
             }
         } else if !fighting && self.state.in_combat() && self.no_fight_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(5) {
-            log_info!(LOG, "the host is in no fight: the fight is over");
+            log_info!(LOG, "nobody of the party is in a fight: the fight is over");
             self.state.combats.clear();
             self.state.turns.clear();
         }
@@ -214,10 +246,32 @@ impl Player {
         Ok(())
     }
 
-    /// Whether party members lie dead for good (the host among them) and the party has not the gold to raise them (200
-    /// each, with Withers).
+    /// The party members in a fight now (the host first, when it is in it), asked of the game in one go.
+    fn fighters(&self, host: &str) -> Result<Vec<String>, BridgeError> {
+        let members: Vec<String> = std::iter::once(host.to_string()).chain(story::COMPANIONS.iter().map(|c| c.to_string())).collect();
+        let mut asks = Vec::new();
+        for m in &members {
+            asks.push(json!({ "query": "IsInCombat", "args": [m, null] }));
+            asks.push(json!({ "query": "IsPartyMember", "args": [m, 0, null] }));
+        }
+        let answers = self.bridge.batch(&asks)?;
+        if answers.len() < asks.len() {
+            return Err(BridgeError::Unavailable("the story did not answer".into()));
+        }
+        let yes = |k: usize, at: usize| {
+            answers.get(k).filter(|a| a.get("ok").and_then(serde_json::Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}"))).and_then(serde_json::Value::as_i64) == Some(1)
+        };
+        Ok(members.iter().enumerate().filter(|(i, _)| yes(2 * i, 1) && (*i == 0 || yes(2 * i + 1, 2))).map(|(_, m)| m.clone()).collect())
+    }
+
+    /// Whether party members lie dead for good (the host among them) and the party has neither the scrolls of
+    /// revivify nor the gold to raise them (200 each, with Withers).
     fn unraisable(&self, host: &str) -> Result<bool, BridgeError> {
         let mut fallen = i64::from(self.bridge.is("IsDead", host)?);
+        if fallen > 0 && self.story.current().is_some_and(|o| o.alone) {
+            // (Fallen where only one may walk: nobody comes to raise it.)
+            return Ok(true);
+        }
         for c in story::COMPANIONS {
             if self.bridge.in_party(c)? && self.bridge.is("IsDead", c)? {
                 fallen += 1;
@@ -226,7 +280,15 @@ impl Player {
         if fallen == 0 {
             return Ok(false);
         }
+        // (A scroll of revivify in a living member's pack raises one.)
+        let scrolls = story::upkeep::revivify_scrolls(self, host)? as i64;
+        if scrolls >= fallen {
+            return Ok(false);
+        }
         let gold = self.bridge.query("PartyGetGold", &[json!(host), serde_json::Value::Null])?.and_then(|a| a.get(1).and_then(serde_json::Value::as_i64)).unwrap_or(0);
+        if gold < 200 * fallen {
+            log_debug!(LOG, "{fallen} of the party dead, {scrolls} scrolls of revivify among the living, {gold} gold");
+        }
         Ok(gold < 200 * fallen)
     }
 
@@ -244,7 +306,26 @@ impl Player {
 
     /// Saves the game (quicksave): the newest save is a good one again.
     pub fn save(&mut self) -> Result<(), BridgeError> {
+        if let Some(host) = self.story.host().map(str::to_string) {
+            if !self.fighters(&host)?.is_empty() {
+                // (No save in the middle of a fight: it would be no place to go on from.)
+                return Ok(());
+            }
+            // (Nor with one of the party dead, nor in the middle of what an objective carries on from the one
+            // before: a trial begun, a talk that may yet go wrong.)
+            let carried = self.story.current().is_some_and(|o| o.unsaved);
+            let mut dead = self.bridge.is("IsDead", &host)?;
+            for c in story::COMPANIONS {
+                dead = dead || (self.bridge.in_party(c)? && self.bridge.is("IsDead", c)?);
+            }
+            if carried || dead {
+                log_debug!(LOG, "no save now (in the middle of an objective: {carried}; one of the party dead: {dead})");
+                return Ok(());
+            }
+        }
         self.bad_saves = 0;
+        self.saved_at = Some(Instant::now());
+        self.saved_before = Some((Instant::now(), std::mem::replace(&mut self.saved_ledger, self.combat.ledger.clone())));
         self.bridge.input(&json!([{ "key": "f5" }]))?;
         Ok(())
     }
@@ -252,7 +333,13 @@ impl Player {
     /// Keeps what the bot learned across runs, when it changed.
     fn remember(&mut self) {
         let Some((path, kept)) = &mut self.memory else { return };
-        let now = memory::Memory { chasms: self.travel.chasms.clone(), too_strong: self.story.hunt.too_strong.clone(), spent: self.combat.ledger.clone() };
+        let now = memory::Memory {
+            chasms: self.travel.chasms.clone(),
+            too_strong: self.story.hunt.too_strong.clone(),
+            spent: self.combat.ledger.clone(),
+            saved_spent: self.saved_ledger.clone(),
+            given_up: self.story.given_up(),
+        };
         if now != *kept {
             now.save(path);
             *kept = now;
@@ -387,7 +474,8 @@ impl Player {
         // A conversation (they are played as scenes) or a film: the story's own pace. (A scene without the HUD is
         // told in `no_hud`.)
         self.cutscene = screen.has_widget("Dialogue") || self.state.movie;
-        if screen.has_widget("Dialogue") || !self.state.in_dialog() {
+        // (A check's dice are the conversation's too: while they roll the screen shows them, and no line.)
+        if screen.has_widget("Dialogue") || screen.has_widget("ActiveRoll") || !self.state.in_dialog() {
             self.dialog_unshown = None;
         } else if let Some(step) = self.shown_elsewhere()? {
             return Ok(step);
@@ -413,6 +501,16 @@ impl Player {
                 self.story.hunt.too_strong.insert(foe);
             }
             log_info!(LOG, "the party fell ({} times since the story last moved on)", self.falls);
+            if std::mem::take(&mut self.loaded_into_fight) {
+                // The save just loaded opened in the middle of this fight, and the fight was lost from it: no place
+                // to go on from. The one before it next.
+                self.bad_saves += 1;
+                log_info!(LOG, "the save loaded held a fight already lost: an older one next ({} skipped)", self.bad_saves);
+            } else if self.falls > SAME_SAVE_FALLS {
+                // Fallen again and again from the newest save: an older one, each time one further back.
+                self.bad_saves = (self.falls - SAME_SAVE_FALLS).min(MAX_FALLS);
+                log_info!(LOG, "fallen {} times from the newest save: an older one next ({} skipped)", self.falls, self.bad_saves);
+            }
         }
         if self.new_game && (screen.has_widget("DMSettings") || screen.has_widget("CharacterCreation")) {
             log_info!(LOG, "a new playthrough is starting");
@@ -447,6 +545,10 @@ impl Player {
             // A fast travel under way (the map open: no HUD, and no cutscene to skip).
             return Ok(step);
         }
+        if let Some(step) = trade::step(self, &screen)? {
+            // A trade under way (its window up: no HUD either).
+            return Ok(step);
+        }
         let hud = HUD.iter().any(|w| screen.has_widget(w));
         if !hud {
             return self.no_hud(&screen);
@@ -456,17 +558,37 @@ impl Player {
             // The pause menu leads to the main menu, where the new playthrough starts.
             return self.perform(Act::Key { key: "escape", why: "opening the pause menu (a new playthrough)" });
         }
+        let first_look = !std::mem::replace(&mut self.looked, true);
         if self.state.stories != self.stories_seen {
             // A game loaded: whatever fight was running is gone with it, neither won nor lost.
+            // (The first story the bot sees is the one that was running when it started: no load, even when it is
+            // the first the game loaded: the bot may be the one that was started again.)
+            let load = !first_look && (self.stories_seen != 0 || self.state.stories == 1);
+            if let Some((_, before)) = self.saved_before.take().filter(|_| self.state.stories < self.stories_seen) {
+                // The game started afresh moments after a save was asked for: it died saving, and comes back at
+                // the save before.
+                log_info!(LOG, "the game died as it saved: the party has what it had at the save before");
+                self.saved_ledger = before;
+            }
             self.stories_seen = self.state.stories;
             self.fighting = false;
             self.reload = false;
             self.keep_fallen = false;
             self.just_loaded = true;
             self.loaded_at = Some(Instant::now());
+            // (A save that opens in the middle of a fight: noted, for a fall from it.)
+            self.loaded_into_fight = load && self.state.in_combat();
             self.quickload = None;
+            if load && self.combat.ledger != self.saved_ledger {
+                // What was spent since the save is unspent again: the party is as the save holds it.
+                log_info!(LOG, "a save was loaded: the party has what it had when the game was saved");
+                self.combat.ledger = self.saved_ledger.clone();
+            }
             self.story.loaded();
+            self.trade.loaded();
             self.travel.loaded();
+        } else if self.saved_before.as_ref().is_some_and(|(at, _)| at.elapsed() > SAVE_LANDS) {
+            self.saved_before = None;
         }
         if !self.reload && !self.keep_fallen && !self.state.in_combat() && self.falls < MAX_FALLS && self.last_fall.is_none_or(|t| t.elapsed() > Duration::from_secs(20)) {
             if let Some(host) = self.story.host().map(str::to_string) {
@@ -505,12 +627,14 @@ impl Player {
             let foes = std::mem::take(&mut self.combat.foes);
             self.story.loot.fallen(foes);
             self.combat.fight_over();
+            // (The time the fight took was no walking: the walk is not stuck for it.)
+            self.travel.forget_ways();
             let host = self.story.host().map(str::to_string);
             if let Some(host) = host {
                 let alive = self.bridge.hitpoints(&host)?.is_some_and(|hp| hp > 0);
                 let unraisable = self.unraisable(&host)?;
                 let downed = self.downed()?;
-                if !alive || (unraisable && self.falls == 0) {
+                if unraisable && (!alive || self.falls == 0) {
                     // Lost (the host fell), or won with companions dead for good: fought again from the last save
                     // before it (once; won again so, the win is kept).
                     log_info!(LOG, "the fight is over, but party members fell for good and there is no gold to raise them: fighting it again from the last save");
@@ -610,6 +734,7 @@ impl Player {
                 log_info!(LOG, "{why}");
                 if why == menus::PARTIAL_REST {
                     self.combat.partial_rest = true;
+                    self.story.upkeep.short_of_supplies = Some(Instant::now());
                 }
                 self.bridge.ui_act(&json!({ "click": { "id": id } }))?;
                 Ok(Step::Acted(why.into()))

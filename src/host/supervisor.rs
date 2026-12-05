@@ -32,6 +32,10 @@ static LOG: Logger = Logger::new("bg3bot.supervisor");
 pub const HANG: Duration = Duration::from_secs(180);
 /// How long a start may take before the bridge answers.
 pub const START_TIMEOUT: Duration = Duration::from_secs(240);
+/// How close together two crashes are for the graphics to be lowered a step.
+const CRASHES_CLOSE: Duration = Duration::from_secs(45 * 60);
+/// How long a game that runs already, but whose bridge does not answer, is waited for before it is restarted.
+const GONE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The span over which the frame rate is averaged.
 pub const FPS_WINDOW: Duration = Duration::from_secs(120);
 /// The least average frame rate accepted.
@@ -72,6 +76,8 @@ pub struct Supervisor {
     speed_now: Option<f64>,
     /// since when no cutscene plays (the game goes back to its speed a moment after one ends)
     calm_since: Option<Instant>,
+    /// when the game last crashed
+    crashed: Option<Instant>,
 }
 
 /// The file holding the graphics ladder's step.
@@ -115,12 +121,12 @@ impl Supervisor {
         player.speed = opts.launcher.speed;
         // The game's own files give the maps the walking goes by.
         player.travel.chart.maps.game_dir = Some(opts.launcher.game_dir.clone());
-        Supervisor { player, opts, gate: Gate::default(), muter: Muter::new(), frames: None, fps_window: None, speed_now: None, calm_since: None }
+        Supervisor { player, opts, gate: Gate::default(), muter: Muter::new(), frames: None, fps_window: None, speed_now: None, calm_since: None, crashed: None }
     }
 
     /// Keeps the game at its speed (all its clocks: the wall clock paces it): the speed asked for while it is played,
     /// normal speed while a cutscene or a conversation plays (told a moment after one ends: a conversation's shots
-    /// come and go).
+    /// come and go) and while the story is at something that needs it (a walk past watchers).
     fn set_speed(&mut self) {
         let calm = match self.player.cutscene {
             true => {
@@ -129,7 +135,7 @@ impl Supervisor {
             }
             false => self.calm_since.get_or_insert_with(Instant::now).elapsed() >= AFTER_CUTSCENE,
         };
-        let speed = if self.player.cutscene || !calm && self.speed_now == Some(1.0) { 1.0 } else { self.opts.launcher.speed };
+        let speed = if self.player.cutscene || self.player.careful || !calm && self.speed_now == Some(1.0) { 1.0 } else { self.opts.launcher.speed };
         if self.speed_now == Some(speed) {
             return;
         }
@@ -156,11 +162,22 @@ impl Supervisor {
         if launch::close_crash_reporter() {
             log_warning!(LOG, "the game crashed: closing its crash reporter and starting it again");
             launch::stop_game(Duration::from_secs(20));
+            // Crashes close together are the graphics driver giving up under the scene (the kernel's log has the
+            // GPU reset): the next start asks less of it, a step down the graphics ladder.
+            let dir = &self.opts.launcher.state_dir;
+            let step = ladder_step(dir);
+            if self.crashed.replace(Instant::now()).is_some_and(|t| t.elapsed() < CRASHES_CLOSE) && step < settings::STEPS {
+                log_warning!(LOG, "crashed again within {} minutes: graphics a step down the ladder (step {})", CRASHES_CLOSE.as_secs() / 60, step + 1);
+                let _ = std::fs::write(ladder_file(dir), (step + 1).to_string());
+            }
         }
         if self.opts.no_launch {
             sleep(Duration::from_secs(5))?;
             return Ok(false);
         }
+        // (A game that runs already has its bridge answering within moments: one that does not is a game that
+        // died and left a process behind, and is not waited for as a starting one is.)
+        let limit = if launch::game_pids().is_empty() { START_TIMEOUT } else { GONE_TIMEOUT };
         if launch::game_pids().is_empty() {
             let step = ladder_step(&self.opts.launcher.state_dir);
             match settings::apply(&settings::path(), step) {
@@ -177,7 +194,7 @@ impl Supervisor {
             self.fps_window = None;
         }
         let started = Instant::now();
-        while started.elapsed() < START_TIMEOUT {
+        while started.elapsed() < limit {
             sleep(Duration::from_secs(2))?;
             if self.player.bridge.ping().is_ok() {
                 log_info!(LOG, "the bridge answers");
@@ -188,7 +205,7 @@ impl Supervisor {
                 return Ok(false);
             }
         }
-        log_warning!(LOG, "the game did not answer within {}s: restarting it", START_TIMEOUT.as_secs());
+        log_warning!(LOG, "the game did not answer within {}s: restarting it", limit.as_secs());
         launch::stop_game(Duration::from_secs(20));
         Ok(false)
     }

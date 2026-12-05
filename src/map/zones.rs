@@ -1,0 +1,192 @@
+//! The deadly places of a level (`Triggers/_merged.lsf`): the spaces its story kills in (or sets a walker back from).
+//!
+//! A level's triggers are spaces the story watches. Those it names `...DeathTrigger...` are the ones a character
+//! does not come out of as it went in: the floor of a pit, the air above a chasm, and, in the Gauntlet of Shar's
+//! Faith-Leap trial, everything of a hall's floor that is not the unseen path across it (and the air above that
+//! floor: nobody jumps there). A trigger is a box (its half `Extents` about its place) or a flat shape (its `Points`
+//! about its place, and its `Height` upwards from it), turned as its `RotationQuat` says. The ground inside one is
+//! no ground to the map ([`super::grid::Grid::doom`]), and no jump passes through one.
+
+use super::objects::nodes;
+
+/// What the story's deadly triggers have in their names.
+const DEADLY: &str = "DeathTrigger";
+
+/// A deadly space of a level.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Zone {
+    /// its outline on the ground: the corners in order, each east and north in metres
+    pub ground: Vec<[f64; 2]>,
+    /// its lowest height
+    pub low: f64,
+    /// its highest height
+    pub high: f64,
+}
+
+impl Zone {
+    /// Whether a spot of the ground plan lies within the outline.
+    pub fn over(&self, x: f64, z: f64) -> bool {
+        let mut inside = false;
+        for (i, a) in self.ground.iter().enumerate() {
+            let b = self.ground[(i + 1) % self.ground.len()];
+            if (a[1] > z) != (b[1] > z) && x < (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]) + a[0] {
+                inside = !inside;
+            }
+        }
+        inside
+    }
+
+    /// Whether a spot lies within the outline or within `berth` metres to its east, west, north or south.
+    pub fn near(&self, x: f64, z: f64, berth: f64) -> bool {
+        self.over(x, z) || [(berth, 0.0), (-berth, 0.0), (0.0, berth), (0.0, -berth)].iter().any(|(dx, dz)| self.over(x + dx, z + dz))
+    }
+
+    /// The outline's bounds: its least and greatest east, its least and greatest north.
+    pub fn bounds(&self) -> [f64; 4] {
+        let fold = |k: usize, least: bool| self.ground.iter().map(|p| p[k]).fold(if least { f64::MAX } else { f64::MIN }, |a, b| if least { a.min(b) } else { a.max(b) });
+        [fold(0, true), fold(0, false), fold(1, true), fold(1, false)]
+    }
+}
+
+/// A vector turned by a quaternion (x, y, z, w).
+fn turned(q: [f64; 4], v: [f64; 3]) -> [f64; 3] {
+    let (u, w) = ([q[0], q[1], q[2]], q[3]);
+    let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let t = cross(u, v).map(|c| 2.0 * c);
+    let s = cross(u, t);
+    [v[0] + w * t[0] + s[0], v[1] + w * t[1] + s[1], v[2] + w * t[2] + s[2]]
+}
+
+/// The deadly spaces of a level's `Triggers/_merged.lsf` file.
+pub fn parse(bytes: &[u8]) -> Result<Vec<Zone>, String> {
+    let all = nodes(bytes, &["Name", "Position", "RotationQuat", "Object", "Height", "Extents"])?;
+    let mut zones = Vec::new();
+    for (i, trigger) in all.iter().enumerate() {
+        if trigger.kind != "GameObjects" || !trigger.text("Name").is_some_and(|n| n.contains(DEADLY)) {
+            continue;
+        }
+        let inside = || all.iter().filter(move |n| n.parent == i as i32);
+        let Some(placed) = inside().find(|n| n.kind == "Transform") else { continue };
+        let at: Vec<f64> = placed.numbers("Position").iter().map(|v| f64::from(*v)).collect();
+        if at.len() != 3 {
+            continue;
+        }
+        let quat: Vec<f64> = placed.numbers("RotationQuat").iter().map(|v| f64::from(*v)).collect();
+        let quat = if quat.len() == 4 { [quat[0], quat[1], quat[2], quat[3]] } else { [0.0, 0.0, 0.0, 1.0] };
+        let spot = |x: f64, z: f64| {
+            let t = turned(quat, [x, 0.0, z]);
+            [at[0] + t[0], at[2] + t[2]]
+        };
+        let extents = trigger.numbers("Extents");
+        let points: Vec<[f64; 2]> = inside().filter(|n| n.kind == "Points").map(|n| n.numbers("Object")).filter(|p| p.len() == 2).map(|p| spot(f64::from(p[0]), f64::from(p[1]))).collect();
+        if extents.len() == 3 {
+            let (wide, tall, deep) = (f64::from(extents[0]), f64::from(extents[1]), f64::from(extents[2]));
+            zones.push(Zone { ground: vec![spot(-wide, -deep), spot(wide, -deep), spot(wide, deep), spot(-wide, deep)], low: at[1] - tall, high: at[1] + tall });
+        } else if points.len() >= 3 {
+            let height = trigger.numbers("Height").first().map_or(0.0, |h| f64::from(*h));
+            zones.push(Zone { ground: points, low: at[1], high: at[1] + height });
+        }
+    }
+    Ok(zones)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// A square zone of `half` metres about (`x`, `z`), from `low` to `high`.
+    pub(crate) fn square(x: f64, z: f64, half: f64, low: f64, high: f64) -> Zone {
+        Zone { ground: vec![[x - half, z - half], [x + half, z - half], [x + half, z + half], [x - half, z + half]], low, high }
+    }
+
+    /// A trigger for a test file: its name, its place, and either a box's half extents or a flat shape's points and
+    /// height.
+    type Trigger<'a> = (&'a str, [f32; 3], Option<[f32; 3]>, &'a [[f32; 2]], f32);
+
+    /// An LSF file (the layout without sibling links) of triggers.
+    fn file(triggers: &[Trigger]) -> Vec<u8> {
+        let words = ["Templates", "GameObjects", "Name", "Transform", "Position", "Points", "Object", "Height", "Extents", "RotationQuat"];
+        let mut table = 1u32.to_le_bytes().to_vec();
+        table.extend((words.len() as u16).to_le_bytes());
+        for w in words {
+            table.extend((w.len() as u16).to_le_bytes());
+            table.extend(w.as_bytes());
+        }
+        let (mut nodes, mut attributes, mut values) = (Vec::<u8>::new(), Vec::<u8>::new(), Vec::<u8>::new());
+        let mut count = 0i32;
+        let mut node = |nodes: &mut Vec<u8>, name: u32, parent: i32| {
+            nodes.extend(name.to_le_bytes());
+            nodes.extend((-1i32).to_le_bytes());
+            nodes.extend(parent.to_le_bytes());
+            count += 1;
+            count - 1
+        };
+        let mut attribute = |node: i32, key: u32, kind: u32, value: Vec<u8>| {
+            attributes.extend(key.to_le_bytes());
+            attributes.extend((kind | (value.len() as u32) << 6).to_le_bytes());
+            attributes.extend(node.to_le_bytes());
+            values.extend(value);
+        };
+        let floats = |v: &[f32]| v.iter().flat_map(|f| f.to_le_bytes()).collect::<Vec<u8>>();
+        node(&mut nodes, 0, -1);
+        for (name, at, extents, points, height) in triggers {
+            let trigger = node(&mut nodes, 1, 0);
+            attribute(trigger, 2, 23, [name.as_bytes(), &[0]].concat());
+            match extents {
+                Some(e) => attribute(trigger, 8, 12, floats(e)),
+                None => attribute(trigger, 7, 6, floats(&[*height])),
+            }
+            for p in *points {
+                let point = node(&mut nodes, 5, trigger);
+                attribute(point, 6, 11, floats(p));
+            }
+            let placed = node(&mut nodes, 3, trigger);
+            attribute(placed, 4, 12, floats(at));
+            attribute(placed, 9, 13, floats(&[0.0, 0.0, 0.0, 1.0]));
+        }
+        let mut out = b"LSOF".to_vec();
+        out.extend(7u32.to_le_bytes());
+        out.extend(0u64.to_le_bytes());
+        for section in [&table, &Vec::new(), &nodes, &attributes, &values] {
+            out.extend((section.len() as u32).to_le_bytes());
+            out.extend(0u32.to_le_bytes());
+        }
+        out.extend(0u32.to_le_bytes());
+        out.extend(2u32.to_le_bytes());
+        for section in [&table, &nodes, &attributes, &values] {
+            out.extend(section.iter());
+        }
+        out
+    }
+
+    #[test]
+    fn the_deadly_triggers_are_read_as_boxes_and_flat_shapes() {
+        let shape: &[[f32; 2]] = &[[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [2.0, 2.0], [2.0, 4.0], [0.0, 4.0]];
+        let zones = parse(&file(&[
+            ("S_SHA_DeathTrigger_000", [10.0, -30.0, 20.0], Some([2.0, 3.0, 4.0]), &[], 0.0),
+            ("S_SHA_DeathTrigger_FirstPart_000", [100.0, -29.0, 200.0], None, shape, 1.25),
+            ("S_SHA_SomeOtherTrigger", [0.0, 0.0, 0.0], Some([50.0, 50.0, 50.0]), &[], 0.0),
+        ]))
+        .unwrap();
+        assert_eq!(zones.len(), 2, "only the deadly ones");
+        // The box: its half extents about its place.
+        assert_eq!((zones[0].low, zones[0].high), (-33.0, -27.0));
+        assert_eq!(zones[0].bounds(), [8.0, 12.0, 16.0, 24.0]);
+        assert!(zones[0].over(11.9, 23.9) && !zones[0].over(12.1, 20.0));
+        // The flat shape: its points about its place, its height upwards from it.
+        assert_eq!((zones[1].low, zones[1].high), (-29.0, -27.75));
+        assert!(zones[1].over(101.0, 203.0) && zones[1].over(103.0, 201.0));
+        assert!(!zones[1].over(103.0, 203.0), "the corner the shape leaves out");
+        assert!(zones[1].near(103.0, 202.5, 1.0) && !zones[1].near(103.5, 203.5, 1.0));
+        assert!(parse(b"LSOFxxxx").is_err());
+    }
+
+    #[test]
+    fn a_quaternion_turns_a_vector() {
+        // A quarter turn about the height's axis takes east to south (the game's north is its third axis).
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        let t = turned([0.0, half, 0.0, half], [1.0, 0.0, 0.0]);
+        assert!(t[0].abs() < 1e-9 && (t[2] + 1.0).abs() < 1e-9, "{t:?}");
+        assert_eq!(turned([0.0, 0.0, 0.0, 1.0], [1.0, 2.0, 3.0]), [1.0, 2.0, 3.0]);
+    }
+}

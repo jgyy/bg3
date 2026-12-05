@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use super::travel;
 use crate::bridge::osi::same;
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -111,10 +112,18 @@ pub struct Gear {
     armours: Option<HashMap<String, Armour>>,
     /// whether the host got new things to look through
     pub check: bool,
+    /// when gems were last set in an altar's sockets
+    socketed: Option<Instant>,
     /// when the gear was last checked
     checked: Option<Instant>,
     /// when what the host holds was last looked at
     lit: Option<Instant>,
+    /// whether the host is on its way to a torch lying about
+    fetching: bool,
+    /// the weapon the host held before it took a torch in hand
+    stowed: Option<String>,
+    /// whether what the host holds was seen to be a whole weapon
+    whole: bool,
 }
 
 /// An integer a query answers at `at`.
@@ -141,9 +150,12 @@ fn torch(player: &Player, item: &str) -> Result<bool, BridgeError> {
 /// there otherwise; the step, or None when the right thing is in hand.
 pub fn light(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     if player.story.gear.lit.is_some_and(|t| t.elapsed() < LIGHT_EVERY) {
-        return Ok(None);
+        // (On its way to a torch: nothing else is ordered meanwhile, or the two walks undo each other while the
+        // curse eats at the party.)
+        return Ok(player.story.gear.fetching.then(|| Step::Waited("walking to a torch".into())));
     }
     player.story.gear.lit = Some(Instant::now());
+    player.story.gear.fetching = false;
     let mut need = player.state.level.as_deref() == Some(CURSED);
     if need {
         for ward in WARDS {
@@ -155,14 +167,24 @@ pub fn light(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeErro
         Some(item) => torch(player, item)?,
         None => false,
     };
-    if need == lit {
+    if need == lit && player.story.gear.whole {
         return Ok(None);
     }
     let carried = player.bridge.inventory(host)?;
+    if need == lit {
+        // (Looked at once a run: a broken thing in hand, put there by an older choice of the bot's, is no weapon.)
+        player.story.gear.whole = true;
+        let broken = held.as_ref().is_some_and(|h| carried.iter().any(|c| crate::bridge::osi::same(c, h) && c.contains("Broken")));
+        if need || !broken {
+            return Ok(None);
+        }
+    }
     if need {
         // A torch the host carries, else the nearest of those lying about.
         for item in &carried {
             if torch(player, item)? {
+                // (What it held is remembered: back in hand once the torch is put away.)
+                player.story.gear.stowed = held.clone();
                 log_info!(LOG, "the host lights a torch against the shadow curse");
                 player.bridge.call("Equip", &[json!(host), json!(item), json!(0), json!(0), json!(1)])?;
                 return Ok(Some(Step::Acted("lit a torch".into())));
@@ -178,16 +200,26 @@ pub fn light(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeErro
         }
         let Some((d, lying)) = nearest else { return Ok(None) };
         if d > TAKE {
-            return Ok(super::travel::hop(player, host, lying, "a torch against the shadows")?.then(|| Step::Acted("walking to a torch".into())));
+            // (A walk under way is left to go on; one that ended or stalled is ordered afresh.)
+            super::travel::walking(player, host)?;
+            player.story.gear.fetching = super::travel::hop(player, host, lying, "a torch against the shadows")?;
+            return Ok(player.story.gear.fetching.then(|| Step::Acted("walking to a torch".into())));
         }
         log_info!(LOG, "the host picks up the torch {lying}");
         player.bridge.call("Pickup", &[json!(host), json!(lying), json!("bg3bot_take"), json!(1)])?;
         return Ok(Some(Step::Acted("picked up a torch".into())));
     }
-    // Warded, or out of the cursed lands: the dearest weapon the host carries and is proficient with, back in hand.
+    // Warded, or out of the cursed lands: the weapon the host held before the torch back in hand; where that is not
+    // known (the bot was started since), the dearest whole weapon the host carries and is proficient with.
+    if let Some(weapon) = player.story.gear.stowed.take().filter(|w| carried.iter().any(|c| crate::bridge::osi::same(c, w))) {
+        log_info!(LOG, "the host puts the torch away for {weapon}, which it held before");
+        player.bridge.call("Equip", &[json!(host), json!(weapon), json!(0), json!(0), json!(1)])?;
+        return Ok(Some(Step::Acted("took the weapon back in hand".into())));
+    }
     let mut best: Option<(i64, &String)> = None;
     for item in &carried {
-        if int(player, "GetEquipmentSlotForItem", &[json!(item), Value::Null], 1)? != Some(MAIN_HAND) || torch(player, item)? {
+        // (A broken thing is no weapon, whatever it would fetch.)
+        if int(player, "GetEquipmentSlotForItem", &[json!(item), Value::Null], 1)? != Some(MAIN_HAND) || torch(player, item)? || item.contains("Broken") {
             continue;
         }
         let worth = int(player, "ItemGetGoldValue", &[json!(item), Value::Null], 1)?.unwrap_or(0);
@@ -269,6 +301,57 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         }
     }
     Ok((dressed > 0).then(|| Step::Acted("put on better armour".into())))
+}
+
+/// How close to an altar the one who fills its sockets stands.
+const SOCKET_NEAR: f64 = 2.5;
+/// How close will do where no way leads nearer.
+const SOCKET_FAR: f64 = 4.0;
+/// How long a socket filled is given to tell the story of it.
+const SOCKET_PACE: Duration = Duration::from_secs(6);
+
+/// Puts `count` of the `gems` the party carries into an altar's sockets: `who` walks right up to the altar with the
+/// gems in its own pack (handed over by whoever carries them, as a player drags them from pack to pack) and sets
+/// them in. (The game's window for it takes the gems by a drag; what the drag ends in is what is done here: the
+/// story is told the gems were set in the altar, as the game tells it, and the gems are gone from the pack.) The
+/// step, or None when the party has too few gems.
+pub fn socket(player: &mut Player, who: &str, name: &str, altar: &str, gems: &[&str], count: usize) -> Result<Option<Step>, BridgeError> {
+    if player.story.gear.socketed.is_some_and(|t| t.elapsed() < SOCKET_PACE) {
+        return Ok(Some(Step::Waited(format!("{name}: the gems are set in"))));
+    }
+    let mut held = Vec::new();
+    for gem in gems {
+        let owner = player.bridge.query("GetInventoryOwner", &[json!(gem), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_str).map(str::to_string));
+        if let Some(owner) = owner.filter(|o| !o.is_empty() && !o.starts_with("NULL_")) {
+            if player.bridge.in_party(&owner)? {
+                held.push((*gem, owner));
+            }
+        }
+    }
+    if held.len() < count {
+        log_info!(LOG, "{name}: the party has {} of the {count} gems {altar} takes", held.len());
+        return Ok(None);
+    }
+    if !travel::walk_up(player, who, altar, SOCKET_NEAR, SOCKET_FAR, name)? {
+        return Ok(Some(Step::Acted(format!("{name}: walking up to the altar"))));
+    }
+    held.truncate(count);
+    for (gem, owner) in &held {
+        if !same(owner, who) {
+            log_info!(LOG, "{name}: {owner} hands {gem} to {who}");
+            player.bridge.call("ToInventory", &[json!(gem), json!(who), json!(1), json!(0), json!(0)])?;
+        }
+    }
+    let null = "NULL_00000000-0000-0000-0000-000000000000";
+    let gem = |i: usize| held.get(i).map_or(null, |(g, _)| *g);
+    log_info!(LOG, "{name}: {who} sets {} in {altar}", held.iter().map(|(g, _)| *g).collect::<Vec<_>>().join(", "));
+    player.bridge.raise("Combined", &[json!(altar), json!(gem(0)), json!(gem(1)), json!(gem(2)), json!(null), json!(who), json!(gem(0))])?;
+    // (The story takes the first gem out of the world itself; the others went into the altar with it.)
+    for (gem, _) in held.iter().skip(1) {
+        player.bridge.call("RequestDelete", &[json!(gem)])?;
+    }
+    player.story.gear.socketed = Some(Instant::now());
+    Ok(Some(Step::Acted(format!("{name}: set the gems in"))))
 }
 
 #[cfg(test)]

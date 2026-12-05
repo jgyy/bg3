@@ -1,6 +1,6 @@
 //! What the bot knows of a level before walking it, read from the game's own files as a player reads the map: the
 //! ground a character can walk on ([`grid`]), the level's objects ([`objects`]: its doors and ladders are among
-//! them) and the way across it ([`route`]); and its rules' data ([`stats`]: armours, spells). The files are in the game's
+//! them), the spaces its story kills in ([`zones`]) and the way across it ([`route`]); and its rules' data ([`stats`]: armours, spells). The files are in the game's
 //! packages ([`pak`]).
 
 pub mod grid;
@@ -8,6 +8,7 @@ pub mod objects;
 pub mod pak;
 pub mod route;
 pub mod stats;
+pub mod zones;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -52,6 +53,7 @@ pub fn load(game_dir: &Path, level: &str) -> Result<LevelMap, MapError> {
     // The grid: of the package of the highest priority that has one, and there of the mod that counts first.
     let mut ground: Option<((u8, usize), &pak::Pak, &pak::Entry)> = None;
     let mut items: Vec<objects::Object> = Vec::new();
+    let mut deadly: Vec<zones::Zone> = Vec::new();
     for pak in &paks {
         for (rank, name) in MODS.iter().rev().enumerate() {
             if let Some(entry) = pak.find(&format!("Mods/{name}/Levels/{level}/Ai/aigrid.data")) {
@@ -67,10 +69,23 @@ pub fn load(game_dir: &Path, level: &str) -> Result<LevelMap, MapError> {
                     Err(e) => log_warning!(LOG, "the objects of {level} in {}: {e}", entry.name),
                 }
             }
+            // The deadly spaces: every mod's and every package's.
+            if let Some(entry) = pak.find(&format!("Mods/{name}/Levels/{level}/Triggers/_merged.lsf")) {
+                match pak.read(entry).map_err(|e| e.to_string()).and_then(|bytes| zones::parse(&bytes)) {
+                    Ok(found) => deadly.extend(found),
+                    Err(e) => log_warning!(LOG, "the triggers of {level} in {}: {e}", entry.name),
+                }
+            }
         }
     }
     let (_, pak, entry) = ground.ok_or_else(|| MapError::NoGrid(data.clone(), level.to_string()))?;
-    let grid = grid::Grid::parse(&pak.read(entry)?).map_err(|e| MapError::Grid(level.to_string(), e))?;
+    let mut grid = grid::Grid::parse(&pak.read(entry)?).map_err(|e| MapError::Grid(level.to_string(), e))?;
+    deadly.dedup();
+    let (zones, ground) = (deadly.len(), grid.len());
+    grid.doom(deadly);
+    if zones > 0 {
+        log_info!(LOG, "{level}: {zones} deadly spaces take {} m2 of ground off the map", (ground - grid.len()) / 4);
+    }
     items.sort_by(|a, b| a.guid.cmp(&b.guid));
     items.dedup_by(|a, b| a.guid == b.guid);
     Ok(LevelMap { grid, objects: items })

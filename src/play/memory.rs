@@ -2,7 +2,7 @@
 //! strong for the party or out of its reach, and what the party spent since its rests. A game restarts and the bot
 //! with it; neither moves a chasm, nor gives a spell slot back.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,12 @@ pub struct Memory {
     /// what the party spent since its rests (spell slots, what else a rest brings back)
     #[serde(default)]
     pub spent: Ledger,
+    /// what the party had spent when the game was last saved (a save loaded takes the party back to it)
+    #[serde(default)]
+    pub saved_spent: Ledger,
+    /// the walkthrough's objectives given up, each with when (seconds of the calendar)
+    #[serde(default)]
+    pub given_up: BTreeMap<String, u64>,
 }
 
 impl Memory {
@@ -63,7 +69,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = Memory::path(dir.path());
         assert_eq!(Memory::load(&path), Memory::default());
-        let mut m = Memory { chasms: vec![[-45.7, 6.2, 505.3]], too_strong: ["S_Gnoll".to_string()].into(), spent: Ledger::default() };
+        let mut m = Memory { chasms: vec![[-45.7, 6.2, 505.3]], too_strong: ["S_Gnoll".to_string()].into(), ..Memory::default() };
         m.spent.spent.entry("ad9af97d-75da-406a-ae13-7071c563f604".into()).or_default().insert("SpellSlot1".into(), 2);
         m.save(&path);
         assert_eq!(Memory::load(&path), m);

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use super::walkthrough::{GALE, SHADOWHEART};
+use super::walkthrough::{Goal, GALE, SHADOWHEART};
 use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -25,18 +25,31 @@ static LOG: Logger = Logger::new("bg3bot.upkeep");
 
 /// How often the party is offered the levels it earned.
 const LEVEL_EVERY: Duration = Duration::from_secs(60);
-/// Below this share of their hit points, a party member calls for a rest.
-const HURT: f64 = 0.5;
+/// Below this share of their hit points, a party member calls for a rest (at half, the party walked on at just
+/// over half and into its next fight so).
+const HURT: f64 = 0.65;
 /// How long after leaving camp the party stands in the world again.
 const SETTLED: Duration = Duration::from_secs(5);
 /// The share of their hit points every party member has when the party is fresh enough for a hard fight.
 const FRESH: f64 = 0.9;
+/// The share of their hit points below which a party member is worn enough to spend a spare night's supplies on.
+const SPARED: f64 = 0.8;
 /// The share of their spell slots the casters have when the party is fresh enough for a hard fight.
 const FRESH_SLOTS: f64 = 0.75;
 /// The share of the casters' spell slots below which the party takes a long rest.
 const SLOTS_LOW: f64 = 0.2;
 /// How long after asking for a rest it is not asked again (the rest takes a while to start).
 const REST_EVERY: Duration = Duration::from_secs(90);
+/// How long after the camp's supplies fell short no long rest is asked for.
+const STARVED: Duration = Duration::from_secs(20 * 60);
+/// How many times a companion waiting in camp is asked along before the party goes on without it.
+const ASKS_ALONG: usize = 3;
+/// How often a companion waiting in camp is asked along.
+const ASK_ALONG_EVERY: Duration = Duration::from_secs(10);
+/// The status of a character that is down (and can be helped up).
+const DOWNED: &str = "DOWNED";
+/// How long after a long rest is asked for the party is in camp at the latest, if the asking took.
+const REST_START: Duration = Duration::from_secs(25);
 /// How long a long rest asked for may take before the bot stops waiting for it (camp, the night's scenes, the rest).
 const REST_TIMEOUT: Duration = Duration::from_secs(300);
 /// How long after asking to leave camp it is not asked again (the party is moved out over a few seconds).
@@ -55,18 +68,33 @@ const CAMP: f64 = 40.0;
 /// How long the bot leaves the camp's night between two of its doings (a talk takes a moment to start).
 const NIGHT_PACE: Duration = Duration::from_secs(6);
 
+/// How far from somebody in camp the host may speak to them at most, where no walk leads nearer.
+const TALK_AT_MOST: f64 = 4.5;
+/// How often the host's walk up to somebody in camp is looked at.
+const WALK_PACE: Duration = Duration::from_millis(1200);
+/// How many looks the host's walk up to somebody in camp is given before they are left be.
+const WALKS_UP: u32 = 25;
 /// How long a helper is given to reach a downed party member and help them up before being asked again.
 const HELP_EVERY: Duration = Duration::from_secs(6);
 /// How near a downed party member the helper walks before helping (Help is a touch).
-const HELP_REACH: f64 = 3.0;
+const HELP_REACH: f64 = 2.0;
 
 /// What the upkeep remembers.
 #[derive(Debug, Clone, Default)]
 pub struct Upkeep {
+    /// when the camp's supplies last fell short of a whole night's rest (another long rest mends no more until
+    /// there is more to eat)
+    pub short_of_supplies: Option<Instant>,
     /// when the party was last offered its levels
     last_level_up: Option<Instant>,
+    /// the host's level when the enemies the party fell to were last given another try
+    retried: Option<i64>,
     /// when a rest was last asked for
     last_rest: Option<Instant>,
+    /// when a companion waiting in camp was last asked along
+    asked_along: Option<Instant>,
+    /// the companions asked along, once for each asking
+    asks: Vec<&'static str>,
     /// when leaving camp was last asked for
     last_leave: Option<Instant>,
     /// whether the rest last asked for was a long one
@@ -75,6 +103,8 @@ pub struct Upkeep {
     rests_ended: i64,
     /// those talked to this night
     talked: Vec<String>,
+    /// how many looks the host has been walking up to the one it means to talk to
+    walked_up: u32,
     /// when the bot last did something in the camp's night
     last_night: Option<Instant>,
     /// when the bot last did something to raise a fallen companion
@@ -93,6 +123,10 @@ pub struct Upkeep {
     day_cast: Option<DayCast>,
     /// the day's spells that did not take hold (who, which): not cast again in this run
     day_refused: std::collections::BTreeSet<(String, &'static str)>,
+    /// the scroll of revivify being read
+    reviving: Option<Reviving>,
+    /// how many readings raised nobody
+    revive_tries: u32,
 }
 
 impl Upkeep {
@@ -117,8 +151,14 @@ fn help_up(player: &mut Player) -> Result<Option<Step>, BridgeError> {
     let mut down = None;
     let mut helper = None;
     for member in super::party(player)? {
+        // (The dead are not helped up: they are raised, by a scroll or by Withers.)
+        if player.bridge.is("IsDead", &member)? {
+            continue;
+        }
         match player.bridge.hitpoints(&member)? {
-            Some(0) if down.is_none() => down = Some(member),
+            // (Down, not merely at no hit points: the story's own damage can leave a character standing with
+            // none, whom no helping hand does anything for: a rest does.)
+            Some(0) if down.is_none() && player.bridge.has_status(&member, DOWNED)? => down = Some(member),
             Some(hp) if hp > 0 && helper.is_none() => helper = Some(member),
             _ => {}
         }
@@ -144,6 +184,100 @@ fn help_up(player: &mut Player) -> Result<Option<Step>, BridgeError> {
     log_info!(LOG, "{helper} helps {down} up");
     player.bridge.call("UseSpell", &[json!(helper), json!("Target_Help"), json!(down), json!(down), json!(0)])?;
     Ok(Some(Step::Acted("helped a downed ally up".into())))
+}
+
+/// A scroll of revivify (its template): what a party carries against a member's death.
+pub(crate) const REVIVIFY_SCROLL: &str = "LOOT_SCROLL_Revivify_c1c3e4fb-d68c-4e10-afdc-d4550238d50e";
+/// The spell the scroll holds.
+const REVIVIFY: &str = "Teleportation_Revivify_Scroll";
+/// How near the dead the reader of the scroll walks, and from how far it reads at most where no walk leads nearer.
+const REVIVE_REACH: (f64, f64) = (3.0, 8.0);
+/// How long a reading of the scroll is given to raise the dead before it is read again.
+const REVIVE_TIME: Duration = Duration::from_secs(8);
+/// How many readings that raise nobody the bot makes before it leaves the dead to other means.
+const REVIVE_TRIES: u32 = 3;
+
+/// A scroll being read over a dead party member.
+#[derive(Debug, Clone)]
+struct Reviving {
+    /// who reads it
+    reader: String,
+    /// over whom
+    dead: String,
+    /// since when
+    since: Instant,
+}
+
+/// The party's dead (the host among them) and its living, each by name.
+fn dead_and_living(player: &Player, host: &str) -> Result<(Vec<String>, Vec<String>), BridgeError> {
+    let (mut dead, mut living) = (Vec::new(), Vec::new());
+    for member in std::iter::once(host.to_string()).chain(super::COMPANIONS.iter().map(|c| c.to_string())) {
+        if !crate::bridge::osi::same(&member, host) && !player.bridge.in_party(&member)? {
+            continue;
+        }
+        if player.bridge.is("IsDead", &member)? {
+            dead.push(member);
+        } else if player.bridge.hitpoints(&member)?.is_some_and(|hp| hp > 0) {
+            living.push(member);
+        }
+    }
+    Ok((dead, living))
+}
+
+/// How many scrolls of revivify the party's living members carry between them (one each is all that is asked: a
+/// second in the same pack is found once the first is read).
+pub(crate) fn revivify_scrolls(player: &Player, host: &str) -> Result<usize, BridgeError> {
+    let (_, living) = dead_and_living(player, host)?;
+    let mut scrolls = 0;
+    for member in &living {
+        if player.bridge.item_in_inventory(REVIVIFY_SCROLL, member)?.is_some() {
+            scrolls += 1;
+        }
+    }
+    Ok(scrolls)
+}
+
+/// Raises a dead party member with a scroll of revivify, as a player does: a living member who carries one walks up
+/// to the dead and reads it (the scroll is spent once the dead stands again: the story's call that casts its spell
+/// does not take it). The step, or None when nobody is dead, no scroll is left, or the readings raised nobody.
+fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    if let Some(r) = player.story.upkeep.reviving.clone() {
+        if !player.bridge.is("IsDead", &r.dead)? {
+            log_info!(LOG, "{} stands again: {}'s scroll of revivify is spent", r.dead, r.reader);
+            player.bridge.call("TemplateRemoveFrom", &[json!(REVIVIFY_SCROLL), json!(r.reader), json!(1)])?;
+            player.story.upkeep.reviving = None;
+            player.story.upkeep.revive_tries = 0;
+            return Ok(Some(Step::Acted("raised a fallen party member".into())));
+        }
+        if r.since.elapsed() < REVIVE_TIME {
+            return Ok(Some(Step::Waited("a scroll of revivify is being read".into())));
+        }
+        player.story.upkeep.reviving = None;
+    }
+    if player.story.upkeep.revive_tries >= REVIVE_TRIES {
+        return Ok(None);
+    }
+    let (dead, living) = dead_and_living(player, host)?;
+    let Some(fallen) = dead.first() else {
+        player.story.upkeep.revive_tries = 0;
+        return Ok(None);
+    };
+    let mut reader = None;
+    for member in &living {
+        if player.bridge.item_in_inventory(REVIVIFY_SCROLL, member)?.is_some() {
+            reader = Some(member.clone());
+            break;
+        }
+    }
+    let Some(reader) = reader else { return Ok(None) };
+    if !super::travel::walk_up(player, &reader, fallen, REVIVE_REACH.0, REVIVE_REACH.1, "raising the fallen")? {
+        return Ok(Some(Step::Acted(format!("{reader} walks up to {fallen}, who is dead"))));
+    }
+    log_info!(LOG, "{reader} reads a scroll of revivify over {fallen}");
+    player.story.upkeep.revive_tries += 1;
+    player.bridge.use_spell(&reader, REVIVIFY, fallen)?;
+    player.story.upkeep.reviving = Some(Reviving { reader, dead: fallen.clone(), since: Instant::now() });
+    Ok(Some(Step::Acted("read a scroll of revivify".into())))
 }
 
 /// Levels up every party member who has earned it.
@@ -186,10 +320,38 @@ fn rest_needed(player: &mut Player, host: &str) -> Result<Option<Rest>, BridgeEr
             full += rested;
         }
     }
+    // (The camp's supplies fell short a while ago: a night there mends half, and the next no more. No long rest
+    // is asked for until there may be more to eat.)
+    let starved = player.story.upkeep.short_of_supplies.is_some_and(|t| t.elapsed() < STARVED);
     if let Some(why) = hurt {
         let short = player.state.short_rest.contains(crate::bridge::osi::guid(host));
-        log_info!(LOG, "{why}: {} rest", if short { "short" } else { "long" });
-        return Ok(Some(if short { Rest::Short } else { Rest::Long }));
+        if short || !starved {
+            log_info!(LOG, "{why}: {} rest", if short { "short" } else { "long" });
+            return Ok(Some(if short { Rest::Short } else { Rest::Long }));
+        }
+    }
+    if starved {
+        return Ok(None);
+    }
+    // A night to spare is spent on going into a hunt's fights fresh. (And those the party fell to worn are worth
+    // another try once it is whole: once a level.)
+    if player.story.current().is_some_and(|o| o.goal == Goal::Hunt) {
+        let mut worn = full > 0.0 && left < FRESH_SLOTS * full;
+        for member in super::party(player)? {
+            if let (Some(hp), Some(max)) = (player.bridge.hitpoints(&member)?, player.bridge.max_hitpoints(&member)?) {
+                worn |= max > 0 && hp > 0 && (hp as f64) < SPARED * max as f64;
+            }
+        }
+        if worn && crate::play::trade::supplies(player)? >= crate::play::trade::STOCK {
+            log_info!(LOG, "the camp has a night's supplies to spare and the party is worn ({left:.0} of {full:.0} spell slots left): long rest before the hunt");
+            let level = player.bridge.level(host)?;
+            if player.story.upkeep.retried != level && !player.story.hunt.too_strong.is_empty() {
+                log_info!(LOG, "rested whole, the party may fight again the enemies it fell to");
+                player.story.upkeep.retried = level;
+                player.story.hunt.too_strong.clear();
+            }
+            return Ok(Some(Rest::Long));
+        }
     }
     // A fight the walkthrough knows to be a hard one is gone into rested: a long rest first (once for the
     // objective: what a rest does not mend, another will not either), when the party is not near its best.
@@ -237,6 +399,19 @@ fn night(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
         if player.story.upkeep.talked.contains(&who) || !player.bridge.distance(host, &who)?.is_some_and(|d| d < CAMP) || player.bridge.is("IsDead", &who)? {
             continue;
         }
+        // The host walks up to whoever it speaks to, as a player's does (nobody is spoken to from across the camp).
+        if !super::travel::walk_up(player, host, &who, super::TALK_NEAR, TALK_AT_MOST, "the camp's night")? {
+            player.story.upkeep.walked_up += 1;
+            if player.story.upkeep.walked_up > WALKS_UP {
+                log_info!(LOG, "the camp's night: no way up to {who}: left be");
+                player.story.upkeep.talked.push(who.clone());
+                player.story.upkeep.walked_up = 0;
+            }
+            // (Looked at again soon: the walk goes on.)
+            player.story.upkeep.last_night = Some(Instant::now() - NIGHT_PACE + WALK_PACE);
+            return Ok(Some(Step::Acted(format!("walking up to {who} in camp"))));
+        }
+        player.story.upkeep.walked_up = 0;
         log_info!(LOG, "the camp's night: talking to {who}");
         player.story.upkeep.talked.push(who.clone());
         player.bridge.talk(&who, host)?;
@@ -262,7 +437,9 @@ fn raise_the_fallen(player: &mut Player, screen: &Screen, host: &str, in_camp: b
     let gold = player.bridge.query("PartyGetGold", &[json!(host), serde_json::Value::Null])?.and_then(|a| a.get(1).and_then(serde_json::Value::as_i64)).unwrap_or(0);
     if fallen.is_empty() || gold < 200 * fallen.len() as i64 {
         // (Without the gold, Withers can raise nobody: the player loads an older save instead.)
-        player.story.errand = None;
+        if player.story.errand == Some(RAISE) {
+            player.story.errand = None;
+        }
         return Ok(None);
     }
     if player.story.upkeep.last_raise.is_some_and(|t| t.elapsed() < NIGHT_PACE * 2) {
@@ -276,6 +453,10 @@ fn raise_the_fallen(player: &mut Player, screen: &Screen, host: &str, in_camp: b
         return Ok(Some(Step::Acted("went to camp to raise the fallen".into())));
     }
     if player.bridge.distance(host, WITHERS)?.is_some_and(|d| d < CAMP) {
+        if !super::travel::walk_up(player, host, WITHERS, super::TALK_NEAR, TALK_AT_MOST, "raising the fallen")? {
+            player.story.upkeep.last_raise = Some(Instant::now() - NIGHT_PACE * 2 + WALK_PACE);
+            return Ok(Some(Step::Acted("walking up to Withers".into())));
+        }
         log_info!(LOG, "asking Withers to raise {fallen:?}");
         player.story.errand = Some(RAISE);
         player.asked = Some(Instant::now());
@@ -365,13 +546,25 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     if u.long && u.last_rest.is_some_and(|t| t.elapsed() < REST_TIMEOUT) && player.state.rests_ended == u.rests_ended {
         // A long rest asked for takes the party to camp, then the night's scenes, then the rest itself: no other
         // order (and no leaving camp) until it ends, or it would be called off.
-        return Ok(Some(Step::Waited("the long rest is under way".into())));
+        let begun = player.state.in_camp(host) || player.state.in_dialog() || u.last_rest.is_some_and(|t| t.elapsed() < REST_START);
+        if begun {
+            return Ok(Some(Step::Waited("the long rest is under way".into())));
+        }
+        // (Asked for, and the party stands where it stood: the asking did not take, as right after a load.)
+        log_info!(LOG, "the long rest asked for did not begin: asking again");
+        player.story.upkeep.last_rest = None;
     }
     if player.state.in_combat() || player.state.in_dialog() {
         return Ok(None);
     }
-    if let Some(step) = help_up(player)? {
-        return Ok(Some(step));
+    // (Where the host goes alone, nobody walks after it, to help it up or to raise it either: who walks there dies.)
+    if !player.story.current().is_some_and(|o| o.alone) {
+        if let Some(step) = help_up(player)? {
+            return Ok(Some(step));
+        }
+        if let Some(step) = revive(player, host)? {
+            return Ok(Some(step));
+        }
     }
     level_up(player)?;
     if !player.state.in_camp(host) && screen.widget("Minimap").is_some_and(|w| w.texts().contains(&CAMPSITE)) {
@@ -386,9 +579,23 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         return Ok(Some(step));
     }
     let rest = if player.story.upkeep.last_rest.is_some_and(|t| t.elapsed() < REST_EVERY) { None } else { rest_needed(player, host)? };
+    if rest.is_some() && player.saved_at.is_some_and(|t| t.elapsed() < super::waypoint::AFTER_SAVE) {
+        // (The game is being saved: a rest asked for in the middle of it is one thing too many at once.)
+        return Ok(Some(Step::Waited("the game is being saved".into())));
+    }
     if let Some(rest) = rest {
         // In camp, a long rest whatever the need (the camp is where the day ends).
         let rest = if in_camp { Rest::Long } else { rest };
+        if rest == Rest::Long && !in_camp && screen.named("GoToCampItem").is_some_and(|n| n.enabled == Some(false)) {
+            // (Where the game lets nobody leave for camp, a trial of the Gauntlet under way, no long rest begins:
+            // none is asked for, and the party goes on as it is.)
+            if player.story.upkeep.last_rest.is_none() {
+                log_info!(LOG, "no way to camp from here: no long rest for now");
+            }
+            player.story.upkeep.last_rest = Some(Instant::now());
+            player.story.upkeep.long = false;
+            return Ok(None);
+        }
         player.story.upkeep.last_rest = Some(Instant::now());
         player.story.upkeep.long = rest == Rest::Long;
         player.story.upkeep.rests_ended = player.state.rests_ended;
@@ -414,12 +621,32 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         }
     }
     if in_camp {
-        // A companion waiting in camp (left behind) is asked along again before the camp is left (the walkthrough's
-        // recruiting objective does the asking).
+        // A companion waiting in camp (one Withers raised stands there, out of the party) is asked along again
+        // before the camp is left: walked up to and talked to, the answers that bring it along looked for.
         for c in super::COMPANIONS {
-            if !player.bridge.in_party(c)? && player.bridge.distance(host, c)?.is_some_and(|d| d < CAMP) {
-                return Ok(None);
+            if player.bridge.in_party(c)? || !player.bridge.distance(host, c)?.is_some_and(|d| d < CAMP) || player.bridge.is("IsDead", c)? {
+                continue;
             }
+            // (One that will not come, asked a few times, is left in camp: Gale stays there for want of a magic
+            // artefact to feed on, whatever he is told. The party goes on without it.)
+            if player.story.upkeep.asks.iter().filter(|a| **a == c).count() >= ASKS_ALONG {
+                continue;
+            }
+            if player.story.upkeep.asked_along.is_some_and(|t| t.elapsed() < ASK_ALONG_EVERY) {
+                return Ok(Some(Step::Waited(format!("{c} is asked along"))));
+            }
+            if !super::travel::walk_up(player, host, c, super::TALK_NEAR, TALK_AT_MOST, "asking a companion along")? {
+                return Ok(Some(Step::Acted(format!("walking up to {c} in camp"))));
+            }
+            log_info!(LOG, "{c} waits in camp: asking it along again");
+            player.story.upkeep.asked_along = Some(Instant::now());
+            player.story.upkeep.asks.push(c);
+            player.story.errand = Some(super::walkthrough::RECRUIT);
+            player.bridge.talk(c, host)?;
+            return Ok(Some(Step::Acted(format!("asked {c} along"))));
+        }
+        if player.story.errand == Some(super::walkthrough::RECRUIT) {
+            player.story.errand = None;
         }
         if player.story.upkeep.last_leave.is_some_and(|t| t.elapsed() < LEAVE_EVERY) {
             return Ok(Some(Step::Waited("leaving camp".into())));

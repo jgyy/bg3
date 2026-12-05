@@ -22,7 +22,7 @@ pub mod waypoint;
 
 use super::state::GameState;
 use super::{Player, Step};
-use crate::bridge::osi::flat_distance;
+use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
@@ -34,27 +34,73 @@ static LOG: Logger = Logger::new("bg3bot.story");
 
 /// How long an order other than a walk (a use, a talk, an attack) is given before it is given again.
 const REORDER: Duration = Duration::from_secs(3);
+/// The action by which a character hides, and the status of one who is hidden.
+const HIDE: &str = "Shout_Hide";
+/// The status of a character who is hidden.
+const SNEAKING: &str = "SNEAKING";
+/// The statuses of a character nobody sees (by a spell, by a potion).
+const INVISIBLE: [&str; 3] = ["INVISIBLE", "INVISIBILITY", "POTION_OF_INVISIBILITY"];
+/// The spell that veils its caster and those near it (their hiding is all but sure).
+const VEIL: &str = "Shout_PassWithoutTrace";
+/// The status of one the veil covers, and of the veil's caster.
+const VEILED: &str = "PASS_WITHOUT_TRACE";
+/// The status of the veil's caster.
+const VEIL_AURA: &str = "PASS_WITHOUT_TRACE_AURA";
+/// The potion of invisibility.
+const INVISIBILITY_POTION: &str = "CONS_Potion_Invisible_A_809d5026-4896-4b3a-986e-95da58da77e2";
+/// How often at most the host is told to drink a potion of invisibility before it hides instead.
+const DRINKS: u32 = 3;
+/// How often at most the host is told to hide.
+const HIDE_EVERY: Duration = Duration::from_secs(3);
+/// How far short of its target the map's way ends when no walk leads there from where the host stands.
+const CUT_OFF: f64 = 80.0;
+/// How often the map is asked whether a walk leads to the objective's target at all.
+const CUT_OFF_EVERY: Duration = Duration::from_secs(20);
+/// How long an objective given up stays given up across runs of the bot.
+const GIVEN_UP_KEPT: Duration = Duration::from_secs(2 * 3600);
 /// How long an objective may be pursued before it is given up.
 const GIVE_UP: Duration = Duration::from_secs(1800);
 /// How often the party is seen to (rests, loot, stragglers) while the host walks.
 const SEE_TO_EVERY: Duration = Duration::from_secs(6);
-/// How close the host walks to a character before asking them to talk (a caged or perched character is a few
-/// metres off the ground).
+/// How far from a character the host may ask them to talk at most, where no walk leads nearer (a caged or perched
+/// character is a few metres off the ground).
 const TALK_RANGE: f64 = 6.5;
+/// How close the host walks to a character before asking them to talk, as a player's character walks up to whom
+/// the player clicks.
+pub(crate) const TALK_NEAR: f64 = 3.0;
+/// How close a character walks to an item before using it or taking it.
+const USE_NEAR: f64 = 2.5;
 
 /// The null GUID (the owner of global flags).
 pub(crate) const NULL_GUID: &str = "NULL_00000000-0000-0000-0000-000000000000";
 /// How near a companion met before must be to be asked to come along again (rather than met afresh).
 const REJOIN: f64 = 40.0;
-/// How close the character walks before using an item (a player's character walks up to it; the engine's use does not
-/// walk).
+/// How far from an item a character may use it at most, where no walk leads nearer (a lever on a wall, one on a
+/// platform's own floor).
 const USE_RANGE: f64 = 6.0;
 /// How long one use of a sequence is given before the next.
 const SEQUENCE_STEP: Duration = Duration::from_secs(4);
 /// How long after the last use of a sequence it is begun again, the objective not being done.
 const SEQUENCE_AGAIN: Duration = Duration::from_secs(15);
-/// How close the character walks to an item, or to what holds it, before taking it.
-const TAKE_RANGE: f64 = 3.0;
+/// A cleric's guidance, and the status it leaves on the one guided.
+const GUIDANCE: (&str, &str) = ("Target_Guidance", "GUIDANCE");
+/// How far the guidance reaches (a touch, walked up to by the engine: the party stands together).
+const GUIDANCE_REACH: f64 = 12.0;
+/// How long the guidance is given to be cast before the one guided tries.
+const GUIDANCE_TIME: Duration = Duration::from_secs(3);
+/// How many times a save is loaded for the whole party to try something again.
+const TRY_AGAIN: u32 = 4;
+/// How long one party member's try at something is given before the next member's.
+const TRY_STEP: Duration = Duration::from_secs(8);
+/// How near a platform's lever (flat, and in height) a party member stands when aboard.
+const ABOARD: f64 = 3.5;
+/// How near a platform's lever the host walks by the map before stepping onto the platform's own floor.
+const BOARD_FROM: f64 = 9.0;
+/// How long a platform sent or called is given to arrive before another order, in the game's time (the Mountain
+/// Pass's cable car crosses in some twenty seconds).
+const RIDE_TIME: Duration = Duration::from_secs(32);
+/// How far from an item, or from what holds it, the character may take it at most, where no walk leads nearer.
+const TAKE_RANGE: f64 = 6.0;
 /// How close the character walks before attacking an object (a cantrip reaches 18 m).
 const ATTACK_RANGE: f64 = 15.0;
 
@@ -80,8 +126,9 @@ pub struct Story {
     current: Option<(&'static str, Instant)>,
     /// when the last order was given
     last_order: Option<Instant>,
-    /// objectives given up, and when
-    given_up: BTreeMap<&'static str, Instant>,
+    /// objectives given up, and when (as the bot's clock tells it, and as the calendar does: the second is kept
+    /// across runs)
+    given_up: BTreeMap<&'static str, (Instant, u64)>,
     /// the host character (GUID), once known
     host: Option<String>,
     /// when a dialog was last seen running (a companion joins a moment after their dialog ends)
@@ -108,6 +155,21 @@ pub struct Story {
     warded: Vec<(&'static str, &'static str, &'static str)>,
     /// when the party was last seen to (rests, loot, stragglers) on its way
     seen_to: Option<Instant>,
+    /// when a platform was last sent or called (it takes a while to arrive)
+    riding: Option<Instant>,
+    /// when the map was last asked whether a walk leads to the objective's target at all
+    cut_off: Option<Instant>,
+    /// the check whose dice the bot is clicking, and how often it has
+    pub(crate) rolling: Option<String>,
+    /// how often the dice of that check were clicked
+    pub(crate) rolls: u32,
+    /// which measure of the screen the clicks on the dice are given in (the one that rolled them last)
+    pub(crate) click_scale: usize,
+    /// when the host was last told to hide
+    hid: Option<Instant>,
+    /// how often the host was told to drink a potion of invisibility (a drink that does not take is not asked for
+    /// for ever)
+    drinks: u32,
 }
 
 impl Story {
@@ -120,12 +182,37 @@ impl Story {
         self.loot.loaded();
         self.party = None;
         self.sequence = None;
+        self.riding = None;
         self.warded.clear();
     }
 
     /// Gives the objective `name` up: the story goes on with what comes after it.
     pub fn give_up(&mut self, name: &'static str) {
-        self.given_up.insert(name, Instant::now());
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        self.given_up.insert(name, (Instant::now(), now));
+    }
+
+    /// The objectives given up, each with when (seconds of the calendar), to be kept across runs.
+    pub fn given_up(&self) -> BTreeMap<String, u64> {
+        self.given_up.iter().map(|(name, (_, at))| (name.to_string(), *at)).collect()
+    }
+
+    /// Takes over the objectives a run before this one gave up not long ago (a bot started again does not try at
+    /// once what it just found beyond it).
+    pub fn restore_given_up(&mut self, kept: &BTreeMap<String, u64>) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        for (name, at) in kept {
+            let age = Duration::from_secs(now.saturating_sub(*at));
+            let Some(o) = MAIN_LINE.iter().find(|o| o.name == name) else { continue };
+            if age < GIVEN_UP_KEPT {
+                self.given_up.insert(o.name, (Instant::now().checked_sub(age).unwrap_or_else(Instant::now), *at));
+            }
+        }
+    }
+
+    /// Takes the hunts given up up again (the party is stronger: what it left may be fair prey now).
+    pub fn hunt_again(&mut self) {
+        self.given_up.retain(|name, _| !MAIN_LINE.iter().any(|o| o.name == *name && o.goal == Goal::Hunt));
     }
 
     /// The objective pursued now, if any.
@@ -221,9 +308,18 @@ fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bo
             set
         }
         Done::Level(n) => player.bridge.level(host)?.is_some_and(|l| l >= n),
+        Done::Under(n) => player.bridge.level(host)?.is_some_and(|l| l < n),
         Done::GivenUp(name) => player.story.given_up.contains_key(name),
         Done::Unset(flag) => !(player.state.flags.contains(flag) || player.bridge.flag(flag, NULL_GUID)?),
         Done::Opened(door) => player.bridge.is("IsOpened", door)?,
+        Done::Below(height) => player.bridge.position(host)?.is_some_and(|at| at[1] < height),
+        Done::Above(height) => player.bridge.position(host)?.is_some_and(|at| at[1] > height),
+        Done::Far(obj, r) => player.bridge.distance(host, obj)?.is_some_and(|d| d > r),
+        Done::On(flag, obj) => player.bridge.flag(flag, obj)?,
+        Done::There(item) => player.bridge.is("IsOnStage", item)?,
+        Done::Gone(obj) => !player.bridge.is("IsOnStage", obj)?,
+        Done::Held(item) => held(player, item)?,
+        Done::Lacks(item) => !held(player, item)?,
     })
 }
 
@@ -244,7 +340,7 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
     }
     let mut oldest: Option<(&'static Objective, Instant)> = None;
     for o in MAIN_LINE.iter().filter(|o| o.level == level) {
-        let Some(&when) = player.story.given_up.get(o.name) else { continue };
+        let Some(&(when, _)) = player.story.given_up.get(o.name) else { continue };
         if oldest.is_none_or(|(_, t)| when < t) && !done(player, &host, &level, o)? {
             oldest = Some((o, when));
         }
@@ -260,7 +356,7 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
 /// The target of a goal (a hunt's changes as it goes).
 fn target(goal: &Goal) -> Option<&'static str> {
     match *goal {
-        Goal::Use(t) | Goal::Talk(t) | Goal::Reach(t, _) | Goal::Attack(t) | Goal::Take(t) => Some(t),
+        Goal::Use(t) | Goal::Talk(t) | Goal::Reach(t, _) | Goal::Attack(t) | Goal::Take(t) | Goal::TryEach(t) | Goal::Ride(t, _) | Goal::Socket(t, ..) => Some(t),
         Goal::UseEach(items) => items.first().copied(),
         Goal::Hunt | Goal::Travel(_) => None,
     }
@@ -299,6 +395,85 @@ fn ward(player: &mut Player, o: &Objective) -> Result<Option<Step>, BridgeError>
     Ok(None)
 }
 
+/// Who of `members` can give `who` a cleric's guidance now (a cantrip: a die more on `who`'s next roll of an
+/// ability), if `who` has none on.
+fn guidance(player: &Player, who: &str, members: &[String]) -> Result<Option<String>, BridgeError> {
+    if player.bridge.has_status(who, GUIDANCE.1)? {
+        return Ok(None);
+    }
+    for member in members {
+        if player.bridge.has_spell(member, GUIDANCE.0)? && player.bridge.distance(member, who)?.is_some_and(|d| d <= GUIDANCE_REACH) {
+            return Ok(Some(member.clone()));
+        }
+    }
+    Ok(None)
+}
+
+/// The distance between two positions, height counted.
+fn distance3(a: Pos, b: Pos) -> f64 {
+    (flat_distance(a, b).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+}
+
+/// Whether a platform sent or called a moment ago is still on its way (the faster the game runs, the sooner it is
+/// there).
+fn riding(player: &Player) -> bool {
+    player.story.riding.is_some_and(|t| t.elapsed() < RIDE_TIME.div_f64(player.speed.max(1.0)))
+}
+
+/// Rides a platform by the lever on it: where the platform stands at another station (its lever is far off, or far
+/// above or below), the nearest of the levers that call it is walked up to and used; else every party member is
+/// brought to stand by the platform's lever, and once all are aboard the host uses it. The step, or None when an
+/// order was given that the caller reports.
+fn ride(player: &mut Player, who: &str, o: &Objective, lever: &'static str, calls: &[&'static str]) -> Result<Option<Step>, BridgeError> {
+    let (Some(here), Some(at)) = (player.bridge.position(who)?, player.bridge.position(lever)?) else { return Ok(Some(Step::Waited(format!("{}: the platform is nowhere", o.name)))) };
+    if riding(player) {
+        return Ok(Some(Step::Waited(format!("{}: the platform is on its way", o.name))));
+    }
+    // Which station the platform stands at, and which one the host is at: each the nearest of the levers that call
+    // it (a platform under way is at neither for long).
+    let mut stations: Vec<(&'static str, Pos)> = Vec::new();
+    for &call in calls {
+        if let Some(p) = player.bridge.position(call)? {
+            stations.push((call, p));
+        }
+    }
+    let nearest = |to: Pos| stations.iter().min_by(|a, b| distance3(a.1, to).total_cmp(&distance3(b.1, to))).copied();
+    if let (Some((ours, _)), Some((its, _))) = (nearest(here), nearest(at)) {
+        if ours != its {
+            // The platform is at its other station: called from this one.
+            if travel::walk_up(player, who, ours, USE_NEAR, USE_RANGE, o.name)? {
+                log_info!(LOG, "{}: {who} calls the platform with {ours}", o.name);
+                player.bridge.use_item(who, ours, "bg3bot_use")?;
+                player.story.riding = Some(Instant::now());
+            }
+            return Ok(None);
+        }
+    }
+    // Everybody aboard: by the lever, on the platform's floor.
+    let mut aboard = true;
+    for member in party(player)? {
+        let Some(stands) = player.bridge.position(&member)? else { continue };
+        if flat_distance(stands, at) <= ABOARD && (stands[1] - at[1]).abs() <= ABOARD {
+            continue;
+        }
+        aboard = false;
+        let host = crate::bridge::osi::same(&member, who);
+        if host && flat_distance(stands, at) > BOARD_FROM && travel::hop(player, who, lever, o.name)? {
+            continue;
+        }
+        // (The last steps are on the platform's own floor, which no map knows.)
+        if flat_distance(stands, at) <= travel::MAX_ORDER && travel::board(player, &member, at)? && host {
+            player.travel.say(format!("{}: boarding the platform", o.name));
+        }
+    }
+    if aboard {
+        log_info!(LOG, "{}: everybody is aboard: {who} uses {lever}", o.name);
+        player.bridge.use_item(who, lever, "bg3bot_use")?;
+        player.story.riding = Some(Instant::now());
+    }
+    Ok(None)
+}
+
 /// Orders `who` towards the objective's goal (one order; the engine carries it out over the next moments).
 pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, BridgeError> {
     player.story.last_order = Some(Instant::now());
@@ -311,21 +486,30 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
             if player.state.in_dialog() || player.story.dialog_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(6)) {
                 return Ok(Step::Waited("a dialog is running or just ended".into()));
             }
-            if player.bridge.distance(who, c)?.unwrap_or(f64::MAX) > TALK_RANGE {
-                travel::hop(player, who, c, o.name)?;
-            } else {
+            if travel::walk_up(player, who, c, TALK_NEAR, TALK_RANGE, o.name)? {
                 log_info!(LOG, "{}: asking {c} to come along again", o.name);
                 player.bridge.talk(c, who)?;
             }
         }
         Goal::Use(item) => {
-            // The character walks up to the item first, as a player's does (the engine's use reaches it from where the
-            // character stands).
-            if player.bridge.distance(who, item)?.unwrap_or(f64::MAX) > USE_RANGE {
-                travel::hop(player, who, item, o.name)?;
-            } else {
+            // What the party carries is used out of the pack of whoever has it (a bell rung, a potion drunk).
+            let holder = player.bridge.query("GetInventoryOwner", &[serde_json::json!(item), serde_json::Value::Null])?.and_then(|a| a.get(1).and_then(serde_json::Value::as_str).map(str::to_string));
+            if let Some(holder) = holder.filter(|h| !h.is_empty() && !h.starts_with("NULL_")) {
+                if player.bridge.in_party(&holder)? {
+                    if player.state.in_dialog() || player.story.dialog_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(6)) {
+                        return Ok(Step::Waited("a dialog is running or just ended".into()));
+                    }
+                    log_info!(LOG, "{}: {holder} uses {item} out of its pack", o.name);
+                    player.bridge.use_item(&holder, item, "bg3bot_use")?;
+                    player.story.last_order = Some(Instant::now());
+                    return Ok(Step::Acted(o.name.to_string()));
+                }
+            }
+            // The character walks right up to the item first, as a player's does (the engine's use reaches it from
+            // where the character stands).
+            if travel::walk_up(player, who, item, USE_NEAR, USE_RANGE, o.name)? {
                 log_info!(LOG, "{}: {who} uses {item}", o.name);
-                if matches!(o.done, Done::LeftLevel(_)) || item.contains("Teleporter") {
+                if matches!(o.done, Done::LeftLevel(_)) || item.contains("Teleporter") || item.contains("EntranceHelper") {
                     // A level's exit asks whether the party is ready to go: the bot is.
                     player.asked = Some(Instant::now());
                 }
@@ -337,11 +521,14 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
                 return Ok(Step::Waited("a dialog is running or just ended".into()));
             }
             let d = player.bridge.distance(who, npc)?.unwrap_or(f64::MAX);
-            if d > TALK_RANGE {
-                travel::hop(player, who, npc, o.name)?;
-            } else if let Some(step) = ward(player, o)? {
-                return Ok(step);
-            } else {
+            // (What the objective wants cast before the talk is cast from a few steps off, then the host walks
+            // right up.)
+            if d <= TALK_RANGE {
+                if let Some(step) = ward(player, o)? {
+                    return Ok(step);
+                }
+            }
+            if travel::walk_up(player, who, npc, TALK_NEAR, TALK_RANGE, o.name)? {
                 log_info!(LOG, "{}: talking to {npc}", o.name);
                 player.bridge.talk(npc, who)?;
             }
@@ -365,13 +552,59 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
                 }
                 return Ok(Step::Waited(format!("{}: all used", o.name)));
             };
-            if player.bridge.distance(who, item)?.unwrap_or(f64::MAX) > USE_RANGE {
-                player.story.sequence = Some((o.name, used, since));
-                travel::hop(player, who, item, o.name)?;
-            } else {
+            player.story.sequence = Some((o.name, used, since));
+            if travel::walk_up(player, who, item, USE_NEAR, USE_RANGE, o.name)? {
                 log_info!(LOG, "{}: {who} uses {item} ({} of {})", o.name, used + 1, items.len());
                 player.bridge.use_item(who, item, "bg3bot_use")?;
                 player.story.sequence = Some((o.name, used + 1, Instant::now()));
+            }
+        }
+        Goal::TryEach(item) => {
+            let (tried, since) = match player.story.sequence {
+                Some((name, tried, since)) if name == o.name => (tried, since),
+                _ => (0, Instant::now() - TRY_STEP),
+            };
+            if since.elapsed() < TRY_STEP || player.state.in_dialog() {
+                return Ok(Step::Waited(format!("{}: the last try is settling", o.name)));
+            }
+            let members = party(player)?;
+            let Some(member) = members.get(tried) else {
+                player.story.sequence = None;
+                if player.undone < TRY_AGAIN {
+                    // Every roll failed: taken back, as a player loads the save before it and tries again.
+                    player.undone += 1;
+                    log_info!(LOG, "{}: everybody has tried, and nothing came of it: loading the last save to try again (try {})", o.name, player.undone + 1);
+                    player.reload = true;
+                    return Ok(Step::Acted(format!("{}: taken back", o.name)));
+                }
+                log_info!(LOG, "{}: everybody has tried, and nothing came of it: given up", o.name);
+                player.story.give_up(o.name);
+                return Ok(Step::Acted(format!("gave up on {}", o.name)));
+            };
+            player.story.sequence = Some((o.name, tried, since));
+            // (Whoever's try it is walks right up to it first.)
+            if !travel::walk_up(player, member, item, USE_NEAR, USE_RANGE, o.name)? {
+                return Ok(Step::Acted(format!("{}: walking up", o.name)));
+            }
+            if let Some(guide) = guidance(player, member, &members)? {
+                // (A cleric's guidance first: a die more on the roll.)
+                log_info!(LOG, "{}: {guide} guides {member}", o.name);
+                player.bridge.use_spell(&guide, GUIDANCE.0, member)?;
+                player.story.sequence = Some((o.name, tried, Instant::now() - TRY_STEP + GUIDANCE_TIME));
+            } else {
+                log_info!(LOG, "{}: {member} tries {item} ({} of {})", o.name, tried + 1, members.len());
+                player.bridge.use_item(member, item, "bg3bot_use")?;
+                player.story.sequence = Some((o.name, tried + 1, Instant::now()));
+            }
+        }
+        Goal::Ride(lever, calls) => {
+            if let Some(step) = ride(player, who, o, lever, calls)? {
+                return Ok(step);
+            }
+        }
+        Goal::Socket(altar, gems, count) => {
+            if let Some(step) = gear::socket(player, who, o.name, altar, gems, count)? {
+                return Ok(step);
             }
         }
         Goal::Take(item) => {
@@ -380,16 +613,14 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
             let holder = holder.filter(|h| !h.is_empty() && !h.starts_with("NULL_"));
             match holder {
                 Some(holder) if player.bridge.in_party(&holder)? => return Ok(Step::Waited(format!("{}: the party has it", o.name))),
-                Some(holder) if player.bridge.distance(who, &holder)?.unwrap_or(f64::MAX) > TAKE_RANGE => {
-                    travel::hop(player, who, &holder, o.name)?;
-                }
+                Some(holder) if !travel::walk_up(player, who, &holder, USE_NEAR, TAKE_RANGE, o.name)? => {}
                 Some(holder) => {
                     log_info!(LOG, "{}: {who} takes {item} out of {holder}", o.name);
                     player.bridge.call("ToInventory", &[serde_json::json!(item), serde_json::json!(who), serde_json::json!(1), serde_json::json!(1), serde_json::json!(1)])?;
                 }
-                None if player.bridge.distance(who, item)?.unwrap_or(f64::MAX) > TAKE_RANGE => {
-                    travel::hop(player, who, item, o.name)?;
-                }
+                // (What is not there to see is not there to take: a prize the story has yet to bring forth.)
+                None if !player.bridge.is("IsOnStage", item)? => return Ok(Step::Waited(format!("{}: {item} is not there yet", o.name))),
+                None if !travel::walk_up(player, who, item, USE_NEAR, TAKE_RANGE, o.name)? => {}
                 None => {
                     log_info!(LOG, "{}: {who} picks up {item}", o.name);
                     player.bridge.call("Pickup", &[serde_json::json!(who), serde_json::json!(item), serde_json::json!("bg3bot_take"), serde_json::json!(1)])?;
@@ -407,7 +638,7 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
                 return Ok(step);
             }
             log_info!(LOG, "{}: no prey left that the party can take on: moving on", o.name);
-            player.story.given_up.insert(o.name, Instant::now());
+            player.story.give_up(o.name);
         }
         Goal::Attack(obj) if player.bridge.distance(who, obj)?.unwrap_or(f64::MAX) > ATTACK_RANGE => {
             // (What the objective wants cast before the fight is cast as the party comes near, short of where the
@@ -484,14 +715,80 @@ fn ask_ahead(player: &mut Player, host: &str) -> Result<(), BridgeError> {
     player.bridge.ask_ahead(&asks)
 }
 
+/// Who of the party goes where it must not be seen: whoever knows the veil (pass without trace: it is its caster's
+/// own wherever it goes), else the host.
+fn stalker(player: &mut Player, host: &str) -> Result<String, BridgeError> {
+    for member in party(player)? {
+        if player.bridge.has_spell(&member, VEIL)? && !player.bridge.is("IsDead", &member)? {
+            return Ok(member);
+        }
+    }
+    Ok(host.to_string())
+}
+
+/// Keeps `who` from being seen where what watches sets back whom it sees, as a player would: a potion of
+/// invisibility in its pack is drunk; without one it veils itself if it can (pass without trace) and hides. The
+/// step, or None when it is as unseen as it can be.
+fn unseen(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>, BridgeError> {
+    for status in INVISIBLE {
+        if player.bridge.has_status(who, status)? {
+            return Ok(None);
+        }
+    }
+    if let Some(potion) = player.bridge.item_in_inventory(INVISIBILITY_POTION, who)?.filter(|_| player.story.drinks < DRINKS) {
+        log_info!(LOG, "{name}: {who} drinks a potion of invisibility");
+        player.story.drinks += 1;
+        player.bridge.use_item(who, &potion, "bg3bot_drink")?;
+        return Ok(Some(Step::Acted(format!("{name}: drinking a potion of invisibility"))));
+    }
+    if player.bridge.has_spell(who, VEIL)? && !player.bridge.has_status(who, VEILED)? && !player.bridge.has_status(who, VEIL_AURA)? {
+        log_info!(LOG, "{name}: {who} veils itself (pass without trace)");
+        player.bridge.use_spell(who, VEIL, who)?;
+        return Ok(Some(Step::Acted(format!("{name}: veiling"))));
+    }
+    if !player.bridge.has_status(who, SNEAKING)? {
+        log_info!(LOG, "{name}: {who} hides");
+        player.bridge.use_spell(who, HIDE, who)?;
+        return Ok(Some(Step::Acted(format!("{name}: hiding"))));
+    }
+    Ok(None)
+}
+
+/// Whether an item is in the pack of one of the party.
+fn held(player: &mut Player, item: &str) -> Result<bool, BridgeError> {
+    let holder = player.bridge.query("GetInventoryOwner", &[serde_json::json!(item), serde_json::Value::Null])?.and_then(|a| a.get(1).and_then(serde_json::Value::as_str).map(str::to_string));
+    match holder.filter(|h| !h.is_empty() && !h.starts_with("NULL_")) {
+        Some(holder) => player.bridge.in_party(&holder),
+        None => Ok(false),
+    }
+}
+
 /// Does the next thing the story needs.
 pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
+    if riding(player) {
+        // A platform carries the party: nobody is ordered anywhere meanwhile (a walk ordered off a moving floor is
+        // one the engine has no path for, and it would put the walker there at once).
+        return Ok(Step::Waited("a platform is on its way".into()));
+    }
     let Some((o, host)) = objective_now(player)? else {
         player.story.current = None;
         return Ok(Step::Waited("no objective in this level".into()));
     };
+    if player.state.in_camp(&host) && !matches!(o.done, Done::InParty(_)) {
+        // In camp nothing of the walkthrough is pursued but a companion asked along again: the camp is another
+        // place (what an objective tells by where the host stands does not hold there), and it is only seen to: its
+        // night, the rest, the way out.
+        return Ok(upkeep::step(player, screen, &host)?.unwrap_or_else(|| Step::Waited("in camp".into())));
+    }
     if player.story.current.is_none_or(|(n, _)| n != o.name) {
-        if player.story.current.is_some() && !o.unsaved {
+        let before = player.story.current.replace((o.name, Instant::now()));
+        // (Kept when the one before is done; not when it was only left, a hunt with no prey: nothing is won then,
+        // and the hunts of a level take turns every few seconds when none has prey.)
+        let won = match before.and_then(|(name, _)| MAIN_LINE.iter().find(|b| b.name == name)) {
+            Some(b) => done(player, &host, o.level, b)?,
+            None => false,
+        };
+        if won && !o.unsaved {
             // An objective was done: keep it (quicksave), so that a fall later costs little.
             player.falls = 0;
             log_info!(LOG, "saving the game (quicksave)");
@@ -500,14 +797,45 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         log_info!(LOG, "objective: {}", o.name);
         player.undone = 0;
         player.story.warded.clear();
-        player.story.current = Some((o.name, Instant::now()));
         player.story.last_order = None;
         player.travel.forget_ways();
+    }
+    if o.alone {
+        travel::part(player, &host)?;
+    }
+    // Where the host must not be seen, the game is played at its own pace (what watches moves faster than the bot
+    // looks, otherwise), and the walking knows where each watcher stands and looks.
+    player.careful = !o.unseen.is_empty();
+    player.travel.chart.watchers = chart::watchers(player, o.unseen)?;
+    // Who goes: the host, or past watchers whoever in the party veils itself (the veil is its caster's own, and
+    // the others would only be seen), alone.
+    let goer = if o.unseen.is_empty() { host.clone() } else { stalker(player, &host)? };
+    if !o.unseen.is_empty() {
+        travel::part(player, &host)?;
+    }
+    if !o.unseen.is_empty() && !player.state.in_combat() && !player.state.in_dialog() && player.story.hid.is_none_or(|t| t.elapsed() >= HIDE_EVERY) {
+        if let Some(step) = unseen(player, &goer, o.name)? {
+            player.story.hid = Some(Instant::now());
+            return Ok(step);
+        }
+    }
+    if o.guided && !player.state.in_combat() && !player.state.in_dialog() && player.story.hid.is_none_or(|t| t.elapsed() >= HIDE_EVERY) {
+        let members = party(player)?;
+        if let Some(guide) = guidance(player, &host, &members)? {
+            // (A check ahead: a die more on it, cast again as often as it wears off on the way.)
+            log_info!(LOG, "{}: {guide} guides {host}", o.name);
+            player.story.hid = Some(Instant::now());
+            player.bridge.use_spell(&guide, GUIDANCE.0, &host)?;
+        }
+    }
+    if goer != host {
+        // (The host stands where it is; the one who goes is led there, a hop of the map's way at a time.)
+        return order(player, &goer, o);
     }
     let since = player.story.current.map(|(_, t)| t.elapsed()).unwrap_or_default();
     if since > GIVE_UP && o.goal != Goal::Hunt {
         log_warning!(LOG, "giving up on {} after {} minutes", o.name, since.as_secs() / 60);
-        player.story.given_up.insert(o.name, Instant::now());
+        player.story.give_up(o.name);
         return Ok(Step::Acted(format!("gave up on {}", o.name)));
     }
     // The host walks on without a stop: the next walk is ordered as it nears the end of the one under way, and the
@@ -548,11 +876,22 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         return Ok(step);
     }
     if let Some(goal_target) = target(&o.goal) {
-        if travel::stuck(player) {
+        // (A host that waits for watchers to look away is not stuck: it is not sent elsewhere for it.)
+        if travel::stuck(player) && o.unseen.is_empty() {
             log_warning!(LOG, "{}: no nearer the target for {} s", o.name, travel::STUCK.as_secs());
             player.travel.forget_ways();
             if waypoint::start(player, goal_target) {
                 return Ok(Step::Acted("fast travel".into()));
+            }
+        } else if !player.state.in_combat() && player.story.cut_off.is_none_or(|t| t.elapsed() >= CUT_OFF_EVERY) {
+            // The level's map shows no walk from here to anywhere near the target (halls behind a door that is
+            // no walk, left by a travel): no walking up to a dead end first; another waypoint of the region now.
+            player.story.cut_off = Some(Instant::now());
+            if let (Some(from), Some(to)) = (player.bridge.position(&host)?, player.bridge.position(goal_target)?) {
+                if chart::short_of(player, &host, from, to)?.is_some_and(|short| short > CUT_OFF) && waypoint::start(player, goal_target) {
+                    log_info!(LOG, "{}: no walk leads from here to {goal_target}: by the map to another waypoint", o.name);
+                    return Ok(Step::Acted("fast travel".into()));
+                }
             }
         }
     }
@@ -570,7 +909,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         return Ok(step);
     }
     let after_upkeep = began.elapsed();
-    if !player.state.in_combat() && !player.state.in_dialog() {
+    if !player.state.in_combat() && !player.state.in_dialog() && !o.alone {
         // The turn-based mode the game forces on the party as the shadow curse first touches it is left, as a
         // player leaves it (in it every walk ends after a few metres).
         for member in party(player)? {
@@ -585,13 +924,17 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         if let Some(step) = loot::step(player, &host)? {
             return Ok(step);
         }
+        if let Some(step) = loot::keep(player, &host, o)? {
+            return Ok(step);
+        }
         if let Some(step) = gear::step(player, &host)? {
             return Ok(step);
         }
     }
     let after_gear = began.elapsed();
     // (In camp everybody stands where they like: nobody is called.)
-    if !player.state.in_camp(&host) && travel::regroup(player, &host)? {
+    // (Nor does a host that must not be seen stand and wait for one who was: it goes on.)
+    if !o.alone && o.unseen.is_empty() && !player.state.in_camp(&host) && travel::regroup(player, &host)? {
         player.story.last_order = Some(Instant::now());
         return Ok(Step::Acted("called the party together".into()));
     }

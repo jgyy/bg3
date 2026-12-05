@@ -26,8 +26,12 @@ static LOG: Logger = Logger::new("bg3bot.waypoint");
 const PATIENCE: Duration = Duration::from_secs(15);
 /// How far the host must have gone for a travel to count as made.
 const TRAVELLED: f64 = 30.0;
+/// How long after the map closed on a waypoint's click the party is at the waypoint, if it is to move at all.
+const ARRIVAL: Duration = Duration::from_secs(12);
 /// How long after a refused travel the next is tried.
 const RETRY: Duration = Duration::from_secs(60);
+/// How long after a save the game hears keys again.
+pub(crate) const AFTER_SAVE: Duration = Duration::from_millis(2500);
 /// How long the map is given, once asked for, before its list is clicked (a click while it opens goes unheard).
 const SETTLE: Duration = Duration::from_secs(2);
 /// How long after a click on a waypoint the map may stay open before the click is given again.
@@ -122,6 +126,10 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                     player.story.waypoints.stage = Stage::Idle;
                     return Ok(None);
                 }
+                if since.is_none() && player.saved_at.is_some_and(|t| t.elapsed() < AFTER_SAVE) {
+                    // (The game hears no key while it saves: the map's would be lost.)
+                    return Ok(Some(Step::Waited("the game is saving: the map in a moment".into())));
+                }
                 if since.is_none() {
                     player.story.waypoints.stage = Stage::Opening(Some(Instant::now()));
                     player.bridge.input(&json!([{ "key": "m" }]))?;
@@ -191,15 +199,22 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                 (Some(a), Some(b)) => crate::bridge::osi::flat_distance(a, b) >= TRAVELLED,
                 _ => true,
             };
-            if !moved && since.elapsed() < PATIENCE * 2 {
+            let open = screen.has_widget("JournalMap");
+            if !moved && since.elapsed() < if open { PATIENCE * 2 } else { ARRIVAL } {
                 // The screen fades out and in before the party stands at the waypoint.
                 return Ok(Some(Step::Waited("travelling".into())));
             }
-            if screen.has_widget("JournalMap") {
+            if open {
                 player.bridge.input(&json!([{ "key": "escape" }]))?;
             }
             player.story.waypoints.stage = Stage::Idle;
             if let (Some(a), Some(b)) = (was, now) {
+                if crate::bridge::osi::flat_distance(a, b) < TRAVELLED && !open {
+                    // The map closed on the click and the party stands where it stood: at that waypoint already.
+                    // (It stays among those tried: the next travel is to another.)
+                    log_info!(LOG, "the party stood at {name} already");
+                    return Ok(Some(Step::Acted("stood at the waypoint already".into())));
+                }
                 if crate::bridge::osi::flat_distance(a, b) < TRAVELLED {
                     // The game refused (enemies about, a fight): the party stands where it was; tried again later.
                     log_info!(LOG, "the travel to {name} did not happen: trying again in a minute");

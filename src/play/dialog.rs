@@ -132,14 +132,42 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     }
     player.story.last_skip = Some(Instant::now());
     let check = w.texts().into_iter().take(3).collect::<Vec<_>>().join(" / ");
+    // Dice that do not roll for the clicking are another's to roll: the game shows a check to whoever of the party
+    // is selected, and only the one who speaks rolls it. The host is selected again (it is the one the bot talks
+    // with), as a player clicks its portrait.
+    player.story.rolls = if player.story.rolling.as_deref() == Some(check.as_str()) { player.story.rolls + 1 } else { 1 };
+    player.story.rolling = Some(check.clone());
+    if player.story.rolls > ROLL_TRIES {
+        if let Some(host) = player.story.host().map(str::to_string) {
+            if player.bridge.host_character()?.is_some_and(|c| !crate::bridge::osi::same(&c, &host)) {
+                log_info!(LOG, "the dice do not roll: taking the host back under control for its check");
+                player.bridge.control(&host)?;
+                player.story.rolls = 0;
+                return Ok(Some(Step::Acted("selected the host for its check".into())));
+            }
+        }
+    }
+    // (Nor do they roll for a click that lands elsewhere: with the game drawn smaller than the screen it fills, a
+    // lower step of the graphics ladder, the game reads the mouse in the screen's measure, not its own. The
+    // click is tried in each measure the ladder has, and the one that rolled is kept.)
+    if player.story.rolls > ROLL_TRIES {
+        player.story.click_scale = (player.story.click_scale + 1) % CLICK_SCALES.len();
+        player.story.rolls = 1;
+    }
+    let scale = CLICK_SCALES[player.story.click_scale];
     log_info!(LOG, "rolling the dice: {check}");
     let offered: Vec<String> = w.walk().into_iter().filter(|n| n.is_button()).map(|n| format!("{}{:?}", n.name, n.texts())).collect();
     log_debug!(LOG, "the roll's screen: {:?}; its buttons: {offered:?}", w.texts());
-    let (x, y) = (x.round() as i64, y.round() as i64);
+    let (x, y) = ((x * scale).round() as i64, (y * scale).round() as i64);
     player.bridge.input(&json!([{ "move": [x - 8, y - 8] }, { "wait": 4 }, { "click": [x, y] }]))?;
     Ok(Some(Step::Acted("rolled the dice".into())))
 }
 
+/// What the game's own measure of the screen is multiplied by to give the screen's, on each step of the graphics
+/// ladder (`host::settings`: 2560 wide drawn 2560, 1920, 1680 or 1280 wide).
+const CLICK_SCALES: [f64; 4] = [1.0, 2560.0 / 1920.0, 2560.0 / 1680.0, 2.0];
+/// How often the dice are clicked before the bot looks at who is selected.
+const ROLL_TRIES: u32 = 2;
 /// How often a playing line is skipped (Space).
 const SKIP_EVERY: Duration = Duration::from_millis(1200);
 
