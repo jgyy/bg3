@@ -77,7 +77,11 @@ pub(super) fn walk_nearer(player: &mut Player, who: &str, t: &mut Turn, towards:
         return Ok(false);
     };
     log_info!(LOG, "{who} walks {walk:.0} m towards {towards} ({d:.0} m away)");
-    player.bridge.move_to(who, at, "Run", "bg3bot_close_in")?;
+    if !story::travel::walk_to(player, who, at, "bg3bot_close_in")? {
+        // (A closed door between the two: not walked through.)
+        t.out_of_reach.push(towards.to_string());
+        return Ok(false);
+    }
     t.walks += 1;
     t.closing = Some(Closing { since: Instant::now(), from, last: from, moved: Instant::now(), towards: towards.to_string() });
     Ok(true)

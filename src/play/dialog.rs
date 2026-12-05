@@ -49,16 +49,40 @@ const NEVER: &[&str] = &[
     "go alone",
     "leave the party",
     "wait for me in camp",
+    "wait for me in my camp",
+    "no more use of you",
+    "could do with a rest",
+    "can stay at camp",
+    "can step aside",
+    "trade places with",
+    "swap out with",
+    "will leave.",
+    "'s place",
     "remain in the camp",
     "stay in camp",
     "rather than on the road",
     "travel together again later",
     "change my class",
     "hireling",
-    "[attack]",
+    // (Whatever is tagged as a blow: "[ATTACK]", "[MELEE ATTACK] Pick up a stake and lunge at the monster.")
+    "attack]",
     "you should leave",
     "get lost",
+    "if i ever see you again",
+    // (Guards who caught the party: it does not walk into their cells of its own will.)
+    // (A quarrel among the party's own is never settled by taking a side: see `step`.)
+    "side with",
+    "come to shadowheart's defence",
+    "come to lae'zel's defence",
+    "to prison",
+    "return to your cell",
+    "give in",
+    "acquiesce",
+    "surrender",
+    "get out of my camp",
 ];
+/// What the answers that set the party's own against each other say.
+const SPLITS: &[&str] = &["side with", "'s defence"];
 /// Words of answers that start a fight: where one is offered, the conversation is a stand-off.
 const THREATS: &[&str] = &["attack", "kill", "draw your weapon", "strike first"];
 /// Answers that talk a stand-off down, best first.
@@ -86,10 +110,15 @@ pub fn idle_chat(dialog: &str) -> bool {
     dialog.contains("_InParty") || dialog.contains("_CampNight") || dialog.contains("_Camp_Chat")
 }
 
-/// The answer that leaves a conversation, if one is offered.
+/// The answer that leaves a conversation, if one is offered: one that does nothing else (never one that sends
+/// somebody away or threatens: "Leave. If I ever see you again, I'll kill you." is no way out, and cost the party
+/// a companion once).
 pub fn way_out(offered: &[Answer]) -> Option<usize> {
     let lower: Vec<String> = offered.iter().map(|a| a.text.to_lowercase()).collect();
-    WAYS_OUT.iter().find_map(|w| lower.iter().position(|t| t.contains(w)))
+    let harmless = |t: &String| !NEVER.iter().any(|n| t.contains(n)) && !THREATS.iter().any(|w| t.contains(w));
+    // (A plain "Leave." is the whole answer; the other ways out are phrases of longer ones.)
+    let said = |t: &String| t.split_once(". ").map_or(t.as_str(), |(_, said)| said).trim().to_string();
+    WAYS_OUT.iter().find_map(|w| lower.iter().position(|t| harmless(t) && if *w == "leave." { said(t) == "leave." || said(t) == "leave. (end conversation)" } else { t.contains(w) }))
 }
 
 /// Which answer to pick (an index into `offered`), given the walkthrough's wishes (texts to prefer, texts to avoid).
@@ -105,7 +134,10 @@ pub fn choose(offered: &[Answer], prefer: &[&str], avoid: &[&str]) -> Option<usi
             return Some(i);
         }
     }
-    let avoided = |t: &String| never(t) || avoid.iter().any(|a| t.contains(&a.to_lowercase())) || t.ends_with("(end conversation)");
+    // (An answer that is a blow and nothing else, "Attack." or "Attack the drider.", is one no objective picks
+    // without wishing for it: left to itself the bot once struck at Withers in its own camp.)
+    let blow = |t: &String| t.split_once(". ").map_or(t.as_str(), |(_, said)| said).starts_with("attack");
+    let avoided = |t: &String| never(t) || blow(t) || avoid.iter().any(|a| t.contains(&a.to_lowercase())) || t.ends_with("(end conversation)");
     // A stand-off (an answer offered would start a fight): talked down, by whichever answer does that best.
     if lower.iter().any(|t| THREATS.iter().any(|w| t.contains(w))) {
         if let Some(i) = CALMING.iter().find_map(|c| lower.iter().position(|t| t.contains(c) && !avoided(t))) {
@@ -183,6 +215,15 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         }
         return Ok(Step::Waited("a dialog line is playing".into()));
     }
+    if offered.iter().all(|a| SPLITS.iter().any(|w| a.text.to_lowercase().contains(w))) {
+        // Every answer left sets the party's own against each other (a roll failed): none is given. The last save
+        // is loaded and the moment played again, as a player takes it back.
+        if !player.reload {
+            log_info!(LOG, "every answer offered turns the party on itself ({:?}): none is given, a save is loaded", offered.iter().map(|a| a.text.as_str()).collect::<Vec<_>>());
+            player.reload = true;
+        }
+        return Ok(Step::Acted("a quarrel among the party is taken back".into()));
+    }
     let chatting = player.state.dialogs.values().any(|d| idle_chat(d));
     let (prefer, avoid) = player.story.dialog_wishes(&player.state);
     // A conversation the walkthrough wants nothing from (an idle chat, a stranger's door on the way) is left when it
@@ -220,6 +261,46 @@ mod tests {
         assert_eq!(choose(&a[..2], &[], &[]), Some(0));
         assert_eq!(choose(&offered(&["1. We should journey separately for now.", "2. Tell me more."]), &[], &[]), Some(1));
         assert_eq!(way_out(&offered(&["1. I won't let you hurt this woman.", "2. I'm not getting involved.", "3. Tell the truth."])), Some(1));
+    }
+
+    #[test]
+    fn a_companion_is_not_staked_for_want_of_a_better_answer() {
+        // (Astarion, caught at the host's neck in the night: the bot once took the stake, the other line having
+        // the word "killed" in it.)
+        let a = offered(&["1. How long since you killed someone? Days? Hours?", "2. [MELEE ATTACK] Pick up a stake and lunge at the monster."]);
+        assert_eq!(choose(&a, &[], &["kill"]), Some(0));
+        assert_eq!(choose(&a, &[], &[]), Some(0));
+    }
+
+    #[test]
+    fn a_threat_that_begins_with_leave_is_no_way_out() {
+        // (Astarion again, the same night: sent away for good by the bot's way out of a talk.)
+        let a = offered(&["1. I do. I believe you.", "2. You tried to bite me. How can I trust you?", "3. Leave. If I ever see you again, I'll kill you."]);
+        assert_eq!(way_out(&a), None);
+        assert_eq!(choose(&a, &[], &["kill"]), Some(0));
+        assert_eq!(way_out(&offered(&["1. Tell me about yourself.", "2. Leave."])), Some(1));
+        assert_eq!(way_out(&offered(&["1. Help her.", "2. Leave. (End Conversation)"])), Some(1));
+        assert_eq!(way_out(&offered(&["1. What now?", "2. Never mind."])), Some(1));
+    }
+
+    #[test]
+    fn no_side_is_taken_between_companions() {
+        // (Shadowheart's blade at Lae'zel's throat: the peace is tried; a side is never the bot's wish.)
+        let night = offered(&["1. Do nothing.", "2. [PERSUASION] Shadowheart - stop. You don't have to do this.", "3. Come to Lae'zel's defence."]);
+        assert_eq!(choose(&night, &["you don't have to do this"], &[]), Some(1));
+        let sides = offered(&["1. Side with Lae'zel.", "2. Side with Shadowheart."]);
+        assert!(sides.iter().all(|a| SPLITS.iter().any(|w| a.text.to_lowercase().contains(w))), "nothing but sides: the step takes the moment back");
+        assert!(SPLITS.iter().any(|w| night[2].text.to_lowercase().contains(w)) && !SPLITS.iter().any(|w| night[1].text.to_lowercase().contains(w)));
+    }
+
+    #[test]
+    fn a_bare_blow_is_struck_only_when_wished_for() {
+        // (Withers, asked what he is: the bot once answered with the first of these two.)
+        let a = offered(&["1. Attack.", "2. Leave."]);
+        assert_eq!(choose(&a, &[], &[]), Some(1));
+        assert_eq!(choose(&a, &["attack"], &[]), Some(0), "the rats' envoy is struck: the walkthrough wishes it");
+        assert_eq!(choose(&offered(&["1. Attack the drider.", "2. Thank you - let's go."]), &[], &[]), Some(1));
+        assert_eq!(choose(&offered(&["1. Attack."]), &[], &[]), Some(0), "nothing else is offered");
     }
 
     #[test]

@@ -1,9 +1,11 @@
 //! Looting: after a fight won, the host walks up to each fallen enemy and takes what it carried.
 //!
 //! What the fallen carry is what the party lives on: the gold Withers asks to raise a dead companion, healing
-//! potions, the odd better weapon. A player walks to a body, opens it and takes all; the bot walks the host to the
-//! body the same way and takes all with the story's own call for it (`MoveAllLootableItemsTo`, as the story empties a
-//! body into a pack). Bodies far off, or that no walk leads to, are left.
+//! potions, the odd better weapon. A player walks to a body, opens it and takes all; the bot does the same, in the
+//! game's own window for it: the host walks up, opens the body or the container (`Use` for a thing,
+//! `OpenCharacterLootUI` for a body: what a click on it does), and the window's Take All is pressed ([`window`]).
+//! What brings up no window is nothing a player opens, and is left (but for the chest a prison keeps the party's
+//! own belongings in: those are taken all the same). Bodies far off, or that no walk leads to, are left.
 //!
 //! And foraging: the chests, crates, barrels and packs a level is furnished with hold what a party lives on between
 //! fights (gold, food for the camp, potions). Those nobody owns, that stand unlocked with something in them, are
@@ -30,14 +32,30 @@ const NEAR: f64 = 45.0;
 const REACH: f64 = 3.0;
 /// How long the host may walk towards one body before it is left.
 const PATIENCE: Duration = Duration::from_secs(25);
-/// How long after a fight its bodies are still worth the walk.
-const FRESH: Duration = Duration::from_secs(180);
+/// How long after a fight its bodies are still worth the walk (a rest in camp may come between).
+const FRESH: Duration = Duration::from_secs(900);
+
+/// How often the dead lying about the host are looked for (those of fights the bot no longer knows of: fought
+/// before a save was loaded, or before the bot was started).
+const SEARCH_EVERY: Duration = Duration::from_secs(45);
+/// How far from the host the dead of fights the bot no longer knows of are looked for (near: the lands are strewn
+/// with old dead, and the party has more to do than turn each one over).
+const SEARCH_NEAR: f64 = 18.0;
+
+/// How close the host stands to a container to open it (the game walks it the last steps, as it does for a click).
+const OPEN_REACH: f64 = 5.0;
+/// How long the window of a container or a body opened is waited for before it is left as nothing that opens.
+const OPEN_TIME: Duration = Duration::from_secs(6);
+/// How long after the window's Take All a container counts as emptied (what cannot be taken stays in it).
+const TAKEN_TIME: Duration = Duration::from_millis(1200);
+/// The game's window of a container or a body opened, its button that takes all and the one that closes it.
+const WINDOW: (&str, &str, &str) = ("ContainerWidget", "ButtonTakeAll", "CloseBtn");
 
 /// What a level's containers have in their names.
 const CACHES: [&str; 6] = ["CONT_", "Chest", "Crate", "Barrel", "Backpack", "Sack"];
 /// What containers better left alone have in their names: bait (an ambush's chest, a mimic), and the barrels of
 /// drink, oil, water and powder (what they hold is the barrel).
-const NOT_CACHES: [&str; 7] = ["Ambush", "Mimic", "Trap", "Barrel_Alcohol", "Barrel_Oil", "Barrel_Water", "Barrel_Gunpowder"];
+const NOT_CACHES: [&str; 11] = ["Ambush", "Mimic", "Trap", "Barrel_Alcohol", "Barrel_Oil", "Barrel_Water", "Barrel_Gunpowder", "OilBarrel", "GoblinBarrel", "Powder", "Throwable"];
 /// How near a container somebody stands to be standing by it, in metres.
 const GUARD: f64 = 25.0;
 /// How many levels above the host somebody by a container is to be no match for the party.
@@ -47,15 +65,33 @@ const KEEP_EVERY: u32 = 3;
 /// How far from the host a container may stand to be emptied in passing.
 const IN_PASSING: f64 = 25.0;
 /// How far from the host a container may stand to be walked to when the party is at a hunt.
-const FAR_AFIELD: f64 = 250.0;
+const FAR_AFIELD: f64 = 60.0;
 /// How far above or below the host a container may stand (another floor is another walk).
 const SAME_FLOORS: f64 = 12.0;
+/// How far above or below the host what is taken in passing may be (what stands on another floor is no passing by:
+/// a host that climbs for each thing above and below it goes up and down a ladder all day).
+const SAME_FLOOR: f64 = 2.5;
 /// How much nearer a container the host comes, in metres, to be getting nearer.
 const GAIN: f64 = 2.0;
 /// How long the host may walk without getting nearer a container before it is left.
 const STALLED: Duration = Duration::from_secs(20);
 /// How long the host may walk towards one container before it is left.
 const CACHE_PATIENCE: Duration = Duration::from_secs(90);
+
+/// The chests the game puts a jailed party's belongings in (the story's `DB_PrisonChest`).
+const PRISON_CHESTS: [&str; 5] = [
+    "S_GOB_PlayerEquipmentChest_91b6994f-5f5f-4ed4-8ac8-f13b74fee987",
+    "S_DEN_Prison_PlayerEquipmentChest_50cf38b5-d706-49bf-ba6f-8a9e9b0bedb3",
+    "S_HAV_Prison_PlayerEquipmentChest_3b8f965f-b320-4575-88cc-9bde9ff86fb0",
+    "S_LOW_Prison_PrisonChest_b3021c84-2d3b-438c-9b9e-9c6edba04ed3",
+    "S_WYR_WyrmRockPrison_PlayerEquipmentChest_cf25f5dd-90fa-4770-ab2a-f47c56b53878",
+];
+/// How often the game is asked whether a prison's chest holds the party's belongings.
+const BELONGINGS_EVERY: Duration = Duration::from_secs(20);
+/// How long the host may walk towards the party's belongings before it does something else for a while.
+const BELONGINGS_PATIENCE: Duration = Duration::from_secs(240);
+/// How long the party's belongings are left where no walk led to them.
+const BELONGINGS_LEFT: Duration = Duration::from_secs(600);
 
 /// A container and where it stands.
 type Cache = (String, [f64; 3]);
@@ -77,6 +113,24 @@ pub struct Loot {
     bodies: Vec<(String, Instant)>,
     /// the body walked to now, and since when
     going: Option<(String, Instant)>,
+    /// the bodies still to loot when the game was last saved (they lie there in the save)
+    kept: Vec<String>,
+    /// the bodies looted, or left as out of reach
+    done: Vec<String>,
+    /// those of them done with when the game was last saved
+    done_kept: Vec<String>,
+    /// when the dead lying about the host were last looked for
+    searched: Option<Instant>,
+    /// the container or body opened now, and since when
+    opened: Option<(String, Instant)>,
+    /// when the open window's Take All was last pressed
+    took: Option<Instant>,
+    /// when the game was last asked for the party's belongings in a prison's chest
+    belongings_asked: Option<Instant>,
+    /// the prison's chest walked to now for the party's belongings, and since when
+    belongings: Option<(String, Instant)>,
+    /// when the party's belongings were left as out of reach
+    belongings_left: Option<Instant>,
 }
 
 impl Loot {
@@ -90,14 +144,36 @@ impl Loot {
         }
     }
 
-    /// Forgets the bodies (a game loaded: they are no longer there).
+    /// Notes that the game was saved: the bodies not looted yet lie there in the save.
+    pub fn saved(&mut self) {
+        self.kept = self.bodies.iter().map(|(b, _)| b.clone()).collect();
+        self.done_kept = self.done.clone();
+    }
+
+    /// Notes a body as done with: looted, or left.
+    fn done(&mut self, body: &str) {
+        self.bodies.retain(|(b, _)| b != body);
+        if !self.done.iter().any(|b| b == body) {
+            self.done.push(body.to_string());
+        }
+    }
+
+    /// Forgets the bodies that fell after the last save (a game loaded: they are no longer there); those that lay
+    /// there when it was made are still to loot.
     pub fn loaded(&mut self) {
-        self.bodies.clear();
+        let now = Instant::now();
+        self.bodies = self.kept.iter().map(|b| (b.clone(), now)).collect();
+        self.done = self.done_kept.clone();
+        self.searched = None;
+        self.opened = None;
+        self.took = None;
         self.going = None;
         // (What was emptied since the save is full again.)
         self.caches = None;
         self.emptied.clear();
         self.foraging = None;
+        self.belongings_asked = None;
+        self.belongings = None;
     }
 }
 
@@ -167,6 +243,124 @@ fn guarded(player: &mut Player, host: &str, cache: &str) -> Result<bool, BridgeE
     Ok(false)
 }
 
+/// How taking all from a container or a body stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Taking {
+    /// opened, its window not yet worked: to be asked again
+    Underway,
+    /// all taken
+    Done,
+    /// no window came up: nothing a player opens (a powder keg, a body that is scenery)
+    Shut,
+}
+
+/// Takes all that `what` (a container, or a body when `body`) holds, as a player does: opened by the host standing
+/// by it, and emptied with its window's Take All ([`window`] presses it). Where no window comes up in
+/// [`OPEN_TIME`] it is nothing a player opens, and is left.
+fn take_all(player: &mut Player, host: &str, what: &str, body: bool) -> Result<Taking, BridgeError> {
+    let since = match &player.story.loot.opened {
+        Some((opened, since)) if opened == what => *since,
+        _ => {
+            player.story.loot.opened = Some((what.to_string(), Instant::now()));
+            player.story.loot.took = None;
+            if body {
+                player.bridge.call("OpenCharacterLootUI", &[json!(host), json!(what), json!(1)])?;
+            } else {
+                player.bridge.call("Use", &[json!(host), json!(what), json!(1), json!(1), json!("bg3bot_open")])?;
+            }
+            return Ok(Taking::Underway);
+        }
+    };
+    let taken = player.story.loot.took.is_some_and(|t| t.elapsed() >= TAKEN_TIME);
+    let mut how = Taking::Done;
+    if !taken && !player.bridge.is("IsInventoryEmpty", what)? {
+        if player.story.loot.took.is_some() || since.elapsed() < OPEN_TIME {
+            return Ok(Taking::Underway);
+        }
+        how = Taking::Shut;
+    }
+    player.story.loot.opened = None;
+    player.story.loot.took = None;
+    Ok(how)
+}
+
+/// Works the game's window of a container or a body opened: its Take All is pressed, once (the window closes of
+/// itself; one that stays open with nothing more to take is closed). The step, or None when no such window is up.
+pub fn window(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result<Option<Step>, BridgeError> {
+    let Some(shown) = screen.widget(WINDOW.0) else { return Ok(None) };
+    let button = |name: &str| shown.named(name).filter(|b| b.enabled != Some(false));
+    if player.story.loot.took.is_none_or(|t| t.elapsed() > OPEN_TIME) {
+        if let Some(take) = button(WINDOW.1) {
+            player.bridge.ui_act(&json!({ "click": { "id": take.id } }))?;
+            player.story.loot.took = Some(Instant::now());
+            return Ok(Some(Step::Acted("took all from the open container".into())));
+        }
+    }
+    if player.story.loot.took.is_none_or(|t| t.elapsed() > TAKEN_TIME) {
+        if let Some(close) = button(WINDOW.2) {
+            player.bridge.ui_act(&json!({ "click": { "id": close.id } }))?;
+            return Ok(Some(Step::Acted("closed the container's window".into())));
+        }
+    }
+    Ok(Some(Step::Waited("a container's window is open".into())))
+}
+
+/// Takes back what a prison took from the party: jailed, a party is stripped of all it carries, which lies in a chest
+/// by the cells from then on. Nothing else is worth doing before that (a party without its weapons and armour loses
+/// every fight), so the host walks to the chest and takes all, as a player does. The step, or None when no prison's
+/// chest holds anything (or no walk led to it: tried again later).
+pub fn belongings(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    if player.story.loot.belongings.is_none() && player.story.loot.belongings_asked.is_some_and(|t| t.elapsed() < BELONGINGS_EVERY) {
+        return Ok(None);
+    }
+    if player.story.loot.belongings_left.is_some_and(|t| t.elapsed() < BELONGINGS_LEFT) {
+        return Ok(None);
+    }
+    player.story.loot.belongings_asked = Some(Instant::now());
+    let asks: Vec<Value> = PRISON_CHESTS.iter().flat_map(|c| [json!({ "query": "GetDistanceTo", "args": [host, c, null] }), json!({ "query": "IsInventoryEmpty", "args": [c, null] })]).collect();
+    let answers = player.bridge.batch(&asks)?;
+    let ok = |k: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true));
+    let full = PRISON_CHESTS.iter().enumerate().find_map(|(i, c)| {
+        let d = ok(2 * i).and_then(|a| a.pointer("/args/2")).and_then(Value::as_f64)?;
+        (ok(2 * i + 1).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64) == Some(0)).then_some((*c, d))
+    });
+    let Some((chest, d)) = full else {
+        player.story.loot.belongings = None;
+        return Ok(None);
+    };
+    if d <= REACH {
+        match take_all(player, host, chest, false)? {
+            Taking::Underway => return Ok(Some(Step::Acted("opening the chest with the party's belongings".into()))),
+            Taking::Done => {}
+            Taking::Shut => {
+                // (The one thing not left for want of a window: the party is nothing without its arms.)
+                log_info!(LOG, "no window came up for {chest}: the party's belongings are taken without one");
+                player.bridge.call("MoveAllLootableItemsTo", &[json!(chest), json!(host), json!(1), json!(1), json!(1), json!(0)])?;
+            }
+        }
+        log_info!(LOG, "took the party's belongings back from {chest}: saving the game (quicksave)");
+        player.story.gear.check = true;
+        player.story.loot.belongings = None;
+        player.save()?;
+        return Ok(Some(Step::Acted("took the party's belongings back".into())));
+    }
+    let since = match &player.story.loot.belongings {
+        Some((c, since)) if c == chest => *since,
+        _ => {
+            log_info!(LOG, "the party's belongings lie in {chest} ({d:.0} m off): walking there before anything else");
+            player.story.loot.belongings = Some((chest.to_string(), Instant::now()));
+            Instant::now()
+        }
+    };
+    if since.elapsed() > BELONGINGS_PATIENCE || !travel::hop(player, host, chest, "belongings")? {
+        log_info!(LOG, "leaving the party's belongings in {chest} ({d:.0} m off) for a while: no way to them");
+        player.story.loot.belongings = None;
+        player.story.loot.belongings_left = Some(Instant::now());
+        return Ok(None);
+    }
+    Ok(Some(Step::Acted("walking to the party's belongings".into())))
+}
+
 /// Sees to what the party lives on, where the objective leaves the host free to (not on a walk past watchers, not
 /// alone, not by a deadly space): camp supplies bought when they run short ([`crate::play::trade::errand`]), and
 /// what stands about for the taking, in passing and from far afield when the party is at a hunt.
@@ -187,10 +381,15 @@ fn forage(player: &mut Player, host: &str, reach: f64) -> Result<Option<Step>, B
     let all = caches(player)?;
     let nearest = all
         .iter()
-        .filter(|(n, at)| !player.story.loot.emptied.contains(n) && (at[1] - here[1]).abs() <= SAME_FLOORS && crate::bridge::osi::flat_distance(*at, here) <= reach)
+        .filter(|(n, at)| {
+            !player.story.loot.emptied.contains(n) && (at[1] - here[1]).abs() <= if reach > IN_PASSING { SAME_FLOORS } else { SAME_FLOOR } && crate::bridge::osi::flat_distance(*at, here) <= reach
+        })
         .min_by(|a, b| crate::bridge::osi::flat_distance(a.1, here).total_cmp(&crate::bridge::osi::flat_distance(b.1, here)))
         .cloned();
-    let Some((cache, _)) = nearest else {
+    // (The container walked to already is walked to on: the nearest changes with every ladder taken, and a host
+    // that turns for it each time goes nowhere.)
+    let underway = player.story.loot.foraging.as_ref().map(|(c, _)| c.clone()).filter(|c| !player.story.loot.emptied.contains(c) && all.iter().any(|(n, _)| n == c));
+    let Some(cache) = underway.or(nearest.map(|(cache, _)| cache)) else {
         return Ok(None);
     };
     let Some(d) = player.bridge.distance(host, &cache)? else {
@@ -203,11 +402,12 @@ fn forage(player: &mut Player, host: &str, reach: f64) -> Result<Option<Step>, B
         player.story.loot.emptied.push(cache);
         return Ok(None);
     }
-    if d <= REACH {
-        let before = gold(player, host)?;
-        player.bridge.call("MoveAllLootableItemsTo", &[json!(cache), json!(host), json!(1), json!(1), json!(1), json!(0)])?;
-        let after = gold(player, host)?;
-        log_info!(LOG, "emptied {cache} ({} gold; the party has {after})", after - before);
+    if d <= OPEN_REACH {
+        match take_all(player, host, &cache, false)? {
+            Taking::Underway => return Ok(Some(Step::Acted("opening a container".into()))),
+            Taking::Done => log_info!(LOG, "emptied {cache} (the party has {} gold)", gold(player, host)?),
+            Taking::Shut => log_info!(LOG, "leaving {cache}: it does not open"),
+        }
         player.story.gear.check = true;
         player.story.loot.emptied.push(cache);
         player.story.loot.foraging = None;
@@ -243,9 +443,46 @@ fn forage(player: &mut Player, host: &str, reach: f64) -> Result<Option<Step>, B
     Ok(Some(Step::Acted("walking to a container".into())))
 }
 
+/// Looks for the dead lying about the host with something on them still (the fallen of fights the bot no longer
+/// knows of), and notes them as bodies to loot. Never one of the party's own company.
+fn search(player: &mut Player, host: &str) -> Result<(), BridgeError> {
+    let around: Vec<String> =
+        player.bridge.characters_around(host, SEARCH_NEAR)?.into_iter().filter(|c| !player.story.loot.done.iter().any(|b| b == c) && !crate::play::party::teammate(player, c)).collect();
+    if around.is_empty() {
+        return Ok(());
+    }
+    let height = player.bridge.position(host)?.map_or(0.0, |p| p[1]);
+    let asks: Vec<Value> = around
+        .iter()
+        .flat_map(|c| {
+            [
+                json!({ "query": "IsDead", "args": [c, null] }),
+                json!({ "query": "IsInventoryEmpty", "args": [c, null] }),
+                json!({ "query": "IsOnStage", "args": [c, null] }),
+                json!({ "query": "GetPosition", "args": [c, null, null, null] }),
+            ]
+        })
+        .collect();
+    let answers = player.bridge.batch(&asks)?;
+    let int = |k: usize| answers.get(k).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64);
+    // (On the host's own floor: see `SAME_FLOOR`.)
+    let level = |k: usize| answers.get(k).and_then(|a| a.pointer("/args/2")).and_then(Value::as_f64).is_some_and(|y| (y - height).abs() <= SAME_FLOOR);
+    let found: Vec<String> =
+        around.into_iter().enumerate().filter(|(i, _)| int(4 * i) == Some(1) && int(4 * i + 1) == Some(0) && int(4 * i + 2) == Some(1) && level(4 * i + 3)).map(|(_, c)| c).collect();
+    if !found.is_empty() {
+        log_info!(LOG, "{} of the dead lying about have something on them still", found.len());
+        player.story.loot.fallen(found);
+    }
+    Ok(())
+}
+
 /// Loots the nearest body left by the last fight; the step, or None when there is none worth the walk.
 pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     player.story.loot.bodies.retain(|(_, since)| since.elapsed() < FRESH);
+    if player.story.loot.bodies.is_empty() && player.story.loot.searched.is_none_or(|t| t.elapsed() > SEARCH_EVERY) {
+        player.story.loot.searched = Some(Instant::now());
+        search(player, host)?;
+    }
     if player.story.loot.bodies.is_empty() {
         player.story.loot.going = None;
         return Ok(None);
@@ -255,7 +492,16 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     for (body, _) in player.story.loot.bodies.clone() {
         let empty = player.bridge.is("IsInventoryEmpty", &body)?;
         let d = player.bridge.distance(host, &body)?.unwrap_or(f64::MAX);
-        if empty || d > NEAR || !player.bridge.is("IsDead", &body)? {
+        if empty {
+            if player.story.loot.opened.as_ref().is_some_and(|(o, _)| *o == body) {
+                log_info!(LOG, "looted {body} (the party has {} gold)", gold(player, host)?);
+                player.story.loot.opened = None;
+                player.story.gear.check = true;
+            }
+            player.story.loot.done(&body);
+            continue;
+        }
+        if d > NEAR || !player.bridge.is("IsDead", &body)? {
             player.story.loot.bodies.retain(|(b, _)| *b != body);
             continue;
         }
@@ -268,12 +514,13 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         return Ok(None);
     };
     if d <= REACH {
-        let before = gold(player, host)?;
-        player.bridge.call("MoveAllLootableItemsTo", &[json!(body), json!(host), json!(1), json!(1), json!(1), json!(0)])?;
-        let after = gold(player, host)?;
-        log_info!(LOG, "looted {body} ({} gold; the party has {after})", after - before);
+        match take_all(player, host, &body, true)? {
+            Taking::Underway => return Ok(Some(Step::Acted("opening a body".into()))),
+            Taking::Done => log_info!(LOG, "looted {body} (the party has {} gold)", gold(player, host)?),
+            Taking::Shut => log_info!(LOG, "leaving the body of {body}: nothing is to be taken from it"),
+        }
         player.story.gear.check = true;
-        player.story.loot.bodies.retain(|(b, _)| *b != body);
+        player.story.loot.done(&body);
         player.story.loot.going = None;
         return Ok(Some(Step::Acted("looted a body".into())));
     }
@@ -286,7 +533,7 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     };
     if since.elapsed() > PATIENCE || !travel::hop(player, host, &body, "loot")? {
         log_info!(LOG, "leaving the body of {body} ({d:.0} m off): no quick way to it");
-        player.story.loot.bodies.retain(|(b, _)| *b != body);
+        player.story.loot.done(&body);
         player.story.loot.going = None;
         return Ok(None);
     }

@@ -99,8 +99,11 @@ const POTIONS: [&str; 3] = [
 const UNDEAD: [&str; 6] = ["Ghoul", "Ghast", "Skeleton", "Zombie", "Undead", "Wight"];
 /// Names of humanoids (held by a cleric's hold person).
 const HUMANOIDS: [&str; 9] = ["Gith", "Bandit", "Cultist", "Drow", "Duergar", "Zhent", "Human", "Goblin", "Orc"];
+/// The shot with the bow or crossbow carried (a character has it while it carries one).
+pub const SHOT: &str = "Projectile_MainHandAttack";
 /// Every spell and action the choices below may make: which of them a party member knows is asked once a turn.
-const SPELLS: [&str; 26] = [
+const SPELLS: [&str; 27] = [
+    SHOT,
     RECKLESS,
     BLESS,
     GUARDIANS,
@@ -148,7 +151,9 @@ pub struct Foe {
 
 /// The living enemies of `who` within sight: those in a fight only, when any of them is in one.
 pub fn foes(player: &Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
-    let around: Vec<String> = player.bridge.characters_around(who, SIGHT)?.into_iter().filter(|c| !same(c, who) && !player.state.dead.contains(guid(c))).collect();
+    // (Nobody of the party's own company is ever a foe, whatever the game says of it for a moment.)
+    let around: Vec<String> =
+        player.bridge.characters_around(who, SIGHT)?.into_iter().filter(|c| !same(c, who) && !player.state.dead.contains(guid(c)) && !crate::play::party::teammate(player, c)).collect();
     let mut out = Vec::new();
     let mut fighting: Vec<String> = Vec::new();
     for chunk in around.chunks(30) {
@@ -351,11 +356,21 @@ pub fn bonus_after(player: &Player, who: &str, t: &Turn, foes: &[Foe], focus: &[
 /// A spell that takes enemies out of the fight, when one is worth it: a cleric's turn undead when the undead press
 /// close (once a fight), a wizard's sleep against a crowd, a cleric's hold person on the strongest humanoid in reach
 /// (once a fight; the undead are not held, whatever their name says: a cultist's ghoul is no person).
-pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<(&'static str, String, Cost)>, BridgeError> {
+pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], focus: &[&str]) -> Result<Option<(&'static str, String, Cost)>, BridgeError> {
     if !player.combat.turned.contains(guid(who)) && foes.iter().filter(|e| e.distance <= TURN_RANGE && undead(&e.name)).count() >= 2 {
         if let Some(cost) = can_cast(player, who, t, "Shout_TurnUndead", 0.0)? {
             player.combat.turned.insert(guid(who).to_string());
             return Ok(Some(("Shout_TurnUndead", who.to_string(), cost)));
+        }
+    }
+    // The one the walkthrough names as the fight's leader is kept from striking before anything else is cast (the
+    // fight turns on what he does: Marcus fells Isobel in three rounds): commanded to halt turn after turn while
+    // the slots last, each turn his will fails him a turn he loses.
+    if let Some(leader) = foes.iter().find(|e| e.seen && e.distance <= SPELL_RANGE && focus.iter().any(|f| same(&e.name, f))) {
+        if !undead(&leader.name) && !player.bridge.has_status(&leader.name, "COMMAND_HALT")? {
+            if let Some(cost) = can_cast(player, who, t, HALT, 0.0)? {
+                return Ok(Some((HALT, leader.name.clone(), cost)));
+            }
         }
     }
     // A cleric of the fifth level calls its spirit guardians against more than one enemy (once a fight): they wear
@@ -428,13 +443,23 @@ pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe]) -> Result
 }
 
 /// The spell `who` strikes with from afar, if it has one it can pay for: a damaging spell while its slots last (a
-/// fight is won by its first rounds), else a cantrip; with `cantrip`, a cantrip only.
+/// fight is won by its first rounds), else a cantrip; with `cantrip`, a cantrip only. Who fights with a weapon
+/// shoots with the bow or crossbow it carries sooner than it casts (its arm is better than its mind, and a
+/// barbarian in a rage casts nothing at all).
 pub fn ranged(player: &Player, who: &str, t: &Turn, cantrip: bool) -> Result<Option<(&'static str, Cost)>, BridgeError> {
     if !cantrip {
         for (spell, keep) in SLOT_SPELLS {
             if let Some(cost) = can_cast(player, who, t, spell, keep)? {
                 return Ok(Some((spell, cost)));
             }
+        }
+    }
+    if !caster(who) {
+        if let Some(cost) = can_cast(player, who, t, SHOT, 0.0)? {
+            return Ok(Some((SHOT, cost)));
+        }
+        if raging(player, who)? {
+            return Ok(None);
         }
     }
     let cleric = same(who, story::walkthrough::SHADOWHEART);

@@ -46,7 +46,9 @@ screen, and do one thing:
   own data, and the spell slots, rages and once-a-rest abilities spent are kept in `memory.json` until the rest that
   brings them back (a save loaded takes the books back to what they were when the game was saved);
 - the story (`story/`): the walkthrough's objectives in order (`walkthrough`: use the Nautiloid's helm, recruit
-  Shadowheart, Lae'zel and Gale, drive off the goblin raid, gain experience, take the road to the Mountain Pass ...),
+  every origin companion (Shadowheart, Lae'zel, Gale and Astarion at the crash site, Wyll in the grove once the
+  goblin raid is driven off, Karlach by the river once the false paladins who hunt her have fallen: with the party
+  full they are sent to its camp), gain experience, take the road to the Mountain Pass ...),
   hunting the enemies the party can be expected to beat, for experience (`hunt`: the rounds the party needs to
   strike a group down against what the group strikes for meanwhile; a harder fight before the hunt is given up; the
   party gathers before it walks into the enemy's sight), levels
@@ -90,6 +92,23 @@ orthon's lair), and a hunt whose prey no walk leads to from where the party stan
 before it leaves the prey. What is beyond the party for now is left until it is stronger (the orthon and his gem, below
 level 6): the walkthrough's objectives can wait on the party's level.
 
+**Blows from where one stands.** The story's order to strike or cast lets the engine walk the character up
+first, and the engine refuses the order outright when it finds no walk to plan (allies crowding one enemy, a
+stair), even for a character well within reach: one blow in five was lost so. The bot walks its characters into
+reach itself and orders the blow or the spell from where they stand, with the engine's walk-up only as the second
+try. Who fights with a weapon and cannot get to an enemy this turn shoots with the bow or crossbow it carries
+(twice, with the extra attack) rather than cast a cantrip with a mind it has little of. A reaction the game offers
+that costs nothing (a barbarian's reckless attack after a miss) is taken; any other is declined. In a fight the
+walkthrough names a leader for, the cleric commands him to halt turn after turn before anything else, and lays the
+objective's wards on whoever is to be kept alive.
+
+**Weapons and the party.** After every looting, and after every game loaded, each party member takes in hand the
+best weapon it is proficient with among those the host carries spare and those in its own pack, one to strike
+with and one to shoot with (how hard a weapon strikes is read from the game's data); a fighter was found to have
+stood through a night of fights with no weapon but a shortbow. Who is in the party is asked of the game (the
+story's own companions, and whoever joins later). Gale is given the magic artefact he asks for, one at a time,
+through the game's window for the gift (refused over and over he leaves for good).
+
 **Foraging.** The chests, crates and packs a level is furnished with that nobody owns, that stand unlocked with
 something in them, are walked up to and emptied as a fallen enemy is: those near the host's way as it goes, and all
 within a long walk when the party is at a hunt (a party with nothing to eat rests by halves and loses the fights
@@ -117,14 +136,38 @@ walkthrough as it is in the game: the key, the button of the hidden wall, the lo
 story has not yet brought forth is never taken (the Self-Same trial's gem is there to take once the party's doubles
 have fallen).
 
+**Through the game's own windows.** What a player does in a window of the HUD the bot does there too, in sight:
+a body or a container is opened by the host standing by it and emptied with its window's Take All (what brings up
+no window is nothing a player opens, and is left); the dead of earlier fights still lying about with something on
+them are found and looted the same way. Weapons and armour change hands with the party's panel open (the Tab
+view of everyone's equipment and packs), closed again a moment after the last change. A level earned is taken by
+the button on the member's portrait and the level-up screen's Accept; only a screen that asks for more is closed
+and its level taken with the story's call. A jailed party's belongings are fetched from the prison's chest before
+anything else.
+
+**One company.** The six origin companions are never struck by the bot, whatever the game makes of them for a
+moment, and no answer that sets them against each other is ever given ("Side with ..."). Where a failed roll leaves
+only such answers, or the game has turned one of the company hostile, the last save is loaded and the moment
+played again; the game is never saved in that state. The party stays together: the host waits for the others
+before a door or a fast travel that would part them, and walks back for whoever does not come.
+
+**Doors and ladders.** No walk is ever ordered through a closed door (the engine would set the walker down behind
+it); a door on the way is opened first, and a locked one ends the way. Doors that lead to a part of the level no
+ground joins to the rest (the goblins' temple to its worg pens) are used as a player uses them. A ladder is used
+once a climb: used again while the climber is on it the game takes it straight back, so a climb ordered is left
+to end, and a walker that has taken one ladder three times in a few minutes leaves what it was after.
+
 **The party follows by itself**, as a player's does: the engine walks the companions after the host and makes them
 jump where the host jumped, for as long as they are linked to the host's group. An order of the bot's own to a
 companion (a fight's) unlinks it, so out of a fight the bot links everyone near again, and leads back by the map's
 way whoever was left far behind.
 
 **The host** (`host/`): starts the game on the integrated GPU (the NVIDIA GPU stays asleep), only ever one copy,
-with lowered graphics (FSR at 50% render resolution) and a frame-rate ladder (lower settings while the average is
-below 30 fps); restarts a crashed or hung game; plays only while the battery allows it (stops below 40%, plays again
+with lowered graphics (FSR upscaling from a fraction of the resolution) and a frame-rate ladder that goes both ways
+(a step lower while the average is below 30 fps, a step higher while it is above 60, FSR's share of the resolution being the first dial: the game is saved and started
+again at a quiet moment, since it reads its settings as it starts; a step the frame rate fell under 30 on is not
+climbed back onto); restarts a crashed or hung game (a game whose own process is gone at once: the integrated GPU's
+driver resets itself now and then and takes the game with it); plays only while the battery allows it (stops below 40%, plays again
 from 90%); mutes the game while it is not on screen and plays it at full volume when it is; and, for as long as the
 bot runs, keeps the laptop awake and its screen unlocked (no automatic sleep, dimming, screen-off or lock, and no
 sleep from the Sleep button or a closed lid either).

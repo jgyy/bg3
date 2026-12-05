@@ -32,14 +32,16 @@ static LOG: Logger = Logger::new("bg3bot.supervisor");
 pub const HANG: Duration = Duration::from_secs(180);
 /// How long a start may take before the bridge answers.
 pub const START_TIMEOUT: Duration = Duration::from_secs(240);
-/// How close together two crashes are for the graphics to be lowered a step.
-const CRASHES_CLOSE: Duration = Duration::from_secs(45 * 60);
 /// How long a game that runs already, but whose bridge does not answer, is waited for before it is restarted.
 const GONE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The span over which the frame rate is averaged.
 pub const FPS_WINDOW: Duration = Duration::from_secs(120);
 /// The least average frame rate accepted.
 pub const MIN_FPS: f64 = 30.0;
+/// The average frame rate above which the graphics are raised a step.
+pub const HIGH_FPS: f64 = 60.0;
+/// How long a save asked for is given to be written before the game is stopped.
+const SAVE_TIME: Duration = Duration::from_secs(8);
 /// How long after a cutscene's end the game goes back to its speed.
 const AFTER_CUTSCENE: Duration = Duration::from_millis(800);
 
@@ -76,8 +78,11 @@ pub struct Supervisor {
     speed_now: Option<f64>,
     /// since when no cutscene plays (the game goes back to its speed a moment after one ends)
     calm_since: Option<Instant>,
-    /// when the game last crashed
-    crashed: Option<Instant>,
+    /// whether the graphics ladder's step changed since the game started: the game is saved and started again at
+    /// the next quiet moment (it reads its settings as it starts)
+    regrade: bool,
+    /// the process whose bridge last answered
+    answered: Option<i64>,
 }
 
 /// The file holding the graphics ladder's step.
@@ -108,8 +113,32 @@ pub fn new_game_asked(state_dir: &std::path::Path) -> bool {
 }
 
 /// The graphics ladder's step kept in the state folder (0 when none).
-pub fn ladder_step(state_dir: &std::path::Path) -> usize {
-    std::fs::read_to_string(ladder_file(state_dir)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0).min(settings::STEPS)
+pub fn ladder_step(state_dir: &std::path::Path) -> i64 {
+    std::fs::read_to_string(ladder_file(state_dir)).ok().and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(0).clamp(-settings::BOOSTS, settings::STEPS)
+}
+
+/// The file holding the best step of the graphics ladder the GPU was seen to carry (the one below a step on which
+/// the frame rate fell under the least accepted): the ladder is not climbed past it again.
+fn ceiling_file(state_dir: &std::path::Path) -> PathBuf {
+    state_dir.join("graphics_ceiling")
+}
+
+/// The best step of the graphics ladder the frame rate allows, as far as it is known.
+fn ladder_ceiling(state_dir: &std::path::Path) -> i64 {
+    std::fs::read_to_string(ceiling_file(state_dir)).ok().and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(-settings::BOOSTS).clamp(-settings::BOOSTS, settings::STEPS)
+}
+
+/// The step of the graphics ladder to go to from `step` after `fps` frames a second on average, if another: a step
+/// down under the least accepted, a step up over [`HIGH_FPS`] (never past `ceiling`, the best step known to hold).
+pub fn regraded(step: i64, fps: f64, ceiling: i64) -> Option<i64> {
+    let to = if fps < MIN_FPS {
+        step + 1
+    } else if fps > HIGH_FPS {
+        (step - 1).max(ceiling)
+    } else {
+        step
+    };
+    Some(to.clamp(-settings::BOOSTS, settings::STEPS)).filter(|to| *to != step)
 }
 
 impl Supervisor {
@@ -121,7 +150,7 @@ impl Supervisor {
         player.speed = opts.launcher.speed;
         // The game's own files give the maps the walking goes by.
         player.travel.chart.maps.game_dir = Some(opts.launcher.game_dir.clone());
-        Supervisor { player, opts, gate: Gate::default(), muter: Muter::new(), frames: None, fps_window: None, speed_now: None, calm_since: None, crashed: None }
+        Supervisor { player, opts, gate: Gate::default(), muter: Muter::new(), frames: None, fps_window: None, speed_now: None, calm_since: None, regrade: false, answered: None }
     }
 
     /// Keeps the game at its speed (all its clocks: the wall clock paces it): the speed asked for while it is played,
@@ -154,22 +183,23 @@ impl Supervisor {
 
     /// Starts the game unless one runs, then waits for the bridge.
     fn ensure_game(&mut self) -> Result<bool, Interrupted> {
-        if self.player.bridge.ping().is_ok() {
+        if let Ok(ping) = self.player.bridge.ping() {
+            self.answered = Some(ping.pid);
             self.set_speed();
             return Ok(true);
         }
         self.speed_now = None;
+        // (The process whose bridge answered last is gone: the game died, whatever of it is left behind. A GPU
+        // reset kills it so, with its launcher still standing.)
+        let gone = |pid: Option<i64>| pid.is_some_and(|pid| !std::path::Path::new(&format!("/proc/{pid}")).exists());
+        let answered = self.answered.take();
+        if gone(answered) && !launch::game_pids().is_empty() {
+            log_warning!(LOG, "the game's process is gone (it crashed): stopping what is left of it and starting it again");
+            launch::stop_game(Duration::from_secs(20));
+        }
         if launch::close_crash_reporter() {
             log_warning!(LOG, "the game crashed: closing its crash reporter and starting it again");
             launch::stop_game(Duration::from_secs(20));
-            // Crashes close together are the graphics driver giving up under the scene (the kernel's log has the
-            // GPU reset): the next start asks less of it, a step down the graphics ladder.
-            let dir = &self.opts.launcher.state_dir;
-            let step = ladder_step(dir);
-            if self.crashed.replace(Instant::now()).is_some_and(|t| t.elapsed() < CRASHES_CLOSE) && step < settings::STEPS {
-                log_warning!(LOG, "crashed again within {} minutes: graphics a step down the ladder (step {})", CRASHES_CLOSE.as_secs() / 60, step + 1);
-                let _ = std::fs::write(ladder_file(dir), (step + 1).to_string());
-            }
         }
         if self.opts.no_launch {
             sleep(Duration::from_secs(5))?;
@@ -196,18 +226,46 @@ impl Supervisor {
         let started = Instant::now();
         while started.elapsed() < limit {
             sleep(Duration::from_secs(2))?;
-            if self.player.bridge.ping().is_ok() {
+            if let Ok(ping) = self.player.bridge.ping() {
                 log_info!(LOG, "the bridge answers");
+                self.answered = Some(ping.pid);
                 return Ok(true);
             }
             if launch::game_pids().is_empty() {
                 log_warning!(LOG, "the game exited while starting");
                 return Ok(false);
             }
+            if gone(answered) {
+                // (It hung for a moment, then died: not waited for any longer.)
+                log_warning!(LOG, "the game's process is gone (it crashed): stopping what is left of it and starting it again");
+                launch::stop_game(Duration::from_secs(20));
+                return Ok(false);
+            }
         }
         log_warning!(LOG, "the game did not answer within {}s: restarting it", limit.as_secs());
         launch::stop_game(Duration::from_secs(20));
         Ok(false)
+    }
+
+    /// Starts the game again for a new step of the graphics ladder (it reads its settings as it starts), at a quiet
+    /// moment: out of fights, talks and scenes, with the game saved a moment before. Whether the game was stopped.
+    fn restart_for_graphics(&mut self) -> Result<bool, Interrupted> {
+        let state = &self.player.state;
+        if state.level.is_none() || state.in_combat() || state.in_dialog() || self.player.cutscene {
+            return Ok(false);
+        }
+        let before = self.player.saved_at;
+        if self.player.save().is_err() || self.player.saved_at == before {
+            // (No save now: in the middle of something that is not to be kept halfway.)
+            return Ok(false);
+        }
+        log_info!(LOG, "the game is saved: starting it again with graphics step {}", ladder_step(&self.opts.launcher.state_dir));
+        sleep(SAVE_TIME)?;
+        launch::stop_game(Duration::from_secs(20));
+        self.regrade = false;
+        self.frames = None;
+        self.fps_window = None;
+        Ok(true)
     }
 
     /// Saves (quicksave) and stops the game to let the battery charge.
@@ -242,11 +300,16 @@ impl Supervisor {
             Some((n0, t0)) if playing && t0.elapsed() >= FPS_WINDOW => {
                 let fps = (sdl.frame - n0) as f64 / t0.elapsed().as_secs_f64();
                 log_debug!(LOG, "{fps:.1} frames a second");
+                let dir = &self.opts.launcher.state_dir;
+                let step = ladder_step(dir);
                 if fps < MIN_FPS {
-                    let dir = &self.opts.launcher.state_dir;
-                    let step = (ladder_step(dir) + 1).min(settings::STEPS);
-                    log_warning!(LOG, "{fps:.1} frames a second, under {MIN_FPS}: the next start uses graphics step {step}");
-                    let _ = std::fs::write(ladder_file(dir), step.to_string());
+                    // (This step is more than the GPU carries: the ladder is not climbed back onto it.)
+                    let _ = std::fs::write(ceiling_file(dir), (step + 1).min(settings::STEPS).to_string());
+                }
+                if let Some(to) = regraded(step, fps, ladder_ceiling(dir)).filter(|_| !self.opts.no_launch) {
+                    log_warning!(LOG, "{fps:.1} frames a second on average: graphics step {step} to {to} ({}), at the next quiet moment", if to > step { "lower" } else { "higher" });
+                    let _ = std::fs::write(ladder_file(dir), to.to_string());
+                    self.regrade = true;
                 }
                 self.fps_window = Some((sdl.frame, Instant::now()));
             }
@@ -273,6 +336,9 @@ impl Supervisor {
             if let Err(e) = self.watch_frames() {
                 log_debug!(LOG, "{e}");
             }
+            if self.regrade && self.restart_for_graphics()? {
+                continue;
+            }
             let step = self.player.step();
             self.set_speed();
             if self.opts.new_game && !self.player.new_game {
@@ -295,5 +361,20 @@ impl Supervisor {
             }
             sleep(self.opts.pace)?;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_graphics_follow_the_frame_rate_both_ways() {
+        assert_eq!(regraded(3, 80.0, -settings::BOOSTS), Some(2), "over sixty: a step up");
+        assert_eq!(regraded(0, 61.0, -settings::BOOSTS), Some(-1), "past the baseline too");
+        assert_eq!(regraded(2, 25.0, -settings::BOOSTS), Some(3), "under thirty: a step down");
+        assert_eq!(regraded(2, 45.0, -settings::BOOSTS), None, "between the two: as it is");
+        assert_eq!(regraded(1, 90.0, 1), None, "never back onto a step the frame rate fell under thirty on");
+        assert_eq!((regraded(-settings::BOOSTS, 200.0, -settings::BOOSTS), regraded(settings::STEPS, 5.0, 0)), (None, None), "the ladder ends");
     }
 }

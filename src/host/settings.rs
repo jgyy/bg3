@@ -3,7 +3,9 @@
 //! The game runs on the integrated GPU, fullscreen at the screen's resolution, rendered at a fraction of it and
 //! upscaled by AMD FSR 2.2, with the costly effects off. The values are the ones the game itself writes when those
 //! options are chosen in its menu. When the frame rate stays under 30, the bot moves one step down the [`ladder`]
-//! (lower textures, then a lower resolution); the step reached is kept in the bot's state folder.
+//! (lower textures, then a lower resolution); when it stays over 60, one step up: FSR's share of the resolution
+//! first (33%, 50%, 59%, 67%: the dial the frame rate answers to most evenly), then better textures, models,
+//! shadows. The step reached is kept in the bot's state folder.
 //!
 //! The file is XML: a `ConfigEntry` per setting (`MapKey`, `Type`: 0 integer, 1 string, 2 float, and `Value`). The
 //! bot rewrites the entries it sets and keeps the rest, and the file's head and tail, as the game wrote them.
@@ -78,10 +80,17 @@ pub fn baseline() -> Vec<(&'static str, Setting)> {
 }
 
 /// The steps below the baseline, for when the frame rate stays under 30.
-pub const STEPS: usize = 4;
+pub const STEPS: i64 = 4;
+/// The steps above the baseline, for when the frame rate stays over 60.
+pub const BOOSTS: i64 = 6;
+/// The screen's own resolution.
+const SCREEN: (i64, i64) = (2560, 1600);
 
-/// The settings at `step` of the ladder (0 is the baseline; each step adds to the one before).
-pub fn ladder(step: usize) -> Vec<(&'static str, Setting)> {
+/// The settings at `step` of the ladder: 0 is the baseline (FSR from a third of the resolution), each step below it
+/// (1 to [`STEPS`]) asks less of the GPU than the one before (lower textures, then a lower resolution), each step
+/// above it (-1 to -[`BOOSTS`]) more: first FSR's share of the resolution (50%, 59%, 67%), then better textures,
+/// then models and distances, then shadows and skies with ambient occlusion.
+pub fn ladder(step: i64) -> Vec<(&'static str, Setting)> {
     use Setting::*;
     let mut out = baseline();
     let mut set = |k: &'static str, v: Setting| {
@@ -92,15 +101,36 @@ pub fn ladder(step: usize) -> Vec<(&'static str, Setting)> {
         set("TextureDetail", Int(3));
         set("TerrainTextureDetail", Int(3));
     }
-    let resolution = match step {
-        0 | 1 => None,
-        2 => Some((1920, 1200)),
-        3 => Some((1680, 1050)),
-        _ => Some((1280, 800)),
+    // (The resolution is always said: a step back up must undo the one below it.)
+    let (w, h) = match step {
+        i64::MIN..=1 => SCREEN,
+        2 => (1920, 1200),
+        3 => (1680, 1050),
+        _ => (1280, 800),
     };
-    if let Some((w, h)) = resolution {
-        set("ScreenWidth", Int(w));
-        set("ScreenHeight", Int(h));
+    set("ScreenWidth", Int(w));
+    set("ScreenHeight", Int(h));
+    // Above the baseline the dial is FSR's share of the resolution first (a half, then 59%, then two thirds of it:
+    // what the frame rate answers to most evenly), and only then what is drawn.
+    let boost = -step;
+    if boost >= 1 {
+        set("FSR2Mode", Int((3 - boost).max(0)));
+    }
+    if boost >= 4 {
+        set("TextureDetail", Int(1));
+        set("TerrainTextureDetail", Int(1));
+    }
+    if boost >= 5 {
+        set("ModelDetail", Int(1));
+        set("DetailDistance", Int(1));
+        set("InstanceDistance", Int(1));
+        set("AnimationLODDetail", Int(1));
+    }
+    if boost >= 6 {
+        set("ShadowQuality", Int(1));
+        set("FogQuality", Int(2));
+        set("CloudsQuality", Int(2));
+        set("SSAOEnabled", Int(1));
     }
     out
 }
@@ -160,7 +190,7 @@ pub fn rewrite(text: &str, wanted: &[(&str, Setting)]) -> String {
 }
 
 /// Sets the ladder's `step` in the file at `file` (made if missing); answers whether anything changed.
-pub fn apply(file: &Path, step: usize) -> std::io::Result<bool> {
+pub fn apply(file: &Path, step: i64) -> std::io::Result<bool> {
     let text = std::fs::read_to_string(file).unwrap_or_default();
     let wanted = ladder(step);
     let current = entries(&text);
@@ -222,11 +252,20 @@ mod tests {
     }
 
     #[test]
-    fn the_ladder_goes_down() {
-        assert!(!ladder(0).iter().any(|(k, _)| *k == "ScreenWidth"));
-        assert!(ladder(1).contains(&("TextureDetail", Setting::Int(3))));
+    fn the_ladder_goes_down_and_up() {
+        assert!(ladder(0).contains(&("ScreenWidth", Setting::Int(2560))) && ladder(0).contains(&("FSR2Mode", Setting::Int(3))));
+        assert!(ladder(1).contains(&("TextureDetail", Setting::Int(3))) && ladder(1).contains(&("ScreenHeight", Setting::Int(1600))), "a step back up undoes the lower resolution");
         assert!(ladder(2).contains(&("ScreenWidth", Setting::Int(1920))));
         assert!(ladder(STEPS).contains(&("ScreenHeight", Setting::Int(800))));
+        // (Up from the baseline, FSR's share of the resolution first: a half, 59%, two thirds.)
+        assert!(ladder(-1).contains(&("FSR2Mode", Setting::Int(2))) && ladder(-2).contains(&("FSR2Mode", Setting::Int(1))) && ladder(-3).contains(&("FSR2Mode", Setting::Int(0))));
+        assert!(ladder(-3).contains(&("TextureDetail", Setting::Int(2))) && ladder(-4).contains(&("TextureDetail", Setting::Int(1))) && ladder(-4).contains(&("ModelDetail", Setting::Int(2))));
+        let top = ladder(-BOOSTS);
+        assert!(top.contains(&("FSR2Mode", Setting::Int(0))) && top.contains(&("SSAOEnabled", Setting::Int(1))) && top.contains(&("ShadowQuality", Setting::Int(1))));
+        for step in -BOOSTS..=STEPS {
+            let rung = ladder(step);
+            assert!(rung.iter().all(|(k, _)| rung.iter().filter(|(n, _)| n == k).count() == 1), "each setting once on step {step}");
+        }
     }
 
     #[test]

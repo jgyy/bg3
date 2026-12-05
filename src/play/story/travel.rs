@@ -27,10 +27,12 @@
 
 use std::time::{Duration, Instant};
 
+use super::walkthrough::Objective;
+use super::{party, USE_NEAR, USE_RANGE};
 use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
-use crate::play::Player;
+use crate::play::{Player, Step};
 use crate::{log_error, log_info};
 
 /// The logger of this module.
@@ -87,6 +89,8 @@ const RECALL: Duration = Duration::from_secs(3);
 const NO_NEARER: Duration = Duration::from_secs(20);
 /// How long a companion may be on its way back before it is left where it got to.
 const LONG_WAY: Duration = Duration::from_secs(240);
+/// How long the host goes back for a companion that does not come when called before it is left where it is.
+const FETCH_FOR: Duration = Duration::from_secs(300);
 /// How long a companion that could not be brought back is left where it is.
 const LEFT_BEHIND: Duration = Duration::from_secs(300);
 /// How long the host may get no nearer its target before the ways tried are forgotten and tried afresh.
@@ -120,6 +124,8 @@ struct Recall {
     walked: (Pos, Instant),
     /// since when it is left where it is (it could not be brought back)
     left: Option<Instant>,
+    /// since when the host goes back for it (it did not come when called)
+    fetched: Option<Instant>,
 }
 
 /// How the walk under way goes.
@@ -183,6 +189,8 @@ pub struct Travel {
     ground: Option<super::path::Ground>,
     /// companions being called back to the party
     recalls: std::collections::HashMap<String, Recall>,
+    /// the companion the host goes back for (it did not come when called)
+    pub(crate) fetch: Option<String>,
     /// when the walking last told the log where it goes (walks are ordered several a second: the log hears of one
     /// now and then)
     said: Option<Instant>,
@@ -328,6 +336,19 @@ fn clear_line(player: &Player, who: &str, from: Pos, to: Pos) -> Result<bool, Br
     Ok(true)
 }
 
+/// Orders `who` to walk to `to` (the engine walks it there; `EntityEvent(who, event)` when it has arrived), unless a
+/// closed door stands in the way: every walk the bot orders goes through here, and none goes through a closed
+/// door ([`super::chart::barred`]). Whether the walk was ordered.
+pub(crate) fn walk_to(player: &Player, who: &str, to: Pos, event: &str) -> Result<bool, BridgeError> {
+    if let Some(from) = player.bridge.position(who)? {
+        if let Some(door) = super::chart::barred(player, from, to)? {
+            log_info!(LOG, "no walk for {who}: the closed door {door} stands in the way");
+            return Ok(false);
+        }
+    }
+    player.bridge.move_to(who, to, "Run", event)
+}
+
 /// Whether `who` can walk the straight line from `from` to `to`: on the fine grid's ground where the grid reaches, and
 /// found walkable ([`clear_line`]).
 pub(crate) fn walkable(player: &Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
@@ -401,10 +422,10 @@ pub fn reachable(player: &Player, who: &str, target: &str) -> Result<bool, Bridg
 fn step_towards(player: &mut Player, who: &str, to: Pos) -> Result<bool, BridgeError> {
     let Some(from) = player.bridge.position(who)? else { return Ok(false) };
     if flat_distance(from, to) <= MAX_ORDER - 2.0 && walkable(player, who, from, to)? {
-        return player.bridge.move_to(who, to, "Run", "bg3bot_follow");
+        return walk_to(player, who, to, "bg3bot_follow");
     }
     match next_spot(player, who, from, to, false)? {
-        Some(at) => player.bridge.move_to(who, at, "Run", "bg3bot_follow"),
+        Some(at) => walk_to(player, who, at, "bg3bot_follow"),
         None => Ok(false),
     }
 }
@@ -431,7 +452,7 @@ pub fn board(player: &mut Player, who: &str, at: Pos) -> Result<bool, BridgeErro
     if !(0..n).all(|i| (0..ON_GROUND.len()).any(|h| answered(i * ON_GROUND.len() + h))) {
         return Ok(false);
     }
-    player.bridge.move_to(who, spot, "Run", "bg3bot_board")
+    walk_to(player, who, spot, "bg3bot_board")
 }
 
 /// The distance between two positions, height counted.
@@ -598,7 +619,7 @@ pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<b
         return Ok(true);
     }
     player.travel.say(format!("{name}: walking towards {target} ({d:.0} m to go)"));
-    player.bridge.move_to(who, at, "Run", "bg3bot_walk")?;
+    walk_to(player, who, at, "bg3bot_walk")?;
     player.travel.walk = Some(Walk { to: at, last: from, moved: Instant::now(), looked: Instant::now(), leap: false, ordered: Instant::now() });
     player.travel.visited.push(at);
     Ok(true)
@@ -632,6 +653,7 @@ pub fn part(player: &mut Player, host: &str) -> Result<(), BridgeError> {
 pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
     let Some(at) = player.bridge.position(host)? else { return Ok(false) };
     let mut called = false;
+    let mut fetch = None;
     for member in super::party(player)? {
         if same(&member, host) || player.bridge.is("IsInCombat", &member)? {
             continue;
@@ -652,7 +674,7 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
         }
         let now = Instant::now();
         let Some(stands) = player.bridge.position(&member)? else { continue };
-        let recall = player.travel.recalls.entry(member.clone()).or_insert(Recall { called: now - RECALL, since: now, walked: (stands, now), left: None });
+        let recall = player.travel.recalls.entry(member.clone()).or_insert(Recall { called: now - RECALL, since: now, walked: (stands, now), left: None, fetched: None });
         if recall.left.is_some_and(|t| t.elapsed() < LEFT_BEHIND) {
             continue;
         }
@@ -662,8 +684,18 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
             recall.walked = (stands, now);
         }
         if recall.walked.1.elapsed() > NO_NEARER || recall.since.elapsed() > LONG_WAY {
-            log_info!(LOG, "{member} cannot be brought back to the party ({d:.0} m off): going on without it for a while");
+            // The party stays together: one who does not come when called is gone back for by the host itself
+            // (the others follow it), and only where no way leads to it either is it left for a while.
+            if recall.fetched.get_or_insert(now).elapsed() < FETCH_FOR {
+                if fetch.is_none() {
+                    fetch = Some(member.clone());
+                }
+                called = true;
+                continue;
+            }
+            log_info!(LOG, "{member} cannot be brought back to the party, nor reached ({d:.0} m off): going on without it for a while");
             recall.left = Some(now);
+            recall.fetched = None;
             continue;
         }
         called = true;
@@ -676,7 +708,18 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
             step_towards(player, &member, at)?;
         }
     }
+    if fetch.is_some() && fetch != player.travel.fetch {
+        log_info!(LOG, "{} does not come when called: the host goes back for it", fetch.as_deref().unwrap_or_default());
+    }
+    player.travel.fetch = fetch;
     Ok(called)
+}
+
+/// Whether the party is together: nobody of it farther from the host than a companion strays before it is called
+/// back (those in a fight are where the fight is). The party travels by the map, and goes through a door that
+/// leads elsewhere, only together: who is not with the host then is left where it stands.
+pub fn together(player: &mut Player, host: &str) -> bool {
+    strays(player, host, STRAY).map_or(true, |s| s.is_empty())
 }
 
 /// Brings `who` (a party member out of a fight) a hop nearer `ally` (one in it).
@@ -737,6 +780,74 @@ pub fn strays(player: &mut Player, host: &str, near: f64) -> Result<Vec<String>,
         }
     }
     Ok(out)
+}
+
+/// How near a platform's lever (flat, and in height) a party member stands when aboard.
+const ABOARD: f64 = 3.5;
+/// How near a platform's lever the host walks by the map before stepping onto the platform's own floor.
+const BOARD_FROM: f64 = 9.0;
+/// How long a platform sent or called is given to arrive before another order, in the game's time (the Mountain
+/// Pass's cable car crosses in some twenty seconds).
+const RIDE_TIME: Duration = Duration::from_secs(32);
+
+/// Whether a platform sent or called a moment ago is still on its way (the faster the game runs, the sooner it is
+/// there).
+pub(super) fn riding(player: &Player) -> bool {
+    player.story.riding.is_some_and(|t| t.elapsed() < RIDE_TIME.div_f64(player.speed.max(1.0)))
+}
+
+/// Rides a platform by the lever on it: where the platform stands at another station (its lever is far off, or far
+/// above or below), the nearest of the levers that call it is walked up to and used; else every party member is
+/// brought to stand by the platform's lever, and once all are aboard the host uses it. The step, or None when an
+/// order was given that the caller reports.
+pub(super) fn ride(player: &mut Player, who: &str, o: &Objective, lever: &'static str, calls: &[&'static str]) -> Result<Option<Step>, BridgeError> {
+    let (Some(here), Some(at)) = (player.bridge.position(who)?, player.bridge.position(lever)?) else { return Ok(Some(Step::Waited(format!("{}: the platform is nowhere", o.name)))) };
+    if riding(player) {
+        return Ok(Some(Step::Waited(format!("{}: the platform is on its way", o.name))));
+    }
+    // Which station the platform stands at, and which one the host is at: each the nearest of the levers that call
+    // it (a platform under way is at neither for long).
+    let mut stations: Vec<(&'static str, Pos)> = Vec::new();
+    for &call in calls {
+        if let Some(p) = player.bridge.position(call)? {
+            stations.push((call, p));
+        }
+    }
+    let nearest = |to: Pos| stations.iter().min_by(|a, b| distance3(a.1, to).total_cmp(&distance3(b.1, to))).copied();
+    if let (Some((ours, _)), Some((its, _))) = (nearest(here), nearest(at)) {
+        if ours != its {
+            // The platform is at its other station: called from this one.
+            if walk_up(player, who, ours, USE_NEAR, USE_RANGE, o.name)? {
+                log_info!(LOG, "{}: {who} calls the platform with {ours}", o.name);
+                player.bridge.use_item(who, ours, "bg3bot_use")?;
+                player.story.riding = Some(Instant::now());
+            }
+            return Ok(None);
+        }
+    }
+    // Everybody aboard: by the lever, on the platform's floor.
+    let mut aboard = true;
+    for member in party(player)? {
+        let Some(stands) = player.bridge.position(&member)? else { continue };
+        if flat_distance(stands, at) <= ABOARD && (stands[1] - at[1]).abs() <= ABOARD {
+            continue;
+        }
+        aboard = false;
+        let host = crate::bridge::osi::same(&member, who);
+        if host && flat_distance(stands, at) > BOARD_FROM && hop(player, who, lever, o.name)? {
+            continue;
+        }
+        // (The last steps are on the platform's own floor, which no map knows.)
+        if flat_distance(stands, at) <= MAX_ORDER && board(player, &member, at)? && host {
+            player.travel.say(format!("{}: boarding the platform", o.name));
+        }
+    }
+    if aboard {
+        log_info!(LOG, "{}: everybody is aboard: {who} uses {lever}", o.name);
+        player.bridge.use_item(who, lever, "bg3bot_use")?;
+        player.story.riding = Some(Instant::now());
+    }
+    Ok(None)
 }
 
 #[cfg(test)]

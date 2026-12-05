@@ -160,6 +160,77 @@ pub const LAEZEL: &str = "S_Player_Laezel_58a69333-40bf-8358-1d17-fff240d7fb12";
 pub const LAEZEL_CAGE: &str = "S_CHA_CageBottom_S_LT_PLT_CHA_CageBottom_106fde0f-c09d-8920-3204-dc169a0ef008";
 /// Gale.
 pub const GALE: &str = "S_Player_Gale_ad9af97d-75da-406a-ae13-7071c563f604";
+/// Astarion, who waylays the party on the hill above the crash site.
+pub const ASTARION: &str = "S_Player_Astarion_c7c13742-bacd-460a-8f65-f864fe41f255";
+/// Wyll, who fights at the grove's gate and then trains the tieflings' children inside.
+pub const WYLL: &str = "S_Player_Wyll_c774d764-4a17-48dc-b470-32ace9ce447d";
+/// Karlach, who hides by the river north of the risen road.
+pub const KARLACH: &str = "S_Player_Karlach_2c76687d-93a2-477b-8b18-8a14b549304c";
+/// The flags set once each of them is of the party's company (in the party, or waiting in its camp).
+const ON_THE_TEAM: [&str; 3] = [
+    "GLO_Origin_PartOfTheTeam_Astarion_24ae9cee-0516-47c6-8291-cb143256264d",
+    "GLO_Origin_PartOfTheTeam_Wyll_24e24ca7-3446-440b-b645-19404845e108",
+    "GLO_Origin_PartOfTheTeam_Karlach_b1e6f12a-600a-4e2e-9871-b08a9fe3a617",
+];
+/// Answers that bring one of them along, or send them to the party's camp when the party is full (the lines of
+/// Astarion_Recruitment, Wyll_Recruitment_PostEA and PLA_KarlachRecruitment_Karlach_PostEA), most wished first.
+const COMPANY: &[&str] = &[
+    "welcome to the team",
+    "join my team",
+    "let's join forces",
+    "help you hunt that devil",
+    "devil hunt",
+    "travel with me",
+    "travel together",
+    "meet me at camp",
+    "welcome at my camp",
+    "head to my camp",
+    "go to my camp",
+    "killed them",
+    "took care of them",
+    "let's go after",
+    "let's do it",
+    "send them back",
+    "sounds like a great plan",
+    "we don't need to fight",
+    "apology accepted",
+    "connected us",
+    "connects us",
+    "are you all right",
+];
+/// Answers that lose one of them (a blow, a threat, a refusal), or that leave before they are asked along.
+const COMPANY_AVOID: &[&str] = &[
+    "headbutt",
+    "knife-arm",
+    "eat that knife",
+    "burn him",
+    "your head",
+    "kill you",
+    "kill it",
+    "face me",
+    "prepare to fight",
+    "stand down",
+    "go it alone",
+    "my own problems",
+    "not interested in making friends",
+    "not team up",
+    "i'll be back",
+    "watch her carefully",
+];
+/// The goblin camp's leaders: the priestess Gut, the war chief Dror Ragzlin, the drow Minthara.
+const GOBLIN_LEADERS: [&str; 3] =
+    ["S_GOB_GoblinPriest_b983c336-9a14-4e9b-adb9-4689e7e0afa9", "S_GOB_GoblinKing_11337af0-6a57-426b-a820-c4b00923dd54", "S_GOB_DrowCommander_25721313-0c15-4935-8176-9f134385451b"];
+/// The door of the goblins' temple in their camp's yard, and the door inside that leads back out.
+const TEMPLE_DOORS: (&str, &str) = ("S_GOB_ThroneRoom_Door_Entrance_bf8a7b29-383d-4344-bbe6-b72f10c1ba50", "S_GOB_ThroneRoom_Door_Exit_7cfeb44e-e17e-44ea-b42e-b2a4a4fca58c");
+/// How far from its inner door the temple reaches (its halls lie a land away from the camp on the level's map).
+const TEMPLE_WIDE: f64 = 250.0;
+/// The flag set once all three are dead.
+const LEADERS_DEAD: &str = "GOB_State_LeadersAreDead_a1c5b01f-4b7f-47ab-82b0-d24d9c6d8bc6";
+/// The three who hunt Karlach from the tollhouse, calling themselves paladins of Tyr (Act1_PLA_KarlachRecruitment.txt).
+const FALSE_PALADINS: [&str; 3] =
+    ["S_PLA_Refugee_001_a43d1d6c-d397-4d2d-adb4-ead3b10cb189", "S_PLA_Refugee_002_97ae38c5-550d-4585-9f9e-a0494ecb863a", "S_PLA_Refugee_003_bf6a657e-091c-43e5-b18a-a2ca7ca7e511"];
+/// The flag set once all three have fallen.
+const PALADINS_DEFEATED: &str = "PLA_KarlachRecruitmentTollhouse_State_PaladinsPermaDefeated_d78dbc95-8d8e-4b3a-b618-ccfb48c31375";
 /// Isobel, the cleric whose light shelters the Last Light Inn from the shadow curse.
 pub const ISOBEL: &str = "S_GLO_Isobel_263bfbfc-6160-46f4-a9e1-1089cdb5c211";
 /// Jaheira, who leads the Harpers at the Last Light Inn.
@@ -207,6 +278,14 @@ const MAUSOLEUM_BUTTONS: &[&str] = &[
     "S_SHA_MausoleumPuzzle_Button_001_d3c4b3b1-8bf7-4e7c-8024-6edb6c4b12d1",
     "S_SHA_MausoleumPuzzle_Button_002_5973dbc4-3094-4a05-9d69-c8a514e4151c",
 ];
+/// The flag set once Isobel has given the party her blessing (Marcus comes for her as that talk ends).
+const ISOBEL_BLESSED: &str = "HAV_TakingIsobel_Event_GiveOintment_efb6aed5-fd07-433b-b0c5-b980bf77bb2c";
+/// The flag set once Marcus and his ghouls have fallen before she did.
+const ISOBEL_DEFENDED: &str = "HAV_TakingIsobel_State_DefendedIsobel_0d0255e4-dd08-47d7-9b40-cce21ec4a5bd";
+/// Marcus, who comes to carry Isobel off.
+const MARCUS: &str = "S_HAV_FlamingSpy_acb1dd9e-952b-4281-8e30-ec6f671493a6";
+/// When Isobel needs the party no more: she was defended, or the party is past the pool (where it is too late).
+const ISOBEL_SAVED: Done = Done::Either(&Done::Flag(ISOBEL_DEFENDED), &Done::Either(&Done::Flag(IN_THE_SHADOWFELL), &Done::Flag(NIGHTSONG_FATE)));
 /// When Isobel is not spoken to: she was taken, or the pixie's ward already keeps the curse off the party.
 const ISOBEL_LEFT_BE: Done = Done::Either(&Done::Flag(ISOBEL_TAKEN), &Done::Flag(PIXIE_WARD));
 /// The door of the Thorm mausoleum (it leads to the mausoleum's halls, far off on the level's map).
@@ -388,6 +467,9 @@ pub const MAIN_LINE: &[Objective] = &[
     // Act1_ORI_Gale_PostEA.txt (it replaces the older spotting in Act1_ORI_Gale.txt): using the waypoint's shrine,
     // where Gale's hand reaches out of a portal, starts his recruitment dialog.
     Objective { prefer: GALE_ANSWERS, ..plain("recruit Gale", "WLD_Main_A", Goal::Use("S_CHA_WaypointShrine_Top_PreRecruitment_b3c94e77-15ab-404c-b215-0340e398dac0"), Done::InParty(GALE)) },
+    // Act1_CRA_AstarionRecruitment.txt: he calls the party over to a boar in the grass and puts a knife to the
+    // host's throat; talked to without a blow he comes along (to the camp, the party being full by now).
+    Objective { prefer: COMPANY, avoid: COMPANY_AVOID, ..plain("recruit Astarion", "WLD_Main_A", Goal::Talk(ASTARION), Done::Flag(ON_THE_TEAM[0])) },
     // Act1_DEN_RaidingParty.txt: goblins raid the Emerald Grove's gate as the party comes near; driving them off is the
     // first real fight (the experience is needed: Act 2 is meant for level 5).
     plain(
@@ -396,8 +478,42 @@ pub const MAIN_LINE: &[Objective] = &[
         Goal::Reach("S_DEN_ApproachingGatesVB_211654fb-d641-4d84-a8f6-52b32de8320a", 4.0),
         Done::Flag("DEN_RaidingParty_Quest_GoblinRaidOver_98712d90-c46b-20c4-c4df-02c0117e85a5"),
     ),
+    // Act1_DEN_WyllRecruitment.txt: after the fight at the gate Wyll stands inside the grove, by the tieflings'
+    // cave, and is asked along there. Before Karlach, and before the Mountain Pass: he leaves the grove for good
+    // when she is recruited first, and when the pass is entered without him.
+    Objective { prefer: COMPANY, avoid: COMPANY_AVOID, ..plain("recruit Wyll", "WLD_Main_A", Goal::Talk(WYLL), Done::Flag(ON_THE_TEAM[1])) },
     // The Mountain Pass warns a party below level 5 ("bitterly difficult"): experience first.
     plain("gain experience", "WLD_Main_A", Goal::Hunt, Done::Level(5)),
+    // Act1_PLA_KarlachRecruitment.txt: three of Zariel's own wait at the tollhouse for her head, dressed as
+    // paladins of Tyr. They fall first (she is told so, and comes along gladly; left alive they come between her
+    // and the party at the next change of land: GLO_Origin_Karlach_PostEA.txt), then she is asked along at the
+    // river.
+    Objective { focus: &FALSE_PALADINS, rested: true, ..plain("strike down the false paladins at the tollhouse", "WLD_Main_A", Goal::Attack(FALSE_PALADINS[0]), Done::Flag(PALADINS_DEFEATED)) },
+    Objective { prefer: COMPANY, avoid: COMPANY_AVOID, ..plain("recruit Karlach", "WLD_Main_A", Goal::Talk(KARLACH), Done::Flag(ON_THE_TEAM[2])) },
+    // The goblin camp (Act1_GOB_*.txt): its three leaders are what the first act is about, and the experience the
+    // lands beyond are meant to be entered with (a party that walked past them stood at their gates three levels
+    // short). The camp lets a marked one walk in; each leader is struck where it stands, the priestess first (she
+    // has the fewest about her), after a night's rest and with the game saved at the door. With all three dead the
+    // druid Halsin, whom they hold, is free.
+    // (Their temple is another place on the level's map: its door in the camp's yard leads there, and the door
+    // inside leads back.)
+    plain("enter the goblins' temple", "WLD_Main_A", Goal::Use(TEMPLE_DOORS.0), Done::Either(&Done::Near(TEMPLE_DOORS.1, TEMPLE_WIDE), &Done::Flag(LEADERS_DEAD))),
+    Objective {
+        focus: &[GOBLIN_LEADERS[0]],
+        rested: true,
+        ..plain("strike down the goblins' priestess", "WLD_Main_A", Goal::Attack(GOBLIN_LEADERS[0]), Done::Either(&Done::Dead(GOBLIN_LEADERS[0]), &Done::Flag(LEADERS_DEAD)))
+    },
+    Objective {
+        focus: &[GOBLIN_LEADERS[1]],
+        rested: true,
+        ..plain("strike down the goblins' war chief", "WLD_Main_A", Goal::Attack(GOBLIN_LEADERS[1]), Done::Either(&Done::Dead(GOBLIN_LEADERS[1]), &Done::Flag(LEADERS_DEAD)))
+    },
+    Objective {
+        focus: &[GOBLIN_LEADERS[2]],
+        rested: true,
+        ..plain("strike down the drow who leads the goblins", "WLD_Main_A", Goal::Attack(GOBLIN_LEADERS[2]), Done::Either(&Done::Dead(GOBLIN_LEADERS[2]), &Done::Flag(LEADERS_DEAD)))
+    },
+    plain("leave the goblins' temple", "WLD_Main_A", Goal::Use(TEMPLE_DOORS.1), Done::Far(TEMPLE_DOORS.1, TEMPLE_WIDE)),
     // GLO_LevelSwap_PostEA.txt: the plains' teleporter to the Mountain Pass (CRE_Main_A). The road passes the bridge
     // where a githyanki patrol questions the party (Lae'zel answers for it): told the truth, the patrol's captain has
     // the party killed; played along with, the patrol flies off.
@@ -498,7 +614,7 @@ pub const MAIN_LINE: &[Objective] = &[
         guard: &[ISOBEL],
         wards: &["Target_WardingBond", "Target_Sanctuary"],
         rested: true,
-        ..plain("ask Isobel for her blessing", "SCL_Main_A", Goal::Talk(ISOBEL), Done::Either(&Done::Flag("HAV_TakingIsobel_Event_GiveOintment_efb6aed5-fd07-433b-b0c5-b980bf77bb2c"), &ISOBEL_LEFT_BE))
+        ..plain("ask Isobel for her blessing", "SCL_Main_A", Goal::Talk(ISOBEL), Done::Either(&Done::Flag(ISOBEL_BLESSED), &ISOBEL_LEFT_BE))
     },
     // The inn stands only if Marcus and every one of his ghouls fall before she does
     // (Act2_HAV_TakingIsobel_Capture.txt); when she falls its people turn on the party, the shadows lay siege to
@@ -507,7 +623,7 @@ pub const MAIN_LINE: &[Objective] = &[
         prefer: &["protect", "defend", "won't let", "stand with"],
         avoid: &["take her", "she's yours", "step aside"],
         guard: &[ISOBEL],
-        ..plain("defend Isobel", "SCL_Main_A", Goal::Talk(ISOBEL), Done::Either(&Done::Flag("HAV_TakingIsobel_State_DefendedIsobel_0d0255e4-dd08-47d7-9b40-cce21ec4a5bd"), &ISOBEL_LEFT_BE))
+        ..plain("defend Isobel", "SCL_Main_A", Goal::Talk(ISOBEL), Done::Either(&Done::Flag(ISOBEL_DEFENDED), &ISOBEL_LEFT_BE))
     },
     // A party without the lantern still has the Harpers' way to it, where the story left it open: a party that
     // walked the road into these lands before meeting any Harper has brought the convoy out alone (the Harpers'
@@ -663,6 +779,22 @@ pub const MAIN_LINE: &[Objective] = &[
     plain("take the orthon's gem", "SCL_Main_A", Goal::Take(ORTHON_GEM), Done::Either(&Done::Held(ORTHON_GEM), &Done::Flag(NIGHTSONG_OPEN))),
     plain("ride the disc down the Gauntlet's shaft", "SCL_Main_A", Goal::Ride(DISC_DOWN, &[DISC_CALL]), Done::Either(&Done::Below(SHAFT_MIDWAY), &Done::Flag(NIGHTSONG_OPEN))),
     plain("open the Nightsong's door with three gems", "SCL_Main_A", Goal::Socket(LOWER_ALTAR, &UMBRAL_GEMS, 3), Done::Flag(NIGHTSONG_OPEN)),
+    // Isobel, before the Shadowfell: she dies when the party enters it with her unsaved, and the inn's Harpers with
+    // her, who would storm the towers beside the party. A party of level 5 that strikes twice a turn stands where
+    // one of level 4 fell: it goes back for her now. Marcus comes down on her as her talk ends (or as the party
+    // walks in, where she has said her piece before): he is struck first, she is warded and kept on her feet, and
+    // a fight in which she is taken is taken back. One objective for the talk and the fight: no moment lies
+    // between the two.
+    Objective {
+        prefer: &["protect", "blessing", "curse", "moonrise", "defend", "won't let", "stand with"],
+        avoid: &["take her", "she's yours", "step aside"],
+        guard: &[ISOBEL],
+        focus: &[MARCUS],
+        wards: &["Target_WardingBond", "Target_Sanctuary"],
+        rested: true,
+        undo: &[ISOBEL_TAKEN],
+        ..plain("save Isobel before the Shadowfell", "SCL_Main_A", Goal::Talk(ISOBEL), ISOBEL_SAVED)
+    },
     // Act2_SHA_NightsongPrison.txt: behind the door a pool leads into the Shadowfell, where the Nightsong is held.
     // Using it asks whether the party is gathered, then whether it is ready (there is no way back to what the
     // lands still held: the act's point of no return), and takes all of it there. Shadowheart has her say at the
@@ -678,6 +810,7 @@ pub const MAIN_LINE: &[Objective] = &[
     Objective {
         prefer: &["won't let", "not let you", "stop you", "free her", "over my", "no."],
         avoid: &["take her", "help you", "agree", "as you wish", "she's yours"],
+        focus: &[NECROMANCER],
         ..plain(
             "refuse the necromancer the Nightsong",
             "SCL_Main_A",
@@ -685,7 +818,9 @@ pub const MAIN_LINE: &[Objective] = &[
             Done::Either(&Done::Flag(NECROMANCER_BETRAYED), &Done::Either(&Done::Dead(NECROMANCER), &Done::Flag(NIGHTSONG_FATE))),
         )
     },
-    plain("kill the necromancer", "SCL_Main_A", Goal::Attack(NECROMANCER), Done::Either(&Done::Dead(NECROMANCER), &Done::Flag(NIGHTSONG_FATE))),
+    // (He is struck first, and kept from casting where his will fails him: the dead he raises fall with him no
+    // sooner, but nothing in that fight strikes as he does.)
+    Objective { focus: &[NECROMANCER], ..plain("kill the necromancer", "SCL_Main_A", Goal::Attack(NECROMANCER), Done::Either(&Done::Dead(NECROMANCER), &Done::Flag(NIGHTSONG_FATE))) },
     // With him dead her fate is Shadowheart's to decide (she was sent to kill her): left to choose for herself,
     // told twice that the choice is hers, she spares her. Forbidding her turns on a hard check and may lose her.
     Objective {

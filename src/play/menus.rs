@@ -77,6 +77,9 @@ fn click(node: Option<&Node>, why: &'static str) -> Option<Act> {
     node.filter(|n| n.is_button()).map(|n| Act::Click { id: n.id, why })
 }
 
+/// The reactions that cost nothing a rest brings back, as the game names them: taken when offered.
+const FREE_REACTIONS: [&str; 1] = ["Reckless Attack"];
+
 /// The one thing to do on the screens around the game, or None when the screen is the game itself (or unknown).
 pub fn decide(screen: &Screen, context: &Context) -> Option<Act> {
     if let Some(act) = popup(screen) {
@@ -110,13 +113,14 @@ pub fn decide(screen: &Screen, context: &Context) -> Option<Act> {
         }
         return click(screen.button("StartRestBtn"), if short { PARTIAL_REST } else { "starting the long rest" }).or(Some(Act::Wait { why: "the camp is set up" }));
     }
-    if screen.has_widget("Donate") {
-        // The screen where a party member is handed something out of the packs (Gale asking for a magic item to
-        // consume): the bot has picked nothing to give, and the screen holds the game up until it is closed.
-        return click(screen.button("CloseBtn"), "closing the donation screen (nothing is given)").or(Some(Act::Wait { why: "the donation screen is up" }));
-    }
     if screen.has_widget("ReactionDecisionPopup") {
-        // A reaction the game asks about (the fight waits on it): declined, the fight goes on.
+        // A reaction the game asks about (the fight waits on it): a barbarian's reckless attack is taken (a blow
+        // that missed is rolled again, and costs nothing a rest brings back); any other is declined, and the fight
+        // goes on.
+        let free = screen.walk().into_iter().find(|n| n.name == "ReactButton" && n.is_button() && n.texts().iter().any(|t| FREE_REACTIONS.contains(t)));
+        if let Some(act) = click(free, "taking a reaction that costs nothing") {
+            return Some(act);
+        }
         return click(screen.button("DoNotReactButton"), "declining a reaction").or(Some(Act::Wait { why: "a reaction is asked" }));
     }
     if screen.has_widget("SplashScreen") {
@@ -291,15 +295,15 @@ mod tests {
     }
 
     #[test]
-    fn a_reaction_asked_for_is_declined() {
+    fn a_reaction_asked_for_is_declined_unless_it_costs_nothing() {
         let popup = screen("ReactionDecisionPopup", json!([{"id": 60, "type": "ToggleButton", "name": "ReactButton"}, button(61, "DoNotReactButton", "Do Not React", true)]));
         assert_eq!(decide(&popup, &Context::default()), Some(Act::Click { id: 61, why: "declining a reaction" }));
-    }
-
-    #[test]
-    fn a_donation_screen_is_closed() {
-        let donate = screen("Donate", json!([button(80, "CloseBtn", "", true), button(81, "DonateBtn", "Donate", false)]));
-        assert_eq!(decide(&donate, &Context::default()), Some(Act::Click { id: 80, why: "closing the donation screen (nothing is given)" }));
+        let shield = json!({"id": 60, "type": "ToggleButton", "name": "ReactButton", "enabled": true, "children": [{"id": 62, "type": "TextBlock", "name": "Name", "text": "Shield"}]});
+        let popup = screen("ReactionDecisionPopup", json!([shield, button(61, "DoNotReactButton", "Do Not React", true)]));
+        assert_eq!(decide(&popup, &Context::default()), Some(Act::Click { id: 61, why: "declining a reaction" }));
+        let reckless = json!({"id": 60, "type": "ToggleButton", "name": "ReactButton", "enabled": true, "children": [{"id": 62, "type": "TextBlock", "name": "Name", "text": "Reckless Attack"}]});
+        let popup = screen("ReactionDecisionPopup", json!([reckless, button(61, "DoNotReactButton", "Do Not React", true)]));
+        assert_eq!(decide(&popup, &Context::default()), Some(Act::Click { id: 60, why: "taking a reaction that costs nothing" }));
     }
 
     #[test]

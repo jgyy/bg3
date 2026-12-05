@@ -1,0 +1,163 @@
+//! The party: who is in it, and what one of it must be given.
+//!
+//! The walkthrough recruits its companions by name; whoever else joins (a Harper for the assault on the towers) is
+//! learnt from the game, which names the characters it counts as the player's own.
+//!
+//! The company never fights itself: nobody of it is ever struck by the bot ([`teammate`]), and where the game has
+//! turned one of it against the others (a quarrel in camp that a failed roll brought to blows: [`turned`]) the
+//! last save is loaded and the moment played again, as a player takes back what must not stand.
+//!
+//! Gale must be fed: now and then he asks for a magic artefact to consume, and a Gale refused over and over leaves
+//! the party for good. When he asks, the bot says yes, and the game opens its window for the gift ([`feed`]): one
+//! artefact out of the host's pack (never one a party member holds in hand) is picked and given, as a player picks
+//! it there, and the window is closed.
+
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use super::story::{host, walkthrough};
+use super::{Player, Step};
+use crate::bridge::osi::same;
+use crate::bridge::ui::Screen;
+use crate::bridge::BridgeError;
+use crate::log_info;
+use crate::logging::Logger;
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.party");
+
+/// The six the walkthrough recruits: the party's company from the day each is met. None of them is ever struck by
+/// the bot, whatever the game makes of them for a moment. (Whoever joins later is of the company once it has been
+/// in the party: one met as an enemy first is fought until then.)
+pub const TEAM: [&str; 6] = [walkthrough::SHADOWHEART, walkthrough::LAEZEL, walkthrough::GALE, walkthrough::ASTARION, walkthrough::WYLL, walkthrough::KARLACH];
+
+/// Whether `who` is one of the party's company (the host, a companion in the party or in its camp, one who has
+/// been in the party).
+pub fn teammate(player: &Player, who: &str) -> bool {
+    TEAM.iter().any(|t| same(t, who)) || player.story.host().is_some_and(|h| same(h, who)) || player.story.roster.iter().any(|r| same(r, who))
+}
+
+/// One of the company the host now sees as an enemy, if any (a quarrel in camp that came to blows: nothing the
+/// party fights out, see [`super::Player`]'s step). Asked of the game in one go.
+pub fn turned(player: &Player, host: &str) -> Result<Option<&'static str>, BridgeError> {
+    // (Only one who stands in the host's own level, alive: the game calls whoever it has not placed yet an enemy.)
+    let asks: Vec<Value> = TEAM
+        .iter()
+        .flat_map(|t| [json!({ "query": "IsEnemy", "args": [host, t, null] }), json!({ "query": "GetDistanceTo", "args": [host, t, null] }), json!({ "query": "IsDead", "args": [t, null] })])
+        .collect();
+    let answers = player.bridge.batch(&asks)?;
+    let int = |k: usize, at: usize| answers.get(k).and_then(|a| a.pointer(&format!("/args/{at}"))).and_then(Value::as_i64);
+    let near = |k: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer("/args/2")).and_then(Value::as_f64).is_some_and(|d| d < SAME_PLACE);
+    Ok(TEAM.iter().enumerate().find(|(i, _)| int(3 * i, 2) == Some(1) && near(3 * i + 1) && int(3 * i + 2, 1) == Some(0)).map(|(_, t)| *t))
+}
+
+/// How near the host one of the company stands to be in the same place as it (the camp, a hall, a field).
+const SAME_PLACE: f64 = 150.0;
+
+/// The companions the walkthrough recruits.
+pub const COMPANIONS: [&str; 3] = [walkthrough::SHADOWHEART, walkthrough::LAEZEL, walkthrough::GALE];
+
+/// How long the party's list is taken to hold.
+const PARTY_AGE: Duration = Duration::from_millis(1500);
+/// How often the game is asked who else has joined the party.
+const ROSTER_AGE: Duration = Duration::from_secs(20);
+
+/// Looks for party members the walkthrough does not know by name (the game names its player characters: those of
+/// them in the party who are no summons and none of the known are kept, for as long as the bot runs).
+fn muster(player: &mut Player, host: &str) -> Result<(), BridgeError> {
+    if player.story.roster_asked.is_some_and(|t| t.elapsed() < ROSTER_AGE) {
+        return Ok(());
+    }
+    player.story.roster_asked = Some(Instant::now());
+    let known = player.story.companions();
+    let players = player.bridge.players()?;
+    if !players.is_empty() && !players.iter().any(|c| same(c, host)) {
+        // The character taken for the host is none of the player's own (the one shown while the avatar was made,
+        // taken for it as the new game began): the avatar among them is the host.
+        for c in &players {
+            if player.bridge.is_avatar(c)? {
+                log_info!(LOG, "{host} is none of the player's characters: the host is {c}");
+                player.story.host = Some(crate::bridge::osi::guid(c).to_string());
+                player.story.party = None;
+                player.story.roster_asked = None;
+                return Ok(());
+            }
+        }
+    }
+    let new: Vec<String> = players.into_iter().filter(|c| !same(c, host) && !known.iter().any(|k| same(k, c))).collect();
+    for c in new {
+        if player.bridge.in_party(&c)? && !player.bridge.is("IsSummon", &c)? {
+            log_info!(LOG, "{c} is in the party");
+            player.story.roster.push(c);
+        }
+    }
+    Ok(())
+}
+
+/// The party: the host and the living companions in it.
+pub fn party(player: &mut Player) -> Result<Vec<String>, BridgeError> {
+    if let Some((asked, list)) = &player.story.party {
+        if asked.elapsed() < PARTY_AGE {
+            return Ok(list.clone());
+        }
+    }
+    let mut out: Vec<String> = host(player)?.into_iter().collect();
+    if let Some(host) = out.first().cloned() {
+        muster(player, &host)?;
+    }
+    for c in player.story.companions() {
+        if player.bridge.in_party(&c)? && !player.bridge.is("IsDead", &c)? {
+            out.push(c);
+        }
+    }
+    player.story.party = Some((Instant::now(), out.clone()));
+    Ok(out)
+}
+
+/// The tag of what Gale may be given to consume.
+const ARTEFACT: &str = "ORI_GALE_CONSUMABLEARTEFACT_7b96246c-54ba-43ea-b01d-4e0b20ad35f1";
+/// How long after a gift the window for it is closed rather than given from again (one artefact a time: the story
+/// hands back all of them when more than one was given).
+const FED: Duration = Duration::from_secs(30);
+
+/// The window in which a party member is given something out of the packs (Gale, a magic artefact to consume): the
+/// first artefact of the host's that nobody holds in hand is picked in the host's list (the window lists what the
+/// host carries that fits, in the order of its pack) and given, then the window is closed; with nothing to give it
+/// is closed at once. The step, or None when no such window is up.
+pub fn feed(player: &mut Player, screen: &Screen) -> Result<Option<Step>, BridgeError> {
+    let Some(window) = screen.widget("Donate") else { return Ok(None) };
+    let click = |player: &Player, name: &str| -> Result<bool, BridgeError> {
+        let Some(button) = window.walk().into_iter().find(|n| n.name == name && n.is_button()) else { return Ok(false) };
+        player.bridge.ui_act(&json!({ "click": { "id": button.id } }))?;
+        Ok(true)
+    };
+    if player.story.fed.is_some_and(|t| t.elapsed() < FED) {
+        click(player, "CloseBtn")?;
+        return Ok(Some(Step::Acted("closed the gift's window".into())));
+    }
+    let Some(host) = host(player)? else { return Ok(Some(Step::Waited("the gift's window is up".into()))) };
+    // The artefacts the host carries, in the order of its pack, each with whether it is held in hand or worn.
+    let carried = player.bridge.inventory(&host)?;
+    let asks: Vec<Value> = carried.iter().flat_map(|item| [json!({ "query": "IsTagged", "args": [item, ARTEFACT, null] }), json!({ "query": "IsEquipped", "args": [item, null] })]).collect();
+    let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
+    let yes = |k: usize, at: usize| answers.get(k).and_then(|a| a.pointer(&format!("/args/{at}"))).and_then(Value::as_i64) == Some(1);
+    let artefacts: Vec<(&String, bool)> = carried.iter().enumerate().filter(|(i, _)| yes(2 * i, 2)).map(|(i, item)| (item, yes(2 * i + 1, 1))).collect();
+    let list = window.all_named("Inventory").into_iter().next();
+    let (Some(index), Some(list)) = (artefacts.iter().position(|(_, held)| !held), list.filter(|l| l.count == Some(artefacts.len() as i64))) else {
+        log_info!(LOG, "nothing to give ({} artefacts in the host's pack, all in hand or none listed): closing the gift's window", artefacts.len());
+        player.story.fed = Some(Instant::now());
+        click(player, "CloseBtn")?;
+        return Ok(Some(Step::Acted("closed the gift's window".into())));
+    };
+    if list.selected != Some(index as i64) {
+        player.bridge.ui_act(&json!({ "select": { "id": list.id, "index": index } }))?;
+        return Ok(Some(Step::Acted("picked an artefact to give".into())));
+    }
+    if click(player, "DonateBtn")? {
+        log_info!(LOG, "giving {} to be consumed", artefacts[index].0);
+        player.story.fed = Some(Instant::now());
+        return Ok(Some(Step::Acted("gave an artefact".into())));
+    }
+    Ok(Some(Step::Waited("the gift is being picked".into())))
+}

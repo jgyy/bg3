@@ -79,6 +79,13 @@ impl Bridge {
     /// The player's avatar: the character under control if it is the avatar, else the avatar found around it (the
     /// game's host is whoever is under control, and a fight hands control to each party member in turn).
     pub fn avatar(&self) -> Result<Option<String>, BridgeError> {
+        // (Among the characters the game counts as the player's own first: as a new game starts, the character
+        // under control is for a moment the one shown while the avatar was made, in a level of its own.)
+        for c in self.players()? {
+            if self.is_avatar(&c)? {
+                return Ok(Some(guid(&c).to_string()));
+            }
+        }
         let Some(host) = self.host_character()? else { return Ok(None) };
         if self.is_avatar(&host)? {
             return Ok(Some(host));
@@ -142,12 +149,14 @@ impl Bridge {
         Ok(self.query("QuestUpdateIsUnlocked", &[json!(character), json!(quest), json!(step), Value::Null])?.is_some_and(|a| n(&a, 3) != 0))
     }
 
-    /// The characters within `radius` of `obj` (the engine names each through an `EntityEvent`, read back here).
-    pub fn characters_around(&self, obj: &str, radius: f64) -> Result<Vec<String>, BridgeError> {
+    /// What an iterating call of the story's names (each through an `EntityEvent` tagged for this call, read back
+    /// here): `call` is given `args`, then the tag and the event that ends the iteration.
+    fn iterate(&self, call: &str, args: &[Value], what: &str) -> Result<Vec<String>, BridgeError> {
         let start = self.events(i64::MAX)?.last;
-        let tag = format!("bg3bot_around_{start}");
+        let tag = format!("bg3bot_{what}_{start}");
         let done = format!("{tag}_done");
-        if !self.call("IterateCharactersAround", &[json!(obj), json!(radius), json!(tag), json!(done)])? {
+        let args: Vec<Value> = args.iter().cloned().chain([json!(tag), json!(done)]).collect();
+        if !self.call(call, &args)? {
             return Ok(Vec::new());
         }
         let mut found = Vec::new();
@@ -172,34 +181,19 @@ impl Bridge {
         Ok(found)
     }
 
-    /// The items in `obj`'s inventory (the engine names each through an `EntityEvent`, read back here).
+    /// The characters within `radius` of `obj`.
+    pub fn characters_around(&self, obj: &str, radius: f64) -> Result<Vec<String>, BridgeError> {
+        self.iterate("IterateCharactersAround", &[json!(obj), json!(radius)], "around")
+    }
+
+    /// The items in `obj`'s inventory.
     pub fn inventory(&self, obj: &str) -> Result<Vec<String>, BridgeError> {
-        let start = self.events(i64::MAX)?.last;
-        let tag = format!("bg3bot_inventory_{start}");
-        let done = format!("{tag}_done");
-        if !self.call("IterateInventory", &[json!(obj), json!(tag), json!(done)])? {
-            return Ok(Vec::new());
-        }
-        let mut found = Vec::new();
-        let mut cursor = start;
-        for _ in 0..20 {
-            let page = self.events(cursor)?;
-            cursor = page.last.max(cursor);
-            let mut finished = false;
-            for e in &page.events {
-                if e.name == "EntityEvent" && e.s(1) == tag {
-                    found.push(e.s(0).to_string());
-                }
-                if e.s(1) == done || e.s(0) == done {
-                    finished = true;
-                }
-            }
-            if finished {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        Ok(found)
+        self.iterate("IterateInventory", &[json!(obj)], "inventory")
+    }
+
+    /// The characters the game counts as the player's own: the party's members, and what they have summoned.
+    pub fn players(&self) -> Result<Vec<String>, BridgeError> {
+        self.iterate("IteratePlayerCharacters", &[], "players")
     }
 
     /// Looks at many characters at once (in batches): how `looker` sees them.
@@ -269,9 +263,18 @@ impl Bridge {
         Ok(self.query("HasSpell", &[json!(character), json!(spell), Value::Null])?.is_some_and(|a| n(&a, 2) != 0))
     }
 
-    /// Makes a character cast a spell (or use an action such as `Target_MainHandAttack`) at a target.
+    /// Makes a character cast a spell (or use an action such as `Target_MainHandAttack`) at a target, walking up to
+    /// where it reaches first if it must.
     pub fn use_spell(&self, caster: &str, spell: &str, target: &str) -> Result<bool, BridgeError> {
         self.call("UseSpell", &[json!(caster), json!(spell), json!(target), json!(target), json!(0)])
+    }
+
+    /// Makes a character cast a spell (or strike) at a target from where it stands. (With a walk up allowed the
+    /// engine plans one even for a caster already in reach, and refuses the cast when it finds no way to walk:
+    /// among allies crowding one enemy, on a stair. Measured on 2026-12-05: a shot refused so over and over from
+    /// 1.6 m was cast at once this way.)
+    pub fn use_spell_here(&self, caster: &str, spell: &str, target: &str) -> Result<bool, BridgeError> {
+        self.call("UseSpell", &[json!(caster), json!(spell), json!(target), json!(target), json!(1)])
     }
 
     /// Asks `npc` to talk to `player` the way a click on them does (the story picks the dialog).

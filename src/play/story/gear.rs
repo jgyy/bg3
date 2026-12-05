@@ -12,6 +12,11 @@
 //! or the nearest of those lying about the land; once warded, or out of those lands, the best weapon goes back in
 //! hand.
 //!
+//! Weapons are seen to likewise ([`arms`]): whoever stands with no weapon in hand, or with a worse one than the
+//! host carries spare, is handed the best it is proficient with (to strike with, and to shoot with), as a player
+//! drags it from pack to hand. How hard a weapon strikes is in the game's data too (`Weapon.txt`: its dice, what
+//! it does in both hands, its enchantment).
+//!
 //! How well an armour protects is in the game's own data (`Stats/Generated/Data/Armor.txt` of each mod: an armour's
 //! class, whether the wearer's dexterity adds to it and up to how much), read once from the game's packages
 //! ([`crate::map::stats`]).
@@ -30,6 +35,13 @@ use crate::logging::Logger;
 use crate::map::stats::{self, Stats};
 use crate::play::{Player, Step};
 
+/// The game's panel of the whole party's equipment and packs, and the key that opens and closes it.
+const PANEL: (&str, &str) = ("PartyPanel", "tab");
+/// How long the panel stays up after the last change made in it.
+const PANEL_TIME: Duration = Duration::from_millis(1800);
+/// How long a panel asked for is waited for before a change is made without it.
+const PANEL_WAIT: Duration = Duration::from_secs(3);
+
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.gear");
 
@@ -41,6 +53,14 @@ const CHECK_EVERY: Duration = Duration::from_secs(20);
 const TORCH: &str = "TORCH_a8139e1a-c593-4e0b-88cd-f703f888db83";
 /// The slot of the weapon held in the main hand, as the game numbers it.
 const MAIN_HAND: i64 = 3;
+/// The slot of the weapon shot with, as the game numbers it.
+const RANGED_HAND: i64 = 5;
+/// The slots of the weapon struck with, of the one shot with and of what the other hand holds, as the game names them.
+const HANDS: (&str, &str, &str) = ("Melee Main Weapon", "Ranged Main Weapon", "Melee Offhand Weapon");
+/// How much more a weapon must do with a blow, on average, to be worth changing for.
+const BETTER: f64 = 0.4;
+/// What a point of a weapon's enchantment is worth in damage a blow (it lands more often, and harder).
+const ENCHANTED: f64 = 1.5;
 /// The level under the shadow curse.
 const CURSED: &str = "SCL_Main_A";
 /// The flags of what wards the whole party against the curse: Isobel's blessing, the pixie's.
@@ -105,11 +125,70 @@ fn load(game_dir: &Path) -> HashMap<String, Armour> {
     out
 }
 
+/// A weapon, as the game's data describes it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Weapon {
+    /// what a blow of it does on average, held in one hand
+    one: f64,
+    /// what a blow of it does held in both hands (a versatile weapon's more; a two-handed weapon's only way)
+    both: f64,
+    /// whether it takes both hands
+    two_handed: bool,
+    /// whether it shoots
+    ranged: bool,
+}
+
+impl Weapon {
+    /// What a blow of it does in the hand of one whose other hand is `free` or not (None: it cannot be held so).
+    fn blow(&self, free: bool) -> Option<f64> {
+        match (free, self.two_handed) {
+            (true, _) => Some(self.both),
+            (false, false) => Some(self.one),
+            (false, true) => None,
+        }
+    }
+}
+
+/// What dice written as the data writes them (`2d6`, `1d8+1`) come to on average.
+fn dice(text: &str) -> Option<f64> {
+    let (rolls, more) = text.split_once('+').map_or((text, 0.0), |(d, k)| (d, k.trim().parse().unwrap_or(0.0)));
+    let (n, sides) = rolls.trim().split_once('d')?;
+    let (n, sides): (f64, f64) = (n.parse().ok()?, sides.parse().ok()?);
+    Some(n * (sides + 1.0) / 2.0 + more)
+}
+
+/// The weapons among the entries, by name (what the story lends for a quest and a torch are none).
+fn weapons(stats: &Stats) -> HashMap<String, Weapon> {
+    let mut out = HashMap::new();
+    for name in stats.names() {
+        let ranged = match stats.field(name, "Slot") {
+            Some(slot) if slot == HANDS.0 => false,
+            Some(slot) if slot == HANDS.1 => true,
+            _ => continue,
+        };
+        let properties = stats.field(name, "Weapon Properties").unwrap_or_default();
+        let Some(damage) = stats.field(name, "Damage").and_then(dice) else { continue };
+        if name.starts_with("Quest_") || name.starts_with('_') || properties.contains("Torch") {
+            continue;
+        }
+        let boosts = stats.field(name, "DefaultBoosts").unwrap_or_default();
+        let enchantment: f64 = boosts.split_once("WeaponEnchantment(").and_then(|(_, rest)| rest.split(')').next()).and_then(|n| n.parse().ok()).unwrap_or(0.0);
+        let one = damage + ENCHANTED * enchantment;
+        let both = stats.field(name, "VersatileDamage").and_then(dice).map_or(one, |d| d + ENCHANTED * enchantment);
+        out.insert(name.clone(), Weapon { one, both, two_handed: properties.contains("Twohanded"), ranged });
+    }
+    out
+}
+
 /// What the gear remembers.
 #[derive(Debug, Clone, Default)]
 pub struct Gear {
     /// the game's body armours, once read
     armours: Option<HashMap<String, Armour>>,
+    /// the game's weapons, once read
+    weapons: Option<HashMap<String, Weapon>>,
+    /// when the party's weapons were last seen to
+    armed: Option<Instant>,
     /// whether the host got new things to look through
     pub check: bool,
     /// when gems were last set in an altar's sockets
@@ -124,6 +203,22 @@ pub struct Gear {
     stowed: Option<String>,
     /// whether what the host holds was seen to be a whole weapon
     whole: bool,
+    /// whether the game's panel of the party's equipment is up
+    panel_up: bool,
+    /// when that panel was last asked for (its key pressed to open it)
+    asked: Option<Instant>,
+    /// when a change of equipment was last about to be made
+    wanted: Option<Instant>,
+    /// when the panel's key was last pressed to close it
+    closing: Option<Instant>,
+}
+
+impl Gear {
+    /// A game was loaded: what the party holds is what it held when the game was saved, and is seen to afresh.
+    pub fn loaded(&mut self) {
+        self.armed = None;
+        self.checked = None;
+    }
 }
 
 /// An integer a query answers at `at`.
@@ -233,6 +328,142 @@ pub fn light(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeErro
     Ok(Some(Step::Acted("took the weapon back in hand".into())))
 }
 
+/// The stat names of `items`, asked of the game in one go (None for what has none).
+fn stat_names(player: &Player, items: &[String]) -> Result<Vec<Option<String>>, BridgeError> {
+    let asks: Vec<Value> = items.iter().map(|item| json!({ "query": "GetStatString", "args": [item, null] })).collect();
+    let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
+    Ok((0..items.len()).map(|i| answers.get(i).and_then(|a| a.pointer("/args/1")).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)).collect())
+}
+
+/// Whether the game's panel of the whole party's equipment is up, for a change of equipment to be made in it as a
+/// player makes one (who opens it, and sees what goes where). Not up, it is asked for with its key and the change
+/// waits a look or two (false); one that does not come up in [`PANEL_WAIT`] is done without.
+fn shown(player: &mut Player) -> Result<bool, BridgeError> {
+    player.story.gear.wanted = Some(Instant::now());
+    if player.story.gear.panel_up {
+        return Ok(true);
+    }
+    match player.story.gear.asked {
+        Some(asked) => Ok(asked.elapsed() > PANEL_WAIT),
+        None => {
+            player.story.gear.asked = Some(Instant::now());
+            player.bridge.input(&json!([{ "key": PANEL.1 }]))?;
+            Ok(false)
+        }
+    }
+}
+
+/// Keeps the game's panel of the party's equipment: noted as up or not, left up while changes are made in it, and
+/// closed with its key a moment after the last. The step, or None when there is nothing to do about it.
+pub fn panel(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result<Option<Step>, BridgeError> {
+    let up = screen.has_widget(PANEL.0);
+    let gear = &mut player.story.gear;
+    gear.panel_up = up;
+    if !up {
+        if gear.asked.is_some_and(|t| t.elapsed() > PANEL_WAIT * 2) {
+            gear.asked = None;
+        }
+        return Ok(None);
+    }
+    gear.asked = None;
+    if gear.wanted.is_some_and(|t| t.elapsed() < PANEL_TIME) {
+        return Ok(None);
+    }
+    if gear.closing.is_none_or(|t| t.elapsed() > PANEL_WAIT) {
+        gear.closing = Some(Instant::now());
+        player.bridge.input(&json!([{ "key": PANEL.1 }]))?;
+        return Ok(Some(Step::Acted("closed the party's panel".into())));
+    }
+    Ok(Some(Step::Waited("the party's panel is closing".into())))
+}
+
+/// Sees to the party's weapons: each member, for the hand it strikes with and for the one it shoots with, takes the
+/// best weapon the host carries spare that it is proficient with, when that is better than what it holds (or it
+/// holds none: a fighter disarmed fights with its fists); what it held goes back to the host's pack. The step, or
+/// None when nobody changed weapons.
+pub fn arms(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    // (Once when the bot starts, then after each looting.)
+    let due = player.story.gear.check || player.story.gear.armed.is_none();
+    if !due || player.story.gear.armed.is_some_and(|t| t.elapsed() < CHECK_EVERY) {
+        return Ok(None);
+    }
+    player.story.gear.armed = Some(Instant::now());
+    if player.story.gear.weapons.is_none() {
+        let read = player.travel.chart.maps.game_dir.as_deref().map(|dir| weapons(&stats::read(dir, &["Weapon.txt"]))).unwrap_or_default();
+        log_info!(LOG, "{} weapons in the game's data", read.len());
+        player.story.gear.weapons = Some(read);
+    }
+    let Some(known) = player.story.gear.weapons.clone() else { return Ok(None) };
+    // The whole weapons the party carries that nobody holds: the host's are anybody's to take, a companion's own
+    // are its own (a hireling comes with an axe in its pack and a hatchet in hand).
+    let members = super::party(player)?;
+    let mut spare: Vec<(String, Weapon, String)> = Vec::new();
+    for owner in &members {
+        let carried = player.bridge.inventory(owner)?;
+        for (item, stat) in carried.iter().zip(stat_names(player, &carried)?) {
+            let Some(weapon) = stat.and_then(|stat| known.get(&stat).copied()) else { continue };
+            if item.contains("Broken") || player.bridge.is("IsEquipped", item)? {
+                continue;
+            }
+            // (What the story lends the party is no weapon, whatever hand it goes in.)
+            let slot = int(player, "GetEquipmentSlotForItem", &[json!(item), Value::Null], 1)?;
+            if slot == Some(if weapon.ranged { RANGED_HAND } else { MAIN_HAND }) {
+                spare.push((item.clone(), weapon, owner.clone()));
+            }
+        }
+    }
+    if spare.is_empty() {
+        return Ok(None);
+    }
+    let held_by_host = text(player, "GetEquippedWeapon", &[json!(host), Value::Null], 1)?;
+    let lit = match &held_by_host {
+        Some(item) => torch(player, item)?,
+        None => false,
+    };
+    let mut changed = 0;
+    for member in members {
+        for ranged in [false, true] {
+            // (The host's striking hand is the torch's while it walks the dark: see `light`.)
+            if !ranged && same(&member, host) && (lit || player.story.gear.stowed.is_some()) {
+                continue;
+            }
+            let slot = if ranged { HANDS.1 } else { HANDS.0 };
+            let held = text(player, "GetEquippedItem", &[json!(member), json!(slot), Value::Null], 2)?;
+            // (A shield on the arm leaves one hand for the weapon struck with; a bow is drawn with both all the same.)
+            let free = ranged || text(player, "GetEquippedItem", &[json!(member), json!(HANDS.2), Value::Null], 2)?.is_none();
+            let now = match &held {
+                Some(item) => stat_names(player, std::slice::from_ref(item))?.pop().flatten().and_then(|stat| known.get(&stat).and_then(|w| w.blow(free))).unwrap_or(0.0),
+                None => 0.0,
+            };
+            let mut best: Option<(f64, usize)> = None;
+            for (i, (item, weapon, owner)) in spare.iter().enumerate() {
+                let Some(blow) = weapon.blow(free).filter(|_| weapon.ranged == ranged && (same(owner, host) || same(owner, &member))) else { continue };
+                if blow >= now + BETTER && best.is_none_or(|(b, _)| blow > b) && int(player, "IsProficientWith", &[json!(member), json!(item), Value::Null], 2)? == Some(1) {
+                    best = Some((blow, i));
+                }
+            }
+            let Some((blow, i)) = best else { continue };
+            if !shown(player)? {
+                // (Made in the party's panel, as a player makes it: once that is up.)
+                player.story.gear.armed = None;
+                return Ok(Some(Step::Acted("opening the party's panel".into())));
+            }
+            let (item, _, owner) = spare.remove(i);
+            log_info!(LOG, "{member} takes {item} in hand to {} with ({blow:.1} a blow, from {now:.1})", if ranged { "shoot" } else { "strike" });
+            if !same(&member, &owner) {
+                player.bridge.call("ToInventory", &[json!(item), json!(member), json!(1), json!(0), json!(0)])?;
+            }
+            player.bridge.call("Equip", &[json!(member), json!(item), json!(0), json!(0), json!(1)])?;
+            if let Some(old) = held.filter(|_| !same(&member, host)) {
+                // (What it held goes back to the host's pack, for whoever it may serve.)
+                player.bridge.call("ToInventory", &[json!(old), json!(host), json!(1), json!(0), json!(0)])?;
+            }
+            changed += 1;
+        }
+    }
+    Ok((changed > 0).then(|| Step::Acted("took better weapons in hand".into())))
+}
+
 /// Puts the best armour the host carries on whoever it protects most; the step, or None when there is nothing to do.
 pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     // (Once when the bot starts, then after each looting.)
@@ -285,6 +516,12 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         }
         match best {
             Some((gain, i)) => {
+                if !shown(player)? {
+                    // (Made in the party's panel, as a player makes it: once that is up.)
+                    player.story.gear.check = true;
+                    player.story.gear.checked = None;
+                    return Ok(Some(Step::Acted("opening the party's panel".into())));
+                }
                 let member = wearers[i].0.clone();
                 log_info!(LOG, "{member} puts on {item} (armour class {} to {})", wearers[i].3, wearers[i].3 + gain);
                 if !same(&member, host) {
@@ -357,6 +594,54 @@ pub fn socket(player: &mut Player, who: &str, name: &str, altar: &str, gems: &[&
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weapons_are_weighed_by_their_dice_their_hands_and_their_enchantment() {
+        let text = r#"
+new entry "_BaseWeapon"
+type "Weapon"
+data "Damage" "1d4"
+data "Slot" "Melee Main Weapon"
+
+new entry "WPN_Greatsword"
+using "_BaseWeapon"
+data "Damage" "2d6"
+data "Weapon Properties" "Twohanded;Heavy;Melee;Dippable"
+
+new entry "WPN_Greatsword_1"
+using "WPN_Greatsword"
+data "DefaultBoosts" "WeaponEnchantment(1);WeaponProperty(Magical)"
+
+new entry "WPN_Longsword"
+using "_BaseWeapon"
+data "Damage" "1d8"
+data "VersatileDamage" "1d10"
+data "Weapon Properties" "Versatile;Melee;Dippable"
+
+new entry "WPN_Shortbow"
+using "_BaseWeapon"
+data "Damage" "1d6"
+data "Slot" "Ranged Main Weapon"
+data "Weapon Properties" "Ammunition;Twohanded;Dippable"
+
+new entry "WPN_Torch"
+using "_BaseWeapon"
+data "Weapon Properties" "Melee;Dippable;Light;AddToHotbar;Torch"
+
+new entry "Quest_GLO_Moonlantern"
+using "_BaseWeapon"
+"#;
+        let mut stats = Stats::default();
+        stats.parse(text);
+        let known = weapons(&stats);
+        assert_eq!(known.len(), 4, "a torch, a quest's lantern and the bare base are no weapons");
+        assert_eq!((dice("2d6"), dice("1d8+1"), dice("sword")), (Some(7.0), Some(5.5), None));
+        let (sword, magic, long, bow) = (known["WPN_Greatsword"], known["WPN_Greatsword_1"], known["WPN_Longsword"], known["WPN_Shortbow"]);
+        assert_eq!((sword.blow(true), sword.blow(false)), (Some(7.0), None), "a two-handed sword is none for one with a shield");
+        assert_eq!(magic.blow(true), Some(8.5));
+        assert_eq!((long.blow(true), long.blow(false)), (Some(5.5), Some(4.5)), "a versatile sword does more in both hands");
+        assert!(bow.ranged && !sword.ranged && bow.blow(true) == Some(3.5));
+    }
 
     #[test]
     fn armours_are_read_with_what_they_are_using() {

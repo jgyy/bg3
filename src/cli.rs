@@ -67,11 +67,11 @@ pub enum Command {
         #[arg(long, default_value_t = 0)]
         since: i64,
     },
-    /// Write the graphics settings (a step of the ladder: 0 is the baseline)
+    /// Write the graphics settings (a step of the ladder: 0 is the baseline, above it lower, below it higher)
     Settings {
         /// the ladder's step
-        #[arg(long, default_value_t = 0)]
-        step: usize,
+        #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
+        step: i64,
     },
     /// Control the bot playing in the background (the systemd user service `run --detach` starts)
     #[command(subcommand)]

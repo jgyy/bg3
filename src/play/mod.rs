@@ -10,6 +10,7 @@ pub mod combat;
 pub mod dialog;
 pub mod memory;
 pub mod menus;
+pub mod party;
 pub mod state;
 pub mod story;
 pub mod trade;
@@ -65,6 +66,8 @@ const QUICKLOAD_TIME: Duration = Duration::from_secs(4);
 const QUICKLOAD_AGAIN: Duration = Duration::from_secs(60);
 /// How long the same act on a screen is not repeated (the screen may be changing).
 const SAME_ACT: Duration = Duration::from_millis(1200);
+/// How often the game is asked whether one of the party's own has turned on it.
+const AMONG_OURSELVES_EVERY: Duration = Duration::from_secs(3);
 /// How long the bot may do nothing but wait before it tries to unstick the game.
 const IDLE: Duration = Duration::from_secs(90);
 
@@ -154,6 +157,8 @@ pub struct Player {
     pub saved_at: Option<Instant>,
     /// whether the save last loaded opened in the middle of a fight
     loaded_into_fight: bool,
+    /// when the game was last asked whether one of the party's own has turned on it
+    among_ourselves: Option<Instant>,
 }
 
 impl Player {
@@ -204,6 +209,7 @@ impl Player {
             saved_before: None,
             saved_at: None,
             loaded_into_fight: false,
+            among_ourselves: None,
         };
         if let Some((_, kept)) = &memory {
             player.saved_ledger = kept.saved_spent.clone();
@@ -248,7 +254,7 @@ impl Player {
 
     /// The party members in a fight now (the host first, when it is in it), asked of the game in one go.
     fn fighters(&self, host: &str) -> Result<Vec<String>, BridgeError> {
-        let members: Vec<String> = std::iter::once(host.to_string()).chain(story::COMPANIONS.iter().map(|c| c.to_string())).collect();
+        let members: Vec<String> = std::iter::once(host.to_string()).chain(self.story.companions()).collect();
         let mut asks = Vec::new();
         for m in &members {
             asks.push(json!({ "query": "IsInCombat", "args": [m, null] }));
@@ -272,8 +278,8 @@ impl Player {
             // (Fallen where only one may walk: nobody comes to raise it.)
             return Ok(true);
         }
-        for c in story::COMPANIONS {
-            if self.bridge.in_party(c)? && self.bridge.is("IsDead", c)? {
+        for c in self.story.companions() {
+            if self.bridge.in_party(&c)? && self.bridge.is("IsDead", &c)? {
                 fallen += 1;
             }
         }
@@ -295,7 +301,7 @@ impl Player {
     /// Whether a living party member is down (no hit points, not dead).
     fn downed(&self) -> Result<bool, BridgeError> {
         let mut members: Vec<String> = self.story.host().map(str::to_string).into_iter().collect();
-        members.extend(story::COMPANIONS.iter().map(|c| c.to_string()));
+        members.extend(self.story.companions());
         for m in members {
             if self.bridge.in_party(&m)? && self.bridge.hitpoints(&m)? == Some(0) && !self.bridge.is("IsDead", &m)? {
                 return Ok(true);
@@ -315,15 +321,23 @@ impl Player {
             // before: a trial begun, a talk that may yet go wrong.)
             let carried = self.story.current().is_some_and(|o| o.unsaved);
             let mut dead = self.bridge.is("IsDead", &host)?;
-            for c in story::COMPANIONS {
-                dead = dead || (self.bridge.in_party(c)? && self.bridge.is("IsDead", c)?);
+            for c in self.story.companions() {
+                dead = dead || (self.bridge.in_party(&c)? && self.bridge.is("IsDead", &c)?);
             }
-            if carried || dead {
-                log_debug!(LOG, "no save now (in the middle of an objective: {carried}; one of the party dead: {dead})");
+            // (Nor once what the objective was after has gone wrong: that is to be taken back, not kept.)
+            let mut wrong = false;
+            for flag in self.story.current().map_or(&[][..], |o| o.undo) {
+                wrong = wrong || self.state.flags.contains(*flag) || self.bridge.flag(flag, story::NULL_GUID)?;
+            }
+            // (Nor with one of the party's own turned against it: that is never kept.)
+            wrong = wrong || party::turned(self, &host)?.is_some();
+            if carried || dead || wrong {
+                log_debug!(LOG, "no save now (in the middle of an objective: {carried}; one of the party dead: {dead}; the objective gone wrong: {wrong})");
                 return Ok(());
             }
         }
         self.bad_saves = 0;
+        self.story.loot.saved();
         self.saved_at = Some(Instant::now());
         self.saved_before = Some((Instant::now(), std::mem::replace(&mut self.saved_ledger, self.combat.ledger.clone())));
         self.bridge.input(&json!([{ "key": "f5" }]))?;
@@ -364,7 +378,7 @@ impl Player {
             }
             for e in page.events.iter().filter(|e| e.seq > self.state.cursor && e.name == "EnteredChasm") {
                 let faller = e.s(0);
-                let ours = story::COMPANIONS.iter().any(|c| crate::bridge::osi::same(c, faller)) || self.story.host().is_some_and(|h| crate::bridge::osi::same(h, faller));
+                let ours = self.story.companions().iter().any(|c| crate::bridge::osi::same(c, faller)) || self.story.host().is_some_and(|h| crate::bridge::osi::same(h, faller));
                 if ours {
                     self.travel.fell([e.f(3), e.f(4), e.f(5)]);
                 }
@@ -409,7 +423,10 @@ impl Player {
     /// outcome (the flag is found set right after a load), or after [`MAX_UNDO`] tries, the objective is given up and
     /// the story goes on without it. The step, or None when nothing went wrong.
     fn undo(&mut self) -> Result<Option<Step>, BridgeError> {
-        let Some(o) = self.story.current().filter(|o| !o.undo.is_empty()) else { return Ok(None) };
+        // (In a fight, the objective the fight is fought for: the talk that brought it on may still be the one the
+        // story believes pursued.)
+        let fought = self.story.fought_for.filter(|_| self.state.in_combat()).and_then(|name| story::walkthrough::MAIN_LINE.iter().find(|o| o.name == name));
+        let Some(o) = fought.filter(|o| !o.undo.is_empty()).or_else(|| self.story.current().filter(|o| !o.undo.is_empty())) else { return Ok(None) };
         let mut wrong = o.undo.iter().copied().find(|flag| self.state.flags.contains(*flag));
         if wrong.is_none() && self.undo_asked.is_none_or(|t| t.elapsed() >= UNDO_EVERY) {
             // (Set before the bot looked, or before the save was made: asked about now and then.)
@@ -432,6 +449,30 @@ impl Player {
         log_info!(LOG, "{flag} is set: {} went wrong: loading the last save (try {})", o.name, self.undone + 1);
         self.reload = true;
         Ok(Some(Step::Acted(format!("{}: taken back", o.name))))
+    }
+
+    /// The party's company never fights itself: when the game has turned one of it against the others (a quarrel a
+    /// failed roll brought to blows), nothing of that is fought out; the last save is loaded, and an older one when
+    /// the same thing comes of the newest again, as a player takes back what must not stand.
+    fn never_among_ourselves(&mut self) -> Result<Option<Step>, BridgeError> {
+        if self.reload || self.among_ourselves.is_some_and(|t| t.elapsed() < AMONG_OURSELVES_EVERY) {
+            return Ok(None);
+        }
+        self.among_ourselves = Some(Instant::now());
+        let Some(host) = self.story.host().map(str::to_string) else { return Ok(None) };
+        let turned = match party::turned(self, &host) {
+            Ok(turned) => turned,
+            Err(e) if e.busy() || matches!(e, BridgeError::Unavailable(_)) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let Some(mate) = turned else { return Ok(None) };
+        self.falls += 1;
+        if self.falls > SAME_SAVE_FALLS {
+            self.bad_saves = (self.falls - SAME_SAVE_FALLS).min(MAX_FALLS);
+        }
+        log_warning!(LOG, "{mate} has been turned against the party: none of its own is fought: loading a save ({} skipped)", self.bad_saves);
+        self.reload = true;
+        Ok(Some(Step::Acted("a quarrel among the party is taken back".into())))
     }
 
     /// A conversation the events tell of that the screen does not show may be a companion's: somebody spoke to it in
@@ -473,7 +514,8 @@ impl Player {
         let screen = Screen::new(self.bridge.ui()?);
         // A conversation (they are played as scenes) or a film: the story's own pace. (A scene without the HUD is
         // told in `no_hud`.)
-        self.cutscene = screen.has_widget("Dialogue") || self.state.movie;
+        // (So is the window for a gift a conversation asks for: the conversation waits on it.)
+        self.cutscene = screen.has_widget("Dialogue") || screen.has_widget("Donate") || self.state.movie;
         // (A check's dice are the conversation's too: while they roll the screen shows them, and no line.)
         if screen.has_widget("Dialogue") || screen.has_widget("ActiveRoll") || !self.state.in_dialog() {
             self.dialog_unshown = None;
@@ -515,6 +557,13 @@ impl Player {
         if self.new_game && (screen.has_widget("DMSettings") || screen.has_widget("CharacterCreation")) {
             log_info!(LOG, "a new playthrough is starting");
             self.new_game = false;
+            // (What the bot learnt of the old one is not true of this one: who was too strong for that party, what
+            // it had spent, what it gave up.)
+            self.story = story::Story::default();
+            self.combat = combat::Combat::default();
+            self.saved_ledger = combat::budget::Ledger::default();
+            self.falls = 0;
+            self.bad_saves = 0;
         }
         let context = menus::Context {
             saves_back: self.bad_saves,
@@ -528,6 +577,25 @@ impl Player {
             if let Some(step) = self.quickload()? {
                 return Ok(step);
             }
+        }
+        if self.reload && screen.has_widget("Dialogue") {
+            // A save is to be loaded out of a conversation that must not go on (every answer left sets the party's
+            // own against each other): by the quicksave's key, which the game takes in a conversation too.
+            if let Some(step) = self.quickload()? {
+                return Ok(step);
+            }
+        }
+        if let Some(step) = party::feed(self, &screen)? {
+            return Ok(step);
+        }
+        if let Some(step) = story::loot::window(self, &screen)? {
+            return Ok(step);
+        }
+        if let Some(step) = story::gear::panel(self, &screen)? {
+            return Ok(step);
+        }
+        if let Some(step) = story::upkeep::levels(self, &screen)? {
+            return Ok(step);
         }
         if let Some(act) = menus::decide(&screen, &context) {
             self.no_hud_since = None;
@@ -662,6 +730,9 @@ impl Player {
             }
         }
         if let Some(step) = self.undo()? {
+            return Ok(step);
+        }
+        if let Some(step) = self.never_among_ourselves()? {
             return Ok(step);
         }
         self.fighting = self.state.in_combat();

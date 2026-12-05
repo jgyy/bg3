@@ -69,7 +69,15 @@ mod tests {
         assert!(BotLock::take(dir.path()).unwrap().is_none(), "taken");
         assert_eq!(holder(dir.path()), Some(std::process::id() as i32), "by this process");
         drop(first);
-        assert_eq!(holder(dir.path()), None, "released");
+        // (A test beside this one that starts a program holds a copy of every open file for the instant between
+        // its fork and its exec, this lock among them: the lock is free a moment after the drop, not always at once.)
+        let freed = (0..50).any(|_| {
+            holder(dir.path()).is_none() || {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                false
+            }
+        });
+        assert!(freed, "released");
         assert!(BotLock::take(dir.path()).unwrap().is_some(), "free again");
     }
 }

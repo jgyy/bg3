@@ -201,7 +201,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
     // (And afresh a long way from where the last look was taken: a door may lead to halls far off on the same map.)
     let moved = player.story.hunt.surveyed_at.is_none_or(|at| flat_distance(at, from) > SURVEY_MOVED);
     if player.story.hunt.surveyed.is_none_or(|t| t.elapsed() > SURVEY_EVERY) || player.story.hunt.surveyed_in != level || moved {
-        let around = player.bridge.characters_around(who, SURVEY_RADIUS)?;
+        let around: Vec<String> = player.bridge.characters_around(who, SURVEY_RADIUS)?.into_iter().filter(|c| !crate::play::party::teammate(player, c)).collect();
         player.story.hunt.sightings = player.bridge.survey(who, &around)?;
         player.story.hunt.surveyed = Some(Instant::now());
         // (From another place, what no walk led to may be within one.)
@@ -239,7 +239,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         if short.is_some_and(|s| s > WALK_SHORT) {
             // (From another waypoint of the region a walk may lead there: the party stands where the map has no
             // way out, down a ledge it jumped. A few are tried before the prey is left.)
-            if player.story.hunt.travels < TRAVELS && super::waypoint::start(player, &prey.name) {
+            if player.story.hunt.travels < TRAVELS && travel::together(player, who) && super::waypoint::start(player, &prey.name) {
                 player.story.hunt.travels += 1;
                 player.story.hunt.unreachable.clear();
                 log_info!(LOG, "{name}: no walk leads to {} from here: by the map to another waypoint of the region", prey.name);
