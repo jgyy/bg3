@@ -76,6 +76,8 @@ const USE_NEAR: f64 = 2.5;
 const DOOR: f64 = 45.0;
 /// The null GUID (the owner of global flags).
 pub(crate) const NULL_GUID: &str = "NULL_00000000-0000-0000-0000-000000000000";
+/// What a journey by the map that only gathers the party is made for (the waypoints tried for it are kept under it).
+const GATHERING: &str = "the party's gathering";
 /// How near a companion met before must be to be asked to come along again (rather than met afresh).
 const REJOIN: f64 = 40.0;
 /// How far from an item a character may use it at most, where no walk leads nearer (a lever on a wall, one on a
@@ -349,6 +351,19 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
         return Ok(Some((o, host)));
     }
     Ok(None)
+}
+
+/// Finds out which objective the party is at when the bot does not know yet (it was started in the middle of a
+/// conversation: the answers the walkthrough wishes for are the objective's, and a bot that answered before it
+/// knew its objective gave the first answer offered, once, where a roll was wished for).
+pub fn recall(player: &mut Player) -> Result<(), BridgeError> {
+    if player.story.current.is_none() {
+        if let Some((o, _)) = objective_now(player)? {
+            log_info!(LOG, "objective (taken up in the middle of things): {}", o.name);
+            player.story.current = Some((o.name, Instant::now()));
+        }
+    }
+    Ok(())
 }
 
 /// The target of a goal (a hunt's changes as it goes).
@@ -720,6 +735,13 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         // one the engine has no path for, and it would put the walker there at once).
         return Ok(Step::Waited("a platform is on its way".into()));
     }
+    if player.state.in_dialog() && !player.state.in_combat() {
+        // A conversation runs (its window is off the screen for a moment, between two of its scenes): nothing of
+        // the walkthrough is looked at meanwhile. A scene may have taken the party elsewhere for its length (a
+        // visitor's fireside), and what an objective tells by where the host stands does not hold there: a
+        // journey by the map was once begun from such a place, for a platform a land away.
+        return Ok(Step::Waited("a conversation is running".into()));
+    }
     let Some((o, host)) = objective_now(player)? else {
         player.story.current = None;
         return Ok(Step::Waited("no objective in this level".into()));
@@ -791,7 +813,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // The host walks on without a stop: the next walk is ordered as it nears the end of the one under way, and the
     // party is seen to (rests, loot, stragglers) now and then while it walks, not each time it arrives.
     let walk = travel::walking(player, &host)?;
-    let towards_goal = target(&o.goal).or(player.story.hunt.prey()).is_some_and(|goal| goal == player.travel.towards());
+    // (A walk for something else, to the body of the prey just felled, is none towards the goal, whatever it is
+    // named after: the host is not sent on from it.)
+    let towards_goal = player.travel.purpose() == o.name && target(&o.goal).or(player.story.hunt.prey()).is_some_and(|goal| goal == player.travel.towards());
     let due = player.story.seen_to.is_none_or(|t| t.elapsed() >= SEE_TO_EVERY);
     let on_its_way = match walk {
         travel::Walking::Nearing if towards_goal && !due => return order(player, &host, o),
@@ -881,7 +905,13 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         if let Some(step) = gear::arms(player, &host)? {
             return Ok(step);
         }
+        if let Some(step) = gear::wear(player, &host)? {
+            return Ok(step);
+        }
         if let Some(step) = gear::step(player, &host)? {
+            return Ok(step);
+        }
+        if let Some(step) = crate::play::pack::tidy(player, &host)? {
             return Ok(step);
         }
         if let Some(step) = loot::keep(player, &host, o)? {
@@ -894,8 +924,14 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     if !o.alone && o.unseen.is_empty() && !player.state.in_camp(&host) && travel::regroup(player, &host)? {
         player.story.last_order = Some(Instant::now());
         if let Some(stray) = player.travel.fetch.clone() {
-            // (The party stays together: the host walks back to whoever did not come.)
-            travel::hop(player, &host, &stray, "going back for a companion")?;
+            // (The party stays together: the host walks back to whoever did not come. Where no walk leads back to
+            // it (it stayed below when a platform left), the party travels by the map to a waypoint of the region:
+            // a journey takes everybody of the host's group along, from wherever each stands, and sets them down
+            // together. A way to camp and back does not: each comes back to where it stood.)
+            if !travel::hop(player, &host, &stray, "going back for a companion")? && waypoint::start(player, GATHERING) {
+                log_info!(LOG, "no walk leads back to {stray}: by the map to a waypoint, where the party is set down together");
+                return Ok(Step::Acted("fast travel to gather the party".into()));
+            }
             return Ok(Step::Acted("going back for a companion".into()));
         }
         return Ok(Step::Acted("called the party together".into()));

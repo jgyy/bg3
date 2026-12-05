@@ -38,8 +38,9 @@ pub(super) fn walking(player: &mut Player, who: &str, t: &mut Turn) -> Result<bo
     if c.moved.elapsed() < paced(player, STOOD) && c.since.elapsed() < paced(player, WALK_TIME) {
         return Ok(true);
     }
-    if flat_distance(c.from, at) < WALKED {
+    if flat_distance(c.from, at) < WALKED && !t.stepped.contains(&c.towards) {
         // Nothing leads nearer (a wall, a ledge, an enemy in the air): another enemy, or another way to strike.
+        // (Not one the walker only stepped up to: that one is within its weapon's reach as it stands.)
         t.out_of_reach.push(c.towards.clone());
     }
     t.closing = None;
@@ -73,7 +74,9 @@ pub(super) fn walk_nearer(player: &mut Player, who: &str, t: &mut Turn, towards:
         }
     };
     let Some(at) = by_map.or(straight) else {
-        t.out_of_reach.push(towards.to_string());
+        if !t.stepped.iter().any(|s| s == towards) {
+            t.out_of_reach.push(towards.to_string());
+        }
         return Ok(false);
     };
     log_info!(LOG, "{who} walks {walk:.0} m towards {towards} ({d:.0} m away)");
@@ -90,17 +93,25 @@ pub(super) fn walk_nearer(player: &mut Player, who: &str, t: &mut Turn, towards:
 /// Words in the names of the spells that bring the fallen back into a fight.
 const RAISES: [&str; 5] = ["RiseUndead", "AnimateDead", "Revivify", "Resurrect", "RaiseDead"];
 
-/// The enemies to strike down first: whoever was seen to raise the fallen in this fight (while one of those stands,
-/// every enemy felled stands up again: the death shepherds of the Mountain Pass raised their ghouls round after
-/// round), then those the walkthrough names.
+/// The enemies to strike down first: whoever was seen in this fight to raise the fallen (while one of those stands,
+/// every enemy felled stands up again: the death shepherds of the Mountain Pass raised their ghouls, and their
+/// ghast, round after round, and a party that struck at those first felled the same ghoul four times), then
+/// whoever was seen to take one of the party out of the fight (a ghast's claws paralyse whom they strike, and every
+/// blow at one paralysed strikes true and twice as hard: a fighter stood so through a whole fight while the party
+/// struck at others), then those the walkthrough names.
 pub(super) fn first_down(player: &mut Player, objective: Option<&'static Objective>, foes: &[Foe]) -> Vec<String> {
     for foe in foes {
         let raises = player.state.casts.get(guid(&foe.name)).is_some_and(|casts| casts.iter().any(|c| !c.refused && RAISES.iter().any(|r| c.spell.contains(r))));
         if raises && player.combat.raisers.insert(foe.name.clone()) {
             log_info!(LOG, "{} raises the fallen: struck down first", foe.name);
         }
+        let disables = player.state.disabled.iter().any(|(whom, by)| by == guid(&foe.name) && crate::play::party::teammate(player, whom));
+        if disables && !player.combat.disablers.contains(&foe.name) {
+            log_info!(LOG, "{} takes the party's own out of the fight: struck down first", foe.name);
+            player.combat.disablers.push(foe.name.clone());
+        }
     }
-    player.combat.raisers.iter().cloned().chain(objective.iter().flat_map(|o| o.focus.iter().map(|f| f.to_string()))).collect()
+    player.combat.raisers.iter().cloned().chain(player.combat.disablers.iter().cloned()).chain(objective.iter().flat_map(|o| o.focus.iter().map(|f| f.to_string()))).collect()
 }
 
 /// A cleric who can still turn the undead walks over to whoever the walkthrough wants kept alive (`guard`) when the

@@ -11,6 +11,8 @@ use crate::bridge::Event;
 
 /// How many of a character's last spells and attacks are kept.
 const CASTS_KEPT: usize = 8;
+/// What the statuses that take a character out of a fight have in their names (it cannot act, or not as it would).
+const DISABLING: [&str; 12] = ["PARALY", "STUN", "HOLD_", "SLEEP", "HYPNO", "DOMINAT", "PETRIF", "BANISH", "INCAPACIT", "FRIGHTEN", "CONFUS", "COMMAND_"];
 
 /// A spell or an attack a character was seen to cast, or to be refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +70,9 @@ pub struct GameState {
     pub short_rests: i64,
     /// how many long rests finished
     pub long_rests: i64,
+    /// who was taken out of the running fight by whom (GUIDs: the one paralysed, held, put to sleep ..., and the one
+    /// who did it), each pair once
+    pub disabled: Vec<(String, String)>,
 }
 
 impl GameState {
@@ -107,6 +112,16 @@ impl GameState {
                 self.combats.remove(guid(e.s(0)));
                 if self.combats.is_empty() {
                     self.turns.clear();
+                    self.disabled.clear();
+                }
+            }
+            "StatusApplied" => {
+                // (Who lays such a status on whom: a fight's strikers are told apart from those who take the
+                // party's own out of it, turn after turn.)
+                let (whom, status, by) = (guid(e.s(0)), e.s(1), guid(e.s(2)));
+                let pair = (whom.to_string(), by.to_string());
+                if !self.combats.is_empty() && whom != by && !by.starts_with("00000000") && DISABLING.iter().any(|d| status.contains(d)) && !self.disabled.contains(&pair) {
+                    self.disabled.push(pair);
                 }
             }
             "TurnStarted" => {
@@ -282,6 +297,22 @@ mod tests {
             s.apply(&ev(seq, "CastedSpell", &[json!(gale), json!("Projectile_FireBolt")]));
         }
         assert_eq!(s.casts[guid(gale)].len(), CASTS_KEPT);
+    }
+
+    #[test]
+    fn who_takes_whom_out_of_a_fight_is_kept_for_the_fight() {
+        let (laezel, ghast) = ("S_Player_Laezel_58a69333-40bf-8358-1d17-fff240d7fb12", "9487bdb9-54b1-4e13-88cd-55340c8369d4");
+        let mut s = GameState::default();
+        s.apply(&ev(1, "StatusApplied", &[json!(laezel), json!("PARALYZED"), json!(ghast), json!(1)]));
+        assert!(s.disabled.is_empty(), "out of a fight: a trap's doing, nobody to strike for it");
+        s.apply(&ev(2, "CombatStarted", &[json!("Combat_1")]));
+        s.apply(&ev(3, "StatusApplied", &[json!(laezel), json!("PARALYZED"), json!(ghast), json!(1)]));
+        s.apply(&ev(4, "StatusApplied", &[json!(laezel), json!("PARALYZED"), json!(ghast), json!(2)]));
+        s.apply(&ev(5, "StatusApplied", &[json!(laezel), json!("BLESS"), json!("3ed74f06-3c60-42dc-83f6-f034cb47c679"), json!(3)]));
+        s.apply(&ev(6, "StatusApplied", &[json!(laezel), json!("DOWNED"), json!("00000000-0000-0000-0000-000000000000"), json!(0)]));
+        assert_eq!(s.disabled, [("58a69333-40bf-8358-1d17-fff240d7fb12".to_string(), ghast.to_string())]);
+        s.apply(&ev(7, "CombatEnded", &[json!("Combat_1")]));
+        assert!(s.disabled.is_empty());
     }
 
     #[test]

@@ -1,240 +1,7 @@
-//! The walkthrough's data: the objectives of the story's main line, in order, as read from the game's story scripts
-//! (`Mods/Gustav*/Story/RawFiles/Goals/*.txt` in `Gustav.pak`).
-//!
-//! Each objective belongs to a level; the player pursues the first one of the current level that is not done. Objects
-//! are named by their story name and GUID (the GUID is what counts).
+//! The second act's stretch of the main line: the shadow-cursed lands, from the road in to the Nightsong's fate.
 
-/// What an objective needs done.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Goal {
-    /// use an item: a device, a door, a level's exit (the character walks to it first)
-    Use(&'static str),
-    /// talk to a character (walk up, then ask them to talk as a click on them does)
-    Talk(&'static str),
-    /// get within some metres of an object
-    Reach(&'static str, f64),
-    /// attack an object (a cage to break, a door to smash)
-    Attack(&'static str),
-    /// take an item: picked up where it lies, or out of whatever holds it (a body, a chest)
-    Take(&'static str),
-    /// use these items one after another, in this order (the buttons of a puzzle); begun again when the objective is
-    /// not done after the last
-    UseEach(&'static [&'static str]),
-    /// hunt the enemies the party can beat, for their experience (see [`super::hunt`])
-    Hunt,
-    /// travel to a waypoint the party has found, by the map (its name there), whatever region it is in
-    Travel(&'static str),
-    /// an item each party member tries once, one after another, until the objective is done (a stuck lever each may
-    /// put their strength to once); given up when all have tried
-    TryEach(&'static str),
-    /// ride a platform: the whole party stands by the lever on it, then the host uses it; where the platform stands
-    /// elsewhere, the nearest of the levers that call it is used first
-    Ride(&'static str, &'static [&'static str]),
-    /// set gems the party carries in an altar's sockets: the altar, the gems that fit it, and how many it takes
-    Socket(&'static str, &'static [&'static str], usize),
-}
+use super::*;
 
-/// When an objective is done.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Done {
-    /// the party is in another level than this one
-    LeftLevel(&'static str),
-    /// the character is in the party
-    InParty(&'static str),
-    /// a quest step is unlocked
-    Step(&'static str, &'static str),
-    /// the host is within some metres of an object
-    Near(&'static str, f64),
-    /// an object is destroyed
-    Destroyed(&'static str),
-    /// a character is dead
-    Dead(&'static str),
-    /// either is done
-    Either(&'static Done, &'static Done),
-    /// a global story flag is set
-    Flag(&'static str),
-    /// the host is at least this level
-    Level(i64),
-    /// the named objective was given up (nothing more to gain from it)
-    GivenUp(&'static str),
-    /// a global story flag is not set (an objective of one branch of the story is done with where the other is played)
-    Unset(&'static str),
-    /// a door (or whatever opens) is open
-    Opened(&'static str),
-    /// the host stands lower than this height
-    Below(f64),
-    /// the host stands higher than this height
-    Above(f64),
-    /// the host is farther than some metres from an object
-    Far(&'static str, f64),
-    /// a story flag is set on an object (the flag, then the object)
-    On(&'static str, &'static str),
-    /// an item is there to see (the story has brought it forth)
-    There(&'static str),
-    /// an item is in the pack of one of the party
-    Held(&'static str),
-    /// an item is in nobody's pack of the party
-    Lacks(&'static str),
-    /// the host is below this level (what the objective asks is beyond the party for now: it is left until then)
-    Under(i64),
-    /// somebody (or something) is not there to see any more (the story has taken it away)
-    Gone(&'static str),
-}
-
-/// One objective.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Objective {
-    /// its name, for the log
-    pub name: &'static str,
-    /// the level it is pursued in
-    pub level: &'static str,
-    /// what to do
-    pub goal: Goal,
-    /// when it is done
-    pub done: Done,
-    /// dialog answers to prefer while pursuing it (words found in the answer, case ignored)
-    pub prefer: &'static [&'static str],
-    /// dialog answers to avoid while pursuing it
-    pub avoid: &'static [&'static str],
-    /// pursued in combat too, before fighting (the Nautiloid's transponder is used under fire)
-    pub in_combat: bool,
-    /// enemies struck first in the fights met while pursuing it (a fight's leader: it ends with him)
-    pub focus: &'static [&'static str],
-    /// who is kept alive in those fights beside the party (healed when hurt)
-    pub guard: &'static [&'static str],
-    /// spells cast on each of those kept alive before the talk that brings the fight on (by whoever in the party
-    /// knows them and has the slots)
-    pub wards: &'static [&'static str],
-    /// whether it leads into a hard fight: the party takes a long rest first when it is worn
-    pub rested: bool,
-    /// global story flags that tell the objective went wrong beyond mending (a roll failed and turned a talk into a
-    /// fight the party cannot win): the last save is loaded, as a player loads one
-    pub undo: &'static [&'static str],
-    /// whether the game is left unsaved when this objective begins (it carries on what the one before began, and
-    /// what goes wrong in it is taken back to before both)
-    pub unsaved: bool,
-    /// whether the host pursues it alone: the others are parted from its group and stay where they stand (a walk
-    /// only one may take: those who follow take their own way, and where every step off the way kills, they die)
-    pub alone: bool,
-    /// who must not see the host while it pursues it (they set back whom they see: the host goes hidden, and
-    /// steps on only where none of them looks)
-    pub unseen: &'static [&'static str],
-    /// whether a check of the host's lies ahead (a talk that turns on one roll): the cleric's guidance is kept on
-    /// it while it walks there
-    pub guided: bool,
-}
-
-/// An objective with nothing wished for in dialogs or fights.
-const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) -> Objective {
-    Objective {
-        name,
-        level,
-        goal,
-        done,
-        prefer: &[],
-        avoid: &[],
-        in_combat: false,
-        focus: &[],
-        guard: &[],
-        wards: &[],
-        rested: false,
-        undo: &[],
-        unsaved: false,
-        alone: false,
-        unseen: &[],
-        guided: false,
-    }
-}
-
-/// Answers that bring a companion along.
-pub(crate) const RECRUIT: &[&str] = &["join", "come with", "travel with", "together", "with me", "come along", "we could use", "need all the help", "stay with me", "rejoin"];
-
-/// Answers that pull Gale out of the portal and bring him along.
-const GALE_ANSWERS: &[&str] = &["pull", "grab", "help", "join", "come with", "travel with", "together", "with me", "stay with me", "rejoin"];
-
-/// Shadowheart.
-pub const SHADOWHEART: &str = "S_Player_ShadowHeart_3ed74f06-3c60-42dc-83f6-f034cb47c679";
-/// Lae'zel.
-pub const LAEZEL: &str = "S_Player_Laezel_58a69333-40bf-8358-1d17-fff240d7fb12";
-/// The bottom of the cage Lae'zel hangs in at the crash site.
-pub const LAEZEL_CAGE: &str = "S_CHA_CageBottom_S_LT_PLT_CHA_CageBottom_106fde0f-c09d-8920-3204-dc169a0ef008";
-/// Gale.
-pub const GALE: &str = "S_Player_Gale_ad9af97d-75da-406a-ae13-7071c563f604";
-/// Astarion, who waylays the party on the hill above the crash site.
-pub const ASTARION: &str = "S_Player_Astarion_c7c13742-bacd-460a-8f65-f864fe41f255";
-/// Wyll, who fights at the grove's gate and then trains the tieflings' children inside.
-pub const WYLL: &str = "S_Player_Wyll_c774d764-4a17-48dc-b470-32ace9ce447d";
-/// Karlach, who hides by the river north of the risen road.
-pub const KARLACH: &str = "S_Player_Karlach_2c76687d-93a2-477b-8b18-8a14b549304c";
-/// The flags set once each of them is of the party's company (in the party, or waiting in its camp).
-const ON_THE_TEAM: [&str; 3] = [
-    "GLO_Origin_PartOfTheTeam_Astarion_24ae9cee-0516-47c6-8291-cb143256264d",
-    "GLO_Origin_PartOfTheTeam_Wyll_24e24ca7-3446-440b-b645-19404845e108",
-    "GLO_Origin_PartOfTheTeam_Karlach_b1e6f12a-600a-4e2e-9871-b08a9fe3a617",
-];
-/// Answers that bring one of them along, or send them to the party's camp when the party is full (the lines of
-/// Astarion_Recruitment, Wyll_Recruitment_PostEA and PLA_KarlachRecruitment_Karlach_PostEA), most wished first.
-const COMPANY: &[&str] = &[
-    "welcome to the team",
-    "join my team",
-    "let's join forces",
-    "help you hunt that devil",
-    "devil hunt",
-    "travel with me",
-    "travel together",
-    "meet me at camp",
-    "welcome at my camp",
-    "head to my camp",
-    "go to my camp",
-    "killed them",
-    "took care of them",
-    "let's go after",
-    "let's do it",
-    "send them back",
-    "sounds like a great plan",
-    "we don't need to fight",
-    "apology accepted",
-    "connected us",
-    "connects us",
-    "are you all right",
-];
-/// Answers that lose one of them (a blow, a threat, a refusal), or that leave before they are asked along.
-const COMPANY_AVOID: &[&str] = &[
-    "headbutt",
-    "knife-arm",
-    "eat that knife",
-    "burn him",
-    "your head",
-    "kill you",
-    "kill it",
-    "face me",
-    "prepare to fight",
-    "stand down",
-    "go it alone",
-    "my own problems",
-    "not interested in making friends",
-    "not team up",
-    "i'll be back",
-    "watch her carefully",
-];
-/// The goblin camp's leaders: the priestess Gut, the war chief Dror Ragzlin, the drow Minthara.
-const GOBLIN_LEADERS: [&str; 3] =
-    ["S_GOB_GoblinPriest_b983c336-9a14-4e9b-adb9-4689e7e0afa9", "S_GOB_GoblinKing_11337af0-6a57-426b-a820-c4b00923dd54", "S_GOB_DrowCommander_25721313-0c15-4935-8176-9f134385451b"];
-/// The door of the goblins' temple in their camp's yard, and the door inside that leads back out.
-const TEMPLE_DOORS: (&str, &str) = ("S_GOB_ThroneRoom_Door_Entrance_bf8a7b29-383d-4344-bbe6-b72f10c1ba50", "S_GOB_ThroneRoom_Door_Exit_7cfeb44e-e17e-44ea-b42e-b2a4a4fca58c");
-/// How far from its inner door the temple reaches (its halls lie a land away from the camp on the level's map).
-const TEMPLE_WIDE: f64 = 250.0;
-/// The flag set once all three are dead.
-const LEADERS_DEAD: &str = "GOB_State_LeadersAreDead_a1c5b01f-4b7f-47ab-82b0-d24d9c6d8bc6";
-/// The three who hunt Karlach from the tollhouse, calling themselves paladins of Tyr (Act1_PLA_KarlachRecruitment.txt).
-const FALSE_PALADINS: [&str; 3] =
-    ["S_PLA_Refugee_001_a43d1d6c-d397-4d2d-adb4-ead3b10cb189", "S_PLA_Refugee_002_97ae38c5-550d-4585-9f9e-a0494ecb863a", "S_PLA_Refugee_003_bf6a657e-091c-43e5-b18a-a2ca7ca7e511"];
-/// The flag set once all three have fallen.
-const PALADINS_DEFEATED: &str = "PLA_KarlachRecruitmentTollhouse_State_PaladinsPermaDefeated_d78dbc95-8d8e-4b3a-b618-ccfb48c31375";
-/// Isobel, the cleric whose light shelters the Last Light Inn from the shadow curse.
-pub const ISOBEL: &str = "S_GLO_Isobel_263bfbfc-6160-46f4-a9e1-1089cdb5c211";
-/// Jaheira, who leads the Harpers at the Last Light Inn.
-pub const JAHEIRA: &str = "S_Player_Jaheira_91b6b200-7d00-4d62-8dc9-99e8339dfa1a";
 /// The flag set once Marcus has carried Isobel off (the inn falls with her: its people turn on the party).
 const ISOBEL_TAKEN: &str = "HAV_TakingIsobel_State_IsobelTakenAway_b1c15a65-8060-4b9e-a73f-bde4cc143f7d";
 /// Where a party without the Harpers comes upon the drider's convoy (walking into it brings the convoy to its
@@ -301,40 +68,6 @@ const BRANTHOS: &str = "S_SCL_Drider_Harper_Melee_000_b9f6bb1e-f4cd-4bb3-a7f0-80
 const DRIDER: &str = "S_SCL_Drider_aa59ce01-3d2e-42e8-a539-c07e0ea292ab";
 /// The drider's moonlantern, a pixie caught inside it.
 const MOONLANTERN: &str = "S_GLO_DriderMoonlantern_4591d212-8f1b-4b85-880c-dc94f76702f4";
-
-/// The lever at the upper station of the Mountain Pass's cable car (Act1b_CRE_Exterior.txt): it calls the car up, once
-/// someone has pulled it free (a roll of strength against 15, one try each).
-const CAR_UP_LEVER: &str = "S_CRE_ElevatorUpLever_000_c4d746c1-22e4-4dfd-9be9-33e40428850a";
-/// The lever at the car's lower station, by the monastery: it calls the car down.
-const CAR_DOWN_LEVER: &str = "S_CRE_ElevatorDownLever_000_6a5065f7-72d0-48a3-9871-4659d7243cf9";
-/// The lever on the car itself: it sends the car to its other station.
-const CAR_LEVER: &str = "S_CRE_ElevatorLever_000_893fcb67-a68d-4471-8dd5-28e66f907ae3";
-/// The flag set once the car's lever is pulled free.
-const CAR_FREE: &str = "CRE_Exterior_State_FerryActive_6d076322-51c2-461f-bf29-8b44e4dca804";
-/// The height between the pass's trail (the car's upper station is at 49 m) and the monastery's grounds (its lower
-/// station at 24 m).
-const CAR_MIDWAY: f64 = 40.0;
-/// The lever by the gate of the githyanki crèche under the monastery (Act1b_CRE_Monastery_Misc.txt: it opens the
-/// gate, which the crèche's guards lock behind them).
-const CRECHE_GATE_LEVER: &str = "S_CRE_GateLever_70baea23-075a-49cf-8cba-37860ed6d3c5";
-/// The crèche's gate.
-const CRECHE_GATE: &str = "S_CRE_MonasteryMainDoor_b50ee98d-848b-45f6-a4cb-335d28092aa7";
-/// The door behind the gate that leads into the crèche (its halls lie a long way off on the level's map).
-const CRECHE_WAY_IN: &str = "S_TELEPORT_CrecheDungonEntrance_f1e59d69-7dfd-42aa-b0eb-45e2db3129bc";
-/// The door inside the crèche that leads back out to the monastery.
-const CRECHE_WAY_OUT: &str = "S_TELEPORT_GithCrecheDungeon_453fce48-cd37-45c9-b51c-cc2f56e691e5";
-/// The waypoint inside the crèche, by its entrance (what tells that the party is in the crèche).
-const CRECHE_WAYPOINT: &str = "S_CRE_Creche_Waypoint_b1af9325-0132-412e-b30a-c1a23d815ead";
-/// How far from its waypoint the crèche's halls reach at most (the monastery is some 1,500 m off).
-const CRECHE_WIDE: f64 = 400.0;
-/// Whether the party is inside the crèche.
-const IN_CRECHE: Done = Done::Near(CRECHE_WAYPOINT, CRECHE_WIDE);
-/// When the party has no business at the monastery and in the crèche (any more): it has the level the pass's hunts
-/// are for, or the crèche's hunt found nothing left that the party can take on.
-const MONASTERY_DONE: Done = Done::Either(&Done::Level(5), &Done::GivenUp("gain experience in the githyanki crèche"));
-
-/// The two death shepherds among the undead on the Mountain Pass's trail down to Act 2.
-const DEATH_SHEPHERDS: [&str; 2] = ["S_CRE_CultistsUndead_GiantSkeleton_000_09f52656-f262-48a2-bdbb-949264077dc4", "S_CRE_CultistsUndead_GiantSkeleton_001_d5aec90b-aa86-4c8a-b27d-53002d0f659e"];
 
 /// The statue of the Gauntlet's Faith-Leap trial, and the gem at the trial's end.
 const FAITH_LEAP: &str = "S_SHA_PathOfDarknessTrial_ff2af557-dbc2-4e27-9c02-f13b25dbe86e";
@@ -452,106 +185,47 @@ const TRIAL_PASSED: &str = "SHA_Trials_Event_TrialPassed_a2bf1d24-4f81-4bae-ac3f
 /// Answers that begin a trial at its statue.
 const TRIAL_ANSWERS: &[&str] = &["offer", "blood", "begin", "trial"];
 
-/// The main line, in order.
-pub const MAIN_LINE: &[Objective] = &[
-    // The Nautiloid (TUT_Helm.txt): using the helm's control panel (the transponder) starts the crash.
-    Objective {
-        in_combat: true,
-        ..plain("use the Nautiloid's transponder", "TUT_Avernus_C", Goal::Use("S_TUT_Helm_ControlPanel_bcbba417-6403-40a6-aef6-6785d585df2a"), Done::LeftLevel("TUT_Avernus_C"))
-    },
-    // The crash site (WLD_Main_A): three companions for a party of four.
-    Objective { prefer: RECRUIT, ..plain("recruit Shadowheart", "WLD_Main_A", Goal::Talk(SHADOWHEART), Done::InParty(SHADOWHEART)) },
-    // Act1_CHA_LaezelRecruit.txt: the tieflings sent off (the dialog), the cage's bottom is broken to let her down.
-    plain("break Lae'zel's cage", "WLD_Main_A", Goal::Attack(LAEZEL_CAGE), Done::Either(&Done::Destroyed(LAEZEL_CAGE), &Done::InParty(LAEZEL))),
-    Objective { prefer: RECRUIT, ..plain("recruit Lae'zel", "WLD_Main_A", Goal::Talk(LAEZEL), Done::InParty(LAEZEL)) },
-    // Act1_ORI_Gale_PostEA.txt (it replaces the older spotting in Act1_ORI_Gale.txt): using the waypoint's shrine,
-    // where Gale's hand reaches out of a portal, starts his recruitment dialog.
-    Objective { prefer: GALE_ANSWERS, ..plain("recruit Gale", "WLD_Main_A", Goal::Use("S_CHA_WaypointShrine_Top_PreRecruitment_b3c94e77-15ab-404c-b215-0340e398dac0"), Done::InParty(GALE)) },
-    // Act1_CRA_AstarionRecruitment.txt: he calls the party over to a boar in the grass and puts a knife to the
-    // host's throat; talked to without a blow he comes along (to the camp, the party being full by now).
-    Objective { prefer: COMPANY, avoid: COMPANY_AVOID, ..plain("recruit Astarion", "WLD_Main_A", Goal::Talk(ASTARION), Done::Flag(ON_THE_TEAM[0])) },
-    // Act1_DEN_RaidingParty.txt: goblins raid the Emerald Grove's gate as the party comes near; driving them off is the
-    // first real fight (the experience is needed: Act 2 is meant for level 5).
-    plain(
-        "drive the goblin raid off the grove's gate",
-        "WLD_Main_A",
-        Goal::Reach("S_DEN_ApproachingGatesVB_211654fb-d641-4d84-a8f6-52b32de8320a", 4.0),
-        Done::Flag("DEN_RaidingParty_Quest_GoblinRaidOver_98712d90-c46b-20c4-c4df-02c0117e85a5"),
-    ),
-    // Act1_DEN_WyllRecruitment.txt: after the fight at the gate Wyll stands inside the grove, by the tieflings'
-    // cave, and is asked along there. Before Karlach, and before the Mountain Pass: he leaves the grove for good
-    // when she is recruited first, and when the pass is entered without him.
-    Objective { prefer: COMPANY, avoid: COMPANY_AVOID, ..plain("recruit Wyll", "WLD_Main_A", Goal::Talk(WYLL), Done::Flag(ON_THE_TEAM[1])) },
-    // The Mountain Pass warns a party below level 5 ("bitterly difficult"): experience first.
-    plain("gain experience", "WLD_Main_A", Goal::Hunt, Done::Level(5)),
-    // Act1_PLA_KarlachRecruitment.txt: three of Zariel's own wait at the tollhouse for her head, dressed as
-    // paladins of Tyr. They fall first (she is told so, and comes along gladly; left alive they come between her
-    // and the party at the next change of land: GLO_Origin_Karlach_PostEA.txt), then she is asked along at the
-    // river.
-    Objective { focus: &FALSE_PALADINS, rested: true, ..plain("strike down the false paladins at the tollhouse", "WLD_Main_A", Goal::Attack(FALSE_PALADINS[0]), Done::Flag(PALADINS_DEFEATED)) },
-    Objective { prefer: COMPANY, avoid: COMPANY_AVOID, ..plain("recruit Karlach", "WLD_Main_A", Goal::Talk(KARLACH), Done::Flag(ON_THE_TEAM[2])) },
-    // The goblin camp (Act1_GOB_*.txt): its three leaders are what the first act is about, and the experience the
-    // lands beyond are meant to be entered with (a party that walked past them stood at their gates three levels
-    // short). The camp lets a marked one walk in; each leader is struck where it stands, the priestess first (she
-    // has the fewest about her), after a night's rest and with the game saved at the door. With all three dead the
-    // druid Halsin, whom they hold, is free.
-    // (Their temple is another place on the level's map: its door in the camp's yard leads there, and the door
-    // inside leads back.)
-    plain("enter the goblins' temple", "WLD_Main_A", Goal::Use(TEMPLE_DOORS.0), Done::Either(&Done::Near(TEMPLE_DOORS.1, TEMPLE_WIDE), &Done::Flag(LEADERS_DEAD))),
-    Objective {
-        focus: &[GOBLIN_LEADERS[0]],
-        rested: true,
-        ..plain("strike down the goblins' priestess", "WLD_Main_A", Goal::Attack(GOBLIN_LEADERS[0]), Done::Either(&Done::Dead(GOBLIN_LEADERS[0]), &Done::Flag(LEADERS_DEAD)))
-    },
-    Objective {
-        focus: &[GOBLIN_LEADERS[1]],
-        rested: true,
-        ..plain("strike down the goblins' war chief", "WLD_Main_A", Goal::Attack(GOBLIN_LEADERS[1]), Done::Either(&Done::Dead(GOBLIN_LEADERS[1]), &Done::Flag(LEADERS_DEAD)))
-    },
-    Objective {
-        focus: &[GOBLIN_LEADERS[2]],
-        rested: true,
-        ..plain("strike down the drow who leads the goblins", "WLD_Main_A", Goal::Attack(GOBLIN_LEADERS[2]), Done::Either(&Done::Dead(GOBLIN_LEADERS[2]), &Done::Flag(LEADERS_DEAD)))
-    },
-    plain("leave the goblins' temple", "WLD_Main_A", Goal::Use(TEMPLE_DOORS.1), Done::Far(TEMPLE_DOORS.1, TEMPLE_WIDE)),
-    // GLO_LevelSwap_PostEA.txt: the plains' teleporter to the Mountain Pass (CRE_Main_A). The road passes the bridge
-    // where a githyanki patrol questions the party (Lae'zel answers for it): told the truth, the patrol's captain has
-    // the party killed; played along with, the patrol flies off.
-    Objective {
-        prefer: &["play along"],
-        ..plain("take the road to the Mountain Pass", "WLD_Main_A", Goal::Use("S_PLA_TeleporterToCrecheFromPlains_016525f4-0ddd-4cf1-85ab-3feaa6f6292a"), Done::LeftLevel("WLD_Main_A"))
-    },
-    // The Mountain Pass. Its trail ends at a cable car down to Rosymorn Monastery, where what the pass has for a
-    // party short of experience is (kobolds drunk in the cellar, weak and each worth what a githyanki is; the
-    // githyanki's own guards): the car's lever is pulled free, then the party rides down.
-    plain("free the cable car's lever", "CRE_Main_A", Goal::TryEach(CAR_UP_LEVER), Done::Either(&Done::Flag(CAR_FREE), &Done::Either(&Done::Below(CAR_MIDWAY), &MONASTERY_DONE))),
-    plain(
-        "ride the cable car down to the monastery",
-        "CRE_Main_A",
-        Goal::Ride(CAR_LEVER, &[CAR_UP_LEVER, CAR_DOWN_LEVER]),
-        Done::Either(&Done::Below(CAR_MIDWAY), &Done::Either(&Done::GivenUp("free the cable car's lever"), &MONASTERY_DONE)),
-    ),
-    // Its undead (a ghast, ghouls and giant skeletons of level 6) guard the trail down to Act 2: experience first,
-    // from what the pass has that the party can take on (given up when nothing is left).
-    plain("gain experience in the Mountain Pass", "CRE_Main_A", Goal::Hunt, Done::Level(5)),
-    // Under the monastery lies the githyanki crèche: its warriors are of level 5 and more and worth much, and on
-    // the story's easiest difficulty of little life. Its two guards lock the gate behind them; the lever beside it
-    // opens it, and the door behind leads in. (Hunted by what the party can take on, like anywhere; left when
-    // nothing is.)
-    plain("open the gate of the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_GATE_LEVER), Done::Either(&Done::Opened(CRECHE_GATE), &Done::Either(&IN_CRECHE, &MONASTERY_DONE))),
-    plain("enter the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_WAY_IN), Done::Either(&IN_CRECHE, &MONASTERY_DONE)),
-    plain("gain experience in the githyanki crèche", "CRE_Main_A", Goal::Hunt, Done::Level(5)),
-    plain("leave the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_WAY_OUT), Done::Far(CRECHE_WAYPOINT, CRECHE_WIDE)),
-    // (Back up from the monastery: the trail down to Act 2 starts above.)
-    plain("ride the cable car back up to the trail", "CRE_Main_A", Goal::Ride(CAR_LEVER, &[CAR_UP_LEVER, CAR_DOWN_LEVER]), Done::Above(CAR_MIDWAY)),
-    // The Mountain Pass's way down into the Shadow-Cursed Lands (SCL_Main_A): Act 2.
-    // (The trail passes undead that fell a party of level 3 every time it came by: the party goes rested, and
-    // strikes down the two death shepherds first, giant skeletons that raise every ghoul felled beside them.)
-    Objective {
-        rested: true,
-        focus: &DEATH_SHEPHERDS,
-        ..plain("go down to the Shadow-Cursed Lands", "CRE_Main_A", Goal::Use("S_CRE_TeleporterToSCL02_45ddbbd7-9316-477a-8e37-1d11256b40f6"), Done::LeftLevel("CRE_Main_A"))
-    },
+/// The door to the roof of Moonrise Towers.
+const ROOF_DOOR: &str = "S_MOO_RoofAccessDoor_0eca4cd0-6fa5-421f-80e9-446c2b758606";
+/// The fight on the roof has begun.
+const ROOF_FIGHT_BEGUN: &str = "MOO_Assault_Event_BossFightDialogStarted_24b45396-35af-443a-f2fb-8671104ceebd";
+/// Ketheric Thorm, the towers' master.
+const KETHERIC: &str = "S_MOO_Ketheric_e9918f3e-5b87-40a3-a9bd-61545151573f";
+/// Ketheric has gone down into the colony from the roof.
+const KETHERIC_FLED: &str = "MOO_Assault_Event_KethericTeleportedAway_ba71e8cd-8922-61a4-a2ff-8c5f5ff8aac6";
+/// Ketheric is dead.
+const KETHERIC_DEAD: &str = "GLO_Ketheric_State_Dead_668558ed-0052-0777-64f7-a8a197c40cc5";
+/// The roof's fight is over: he went below, or what came after.
+const KETHERIC_GONE_BELOW: Done = Done::Either(&Done::Flag(KETHERIC_FLED), &Done::Either(&Done::Flag(IN_COLONY), &Done::Flag(KETHERIC_DEAD)));
+/// The hole in the roof that leads down into the colony.
+const ROOF_HOLE: &str = "S_MOO_TentaclelessTeleporter_c29cec63-82da-4579-b11d-75a5a08bbe1b";
+/// The party is in the colony under the towers.
+const IN_COLONY: &str = "COL_PartyProgress_EnteredColony_666abe92-f197-4c38-85a8-d879a9e258b6";
+/// The control on the colony's lift, and the buttons that call it up and down.
+const COLONY_LIFT: &str = "S_COL_Elevator_Controller_38c76a3f-beaf-417b-be7e-62773c705c8f";
+/// The button that calls the colony's lift up.
+const COLONY_LIFT_UP: &str = "S_COL_Elevator_Controller_Up_9d984a5b-a8b5-47e0-b4a0-f7b559f6d401";
+/// The button that calls the colony's lift down.
+const COLONY_LIFT_DOWN: &str = "S_COL_Elevator_Controller_Down_3caa8daf-2cf4-4f16-9f35-7398063cd7b6";
+/// The door of the hall where Ketheric stands with the other two chosen.
+const SHOWDOWN_DOOR: &str = "S_COL_KethericShowdown_Door_378bd363-b818-4326-9883-d5a9cd5a1fcc";
+/// How near that door the host is once the lift has taken the party down to its floor.
+const COLONY_DEPTHS: f64 = 70.0;
+/// How far from that door the colony reaches at most (the towers above are farther off on the level's map).
+const COLONY_WIDE: f64 = 350.0;
+/// The party stands before the three chosen.
+const SHOWDOWN_BEGUN: &str = "COL_KethericShowdown_State_Started_33489af3-23b7-4340-bbf6-19033c9dae03";
+/// Ketheric's Netherstone.
+const NETHERSTONE: &str = "S_COL_CrownController_Ketheric_06b8891b-e71c-423b-8482-2680c3c16a4d";
+/// The scene that follows the stone's taking is over: the way out of the colony is there.
+const DEBRIEFED: &str = "SCE_Debrief_State_Setup_0ebc6b35-0f07-4a73-b6b8-9782ecbcaccf";
+/// The portal out of the colony.
+const COLONY_PORTAL: &str = "S_SCE_Portal_ce5f1b20-6e3b-4fe9-9137-8c4ea3d025af";
+/// The road out of the cursed lands, to Baldur's Gate.
+const ACT_EXIT: &str = "S_TWN_ActExit_4df293a7-c9b7-4be4-b4a9-42400ddbe209";
+
+/// The stretch, in order.
+pub(super) const LINE: &[Objective] = &[
     // (GLO_Pixie.txt: the pixie's ward ends when the party leaves these lands, and her bell calls her back. Rung
     // before anything else here: without the ward the curse wears the party down, and much of what follows takes
     // the ward for granted. She wants her rhyme said, "Oh, my lovely Dolly thrice ...": nothing else moves her.)
@@ -652,7 +326,7 @@ pub const MAIN_LINE: &[Objective] = &[
     // one down is blows the party is spared; the drider last).
     Objective {
         rested: true,
-        guard: &[super::HOST],
+        guard: &[crate::play::story::HOST],
         wards: &["Target_Bless"],
         ..plain("fight the drider's convoy for his lantern", "SCL_Main_A", Goal::Attack(DRIDER), Done::Either(&Done::Dead(DRIDER), &Done::Flag(LANTERN_GIVEN)))
     },
@@ -830,6 +504,64 @@ pub const MAIN_LINE: &[Objective] = &[
         ..plain("see the Nightsong freed", "SCL_Main_A", Goal::Talk(NIGHTSONG), Done::Flag(NIGHTSONG_FATE))
     },
     plain("leave the Shadowfell", "SCL_Main_A", Goal::Use(SHADOWFELL_EXIT), Done::Unset(IN_THE_SHADOWFELL)),
+    // Act2_MOO_Assault.txt: with the Nightsong freed the towers' master can die, and the Harpers storm Moonrise
+    // (those of Last Light, if the inn still stands: Jaheira waits at the bridge and joins the party for the asking).
+    // The gate's guards are dead already; inside, the towers' own stand in the hall, on the stairs and before the
+    // door to the roof. None of them bars that door: the party goes up to it, fights whoever comes at it on the
+    // way, and uses it. (Rested first: there is no rest between the hall and the roof.)
+    Objective {
+        prefer: &["join", "with us", "together", "fight beside", "ready", "let's go"],
+        rested: true,
+        ..plain("storm Moonrise Towers up to the door of its roof", "SCL_Main_A", Goal::Use(ROOF_DOOR), Done::Either(&Done::Flag(ROOF_FIGHT_BEGUN), &KETHERIC_GONE_BELOW))
+    },
+    // Act2_MOO_Assault_BossFight.txt: on the roof Ketheric fights with the Nightsong at the party's side until he
+    // has lost more than half his life; then he takes her down into the colony under the towers, and a hole opens
+    // where he stood.
+    Objective { focus: &[KETHERIC], ..plain("fight Ketheric on the roof of Moonrise", "SCL_Main_A", Goal::Attack(KETHERIC), KETHERIC_GONE_BELOW) },
+    // (The hole asks whether the party is gathered and ready, and takes all of it down: no way leads back up
+    // before the towers' master is dead.)
+    Objective {
+        prefer: &["jump", "go down", "follow", "ready", "let's go"],
+        avoid: &["not yet", "wait", "turn back", "leave"],
+        rested: true,
+        ..plain("jump down after Ketheric into the colony", "SCL_Main_A", Goal::Use(ROOF_HOLE), Done::Either(&Done::Flag(IN_COLONY), &Done::Flag(KETHERIC_DEAD)))
+    },
+    // Act2_COL_General.txt: the colony's one device on the way is its lift (it starts at the top, the party
+    // aboard uses the control on it); then the way leads to the door of the hall where the three chosen stand.
+    plain(
+        "ride the colony's lift down",
+        "SCL_Main_A",
+        Goal::Ride(COLONY_LIFT, &[COLONY_LIFT_UP, COLONY_LIFT_DOWN]),
+        Done::Either(&Done::Near(SHOWDOWN_DOOR, COLONY_DEPTHS), &Done::Either(&Done::Flag(SHOWDOWN_BEGUN), &Done::Flag(KETHERIC_DEAD))),
+    ),
+    // Act2_COL_KethericShowdown.txt: the door asks whether to go in, and takes in whoever stands before it. Gale
+    // is the one who speaks in the scene that follows, and is offered to end it all there with the orb in his
+    // chest: that ends the game (its credits roll over the party's graves).
+    Objective {
+        prefer: &["enter", "go in", "open", "ready", "let's go"],
+        avoid: &["detonate", "orb", "do it", "blow", "explode", "sacrifice", "ignite", "not yet", "wait", "leave"],
+        rested: true,
+        ..plain("go in to where Ketheric stands with the chosen", "SCL_Main_A", Goal::Use(SHOWDOWN_DOOR), Done::Either(&Done::Flag(SHOWDOWN_BEGUN), &Done::Flag(KETHERIC_DEAD)))
+    },
+    // (Ketheric, then what his god makes of him: one fight, the second the harder. The Nightsong is freed from
+    // the fight's first rounds on and fights beside the party.)
+    Objective {
+        avoid: &["detonate", "orb", "do it", "blow", "explode", "sacrifice", "ignite"],
+        focus: &[KETHERIC],
+        ..plain("kill Ketheric and the avatar of his god", "SCL_Main_A", Goal::Attack(KETHERIC), Done::Flag(KETHERIC_DEAD))
+    },
+    // (His stone lies on his body: taking it starts the scene that ends the act's story, and brings forth the way
+    // out of the colony.)
+    plain("take Ketheric's Netherstone", "SCL_Main_A", Goal::Take(NETHERSTONE), Done::Either(&Done::Held(NETHERSTONE), &Done::Flag(DEBRIEFED))),
+    plain("leave the colony by its portal", "SCL_Main_A", Goal::Use(COLONY_PORTAL), Done::Far(SHOWDOWN_DOOR, COLONY_WIDE)),
+    // GLO_LevelSwap_PostEA.txt, Act2_TWN_LiftingTheCurse_Finale.txt: the road west out of the cursed lands, to
+    // Baldur's Gate. It asks whether the party is ready (there is no way back), and companions with business left
+    // in these lands have their say.
+    Objective {
+        prefer: &["leave", "ready", "let's go", "go on", "baldur's gate", "onward"],
+        avoid: &["not yet", "wait", "stay", "turn back"],
+        ..plain("take the road to Baldur's Gate", "SCL_Main_A", Goal::Use(ACT_EXIT), Done::LeftLevel("SCL_Main_A"))
+    },
 ];
 
 #[cfg(test)]
@@ -871,20 +603,5 @@ mod tests {
             pick(&["1. [DECEPTION] The Absolute has blessed you. You will be safe.", "2. [INTIMIDATION] The Absolute wants you to go. Now!", "3. Attack the drider."]),
             Some("2. [INTIMIDATION] The Absolute wants you to go. Now!")
         );
-    }
-
-    #[test]
-    fn every_objective_names_a_guid() {
-        for o in MAIN_LINE {
-            let target = match o.goal {
-                Goal::Use(t) | Goal::Talk(t) | Goal::Reach(t, _) | Goal::Attack(t) | Goal::Take(t) | Goal::TryEach(t) | Goal::Ride(t, _) | Goal::Socket(t, ..) => t,
-                Goal::UseEach(items) => {
-                    assert!(!items.is_empty() && items.iter().all(|t| t.len() > 36 && t.as_bytes()[t.len() - 37] == b'_'), "{}", o.name);
-                    continue;
-                }
-                Goal::Hunt | Goal::Travel(_) => continue,
-            };
-            assert!(target.len() > 36 && target.as_bytes()[target.len() - 37] == b'_', "{}: {target}", o.name);
-        }
     }
 }

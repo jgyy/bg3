@@ -21,7 +21,7 @@ use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
 use crate::map::grid::Grid;
-use crate::map::route::{route, route_wary, Leg, Link};
+use crate::map::route::{route_for, Leg, Link, MAX_JUMP};
 use crate::map::LevelMap;
 use crate::play::Player;
 use crate::{log_debug, log_info, log_warning};
@@ -55,6 +55,8 @@ const DOOR_AGE: Duration = Duration::from_secs(20);
 const SECRET_DOOR: &str = "SecretDoor";
 /// How far short of its target the map's way for one who is led may end before the engine's own way is taken.
 const LED_SHORT: f64 = 3.0;
+/// How far short of its target the map's way for one who is led may end for the last steps to be walked straight on.
+const LED_STRAIGHT: f64 = 8.0;
 /// How near its end one who is led stands when the map's way is used up.
 const WAY_USED_UP: f64 = 2.5;
 /// What the things that set off a level's traps have in their names.
@@ -153,6 +155,8 @@ pub struct Chart {
     pub watchers: Vec<Watcher>,
     /// the lit spots between the host and the target it walks to past watchers (the target, then the spots)
     lit: Option<(String, Vec<Pos>)>,
+    /// how far each walker asked about jumps now, and when it was asked
+    leaps: HashMap<String, (Instant, f64)>,
 }
 
 /// One who watches: where it stands and which way it looks.
@@ -495,11 +499,45 @@ fn kept_off(player: &Player) -> Vec<Pos> {
 /// when the level has no map or the walker stands off it.
 pub fn short_of(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Option<f64>, BridgeError> {
     let Some(map) = ready(player, who)? else { return Ok(None) };
-    Ok(route(&map.grid, from, to, &player.travel.chart.fixtures.links, &kept_off(player)).map(|way| way.short))
+    let leap = leap(player, who)?;
+    Ok(route_for(&map.grid, from, to, &player.travel.chart.fixtures.links, &kept_off(player), &[], leap).map(|way| way.short))
 }
 
-/// Makes `who` jump to `landing` (the jump every character has: a player's click on the far side of a gap).
+/// What anyone jumps, in metres, before its strength adds to it (the game's `Projectile_Jump`: a range of 4.5 m and
+/// a metre for each point of the jumper's strength modifier).
+const JUMP_BASE: f64 = 4.5;
+/// How long what a walker was found to jump is taken to hold.
+const LEAP_AGE: Duration = Duration::from_secs(5);
+/// How much farther than its reach a jump may be measured (the jumper takes off a step from where it was measured).
+const LEAP_SLACK: f64 = 0.6;
+
+/// How far `who` can jump now, as the game lets a player's character jump: [`JUMP_BASE`] and its strength's
+/// modifier, half of that under a heavy pack and nothing under a heavier one (see [`crate::play::pack`]), and no
+/// farther than the map plans a jump. No jump is planned, nor ordered, that the walker could not make itself: the
+/// story's order to jump is carried out whatever the jumper could do, and a jump it could not make sets it down
+/// where it was told to land, at once, as nothing a player does.
+pub(crate) fn leap(player: &mut Player, who: &str) -> Result<f64, BridgeError> {
+    let key = crate::bridge::osi::guid(who).to_string();
+    if let Some((at, leap)) = player.travel.chart.leaps.get(&key) {
+        if at.elapsed() < LEAP_AGE {
+            return Ok(*leap);
+        }
+    }
+    let strength = player.bridge.query("GetAbility", &[json!(who), json!("Strength"), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)).unwrap_or(10);
+    let reach = (JUMP_BASE + (strength - 10).div_euclid(2) as f64) * crate::play::pack::jump_share(player, who)?;
+    let leap = reach.clamp(0.0, MAX_JUMP);
+    player.travel.chart.leaps.insert(key, (Instant::now(), leap));
+    Ok(leap)
+}
+
+/// Makes `who` jump to `landing` (the jump every character has: a player's click on the far side of a gap), where
+/// it can jump that far now ([`leap`]); whether the jump was ordered.
 fn jump(player: &mut Player, who: &str, landing: Pos) -> Result<bool, BridgeError> {
+    let (reach, from) = (leap(player, who)?, player.bridge.position(who)?);
+    if from.is_none_or(|from| flat_distance(from, landing) > reach + LEAP_SLACK) {
+        log_info!(LOG, "{who} cannot jump to {landing:?} now (it jumps {reach:.1} m): no jump is ordered");
+        return Ok(false);
+    }
     player.bridge.call("UseSpellAtPosition", &[json!(who), json!("Projectile_Jump"), json!(landing[0]), json!(landing[1]), json!(landing[2]), json!(0)])
 }
 
@@ -518,7 +556,8 @@ pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, Bri
     let Some(here) = map.grid.nearest(from, 4.0) else { return Ok(None) };
     shut_secrets(player, from)?;
     let off = in_the_dark(player, from, to, who, "a walk past watchers")?;
-    let Some(found) = route(&map.grid, from, to, &player.travel.chart.fixtures.links, &off) else { return Ok(None) };
+    let reach = leap(player, who)?;
+    let Some(found) = route_for(&map.grid, from, to, &player.travel.chart.fixtures.links, &off, &[], reach) else { return Ok(None) };
     match found.legs.first() {
         None => Ok(Some(false)),
         Some(Leg::Use(ladder, far)) => {
@@ -532,10 +571,15 @@ pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, Bri
             log_debug!(LOG, "{who} is led from [{:.1}, {:.1}] to {:?} (a way of {} cells, ending {:.1} m short)", from[0], from[2], spot.map(|p| [p[0], p[2]]), found.legs.len(), found.short);
             let used_up = found.legs.last().is_none_or(|l| flat_distance(end(l), from) <= WAY_USED_UP);
             if found.short > LED_SHORT && used_up && !map.grid.perilous(from) {
-                // The map's way ends here, well short (the walker stands where the map has no way out: by a table
-                // the engine walked it up to): the engine's own way from here, as a player's click takes.
-                log_info!(LOG, "{who}: the map's way ends here, {:.0} m short: walking on by the engine's own way", found.short);
-                return super::travel::walk_to(player, who, to, "bg3bot_follow").map(Some);
+                // The map's way ends here, short (the walker stands where the map has no way out: by a table the
+                // engine walked it up to): the last steps straight on, where they are few and the line there is
+                // one the engine can walk. (Never from afar: an order the engine has no path for it carries out
+                // by setting the walker down at its end, and one left below a cliff stood beside the host at once.)
+                if found.short <= LED_STRAIGHT && super::travel::walkable(player, who, from, to)? {
+                    log_info!(LOG, "{who}: the map's way ends here, {:.0} m short: the last steps straight on", found.short);
+                    return super::travel::walk_to(player, who, to, "bg3bot_follow").map(Some);
+                }
+                return Ok(Some(false));
             }
             match spot {
                 Some(spot) => super::travel::walk_to(player, who, spot, "bg3bot_follow").map(Some),
@@ -551,7 +595,8 @@ pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, Bri
 pub fn approach(player: &mut Player, who: &str, to: Pos, reach: f64) -> Result<Option<Pos>, BridgeError> {
     let Some(map) = ready(player, who)? else { return Ok(None) };
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
-    let Some(found) = route(&map.grid, from, to, &player.travel.chart.fixtures.links, &kept_off(player)) else { return Ok(None) };
+    let jumps = leap(player, who)?;
+    let Some(found) = route_for(&map.grid, from, to, &player.travel.chart.fixtures.links, &kept_off(player), &[], jumps) else { return Ok(None) };
     let (mut walked, mut last, mut spot) = (0.0, from, None);
     for p in found.legs.iter().take_while(|l| matches!(l, Leg::Walk(_))).map(end) {
         walked += flat_distance(last, p);
@@ -645,12 +690,13 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
         let danger = if player.travel.chart.watchers.is_empty() { super::travel::dangers(player, from)? } else { Vec::new() };
         shut_secrets(player, from)?;
         let off = in_the_dark(player, from, to, target, name)?;
-        let dark = route_wary(&map.grid, from, to, &player.travel.chart.fixtures.links, &off, &danger);
+        let reach = leap(player, who)?;
+        let dark = route_for(&map.grid, from, to, &player.travel.chart.fixtures.links, &off, &danger, reach);
         // (Where no way leads there in the dark, the way through the light it is: crossed in one go, when no
         // watcher is near or looks.)
         let found = match dark {
             Some(way) if way.short <= DARK_SHORT || player.travel.chart.watchers.is_empty() => Some(way),
-            _ => route_wary(&map.grid, from, to, &player.travel.chart.fixtures.links, &kept_off(player), &danger),
+            _ => route_for(&map.grid, from, to, &player.travel.chart.fixtures.links, &kept_off(player), &danger, reach),
         };
         let Some(found) = found else { return Ok(None) };
         let length: f64 = std::iter::once(from).chain(found.legs.iter().map(end)).collect::<Vec<Pos>>().windows(2).map(|w| flat_distance(w[0], w[1])).sum();
@@ -690,8 +736,13 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
             player.travel.walk = Some(Walk { to: edge, last: from, moved: Instant::now(), looked: Instant::now(), leap: false, ordered: Instant::now() });
             return Ok(Some(true));
         }
+        if !jump(player, who, *landing)? {
+            // (Planned when the walker could make it, and not to be made now: the way is found afresh, for what
+            // the walker can do now.)
+            player.travel.chart.way = None;
+            return Ok(Some(false));
+        }
         log_info!(LOG, "{name}: {who} jumps the gap to {landing:?} ({:.1} m)", flat_distance(from, *landing));
-        jump(player, who, *landing)?;
         player.travel.chart.jumping = Some((*landing, Instant::now()));
         player.travel.walk = Some(Walk { to: *landing, last: from, moved: Instant::now(), looked: Instant::now(), leap: true, ordered: Instant::now() });
         return Ok(Some(true));

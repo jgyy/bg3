@@ -61,8 +61,15 @@ const DEAD_END: f64 = 4.0;
 pub(crate) const SAME_SPOT: f64 = 1.0;
 /// How often the log is told where the walking goes.
 const SAY_EVERY: Duration = Duration::from_secs(4);
-/// How long a walker may stand still before its walk counts as stalled.
+/// How long a walker may stand still before its walk counts as stalled, in the game's time (the faster the game
+/// runs, the sooner a walker that stands is one that has stopped: at four times the speed it stood two seconds of
+/// the watcher's time, fifty times an hour, before it was sent on).
 const STALL: Duration = Duration::from_millis(1800);
+/// The least a walker stands, in the bot's own time, before its walk counts as stalled (the bot looks a few times a
+/// second: one look that finds it where it stood is none to go by).
+const LEAST_STALL: Duration = Duration::from_millis(600);
+/// How long after a save was asked for a walker that stands is not stalled (the game stands still while it writes).
+const SAVING: Duration = Duration::from_secs(8);
 /// How close to its end a walk counts as arrived.
 const ARRIVED: f64 = 2.0;
 /// How far from its walk's end a walker is when the next walk is ordered, for a game running at normal speed: a
@@ -177,6 +184,9 @@ pub struct Travel {
     pub chart: super::chart::Chart,
     /// the target the dead ends and the spots stood on are for
     towards: String,
+    /// what the walk under way is for (an objective's name, or `loot`, `forage` ...: a walk to the body of the prey
+    /// just felled is no walk towards the hunt's goal)
+    purpose: String,
     /// hop ends the host could not get to, on the way to the target
     dead_ends: Vec<Pos>,
     /// hop ends the host got to, on the way to the target
@@ -223,6 +233,11 @@ impl Travel {
     /// The target the walk under way is for.
     pub(crate) fn towards(&self) -> &str {
         &self.towards
+    }
+
+    /// What the walk under way is for.
+    pub(crate) fn purpose(&self) -> &str {
+        &self.purpose
     }
 
     /// Forgets the walk under way and the ways tried (a game loaded: the party stands elsewhere).
@@ -275,8 +290,14 @@ pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
         return Ok(if near { Walking::Nearing } else { Walking::Underway });
     }
     player.travel.walk = Some(w);
-    if w.moved.elapsed() < STALL {
+    if w.moved.elapsed() < STALL.div_f64(player.speed.max(1.0)).max(LEAST_STALL) {
         return Ok(Walking::Underway);
+    }
+    if player.saved_at.is_some_and(|t| t.elapsed() < SAVING) {
+        // (The game stood still to write its save, and the walker with it: nothing is wrong with its way. Sent on
+        // as soon as the game goes on: the order did not outlast the save.)
+        player.travel.walk = None;
+        return Ok(Walking::Idle);
     }
     player.travel.walk = None;
     player.travel.dead_ends.push(w.to);
@@ -571,8 +592,9 @@ fn follow_plan(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Opt
 /// Walks `who` (the host) one hop towards `target`, the companions along; whether a hop was found.
 pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<bool, BridgeError> {
     let (Some(from), Some(to)) = (player.bridge.position(who)?, player.bridge.position(target)?) else { return Ok(false) };
-    if player.travel.towards != target {
+    if player.travel.towards != target || player.travel.purpose != name {
         player.travel.towards = target.to_string();
+        player.travel.purpose = name.to_string();
         player.travel.forget_ways();
     }
     let d = flat_distance(from, to);
@@ -790,6 +812,15 @@ const BOARD_FROM: f64 = 9.0;
 /// Pass's cable car crosses in some twenty seconds).
 const RIDE_TIME: Duration = Duration::from_secs(32);
 
+/// The platform `what` stands on, as the game tells (None: it stands on none).
+fn platform_under(player: &Player, what: &str) -> Result<Option<String>, BridgeError> {
+    Ok(player
+        .bridge
+        .query("GetPlatformUnderObject", &[serde_json::json!(what), serde_json::Value::Null])?
+        .and_then(|a| a.get(1).and_then(serde_json::Value::as_str).map(str::to_string))
+        .filter(|p| !p.is_empty()))
+}
+
 /// Whether a platform sent or called a moment ago is still on its way (the faster the game runs, the sooner it is
 /// there).
 pub(super) fn riding(player: &Player) -> bool {
@@ -825,11 +856,17 @@ pub(super) fn ride(player: &mut Player, who: &str, o: &Objective, lever: &'stati
             return Ok(None);
         }
     }
-    // Everybody aboard: by the lever, on the platform's floor.
+    // Everybody aboard: on the platform's own floor, as the game tells (the platform under the lever is the one
+    // under each of them); where it tells of no platform under the lever, by the lever.
+    let platform = platform_under(player, lever)?;
     let mut aboard = true;
     for member in party(player)? {
         let Some(stands) = player.bridge.position(&member)? else { continue };
-        if flat_distance(stands, at) <= ABOARD && (stands[1] - at[1]).abs() <= ABOARD {
+        let on = match &platform {
+            Some(platform) => platform_under(player, &member)?.as_ref() == Some(platform),
+            None => flat_distance(stands, at) <= ABOARD && (stands[1] - at[1]).abs() <= ABOARD,
+        };
+        if on {
             continue;
         }
         aboard = false;

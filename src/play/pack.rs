@@ -1,0 +1,328 @@
+//! The packs: what the party carries is kept light enough to run, to jump and to strike true under.
+//!
+//! All that a fight's fallen and a land's chests hold goes to the host ([`super::story::loot`]: their windows' Take
+//! All), and a host that keeps all of it is soon laden: the game's `ENCUMBERED_LIGHT` (a walk for a run, half a
+//! jump), then `ENCUMBERED_HEAVY` (a stroll, no jump at all, three times the metres for every step of a fight, and
+//! every blow and every check of the body rolled twice for the worse). A party's leader played a whole land so: it
+//! lost fights it should have won, failed the checks it was the one to make, and took minutes over every walk.
+//!
+//! A player sends what it has no use for to the camp's chest (a pack's "Send to Camp"), and so does the bot, with
+//! the party's panel up as for any change of what is carried (`gear::shown`): whoever is laden sends off the
+//! weapons and the armour nobody wears, the junk, and the tools and trinkets that weigh most; laden still, the
+//! heaviest of what is left goes, one thing a look (food too: the camp's chest feeds a night's rest as well as a
+//! pack does). Gold, potions, scrolls, torches and what the story marks as its own are never sent. Weights are the
+//! game's own data (`Weight` in `Object.txt`, `Weapon.txt`, `Armor.txt`).
+//!
+//! And the healing potions go round: all of them come to the host, and a party member drinks only what is in its
+//! own pack, so whoever has none is handed one while the host has more than one.
+
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use super::combat::tactics::POTIONS;
+use super::story::{self, gear};
+use super::{Player, Step};
+use crate::bridge::osi::same;
+use crate::bridge::BridgeError;
+use crate::logging::Logger;
+use crate::map::stats::{self, Stats};
+use crate::{log_info, log_warning};
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.pack");
+
+/// The statuses of one who carries too much, the lightest first.
+pub(crate) const LADEN: [&str; 3] = ["ENCUMBERED_LIGHT", "ENCUMBERED_HEAVY", "ENCUMBERED_MAX"];
+/// How often the party is looked at for who is laden.
+const LOOK_EVERY: Duration = Duration::from_secs(8);
+/// The files of the game's data that tell what a thing weighs.
+const FILES: [&str; 3] = ["Object.txt", "Weapon.txt", "Armor.txt"];
+/// What a thing nobody wears nor uses up weighs at least, in kilograms, to be sent off as soon as its holder is laden.
+const HEAVY: f64 = 1.0;
+/// What a thing the data tells no weight of is taken to weigh.
+const UNKNOWN: f64 = 0.5;
+/// How many things are asked about in one request.
+const CHUNK: usize = 25;
+/// What is never sent to the camp has in its name: the purse, a light against the dark, scrolls, keys.
+const NEVER: [&str; 4] = ["LOOT_Gold", "Torch", "SCROLL", "Key"];
+/// How many looks in a row a member may stay laden with nothing left to send before it is left so for a while.
+const TRIES: u32 = 4;
+/// How long a member that stays laden whatever is sent is left so.
+const LEFT_LADEN: Duration = Duration::from_secs(600);
+
+/// What the bot knows of the packs.
+#[derive(Debug, Clone, Default)]
+pub struct Pack {
+    /// when the party was last looked at
+    looked: Option<Instant>,
+    /// what things weigh, once read from the game's data
+    weights: Option<Stats>,
+    /// the camp's chest, once something sent there was seen in it
+    pub(crate) chest: Option<String>,
+    /// the thing last sent to the camp (where it went tells which chest is the camp's)
+    sent: Option<String>,
+    /// how many looks in a row somebody stayed laden with nothing left to send
+    stuck: u32,
+    /// since when the laden are left laden (nothing more could be sent)
+    left: Option<Instant>,
+}
+
+/// One thing in a pack.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Thing {
+    /// the item
+    item: String,
+    /// how many of it lie in the stack
+    amount: i64,
+    /// what one of it weighs, in kilograms
+    weight: f64,
+    /// whether its holder wears it or holds it in hand
+    worn: bool,
+    /// whether it is something to wear or to hold (a weapon, an armour, a ring)
+    wearable: bool,
+    /// whether the story marks it as its own (a key, a quest's token)
+    story: bool,
+    /// whether the game marks it as junk
+    junk: bool,
+    /// whether it is used up by using it (a potion)
+    used_up: bool,
+    /// how many camp supplies one of it is
+    supply: i64,
+    /// whether it holds things itself (a pouch, a sack)
+    bag: bool,
+}
+
+impl Thing {
+    /// What the whole stack weighs.
+    fn load(&self) -> f64 {
+        self.weight * self.amount.max(1) as f64
+    }
+
+    /// Whether it is never sent to the camp: worn, the story's, or one of [`NEVER`].
+    fn kept(&self) -> bool {
+        self.worn || self.story || NEVER.iter().any(|w| self.item.contains(w))
+    }
+
+    /// Whether it is sent off as soon as its holder is laden: arms and armour nobody wears, junk, and whatever
+    /// else weighs much and is neither eaten nor drunk.
+    fn spare(&self) -> bool {
+        !self.kept() && !self.bag && (self.wearable || self.junk || (self.weight >= HEAVY && !self.used_up && self.supply == 0))
+    }
+
+    /// Whether it may be sent off when its holder is laden still with nothing spare left (potions stay: they are
+    /// what a pack is for).
+    fn ballast(&self) -> bool {
+        !self.kept() && (!self.used_up || self.supply > 0)
+    }
+}
+
+/// The things in `holder`'s pack, each with what the game tells of it, asked in a few requests.
+fn things(player: &Player, weights: &Stats, holder: &str) -> Result<Vec<Thing>, BridgeError> {
+    let items = player.bridge.inventory(holder)?;
+    let mut out = Vec::with_capacity(items.len());
+    for chunk in items.chunks(CHUNK) {
+        let mut asks = Vec::new();
+        for i in chunk {
+            asks.push(json!({ "query": "IsEquipped", "args": [i, null] }));
+            asks.push(json!({ "query": "IsEquipable", "args": [i, null] }));
+            asks.push(json!({ "query": "IsStoryItem", "args": [i, null] }));
+            asks.push(json!({ "query": "IsJunk", "args": [i, null] }));
+            asks.push(json!({ "query": "IsConsumable", "args": [i, null] }));
+            asks.push(json!({ "query": "ItemGetSupplyValue", "args": [i, null] }));
+            asks.push(json!({ "query": "IsContainer", "args": [i, null] }));
+            asks.push(json!({ "query": "GetStackAmount", "args": [i, null, null] }));
+            asks.push(json!({ "query": "GetStatString", "args": [i, null] }));
+        }
+        let per = asks.len() / chunk.len().max(1);
+        let answers = player.bridge.batch(&asks)?;
+        for (i, item) in chunk.iter().enumerate() {
+            let arg = |k: usize| answers.get(per * i + k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer("/args/1"));
+            let yes = |k: usize| arg(k).and_then(Value::as_i64) == Some(1);
+            let weight = arg(8).and_then(Value::as_str).and_then(|stat| weights.field(stat, "Weight")).and_then(|w| w.parse().ok()).unwrap_or(UNKNOWN);
+            out.push(Thing {
+                item: item.clone(),
+                amount: arg(7).and_then(Value::as_i64).unwrap_or(1),
+                weight,
+                worn: yes(0),
+                wearable: yes(1),
+                story: yes(2),
+                junk: yes(3),
+                used_up: yes(4),
+                supply: arg(5).and_then(Value::as_i64).unwrap_or(0),
+                bag: yes(6),
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Who of `members` is laden, asked of the game in one go.
+fn laden(player: &Player, members: &[String]) -> Result<Vec<String>, BridgeError> {
+    let asks: Vec<Value> = members.iter().flat_map(|m| LADEN.iter().map(move |status| json!({ "query": "HasActiveStatus", "args": [m, status, null] }))).collect();
+    let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
+    let has = |k: usize| answers.get(k).and_then(|a| a.pointer("/args/2")).and_then(Value::as_i64) == Some(1);
+    Ok(members.iter().enumerate().filter(|(i, _)| (0..LADEN.len()).any(|s| has(LADEN.len() * i + s))).map(|(_, m)| m.clone()).collect())
+}
+
+/// How much of its reach a jumper keeps under what it carries: all of it, half when laden, none when laden heavily
+/// (the game's own rule: a player's Jump is greyed out then).
+pub(crate) fn jump_share(player: &Player, who: &str) -> Result<f64, BridgeError> {
+    let asks: Vec<Value> = LADEN.iter().map(|status| json!({ "query": "HasActiveStatus", "args": [who, status, null] })).collect();
+    let answers = player.bridge.batch(&asks)?;
+    let has = |k: usize| answers.get(k).and_then(|a| a.pointer("/args/2")).and_then(Value::as_i64) == Some(1);
+    Ok(if has(1) || has(2) {
+        0.0
+    } else if has(0) {
+        0.5
+    } else {
+        1.0
+    })
+}
+
+/// Hands a healing potion to each party member who carries none, out of the host's pack, while the host has more
+/// than one of a kind (the least of its kinds first); whether one changed hands.
+fn share_potions(player: &Player, host: &str, members: &[String]) -> Result<bool, BridgeError> {
+    for member in members.iter().filter(|m| !same(m, host)) {
+        let mut has = false;
+        for potion in POTIONS {
+            has = has || player.bridge.item_in_inventory(potion, member)?.is_some();
+        }
+        if has {
+            continue;
+        }
+        for potion in POTIONS.iter().rev() {
+            let Some(stack) = player.bridge.item_in_inventory(potion, host)? else { continue };
+            let amount = player.bridge.query("GetStackAmount", &[json!(stack), Value::Null, Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).unwrap_or(1);
+            if amount < 2 {
+                continue;
+            }
+            log_info!(LOG, "{host} hands {member} a healing potion (it had none; the host keeps {})", amount - 1);
+            player.bridge.call("ToInventory", &[json!(stack), json!(member), json!(1), json!(0), json!(0)])?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Sends `thing` from `holder`'s pack to the camp's chest, as a player's "Send to Camp" does.
+fn send(player: &mut Player, holder: &str, thing: &Thing) -> Result<(), BridgeError> {
+    player.bridge.call("SendToCampChest", &[json!(thing.item), json!(holder)])?;
+    player.pack.sent = Some(thing.item.clone());
+    Ok(())
+}
+
+/// Keeps the packs light and the potions shared out; the step, or None when there is nothing to do. Out of fights
+/// and talks only (the caller sees to that), and once the party's gear is seen to (what is worth wearing is worn
+/// before the rest is sent off).
+pub fn tidy(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    if player.pack.looked.is_some_and(|t| t.elapsed() < LOOK_EVERY) || player.story.gear.check {
+        return Ok(None);
+    }
+    player.pack.looked = Some(Instant::now());
+    if let Some(sent) = player.pack.sent.take().filter(|_| player.pack.chest.is_none()) {
+        // (Where the thing last sent went is the camp's chest: what it holds feeds the camp as a pack does.)
+        let owner = player.bridge.query("GetDirectInventoryOwner", &[json!(sent), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_str).map(str::to_string));
+        if let Some(chest) = owner.filter(|o| o.contains("CampChest")) {
+            log_info!(LOG, "the camp's chest is {chest}");
+            player.pack.chest = Some(chest);
+        }
+    }
+    let members = story::party(player)?;
+    if share_potions(player, host, &members)? {
+        // (The next who has none at the next look, soon.)
+        player.pack.looked = Some(Instant::now() - LOOK_EVERY + Duration::from_secs(1));
+        return Ok(Some(Step::Acted("handed a healing potion round".into())));
+    }
+    let heavy = laden(player, &members)?;
+    if heavy.is_empty() {
+        player.pack.stuck = 0;
+        player.pack.left = None;
+        return Ok(None);
+    }
+    if player.pack.left.is_some_and(|t| t.elapsed() < LEFT_LADEN) {
+        return Ok(None);
+    }
+    if player.pack.weights.is_none() {
+        let read = player.travel.chart.maps.game_dir.as_deref().map(|dir| stats::read(dir, &FILES)).unwrap_or_default();
+        log_info!(LOG, "{} things in the game's data, for their weights", read.len());
+        player.pack.weights = Some(read);
+    }
+    let Some(weights) = player.pack.weights.clone() else { return Ok(None) };
+    if !gear::shown(player)? {
+        // (Sent off in the party's panel, as a player sends it: once that is up.)
+        player.pack.looked = None;
+        return Ok(Some(Step::Acted("opening the party's panel".into())));
+    }
+    let mut sent = 0;
+    for member in &heavy {
+        let carried = things(player, &weights, member)?;
+        let total: f64 = carried.iter().map(Thing::load).sum();
+        let mut spare: Vec<&Thing> = carried.iter().filter(|t| t.spare()).collect();
+        if spare.is_empty() {
+            // Nothing spare, and laden still: the heaviest of what is left, one thing a look.
+            let mut rest: Vec<&Thing> = carried.iter().filter(|t| t.ballast()).collect();
+            rest.sort_by(|a, b| b.load().total_cmp(&a.load()));
+            spare = rest.into_iter().take(1).collect();
+        }
+        if spare.is_empty() {
+            log_warning!(LOG, "{member} is laden ({total:.0} kg in {} things) and carries nothing that can be sent to the camp", carried.len());
+            continue;
+        }
+        let shed: f64 = spare.iter().map(|t| t.load()).sum();
+        log_info!(LOG, "{member} is laden ({total:.0} kg in {} things): {} of them ({shed:.0} kg) go to the camp's chest", carried.len(), spare.len());
+        for thing in spare {
+            send(player, member, thing)?;
+            sent += 1;
+        }
+    }
+    if sent == 0 {
+        player.pack.stuck += 1;
+        if player.pack.stuck >= TRIES {
+            log_warning!(LOG, "{heavy:?} stay laden whatever is sent off: left so for a while");
+            player.pack.left = Some(Instant::now());
+            player.pack.stuck = 0;
+        }
+        return Ok(None);
+    }
+    player.pack.stuck = 0;
+    // (What the packs hold changed: the counts made of them are made afresh, and the laden are looked at again soon.)
+    player.trade.recount();
+    player.pack.looked = Some(Instant::now() - LOOK_EVERY + Duration::from_secs(2));
+    Ok(Some(Step::Acted(format!("sent {sent} things to the camp's chest"))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A thing by its name and unit weight.
+    fn thing(item: &str, weight: f64) -> Thing {
+        Thing { item: item.into(), amount: 1, weight, ..Thing::default() }
+    }
+
+    #[test]
+    fn spare_arms_and_junk_go_and_what_a_party_lives_on_stays() {
+        let scimitar = Thing { wearable: true, ..thing("WPN_GOB_Scimitar_A_26696d56-a747-e242-b2f8-9c0c1ee0b7a3", 1.35) };
+        let in_hand = Thing { wearable: true, worn: true, ..thing("S_PLA_TollhouseMagicalWeapon_5e3bb83a-1d07-4a0e-8a65-64f2b3a5ee1e", 2.7) };
+        let lyre = Thing { wearable: true, story: true, ..thing("S_SCL_SpidersLyre_0054e844-cc8a-4b4e-89f0-b7a0a0b0c0d0", 1.0) };
+        let hammer = Thing { amount: 2, ..thing("TOOL_GEN_Hammer_Repair_A_c36a839f-0bae-8d25-0000-000000000000", 2.0) };
+        let potion = Thing { used_up: true, amount: 5, ..thing("CONS_Potion_Healing_A_44c00af7-f6a7-351b-f3f7-4918049e18da", 0.1) };
+        let gold = Thing { amount: 283, ..thing("LOOT_Gold_A_23067c3b-da92-cb2e-12a4-70f8f3ca0000", 0.001) };
+        let torch = Thing { wearable: true, ..thing("WPN_HUM_Torch_A_704fa6b3-e0c0-b6bd-d45d-7fbd00000000", 0.9) };
+        let scroll = Thing { amount: 7, ..thing("LOOT_SCROLL_Revivify_e7ae690e-6d7e-18f4-93d7-000000000000", 0.02) };
+        let bone = Thing { junk: true, ..thing("LOOT_GEN_DryBone_A_25585669-f2f6-cac1-cebc-700000000000", 0.1) };
+        let cheese = Thing { supply: 6, amount: 4, ..thing("CONS_FOOD_Cheese_A_00000000-0000-0000-0000-000000000001", 1.5) };
+        let sack = Thing { bag: true, ..thing("CONT_GEN_CampSupplySack_73d2a047-37c2-514c-1000-000000000000", 0.1) };
+        let kit = Thing { amount: 7, ..thing("TOOL_GEN_ThievesTools_A_Open_A_b5624718-91ce-0000-0000-000000000000", 0.2) };
+        assert!(scimitar.spare() && hammer.spare() && bone.spare(), "arms nobody wears, heavy tools and junk go first");
+        for kept in [&in_hand, &lyre, &gold, &torch, &scroll] {
+            assert!(kept.kept() && !kept.spare() && !kept.ballast(), "{} is never sent", kept.item);
+        }
+        for later in [&cheese, &sack, &kit] {
+            assert!(!later.spare() && later.ballast(), "{} goes only when nothing spare is left", later.item);
+        }
+        assert!(!potion.spare() && !potion.ballast(), "potions stay in the pack");
+        assert_eq!((hammer.load(), cheese.load()), (4.0, 6.0));
+    }
+}

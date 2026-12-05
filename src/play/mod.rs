@@ -10,6 +10,7 @@ pub mod combat;
 pub mod dialog;
 pub mod memory;
 pub mod menus;
+pub mod pack;
 pub mod party;
 pub mod state;
 pub mod story;
@@ -92,10 +93,14 @@ pub struct Player {
     last_act: Option<(Act, Instant)>,
     /// chores done once (the tutorials turned off)
     pub chores: chores::Chores,
+    /// where the bot keeps what it writes down (its memory, the screens it could not work)
+    pub state_dir: Option<std::path::PathBuf>,
     /// what the walking remembers (the chasms)
     pub travel: story::travel::Travel,
     /// what the trading remembers (the trade under way)
     pub trade: trade::Trade,
+    /// what the bot knows of the packs (who is laden, the camp's chest)
+    pub pack: pack::Pack,
     /// how often the party fell since the story last moved on (each fall loads an older save)
     pub falls: i64,
     /// when the bot last did something the game asks it to confirm (a journey to another region, a rest): a yes-or-no
@@ -177,9 +182,11 @@ impl Player {
             story: story::Story::default(),
             combat: combat::Combat::default(),
             last_act: None,
+            state_dir: state_dir.clone(),
             chores: chores::Chores::new(state_dir),
             travel: story::travel::Travel::default(),
             trade: trade::Trade::default(),
+            pack: pack::Pack::default(),
             falls: 0,
             last_fall: None,
             asked: None,

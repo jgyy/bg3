@@ -90,7 +90,7 @@ const RAGES: [&str; 2] = ["Shout_Rage_Frenzy", "Shout_Rage"];
 /// The statuses of a barbarian in a rage.
 const RAGING: [&str; 4] = ["RAGE", "RAGE_FRENZY", "RAGE_FRENZY_2", "RAGE_2"];
 /// The healing potions, best first (their templates).
-const POTIONS: [&str; 3] = [
+pub(crate) const POTIONS: [&str; 3] = [
     "CONS_Potion_Healing_A_Supreme_7d78f227-e8d4-486d-8121-25cf0bee751d",
     "CONS_Potion_Healing_A_Greater_e3b95c96-dc26-40fe-bfc0-baa05e1abd20",
     "CONS_Potion_Healing_A_d47006e9-8a51-453d-b200-9e0d42e9bbab",

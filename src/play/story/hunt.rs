@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use super::travel;
+use super::walkthrough::Ground;
 use crate::bridge::osi::{flat_distance, guid, Pos, Sighting};
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -72,6 +73,9 @@ const SHOTS: u32 = 3;
 const NO_WAY: u32 = 3;
 /// How many levels above the host an enemy may be (higher, its blows fell a party member each).
 const LEVELS_ABOVE: i64 = 3;
+/// How many levels below the host a whole group is to be worth no walk (a level 1 gremishka in the rafters is worth
+/// a hundredth of what a party of level 4 needs for its next level, and took minutes to be found out of reach).
+const LEVELS_BELOW: i64 = 3;
 /// Cantrips that strike from afar, best first.
 const RANGED: [&str; 3] = ["Projectile_FireBolt", "Projectile_RayOfFrost", "Target_SacredFlame"];
 /// Names of enemies never hunted: in dens no walk leads to and full of stronger ones (the Underdark, the Zhentarim's
@@ -101,6 +105,8 @@ pub struct Hunt {
     surveyed_in: Option<String>,
     /// where the host stood when they were looked at
     surveyed_at: Option<Pos>,
+    /// the hunt they were looked at for (each hunt has its own ground)
+    surveyed_for: Option<String>,
     /// how many waypoints the hunt travelled to for prey no walk led to (since it last found prey a walk leads to)
     travels: u32,
     /// enemies the party fell to, and those with them (kept across loads and runs)
@@ -144,23 +150,39 @@ impl Hunt {
         self.choose_staking(from, host_level, party, dead, 1.0)
     }
 
+    /// The enemies seen alive that the hunt may go after at all.
+    fn alive(&self, dead: &BTreeSet<String>) -> Vec<&Sighting> {
+        let out_of_reach = |name: &str| OUT_OF_REACH.iter().any(|p| name.starts_with(p)) && !IN_REACH.iter().any(|p| name.starts_with(p));
+        self.sightings.iter().filter(|s| s.enemy && !s.dead && s.at.is_some() && !dead.contains(guid(&s.name)) && !out_of_reach(&s.name)).collect()
+    }
+
+    /// Whether `s` (one of `alive`) is fair prey: a walk may lead to it, and its group is one the party can be
+    /// expected to beat with `bold` times the usual share of its hit points at stake.
+    fn fair(&self, s: &Sighting, alive: &[&Sighting], host_level: i64, party: (i64, i64), bold: f64) -> bool {
+        let Some(at) = s.at else { return false };
+        if self.too_strong.contains(&s.name) || self.unreachable.contains(&s.name) {
+            return false;
+        }
+        let group: Vec<&&Sighting> = alive.iter().filter(|o| o.at.is_some_and(|p| together(p, at))).collect();
+        // (A group is fought as one: with a member too high, or one the party fell to, it is left whole.)
+        if group.iter().any(|o| o.level > host_level + LEVELS_ABOVE || self.too_strong.contains(&o.name)) {
+            return false;
+        }
+        // (And one whose every member is far beneath the party teaches it nothing.)
+        if group.iter().all(|o| o.level <= host_level - LEVELS_BELOW) {
+            return false;
+        }
+        let foes: Vec<(i64, i64)> = group.iter().map(|o| (o.level, o.hp)).collect();
+        beatable_staking(party, &foes, bold)
+    }
+
     /// [`Hunt::choose`], with `bold` times the usual share of the party's hit points at stake.
     fn choose_staking(&self, from: Pos, host_level: i64, party: (i64, i64), dead: &BTreeSet<String>, bold: f64) -> Option<Sighting> {
-        let out_of_reach = |name: &str| OUT_OF_REACH.iter().any(|p| name.starts_with(p)) && !IN_REACH.iter().any(|p| name.starts_with(p));
-        let alive: Vec<&Sighting> = self.sightings.iter().filter(|s| s.enemy && !s.dead && s.at.is_some() && !dead.contains(guid(&s.name)) && !out_of_reach(&s.name)).collect();
+        let alive = self.alive(dead);
         let mut best: Option<(f64, &Sighting)> = None;
         for s in &alive {
             let Some(at) = s.at else { continue };
-            if self.too_strong.contains(&s.name) || self.unreachable.contains(&s.name) {
-                continue;
-            }
-            let group: Vec<&&Sighting> = alive.iter().filter(|o| o.at.is_some_and(|p| together(p, at))).collect();
-            // (A group is fought as one: with a member too high, or one the party fell to, it is left whole.)
-            if group.iter().any(|o| o.level > host_level + LEVELS_ABOVE || self.too_strong.contains(&o.name)) {
-                continue;
-            }
-            let foes: Vec<(i64, i64)> = group.iter().map(|o| (o.level, o.hp)).collect();
-            if !beatable_staking(party, &foes, bold) {
+            if !self.fair(s, &alive, host_level, party, bold) {
                 continue;
             }
             let d = flat_distance(from, at);
@@ -169,6 +191,16 @@ impl Hunt {
             }
         }
         best.map(|(_, s)| s.clone())
+    }
+
+    /// The prey hunted now, while it is fair prey still: a hunt keeps to the prey it chose (the nearest changes
+    /// with every step of the way to it, and a host that turns for each new nearest walks to and fro between two
+    /// and gets to neither).
+    fn kept(&self, host_level: i64, party: (i64, i64), dead: &BTreeSet<String>) -> Option<Sighting> {
+        let name = self.prey.as_deref()?;
+        let alive = self.alive(dead);
+        let s = alive.iter().find(|s| s.name == name)?;
+        self.fair(s, &alive, host_level, party, BOLD).then(|| (*s).clone())
     }
 }
 
@@ -196,13 +228,25 @@ fn beatable_staking(party: (i64, i64), foes: &[(i64, i64)], bold: f64) -> bool {
 /// Hunts: walks to the prey and attacks it; None when there is no prey the party can take on.
 pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>, BridgeError> {
     let Some(from) = player.bridge.position(who)? else { return Ok(Some(Step::Waited("the host is nowhere".into()))) };
+    let ground = super::walkthrough::MAIN_LINE.iter().find(|o| o.name == name).map_or(Ground::Anywhere, |o| o.ground);
     // (Looked at afresh in a new level: what was seen in the last one is not here.)
     let level = player.state.level.clone();
     // (And afresh a long way from where the last look was taken: a door may lead to halls far off on the same map.)
     let moved = player.story.hunt.surveyed_at.is_none_or(|at| flat_distance(at, from) > SURVEY_MOVED);
-    if player.story.hunt.surveyed.is_none_or(|t| t.elapsed() > SURVEY_EVERY) || player.story.hunt.surveyed_in != level || moved {
+    let another = player.story.hunt.surveyed_for != Some(name.to_string());
+    if player.story.hunt.surveyed.is_none_or(|t| t.elapsed() > SURVEY_EVERY) || player.story.hunt.surveyed_in != level || moved || another {
+        player.story.hunt.surveyed_for = Some(name.to_string());
         let around: Vec<String> = player.bridge.characters_around(who, SURVEY_RADIUS)?.into_iter().filter(|c| !crate::play::party::teammate(player, c)).collect();
         player.story.hunt.sightings = player.bridge.survey(who, &around)?;
+        // (Only what stands on the hunt's own ground, where the walkthrough keeps it to one.)
+        match ground {
+            Ground::Anywhere => {}
+            Ground::Below(height) => player.story.hunt.sightings.retain(|s| s.at.is_some_and(|at| at[1] < height)),
+            Ground::Around(centre, reach) => {
+                let centre = player.bridge.position(centre)?;
+                player.story.hunt.sightings.retain(|s| s.at.zip(centre).is_some_and(|(at, c)| flat_distance(at, c) <= reach));
+            }
+        }
         player.story.hunt.surveyed = Some(Instant::now());
         // (From another place, what no walk led to may be within one.)
         if moved {
@@ -221,8 +265,10 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
     let party = (party_levels, party_hp);
     let mut lookups = 0;
     let prey = loop {
-        // (Nothing safe left: a harder fight, before the hunt is given up.)
-        let safe = player.story.hunt.choose(from, host_level, party, &player.state.dead);
+        // (The prey hunted already, while it stands; else the nearest that is safe; with nothing safe left a harder
+        // fight, before the hunt is given up.)
+        let kept = player.story.hunt.kept(host_level, party, &player.state.dead);
+        let safe = kept.or_else(|| player.story.hunt.choose(from, host_level, party, &player.state.dead));
         let Some(prey) = safe.or_else(|| player.story.hunt.choose_staking(from, host_level, party, &player.state.dead, BOLD)) else {
             player.story.hunt.prey = None;
             return Ok(None);
@@ -239,7 +285,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         if short.is_some_and(|s| s > WALK_SHORT) {
             // (From another waypoint of the region a walk may lead there: the party stands where the map has no
             // way out, down a ledge it jumped. A few are tried before the prey is left.)
-            if player.story.hunt.travels < TRAVELS && travel::together(player, who) && super::waypoint::start(player, &prey.name) {
+            if ground == Ground::Anywhere && player.story.hunt.travels < TRAVELS && travel::together(player, who) && super::waypoint::start(player, &prey.name) {
                 player.story.hunt.travels += 1;
                 player.story.hunt.unreachable.clear();
                 log_info!(LOG, "{name}: no walk leads to {} from here: by the map to another waypoint of the region", prey.name);
@@ -360,6 +406,16 @@ mod tests {
         h.fell();
         assert_eq!(h.choose([0.0; 3], 1, (2, 30), &dead).map(|s| s.name), Some("S_Devourer_1".into()));
         assert_eq!(h.choose([0.0; 3], 1, (1, 6), &dead), None, "one of that little life takes on no pair");
+        // A party of level 4 walks to no pair of level 1; with one of its own level among them it does.
+        assert_eq!(h.choose([300.0, 0.0, 0.0], 4, (16, 280), &dead).map(|s| s.name), Some("S_Gnoll_2".into()), "not the devourers it stands by");
+        // The prey chosen is kept while it stands, though another is nearer now; not once it is dead or found out
+        // of reach.
+        h.prey = Some("S_Devourer_1".into());
+        assert_eq!(h.choose([50.0, 0.0, 0.0], 2, (4, 40), &dead).map(|s| s.name), Some("S_Gnoll_1".into()));
+        assert_eq!(h.kept(2, (4, 40), &dead).map(|s| s.name), Some("S_Devourer_1".into()));
+        assert_eq!(h.kept(2, (4, 40), &BTreeSet::from(["S_Devourer_1".to_string()])), None);
+        h.unreachable.insert("S_Devourer_1".into());
+        assert_eq!(h.kept(2, (4, 40), &dead), None);
     }
 
     #[test]

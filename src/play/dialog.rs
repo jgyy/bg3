@@ -225,6 +225,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         return Ok(Step::Acted("a quarrel among the party is taken back".into()));
     }
     let chatting = player.state.dialogs.values().any(|d| idle_chat(d));
+    super::story::recall(player)?;
     let (prefer, avoid) = player.story.dialog_wishes(&player.state);
     // A conversation the walkthrough wants nothing from (an idle chat, a stranger's door on the way) is left when it
     // can be: the first answer may open a door on a fight the party is not ready for.

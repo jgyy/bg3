@@ -51,7 +51,9 @@ screen, and do one thing:
   full they are sent to its camp), gain experience, take the road to the Mountain Pass ...),
   hunting the enemies the party can be expected to beat, for experience (`hunt`: the rounds the party needs to
   strike a group down against what the group strikes for meanwhile; a harder fight before the hunt is given up; the
-  party gathers before it walks into the enemy's sight), levels
+  party gathers before it walks into the enemy's sight; a hunt keeps to the prey it chose while that stands, leaves
+  groups three levels and more beneath the party alone, and where the walkthrough keeps it to one part of a level
+  it goes nowhere by the map), levels
   and rests (`upkeep`: short rest, then long rest in camp, leave camp; a long rest first when an objective leads
   into a hard fight and the party is worn), and walking (`travel`). Where the walkthrough names an outcome as
   beyond mending (a failed roll that turns a talk into a fight the party cannot win), the bot loads the last save
@@ -76,7 +78,7 @@ from a wall), over what lies low across a floor (rubble: the grid marks it), and
 where no walk leads round. The way keeps clear of the enemies the party fell to where another is not much longer. A
 platform is ridden as a player rides it (the Mountain Pass's cable car: its stuck lever pulled free, a try of
 strength for each party member with the cleric's guidance, then everybody aboard before the host pulls the lever on
-it; nobody is ordered anywhere while it moves). Where a level has no map the walking feels its way instead, by asking the engine which spots a
+it: aboard is standing on the platform itself, as the game tells; nobody is ordered anywhere while it moves). Where a level has no map the walking feels its way instead, by asking the engine which spots a
 character can stand on (in hops around dead ends, clear of chasms).
 
 The map also knows **where the story kills**: the level's triggers (`Triggers/_merged.lsf`) named `...DeathTrigger...`
@@ -86,6 +88,11 @@ for the unseen path, and whose air is deadly to whoever jumps. By such a space o
 the engine's own walking shuns (flag `0x40`: a platform's rim) is crossed cell by cell (a walk ordered straight
 across it was led round it, over the deadly floor), and the host goes alone: those who follow take the engine's way.
 Secret doors and walls that stand shut, and the plates and pits that set off traps, are kept off too.
+
+No jump is planned or ordered that the jumper could not make itself: the game lets a character jump 4.5 m and a
+metre for each point of its strength modifier, half of that under a heavy pack and not at all under a heavier one,
+and the story's order to jump is carried out whatever the jumper could do (it is then set down where it was told to
+land, at once: nothing a player does). The way is planned for the walker's own reach.
 
 A drop off a ledge is jumped down where the lower floor lies right past the ledge's lip (up to 3.2 m: the way into the
 orthon's lair), and a hunt whose prey no walk leads to from where the party stands tries the region's other waypoints
@@ -108,6 +115,16 @@ with and one to shoot with (how hard a weapon strikes is read from the game's da
 stood through a night of fights with no weapon but a shortbow. Who is in the party is asked of the game (the
 story's own companions, and whoever joins later). Gale is given the magic artefact he asks for, one at a time,
 through the game's window for the gift (refused over and over he leaves for good).
+
+**Packs kept light.** All that the fallen and the chests hold goes to the host, and a host that keeps all of it is
+soon laden, then heavily laden: a stroll for a run, no jump, three times the metres for every step of a fight, and
+every blow and check rolled twice for the worse (a whole land was played so once: 196 kg in 187 things). So whoever
+is laden sends what it has no use for to the camp's chest, as a player's "Send to Camp" does, with the party's panel
+up (`play/pack.rs`): the arms and armour nobody wears, junk, heavy tools; laden still, the heaviest of what is left,
+one thing a look (food too: the camp's chest feeds a night's rest like a pack). Gold, potions, scrolls, torches and
+the story's own things stay. Before that, what is worth wearing is worn: helmets, cloaks, boots, gloves, amulets and
+rings go on whoever has nothing in that place, the dearest first, and a shield on the arm of those who cast from the
+back. The healing potions go round too: a member drinks only out of its own pack, so whoever has none is handed one.
 
 **Foraging.** The chests, crates and packs a level is furnished with that nobody owns, that stand unlocked with
 something in them, are walked up to and emptied as a fallen enemy is: those near the host's way as it goes, and all
@@ -141,15 +158,19 @@ a body or a container is opened by the host standing by it and emptied with its 
 no window is nothing a player opens, and is left); the dead of earlier fights still lying about with something on
 them are found and looted the same way. Weapons and armour change hands with the party's panel open (the Tab
 view of everyone's equipment and packs), closed again a moment after the last change. A level earned is taken by
-the button on the member's portrait and the level-up screen's Accept; only a screen that asks for more is closed
-and its level taken with the story's call. A jailed party's belongings are fetched from the prison's chest before
+the button on the member's portrait and the level-up screen's Accept; a screen that asks for more (spells to pick,
+a feat) is closed, written down in the state folder (`screens/`) and its level left for later: never taken with
+the story's own call, which takes a level with nothing chosen (a wizard reached level 4 so with the six spells it
+began with). A jailed party's belongings are fetched from the prison's chest before
 anything else.
 
 **One company.** The six origin companions are never struck by the bot, whatever the game makes of them for a
 moment, and no answer that sets them against each other is ever given ("Side with ..."). Where a failed roll leaves
 only such answers, or the game has turned one of the company hostile, the last save is loaded and the moment
 played again; the game is never saved in that state. The party stays together: the host waits for the others
-before a door or a fast travel that would part them, and walks back for whoever does not come.
+before a door or a fast travel that would part them, and walks back for whoever does not come; where no walk leads
+back to it (it stayed below when a platform left), the party travels by the map to a waypoint of the region, which
+sets everybody down together.
 
 **Doors and ladders.** No walk is ever ordered through a closed door (the engine would set the walker down behind
 it); a door on the way is opened first, and a locked one ends the way. Doors that lead to a part of the level no

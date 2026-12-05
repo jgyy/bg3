@@ -1,0 +1,245 @@
+//! The walkthrough's data: the objectives of the story's main line, in order, as read from the game's story scripts
+//! (`Mods/Gustav*/Story/RawFiles/Goals/*.txt` in `Gustav.pak`).
+//!
+//! Each objective belongs to a level; the player pursues the first one of the current level that is not done. Objects
+//! are named by their story name and GUID (the GUID is what counts).
+
+/// What an objective needs done.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Goal {
+    /// use an item: a device, a door, a level's exit (the character walks to it first)
+    Use(&'static str),
+    /// talk to a character (walk up, then ask them to talk as a click on them does)
+    Talk(&'static str),
+    /// get within some metres of an object
+    Reach(&'static str, f64),
+    /// attack an object (a cage to break, a door to smash)
+    Attack(&'static str),
+    /// take an item: picked up where it lies, or out of whatever holds it (a body, a chest)
+    Take(&'static str),
+    /// use these items one after another, in this order (the buttons of a puzzle); begun again when the objective is
+    /// not done after the last
+    UseEach(&'static [&'static str]),
+    /// hunt the enemies the party can beat, for their experience (see [`super::hunt`])
+    Hunt,
+    /// travel to a waypoint the party has found, by the map (its name there), whatever region it is in
+    Travel(&'static str),
+    /// an item each party member tries once, one after another, until the objective is done (a stuck lever each may
+    /// put their strength to once); given up when all have tried
+    TryEach(&'static str),
+    /// ride a platform: the whole party stands by the lever on it, then the host uses it; where the platform stands
+    /// elsewhere, the nearest of the levers that call it is used first
+    Ride(&'static str, &'static [&'static str]),
+    /// set gems the party carries in an altar's sockets: the altar, the gems that fit it, and how many it takes
+    Socket(&'static str, &'static [&'static str], usize),
+}
+
+/// When an objective is done.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Done {
+    /// the party is in another level than this one
+    LeftLevel(&'static str),
+    /// the character is in the party
+    InParty(&'static str),
+    /// a quest step is unlocked
+    Step(&'static str, &'static str),
+    /// the host is within some metres of an object
+    Near(&'static str, f64),
+    /// an object is destroyed
+    Destroyed(&'static str),
+    /// a character is dead
+    Dead(&'static str),
+    /// either is done
+    Either(&'static Done, &'static Done),
+    /// a global story flag is set
+    Flag(&'static str),
+    /// the host is at least this level
+    Level(i64),
+    /// the named objective was given up (nothing more to gain from it)
+    GivenUp(&'static str),
+    /// a global story flag is not set (an objective of one branch of the story is done with where the other is played)
+    Unset(&'static str),
+    /// a door (or whatever opens) is open
+    Opened(&'static str),
+    /// the host stands lower than this height
+    Below(f64),
+    /// the host stands higher than this height
+    Above(f64),
+    /// the host is farther than some metres from an object
+    Far(&'static str, f64),
+    /// a story flag is set on an object (the flag, then the object)
+    On(&'static str, &'static str),
+    /// an item is there to see (the story has brought it forth)
+    There(&'static str),
+    /// an item is in the pack of one of the party
+    Held(&'static str),
+    /// an item is in nobody's pack of the party
+    Lacks(&'static str),
+    /// the host is below this level (what the objective asks is beyond the party for now: it is left until then)
+    Under(i64),
+    /// somebody (or something) is not there to see any more (the story has taken it away)
+    Gone(&'static str),
+}
+
+/// Where a hunt seeks its prey.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Ground {
+    /// anywhere in the level (by the map's waypoints too, where no walk leads to the prey)
+    Anywhere,
+    /// within some metres of an object, on foot from where the party stands
+    Around(&'static str, f64),
+    /// lower than a height, on foot from where the party stands
+    Below(f64),
+}
+
+/// One objective.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Objective {
+    /// its name, for the log
+    pub name: &'static str,
+    /// the level it is pursued in
+    pub level: &'static str,
+    /// what to do
+    pub goal: Goal,
+    /// when it is done
+    pub done: Done,
+    /// dialog answers to prefer while pursuing it (words found in the answer, case ignored)
+    pub prefer: &'static [&'static str],
+    /// dialog answers to avoid while pursuing it
+    pub avoid: &'static [&'static str],
+    /// pursued in combat too, before fighting (the Nautiloid's transponder is used under fire)
+    pub in_combat: bool,
+    /// enemies struck first in the fights met while pursuing it (a fight's leader: it ends with him)
+    pub focus: &'static [&'static str],
+    /// who is kept alive in those fights beside the party (healed when hurt)
+    pub guard: &'static [&'static str],
+    /// spells cast on each of those kept alive before the talk that brings the fight on (by whoever in the party
+    /// knows them and has the slots)
+    pub wards: &'static [&'static str],
+    /// whether it leads into a hard fight: the party takes a long rest first when it is worn
+    pub rested: bool,
+    /// global story flags that tell the objective went wrong beyond mending (a roll failed and turned a talk into a
+    /// fight the party cannot win): the last save is loaded, as a player loads one
+    pub undo: &'static [&'static str],
+    /// whether the game is left unsaved when this objective begins (it carries on what the one before began, and
+    /// what goes wrong in it is taken back to before both)
+    pub unsaved: bool,
+    /// whether the host pursues it alone: the others are parted from its group and stay where they stand (a walk
+    /// only one may take: those who follow take their own way, and where every step off the way kills, they die)
+    pub alone: bool,
+    /// who must not see the host while it pursues it (they set back whom they see: the host goes hidden, and
+    /// steps on only where none of them looks)
+    pub unseen: &'static [&'static str],
+    /// whether a check of the host's lies ahead (a talk that turns on one roll): the cleric's guidance is kept on
+    /// it while it walks there
+    pub guided: bool,
+    /// where a hunt seeks its prey (a hunt kept to one part of a level goes nowhere by the map: a journey to prey
+    /// elsewhere would undo what brought the party here, and the objective before it would bring it back)
+    pub ground: Ground,
+}
+
+/// An objective with nothing wished for in dialogs or fights.
+const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) -> Objective {
+    Objective {
+        name,
+        level,
+        goal,
+        done,
+        prefer: &[],
+        avoid: &[],
+        in_combat: false,
+        focus: &[],
+        guard: &[],
+        wards: &[],
+        rested: false,
+        undo: &[],
+        unsaved: false,
+        alone: false,
+        unseen: &[],
+        guided: false,
+        ground: Ground::Anywhere,
+    }
+}
+
+mod act1;
+mod act2;
+
+/// Answers that bring a companion along.
+pub(crate) const RECRUIT: &[&str] = &["join", "come with", "travel with", "together", "with me", "come along", "we could use", "need all the help", "stay with me", "rejoin"];
+
+/// Shadowheart.
+pub const SHADOWHEART: &str = "S_Player_ShadowHeart_3ed74f06-3c60-42dc-83f6-f034cb47c679";
+/// Lae'zel.
+pub const LAEZEL: &str = "S_Player_Laezel_58a69333-40bf-8358-1d17-fff240d7fb12";
+/// The bottom of the cage Lae'zel hangs in at the crash site.
+pub const LAEZEL_CAGE: &str = "S_CHA_CageBottom_S_LT_PLT_CHA_CageBottom_106fde0f-c09d-8920-3204-dc169a0ef008";
+/// Gale.
+pub const GALE: &str = "S_Player_Gale_ad9af97d-75da-406a-ae13-7071c563f604";
+/// Astarion, who waylays the party on the hill above the crash site.
+pub const ASTARION: &str = "S_Player_Astarion_c7c13742-bacd-460a-8f65-f864fe41f255";
+/// Wyll, who fights at the grove's gate and then trains the tieflings' children inside.
+pub const WYLL: &str = "S_Player_Wyll_c774d764-4a17-48dc-b470-32ace9ce447d";
+/// Karlach, who hides by the river north of the risen road.
+pub const KARLACH: &str = "S_Player_Karlach_2c76687d-93a2-477b-8b18-8a14b549304c";
+/// Isobel, the cleric whose light shelters the Last Light Inn from the shadow curse.
+pub const ISOBEL: &str = "S_GLO_Isobel_263bfbfc-6160-46f4-a9e1-1089cdb5c211";
+/// Jaheira, who leads the Harpers at the Last Light Inn.
+pub const JAHEIRA: &str = "S_Player_Jaheira_91b6b200-7d00-4d62-8dc9-99e8339dfa1a";
+
+/// The stretches of the main line, in order: one for each part of the story.
+const PARTS: [&[Objective]; 2] = [act1::LINE, act2::LINE];
+/// How many objectives the main line has.
+const COUNT: usize = act1::LINE.len() + act2::LINE.len();
+
+/// The stretches laid end to end.
+const fn joined() -> [Objective; COUNT] {
+    let mut out = [PARTS[0][0]; COUNT];
+    let (mut part, mut at) = (0, 0);
+    while part < PARTS.len() {
+        let mut i = 0;
+        while i < PARTS[part].len() {
+            out[at] = PARTS[part][i];
+            at += 1;
+            i += 1;
+        }
+        part += 1;
+    }
+    out
+}
+
+/// The main line laid end to end.
+static WHOLE: [Objective; COUNT] = joined();
+
+/// The main line, in order.
+pub static MAIN_LINE: &[Objective] = &WHOLE;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_objective_names_a_guid() {
+        for o in MAIN_LINE {
+            let target = match o.goal {
+                Goal::Use(t) | Goal::Talk(t) | Goal::Reach(t, _) | Goal::Attack(t) | Goal::Take(t) | Goal::TryEach(t) | Goal::Ride(t, _) | Goal::Socket(t, ..) => t,
+                Goal::UseEach(items) => {
+                    assert!(!items.is_empty() && items.iter().all(|t| t.len() > 36 && t.as_bytes()[t.len() - 37] == b'_'), "{}", o.name);
+                    continue;
+                }
+                Goal::Hunt | Goal::Travel(_) => continue,
+            };
+            assert!(target.len() > 36 && target.as_bytes()[target.len() - 37] == b'_', "{}: {target}", o.name);
+        }
+    }
+
+    #[test]
+    fn the_main_line_is_its_stretches_in_order() {
+        assert_eq!(MAIN_LINE.len(), act1::LINE.len() + act2::LINE.len());
+        assert_eq!(MAIN_LINE.first().map(|o| o.name), act1::LINE.first().map(|o| o.name));
+        assert_eq!(MAIN_LINE.last().map(|o| o.name), act2::LINE.last().map(|o| o.name));
+        let mut names: Vec<&str> = MAIN_LINE.iter().map(|o| o.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), MAIN_LINE.len(), "every objective has a name of its own");
+    }
+}

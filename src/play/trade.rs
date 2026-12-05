@@ -95,6 +95,11 @@ impl Trade {
     pub fn loaded(&mut self) {
         *self = Trade::default();
     }
+
+    /// Forgets the count of the party's supplies (what the packs hold changed): they are counted afresh.
+    pub fn recount(&mut self) {
+        self.counted = None;
+    }
 }
 
 /// One of a trader's wares.
@@ -145,7 +150,8 @@ fn wares(player: &Player, trader: &str) -> Result<Vec<Ware>, BridgeError> {
     Ok(out)
 }
 
-/// The camp supplies in the party's packs (and in the bags inside them), counted now and then.
+/// The camp supplies in the party's packs (and in the bags inside them, and in the camp's chest once the bot has
+/// sent something there), counted now and then.
 pub fn supplies(player: &mut Player) -> Result<i64, BridgeError> {
     let rested = player.story.upkeep.short_of_supplies;
     if let Some((at, n)) = player.trade.counted {
@@ -154,6 +160,8 @@ pub fn supplies(player: &mut Player) -> Result<i64, BridgeError> {
         }
     }
     let (mut total, mut holders) = (0, story::party(player)?);
+    // (What was sent to the camp's chest feeds a night's rest as well as what is carried.)
+    holders.extend(player.pack.chest.clone());
     for _ in 0..3 {
         let mut bags = Vec::new();
         for holder in &holders {
@@ -190,12 +198,21 @@ fn leave(player: &mut Player, why: &str) {
 
 /// Goes for camp supplies when the party is short of them and a trader of this land sells them; the step, or None
 /// when there is nothing to buy, nothing to buy it with, or no need.
-pub fn errand(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step>, BridgeError> {
     if player.trade.left.is_some_and(|t| t.elapsed() < AGAIN) {
         return Ok(None);
     }
     let Some(region) = player.bridge.region(host)? else { return Ok(None) };
     let Some(&(_, trader, place)) = TRADERS.iter().find(|t| t.0 == region) else { return Ok(None) };
+    // Only when the party is free to go (it is at a hunt), or the trader stands by its way: an errand across the
+    // land in the middle of what the story asks next is one the story does not wait for (a party fresh into the
+    // cursed lands once left for the inn's trader, unwarded, past the convoy it was there to meet).
+    if !free && !player.bridge.distance(host, trader)?.is_some_and(|d| d <= PASSING) {
+        if matches!(player.trade.stage, Stage::Going(_)) {
+            player.trade.stage = Stage::Idle;
+        }
+        return Ok(None);
+    }
     let since = match player.trade.stage {
         Stage::Going(since) => since,
         Stage::Idle => {

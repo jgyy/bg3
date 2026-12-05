@@ -178,6 +178,9 @@ pub struct Turn {
     walks: u32,
     /// enemies no walk leads nearer to this turn
     out_of_reach: Vec<String>,
+    /// enemies within the weapon's reach that the member stepped right up to this turn, or tried to (struck from
+    /// where it stands when the step led no nearer: they are in reach all the same)
+    stepped: Vec<String>,
     /// spells used this turn that may be used once a turn
     used: Vec<String>,
     /// how many orders the game refused
@@ -250,6 +253,8 @@ pub struct Combat {
     hud_turn: Option<(String, Instant)>,
     /// the enemies seen to raise the fallen in this fight
     raisers: BTreeSet<String>,
+    /// the enemies seen to take one of the party out of this fight (paralysed, held, put to sleep), first seen first
+    disablers: Vec<String>,
     /// from how far a member's blow at an enemy was refused in this fight (member and enemy, by name): it strikes
     /// from nearer the next time
     too_far: BTreeMap<(String, String), f64>,
@@ -268,6 +273,7 @@ impl Combat {
         self.ours.clear();
         self.too_far.clear();
         self.raisers.clear();
+        self.disablers.clear();
         self.gathered = None;
     }
 
@@ -659,9 +665,13 @@ fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64
         let refused_from = player.combat.too_far.get(&(who.to_string(), enemy.name.clone())).copied();
         let within = refused_from.is_none_or(|d| enemy.distance < d - NEARER);
         let hovers = (enemy.at[1] - here[1]).abs() > HOVERS;
-        if tactics::in_reach(here, enemy) && within && whole && !hovers && enemy.distance > TOO_FAR && walk_nearer(player, who, t, &enemy.name, enemy.at, enemy.distance, BESIDE, movement)? {
-            // (Right up to it first, where the turn's metres allow: the game steps nobody in.)
-            return Ok(Some(Step::Acted(format!("stepped up to {}", enemy.name))));
+        if tactics::in_reach(here, enemy) && within && whole && !hovers && enemy.distance > TOO_FAR && !t.stepped.contains(&enemy.name) {
+            // (Right up to it first, where the turn's metres allow: the game steps nobody in. Once: where the step
+            // leads no nearer, among the fallen and the party's own, the blow is struck from here.)
+            t.stepped.push(enemy.name.clone());
+            if walk_nearer(player, who, t, &enemy.name, enemy.at, enemy.distance, BESIDE, movement)? {
+                return Ok(Some(Step::Acted(format!("stepped up to {}", enemy.name))));
+            }
         }
         if tactics::in_reach(here, enemy) && within {
             if whole {

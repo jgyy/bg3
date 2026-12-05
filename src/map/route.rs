@@ -37,8 +37,11 @@ pub const DANGER_BERTH: f64 = 32.0;
 /// What a cell within a danger's berth costs more than open ground, in metres: a way round that is not some six
 /// times as long is taken instead; where there is none, the way passes the danger all the same.
 const DANGER_COST: f32 = 2.5;
-/// The farthest a jump goes, between the middles of the cells it joins (anyone's jump goes this far).
+/// The farthest a jump goes on any way, between the middles of the cells it joins (whoever jumps farther is not
+/// asked to: the map does not tell what a longer leap would clear).
 pub const MAX_JUMP: f64 = 5.0;
+/// The least a walker must be able to jump to take a ledge (a step too high to walk).
+const LEDGE_JUMP: f64 = 2.0;
 /// What a jump costs besides its length, in metres (a walk not much longer is taken instead).
 const JUMP_COST: f32 = 6.0;
 /// How far above the ground jumped from a jump may land.
@@ -125,10 +128,10 @@ fn ends(grid: &Grid, link: &Link) -> Option<(Node, Node)> {
 
 /// Where a jump from `node` (at `height`) in the direction (`de`, `dn`) lands, and how many cells off: the first ground
 /// at about that height past a void, the void's lips aside, or the first ground a drop below past a ledge's lip; None
-/// when ground, a wall or nothing within a jump is there.
-fn jump(grid: &Grid, node: Node, height: f32, de: i32, dn: i32) -> Option<(Node, i32)> {
+/// when ground, a wall or nothing within a jump of `most` metres is there.
+fn jump(grid: &Grid, node: Node, height: f32, de: i32, dn: i32, most: f64) -> Option<(Node, i32)> {
     let length = if de != 0 && dn != 0 { std::f64::consts::SQRT_2 } else { 1.0 } * CELL;
-    let reach = (MAX_JUMP / length).floor() as i32;
+    let reach = (most / length).floor() as i32;
     // Past the take-off's lip, the void, then the landing's lip: in that order only.
     let (mut lip, mut voids, mut far_lip) = (0, 0, 0);
     for k in 1..=reach {
@@ -182,6 +185,14 @@ pub fn route(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos]) -> O
 
 /// [`route`], keeping clear of the spots in `danger` where another way is not much longer.
 pub fn route_wary(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos], danger: &[Pos]) -> Option<Route> {
+    route_for(grid, from, to, links, shut, danger, MAX_JUMP)
+}
+
+/// [`route_wary`], for a walker that jumps `leap` metres at most (its strength's reach, less under a heavy pack:
+/// none at all for one laden heavily, which then takes no ledge either): the way holds no jump the walker could
+/// not make itself.
+pub fn route_for(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos], danger: &[Pos], leap: f64) -> Option<Route> {
+    let leap = leap.min(MAX_JUMP);
     // (A danger by the target is walked up to. One the walker already stands within the berth of is kept no
     // nearer to than the walker stands now: it has to get away, and may not go deeper in.)
     let danger: Vec<(Pos, f64)> = danger.iter().copied().filter(|d| distance(*d, to) > DANGER_BERTH).map(|d| (d, DANGER_BERTH.min(distance(d, from) - 1.0))).collect();
@@ -248,7 +259,7 @@ pub fn route_wary(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos],
             if beside(de, dn).is_some() {
                 continue;
             }
-            let Some((n, cells)) = jump(grid, node, height, de, dn) else { continue };
+            let Some((n, cells)) = jump(grid, node, height, de, dn, leap) else { continue };
             if grid.deadly(here, grid.position(n)) {
                 continue; // no jump through a space the story kills in
             }
@@ -262,7 +273,7 @@ pub fn route_wary(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos],
         }
         // Where a ledge parts two floors: a jump up onto it, or down off it.
         for (de, dn) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-            if beside(de, dn).is_some() {
+            if beside(de, dn).is_some() || leap < LEDGE_JUMP {
                 continue;
             }
             let Some(n) = ledge(grid, node, height, de, dn) else { continue };
@@ -404,6 +415,10 @@ mod tests {
             }
         }
         assert!(route(&walled, from, to, &[], &[]).unwrap().short > 7.0, "a wall stops the way");
+        // One who cannot jump that far (a weak arm, a heavy pack) has no way across; one laden heavily jumps nothing.
+        assert!(route_for(&grid, from, to, &[], &[], &[], 4.5).unwrap().short > 7.0, "5 m from ground to ground is no jump of 4.5 m");
+        assert!(route_for(&grid, from, to, &[], &[], &[], 5.0).unwrap().short < 0.1);
+        assert!(route_for(&grid, from, to, &[], &[], &[], 0.0).unwrap().legs.iter().all(|l| matches!(l, Leg::Walk(_))));
         // A gap wider than a jump (6 m) is none either, nor is ground far below a landing.
         let mut wide = room(0, 0, 4, 20, 30.0);
         wide.extend(room(0, 32, 4, 20, 30.0));
@@ -427,6 +442,7 @@ mod tests {
         assert!(matches!(jumps[0], Leg::Jump(p) if (p[1] - 11.7).abs() < 0.01 && (p[0] - spot(21, 4, 11.7)[0]).abs() < 0.01), "it lands a cell in from the edge");
         let down = route(&grid, above, below, &[], &[]).unwrap();
         assert!(down.short < 0.1 && down.legs.iter().filter(|l| matches!(l, Leg::Jump(_))).count() == 1, "and down it");
+        assert!(route_for(&grid, below, above, &[], &[], &[], 0.0).unwrap().short > 5.0, "no ledge for one too laden to jump");
         // A ramp not far round is walked instead.
         let mut ramped = cells;
         for i in 0..8 {

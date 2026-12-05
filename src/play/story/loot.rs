@@ -368,7 +368,7 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
     if !o.unseen.is_empty() || o.alone || super::chart::perilous(player, player.bridge.position(host)?.unwrap_or_default()) {
         return Ok(None);
     }
-    if let Some(step) = crate::play::trade::errand(player, host)? {
+    if let Some(step) = crate::play::trade::errand(player, host, o.goal == Goal::Hunt)? {
         return Ok(Some(step));
     }
     forage(player, host, if o.goal == Goal::Hunt { FAR_AFIELD } else { IN_PASSING })
