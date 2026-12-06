@@ -98,11 +98,24 @@ fn damaged(player: &Player, door: &str) -> Result<bool, BridgeError> {
     Ok(now > 0 && now < most)
 }
 
+/// How near a recorded stretch nobody is walked through a walker has to be for its walks not to be taken as across it, in metres.
+const AT_WALL: f64 = 2.0;
+
+/// How far `at` is from a stretch (a line between two spots), on the ground.
+fn flat_from(at: Pos, stretch: &[Pos; 2]) -> f64 {
+    let (a, b) = (stretch[0], stretch[1]);
+    let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
+    let length2 = dx * dx + dz * dz;
+    let t = if length2 < 1e-9 { 0.0 } else { (((at[0] - a[0]) * dx + (at[2] - a[2]) * dz) / length2).clamp(0.0, 1.0) };
+    ((a[0] + t * dx - at[0]).powi(2) + (a[2] + t * dz - at[2]).powi(2)).sqrt()
+}
+
 /// What bars a walk straight from `from` to `to`: a stretch the engine walks nobody through, or a closed door. No walk
 /// is ever ordered across either: with no way through, the engine puts the walker on the far side at once, which no
 /// player can.
 pub(crate) fn barred(player: &Player, from: Pos, to: Pos) -> Result<Option<String>, BridgeError> {
-    if player.travel.walls.iter().any(|stretch| barrier::meets(from, to, *stretch)) {
+    // (A walker standing at a stretch (the engine put it there) walks off it: only a walk across it from afar is barred.)
+    if player.travel.walls.iter().any(|stretch| flat_from(from, stretch) > AT_WALL && barrier::meets(from, to, *stretch)) {
         return Ok(Some("a stretch no walk gets through".to_string()));
     }
     closed_door(player, from, to)
@@ -170,4 +183,17 @@ pub(super) fn closed(player: &mut Player, door: &str) -> Result<bool, BridgeErro
         return Ok(false);
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_walker_at_a_stretch_is_not_barred_by_it() {
+        let stretch = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]];
+        assert!(flat_from([5.0, 0.0, 1.0], &stretch) < AT_WALL, "a walker beside the stretch");
+        assert!((flat_from([5.0, 0.0, 6.0], &stretch) - 6.0).abs() < 1e-9, "and one far from it");
+        assert!((flat_from([13.0, 0.0, 4.0], &stretch) - 5.0).abs() < 1e-9, "past its end the end counts");
+    }
 }
