@@ -163,11 +163,6 @@ impl Grid {
         self.heights.len()
     }
 
-    /// Whether the grid has no walkable cell at all.
-    pub fn is_empty(&self) -> bool {
-        self.heights.is_empty()
-    }
-
     /// Every place with ground, and its floors' heights.
     pub fn places(&self) -> impl Iterator<Item = ((i32, i32), &[f32])> {
         self.places.keys().map(move |&(east, north)| ((east, north), self.floors(east, north)))
@@ -225,12 +220,6 @@ impl Grid {
         self.floors(east, north).iter().all(|h| (h - y).abs() > reach) && self.solid.get(&(east, north)).is_none_or(|cells| cells.iter().all(|h| (h - y).abs() > reach))
     }
 
-    /// Notes a cell under something low that a jump clears, at a place and height (it is no ground either).
-    pub fn hurdle(&mut self, east: i32, north: i32, y: f32) {
-        self.block(east, north, y);
-        self.hurdles.entry((east, north)).or_default().push(y);
-    }
-
     /// Whether a place holds something low that a jump clears, within `reach` of height `y`.
     pub fn hurdled(&self, east: i32, north: i32, y: f32, reach: f32) -> bool {
         self.hurdles.get(&(east, north)).is_some_and(|cells| cells.iter().any(|h| (h - y).abs() <= reach))
@@ -272,16 +261,6 @@ impl Grid {
                 }
             }
         }
-    }
-
-    /// Notes ground the game's own walking shuns at a place.
-    pub fn shun(&mut self, east: i32, north: i32) {
-        self.shunned.insert((east, north));
-    }
-
-    /// How many places lie right beside ground a deadly space took out of the grid.
-    pub fn edges(&self) -> usize {
-        self.edges.len()
     }
 
     /// Whether a place lies right beside ground a deadly space took out of the grid.
@@ -335,6 +314,30 @@ impl Grid {
             }
         }
         (height - b[1] as f32).abs() <= SAME_FLOOR
+    }
+}
+
+#[cfg(test)]
+impl Grid {
+    /// Whether the grid has no walkable cell at all.
+    fn is_empty(&self) -> bool {
+        self.heights.is_empty()
+    }
+
+    /// Notes a cell under something low that a jump clears, at a place and height (it is no ground either).
+    pub(crate) fn hurdle(&mut self, east: i32, north: i32, y: f32) {
+        self.block(east, north, y);
+        self.hurdles.entry((east, north)).or_default().push(y);
+    }
+
+    /// Notes ground the game's own walking shuns at a place.
+    fn shun(&mut self, east: i32, north: i32) {
+        self.shunned.insert((east, north));
+    }
+
+    /// How many places lie right beside ground a deadly space took out of the grid.
+    fn edges(&self) -> usize {
+        self.edges.len()
     }
 }
 

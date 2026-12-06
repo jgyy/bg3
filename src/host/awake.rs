@@ -121,11 +121,6 @@ impl KeepAwake {
         }
         awake
     }
-
-    /// How many locks are held now (a helper that exited, say the desktop's after a logout, holds none).
-    pub fn held(&mut self) -> usize {
-        self.children.iter_mut().map(|(_, c)| matches!(c.try_wait(), Ok(None))).filter(|alive| *alive).count()
-    }
 }
 
 impl Drop for KeepAwake {
@@ -136,6 +131,14 @@ impl Drop for KeepAwake {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+}
+
+#[cfg(test)]
+impl KeepAwake {
+    /// How many locks are held now (a helper that exited, say the desktop's after a logout, holds none).
+    fn held(&mut self) -> usize {
+        self.children.iter_mut().map(|(_, c)| matches!(c.try_wait(), Ok(None))).filter(|alive| *alive).count()
     }
 }
 

@@ -45,8 +45,6 @@ pub enum Done {
     LeftLevel(&'static str),
     /// the character is in the party
     InParty(&'static str),
-    /// a quest step is unlocked
-    Step(&'static str, &'static str),
     /// the host is within some metres of an object
     Near(&'static str, f64),
     /// an object is destroyed
@@ -81,8 +79,6 @@ pub enum Done {
     Held(&'static str),
     /// an item is in nobody's pack of the party
     Lacks(&'static str),
-    /// the host is below this level (what the objective asks is beyond the party for now: it is left until then)
-    Under(i64),
     /// somebody (or something) is not there to see any more (the story has taken it away)
     Gone(&'static str),
 }

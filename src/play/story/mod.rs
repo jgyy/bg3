@@ -325,11 +325,6 @@ impl Story {
         }
     }
 
-    /// Takes the hunts given up up again (the party is stronger: what it left may be fair prey now).
-    pub fn hunt_again(&mut self) {
-        self.given_up.retain(|name, _| !MAIN_LINE.iter().any(|o| o.name == *name && o.goal == Goal::Hunt));
-    }
-
     /// The objective pursued now, if any.
     pub fn current(&self) -> Option<&'static Objective> {
         let name = self.current.as_ref()?.0;

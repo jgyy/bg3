@@ -216,11 +216,6 @@ impl Screen {
         self.walk().into_iter().find(|n| n.is_button() && n.texts().contains(&text))
     }
 
-    /// Whether `text` is shown anywhere.
-    pub fn shows(&self, text: &str) -> bool {
-        self.walk().into_iter().any(|n| n.text.as_deref() == Some(text))
-    }
-
     /// The options-style row labelled `label` (a `Container` holding a `label` text and a control): its control (a
     /// combo box, toggle or slider).
     pub fn row_control(&self, label: &str) -> Option<&Node> {
@@ -231,6 +226,14 @@ impl Screen {
             }
             row.walk().into_iter().find(|n| matches!(n.kind.as_str(), "ls.LSComboBox" | "ls.LSToggleButton" | "Slider" | "ls.LSSlider"))
         })
+    }
+}
+
+#[cfg(test)]
+impl Screen {
+    /// Whether `text` is shown anywhere.
+    fn shows(&self, text: &str) -> bool {
+        self.walk().into_iter().any(|n| n.text.as_deref() == Some(text))
     }
 }
 

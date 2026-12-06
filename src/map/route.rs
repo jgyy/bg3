@@ -208,17 +208,6 @@ pub struct Avoid<'a> {
     pub danger: &'a [Pos],
 }
 
-/// The way from `from` to `to` over `grid`, using `links` where no walk joins the floors and keeping off the spots
-/// in `shut` (doors that stay shut, jumps that failed); None when the walker stands on no ground the grid knows.
-pub fn route(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos]) -> Option<Route> {
-    route_wary(grid, from, to, links, shut, &[])
-}
-
-/// [`route`], keeping clear of the spots in `danger` where another way is not much longer.
-pub fn route_wary(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos], danger: &[Pos]) -> Option<Route> {
-    route_for(grid, from, to, links, Avoid { shut, danger, ..Avoid::default() }, MAX_JUMP)
-}
-
 /// [`route_wary`], for a walker that jumps `leap` metres at most (its strength's reach, less under a heavy pack:
 /// none at all for one laden heavily, which then takes no ledge either): the way holds no jump the walker could
 /// not make itself.
@@ -380,6 +369,19 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid,
         }
     }
     Some((reached, start, best))
+}
+
+#[cfg(test)]
+/// The way from `from` to `to` over `grid`, using `links` where no walk joins the floors and keeping off the spots
+/// in `shut` (doors that stay shut, jumps that failed); None when the walker stands on no ground the grid knows.
+pub fn route(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos]) -> Option<Route> {
+    route_wary(grid, from, to, links, shut, &[])
+}
+
+#[cfg(test)]
+/// [`route`], keeping clear of the spots in `danger` where another way is not much longer.
+pub fn route_wary(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos], danger: &[Pos]) -> Option<Route> {
+    route_for(grid, from, to, links, Avoid { shut, danger, ..Avoid::default() }, MAX_JUMP)
 }
 
 #[cfg(test)]

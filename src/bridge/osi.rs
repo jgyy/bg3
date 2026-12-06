@@ -134,19 +134,9 @@ impl Bridge {
         self.call("CharacterMoveToPosition", &[json!(character), json!(to[0]), json!(to[1]), json!(to[2]), json!(speed), json!(event), json!(0)])
     }
 
-    /// Sends a character to another object (to `target`'s position); `EntityEvent(character, event)` on arrival.
-    pub fn move_to_object(&self, character: &str, target: &str, speed: &str, event: &str) -> Result<bool, BridgeError> {
-        self.call("CharacterMoveTo", &[json!(character), json!(target), json!(speed), json!(event), json!(0)])
-    }
-
     /// Whether a story flag is set (`obj` is the flag's owner; NULL GUID for global flags).
     pub fn flag(&self, flag: &str, obj: &str) -> Result<bool, BridgeError> {
         Ok(self.query("GetFlag", &[json!(flag), json!(obj), Value::Null])?.is_some_and(|a| n(&a, 2) != 0))
-    }
-
-    /// Whether a quest's step is unlocked for a character.
-    pub fn quest_step(&self, character: &str, quest: &str, step: &str) -> Result<bool, BridgeError> {
-        Ok(self.query("QuestUpdateIsUnlocked", &[json!(character), json!(quest), json!(step), Value::Null])?.is_some_and(|a| n(&a, 3) != 0))
     }
 
     /// What an iterating call of the story's names (each through an `EntityEvent` tagged for this call, read back

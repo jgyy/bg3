@@ -233,14 +233,6 @@ fn together(a: Pos, b: Pos) -> bool {
     flat_distance(a, b) < GROUP && (a[1] - b[1]).abs() < GROUP_HEIGHT
 }
 
-/// Whether a party of these levels and hit points (both summed) can be expected to beat a group of enemies (each
-/// one's level and hit points): the rounds the party needs to strike the group down (what each enemy costs to fell,
-/// against what the party strikes for in a round), what the group strikes for meanwhile (less and less as its
-/// members fall), and whether the party has the life to take that with some to spare.
-pub fn beatable(party: (i64, i64), foes: &[(i64, i64)]) -> bool {
-    beatable_staking(party, foes, 1.0)
-}
-
 /// [`beatable`], with `bold` times the usual share of the party's hit points at stake.
 fn beatable_staking(party: (i64, i64), foes: &[(i64, i64)], bold: f64) -> bool {
     let (levels, hp) = (party.0.max(1) as f64, party.1.max(1) as f64);
@@ -428,6 +420,15 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         travel::hop(player, who, &prey.name, name)?;
     }
     Ok(Some(Step::Acted(format!("hunting {}", prey.name))))
+}
+
+#[cfg(test)]
+/// Whether a party of these levels and hit points (both summed) can be expected to beat a group of enemies (each
+/// one's level and hit points): the rounds the party needs to strike the group down (what each enemy costs to fell,
+/// against what the party strikes for in a round), what the group strikes for meanwhile (less and less as its
+/// members fall), and whether the party has the life to take that with some to spare.
+pub fn beatable(party: (i64, i64), foes: &[(i64, i64)]) -> bool {
+    beatable_staking(party, foes, 1.0)
 }
 
 #[cfg(test)]

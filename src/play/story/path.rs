@@ -165,11 +165,6 @@ impl Ground {
         }
         Some(all)
     }
-
-    /// Whether the grid covers a position.
-    pub fn covers(&self, p: Pos) -> bool {
-        self.inside(self.index(p))
-    }
 }
 
 /// The heights each column is asked at, lowest first: from the walker's and the target's heights and a good way past

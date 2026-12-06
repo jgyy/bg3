@@ -33,16 +33,6 @@ pub fn stopped() -> bool {
     STOPPED.load(Ordering::SeqCst)
 }
 
-/// Ask everything to stop (tests, and the supervisor when it gives up).
-pub fn request_stop() {
-    STOPPED.store(true, Ordering::SeqCst);
-}
-
-/// Clear the stop flag (tests only).
-pub fn reset_stop() {
-    STOPPED.store(false, Ordering::SeqCst);
-}
-
 /// Seconds on a clock that never goes backwards.
 pub fn monotonic() -> f64 {
     START.get_or_init(Instant::now).elapsed().as_secs_f64()

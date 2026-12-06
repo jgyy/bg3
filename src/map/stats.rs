@@ -97,11 +97,6 @@ impl Stats {
     pub fn len(&self) -> usize {
         self.names().count()
     }
-
-    /// Whether there is no entry.
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
 }
 
 /// The entries of `files` (names such as `Armor.txt`) of the game in `game_dir`, read from its packages.
@@ -123,6 +118,14 @@ pub fn read(game_dir: &Path, files: &[&str]) -> Stats {
         }
     }
     stats
+}
+
+#[cfg(test)]
+impl Stats {
+    /// Whether there is no entry.
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
 }
 
 #[cfg(test)]

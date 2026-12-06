@@ -1,14 +1,10 @@
-//! Named loggers with levels, a line per record to the terminal and to a file
-//! that is rotated by size, and a way for tests to read what was logged.
+//! Named loggers with levels, and a line per record to the terminal and to a file that is rotated by size.
 //!
 //! ```ignore
 //! static LOG: Logger = Logger::new("bg3bot.play");
 //! log_warning!(LOG, "could not read {} ({}); starting afresh", path.display(), e);
-//! let (out, records) = logging::capture(|| risky());          // tests: what this thread logged meanwhile
 //! ```
-//! Level and capture are per thread where it matters (`disable`, `capture`); handlers are the process's.
 
-use std::cell::{Cell, RefCell};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
@@ -27,8 +23,6 @@ pub enum Level {
     Warning = 30,
     /// Something failed.
     Error = 40,
-    /// The bot cannot go on.
-    Critical = 50,
 }
 
 impl Level {
@@ -39,26 +33,7 @@ impl Level {
             Level::Info => "INFO",
             Level::Warning => "WARNING",
             Level::Error => "ERROR",
-            Level::Critical => "CRITICAL",
         }
-    }
-}
-
-/// One record logged: by which logger, how serious, and what.
-#[derive(Clone, Debug)]
-pub struct Record {
-    /// The logger's name (`bg3bot.menus`).
-    pub logger: &'static str,
-    /// How serious it is.
-    pub level: Level,
-    /// What it says.
-    pub message: String,
-}
-
-impl Record {
-    /// A record as tests compare it: "WARNING:bg3bot.play:message".
-    pub fn output(&self) -> String {
-        format!("{}:{}:{}", self.level.name(), self.logger, self.message)
     }
 }
 
@@ -131,8 +106,6 @@ impl RotatingFile {
 pub enum Sink {
     /// The terminal's error stream.
     Stderr,
-    /// The terminal's output.
-    Stdout,
     /// A file, rotated by size.
     File(RotatingFile),
 }
@@ -153,11 +126,6 @@ static HANDLERS: Mutex<Vec<Handler>> = Mutex::new(Vec::new());
 /// The level of loggers that have none of their own.
 static ROOT_LEVEL: AtomicU8 = AtomicU8::new(Level::Warning as u8);
 
-thread_local! {
-    static DISABLED: Cell<u8> = const { Cell::new(0) };
-    static CAPTURE: RefCell<Vec<Vec<Record>>> = const { RefCell::new(Vec::new()) };
-}
-
 /// A log line's look unless told otherwise: time, level, logger, message.
 pub const DEFAULT_FORMAT: &str = "%(asctime)s %(levelname)s %(name)s: %(message)s";
 
@@ -167,19 +135,10 @@ pub fn configure(level: Level, handlers: Vec<Handler>) {
     *HANDLERS.lock().unwrap_or_else(|e| e.into_inner()) = handlers;
 }
 
-/// For this thread: records at `level` and below are dropped (None: nothing is).
-pub fn disable(level: Option<Level>) {
-    DISABLED.with(|d| d.set(level.map(|l| l as u8).unwrap_or(0)));
-}
-
 /// Would a record at `level` go anywhere? (So that the message need not be built otherwise.)
 #[inline]
 pub fn enabled(level: Level) -> bool {
-    let l = level as u8;
-    if l <= DISABLED.with(|d| d.get()) {
-        return false;
-    }
-    l >= ROOT_LEVEL.load(Ordering::Relaxed) || CAPTURE.with(|c| !c.borrow().is_empty())
+    level as u8 >= ROOT_LEVEL.load(Ordering::Relaxed)
 }
 
 /// Seconds since the epoch as local "YYYY-MM-DD HH:MM:SS,mmm" .
@@ -191,22 +150,9 @@ pub fn asctime() -> String {
     format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02},{:03}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, now.subsec_millis())
 }
 
-/// Log a record (unless its level is off on this thread or below every handler's).
+/// Log a record (unless its level is below the root's).
 pub fn emit(logger: &'static str, level: Level, message: String) {
-    if level as u8 <= DISABLED.with(|d| d.get()) {
-        return;
-    }
-    let captured = CAPTURE.with(|c| {
-        let mut c = c.borrow_mut();
-        match c.last_mut() {
-            Some(top) => {
-                top.push(Record { logger, level, message: message.clone() });
-                true
-            }
-            None => false,
-        }
-    });
-    if captured || (level as u8) < ROOT_LEVEL.load(Ordering::Relaxed) {
+    if !enabled(level) {
         return;
     }
     let mut handlers = HANDLERS.lock().unwrap_or_else(|e| e.into_inner());
@@ -230,79 +176,15 @@ pub fn emit(logger: &'static str, level: Level, message: String) {
             .replace("%(message)s", &message);
         match &mut h.sink {
             Sink::Stderr => eprintln!("{line}"),
-            Sink::Stdout => println!("{line}"),
             Sink::File(f) => f.write_line(&line),
         }
     }
-}
-
-/// Run `f` and return what it returned with every record this thread logged meanwhile (at any level; nothing reaches the handlers).
-pub fn capture<T>(f: impl FnOnce() -> T) -> (T, Vec<Record>) {
-    CAPTURE.with(|c| c.borrow_mut().push(Vec::new()));
-    struct Pop;
-    impl Drop for Pop {
-        fn drop(&mut self) {
-            CAPTURE.with(|c| {
-                let mut c = c.borrow_mut();
-                if c.len() > 1 {
-                    if let Some(top) = c.pop() {
-                        if let Some(under) = c.last_mut() {
-                            under.extend(top);
-                        }
-                    }
-                }
-            });
-        }
-    }
-    let guard = Pop;
-    let out = f();
-    let records = CAPTURE.with(|c| {
-        let mut c = c.borrow_mut();
-        let top = c.pop().unwrap_or_default();
-        if let Some(outer) = c.last_mut() {
-            outer.extend(top.iter().cloned());
-        }
-        top
-    });
-    std::mem::forget(guard);
-    (out, records)
 }
 
 impl Logger {
     /// A logger with this name.
     pub const fn new(name: &'static str) -> Self {
         Logger { name }
-    }
-
-    /// Would a record at `level` go anywhere?
-    #[inline]
-    pub fn enabled(&self, level: Level) -> bool {
-        enabled(level)
-    }
-
-    /// Log `message` at `level`.
-    pub fn log(&self, level: Level, message: String) {
-        emit(self.name, level, message);
-    }
-
-    /// Log at [`Level::Debug`].
-    pub fn debug(&self, message: impl Into<String>) {
-        emit(self.name, Level::Debug, message.into());
-    }
-
-    /// Log at [`Level::Info`].
-    pub fn info(&self, message: impl Into<String>) {
-        emit(self.name, Level::Info, message.into());
-    }
-
-    /// Log at [`Level::Warning`].
-    pub fn warning(&self, message: impl Into<String>) {
-        emit(self.name, Level::Warning, message.into());
-    }
-
-    /// Log at [`Level::Error`].
-    pub fn error(&self, message: impl Into<String>) {
-        emit(self.name, Level::Error, message.into());
     }
 }
 

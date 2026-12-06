@@ -234,16 +234,6 @@ impl GameState {
         since.map(|c| c.refused && !countered).min()
     }
 
-    /// Whether a quest step was unlocked.
-    pub fn has_step(&self, quest: &str, step: &str) -> bool {
-        self.quests.get(quest).is_some_and(|s| s.iter().any(|x| x == step))
-    }
-
-    /// Whether a flag (by name, the GUID part ignored) was seen set.
-    pub fn has_flag(&self, name: &str) -> bool {
-        self.flags.iter().any(|f| f == name || f.starts_with(&format!("{name}_")))
-    }
-
     /// Whether a combat is running.
     pub fn in_combat(&self) -> bool {
         !self.combats.is_empty()
@@ -257,6 +247,19 @@ impl GameState {
     /// Whether `character` is in camp.
     pub fn in_camp(&self, character: &str) -> bool {
         self.camp.contains(guid(character))
+    }
+}
+
+#[cfg(test)]
+impl GameState {
+    /// Whether a quest step was unlocked.
+    fn has_step(&self, quest: &str, step: &str) -> bool {
+        self.quests.get(quest).is_some_and(|s| s.iter().any(|x| x == step))
+    }
+
+    /// Whether a flag (by name, the GUID part ignored) was seen set.
+    fn has_flag(&self, name: &str) -> bool {
+        self.flags.iter().any(|f| f == name || f.starts_with(&format!("{name}_")))
     }
 }
 
