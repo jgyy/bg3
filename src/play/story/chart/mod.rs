@@ -62,9 +62,9 @@ const LADDER_USE: f64 = 2.0;
 /// How long a climb ordered is left to end before its ladder is used again.
 const CLIMB_TIME: Duration = Duration::from_secs(5);
 /// How many times one walker takes one ladder within [`CLIMBS_WITHIN`].
-const CLIMBS_MOST: usize = 2;
+const CLIMBS_MOST: usize = 3;
 /// How long a ladder taken counts against [`CLIMBS_MOST`].
-const CLIMBS_WITHIN: Duration = Duration::from_secs(600);
+const CLIMBS_WITHIN: Duration = Duration::from_secs(150);
 /// How long a way found is followed before it is found again.
 const WAY_AGE: Duration = Duration::from_secs(30);
 /// How far off its way the host may be before the way is found again.
