@@ -18,17 +18,17 @@ use crate::map::route::Link;
 use crate::play::Player;
 
 /// The fewest cells a piece of ground has to be looked at (a crate's top or a rock is no place to build a bridge to).
-const MIN_PIECE: usize = 120;
+const MIN_PIECE: usize = 40;
 /// The narrowest a gap is, in metres (nearer than that is the grid's own seam).
 const MIN_GAP: f64 = 1.5;
 /// The widest a gap is that a bridge may span, in metres.
-const MAX_GAP: f64 = 8.0;
+const MAX_GAP: f64 = 12.0;
 /// How far apart in height the two ends of a gap are at most, in metres.
 const MAX_RISE: f64 = 1.5;
 /// How many cells wide the squares are that the cells at a piece's rim are sorted into.
 const SQUARE: i32 = 16;
 /// How many gaps a level has at most (the narrowest first).
-const MOST: usize = 400;
+const MOST: usize = 1500;
 /// How far apart along a gap the game is asked whether a character can stand, in metres.
 const SAMPLE: f64 = 0.5;
 /// How far from the sample the spot the game names may be, in metres (a bridge's deck is where the line runs).

@@ -168,7 +168,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         if let Some(step) = ability(player, window)? {
             return Ok(Some(step));
         }
-        if let Some(step) = feat(player, window)? {
+        if let Some(step) = feat(player, window, true)? {
             return Ok(Some(step));
         }
         if let Some(accept) = accept(window) {
@@ -193,7 +193,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         if let Some(step) = ability(player, window)? {
             return Ok(Some(step));
         }
-        if let Some(step) = feat(player, window)? {
+        if let Some(step) = feat(player, window, false)? {
             return Ok(Some(step));
         }
     }
@@ -405,17 +405,21 @@ fn place(list: &Node, id: i64) -> Option<usize> {
     items(list).iter().position(|item| item.walk().iter().any(|n| n.id == id))
 }
 
-/// Takes a feat where the screen waits for one (its Accept stays greyed out until then): the feat tab is opened by
-/// choosing it in the tabs' own list and the wanted feat in the feats' list, through the controls' own methods (the
-/// mouse's click went unheard over and over, and the show lying over the screen takes none).
-fn feat(player: &mut Player, window: &Node) -> Result<Option<Step>, BridgeError> {
+/// Takes a feat where the screen waits for one (its Accept stays greyed out until then): the feat tab is opened with
+/// the mouse once the screen's show is over, and the wanted feat chosen in the feats' list through the control's own
+/// method (the mouse's click went unheard while the show runs). The tab list's own method opens the tab as far as its
+/// own state goes but builds none of its content, and anything done in the screen while the show runs keeps the show
+/// from ending: the feat tab picked through it that way left a screen stuck for nine minutes, show and all.
+fn feat(player: &mut Player, window: &Node, showing: bool) -> Result<Option<Step>, BridgeError> {
     let Some(tab) = window.named(FEAT_TAB) else { return Ok(None) };
     if accept(window).is_some() || open_choice(window).is_some() {
         return Ok(None);
     }
     let Some(list) = window.named(FEATS) else {
-        let Some((tabs, index)) = window.named(TABS).and_then(|tabs| place(tabs, tab.id).map(|i| (tabs, i))) else { return Ok(None) };
-        player.bridge.ui_act(&json!({ "select": { "id": tabs.id, "index": index } }))?;
+        // (Not while the show runs: the screen takes no click then, and one made freezes the show.)
+        let Some([x, y]) = tab.centre().filter(|_| !showing) else { return Ok(None) };
+        log_info!(LOG, "opening the feat tab of the level-up screen with a click at [{x:.0}, {y:.0}]");
+        player.bridge.input(&json!([{ "move": [x - 8.0, y - 8.0] }, { "wait": 4 }, { "click": [x, y] }]))?;
         return Ok(Some(Step::Acted("opened the feat tab".into())));
     };
     let class = window.named("classInfo").and_then(|n| n.text.as_deref()).unwrap_or_default();
