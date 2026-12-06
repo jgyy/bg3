@@ -70,7 +70,12 @@ const NEIGHBOUR_HEIGHT: f64 = 12.0;
 /// metres), and the objective whose coming lifts it. Moonrise Towers is the Absolute's fortress: its guards turn on
 /// trespassers (a fight the party at the level it has then cannot win: the first run fell there again and again), and
 /// storming it is an objective of its own.
-const OFF_LIMITS: [(&str, [f64; 4], &str); 1] = [("SCL_Main_A", [-260.0, -40.0, -310.0, -95.0], "storm Moonrise Towers up to the door of its roof")];
+const OFF_LIMITS: [(&str, [f64; 4], &str); 2] = [
+    ("SCL_Main_A", [-260.0, -40.0, -310.0, -95.0], "storm Moonrise Towers up to the door of its roof"),
+    // (The githyanki crèche's halls lie a land away from the pass on the map: the pass is not explored from inside them, where its
+    // warriors are above the party's level and no walk leads back out to the trail.)
+    ("CRE_Main_A", [1000.0, 3000.0, -3000.0, 3000.0], "storm Moonrise Towers up to the door of its roof"),
+];
 
 /// The boxes of `level` the party keeps out of now (those whose objective it has not come to).
 fn closed_off(player: &Player, level: &str) -> Vec<[f64; 4]> {

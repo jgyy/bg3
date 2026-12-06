@@ -532,6 +532,9 @@ pub(super) const LINE: &[Objective] = &[
     plain("explore the Mountain Pass", "CRE_Main_A", Goal::Explore, Done::GivenUp("explore the Mountain Pass")),
     // (Every enemy left in it, for its experience.)
     plain("hunt down what is left in the Mountain Pass", "CRE_Main_A", Goal::Hunt, Done::GivenUp("hunt down what is left in the Mountain Pass")),
+    // (Whoever a walk led into the crèche comes out of it by the same way before the road down: no walk leads from its
+    // halls to the pass, a land away on the map.)
+    plain("come out of the githyanki crèche before the road down", "CRE_Main_A", Goal::Use(CRECHE_WAY_OUT), Done::Far(CRECHE_WAYPOINT, CRECHE_WIDE)),
     // The Mountain Pass's way down into the Shadow-Cursed Lands (SCL_Main_A): Act 2.
     // (The trail passes undead that fell a party of level 3 every time it came by: the party goes rested, and
     // strikes down the two death shepherds first, giant skeletons that raise every ghoul felled beside them.)
