@@ -41,6 +41,8 @@ const INTRO: Duration = Duration::from_secs(22);
 const SHOW: &str = "LevelUpIntroPanel";
 /// How long into the show what the controls allow is done in the screen: the show takes nothing before it is up.
 const SKIP_AFTER: Duration = Duration::from_secs(3);
+/// How long the feat tab is left to build its list after a click.
+const TAB_BUILDS: Duration = Duration::from_secs(5);
 /// How long the screen's texts must stand still, the show gone, before the first thing is done in it.
 const STILL: Duration = Duration::from_millis(1400);
 /// The least a screen is waited on, whatever it shows.
@@ -94,6 +96,8 @@ pub struct Levels {
     early: bool,
     /// whether such a screen ever came to nothing (it is then never acted on before the show has run its course)
     no_early: bool,
+    /// when the feat tab was last clicked (a click again before its list is built starts it over)
+    tab_clicked: Option<Instant>,
 }
 
 impl Levels {
@@ -418,6 +422,10 @@ fn feat(player: &mut Player, window: &Node, showing: bool) -> Result<Option<Step
     let Some(list) = window.named(FEATS) else {
         // (Not while the show runs: the screen takes no click then, and one made freezes the show.)
         let Some([x, y]) = tab.centre().filter(|_| !showing) else { return Ok(None) };
+        if player.story.levels.tab_clicked.is_some_and(|t| t.elapsed() < TAB_BUILDS) {
+            return Ok(Some(Step::Waited("the feat tab builds its list".into())));
+        }
+        player.story.levels.tab_clicked = Some(Instant::now());
         log_info!(LOG, "opening the feat tab of the level-up screen with a click at [{x:.0}, {y:.0}]");
         player.bridge.input(&json!([{ "move": [x - 8.0, y - 8.0] }, { "wait": 4 }, { "click": [x, y] }]))?;
         return Ok(Some(Step::Acted("opened the feat tab".into())));
