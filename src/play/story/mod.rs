@@ -67,6 +67,10 @@ const CUT_OFF: f64 = 80.0;
 const CUT_OFF_EVERY: Duration = Duration::from_secs(20);
 /// How long an objective given up stays given up across runs of the bot.
 const GIVEN_UP_KEPT: Duration = Duration::from_secs(2 * 3600);
+/// How long the host waits for the party to be together before it goes on without waiting.
+const GATHER_PATIENCE: Duration = Duration::from_secs(60);
+/// How long it goes on for, before it waits for the party again.
+const GATHER_HOLD: Duration = Duration::from_secs(3 * 60);
 /// How long a side matter is pursued before it is given up.
 pub(crate) const OPTIONAL_TIME: Duration = Duration::from_secs(5 * 60);
 /// How long a level is explored before the rest of it is left.
@@ -226,6 +230,10 @@ pub struct Story {
     reach_asked: Option<(&'static str, String)>,
     /// when the wait for the party to be together was last told in the log
     last_gathering: Option<Instant>,
+    /// since when the host has waited for the party to be together (None: it does not wait)
+    gather_since: Option<Instant>,
+    /// when the host last went on without waiting for the party, its patience being out
+    gather_held: Option<Instant>,
     /// the check whose dice the bot is clicking, and how often it has
     pub(crate) rolling: Option<String>,
     /// how often the dice of that check were clicked
@@ -572,6 +580,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // The host walks on without a stop: the next walk is ordered as it nears the end of the one under way, and the
     // party is seen to (rests, loot, stragglers) now and then while it walks, not each time it arrives.
     let walk = travel::walking(player, &host)?;
+    // (The camp, found by the map where no event told of it, before anybody is called out of it.)
+    upkeep::camp_by_the_map(player, screen, &host)?;
     // (Nobody is walked away from: one trailing is waited for, or gone back for, before the next stretch.)
     if !player.state.in_combat() && travel::trailing(player, &host)? {
         if let Some(step) = gather(player, &host, o)? {
@@ -760,7 +770,11 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
 fn gather(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
     // (In camp everybody stands where they like: nobody is called. Nor does a host that must not be seen stand and
     // wait for one who was: it goes on.)
-    if o.alone || !o.unseen.is_empty() || player.state.in_camp(host) || !travel::regroup(player, host)? {
+    if o.alone || !o.unseen.is_empty() || player.state.in_camp(host) || player.story.gather_held.is_some_and(|t| t.elapsed() < GATHER_HOLD) {
+        return Ok(None);
+    }
+    if !travel::regroup(player, host)? {
+        player.story.gather_since = None;
         return Ok(None);
     }
     player.story.last_order = Some(Instant::now());
@@ -777,6 +791,15 @@ fn gather(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Step>
             return Ok(Some(Step::Acted("fast travel to gather the party".into())));
         }
         return Ok(Some(Step::Waited(format!("no walk leads back to {stray}, and no travel is to be had yet"))));
+    }
+    // (A host that has waited this long for companions who do not come nearer, nor can be gone back for, goes on: a wait
+    // that does not end is a party that stands still for ever.)
+    let since = *player.story.gather_since.get_or_insert_with(Instant::now);
+    if since.elapsed() > GATHER_PATIENCE {
+        log_info!(LOG, "the party has waited {} s to be together: it goes on for a while without waiting", since.elapsed().as_secs());
+        player.story.gather_since = None;
+        player.story.gather_held = Some(Instant::now());
+        return Ok(None);
     }
     if player.story.last_gathering.is_none_or(|t| t.elapsed() >= Duration::from_secs(20)) {
         player.story.last_gathering = Some(Instant::now());

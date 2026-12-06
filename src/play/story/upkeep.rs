@@ -97,6 +97,8 @@ pub struct Upkeep {
     asked_along: Option<Instant>,
     /// the companions asked along, once for each asking
     asks: Vec<&'static str>,
+    /// when the minimap's texts were last written in the log
+    map_looked: Option<Instant>,
     /// when leaving camp was last asked for
     last_leave: Option<Instant>,
     /// whether the rest last asked for was a long one
@@ -638,6 +640,10 @@ fn out_of_harm(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
 /// Notes that the party is in camp when the minimap names the place, though no event told of the way there (a save made
 /// in camp was loaded).
 pub(super) fn camp_by_the_map(player: &mut Player, screen: &Screen, host: &str) -> Result<(), BridgeError> {
+    if !player.state.in_camp(host) && player.story.upkeep.map_looked.is_none_or(|t| t.elapsed() >= Duration::from_secs(30)) {
+        player.story.upkeep.map_looked = Some(Instant::now());
+        log_info!(LOG, "the party is not known to be in camp: the minimap shows {:?}", screen.widget("Minimap").map(|w| w.texts()));
+    }
     if !player.state.in_camp(host) && screen.widget("Minimap").is_some_and(|w| w.texts().contains(&CAMPSITE)) {
         log_info!(LOG, "the map says {CAMPSITE}: the party is in camp");
         for member in super::party(player)? {

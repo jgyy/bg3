@@ -118,6 +118,11 @@ const RECALL_LEAST: Duration = Duration::from_millis(900);
 /// How long a companion called back may stand where it is before it is left there (the way back may be long and
 /// lead away from the host at first: what counts is that it walks).
 const NO_NEARER: Duration = Duration::from_secs(20);
+/// How much nearer the host a companion must come for that to count as coming, in metres.
+const NEARER_BY: f64 = 2.0;
+/// How far from where it was last noted a companion must have walked for that to count as coming, in metres (those in
+/// camp wander about their corners, a few metres a way).
+const WALKED_OFF: f64 = 8.0;
 /// How long a companion may be on its way back before it is left where it got to.
 const LONG_WAY: Duration = Duration::from_secs(240);
 /// How long the host goes back for a companion that does not come when called before it is left where it is.
@@ -151,8 +156,9 @@ struct Recall {
     called: Instant,
     /// since when it is being called
     since: Instant,
-    /// where it was last seen to have walked on, and when
-    walked: (Pos, Instant),
+    /// where it was last seen to have walked on, and when (a real walk: it milling about, as the companions do in camp,
+    /// is none), and how near the host it has come
+    walked: (Pos, Instant, f64),
     /// since when it is left where it is (it could not be brought back)
     left: Option<Instant>,
     /// since when the host goes back for it (it did not come when called)
@@ -677,7 +683,7 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
         }
         let now = Instant::now();
         let Some(stands) = player.bridge.position(&member)? else { continue };
-        let recall = player.travel.recalls.entry(member.clone()).or_insert(Recall { called: now - RECALL, since: now, walked: (stands, now), left: None, fetched: None });
+        let recall = player.travel.recalls.entry(member.clone()).or_insert(Recall { called: now - RECALL, since: now, walked: (stands, now, d), left: None, fetched: None });
         if recall.left.is_some_and(|t| t.elapsed() < LEFT_BEHIND) {
             continue;
         }
@@ -687,9 +693,9 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
             continue;
         }
         if recall.left.take().is_some() {
-            (recall.since, recall.walked) = (now, (stands, now));
-        } else if distance3(stands, recall.walked.0) > 2.0 {
-            recall.walked = (stands, now);
+            (recall.since, recall.walked) = (now, (stands, now, d));
+        } else if distance3(stands, recall.walked.0) > WALKED_OFF || d < recall.walked.2 - NEARER_BY {
+            recall.walked = (stands, now, d.min(recall.walked.2));
         }
         if recall.walked.1.elapsed() > NO_NEARER || recall.since.elapsed() > LONG_WAY {
             // The party stays together: one who does not come when called is gone back for by the host itself
