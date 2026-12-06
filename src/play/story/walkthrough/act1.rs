@@ -198,6 +198,9 @@ pub(super) const LINE: &[Objective] = &[
         avoid: &["leave", "ignore", "nothing", "[strength]"],
         ..plain("free Shadowheart from her pod", "TUT_Avernus_C", Goal::Use(POD_CONSOLE), Done::Either(&Done::InParty(SHADOWHEART), &Done::Dead(SHADOWHEART)))
     },
+    // The whole ship is walked before the helm: nothing leads back to it once it has crashed (the crash site, the beach,
+    // is the wilderness's, and explored with it).
+    plain("explore the Nautiloid", "TUT_Avernus_C", Goal::Explore, Done::GivenUp("explore the Nautiloid")),
     // The Nautiloid (TUT_Helm.txt): using the helm's control panel (the transponder) starts the crash.
     Objective {
         in_combat: Some("TUT_Helm"),
