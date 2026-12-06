@@ -63,6 +63,13 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
             if player.state.in_dialog() || player.story.dialog_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(6)) {
                 return Ok(Step::Waited("a dialog is running or just ended".into()));
             }
+            // (A side talk with one who is not on the stage (a kid the hideout keeps out of sight, one the story took away) is not
+            // walked to: the walk and the stand there cost a minute and bring nothing.)
+            if o.optional && !player.bridge.is("IsOnStage", npc).unwrap_or(true) {
+                log_info!(LOG, "{}: {npc} is not on the stage: given up", o.name);
+                player.story.give_up(o.name);
+                return Ok(Step::Acted(format!("gave up on {}", o.name)));
+            }
             let d = player.bridge.distance(who, npc)?.unwrap_or(f64::MAX);
             // (What the objective wants cast before the talk is cast from a few steps off, then the host walks
             // right up.)

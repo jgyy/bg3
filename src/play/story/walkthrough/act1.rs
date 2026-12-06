@@ -193,6 +193,12 @@ const ELEVATOR_BEAR_MOVED: &str = "DEN_General_Event_ElevatorBearMoves_1c1694b8-
 const BEAR_ROCK: &str = "S_DEN_BearRock_80a525ad-80df-4473-944e-0ca6a5a84676";
 /// Set once the rock's reward is shown.
 const BEAR_REWARD_SHOWN: &str = "DEN_ZenBear_Event_RevealReward_c6fef36d-20b4-3f21-a2e5-e7fcedcbf316";
+/// The kid Meli, who robbed the adventurer Barth (Act1_DEN_Thieflings_RobbedAdventurer.txt), and the locket between them.
+const MELI: &str = "S_DEN_RobberKid_94e865e9-790d-4633-a378-8fb50832b5e9";
+/// Barth, the robbed adventurer in the Hollow.
+const BARTH: &str = "S_DEN_RobbedAdventurer_534bceaf-678c-40a0-8ca9-e1134f95ba0d";
+/// The locket Meli took from Barth.
+const LOCKET: &str = "S_DEN_AdventurerLocket_dbfd4598-a941-4169-927c-9e823aad81c5";
 /// The beam that pins Benryn in the burning inn, him, the trigger he is led to, and the flag of the inn's end.
 const BENRYN: &str = "S_PLA_StuckHalfElf_5fcc3167-5a0c-41e7-b44c-d629d34370cb";
 /// Where Benryn is safe.
@@ -344,6 +350,20 @@ pub(super) const LINE: &[Objective] = &[
         ..plain("wake the bear in the Sacred Pool's elevator", "WLD_Main_A", Goal::Talk(ELEVATOR_BEAR), Done::Flag(ELEVATOR_BEAR_MOVED))
     },
     Objective { optional: true, ..plain("move the rock by the zen bear", "WLD_Main_A", Goal::Use(BEAR_ROCK), Done::Flag(BEAR_REWARD_SHOWN)) },
+    // The locket (Barth's, taken by the kid Meli): asked back of her by a kind word, then handed to him (he leaves once the
+    // grove's state moves on). Neither threat is taken: Barth turns hostile if told it is had and kept.
+    Objective {
+        optional: true,
+        prefer: &["give it back", "return", "give the locket", "give him", "persuade", "convince", "please"],
+        avoid: &["threaten", "intimidate", "kill", "attack", "keep it", "steal"],
+        ..plain("get the locket back from the kid Meli", "WLD_Main_A", Goal::Talk(MELI), Done::Held(LOCKET))
+    },
+    Objective {
+        optional: true,
+        prefer: &["give", "here", "return", "locket", "found"],
+        avoid: &["keep", "kill", "attack", "intimidate", "threaten"],
+        ..plain("give the locket back to Barth", "WLD_Main_A", Goal::Talk(BARTH), Done::Lacks(LOCKET))
+    },
     // The burning inn at Waukeen's Rest (Act1_PLA_TavernInvestigation.txt): Counsellor Florrick is shut in upstairs.
     // The counsellor's way out is cleared first (nothing sends them on again once it is shut): the rubble in the
     // entrance, and a great barrel where the counsellor jumps down to ("We can talk when you get me out of here!").
