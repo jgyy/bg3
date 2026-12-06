@@ -211,6 +211,10 @@ const JERGAL_LID: &str = "S_CHA_TrappedTomb_Lid_Artefact_0a4e73ea-a217-4a23-8c4e
 const JERGAL_SPOKEN: &str = "CHA_Crypt_State_SpokeToJergal_6bae2cfe-cb72-45c6-b828-823bcfa8546a";
 /// Volo's guard in the goblin camp's sanctum, the cage door, and the flags of his freeing.
 const VOLO_GUARD: &str = "S_GOB_VoloGuard_c25f0e79-b9f7-453c-8138-964bca267d93";
+/// Zevlor, the tieflings' leader: the goblin hunt's reward is handed over in his talk (`Act1_DEN_TieflingRefugees.txt`).
+const ZEVLOR: &str = "S_DEN_TieflingLeader_475200ee-cc3c-4dbe-84b1-1820c02ea26a";
+/// Set once the reward for the goblin hunt was offered.
+const HUNT_REWARD_OFFERED: &str = "DEN_TieflingRefugees_Quest_HuntRewardOffered_96430a31-db3e-976c-5369-896db4aa3bea";
 /// The door of Volo's cage.
 const VOLO_CAGE: &str = "S_GOB_VoloBallad_CageDoor_e370ae71-e10a-4a6c-9635-94783ae772cd";
 /// Set once the guard gave Volo over to the party.
@@ -460,6 +464,9 @@ pub(super) const LINE: &[Objective] = &[
         ..plain("free the druid Halsin", "WLD_Main_A", Goal::Talk(HALSIN), Done::Either(&Done::Flag(HALSIN_LEAVES), &Done::Flag(HALSIN_BACK)))
     },
     Objective { passage: true, ..plain("leave the goblins' temple", "WLD_Main_A", Goal::Use(TEMPLE_DOORS.1), Done::Far(TEMPLE_DOORS.1, TEMPLE_WIDE)) },
+    // The goblin hunt's reward from Zevlor (Act1_DEN_TieflingRefugees.txt): the camp night that celebrates it plays on a long rest
+    // before the tieflings leave, which the bot's rests bring on.
+    Objective { optional: true, prefer: &["reward", "thank", "accept"], ..plain("take Zevlor's reward for the goblin hunt", "WLD_Main_A", Goal::Talk(ZEVLOR), Done::Flag(HUNT_REWARD_OFFERED)) },
     // The owlbear in its cave (Act1_FOR_Owlbear.txt): after its fall and a long rest away from the cave, its cub
     // finds its way to the goblins' camp, and with no goblins left to claim it, to the party's.
     Objective { optional: true, rested: true, ..plain("slay the owlbear in its cave", "WLD_Main_A", Goal::Attack(OWLBEAR), Done::Dead(OWLBEAR)) },
