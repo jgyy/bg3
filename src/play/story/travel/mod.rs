@@ -91,8 +91,10 @@ const ARRIVED: f64 = 2.0;
 const AHEAD: f64 = 3.0;
 /// How long a walk ordered is given before the next is ordered ahead of its end (no order upon order).
 const ORDERED: Duration = Duration::from_millis(350);
-/// How fast a walker may seem to go between two looks before it counts as moved at once (a run is about 5 m/s).
-const TOO_FAST: f64 = 12.0;
+/// How fast a walker may seem to go between two looks before it counts as moved at once, per unit of the game's speed (a run is
+/// about 5 m/s; looks come unevenly while the clock changes, and three false leaps of 13 to 35 m/s were seen in a night, while
+/// what the engine does at once is hundreds).
+const TOO_FAST: f64 = 25.0;
 /// How old the walker's position may be when it is looked at, in seconds (the bridge's answers asked for ahead).
 const STALE: f64 = 0.3;
 /// A move farther than this between two looks is a level's change (a new map), not a teleport.
