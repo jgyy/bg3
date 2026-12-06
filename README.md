@@ -237,7 +237,7 @@ player would click; a conversation that does not begin is left after five second
 locks picked as before. The map's quest markers (the places the active quests point to) within a short walk (160 m) are gone to before the ground is
 explored, so the short sidequests are done first (and whoever has a "!" within 90 m is spoken to); the rest are walked to one after another, nearest
 first (`explore::quests`), clear of what the party is no match for and of the grounds it keeps out of; what is to be done there is
-done by the talking, looting and picking up that go on wherever the party is. Not done: levers, buttons and altars (what they do is not told by their names, and some are traps).
+done by the talking, looting and picking up that go on wherever the party is. The levers, switches, buttons, cranks, wheels, valves, handles, pedestals, orbs, sigils, glyphs and idols that nobody owns are tried once each: those within 40 m of the party as it explores (clear of what it is no match for), the rest once the ground is seen; traps, bombs, mimics, gates, elevators and panels are left alone, and what the walkthrough works (a platform's lever, an altar's sockets) is its own.
 
 **Never four apart.** All four stay chained, the burning inn's objectives included. Only where the host must go on alone (a walk past watchers, a long jump down) the companions
 are unlinked from it but stay chained to one another, the first leading and the rest following it: two groups at most (`travel::part`).

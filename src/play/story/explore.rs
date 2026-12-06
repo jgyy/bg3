@@ -117,13 +117,16 @@ const MARK_TIME: Duration = Duration::from_secs(240);
 /// How long the walk to one waypoint may take before it is given up.
 const SHRINE_TIME: Duration = Duration::from_secs(150);
 
-/// What is pulled and pressed once each, as the party comes by (their names tell: a lever, a switch, a button).
-const PULLED: [&str; 3] = ["lever", "switch", "button"];
+/// What is pulled and pressed once each, as the party comes by (their names tell: a lever, a switch, a button, what a puzzle
+/// is made of).
+const PULLED: [&str; 12] = ["lever", "switch", "button", "crank", "wheel", "valve", "handle", "pedestal", "orb", "sigil", "glyph", "idol"];
 /// What is left alone whatever it is called: traps and bombs, the ship's helm (it starts the crash), a gate's or a platform's
 /// own (the walkthrough works those), and what holds somebody's.
 const LEFT_ALONE: [&str; 12] = ["trap", "bomb", "explosive", "grenade", "mimic", "helm", "transponder", "console", "panel", "gate", "elevator", "cable"];
 /// How long the walk up to one of them may take before it is left.
 const TOOL_TIME: Duration = Duration::from_secs(90);
+/// How near one is, as the party explores, to be gone to at once, in metres (the rest wait for the ground to be seen).
+const TOOL_NEAR: f64 = 40.0;
 
 /// How wide, in metres, an area is that the tiles no walk leads to are told by.
 const AREA: f64 = 50.0;
@@ -395,6 +398,10 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
     if player.story.explore.going.is_none() {
         // (A sidequest a short walk away first: what a quest marker shows is a quest's next place.)
         if let Some(step) = quests(player, who, &level, from, name, Some(QUEST_WALK))? {
+            return Ok(Some(step));
+        }
+        // (A lever, a switch or a button of a puzzle close by is tried as the party comes by: no puzzle is passed.)
+        if let Some(step) = tinker(player, who, &level, from, name, Some(TOOL_NEAR))? {
             return Ok(Some(step));
         }
         // (Clear of what is too strong for the party yet: what it fell to, and what it cannot be expected to beat.)
@@ -691,12 +698,12 @@ fn extras(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) ->
     if let Some(step) = shrines(player, who, level, from, name)? {
         return Ok(Some(step));
     }
-    tinker(player, who, level, from, name)
+    tinker(player, who, level, from, name, None)
 }
 
 /// Pulls the levers, flips the switches and presses the buttons of the level that nobody owns, one after another, each walked
 /// up to and used once: what a player who tries everything does, with what sets a trap or the story off left alone.
-fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -> Result<Option<Step>, BridgeError> {
+fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, name: &str, near: Option<f64>) -> Result<Option<Step>, BridgeError> {
     if player.story.explore.tools.as_ref().is_none_or(|(of, _)| of != level) {
         let Some(map) = player.travel.chart.maps.of(level) else { return Ok(None) };
         let ids: Vec<String> = map
@@ -736,7 +743,16 @@ fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) ->
         }
     }
     let done = player.story.explore.stood_by.get(level).cloned().unwrap_or_default();
-    let next = all.iter().filter(|(id, _)| !done.contains(id)).min_by(|a, b| flat_distance(a.1, from).total_cmp(&flat_distance(b.1, from)));
+    // (Not by what the party is no match for yet, nor in ground it keeps out of; and, as the party explores, only what is near.)
+    let mut dangers = travel::dangers(player, from)?;
+    dangers.extend(super::hunt::beyond(player, who, from)?);
+    let closed = closed_off(player, level);
+    let busy = player.story.explore.tool.as_ref().map(|(id, _)| id.clone());
+    let next = all
+        .iter()
+        .filter(|(id, _)| !done.contains(id))
+        .filter(|(id, at)| busy.as_ref() == Some(id) || (near.is_none_or(|n| flat_distance(*at, from) <= n) && !dangers.iter().any(|d| flat_distance(*d, *at) < CLEAR) && !within(&closed, *at)))
+        .min_by(|a, b| flat_distance(a.1, from).total_cmp(&flat_distance(b.1, from)));
     let Some((id, at)) = next.cloned() else { return Ok(None) };
     if player.story.explore.tool.as_ref().is_none_or(|(of, _)| *of != id) {
         log_info!(LOG, "{name}: on to {id} ({:.0} m off), to try it", flat_distance(at, from));
