@@ -53,6 +53,9 @@ pub struct Memory {
     /// where jumps did not land more than once (a wall the map took for a gap: no jump is planned about it)
     #[serde(default)]
     pub failed_jumps: Vec<[f64; 3]>,
+    /// where the game refused a jump outright (bars or a rail the map took for a gap: none is planned about it for hours)
+    #[serde(default)]
+    pub refused_jumps: Vec<[f64; 3]>,
 }
 
 impl Memory {

@@ -253,7 +253,7 @@ impl Player {
             player.travel.walls = kept.walls.clone();
             player.story.explore.seen = kept.explored.clone();
             player.story.explore.restore(&kept.failed);
-            player.travel.chart.restore_jumps(&kept.failed_jumps);
+            player.travel.chart.restore_jumps(&kept.failed_jumps, &kept.refused_jumps);
             player.story.loot.books.read = kept.read.clone();
             player.story.hunt.too_strong = kept.too_strong.clone();
             player.story.hunt.fell_at = kept.fell_at.clone();
@@ -409,6 +409,7 @@ impl Player {
 
     /// Keeps what the bot learned across runs, when it changed.
     fn remember(&mut self) {
+        let (failed_jumps, refused_jumps) = self.travel.chart.failing_jumps();
         let Some((path, kept)) = &mut self.memory else { return };
         let now = memory::Memory {
             chasms: self.travel.chasms.clone(),
@@ -422,7 +423,8 @@ impl Player {
             explored: self.story.explore.seen.clone(),
             read: self.story.loot.books.read.clone(),
             failed: self.story.explore.failures(),
-            failed_jumps: self.travel.chart.failing_jumps(),
+            failed_jumps,
+            refused_jumps,
         };
         if now != *kept {
             now.save(path);

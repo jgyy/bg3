@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{closed_door, LOG};
+use super::{closed_door, Chart, LOG, NO_JUMP_AGE, SAME_MISS};
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::map::falls;
@@ -96,7 +96,7 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
         player.travel.chart.shut.insert(key, (spot, Instant::now()));
     }
     // (And no jump about them: the next spot along the wall that was taken for a gap fares no better.)
-    player.travel.chart.missed_jump(&[jump.landing, jump.from]);
+    player.travel.chart.missed_jump(&[jump.landing, jump.from], refused);
     player.travel.chart.way = None;
     false
 }
@@ -200,6 +200,54 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         player.travel.chart.ordered.insert(key, Ordered { from, spots: missed, at: Instant::now() });
     }
     Ok(ordered.then_some(spot))
+}
+
+impl Chart {
+    /// Notes that a jump between `spots` (where it was made from, where it was to land) did not land: no jump starts or
+    /// lands about them for a while (for long where one did not land there before). A jump is one miss, however near
+    /// its two ends are to one another.
+    pub(super) fn missed_jump(&mut self, spots: &[Pos], refused: bool) {
+        let mut hit: Vec<usize> = Vec::new();
+        for spot in spots {
+            let at = match self.missed_jumps.iter().position(|(at, _, _)| flat_distance(*at, *spot) <= SAME_MISS) {
+                Some(i) => i,
+                None => {
+                    self.missed_jumps.push((*spot, Instant::now(), 0));
+                    self.missed_jumps.len() - 1
+                }
+            };
+            if !hit.contains(&at) {
+                hit.push(at);
+            }
+        }
+        for i in hit {
+            self.missed_jumps[i].1 = Instant::now();
+            // (A jump the game refused at once is a miss for good: it counts as the last of them.)
+            self.missed_jumps[i].2 = if refused { NO_JUMP_AGE.len() } else { self.missed_jumps[i].2 + 1 };
+        }
+    }
+
+    /// The spots about which jumps did not land more than once, and those about which the game refused one (kept across
+    /// runs: a wall mistaken for a gap stays one).
+    pub(crate) fn failing_jumps(&self) -> (Vec<Pos>, Vec<Pos>) {
+        let spots = |pred: &dyn Fn(usize) -> bool| self.missed_jumps.iter().filter(|(_, _, times)| pred(*times)).map(|(spot, _, _)| *spot).collect();
+        (spots(&|times| times == 2), spots(&|times| times >= NO_JUMP_AGE.len()))
+    }
+
+    /// Takes up the spots kept of jumps that failed (as if they had just failed again), and of those refused.
+    pub(crate) fn restore_jumps(&mut self, failed: &[Pos], refused: &[Pos]) {
+        for spot in failed {
+            self.missed_jumps.push((*spot, Instant::now(), 2));
+        }
+        for spot in refused {
+            self.missed_jumps.push((*spot, Instant::now(), NO_JUMP_AGE.len()));
+        }
+    }
+
+    /// The spots no jump starts or lands about now.
+    pub(super) fn no_jumps(&self) -> Vec<Pos> {
+        self.missed_jumps.iter().filter(|(_, when, times)| when.elapsed() < NO_JUMP_AGE[(*times).min(NO_JUMP_AGE.len()) - 1]).map(|(spot, _, _)| *spot).collect()
+    }
 }
 
 #[cfg(test)]

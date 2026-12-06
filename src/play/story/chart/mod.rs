@@ -122,8 +122,9 @@ const SAME_ORDER: f64 = 0.5;
 const LOOP_AGE: Duration = Duration::from_secs(180);
 /// How many walks ordered of late are remembered.
 const ORDERS_KEPT: usize = 16;
-/// How long a spot where a jump did not land is kept from for the first time, and for the second.
-const NO_JUMP_AGE: [Duration; 2] = [Duration::from_secs(180), Duration::from_secs(1800)];
+/// How long a spot where a jump did not land is kept from for the first time, for the second, and for one the game
+/// refused outright (a wall, bars or a rail the map took for a gap: they do not go).
+const NO_JUMP_AGE: [Duration; 3] = [Duration::from_secs(180), Duration::from_secs(1800), Duration::from_secs(12 * 3600)];
 /// How near the spots of two jumps that did not land are the same.
 const SAME_MISS: f64 = 6.0;
 /// How far short of its target a walked way ends before jumps down are looked for.
@@ -226,46 +227,6 @@ impl Chart {
     /// The ends of the walks ordered within the last `within` that lie within `reach` of `at`.
     pub(crate) fn lately_ordered(&self, at: Pos, reach: f64, within: Duration) -> Vec<Pos> {
         self.orders.iter().filter(|(spot, when)| when.elapsed() <= within && flat_distance(*spot, at) <= reach).map(|(spot, _)| *spot).collect()
-    }
-
-    /// Notes that a jump between `spots` (where it was made from, where it was to land) did not land: no jump starts or
-    /// lands about them for a while (for long where one did not land there before). A jump is one miss, however near
-    /// its two ends are to one another.
-    fn missed_jump(&mut self, spots: &[Pos]) {
-        let mut hit: Vec<usize> = Vec::new();
-        for spot in spots {
-            let at = match self.missed_jumps.iter().position(|(at, _, _)| flat_distance(*at, *spot) <= SAME_MISS) {
-                Some(i) => i,
-                None => {
-                    self.missed_jumps.push((*spot, Instant::now(), 0));
-                    self.missed_jumps.len() - 1
-                }
-            };
-            if !hit.contains(&at) {
-                hit.push(at);
-            }
-        }
-        for i in hit {
-            self.missed_jumps[i].1 = Instant::now();
-            self.missed_jumps[i].2 += 1;
-        }
-    }
-
-    /// The spots about which jumps did not land more than once (kept across runs: a wall mistaken for a gap stays one).
-    pub(crate) fn failing_jumps(&self) -> Vec<Pos> {
-        self.missed_jumps.iter().filter(|(_, _, times)| *times >= 2).map(|(spot, _, _)| *spot).collect()
-    }
-
-    /// Takes up the spots kept of jumps that failed (as if they had just failed again).
-    pub(crate) fn restore_jumps(&mut self, spots: &[Pos]) {
-        for spot in spots {
-            self.missed_jumps.push((*spot, Instant::now(), 2));
-        }
-    }
-
-    /// The spots no jump starts or lands about now.
-    fn no_jumps(&self) -> Vec<Pos> {
-        self.missed_jumps.iter().filter(|(_, when, times)| when.elapsed() < NO_JUMP_AGE[(*times).min(NO_JUMP_AGE.len()) - 1]).map(|(spot, _, _)| *spot).collect()
     }
 
     /// How far short of its target the way being followed ends, if one is.
@@ -819,7 +780,7 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
             player.travel.chart.way = None;
             return Ok(Some(false));
         };
-        log_info!(LOG, "{name}: {who} jumps the gap to {spot:?} ({:.1} m, {:.1} m down)", flat_distance(from, spot), from[1] - spot[1]);
+        log_info!(LOG, "{name}: {who} jumps the gap to {spot:?} ({:.1} m, {:.1} m down; {} spots kept from jumps)", flat_distance(from, spot), from[1] - spot[1], player.travel.chart.no_jumps().len());
         player.travel.chart.jumping = Some(jumps::Jumping { landing: spot, from, since: Instant::now(), seq: player.state.cursor });
         player.travel.walk = Some(Walk { to: spot, last: from, moved: Instant::now(), looked: Instant::now(), leap: true, ordered: Instant::now() });
         return Ok(Some(true));
@@ -964,17 +925,17 @@ mod tests {
     #[test]
     fn jumps_that_did_not_land_close_the_wall_they_were_along() {
         let mut chart = Chart::default();
-        chart.missed_jump(&[[33.0, -1.0, -738.0], [31.0, -1.0, -738.0]]);
+        chart.missed_jump(&[[33.0, -1.0, -738.0], [31.0, -1.0, -738.0]], false);
         assert_eq!(chart.missed_jumps.len(), 1, "the two ends of a short jump are one place");
         assert_eq!(chart.missed_jumps[0].2, 1, "and one miss");
-        assert!(chart.failing_jumps().is_empty(), "one miss is not kept across runs");
-        chart.missed_jump(&[[33.5, -1.0, -741.0]]);
-        chart.missed_jump(&[[10.0, -1.0, -738.0]]);
+        assert!(chart.failing_jumps().0.is_empty(), "one miss is not kept across runs");
+        chart.missed_jump(&[[33.5, -1.0, -741.0]], false);
+        chart.missed_jump(&[[10.0, -1.0, -738.0]], false);
         assert_eq!(chart.missed_jumps.len(), 2, "two spots about one another are one");
         assert_eq!(chart.missed_jumps[0].2, 2);
-        assert_eq!(chart.failing_jumps(), vec![[33.0, -1.0, -738.0]], "the one that failed twice is kept");
+        assert_eq!(chart.failing_jumps().0, vec![[33.0, -1.0, -738.0]], "the one that failed twice is kept");
         let mut again = Chart::default();
-        again.restore_jumps(&chart.failing_jumps());
+        again.restore_jumps(&chart.failing_jumps().0, &[]);
         assert_eq!(again.no_jumps(), vec![[33.0, -1.0, -738.0]], "and no jump is planned about it after a restart");
         assert_eq!(chart.no_jumps().len(), 2);
         assert_eq!(chart.lately_ordered([0.0; 3], 5.0, Duration::from_secs(5)), Vec::<Pos>::new());
@@ -987,6 +948,14 @@ mod tests {
         assert_eq!(chart.orders.len(), ORDERS_KEPT);
         chart.keep_off([5.0, 0.0, 5.0]);
         assert!(chart.shut.keys().any(|id| id.starts_with("loop ")), "kept off for a while");
+        // (A jump the game refused outright is kept from for hours, and kept across runs as such.)
+        let mut refused = Chart::default();
+        refused.missed_jump(&[[50.0, -1.0, -700.0]], true);
+        assert_eq!(refused.failing_jumps(), (vec![], vec![[50.0, -1.0, -700.0]]));
+        assert_eq!(refused.no_jumps().len(), 1);
+        let mut again = Chart::default();
+        again.restore_jumps(&[[1.0, 0.0, 1.0]], &[[50.0, -1.0, -700.0]]);
+        assert_eq!(again.failing_jumps(), (vec![[1.0, 0.0, 1.0]], vec![[50.0, -1.0, -700.0]]));
     }
 
     #[test]
