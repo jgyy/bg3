@@ -106,6 +106,10 @@ const QUEST_WALK: f64 = 160.0;
 const QUEST_LOOK: Duration = Duration::from_secs(25);
 /// How many of the nearest quest markers are measured by the walk to them.
 const QUEST_CANDIDATES: usize = 3;
+/// How many extras in a row no walk may lead to before none is tried for a while.
+const CUT_OFF_AFTER: u32 = 3;
+/// How long none is tried then.
+const EXTRAS_OFF: Duration = Duration::from_secs(10 * 60);
 /// How near a quest marker the party comes to have been to it, in metres.
 const MARK_NEAR: f64 = 10.0;
 /// How long the walk to one quest marker may take before it is given up.
@@ -168,6 +172,9 @@ pub struct Explorer {
     shrine_fails: (u32, Option<Instant>),
     /// the waypoints no walk led to (kept for a while only: unlike those stood by, they are tried again)
     shrines_failed: BTreeSet<String>,
+    /// how many of the extras (a quest marker, a waypoint, a lever) in a row no walk led to, and since when none is tried
+    /// (the party is cut off from them: the waypoints' fast travel is the way out)
+    cut_off: (u32, Option<Instant>),
     /// the levers, switches and buttons of a level (nobody's) and where each stands, looked for once for each level
     tools: Option<(String, Vec<(String, Pos)>)>,
     /// the one walked up to now, and since when
@@ -211,6 +218,16 @@ impl Explorer {
             }
         }
         self.going = None;
+    }
+
+    /// Notes that no walk led to one of the extras: where that happens [`CUT_OFF_AFTER`] times in a row the party is cut off
+    /// from them, and none is tried for a while.
+    fn extra_failed(&mut self, name: &str) {
+        self.cut_off.0 += 1;
+        if self.cut_off.0 >= CUT_OFF_AFTER {
+            log_info!(LOG, "{name}: no walk leads to {CUT_OFF_AFTER} of the extras in a row: the party is cut off, none is tried for a while");
+            self.cut_off = (0, Some(Instant::now()));
+        }
     }
 
     /// Leaves what is walked to now (a tile, a waypoint, a lever, a quest marker) for this pass, the party having stood in one
@@ -533,6 +550,9 @@ fn quests(player: &mut Player, who: &str, level: &str, from: Pos, name: &str, wa
             log_info!(LOG, "{name}: the quest marker at about [{:.0}, {:.0}] is {why}", spot[0], spot[2]);
             player.story.explore.marked.insert((level.to_string(), cell.0, cell.1));
             player.story.explore.marking = None;
+            if there {
+                player.story.explore.cut_off.0 = 0;
+            }
             return Ok(Some(Step::Acted(format!("{name}: at a quest marker"))));
         }
     }
@@ -592,6 +612,7 @@ fn quests(player: &mut Player, who: &str, level: &str, from: Pos, name: &str, wa
         log_info!(LOG, "{name}: no walk leads to the quest marker at about [{:.0}, {:.0}]: left", spot[0], spot[2]);
         player.story.explore.marked.insert((level.to_string(), cell.0, cell.1));
         player.story.explore.marking = None;
+        player.story.explore.extra_failed(name);
     }
     Ok(Some(Step::Acted(format!("{name}: walking to a quest marker"))))
 }
@@ -647,6 +668,7 @@ fn shrines(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -
         log_info!(LOG, "{name}: no walk leads to the waypoint {id}: left for now");
         player.story.explore.shrines_failed.insert(id);
         player.story.explore.shrine = None;
+        player.story.explore.extra_failed(name);
         player.story.explore.shrine_fails.0 += 1;
         if player.story.explore.shrine_fails.0 >= SHRINES_FAIL {
             log_info!(LOG, "{name}: no walk leads to {SHRINES_FAIL} waypoints in a row: the party is cut off, the rest are let be for a while");
@@ -658,6 +680,11 @@ fn shrines(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -
 
 /// What a level's ground seen, the party still comes to: its waypoints, and the levers, switches and buttons nobody owns.
 fn extras(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -> Result<Option<Step>, BridgeError> {
+    match player.story.explore.cut_off.1 {
+        Some(t) if t.elapsed() < EXTRAS_OFF => return Ok(None),
+        Some(_) => player.story.explore.cut_off.1 = None,
+        None => {}
+    }
     if let Some(step) = quests(player, who, level, from, name, None)? {
         return Ok(Some(step));
     }
@@ -722,10 +749,12 @@ fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) ->
             log_info!(LOG, "{name}: no walk leads nearer {id}: left");
             player.story.explore.stood_by.entry(level.to_string()).or_default().insert(id);
             player.story.explore.tool = None;
+            player.story.explore.extra_failed(name);
             return Ok(Some(Step::Acted(format!("{name}: left a lever no walk leads to"))));
         }
         return Ok(Some(Step::Acted(format!("{name}: walking up to something to use"))));
     }
+    player.story.explore.cut_off.0 = 0;
     log_info!(LOG, "{name}: {who} uses {id}");
     player.bridge.use_item(who, &id, "bg3bot_tinker")?;
     player.story.explore.stood_by.entry(level.to_string()).or_default().insert(id);
