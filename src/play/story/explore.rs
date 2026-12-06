@@ -70,11 +70,13 @@ const NEIGHBOUR_HEIGHT: f64 = 12.0;
 /// metres), and the objective whose coming lifts it. Moonrise Towers is the Absolute's fortress: its guards turn on
 /// trespassers (a fight the party at the level it has then cannot win: the first run fell there again and again), and
 /// storming it is an objective of its own.
-const OFF_LIMITS: [(&str, [f64; 4], &str); 3] = [
+const OFF_LIMITS: [(&str, [f64; 4], &str); 4] = [
     ("SCL_Main_A", [-260.0, -40.0, -310.0, -95.0], "storm Moonrise Towers up to the door of its roof"),
     // (The road to the towers' gate, where an army's guards take the party and a scene sets it down in the prison pocket far to the
     // east, its belongings taken and the only way out a portal that kills: the explorer went in at about [-282, -20] on 2026-12-07.)
     ("SCL_Main_A", [-345.0, -255.0, -60.0, 60.0], "storm Moonrise Towers up to the door of its roof"),
+    // (The prison pocket of the towers: no walk of the explorer's is to lead there before the assault, by the gate or the portal.)
+    ("SCL_Main_A", [480.0, 720.0, -740.0, -540.0], "storm Moonrise Towers up to the door of its roof"),
     // (The githyanki crèche's halls lie a land away from the pass on the map: the pass is not explored from inside them, where its
     // warriors are above the party's level and no walk leads back out to the trail.)
     ("CRE_Main_A", [1000.0, 3000.0, -3000.0, 3000.0], "storm Moonrise Towers up to the door of its roof"),
