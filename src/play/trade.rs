@@ -42,6 +42,8 @@ const FILL: i64 = 160;
 const SCAN_RADIUS: f64 = 3000.0;
 /// How long the traders found on a level are taken to be all there are.
 const SCAN_EVERY: Duration = Duration::from_secs(10 * 60);
+/// How many traders' wares are asked after in one step.
+const ASKED_A_STEP: usize = 6;
 /// How long a trader found to have camp supplies is taken to have them still.
 const STOCKED_FOR: Duration = Duration::from_secs(3 * 60);
 /// How long a trade that did not come about keeps the party from trying any trader.
@@ -314,6 +316,10 @@ fn pick(player: &mut Player, host: &str, level: &str) -> Result<Option<Picked>, 
         if sells(player, &trader)? {
             return Ok(Some(Picked { trader, place: None, at }));
         }
+        // (A few at a time: a sweep of every trader of a level held the party still for sixteen seconds.)
+        if asked >= ASKED_A_STEP {
+            return Ok(None);
+        }
     }
     if player.trade.nothing_said.is_none_or(|t| t.elapsed() >= Duration::from_secs(300)) {
         player.trade.nothing_said = Some(Instant::now());
@@ -338,7 +344,8 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
                 return Ok(None);
             }
             let have = supplies(player)?;
-            if have >= FILL {
+            // (Before the sweep of the traders' wares, which is long: the party goes shopping short of two nights' worth only.)
+            if have >= STOCK {
                 return Ok(None);
             }
             let Some(Picked { trader, place, at }) = pick(player, host, &region)? else { return Ok(None) };
