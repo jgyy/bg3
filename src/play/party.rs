@@ -79,6 +79,9 @@ pub fn lasting_debuff(player: &mut Player, host: &str) -> Result<Option<(String,
     Ok(who.iter().enumerate().find_map(|(i, w)| LASTING.iter().enumerate().find(|(j, _)| has(LASTING.len() * i + j)).map(|(_, s)| (w.clone(), *s))))
 }
 
+/// How many times one objective may trap the party (a save loaded each time) before it is given up.
+const TRAPS_MOST: u32 = 3;
+
 /// The prison pocket of Moonrise Towers: its level, its box (east and west, north and south, in metres: the belongings' chest stands
 /// at [568, 33, -654]) and the objective before which the party is kept out of it.
 const JAIL: (&str, [f64; 4], &str) = ("SCL_Main_A", [480.0, 720.0, -740.0, -540.0], "storm Moonrise Towers up to the door of its roof");
@@ -299,7 +302,15 @@ impl Player {
 
     /// The party is trapped (cut off from its target by ground nothing leads out of, no waypoint to go by, the ways tried
     /// forgotten again and again): an older save is loaded, two further back each time it comes again.
-    pub(crate) fn take_back_a_trap(&mut self, name: &str) -> Step {
+    pub(crate) fn take_back_a_trap(&mut self, name: &'static str) -> Step {
+        // (The same objective trapping the party again and again is no use to go on with: it is given up after the third time,
+        // and the save loaded gets the party out of it for good.)
+        let times = self.trap_counts.entry(name).or_default();
+        *times += 1;
+        if *times >= TRAPS_MOST {
+            log_warning!(LOG, "{name}: trapped {times} times: given up");
+            self.story.give_up(name);
+        }
         self.trapped_loads += 1;
         self.bad_saves = (2 * self.trapped_loads).min(super::MAX_FALLS);
         log_warning!(LOG, "{name}: trapped where no way leads out: loading a save ({} skipped)", self.bad_saves);

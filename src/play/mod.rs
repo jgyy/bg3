@@ -17,6 +17,7 @@ pub mod story;
 pub mod talkers;
 pub mod trade;
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -199,6 +200,8 @@ pub struct Player {
     lasting_loads: i64,
     /// how many saves were loaded in a row to get out of a trap (ground nothing leads out of)
     trapped_loads: i64,
+    /// how many times each objective trapped the party (a save loaded each time)
+    trap_counts: BTreeMap<&'static str, u32>,
 }
 
 impl Player {
@@ -261,6 +264,7 @@ impl Player {
             jail_checked: None,
             lasting_loads: 0,
             trapped_loads: 0,
+            trap_counts: BTreeMap::new(),
         };
         if let Some((_, kept)) = &memory {
             player.saved_ledger = kept.saved_spent.clone();
