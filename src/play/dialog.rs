@@ -65,11 +65,11 @@ const NEVER: &[&str] = &[
     "travel together again later",
     "change my class",
     "hireling",
-    // (A cost that lasts: no character is ever left with a permanent debuff.)
+    // (A cost that can never be undone: no character is ever left with a permanent debuff. A debuff that wears off or can be
+    // removed is another matter.)
     "permanent",
     "forever lose",
     "lose a point of",
-    "sacrifice",
     // (Whatever is tagged as a blow: "[ATTACK]", "[MELEE ATTACK] Pick up a stake and lunge at the monster.")
     "attack]",
     "you should leave",
@@ -107,6 +107,9 @@ const CALMING: &[&str] = &["[persuasion]", "no threat", "[deception]", "[insight
 /// What is always worth doing where it is offered: kindness to an animal (a dog won so comes to camp), a strange
 /// voice heard out.
 const KINDNESS: &[&str] = &["pet him", "pet her", "pet the", "reach out to pet", "you mean no harm", "[animal handling]", "[speak with animals]"];
+/// Astarion's hunger at night: the answers that let him drink from the avatar (the achievement "Just a Nibble"; the bite is a
+/// hurt that passes with a rest, no lasting debuff).
+const BLOOD: &[&str] = &["drink from me", "feed on me", "bite me", "let him bite", "let him drink", "you may bite", "you can bite"];
 /// A promise of help, which takes a quest on (a "Leave." there turns it down for good).
 const PROMISES: &[&str] = &["you have my word", "i'll rescue", "i will rescue"];
 /// The ways out of a conversation that needs nothing from the bot, best first.
@@ -291,6 +294,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     super::story::recall(player)?;
     let (mut prefer, avoid) = player.story.dialog_wishes(&player.state);
     prefer.extend(KINDNESS);
+    prefer.extend(BLOOD);
     prefer.extend(PROMISES);
     // A conversation the walkthrough wants nothing from (an idle chat, a stranger's door on the way) is left when it
     // can be: the first answer may open a door on a fight the party is not ready for.
@@ -327,6 +331,8 @@ mod tests {
         assert!(!idle_chat("ShadowHeart_Recruitment_f553d51e-18ed-659b-e418-56fdca0d0a0a"));
         let dog = offered(&["1. [ANIMAL HANDLING] Kneel - you mean no harm.", "2. [BARBARIAN] [INTIMIDATION] ROAR.", "3. Leave."]);
         assert_eq!(choose(&dog, KINDNESS, &[]), Some(0), "kindness to an animal");
+        let hunger = offered(&["1. Find somebody else to feed on.", "2. Of course. Drink from me.", "3. Leave."]);
+        assert_eq!(choose(&hunger, BLOOD, &[]), Some(1), "Astarion drinks from the avatar when it is offered");
         let duke = offered(&["1. Who is this Duke Ravengard?", "2. I'll rescue Duke Ravengard. You have my word.", "3. Leave."]);
         assert_eq!(choose(&duke, PROMISES, &[]), Some(1), "a quest is taken on");
         let a = offered(&["1. We should get to know each other a little more.", "2. We should journey separately for now.", "3. Leave."]);
