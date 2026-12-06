@@ -8,12 +8,12 @@ use serde_json::{json, Value};
 use super::{closed_door, LOG};
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
-use crate::log_info;
 use crate::map::falls;
 use crate::map::grid::Grid;
 use crate::map::route::MAX_JUMP;
 use crate::play::story::{party, travel};
 use crate::play::Player;
+use crate::{log_debug, log_info};
 
 /// The status of one whom no fall hurts (given in the Shadowfell, whose floating rocks are jumped down).
 pub(super) const FEATHER_FALL: &str = "FEATHER_FALL";
@@ -68,6 +68,18 @@ pub(super) fn made(from: Pos, landing: Pos) -> f64 {
 pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> bool {
     let Some(jump) = player.travel.chart.jumping else { return false };
     let refused = player.state.outcome(who, jump.seq, |spell| spell == "Projectile_Jump") == Some(true);
+    log_debug!(
+        LOG,
+        "{name}: jump to {:?} from {:?}: now at [{:.2}, {:.2}, {:.2}], {:.1} m from the landing, {:.1} s ago{}",
+        jump.landing,
+        jump.from,
+        at[0],
+        at[1],
+        at[2],
+        super::apart(at, jump.landing),
+        jump.since.elapsed().as_secs_f64(),
+        if refused { ", refused" } else { "" }
+    );
     // (Height counted: a jump up a ledge lands barely a step off, on another floor.)
     if !refused && super::apart(at, jump.landing) <= made(jump.from, jump.landing) {
         player.travel.chart.jumping = None;
