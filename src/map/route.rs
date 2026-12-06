@@ -208,9 +208,10 @@ pub struct Avoid<'a> {
     pub danger: &'a [Pos],
 }
 
-/// [`route_wary`], for a walker that jumps `leap` metres at most (its strength's reach, less under a heavy pack:
-/// none at all for one laden heavily, which then takes no ledge either): the way holds no jump the walker could
-/// not make itself.
+/// The way from `from` to `to` over `grid`, using `links` where no walk joins the floors and keeping off the spots in
+/// `avoid`, for a walker that jumps `leap` metres at most (its strength's reach, less under a heavy pack: none at all for
+/// one laden heavily, which then takes no ledge either): the way holds no jump the walker could not make itself. None
+/// when the walker stands on no ground the grid knows.
 pub fn route_for(grid: &Grid, from: Pos, to: Pos, links: &[Link], avoid: Avoid, leap: f64) -> Option<Route> {
     // (A danger by the target is walked up to.)
     let danger: Vec<Pos> = avoid.danger.iter().copied().filter(|d| distance(*d, to) > DANGER_BERTH).collect();

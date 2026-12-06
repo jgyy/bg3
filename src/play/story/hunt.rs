@@ -3,7 +3,7 @@
 //! Act 2 is meant for a party of level 5; the walkthrough's main line alone leaves it far below. So, before leaving a
 //! region, the party hunts: the characters around the host (`IterateCharactersAround`, a wide circle) that the host
 //! sees as enemies, alive, a few levels above the host at most, and in a group (those within a few metres of each
-//! other) the party can be expected to beat ([`beatable`]: how many rounds the party needs to strike the group down,
+//! other) the party can be expected to beat (`beatable`: how many rounds the party needs to strike the group down,
 //! and how much the group strikes back meanwhile, against the life the party has). Enemies in dens below ground (the
 //! Underdark, the Zhentarim's hideout ...) are left alone: no walk leads there, and stronger ones wait there. The
 //! party walks to the nearest and attacks it; the fight is the combat's. A group the party fell to is remembered as
