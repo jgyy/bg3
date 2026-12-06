@@ -175,6 +175,48 @@ const KAGHA: &str = "S_DEN_DruidLeader_95eb2b0b-a522-4ea5-8167-c5f4d1418156";
 const KNOWS_LETTER: &str = "DEN_ShadowDruid_Knows_RecruitmentLetter_587f1e08-f890-4740-a588-e76778143fec";
 /// Set when the ritual is stopped by her denouncing.
 const DENOUNCING: &str = "DEN_ShadowDruid_State_DenouncingInProgress_3143a5ba-c508-4a32-a2f1-8091731d83e0";
+
+// Side matters the story's scripts name (the research of 2026-12-06: every name was found in the goal files).
+/// The hay stack by the tieflings' ox: a gilded chest lies hidden in it (`Act1_DEN_Misc.txt`), and the flag it sets.
+const HAY_STACK: &str = "S_DEN_TieflingRefugee004_Hay_a7c96f0a-dfc0-4c4f-a762-af09ae2bff24";
+/// Set once the hay's chest is known.
+const HAY_KNOWN: &str = "DEN_General_Knows_HayChest_2e45e632-290b-5561-7f51-af5400a93dbc";
+/// The squirrel Timber, by the upper elevator.
+const SQUIRREL: &str = "S_DEN_Squirrel_35ed8eab-1e0b-4ec8-92f2-1b8510cb3ad8";
+/// Set once the squirrel was made friends with.
+const SQUIRREL_FRIEND: &str = "DEN_General_Squirrel_MadeFriends_d229cc26-22bc-d9ff-09fc-0554b2975699";
+/// The sleeping bear that stands in the Sacred Pool's elevator.
+const ELEVATOR_BEAR: &str = "S_DEN_ElevatorBear_04b7ef23-1002-4682-b962-33a2328bcd5c";
+/// Set once the bear has moved from the elevator.
+const ELEVATOR_BEAR_MOVED: &str = "DEN_General_Event_ElevatorBearMoves_1c1694b8-c0b9-edad-9fdc-cdeedff0512e";
+/// The rock by the zen bear of the Sacred Pool, which hides a reward.
+const BEAR_ROCK: &str = "S_DEN_BearRock_80a525ad-80df-4473-944e-0ca6a5a84676";
+/// Set once the rock's reward is shown.
+const BEAR_REWARD_SHOWN: &str = "DEN_ZenBear_Event_RevealReward_c6fef36d-20b4-3f21-a2e5-e7fcedcbf316";
+/// The beam that pins Benryn in the burning inn, him, the trigger he is led to, and the flag of the inn's end.
+const BENRYN: &str = "S_PLA_StuckHalfElf_5fcc3167-5a0c-41e7-b44c-d629d34370cb";
+/// Where Benryn is safe.
+const BENRYN_SAFE: &str = "S_PLA_StuckHalfElf_FreedTrigger_37541d1f-d461-4411-8704-af2e767908f5";
+/// The button of the side chamber in the Dank Crypt (the secret door and the skeletons), and the flag it sets.
+const JERGAL_BUTTON: &str = "S_CHA_FL0_ButtonToSecretDoor_51cdb6e6-e998-46ad-af8c-e6a531654137";
+/// Set once the secret room is open and Jergal lies in his sarcophagus.
+const JERGAL_ROOM_OPEN: &str = "CHA_Crypt_State_SecretRoomOpenAndJergalInSarcophagus_0ef70c0c-2da5-4ea1-b7a5-60dd2e0fe65c";
+/// The first of the crypt's five skeletons, and the flag of their fall.
+const CRYPT_SKELETON: &str = "S_CHA_FL0_DeadSkeleton_Melee_01_ebf854f1-7971-4f81-a2b7-e4b79b550b85";
+/// Set once the crypt's skeletons are all down.
+const CRYPT_SKELETONS_DOWN: &str = "CHA_FL0_State_AllSkeletonDead_a2c88791-9ff6-4bd8-8945-78e819389a3e";
+/// The lid of Jergal's tomb, and the flag of the talk (Withers comes to the camp a rest after).
+const JERGAL_LID: &str = "S_CHA_TrappedTomb_Lid_Artefact_0a4e73ea-a217-4a23-8c4e-1844e93a5ad7";
+/// Set once Jergal was spoken to.
+const JERGAL_SPOKEN: &str = "CHA_Crypt_State_SpokeToJergal_6bae2cfe-cb72-45c6-b828-823bcfa8546a";
+/// Volo's guard in the goblin camp's sanctum, the cage door, and the flags of his freeing.
+const VOLO_GUARD: &str = "S_GOB_VoloGuard_c25f0e79-b9f7-453c-8138-964bca267d93";
+/// The door of Volo's cage.
+const VOLO_CAGE: &str = "S_GOB_VoloBallad_CageDoor_e370ae71-e10a-4a6c-9635-94783ae772cd";
+/// Set once the guard gave Volo over to the party.
+const VOLO_GIVEN: &str = "GOB_VoloBallad_State_GuardGaveVoloToPlayers_e1041faa-5c24-bb66-92e9-4826f46d7e90";
+/// Set once Volo is out of his cage.
+const VOLO_ESCAPED: &str = "GOB_VoloBallad_State_VoloEscaped_13ae819f-b0b7-434d-9ebb-cee412b1a407";
 /// Whether the snake had the child.
 const ARABELLA_DIED: &str = "DEN_ShadowDruid_State_KidDied_5b5de896-e733-47ae-81df-85a4b25ebfd1";
 /// The helm's weak devils (a blow each, and their experience).
@@ -281,6 +323,23 @@ pub(super) const LINE: &[Objective] = &[
         avoid: &["attack", "kill", "leave"],
         ..plain("denounce Kagha before the druids", "WLD_Main_A", Goal::Talk(KAGHA), Done::Either(&Done::Flag(DENOUNCING), &Done::Unset(KNOWS_LETTER)))
     },
+    // The Emerald Grove's small matters (the research of the scripts: they lapse once the grove's state moves on at the
+    // goblin camp's fall, so they are done before it): the hay stack's hidden chest, the squirrel, the bear in the
+    // elevator, the rock by the zen bear. All a use or a kind word; the unkind answers are avoided.
+    Objective { optional: true, ..plain("look in the tiefling camp's hay stack", "WLD_Main_A", Goal::Use(HAY_STACK), Done::Flag(HAY_KNOWN)) },
+    Objective {
+        optional: true,
+        prefer: &["friend", "calm", "gentle", "nut", "sorry", "apolog", "kind", "help", "pet"],
+        avoid: &["punch", "kill", "attack", "punt", "kick", "hit", "stomp", "squash"],
+        ..plain("make friends with the squirrel Timber", "WLD_Main_A", Goal::Talk(SQUIRREL), Done::Flag(SQUIRREL_FRIEND))
+    },
+    Objective {
+        optional: true,
+        prefer: &["wake", "nudge", "gentl", "please", "move", "coax", "friend", "persuade"],
+        avoid: &["attack", "punch", "kill", "kick", "hit", "stab"],
+        ..plain("wake the bear in the Sacred Pool's elevator", "WLD_Main_A", Goal::Talk(ELEVATOR_BEAR), Done::Flag(ELEVATOR_BEAR_MOVED))
+    },
+    Objective { optional: true, ..plain("move the rock by the zen bear", "WLD_Main_A", Goal::Use(BEAR_ROCK), Done::Flag(BEAR_REWARD_SHOWN)) },
     // The burning inn at Waukeen's Rest (Act1_PLA_TavernInvestigation.txt): Counsellor Florrick is shut in upstairs.
     // The counsellor's way out is cleared first (nothing sends them on again once it is shut): the rubble in the
     // entrance, and a great barrel where the counsellor jumps down to ("We can talk when you get me out of here!").
@@ -319,8 +378,24 @@ pub(super) const LINE: &[Objective] = &[
         stays: true,
         ..plain("break down the counsellor's door", "WLD_Main_A", Goal::Attack(FLORRICK_DOOR), Done::Either(&Done::Destroyed(FLORRICK_DOOR), &INN_OVER))
     },
+    // Benryn, the half-elf pinned under a beam in the same inn (Act1_PLA_TavernInvestigation_Surroundings.txt): the
+    // inn's end is his, as it is the counsellor's. Freed by the beam's lift, then led out.
+    Objective {
+        optional: true,
+        alone: true,
+        stays: true,
+        prefer: &["follow me", "come on", "lift", "pull", "help", "free"],
+        avoid: &["leave him", "abandon", "kill", "ignore"],
+        ..plain("free Benryn from the beam in the burning inn", "WLD_Main_A", Goal::Talk(BENRYN), Done::Either(&Done::Near(BENRYN_SAFE, 6.0), &INN_OVER))
+    },
     // (The counsellor is out once past the entrance; the host stays by them till then.)
     Objective { optional: true, alone: true, stays: true, ..plain("see the counsellor out of the burning inn", "WLD_Main_A", Goal::Reach(FLORRICK, 5.0), INN_OVER) },
+    // The Dank Crypt's tomb of Jergal (Act1_CHA_Chapel.txt, GLO_Jergal.txt): Withers, the camp's reviver, is freed by
+    // opening the side chamber, putting the five skeletons it wakes down, and opening the lid; he comes to the camp a
+    // rest later.
+    Objective { optional: true, ..plain("open the crypt's secret chamber", "WLD_Main_A", Goal::Use(JERGAL_BUTTON), Done::Flag(JERGAL_ROOM_OPEN)) },
+    Objective { optional: true, rested: true, focus: &[CRYPT_SKELETON], ..plain("put down the crypt's skeletons", "WLD_Main_A", Goal::Attack(CRYPT_SKELETON), Done::Flag(CRYPT_SKELETONS_DOWN)) },
+    Objective { optional: true, avoid: &["attack", "strike", "fight", "kill"], ..plain("open Jergal's tomb", "WLD_Main_A", Goal::Use(JERGAL_LID), Done::Flag(JERGAL_SPOKEN)) },
     // Every part of the wild country that a walk leads to, before the story goes on: the experience and the gear the
     // hard fights ahead are won with.
     plain("explore the wild country", "WLD_Main_A", Goal::Explore, Done::GivenUp("explore the wild country")),
@@ -346,6 +421,15 @@ pub(super) const LINE: &[Objective] = &[
     // (Their temple is another place on the level's map: its door in the camp's yard leads there, and the door
     // inside leads back.)
     plain("enter the goblins' temple", "WLD_Main_A", Goal::Use(TEMPLE_DOORS.0), Done::Either(&Done::Near(TEMPLE_DOORS.1, TEMPLE_WIDE), &Done::Flag(LEADERS_DEAD))),
+    // Volo in his cage in the sanctum (Act1_GOB_VoloBallad.txt): before the leaders fall. His guard is talked round (the
+    // persuading, frightening and lying answers; never the blow), and the cage opened.
+    Objective {
+        optional: true,
+        prefer: &["persuad", "intimidat", "decept", "let him go", "key", "free him"],
+        avoid: &["attack", "kill"],
+        ..plain("talk Volo's guard into giving him up", "WLD_Main_A", Goal::Talk(VOLO_GUARD), Done::Either(&Done::Flag(VOLO_GIVEN), &Done::Flag(VOLO_ESCAPED)))
+    },
+    Objective { optional: true, ..plain("open Volo's cage", "WLD_Main_A", Goal::Use(VOLO_CAGE), Done::Flag(VOLO_ESCAPED)) },
     Objective {
         focus: &[GOBLIN_LEADERS[0]],
         rested: true,
