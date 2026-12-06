@@ -248,17 +248,25 @@ pub fn tour_over(player: &Player, target: &str) -> bool {
     player.story.waypoints.over.as_ref().is_some_and(|(of, at)| *of == tour_of(player, target) && at.elapsed() < TOUR_OVER)
 }
 
+/// Whether the game barred fast travel about where the host stands (the map said so lately): none is tried while the party
+/// stays about here (the githyanki crèche allows none, and a try every few seconds crowded out every other way out).
+fn barred_here(player: &mut Player) -> bool {
+    let Some(at) = player.story.waypoints.nowhere else { return false };
+    let here = player.story.host.as_deref().and_then(|host| player.bridge.position(host).ok().flatten());
+    if here.is_none_or(|here| flat_distance(here, at) < NOWHERE_NEAR) {
+        return true;
+    }
+    player.story.waypoints.nowhere = None;
+    false
+}
+
 /// Begins a tour (see [`start_few`], [`start_unknown`]).
 fn begin(player: &mut Player, target: &str, most: usize, unknown_only: bool) -> bool {
     if tour_over(player, target) {
         return false;
     }
-    if let Some(at) = player.story.waypoints.nowhere {
-        let here = player.story.host.as_deref().and_then(|host| player.bridge.position(host).ok().flatten());
-        if here.is_none_or(|here| flat_distance(here, at) < NOWHERE_NEAR) {
-            return false;
-        }
-        player.story.waypoints.nowhere = None;
+    if barred_here(player) {
+        return false;
     }
     let w = &mut player.story.waypoints;
     if w.target != target || w.started.is_some_and(|t| t.elapsed() > FORGET) {
@@ -278,6 +286,9 @@ fn begin(player: &mut Player, target: &str, most: usize, unknown_only: bool) -> 
 /// Starts a fast travel to the waypoint named `place` on the map (in whatever region: a journey the walkthrough asks
 /// for); whether one is started (not while one is under way, nor right after the game refused one).
 pub fn travel(player: &mut Player, place: &str) -> bool {
+    if barred_here(player) {
+        return false;
+    }
     let w = &mut player.story.waypoints;
     if w.stage != Stage::Idle || w.refused.is_some_and(|t| t.elapsed() < RETRY) {
         return false;
