@@ -464,6 +464,13 @@ impl Player {
                     self.travel.fell([e.f(3), e.f(4), e.f(5)]);
                 }
             }
+            if story::chart::jumping(self) {
+                // (What the game says about the host while it jumps: why a jump is cut short is read off these.)
+                let host = self.story.host().map(str::to_string);
+                for e in page.events.iter().filter(|e| e.seq > self.state.cursor && host.as_deref().is_some_and(|h| e.args.iter().any(|a| a.as_str().is_some_and(|a| crate::bridge::osi::same(a, h))))) {
+                    log_debug!(LOG, "while jumping: event {} {} {:?}", e.seq, e.name, e.args);
+                }
+            }
             self.state.apply_all(&page.events);
             if n < 5000 {
                 self.know_the_level();

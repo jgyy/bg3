@@ -263,7 +263,12 @@ stands above on a bit of scenery), has its walk dropped and the spots it was sen
 before walking to it (a tile the walk costs reach and the way does not, as the doors, locks and jumps stand now, was walked
 towards for minutes: a third of an hour's exploring in the run before), leaves one at once where the way ends more than ten
 metres short of it, and leaves for good a tile no walk got to twice (`memory.json`: `failed`, kept across runs and passes).
-Where no walk leads on it tries every waypoint of the region in turn, so that no part of a map is left unvisited.
+Where no walk leads on, the waypoints whose places are known were asked of the map first (a walk from one that leads on is
+taken by the map), and only those not known yet are travelled to in turn, so that no part of a map is left unvisited and none
+is travelled to twice for nothing; a tour that finds none left is not begun again for twenty minutes, and the log tells where
+the ground no walk leads to lies (`no walk leads to the N tiles left ...: 11 about [x, y, z]; ...`). A level can make part of
+itself unreachable for good: the Emerald Grove is sealed (gate locked, its lever destroyed) once too many tieflings are gone
+as the party leaves after the goblin camp's fall, and the owlbear's cave and the hag's hut lie past it.
 
 **The camera goes with whoever walks**: the game's follows whoever is selected, so a companion walking while the
 selected one stands is selected for as long as it walks, and the host again once nobody does (`bridge/camera.rs`).
