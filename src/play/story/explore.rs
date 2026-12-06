@@ -97,6 +97,14 @@ const BY_THE_SHRINE: f64 = 4.0;
 /// How long the walk to one waypoint may take before it is given up.
 const SHRINE_TIME: Duration = Duration::from_secs(150);
 
+/// What is pulled and pressed once each, as the party comes by (their names tell: a lever, a switch, a button).
+const PULLED: [&str; 3] = ["lever", "switch", "button"];
+/// What is left alone whatever it is called: traps and bombs, the ship's helm (it starts the crash), a gate's or a platform's
+/// own (the walkthrough works those), and what holds somebody's.
+const LEFT_ALONE: [&str; 12] = ["trap", "bomb", "explosive", "grenade", "mimic", "helm", "transponder", "console", "panel", "gate", "elevator", "cable"];
+/// How long the walk up to one of them may take before it is left.
+const TOOL_TIME: Duration = Duration::from_secs(90);
+
 /// How wide, in metres, an area is that the tiles no walk leads to are told by.
 const AREA: f64 = 50.0;
 /// How many such areas are told.
@@ -140,6 +148,10 @@ pub struct Explorer {
     pub(crate) stood_by: BTreeMap<String, BTreeSet<String>>,
     /// the waypoint walked to now, and since when
     shrine: Option<(String, Instant)>,
+    /// the levers, switches and buttons of a level (nobody's) and where each stands, looked for once for each level
+    tools: Option<(String, Vec<(String, Pos)>)>,
+    /// the one walked up to now, and since when
+    tool: Option<(String, Instant)>,
 }
 
 impl Explorer {
@@ -323,7 +335,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         let closed = closed_off(player, &level);
         let open = player.story.explore.unseen(&level, &dangers, &fell, &closed);
         if open.is_empty() {
-            return shrines(player, who, &level, from, name);
+            return extras(player, who, &level, from, name);
         }
         let spots: Vec<Pos> = open.iter().map(|t| t.spot).collect();
         let Some(mut walks) = super::chart::walks_to(player, who, from, &spots)? else { return Ok(Some(Step::Waited(format!("{name}: standing off the map")))) };
@@ -355,7 +367,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             // (Nothing unseen a walk leads to from here: by the map to a waypoint a walk leads on from, and where
             // there is none, that is all of it.)
             log_info!(LOG, "{name}: no walk leads on from [{:.0}, {:.0}, {:.0}]", from[0], from[1], from[2]);
-            if let Some(step) = shrines(player, who, &level, from, name)? {
+            if let Some(step) = extras(player, who, &level, from, name)? {
                 return Ok(Some(step));
             }
             if let Some((place, _, _)) = super::waypoint::shortest_from(player, who, &spots)? {
@@ -444,6 +456,72 @@ fn shrines(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -
         player.story.explore.shrine = None;
     }
     Ok(Some(Step::Acted(format!("{name}: walking to a waypoint"))))
+}
+
+/// What a level's ground seen, the party still comes to: its waypoints, and the levers, switches and buttons nobody owns.
+fn extras(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -> Result<Option<Step>, BridgeError> {
+    if let Some(step) = shrines(player, who, level, from, name)? {
+        return Ok(Some(step));
+    }
+    tinker(player, who, level, from, name)
+}
+
+/// Pulls the levers, flips the switches and presses the buttons of the level that nobody owns, one after another, each walked
+/// up to and used once: what a player who tries everything does, with what sets a trap or the story off left alone.
+fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -> Result<Option<Step>, BridgeError> {
+    if player.story.explore.tools.as_ref().is_none_or(|(of, _)| of != level) {
+        let Some(map) = player.travel.chart.maps.of(level) else { return Ok(None) };
+        let ids: Vec<String> = map
+            .objects
+            .iter()
+            .filter(|o| {
+                let n = o.name.to_lowercase();
+                PULLED.iter().any(|p| n.contains(p)) && !LEFT_ALONE.iter().any(|l| n.contains(l))
+            })
+            .map(|o| o.id())
+            .collect();
+        let mut found = Vec::new();
+        for id in ids {
+            let free = player
+                .bridge
+                .query("GetOwner", &[serde_json::json!(id), serde_json::Value::Null])?
+                .and_then(|a| a.get(1).and_then(serde_json::Value::as_str).map(|o| o.is_empty() || o.starts_with("NULL_")))
+                .unwrap_or(true);
+            if let (true, Some(at)) = (free, player.bridge.position(&id)?) {
+                found.push((id, at));
+            }
+        }
+        log_info!(
+            LOG,
+            "{name}: {} levers, switches and buttons to try on {level}: {}",
+            found.len(),
+            found.iter().map(|(id, _)| id.split('_').take(4).collect::<Vec<_>>().join("_")).collect::<Vec<_>>().join(", ")
+        );
+        player.story.explore.tools = Some((level.to_string(), found));
+    }
+    let Some((_, all)) = player.story.explore.tools.clone() else { return Ok(None) };
+    if let Some((id, since)) = player.story.explore.tool.clone() {
+        if since.elapsed() > TOOL_TIME {
+            log_info!(LOG, "{name}: no getting to {id} in {} s: left", TOOL_TIME.as_secs());
+            player.story.explore.stood_by.entry(level.to_string()).or_default().insert(id);
+            player.story.explore.tool = None;
+        }
+    }
+    let done = player.story.explore.stood_by.get(level).cloned().unwrap_or_default();
+    let next = all.iter().filter(|(id, _)| !done.contains(id)).min_by(|a, b| flat_distance(a.1, from).total_cmp(&flat_distance(b.1, from)));
+    let Some((id, at)) = next.cloned() else { return Ok(None) };
+    if player.story.explore.tool.as_ref().is_none_or(|(of, _)| *of != id) {
+        log_info!(LOG, "{name}: on to {id} ({:.0} m off), to try it", flat_distance(at, from));
+        player.story.explore.tool = Some((id.clone(), Instant::now()));
+    }
+    if !travel::walk_up(player, who, &id, 2.5, 5.0, name)? {
+        return Ok(Some(Step::Acted(format!("{name}: walking up to something to use"))));
+    }
+    log_info!(LOG, "{name}: {who} uses {id}");
+    player.bridge.use_item(who, &id, "bg3bot_tinker")?;
+    player.story.explore.stood_by.entry(level.to_string()).or_default().insert(id);
+    player.story.explore.tool = None;
+    Ok(Some(Step::Acted(format!("{name}: used something"))))
 }
 
 /// Where the tiles of `open` lie, in the log's words: the biggest areas (50 m squares, any floor) with the tiles each holds
