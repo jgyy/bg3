@@ -142,6 +142,9 @@ const DISC_DOWN: &str = "S_SHA_Disc_ControlStone_Nightsong_ec5dd167-4149-4bf0-a1
 const DISC_CALL: &str = "S_SHA_Disc_SummonStone_Entrance_c6487f7b-8dc3-42ac-8e63-b3534be96281";
 /// The stone at the shaft's foot that calls the disc down there: it tells the disc that it waits below.
 const DISC_CALL_BELOW: &str = "S_SHA_Disc_SummonStone_Nightsong_0a57dca7-ae54-496a-b124-4620c3f458d1";
+/// Done when the disc ride was given up: what lies at the shaft's foot (the Nightsong's door, the pool, the Nightsong) is out of
+/// the party's reach then, and no step there is tried (each trapped the party three times over).
+const NO_DISC: Done = Done::GivenUp("ride the disc down the Gauntlet's shaft");
 /// A height between the shaft's head and its foot.
 const SHAFT_MIDWAY: f64 = -40.0;
 /// A rat of the temple, by the door the party came in through.
@@ -513,7 +516,7 @@ pub(super) const LINE: &[Objective] = &[
     },
     plain("take the orthon's gem", "SCL_Main_A", Goal::Take(ORTHON_GEM), Done::Either(&Done::Held(ORTHON_GEM), &Done::Flag(NIGHTSONG_OPEN))),
     plain("ride the disc down the Gauntlet's shaft", "SCL_Main_A", Goal::Ride(DISC_DOWN, &[DISC_CALL, DISC_CALL_BELOW]), Done::Either(&Done::Below(SHAFT_MIDWAY), &Done::Flag(NIGHTSONG_OPEN))),
-    plain("open the Nightsong's door with three gems", "SCL_Main_A", Goal::Socket(LOWER_ALTAR, &UMBRAL_GEMS, 3), Done::Flag(NIGHTSONG_OPEN)),
+    plain("open the Nightsong's door with three gems", "SCL_Main_A", Goal::Socket(LOWER_ALTAR, &UMBRAL_GEMS, 3), Done::Either(&NO_DISC, &Done::Flag(NIGHTSONG_OPEN))),
     // Isobel, before the Shadowfell: she dies when the party enters it with her unsaved, and the inn's Harpers with
     // her, who would storm the towers beside the party. A party of level 5 that strikes twice a turn stands where
     // one of level 4 fell: it goes back for her now. Marcus comes down on her as her talk ends (or as the party
@@ -540,7 +543,7 @@ pub(super) const LINE: &[Objective] = &[
     plain("take the Spear of Night from the Silent Library", "SCL_Main_A", Goal::Take(NIGHT_SPEAR), HAS_SPEAR),
     // The pool lies behind the Nightsong's door at the shaft's foot: back from Isobel at the inn, the disc takes the
     // party down again.
-    plain("go back down to the Nightsong's door", "SCL_Main_A", Goal::Ride(DISC_DOWN, &[DISC_CALL, DISC_CALL_BELOW]), BACK_DOWN),
+    plain("go back down to the Nightsong's door", "SCL_Main_A", Goal::Ride(DISC_DOWN, &[DISC_CALL, DISC_CALL_BELOW]), Done::Either(&NO_DISC, &BACK_DOWN)),
     // Act2_SHA_NightsongPrison.txt: behind the door a pool leads into the Shadowfell, where the Nightsong is held.
     // Using it asks whether the party is gathered, then whether it is ready (there is no way back to what the
     // lands still held: the act's point of no return), and takes all of it there. Without the spear Shadowheart
@@ -549,7 +552,7 @@ pub(super) const LINE: &[Objective] = &[
         prefer: &["enter", "step into", "ready", "go on", "let's go", "go look", "back to the library"],
         avoid: &["not yet", "wait", "turn back", "leave", "forget", "don't care"],
         rested: true,
-        ..plain("step into the pool to the Shadowfell", "SCL_Main_A", Goal::Use(SHADOWFELL_POOL), Done::Either(&Done::Flag(IN_THE_SHADOWFELL), &Done::Flag(NIGHTSONG_FATE)))
+        ..plain("step into the pool to the Shadowfell", "SCL_Main_A", Goal::Use(SHADOWFELL_POOL), Done::Either(&NO_DISC, &Done::Either(&Done::Flag(IN_THE_SHADOWFELL), &Done::Flag(NIGHTSONG_FATE))))
     },
     // The necromancer Balthazar stands by her, come to take her to Moonrise for his master (who cannot die while
     // she is held): the party refuses him, and he raises his dead against it.
@@ -561,19 +564,22 @@ pub(super) const LINE: &[Objective] = &[
             "refuse the necromancer the Nightsong",
             "SCL_Main_A",
             Goal::Talk(NIGHTSONG),
-            Done::Either(&Done::Flag(NECROMANCER_BETRAYED), &Done::Either(&Done::Dead(NECROMANCER), &Done::Flag(NIGHTSONG_FATE))),
+            Done::Either(&NO_DISC, &Done::Either(&Done::Flag(NECROMANCER_BETRAYED), &Done::Either(&Done::Dead(NECROMANCER), &Done::Flag(NIGHTSONG_FATE)))),
         )
     },
     // (He is struck first, and kept from casting where his will fails him: the dead he raises fall with him no
     // sooner, but nothing in that fight strikes as he does.)
-    Objective { focus: &[NECROMANCER], ..plain("kill the necromancer", "SCL_Main_A", Goal::Attack(NECROMANCER), Done::Either(&Done::Dead(NECROMANCER), &Done::Flag(NIGHTSONG_FATE))) },
+    Objective {
+        focus: &[NECROMANCER],
+        ..plain("kill the necromancer", "SCL_Main_A", Goal::Attack(NECROMANCER), Done::Either(&NO_DISC, &Done::Either(&Done::Dead(NECROMANCER), &Done::Flag(NIGHTSONG_FATE))))
+    },
     // With him dead her fate is Shadowheart's to decide (she was sent to kill her): left to choose for herself,
     // told twice that the choice is hers, she spares her. Forbidding her turns on a hard check and may lose her.
     Objective {
         prefer: &["your choice", "trust you", "up to you", "your decision", "you decide", "free her", "release"],
         avoid: &["kill", "do it", "shar", "persuasion", "stop", "don't", "forbid"],
         undo: &[NIGHTSONG_KILLED],
-        ..plain("see the Nightsong freed", "SCL_Main_A", Goal::Talk(NIGHTSONG), Done::Flag(NIGHTSONG_FATE))
+        ..plain("see the Nightsong freed", "SCL_Main_A", Goal::Talk(NIGHTSONG), Done::Either(&NO_DISC, &Done::Flag(NIGHTSONG_FATE)))
     },
     plain("leave the Shadowfell", "SCL_Main_A", Goal::Use(SHADOWFELL_EXIT), Done::Unset(IN_THE_SHADOWFELL)),
     // Before the towers are stormed (there is no going back from the roof): all the lands still hold.
