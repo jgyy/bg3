@@ -828,6 +828,15 @@ pub fn walk_up(player: &mut Player, who: &str, target: &str, near: f64, far: f64
     Ok(!walks && d <= far && !behind_a_door(player, who, target)?)
 }
 
+/// How many looks in a row the one walking up to something may be no nearer it before no way is taken to lead there.
+const NO_WAY_LOOKS: u32 = 6;
+
+/// Whether the walk up of `who` to `target` has got no nearer for `NO_WAY_LOOKS` looks in a row: no way leads there.
+pub fn walk_up_stalled(player: &Player, who: &str, target: &str) -> bool {
+    let key = format!("{who}>{target}");
+    matches!(&player.travel.nearing, Some((k, _, looks)) if *k == key && *looks >= NO_WAY_LOOKS)
+}
+
 /// Whether a closed door stands between `who` and `target` (other than the target itself): the engine, told to use
 /// what lies behind one, walks its user through it.
 fn behind_a_door(player: &Player, who: &str, target: &str) -> Result<bool, BridgeError> {

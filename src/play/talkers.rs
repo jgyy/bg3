@@ -92,6 +92,14 @@ pub fn step(player: &mut Player, host: &str, everyone: bool) -> Result<Option<St
             return Ok(None);
         }
         if !story::travel::walk_up(player, host, &who, story::TALK_NEAR, story::TALK_RANGE, PURPOSE)? {
+            if story::travel::walk_up_stalled(player, host, &who) {
+                // (No way leads there: the host stood for the whole of WALK_TIME for a small spider across a ditch, and the
+                // standstill gave the exploration up.)
+                log_info!(LOG, "{who} is not to be got to (no way leads nearer): left for later");
+                player.story.talkers.spoken.insert(guid(&who).to_string(), Instant::now());
+                player.story.talkers.going = None;
+                return Ok(None);
+            }
             return Ok(Some(Step::Acted(format!("walking up to {who}, who has something to say"))));
         }
         log_info!(LOG, "talking to {who}, who has something to say");
