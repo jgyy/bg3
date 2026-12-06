@@ -155,14 +155,14 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
             let holder = player.bridge.query("GetInventoryOwner", &[serde_json::json!(item), serde_json::Value::Null])?.and_then(|a| a.get(1).and_then(serde_json::Value::as_str).map(str::to_string));
             let holder = holder.filter(|h| !h.is_empty() && !h.starts_with("NULL_"));
             match holder {
-                Some(holder) if player.bridge.in_party(&holder)? => return Ok(Step::Waited(format!("{}: the party has it", o.name))),
+                Some(holder) if player.bridge.in_party(&holder)? => return Ok(waiting_for_it(player, o, "the party has it")),
                 Some(holder) if !travel::walk_up(player, who, &holder, USE_NEAR, TAKE_RANGE, o.name)? => {}
                 Some(holder) => {
                     log_info!(LOG, "{}: {who} takes {item} out of {holder}", o.name);
                     player.bridge.call("ToInventory", &[serde_json::json!(item), serde_json::json!(who), serde_json::json!(1), serde_json::json!(1), serde_json::json!(1)])?;
                 }
                 // (What is not there to see is not there to take: a prize the story has yet to bring forth.)
-                None if !player.bridge.is("IsOnStage", item)? => return Ok(Step::Waited(format!("{}: {item} is not there yet", o.name))),
+                None if !player.bridge.is("IsOnStage", item)? => return Ok(waiting_for_it(player, o, "it is not there")),
                 None if !travel::walk_up(player, who, item, USE_NEAR, TAKE_RANGE, o.name)? => {}
                 None => {
                     log_info!(LOG, "{}: {who} picks up {item}", o.name);
@@ -271,3 +271,18 @@ fn ward(player: &mut Player, o: &Objective) -> Result<Option<Step>, BridgeError>
     }
     Ok(None)
 }
+/// How long a take waits on what it cannot have (it is held by the party already, or is not there to be had) before it
+/// is given up: nothing the bot does brings it about, and the story's own has long been done (the pixie's lantern, freed
+/// and gone, stood a party in the cursed lands waiting two minutes at a time).
+const TAKE_PATIENCE: Duration = Duration::from_secs(30);
+
+/// The step while the item to take cannot be had: a wait, and once it has lasted [`TAKE_PATIENCE`], the objective given up.
+fn waiting_for_it(player: &mut Player, o: &Objective, why: &str) -> Step {
+    if player.story.current.is_some_and(|(name, since)| name == o.name && since.elapsed() > TAKE_PATIENCE) {
+        log_info!(LOG, "{}: {why}, and nothing the party does changes that: given up", o.name);
+        player.story.give_up(o.name);
+        return Step::Acted(format!("gave up on {}", o.name));
+    }
+    Step::Waited(format!("{}: {why}", o.name))
+}
+
