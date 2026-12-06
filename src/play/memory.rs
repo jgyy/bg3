@@ -59,6 +59,10 @@ pub struct Memory {
     /// where the game refused a jump outright (bars or a rail the map took for a gap: none is planned about it for hours)
     #[serde(default)]
     pub refused_jumps: Vec<[f64; 3]>,
+    /// the climbs and gaps without an item the party was ordered over again and again to no avail (no way is planned over them
+    /// for hours), by the place they lead to
+    #[serde(default)]
+    pub tired_climbs: Vec<String>,
 }
 
 impl Memory {

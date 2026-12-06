@@ -255,6 +255,7 @@ impl Player {
             player.story.explore.stood_by = kept.shrines.clone();
             player.story.explore.restore(&kept.failed);
             player.travel.chart.restore_jumps(&kept.failed_jumps, &kept.refused_jumps);
+            player.travel.chart.tired.extend(kept.tired_climbs.iter().map(|key| (key.clone(), std::time::Instant::now())));
             player.story.loot.books.read = kept.read.clone();
             player.story.hunt.too_strong = kept.too_strong.clone();
             player.story.hunt.fell_at = kept.fell_at.clone();
@@ -426,6 +427,7 @@ impl Player {
             failed: self.story.explore.failures(),
             failed_jumps,
             refused_jumps,
+            tired_climbs: self.travel.chart.tired.keys().cloned().collect(),
             shrines: self.story.explore.stood_by.clone(),
         };
         if now != *kept {
