@@ -8,34 +8,34 @@
 //! It makes no decisions. It lets the bot (the Rust program in `../src`) see the game and act in it, through a small
 //! HTTP server on `127.0.0.1` (port 15541 unless `BG3BOT_PORT` says otherwise):
 //!
-//! - [`osiris`]: the game's story engine. The game links `libOsiris.so` dynamically, so the bridge defines a few of
+//! - `osiris`: the game's story engine. The game links `libOsiris.so` dynamically, so the bridge defines a few of
 //!   its exported functions itself (the dynamic linker binds the game to the first definition, which is ours) and
 //!   passes each call on: it learns the engine's built-in calls and queries from `COsiris::GetFunctionMappings`, sees
 //!   every event the engine sends the story (`COsiris::Event`), and calls the built-ins the way the story does.
-//! - [`sdl`]: the window and input. The game reads input through `libSDL2.so`; the bridge adds the bot's key presses
+//! - `sdl`: the window and input. The game reads input through `libSDL2.so`; the bridge adds the bot's key presses
 //!   and mouse clicks to the events the game polls, and keeps the game believing it has the focus.
-//! - [`ui`]: the game's menus and windows, drawn with Noesis (linked into the game, its symbols readable through
-//!   [`elf`]): the bridge reads every view's visual tree and clicks, picks, slides and types the way the UI's own
+//! - `ui`: the game's menus and windows, drawn with Noesis (linked into the game, its symbols readable through
+//!   `elf`): the bridge reads every view's visual tree and clicks, picks, slides and types the way the UI's own
 //!   controls do.
-//! - [`climbs`]: a ladder used for the bot is climbed once, not over and over.
-//! - [`server`]: the HTTP server; [`jobs`] hands each request to the thread that may run it (the story's thread for
+//! - `climbs`: a ladder used for the bot is climbed once, not over and over.
+//! - `server`: the HTTP server; `jobs` hands each request to the thread that may run it (the story's thread for
 //!   Osiris, the main thread for input, the UI's thread for the UI) and waits for its answer.
-//! - [`speed`]: the game's clock, which can run faster than real time; [`waits`] keeps the game's waits until a time
+//! - `speed`: the game's clock, which can run faster than real time; `waits` keeps the game's waits until a time
 //!   right when it does.
 //!
 //! Nothing runs until the game process itself calls into one of these functions, so the library is inert in the
 //! helper processes the game starts (which inherit `LD_PRELOAD`).
 
-pub mod climbs;
-pub mod elf;
-pub mod jobs;
-pub mod log;
-pub mod osiris;
-pub mod sdl;
-pub mod server;
-pub mod speed;
-pub mod ui;
-pub mod waits;
+pub(crate) mod climbs;
+pub(crate) mod elf;
+pub(crate) mod jobs;
+pub(crate) mod log;
+pub(crate) mod osiris;
+pub(crate) mod sdl;
+pub(crate) mod server;
+pub(crate) mod speed;
+pub(crate) mod ui;
+pub(crate) mod waits;
 
 use std::sync::Once;
 

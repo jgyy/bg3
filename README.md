@@ -313,8 +313,7 @@ selected one stands is selected for as long as it walks, and the host again once
 
 **How fast the bot thinks.** Each question to the game waits for the story's next tick (the bridge asks for one every
 10 ms of game time, so a request costs 20-40 ms), whatever the number of questions in the request; so a step asks as
-little as it can, in as few requests as it can (what a step asked the last time is asked ahead in one request, a
-fight's stretches all at once, the party's spread in one), and the loop pauses 30 ms between steps. A fight runs at the
+little as it can, in as few requests as it can (the party's spread is asked in one), and the loop pauses 30 ms between steps. A fight runs at the
 speed asked for while the others take their turns, and while the party's own blows and spells play out, where nobody
 of it walks.
 
