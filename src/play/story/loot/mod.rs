@@ -96,14 +96,12 @@ const STALLED: Duration = Duration::from_secs(20);
 const CACHE_PATIENCE: Duration = Duration::from_secs(90);
 
 /// The chests the game puts a jailed party's belongings in (the story's `DB_PrisonChest`).
-const PRISON_CHESTS: [&str; 6] = [
+const PRISON_CHESTS: [&str; 5] = [
     "S_GOB_PlayerEquipmentChest_91b6994f-5f5f-4ed4-8ac8-f13b74fee987",
     "S_DEN_Prison_PlayerEquipmentChest_50cf38b5-d706-49bf-ba6f-8a9e9b0bedb3",
     "S_HAV_Prison_PlayerEquipmentChest_3b8f965f-b320-4575-88cc-9bde9ff86fb0",
     "S_LOW_Prison_PrisonChest_b3021c84-2d3b-438c-9b9e-9c6edba04ed3",
     "S_WYR_WyrmRockPrison_PlayerEquipmentChest_cf25f5dd-90fa-4770-ab2a-f47c56b53878",
-    // (Moonrise's: a party that trespassed there and was jailed lost its gold, its camp supplies and the pixie's bell with it.)
-    "S_MOO_PrisonChest_3c6a641f-169e-453c-b4ee-234ca670abcc",
 ];
 /// How often the game is asked whether a prison's chest holds the party's belongings.
 const BELONGINGS_EVERY: Duration = Duration::from_secs(20);

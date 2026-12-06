@@ -52,9 +52,14 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
         player.travel.chart.fixtures.locked = Some((Instant::now(), locked));
     }
     let fixtures = &player.travel.chart.fixtures;
-    let shut = |l: &Link| fixtures.locked.as_ref().is_some_and(|(_, locked)| locked.contains(&l.item)) || fixtures.nowhere.contains(&l.item);
+    // (A link that sets the party down in a fortress the party is to keep out of: Oliver's portal in Reithwin leads into
+    // Moonrise's dungeon, where a walk for the belongings once led the party to its death within a minute.)
+    let shut = |l: &Link| fixtures.locked.as_ref().is_some_and(|(_, locked)| locked.contains(&l.item)) || fixtures.nowhere.contains(&l.item) || KEPT_OUT.iter().any(|k| l.item.contains(k));
     Ok(fixtures.links.iter().filter(|l| !shut(l)).cloned().collect())
 }
+
+/// Links never taken (by their name): they lead into ground the party keeps out of.
+const KEPT_OUT: [&str; 1] = ["S_SCL_OliverPortal"];
 
 /// Whether `door` (one that leads elsewhere), used by `who` a while ago, left it where it was: it leads nowhere for
 /// the party, and is taken no more.
