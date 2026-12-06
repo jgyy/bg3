@@ -113,6 +113,8 @@ pub struct Trade {
     place: Option<String>,
     /// the traders found on a level (its name), where each stands, and when they were looked for
     known: Option<Known>,
+    /// when the log last said that no trader sells camp supplies
+    nothing_said: Option<Instant>,
     /// whether each trader asked of its wares sells camp supplies, and when it was asked
     verdicts: BTreeMap<String, (Instant, bool)>,
     /// the camp supplies in the party's packs, and when they were counted
@@ -301,13 +303,19 @@ fn pick(player: &mut Player, host: &str, level: &str) -> Result<Option<Picked>, 
     let Some(here) = player.bridge.position(host)? else { return Ok(None) };
     let mut near = found(player, host, level)?;
     near.sort_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here)));
+    let mut asked = 0;
     for (trader, at) in near {
         if story::explore::off_limits(player, level, at) || player.trade.verdicts.get(&trader).is_some_and(|(t, yes)| !*yes && t.elapsed() < AGAIN) {
             continue;
         }
+        asked += 1;
         if sells(player, &trader)? {
             return Ok(Some(Picked { trader, place: None, at }));
         }
+    }
+    if player.trade.nothing_said.is_none_or(|t| t.elapsed() >= Duration::from_secs(300)) {
+        player.trade.nothing_said = Some(Instant::now());
+        log_info!(LOG, "no trader of {level} sells camp supplies now ({asked} asked of their wares)");
     }
     Ok(None)
 }
