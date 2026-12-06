@@ -151,8 +151,6 @@ pub struct Bridge {
     ahead: Ahead,
     /// what was asked of the game since last told (see [`Bridge::take_tally`])
     tally: Tally,
-    /// what each stretch of the bot asked, to be asked ahead the next time (see [`Bridge::rehearse`])
-    scripts: Scripts,
     /// what the packs held when last listed (see [`Bridge::inventory`])
     packs: Packs,
 }
@@ -163,38 +161,13 @@ type Packs = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, (
 /// How long a pack's listing holds while the bot does nothing that may change it.
 const PACK_AGE: Duration = Duration::from_secs(5);
 
-/// A query asked: its name and arguments.
-type Asked = (String, Vec<Value>);
-
-/// The queries each stretch of the bot asked the last time it ran, and what the stretch running now is asking.
-#[derive(Debug, Default)]
-struct Script {
-    /// the stretch running now, if any, and its queries so far
-    now: Option<(String, Vec<Asked>)>,
-    /// the queries each stretch asked the last time it ran
-    last: std::collections::HashMap<String, Vec<Asked>>,
-}
-
-/// The scripts shared by the bridge's clones.
-type Scripts = std::sync::Arc<std::sync::Mutex<Script>>;
-
-/// The most queries a stretch's script keeps (and so asks ahead).
-const SCRIPT_MOST: usize = 400;
-
 /// How often each thing was asked of the game: a query or call by its name, a batch, a screen read.
 type Tally = std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, u32>>>;
 
 impl Bridge {
     /// The bridge on `127.0.0.1:port`.
     pub fn new(port: u16) -> Self {
-        Bridge {
-            addr: SocketAddr::from(([127, 0, 0, 1], port)),
-            timeout: Duration::from_secs(15),
-            ahead: Ahead::default(),
-            tally: Tally::default(),
-            scripts: Scripts::default(),
-            packs: Packs::default(),
-        }
+        Bridge { addr: SocketAddr::from(([127, 0, 0, 1], port)), timeout: Duration::from_secs(15), ahead: Ahead::default(), tally: Tally::default(), packs: Packs::default() }
     }
 
     /// Notes that `what` was asked of the game.
@@ -334,55 +307,6 @@ impl Bridge {
         Ok(())
     }
 
-    /// Begins the stretch of the bot called `stretch` (the one running before is done with): what it asked the last
-    /// time it ran is asked ahead in one request, and what it asks now is noted for the next. Each query asked alone
-    /// waits for a pass of the story's thread (a tenth of a second of the game's time), many together for one.
-    pub fn rehearse(&self, stretch: &str) -> Result<(), BridgeError> {
-        let script = match self.scripts.lock() {
-            Ok(mut s) => {
-                if let Some((name, asked)) = s.now.take() {
-                    s.last.insert(name, asked);
-                }
-                s.now = Some((stretch.to_string(), Vec::new()));
-                s.last.get(stretch).cloned().unwrap_or_default()
-            }
-            Err(_) => return Ok(()),
-        };
-        // (What a request ahead for several stretches at once brought is not asked again.)
-        let asks: Vec<(&str, Vec<Value>)> = script.iter().filter(|(name, args)| !self.fresh(name, args)).map(|(name, args)| (name.as_str(), args.clone())).collect();
-        self.ask_ahead(&asks)
-    }
-
-    /// [`Bridge::rehearse`]'s asking ahead for several stretches at once, in one request (the stretches then run one
-    /// after another in a step, each asking what it asked the last time: every one of them a wait for the story's
-    /// thread otherwise).
-    pub fn rehearse_ahead(&self, stretches: &[String]) -> Result<(), BridgeError> {
-        let script: Vec<(String, Vec<Value>)> = match self.scripts.lock() {
-            Ok(s) => stretches.iter().filter_map(|st| s.last.get(st)).flatten().cloned().collect(),
-            Err(_) => return Ok(()),
-        };
-        let mut seen = std::collections::HashSet::new();
-        let asks: Vec<(&str, Vec<Value>)> =
-            script.iter().filter(|(name, args)| seen.insert(Self::ahead_key(name, args)) && !self.fresh(name, args)).map(|(name, args)| (name.as_str(), args.clone())).collect();
-        self.ask_ahead(&asks)
-    }
-
-    /// Whether `name` with `args` was asked ahead a moment ago (its answer is kept).
-    fn fresh(&self, name: &str, args: &[Value]) -> bool {
-        self.ahead.lock().is_ok_and(|ahead| ahead.get(&Self::ahead_key(name, args)).is_some_and(|(at, _)| at.elapsed() < AHEAD))
-    }
-
-    /// Notes a query of the stretch running now.
-    fn note(&self, name: &str, args: &[Value]) {
-        if let Ok(mut s) = self.scripts.lock() {
-            if let Some((_, asked)) = &mut s.now {
-                if asked.len() < SCRIPT_MOST && !asked.iter().any(|(n, a)| n == name && a.as_slice() == args) {
-                    asked.push((name.to_string(), args.to_vec()));
-                }
-            }
-        }
-    }
-
     /// Runs the built-in call `name`; whether the engine accepted it.
     pub fn call(&self, name: &str, args: &[Value]) -> Result<bool, BridgeError> {
         if ORDERS.contains(&name) {
@@ -404,7 +328,6 @@ impl Bridge {
     /// Runs the built-in query `name` (a null for each out-parameter); every parameter's value after it, or None when
     /// the query failed (the engine's "no").
     pub fn query(&self, name: &str, args: &[Value]) -> Result<Option<Vec<Value>>, BridgeError> {
-        self.note(name, args);
         if let Ok(ahead) = self.ahead.lock() {
             if let Some((at, answer)) = ahead.get(&Self::ahead_key(name, args)) {
                 if at.elapsed() < AHEAD {

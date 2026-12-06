@@ -693,10 +693,6 @@ fn stalled(player: &mut Player) -> bool {
 /// Plays the party's running turns; None when no party member's turn runs (the enemies play theirs).
 pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, BridgeError> {
     player.combat.enemies_move = false;
-    // (Every stretch of this step asks ahead in one request: the fight's and each member's.)
-    let stretches: Vec<String> = std::iter::once("fight".to_string()).chain(player.state.turns.iter().map(|who| format!("fight:{who}"))).collect();
-    player.bridge.rehearse_ahead(&stretches)?;
-    player.bridge.rehearse("fight")?;
     player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
     if player.combat.gathered.is_none_or(|t| t.elapsed() >= GATHER_EVERY) {
         player.combat.gathered = Some(Instant::now());
@@ -761,7 +757,6 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             continue;
         }
         any = true;
-        player.bridge.rehearse(&format!("fight:{who}"))?;
         if let Some(step) = act_for(player, who)? {
             if did.as_ref().is_none_or(|d| matches!(d, Step::Waited(_))) {
                 did = Some(step);

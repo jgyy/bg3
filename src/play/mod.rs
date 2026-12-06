@@ -615,7 +615,6 @@ impl Player {
     /// Decides and does one thing.
     fn decide(&mut self) -> Result<Step, BridgeError> {
         self.bridge.new_step();
-        self.bridge.rehearse("decide")?;
         self.read_events()?;
         self.combat.rested(self.state.short_rests, self.state.long_rests);
         self.remember();

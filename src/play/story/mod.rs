@@ -475,7 +475,6 @@ fn unseen(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>, Br
 
 /// Does the next thing the story needs.
 pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
-    player.bridge.rehearse("objective")?;
     if travel::riding(player) {
         // A platform carries the party: nobody is ordered anywhere meanwhile (a walk ordered off a moving floor is
         // one the engine has no path for, and it would put the walker there at once).
@@ -506,7 +505,6 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         }
         return Ok(upkeep::step(player, screen, &host)?.unwrap_or_else(|| Step::Waited("in camp".into())));
     }
-    player.bridge.rehearse("story")?;
     if player.story.current.is_none_or(|(n, _)| n != o.name) {
         let before = player.story.current.replace((o.name, Instant::now()));
         // (Kept when the one before is done; not when it was only left, a hunt with no prey: nothing is won then,
@@ -627,7 +625,6 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     };
     player.story.seen_to = Some(Instant::now());
     let began = Instant::now();
-    player.bridge.rehearse("see to")?;
     ask_ahead(player, &host)?;
     if let Some(step) = waypoint::step(player, screen)? {
         return Ok(step);
