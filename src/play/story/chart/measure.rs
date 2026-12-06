@@ -47,21 +47,23 @@ pub fn short_of(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Op
 /// drop that matters: the way back is searched for all the same).
 const DROP: f64 = 1.5;
 
-/// The first drop on a way from `from`: where it is jumped from and where it lands.
+/// The first drop or passage on a way from `from` that is easily one way: where it is jumped or used from and where it comes
+/// out (a drop down, or a door or teleport ladder that sets its user down elsewhere).
 fn first_drop(from: Pos, legs: &[Leg]) -> Option<(Pos, Pos)> {
     let mut before = from;
     for leg in legs {
         match leg {
             Leg::Jump(landing) if before[1] - landing[1] > DROP => return Some((before, *landing)),
+            Leg::Use(_, far) if flat_distance(before, *far) > LEAP => return Some((before, *far)),
             Leg::Walk(p) | Leg::Use(_, p) | Leg::Jump(p) => before = *p,
         }
     }
     None
 }
 
-/// Whether the walk from `from` to `to` can be walked back: false where it drops down (a jump down no walk, ladder or
-/// jump up leads back from, as the map and the jumps banned stand now) into ground that holds no way back to where it
-/// was jumped from, a pit the walker would stand in for good (the explorer once dropped 3 m into one, 160 m² of ground,
+/// Whether the walk from `from` to `to` can be walked back: false where it drops down or through a door that leads elsewhere
+/// (a jump down or a door no walk, ladder or jump up leads back from, as the map and the jumps banned stand now) into ground
+/// that holds no way back to where it was jumped or used from, a pit the walker would stand in for good (the explorer once dropped 3 m into one, 160 m² of ground,
 /// for a tile at its foot). A player does not jump into a hole he cannot climb out of. None when the level has no map or
 /// no way leads to `to` at all.
 pub fn comes_back(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Option<bool>, BridgeError> {
@@ -121,6 +123,9 @@ mod tests {
         let legs = [Leg::Walk([3.0, 5.0, 0.0]), Leg::Jump([6.0, 4.9, 0.0]), Leg::Walk([8.0, 4.9, 0.0]), Leg::Jump([11.0, 1.5, 0.0]), Leg::Walk([14.0, 1.5, 0.0])];
         assert_eq!(first_drop([0.0, 5.0, 0.0], &legs), Some(([8.0, 4.9, 0.0], [11.0, 1.5, 0.0])), "a jump across a gap is no drop, the one down 3.4 m is");
         assert_eq!(first_drop([0.0, 5.0, 0.0], &legs[..3]), None);
+        let door = [Leg::Walk([3.0, 5.0, 0.0]), Leg::Use("door".into(), [300.0, 5.0, 40.0]), Leg::Walk([303.0, 5.0, 40.0])];
+        assert_eq!(first_drop([0.0, 5.0, 0.0], &door), Some(([3.0, 5.0, 0.0], [300.0, 5.0, 40.0])), "a door that sets its user down elsewhere is one way");
+        assert_eq!(first_drop([0.0, 5.0, 0.0], &[Leg::Walk([3.0, 5.0, 0.0]), Leg::Use("ladder".into(), [3.0, 9.0, 1.0])]), None, "a ladder up is no passage");
         assert_eq!(first_drop([0.0, 5.0, 0.0], &[]), None);
     }
 

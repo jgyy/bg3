@@ -492,7 +492,10 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
 /// caves below for something a few steps off).
 fn near_enough(player: &mut Player, host: &str, thing: &str) -> Result<bool, BridgeError> {
     let (Some(from), Some(to)) = (player.bridge.position(host)?, player.bridge.position(thing)?) else { return Ok(false) };
-    Ok(super::chart::walk_length(player, host, from, to)?.is_some_and(|walk| walk <= 2.0 * crate::bridge::osi::flat_distance(from, to) + DETOUR))
+    let short = super::chart::walk_length(player, host, from, to)?.is_some_and(|walk| walk <= 2.0 * crate::bridge::osi::flat_distance(from, to) + DETOUR);
+    // (And one the party can walk back: a teleport ladder into the druids' inner grove was taken for a backpack, and the party stood in
+    // a pocket there.)
+    Ok(short && super::chart::comes_back(player, host, from, to)? != Some(false))
 }
 
 /// The nearest container not yet emptied within `reach` metres of the host, on its floor (or floors near it, for a
