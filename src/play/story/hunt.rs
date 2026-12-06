@@ -233,7 +233,7 @@ fn together(a: Pos, b: Pos) -> bool {
     flat_distance(a, b) < GROUP && (a[1] - b[1]).abs() < GROUP_HEIGHT
 }
 
-/// [`beatable`], with `bold` times the usual share of the party's hit points at stake.
+/// `beatable`, with `bold` times the usual share of the party's hit points at stake.
 fn beatable_staking(party: (i64, i64), foes: &[(i64, i64)], bold: f64) -> bool {
     let (levels, hp) = (party.0.max(1) as f64, party.1.max(1) as f64);
     let rounds = foes.iter().map(|&(_, hp)| (hp as f64).max(LEAST_BLOW)).sum::<f64>() / (STRIKES * levels);
