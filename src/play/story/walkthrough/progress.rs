@@ -4,10 +4,10 @@ use std::time::{Duration, Instant};
 
 use super::{act2, Done, Objective, MAIN_LINE};
 use crate::bridge::BridgeError;
-use crate::log_info;
 use crate::logging::Logger;
 use crate::play::story::{host, NULL_GUID};
 use crate::play::Player;
+use crate::{log_debug, log_info};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.story");
@@ -103,6 +103,13 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
     for (i, o) in MAIN_LINE.iter().enumerate().filter(|(_, o)| o.level == level) {
         let past = o.passage && player.story.furthest.get(o.level).is_some_and(|&reached| reached > i);
         if !past && !player.story.given_up.contains_key(o.name) && !done(player, &host, &level, o)? {
+            // (A gate: nothing from here on is taken up before what it needs holds.)
+            if let Some(need) = o.needs {
+                if !holds(player, &host, &level, need)? {
+                    log_debug!(LOG, "{}: not before what it needs holds: the line stops here", o.name);
+                    break;
+                }
+            }
             // (The journey back to the first act's lands is made: what is left of them is not walked again on the way
             // back, the walkthrough of the pass is not played over; the party goes back by the map.)
             if let Some(back) = way_back(player, &level, o) {

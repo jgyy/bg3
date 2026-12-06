@@ -135,6 +135,9 @@ pub struct Objective {
     /// global story flags that tell the objective went wrong beyond mending (a roll failed and turned a talk into a
     /// fight the party cannot win): the last save is loaded, as a player loads one
     pub undo: &'static [&'static str],
+    /// what must hold before this objective, and everything after it in its level, is taken up (a gate: while it does not,
+    /// the line stops here, and what was given up is tried again)
+    pub needs: Option<&'static Done>,
     /// whether the game is left unsaved when this objective begins (it carries on what the one before began, and
     /// what goes wrong in it is taken back to before both)
     pub unsaved: bool,
@@ -186,6 +189,7 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
         casts: &[],
         rested: false,
         undo: &[],
+        needs: None,
         unsaved: false,
         alone: false,
         apart: false,

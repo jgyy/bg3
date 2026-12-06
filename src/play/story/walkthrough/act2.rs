@@ -147,6 +147,8 @@ const DISC_CALL_BELOW: &str = "S_SHA_Disc_SummonStone_Nightsong_0a57dca7-ae54-49
 const NO_DISC: Done = Done::GivenUp("ride the disc down the Gauntlet's shaft");
 /// Done when the library's marked book was given up (no way led to it): the steps after it need it, or the room it opens.
 const NO_LIBRARY: Done = Done::GivenUp("take the library's marked book");
+/// The Nightsong's fate decided (freed, or killed): the towers' storm may begin.
+const NIGHTSONG_SETTLED: Done = Done::Flag(NIGHTSONG_FATE);
 /// A height between the shaft's head and its foot.
 const SHAFT_MIDWAY: f64 = -40.0;
 /// A rat of the temple, by the door the party came in through.
@@ -596,6 +598,9 @@ pub(super) const LINE: &[Objective] = &[
     Objective {
         prefer: &["join", "with us", "together", "fight beside", "ready", "let's go"],
         rested: true,
+        // (Not before the Nightsong's fate is settled: with her held, the towers' master cannot die, the Harpers do not storm
+        // the gate, and a party at its guarded gate is taken to the prison pocket from which only a deadly portal leads.)
+        needs: Some(&NIGHTSONG_SETTLED),
         ..plain("storm Moonrise Towers up to the door of its roof", "SCL_Main_A", Goal::Use(ROOF_DOOR), Done::Either(&Done::Flag(ROOF_FIGHT_BEGUN), &KETHERIC_GONE_BELOW))
     },
     // Act2_MOO_Assault_BossFight.txt: on the roof Ketheric fights with the Nightsong at the party's side until he
