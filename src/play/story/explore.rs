@@ -57,9 +57,9 @@ const AWAY: Duration = Duration::from_secs(10);
 /// get to quickly: left for a later pass, when it is stronger).
 const COUNTED: Duration = Duration::from_secs(60);
 /// The stretch of exploring the new tiles are counted over.
-const STRETCH: Duration = Duration::from_secs(15 * 60);
+const STRETCH: Duration = Duration::from_secs(10 * 60);
 /// The fewest new tiles a stretch must bring.
-const LEAST_GAIN: usize = 30;
+const LEAST_GAIN: usize = 20;
 /// How near a tile that no walk got to the tiles are that are left with it for the pass, in metres, and how far apart in
 /// height they may stand.
 const NEIGHBOURS: f64 = 50.0;
@@ -811,11 +811,11 @@ mod tests {
     fn a_pass_that_brings_little_new_ground_is_left() {
         let mut explorer = Explorer::default();
         let minute = Duration::from_secs(60);
-        assert!((0..14).all(|m| !explorer.barren(minute, 100 + 2 * m)), "no verdict before a stretch is out");
-        assert!(!explorer.barren(minute, 140), "forty tiles in a quarter of an hour: on");
+        assert!((0..10).all(|m| !explorer.barren(minute, 100 + 2 * m)), "no verdict before a stretch is out");
+        assert!(!explorer.barren(minute, 120), "twenty tiles in ten minutes: on");
         let mut explorer = Explorer::default();
-        assert!((0..15).all(|m| !explorer.barren(minute, 400 + m / 4)));
-        assert!((0..3).any(|m| explorer.barren(minute, 404 + m / 4)), "a handful in a quarter of an hour: left");
+        assert!((0..10).all(|m| !explorer.barren(minute, 400 + m / 4)));
+        assert!((0..3).any(|m| explorer.barren(minute, 402 + m / 4)), "a handful in ten minutes: left");
     }
 
     #[test]
