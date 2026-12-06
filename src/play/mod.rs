@@ -14,6 +14,7 @@ pub mod pack;
 pub mod party;
 pub mod state;
 pub mod story;
+pub mod talkers;
 pub mod trade;
 
 use std::time::{Duration, Instant};
@@ -89,6 +90,8 @@ pub struct Player {
     pub story: story::Story,
     /// the combat player
     pub combat: combat::Combat,
+    /// the camera, kept on whoever of the party walks
+    pub(crate) camera: crate::bridge::camera::Camera,
     /// the last screen act done, and when (the same click is not repeated while the screen catches up)
     last_act: Option<(Act, Instant)>,
     /// chores done once (the tutorials turned off)
@@ -108,6 +111,10 @@ pub struct Player {
     pub asked: Option<Instant>,
     /// whether a fight was running at the last step (a fight won is saved)
     fighting: bool,
+    /// where the host stood, and at what level, as the fight running began
+    fight_began: Option<([f64; 3], i64)>,
+    /// when the fight running began
+    fighting_since: Option<Instant>,
     /// how many stories (games loaded) the state had seen at the last step
     stories_seen: i64,
     /// whether the bot has looked at the game's stories yet (what runs at its first look was not loaded by it)
@@ -181,6 +188,7 @@ impl Player {
             last_skip: None,
             story: story::Story::default(),
             combat: combat::Combat::default(),
+            camera: Default::default(),
             last_act: None,
             state_dir: state_dir.clone(),
             chores: chores::Chores::new(state_dir),
@@ -191,6 +199,8 @@ impl Player {
             last_fall: None,
             asked: None,
             fighting: false,
+            fight_began: None,
+            fighting_since: None,
             stories_seen: 0,
             looked: false,
             reload: false,
@@ -222,7 +232,12 @@ impl Player {
             player.saved_ledger = kept.saved_spent.clone();
             player.story.restore_given_up(&kept.given_up);
             player.travel.chasms = kept.chasms.clone();
+            player.story.waypoints.places = kept.waypoints.clone();
+            player.travel.walls = kept.walls.clone();
+            player.story.explore.seen = kept.explored.clone();
+            player.story.loot.books.read = kept.read.clone();
             player.story.hunt.too_strong = kept.too_strong.clone();
+            player.story.hunt.fell_at = kept.fell_at.clone();
             player.combat.ledger = kept.spent.clone();
         }
         player.memory = memory;
@@ -317,6 +332,28 @@ impl Player {
         Ok(false)
     }
 
+    /// Keeps the camera on whoever of the party walks (not while a turn is being ended: that goes by who is
+    /// selected, nor in a conversation).
+    fn watch_with_camera(&mut self) -> Result<(), BridgeError> {
+        if self.state.level.is_none() || self.state.in_dialog() || self.combat.ending_turn() {
+            return Ok(());
+        }
+        let party = story::party(self)?;
+        let fight = self.state.in_combat();
+        self.camera.follow(&self.bridge, &party, fight)
+    }
+
+    /// Whether the game is being played: a level loaded and its HUD up, no scene or conversation (what the frame
+    /// rate is measured by).
+    pub(crate) fn playing(&self) -> bool {
+        self.state.level.is_some() && !self.cutscene && !self.state.in_dialog() && self.no_hud_since.is_none()
+    }
+
+    /// The save asked for last was given its time to be written: a game started again from now on comes back at it.
+    pub fn save_written(&mut self) {
+        self.saved_before = None;
+    }
+
     /// Saves the game (quicksave): the newest save is a good one again.
     pub fn save(&mut self) -> Result<(), BridgeError> {
         if let Some(host) = self.story.host().map(str::to_string) {
@@ -357,13 +394,29 @@ impl Player {
         let now = memory::Memory {
             chasms: self.travel.chasms.clone(),
             too_strong: self.story.hunt.too_strong.clone(),
+            fell_at: self.story.hunt.fell_at.clone(),
             spent: self.combat.ledger.clone(),
             saved_spent: self.saved_ledger.clone(),
             given_up: self.story.given_up(),
+            waypoints: self.story.waypoints.places.clone(),
+            walls: self.travel.walls.clone(),
+            explored: self.story.explore.seen.clone(),
+            read: self.story.loot.books.read.clone(),
         };
         if now != *kept {
             now.save(path);
             *kept = now;
+        }
+    }
+
+    /// Asks the game which level it plays when the events do not say (a level started longer ago than the bridge keeps
+    /// events, before the bot was started): the waypoints of a region and what is kept by level go by it.
+    fn know_the_level(&mut self) {
+        if self.state.level.is_some() {
+            return;
+        }
+        if let Some(host) = self.bridge.host_character().ok().flatten() {
+            self.state.level = self.bridge.region(&host).ok().flatten().filter(|l| !l.is_empty());
         }
     }
 
@@ -392,6 +445,7 @@ impl Player {
             }
             self.state.apply_all(&page.events);
             if n < 5000 {
+                self.know_the_level();
                 return Ok(());
             }
         }
@@ -511,6 +565,8 @@ impl Player {
 
     /// Decides and does one thing.
     fn decide(&mut self) -> Result<Step, BridgeError> {
+        self.bridge.new_step();
+        self.bridge.rehearse("decide")?;
         self.read_events()?;
         self.combat.rested(self.state.short_rests, self.state.long_rests);
         self.remember();
@@ -545,6 +601,11 @@ impl Player {
             self.falls += 1;
             self.last_fall = Some(Instant::now());
             self.story.hunt.fell();
+            // (Where it fell is kept clear of until it is stronger: noted as the fight began, since the story is not
+            // to be asked once it is over.)
+            if let Some((at, level)) = self.fight_began.take() {
+                self.story.hunt.fell_at(at, level);
+            }
             // Whoever the party fought is too strong for it: kept clear of from now on.
             for foe in std::mem::take(&mut self.combat.foes) {
                 self.story.hunt.too_strong.insert(foe);
@@ -598,10 +659,13 @@ impl Player {
         if let Some(step) = story::loot::window(self, &screen)? {
             return Ok(step);
         }
+        if let Some(step) = story::loot::reward(self, &screen)? {
+            return Ok(step);
+        }
         if let Some(step) = story::gear::panel(self, &screen)? {
             return Ok(step);
         }
-        if let Some(step) = story::upkeep::levels(self, &screen)? {
+        if let Some(step) = story::levels::step(self, &screen)? {
             return Ok(step);
         }
         if let Some(act) = menus::decide(&screen, &context) {
@@ -629,6 +693,7 @@ impl Player {
             return self.no_hud(&screen);
         }
         self.no_hud_since = None;
+        self.watch_with_camera()?;
         if self.new_game {
             // The pause menu leads to the main menu, where the new playthrough starts.
             return self.perform(Act::Key { key: "escape", why: "opening the pause menu (a new playthrough)" });
@@ -698,6 +763,10 @@ impl Player {
         }
         if self.fighting && !self.state.in_combat() {
             self.fighting = false;
+            // (Nor is it time the objective pursued has taken: it is not given up for its fights.)
+            if let Some(since) = self.fighting_since.take() {
+                self.story.excuse(since.elapsed());
+            }
             // What the fallen carried is the party's to take (a fight lost is loaded away, and its bodies with it).
             let foes = std::mem::take(&mut self.combat.foes);
             self.story.loot.fallen(foes);
@@ -741,6 +810,13 @@ impl Player {
         }
         if let Some(step) = self.never_among_ourselves()? {
             return Ok(step);
+        }
+        if self.state.in_combat() && !self.fighting {
+            self.fighting_since = Some(Instant::now());
+            self.fight_began = match self.story.host() {
+                Some(host) => self.bridge.position(host)?.zip(self.bridge.level(host)?),
+                None => None,
+            };
         }
         self.fighting = self.state.in_combat();
         if self.state.in_combat() {

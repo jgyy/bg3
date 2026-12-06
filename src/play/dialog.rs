@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::{Player, Step};
+use crate::bridge::osi::flat_distance;
 use crate::bridge::ui::{Node, Screen};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
@@ -71,7 +72,12 @@ const NEVER: &[&str] = &[
     "if i ever see you again",
     // (Guards who caught the party: it does not walk into their cells of its own will.)
     // (A quarrel among the party's own is never settled by taking a side: see `step`.)
-    "side with",
+    "side with shadowheart",
+    "side with lae'zel",
+    "side with gale",
+    "side with astarion",
+    "side with wyll",
+    "side with karlach",
     "come to shadowheart's defence",
     "come to lae'zel's defence",
     "to prison",
@@ -82,15 +88,23 @@ const NEVER: &[&str] = &[
     "get out of my camp",
 ];
 /// What the answers that set the party's own against each other say.
-const SPLITS: &[&str] = &["side with", "'s defence"];
+const SPLITS: &[&str] = &["side with shadowheart", "side with lae'zel", "side with gale", "side with astarion", "side with wyll", "side with karlach", "'s defence"];
 /// Words of answers that start a fight: where one is offered, the conversation is a stand-off.
 const THREATS: &[&str] = &["attack", "kill", "draw your weapon", "strike first"];
 /// Answers that talk a stand-off down, best first.
 const CALMING: &[&str] = &["[persuasion]", "no threat", "[deception]", "[insight]"];
 
+/// What is always worth doing where it is offered: kindness to an animal (a dog won so comes to camp), a strange
+/// voice heard out.
+const KINDNESS: &[&str] = &["pet him", "pet her", "pet the", "reach out to pet", "you mean no harm", "[animal handling]", "[speak with animals]"];
+/// A promise of help, which takes a quest on (a "Leave." there turns it down for good).
+const PROMISES: &[&str] = &["you have my word", "i'll rescue", "i will rescue"];
 /// The ways out of a conversation that needs nothing from the bot, best first.
 const WAYS_OUT: &[&str] = &[
     "leave.",
+    "leave, before",
+    "leave before",
+    "turn away",
     "turn to other matters",
     "changed my mind",
     "another time",
@@ -195,13 +209,45 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     Ok(Some(Step::Acted("rolled the dice".into())))
 }
 
+/// How soon after a conversation was left, left again, it counts as turning the party back.
+const TURNED_WITHIN: Duration = Duration::from_secs(180);
+/// How many times in a row a conversation is left before the spot is kept clear of.
+const TURNS: u32 = 2;
+
+/// Notes that a conversation was left: the same one left again and again (a guard who lets nobody by, stopping the
+/// party each time it comes) turns every walk back from that spot for a while.
+fn turned_away(player: &mut Player) -> Result<(), BridgeError> {
+    // (The newest conversation that is no banter: those the events tell of may linger.)
+    let Some(talk) = player.state.dialogs.values().rev().find(|d| !idle_chat(d)).cloned() else { return Ok(()) };
+    log_debug!(LOG, "left {talk}");
+    let times = match &player.story.left {
+        Some((last, times, at)) if *last == talk && at.elapsed() < TURNED_WITHIN => times + 1,
+        _ => 1,
+    };
+    player.story.left = Some((talk.clone(), times, Instant::now()));
+    if times < TURNS {
+        return Ok(());
+    }
+    // (Every spot it is stopped from is kept clear of: the guard's watch is wider than one of them.)
+    let Some(host) = player.story.host().map(str::to_string) else { return Ok(()) };
+    if let Some(at) = player.bridge.position(&host)?.filter(|at| !player.story.turned.iter().any(|(t, _)| flat_distance(*t, *at) < 2.0)) {
+        log_info!(LOG, "{talk} turns the party back again and again: that spot is kept clear of for a while");
+        player.story.turned.push((at, Instant::now()));
+    }
+    // (Stopped yet again: the party is hemmed in, and goes off by a waypoint.)
+    if times >= 2 * TURNS && super::story::waypoint::start(player, &format!("{talk} turns the party back")) {
+        player.story.left = None;
+    }
+    Ok(())
+}
+
 /// What the game's own measure of the screen is multiplied by to give the screen's, on each step of the graphics
 /// ladder (`host::settings`: 2560 wide drawn 2560, 1920, 1680 or 1280 wide).
 const CLICK_SCALES: [f64; 4] = [1.0, 2560.0 / 1920.0, 2560.0 / 1680.0, 2.0];
 /// How often the dice are clicked before the bot looks at who is selected.
 const ROLL_TRIES: u32 = 2;
 /// How often a playing line is skipped (Space).
-const SKIP_EVERY: Duration = Duration::from_millis(1200);
+const SKIP_EVERY: Duration = Duration::from_millis(600);
 
 /// Answers the dialog on screen, or skips the line playing (Space).
 pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
@@ -226,7 +272,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     }
     let chatting = player.state.dialogs.values().any(|d| idle_chat(d));
     super::story::recall(player)?;
-    let (prefer, avoid) = player.story.dialog_wishes(&player.state);
+    let (mut prefer, avoid) = player.story.dialog_wishes(&player.state);
+    prefer.extend(KINDNESS);
+    prefer.extend(PROMISES);
     // A conversation the walkthrough wants nothing from (an idle chat, a stranger's door on the way) is left when it
     // can be: the first answer may open a door on a fight the party is not ready for.
     // An answer the walkthrough wishes for comes first, even in an idle chat (a companion left in camp asked along).
@@ -238,6 +286,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         return Ok(Step::Waited("the answer is being taken".into()));
     }
     log_info!(LOG, "answering: {:?} (of {:?})", pick.text, offered.iter().map(|a| a.text.as_str()).collect::<Vec<_>>());
+    if way_out(&offered) == Some(i) {
+        turned_away(player)?;
+    }
     player.story.last_answer = Some((pick.id, Instant::now()));
     player.bridge.ui_act(&json!({ "click": { "id": pick.id } }))?;
     log_debug!(LOG, "clicked answer {}", pick.id);
@@ -257,11 +308,16 @@ mod tests {
     fn idle_chats_are_left_and_companions_never_sent_away() {
         assert!(idle_chat("ShadowHeart_InParty_95ca3833-09d0-5772-b16a-c7a5e9208fe5"));
         assert!(!idle_chat("ShadowHeart_Recruitment_f553d51e-18ed-659b-e418-56fdca0d0a0a"));
+        let dog = offered(&["1. [ANIMAL HANDLING] Kneel - you mean no harm.", "2. [BARBARIAN] [INTIMIDATION] ROAR.", "3. Leave."]);
+        assert_eq!(choose(&dog, KINDNESS, &[]), Some(0), "kindness to an animal");
+        let duke = offered(&["1. Who is this Duke Ravengard?", "2. I'll rescue Duke Ravengard. You have my word.", "3. Leave."]);
+        assert_eq!(choose(&duke, PROMISES, &[]), Some(1), "a quest is taken on");
         let a = offered(&["1. We should get to know each other a little more.", "2. We should journey separately for now.", "3. Leave."]);
         assert_eq!(way_out(&a), Some(2));
         assert_eq!(choose(&a[..2], &[], &[]), Some(0));
         assert_eq!(choose(&offered(&["1. We should journey separately for now.", "2. Tell me more."]), &[], &[]), Some(1));
         assert_eq!(way_out(&offered(&["1. I won't let you hurt this woman.", "2. I'm not getting involved.", "3. Tell the truth."])), Some(1));
+        assert_eq!(way_out(&offered(&["1. Then let the ceremony proceed.", "2. Attack the hobgoblin.", "3. Leave, before the mind flayer can identify you."])), Some(2));
     }
 
     #[test]
@@ -292,6 +348,15 @@ mod tests {
         let sides = offered(&["1. Side with Lae'zel.", "2. Side with Shadowheart."]);
         assert!(sides.iter().all(|a| SPLITS.iter().any(|w| a.text.to_lowercase().contains(w))), "nothing but sides: the step takes the moment back");
         assert!(SPLITS.iter().any(|w| night[2].text.to_lowercase().contains(w)) && !SPLITS.iter().any(|w| night[1].text.to_lowercase().contains(w)));
+    }
+
+    #[test]
+    fn the_druid_in_the_bear_s_shape_is_sided_with() {
+        let freed = offered(&["1. Side with the freed bear - attack the goblin jailers.", "2. Attack the bear."]);
+        assert_eq!(choose(&freed, &["side with the freed bear"], &["attack the bear"]), Some(0));
+        let rocks = offered(&["1. Attack the goblins.", "2. Throw a rock at the bear.", "3. Leave the bear to the goblin's mercy."]);
+        assert_eq!(choose(&rocks, &["attack the goblins"], &["throw a rock at the bear"]), Some(0));
+        assert!(!freed.iter().all(|a| SPLITS.iter().any(|w| a.text.to_lowercase().contains(w))), "no quarrel of the party's");
     }
 
     #[test]

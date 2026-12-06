@@ -4,6 +4,8 @@
 //! Each objective belongs to a level; the player pursues the first one of the current level that is not done. Objects
 //! are named by their story name and GUID (the GUID is what counts).
 
+use crate::bridge::osi::same;
+
 /// What an objective needs done.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Goal {
@@ -32,6 +34,8 @@ pub enum Goal {
     Ride(&'static str, &'static [&'static str]),
     /// set gems the party carries in an altar's sockets: the altar, the gems that fit it, and how many it takes
     Socket(&'static str, &'static [&'static str], usize),
+    /// walk every part of the level the party can get to (see [`super::explore`])
+    Explore,
 }
 
 /// When an objective is done.
@@ -69,6 +73,8 @@ pub enum Done {
     Far(&'static str, f64),
     /// a story flag is set on an object (the flag, then the object)
     On(&'static str, &'static str),
+    /// somebody has a status (the status, then who)
+    Status(&'static str, &'static str),
     /// an item is there to see (the story has brought it forth)
     There(&'static str),
     /// an item is in the pack of one of the party
@@ -107,15 +113,27 @@ pub struct Objective {
     pub prefer: &'static [&'static str],
     /// dialog answers to avoid while pursuing it
     pub avoid: &'static [&'static str],
-    /// pursued in combat too, before fighting (the Nautiloid's transponder is used under fire)
-    pub in_combat: bool,
+    /// pursued in combat too, before fighting, in the fights against enemies whose names hold this ("" for every
+    /// fight): the Nautiloid's transponder is used under the helm's fire, not while fighting the imps on the way
+    pub in_combat: Option<&'static str>,
+    /// the round of such a fight from which it is pursued so (until it, the fight is fought: its experience and
+    /// spoils are had first)
+    pub after_round: i64,
+    /// enemies (names holding these) not worth fighting for: with only they left, it is pursued so at once
+    pub spare: &'static [&'static str],
     /// enemies struck first in the fights met while pursuing it (a fight's leader: it ends with him)
     pub focus: &'static [&'static str],
+    /// enemies knocked out rather than killed: the party strikes them with blows only, non-lethal ones (one to be
+    /// recruited later)
+    pub knock_out: &'static [&'static str],
     /// who is kept alive in those fights beside the party (healed when hurt)
     pub guard: &'static [&'static str],
     /// spells cast on each of those kept alive before the talk that brings the fight on (by whoever in the party
     /// knows them and has the slots)
     pub wards: &'static [&'static str],
+    /// spells its fights need cast, each on whom or what: whoever of the party has one casts it on its turn before
+    /// anything else (the final fight is won by dominating the brain's crown)
+    pub casts: &'static [(&'static str, &'static str)],
     /// whether it leads into a hard fight: the party takes a long rest first when it is worn
     pub rested: bool,
     /// global story flags that tell the objective went wrong beyond mending (a roll failed and turned a talk into a
@@ -133,6 +151,15 @@ pub struct Objective {
     /// whether a check of the host's lies ahead (a talk that turns on one roll): the cleric's guidance is kept on
     /// it while it walks there
     pub guided: bool,
+    /// whether it is a side matter: left sooner when nothing comes of it (see `story::OPTIONAL_TIME`), rather
+    /// than the story waiting half an hour for it
+    pub optional: bool,
+    /// whether the map is never taken while it is pursued (what it is after is lost once the party leaves: a
+    /// burning inn)
+    pub stays: bool,
+    /// whether it is only a way out of a part of the level, taken up no more once a later step has been under way
+    /// (exploring back that way would otherwise march the party out again and again)
+    pub passage: bool,
     /// where a hunt seeks its prey (a hunt kept to one part of a level goes nowhere by the map: a journey to prey
     /// elsewhere would undo what brought the party here, and the objective before it would bring it back)
     pub ground: Ground,
@@ -147,22 +174,32 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
         done,
         prefer: &[],
         avoid: &[],
-        in_combat: false,
+        in_combat: None,
+        after_round: 0,
+        spare: &[],
         focus: &[],
+        knock_out: &[],
         guard: &[],
         wards: &[],
+        casts: &[],
         rested: false,
         undo: &[],
         unsaved: false,
         alone: false,
         unseen: &[],
         guided: false,
+        optional: false,
+        stays: false,
+        passage: false,
         ground: Ground::Anywhere,
     }
 }
 
 mod act1;
 mod act2;
+mod act3;
+pub(crate) mod interlude;
+pub mod progress;
 
 /// Answers that bring a companion along.
 pub(crate) const RECRUIT: &[&str] = &["join", "come with", "travel with", "together", "with me", "come along", "we could use", "need all the help", "stay with me", "rejoin"];
@@ -185,11 +222,17 @@ pub const KARLACH: &str = "S_Player_Karlach_2c76687d-93a2-477b-8b18-8a14b549304c
 pub const ISOBEL: &str = "S_GLO_Isobel_263bfbfc-6160-46f4-a9e1-1089cdb5c211";
 /// Jaheira, who leads the Harpers at the Last Light Inn.
 pub const JAHEIRA: &str = "S_Player_Jaheira_91b6b200-7d00-4d62-8dc9-99e8339dfa1a";
+/// The druid Halsin: a companion from the second act on.
+pub const HALSIN: &str = "S_GLO_Halsin_7628bc0e-52b8-42a7-856a-13a6fd413323";
+/// The courier's dog, Scratch: a pet of the camp.
+pub const SCRATCH: &str = "S_FOR_Courier_Dog_3059f69c-068d-4e28-8491-55953c027901";
+/// The owlbear's cub: a pet of the camp.
+pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 2] = [act1::LINE, act2::LINE];
+const PARTS: [&[Objective]; 4] = [act1::LINE, act2::LINE, interlude::LINE, act3::LINE];
 /// How many objectives the main line has.
-const COUNT: usize = act1::LINE.len() + act2::LINE.len();
+const COUNT: usize = act1::LINE.len() + act2::LINE.len() + interlude::LINE.len() + act3::LINE.len();
 
 /// The stretches laid end to end.
 const fn joined() -> [Objective; COUNT] {
@@ -213,9 +256,36 @@ static WHOLE: [Objective; COUNT] = joined();
 /// The main line, in order.
 pub static MAIN_LINE: &[Objective] = &WHOLE;
 
+/// Whether the main line needs `item` as it is: a thing it takes, uses, sets somewhere or looks for in the party's
+/// packs.
+pub(crate) fn needed(item: &str) -> bool {
+    /// Whether a condition looks for the item.
+    fn looked_for(done: &Done, item: &str) -> bool {
+        match done {
+            Done::Held(i) | Done::Lacks(i) => same(i, item),
+            Done::Either(a, b) => looked_for(a, item) || looked_for(b, item),
+            _ => false,
+        }
+    }
+    MAIN_LINE.iter().any(|o| {
+        looked_for(&o.done, item)
+            || match o.goal {
+                Goal::Take(t) | Goal::Use(t) => same(t, item),
+                Goal::Socket(_, things, _) => things.iter().any(|t| same(t, item)),
+                _ => false,
+            }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_story_needs_is_known() {
+        assert!(needed("S_SHA_NightSpear_b2454f89-dc53-48a6-a8cd-92c7a380a6a8"), "the Spear of Night");
+        assert!(!needed("WPN_Longsword_00000000-0000-0000-0000-000000000000"));
+    }
 
     #[test]
     fn every_objective_names_a_guid() {
@@ -226,7 +296,7 @@ mod tests {
                     assert!(!items.is_empty() && items.iter().all(|t| t.len() > 36 && t.as_bytes()[t.len() - 37] == b'_'), "{}", o.name);
                     continue;
                 }
-                Goal::Hunt | Goal::Travel(_) => continue,
+                Goal::Hunt | Goal::Explore | Goal::Travel(_) => continue,
             };
             assert!(target.len() > 36 && target.as_bytes()[target.len() - 37] == b'_', "{}: {target}", o.name);
         }
@@ -234,9 +304,9 @@ mod tests {
 
     #[test]
     fn the_main_line_is_its_stretches_in_order() {
-        assert_eq!(MAIN_LINE.len(), act1::LINE.len() + act2::LINE.len());
+        assert_eq!(MAIN_LINE.len(), act1::LINE.len() + act2::LINE.len() + interlude::LINE.len() + act3::LINE.len());
         assert_eq!(MAIN_LINE.first().map(|o| o.name), act1::LINE.first().map(|o| o.name));
-        assert_eq!(MAIN_LINE.last().map(|o| o.name), act2::LINE.last().map(|o| o.name));
+        assert_eq!(MAIN_LINE.last().map(|o| o.name), act3::LINE.last().map(|o| o.name));
         let mut names: Vec<&str> = MAIN_LINE.iter().map(|o| o.name).collect();
         names.sort_unstable();
         names.dedup();

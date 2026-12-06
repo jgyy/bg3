@@ -11,6 +11,12 @@ const ON_THE_TEAM: [&str; 3] = [
     "GLO_Origin_PartOfTheTeam_Wyll_24e24ca7-3446-440b-b645-19404845e108",
     "GLO_Origin_PartOfTheTeam_Karlach_b1e6f12a-600a-4e2e-9871-b08a9fe3a617",
 ];
+/// Whether Shadowheart, Lae'zel and Gale are of the team (kept true while a scene takes one of them off a while).
+const SHADOWHEART_JOINED: Done = Done::Either(&Done::InParty(SHADOWHEART), &Done::Flag("GLO_Origin_PartOfTheTeam_Shadowheart_7f9ac9e8-1e8d-4bf8-8716-68215f0f066e"));
+/// Whether Lae'zel is of the team.
+const LAEZEL_JOINED: Done = Done::Either(&Done::InParty(LAEZEL), &Done::Flag("GLO_Origin_PartOfTheTeam_Laezel_57d93a1d-4400-4307-845f-25d9a250d332"));
+/// Whether Gale is of the team.
+const GALE_JOINED: Done = Done::Either(&Done::InParty(GALE), &Done::Flag("GLO_Origin_PartOfTheTeam_Gale_4f1acb3b-17e8-4036-a43c-fc6ee2828061"));
 /// Answers that bring one of them along, or send them to the party's camp when the party is full (the lines of
 /// Astarion_Recruitment, Wyll_Recruitment_PostEA and PLA_KarlachRecruitment_Karlach_PostEA), most wished first.
 const COMPANY: &[&str] = &[
@@ -104,21 +110,113 @@ const MONASTERY_DONE: Done = Done::Either(&Done::Level(5), &Done::GivenUp("gain 
 /// The two death shepherds among the undead on the Mountain Pass's trail down to Act 2.
 const DEATH_SHEPHERDS: [&str; 2] = ["S_CRE_CultistsUndead_GiantSkeleton_000_09f52656-f262-48a2-bdbb-949264077dc4", "S_CRE_CultistsUndead_GiantSkeleton_001_d5aec90b-aa86-4c8a-b27d-53002d0f659e"];
 
+/// The corpse in the Nautiloid's laboratory whose brain asks to be let out (TUT_Laboratory.txt).
+const DEVOURER_VICTIM: &str = "S_TUT_Lab_DevourerVictim_37f50067-bc94-4b77-9e3c-95d73222b575";
+/// Whether the brain let out of it follows the party.
+const US_FOLLOWS: &str = "TUT_Lab_DevourerIsFollower_fdac4665-45bf-40ec-9f87-12674cbad1d6";
+/// The rune that opens Shadowheart's pod on the Nautiloid, and the console it is set into (TUT_TransformChamber.txt).
+const POD_RUNE: &str = "S_TUT_TransformChamber_PodKey_19df3203-a4fb-4513-be14-fe036acffc0e";
+/// The console beside Shadowheart's pod.
+const POD_CONSOLE: &str = "S_TUT_TransformChamber_PodLock_adf5f444-02e5-4502-b0f0-2d02c614b33f";
+
+/// Counsellor Florrick.
+const FLORRICK: &str = "S_GLO_Desire_8b9fa503-7205-4ddd-bdfa-bfaa781d9ea9";
+/// The rubble in the entrance of the burning inn.
+const INN_RUBBLE: &str = "S_PLA_TavernInvestigation_Obstruction_649559a6-2430-412f-983b-7a136f7be9c9";
+/// Whether the rubble in the entrance of the burning inn is gone.
+const INN_RUBBLE_GONE: &str = "PLA_TavernInvestigation_Quest_WallCollapsed_391d017d-cbfb-768a-086d-ea404313eab4";
+/// The locked door of the room upstairs in the burning inn where Counsellor Florrick is shut in.
+const FLORRICK_DOOR: &str = "S_PLA_TavernInvestigation_DesireDoor_4f19d4a7-b9b0-4a6f-a9ce-b2442ad8a307";
+/// The great barrel that stands where the counsellor jumps down to.
+const INN_BARREL: &str = "S_PLA_ObstructionBoulder_37482bca-5618-4877-a70f-82f0cdb6ceb3";
+/// The jammed door between the halves of the burning inn's upper floor.
+const DESIRE_DOOR2: &str = "S_PLA_TavernInvestigation_DesireDoor2_e6b2f9ca-a59b-4842-8c1b-1b6499b884f7";
+/// The jammed door on the way upstairs in the burning inn.
+const INN_DOOR: &str = "S_PLA_TavernInvestigation_RoomDoor3_9fff6aeb-8bd1-43bd-b215-ef218729e0b1";
+/// Whether the counsellor was got out, or the inn burnt down. (Not the flag of their being out, which goes on and
+/// off as they walk about.)
+const INN_OVER: Done =
+    Done::Either(&Done::Flag("GLO_Desire_State_FreedInAct1_1c35d0f4-4a04-4153-9310-19b5e87f3c92"), &Done::Flag("PLA_TavernInvestigation_State_BurntDown_ad34c392-4499-402c-ae51-8c3d40985f8b"));
+/// The windmill's brake lever, its chains holding the gnome, and whether it stands still.
+const WINDMILL_BRAKE: &str = "S_FOR_UnfortunateGnome_Lever2_3c4f6a14-7b10-48ec-ace1-6324142cb994";
+/// The chains holding the gnome to the windmill.
+const GNOME_CHAINS: &str = "S_FOR_UnfortunateGnomeChains_Free_6c85929a-dfa7-4a2e-8cf3-60a31493e5fa";
+/// Whether the windmill stands still.
+const WINDMILL_STILL: &str = "GLO_UnfortunateGnome_State_Still_d58850bc-2eac-8105-99b1-fec5d247b746";
+/// The gnome is freed, or found dead.
+const GNOME_SEEN_TO: Done =
+    Done::Either(&Done::Flag("FOR_UnfortunateGnome_State_Freed_c829895d-aba7-46e5-bc10-eb2516c8ddd6"), &Done::Flag("FOR_UnfortunateGnome_State_FoundDead_52305f06-b315-4eaa-b39b-4f3c4afd98bd"));
+/// Whether he has left the goblin camp, and whether he is back at the grove.
+const HALSIN_LEAVES: &str = "GOB_WolfPens_Event_HalsinLeavesGoblinCamp_a247e755-d8a0-4938-d122-d8ad9f48a674";
+/// Whether he is back at the grove.
+const HALSIN_BACK: &str = "GLO_Halsin_State_Returned_5af86099-47f9-ba69-199a-fe91292a41bd";
+/// The owlbear in its cave (its cub is never struck).
+const OWLBEAR: &str = "S_FOR_OwlBear_e903a41f-8ef7-46dc-a847-7d0ec2804d08";
+/// The courier's dog is befriended (any of the ways its master's death is told to it).
+const DOG_BEFRIENDED: Done = Done::Either(
+    &Done::Flag("FOR_Courier_State_DogFriend_ed3e66ea-8b65-8380-eea5-bfb06d458f84"),
+    &Done::Either(
+        &Done::Flag("FOR_Courier_State_DogCalm_4bc486f9-804c-4d77-6f4a-8ce64e18e8e6"),
+        &Done::Either(&Done::Flag("FOR_Courier_State_DogPlayful_ff912beb-5895-3c16-70cc-c9ac5b350169"), &Done::Flag("CAMP_Courier_Dog_Moved2Camp_7dcb7732-1c76-463a-bec9-251f30860e6c")),
+    ),
+);
+/// The grove's inner court where the druid Kagha holds a tiefling child (walking in starts the talk), the child
+/// (Arabella), and the story flags of the child's fate (Act1_DEN_ShadowDruid.txt).
+const SNAKE_COURT: &str = "S_DEN_SnakesCourtStartBox_01d25948-1be8-4cbe-83de-b75b9cb10fed";
+/// The tiefling child the druids hold.
+const ARABELLA: &str = "S_DEN_SnakeKid_02257c1c-bbec-4ae3-9bcb-31c75a0a982f";
+/// Whether the child was let go.
+const ARABELLA_FREED: &str = "DEN_ShadowDruid_State_KidFreed_8d9e9065-7bb5-a516-15c3-c9d8c1f4f5e2";
+/// Whether the snake had the child.
+const ARABELLA_DIED: &str = "DEN_ShadowDruid_State_KidDied_5b5de896-e733-47ae-81df-85a4b25ebfd1";
+/// The helm's weak devils (a blow each, and their experience).
+const HELM_DEVILS: &[&str] = &[
+    "S_TUT_Helm_Devil_000_1650c758-c9c2-d487-387d-22a269fd7918",
+    "S_TUT_Helm_Devil_001_8262153a-b469-d119-2041-8316e0648ae0",
+    "S_TUT_Helm_Devil_003_139971a8-86c5-4ee9-b201-18da4a2cb0ed",
+    "S_TUT_Helm_DevilBackUp_001_c6b3a323-d7cf-4b02-8a21-fefeaf3e7a0a",
+    "S_TUT_Helm_DevilBackUp_002_4afad8cc-436e-4d16-8b33-7e59a470d4a8",
+    "S_TUT_Helm_DevilBackUp_003_a73bd45a-99b6-4486-a280-846ddd586b78",
+];
+
 /// The stretch, in order.
 pub(super) const LINE: &[Objective] = &[
+    // The Nautiloid: the experience (and help) it holds before the helm, from which nothing leads back.
+    Objective {
+        optional: true,
+        prefer: &["prise", "extraction", "free", "help", "pull", "remove"],
+        avoid: &["destroy", "break", "kill", "mutilate", "crush", "stab", "leave"],
+        // (A roll failed and the brain destroyed or damaged: taken back.)
+        undo: &["TUT_Lab_State_TryKillBrain_1b90cd28-0d25-4b4c-af09-2a5b1833039a", "TUT_Lab_State_LobotomizedBrain_d303b55f-b9b1-4acc-b052-26622a337867"],
+        ..plain("free the brain in the laboratory", "TUT_Avernus_C", Goal::Talk(DEVOURER_VICTIM), Done::Flag(US_FOLLOWS))
+    },
+    Objective { optional: true, ..plain("take the pod's rune", "TUT_Avernus_C", Goal::Take(POD_RUNE), Done::Either(&Done::Held(POD_RUNE), &Done::InParty(SHADOWHEART))) },
+    // (Done as either, not InParty alone: that would ask her to come along from inside the pod.)
+    Objective {
+        optional: true,
+        prefer: &["key", "rune", "insert", "activate", "release", "free"],
+        avoid: &["leave", "ignore", "nothing", "[strength]"],
+        ..plain("free Shadowheart from her pod", "TUT_Avernus_C", Goal::Use(POD_CONSOLE), Done::Either(&Done::InParty(SHADOWHEART), &Done::Dead(SHADOWHEART)))
+    },
     // The Nautiloid (TUT_Helm.txt): using the helm's control panel (the transponder) starts the crash.
     Objective {
-        in_combat: true,
+        in_combat: Some("TUT_Helm"),
+        // (The weak devils are fought for their experience; Zhalk and the cambions that come later strike a party
+        // of level 1 down, so with only they left, or from the 11th round (the ship crashes as the 16th begins), the
+        // transponder is made for.)
+        focus: HELM_DEVILS,
+        after_round: 11,
+        spare: &["TUT_Helm_Devil_005", "TUT_Helm_BackUpCambion"],
         ..plain("use the Nautiloid's transponder", "TUT_Avernus_C", Goal::Use("S_TUT_Helm_ControlPanel_bcbba417-6403-40a6-aef6-6785d585df2a"), Done::LeftLevel("TUT_Avernus_C"))
     },
     // The crash site (WLD_Main_A): three companions for a party of four.
-    Objective { prefer: RECRUIT, ..plain("recruit Shadowheart", "WLD_Main_A", Goal::Talk(SHADOWHEART), Done::InParty(SHADOWHEART)) },
+    Objective { prefer: RECRUIT, ..plain("recruit Shadowheart", "WLD_Main_A", Goal::Talk(SHADOWHEART), SHADOWHEART_JOINED) },
     // Act1_CHA_LaezelRecruit.txt: the tieflings sent off (the dialog), the cage's bottom is broken to let her down.
     plain("break Lae'zel's cage", "WLD_Main_A", Goal::Attack(LAEZEL_CAGE), Done::Either(&Done::Destroyed(LAEZEL_CAGE), &Done::InParty(LAEZEL))),
-    Objective { prefer: RECRUIT, ..plain("recruit Lae'zel", "WLD_Main_A", Goal::Talk(LAEZEL), Done::InParty(LAEZEL)) },
+    Objective { prefer: RECRUIT, ..plain("recruit Lae'zel", "WLD_Main_A", Goal::Talk(LAEZEL), LAEZEL_JOINED) },
     // Act1_ORI_Gale_PostEA.txt (it replaces the older spotting in Act1_ORI_Gale.txt): using the waypoint's shrine,
     // where Gale's hand reaches out of a portal, starts his recruitment dialog.
-    Objective { prefer: GALE_ANSWERS, ..plain("recruit Gale", "WLD_Main_A", Goal::Use("S_CHA_WaypointShrine_Top_PreRecruitment_b3c94e77-15ab-404c-b215-0340e398dac0"), Done::InParty(GALE)) },
+    Objective { prefer: GALE_ANSWERS, ..plain("recruit Gale", "WLD_Main_A", Goal::Use("S_CHA_WaypointShrine_Top_PreRecruitment_b3c94e77-15ab-404c-b215-0340e398dac0"), GALE_JOINED) },
     // Act1_CRA_AstarionRecruitment.txt: he calls the party over to a boar in the grass and puts a knife to the
     // host's throat; talked to without a blow he comes along (to the camp, the party being full by now).
     Objective { prefer: COMPANY, avoid: COMPANY_AVOID, ..plain("recruit Astarion", "WLD_Main_A", Goal::Talk(ASTARION), Done::Flag(ON_THE_TEAM[0])) },
@@ -134,6 +232,72 @@ pub(super) const LINE: &[Objective] = &[
     // cave, and is asked along there. Before Karlach, and before the Mountain Pass: he leaves the grove for good
     // when she is recruited first, and when the pass is entered without him.
     Objective { prefer: COMPANY, avoid: COMPANY_AVOID, ..plain("recruit Wyll", "WLD_Main_A", Goal::Talk(WYLL), Done::Flag(ON_THE_TEAM[1])) },
+    // The courier's dog, by its dead master (Act1a_FOR_Courier.txt): befriended, it comes to the camp.
+    Objective {
+        optional: true,
+        prefer: &["[animal handling]", "[speak with animals]", "pet", "camp", "come with"],
+        avoid: &["kick", "shoo", "attack", "scare"],
+        ..plain("befriend the courier's dog", "WLD_Main_A", Goal::Talk(SCRATCH), DOG_BEFRIENDED)
+    },
+    // The child the druids hold for a stolen idol: freed by talking Kagha round, before anything changes the grove (it
+    // is too late once the goblins' leaders fall). A roll lost to the snake is taken back.
+    Objective {
+        guided: true,
+        // (The inner grove is guarded: the guard is talked round, never walked past.)
+        prefer: &["let her go", "let the girl go", "she's just a child", "just a child", "release", "[persuasion]", "[deception]", "what's so special", "just let me by", "go where i please"],
+        avoid: &["deserves", "punish", "none of my business", "do what you", "ignore them", "leave"],
+        undo: &[ARABELLA_DIED],
+        ..plain("free the tiefling child the druids hold", "WLD_Main_A", Goal::Reach(SNAKE_COURT, 2.0), Done::Either(&Done::Flag(ARABELLA_FREED), &Done::Dead(ARABELLA)))
+    },
+    // The burning inn at Waukeen's Rest (Act1_PLA_TavernInvestigation.txt): Counsellor Florrick is shut in upstairs.
+    // The counsellor's way out is cleared first (nothing sends them on again once it is shut): the rubble in the
+    // entrance, and a great barrel where the counsellor jumps down to ("We can talk when you get me out of here!").
+    // Then up: a door on the way is jammed by the fire and gives way only to blows, and the locked door of the
+    // counsellor's room, used, brings on a talk in which it is broken down. Gone to at once: the inn burns down as
+    // soon as the party leaves. (The host alone goes into the fire.)
+    Objective {
+        optional: true,
+        alone: true,
+        stays: true,
+        ..plain("clear the way into the burning inn", "WLD_Main_A", Goal::Attack(INN_RUBBLE), Done::Either(&Done::Flag(INN_RUBBLE_GONE), &INN_OVER))
+    },
+    Objective {
+        optional: true,
+        alone: true,
+        stays: true,
+        ..plain("smash the barrel in the counsellor's way", "WLD_Main_A", Goal::Attack(INN_BARREL), Done::Either(&Done::Destroyed(INN_BARREL), &INN_OVER))
+    },
+    Objective { optional: true, alone: true, stays: true, ..plain("break into the burning inn's upstairs", "WLD_Main_A", Goal::Attack(INN_DOOR), Done::Either(&Done::Destroyed(INN_DOOR), &INN_OVER)) },
+    Objective {
+        optional: true,
+        alone: true,
+        stays: true,
+        prefer: &["break", "kick", "smash", "force", "stand back"],
+        // (The talk comes only while the jammed door on the way stands.)
+        ..plain(
+            "get the counsellor out of the burning inn",
+            "WLD_Main_A",
+            Goal::Use(FLORRICK_DOOR),
+            Done::Either(&Done::Destroyed(FLORRICK_DOOR), &Done::Either(&Done::Destroyed(DESIRE_DOOR2), &INN_OVER)),
+        )
+    },
+    Objective {
+        optional: true,
+        alone: true,
+        stays: true,
+        ..plain("break down the counsellor's door", "WLD_Main_A", Goal::Attack(FLORRICK_DOOR), Done::Either(&Done::Destroyed(FLORRICK_DOOR), &INN_OVER))
+    },
+    // (The counsellor is out once past the entrance; the host stays by them till then.)
+    Objective { optional: true, alone: true, stays: true, ..plain("see the counsellor out of the burning inn", "WLD_Main_A", Goal::Reach(FLORRICK, 5.0), INN_OVER) },
+    // Every part of the wild country that a walk leads to, before the story goes on: the experience and the gear the
+    // hard fights ahead are won with.
+    plain("explore the wild country", "WLD_Main_A", Goal::Explore, Done::GivenUp("explore the wild country")),
+    // (Every enemy left in it, for its experience.)
+    plain("hunt down what is left in the wild country", "WLD_Main_A", Goal::Hunt, Done::GivenUp("hunt down what is left in the wild country")),
+    // The gnome the goblins strapped to the windmill's sail (Act1_FOR_UnfortunateGnome*.txt): the windmill is stopped
+    // (its second lever; the first spins it faster, and the gnome off it), and the chains opened.
+    Objective { optional: true, ..plain("stop the windmill", "WLD_Main_A", Goal::Use(WINDMILL_BRAKE), Done::Either(&Done::Flag(WINDMILL_STILL), &GNOME_SEEN_TO)) },
+    Objective { optional: true, prefer: &["help", "free", "yes"], ..plain("free the gnome from the windmill", "WLD_Main_A", Goal::Use(GNOME_CHAINS), GNOME_SEEN_TO) },
     // The Mountain Pass warns a party below level 5 ("bitterly difficult"): experience first.
     plain("gain experience", "WLD_Main_A", Goal::Hunt, Done::Level(5)),
     // Act1_PLA_KarlachRecruitment.txt: three of Zariel's own wait at the tollhouse for her head, dressed as
@@ -160,12 +324,33 @@ pub(super) const LINE: &[Objective] = &[
         rested: true,
         ..plain("strike down the goblins' war chief", "WLD_Main_A", Goal::Attack(GOBLIN_LEADERS[1]), Done::Either(&Done::Dead(GOBLIN_LEADERS[1]), &Done::Flag(LEADERS_DEAD)))
     },
+    // (The drow, Minthara, is knocked out, not killed: Minthara joins the party at Moonrise if they live.)
     Objective {
         focus: &[GOBLIN_LEADERS[2]],
+        knock_out: &[GOBLIN_LEADERS[2]],
         rested: true,
-        ..plain("strike down the drow who leads the goblins", "WLD_Main_A", Goal::Attack(GOBLIN_LEADERS[2]), Done::Either(&Done::Dead(GOBLIN_LEADERS[2]), &Done::Flag(LEADERS_DEAD)))
+        ..plain(
+            "strike down the drow who leads the goblins",
+            "WLD_Main_A",
+            Goal::Attack(GOBLIN_LEADERS[2]),
+            Done::Either(&Done::Dead(GOBLIN_LEADERS[2]), &Done::Either(&Done::Status("KNOCKED_OUT", GOBLIN_LEADERS[2]), &Done::Flag(LEADERS_DEAD))),
+        )
     },
-    plain("leave the goblins' temple", "WLD_Main_A", Goal::Use(TEMPLE_DOORS.1), Done::Far(TEMPLE_DOORS.1, TEMPLE_WIDE)),
+    // (Halsin, in the worg pens beyond (Act1_GOB_WolfPens.txt), in a bear's shape the goblins torment: the bear is
+    // taken up for, never struck. A companion from the second act on, once back at the grove from here.)
+    Objective {
+        prefer: &["side with the freed bear", "attack the goblins", "stop it", "he's helpless", "help", "free", "grove", "yes"],
+        avoid: &["attack the bear", "throw a rock at the bear", "aim for his eye", "leave the bear"],
+        ..plain("free the druid Halsin", "WLD_Main_A", Goal::Talk(HALSIN), Done::Either(&Done::Flag(HALSIN_LEAVES), &Done::Flag(HALSIN_BACK)))
+    },
+    Objective { passage: true, ..plain("leave the goblins' temple", "WLD_Main_A", Goal::Use(TEMPLE_DOORS.1), Done::Far(TEMPLE_DOORS.1, TEMPLE_WIDE)) },
+    // The owlbear in its cave (Act1_FOR_Owlbear.txt): after its fall and a long rest away from the cave, its cub
+    // finds its way to the goblins' camp, and with no goblins left to claim it, to the party's.
+    Objective { optional: true, rested: true, ..plain("slay the owlbear in its cave", "WLD_Main_A", Goal::Attack(OWLBEAR), Done::Dead(OWLBEAR)) },
+    // (What was too strong before the goblins fell, and what opened since.)
+    plain("explore what is left of the wild country", "WLD_Main_A", Goal::Explore, Done::GivenUp("explore what is left of the wild country")),
+    // (Every enemy left in it, for its experience.)
+    plain("hunt down the last of the wild country", "WLD_Main_A", Goal::Hunt, Done::GivenUp("hunt down the last of the wild country")),
     // GLO_LevelSwap_PostEA.txt: the plains' teleporter to the Mountain Pass (CRE_Main_A). The road passes the bridge
     // where a githyanki patrol questions the party (Lae'zel answers for it): told the truth, the patrol's captain has
     // the party killed; played along with, the patrol flies off.
@@ -194,9 +379,13 @@ pub(super) const LINE: &[Objective] = &[
     plain("open the gate of the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_GATE_LEVER), Done::Either(&Done::Opened(CRECHE_GATE), &Done::Either(&IN_CRECHE, &MONASTERY_DONE))),
     plain("enter the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_WAY_IN), Done::Either(&IN_CRECHE, &MONASTERY_DONE)),
     Objective { ground: Ground::Around(CRECHE_WAYPOINT, CRECHE_WIDE), ..plain("gain experience in the githyanki crèche", "CRE_Main_A", Goal::Hunt, Done::Level(5)) },
-    plain("leave the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_WAY_OUT), Done::Far(CRECHE_WAYPOINT, CRECHE_WIDE)),
+    Objective { passage: true, ..plain("leave the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_WAY_OUT), Done::Far(CRECHE_WAYPOINT, CRECHE_WIDE)) },
     // (Back up from the monastery: the trail down to Act 2 starts above.)
-    plain("ride the cable car back up to the trail", "CRE_Main_A", Goal::Ride(CAR_LEVER, &[CAR_UP_LEVER, CAR_DOWN_LEVER]), Done::Above(CAR_MIDWAY)),
+    Objective { passage: true, ..plain("ride the cable car back up to the trail", "CRE_Main_A", Goal::Ride(CAR_LEVER, &[CAR_UP_LEVER, CAR_DOWN_LEVER]), Done::Above(CAR_MIDWAY)) },
+    // The pass, before it is left for good.
+    plain("explore the Mountain Pass", "CRE_Main_A", Goal::Explore, Done::GivenUp("explore the Mountain Pass")),
+    // (Every enemy left in it, for its experience.)
+    plain("hunt down what is left in the Mountain Pass", "CRE_Main_A", Goal::Hunt, Done::GivenUp("hunt down what is left in the Mountain Pass")),
     // The Mountain Pass's way down into the Shadow-Cursed Lands (SCL_Main_A): Act 2.
     // (The trail passes undead that fell a party of level 3 every time it came by: the party goes rested, and
     // strikes down the two death shepherds first, giant skeletons that raise every ghoul felled beside them.)

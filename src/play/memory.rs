@@ -1,6 +1,6 @@
 //! What the bot keeps across runs, in the state folder's `memory.json`: where the chasms are, the enemies too
-//! strong for the party or out of its reach, and what the party spent since its rests. A game restarts and the bot
-//! with it; neither moves a chasm, nor gives a spell slot back.
+//! strong for the party or out of its reach, what the party spent since its rests, and where the waypoints stand. A
+//! game restarts and the bot with it; neither moves a chasm or a waypoint, nor gives a spell slot back.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -32,6 +32,21 @@ pub struct Memory {
     /// the walkthrough's objectives given up, each with when (seconds of the calendar)
     #[serde(default)]
     pub given_up: BTreeMap<String, u64>,
+    /// where the party fell, and its level then: kept clear of until it is stronger
+    #[serde(default)]
+    pub fell_at: Vec<([f64; 3], i64)>,
+    /// stretches the engine walked nobody through (it moved the walker across at once)
+    #[serde(default)]
+    pub walls: Vec<[[f64; 3]; 2]>,
+    /// the tiles of ground the party has seen, by level (see `story::explore`)
+    #[serde(default)]
+    pub explored: BTreeMap<String, BTreeSet<[i32; 3]>>,
+    /// where a travel to each waypoint set the party down (by the waypoint's name on the map)
+    #[serde(default)]
+    pub waypoints: BTreeMap<String, [f64; 3]>,
+    /// the books read (see `story::loot::books`)
+    #[serde(default)]
+    pub read: BTreeSet<String>,
 }
 
 impl Memory {

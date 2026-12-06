@@ -38,8 +38,10 @@ const GROUP: f64 = 20.0;
 const GROUP_HEIGHT: f64 = 4.5;
 /// How near the prey the host attacks it (from farther, it walks on).
 const STRIKE: f64 = 14.0;
-/// How far from its prey the map's way may end: farther, no walk leads to the prey.
-const WALK_SHORT: f64 = 25.0;
+/// How far from its prey the map's way may end: farther, no walk leads to the prey (from the way's end the prey is
+/// still to be struck or shot at: the party once walked to and fro for minutes before a fisherman the way ended
+/// twenty metres short of).
+const WALK_SHORT: f64 = 12.0;
 /// How many enemies are looked up on the map in one step (each a search of the level's ground).
 const LOOKUPS: usize = 6;
 /// What a party member strikes for in a round, for each of its levels (a party of four of level 3 was seen to strike
@@ -111,8 +113,13 @@ pub struct Hunt {
     travels: u32,
     /// enemies the party fell to, and those with them (kept across loads and runs)
     pub too_strong: BTreeSet<String>,
+    /// where the party fell, and its level then (kept across loads and runs)
+    pub fell_at: Vec<(Pos, i64)>,
     /// enemies the party could not get nearer to (for this run: another way may reach them later)
     unreachable: BTreeSet<String>,
+    /// prey a journey by the map was made for already (one that still has no walk to it is not worth another: the
+    /// party went to and fro between the waypoints for the same fishermen)
+    travelled_for: BTreeSet<String>,
     /// the enemy hunted now
     prey: Option<String>,
     /// the nearest the party got to its prey, and when
@@ -129,6 +136,18 @@ impl Hunt {
     /// The enemy hunted now, if any.
     pub fn prey(&self) -> Option<&str> {
         self.prey.as_deref()
+    }
+
+    /// Notes that the party, of `level`, fell at `at`.
+    pub fn fell_at(&mut self, at: Pos, level: i64) {
+        if !self.fell_at.iter().any(|(p, l)| *l >= level && flat_distance(*p, at) < GROUP) {
+            self.fell_at.push((at, level));
+        }
+    }
+
+    /// Where the party, of `level` now, fell no stronger than it is.
+    pub fn deathly(&self, level: i64) -> impl Iterator<Item = Pos> + '_ {
+        self.fell_at.iter().filter(move |(_, l)| level <= *l).map(|(p, _)| *p)
     }
 
     /// Notes that the party fell: the prey hunted, and those with it, are too strong.
@@ -174,6 +193,11 @@ impl Hunt {
         }
         let foes: Vec<(i64, i64)> = group.iter().map(|o| (o.level, o.hp)).collect();
         beatable_staking(party, &foes, bold)
+    }
+
+    /// The names of `prey` and of those of its group.
+    fn group(&self, prey: &Sighting) -> Vec<String> {
+        self.sightings.iter().filter(|s| s.name == prey.name || prey.at.zip(s.at).is_some_and(|(a, b)| together(a, b))).map(|s| s.name.clone()).collect()
     }
 
     /// [`Hunt::choose`], with `bold` times the usual share of the party's hit points at stake.
@@ -225,10 +249,9 @@ fn beatable_staking(party: (i64, i64), foes: &[(i64, i64)], bold: f64) -> bool {
     rounds * blows * STANDING <= hp * AT_STAKE * bold
 }
 
-/// Hunts: walks to the prey and attacks it; None when there is no prey the party can take on.
-pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>, BridgeError> {
-    let Some(from) = player.bridge.position(who)? else { return Ok(Some(Step::Waited("the host is nowhere".into()))) };
-    let ground = super::walkthrough::MAIN_LINE.iter().find(|o| o.name == name).map_or(Ground::Anywhere, |o| o.ground);
+/// Looks at the characters about `who` (at `from`) again when the last look is old or of another place, for the
+/// hunt `name` on `ground`.
+fn survey(player: &mut Player, who: &str, from: Pos, name: &str, ground: Ground) -> Result<(), BridgeError> {
     // (Looked at afresh in a new level: what was seen in the last one is not here.)
     let level = player.state.level.clone();
     // (And afresh a long way from where the last look was taken: a door may lead to halls far off on the same map.)
@@ -256,13 +279,40 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         player.story.hunt.surveyed_in = level;
         player.story.hunt.prey = None;
     }
-    let host_level = player.bridge.level(who)?.unwrap_or(1);
-    let (mut party_levels, mut party_hp) = (0, 0);
+    Ok(())
+}
+
+/// The party's levels and its hit points, both summed.
+fn strength(player: &mut Player) -> Result<(i64, i64), BridgeError> {
+    let (mut levels, mut hp) = (0, 0);
     for m in super::party(player)? {
-        party_levels += player.bridge.level(&m)?.unwrap_or(1);
-        party_hp += player.bridge.max_hitpoints(&m)?.unwrap_or(1);
+        levels += player.bridge.level(&m)?.unwrap_or(1);
+        hp += player.bridge.max_hitpoints(&m)?.unwrap_or(1);
     }
-    let party = (party_levels, party_hp);
+    Ok((levels, hp))
+}
+
+/// Where the enemies about `who` (at `from`) stand whose group is more than the party can be expected to beat, even
+/// boldly: what a walk keeps clear of until the party is stronger.
+pub fn beyond(player: &mut Player, who: &str, from: Pos) -> Result<Vec<Pos>, BridgeError> {
+    survey(player, who, from, "what is beyond the party", Ground::Anywhere)?;
+    let party = strength(player)?;
+    let hunt = &player.story.hunt;
+    let alive = hunt.alive(&player.state.dead);
+    let hard = |s: &Sighting| {
+        let foes: Vec<(i64, i64)> = alive.iter().filter(|o| o.at.zip(s.at).is_some_and(|(a, b)| together(a, b))).map(|o| (o.level, o.hp)).collect();
+        !beatable_staking(party, &foes, BOLD)
+    };
+    Ok(alive.iter().filter(|s| hard(s)).filter_map(|s| s.at).collect())
+}
+
+/// Hunts: walks to the prey and attacks it; None when there is no prey the party can take on.
+pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>, BridgeError> {
+    let Some(from) = player.bridge.position(who)? else { return Ok(Some(Step::Waited("the host is nowhere".into()))) };
+    let ground = super::walkthrough::MAIN_LINE.iter().find(|o| o.name == name).map_or(Ground::Anywhere, |o| o.ground);
+    survey(player, who, from, name, ground)?;
+    let host_level = player.bridge.level(who)?.unwrap_or(1);
+    let party = strength(player)?;
     let mut lookups = 0;
     let prey = loop {
         // (The prey hunted already, while it stands; else the nearest that is safe; with nothing safe left a harder
@@ -283,16 +333,24 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             None => None,
         };
         if short.is_some_and(|s| s > WALK_SHORT) {
-            // (From another waypoint of the region a walk may lead there: the party stands where the map has no
-            // way out, down a ledge it jumped. A few are tried before the prey is left.)
-            if ground == Ground::Anywhere && player.story.hunt.travels < TRAVELS && travel::together(player, who) && super::waypoint::start(player, &prey.name) {
-                player.story.hunt.travels += 1;
-                player.story.hunt.unreachable.clear();
-                log_info!(LOG, "{name}: no walk leads to {} from here: by the map to another waypoint of the region", prey.name);
-                return Ok(Some(Step::Acted("fast travel".into())));
+            // (From another waypoint a walk may lead there: the party stands where the map has no way out, down a
+            // ledge it jumped. It goes by that waypoint, once; where none leads there, the prey is left at once.)
+            let group = player.story.hunt.group(&prey);
+            let once = ground == Ground::Anywhere && !player.story.hunt.travelled_for.contains(&prey.name);
+            if once && player.story.hunt.travels < TRAVELS && travel::together(player, who) {
+                let place = match prey.at {
+                    Some(at) => super::waypoint::leading_to(player, who, at, WALK_SHORT)?,
+                    None => None,
+                };
+                if let Some(place) = place.filter(|place| super::waypoint::travel(player, place)) {
+                    player.story.hunt.travels += 1;
+                    player.story.hunt.travelled_for.extend(group);
+                    log_info!(LOG, "{name}: no walk leads to {} from here: by the map to {place}", prey.name);
+                    return Ok(Some(Step::Acted("fast travel".into())));
+                }
             }
-            log_info!(LOG, "{name}: no walk leads to {} (the map's way ends {:.0} m short): leaving it", prey.name, short.unwrap_or_default());
-            player.story.hunt.unreachable.insert(prey.name.clone());
+            log_info!(LOG, "{name}: no walk leads to {} (the map's way ends {:.0} m short): leaving it and those with it", prey.name, short.unwrap_or_default());
+            player.story.hunt.unreachable.extend(group);
             lookups += 1;
             if lookups >= LOOKUPS {
                 return Ok(Some(Step::Acted("looked for prey within reach".into())));
@@ -342,7 +400,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             if player.story.hunt.no_way >= NO_WAY {
                 log_info!(LOG, "{name}: no way leads on to {} ({d:.0} m off): leaving it and those with it", prey.name);
                 let hunt = &mut player.story.hunt;
-                let with: Vec<String> = hunt.sightings.iter().filter(|s| s.name == prey.name || prey.at.zip(s.at).is_some_and(|(a, b)| together(a, b))).map(|s| s.name.clone()).collect();
+                let with = hunt.group(&prey);
                 hunt.unreachable.extend(with);
                 hunt.prey = None;
                 player.travel.forget_ways();
@@ -359,7 +417,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         if player.story.hunt.shots > SHOTS {
             log_info!(LOG, "{name}: {} is out of the party's reach here (no walk leads to it, no spell strikes it): leaving it and those with it", prey.name);
             let hunt = &mut player.story.hunt;
-            let with: Vec<String> = hunt.sightings.iter().filter(|s| s.name == prey.name || prey.at.zip(s.at).is_some_and(|(a, b)| together(a, b))).map(|s| s.name.clone()).collect();
+            let with = hunt.group(&prey);
             hunt.unreachable.extend(with);
             hunt.prey = None;
             return Ok(Some(Step::Acted("left prey out of reach".into())));
@@ -379,6 +437,17 @@ mod tests {
     /// An enemy of some level and hit points at some spot.
     fn enemy(name: &str, level: i64, hp: i64, x: f64) -> Sighting {
         Sighting { name: name.into(), enemy: true, dead: false, level, hp, at: Some([x, 0.0, 0.0]) }
+    }
+
+    #[test]
+    fn where_the_party_fell_is_kept_clear_of_until_it_is_stronger() {
+        let mut h = Hunt::default();
+        h.fell_at([10.0, 0.0, 10.0], 3);
+        h.fell_at([12.0, 0.0, 10.0], 3);
+        assert_eq!(h.deathly(3).count(), 1, "one place, once");
+        assert_eq!(h.deathly(4).count(), 0, "stronger now");
+        h.fell_at([200.0, 0.0, 10.0], 4);
+        assert_eq!(h.deathly(4).collect::<Vec<_>>(), vec![[200.0, 0.0, 10.0]]);
     }
 
     #[test]

@@ -106,6 +106,22 @@ const DISC_UNLOCKED: &str = "SHA_Upper_State_DiscUnlocked_4b056ce5-e145-4d90-845
 const NIGHTSONG_OPEN: &str = "SHA_Trials_Event_UnlockNightsongChamber_8e857d0c-990b-4029-aa28-f5b935fb8c0f";
 /// The pool behind the Nightsong's door: the way into the Shadowfell.
 const SHADOWFELL_POOL: &str = "S_SHA_NightsongPrison_ShadowfellEntranceHelper_1fc893ad-277f-4bb3-914c-9bdef4ff0385";
+/// The Silent Library's book whose setting on the plaque opens the way to the spear.
+const LIBRARY_BOOK: &str = "S_SHA_SilentLibrary_SharranBook_005_40036615-8ed4-45cd-b554-4403bb1f6834";
+/// The plaque it is set on.
+const PLAQUE: &str = "S_SHA_BookPlaque_906234ec-0dbb-48dc-ae60-74d27e6b07cc";
+/// The scroll room's door.
+const SCROLL_DOOR: &str = "S_SHA_SilentLibrary_ScrollRoomDoor_3c059324-cb77-4cb2-8917-ad553f9a64d0";
+/// The button that opens it.
+const SCROLL_BUTTON: &str = "S_SHA_SilentLibrary_ScrollRoomDoorButton_7b0d1404-7908-4f41-93fc-61d8fe137354";
+/// The secret door stands open, or the spear is past needing it.
+const LIBRARY_IN: Done = Done::Either(&Done::Flag("SHA_SilentLibrary_State_SecretDoorOpened_2c300a57-0b71-4dc5-9a4f-7290cad0c9bc"), &HAS_SPEAR);
+/// The Spear of Night, in the Silent Library.
+const NIGHT_SPEAR: &str = "S_SHA_NightSpear_b2454f89-dc53-48a6-a8cd-92c7a380a6a8";
+/// The spear is with the party (or the Nightsong's fate is past caring for it).
+const HAS_SPEAR: Done = Done::Either(&Done::Held(NIGHT_SPEAR), &Done::Either(&Done::Flag(IN_THE_SHADOWFELL), &Done::Flag(NIGHTSONG_FATE)));
+/// Down the shaft again, or gone on into the Shadowfell since.
+const BACK_DOWN: Done = Done::Either(&Done::Below(SHAFT_MIDWAY), &Done::Either(&Done::Flag(IN_THE_SHADOWFELL), &Done::Flag(NIGHTSONG_FATE)));
 /// The portal out of the Shadowfell, there once the Nightsong's fate is decided.
 const SHADOWFELL_EXIT: &str = "S_SHA_NightsongPrison_ExitPortal_3e872c6c-95d1-47ef-85b5-bfa835ebb525";
 /// The party is in the Shadowfell.
@@ -124,6 +140,8 @@ const NIGHTSONG: &str = "S_GLO_Nightsong_6c55edb0-901b-4ba4-b9e8-3475a8392d9b";
 const DISC_DOWN: &str = "S_SHA_Disc_ControlStone_Nightsong_ec5dd167-4149-4bf0-a1d5-7c533ec802b1";
 /// The stone at the shaft's head that calls the disc up.
 const DISC_CALL: &str = "S_SHA_Disc_SummonStone_Entrance_c6487f7b-8dc3-42ac-8e63-b3534be96281";
+/// The stone at the shaft's foot that calls the disc down there: it tells the disc that it waits below.
+const DISC_CALL_BELOW: &str = "S_SHA_Disc_SummonStone_Nightsong_0a57dca7-ae54-496a-b124-4620c3f458d1";
 /// A height between the shaft's head and its foot.
 const SHAFT_MIDWAY: f64 = -40.0;
 /// A rat of the temple, by the door the party came in through.
@@ -313,6 +331,10 @@ pub(super) const LINE: &[Objective] = &[
         avoid: &["side with the drider", "warn", "wait here", "too late", "need time"],
         ..plain("ambush the drider with the Harpers", "SCL_Main_A", Goal::Talk(BRANTHOS), Done::Either(&Done::Dead(DRIDER), &NO_HARPERS))
     },
+    // The lands the curse does not shut, once the party walks them warded.
+    plain("explore the shadow-cursed lands", "SCL_Main_A", Goal::Explore, Done::GivenUp("explore the shadow-cursed lands")),
+    // (Every enemy left in it, for its experience.)
+    plain("hunt down what is left in the shadow-cursed lands", "SCL_Main_A", Goal::Hunt, Done::GivenUp("hunt down what is left in the shadow-cursed lands")),
     // The drider (level 6, with a convoy of goblins) and what lies beyond are meant for a party of level 5 and more,
     // the temple under the town for one of level 6: experience first, from what these lands hold that the party can
     // take on.
@@ -332,15 +354,13 @@ pub(super) const LINE: &[Objective] = &[
     },
     Objective { prefer: PIXIE_ANSWERS, avoid: &["keep you", "stay in"], ..plain("take the drider's moonlantern and free its pixie", "SCL_Main_A", Goal::Take(MOONLANTERN), Done::Flag(PIXIE_WARD)) },
     // The mausoleum's halls lie far off on the level's map, behind its door (a way in that is no walk): the door is
-    // walked up to and used.
+    // walked up to and used. (Done only while the party is in them: gone out again, it goes back in, even with the
+    // secret doors open already.)
     plain(
         "enter the Thorm mausoleum",
         "SCL_Main_A",
         Goal::Use(MAUSOLEUM_DOOR),
-        Done::Either(
-            &Done::Near("S_SHA_MausoleumPuzzle_Button_000_fe4be1c0-e975-47b0-a8b0-4c842d9adaba", MAUSOLEUM_WIDE),
-            &Done::Either(&Done::Opened("S_SHA_Mausoleum_SecretDoor_000_5c9a72eb-fe02-404c-ad4f-4cb44c6fae73"), &Done::Flag(IN_GAUNTLET)),
-        ),
+        Done::Either(&Done::Near("S_SHA_MausoleumPuzzle_Button_000_fe4be1c0-e975-47b0-a8b0-4c842d9adaba", MAUSOLEUM_WIDE), &Done::Flag(IN_GAUNTLET)),
     ),
     // Act2_SHA_Mausoleum.txt: the Thorm mausoleum in the cursed town (the pixie's ward holds there). Its three
     // buttons pressed in order open the secret doors; behind them a gem takes the party down into the Gauntlet of
@@ -377,7 +397,14 @@ pub(super) const LINE: &[Objective] = &[
     Objective {
         unsaved: true,
         alone: true,
-        ..plain("come back from the Faith-Leap trial", "SCL_Main_A", Goal::Use(FAITH_LEAP_END), Done::Either(&Done::Far(FAITH_LEAP_END, FAITH_LEAP_HALL), &Done::Above(FAITH_LEAP_ROOF)))
+        // (Done for good once the Nightsong's door stands open: walking past later, the library lies below the roof
+        // and near the stone, and the way back would be taken again, throwing the party to the trial's start.)
+        ..plain(
+            "come back from the Faith-Leap trial",
+            "SCL_Main_A",
+            Goal::Use(FAITH_LEAP_END),
+            Done::Either(&Done::Flag(NIGHTSONG_OPEN), &Done::Either(&Done::Far(FAITH_LEAP_END, FAITH_LEAP_HALL), &Done::Above(FAITH_LEAP_ROOF))),
+        )
     },
     Objective {
         prefer: TRIAL_ANSWERS,
@@ -451,7 +478,7 @@ pub(super) const LINE: &[Objective] = &[
         ..plain("tell the orthon the last justiciar is dead", "SCL_Main_A", Goal::Talk(ORTHON), Done::Either(&Done::Gone(ORTHON), &Done::Either(&Done::Flag(ORTHON_DEFEATED), &Done::Held(ORTHON_GEM))))
     },
     plain("take the orthon's gem", "SCL_Main_A", Goal::Take(ORTHON_GEM), Done::Either(&Done::Held(ORTHON_GEM), &Done::Flag(NIGHTSONG_OPEN))),
-    plain("ride the disc down the Gauntlet's shaft", "SCL_Main_A", Goal::Ride(DISC_DOWN, &[DISC_CALL]), Done::Either(&Done::Below(SHAFT_MIDWAY), &Done::Flag(NIGHTSONG_OPEN))),
+    plain("ride the disc down the Gauntlet's shaft", "SCL_Main_A", Goal::Ride(DISC_DOWN, &[DISC_CALL, DISC_CALL_BELOW]), Done::Either(&Done::Below(SHAFT_MIDWAY), &Done::Flag(NIGHTSONG_OPEN))),
     plain("open the Nightsong's door with three gems", "SCL_Main_A", Goal::Socket(LOWER_ALTAR, &UMBRAL_GEMS, 3), Done::Flag(NIGHTSONG_OPEN)),
     // Isobel, before the Shadowfell: she dies when the party enters it with her unsaved, and the inn's Harpers with
     // her, who would storm the towers beside the party. A party of level 5 that strikes twice a turn stands where
@@ -469,13 +496,24 @@ pub(super) const LINE: &[Objective] = &[
         undo: &[ISOBEL_TAKEN],
         ..plain("save Isobel before the Shadowfell", "SCL_Main_A", Goal::Talk(ISOBEL), ISOBEL_SAVED)
     },
+    // The Silent Library's Spear of Night, which Shadowheart was sent to bring: entering the Shadowfell without it,
+    // and insisting, turns her against the party for good (she leaves it and fights). Act2_SHA_SilentLibrary.txt:
+    // it lies behind a secret door that opens as the right book is set on the plaque (any other springs traps); the
+    // scroll room's door before it opens by its button.
+    plain("take the library's marked book", "SCL_Main_A", Goal::Take(LIBRARY_BOOK), Done::Either(&Done::Held(LIBRARY_BOOK), &LIBRARY_IN)),
+    plain("open the library's scroll room", "SCL_Main_A", Goal::Use(SCROLL_BUTTON), Done::Either(&Done::Opened(SCROLL_DOOR), &LIBRARY_IN)),
+    plain("set the book on the library's plaque", "SCL_Main_A", Goal::Socket(PLAQUE, &[LIBRARY_BOOK], 1), LIBRARY_IN),
+    plain("take the Spear of Night from the Silent Library", "SCL_Main_A", Goal::Take(NIGHT_SPEAR), HAS_SPEAR),
+    // The pool lies behind the Nightsong's door at the shaft's foot: back from Isobel at the inn, the disc takes the
+    // party down again.
+    plain("go back down to the Nightsong's door", "SCL_Main_A", Goal::Ride(DISC_DOWN, &[DISC_CALL, DISC_CALL_BELOW]), BACK_DOWN),
     // Act2_SHA_NightsongPrison.txt: behind the door a pool leads into the Shadowfell, where the Nightsong is held.
     // Using it asks whether the party is gathered, then whether it is ready (there is no way back to what the
-    // lands still held: the act's point of no return), and takes all of it there. Shadowheart has her say at the
-    // pool when the party never fetched the spear she was to kill with: the party goes on without it.
+    // lands still held: the act's point of no return), and takes all of it there. Without the spear Shadowheart
+    // has her say at the pool: she is agreed with (insisting loses her), and the spear fetched first.
     Objective {
-        prefer: &["enter", "step into", "ready", "go on", "let's go", "insist", "without"],
-        avoid: &["not yet", "wait", "look for", "find the spear", "turn back", "leave"],
+        prefer: &["enter", "step into", "ready", "go on", "let's go", "go look", "back to the library"],
+        avoid: &["not yet", "wait", "turn back", "leave", "forget", "don't care"],
         rested: true,
         ..plain("step into the pool to the Shadowfell", "SCL_Main_A", Goal::Use(SHADOWFELL_POOL), Done::Either(&Done::Flag(IN_THE_SHADOWFELL), &Done::Flag(NIGHTSONG_FATE)))
     },
@@ -504,6 +542,10 @@ pub(super) const LINE: &[Objective] = &[
         ..plain("see the Nightsong freed", "SCL_Main_A", Goal::Talk(NIGHTSONG), Done::Flag(NIGHTSONG_FATE))
     },
     plain("leave the Shadowfell", "SCL_Main_A", Goal::Use(SHADOWFELL_EXIT), Done::Unset(IN_THE_SHADOWFELL)),
+    // Before the towers are stormed (there is no going back from the roof): all the lands still hold.
+    plain("explore what is left of the shadow-cursed lands", "SCL_Main_A", Goal::Explore, Done::GivenUp("explore what is left of the shadow-cursed lands")),
+    // (Every enemy left in it, for its experience.)
+    plain("hunt down the last of the shadow-cursed lands", "SCL_Main_A", Goal::Hunt, Done::GivenUp("hunt down the last of the shadow-cursed lands")),
     // Act2_MOO_Assault.txt: with the Nightsong freed the towers' master can die, and the Harpers storm Moonrise
     // (those of Last Light, if the inn still stands: Jaheira waits at the bridge and joins the party for the asking).
     // The gate's guards are dead already; inside, the towers' own stand in the hall, on the stairs and before the
@@ -553,7 +595,7 @@ pub(super) const LINE: &[Objective] = &[
     // (His stone lies on his body: taking it starts the scene that ends the act's story, and brings forth the way
     // out of the colony.)
     plain("take Ketheric's Netherstone", "SCL_Main_A", Goal::Take(NETHERSTONE), Done::Either(&Done::Held(NETHERSTONE), &Done::Flag(DEBRIEFED))),
-    plain("leave the colony by its portal", "SCL_Main_A", Goal::Use(COLONY_PORTAL), Done::Far(SHOWDOWN_DOOR, COLONY_WIDE)),
+    Objective { passage: true, ..plain("leave the colony by its portal", "SCL_Main_A", Goal::Use(COLONY_PORTAL), Done::Far(SHOWDOWN_DOOR, COLONY_WIDE)) },
     // GLO_LevelSwap_PostEA.txt, Act2_TWN_LiftingTheCurse_Finale.txt: the road west out of the cursed lands, to
     // Baldur's Gate. It asks whether the party is ready (there is no way back), and companions with business left
     // in these lands have their say.

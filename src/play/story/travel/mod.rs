@@ -27,6 +27,11 @@
 
 use std::time::{Duration, Instant};
 
+mod felt;
+
+use felt::{board, next_spot, step_towards};
+pub(crate) use felt::{reachable, walkable};
+
 use super::walkthrough::Objective;
 use super::{party, USE_NEAR, USE_RANGE};
 use crate::bridge::osi::{flat_distance, same, Pos};
@@ -38,17 +43,13 @@ use crate::{log_error, log_info};
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.travel");
 
+/// How far short of its target the map's way may end for the rest to be felt out.
+const FELT: f64 = 12.0;
 /// How far one hop goes (short: the engine also moves a character at once when its path, not only the straight line,
 /// is too long, and a short hop rarely needs a long way round).
 pub const HOP: f64 = 20.0;
 /// The farthest a single order may send a character (the engine walks up to about 56 m; farther, it teleports).
 pub const MAX_ORDER: f64 = 30.0;
-/// Turns off the straight line tried for a hop nearer the target, in degrees, best first.
-const TURNS: [f64; 7] = [0.0, 25.0, -25.0, 50.0, -50.0, 75.0, -75.0];
-/// Turns tried for a step around an obstacle (sideways or back), in degrees.
-const AROUND: [f64; 7] = [100.0, -100.0, 130.0, -130.0, 160.0, -160.0, 180.0];
-/// How far below both ends of a walk a spot may be: deeper is the floor of a chasm.
-const DROP: f64 = 6.0;
 /// How far from a chasm a party member fell into no hop may end.
 const CHASM_BERTH: f64 = 12.0;
 /// How wide a berth enemies too strong for the party are given (they see the party from about that far).
@@ -85,12 +86,26 @@ const TOO_FAST: f64 = 12.0;
 const STALE: f64 = 0.3;
 /// A move farther than this between two looks is a level's change (a new map), not a teleport.
 const NEW_MAP: f64 = 400.0;
+/// How near where it was ordered a walker moved at once lands, when it was the order that moved it.
+const AT_ONCE_NEAR: f64 = 8.0;
+/// How long after a jump down a long way only those on the host's own ledge are linked to it.
+const FALLING_FOR: Duration = Duration::from_secs(60);
+/// How far apart in height two may stand on one ledge.
+const SAME_LEDGE: f64 = 4.0;
 /// How far a companion may be from the host before being called back.
 const STRAY: f64 = 25.0;
+/// How far behind the host a member may be before the host stops for it (the party sticks together).
+const TRAILING: f64 = 12.0;
+/// How often at most whether anybody trails is asked while the host walks.
+const TRAIL_LOOK: Duration = Duration::from_millis(700);
+/// How long one linked to the party is left to follow by itself before it is called (a call unlinks it).
+const FOLLOW_FOR: Duration = Duration::from_secs(6);
 /// How near the host a companion that is not linked to its group is called before it is linked.
 const LINK_NEAR: f64 = 8.0;
 /// How long a companion called back is given before it is called again.
 const RECALL: Duration = Duration::from_secs(3);
+/// The least that lasts for the bot (a faster game has the companion at its hop's end sooner).
+const RECALL_LEAST: Duration = Duration::from_millis(900);
 /// How long a companion called back may stand where it is before it is left there (the way back may be long and
 /// lead away from the host at first: what counts is that it walks).
 const NO_NEARER: Duration = Duration::from_secs(20);
@@ -178,6 +193,9 @@ pub struct Travel {
     plan: Option<Plan>,
     /// where party members fell into a chasm (kept across loads: the chasms stay where they are)
     pub chasms: Vec<Pos>,
+    /// stretches the engine walked nobody through: it moved the walker across at once (kept across runs; no walk is
+    /// ordered across one again)
+    pub walls: Vec<crate::map::barrier::Line>,
     /// the host's walk under way
     pub(crate) walk: Option<Walk>,
     /// walking by the level's map, where the game's files give one
@@ -199,6 +217,11 @@ pub struct Travel {
     ground: Option<super::path::Ground>,
     /// companions being called back to the party
     recalls: std::collections::HashMap<String, Recall>,
+    /// when whether anybody trails was last asked, and the answer
+    trail: Option<(Instant, bool)>,
+    /// when one last jumped down a long way: meanwhile nobody is linked to another (a linked one follows the leader's
+    /// jump, and may fall short of its ground)
+    pub(crate) falling: Option<Instant>,
     /// the companion the host goes back for (it did not come when called)
     pub(crate) fetch: Option<String>,
     /// when the walking last told the log where it goes (walks are ordered several a second: the log hears of one
@@ -206,6 +229,8 @@ pub struct Travel {
     said: Option<Instant>,
     /// who walks up to what (`who>what`), the nearest it got, and how many looks it has been no nearer
     nearing: Option<(String, f64, u32)>,
+    /// how many hops in a row found no way on, the map's way ending far short of the target
+    stranded: u32,
 }
 
 impl Travel {
@@ -240,14 +265,25 @@ impl Travel {
         &self.purpose
     }
 
+    /// Notes that the walk now leads `towards`, for `purpose`: what was tried on another way is forgotten.
+    pub(super) fn heading(&mut self, towards: &str, purpose: &str) {
+        if self.towards != towards || self.purpose != purpose {
+            self.towards = towards.to_string();
+            self.purpose = purpose.to_string();
+            self.forget_ways();
+        }
+    }
+
     /// Forgets the walk under way and the ways tried (a game loaded: the party stands elsewhere).
     pub fn loaded(&mut self) {
         self.walk = None;
+        self.falling = None;
         self.forget_ways();
     }
 
     /// Forgets the ways tried (a new target, or a fresh try).
     pub fn forget_ways(&mut self) {
+        self.stranded = 0;
         self.chart.forget_way();
         self.dead_ends.clear();
         self.visited.clear();
@@ -274,9 +310,16 @@ pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
         return Ok(Walking::Stalled);
     }
     if !w.leap && speed > TOO_FAST * player.speed.max(1.0) && jump > 3.0 && jump < NEW_MAP {
+        // (Moved elsewhere than where it was ordered: a journey by the map or a scene, nothing against the walk.)
+        if flat_distance(at, w.to) > AT_ONCE_NEAR {
+            player.travel.walk = None;
+            return Ok(Walking::Stalled);
+        }
         // The engine moved the walker at once (a path too long for it to walk): no hop may end here again.
-        log_error!(LOG, "{who} moved {step:.0} m at {speed:.0} m/s: the engine moved it at once, not walking; {:?} is a dead end", w.to);
+        log_error!(LOG, "{who} moved {step:.0} m at {speed:.0} m/s: the engine moved it at once, not walking; no walk is ordered across there again");
         player.travel.dead_ends.push(w.to);
+        player.travel.walls.push([w.last, at]);
+        player.travel.chart.forget_way();
     }
     if flat_distance(at, w.to) <= ARRIVED {
         player.travel.walk = None;
@@ -290,7 +333,8 @@ pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
         return Ok(if near { Walking::Nearing } else { Walking::Underway });
     }
     player.travel.walk = Some(w);
-    if w.moved.elapsed() < STALL.div_f64(player.speed.max(1.0)).max(LEAST_STALL) {
+    // (A jump ordered stands still a moment before it leaves the ground: judged by the chart, not as a walk.)
+    if w.moved.elapsed() < STALL.div_f64(player.speed.max(1.0)).max(LEAST_STALL) || super::chart::jumping(player) {
         return Ok(Walking::Underway);
     }
     if player.saved_at.is_some_and(|t| t.elapsed() < SAVING) {
@@ -305,58 +349,6 @@ pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
     Ok(Walking::Stalled)
 }
 
-/// How far apart the line of a hop is sampled for ground to walk on.
-const SAMPLE: f64 = 2.0;
-/// The heights around the walk's at which each sample of a hop's line must answer somewhere (ground at the walk's
-/// height or a little above it).
-const ON_GROUND: [f64; 3] = [0.0, 2.0, 4.0];
-/// The heights below the walk's at which each sample must not answer somewhere (rock under the ground: a column that
-/// answers all the way down is a thin floor over a deep one, or open air).
-const UNDER_GROUND: [f64; 4] = [-3.0, -6.0, -9.0, -12.0];
-/// How many samples in a row a hop's line may cross that answer all the way down (a bridge or stairs of a few metres).
-const MAX_SOFT: usize = 3;
-
-/// Whether the straight line from `from` to `to` can be walked: every [`SAMPLE`] metres there is ground under the line
-/// near the walk's height. `FindValidPosition` answers from a little below a floor upwards (over a void, a cliff face
-/// or a building's inside, at no height), so a sample must answer at or a little above the walk's height and not
-/// answer somewhere below it (else it is open air over a floor far down, where the engine would put the walker at
-/// once). The engine moves a character at once to a spot it cannot walk to; a hop is ordered only along a line found
-/// walkable.
-fn clear_line(player: &Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
-    let d = flat_distance(from, to);
-    let n = (d / SAMPLE).ceil().max(1.0) as usize;
-    let looks: Vec<f64> = ON_GROUND.iter().chain(UNDER_GROUND.iter()).copied().collect();
-    let mut asks = Vec::new();
-    for i in 1..=n {
-        let t = i as f64 / n as f64;
-        let (x, z) = (from[0] + (to[0] - from[0]) * t, from[2] + (to[2] - from[2]) * t);
-        let y = from[1] + (to[1] - from[1]) * t;
-        for dy in &looks {
-            asks.push(serde_json::json!({ "query": "FindValidPosition", "args": [x, y + dy, z, 1.0, who, 0, null, null, null] }));
-        }
-    }
-    let answers = player.bridge.batch(&asks)?;
-    let answered = |k: usize| answers.get(k).and_then(|a| a.get("ok")).and_then(serde_json::Value::as_bool) == Some(true);
-    let k = looks.len();
-    // A sample answering all the way down is a thin floor over a deep one, or open air: a few in a row are crossed (a
-    // bridge, stairs), more are not, and the line never ends on one.
-    let mut soft_run = 0;
-    for i in 0..n {
-        if !(0..ON_GROUND.len()).any(|h| answered(i * k + h)) {
-            return Ok(false);
-        }
-        if (ON_GROUND.len()..k).any(|h| !answered(i * k + h)) {
-            soft_run = 0;
-        } else {
-            soft_run += 1;
-            if soft_run > MAX_SOFT || i + 1 == n {
-                return Ok(false);
-            }
-        }
-    }
-    Ok(true)
-}
-
 /// Orders `who` to walk to `to` (the engine walks it there; `EntityEvent(who, event)` when it has arrived), unless a
 /// closed door stands in the way: every walk the bot orders goes through here, and none goes through a closed
 /// door ([`super::chart::barred`]). Whether the walk was ordered.
@@ -368,112 +360,6 @@ pub(crate) fn walk_to(player: &Player, who: &str, to: Pos, event: &str) -> Resul
         }
     }
     player.bridge.move_to(who, to, "Run", event)
-}
-
-/// Whether `who` can walk the straight line from `from` to `to`: on the fine grid's ground where the grid reaches, and
-/// found walkable ([`clear_line`]).
-pub(crate) fn walkable(player: &Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
-    // The level's map knows its ground for sure: where there is one, it decides.
-    if let Some(clear) = super::chart::clear(player, from, to) {
-        return Ok(clear);
-    }
-    if player.travel.ground.as_ref().and_then(|g| g.clear(from, to)) == Some(false) {
-        return Ok(false);
-    }
-    clear_line(player, who, from, to)
-}
-
-/// A spot to walk to on the way from `from` to `to`: where `who` can stand, at most a hop away, not down a chasm and,
-/// with `ways` (the host's walk), not a dead end; nearer the target if any is, else (with `ways`) a step around.
-fn next_spot(player: &Player, who: &str, from: Pos, to: Pos, ways: bool) -> Result<Option<Pos>, BridgeError> {
-    let t = &player.travel;
-    let d = flat_distance(from, to);
-    let floor = from[1].min(to[1]) - DROP;
-    let near = |list: &[Pos], p: &Pos| list.iter().any(|e| flat_distance(*e, *p) < DEAD_END);
-    let free = |p: &Pos| p[1] >= floor && !t.near_chasm(*p) && !(ways && near(&t.dead_ends, p)) && flat_distance(from, *p) <= MAX_ORDER;
-    if d <= HOP {
-        if let Some(p) = player.bridge.valid_position(to, 4.0, who)?.filter(free) {
-            if walkable(player, who, from, p)? {
-                return Ok(Some(p));
-            }
-        }
-    }
-    let heading = (to[2] - from[2]).atan2(to[0] - from[0]);
-    let guess = |length: f64, turn: f64| {
-        let a = heading + turn.to_radians();
-        [from[0] + length * a.cos(), from[1] + (to[1] - from[1]) * length / d.max(1.0), from[2] + length * a.sin()]
-    };
-    for length in [HOP, HOP / 2.0, HOP / 4.0] {
-        let length = length.min(d);
-        for turn in TURNS {
-            let Some(p) = player.bridge.valid_position(guess(length, turn), 5.0, who)? else { continue };
-            if free(&p) && flat_distance(p, to) < d - 1.0 && walkable(player, who, from, p)? {
-                return Ok(Some(p));
-            }
-        }
-    }
-    if !ways {
-        return Ok(None);
-    }
-    for length in [HOP / 2.0, HOP] {
-        for turn in AROUND {
-            let Some(p) = player.bridge.valid_position(guess(length, turn), 5.0, who)? else { continue };
-            if free(&p) && !near(&t.visited, &p) && walkable(player, who, from, p)? {
-                return Ok(Some(p));
-            }
-        }
-    }
-    Ok(None)
-}
-
-/// Whether `who` can walk straight up to `target` (to a step short of it: the target itself may stand on no ground,
-/// an item on a table, a character on a ledge): an order that makes the engine walk there is safe.
-pub fn reachable(player: &Player, who: &str, target: &str) -> Result<bool, BridgeError> {
-    let (Some(from), Some(to)) = (player.bridge.position(who)?, player.bridge.position(target)?) else { return Ok(false) };
-    let d = flat_distance(from, to);
-    if d <= 1.5 {
-        return Ok(true);
-    }
-    let k = (d - 1.5) / d;
-    let short = [from[0] + (to[0] - from[0]) * k, to[1], from[2] + (to[2] - from[2]) * k];
-    walkable(player, who, from, short)
-}
-
-/// Walks `who` (a companion) a hop towards `to`; whether it walks.
-fn step_towards(player: &mut Player, who: &str, to: Pos) -> Result<bool, BridgeError> {
-    let Some(from) = player.bridge.position(who)? else { return Ok(false) };
-    if flat_distance(from, to) <= MAX_ORDER - 2.0 && walkable(player, who, from, to)? {
-        return walk_to(player, who, to, "bg3bot_follow");
-    }
-    match next_spot(player, who, from, to, false)? {
-        Some(at) => walk_to(player, who, at, "bg3bot_follow"),
-        None => Ok(false),
-    }
-}
-
-/// How near a platform's lever a spot to stand on is looked for.
-const BOARD_REACH: f64 = 2.5;
-
-/// Walks `who` onto a platform, to a spot by `at` (the lever on it): a floor no map knows and that hangs over a void,
-/// so the line there is only asked for ground at the walk's height. Whether it walks.
-pub fn board(player: &mut Player, who: &str, at: Pos) -> Result<bool, BridgeError> {
-    let Some(from) = player.bridge.position(who)? else { return Ok(false) };
-    let Some(spot) = player.bridge.valid_position(at, BOARD_REACH, who)?.filter(|p| (p[1] - at[1]).abs() <= BOARD_REACH) else { return Ok(false) };
-    let n = (flat_distance(from, spot) / SAMPLE).ceil().max(1.0) as usize;
-    let mut asks = Vec::new();
-    for i in 1..=n {
-        let t = i as f64 / n as f64;
-        let (x, y, z) = (from[0] + (spot[0] - from[0]) * t, from[1] + (spot[1] - from[1]) * t, from[2] + (spot[2] - from[2]) * t);
-        for dy in ON_GROUND {
-            asks.push(serde_json::json!({ "query": "FindValidPosition", "args": [x, y + dy, z, 1.0, who, 0, null, null, null] }));
-        }
-    }
-    let answers = player.bridge.batch(&asks)?;
-    let answered = |k: usize| answers.get(k).and_then(|a| a.get("ok")).and_then(serde_json::Value::as_bool) == Some(true);
-    if !(0..n).all(|i| (0..ON_GROUND.len()).any(|h| answered(i * ON_GROUND.len() + h))) {
-        return Ok(false);
-    }
-    walk_to(player, who, spot, "bg3bot_board")
 }
 
 /// The distance between two positions, height counted.
@@ -501,6 +387,10 @@ pub(crate) fn dangers(player: &Player, from: Pos) -> Result<Vec<Pos>, BridgeErro
         if flat_distance(at, from) < DANGER_FAR {
             out.push(at);
         }
+    }
+    // (And where it fell, until it is stronger.)
+    if let Some(level) = player.story.host().map(|host| player.bridge.level(host)).transpose()?.flatten() {
+        out.extend(player.story.hunt.deathly(level).filter(|at| flat_distance(*at, from) < DANGER_FAR));
     }
     Ok(out)
 }
@@ -546,7 +436,8 @@ fn plan_with(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<(Opti
         let mut fine = None;
         if steps.is_none() {
             let centre = if d <= FINE_NEAR { [(from[0] + to[0]) / 2.0, from[1], (from[2] + to[2]) / 2.0] } else { from };
-            let ground = super::path::survey(&player.bridge, who, super::path::FINE, centre, from, to[1], &bad)?;
+            let fine_grid = if d <= FINE_NEAR { super::path::Grid::near(d) } else { super::path::FINE };
+            let ground = super::path::survey(&player.bridge, who, fine_grid, centre, from, to[1], &bad)?;
             steps = super::path::way(&ground, to);
             fine = Some(ground);
             let end = |s: &Option<Vec<Pos>>| s.as_ref().and_then(|s| s.last()).map_or(f64::MAX, |e| distance3(*e, to));
@@ -589,8 +480,25 @@ fn follow_plan(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Opt
     Ok(None)
 }
 
+/// How many hops in a row with no way on, far short of the target, make it cut off from here.
+const STRANDED: u32 = 3;
+
+/// Whether the walk for `name` is cut off from where the walker stands: hop after hop found no way on, the map's way
+/// ending far short of the target (a platform's lever on a floor no way here leads up to).
+pub fn stranded(player: &Player, name: &str) -> bool {
+    player.travel.purpose == name && player.travel.stranded >= STRANDED
+}
+
 /// Walks `who` (the host) one hop towards `target`, the companions along; whether a hop was found.
 pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<bool, BridgeError> {
+    let went = hop_towards(player, who, target, name)?;
+    let cut_off = !went && player.travel.chart.short().is_some_and(|short| short > FELT);
+    player.travel.stranded = if cut_off { player.travel.stranded + 1 } else { 0 };
+    Ok(went)
+}
+
+/// Orders the hop [`hop`] counts.
+fn hop_towards(player: &mut Player, who: &str, target: &str, name: &str) -> Result<bool, BridgeError> {
     let (Some(from), Some(to)) = (player.bridge.position(who)?, player.bridge.position(target)?) else { return Ok(false) };
     if player.travel.towards != target || player.travel.purpose != name {
         player.travel.towards = target.to_string();
@@ -619,6 +527,12 @@ pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<b
             log_info!(LOG, "{name}: no way on by the map towards {target}, and none felt out by a deadly space ({d:.0} m to go)");
             return Ok(false);
         }
+        // (The map's way ends a long way short: nothing felt out gets there either, and feeling about only led the
+        // walker to and fro between the map's way and its own.)
+        Some(false) if player.travel.chart.short().is_some_and(|short| short > FELT) => {
+            log_info!(LOG, "{name}: the map leads no nearer {target} ({d:.0} m to go)");
+            return Ok(false);
+        }
         // (The map's way ends a few steps short: ground the map does not know, a room behind a secret door. The
         // last of it is felt out, along a line the engine says can be walked.)
         Some(false) | None => {}
@@ -641,7 +555,9 @@ pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<b
         return Ok(true);
     }
     player.travel.say(format!("{name}: walking towards {target} ({d:.0} m to go)"));
-    walk_to(player, who, at, "bg3bot_walk")?;
+    if !walk_to(player, who, at, "bg3bot_walk")? {
+        return Ok(false);
+    }
     player.travel.walk = Some(Walk { to: at, last: from, moved: Instant::now(), looked: Instant::now(), leap: false, ordered: Instant::now() });
     player.travel.visited.push(at);
     Ok(true)
@@ -669,6 +585,17 @@ pub fn part(player: &mut Player, host: &str) -> Result<(), BridgeError> {
     Ok(())
 }
 
+/// Whether nobody of the party still stands up on a ledge above `at` (one given up on for a while aside).
+pub(super) fn all_down(player: &mut Player, host: &str, at: Pos) -> Result<bool, BridgeError> {
+    for member in super::party(player)? {
+        let left = player.travel.recalls.get(&member).is_some_and(|r| r.left.is_some_and(|t| t.elapsed() < LEFT_BEHIND));
+        if !same(&member, host) && !left && player.bridge.position(&member)?.is_some_and(|p| p[1] > at[1] + SAME_LEDGE) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Keeps the party together: every companion out of a fight is linked to the host's group (an order of the bot's own
 /// unlinked it), and one the following left behind is led back by the map's way, a hop at a time; whether the host
 /// should wait for one being led back.
@@ -676,13 +603,17 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
     let Some(at) = player.bridge.position(host)? else { return Ok(false) };
     let mut called = false;
     let mut fetch = None;
+    let falling = player.travel.falling.is_some_and(|t| t.elapsed() < FALLING_FOR);
     for member in super::party(player)? {
         if same(&member, host) || player.bridge.is("IsInCombat", &member)? {
             continue;
         }
         let d = player.bridge.distance(&member, host)?.unwrap_or(0.0);
         let mut together = linked(player, &member, host)?;
-        if !together && d <= STRAY {
+        // (Linked again as soon as it is on the host's own ledge: only one still up on a ledge above is left unlinked,
+        // which would jump after the host from where it stands.)
+        let here = !falling || player.bridge.position(&member)?.is_some_and(|p| (p[1] - at[1]).abs() < SAME_LEDGE);
+        if !together && d <= STRAY && here {
             // (The engine links none from afar: then it is called nearer first.)
             player.bridge.call("AttachToPartyGroup", &[serde_json::json!(member), serde_json::json!(host)])?;
             together = linked(player, &member, host)?;
@@ -690,7 +621,7 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
                 log_info!(LOG, "{member} is linked to the party again");
             }
         }
-        if d <= STRAY && (together || d <= LINK_NEAR) {
+        if d <= TRAILING && (together || d <= LINK_NEAR) {
             player.travel.recalls.remove(&member);
             continue;
         }
@@ -698,6 +629,11 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
         let Some(stands) = player.bridge.position(&member)? else { continue };
         let recall = player.travel.recalls.entry(member.clone()).or_insert(Recall { called: now - RECALL, since: now, walked: (stands, now), left: None, fetched: None });
         if recall.left.is_some_and(|t| t.elapsed() < LEFT_BEHIND) {
+            continue;
+        }
+        // (One following comes by itself: the host waits for it a while before it is called.)
+        if together && recall.since.elapsed() < FOLLOW_FOR && recall.left.is_none() {
+            called = true;
             continue;
         }
         if recall.left.take().is_some() {
@@ -721,7 +657,8 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
             continue;
         }
         called = true;
-        if recall.called.elapsed() < RECALL {
+        // (A hop is walked the sooner the faster the game runs: the next is ordered as soon.)
+        if recall.called.elapsed() < RECALL.div_f64(player.speed.max(1.0)).max(RECALL_LEAST) {
             continue;
         }
         recall.called = now;
@@ -735,6 +672,16 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
     }
     player.travel.fetch = fetch;
     Ok(called)
+}
+
+/// Whether a member of the party out of a fight trails behind the walking host (asked every so often).
+pub fn trailing(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
+    if let Some((_, behind)) = player.travel.trail.filter(|(at, _)| at.elapsed() < TRAIL_LOOK) {
+        return Ok(behind);
+    }
+    let behind = !strays(player, host, TRAILING)?.is_empty();
+    player.travel.trail = Some((Instant::now(), behind));
+    Ok(behind)
 }
 
 /// Whether the party is together: nobody of it farther from the host than a companion strays before it is called
@@ -763,7 +710,7 @@ const NO_NEARER_LOOKS: u32 = 3;
 /// a wall, somebody on a perch). Until then a walk is ordered and nothing else is to be done.
 pub fn walk_up(player: &mut Player, who: &str, target: &str, near: f64, far: f64, name: &str) -> Result<bool, BridgeError> {
     let Some(d) = player.bridge.distance(who, target)? else { return Ok(false) };
-    if d <= near {
+    if d <= near && !behind_a_door(player, who, target)? {
         player.travel.nearing = None;
         return Ok(true);
     }
@@ -774,7 +721,7 @@ pub fn walk_up(player: &mut Player, who: &str, target: &str, near: f64, far: f64
     };
     let looks = if d < best - 0.3 { 0 } else { looks + 1 };
     player.travel.nearing = Some((key, d.min(best), looks));
-    if d <= far && looks >= NO_NEARER_LOOKS {
+    if d <= far && looks >= NO_NEARER_LOOKS && !behind_a_door(player, who, target)? {
         return Ok(true);
     }
     let host = player.story.host().is_some_and(|h| same(h, who));
@@ -786,7 +733,14 @@ pub fn walk_up(player: &mut Player, who: &str, target: &str, near: f64, far: f64
         join(player, who, target)?
     };
     // (No way on at all, and near enough to reach out: from here, then.)
-    Ok(!walks && d <= far)
+    Ok(!walks && d <= far && !behind_a_door(player, who, target)?)
+}
+
+/// Whether a closed door stands between `who` and `target` (other than the target itself): the engine, told to use
+/// what lies behind one, walks its user through it.
+fn behind_a_door(player: &Player, who: &str, target: &str) -> Result<bool, BridgeError> {
+    let (Some(from), Some(to)) = (player.bridge.position(who)?, player.bridge.position(target)?) else { return Ok(false) };
+    Ok(super::chart::closed_door(player, from, to)?.is_some_and(|door| !same(&door, target)))
 }
 
 /// The party members farther than `near` metres from `host` (those in a fight left out: they have their own
@@ -811,6 +765,9 @@ const BOARD_FROM: f64 = 9.0;
 /// How long a platform sent or called is given to arrive before another order, in the game's time (the Mountain
 /// Pass's cable car crosses in some twenty seconds).
 const RIDE_TIME: Duration = Duration::from_secs(32);
+/// How long everybody is aboard before the platform is sent: one still stepping on at its edge when it leaves falls
+/// off (a companion and a wizard fell a shaft so).
+const SETTLE_ABOARD: Duration = Duration::from_secs(2);
 
 /// The platform `what` stands on, as the game tells (None: it stands on none).
 fn platform_under(player: &Player, what: &str) -> Result<Option<String>, BridgeError> {
@@ -879,7 +836,12 @@ pub(super) fn ride(player: &mut Player, who: &str, o: &Objective, lever: &'stati
             player.travel.say(format!("{}: boarding the platform", o.name));
         }
     }
-    if aboard {
+    if !aboard {
+        player.story.boarded = None;
+    } else if player.story.boarded.get_or_insert_with(Instant::now).elapsed() < SETTLE_ABOARD {
+        return Ok(Some(Step::Waited(format!("{}: everybody settles aboard", o.name))));
+    } else {
+        player.story.boarded = None;
         log_info!(LOG, "{}: everybody is aboard: {who} uses {lever}", o.name);
         player.bridge.use_item(who, lever, "bg3bot_use")?;
         player.story.riding = Some(Instant::now());

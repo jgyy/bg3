@@ -108,6 +108,63 @@ impl Node {
     }
 }
 
+/// A marker of the game's map, as the map's data tells of it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Marker {
+    /// its kind (`CharacterNeutral`, `Trader`, `QuestMarker`, `Waypoint` ...)
+    #[serde(rename = "Type", deserialize_with = "lenient::string")]
+    pub kind: String,
+    /// where it is in the world: x and z
+    #[serde(rename = "WorldPos", deserialize_with = "lenient::pair")]
+    pub at: Option<[f64; 2]>,
+    /// whether its character has something to say (the "!" over it)
+    #[serde(rename = "GameObject.WantsToTalk", deserialize_with = "lenient::flag")]
+    pub wants_to_talk: bool,
+    /// its character's GUID ("" for what is no character)
+    #[serde(rename = "GameObject.EntityUUID", deserialize_with = "lenient::string")]
+    pub uuid: String,
+}
+
+/// What an element's data says: its class and its properties.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Data {
+    /// the data's class (`ls.VMCharacterCreationSpell` ...)
+    #[serde(deserialize_with = "lenient::string")]
+    pub class: String,
+    /// its properties
+    #[serde(deserialize_with = "lenient::list")]
+    pub properties: Vec<Property>,
+}
+
+impl Data {
+    /// The plain value of property `name`, where it has one.
+    pub fn value(&self, name: &str) -> Option<&serde_json::Value> {
+        self.properties.iter().find(|p| p.name == name).map(|p| &p.value)
+    }
+}
+
+/// One property of a data.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Property {
+    /// its name
+    #[serde(deserialize_with = "lenient::string")]
+    pub name: String,
+    /// its value where it is a plain one (a number, yes or no, text)
+    pub value: serde_json::Value,
+}
+
+/// One element of a bulk data read: the values selected, by their paths.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Selected {
+    /// the values
+    #[serde(deserialize_with = "lenient::nested")]
+    pub(crate) values: Marker,
+}
+
 /// A text the game shows before filling a binding in.
 pub const PLACEHOLDER: &str = "[ForceUpdate]";
 

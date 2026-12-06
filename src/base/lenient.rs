@@ -99,6 +99,14 @@ pub fn rect<'de, D: Deserializer<'de>>(d: D) -> Result<Option<[f64; 4]>, D::Erro
     Ok(rect_of(&any(d)?))
 }
 
+/// A pair of numbers sent as `[a, b]` (more items ignored); `None` for anything shorter.
+pub fn pair<'de, D: Deserializer<'de>>(d: D) -> Result<Option<[f64; 2]>, D::Error> {
+    Ok(match any(d)?.list() {
+        [a, b, ..] => Some([a.float(), b.float()]),
+        _ => None,
+    })
+}
+
 /// A rectangle `[x, y, width, height]`, as [`rect`] reads it.
 pub fn rect_of(v: &Value) -> Option<[f64; 4]> {
     match v.list() {

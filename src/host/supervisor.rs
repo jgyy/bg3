@@ -5,8 +5,9 @@
 //! - **Crash**: the game's crash reporter is closed and the game started again; it goes on from the latest save.
 //! - **Hang**: a game that draws no frame for [`HANG`] is stopped and started again.
 //! - **Sound**: muted while the game is not on screen, full volume when it is (see [`super::audio`]).
-//! - **Frame rate**: measured while playing; under 30 frames a second on average over [`FPS_WINDOW`], the next start
-//!   uses the next step down of the graphics ladder (see [`super::settings`]).
+//! - **Frame rate**: measured at 1x speed now and then while playing (see [`super::framerate`]); under 30 frames a
+//!   second on average the next start uses the next step down of the graphics ladder, over 60 the next step up (see
+//!   [`super::settings`]).
 //!
 //! Only one game ever runs: the bot starts one only when no `bg3` process exists, and a stop waits until none is left.
 
@@ -16,6 +17,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::audio::Muter;
+use super::framerate::Meter;
 use super::launch::{self, Launcher};
 use super::power::{self, Gate};
 use super::settings;
@@ -34,14 +36,24 @@ pub const HANG: Duration = Duration::from_secs(180);
 pub const START_TIMEOUT: Duration = Duration::from_secs(240);
 /// How long a game that runs already, but whose bridge does not answer, is waited for before it is restarted.
 const GONE_TIMEOUT: Duration = Duration::from_secs(30);
-/// The span over which the frame rate is averaged.
-pub const FPS_WINDOW: Duration = Duration::from_secs(120);
 /// The least average frame rate accepted.
 pub const MIN_FPS: f64 = 30.0;
 /// The average frame rate above which the graphics are raised a step.
 pub const HIGH_FPS: f64 = 60.0;
 /// How long a save asked for is given to be written before the game is stopped.
 const SAVE_TIME: Duration = Duration::from_secs(8);
+/// How long a step may take before the log tells what it asked of the game.
+const SLOW_STEP: Duration = Duration::from_millis(400);
+/// The most of the game's time a frame may cover, in seconds: with more, the game's client falls behind the walk of
+/// the character under control, and puts it back where it was a moment before once it arrives (a small teleport,
+/// measured: none at 53 milliseconds a frame, some at 77 and more). The game runs no faster than its frames allow.
+const FRAME_TIME: f64 = 0.055;
+/// The span over which the frame rate the speed follows is measured.
+const SPEED_WINDOW: Duration = Duration::from_secs(3);
+/// The speed while the frame rate is not measured yet.
+const UNMEASURED: f64 = 2.0;
+/// The steps the speed is set in.
+const SPEED_STEP: f64 = 0.25;
 /// How long after a cutscene's end the game goes back to its speed.
 const AFTER_CUTSCENE: Duration = Duration::from_millis(800);
 
@@ -72,12 +84,16 @@ pub struct Supervisor {
     muter: Muter,
     /// the last frame count seen and when it last changed
     frames: Option<(i64, Instant)>,
-    /// the frame count and time at the start of the current frame-rate window
-    fps_window: Option<(i64, Instant)>,
+    /// the frame rate at 1x, measured now and then for the graphics ladder
+    meter: Meter,
     /// the speed the running game was last told (None: not told yet)
     speed_now: Option<f64>,
     /// since when no cutscene plays (the game goes back to its speed a moment after one ends)
     calm_since: Option<Instant>,
+    /// the frame count and time at the start of the window the speed follows
+    speed_window: Option<(i64, Instant)>,
+    /// the frame rate of late
+    fps_now: Option<f64>,
     /// whether the graphics ladder's step changed since the game started: the game is saved and started again at
     /// the next quiet moment (it reads its settings as it starts)
     regrade: bool,
@@ -120,12 +136,30 @@ pub fn ladder_step(state_dir: &std::path::Path) -> i64 {
 /// The file holding the best step of the graphics ladder the GPU was seen to carry (the one below a step on which
 /// the frame rate fell under the least accepted): the ladder is not climbed past it again.
 fn ceiling_file(state_dir: &std::path::Path) -> PathBuf {
-    state_dir.join("graphics_ceiling")
+    state_dir.join("graphics_ceiling_1x")
 }
 
 /// The best step of the graphics ladder the frame rate allows, as far as it is known.
 fn ladder_ceiling(state_dir: &std::path::Path) -> i64 {
     std::fs::read_to_string(ceiling_file(state_dir)).ok().and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(-settings::BOOSTS).clamp(-settings::BOOSTS, settings::STEPS)
+}
+
+/// The speed to play at: `wanted`, as far as `fps` frames a second keep each frame's game time within
+/// [`FRAME_TIME`], in steps of [`SPEED_STEP`], never under normal speed. (Unknown frame rate, not measured yet: twice
+/// normal speed, as far as `wanted`.)
+fn speed_for(wanted: f64, fps: Option<f64>) -> f64 {
+    let Some(fps) = fps else { return wanted.min(UNMEASURED) };
+    let most = (fps * FRAME_TIME / SPEED_STEP).floor() * SPEED_STEP;
+    wanted.min(most).max(1.0_f64.min(wanted))
+}
+
+/// The speed to go to from `now` (None: not set yet) when `allowed` is what the frame rate allows: down at once, up
+/// only by two steps or more (the frame rate swings with the speed itself, and the speed would swing with it).
+fn steadied(now: Option<f64>, allowed: f64) -> f64 {
+    match now {
+        Some(now) if allowed > now && allowed - now < 2.0 * SPEED_STEP => now,
+        _ => allowed,
+    }
 }
 
 /// The step of the graphics ladder to go to from `step` after `fps` frames a second on average, if another: a step
@@ -150,12 +184,27 @@ impl Supervisor {
         player.speed = opts.launcher.speed;
         // The game's own files give the maps the walking goes by.
         player.travel.chart.maps.game_dir = Some(opts.launcher.game_dir.clone());
-        Supervisor { player, opts, gate: Gate::default(), muter: Muter::new(), frames: None, fps_window: None, speed_now: None, calm_since: None, regrade: false, answered: None }
+        Supervisor {
+            player,
+            opts,
+            gate: Gate::default(),
+            muter: Muter::new(),
+            frames: None,
+            meter: Meter::new(Instant::now()),
+            speed_now: None,
+            calm_since: None,
+            speed_window: None,
+            fps_now: None,
+            regrade: false,
+            answered: None,
+        }
     }
 
     /// Keeps the game at its speed (all its clocks: the wall clock paces it): the speed asked for while it is played,
-    /// normal speed while a cutscene or a conversation plays (told a moment after one ends: a conversation's shots
-    /// come and go) and while the story is at something that needs it (a walk past watchers).
+    /// as far as the frame rate allows ([`speed_for`]; in full while the others take their turns in a fight), normal
+    /// speed while a cutscene or a conversation plays (told a moment after one ends: a conversation's shots come and
+    /// go), while the story is at something that needs it (a walk past watchers) and while the frame rate at 1x is
+    /// measured.
     fn set_speed(&mut self) {
         let calm = match self.player.cutscene {
             true => {
@@ -164,14 +213,19 @@ impl Supervisor {
             }
             false => self.calm_since.get_or_insert_with(Instant::now).elapsed() >= AFTER_CUTSCENE,
         };
-        let speed = if self.player.cutscene || self.player.careful || !calm && self.speed_now == Some(1.0) { 1.0 } else { self.opts.launcher.speed };
+        // (While the others take their turns in a fight none of the party walks, and the game's client has none of
+        // them to snap back: the speed asked for, whatever the frame rate.)
+        let theirs = self.player.state.in_combat() && self.player.combat.enemies_move;
+        let played = if theirs { self.opts.launcher.speed } else { steadied(self.speed_now, speed_for(self.opts.launcher.speed, self.fps_now)) };
+        let slow = self.player.cutscene || self.player.careful || self.meter.probing();
+        let speed = if slow || !calm && self.speed_now == Some(1.0) { 1.0 } else { played };
         if self.speed_now == Some(speed) {
             return;
         }
         match self.player.bridge.configure(&serde_json::json!({ "clocks": [0, 1, 4, 5, 6, 7], "speed": speed })) {
             Ok(()) => {
                 match self.speed_now {
-                    None => log_info!(LOG, "the game runs at {speed}x (cutscenes and conversations at 1x)"),
+                    None => log_info!(LOG, "the game runs at up to {}x as its frame rate allows (cutscenes and conversations at 1x)", self.opts.launcher.speed),
                     Some(_) => log_debug!(LOG, "the game runs at {speed}x"),
                 }
                 self.speed_now = Some(speed);
@@ -221,7 +275,7 @@ impl Supervisor {
                 return Ok(false);
             }
             self.frames = None;
-            self.fps_window = None;
+            self.meter.forget(Instant::now());
         }
         let started = Instant::now();
         while started.elapsed() < limit {
@@ -261,10 +315,11 @@ impl Supervisor {
         }
         log_info!(LOG, "the game is saved: starting it again with graphics step {}", ladder_step(&self.opts.launcher.state_dir));
         sleep(SAVE_TIME)?;
+        self.player.save_written();
         launch::stop_game(Duration::from_secs(20));
         self.regrade = false;
         self.frames = None;
-        self.fps_window = None;
+        self.meter.forget(Instant::now());
         Ok(true)
     }
 
@@ -281,6 +336,23 @@ impl Supervisor {
         sleep(Duration::from_secs(60))
     }
 
+    /// Judges the graphics by `fps`, the average frame rate at 1x: a step down the ladder under [`MIN_FPS`], a step
+    /// up over [`HIGH_FPS`], taken at the next quiet moment.
+    fn judge(&mut self, fps: f64) {
+        let dir = &self.opts.launcher.state_dir;
+        let step = ladder_step(dir);
+        log_info!(LOG, "average {fps:.1} frames a second at 1x speed (graphics step {step})");
+        if fps < MIN_FPS {
+            // (This step is more than the GPU carries: the ladder is not climbed back onto it.)
+            let _ = std::fs::write(ceiling_file(dir), (step + 1).min(settings::STEPS).to_string());
+        }
+        if let Some(to) = regraded(step, fps, ladder_ceiling(dir)).filter(|_| !self.opts.no_launch) {
+            log_warning!(LOG, "graphics step {step} to {to} ({}), at the next quiet moment", if to > step { "lower" } else { "higher" });
+            let _ = std::fs::write(ladder_file(dir), to.to_string());
+            self.regrade = true;
+        }
+    }
+
     /// Checks that frames are drawn and how fast; restarts a hung game.
     fn watch_frames(&mut self) -> Result<(), BridgeError> {
         let sdl = self.player.bridge.sdl()?;
@@ -295,26 +367,32 @@ impl Supervisor {
             }
             _ => self.frames = Some((sdl.frame, Instant::now())),
         }
-        let playing = self.player.state.level.is_some();
-        match self.fps_window {
-            Some((n0, t0)) if playing && t0.elapsed() >= FPS_WINDOW => {
-                let fps = (sdl.frame - n0) as f64 / t0.elapsed().as_secs_f64();
-                log_debug!(LOG, "{fps:.1} frames a second");
-                let dir = &self.opts.launcher.state_dir;
-                let step = ladder_step(dir);
-                if fps < MIN_FPS {
-                    // (This step is more than the GPU carries: the ladder is not climbed back onto it.)
-                    let _ = std::fs::write(ceiling_file(dir), (step + 1).min(settings::STEPS).to_string());
-                }
-                if let Some(to) = regraded(step, fps, ladder_ceiling(dir)).filter(|_| !self.opts.no_launch) {
-                    log_warning!(LOG, "{fps:.1} frames a second on average: graphics step {step} to {to} ({}), at the next quiet moment", if to > step { "lower" } else { "higher" });
-                    let _ = std::fs::write(ladder_file(dir), to.to_string());
-                    self.regrade = true;
-                }
-                self.fps_window = Some((sdl.frame, Instant::now()));
+        let playing = self.player.playing();
+        let was_probing = self.meter.probing();
+        if let Some((fps, judged)) = self.meter.follow(sdl.frame, playing, Instant::now()) {
+            log_debug!(LOG, "{fps:.1} frames a second at 1x");
+            // (Not while a change waits for a restart: the game still draws with the graphics before it.)
+            if let Some(average) = judged.filter(|_| !self.regrade) {
+                self.judge(average);
             }
-            Some(_) if playing => {}
-            _ => self.fps_window = Some((sdl.frame, Instant::now())),
+        }
+        if was_probing != self.meter.probing() {
+            self.set_speed();
+        }
+        if self.meter.probing() {
+            // (The speed follows the frame rate of the game as it is played, not of the measurement's 1x.)
+            self.speed_window = None;
+            return Ok(());
+        }
+        match self.speed_window {
+            Some((n0, t0)) if t0.elapsed() >= SPEED_WINDOW => {
+                let fps = (sdl.frame - n0) as f64 / t0.elapsed().as_secs_f64();
+                // (A frame count that fell is a game started again: measured afresh.)
+                self.fps_now = Some(fps).filter(|f| *f > 0.0);
+                self.speed_window = Some((sdl.frame, Instant::now()));
+            }
+            Some(_) => {}
+            None => self.speed_window = Some((sdl.frame, Instant::now())),
         }
         Ok(())
     }
@@ -339,7 +417,14 @@ impl Supervisor {
             if self.regrade && self.restart_for_graphics()? {
                 continue;
             }
+            let (began, _) = (Instant::now(), self.player.bridge.take_tally());
             let step = self.player.step();
+            let took = began.elapsed();
+            if took >= SLOW_STEP {
+                let tally = self.player.bridge.take_tally();
+                let asked: Vec<String> = tally.iter().take(8).map(|(what, n)| format!("{what} x{n}")).collect();
+                log_debug!(LOG, "a step of {} ms: {} questions ({})", took.as_millis(), tally.iter().map(|(_, n)| n).sum::<u32>(), asked.join(", "));
+            }
             self.set_speed();
             if self.opts.new_game && !self.player.new_game {
                 // The new playthrough has started: a bot started again goes on with it instead of starting another.
@@ -367,6 +452,18 @@ impl Supervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_speed_follows_the_frame_rate() {
+        assert_eq!(speed_for(4.0, Some(56.0)), 3.0, "three times at 56 frames a second");
+        assert_eq!(speed_for(4.0, Some(90.0)), 4.0, "never past the speed asked for");
+        assert_eq!(speed_for(4.0, Some(34.0)), 1.75);
+        assert_eq!(speed_for(4.0, Some(5.0)), 1.0, "never under normal speed");
+        assert_eq!(speed_for(4.0, None), 2.0, "twice normal speed until the frame rate is known");
+        assert_eq!(speed_for(0.5, Some(60.0)), 0.5, "slower than normal where asked for");
+        assert_eq!((steadied(Some(3.5), 3.75), steadied(Some(3.5), 4.0)), (3.5, 4.0), "up only with room to spare");
+        assert_eq!((steadied(Some(3.5), 3.25), steadied(Some(1.0), 3.0), steadied(None, 2.0)), (3.25, 3.0, 2.0), "down at once");
+    }
 
     #[test]
     fn the_graphics_follow_the_frame_rate_both_ways() {

@@ -1,8 +1,7 @@
 //! Keeping the party fit: the levels it earned, and rest when it is hurt or out of spells.
 //!
-//! Levels are taken as a player takes them, in the game's own screen for it ([`levels`]: the button on the portrait,
-//! then the screen's Accept); a screen that asks for more than its Accept is left for later and written down, never
-//! got round with the story's `RequestAutoLevel` (which takes a level with nothing chosen: no spells, no feat). Out of fights and dialogs, a party member below half their hit points
+//! Levels are taken in the game's own screen for them (see [`super::levels`]). Out of fights and dialogs, a party
+//! member below half their hit points
 //! calls for a rest: a short rest while the game allows one (two between long rests), else a long rest; casters out of
 //! spell slots call for a long rest too. Rests are asked for as the HUD's Rest menu does (its items), and the game's
 //! question ("Do you want to end the day?") is confirmed by the menus, since the bot asked (see
@@ -24,18 +23,8 @@ use crate::play::{Player, Step};
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.upkeep");
 
-/// How often the party is offered the levels it earned.
+/// How often the party's levels are looked at.
 const LEVEL_EVERY: Duration = Duration::from_secs(20);
-/// The button on a party member's portrait that opens its level-up screen (shown while a level is due).
-const LEVEL_BUTTON: &str = "LevelUpButton";
-/// What the button that takes a level says in its screen.
-const LEVEL_ACCEPT: [&str; 3] = ["Accept", "Level Up", "Confirm"];
-/// How often the level-up screen is clicked in.
-const LEVEL_CLICK_EVERY: Duration = Duration::from_secs(2);
-/// How long a level-up screen may stay up without its level taken before it is closed.
-const LEVEL_SCREEN_TIME: Duration = Duration::from_secs(25);
-/// How long a level whose screen asked for more than the bot could give is left before its screen is tried again.
-const LEVEL_LATER: Duration = Duration::from_secs(600);
 /// Below this share of their hit points, a party member calls for a rest (at half, the party walked on at just
 /// over half and into its next fight so).
 const HURT: f64 = 0.65;
@@ -100,18 +89,6 @@ pub struct Upkeep {
     last_level_up: Option<Instant>,
     /// the level each party member was last seen at
     levels: std::collections::HashMap<String, i64>,
-    /// since when a level has been due (the button for it shown on a portrait)
-    level_due: Option<Instant>,
-    /// since when the level-up screen has been up
-    level_screen: Option<Instant>,
-    /// whether what the level-up screen shows was logged
-    level_shown: bool,
-    /// the texts of the level-up screen as last written down
-    level_texts: Vec<String>,
-    /// when the level-up button or screen was last clicked
-    level_clicked: Option<Instant>,
-    /// when a level-up screen was last given up on
-    level_failed: Option<Instant>,
     /// the host's level when the enemies the party fell to were last given another try
     retried: Option<i64>,
     /// when a rest was last asked for
@@ -263,13 +240,8 @@ fn dead_and_living(player: &Player, host: &str) -> Result<(Vec<String>, Vec<Stri
 /// second in the same pack is found once the first is read).
 pub(crate) fn revivify_scrolls(player: &Player, host: &str) -> Result<usize, BridgeError> {
     let (_, living) = dead_and_living(player, host)?;
-    let mut scrolls = 0;
-    for member in &living {
-        if player.bridge.item_in_inventory(REVIVIFY_SCROLL, member)?.is_some() {
-            scrolls += 1;
-        }
-    }
-    Ok(scrolls)
+    let asked: Vec<(&str, &str)> = living.iter().map(|m| (REVIVIFY_SCROLL, m.as_str())).collect();
+    Ok(player.bridge.items_in_inventories(&asked)?.iter().flatten().count())
 }
 
 /// Raises a dead party member with a scroll of revivify, as a player does: a living member who carries one walks up
@@ -304,7 +276,21 @@ fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> 
             break;
         }
     }
-    let Some(reader) = reader else { return Ok(None) };
+    let Some(reader) = reader else {
+        // (The scrolls may all lie with the fallen: one of the living walks up to the body and takes one, as a player
+        // loots it.)
+        for body in &dead {
+            let Some(scroll) = player.bridge.item_in_inventory(REVIVIFY_SCROLL, body)? else { continue };
+            let Some(taker) = living.first() else { break };
+            if !super::travel::walk_up(player, taker, body, REVIVE_REACH.0, REVIVE_REACH.1, "a scroll from the fallen")? {
+                return Ok(Some(Step::Acted(format!("{taker} walks up to {body}, who carries the scrolls"))));
+            }
+            log_info!(LOG, "{taker} takes a scroll of revivify from {body}");
+            player.bridge.call("ToInventory", &[json!(scroll), json!(taker), json!(1), json!(0), json!(0)])?;
+            return Ok(Some(Step::Acted("took a scroll of revivify".into())));
+        }
+        return Ok(None);
+    };
     if !super::travel::walk_up(player, &reader, fallen, REVIVE_REACH.0, REVIVE_REACH.1, "raising the fallen")? {
         return Ok(Some(Step::Acted(format!("{reader} walks up to {fallen}, who is dead"))));
     }
@@ -313,81 +299,6 @@ fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> 
     player.bridge.use_spell(&reader, REVIVIFY, fallen)?;
     player.story.upkeep.reviving = Some(Reviving { reader, dead: fallen.clone(), since: Instant::now() });
     Ok(Some(Step::Acted("read a scroll of revivify".into())))
-}
-
-/// Writes down what the level-up screen shows (the whole of the game's UI, as the bridge reads it) in the bot's
-/// state folder, each time its texts change: a screen the bot cannot work yet is one to learn from.
-fn note_level_screen(player: &mut Player, texts: &[&str]) {
-    let shown: Vec<String> = texts.iter().map(|t| t.to_string()).collect();
-    if player.story.upkeep.level_texts == shown {
-        return;
-    }
-    player.story.upkeep.level_texts = shown;
-    let Some(dir) = player.state_dir.as_ref().map(|d| d.join("screens")) else { return };
-    let Ok(tree) = player.bridge.post("/ui/tree", &json!({})) else { return };
-    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    let file = dir.join(format!("levelup-{at}.json"));
-    if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(&file, tree.to_string()).is_ok() {
-        log_info!(LOG, "the level-up screen as it stands is written to {}", file.display());
-    }
-}
-
-/// Takes the levels the party has earned, as a player takes them: the button on a member's portrait opens its
-/// level-up screen (the game shows the button while a level is due), and the screen is gone through to its Accept.
-/// A screen that asks for more than that (spells to pick, a feat) is closed after a while and its level left to be
-/// taken later: never by the story's call, which takes a level with nothing chosen (a wizard came to level 4 so
-/// with the six spells it began with, and nobody had its feat). The step, or None when no level is due and no such
-/// screen is up.
-pub fn levels(player: &mut Player, screen: &Screen) -> Result<Option<Step>, BridgeError> {
-    let window = screen.widgets().into_iter().find(|w| w.contains("LevelUp")).and_then(|w| screen.widget(w));
-    if let Some(window) = window {
-        let since = *player.story.upkeep.level_screen.get_or_insert_with(Instant::now);
-        if !player.story.upkeep.level_shown {
-            player.story.upkeep.level_shown = true;
-            let buttons: Vec<String> =
-                window.walk().into_iter().filter(|n| n.is_button() && !n.name.is_empty()).map(|n| format!("{}{}", n.name, if n.enabled == Some(false) { " (off)" } else { "" })).collect();
-            log_info!(
-                LOG,
-                "the level-up screen {} is up: its texts {:?}, its buttons {:?}",
-                window.name,
-                window.texts().into_iter().take(60).collect::<Vec<_>>(),
-                buttons.into_iter().take(60).collect::<Vec<_>>()
-            );
-        }
-        if player.story.upkeep.level_clicked.is_some_and(|t| t.elapsed() < LEVEL_CLICK_EVERY) {
-            return Ok(Some(Step::Waited("the level-up screen is up".into())));
-        }
-        player.story.upkeep.level_clicked = Some(Instant::now());
-        note_level_screen(player, &window.texts());
-        let accept = window.walk().into_iter().find(|n| n.is_button() && n.enabled != Some(false) && n.texts().iter().any(|t| LEVEL_ACCEPT.iter().any(|a| t.eq_ignore_ascii_case(a))));
-        if let Some(accept) = accept {
-            log_info!(LOG, "the level is taken in its screen ({:?})", accept.first_text());
-            player.bridge.ui_act(&json!({ "click": { "id": accept.id } }))?;
-            return Ok(Some(Step::Acted("accepted a level in its screen".into())));
-        }
-        if since.elapsed() > LEVEL_SCREEN_TIME {
-            log_info!(LOG, "the level-up screen asks for more than its Accept: closed, its level is left for later");
-            player.story.upkeep.level_failed = Some(Instant::now());
-            player.bridge.input(&json!([{ "key": "escape" }]))?;
-            return Ok(Some(Step::Acted("closed the level-up screen".into())));
-        }
-        return Ok(Some(Step::Waited("the level-up screen is up".into())));
-    }
-    player.story.upkeep.level_screen = None;
-    player.story.upkeep.level_shown = false;
-    let Some(button) = screen.named(LEVEL_BUTTON).filter(|b| b.enabled != Some(false)) else {
-        player.story.upkeep.level_due = None;
-        return Ok(None);
-    };
-    player.story.upkeep.level_due.get_or_insert_with(Instant::now);
-    let failed = player.story.upkeep.level_failed.is_some_and(|t| t.elapsed() < LEVEL_LATER);
-    if failed || player.state.in_combat() || player.state.in_dialog() || player.story.upkeep.level_clicked.is_some_and(|t| t.elapsed() < LEVEL_CLICK_EVERY * 2) {
-        return Ok(None);
-    }
-    player.story.upkeep.level_clicked = Some(Instant::now());
-    log_info!(LOG, "a level is due: opening the level-up screen from the portrait");
-    player.bridge.ui_act(&json!({ "click": { "id": button.id } }))?;
-    Ok(Some(Step::Acted("opened a level-up screen".into())))
 }
 
 /// Notes the levels the party has taken.
@@ -412,13 +323,14 @@ fn level_up(player: &mut Player) -> Result<(), BridgeError> {
 }
 
 /// The rest the party needs now, if any.
-fn rest_needed(player: &mut Player, host: &str) -> Result<Option<Rest>, BridgeError> {
+fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Option<Rest>, BridgeError> {
     let mut hurt = None;
     let (mut left, mut full) = (0.0, 0.0);
     for member in super::party(player)? {
         if let (Some(hp), Some(max)) = (player.bridge.hitpoints(&member)?, player.bridge.max_hitpoints(&member)?) {
-            // (The dead need raising, not rest: a rest does not bring them back.)
-            if max > 0 && hp > 0 && (hp as f64) < HURT * max as f64 && hurt.is_none() {
+            // (The dead need raising, not rest. One left standing at no hit points, as a fall off a platform can
+            // leave it, is neither dead nor down, and a rest is what mends it.)
+            if max > 0 && (hp as f64) < HURT * max as f64 && hurt.is_none() && (hp > 0 || !player.bridge.is("IsDead", &member)?) {
                 hurt = Some(format!("{member} is at {hp}/{max} hit points"));
             }
         }
@@ -433,7 +345,9 @@ fn rest_needed(player: &mut Player, host: &str) -> Result<Option<Rest>, BridgeEr
     // is asked for until there may be more to eat.)
     let starved = player.story.upkeep.short_of_supplies.is_some_and(|t| t.elapsed() < STARVED);
     if let Some(why) = hurt {
-        let short = player.state.short_rest.contains(crate::bridge::osi::guid(host));
+        // (As the HUD's rest menu offers it: the events tell of a change only, nothing of how it stands in a game
+        // just started or loaded.)
+        let short = screen.named("ShortRestItem").and_then(|n| n.enabled).unwrap_or_else(|| player.state.short_rest.contains(crate::bridge::osi::guid(host)));
         if short || !starved {
             let said = format!("{why}: {} rest", if short { "short" } else { "long" });
             if player.story.upkeep.rest_said.as_ref().is_none_or(|(what, at)| *what != said || at.elapsed() > REST_EVERY) {
@@ -695,6 +609,32 @@ fn click(player: &mut Player, screen: &Screen, name: &str) -> Result<bool, Bridg
     Ok(true)
 }
 
+/// How long the party goes on at most before it saves (the graphics driver of the integrated GPU resets now and then,
+/// and takes the game with it).
+const SAVE_EVERY: Duration = Duration::from_secs(5 * 60);
+
+/// Whether everybody in the party has half their life or more.
+fn hale(player: &mut Player) -> Result<bool, BridgeError> {
+    for member in super::party(player)? {
+        if let (Some(hp), Some(max)) = (player.bridge.hitpoints(&member)?, player.bridge.max_hitpoints(&member)?) {
+            if 2 * hp < max {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// How far from anything too strong for the party, or from where it fell, a save along the way is made: one made by
+/// such a place leads straight back into it.
+const SAVE_CLEAR: f64 = 60.0;
+
+/// Whether the host stands clear of what the party is no match for.
+fn out_of_harm(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
+    let Some(from) = player.bridge.position(host)? else { return Ok(false) };
+    Ok(super::travel::dangers(player, from)?.iter().all(|at| crate::bridge::osi::flat_distance(*at, from) > SAVE_CLEAR))
+}
+
 /// Keeps the party fit (levels, rests, the way out of camp); the step, or None when nothing is needed now.
 pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<Step>, BridgeError> {
     if player.state.resting {
@@ -742,7 +682,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     if let Some(step) = raise_the_fallen(player, screen, host, in_camp)? {
         return Ok(Some(step));
     }
-    let rest = if player.story.upkeep.last_rest.is_some_and(|t| t.elapsed() < REST_EVERY) { None } else { rest_needed(player, host)? };
+    let rest = if player.story.upkeep.last_rest.is_some_and(|t| t.elapsed() < REST_EVERY) { None } else { rest_needed(player, host, screen)? };
     if rest.is_some() && player.saved_at.is_some_and(|t| t.elapsed() < super::waypoint::AFTER_SAVE) {
         // (The game is being saved: a rest asked for in the middle of it is one thing too many at once.)
         return Ok(Some(Step::Waited("the game is being saved".into())));
@@ -769,6 +709,8 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
             Rest::Long => "LongRestItem",
         };
         if click(player, screen, item)? {
+            // (The rest stops whoever walks: no stall of the walk's way.)
+            player.travel.walk = None;
             if rest == Rest::Long {
                 if let Some(name) = player.story.upkeep.resting_for.take() {
                     player.story.upkeep.rested_for = Some(name);
@@ -786,6 +728,14 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         player.story.upkeep.left_camp = None;
         log_info!(LOG, "back from camp: saving the game (quicksave)");
         player.save()?;
+    }
+    // (Now and then on the way, out of fights and talks: a crash of the game, or a fall, then costs little. Not in the
+    // middle of what is not to be taken up halfway.)
+    let careful = player.story.current().is_some_and(|o| o.alone || o.stays || !o.unseen.is_empty());
+    if !in_camp && !careful && player.saved_at.get_or_insert_with(Instant::now).elapsed() >= SAVE_EVERY && hale(player)? && out_of_harm(player, host)? {
+        log_info!(LOG, "a good way on since the last save: saving the game (quicksave)");
+        player.save()?;
+        player.saved_at = Some(Instant::now());
     }
     if !in_camp {
         if let Some(step) = day_spells(player)? {
@@ -819,6 +769,10 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         }
         if player.story.errand == Some(super::walkthrough::RECRUIT) {
             player.story.errand = None;
+        }
+        // (Whoever in camp has something to say is heard before the camp is left.)
+        if let Some(step) = crate::play::talkers::step(player, host)? {
+            return Ok(Some(step));
         }
         if player.story.upkeep.last_leave.is_some_and(|t| t.elapsed() < LEAVE_EVERY) {
             return Ok(Some(Step::Waited("leaving camp".into())));

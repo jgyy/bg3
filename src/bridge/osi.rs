@@ -156,12 +156,13 @@ impl Bridge {
         let tag = format!("bg3bot_{what}_{start}");
         let done = format!("{tag}_done");
         let args: Vec<Value> = args.iter().cloned().chain([json!(tag), json!(done)]).collect();
-        if !self.call(call, &args)? {
+        // (Listing changes nothing in the game.)
+        if !self.call_unchanging(call, &args)? {
             return Ok(Vec::new());
         }
         let mut found = Vec::new();
         let mut cursor = start;
-        for _ in 0..20 {
+        for _ in 0..100 {
             let page = self.events(cursor)?;
             cursor = page.last.max(cursor);
             let mut finished = false;
@@ -176,7 +177,7 @@ impl Bridge {
             if finished {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
         Ok(found)
     }
@@ -186,9 +187,15 @@ impl Bridge {
         self.iterate("IterateCharactersAround", &[json!(obj), json!(radius)], "around")
     }
 
-    /// The items in `obj`'s inventory.
+    /// The items in `obj`'s inventory (as listed a moment ago, where the bot has done nothing since: a listing
+    /// takes a few passes of the story, and a look at the party's gear asks for the same packs many times over).
     pub fn inventory(&self, obj: &str) -> Result<Vec<String>, BridgeError> {
-        self.iterate("IterateInventory", &[json!(obj)], "inventory")
+        if let Some(items) = self.listed(obj) {
+            return Ok(items);
+        }
+        let items = self.iterate("IterateInventory", &[json!(obj)], "inventory")?;
+        self.keep_listing(obj, &items);
+        Ok(items)
     }
 
     /// The characters the game counts as the player's own: the party's members, and what they have summoned.
@@ -256,6 +263,18 @@ impl Bridge {
     /// An item made from `template` in `character`'s own inventory, if any.
     pub fn item_in_inventory(&self, template: &str, character: &str) -> Result<Option<String>, BridgeError> {
         Ok(self.query("GetItemByTemplateInInventory", &[json!(template), json!(character), Value::Null])?.map(|a| s(&a, 2)).filter(|i| !i.is_empty()))
+    }
+
+    /// For each of `asked` (an item's template and a character): the item made from the template in the character's
+    /// own inventory, if any; all asked in one request.
+    pub fn items_in_inventories(&self, asked: &[(&str, &str)]) -> Result<Vec<Option<String>>, BridgeError> {
+        let asks: Vec<Value> = asked.iter().map(|(template, who)| json!({ "query": "GetItemByTemplateInInventory", "args": [template, who, null] })).collect();
+        let answers = if asks.is_empty() { Vec::new() } else { self.batch(&asks)? };
+        Ok((0..asked.len())
+            .map(|i| {
+                answers.get(i).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer("/args/2")).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
+            })
+            .collect())
     }
 
     /// Whether a character knows a spell (`Projectile_FireBolt` ...).

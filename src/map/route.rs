@@ -61,9 +61,11 @@ const LEDGE_COST: f32 = 14.0;
 const LIP: i32 = 3;
 /// The mark of a jump among the links a cell was reached by.
 const JUMPED: usize = usize::MAX;
+/// The item of a link that is no climb but a jump down ([`super::falls`]): taken one way, from its high end to its low.
+pub const FALL: &str = "fall";
 
-/// Something a character uses at one place to come out at another: a ladder.
-#[derive(Debug, Clone, PartialEq)]
+/// Something a character uses at one place to come out at another: a ladder, or a door that leads elsewhere.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Link {
     /// the item to use
     pub item: String,
@@ -71,6 +73,9 @@ pub struct Link {
     pub low: Pos,
     /// its other end
     pub high: Pos,
+    /// whether it leads only from its one end to its other (a door that sets its user down elsewhere: the way back is
+    /// the other door's)
+    pub one_way: bool,
 }
 
 /// A stretch of a way.
@@ -119,6 +124,18 @@ impl PartialOrd for Open {
 /// The distance between two positions, height counted.
 fn distance(a: Pos, b: Pos) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+/// How much a metre of height counts against a metre along the ground where no walk gets to a target: a spot on the
+/// target's own floor some metres off serves better than one right below it (nothing is used or talked to through a
+/// floor).
+const FLOOR_WEIGHT: f64 = 2.0;
+/// How far above or below a target ground may lie and be of its floor (a lever or a lamp stands above its floor).
+const FLOOR_SPAN: f64 = 2.0;
+
+/// How near `p` counts as to the target `to` when no walk gets there.
+fn nearness(p: Pos, to: Pos) -> f64 {
+    ((p[0] - to[0]).powi(2) + (p[2] - to[2]).powi(2)).sqrt() + FLOOR_WEIGHT * (p[1] - to[1]).abs()
 }
 
 /// The ground of a link's two ends, when the grid has both.
@@ -192,11 +209,43 @@ pub fn route_wary(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos],
 /// none at all for one laden heavily, which then takes no ledge either): the way holds no jump the walker could
 /// not make itself.
 pub fn route_for(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos], danger: &[Pos], leap: f64) -> Option<Route> {
+    // (A danger by the target is walked up to.)
+    let danger: Vec<Pos> = danger.iter().copied().filter(|d| distance(*d, to) > DANGER_BERTH).collect();
+    let (reached, start, best) = search(grid, from, Some(to), links, shut, &danger, leap)?;
+    let mut legs = Vec::new();
+    let mut at = best.0;
+    while at != start {
+        let (_, before, link) = reached[&at];
+        legs.push(match link {
+            Some(JUMPED) => Leg::Jump(grid.position(at)),
+            Some(i) => Leg::Use(links[i].item.clone(), grid.position(at)),
+            None => Leg::Walk(grid.position(at)),
+        });
+        at = before;
+    }
+    legs.reverse();
+    Some(Route { legs, short: best.1 })
+}
+
+/// How far the walk is from `from` to every cell it reaches (links and jumps with it), for a walker that jumps `leap`
+/// metres at most.
+pub fn costs(grid: &Grid, from: Pos, links: &[Link], shut: &[Pos], leap: f64) -> Option<HashMap<Node, f32>> {
+    let (reached, ..) = search(grid, from, None, links, shut, &[], leap)?;
+    Some(reached.into_iter().map(|(node, (cost, ..))| (node, cost)).collect())
+}
+
+/// What each cell reached cost, where it was reached from, and by which link (if by one).
+type Reached = HashMap<Node, (f32, Node, Option<usize>)>;
+
+/// The search of the walks from `from`: towards `to` (and no farther than it takes to get there), or, with none,
+/// all of them. What was reached, where it started, and the cell nearest `to` with how near it is.
+fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], shut: &[Pos], danger: &[Pos], leap: f64) -> Option<(Reached, Node, (Node, f64))> {
     let leap = leap.min(MAX_JUMP);
-    // (A danger by the target is walked up to. One the walker already stands within the berth of is kept no
-    // nearer to than the walker stands now: it has to get away, and may not go deeper in.)
-    let danger: Vec<(Pos, f64)> = danger.iter().copied().filter(|d| distance(*d, to) > DANGER_BERTH).map(|d| (d, DANGER_BERTH.min(distance(d, from) - 1.0))).collect();
+    // (A danger the walker already stands within the berth of is kept no nearer to than the walker stands now: it
+    // has to get away, and may not go deeper in.)
+    let danger: Vec<(Pos, f64)> = danger.iter().map(|d| (*d, DANGER_BERTH.min(distance(*d, from) - 1.0))).collect();
     let wary = |p: Pos| if danger.iter().any(|(d, berth)| distance(p, *d) <= *berth) { DANGER_COST } else { 0.0 };
+    let toward = |p: Pos| to.map_or(0.0, |to| distance(p, to));
     let start = grid.nearest(from, START_REACH)?;
     // (A walker that stands within a spot's keep-off already is kept no nearer to it than it stands: it has to get
     // away from there.)
@@ -216,22 +265,25 @@ pub fn route_for(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos], 
         }
     }
     let kept_off = |n: Node| off.get(&(n.0, n.1)).is_some_and(|spots| spots.iter().any(|(s, berth)| distance(grid.position(n), *s) <= *berth));
-    let goal = grid.nearest(to, GOAL_REACH);
+    // (Ground on another floor than the target's is no place to stop at: the whole way is looked for the better.)
+    let goal = to.and_then(|to| grid.nearest(to, GOAL_REACH).filter(|g| (grid.position(*g)[1] - to[1]).abs() <= FLOOR_SPAN));
     let joins: Vec<(Node, Node, usize)> = links.iter().enumerate().filter_map(|(i, l)| ends(grid, l).map(|(a, b)| (a, b, i))).collect();
     // What each cell reached cost, where it was reached from, and by which link (if by one).
     let mut reached: HashMap<Node, (f32, Node, Option<usize>)> = HashMap::from([(start, (0.0, start, None))]);
-    let mut open = BinaryHeap::from([Open { estimate: distance(grid.position(start), to) as f32, node: start }]);
-    let mut best = (start, distance(grid.position(start), to));
+    let mut open = BinaryHeap::from([Open { estimate: toward(grid.position(start)) as f32, node: start }]);
+    let near = |p: Pos| to.map_or(0.0, |to| nearness(p, to));
+    let mut best = (start, toward(grid.position(start)));
+    let mut best_near = near(grid.position(start));
     let mut looked = 0;
     while let Some(Open { node, estimate }) = open.pop() {
         let here = grid.position(node);
         let cost = reached[&node].0;
-        if estimate > cost + distance(here, to) as f32 + 0.01 {
+        if estimate > cost + toward(here) as f32 + 0.01 {
             continue; // reached more cheaply since it was queued
         }
-        let left = distance(here, to);
-        if left < best.1 {
-            best = (node, left);
+        if near(here) < best_near || Some(node) == goal {
+            best_near = near(here);
+            best = (node, toward(here));
         }
         looked += 1;
         if Some(node) == goal || looked > MAX_CELLS {
@@ -286,9 +338,18 @@ pub fn route_for(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos], 
             next.push((n, (grid.position(n)[1] as f32 - height).abs() + LEDGE_COST, Some(JUMPED)));
         }
         for &(a, b, i) in &joins {
+            if links[i].item == FALL {
+                if b == node && !kept_off(a) {
+                    next.push((a, distance(here, grid.position(a)) as f32 + LEDGE_COST, Some(JUMPED)));
+                }
+                continue;
+            }
+            // (A door that leads elsewhere is used from its own side only, and costs its using wherever it leads.)
+            let one_way = links[i].one_way;
             for (near, far) in [(a, b), (b, a)] {
-                if near == node {
-                    next.push((far, (grid.position(far)[1] as f32 - height).abs() + CLIMB_COST, Some(i)));
+                if near == node && !(one_way && near != a) {
+                    let rise = if one_way { 0.0 } else { (grid.position(far)[1] as f32 - height).abs() };
+                    next.push((far, rise + CLIMB_COST, Some(i)));
                 }
             }
         }
@@ -296,23 +357,11 @@ pub fn route_for(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos], 
             let c = cost + step;
             if reached.get(&n).is_none_or(|&(old, _, _)| c < old) {
                 reached.insert(n, (c, node, link));
-                open.push(Open { estimate: c + distance(grid.position(n), to) as f32, node: n });
+                open.push(Open { estimate: c + toward(grid.position(n)) as f32, node: n });
             }
         }
     }
-    let mut legs = Vec::new();
-    let mut at = best.0;
-    while at != start {
-        let (_, before, link) = reached[&at];
-        legs.push(match link {
-            Some(JUMPED) => Leg::Jump(grid.position(at)),
-            Some(i) => Leg::Use(links[i].item.clone(), grid.position(at)),
-            None => Leg::Walk(grid.position(at)),
-        });
-        at = before;
-    }
-    legs.reverse();
-    Some(Route { legs, short: best.1 })
+    Some((reached, start, best))
 }
 
 #[cfg(test)]
@@ -367,6 +416,21 @@ mod tests {
     }
 
     #[test]
+    fn where_no_walk_gets_there_the_target_s_own_floor_serves_before_the_one_below() {
+        // A yard at 2 m and a deck 4 m above its near end, joined by a ladder; the target is past the deck's end.
+        let mut cells = room(0, 0, 30, 4, 2.0);
+        cells.extend(room(0, 0, 10, 4, 6.0));
+        let grid = Grid::of(cells);
+        let ladder = Link { item: "TOOL_Ladder_x".into(), low: spot(1, 1, 2.0), high: spot(1, 1, 6.0), one_way: false };
+        let way = route(&grid, spot(25, 1, 2.0), spot(18, 1, 6.0), std::slice::from_ref(&ladder), &[]).unwrap();
+        let end = way.legs.last().map(|leg| match leg {
+            Leg::Walk(p) | Leg::Jump(p) | Leg::Use(_, p) => *p,
+        });
+        assert!(end.is_some_and(|p| (p[1] - 6.0).abs() < 0.1), "up on the deck, not underneath: {way:?}");
+        assert!((way.short - 4.5).abs() < 0.6, "and says how far off that is: {}", way.short);
+    }
+
+    #[test]
     fn a_floor_above_is_reached_by_its_ladder() {
         // A hold at 2 m and a deck at 12 m right above it; a ladder at the hold's far end.
         let mut cells = room(0, 0, 20, 4, 2.0);
@@ -375,7 +439,7 @@ mod tests {
         let (from, to) = (spot(1, 1, 2.0), spot(1, 2, 12.0));
         let stuck = route(&grid, from, to, &[], &[]).unwrap();
         assert!(stuck.short > 9.0, "no walk leads up: it ends under the target");
-        let ladder = Link { item: "TOOL_Ladder_x".into(), low: spot(18, 1, 2.0), high: spot(18, 1, 12.0) };
+        let ladder = Link { item: "TOOL_Ladder_x".into(), low: spot(18, 1, 2.0), high: spot(18, 1, 12.0), one_way: false };
         let way = route(&grid, from, to, std::slice::from_ref(&ladder), &[]).unwrap();
         assert!(way.short < 0.1);
         let climbs: Vec<&Leg> = way.legs.iter().filter(|l| matches!(l, Leg::Use(..))).collect();
@@ -383,6 +447,19 @@ mod tests {
         // And down again by the same ladder.
         let down = route(&grid, to, from, &[ladder], &[]).unwrap();
         assert!(down.short < 0.1 && down.legs.contains(&Leg::Use("TOOL_Ladder_x".into(), spot(18, 1, 2.0))));
+    }
+
+    #[test]
+    fn a_door_that_leads_elsewhere_is_used_from_its_side_only() {
+        // Two rooms far apart; a door in the first sets its user down in the second.
+        let mut cells = room(0, 0, 20, 4, 2.0);
+        cells.extend(room(200, 0, 20, 4, 2.0));
+        let grid = Grid::of(cells);
+        let door = Link { item: "S_Door".into(), low: spot(18, 1, 2.0), high: spot(201, 1, 2.0), one_way: true };
+        let in_ = route(&grid, spot(1, 1, 2.0), spot(215, 1, 2.0), std::slice::from_ref(&door), &[]).unwrap();
+        assert!(in_.short < 0.1 && in_.legs.contains(&Leg::Use("S_Door".into(), spot(201, 1, 2.0))), "{in_:?}");
+        let out = route(&grid, spot(215, 1, 2.0), spot(1, 1, 2.0), &[door], &[]).unwrap();
+        assert!(out.short > 50.0 && out.legs.iter().all(|l| !matches!(l, Leg::Use(..))), "no way back by it: {out:?}");
     }
 
     #[test]

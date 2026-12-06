@@ -3,11 +3,14 @@
 //! them), the spaces its story kills in ([`zones`]) and the way across it ([`route`]); and its rules' data ([`stats`]: armours, spells). The files are in the game's
 //! packages ([`pak`]).
 
+pub mod barrier;
+pub mod falls;
 pub mod grid;
 pub mod objects;
 pub mod pak;
 pub mod route;
 pub mod stats;
+pub mod tiles;
 pub mod zones;
 
 use std::collections::HashMap;

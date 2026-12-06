@@ -1,0 +1,148 @@
+//! How far the walkthrough has come: which objectives are done, and which is pursued now.
+
+use std::time::{Duration, Instant};
+
+use super::{Done, Objective, MAIN_LINE};
+use crate::bridge::BridgeError;
+use crate::log_info;
+use crate::logging::Logger;
+use crate::play::story::{host, NULL_GUID};
+use crate::play::Player;
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.story");
+
+/// The level the host is in.
+fn level(player: &mut Player, host: &str) -> Result<Option<String>, BridgeError> {
+    if let Some(l) = player.state.level.clone() {
+        return Ok(Some(l));
+    }
+    player.bridge.region(host)
+}
+
+/// How long a flag found not set is taken to stay so (the story's own telling of its setting comes sooner).
+const UNSET_HOLDS: Duration = Duration::from_secs(10);
+
+/// How long the objective a fight goes on for, once the one pursued is done, is taken to hold.
+const NEXT_HOLDS: Duration = Duration::from_secs(60);
+
+/// Whether the global story flag `flag` is set. A flag found set is kept as if its setting had been heard, one found
+/// not set is taken to be so for a moment: not asked about again at every step.
+fn flag_set(player: &mut Player, flag: &str) -> Result<bool, BridgeError> {
+    if player.state.flags.contains(flag) {
+        return Ok(true);
+    }
+    if player.state.unset.get(flag).is_some_and(|t| t.elapsed() < UNSET_HOLDS) {
+        return Ok(false);
+    }
+    let set = player.bridge.flag(flag, NULL_GUID)?;
+    if set {
+        player.state.flags.insert(flag.to_string());
+    } else {
+        player.state.unset.insert(flag.to_string(), Instant::now());
+    }
+    Ok(set)
+}
+
+/// Whether a done-test holds.
+fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bool, BridgeError> {
+    Ok(match *done {
+        Done::LeftLevel(l) => level != l,
+        Done::InParty(c) => player.bridge.in_party(c)?,
+        Done::Step(q, s) => player.state.has_step(q, s) || player.bridge.quest_step(host, q, s)?,
+        Done::Near(obj, r) => player.bridge.distance(host, obj)?.is_some_and(|d| d <= r),
+        Done::Destroyed(obj) => player.bridge.is("IsDestroyed", obj)?,
+        Done::Dead(who) => player.bridge.is("IsDead", who)?,
+        Done::Either(a, b) => holds(player, host, level, a)? || holds(player, host, level, b)?,
+        Done::Flag(flag) => flag_set(player, flag)?,
+        Done::Level(n) => player.bridge.level(host)?.is_some_and(|l| l >= n),
+        Done::Under(n) => player.bridge.level(host)?.is_some_and(|l| l < n),
+        Done::GivenUp(name) => player.story.given_up.contains_key(name),
+        Done::Unset(flag) => !flag_set(player, flag)?,
+        Done::Opened(door) => player.bridge.is("IsOpened", door)?,
+        Done::Below(height) => player.bridge.position(host)?.is_some_and(|at| at[1] < height),
+        Done::Above(height) => player.bridge.position(host)?.is_some_and(|at| at[1] > height),
+        Done::Far(obj, r) => player.bridge.distance(host, obj)?.is_some_and(|d| d > r),
+        Done::On(flag, obj) => player.bridge.flag(flag, obj)?,
+        Done::Status(status, who) => player.bridge.has_status(who, status)?,
+        Done::There(item) => player.bridge.is("IsOnStage", item)?,
+        Done::Gone(obj) => !player.bridge.is("IsOnStage", obj)?,
+        Done::Held(item) => held(player, item)?,
+        Done::Lacks(item) => !held(player, item)?,
+    })
+}
+
+/// Whether an objective is done.
+pub(crate) fn done(player: &mut Player, host: &str, level: &str, o: &Objective) -> Result<bool, BridgeError> {
+    holds(player, host, level, &o.done)
+}
+
+/// The first objective of the current level not done (nor given up); when every one is done or given up, the one
+/// given up longest ago, taken up again.
+pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>, BridgeError> {
+    let Some(host) = host(player)? else { return Ok(None) };
+    let Some(level) = level(player, &host)? else { return Ok(None) };
+    for (i, o) in MAIN_LINE.iter().enumerate().filter(|(_, o)| o.level == level) {
+        let past = o.passage && player.story.furthest.get(o.level).is_some_and(|&reached| reached > i);
+        if !past && !player.story.given_up.contains_key(o.name) && !done(player, &host, &level, o)? {
+            let reached = player.story.furthest.entry(o.level).or_insert(i);
+            *reached = (*reached).max(i);
+            return Ok(Some((o, host)));
+        }
+    }
+    let mut oldest: Option<(&'static Objective, Instant)> = None;
+    for o in MAIN_LINE.iter().filter(|o| o.level == level) {
+        let Some(&(when, _)) = player.story.given_up.get(o.name) else { continue };
+        if oldest.is_none_or(|(_, t)| when < t) && !done(player, &host, &level, o)? {
+            oldest = Some((o, when));
+        }
+    }
+    if let Some((o, _)) = oldest {
+        log_info!(LOG, "every objective here is done or given up: taking up {} again", o.name);
+        player.story.given_up.remove(o.name);
+        return Ok(Some((o, host)));
+    }
+    Ok(None)
+}
+
+/// Finds out which objective the party is at when the bot does not know yet (it was started in the middle of a
+/// conversation: the answers the walkthrough wishes for are the objective's, and a bot that answered before it
+/// knew its objective gave the first answer offered, once, where a roll was wished for).
+pub fn recall(player: &mut Player) -> Result<(), BridgeError> {
+    if player.story.current.is_none() {
+        if let Some((o, _)) = objective_now(player)? {
+            log_info!(LOG, "objective (taken up in the middle of things): {}", o.name);
+            player.story.current = Some((o.name, Instant::now()));
+        }
+    }
+    Ok(())
+}
+
+/// The objective a fight is fought for: the one pursued, or, once that is done (the fight outlasts it, or is what
+/// ends it: the intermezzo's sleep is done as the ambush comes, whose portal the next objective takes), the first not
+/// done now. The one pursued stays as it was (the story takes the next up, and saves, once the fight is over).
+pub fn fought_for(player: &mut Player) -> Result<Option<&'static Objective>, BridgeError> {
+    recall(player)?;
+    let Some(o) = player.story.current() else { return Ok(None) };
+    let Some(host) = host(player)? else { return Ok(Some(o)) };
+    let Some(level) = level(player, &host)? else { return Ok(Some(o)) };
+    if o.level == level && !done(player, &host, &level, o)? {
+        return Ok(Some(o));
+    }
+    // (Finding the next out asks about every objective before it, seconds of a slow fight: once is enough.)
+    if let Some((_, next, _)) = player.story.fought_next.filter(|(of, _, at)| *of == o.name && at.elapsed() < NEXT_HOLDS) {
+        return Ok(next);
+    }
+    let next = objective_now(player)?.map(|(o, _)| o);
+    player.story.fought_next = Some((o.name, next, Instant::now()));
+    Ok(next)
+}
+
+/// Whether an item is in the pack of one of the party.
+fn held(player: &mut Player, item: &str) -> Result<bool, BridgeError> {
+    let holder = player.bridge.query("GetInventoryOwner", &[serde_json::json!(item), serde_json::Value::Null])?.and_then(|a| a.get(1).and_then(serde_json::Value::as_str).map(str::to_string));
+    match holder.filter(|h| !h.is_empty() && !h.starts_with("NULL_")) {
+        Some(holder) => player.bridge.in_party(&holder),
+        None => Ok(false),
+    }
+}

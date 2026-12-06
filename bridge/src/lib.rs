@@ -17,6 +17,7 @@
 //! - [`ui`]: the game's menus and windows, drawn with Noesis (linked into the game, its symbols readable through
 //!   [`elf`]): the bridge reads every view's visual tree and clicks, picks, slides and types the way the UI's own
 //!   controls do.
+//! - [`climbs`]: a ladder used for the bot is climbed once, not over and over.
 //! - [`server`]: the HTTP server; [`jobs`] hands each request to the thread that may run it (the story's thread for
 //!   Osiris, the main thread for input, the UI's thread for the UI) and waits for its answer.
 //! - [`speed`]: the game's clock, which can run faster than real time; [`waits`] keeps the game's waits until a time
@@ -25,6 +26,7 @@
 //! Nothing runs until the game process itself calls into one of these functions, so the library is inert in the
 //! helper processes the game starts (which inherit `LD_PRELOAD`).
 
+pub mod climbs;
 pub mod elf;
 pub mod jobs;
 pub mod log;

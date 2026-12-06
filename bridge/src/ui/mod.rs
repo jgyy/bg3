@@ -10,6 +10,7 @@
 //! (`Selector::SetSelectedIndex`), move a slider (`RangeBase::SetValue`), type into a text box. Elements are named by
 //! their address (`id`), and an action first checks that the element is still in a live view's tree.
 
+pub mod data;
 pub mod reflect;
 pub mod text;
 

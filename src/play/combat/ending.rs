@@ -1,16 +1,21 @@
-//! Ending a turn, as a player ends one, and finding out whose turn runs when the events do not tell.
+//! Ending turns, as a player ends them, and finding out whose turn runs when the events do not tell.
 //!
 //! A turn is ended by selecting its member and pressing the HUD's End Turn. The game takes a moment to select a
 //! member, and a key pressed at once would end (or take back the end of) the turn of whoever was selected before;
 //! the button is shut for a moment while an action plays out, and a press then is lost. So the member is selected,
-//! the game is seen to have it selected, the button is pressed once it is open, and the HUD is seen to show the turn
-//! ended. One turn is ended at a time.
+//! the game is seen to have it selected, the button is pressed once it is open, and the press is seen to take: the
+//! game goes on to select another of those who share the turn, or the HUD shows the member's turn ended.
+//!
+//! Members who share a turn are ended once all of them have done what they had to, one after another, the one the
+//! game has selected first: the selection moves no more than the game itself moves it. (Ended one by one as each was
+//! done, with each press checked by selecting its member again, the selection went back and forth between them for
+//! seconds on end.)
 
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use super::{paced, party_summons, Turn, LOG, STALL};
+use super::{ours, paced, party_summons, Turn, LOG, STALL};
 use crate::bridge::osi::{guid, same};
 use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
@@ -23,7 +28,7 @@ const SELECT_TIME: Duration = Duration::from_secs(3);
 /// How often a member not selected yet is asked for again.
 const SELECT_AGAIN: Duration = Duration::from_millis(1200);
 /// How long after the game has a member selected the HUD shows that member's End Turn, in the game's time.
-const SELECT_SETTLE: Duration = Duration::from_millis(800);
+const SELECT_SETTLE: Duration = Duration::from_millis(400);
 /// How long after a press of End Turn that changed nothing it is pressed again.
 const PRESS_AGAIN: Duration = Duration::from_millis(1500);
 /// How long the HUD may offer a selected member no End Turn before the member is taken to have no turn to end.
@@ -60,17 +65,49 @@ fn press_end_turn(player: &Player) -> Result<bool, BridgeError> {
     Ok(true)
 }
 
-/// Goes on ending `who`'s turn as a player ends one: the member selected, then, once the game has it selected, the
-/// HUD's End Turn pressed, and pressed again until the HUD shows the turn ended (the button is shut for a moment
-/// while an action plays out: a press then would be lost, and the fight would wait on a turn nobody ends). The step,
-/// and whether the turn is over.
-pub(super) fn finish(player: &mut Player, who: &str, t: &mut Turn, why: &'static str) -> Result<(Option<Step>, bool), BridgeError> {
-    // One turn is ended at a time: each end needs its member selected for a moment.
-    if player.combat.ending.as_deref().is_some_and(|other| other != who) {
-        return Ok((None, false));
+/// Ends the turns of the party members whose turns run, once every one of them has nothing more to do (or is down):
+/// one a step, the one the game has selected first, then the others, the party's summons last. The step, or None
+/// while somebody still acts.
+pub(super) fn end_turns(player: &mut Player, turns: &[String]) -> Result<Option<Step>, BridgeError> {
+    let (mut members, mut summons) = (Vec::new(), Vec::new());
+    for who in turns {
+        if !ours(player, who)? {
+            continue;
+        }
+        let done = player.combat.turn.get(who).is_some_and(|t| t.ready.is_some()) || player.bridge.hitpoints(who)? == Some(0);
+        if !done {
+            return Ok(None);
+        }
+        if player.bridge.is("IsPlayer", who)? {
+            members.push(who.clone());
+        } else {
+            summons.push(who.clone());
+        }
     }
-    let (since, why) = *t.ending.get_or_insert((Instant::now(), why));
+    let selected_now = player.bridge.host_character()?;
+    let under_way = player.combat.ending.clone().filter(|who| turns.contains(who));
+    let next = under_way.or_else(|| members.iter().find(|m| selected_now.as_deref().is_some_and(|s| same(s, m))).cloned()).or_else(|| members.first().cloned()).or_else(|| summons.first().cloned());
+    let Some(who) = next else { return Ok(None) };
+    let mut t = player.combat.turn.remove(&who).unwrap_or_else(Turn::fresh);
+    let why = t.ready.unwrap_or(" (it is down)");
+    let (step, over) = finish(player, &who, &mut t, why)?;
+    if !over {
+        player.combat.turn.insert(who, t);
+    }
+    Ok(step)
+}
+
+/// Goes on ending `who`'s turn as a player ends one: the member selected, then, once the game has it selected, the
+/// HUD's End Turn pressed, and pressed again until the press is seen to take (the button is shut for a moment while
+/// an action plays out: a press then would be lost, and the fight would wait on a turn nobody ends). The step, and
+/// whether the turn is over.
+fn finish(player: &mut Player, who: &str, t: &mut Turn, why: &'static str) -> Result<(Option<Step>, bool), BridgeError> {
+    let since = *t.ending.get_or_insert_with(Instant::now);
     let summon = !player.bridge.is("IsPlayer", who)?;
+    if !summon && t.pressed.is_some() && !selected(player, who)? {
+        // (The game went on to another of those who share the turn: the press ended this one's.)
+        return Ok((Some(ended(player, who, why, "")), true));
+    }
     if summon {
         // A summon is selected as a member is, but the game goes on naming its owner as the one under control: so
         // it is selected once the party's members whose turn runs have ended theirs (a press that found the owner
@@ -124,6 +161,7 @@ pub(super) fn finish(player: &mut Player, who: &str, t: &mut Turn, why: &'static
 /// Notes `who`'s turn as ended.
 fn ended(player: &mut Player, who: &str, why: &str, how: &str) -> Step {
     player.combat.ended.insert(who.to_string(), Instant::now());
+    player.combat.last_end = Some(Instant::now());
     player.combat.ended_at.insert(who.to_string(), player.state.turn_starts);
     player.combat.ending = None;
     // The engine says when the next turn starts; until then this one is taken as over.
@@ -143,29 +181,59 @@ pub(super) fn unstall(player: &mut Player) -> Result<(), BridgeError> {
         if !player.bridge.is("IsInCombat", &m)? {
             continue;
         }
-        let m = guid(&m).to_string();
-        player.bridge.control(&m)?;
-        let asked = Instant::now();
-        while !selected(player, &m)? && asked.elapsed() < SELECT_TIME {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        std::thread::sleep(paced(player, SELECT_SETTLE));
-        if !selected(player, &m)? {
-            continue;
-        }
-        if had_its_turn(player, &m) {
-            if press_end_turn(player)? {
-                log_info!(LOG, "{m}'s turn had not ended: ended again");
-            }
-        } else if Screen::new(player.bridge.ui()?).named("EndTurnButton").is_some_and(|b| b.enabled == Some(true)) {
-            log_info!(LOG, "the HUD shows {m}'s turn");
-            player.state.turns.insert(m);
-        }
+        look(player, guid(&m))?;
     }
     for s in party_summons(player)? {
         player.bridge.call("EndTurn", &[json!(s)])?;
     }
     Ok(())
+}
+
+/// Selects `member` and looks at what the HUD offers it: a turn the bot ended that had not ended is ended again, and
+/// one the events did not tell of is the bot's to play.
+fn look(player: &mut Player, member: &str) -> Result<(), BridgeError> {
+    player.bridge.control(member)?;
+    let asked = Instant::now();
+    while !selected(player, member)? && asked.elapsed() < SELECT_TIME {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(paced(player, SELECT_SETTLE));
+    if !selected(player, member)? {
+        return Ok(());
+    }
+    if had_its_turn(player, member) {
+        if press_end_turn(player)? {
+            log_info!(LOG, "{member}'s turn had not ended: ended again");
+        }
+    } else if Screen::new(player.bridge.ui()?).named("EndTurnButton").is_some_and(|b| b.enabled == Some(true)) {
+        log_info!(LOG, "the HUD shows {member}'s turn");
+        player.state.turns.insert(member.to_string());
+    }
+    Ok(())
+}
+
+/// How long after the last end the engine is given to say the shared turn has ended, in the game's time.
+const CONFIRM: Duration = Duration::from_secs(6);
+
+/// The engine says nothing of one member's turn ending, only of the shared turn's once all have ended theirs: where
+/// it has not a moment after the last end, a press was lost (the button shut that instant), and the members whose
+/// ends the engine has not told of are looked at again, each once. Whether any was.
+pub(super) fn confirm(player: &mut Player) -> Result<bool, BridgeError> {
+    if player.combat.last_end.is_none_or(|t| t.elapsed() < paced(player, CONFIRM)) {
+        return Ok(false);
+    }
+    player.combat.last_end = None;
+    let awaiting: Vec<String> = player.combat.ended_at.keys().filter(|m| had_its_turn(player, m) && !player.state.ended_turns.contains(guid(m))).cloned().collect();
+    let mut looked = false;
+    for member in awaiting {
+        if player.bridge.is("IsPlayer", &member)? {
+            look(player, &member)?;
+            looked = true;
+        } else {
+            player.bridge.call("EndTurn", &[json!(member)])?;
+        }
+    }
+    Ok(looked)
 }
 
 /// Whether `who` has had its turn: the bot ended it, and no turn started since.

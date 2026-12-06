@@ -168,6 +168,11 @@ impl Grid {
         self.heights.is_empty()
     }
 
+    /// Every place with ground, and its floors' heights.
+    pub fn places(&self) -> impl Iterator<Item = ((i32, i32), &[f32])> {
+        self.places.keys().map(move |&(east, north)| ((east, north), self.floors(east, north)))
+    }
+
     /// The heights of the floors of a place, lowest first.
     pub fn floors(&self, east: i32, north: i32) -> &[f32] {
         match self.places.get(&(east, north)) {

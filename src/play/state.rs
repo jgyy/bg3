@@ -48,6 +48,9 @@ pub struct GameState {
     pub quests: BTreeMap<String, Vec<String>>,
     /// story flags seen set (and not cleared since)
     pub flags: BTreeSet<String>,
+    /// flags found not set, and when: not asked about again for a while, unless the story sets them (each question
+    /// costs a pass of the story's thread, and the walkthrough asks about its objectives' flags at every step)
+    pub unset: std::collections::BTreeMap<String, std::time::Instant>,
     /// characters seen dying (GUIDs)
     pub dead: BTreeSet<String>,
     /// the credits rolled: the playthrough is complete
@@ -64,8 +67,14 @@ pub struct GameState {
     pub rests_ended: i64,
     /// each character's last few spells and attacks, cast or refused (GUIDs), oldest first
     pub casts: BTreeMap<String, Vec<Cast>>,
+    /// the event at which each caster was last counterspelled (GUIDs)
+    pub countered: BTreeMap<String, i64>,
+    /// the round of the running fight, as the engine last started one
+    pub round: i64,
     /// how many turns started, whoever's
     pub turn_starts: i64,
+    /// the characters whose last turn the engine said ended
+    pub ended_turns: BTreeSet<String>,
     /// how many short rests the party's members took, each counted
     pub short_rests: i64,
     /// how many long rests finished
@@ -113,6 +122,7 @@ impl GameState {
                 if self.combats.is_empty() {
                     self.turns.clear();
                     self.disabled.clear();
+                    self.round = 0;
                 }
             }
             "StatusApplied" => {
@@ -124,14 +134,17 @@ impl GameState {
                     self.disabled.push(pair);
                 }
             }
+            "CombatRoundStarted" => self.round = e.i(1),
             "TurnStarted" => {
                 self.fight_events += 1;
                 self.turn_starts += 1;
                 self.turns.insert(guid(e.s(0)).to_string());
+                self.ended_turns.remove(guid(e.s(0)));
             }
             "TurnEnded" => {
                 self.fight_events += 1;
                 self.turns.remove(guid(e.s(0)));
+                self.ended_turns.insert(guid(e.s(0)).to_string());
             }
             "QuestUpdateUnlocked" | "SubQuestUpdateUnlocked" => {
                 let steps = self.quests.entry(e.s(1).to_string()).or_default();
@@ -144,6 +157,7 @@ impl GameState {
             }
             "FlagSet" => {
                 self.flags.insert(e.s(0).to_string());
+                self.unset.remove(e.s(0));
             }
             "FlagCleared" => {
                 self.flags.remove(e.s(0));
@@ -173,6 +187,11 @@ impl GameState {
                 if kept.len() > CASTS_KEPT {
                     kept.remove(0);
                 }
+            }
+            // (A counterspell that takes: what was being cast is cast and spent all the same, though the game then says
+            // it failed.)
+            "UsingSpellOnTarget" if e.s(2).contains("Counterspell_Success") => {
+                self.countered.insert(guid(e.s(1)).to_string(), e.seq);
             }
             "ShortRested" => self.short_rests += 1,
             "LongRestStarted" => self.resting = true,
@@ -204,7 +223,9 @@ impl GameState {
     /// one in reach. Only the one ordered counts.)
     pub fn outcome(&self, who: &str, seq: i64, ordered: impl Fn(&str) -> bool) -> Option<bool> {
         let since = self.casts.get(guid(who))?.iter().filter(|c| c.seq > seq && ordered(&c.spell));
-        since.map(|c| c.refused).min()
+        // (One counterspelled was no refusal.)
+        let countered = self.countered.get(guid(who)).is_some_and(|&at| at > seq);
+        since.map(|c| c.refused && !countered).min()
     }
 
     /// Whether a quest step was unlocked.
@@ -293,6 +314,9 @@ mod tests {
         assert_eq!(s.outcome(gale, 2, bolt), Some(true));
         s.apply(&ev(6, "CastedSpell", &[json!(gale), json!("Projectile_FireBolt")]));
         assert_eq!(s.outcome(gale, 2, bolt), Some(false), "cast after all: that counts");
+        let foe = "S_Mage_1";
+        s.apply_all(&[ev(40, "UsingSpellOnTarget", &[json!(foe), json!(gale), json!("Target_Counterspell_Success")]), ev(41, "CastSpellFailed", &[json!(gale), json!("Projectile_Fireball")])]);
+        assert_eq!(s.outcome(gale, 39, |spell| spell == "Projectile_Fireball"), Some(false), "counterspelled: spent, not refused");
         for seq in 7..30 {
             s.apply(&ev(seq, "CastedSpell", &[json!(gale), json!("Projectile_FireBolt")]));
         }

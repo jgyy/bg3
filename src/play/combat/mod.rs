@@ -13,14 +13,16 @@
 //!   goes (and dashing when that is not far enough); who has the extra attack strikes twice;
 //! - a bonus action left over (a berserker's frenzied strike).
 //!
-//! The turn is ended as a player ends it: the member is selected, and once the game has it selected (a moment
-//! later: a key pressed at once would end, or take back the end of, the turn of whoever was selected before) the
-//! HUD's End Turn is pressed.
+//! The turns are ended as a player ends them: once every party member who shares them has nothing more to do, each is
+//! ended in turn (the one the game has selected first): the member selected, and once the game has it selected (a
+//! moment later: a key pressed at once would end, or take back the end of, the turn of whoever was selected before)
+//! the HUD's End Turn pressed (see `ending`).
 //!
 //! The story's calls the bot acts through cost a character nothing in the engine's books, so the bot keeps a
 //! player's books itself ([`budget`]): the turn's action and bonus action here, the spell slots and what else a rest
 //! brings back in a ledger. The metres walked the engine does count, and is asked.
 
+mod acting;
 pub mod budget;
 mod closing;
 mod ending;
@@ -38,10 +40,11 @@ use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
 use crate::{log_info, log_warning};
+use acting::{act, mind_the_blows, to_shoot_at};
 use budget::{Cooldown, Cost};
-use closing::{first_down, stand_by, turn_the_pack, walk_nearer, walking, Closing};
-use ending::{finish, had_its_turn, selected, unstall};
-use tactics::{Bonus, Foe, MELEE_REACH, SPELL_RANGE};
+use closing::{first_down, pressed, rescue, spend_scroll, stand_by, story_cast, take_bonus, turn_the_pack, under_fire, under_way, walk_nearer, walking, Closing};
+use ending::{confirm, end_turns, had_its_turn, selected, unstall};
+use tactics::{Foe, MELEE_REACH, SPELL_RANGE};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.combat");
@@ -51,9 +54,9 @@ static LOG: Logger = Logger::new("bg3bot.combat");
 const ACTION_TIME: Duration = Duration::from_secs(18);
 /// How long after the game says an order is done its effect is given to land (a bolt in flight, a body falling),
 /// in the game's time.
-const LANDING: Duration = Duration::from_millis(1200);
+const LANDING: Duration = Duration::from_millis(700);
 /// How long something the game tells nothing of is given (a potion drunk, a device used), in the game's time.
-const QUIET_TIME: Duration = Duration::from_millis(4000);
+const QUIET_TIME: Duration = Duration::from_millis(2500);
 /// The least a wait measured in the game's time lasts for the bot (the HUD and the events take a moment to follow).
 const LEAST_WAIT: Duration = Duration::from_millis(120);
 
@@ -66,13 +69,15 @@ fn paced(player: &Player, game_time: Duration) -> Duration {
 /// can take a while).
 const STALL: Duration = Duration::from_secs(60);
 /// How long a walker nearer an enemy stands still before its walk is over, in the game's time.
-const STOOD: Duration = Duration::from_millis(1200);
+const STOOD: Duration = Duration::from_millis(600);
 /// The longest a walk nearer an enemy takes, in the game's time.
 const WALK_TIME: Duration = Duration::from_secs(12);
 /// How near a downed ally the helper stands to help (a touch).
 const HELP_REACH: f64 = 2.0;
 /// How near an enemy a striker walks to strike with a weapon (blows from 1.9 m were refused).
 const BESIDE: f64 = 1.2;
+/// How far out of a spell's range an enemy is left to the engine's own walk up to it.
+const JUST_OUT: f64 = 2.0;
 /// How far short of a spell's range a caster walks to cast it.
 const WELL_WITHIN: f64 = 2.0;
 /// How near an enemy in range but out of sight a caster walks at most, looking for a line of sight.
@@ -181,6 +186,8 @@ pub struct Turn {
     /// enemies within the weapon's reach that the member stepped right up to this turn, or tried to (struck from
     /// where it stands when the step led no nearer: they are in reach all the same)
     stepped: Vec<String>,
+    /// whether the member walks up however far, there being nobody it may strike from afar
+    closing_in: bool,
     /// spells used this turn that may be used once a turn
     used: Vec<String>,
     /// how many orders the game refused
@@ -191,8 +198,10 @@ pub struct Turn {
     objective: Option<Option<&'static Objective>>,
     /// how many blows the member's extra attack adds to an attack, once asked
     extra: Option<u32>,
-    /// the turn's end under way: since when, and why (for the log)
-    ending: Option<(Instant, &'static str)>,
+    /// nothing more to be done in this turn, and why (for the log): it is ended with the others' who share it
+    ready: Option<&'static str>,
+    /// since when the turn's end is under way
+    ending: Option<Instant>,
     /// when the member was last asked to be selected
     asked: Option<Instant>,
     /// since when the game has the member selected
@@ -218,6 +227,10 @@ pub struct Combat {
     /// how many turns had started in all when the bot ended each member's turn (until another starts, the member
     /// has had its turn: the HUD's word is not taken for a new one)
     ended_at: BTreeMap<String, i64>,
+    /// when a turn was last ended (until the engine's word of the shared turn's end is looked for)
+    last_end: Option<Instant>,
+    /// whether the fight waits on the others' turns (none of the party walks: the game may run at full speed)
+    pub(crate) enemies_move: bool,
     /// party members sent to join the fight, and when
     pub joining: BTreeMap<String, Instant>,
     /// the count of fight events last seen, and since when it has not changed
@@ -231,9 +244,13 @@ pub struct Combat {
     pub summoned: BTreeSet<String>,
     /// the enemies struck at in this fight (if the party falls, they are too strong for it)
     pub foes: BTreeSet<String>,
+    /// who was found around the fight, and when (looked for afresh after a moment: each look costs the game's story a
+    /// pass or two, and every member's every decision asks)
+    around: Option<(Instant, Vec<String>)>,
     /// downed party members someone went to help up, and when (by GUID: one helper is enough)
     helped: BTreeMap<String, Instant>,
-    /// what was used in this fight that may be used once a fight (who, by GUID, and the spell)
+    /// what was used in this fight that may be used once a fight (who, by GUID, and the spell; for a wizard's sleep,
+    /// who it was cast at)
     used: BTreeSet<(String, String)>,
     /// whether each character met in this fight is the party's to play (asked once)
     ours: BTreeMap<String, bool>,
@@ -258,9 +275,19 @@ pub struct Combat {
     /// from how far a member's blow at an enemy was refused in this fight (member and enemy, by name): it strikes
     /// from nearer the next time
     too_far: BTreeMap<(String, String), f64>,
+    /// when the party's non-lethal blows were last toggled
+    pub blows_toggled: Option<Instant>,
+    /// those yet to draw their melee weapons in a fight someone is to be knocked out of, and how many steps the first
+    /// has taken at it
+    to_draw: Option<(Vec<String>, u32)>,
 }
 
 impl Combat {
+    /// Whether a member's turn is being ended (selected, then its End Turn pressed).
+    pub(crate) fn ending_turn(&self) -> bool {
+        self.ending.is_some()
+    }
+
     /// A fight is over: what counts once a fight starts afresh.
     pub fn fight_over(&mut self) {
         self.turn.clear();
@@ -270,11 +297,14 @@ impl Combat {
         self.turned.clear();
         self.used.clear();
         self.ended_at.clear();
+        self.last_end = None;
         self.ours.clear();
         self.too_far.clear();
+        self.around = None;
         self.raisers.clear();
         self.disablers.clear();
         self.gathered = None;
+        self.to_draw = None;
     }
 
     /// Brings the ledger up to date with the rests the events told of (`short` and `long` count them since the story
@@ -360,11 +390,9 @@ fn act_for(player: &mut Player, who: &str) -> Result<Option<Step>, BridgeError> 
         return Ok(None);
     }
     let mut t = player.combat.turn.remove(who).unwrap_or_else(Turn::fresh);
-    let (step, over) = play(player, who, &mut t)?;
-    if !over {
-        player.combat.turn.insert(who.to_string(), t);
-    }
-    Ok(step)
+    let step = play(player, who, &mut t);
+    player.combat.turn.insert(who.to_string(), t);
+    step
 }
 
 /// Whether what `who` was ordered is done with (landed, refused or timed out); a refusal is taken off the books.
@@ -381,6 +409,9 @@ fn settled(player: &mut Player, who: &str, t: &mut Turn) -> bool {
         return false;
     }
     let Some(doing) = t.doing.take() else { return true };
+    if !refused {
+        spend_scroll(player, who, &doing);
+    }
     if refused {
         // What the game refused did not happen: nothing is spent on it (the turn's action is the turn's again, the
         // slot the caster's), and whoever it was aimed at is left for this turn (out of reach, out of sight, or
@@ -450,32 +481,24 @@ fn settled(player: &mut Player, who: &str, t: &mut Turn) -> bool {
     true
 }
 
-/// Does the next thing in `who`'s turn; the step (None while something is under way), and whether the turn is over.
-fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<(Option<Step>, bool), BridgeError> {
-    if let Some((_, why)) = t.ending {
-        return finish(player, who, t, why);
-    }
-    if !settled(player, who, t) {
-        return Ok((None, false));
+/// Does the next thing in `who`'s turn: the step, or None while something is under way or nothing is left to do
+/// (then the turn is [ready](Turn::ready) to be ended with the others').
+fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, BridgeError> {
+    if t.ready.is_some() || !settled(player, who, t) {
+        return Ok(None);
     }
     if t.refused >= MAX_REFUSED {
-        return finish(player, who, t, " (the game refuses its orders)");
+        t.ready = Some(" (the game refuses its orders)");
+        return Ok(None);
     }
     if walking(player, who, t)? {
         // (The others whose turn runs go on with theirs meanwhile.)
-        return Ok((None, false));
+        return Ok(None);
     }
     if player.bridge.hitpoints(who)? == Some(0) {
-        // Down: it can do nothing with its turn, but where it shares the turn with others the game waits for its
-        // End Turn like anybody's. So its turn is ended once the others have ended theirs (until then it stays
-        // the bot's to play, should one of them get it up).
-        for other in player.state.turns.clone() {
-            // (The party's own members only: a summon ends its turn after them, and would wait on this one.)
-            if other != who && ours(player, &other)? && player.bridge.is("IsPlayer", &other)? && player.bridge.hitpoints(&other)? != Some(0) {
-                return Ok((None, false));
-            }
-        }
-        return finish(player, who, t, " (it is down)");
+        // Down: it can do nothing with its turn (until one of the others gets it up), and its turn is ended with
+        // theirs, for the game waits for its End Turn like anybody's.
+        return Ok(None);
     }
     if t.knows.is_none() {
         t.knows = Some(tactics::known(player, who)?);
@@ -483,7 +506,9 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<(Option<Step>, b
     let objective = match t.objective {
         Some(o) => o,
         None => {
-            let o = story::objective_now(player)?.map(|(o, _)| o);
+            // (The one pursued, while it is not done: finding it out afresh asks the game about every objective
+            // before it, seconds of the fight each time.)
+            let o = story::fought_for(player)?;
             t.objective = Some(o);
             player.story.fought_for = o.map(|o| o.name);
             o
@@ -504,18 +529,19 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<(Option<Step>, b
                 log_info!(LOG, "{who} surges: a second action this turn");
                 t.actions += 1;
                 cast(player, who, t, SURGE, &cost, who)?;
-                return Ok((Some(Step::Acted("surged".into())), false));
+                return Ok(Some(Step::Acted("surged".into())));
             }
         }
     }
     if t.bonus > 0 && t.blows == 0 {
-        if let Some(bonus) = tactics::bonus_before(player, who, t, &foes, reach, guard)? {
-            return Ok((Some(take_bonus(player, who, t, bonus)?), false));
+        // (A spiritual weapon's blows kill: it is not set on those to be knocked out.)
+        if let Some(bonus) = tactics::bonus_before(player, who, t, &to_shoot_at(&foes, objective), reach, guard)? {
+            return take_bonus(player, who, t, bonus).map(Some);
         }
     }
     if t.actions > 0 || t.blows > 0 {
         if let Some(step) = act(player, who, t, &foes, movement, objective, focus)? {
-            return Ok((Some(step), false));
+            return Ok(Some(step));
         }
     }
     if t.dashed && !t.ran_on {
@@ -523,17 +549,20 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<(Option<Step>, b
         t.ran_on = true;
         if let Some(enemy) = tactics::target(&foes, focus, &t.out_of_reach, reach) {
             if walk_nearer(player, who, t, &enemy.name, enemy.at, enemy.distance, BESIDE, movement)? {
-                return Ok((Some(Step::Acted(format!("ran on towards {}", enemy.name))), false));
+                return Ok(Some(Step::Acted(format!("ran on towards {}", enemy.name))));
             }
         }
     }
     if t.bonus > 0 {
         let here = player.bridge.position(who)?.unwrap_or_default();
-        if let Some(bonus) = tactics::bonus_after(player, who, t, &foes, focus, here)? {
-            return Ok((Some(take_bonus(player, who, t, bonus)?), false));
+        // (No extra blow of its own where someone is to be knocked out: only a plain attack spares.)
+        let bonus = if objective.is_some_and(|o| !o.knock_out.is_empty()) { None } else { tactics::bonus_after(player, who, t, &foes, focus, here)? };
+        if let Some(bonus) = bonus {
+            return take_bonus(player, who, t, bonus).map(Some);
         }
     }
-    finish(player, who, t, if foes.is_empty() { " (no enemy in sight)" } else { "" })
+    t.ready = Some(if foes.is_empty() { " (no enemy in sight)" } else { "" });
+    Ok(None)
 }
 
 /// Casts the next of the objective's wards on whoever it wants kept alive, in the fight itself (the talk that was
@@ -561,23 +590,6 @@ fn ward(player: &mut Player, who: &str, t: &mut Turn, objective: Option<&'static
     Ok(None)
 }
 
-/// Takes a bonus action.
-fn take_bonus(player: &mut Player, who: &str, t: &mut Turn, bonus: Bonus) -> Result<Step, BridgeError> {
-    match bonus {
-        Bonus::Spell(spell, target, cost) => {
-            log_info!(LOG, "{who} uses {spell} on {target}");
-            cast(player, who, t, spell, &cost, &target)?;
-        }
-        Bonus::Drink(item) => {
-            log_info!(LOG, "{who} drinks a healing potion");
-            t.bonus = t.bonus.saturating_sub(1);
-            player.bridge.use_item(who, &item, "bg3bot_drink")?;
-            t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
-        }
-    }
-    Ok(Step::Acted("took a bonus action".into()))
-}
-
 /// How many blows `who`'s extra attack adds to an attack (asked once a turn).
 fn extra_blows(player: &Player, who: &str, t: &mut Turn) -> Result<u32, BridgeError> {
     if let Some(extra) = t.extra {
@@ -586,183 +598,6 @@ fn extra_blows(player: &Player, who: &str, t: &mut Turn) -> Result<u32, BridgeEr
     let has = player.bridge.query("HasPassive", &[json!(who), json!("ExtraAttack"), serde_json::Value::Null])?.and_then(|a| a.get(2).and_then(serde_json::Value::as_i64)) == Some(1);
     t.extra = Some(u32::from(has));
     Ok(u32::from(has))
-}
-
-/// Spends `who`'s action (or goes on with the attack it was spent on); None when there is nothing to spend it on.
-fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64, objective: Option<&'static Objective>, focus: &[&str]) -> Result<Option<Step>, BridgeError> {
-    // (The extra attack's second blow is a blow: nothing else is done with it.)
-    let whole = t.blows == 0;
-    if whole {
-        if let Some(o) = objective.filter(|o| o.in_combat) {
-            t.actions -= 1;
-            t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
-            return Ok(Some(story::order(player, who, o)?));
-        }
-        if let Some((ally, d)) = tactics::downed_ally(player, who)? {
-            if d <= HELP_REACH {
-                player.combat.helped.insert(guid(&ally).to_string(), Instant::now());
-                log_info!(LOG, "{who} helps {ally} up");
-                let cost = player.combat.costs.of("Target_Help");
-                cast(player, who, t, "Target_Help", &cost, &ally)?;
-                return Ok(Some(Step::Acted(format!("helped {ally} up"))));
-            }
-            if let Some(at) = player.bridge.position(&ally)? {
-                if d - BESIDE <= movement && walk_nearer(player, who, t, &ally, at, d, BESIDE, movement)? {
-                    return Ok(Some(Step::Acted(format!("walked over to {ally}, who is down"))));
-                }
-            }
-        }
-        if let Some(kept) = stand_by(player, who, t, foes, objective.map_or(&[], |o| o.guard), movement)? {
-            return Ok(Some(Step::Acted(format!("walked over to stand by {kept}"))));
-        }
-        if let Some(near) = turn_the_pack(player, who, t, foes, movement)? {
-            return Ok(Some(Step::Acted(format!("walked up to {near} to turn the undead"))));
-        }
-        // A cleric its spirit guardians surround keeps among the enemies: they strike who is within their reach.
-        if player.bridge.has_status(who, tactics::GUARDED)? {
-            // (Within their reach, not right beside the enemy: the spots there are for those who strike with a weapon.)
-            if let Some(enemy) = foes.iter().filter(|e| !e.asleep).min_by(|a, b| a.distance.total_cmp(&b.distance)).filter(|e| e.distance > tactics::GUARDIANS_REACH - BESIDE / 2.0) {
-                if walk_nearer(player, who, t, &enemy.name, enemy.at, enemy.distance, tactics::GUARDIANS_REACH - BESIDE, movement)? {
-                    return Ok(Some(Step::Acted(format!("walked up to {} with the spirit guardians", enemy.name))));
-                }
-            }
-        }
-        if let Some((spell, kept)) = ward(player, who, t, objective)? {
-            return Ok(Some(Step::Acted(format!("cast {spell} on {kept}"))));
-        }
-        if let Some((spell, target, cost)) = tactics::control(player, who, t, foes, focus)? {
-            log_info!(LOG, "{who} casts {spell} on {target}");
-            cast(player, who, t, spell, &cost, &target)?;
-            return Ok(Some(Step::Acted(format!("cast {spell}"))));
-        }
-    }
-    let caster = tactics::caster(who);
-    let reach = if caster { SPELL_RANGE } else { movement + MELEE_REACH };
-    if whole && caster {
-        // From afar: where the enemy is in sight and in range, else from nearer, else at another that is.
-        if let Some((spell, cost)) = tactics::ranged(player, who, t, false)? {
-            let range = cost.range.unwrap_or(SPELL_RANGE).min(SPELL_RANGE);
-            let Some(enemy) = tactics::target(foes, focus, &t.out_of_reach, range) else { return Ok(None) };
-            // (One in range but out of sight, round a corner or up a ledge, is walked nearer too: half the way, for
-            // a line of sight.)
-            let want = if enemy.distance <= range { (enemy.distance / 2.0).max(OUT_OF_SIGHT_NEAR) } else { range - WELL_WITHIN };
-            if !(enemy.seen && enemy.distance <= range) && walk_nearer(player, who, t, &enemy.name, enemy.at, enemy.distance, want, movement)? {
-                return Ok(Some(Step::Acted(format!("walked towards {}", enemy.name))));
-            }
-            let Some(enemy) = Some(enemy).filter(|e| e.seen && e.distance <= range).or_else(|| foes.iter().filter(|e| e.seen && e.distance <= range).min_by_key(|e| e.hp)) else { return Ok(None) };
-            player.combat.foes.insert(enemy.name.clone());
-            log_info!(LOG, "{who} casts {spell} at {}", enemy.name);
-            cast(player, who, t, spell, &cost, &enemy.name)?;
-            return Ok(Some(Step::Acted(format!("struck at {}", enemy.name))));
-        }
-    }
-    // With the weapon: struck where it stands in reach, walked up to first where it does not.
-    let here = player.bridge.position(who)?.unwrap_or_default();
-    if let Some(enemy) = tactics::target(foes, focus, &t.out_of_reach, reach) {
-        player.combat.foes.insert(enemy.name.clone());
-        // (Within the weapon's reach as far as the bot knows it: nearer than any spot a blow at this enemy was
-        // refused from.)
-        let refused_from = player.combat.too_far.get(&(who.to_string(), enemy.name.clone())).copied();
-        let within = refused_from.is_none_or(|d| enemy.distance < d - NEARER);
-        let hovers = (enemy.at[1] - here[1]).abs() > HOVERS;
-        if tactics::in_reach(here, enemy) && within && whole && !hovers && enemy.distance > TOO_FAR && !t.stepped.contains(&enemy.name) {
-            // (Right up to it first, where the turn's metres allow: the game steps nobody in. Once: where the step
-            // leads no nearer, among the fallen and the party's own, the blow is struck from here.)
-            t.stepped.push(enemy.name.clone());
-            if walk_nearer(player, who, t, &enemy.name, enemy.at, enemy.distance, BESIDE, movement)? {
-                return Ok(Some(Step::Acted(format!("stepped up to {}", enemy.name))));
-            }
-        }
-        if tactics::in_reach(here, enemy) && within {
-            if whole {
-                t.actions -= 1;
-                t.blows = extra_blows(player, who, t)?;
-            } else {
-                t.blows -= 1;
-            }
-
-            // (The blow with what is in hand, as the hotbar's attack is: the story's own `Attack` wants a path up
-            // to the enemy, and is refused against one that hovers within the weapon's reach.)
-            // Two ways to order a blow, each refused where the other is not: the story's `Attack` walks the last
-            // step up to the enemy but wants a path to its feet (refused against one that hovers in reach); the
-            // hotbar's blow is struck from where the striker stands (refused a step too far). So the first for an
-            // enemy on the striker's floor, the second for one above it, and the other of the two when the game
-            // refuses (see `settled`).
-            // Before either, the hotbar's blow struck without a step: the engine plans no walk up for it, and so
-            // cannot fail to find one (among allies crowding one enemy, on a stair, it finds none and refuses the
-            // blow of one who stands well within reach).
-            let knows = |spell: &str| t.knows.as_ref().is_some_and(|k| k.contains(&spell));
-            let way = t.refused_blows % WAYS;
-            let swing = knows(SWING) && (hovers != (way == 2));
-            let rooted = knows(SWING) && way == 0;
-            log_info!(LOG, "{who} attacks {} ({:.1} m off, way {way})", enemy.name, enemy.distance);
-            // (A barbarian's first blow of the turn is a reckless one: every blow of the turn then lands more often.)
-            // (Struck from where the barbarian stands, so only at an enemy right beside it; refused, the plain blow
-            // is ordered next.)
-            let reckless = whole && enemy.distance <= BESIDE + 0.5 && !hovers && knows(tactics::RECKLESS) && !t.used.iter().any(|u| u == tactics::RECKLESS);
-            let swung = match (reckless, rooted, swing) {
-                (true, ..) => {
-                    t.used.push(tactics::RECKLESS.to_string());
-                    player.bridge.use_spell_here(who, tactics::RECKLESS, &enemy.name)?
-                }
-                (false, true, _) => player.bridge.use_spell_here(who, SWING, &enemy.name)?,
-                (false, false, true) => player.bridge.use_spell(who, SWING, &enemy.name)?,
-                (false, false, false) => player.bridge.attack(who, &enemy.name)?,
-            };
-            if !swung {
-                log_warning!(LOG, "the engine refused the attack");
-            }
-            let deed = if reckless { Deed::Spell(tactics::RECKLESS.to_string()) } else { Deed::Blow };
-            t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: ACTION_TIME, charged: None, deed, action: whole, at: Some(enemy.name.clone()) });
-            return Ok(Some(Step::Acted(format!("struck at {}", enemy.name))));
-        }
-        let beside = refused_from.map_or(BESIDE, |d| (d - 2.0 * NEARER).clamp(CLOSEST, BESIDE));
-        if walk_nearer(player, who, t, &enemy.name, enemy.at, enemy.distance, beside, movement)? {
-            return Ok(Some(Step::Acted(format!("walked towards {}", enemy.name))));
-        }
-        if !within && !t.out_of_reach.contains(&enemy.name) && (movement >= LEAST_WALK + 0.2 || t.dashed || !whole) {
-            // (No nearer to be had this turn: another enemy.)
-            t.out_of_reach.push(enemy.name.clone());
-        }
-        if whole && !t.dashed && !t.out_of_reach.contains(&enemy.name) && movement < LEAST_WALK + 0.2 {
-            // Out of movement and not there yet: a dash (the action) takes the member as far again.
-            if let Some(cost) = can_cast(player, who, t, "Shout_Dash", 0.0)? {
-                log_info!(LOG, "{who} dashes towards {} ({:.0} m away)", enemy.name, enemy.distance);
-                t.dashed = true;
-                cast(player, who, t, "Shout_Dash", &cost, who)?;
-                return Ok(Some(Step::Acted("dashed".into())));
-            }
-        }
-    }
-    // No enemy the weapon gets to this turn: a shot at one in sight with the bow or crossbow carried (the extra
-    // attack's second blow may be one too), else a cantrip, for who knows one.
-    let again = std::mem::take(&mut t.blows) > 0 && !whole;
-    if (whole || again) && !caster {
-        if again {
-            // (The second blow of an attack costs no action of its own: lent for the asking, taken back below.)
-            t.actions += 1;
-        }
-        let shot = tactics::ranged(player, who, t, true)?.filter(|(spell, _)| whole || *spell == tactics::SHOT);
-        if again {
-            t.actions -= 1;
-        }
-        if let Some((spell, cost)) = shot {
-            let range = cost.range.unwrap_or(SPELL_RANGE).min(SPELL_RANGE);
-            let in_range: Vec<Foe> = foes.iter().filter(|e| e.seen && e.distance <= range).cloned().collect();
-            if let Some(enemy) = tactics::target(&in_range, focus, &[], range) {
-                player.combat.foes.insert(enemy.name.clone());
-                log_info!(LOG, "{who} casts {spell} at {} (out of its weapon's reach)", enemy.name);
-                let extra = if whole && spell == tactics::SHOT { extra_blows(player, who, t)? } else { 0 };
-                cast(player, who, t, spell, &cost, &enemy.name)?;
-                t.blows = extra;
-                if let Some(doing) = t.doing.as_mut().filter(|_| again) {
-                    doing.action = false;
-                }
-                return Ok(Some(Step::Acted(format!("struck at {}", enemy.name))));
-            }
-        }
-    }
-    Ok(None)
 }
 
 /// Brings party members who are out of the fight to an ally who is in it (a fight split from the party stalls: the
@@ -774,7 +609,7 @@ fn join_fight(player: &mut Player) -> Result<bool, BridgeError> {
     for m in members {
         if player.bridge.is("IsInCombat", &m)? {
             fighting.get_or_insert(m);
-        } else {
+        } else if !player.bridge.is("IsDead", &m)? {
             idle.push(m);
         }
     }
@@ -812,7 +647,9 @@ fn ours(player: &mut Player, who: &str) -> Result<bool, BridgeError> {
     if let Some(&known) = player.combat.ours.get(who) {
         return Ok(known);
     }
-    let is = player.bridge.is("IsPlayer", who)? || (player.bridge.is("IsSummon", who)? && player.bridge.in_party(who)?);
+    // (Whoever is in the party: its summons, and a guest the game does not call a player (Jaheira for the assault on
+    // Moonrise), whose turn nobody else takes.)
+    let is = player.bridge.is("IsPlayer", who)? || player.bridge.in_party(who)?;
     player.combat.ours.insert(who.to_string(), is);
     Ok(is)
 }
@@ -849,6 +686,8 @@ fn stalled(player: &mut Player) -> bool {
 
 /// Plays the party's running turns; None when no party member's turn runs (the enemies play theirs).
 pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, BridgeError> {
+    player.combat.enemies_move = false;
+    player.bridge.rehearse("fight")?;
     player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
     if player.combat.gathered.is_none_or(|t| t.elapsed() >= GATHER_EVERY) {
         player.combat.gathered = Some(Instant::now());
@@ -888,6 +727,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     } else {
         player.combat.hud_turn = None;
     }
+    if !party_turn && confirm(player)? {
+        return Ok(Some(Step::Acted("looked at the turns ended".into())));
+    }
     if !party_turn && stalled(player) {
         unstall(player)?;
     }
@@ -896,20 +738,31 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     if player.combat.ending.as_ref().is_some_and(|who| !turns.contains(who)) {
         player.combat.ending = None;
     }
+    // (Before anyone acts: where somebody is to be knocked out, the party's blows set to spare, and each member's
+    // melee weapons out, one member a step.)
+    let objective = story::fought_for(player)?;
+    if mind_the_blows(player, objective)? {
+        return Ok(Some(Step::Acted("changed how the party strikes".into())));
+    }
     // Every member whose turn runs is seen to in the same step (those that share a turn act side by side, as a
     // player's party does when its members are told what to do one after another without waiting).
     let (mut any, mut did) = (false, None);
-    for who in turns {
-        if !ours(player, &who)? {
+    for who in &turns {
+        if !ours(player, who)? {
             continue;
         }
         any = true;
-        if let Some(step) = act_for(player, &who)? {
+        player.bridge.rehearse(&format!("fight:{who}"))?;
+        if let Some(step) = act_for(player, who)? {
             if did.as_ref().is_none_or(|d| matches!(d, Step::Waited(_))) {
                 did = Some(step);
             }
         }
     }
+    if did.is_none() {
+        did = end_turns(player, &turns)?;
+    }
+    player.combat.enemies_move = !any && did.is_none();
     Ok(Some(did.unwrap_or_else(|| Step::Waited(if any { "the party's actions are under way" } else { "an enemy's turn" }.into()))))
 }
 

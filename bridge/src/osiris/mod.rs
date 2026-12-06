@@ -250,7 +250,16 @@ unsafe fn on_event(id: u32, args: *const ArgDesc) -> bool {
     if is_tick {
         LAST_TICK_MS.store(now_ms(), Ordering::Relaxed);
     } else {
-        events::push(name.unwrap_or_else(|| format!("#{id:#x}")), values);
+        let name = name.unwrap_or_else(|| format!("#{id:#x}"));
+        if let Some(who) = crate::climbs::begun(&name, &values) {
+            // (Run after the event, with the other jobs of the story's thread.)
+            crate::jobs::STORY.push(Box::new(move || {
+                if let Err(e) = call("PurgeOsirisQueue", &[Value::from(who), Value::from(1)]) {
+                    crate::log!("osiris: the climb goes on: {e}");
+                }
+            }));
+        }
+        events::push(name, values);
     }
     is_tick
 }

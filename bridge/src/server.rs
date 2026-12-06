@@ -13,6 +13,7 @@
 //! | `GET /ui` | whether the UI hooks are in place, how many views are alive |
 //! | `POST /ui/tree` `{hidden?, all?, max_depth?}` | every live view's visual tree (see [`crate::ui::dump`]) |
 //! | `POST /ui/find` `{text, exact?}` | shown elements with that text, each with the button around it |
+//! | `POST /ui/data` `{id, path?}` or `{class, select}` | an element's data (its `DataContext`): class and properties, plain values read; or the selected values of every element of a class |
 //! | `POST /ui/act` `{click: {id}} \| {click_text: {text}} \| {select: {id, index}} \| ...` | the element acted on |
 //! | `POST /configure` `{keep_focus?, exclusive?, speed?}` | `{ok}` |
 //!
@@ -182,6 +183,13 @@ fn route(req: &Request) -> Result<Value, Failure> {
             let q: FindRequest = body(req)?;
             on_ui(move || ui::find(&q.text, q.exact))
         }
+        ("POST", "/ui/data") => {
+            let q: DataRequest = body(req)?;
+            on_ui(move || match &q.class {
+                Some(class) => ui::data::read_each(class, &q.select),
+                None => ui::data::read(q.id, &q.path),
+            })
+        }
         ("POST", "/ui/act") => {
             let action: ui::Action = body(req)?;
             on_ui(move || ui::act(&action))
@@ -216,6 +224,22 @@ struct FindRequest {
     exact: bool,
 }
 
+/// `POST /ui/data`'s body: one element's data, or the same values of every element of a class.
+#[derive(Deserialize)]
+struct DataRequest {
+    /// the element whose data is read
+    #[serde(default)]
+    id: u64,
+    /// the properties leading from its data to what is read
+    #[serde(default)]
+    path: Vec<String>,
+    /// the class whose every shown element is read instead
+    class: Option<String>,
+    /// the dotted property paths read of each
+    #[serde(default)]
+    select: Vec<String>,
+}
+
 /// `POST /configure`'s body.
 #[derive(Deserialize)]
 struct Configure {
@@ -248,7 +272,10 @@ impl OsiRequest {
     /// Runs it (on the story's thread).
     fn run(self) -> Result<Value, String> {
         match (self.call, self.query, self.event) {
-            (Some(name), None, None) => osiris::call(&name, &self.args).map(|ok| json!({ "ok": ok })),
+            (Some(name), None, None) => {
+                crate::climbs::ordered(&name, &self.args);
+                osiris::call(&name, &self.args).map(|ok| json!({ "ok": ok }))
+            }
             (None, Some(name), None) => osiris::query(&name, &self.args).map(|(ok, args)| json!({ "ok": ok, "args": args })),
             (None, None, Some(name)) => osiris::raise(&name, &self.args).map(|ok| json!({ "ok": ok })),
             _ => Err("give one of call, query or event".into()),

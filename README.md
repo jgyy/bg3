@@ -29,10 +29,12 @@ It answers the bot over HTTP on `127.0.0.1:15541` (`/osi`, `/osi/batch`, `/event
 screen, and do one thing:
 
 - the screens around the game (`menus`): splash, main menu (Continue, or New Game with `--new-game`), Explorer
-  difficulty, the default character, pop-ups and questions (yes only to what the bot asked for: a journey, a rest),
+  difficulty, the default character, pop-ups, rewards (where one asks which thing to take, the most valuable) and
+  questions (yes only to what the bot asked for: a journey, a rest),
   the game over (the last quicksave by its key, older saves through the Load list after repeated falls);
-- dialogs (`dialog`): skip lines, roll the dice, pick answers (the walkthrough's wishes, else a way out of a
-  conversation it wants nothing from; never send a companion away). The game shows a conversation only to the one
+- dialogs (`dialog`): skip lines, roll the dice, pick answers (the walkthrough's wishes, kindness to an animal and
+  a promise of help, which takes the quest on, else a way out of a conversation it wants nothing from; never send a
+  companion away). The game shows a conversation only to the one
   in it: when somebody speaks to a companion in passing, the bot selects that companion and answers (left
   unanswered, the companion cannot move and the party can leave for nowhere);
 - fights (`combat/`): on each party member's turn what a player's turn holds and no more: one action (the story's
@@ -41,14 +43,24 @@ screen, and do one thing:
   else the weakest in reach; walked right up to before a blow), one bonus action (healing word, rage,
   spiritual weapon, second wind, a berserker's frenzied strike), the metres the game allows (a dash when they do not
   reach), then the turn is ended (a member who is down has its turn ended too, once the others it shares the turn
-  with have ended theirs: the game waits for it like anybody's). The story's calls the bot acts through cost a character nothing in the engine's
+  with have ended theirs: the game waits for it like anybody's). Where the walkthrough wants somebody knocked out, not
+  killed (Minthara, a companion to be), the party strikes with non-lethal blows, its melee weapons drawn first, and no
+  spell or shot is ever aimed at, or lands on, that one (only a melee blow spares); once down it is left alone. The
+  story's calls the bot acts through cost a character nothing in the engine's
   books, so the bot keeps a player's books itself (`combat/budget`): what each spell costs is read from the game's
   own data, and the spell slots, rages and once-a-rest abilities spent are kept in `memory.json` until the rest that
   brings them back (a save loaded takes the books back to what they were when the game was saved);
 - the story (`story/`): the walkthrough's objectives in order (`walkthrough`: use the Nautiloid's helm, recruit
   every origin companion (Shadowheart, Lae'zel, Gale and Astarion at the crash site, Wyll in the grove once the
   goblin raid is driven off, Karlach by the river once the false paladins who hunt her have fallen: with the party
-  full they are sent to its camp), gain experience, take the road to the Mountain Pass ...),
+  full they are sent to its camp), befriend the courier's dog, free the child the druids hold (before anything
+  changes the grove: a persuasion roll lost to the snake is taken back), gain experience, take the road to the
+  Mountain Pass ...; the owlbear is slain so that its cub comes to the camp),
+  **exploring** each level's ground to its last corner before the story goes on (`explore`: every part of the
+  walkable ground is walked to, the nearest unseen by the walk first, clear of what is too strong yet; loose things
+  worth carrying, food and gold and the like, are picked up on the way, `loot/loose`; a pass that has found little new
+  ground for a quarter of an hour is left for a later one; where the nearest unseen ground is a long walk and a
+  waypoint lies much nearer it, the party travels there by the map first),
   hunting the enemies the party can be expected to beat, for experience (`hunt`: the rounds the party needs to
   strike a group down against what the group strikes for meanwhile; a harder fight before the hunt is given up; the
   party gathers before it walks into the enemy's sight; a hunt keeps to the prey it chose while that stands, leaves
@@ -57,7 +69,9 @@ screen, and do one thing:
   and rests (`upkeep`: short rest, then long rest in camp, leave camp; a long rest first when an objective leads
   into a hard fight and the party is worn), and walking (`travel`). Where the walkthrough names an outcome as
   beyond mending (a failed roll that turns a talk into a fight the party cannot win), the bot loads the last save
-  and tries again, as a player does, and gives the objective up after ten tries. A party member who falls for good is raised with a scroll of revivify
+  and tries again, as a player does, and gives the objective up after ten tries (the time an objective is given up
+  after counts no fight and no loading). Out of harm's way it saves every few minutes; where a fight went badly is
+  remembered and kept clear of until the party is stronger. A party member who falls for good is raised with a scroll of revivify
   when a living member carries one (read from beside the body), else by Withers for gold, else an older save is
   loaded; a save that opens in a fight already lost is skipped for the one before it.
 
@@ -66,8 +80,13 @@ it has no path to, moves the character there at once, so no order goes farther t
 be walkable. The bot never teleports anyone, and whatever is done at arm's length (a talk, in camp too, a lever, a chest, a
 body to loot, a fallen friend to help up, a blow) is walked right up to first. The host walks on without a stop: the next hop is ordered as it nears
 the end of the one under way, and the party is seen to (rests, loot, stragglers) every few seconds while it walks,
-with everything that takes asked of the game in one request. Between regions it travels as a player does, by the
-exits and, to a waypoint it has found, by the map.
+with everything that takes asked of the game in one request. Nobody is walked away from: the moment anybody trails more
+than 12 m behind, the host stops, waits for them to follow, calls them, and goes back for one who does not come. A long
+walk is begun from the waypoint nearest its end where that saves much; a side matter no walk comes near, from here or
+from any waypoint found, is left at once. Between regions it travels as a player does, by the
+exits and, to a waypoint it has found, by the map. A spot felt out where no map says how is never much higher or
+lower than stairs would climb: the engine's own search for ground answers inside buildings at any height, and a walk
+ordered to such a spot put the walker on a roof at once.
 
 **The map** (`src/map/`) is the game's own, read from its packages (`Data/*.pak`) as a player reads the map: each
 level's walkability grid (`Ai/aigrid.data`: half-metre cells with their floor heights, several floors where decks lie
@@ -99,22 +118,44 @@ orthon's lair), and a hunt whose prey no walk leads to from where the party stan
 before it leaves the prey. What is beyond the party for now is left until it is stronger (the orthon and his gem, below
 level 6): the walkthrough's objectives can wait on the party's level.
 
+**Long ways down** (`src/map/falls.rs`): under Feather Fall (the Shadowfell, whose floating rocks are made for it) the
+way goes down by jumps of up to 45 m, as far across as the game's high-ground range extension gives (a metre for each
+metre fallen; a little less is asked). They are made one at a time, the companions unlinked first (a linked one jumps
+after the leader on its own, from wherever it stands, and may fall short: one died so), each to a spot with room all
+round that nobody stands on; the leader waits at every drop until everyone is down, and each is linked again as soon
+as it is on the leader's ledge: the party is parted only where there is no other way. A jump the game refuses (onto a
+spot something stands on) is tried onto another. Where the map says no fast travel is to be had (the Shadowfell too),
+none is tried.
+
 **Blows from where one stands.** The story's order to strike or cast lets the engine walk the character up
 first, and the engine refuses the order outright when it finds no walk to plan (allies crowding one enemy, a
 stair), even for a character well within reach: one blow in five was lost so. The bot walks its characters into
 reach itself and orders the blow or the spell from where they stand, with the engine's walk-up only as the second
 try. Who fights with a weapon and cannot get to an enemy this turn shoots with the bow or crossbow it carries
 (twice, with the extra attack) rather than cast a cantrip with a mind it has little of. A reaction the game offers
-that costs nothing (a barbarian's reckless attack after a miss) is taken; any other is declined. In a fight the
+that costs nothing (a barbarian's reckless attack after a miss) is taken; any other is declined. A spell
+counterspelled is spent, as a player's would be, never cast again for free. Whoever in the fight is in the party takes
+its turn, a guest the game calls no player (Jaheira at Moonrise) too. In a fight the
 walkthrough names a leader for, the cleric commands him to halt turn after turn before anything else, and lays the
 objective's wards on whoever is to be kept alive.
 
+**Keeping the party alive** comes before the blows. A healing word (a bonus action) goes to the downed first, then
+to whoever is under two fifths of its life (the healer itself under half), then to an ally fighting beside the party,
+not of it, down or nearly, while a slot is to spare; a member under two fifths with no healing coming drinks a potion;
+one at death's door beside a healer is healed by touch; one killed is raised in the fight by whoever carries a scroll of
+revivify and gets to the body (each member carries one). Nobody walks out of an able enemy's reach (its free blow),
+and a Guardian of Faith is never walked up to.
+
 **Weapons and the party.** After every looting, and after every game loaded, each party member takes in hand the
-best weapon it is proficient with among those the host carries spare and those in its own pack, one to strike
+best weapon it is proficient with among those the host carries spare and those in its own pack (none the
+walkthrough needs as it is: the Spear of Night is carried, not fought with), one to strike
 with and one to shoot with (how hard a weapon strikes is read from the game's data); a fighter was found to have
 stood through a night of fights with no weapon but a shortbow. Who is in the party is asked of the game (the
 story's own companions, and whoever joins later). Gale is given the magic artefact he asks for, one at a time,
 through the game's window for the gift (refused over and over he leaves for good).
+
+**Books read.** Every book, note and letter the party carries is opened once and closed again (`loot/books`): some
+bring quest steps, and a hundred read are an achievement.
 
 **Packs kept light.** All that the fallen and the chests hold goes to the host, and a host that keeps all of it is
 soon laden, then heavily laden: a stroll for a run, no jump, three times the metres for every step of a fight, and
@@ -125,6 +166,8 @@ one thing a look (food too: the camp's chest feeds a night's rest like a pack). 
 the story's own things stay. Before that, what is worth wearing is worn: helmets, cloaks, boots, gloves, amulets and
 rings go on whoever has nothing in that place, the dearest first, and a shield on the arm of those who cast from the
 back. The healing potions go round too: a member drinks only out of its own pack, so whoever has none is handed one.
+So do the scrolls of revivify, one each; where the fallen carried them all, one of the living walks up and takes one
+off the body.
 
 **Foraging.** The chests, crates and packs a level is furnished with that nobody owns, that stand unlocked with
 something in them, are walked up to and emptied as a fallen enemy is: those near the host's way as it goes, and all
@@ -158,7 +201,8 @@ a body or a container is opened by the host standing by it and emptied with its 
 no window is nothing a player opens, and is left); the dead of earlier fights still lying about with something on
 them are found and looted the same way. Weapons and armour change hands with the party's panel open (the Tab
 view of everyone's equipment and packs), closed again a moment after the last change. A level earned is taken by
-the button on the member's portrait and the level-up screen's Accept; a screen that asks for more (spells to pick,
+the button on the member's portrait and the level-up screen's Accept (a fighter's manoeuvres ticked there), after
+the screen's opening has run (a click during it freezes it); a screen that asks for more (spells to pick,
 a feat) is closed, written down in the state folder (`screens/`) and its level left for later: never taken with
 the story's own call, which takes a level with nothing chosen (a wizard reached level 4 so with the six spells it
 began with). A jailed party's belongings are fetched from the prison's chest before
@@ -173,21 +217,36 @@ back to it (it stayed below when a platform left), the party travels by the map 
 sets everybody down together.
 
 **Doors and ladders.** No walk is ever ordered through a closed door (the engine would set the walker down behind
-it); a door on the way is opened first, and a locked one ends the way. Doors that lead to a part of the level no
-ground joins to the rest (the goblins' temple to its worg pens) are used as a player uses them. A ladder is used
-once a climb: used again while the climber is on it the game takes it straight back, so a climb ordered is left
-to end, and a walker that has taken one ladder three times in a few minutes leaves what it was after.
+it); a door on the way (a walk's or a jump's) is opened first, one a fire or a blow has jammed is struck down, and a
+locked one ends the way. A door the level's grid leaves no ground under is listed (`chart::GATES`) and walked through
+once it is open or broken. Doors, hatches and holes that lead to a part of the level no ground joins to the rest (the
+goblins' temple to its worg pens) are used as a player uses them. A ladder is used once a climb: used again while the
+climber is on it the game takes it straight back, so a climb ordered is left to end (the bridge clears the climber's
+queued orders as the climb begins, `bridge/climbs.rs`: the engine goes on with a story's use of a ladder for ever
+otherwise), and a walker that has taken one ladder three times in a few minutes leaves what it was after. A jump that
+did not happen keeps its spots off the way for a minute.
 
 **The party follows by itself**, as a player's does: the engine walks the companions after the host and makes them
 jump where the host jumped, for as long as they are linked to the host's group. An order of the bot's own to a
 companion (a fight's) unlinks it, so out of a fight the bot links everyone near again, and leads back by the map's
 way whoever was left far behind.
 
-**The host** (`host/`): starts the game on the integrated GPU (the NVIDIA GPU stays asleep), only ever one copy,
-with lowered graphics (FSR upscaling from a fraction of the resolution) and a frame-rate ladder that goes both ways
-(a step lower while the average is below 30 fps, a step higher while it is above 60, FSR's share of the resolution being the first dial: the game is saved and started
-again at a quiet moment, since it reads its settings as it starts; a step the frame rate fell under 30 on is not
-climbed back onto); restarts a crashed or hung game (a game whose own process is gone at once: the integrated GPU's
+**Nothing is walked through**: told to walk where it has no way, the engine moves the walker to the far side at
+once. So no walk, jump or use is ordered across a closed door's leaf (read from its place and turn), the way goes
+round or opens it as a player would (a door the story slid away, into the floor or a wall, counts as open though
+nothing says so), and a stretch the engine is ever seen to move a walker across, to where it was ordered, is kept for
+good and never ordered across again (`memory.json`: `walls`).
+
+**The camera goes with whoever walks**: the game's follows whoever is selected, so a companion walking while the
+selected one stands is selected for as long as it walks, and the host again once nobody does (`bridge/camera.rs`).
+
+**The host** (`host/`): starts the game on the integrated GPU (the NVIDIA GPU stays asleep), with a frame-rate
+counter in its top left corner (MangoHud's, where installed; `--no-fps-counter` leaves it out), only ever one copy,
+with lowered graphics (FSR upscaling from a fraction of the resolution) and a frame-rate ladder that goes both ways,
+judged by the average frame rate at 1x speed (every few minutes the game is slowed to normal speed for some seconds and
+its frames counted; the last three such counts are averaged): a step lower below 30 fps, a step higher above 60, FSR's share of the resolution being the first dial
+(the game is saved and started again at a quiet moment, since it reads its settings as it starts; a step the frame rate
+fell under 30 on is not climbed back onto); restarts a crashed or hung game (a game whose own process is gone at once: the integrated GPU's
 driver resets itself now and then and takes the game with it); plays only while the battery allows it (stops below 40%, plays again
 from 90%); mutes the game while it is not on screen and plays it at full volume when it is; and, for as long as the
 bot runs, keeps the laptop awake and its screen unlocked (no automatic sleep, dimming, screen-off or lock, and no
@@ -195,6 +254,19 @@ sleep from the Sleep button or a closed lid either).
 
 What the bot learns that outlasts a run (chasms, enemies too strong) is kept in `~/.local/state/bg3bot/memory.json`,
 beside its logs (`bot.log`, `bridge.log`, `game.log`).
+
+## Steam achievements
+
+Finishing one playthrough comes first; achievements the bot can earn without risking it are added as it goes (each is
+earned whether or not the account has it already).
+
+| Status | Achievements |
+|---|---|
+| Come with the story | Descent From Avernus, The Plot Thickens, The City Awaits, All's Well That Ends Well, Hero of the Forgotten Realms, Roleplayer, Bedrolls and Breakfast, Repairing the Weave (Gale kept alive) |
+| Done by the bot | Bookworm (every book and letter carried is read) |
+| Partly | You Have Two Hands for a Reason (the dog is befriended; the owlbear cub needs its cave reached), Leave No One Behind (the child Arabella is saved; the other tieflings are not yet looked after) |
+| Not yet | Expand Your Mind, Dig for Victory, No Penny Required, Escapologist, Homebrewer, Rude Crude and Full of Attitude, Forged in Blood and Fire, A Grym Fate, Pest Control (these three need the Underdark), Under Lock and Key, She Cannot Be Caged!, Taking Blood, Mind Blown, Kill Two Birds With One Gnome, Busker, Action Surge, Fists of Fury, Non-Invasive Procedure, Penny Pincher, No Free Lunches, Fancy Footwork, First Blood, Interfectorem Draconis, Crash Landing, Bottoms Up, Shove Off, Punch Drunk, Fetch Quest, The Lich-Queen's Wrath, To Bloom in Darkest Night, Hot Date, Just a Nibble, Loophole |
+| Another run (evil, Dark Urge, other ending, Tactician or Honour, or against how this one is played) | Absolute Power Corrupts, Sins of the Father, Ceremorphosis, Murder in Baldur's Gate, Embrace Your Urge, Critical Hit, Foehammer, Devil's in the Details (its devil is left in the prologue), Outsourcing (no hirelings), Jack-of-all-Trades (needs multiclassing) |
 
 ## Running
 

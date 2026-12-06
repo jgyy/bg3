@@ -1,4 +1,5 @@
-//! The objects a level is built with (`Items/_merged.lsf`): each item's story name and GUID.
+//! The objects a level is built with (`Items/_merged.lsf`): each item's story name and GUID, and where using it sets
+//! its user down, for the doors, hatches and ladders that lead elsewhere (`OnUsePeaceActions`, a teleport action).
 //!
 //! The file is Larian's LSF: a table of names, then nodes (each with a name and a parent), attributes (each with a
 //! name, a type, a length and the node it belongs to) and the attributes' values, one after another. Every object is a
@@ -13,13 +14,18 @@ const HEADER: usize = 64;
 /// The layout in which nodes and attributes carry links to their siblings (16 bytes each instead of 12).
 const LINKED: u32 = 1;
 
+/// The kind of an item's use action that sets its user down elsewhere.
+const TELEPORT: i32 = 3;
+
 /// An object of a level.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Object {
     /// its story name
     pub name: String,
     /// its GUID
     pub guid: String,
+    /// where using it sets its user down (the GUID of the spot, or of the other door), when it leads elsewhere
+    pub teleport: Option<String>,
 }
 
 impl Object {
@@ -88,6 +94,11 @@ impl Raw {
         self.value(key).map(text)
     }
 
+    /// The attribute `key` as a whole number.
+    pub fn numbers_i32(&self, key: &str) -> Option<i32> {
+        self.value(key).and_then(|v| v.first_chunk::<4>()).map(|c| i32::from_le_bytes(*c))
+    }
+
     /// The attribute `key` as numbers (each four bytes: a height, a position's three, a point's two).
     pub fn numbers(&self, key: &str) -> Vec<f32> {
         self.value(key).map(|v| v.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect()).unwrap_or_default()
@@ -149,10 +160,26 @@ pub(super) fn nodes(bytes: &[u8], wanted: &[&str]) -> Result<Vec<Raw>, String> {
 
 /// The objects of an `_merged.lsf` file.
 pub fn parse(bytes: &[u8]) -> Result<Vec<Object>, String> {
-    Ok(nodes(bytes, &["Name", "MapKey"])?
+    let found = nodes(bytes, &["Name", "MapKey", "ActionType", "Target"])?;
+    // (The node a node lies in, when it is of the kind asked for.)
+    let up = |n: &Raw, kind: &str| usize::try_from(n.parent).ok().filter(|&p| found.get(p).is_some_and(|p| p.kind == kind));
+    // Where each object that leads elsewhere sets its user down: its use actions' `Attributes` of a teleport.
+    let mut leads: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
+    for n in found.iter().filter(|n| n.kind == "Attributes") {
+        let Some(target) = n.text("Target").filter(|t| t.len() == 36) else { continue };
+        let Some(action) = up(n, "Action") else { continue };
+        if found[action].numbers_i32("ActionType") != Some(TELEPORT) {
+            continue;
+        }
+        if let Some(object) = up(&found[action], "OnUsePeaceActions").and_then(|list| up(&found[list], "GameObjects")) {
+            leads.entry(object).or_insert(target);
+        }
+    }
+    Ok(found
         .iter()
-        .filter(|n| n.kind == "GameObjects")
-        .filter_map(|n| Some(Object { name: n.text("Name")?, guid: n.text("MapKey").filter(|g| g.len() == 36)? }))
+        .enumerate()
+        .filter(|(_, n)| n.kind == "GameObjects")
+        .filter_map(|(i, n)| Some(Object { name: n.text("Name")?, guid: n.text("MapKey").filter(|g| g.len() == 36)?, teleport: leads.get(&i).cloned() }))
         .collect())
 }
 
@@ -160,29 +187,40 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Object>, String> {
 pub(crate) mod tests {
     use super::*;
 
-    /// An LSF file (the layout without sibling links) with one `GameObjects` node for each (name, GUID), under a root.
-    pub(crate) fn file(objects: &[(&str, &str)]) -> Vec<u8> {
+    /// A node of a test file: what it is, the node it lies in, and its attributes (name, type, value).
+    type Node<'a> = (&'a str, i32, Vec<(&'a str, u32, Vec<u8>)>);
+
+    /// A string attribute's value.
+    fn string(text: &str) -> Vec<u8> {
+        [text.as_bytes(), &[0]].concat()
+    }
+
+    /// An LSF file (the layout without sibling links) of these nodes.
+    fn lsf(content: &[Node<'_>]) -> Vec<u8> {
         // The names' table: one chain holding every name used.
-        let words = ["Templates", "GameObjects", "Name", "MapKey", "Flag"];
+        let mut words: Vec<&str> = Vec::new();
+        for (kind, _, attributes) in content {
+            words.push(kind);
+            words.extend(attributes.iter().map(|a| a.0));
+        }
+        words.sort_unstable();
+        words.dedup();
+        let index = |w: &str| words.iter().position(|x| *x == w).unwrap_or(0) as u32;
         let mut table = 1u32.to_le_bytes().to_vec();
         table.extend((words.len() as u16).to_le_bytes());
-        for w in words {
+        for w in &words {
             table.extend((w.len() as u16).to_le_bytes());
             table.extend(w.as_bytes());
         }
         let (mut nodes, mut attributes, mut values) = (Vec::new(), Vec::new(), Vec::new());
-        let mut node = |name: u32, parent: i32| {
-            nodes.extend(name.to_le_bytes());
+        for (n, (kind, parent, found)) in content.iter().enumerate() {
+            nodes.extend(index(kind).to_le_bytes());
             nodes.extend((-1i32).to_le_bytes());
             nodes.extend(parent.to_le_bytes());
-        };
-        node(0, -1);
-        for (i, (name, guid)) in objects.iter().enumerate() {
-            node(1, 0);
-            for (key, kind, value) in [(4u32, 19u32, vec![1u8]), (2, 23, [name.as_bytes(), &[0]].concat()), (3, 22, [guid.as_bytes(), &[0]].concat())] {
-                attributes.extend(key.to_le_bytes());
-                attributes.extend((kind | (value.len() as u32) << 6).to_le_bytes());
-                attributes.extend((i as i32 + 1).to_le_bytes());
+            for (key, of, value) in found {
+                attributes.extend(index(key).to_le_bytes());
+                attributes.extend((of | (value.len() as u32) << 6).to_le_bytes());
+                attributes.extend((n as i32).to_le_bytes());
                 values.extend(value);
             }
         }
@@ -201,13 +239,32 @@ pub(crate) mod tests {
         out
     }
 
+    /// An LSF file with one `GameObjects` node for each (name, GUID), under a root.
+    pub(crate) fn file(objects: &[(&str, &str)]) -> Vec<u8> {
+        let mut nodes: Vec<Node<'_>> = vec![("Templates", -1, Vec::new())];
+        nodes.extend(objects.iter().map(|(name, guid)| ("GameObjects", 0, vec![("Flag", 19, vec![1u8]), ("Name", 23, string(name)), ("MapKey", 22, string(guid))])));
+        lsf(&nodes)
+    }
+
+    #[test]
+    fn an_object_that_leads_elsewhere_is_read_with_where_to() {
+        let (door, spot) = ("2647dac6-234b-4e6f-8321-f88e95359fc4", "724cb1a0-d1f1-4299-af07-5127a6ec5499");
+        let bytes = lsf(&[
+            ("GameObjects", -1, vec![("Name", 23, string("S_Door")), ("MapKey", 22, string(door))]),
+            ("OnUsePeaceActions", 0, Vec::new()),
+            ("Action", 1, vec![("ActionType", 4, 3i32.to_le_bytes().to_vec())]),
+            ("Attributes", 2, vec![("Target", 22, string(spot))]),
+        ]);
+        assert_eq!(parse(&bytes).unwrap(), vec![Object { name: "S_Door".into(), guid: door.into(), teleport: Some(spot.into()) }]);
+    }
+
     #[test]
     fn a_level_s_objects_are_read_with_their_names_and_guids() {
         let door = ("S_TUT_Start_Door_001", "691bc533-4696-4df1-aaca-55fe647b8678");
         let ladder = ("TOOL_Ladder_MF_Membrane_3H_A_002", "a8e40469-0efa-4077-b125-47058511202e");
         let objects = parse(&file(&[door, ladder])).unwrap();
         assert_eq!(objects.len(), 2);
-        assert_eq!(objects[0], Object { name: door.0.into(), guid: door.1.into() });
+        assert_eq!(objects[0], Object { name: door.0.into(), guid: door.1.into(), teleport: None });
         assert_eq!(objects[1].id(), "TOOL_Ladder_MF_Membrane_3H_A_002_a8e40469-0efa-4077-b125-47058511202e");
         assert!(parse(b"LSOFxxxx").is_err());
         assert!(parse(&[]).is_err());

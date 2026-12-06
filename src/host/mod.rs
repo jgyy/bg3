@@ -5,6 +5,7 @@
 
 pub mod audio;
 pub mod awake;
+pub mod framerate;
 pub mod launch;
 pub mod lock;
 pub mod power;

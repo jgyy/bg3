@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::travel;
+use super::{travel, walkthrough};
 use crate::bridge::osi::same;
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -426,7 +426,8 @@ pub fn arms(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         let (stats_of, worn, slots) = (stat_names(player, &carried)?, numbers(player, "IsEquipped", &carried)?, numbers(player, "GetEquipmentSlotForItem", &carried)?);
         for (i, item) in carried.iter().enumerate() {
             let Some(weapon) = stats_of[i].as_ref().and_then(|stat| known.get(stat).copied()) else { continue };
-            if item.contains("Broken") || worn[i] == Some(1) {
+            // (Nor is what the story needs as it is: the Spear of Night is carried, not fought with.)
+            if item.contains("Broken") || worn[i] == Some(1) || walkthrough::needed(item) {
                 continue;
             }
             // (What the story lends the party is no weapon, whatever hand it goes in.)
@@ -454,7 +455,9 @@ pub fn arms(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
             let held = text(player, "GetEquippedItem", &[json!(member), json!(slot), Value::Null], 2)?;
             // (A shield on the arm leaves one hand for the weapon struck with; a bow is drawn with both all the same.)
             let free = ranged || text(player, "GetEquippedItem", &[json!(member), json!(HANDS.2), Value::Null], 2)?.is_none();
+            // (One the story needs as it is, held already, is put back for any other.)
             let now = match &held {
+                Some(item) if walkthrough::needed(item) => 0.0,
                 Some(item) => stat_names(player, std::slice::from_ref(item))?.pop().flatten().and_then(|stat| known.get(&stat).and_then(|w| w.blow(free))).unwrap_or(0.0),
                 None => 0.0,
             };

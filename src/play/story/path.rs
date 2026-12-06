@@ -58,14 +58,26 @@ const SAME: f64 = 1.5;
 /// How near the walker a column without answers still counts as walkable (party members standing there block the
 /// questions; they make way).
 const CROWD: f64 = 2.5;
-/// How many questions go to the game at once.
-const BATCH: usize = 800;
+/// How many questions go to the game at once (each request waits for a pass of the story's thread: the fewer the
+/// better).
+const BATCH: usize = 2500;
 /// How far below the band of heights each column is also asked (a column answering even there has no floor seen near
 /// the walk: a thin one over a deep one, or open air).
 const DEEP: [f64; 3] = [12.0, 8.0, 4.0];
 /// How far from known ground a column of unseen floor may be crossed (a bridge or stairs over a cavern; open air
 /// stretches farther).
 const SOFT_REACH: f64 = 5.0;
+
+/// How far past the walker and its target a fine grid near them reaches, and the least it reaches each way.
+const AROUND: (f64, i32) = (12.0, 15);
+
+impl Grid {
+    /// The fine grid made only as wide as a walk of `d` metres needs (a survey of the whole square asks the game a
+    /// hundred thousand questions, seconds of standing for a few metres of walk).
+    pub fn near(d: f64) -> Grid {
+        Grid { reach: (((d / 2.0 + AROUND.0) / FINE.cell).ceil() as i32).clamp(AROUND.1, FINE.reach), ..FINE }
+    }
+}
 
 /// A spot of the grid: east and north, in cells from the grid's centre, and which of its floors.
 type Spot = (i32, i32, usize);

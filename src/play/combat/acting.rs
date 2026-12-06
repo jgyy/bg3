@@ -1,0 +1,296 @@
+//! The action of a character's turn: what the story needs under fire, a downed ally helped up, a spell that takes
+//! enemies out of the fight, else a blow at an enemy (from afar or walked up to).
+
+use super::*;
+
+/// The party's non-lethal blows: a passive toggled for the whole party, and the status it gives while on.
+const NON_LETHAL: (&str, &str) = ("NonLethal", "NON_LETHAL");
+
+/// How long a toggle of the party's blows is given to show before another.
+const TOGGLES: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Sets the party's blows non-lethal where the objective has someone to knock out, and back again where it has not;
+/// whether they were toggled. (One toggle sets the whole party's, so it is the host's that is looked at: a summon
+/// never has it, and toggled on its account would only switch the party's back and forth.)
+pub(super) fn mind_the_blows(player: &mut Player, objective: Option<&'static Objective>) -> Result<bool, BridgeError> {
+    let wanted = objective.is_some_and(|o| !o.knock_out.is_empty());
+    let Some(host) = player.story.host().map(str::to_string) else { return Ok(false) };
+    let toggled = player.combat.blows_toggled.is_some_and(|t| t.elapsed() < TOGGLES);
+    if toggled || player.bridge.has_status(&host, NON_LETHAL.1)? == wanted {
+        if !wanted {
+            player.combat.to_draw = None;
+            return Ok(false);
+        }
+        return draw_melee(player);
+    }
+    log_info!(LOG, "the party {} non-lethal blows", if wanted { "takes up" } else { "gives up" });
+    player.bridge.call("TogglePassive", &[json!(host), json!(NON_LETHAL.0)])?;
+    player.combat.blows_toggled = Some(Instant::now());
+    Ok(true)
+}
+
+/// Whether the objective has `name` knocked out rather than killed.
+fn spared(objective: Option<&'static Objective>, name: &str) -> bool {
+    objective.is_some_and(|o| o.knock_out.iter().any(|k| crate::bridge::osi::same(k, name)))
+}
+
+/// The foes a spell or a shot may be aimed at: not those to be knocked out (only a blow spares them).
+pub(super) fn to_shoot_at(foes: &[Foe], objective: Option<&'static Objective>) -> Vec<Foe> {
+    foes.iter().filter(|f| !spared(objective, &f.name)).cloned().collect()
+}
+
+/// How many steps drawing one member's melee weapons may take before the member is passed over.
+const DRAW_STEPS: u32 = 4;
+
+/// The hotbar's toggle for the melee weapons.
+const MELEE_SET: &str = "MeleeToggle";
+
+/// Draws the melee weapons of those yet to (the plain attack uses whichever weapons are out, and an arrow kills), one
+/// step at a time, as a player does: the member selected, then the hotbar's toggle clicked; whether a step was taken.
+fn draw_melee(player: &mut Player) -> Result<bool, BridgeError> {
+    if player.combat.to_draw.is_none() {
+        player.combat.to_draw = Some((story::party(player)?, 0));
+    }
+    let Some((who, steps)) = player.combat.to_draw.as_mut().and_then(|(list, steps)| {
+        *steps += 1;
+        list.first().cloned().map(|who| (who, *steps))
+    }) else {
+        return Ok(false);
+    };
+    if steps <= DRAW_STEPS {
+        if player.bridge.host_character()?.is_none_or(|selected| !crate::bridge::osi::same(&selected, &who)) {
+            player.bridge.control(&who)?;
+            return Ok(true);
+        }
+        let screen = crate::bridge::ui::Screen::new(player.bridge.ui()?);
+        if let Some(toggle) = screen.named(MELEE_SET).filter(|t| !t.checked()) {
+            log_info!(LOG, "{who} draws its melee weapons");
+            player.bridge.ui_act(&json!({ "click": { "id": toggle.id } }))?;
+            return Ok(true);
+        }
+    }
+    if let Some((list, steps)) = player.combat.to_draw.as_mut() {
+        list.remove(0);
+        *steps = 0;
+    }
+    Ok(true)
+}
+
+/// Spends `who`'s action (or goes on with the attack it was spent on); None when there is nothing to spend it on.
+pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64, objective: Option<&'static Objective>, focus: &[&str]) -> Result<Option<Step>, BridgeError> {
+    // (A summon's blows are not the party's, and kill all the same: it leaves those to be knocked out alone.)
+    let spare = to_shoot_at(foes, objective);
+    let foes = if spare.len() < foes.len() && !story::party(player)?.iter().any(|member| crate::bridge::osi::same(member, who)) { &spare[..] } else { foes };
+    let afar = to_shoot_at(foes, objective);
+    // (With only those to be spared left, no spell or shot may be aimed at anyone: every member walks up to strike.)
+    let only_spared = !foes.is_empty() && afar.is_empty();
+    t.closing_in = only_spared;
+    // (The extra attack's second blow is a blow: nothing else is done with it.)
+    let whole = t.blows == 0;
+    if whole {
+        if let Some(o) = objective.filter(|o| under_fire(o, foes, player.state.round)) {
+            t.actions -= 1;
+            t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
+            let step = story::order(player, who, o)?;
+            // (A walk or a climb it ordered runs its course before the turn goes on.)
+            under_way(player, who, t, o.name)?;
+            return Ok(Some(step));
+        }
+        if let Some(step) = story_cast(player, who, t, objective, movement)? {
+            return Ok(Some(step));
+        }
+        if let Some((ally, d)) = tactics::downed_ally(player, who)? {
+            if d <= HELP_REACH {
+                player.combat.helped.insert(guid(&ally).to_string(), Instant::now());
+                log_info!(LOG, "{who} helps {ally} up");
+                let cost = player.combat.costs.of("Target_Help");
+                cast(player, who, t, "Target_Help", &cost, &ally)?;
+                return Ok(Some(Step::Acted(format!("helped {ally} up"))));
+            }
+            if let Some(at) = player.bridge.position(&ally)? {
+                if d - BESIDE <= movement && walk_nearer(player, who, t, &ally, at, d, BESIDE, movement)? {
+                    return Ok(Some(Step::Acted(format!("walked over to {ally}, who is down"))));
+                }
+            }
+        }
+        if let Some(step) = rescue(player, who, t, movement)? {
+            return Ok(Some(step));
+        }
+        if let Some(kept) = stand_by(player, who, t, foes, objective.map_or(&[], |o| o.guard), movement)? {
+            return Ok(Some(Step::Acted(format!("walked over to stand by {kept}"))));
+        }
+        if let Some(near) = turn_the_pack(player, who, t, foes, movement)? {
+            return Ok(Some(Step::Acted(format!("walked up to {near} to turn the undead"))));
+        }
+        // A cleric its spirit guardians surround keeps among the enemies: they strike who is within their reach.
+        if player.bridge.has_status(who, tactics::GUARDED)? {
+            // (Within their reach, not right beside the enemy: the spots there are for those who strike with a weapon.)
+            if let Some(enemy) = foes.iter().filter(|e| !e.asleep).min_by(|a, b| a.distance.total_cmp(&b.distance)).filter(|e| e.distance > tactics::GUARDIANS_REACH - BESIDE / 2.0) {
+                if walk_nearer(player, who, t, &enemy.name, enemy.at, enemy.distance, tactics::GUARDIANS_REACH - BESIDE, movement)? {
+                    return Ok(Some(Step::Acted(format!("walked up to {} with the spirit guardians", enemy.name))));
+                }
+            }
+        }
+        if let Some((spell, kept)) = ward(player, who, t, objective)? {
+            return Ok(Some(Step::Acted(format!("cast {spell} on {kept}"))));
+        }
+        // (None of these is aimed at, or burns, one to be knocked out: a spell's hurt kills.)
+        if let Some((spell, target, cost)) = tactics::control(player, who, t, &afar, focus, afar.len() < foes.len())? {
+            log_info!(LOG, "{who} casts {spell} on {target}");
+            cast(player, who, t, spell, &cost, &target)?;
+            return Ok(Some(Step::Acted(format!("cast {spell}"))));
+        }
+    }
+    let caster = tactics::caster(who);
+    // (A fighter with an enemy beside it strikes one beside it: walking off would draw its free blow, and a bow drawn
+    // in its face goes wide.)
+    let reach = if only_spared {
+        f64::MAX
+    } else if caster {
+        SPELL_RANGE
+    } else if pressed(foes) {
+        MELEE_REACH
+    } else {
+        movement + MELEE_REACH
+    };
+    if whole && caster && !only_spared {
+        // From afar: where the enemy is in sight and in range, else from nearer, else at another that is.
+        if let Some((spell, cost)) = tactics::ranged(player, who, t, false)? {
+            let range = cost.range.unwrap_or(SPELL_RANGE).min(SPELL_RANGE);
+            let Some(enemy) = tactics::target(&afar, focus, &t.out_of_reach, range) else { return Ok(None) };
+            // (One in range but out of sight, round a corner or up a ledge, is walked nearer too: half the way, for
+            // a line of sight.)
+            let want = if enemy.distance <= range { (enemy.distance / 2.0).max(OUT_OF_SIGHT_NEAR) } else { range - WELL_WITHIN };
+            if enemy.seen && (range..range + JUST_OUT).contains(&enemy.distance) && !t.stepped.contains(&enemy.name) {
+                // (Just out of range: the engine's own walk up, as a player's click on it makes. It finds its own way
+                // (a hop down to a lower rock) or refuses, where the map's walk led nowhere nearer.)
+                t.stepped.push(enemy.name.clone());
+                player.combat.foes.insert(enemy.name.clone());
+                log_info!(LOG, "{who} casts {spell} at {} from just out of range, the engine walking up", enemy.name);
+                t.walk_up = true;
+                cast(player, who, t, spell, &cost, &enemy.name)?;
+                t.walk_up = false;
+                return Ok(Some(Step::Acted(format!("struck at {}", enemy.name))));
+            }
+            if !(enemy.seen && enemy.distance <= range) && walk_nearer(player, who, t, &enemy.name, enemy.at, enemy.distance, want, movement)? {
+                return Ok(Some(Step::Acted(format!("walked towards {}", enemy.name))));
+            }
+            let Some(enemy) = Some(enemy).filter(|e| e.seen && e.distance <= range).or_else(|| afar.iter().filter(|e| e.seen && e.distance <= range).min_by_key(|e| e.hp)) else { return Ok(None) };
+            player.combat.foes.insert(enemy.name.clone());
+            log_info!(LOG, "{who} casts {spell} at {}", enemy.name);
+            cast(player, who, t, spell, &cost, &enemy.name)?;
+            return Ok(Some(Step::Acted(format!("struck at {}", enemy.name))));
+        }
+    }
+    // With the weapon: struck where it stands in reach, walked up to first where it does not.
+    let here = player.bridge.position(who)?.unwrap_or_default();
+    if let Some(enemy) = tactics::target(foes, focus, &t.out_of_reach, reach) {
+        player.combat.foes.insert(enemy.name.clone());
+        // (Within the weapon's reach as far as the bot knows it: nearer than any spot a blow at this enemy was
+        // refused from.)
+        let refused_from = player.combat.too_far.get(&(who.to_string(), enemy.name.clone())).copied();
+        let within = refused_from.is_none_or(|d| enemy.distance < d - NEARER);
+        let hovers = (enemy.at[1] - here[1]).abs() > HOVERS;
+        if tactics::in_reach(here, enemy) && within && whole && !hovers && enemy.distance > TOO_FAR && !t.stepped.contains(&enemy.name) {
+            // (Right up to it first, where the turn's metres allow: the game steps nobody in. Once: where the step
+            // leads no nearer, among the fallen and the party's own, the blow is struck from here.)
+            t.stepped.push(enemy.name.clone());
+            if walk_nearer(player, who, t, &enemy.name, enemy.at, enemy.distance, BESIDE, movement)? {
+                return Ok(Some(Step::Acted(format!("stepped up to {}", enemy.name))));
+            }
+        }
+        if tactics::in_reach(here, enemy) && within {
+            if whole {
+                t.actions -= 1;
+                t.blows = extra_blows(player, who, t)?;
+            } else {
+                t.blows -= 1;
+            }
+
+            // (The blow with what is in hand, as the hotbar's attack is: the story's own `Attack` wants a path up
+            // to the enemy, and is refused against one that hovers within the weapon's reach.)
+            // Two ways to order a blow, each refused where the other is not: the story's `Attack` walks the last
+            // step up to the enemy but wants a path to its feet (refused against one that hovers in reach); the
+            // hotbar's blow is struck from where the striker stands (refused a step too far). So the first for an
+            // enemy on the striker's floor, the second for one above it, and the other of the two when the game
+            // refuses (see `settled`).
+            // Before either, the hotbar's blow struck without a step: the engine plans no walk up for it, and so
+            // cannot fail to find one (among allies crowding one enemy, on a stair, it finds none and refuses the
+            // blow of one who stands well within reach).
+            let knows = |spell: &str| t.knows.as_ref().is_some_and(|k| k.contains(&spell));
+            let way = t.refused_blows % WAYS;
+            let swing = knows(SWING) && (hovers != (way == 2));
+            let rooted = knows(SWING) && way == 0;
+            log_info!(LOG, "{who} attacks {} ({:.1} m off, way {way})", enemy.name, enemy.distance);
+            // (A barbarian's first blow of the turn is a reckless one: every blow of the turn then lands more often.)
+            // (Struck from where the barbarian stands, so only at an enemy right beside it; refused, the plain blow
+            // is ordered next.)
+            let reckless = whole && enemy.distance <= BESIDE + 0.5 && !hovers && knows(tactics::RECKLESS) && !t.used.iter().any(|u| u == tactics::RECKLESS);
+            // (Where someone is to be knocked out, the plain attack only: a spell cast by the story takes no notice of
+            // the party's blows being non-lethal, and killed one to be spared.)
+            let sparing = objective.is_some_and(|o| !o.knock_out.is_empty());
+            let swung = match (reckless && !sparing, rooted && !sparing, swing && !sparing) {
+                (true, ..) => {
+                    t.used.push(tactics::RECKLESS.to_string());
+                    player.bridge.use_spell_here(who, tactics::RECKLESS, &enemy.name)?
+                }
+                (false, true, _) => player.bridge.use_spell_here(who, SWING, &enemy.name)?,
+                (false, false, true) => player.bridge.use_spell(who, SWING, &enemy.name)?,
+                (false, false, false) => player.bridge.attack(who, &enemy.name)?,
+            };
+            if !swung {
+                log_warning!(LOG, "the engine refused the attack");
+            }
+            let deed = if reckless { Deed::Spell(tactics::RECKLESS.to_string()) } else { Deed::Blow };
+            t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: ACTION_TIME, charged: None, deed, action: whole, at: Some(enemy.name.clone()) });
+            return Ok(Some(Step::Acted(format!("struck at {}", enemy.name))));
+        }
+        let beside = refused_from.map_or(BESIDE, |d| (d - 2.0 * NEARER).clamp(CLOSEST, BESIDE));
+        if walk_nearer(player, who, t, &enemy.name, enemy.at, enemy.distance, beside, movement)? {
+            return Ok(Some(Step::Acted(format!("walked towards {}", enemy.name))));
+        }
+        if !within && !t.out_of_reach.contains(&enemy.name) && (movement >= LEAST_WALK + 0.2 || t.dashed || !whole) {
+            // (No nearer to be had this turn: another enemy.)
+            t.out_of_reach.push(enemy.name.clone());
+        }
+        if whole && !t.dashed && !t.out_of_reach.contains(&enemy.name) && movement < LEAST_WALK + 0.2 {
+            // Out of movement and not there yet: a dash (the action) takes the member as far again.
+            if let Some(cost) = can_cast(player, who, t, "Shout_Dash", 0.0)? {
+                log_info!(LOG, "{who} dashes towards {} ({:.0} m away)", enemy.name, enemy.distance);
+                t.dashed = true;
+                cast(player, who, t, "Shout_Dash", &cost, who)?;
+                return Ok(Some(Step::Acted("dashed".into())));
+            }
+        }
+    }
+    // No enemy the weapon gets to this turn: a shot at one in sight with the bow or crossbow carried (the extra
+    // attack's second blow may be one too), else a cantrip, for who knows one.
+    let again = std::mem::take(&mut t.blows) > 0 && !whole;
+    // (Nor a shot where somebody is to be knocked out: drawing the bow would leave the melee weapons away.)
+    if (whole || again) && !caster && objective.is_none_or(|o| o.knock_out.is_empty()) {
+        if again {
+            // (The second blow of an attack costs no action of its own: lent for the asking, taken back below.)
+            t.actions += 1;
+        }
+        let shot = tactics::ranged(player, who, t, true)?.filter(|(spell, _)| whole || *spell == tactics::SHOT);
+        if again {
+            t.actions -= 1;
+        }
+        if let Some((spell, cost)) = shot {
+            let range = cost.range.unwrap_or(SPELL_RANGE).min(SPELL_RANGE);
+            let in_range: Vec<Foe> = afar.iter().filter(|e| e.seen && e.distance <= range).cloned().collect();
+            if let Some(enemy) = tactics::target(&in_range, focus, &[], range) {
+                player.combat.foes.insert(enemy.name.clone());
+                log_info!(LOG, "{who} casts {spell} at {} (out of its weapon's reach)", enemy.name);
+                let extra = if whole && spell == tactics::SHOT { extra_blows(player, who, t)? } else { 0 };
+                cast(player, who, t, spell, &cost, &enemy.name)?;
+                t.blows = extra;
+                if let Some(doing) = t.doing.as_mut().filter(|_| again) {
+                    doing.action = false;
+                }
+                return Ok(Some(Step::Acted(format!("struck at {}", enemy.name))));
+            }
+        }
+    }
+    Ok(None)
+}

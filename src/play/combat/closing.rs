@@ -1,15 +1,18 @@
 //! A fight's walking: a party member's walk nearer an enemy (as far as its turn's movement goes, along a line it can
 //! walk), a cleric's walks to where its turning of the undead counts, and who is struck down first.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use super::{can_cast, tactics, Turn, BESIDE, LEAST_WALK, LOG, MAX_WALKS, STOOD, WALKED, WALK_TIME};
-use super::{paced, tactics::Foe};
-use crate::bridge::osi::{flat_distance, guid, Pos};
+use serde_json::json;
+
+use super::{budget, can_cast, cast, tactics, Deed, Doing, Turn, ACTION_TIME, BESIDE, HELP_REACH, LEAST_WALK, LOG, MAX_WALKS, QUIET_TIME, STOOD, WALKED, WALK_TIME};
+use super::{paced, tactics::Bonus, tactics::Foe};
+use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
+use crate::play::story::upkeep::REVIVIFY_SCROLL;
 use crate::play::story::walkthrough::Objective;
-use crate::play::{story, Player};
+use crate::play::{story, Player, Step};
 
 /// A walk nearer an enemy.
 #[derive(Debug, Clone, PartialEq)]
@@ -26,11 +29,30 @@ pub(super) struct Closing {
     pub(super) towards: String,
 }
 
+/// Watches a walk of `who`'s ordered otherwise (towards `what`) as one nearer an enemy is watched: the turn waits
+/// while it moves.
+pub(super) fn under_way(player: &Player, who: &str, t: &mut Turn, what: &str) -> Result<(), BridgeError> {
+    if let Some(from) = player.bridge.position(who)? {
+        t.closing = Some(Closing { since: Instant::now(), from, last: from, moved: Instant::now(), towards: what.to_string() });
+    }
+    Ok(())
+}
+
+/// How far above or below it an enemy stands that no straight walk gets to.
+const LEDGE: f64 = 2.5;
+
+/// Whether `o` is pursued now in a fight against `foes` at its `round`, before any fighting.
+pub(super) fn under_fire(o: &Objective, foes: &[Foe], round: i64) -> bool {
+    let spared = !o.spare.is_empty() && foes.iter().all(|f| o.spare.iter().any(|s| f.name.contains(s)));
+    (round >= o.after_round || spared) && o.in_combat.is_some_and(|enemy| enemy.is_empty() || foes.iter().any(|f| f.name.contains(enemy)))
+}
+
 /// Goes on with `who`'s walk nearer an enemy; whether it is still walking.
 pub(super) fn walking(player: &mut Player, who: &str, t: &mut Turn) -> Result<bool, BridgeError> {
     let Some(c) = t.closing.as_mut() else { return Ok(false) };
     let at = player.bridge.position(who)?.unwrap_or(c.last);
-    if flat_distance(at, c.last) > 0.2 {
+    // (Up or down counts: a ladder's climb goes nowhere flat.)
+    if flat_distance(at, c.last) > 0.2 || (at[1] - c.last[1]).abs() > 0.2 {
         c.last = at;
         c.moved = Instant::now();
         return Ok(true);
@@ -56,12 +78,26 @@ pub(super) fn walk_nearer(player: &mut Player, who: &str, t: &mut Turn, towards:
         return Ok(false);
     }
     let Some(from) = player.bridge.position(who)? else { return Ok(false) };
+    // (One the map's way leads a long way round to, farther than this turn's walk and a dash take the walker, is not
+    // walked at: shot at instead, by who can. A fighter walked about under a tower its whole turn so.)
+    if !tactics::caster(who) && !t.closing_in && story::chart::walk_length(player, who, from, to)?.is_some_and(|way| way - want > 2.0 * movement + tactics::MELEE_REACH) {
+        t.out_of_reach.push(towards.to_string());
+        return Ok(false);
+    }
     // By the level's map where there is one (the way round a wall or up a slope), else straight at the enemy: only
     // to a spot the engine places on the ground near the walker (one it does not is open air over some floor far
     // below, where the engine would put the walker at once).
-    let by_map = story::chart::approach(player, who, to, walk)?;
+    // (Up or down a ladder where the way takes one next: an enemy on another floor is not left standing there.)
+    let ladder = story::chart::climb_towards(player, who, to, walk)?;
+    let by_map = match &ladder {
+        Some((_, far)) => Some(*far),
+        None => story::chart::approach(player, who, to, walk)?,
+    };
     let straight = match by_map {
         Some(_) => None,
+        // (An enemy well above or below is no straight walk: up a ledge nobody walks, and below it nothing is
+        // gained.)
+        None if (to[1] - from[1]).abs() > LEDGE => None,
         None => {
             let k = walk / d.max(0.1);
             let near = [from[0] + (to[0] - from[0]) * k, from[1], from[2] + (to[2] - from[2]) * k];
@@ -79,8 +115,33 @@ pub(super) fn walk_nearer(player: &mut Player, who: &str, t: &mut Turn, towards:
         }
         return Ok(false);
     };
+    // (Walking out of an able enemy's reach draws its free blow, as no player walks: whoever stands in reach is
+    // struck instead. A barbarian at death's door walked past three so and was cut down. Nor does one near death walk
+    // up to an enemy at all: it strikes from where it stands.)
+    let foes = tactics::foes(player, who)?;
+    let spent = foes.iter().any(|e| e.name == towards) && player.bridge.hitpoints(who)?.zip(player.bridge.max_hitpoints(who)?).is_some_and(|(hp, max)| (hp as f64) < max as f64 * NEAR_DEATH);
+    let alone = !spent && foes.iter().any(|e| e.name == towards) && exposed(&foes, &standing(player, who)?, at);
+    if spent || alone || provokes(&foes, from, at) {
+        log_info!(
+            LOG,
+            "{who} does not walk towards {towards}: {}",
+            if spent {
+                "near death"
+            } else if alone {
+                "alone into them"
+            } else {
+                "an enemy on the way would strike"
+            }
+        );
+        t.out_of_reach.push(towards.to_string());
+        return Ok(false);
+    }
     log_info!(LOG, "{who} walks {walk:.0} m towards {towards} ({d:.0} m away)");
-    if !story::travel::walk_to(player, who, at, "bg3bot_close_in")? {
+    let ordered = match &ladder {
+        Some((ladder, far)) => story::chart::climb(player, who, ladder, *far, "the fight")?,
+        None => story::travel::walk_to(player, who, at, "bg3bot_close_in")?,
+    };
+    if !ordered {
         // (A closed door between the two: not walked through.)
         t.out_of_reach.push(towards.to_string());
         return Ok(false);
@@ -88,6 +149,136 @@ pub(super) fn walk_nearer(player: &mut Player, who: &str, t: &mut Turn, towards:
     t.walks += 1;
     t.closing = Some(Closing { since: Instant::now(), from, last: from, moved: Instant::now(), towards: towards.to_string() });
     Ok(true)
+}
+
+/// How near an enemy stands to strike whoever walks away from it.
+const ITS_REACH: f64 = 2.0;
+/// Below this share of its hit points a character walks up to no enemy.
+const NEAR_DEATH: f64 = 0.15;
+/// How near a spot walked to enemies count against it, and how near a companion counts for it.
+const AMONG: f64 = 4.0;
+/// How near a companion is to have the walker's back.
+const BACKED: f64 = 10.0;
+
+/// Where the others of the party stand that are on their feet.
+fn standing(player: &mut Player, who: &str) -> Result<Vec<Pos>, BridgeError> {
+    let mut out = Vec::new();
+    for ally in story::party(player)? {
+        if !same(&ally, who) && player.bridge.hitpoints(&ally)?.is_some_and(|hp| hp > 0) {
+            out.extend(player.bridge.position(&ally)?);
+        }
+    }
+    Ok(out)
+}
+
+/// Whether a spot walked to leaves the walker alone among enemies: two or more able ones by it, and no companion near
+/// enough to have its back.
+fn exposed(foes: &[Foe], companions: &[Pos], at: Pos) -> bool {
+    let among = foes.iter().filter(|e| !e.asleep && e.hp > 0 && flat_distance(e.at, at) <= AMONG).count();
+    among >= 2 && !companions.iter().any(|c| flat_distance(*c, at) <= BACKED)
+}
+
+/// Whether one of `foes` able to strike stands in reach of the one they are listed for (its distance is theirs).
+pub(super) fn pressed(foes: &[Foe]) -> bool {
+    foes.iter().any(beside)
+}
+
+/// Whether an enemy is able to strike and stands in reach.
+fn beside(e: &Foe) -> bool {
+    !e.asleep && e.hp > 0 && e.distance <= ITS_REACH
+}
+
+/// Whether a walk from `from` to `at` comes within the reach of one of `foes` able to strike (its distance is the
+/// walker's) and leaves it again.
+fn provokes(foes: &[Foe], from: Pos, at: Pos) -> bool {
+    let steps = (flat_distance(from, at) * 2.0).ceil().max(1.0) as usize;
+    let on_way = |i: usize| {
+        let k = i as f64 / steps as f64;
+        [from[0] + (at[0] - from[0]) * k, from[1] + (at[1] - from[1]) * k, from[2] + (at[2] - from[2]) * k]
+    };
+    foes.iter()
+        .filter(|e| !e.asleep && e.hp > 0 && flat_distance(e.at, at) > ITS_REACH)
+        .any(|e| beside(e) || (0..=steps).map(on_way).any(|p| flat_distance(e.at, p) <= ITS_REACH && (e.at[1] - p[1]).abs() < 3.0))
+}
+
+/// The healer's word from afar, a bonus action.
+const HEALING_WORD: &str = "Target_HealingWord";
+/// The spell a scroll of revivify casts.
+const REVIVIFY: &str = "Teleportation_Revivify_Scroll";
+/// A touch heal.
+const CURE: &str = "Target_CureWounds";
+/// Below this share of its hit points an ally is healed by touch, where no healing word is to be had.
+const GRAVE: f64 = 0.25;
+/// How long a body someone went to raise is left to them.
+const RAISE_TIME: Duration = Duration::from_secs(20);
+
+/// Keeps the party alive with the action: one of it killed in the fight is raised at once with a scroll of revivify
+/// by whoever carries one and gets to the body, and one at death's door is healed by touch. The step, if one was
+/// taken.
+pub(super) fn rescue(player: &mut Player, who: &str, t: &mut Turn, movement: f64) -> Result<Option<Step>, BridgeError> {
+    // (One down past a healing word's reach: walked into it, for the word (a bonus action) to follow.)
+    if t.bonus > 0 && t.knows.as_ref().is_some_and(|k| k.contains(&HEALING_WORD)) {
+        for ally in story::party(player)? {
+            if same(&ally, who) || player.bridge.is("IsDead", &ally)? || player.bridge.hitpoints(&ally)? != Some(0) {
+                continue;
+            }
+            let (Some(at), Some(d)) = (player.bridge.position(&ally)?, player.bridge.distance(who, &ally)?) else { continue };
+            if d > tactics::HEAL_RANGE && d - tactics::HEAL_RANGE + 1.0 <= movement && walk_nearer(player, who, t, &ally, at, d, tactics::HEAL_RANGE - 1.0, movement)? {
+                return Ok(Some(Step::Acted(format!("walked within a healing word of {ally}"))));
+            }
+        }
+    }
+    if t.actions == 0 {
+        return Ok(None);
+    }
+    let carries = player.bridge.item_in_inventory(REVIVIFY_SCROLL, who)?.is_some();
+    for ally in story::party(player)? {
+        if same(&ally, who) || player.combat.helped.get(guid(&ally)).is_some_and(|at| at.elapsed() < RAISE_TIME) {
+            continue;
+        }
+        if player.bridge.is("IsDead", &ally)? {
+            let (true, Some(at), Some(d)) = (carries, player.bridge.position(&ally)?, player.bridge.distance(who, &ally)?) else { continue };
+            if d <= HELP_REACH {
+                player.combat.helped.insert(guid(&ally).to_string(), Instant::now());
+                log_info!(LOG, "{who} reads a scroll of revivify over {ally}");
+                t.actions -= 1;
+                player.bridge.use_spell(who, REVIVIFY, &ally)?;
+                t.doing = Some(Doing {
+                    since: Instant::now(),
+                    seq: player.state.cursor,
+                    done: None,
+                    wait: ACTION_TIME,
+                    charged: None,
+                    deed: Deed::Spell(REVIVIFY.to_string()),
+                    action: true,
+                    at: Some(ally.clone()),
+                });
+                return Ok(Some(Step::Acted(format!("raised {ally}"))));
+            }
+            if d - BESIDE <= movement && walk_nearer(player, who, t, &ally, at, d, BESIDE, movement)? {
+                return Ok(Some(Step::Acted(format!("walked over to raise {ally}"))));
+            }
+        } else if let Some(cost) = can_cast(player, who, t, CURE, 0.0)? {
+            let share = match (player.bridge.hitpoints(&ally)?, player.bridge.max_hitpoints(&ally)?) {
+                (Some(hp), Some(max)) if max > 0 => hp as f64 / max as f64,
+                _ => continue,
+            };
+            if share <= GRAVE && player.bridge.distance(who, &ally)?.is_some_and(|d| d <= HELP_REACH) {
+                log_info!(LOG, "{who} heals {ally} by touch");
+                cast(player, who, t, CURE, &cost, &ally)?;
+                return Ok(Some(Step::Acted(format!("healed {ally}"))));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// A raising done with: the scroll is spent once the dead stands again (the story's call does not take it).
+pub(super) fn spend_scroll(player: &mut Player, who: &str, doing: &Doing) {
+    let Some(dead) = doing.at.as_ref().filter(|_| doing.deed.is(REVIVIFY)) else { return };
+    if !player.bridge.is("IsDead", dead).unwrap_or(true) {
+        let _ = player.bridge.call("TemplateRemoveFrom", &[json!(REVIVIFY_SCROLL), json!(who), json!(1)]);
+    }
 }
 
 /// Words in the names of the spells that bring the fallen back into a fight.
@@ -145,4 +336,66 @@ pub(super) fn turn_the_pack(player: &mut Player, who: &str, t: &mut Turn, foes: 
         return Ok(None);
     }
     Ok(walk_nearer(player, who, t, &second.name, second.at, second.distance, tactics::TURN_RANGE - 2.0 * BESIDE, movement)?.then(|| second.name.clone()))
+}
+
+/// Casts the spell the objective's fight needs cast (see [`Objective::casts`]), by whoever of the party has it, walked
+/// up to within its range first; the step taken, if one was.
+pub(super) fn story_cast(player: &mut Player, who: &str, t: &mut Turn, objective: Option<&'static Objective>, movement: f64) -> Result<Option<Step>, BridgeError> {
+    for &(spell, on) in objective.map_or(&[][..], |o| o.casts) {
+        if !player.bridge.has_spell(who, spell)? {
+            continue;
+        }
+        let cost = player.combat.costs.of(spell);
+        let turn_has = (!cost.action || t.actions > 0) && (!cost.bonus || t.bonus > 0);
+        let Some(paid) = budget::payable(player, who, spell, &cost, 0.0)?.filter(|_| turn_has) else { continue };
+        let (Some(at), Some(d)) = (player.bridge.position(on)?, player.bridge.distance(who, on)?) else { continue };
+        let range = paid.range.unwrap_or(tactics::SPELL_RANGE);
+        if d > range {
+            if walk_nearer(player, who, t, on, at, d, range - 1.0, movement)? {
+                return Ok(Some(Step::Acted(format!("walked towards {on}, to cast {spell}"))));
+            }
+            continue;
+        }
+        log_info!(LOG, "{who} casts {spell} on {on}");
+        cast(player, who, t, spell, &paid, on)?;
+        return Ok(Some(Step::Acted(format!("cast {spell}"))));
+    }
+    Ok(None)
+}
+
+/// Takes a bonus action.
+pub(super) fn take_bonus(player: &mut Player, who: &str, t: &mut Turn, bonus: Bonus) -> Result<Step, BridgeError> {
+    match bonus {
+        Bonus::Spell(spell, target, cost) => {
+            log_info!(LOG, "{who} uses {spell} on {target}");
+            cast(player, who, t, spell, &cost, &target)?;
+        }
+        Bonus::Drink(item) => {
+            log_info!(LOG, "{who} drinks a healing potion");
+            t.bonus = t.bonus.saturating_sub(1);
+            player.bridge.use_item(who, &item, "bg3bot_drink")?;
+            t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
+        }
+    }
+    Ok(Step::Acted("took a bonus action".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nobody_walks_out_of_an_enemy_s_reach() {
+        let foe = |distance: f64, asleep: bool| Foe { name: "ogre".into(), distance, hp: 20, seen: true, at: [distance, 0.0, 0.0], asleep };
+        let here = [0.0, 0.0, 0.0];
+        assert!(provokes(&[foe(1.5, false)], here, [-8.0, 0.0, 0.0]), "away from one in reach");
+        assert!(!provokes(&[foe(1.5, false)], here, [1.5, 0.0, 1.5]), "still beside it");
+        assert!(!provokes(&[foe(1.5, true)], here, [-8.0, 0.0, 0.0]), "it sleeps");
+        assert!(!provokes(&[foe(6.0, false)], here, [-8.0, 0.0, 0.0]), "never in its reach");
+        assert!(provokes(&[foe(6.0, false)], here, [12.0, 0.0, 0.0]), "past one on the way");
+        let pack = [foe(15.0, false), foe(17.0, false)];
+        assert!(exposed(&pack, &[here], [14.0, 0.0, 0.0]), "alone into them");
+        assert!(!exposed(&pack, &[[8.0, 0.0, 0.0]], [14.0, 0.0, 0.0]), "a companion has its back");
+        assert!(!exposed(&pack[..1], &[here], [14.0, 0.0, 0.0]), "one alone is fair game");
+    }
 }

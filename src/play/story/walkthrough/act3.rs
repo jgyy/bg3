@@ -1,0 +1,227 @@
+//! The third act's stretch of the main line, and the end: from Rivington to the credits.
+//!
+//! The way with the fewest fights the story allows: Gortash's coronation is seen and his alliance taken, the Murder
+//! Tribunal is fought for Sarevok's amulet, Orin falls in her temple, and with her stone in hand Gortash is met again
+//! and a pact made with him (his stone then comes to the pool with him). At the end the Emperor is given the stones.
+
+use super::*;
+
+/// The South Span checkpoint's guard, and its passing.
+const SOUTH_GUARD: &str = "S_WYR_South_Guard_004_e572c6d1-3330-46fd-9ecc-da318f499956";
+/// The checkpoint let the party through.
+const SOUTH_PASSED: &str = "WYR_South_State_AccessGranted_3339af4f-3214-4d10-aaab-3d3511b9ab74";
+/// The guard at Wyrm's Rock's drawbridge.
+const BRIDGE_GUARD: &str = "S_WYR_WyrmRock_SouthBridgeGuard_001_44b0baf1-84e8-4a67-bf45-81ee304bc731";
+/// The drawbridge was lowered for the party.
+const BRIDGE_PASSED: &str = "WYR_WyrmRock_SouthBridge_State_GainedAccess_4002c43d-55f3-4d1c-b170-f0ffa1f6b5fd";
+/// Gortash.
+const GORTASH: &str = "S_GLO_Gortash_b878a854-f790-4999-95c4-3f20f00f65ac";
+/// His coronation is over.
+const CROWNED: &str = "WYR_KillDirectorGortash_State_AfterCeremony_a05a6945-21ad-400d-80bc-7b4934571c57";
+/// Wyrm's Rock turned against the party (a blow at the coronation): the last save.
+const ALERT: &str = "WYR_WyrmRock_State_AlertState_3d238a15-bb39-411a-8023-23385c98f2b8";
+/// The way from Wyrm's Crossing into the Lower City.
+const TO_LOWER_CITY: &str = "S_WYR_LevelSwapTeleporter_Heapside_e10905f8-7b12-491f-aedb-bb9300cf721c";
+/// The way back from the Lower City to Wyrm's Rock.
+const TO_WYRMS_ROCK: &str = "S_CTY_LevelSwapTeleporter_WYR_a5d1397a-db63-4b9d-bbe3-4b1b056260e2";
+/// Orin's stone was taken.
+const ORIN_STONE: &str = "GLO_EmperorPrelude_State_OrinStoneCollected_3e629422-74fd-49d0-9e15-d078f6a9c02c";
+/// The pact with Gortash to meet in the undercity.
+const PACT: &str = "WYR_KillDirectorGortash_State_AgreedToMeetInUndercity_1375d542-cf0a-49fd-927b-5c6bbce13ce4";
+/// The way to the Morphic Pool stands open.
+const POOL_OPEN: &str = "END_MorphicPool_State_UnlockedAccess_b65fedb8-ed89-4ccf-b20f-3338474bda18";
+/// The tombstone shop's painting that bars the button behind it.
+const PAINTING: &str = "S_LOW_MurderTribunal_Bookcase_Painting_7eedb33f-b33e-477b-84e9-6159c3b15e86";
+/// The button behind it.
+const BOOKCASE_BUTTON: &str = "S_LOW_MurderTribunal_Bookcase_Button_2e18ba69-b6b1-486e-8acf-c24e32dac5b6";
+/// The cellar door under the shop, opened by its password.
+const CELLAR_DOOR: &str = "S_LOW_MurderTribunal_CellarDoor_1aa896d7-f2ad-4430-ab90-2dd00c876145";
+/// The cellar door was opened.
+const CELLAR_OPEN: &str = "LOW_MurderTribunal_Event_TombstoneShop_OpenDoor_88043f62-c9c5-3aa1-4995-02346a6b45b7";
+/// The death knight before the court.
+const DEATH_KNIGHT: &str = "S_LOW_MurderTribunal_DeathKnight_c16a1ebd-4390-4309-b5d5-30df6e1333f6";
+/// The way past it: let in, or the knights fallen.
+const PAST_KNIGHT: Done = Done::Either(
+    &Done::Flag("LOW_MurderTribunal_Event_DeathKnight_GrantedEntry_cbeb9b91-7037-97fb-de76-913f5dbb8b95"),
+    &Done::Flag("LOW_MurderTribunal_State_DeathKnightsDefeated_e7cf2480-e981-45bd-80f1-740661f49ed9"),
+);
+/// Sarevok, judge of the tribunal.
+const SAREVOK: &str = "S_LOW_MurderTribunal_Sarevok_ae9f784a-ea64-4297-95a7-8377e85231b6";
+/// Sarevok is dead.
+const SAREVOK_DEAD: &str = "LOW_MurderTribunal_Sarevok_State_Dead_e9d30711-af25-4ba9-813e-cc7c131b17b6";
+/// His amulet, the temple's only key.
+const AMULET: &str = "S_LOW_MurderTribunal_BhaalAmulet_Sarevok_305049b2-b725-4e84-8f47-84fac8ea51f1";
+/// The doors of Bhaal's temple.
+const TEMPLE_DOORS: &str = "S_LOW_BhaalTemple_MainDoors_a0774eb3-06c6-40ca-90c8-3dc14fae25f2";
+/// They were opened.
+const TEMPLE_OPEN: &str = "LOW_BhaalTemple_Event_OpenedMainDoor_6f6497c1-6254-46ad-a3e9-46fcd0909b83";
+/// Orin.
+const ORIN: &str = "S_GLO_Orin_bf24e0ec-a3a6-4905-bd2d-45dc8edf8101";
+/// The fight in her temple has begun.
+const ORIN_FIGHT: &str = "LOW_BhaalTemple_State_TempleCombatBegun_b3cf3252-a9af-47b1-9d06-8eae5a397235";
+/// Orin is beaten.
+const ORIN_BEATEN: Done =
+    Done::Either(&Done::Flag("LOW_BhaalTemple_State_FacedOrinTemple_c770bc17-ffcd-400a-9316-b0d8f0202575"), &Done::Flag("GLO_Orin_State_PermaDefeated_c716e4d9-e6ed-445c-a710-ee4d91c67298"));
+/// Her dagger, which holds her stone.
+const ORIN_DAGGER: &str = "S_GLO_Orin_Bhaalist_Dagger_Netherstone_7051fd5c-d777-457e-9aaf-e007b4cbbb55";
+/// The door to Wyrm's Rock's roof, and Gortash's office beyond it.
+const OFFICE_DOOR: &str = "S_WYR_WyrmRock_DoorToRoof_99cede9e-36e3-49cc-97c0-b6799d498e91";
+/// His office.
+const OFFICE: &str = "S_WYR_KillDirectorGortash_OfficeMainRoom_34997f3f-f6a9-4a86-bd6d-6867360539a4";
+/// The boat to the Morphic Pool: the point of no return.
+const BOAT: &str = "S_END_ToMorphicPoolBoat_82964763-8581-4980-86b1-1ceeb287f43f";
+/// Where the brain is confronted.
+const CONFRONT: &str = "S_END_NetherbrainConfrontBox_6f265a52-a652-4762-99ba-4c1a9f8b4c06";
+/// The Emperor.
+const EMPEROR: &str = "S_GLO_Emperor_73d49dc5-8b8b-45dc-a98c-927bb4e3169b";
+/// The way out of the prism once the stones are given.
+const PRISM_EXIT: &str = "S_END_ResolutionExitPortal_Illithid_2a62d420-290b-47e5-a224-71b5cda70f50";
+/// The party left the astral prism.
+const LEFT_PRISM: &str = "END_IllithidOptions_State_LeftAstralPrism_db4fa8cd-9901-bda6-b5ee-b341075c02ce";
+/// Where the allies' house is left.
+const ALLIES_EXIT: &str = "S_END_AlliesExitArea_d70ddde8-3aa6-4167-b9d7-eeea5d7f0fc8";
+/// The room behind the High Hall, where the nautiloid is.
+const NAUTILOID_ROOM: &str = "S_END_NautiloidSafeZoneBox_fee49087-ff00-4e2f-af26-43f855014c90";
+/// The nautiloid left.
+const NAUTILOID_LEFT: &str = "END_HighHallInterior_State_NautiloidLeft_ed57695e-adb6-4a4e-8f84-4e9dfc28f318";
+/// The brain stem to climb.
+const BRAIN_STEM: &str = "S_END_BrainStemClimb_3270ca2c-67ef-40d3-a980-8eeb580ece75";
+/// The party fights atop the brain.
+const ATOP: &str = "END_General_State_CurrentlyInBrainBattle_0d7205b2-0d55-4540-8737-543253873cd6";
+/// The crown the mind flayer must dominate.
+const CROWN: &str = "S_END_Crown_704f1e91-8d56-4772-98d8-54c5d8a6af20";
+/// Its compulsion, cast on the crown and held until the caster's next turn (the Emperor has it once given the stones).
+const DOMINATION: (&str, &str) = ("Target_END_Mindflayer_CrownDomination", CROWN);
+/// The way into the brain's mind is open.
+const MIND_OPEN: &str = "END_BrainBattle_State_PortalOpen_d55bc4d7-eabb-1c01-88e4-28e3456bd1c7";
+/// The portal into it.
+const MIND_PORTAL: &str = "S_END_MindPortal_06463ecc-d906-4c7c-b4e0-41e69abccc36";
+/// The brain within.
+const MIND_BRAIN: &str = "S_END_MindBrain_f8bb04a3-22e5-41b0-aed7-5dcf852343d1";
+/// The brain was destroyed.
+const DESTROYED: Done = Done::Either(
+    &Done::Flag("END_FinalDecisions_Event_PlayerDestroyedBrain_86f3e51d-873b-204d-7328-0c982f83e623"),
+    &Done::Flag("END_FinalDecisions_Event_EmperorDestroyedBrain_30d7e102-fff0-6988-70ce-9ef85112b7e9"),
+);
+/// Withers, who sees the epilogue off.
+const WITHERS: &str = "S_GLO_JergalAvatar_0133f2ad-e121-4590-b5f0-a79413919805";
+
+/// The stretch, in order.
+pub(super) const LINE: &[Objective] = &[
+    // Act3_WYR_South.txt: the checkpoint on the way into Wyrm's Crossing. Its guard speaks to whoever comes; custody
+    // means a cell, a fight means the Steel Watch for good.
+    Objective {
+        prefer: &["baldurian", "not a refugee", "business", "adventurer", "pay"],
+        avoid: &["custody", "arrest", "come quietly", "attack", "leave"],
+        ..plain("pass the South Span checkpoint", "BGO_Main_A", Goal::Reach(SOUTH_GUARD, 3.0), Done::Flag(SOUTH_PASSED))
+    },
+    // Rivington and its camps, before the bridge.
+    plain("explore Rivington", "BGO_Main_A", Goal::Explore, Done::GivenUp("explore Rivington")),
+    // (Every enemy left in it, for its experience.)
+    plain("hunt down what is left in Rivington", "BGO_Main_A", Goal::Hunt, Done::GivenUp("hunt down what is left in Rivington")),
+    // Act3_WYR_WyrmRock.txt: the drawbridge is lowered after the Steel Watcher's invitation, or by its guard.
+    plain("come to Wyrm's Rock's drawbridge", "BGO_Main_A", Goal::Reach(BRIDGE_GUARD, 4.0), Done::Either(&Done::Flag(BRIDGE_PASSED), &Done::Near(BRIDGE_GUARD, 5.0))),
+    Objective {
+        prefer: &["gortash", "invitation", "invited", "pass"],
+        avoid: &["attack", "kill"],
+        ..plain("have the drawbridge lowered", "BGO_Main_A", Goal::Talk(BRIDGE_GUARD), Done::Flag(BRIDGE_PASSED))
+    },
+    // Act3_WYR_KillDirectorGortash.txt: the ceremony starts as the audience hall's folk see the party. His alliance is
+    // taken (nothing makes it binding); a blow there fights the whole hall.
+    Objective {
+        prefer: &["accept", "alliance", "agree", "together", "think about it"],
+        avoid: &["attack", "never", "die", "kill"],
+        undo: &[ALERT],
+        ..plain("see Gortash crowned", "BGO_Main_A", Goal::Reach(GORTASH, 5.0), Done::Either(&Done::Flag(CROWNED), &Done::Flag(ORIN_STONE)))
+    },
+    plain("go on into the Lower City", "BGO_Main_A", Goal::Use(TO_LOWER_CITY), Done::Either(&Done::LeftLevel("BGO_Main_A"), &Done::Flag(ORIN_STONE))),
+    // The Lower City, before the story goes under it.
+    plain("explore the Lower City", "CTY_Main_A", Goal::Explore, Done::GivenUp("explore the Lower City")),
+    // (Every enemy left in it, for its experience.)
+    plain("hunt down what is left in the Lower City", "CTY_Main_A", Goal::Hunt, Done::GivenUp("hunt down what is left in the Lower City")),
+    // Act3b_LOW_MurderTribunal.txt: the tombstone shop's painting bars the button that opens the way down; the cellar
+    // door asks the word of passage ("Sicarius").
+    plain("take down the tombstone shop's painting", "CTY_Main_A", Goal::Take(PAINTING), Done::Either(&Done::Held(PAINTING), &Done::Flag(CELLAR_OPEN))),
+    plain("press the button behind the painting", "CTY_Main_A", Goal::Use(BOOKCASE_BUTTON), Done::Either(&Done::Near(CELLAR_DOOR, 3.0), &Done::Flag(CELLAR_OPEN))),
+    Objective { prefer: &["sicarius"], ..plain("give the cellar door the word of passage", "CTY_Main_A", Goal::Use(CELLAR_DOOR), Done::Flag(CELLAR_OPEN)) },
+    Objective {
+        prefer: &["murder", "trial", "enter", "pass"],
+        rested: true,
+        ..plain("get past the death knight", "CTY_Main_A", Goal::Reach(DEATH_KNIGHT, 4.0), Done::Either(&PAST_KNIGHT, &Done::Flag(SAREVOK_DEAD)))
+    },
+    // His death frees the death knights' hold and weakens the ghosts of the court: he is struck first.
+    Objective {
+        prefer: &["attack", "refuse", "no", "never"],
+        focus: &[SAREVOK],
+        rested: true,
+        ..plain("kill Sarevok at the Murder Tribunal", "CTY_Main_A", Goal::Attack(SAREVOK), Done::Flag(SAREVOK_DEAD))
+    },
+    plain("take Sarevok's amulet", "CTY_Main_A", Goal::Take(AMULET), Done::Either(&Done::Held(AMULET), &Done::Flag(TEMPLE_OPEN))),
+    Objective { prefer: &["amulet"], ..plain("open Bhaal's temple with the amulet", "CTY_Main_A", Goal::Use(TEMPLE_DOORS), Done::Flag(TEMPLE_OPEN)) },
+    // Act3b_LOW_BhaalTemple.txt: Orin speaks as she sees the party; the fight follows. Her chanting reapers make her
+    // unstoppable while they chant.
+    Objective { rested: true, ..plain("go to Orin in her temple", "CTY_Main_A", Goal::Reach(ORIN, 5.0), Done::Either(&Done::Flag(ORIN_FIGHT), &ORIN_BEATEN)) },
+    Objective { focus: &[ORIN], ..plain("kill Orin", "CTY_Main_A", Goal::Attack(ORIN), ORIN_BEATEN) },
+    plain("take Orin's stone", "CTY_Main_A", Goal::Take(ORIN_DAGGER), Done::Flag(ORIN_STONE)),
+    plain("go back to Wyrm's Rock for Gortash", "CTY_Main_A", Goal::Use(TO_WYRMS_ROCK), Done::Either(&Done::LeftLevel("CTY_Main_A"), &Done::Either(&Done::Flag(PACT), &Done::Flag(POOL_OPEN)))),
+    // Act3_WYR_KillDirectorGortash.txt (the pact): in his office, with Orin's stone in hand, he agrees to meet at the
+    // pool: no fight, and the way to the pool opens.
+    plain("go up to Gortash's office", "BGO_Main_A", Goal::Use(OFFICE_DOOR), Done::Either(&Done::Opened(OFFICE_DOOR), &Done::Flag(PACT))),
+    Objective {
+        prefer: &["morphic pool", "together", "agreed", "pact", "alliance", "accept"],
+        avoid: &["attack", "betray", "die", "kill", "destroy"],
+        undo: &[ALERT],
+        ..plain("make a pact with Gortash", "BGO_Main_A", Goal::Reach(OFFICE, 4.0), Done::Either(&Done::Flag(PACT), &Done::Flag(POOL_OPEN)))
+    },
+    plain("return to the Lower City for the brain", "BGO_Main_A", Goal::Use(TO_LOWER_CITY), Done::LeftLevel("BGO_Main_A")),
+    // Act3b_END_EmperorPreludeCave.txt: the boat from the dock takes the party to the pool, with no way back.
+    Objective { prefer: &["go", "board", "ready", "yes"], rested: true, ..plain("take the boat to the Morphic Pool", "CTY_Main_A", Goal::Use(BOAT), Done::LeftLevel("CTY_Main_A")) },
+    // Act3c_END_MorphicPool.txt: the stones are shown the brain; it does not yield, and the party wakes in the prism.
+    Objective {
+        prefer: &["stones", "dominate", "command"],
+        avoid: &["submit", "kneel", "surrender"],
+        ..plain(
+            "confront the Netherbrain",
+            "END_Main",
+            Goal::Reach(CONFRONT, 3.0),
+            Done::Either(&Done::Flag("END_General_State_CurrentlyInAstralPlane_b3cf6c91-4d1c-4dcf-bc57-262f7d0f02b9"), &Done::Flag(LEFT_PRISM)),
+        )
+    },
+    // Act3c_END_IllithidOptions.txt: the Emperor takes the stones (nobody of the party turns).
+    Objective {
+        prefer: &["you do it", "take the stones", "you become", "assimilate", "think", "explain", "go on"],
+        avoid: &["free orpheus", "i will become", "i'll transform", "attack", "never", "free"],
+        ..plain(
+            "give the Emperor the stones",
+            "END_Main",
+            Goal::Talk(EMPEROR),
+            Done::Either(&Done::Flag("END_IllithidOptions_State_ExitPortalAvailable_b97872a1-59cc-40cd-8963-e06be614adc0"), &Done::Flag(LEFT_PRISM)),
+        )
+    },
+    plain("leave the astral prism", "END_Main", Goal::Use(PRISM_EXIT), Done::Flag(LEFT_PRISM)),
+    plain("walk out past the gathered allies", "END_Main", Goal::Reach(ALLIES_EXIT, 3.0), Done::Either(&Done::Near(ALLIES_EXIT, 4.0), &Done::Flag(NAUTILOID_LEFT))),
+    plain("fight through to the High Hall", "END_Main", Goal::Reach(NAUTILOID_ROOM, 4.0), Done::Flag(NAUTILOID_LEFT)),
+    Objective { rested: true, ..plain("climb the brain stem", "END_Main", Goal::Use(BRAIN_STEM), Done::Flag(ATOP)) },
+    // Act3c_END_BrainBattle.txt: atop the brain the mind flayer dominates the crown (its own spell, cast in the
+    // fight); then the whole party goes through the portal into the brain's mind and destroys it before its fifth
+    // turn ends.
+    Objective {
+        prefer: &["fight", "together", "no"],
+        avoid: &["gale", "orb", "detonate"],
+        casts: &[DOMINATION],
+        ..plain("dominate the crown atop the brain", "END_Main", Goal::Reach(CROWN, 15.0), Done::Either(&Done::Flag(MIND_OPEN), &DESTROYED))
+    },
+    plain("go into the brain's mind", "END_Main", Goal::Use(MIND_PORTAL), Done::Either(&Done::Near(MIND_BRAIN, 40.0), &DESTROYED)),
+    Objective {
+        prefer: &["destroy", "kill", "end it"],
+        avoid: &["control", "dominate", "rule", "mine", "enslave"],
+        focus: &[MIND_BRAIN],
+        ..plain("destroy the brain", "END_Main", Goal::Attack(MIND_BRAIN), DESTROYED)
+    },
+    // Act3c_EPI.txt: the epilogue's party, ended with Withers: then the credits.
+    Objective {
+        prefer: &["ready", "leave", "goodbye", "toast", "time"],
+        avoid: &["come with you", "kill", "end my life"],
+        ..plain("end the party with Withers", "EPI_Main_A", Goal::Talk(WITHERS), Done::Flag("EPI_Epilogue_State_EndEpilogue_72e1d047-ec76-4b10-b2f3-fb6929105059"))
+    },
+];

@@ -1,0 +1,194 @@
+//! The jumps: how far a walker can jump, and the ordering of one (a long way down by one nobody is hurt by is jumped
+//! alone, onto a spot with room; a jump that did not happen is tried onto another spot).
+
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use super::{closed_door, LOG};
+use crate::bridge::osi::{flat_distance, guid, same, Pos};
+use crate::bridge::BridgeError;
+use crate::log_info;
+use crate::map::falls;
+use crate::map::grid::Grid;
+use crate::map::route::MAX_JUMP;
+use crate::play::story::{party, travel};
+use crate::play::Player;
+
+/// The status of one whom no fall hurts (given in the Shadowfell, whose floating rocks are jumped down).
+pub(super) const FEATHER_FALL: &str = "FEATHER_FALL";
+/// A jump this far down is a long way: made one at a time, nobody linked to another.
+pub(super) const LONG_FALL: f64 = 3.5;
+/// How long one long jump is given before the next is made (the game's time): they follow close on one another, apart
+/// no longer than they must be.
+const FALL_PACE: Duration = Duration::from_secs(3);
+/// How long a jump ordered is given to happen before another order (the game's time).
+const JUMP_SETTLE: Duration = Duration::from_secs(2);
+/// How long the spots no jump took to from a spot are kept from.
+const MISSED_AGE: Duration = Duration::from_secs(30);
+
+/// How near its landing a jumper is to have made the jump.
+pub(super) const LANDED: f64 = 2.0;
+/// How long a jump is given to land before it is taken not to have happened.
+const JUMP_TIME: Duration = Duration::from_secs(6);
+
+/// A jump of the host's under way.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Jumping {
+    /// where it lands
+    pub(super) landing: Pos,
+    /// where it was made from
+    pub(super) from: Pos,
+    /// when it was ordered
+    pub(super) since: Instant,
+    /// the newest event then
+    pub(super) seq: i64,
+}
+
+/// Whether a jump of the host's is under way (it stands still while it gathers itself for one).
+pub(crate) fn jumping(player: &Player) -> bool {
+    player.travel.chart.jumping.is_some_and(|j| j.since.elapsed() < JUMP_TIME)
+}
+
+/// How near the end of a jump from `from` to `landing` a jumper counts as having made it: [`LANDED`], and for a short
+/// jump half its length (who still stands where it was to be made from has not made it).
+pub(super) fn made(from: Pos, landing: Pos) -> f64 {
+    LANDED.min(super::apart(from, landing) / 2.0)
+}
+
+/// Whether `who` (at `at`) is still in the middle of the jump ordered. One refused, or not landed in time (too far for
+/// the jumper, or something the map does not know is in the way), is kept off: its landing and where it was made from.
+pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> bool {
+    let Some(jump) = player.travel.chart.jumping else { return false };
+    let refused = player.state.outcome(who, jump.seq, |spell| spell == "Projectile_Jump") == Some(true);
+    // (Height counted: a jump up a ledge lands barely a step off, on another floor.)
+    if !refused && super::apart(at, jump.landing) <= made(jump.from, jump.landing) {
+        player.travel.chart.jumping = None;
+        return false;
+    }
+    if !refused && jump.since.elapsed() < JUMP_TIME {
+        return true;
+    }
+    log_info!(LOG, "{name}: the jump to {:?} did not land: going another way", jump.landing);
+    player.travel.chart.jumping = None;
+    for spot in [jump.landing, jump.from] {
+        let key = format!("jump {:.1} {:.1} {:.1}", spot[0], spot[1], spot[2]);
+        *player.travel.chart.missed.entry(key.clone()).or_default() += 1;
+        player.travel.chart.shut.insert(key, (spot, Instant::now()));
+    }
+    player.travel.chart.way = None;
+    false
+}
+
+/// The jumps ordered of a walker from where it stands.
+#[derive(Debug, Clone)]
+pub(super) struct Ordered {
+    /// where it stood
+    from: Pos,
+    /// the spots it was told to jump to, the last one last
+    spots: Vec<Pos>,
+    /// when the last was ordered
+    at: Instant,
+}
+
+/// What anyone jumps, in metres, before its strength adds to it (the game's `Projectile_Jump`: a range of 4.5 m and
+/// a metre for each point of the jumper's strength modifier).
+const JUMP_BASE: f64 = 4.5;
+/// How long what a walker was found to jump is taken to hold.
+const LEAP_AGE: Duration = Duration::from_secs(5);
+/// How much farther than its reach a jump may be measured (the jumper takes off a step from where it was measured).
+const LEAP_SLACK: f64 = 0.6;
+
+/// How far `who` can jump now, as the game lets a player's character jump: [`JUMP_BASE`] and its strength's
+/// modifier, half of that under a heavy pack and nothing under a heavier one (see [`crate::play::pack`]), and no
+/// farther than the map plans a jump. No jump is planned, nor ordered, that the walker could not make itself: the
+/// story's order to jump is carried out whatever the jumper could do, and a jump it could not make sets it down
+/// where it was told to land, at once, as nothing a player does.
+pub(crate) fn leap(player: &mut Player, who: &str) -> Result<f64, BridgeError> {
+    let key = crate::bridge::osi::guid(who).to_string();
+    if let Some((at, leap)) = player.travel.chart.leaps.get(&key) {
+        if at.elapsed() < LEAP_AGE {
+            return Ok(*leap);
+        }
+    }
+    let strength = player.bridge.query("GetAbility", &[json!(who), json!("Strength"), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)).unwrap_or(10);
+    let reach = (JUMP_BASE + (strength - 10).div_euclid(2) as f64) * crate::play::pack::jump_share(player, who)?;
+    let leap = reach.clamp(0.0, MAX_JUMP);
+    player.travel.chart.leaps.insert(key, (Instant::now(), leap));
+    Ok(leap)
+}
+
+/// Whether a long jump was made a moment ago (the next waits: two in the air may knock one off).
+pub(super) fn in_the_air(player: &Player) -> bool {
+    player.travel.falling.is_some_and(|t| t.elapsed() < FALL_PACE.div_f64(player.speed.max(1.0)))
+}
+
+/// Makes `who` jump to `landing` (the jump every character has: a player's click on the far side of a gap), where
+/// it can jump that far now ([`leap`]); where it lands, when a jump was ordered (or one is under way). A long way down
+/// (one nobody is hurt by) is jumped alone, the party unlinked first (the linked follow the leader's jump), to a spot
+/// with room; a jump the walker did not make (the game refuses one onto a spot something stands on) is tried onto
+/// another spot.
+pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) -> Result<Option<Pos>, BridgeError> {
+    let (reach, from) = (leap(player, who)?, player.bridge.position(who)?);
+    // (Nor a jump through a closed door: it is no gap to jump.)
+    if let Some(door) = from.map(|from| closed_door(player, from, landing)).transpose()?.flatten() {
+        log_info!(LOG, "no jump for {who}: the closed door {door} stands in the way");
+        return Ok(None);
+    }
+    let Some(from) = from else { return Ok(None) };
+    let key = guid(who).to_string();
+    let mut missed = Vec::new();
+    if let Some(last) = player.travel.chart.ordered.get(&key).filter(|o| flat_distance(o.from, from) < 0.5 && (o.from[1] - from[1]).abs() < 0.5) {
+        if last.at.elapsed() < JUMP_SETTLE.div_f64(player.speed.max(1.0)) {
+            return Ok(last.spots.last().copied());
+        }
+        if last.at.elapsed() < MISSED_AGE {
+            missed = last.spots.clone();
+        }
+    }
+    // (A jump down reaches farther: asked only of one whom the fall does not hurt.)
+    let down = from[1] - landing[1] > 1.0 && player.bridge.has_status(who, FEATHER_FALL)?;
+    let reach = if down { falls::reach_down(reach, from[1] - landing[1]) } else { reach };
+    let long = down && from[1] - landing[1] > LONG_FALL;
+    let mut spot = landing;
+    if long || !missed.is_empty() {
+        let mut taken = missed.clone();
+        for member in party(player)? {
+            if !same(&member, who) {
+                taken.extend(player.bridge.position(&member)?);
+            }
+        }
+        spot = Some(falls::landing(grid, landing, &taken)).filter(|s| flat_distance(from, *s) <= reach + LEAP_SLACK).unwrap_or(landing);
+        if !missed.is_empty() {
+            log_info!(LOG, "{who} did not jump to {landing:?}: to {spot:?} instead");
+        }
+    }
+    if flat_distance(from, spot) > reach + LEAP_SLACK {
+        log_info!(LOG, "{who} cannot jump to {spot:?} now (it jumps {reach:.1} m): no jump is ordered");
+        return Ok(None);
+    }
+    if long {
+        if let Some(host) = player.story.host.clone() {
+            travel::part(player, &host)?;
+        }
+        player.travel.falling = Some(Instant::now());
+    }
+    let ordered = player.bridge.call("UseSpellAtPosition", &[json!(who), json!("Projectile_Jump"), json!(spot[0]), json!(spot[1]), json!(spot[2]), json!(0)])?;
+    if ordered {
+        missed.push(spot);
+        player.travel.chart.ordered.insert(key, Ordered { from, spots: missed, at: Instant::now() });
+    }
+    Ok(ordered.then_some(spot))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_jump_is_not_made_where_it_was_to_be_made_from() {
+        let (from, landing) = ([0.0, 43.0, 0.0], [1.6, 42.7, 0.0]);
+        assert!(super::super::apart(from, landing) > made(from, landing));
+        assert!((made([0.0, 0.0, 0.0], [6.0, 0.0, 0.0]) - LANDED).abs() < 1e-9);
+    }
+}

@@ -107,6 +107,9 @@ pub struct RunArgs {
     /// run on the discrete GPU instead of the integrated one
     #[arg(long)]
     pub dgpu: bool,
+    /// do not show the frame-rate counter over the game (MangoHud's, in its top left corner, where installed)
+    #[arg(long)]
+    pub no_fps_counter: bool,
     /// how many times faster than normal the game runs outside cutscenes (its clocks run faster; 1 is normal)
     #[arg(long, default_value_t = SPEED)]
     pub speed: f64,
@@ -120,7 +123,7 @@ pub struct RunArgs {
 
 impl Default for RunArgs {
     fn default() -> Self {
-        RunArgs { no_launch: false, game_dir: None, bridge: None, dgpu: false, speed: SPEED, steps: None, new_game: false }
+        RunArgs { no_launch: false, game_dir: None, bridge: None, dgpu: false, no_fps_counter: false, speed: SPEED, steps: None, new_game: false }
     }
 }
 
@@ -134,6 +137,7 @@ impl RunArgs {
             port,
             igpu: !self.dgpu,
             speed: self.speed,
+            fps_counter: !self.no_fps_counter,
         }
     }
 }
@@ -168,6 +172,9 @@ fn service_words(port: u16, state_dir: &Path, verbose: bool, run: &RunArgs) -> V
     }
     if run.dgpu {
         words.push("--dgpu".into());
+    }
+    if run.no_fps_counter {
+        words.push("--no-fps-counter".into());
     }
     if (run.speed - SPEED).abs() > f64::EPSILON {
         words.extend(["--speed".to_string(), run.speed.to_string()]);
@@ -462,7 +469,7 @@ mod tests {
         let state = Path::new("/var/tmp/bg3bot-state");
         let plain = service_words(DEFAULT_PORT, state, false, &RunArgs { game_dir: Some("/games/bg3".into()), ..RunArgs::default() });
         assert_eq!(plain, ["--log-dir", "/var/tmp/bg3bot-state", "run", "--game-dir", "/games/bg3"]);
-        let run = RunArgs { no_launch: true, game_dir: Some("/games/bg3".into()), bridge: Some("libbridge.so".into()), dgpu: true, speed: 3.5, steps: Some(9), new_game: true };
+        let run = RunArgs { no_launch: true, game_dir: Some("/games/bg3".into()), bridge: Some("libbridge.so".into()), dgpu: true, no_fps_counter: true, speed: 3.5, steps: Some(9), new_game: true };
         let words = service_words(DEFAULT_PORT + 1, state, true, &run);
         let here = std::env::current_dir().unwrap().join("libbridge.so");
         let expected = [
@@ -478,6 +485,7 @@ mod tests {
             "--bridge",
             here.to_str().unwrap(),
             "--dgpu",
+            "--no-fps-counter",
             "--speed",
             "3.5",
             "--steps",

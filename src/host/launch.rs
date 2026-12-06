@@ -11,6 +11,8 @@
 //!   keeps them (`/usr/lib/ssl`), not where this system does: it is told the system's (`SSL_CERT_FILE`,
 //!   `SSL_CERT_DIR`), without which it trusts no server at all (as measured with the runtime's own `openssl
 //!   s_client`: "unable to get local issuer certificate").
+//! - A frame-rate counter in a corner of the game, drawn by MangoHud where it is installed (its Vulkan layer is
+//!   switched on for the game alone).
 //! - Steam must run (the game checks ownership through it); `SteamAppId` lets the game start without Steam's launcher.
 //! - The game outlives the bot (a bot started again attaches to it): it runs in a session of its own and, where
 //!   systemd manages the user's processes, in a scope of its own (`systemd-run --user --scope`), so that systemd
@@ -30,6 +32,10 @@ static LOG: Logger = Logger::new("bg3bot.launch");
 
 /// Baldur's Gate 3's Steam app id.
 pub const APP_ID: &str = "1086940";
+/// MangoHud's Vulkan layer, where it is installed.
+pub const MANGOHUD_LAYER: &str = "/usr/share/vulkan/implicit_layer.d/MangoHud.x86_64.json";
+/// What the frame-rate counter shows, and where (MangoHud's own options).
+const FPS_COUNTER: &str = "fps_only,position=top-left,font_size=28";
 /// The Vulkan driver of the integrated AMD GPU.
 pub const IGPU_ICD: &str = "/usr/share/vulkan/icd.d/radeon_icd.json";
 /// The NVIDIA libraries kept out of the game (DLSS's probe would wake the NVIDIA GPU).
@@ -76,6 +82,8 @@ pub struct Launcher {
     pub igpu: bool,
     /// the game's speed at start
     pub speed: f64,
+    /// show a frame-rate counter over the game (where MangoHud is installed)
+    pub fps_counter: bool,
 }
 
 /// The game's folder unless told otherwise: `$BG3_GAME_DIR`, else Steam's default library.
@@ -190,6 +198,13 @@ impl Launcher {
                 if let Some(place) = places.iter().find(|p| Path::new(p).exists()) {
                     env.push((variable.to_string(), place.to_string()));
                 }
+            }
+        }
+        // (The user's own MangoHud settings are kept.)
+        if self.fps_counter && Path::new(MANGOHUD_LAYER).exists() {
+            env.push(("MANGOHUD".to_string(), "1".to_string()));
+            if std::env::var_os("MANGOHUD_CONFIG").is_none() {
+                env.push(("MANGOHUD_CONFIG".to_string(), FPS_COUNTER.to_string()));
             }
         }
         if self.igpu && Path::new(IGPU_ICD).exists() {
@@ -334,7 +349,7 @@ mod tests {
 
     /// A launcher with everything in a temporary folder.
     fn launcher(dir: &Path, igpu: bool) -> Launcher {
-        Launcher { game_dir: dir.join("game"), bridge: dir.join("libbg3bridge.so"), state_dir: dir.join("state"), port: 15541, igpu, speed: 1.0 }
+        Launcher { game_dir: dir.join("game"), bridge: dir.join("libbg3bridge.so"), state_dir: dir.join("state"), port: 15541, igpu, speed: 1.0, fps_counter: igpu }
     }
 
     #[test]
@@ -352,7 +367,10 @@ mod tests {
         if std::env::var_os("SSL_CERT_FILE").is_none() {
             assert_eq!(get("SSL_CERT_FILE"), CA_BUNDLES.iter().find(|p| Path::new(p).exists()).map(|p| p.to_string()));
         }
-        assert!(launcher(dir.path(), false).environment().iter().all(|(k, _)| k != "VK_DRIVER_FILES"));
+        assert!(launcher(dir.path(), false).environment().iter().all(|(k, _)| k != "VK_DRIVER_FILES" && k != "MANGOHUD"), "no counter where not asked for");
+        if Path::new(MANGOHUD_LAYER).exists() {
+            assert_eq!(get("MANGOHUD").as_deref(), Some("1"), "the frame-rate counter");
+        }
     }
 
     #[test]

@@ -7,6 +7,8 @@
 //! in danger, a rage before the first blow, a spiritual weapon when the fight is worth a slot, sleep against a crowd,
 //! hold person on the strongest humanoid, a guiding bolt while the slots last, else a cantrip.
 
+use std::time::{Duration, Instant};
+
 use serde_json::{json, Value};
 
 use super::budget::Cost;
@@ -24,13 +26,16 @@ pub const MELEE_REACH: f64 = 3.5;
 /// How much higher or lower than the striker an enemy may stand to be struck with a weapon.
 const MELEE_HEIGHT: f64 = 3.0;
 /// Below this share of their hit points, an ally is healed.
-const LOW: f64 = 0.35;
+const LOW: f64 = 0.4;
+/// Below this share of its hit points, an ally fighting beside the party (not of it) is healed while a slot is to
+/// spare.
+const ALLY_LOW: f64 = 0.25;
 /// Below this share of its own hit points, a healer heals itself.
 const OWN_LOW: f64 = 0.5;
 /// Below this share of their hit points, someone the walkthrough wants kept alive is healed.
 const GUARDED_LOW: f64 = 0.6;
 /// How far a healing word reaches.
-const HEAL_RANGE: f64 = 18.0;
+pub(super) const HEAL_RANGE: f64 = 18.0;
 /// How near the undead a cleric's turning reaches.
 pub const TURN_RANGE: f64 = 9.0;
 /// The status of an undead turned (it flees, and does nothing, until it is struck or the turning wears off).
@@ -38,7 +43,7 @@ const TURNED: &str = "TURNED";
 /// How many undead make a pack a cleric walks up to, to turn it.
 pub const TURN_PACK: usize = 3;
 /// Below this share of their hit points, a party member with no healing coming drinks a potion.
-const DRINK: f64 = 0.3;
+const DRINK: f64 = 0.4;
 /// How many hit points an enemy alone must have for a spiritual weapon to be worth its slot.
 const WEAPON_WORTH: i64 = 25;
 /// The most hit points an enemy may have to fall to a wizard's sleep (the spell's own limit).
@@ -51,6 +56,8 @@ const SLEEP_CROWD: usize = 3;
 const ONE_BLOW: i64 = 8;
 /// A cleric's blindness.
 const BLINDNESS: &str = "Target_Blindness";
+/// A wizard's sleep.
+const SLEEP: &str = "Target_Sleep";
 /// A cleric's command to halt (the one commanded loses its next turn).
 const HALT: &str = "Target_Command_Halt";
 /// How many hit points an enemy has at least to be worth blinding (a giant skeleton of 49 strikes twice a round).
@@ -70,8 +77,16 @@ const BLESS_CROWD: usize = 4;
 /// How far a downed ally may be to be helped up this turn or the next.
 const HELP_FAR: f64 = 18.0;
 /// How long a downed party member someone went to help is left to that helper (the help takes a moment to land).
-const HELP_TIME: std::time::Duration = std::time::Duration::from_secs(10);
+const HELP_TIME: Duration = Duration::from_secs(10);
 
+/// A wizard's fireball, and how far from where it lands it burns (the game's data: `AreaRadius` 4).
+const FIREBALL: &str = "Projectile_Fireball";
+/// How far from its landing a fireball burns, in metres.
+const BLAST: f64 = 4.0;
+/// How much clear of a blast the party and the bystanders stand.
+const CLEAR_OF_BLAST: f64 = 1.0;
+/// How many hit points a lone enemy has at least to be worth a fireball.
+const BLAST_WORTH: i64 = 40;
 /// The companions who fight from afar (Gale the wizard, Shadowheart the cleric).
 const CASTERS: [&str; 2] = ["ad9af97d-75da-406a-ae13-7071c563f604", "3ed74f06-3c60-42dc-83f6-f034cb47c679"];
 /// Ranged cantrips, best first: cast by casters, and by anyone whose enemy is out of reach.
@@ -102,7 +117,8 @@ const HUMANOIDS: [&str; 9] = ["Gith", "Bandit", "Cultist", "Drow", "Duergar", "Z
 /// The shot with the bow or crossbow carried (a character has it while it carries one).
 pub const SHOT: &str = "Projectile_MainHandAttack";
 /// Every spell and action the choices below may make: which of them a party member knows is asked once a turn.
-const SPELLS: [&str; 27] = [
+const SPELLS: [&str; 29] = [
+    FIREBALL,
     SHOT,
     RECKLESS,
     BLESS,
@@ -115,7 +131,7 @@ const SPELLS: [&str; 27] = [
     "Shout_ActionSurge",
     "Target_FrenziedStrike",
     "Shout_TurnUndead",
-    "Target_Sleep",
+    SLEEP,
     "Target_HoldPerson",
     "Projectile_ScorchingRay",
     "Projectile_ChromaticOrb",
@@ -130,6 +146,7 @@ const SPELLS: [&str; 27] = [
     "Target_MainHandAttack",
     "Target_Blindness",
     "Target_Command_Halt",
+    "Target_CureWounds",
 ];
 
 /// An enemy in a fight, as one party member sees it.
@@ -149,11 +166,25 @@ pub struct Foe {
     pub asleep: bool,
 }
 
+/// The name of the construct a cleric calls to guard a spot.
+const GUARDIAN_OF_FAITH: &str = "GuardianOfFaith";
+/// How long who was found around a fight is taken to be who is around it.
+const AROUND_AGE: Duration = Duration::from_millis(2500);
+
 /// The living enemies of `who` within sight: those in a fight only, when any of them is in one.
-pub fn foes(player: &Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
-    // (Nobody of the party's own company is ever a foe, whatever the game says of it for a moment.)
+pub fn foes(player: &mut Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
+    let found = match &player.combat.around {
+        Some((at, found)) if at.elapsed() < AROUND_AGE => found.clone(),
+        _ => {
+            let found = player.bridge.characters_around(who, SIGHT)?;
+            player.combat.around = Some((Instant::now(), found.clone()));
+            found
+        }
+    };
+    // (Nobody of the party's own company is ever a foe, whatever the game says of it for a moment. Nor is a Guardian
+    // of Faith one to go for: it smites whoever comes near.)
     let around: Vec<String> =
-        player.bridge.characters_around(who, SIGHT)?.into_iter().filter(|c| !same(c, who) && !player.state.dead.contains(guid(c)) && !crate::play::party::teammate(player, c)).collect();
+        found.into_iter().filter(|c| !same(c, who) && !c.contains(GUARDIAN_OF_FAITH) && !player.state.dead.contains(guid(c)) && !crate::play::party::teammate(player, c)).collect();
     let mut out = Vec::new();
     let mut fighting: Vec<String> = Vec::new();
     for chunk in around.chunks(30) {
@@ -168,13 +199,15 @@ pub fn foes(player: &Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
             asks.push(json!({ "query": "HasActiveStatus", "args": [c, "SLEEP", null] }));
             asks.push(json!({ "query": "HasActiveStatus", "args": [c, TURNED, null] }));
             asks.push(json!({ "query": "IsInCombat", "args": [c, null] }));
+            asks.push(json!({ "query": "HasActiveStatus", "args": [c, "KNOCKED_OUT", null] }));
         }
         let answers = player.bridge.batch(&asks)?;
         let arg = |k: usize, at: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.get("args")).and_then(|a| a.get(at));
         for (i, c) in chunk.iter().enumerate() {
-            let int = |k: usize, at: usize| arg(9 * i + k, at).and_then(Value::as_i64);
-            let num = |k: usize, at: usize| arg(9 * i + k, at).and_then(Value::as_f64);
-            if int(0, 2) != Some(1) || int(1, 1) == Some(1) {
+            let int = |k: usize, at: usize| arg(10 * i + k, at).and_then(Value::as_i64);
+            let num = |k: usize, at: usize| arg(10 * i + k, at).and_then(Value::as_f64);
+            // (One knocked out is out of the fight: struck again, it would die.)
+            if int(0, 2) != Some(1) || int(1, 1) == Some(1) || int(9, 2) == Some(1) {
                 continue;
             }
             let (Some(x), Some(y), Some(z)) = (num(5, 1), num(5, 2), num(5, 3)) else { continue };
@@ -268,6 +301,23 @@ fn healths(player: &Player, who: &str, names: &[&str]) -> Result<Vec<Option<(f64
         .collect())
 }
 
+/// An ally fighting beside the party (not of it: the Harpers storming Moonrise) down or nearly, the one nearest death
+/// first, within a healing word's reach.
+fn ally_in_need(player: &Player, who: &str) -> Result<Option<String>, BridgeError> {
+    let Some((_, around)) = &player.combat.around else { return Ok(None) };
+    let others: Vec<&String> = around.iter().filter(|c| !same(c, who) && !c.contains(GUARDIAN_OF_FAITH) && !crate::play::party::teammate(player, c)).collect();
+    if others.is_empty() {
+        return Ok(None);
+    }
+    let asks: Vec<Value> = others.iter().flat_map(|c| [json!({ "query": "IsAlly", "args": [who, c, null] }), json!({ "query": "IsInCombat", "args": [c, null] })]).collect();
+    let answers = player.bridge.batch(&asks)?;
+    let yes = |k: usize, at: &str| answers.get(k).and_then(|a| a.pointer(at)).and_then(Value::as_i64) == Some(1);
+    let friends: Vec<&str> = others.iter().enumerate().filter(|(i, _)| yes(2 * i, "/args/2") && yes(2 * i + 1, "/args/1")).map(|(_, c)| c.as_str()).collect();
+    let shares = healths(player, who, &friends)?;
+    let need = friends.iter().zip(shares).filter_map(|(c, state)| state.filter(|&(share, d)| share <= ALLY_LOW && d <= HEAL_RANGE).map(|(share, _)| (share, c)));
+    Ok(need.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, c)| c.to_string()))
+}
+
 /// Whether `who` is in a rage.
 fn raging(player: &Player, who: &str) -> Result<bool, BridgeError> {
     for status in RAGING {
@@ -310,12 +360,17 @@ pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reac
         if let Some((_, ally)) = worst {
             return Ok(Some(Bonus::Spell("Target_HealingWord", ally, cost)));
         }
+        // (Nobody of the party needing it: an ally beside it, down or nearly, while a slot is to spare.)
+        if let Some(cost) = can_cast(player, who, t, "Target_HealingWord", 1.0)? {
+            if let Some(ally) = ally_in_need(player, who)? {
+                return Ok(Some(Bonus::Spell("Target_HealingWord", ally, cost)));
+            }
+        }
     }
     if t.bonus > 0 && own.is_some_and(|share| share <= DRINK) {
-        for potion in POTIONS {
-            if let Some(item) = player.bridge.item_in_inventory(potion, who)? {
-                return Ok(Some(Bonus::Drink(item)));
-            }
+        let asked: Vec<(&str, &str)> = POTIONS.iter().map(|p| (*p, who)).collect();
+        if let Some(item) = player.bridge.items_in_inventories(&asked)?.into_iter().flatten().next() {
+            return Ok(Some(Bonus::Drink(item)));
         }
     }
     if foes.iter().any(|e| e.distance <= reach) && !raging(player, who)? {
@@ -353,10 +408,45 @@ pub fn bonus_after(player: &Player, who: &str, t: &Turn, foes: &[Foe], focus: &[
     Ok(raging(player, who)?.then(|| Bonus::Spell("Target_FrenziedStrike", enemy.name.clone(), cost)))
 }
 
+/// Whom a fireball is thrown at: the enemy in sight whose blast catches the most enemies (two or more, or a strong
+/// one alone) and none of the party's own nor of those standing by who are not enemies; None when there is none.
+fn blast(player: &Player, who: &str, foes: &[Foe]) -> Result<Option<String>, BridgeError> {
+    let flat = |a: Pos, b: Pos| crate::bridge::osi::flat_distance(a, b);
+    let near = |a: Pos, b: Pos| flat(a, b) <= BLAST && (a[1] - b[1]).abs() <= MELEE_HEIGHT;
+    let mut caught: Vec<(usize, i64, &Foe)> = foes
+        .iter()
+        .filter(|e| e.seen && e.distance <= SPELL_RANGE)
+        .map(|e| {
+            let hit: Vec<&Foe> = foes.iter().filter(|o| near(o.at, e.at)).collect();
+            (hit.len(), hit.iter().map(|o| o.hp).sum(), e)
+        })
+        .filter(|(n, hp, _)| *n >= 2 || *hp >= BLAST_WORTH)
+        .collect();
+    if caught.is_empty() {
+        return Ok(None);
+    }
+    caught.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+    // (Everybody else around: the party's, and whoever stands by that is no enemy.)
+    let around = player.combat.around.as_ref().map(|(_, found)| found.clone()).unwrap_or_default();
+    let others: Vec<&String> = around.iter().filter(|c| !foes.iter().any(|f| same(&f.name, c))).collect();
+    let party: Vec<String> = player.story.party.as_ref().map(|(_, p)| p.clone()).unwrap_or_default();
+    let names: Vec<&str> = party.iter().map(String::as_str).chain(others.iter().map(|c| c.as_str())).chain(std::iter::once(who)).collect();
+    let asks: Vec<Value> = names.iter().flat_map(|n| [json!({ "query": "GetPosition", "args": [n, null, null, null] }), json!({ "query": "IsDead", "args": [n, null] })]).collect();
+    let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
+    let friends: Vec<Pos> = (0..names.len())
+        .filter(|i| answers.get(2 * i + 1).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64) != Some(1))
+        .filter_map(|i| {
+            let at = answers.get(2 * i)?;
+            Some([at.pointer("/args/1")?.as_f64()?, at.pointer("/args/2")?.as_f64()?, at.pointer("/args/3")?.as_f64()?])
+        })
+        .collect();
+    Ok(caught.into_iter().find(|(_, _, e)| friends.iter().all(|f| flat(*f, e.at) > BLAST + CLEAR_OF_BLAST)).map(|(_, _, e)| e.name.clone()))
+}
+
 /// A spell that takes enemies out of the fight, when one is worth it: a cleric's turn undead when the undead press
 /// close (once a fight), a wizard's sleep against a crowd, a cleric's hold person on the strongest humanoid in reach
 /// (once a fight; the undead are not held, whatever their name says: a cultist's ghoul is no person).
-pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], focus: &[&str]) -> Result<Option<(&'static str, String, Cost)>, BridgeError> {
+pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], focus: &[&str], sparing: bool) -> Result<Option<(&'static str, String, Cost)>, BridgeError> {
     if !player.combat.turned.contains(guid(who)) && foes.iter().filter(|e| e.distance <= TURN_RANGE && undead(&e.name)).count() >= 2 {
         if let Some(cost) = can_cast(player, who, t, "Shout_TurnUndead", 0.0)? {
             player.combat.turned.insert(guid(who).to_string());
@@ -373,11 +463,17 @@ pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], focus: &[
             }
         }
     }
+    // A wizard's fireball wherever it burns more than one enemy and nobody else: no other spell does as much.
+    if let Some(cost) = can_cast(player, who, t, FIREBALL, 0.0)? {
+        if let Some(target) = blast(player, who, foes)? {
+            return Ok(Some((FIREBALL, target, cost)));
+        }
+    }
     // A cleric of the fifth level calls its spirit guardians against more than one enemy (once a fight): they wear
     // down every enemy within three metres of it, turn after turn, and the cleric then keeps among the enemies
     // (see `super`). They take its whole mind: no blessing beside them.
     let guarded = (guid(who).to_string(), GUARDIANS.to_string());
-    if foes.len() >= GUARDIANS_CROWD && !player.combat.used.contains(&guarded) {
+    if !sparing && foes.len() >= GUARDIANS_CROWD && !player.combat.used.contains(&guarded) {
         if let Some(cost) = can_cast(player, who, t, GUARDIANS, 0.0)? {
             player.combat.used.insert(guarded.clone());
             return Ok(Some((GUARDIANS, who.to_string(), cost)));
@@ -398,10 +494,14 @@ pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], focus: &[
     if near.len() >= SLEEP_CROWD {
         // A wizard's sleep takes an enemy of little life out of the fight for two rounds: worth a slot against a
         // crowd, on the one with the most life that can sleep (the undead cannot; one nearly dead is struck down).
-        let best = near.iter().filter(|e| !undead(&e.name) && (SLEEP_LEAST..=SLEEP_MOST).contains(&e.hp) && !e.asleep).max_by_key(|e| e.hp);
+        // Each is tried once a fight: one that stays awake, or is shaken awake, would take slot after slot.
+        let slept = |enemy: &str| (guid(enemy).to_string(), SLEEP.to_string());
+        let can = |e: &&&Foe| !undead(&e.name) && (SLEEP_LEAST..=SLEEP_MOST).contains(&e.hp) && !e.asleep && !player.combat.used.contains(&slept(&e.name));
+        let best = near.iter().filter(can).max_by_key(|e| e.hp).map(|e| e.name.clone());
         if let Some(enemy) = best {
-            if let Some(cost) = can_cast(player, who, t, "Target_Sleep", 0.0)? {
-                return Ok(Some(("Target_Sleep", enemy.name.clone(), cost)));
+            if let Some(cost) = can_cast(player, who, t, SLEEP, 0.0)? {
+                player.combat.used.insert(slept(&enemy));
+                return Ok(Some((SLEEP, enemy, cost)));
             }
         }
     }

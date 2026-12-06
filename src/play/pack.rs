@@ -13,7 +13,8 @@
 //! pack does). Gold, potions, scrolls, torches and what the story marks as its own are never sent. Weights are the
 //! game's own data (`Weight` in `Object.txt`, `Weapon.txt`, `Armor.txt`).
 //!
-//! And the healing potions go round: all of them come to the host, and a party member drinks only what is in its
+//! The scrolls of revivify go round too, one each: all lay in the host's pack the day the host fell, and nobody
+//! living had one. And the healing potions go round: all of them come to the host, and a party member drinks only what is in its
 //! own pack, so whoever has none is handed one while the host has more than one.
 
 use std::time::{Duration, Instant};
@@ -21,6 +22,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::combat::tactics::POTIONS;
+use super::story::upkeep::REVIVIFY_SCROLL;
 use super::story::{self, gear};
 use super::{Player, Step};
 use crate::bridge::osi::same;
@@ -117,6 +119,16 @@ impl Thing {
     }
 }
 
+/// What things weigh, as the game's data tells (read once).
+pub(crate) fn weights(player: &mut Player) -> Stats {
+    if player.pack.weights.is_none() {
+        let read = player.travel.chart.maps.game_dir.as_deref().map(|dir| stats::read(dir, &FILES)).unwrap_or_default();
+        log_info!(LOG, "{} things in the game's data, for their weights", read.len());
+        player.pack.weights = Some(read);
+    }
+    player.pack.weights.clone().unwrap_or_default()
+}
+
 /// The things in `holder`'s pack, each with what the game tells of it, asked in a few requests.
 fn things(player: &Player, weights: &Stats, holder: &str) -> Result<Vec<Thing>, BridgeError> {
     let items = player.bridge.inventory(holder)?;
@@ -180,24 +192,24 @@ pub(crate) fn jump_share(player: &Player, who: &str) -> Result<f64, BridgeError>
     })
 }
 
-/// Hands a healing potion to each party member who carries none, out of the host's pack, while the host has more
-/// than one of a kind (the least of its kinds first); whether one changed hands.
-fn share_potions(player: &Player, host: &str, members: &[String]) -> Result<bool, BridgeError> {
-    for member in members.iter().filter(|m| !same(m, host)) {
-        let mut has = false;
-        for potion in POTIONS {
-            has = has || player.bridge.item_in_inventory(potion, member)?.is_some();
-        }
-        if has {
+/// Hands one of `templates` (healing potions, revivify scrolls: `what` in the log) to each party member who carries
+/// none of them, out of the host's pack, while the host has more than one of a kind (the least of its kinds first);
+/// whether one changed hands.
+fn share(player: &Player, host: &str, members: &[String], templates: &[&str], what: &str) -> Result<bool, BridgeError> {
+    let others: Vec<&String> = members.iter().filter(|m| !same(m, host)).collect();
+    let asked: Vec<(&str, &str)> = others.iter().flat_map(|m| templates.iter().map(move |t| (*t, m.as_str()))).chain(templates.iter().map(|t| (*t, host))).collect();
+    let found = player.bridge.items_in_inventories(&asked)?;
+    let host_has = &found[others.len() * templates.len()..];
+    for (k, member) in others.iter().enumerate() {
+        if found[k * templates.len()..(k + 1) * templates.len()].iter().any(Option::is_some) {
             continue;
         }
-        for potion in POTIONS.iter().rev() {
-            let Some(stack) = player.bridge.item_in_inventory(potion, host)? else { continue };
+        for stack in host_has.iter().rev().flatten() {
             let amount = player.bridge.query("GetStackAmount", &[json!(stack), Value::Null, Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).unwrap_or(1);
             if amount < 2 {
                 continue;
             }
-            log_info!(LOG, "{host} hands {member} a healing potion (it had none; the host keeps {})", amount - 1);
+            log_info!(LOG, "{host} hands {member} {what} (it had none; the host keeps {})", amount - 1);
             player.bridge.call("ToInventory", &[json!(stack), json!(member), json!(1), json!(0), json!(0)])?;
             return Ok(true);
         }
@@ -229,10 +241,10 @@ pub fn tidy(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         }
     }
     let members = story::party(player)?;
-    if share_potions(player, host, &members)? {
+    if share(player, host, &members, &[REVIVIFY_SCROLL], "a scroll of revivify")? || share(player, host, &members, &POTIONS, "a healing potion")? {
         // (The next who has none at the next look, soon.)
         player.pack.looked = Some(Instant::now() - LOOK_EVERY + Duration::from_secs(1));
-        return Ok(Some(Step::Acted("handed a healing potion round".into())));
+        return Ok(Some(Step::Acted("handed a potion or a scroll round".into())));
     }
     let heavy = laden(player, &members)?;
     if heavy.is_empty() {
@@ -243,12 +255,7 @@ pub fn tidy(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     if player.pack.left.is_some_and(|t| t.elapsed() < LEFT_LADEN) {
         return Ok(None);
     }
-    if player.pack.weights.is_none() {
-        let read = player.travel.chart.maps.game_dir.as_deref().map(|dir| stats::read(dir, &FILES)).unwrap_or_default();
-        log_info!(LOG, "{} things in the game's data, for their weights", read.len());
-        player.pack.weights = Some(read);
-    }
-    let Some(weights) = player.pack.weights.clone() else { return Ok(None) };
+    let weights = weights(player);
     if !gear::shown(player)? {
         // (Sent off in the party's panel, as a player sends it: once that is up.)
         player.pack.looked = None;

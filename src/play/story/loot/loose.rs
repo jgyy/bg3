@@ -1,0 +1,221 @@
+//! The things lying about that nobody owns, as a thorough player picks them up: food for the camp, gold, potions,
+//! scrolls, books, keys, gems, rings and amulets, and weapons and armour worth wearing or selling. Each is walked up to
+//! and picked up (as a click on it does), those nearby in passing and all about when the party is out exploring.
+
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use super::{guarded, near_enough, travel, SAME_FLOOR, SAME_FLOORS};
+use crate::bridge::osi::flat_distance;
+use crate::bridge::BridgeError;
+use crate::log_info;
+use crate::logging::Logger;
+use crate::play::{Player, Step};
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.pickup");
+
+/// How near the host a thing is picked up from (the game walks it the last step, as it does for a click).
+const REACH: f64 = 3.0;
+/// How far off a thing is picked up on the way, and when the party is out exploring (what it walks the whole level
+/// for, it comes by anyway).
+const REACHES: (f64, f64) = (12.0, 25.0);
+/// The least a thing is worth to be picked up, when it is no food and nothing worn.
+const WORTH: i64 = 5;
+/// The least a weapon or a suit of armour is worth to be carried off (to wear or to sell).
+const GEAR_WORTH: i64 = 30;
+/// How long the host may walk towards one thing before it is left (a thing a few steps off that takes longer lies
+/// somewhere awkward, and is not worth more).
+const PATIENCE: Duration = Duration::from_secs(15);
+/// How many things are asked about in one go.
+const CHUNK: usize = 40;
+/// What names of things say they are kept whatever they are worth.
+const KEPT: [&str; 6] = ["Key", "BOOK_", "Scroll", "SCR_", "Gold", "Rune"];
+/// What names of things say they are no thing to carry off: furniture, ornaments, a puzzle's pieces, barrels and
+/// crates.
+const SCENERY: [&str; 6] = ["FUR_", "DEC_", "PUZ_", "CONT_", "Barrel", "Crate"];
+/// The most a thing weighs to be carried off (what is worn or eaten may weigh more), in kilograms.
+const WEIGHS: f64 = 3.0;
+/// The most a piece of gear or of food weighs to be carried off, in kilograms.
+const GEAR_WEIGHS: f64 = 12.0;
+/// What names of worn things say they are light to carry whatever they are worth.
+const LIGHT: [&str; 3] = ["Ring", "Amulet", "Necklace"];
+
+/// A thing lying about and where it lies.
+type Thing = (String, [f64; 3]);
+
+/// What picking up remembers.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Loose {
+    /// the level's things worth picking up, and the level they lie in
+    things: Option<(String, Vec<Thing>)>,
+    /// those picked up, or left
+    done: Vec<String>,
+    /// the one walked to now, and since when
+    going: Option<(String, Instant)>,
+}
+
+/// Whether a thing of this name, worth, supply value and weight is worth picking up.
+fn wanted(name: &str, worth: i64, supply: i64, worn: bool, weight: f64) -> bool {
+    if KEPT.iter().any(|w| name.contains(w)) {
+        return true;
+    }
+    if SCENERY.iter().any(|w| name.contains(w)) {
+        return false;
+    }
+    if supply > 0 {
+        return weight <= GEAR_WEIGHS;
+    }
+    match worn {
+        true => (worth >= GEAR_WORTH && weight <= GEAR_WEIGHS) || LIGHT.iter().any(|w| name.contains(w)),
+        false => worth >= WORTH && weight <= WEIGHS,
+    }
+}
+
+/// The answer's argument `at`, when the query succeeded.
+fn arg(answer: Option<&Value>, at: usize) -> Option<&Value> {
+    answer.filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}")))
+}
+
+/// Whether an answer naming somebody names nobody.
+fn nobody(answer: Option<&Value>) -> bool {
+    arg(answer, 1).and_then(Value::as_str).is_none_or(|o| o.is_empty() || o.starts_with("NULL_"))
+}
+
+/// The things of `names` that lie about unowned and are worth picking up, with where each lies.
+fn scan(player: &mut Player, names: &[String]) -> Result<Vec<Thing>, BridgeError> {
+    let weights = crate::play::pack::weights(player);
+    let mut lying = Vec::new();
+    for chunk in names.chunks(CHUNK) {
+        let asks: Vec<Value> = chunk
+            .iter()
+            .flat_map(|n| {
+                [
+                    json!({ "query": "IsItem", "args": [n, null] }),
+                    json!({ "query": "IsOnStage", "args": [n, null] }),
+                    json!({ "query": "GetInventoryOwner", "args": [n, null] }),
+                    json!({ "query": "GetCanPickUp", "args": [n, null] }),
+                ]
+            })
+            .collect();
+        let answers = player.bridge.batch(&asks)?;
+        let yes = |k: usize| arg(answers.get(k), 1).and_then(Value::as_i64) == Some(1);
+        lying.extend(chunk.iter().enumerate().filter(|(i, _)| yes(4 * i) && yes(4 * i + 1) && nobody(answers.get(4 * i + 2)) && yes(4 * i + 3)).map(|(_, n)| n.clone()));
+    }
+    let mut found = Vec::new();
+    for chunk in lying.chunks(CHUNK) {
+        let asks: Vec<Value> = chunk
+            .iter()
+            .flat_map(|n| {
+                [
+                    json!({ "query": "GetOwner", "args": [n, null] }),
+                    json!({ "query": "ItemGetGoldValue", "args": [n, null] }),
+                    json!({ "query": "ItemGetSupplyValue", "args": [n, null] }),
+                    json!({ "query": "IsEquipable", "args": [n, null] }),
+                    json!({ "query": "IsContainer", "args": [n, null] }),
+                    json!({ "query": "IsStoryItem", "args": [n, null] }),
+                    json!({ "query": "GetPosition", "args": [n, null, null, null] }),
+                    json!({ "query": "GetStatString", "args": [n, null] }),
+                ]
+            })
+            .collect();
+        let answers = player.bridge.batch(&asks)?;
+        for (i, n) in chunk.iter().enumerate() {
+            let at = |k: usize| answers.get(8 * i + k);
+            let int = |k: usize| arg(at(k), 1).and_then(Value::as_i64).unwrap_or(0);
+            let weight = arg(at(7), 1).and_then(Value::as_str).and_then(|stat| weights.field(stat, "Weight")).and_then(|w| w.parse().ok()).unwrap_or(0.0);
+            // (A container is emptied where it stands, a story's thing is the story's to hand out.)
+            if !nobody(at(0)) || int(4) == 1 || int(5) == 1 || !wanted(n, int(1), int(2), int(3) == 1, weight) {
+                continue;
+            }
+            if let Some(p) = (1..4).map(|k| arg(at(6), k).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>() {
+                found.push((n.clone(), [p[0], p[1], p[2]]));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The things of the level worth picking up, asked of the game once a level.
+fn things(player: &mut Player) -> Result<Vec<Thing>, BridgeError> {
+    let (level, names) = crate::play::story::chart::objects_named(player, &[""]);
+    if level.is_empty() {
+        return Ok(Vec::new());
+    }
+    if let Some((of, known)) = &player.story.loot.loose.things {
+        if *of == level {
+            return Ok(known.clone());
+        }
+    }
+    let found = scan(player, &names)?;
+    log_info!(LOG, "{level}: {} things lying about worth picking up", found.len());
+    player.story.loot.loose.things = Some((level, found.clone()));
+    Ok(found)
+}
+
+/// Picks up the nearest thing worth it close to the host (farther off when `afield`); the step, or None when there is
+/// none.
+pub(super) fn pick(player: &mut Player, host: &str, afield: bool) -> Result<Option<Step>, BridgeError> {
+    let Some(here) = player.bridge.position(host)? else { return Ok(None) };
+    let (reach, floors) = if afield { (REACHES.1, SAME_FLOORS) } else { (REACHES.0, SAME_FLOOR) };
+    let all = things(player)?;
+    let state = &player.story.loot.loose;
+    let underway = state.going.as_ref().map(|(t, _)| t.clone()).filter(|t| !state.done.contains(t) && all.iter().any(|(n, _)| n == t));
+    let nearest = all
+        .iter()
+        .filter(|(n, at)| !state.done.contains(n) && (at[1] - here[1]).abs() <= floors && flat_distance(*at, here) <= reach)
+        .min_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here)))
+        .map(|(n, _)| n.clone());
+    let Some(thing) = underway.or(nearest) else { return Ok(None) };
+    let done = |player: &mut Player, thing: String| {
+        player.story.loot.loose.done.push(thing);
+        player.story.loot.loose.going = None;
+    };
+    // (Gone since it was looked at: taken, or used up.)
+    let Some(d) = player.bridge.distance(host, &thing)?.filter(|_| player.bridge.is("IsOnStage", &thing).unwrap_or(false)) else {
+        done(player, thing);
+        return Ok(None);
+    };
+    let new = player.story.loot.loose.going.as_ref().is_none_or(|(t, _)| *t != thing);
+    if new && (guarded(player, host, &thing)? || (d > REACH && !near_enough(player, host, &thing)?)) {
+        done(player, thing);
+        return Ok(None);
+    }
+    if d <= REACH {
+        log_info!(LOG, "{host} picks up {thing}");
+        player.bridge.call("Pickup", &[json!(host), json!(thing), json!("bg3bot_take"), json!(1)])?;
+        player.story.gear.check = true;
+        done(player, thing);
+        return Ok(Some(Step::Acted("picked something up".into())));
+    }
+    let since = match &player.story.loot.loose.going {
+        Some((t, since)) if *t == thing => *since,
+        _ => {
+            player.story.loot.loose.going = Some((thing.clone(), Instant::now()));
+            Instant::now()
+        }
+    };
+    if since.elapsed() > PATIENCE || !travel::hop(player, host, &thing, "pick up")? {
+        log_info!(LOG, "leaving {thing} ({d:.0} m off): no quick way to it");
+        done(player, thing);
+        return Ok(None);
+    }
+    Ok(Some(Step::Acted("walking to something worth picking up".into())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn food_keys_and_what_is_worth_something_are_picked_up() {
+        assert!(wanted("S_CONS_Food_Cheese", 0, 4, false, 0.5), "food for the camp");
+        assert!(wanted("S_TUT_PodKey", 0, 0, false, 0.1) && wanted("BOOK_Diary", 1, 0, false, 0.5), "keys and books whatever their worth");
+        assert!(wanted("GEN_Gem_Ruby", 40, 0, false, 0.1));
+        assert!(!wanted("S_Plate", 2, 0, false, 0.5) && !wanted("FUR_Vase", 20, 0, false, 1.0), "no crockery, no furniture");
+        assert!(!wanted("CONT_Barrel_Oil_A", 20, 0, false, 1.0) && !wanted("S_Anvil", 20, 0, false, 80.0), "no barrels, nothing heavy");
+        assert!(!wanted("WPN_Rusty_Sword", 8, 0, true, 2.0), "no junk of a weapon");
+        assert!(wanted("WPN_Longsword_1", 60, 0, true, 2.0) && wanted("ARM_Ring_A", 2, 0, true, 0.1), "good gear and rings");
+    }
+}
