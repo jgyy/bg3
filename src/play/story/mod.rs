@@ -151,6 +151,11 @@ const ALWAYS_PREFER: &[&str] = &[
     "you don't have to do this",
     // (The githyanki patrol at the bridge: talked past, without a fight the party would lose.)
     "'play along'",
+    // (A companion to be recruited, asked: Halsin, Jaheira, Minthara, Minsc.)
+    "join us",
+    "join me",
+    "join the party",
+    "come with us",
 ];
 
 /// The walkthrough's progress.
@@ -492,10 +497,15 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         let before = player.story.current.replace((o.name, Instant::now()));
         // (Kept when the one before is done; not when it was only left, a hunt with no prey: nothing is won then,
         // and the hunts of a level take turns every few seconds when none has prey.)
-        let won = match before.and_then(|(name, _)| MAIN_LINE.iter().find(|b| b.name == name)) {
+        let was = before.and_then(|(name, _)| MAIN_LINE.iter().find(|b| b.name == name));
+        let won = match was {
             Some(b) => done(player, &host, o.level, b)?,
             None => false,
         };
+        // (A journey to another land, made: it is not made again when the party is back.)
+        if let Some(b) = was.filter(|b| b.once && won) {
+            player.story.give_up(b.name);
+        }
         // (Nor when it only flickered in between, one the party is back from: a companion stepped out of the party for
         // a moment of a scene, a flag that goes on and off. A save in the middle of such a scene is one to fall back
         // on into the same fight.)

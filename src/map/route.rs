@@ -37,6 +37,9 @@ pub const DANGER_BERTH: f64 = 32.0;
 /// What a cell within a danger's berth costs more than open ground, in metres: a way round that is not some six
 /// times as long is taken instead; where there is none, the way passes the danger all the same.
 const DANGER_COST: f32 = 2.5;
+/// How near a spot where a jump did not land no jump starts or lands (the next spot along a wall mistaken for a gap
+/// is no better than the last).
+pub const NO_JUMP: f64 = 6.0;
 /// The farthest a jump goes on any way, between the middles of the cells it joins (whoever jumps farther is not
 /// asked to: the map does not tell what a longer leap would clear).
 pub const MAX_JUMP: f64 = 5.0;
@@ -194,6 +197,17 @@ fn ledge(grid: &Grid, node: Node, height: f32, de: i32, dn: i32) -> Option<Node>
     Some(grid.floor_near(east + de, north + dn, floor, STEP).unwrap_or(lip))
 }
 
+/// What a way keeps clear of.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Avoid<'a> {
+    /// spots no cell near is walked or landed on (doors that stay shut, jumps that failed, walks that led nowhere)
+    pub shut: &'a [Pos],
+    /// spots no jump starts or lands near ([`NO_JUMP`] about them: where jumps did not land, a wall that is no gap)
+    pub no_jump: &'a [Pos],
+    /// where enemies too strong for the walker's party stand (kept clear of where another way is not much longer)
+    pub danger: &'a [Pos],
+}
+
 /// The way from `from` to `to` over `grid`, using `links` where no walk joins the floors and keeping off the spots
 /// in `shut` (doors that stay shut, jumps that failed); None when the walker stands on no ground the grid knows.
 pub fn route(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos]) -> Option<Route> {
@@ -202,16 +216,16 @@ pub fn route(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos]) -> O
 
 /// [`route`], keeping clear of the spots in `danger` where another way is not much longer.
 pub fn route_wary(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos], danger: &[Pos]) -> Option<Route> {
-    route_for(grid, from, to, links, shut, danger, MAX_JUMP)
+    route_for(grid, from, to, links, Avoid { shut, danger, ..Avoid::default() }, MAX_JUMP)
 }
 
 /// [`route_wary`], for a walker that jumps `leap` metres at most (its strength's reach, less under a heavy pack:
 /// none at all for one laden heavily, which then takes no ledge either): the way holds no jump the walker could
 /// not make itself.
-pub fn route_for(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos], danger: &[Pos], leap: f64) -> Option<Route> {
+pub fn route_for(grid: &Grid, from: Pos, to: Pos, links: &[Link], avoid: Avoid, leap: f64) -> Option<Route> {
     // (A danger by the target is walked up to.)
-    let danger: Vec<Pos> = danger.iter().copied().filter(|d| distance(*d, to) > DANGER_BERTH).collect();
-    let (reached, start, best) = search(grid, from, Some(to), links, shut, &danger, leap)?;
+    let danger: Vec<Pos> = avoid.danger.iter().copied().filter(|d| distance(*d, to) > DANGER_BERTH).collect();
+    let (reached, start, best) = search(grid, from, Some(to), links, Avoid { danger: &danger, ..avoid }, leap)?;
     let mut legs = Vec::new();
     let mut at = best.0;
     while at != start {
@@ -229,8 +243,8 @@ pub fn route_for(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos], 
 
 /// How far the walk is from `from` to every cell it reaches (links and jumps with it), for a walker that jumps `leap`
 /// metres at most.
-pub fn costs(grid: &Grid, from: Pos, links: &[Link], shut: &[Pos], leap: f64) -> Option<HashMap<Node, f32>> {
-    let (reached, ..) = search(grid, from, None, links, shut, &[], leap)?;
+pub fn costs(grid: &Grid, from: Pos, links: &[Link], shut: &[Pos], no_jump: &[Pos], leap: f64) -> Option<HashMap<Node, f32>> {
+    let (reached, ..) = search(grid, from, None, links, Avoid { shut, no_jump, danger: &[] }, leap)?;
     Some(reached.into_iter().map(|(node, (cost, ..))| (node, cost)).collect())
 }
 
@@ -239,7 +253,8 @@ type Reached = HashMap<Node, (f32, Node, Option<usize>)>;
 
 /// The search of the walks from `from`: towards `to` (and no farther than it takes to get there), or, with none,
 /// all of them. What was reached, where it started, and the cell nearest `to` with how near it is.
-fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], shut: &[Pos], danger: &[Pos], leap: f64) -> Option<(Reached, Node, (Node, f64))> {
+fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid, leap: f64) -> Option<(Reached, Node, (Node, f64))> {
+    let (shut, danger) = (avoid.shut, avoid.danger);
     let leap = leap.min(MAX_JUMP);
     // (A danger the walker already stands within the berth of is kept no nearer to than the walker stands now: it
     // has to get away, and may not go deeper in.)
@@ -265,6 +280,9 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], shut: &[Pos],
         }
     }
     let kept_off = |n: Node| off.get(&(n.0, n.1)).is_some_and(|spots| spots.iter().any(|(s, berth)| distance(grid.position(n), *s) <= *berth));
+    // (No jump starts or lands about the spots where jumps did not: they are a wall, a rail or a door the map does not
+    // know, taken for a gap, and the next spot along it is no better than the last.)
+    let no_jump = |p: Pos| avoid.no_jump.iter().any(|z| distance(p, *z) <= NO_JUMP);
     // (Ground on another floor than the target's is no place to stop at: the whole way is looked for the better.)
     let goal = to.and_then(|to| grid.nearest(to, GOAL_REACH).filter(|g| (grid.position(*g)[1] - to[1]).abs() <= FLOOR_SPAN));
     let joins: Vec<(Node, Node, usize)> = links.iter().enumerate().filter_map(|(i, l)| ends(grid, l).map(|(a, b)| (a, b, i))).collect();
@@ -315,7 +333,7 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], shut: &[Pos],
             if grid.deadly(here, grid.position(n)) {
                 continue; // no jump through a space the story kills in
             }
-            if kept_off(n) {
+            if kept_off(n) || no_jump(here) || no_jump(grid.position(n)) {
                 continue;
             }
             let length = if de != 0 && dn != 0 { std::f32::consts::SQRT_2 } else { 1.0 } * CELL as f32 * cells as f32;
@@ -332,14 +350,14 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], shut: &[Pos],
             if grid.deadly(here, grid.position(n)) {
                 continue;
             }
-            if kept_off(n) {
+            if kept_off(n) || no_jump(here) || no_jump(grid.position(n)) {
                 continue;
             }
             next.push((n, (grid.position(n)[1] as f32 - height).abs() + LEDGE_COST, Some(JUMPED)));
         }
         for &(a, b, i) in &joins {
             if links[i].item == FALL {
-                if b == node && !kept_off(a) {
+                if b == node && !kept_off(a) && !no_jump(here) && !no_jump(grid.position(a)) {
                     next.push((a, distance(here, grid.position(a)) as f32 + LEDGE_COST, Some(JUMPED)));
                 }
                 continue;
@@ -392,6 +410,27 @@ mod tests {
         let way = route(&grid, up, down, &[], &[]).unwrap();
         assert!(way.short < 0.1 && way.legs.iter().filter(|l| matches!(l, Leg::Jump(_))).count() == 1, "one jump down: {way:?}");
         assert!(route(&grid, down, up, &[], &[]).unwrap().short > 4.0, "and no way back up it");
+    }
+
+    #[test]
+    fn no_jump_is_planned_about_a_spot_where_one_did_not_land() {
+        // A terrace at 5 m and a yard 2.8 m below it, the terrace's lip between: a jump down, but not near a spot where
+        // a jump did not land (the lip is a rail the map does not know).
+        let mut cells = room(0, 0, 10, 6, 5.0);
+        cells.extend(room(12, 0, 10, 6, 2.2));
+        let mut grid = Grid::of(cells);
+        for north in 0..6 {
+            grid.block(10, north, 5.0);
+            grid.block(11, north, 5.0);
+        }
+        let (up, down) = (spot(2, 3, 5.0), spot(18, 3, 2.2));
+        let free = route_for(&grid, up, down, &[], Avoid::default(), MAX_JUMP).unwrap();
+        assert!(free.short < 0.1);
+        let missed = [spot(12, 3, 2.2)];
+        let blocked = route_for(&grid, up, down, &[], Avoid { no_jump: &missed, ..Avoid::default() }, MAX_JUMP).unwrap();
+        assert!(blocked.short > 4.0 && blocked.legs.iter().all(|l| !matches!(l, Leg::Jump(_))), "no jump down there: {blocked:?}");
+        let far = [spot(2, 3, 5.0).map(|c| c + 100.0)];
+        assert!(route_for(&grid, up, down, &[], Avoid { no_jump: &far, ..Avoid::default() }, MAX_JUMP).unwrap().short < 0.1, "one far off closes nothing");
     }
 
     #[test]
@@ -493,9 +532,9 @@ mod tests {
         }
         assert!(route(&walled, from, to, &[], &[]).unwrap().short > 7.0, "a wall stops the way");
         // One who cannot jump that far (a weak arm, a heavy pack) has no way across; one laden heavily jumps nothing.
-        assert!(route_for(&grid, from, to, &[], &[], &[], 4.5).unwrap().short > 7.0, "5 m from ground to ground is no jump of 4.5 m");
-        assert!(route_for(&grid, from, to, &[], &[], &[], 5.0).unwrap().short < 0.1);
-        assert!(route_for(&grid, from, to, &[], &[], &[], 0.0).unwrap().legs.iter().all(|l| matches!(l, Leg::Walk(_))));
+        assert!(route_for(&grid, from, to, &[], Avoid::default(), 4.5).unwrap().short > 7.0, "5 m from ground to ground is no jump of 4.5 m");
+        assert!(route_for(&grid, from, to, &[], Avoid::default(), 5.0).unwrap().short < 0.1);
+        assert!(route_for(&grid, from, to, &[], Avoid::default(), 0.0).unwrap().legs.iter().all(|l| matches!(l, Leg::Walk(_))));
         // A gap wider than a jump (6 m) is none either, nor is ground far below a landing.
         let mut wide = room(0, 0, 4, 20, 30.0);
         wide.extend(room(0, 32, 4, 20, 30.0));
@@ -519,7 +558,7 @@ mod tests {
         assert!(matches!(jumps[0], Leg::Jump(p) if (p[1] - 11.7).abs() < 0.01 && (p[0] - spot(21, 4, 11.7)[0]).abs() < 0.01), "it lands a cell in from the edge");
         let down = route(&grid, above, below, &[], &[]).unwrap();
         assert!(down.short < 0.1 && down.legs.iter().filter(|l| matches!(l, Leg::Jump(_))).count() == 1, "and down it");
-        assert!(route_for(&grid, below, above, &[], &[], &[], 0.0).unwrap().short > 5.0, "no ledge for one too laden to jump");
+        assert!(route_for(&grid, below, above, &[], Avoid::default(), 0.0).unwrap().short > 5.0, "no ledge for one too laden to jump");
         // A ramp not far round is walked instead.
         let mut ramped = cells;
         for i in 0..8 {

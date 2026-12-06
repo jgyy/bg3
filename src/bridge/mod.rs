@@ -348,11 +348,28 @@ impl Bridge {
             }
             Err(_) => return Ok(()),
         };
-        if script.is_empty() {
-            return Ok(());
-        }
-        let asks: Vec<(&str, Vec<Value>)> = script.iter().map(|(name, args)| (name.as_str(), args.clone())).collect();
+        // (What a request ahead for several stretches at once brought is not asked again.)
+        let asks: Vec<(&str, Vec<Value>)> = script.iter().filter(|(name, args)| !self.fresh(name, args)).map(|(name, args)| (name.as_str(), args.clone())).collect();
         self.ask_ahead(&asks)
+    }
+
+    /// [`Bridge::rehearse`]'s asking ahead for several stretches at once, in one request (the stretches then run one
+    /// after another in a step, each asking what it asked the last time: every one of them a wait for the story's
+    /// thread otherwise).
+    pub fn rehearse_ahead(&self, stretches: &[String]) -> Result<(), BridgeError> {
+        let script: Vec<(String, Vec<Value>)> = match self.scripts.lock() {
+            Ok(s) => stretches.iter().filter_map(|st| s.last.get(st)).flatten().cloned().collect(),
+            Err(_) => return Ok(()),
+        };
+        let mut seen = std::collections::HashSet::new();
+        let asks: Vec<(&str, Vec<Value>)> =
+            script.iter().filter(|(name, args)| seen.insert(Self::ahead_key(name, args)) && !self.fresh(name, args)).map(|(name, args)| (name.as_str(), args.clone())).collect();
+        self.ask_ahead(&asks)
+    }
+
+    /// Whether `name` with `args` was asked ahead a moment ago (its answer is kept).
+    fn fresh(&self, name: &str, args: &[Value]) -> bool {
+        self.ahead.lock().is_ok_and(|ahead| ahead.get(&Self::ahead_key(name, args)).is_some_and(|(at, _)| at.elapsed() < AHEAD))
     }
 
     /// Notes a query of the stretch running now.

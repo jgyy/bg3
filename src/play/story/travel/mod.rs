@@ -71,6 +71,15 @@ const STALL: Duration = Duration::from_millis(1800);
 const LEAST_STALL: Duration = Duration::from_millis(600);
 /// How long after a save was asked for a walker that stands is not stalled (the game stands still while it writes).
 const SAVING: Duration = Duration::from_secs(8);
+/// How far a walker gets from where it was to have got somewhere.
+const GOT_AWAY: f64 = 3.5;
+/// How long a walker may be about one spot, walking, before its walk counts as stalled, in the game's time (a walk
+/// that takes it to and fro there, or not at all, gets it nowhere: it moves, so it never stands still).
+const HEMMED: Duration = Duration::from_secs(9);
+/// The least of that in the bot's own time.
+const LEAST_HEMMED: Duration = Duration::from_secs(3);
+/// How long between two looks counts as the walk going on (a fight, a talk, a save between: the time is not counted).
+const HEMMED_GAP: Duration = Duration::from_millis(1500);
 /// How close to its end a walk counts as arrived.
 const ARRIVED: f64 = 2.0;
 /// How far from its walk's end a walker is when the next walk is ordered, for a game running at normal speed: a
@@ -231,6 +240,9 @@ pub struct Travel {
     nearing: Option<(String, f64, u32)>,
     /// how many hops in a row found no way on, the map's way ending far short of the target
     stranded: u32,
+    /// where the host has been walking about, how long it has been about there while it walked, and when it was
+    /// last looked at
+    hemmed: Option<(Pos, Duration, Instant)>,
 }
 
 impl Travel {
@@ -239,6 +251,24 @@ impl Travel {
         if !self.chasms.iter().any(|c| flat_distance(*c, at) < 2.0) {
             log_info!(LOG, "a chasm at {at:?}: hops keep clear of it");
             self.chasms.push(at);
+        }
+    }
+
+    /// Notes that the walker is at `at`, walking; whether it has been about one spot for [`HEMMED`] of walking (a
+    /// walk that takes it to and fro there gets it nowhere, and moving, it never stands still to be found stalled).
+    fn hemmed(&mut self, at: Pos, speed: f64) -> bool {
+        let now = Instant::now();
+        let gap = self.hemmed.map_or(Duration::ZERO, |(_, _, looked)| now.duration_since(looked));
+        match self.hemmed {
+            Some((spot, spent, _)) if flat_distance(spot, at) < GOT_AWAY && (spot[1] - at[1]).abs() < SAME_LEDGE => {
+                let spent = if gap <= HEMMED_GAP { spent + gap } else { spent };
+                self.hemmed = Some((spot, spent, now));
+                spent >= HEMMED.div_f64(speed.max(1.0)).max(LEAST_HEMMED)
+            }
+            _ => {
+                self.hemmed = Some((at, Duration::ZERO, now));
+                false
+            }
         }
     }
 
@@ -321,6 +351,26 @@ pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
         player.travel.walls.push([w.last, at]);
         player.travel.chart.forget_way();
     }
+    if !w.leap && !player.saved_at.is_some_and(|t| t.elapsed() < SAVING) && player.travel.hemmed(at, player.speed) {
+        // (Walking to and fro about one spot, or ordered the same step again and again: the spots it was sent to
+        // there are kept off, and the way is found again.)
+        let sent = player.travel.chart.lately_ordered(at, GOT_AWAY * 2.0, HEMMED * 2);
+        log_info!(
+            LOG,
+            "{who} has walked about [{:.0}, {:.0}, {:.0}] and got nowhere ({} orders there): its walk is dropped and no way is found across there for a while",
+            at[0],
+            at[1],
+            at[2],
+            sent.len()
+        );
+        for spot in sent.iter().chain(std::iter::once(&w.to)) {
+            player.travel.chart.keep_off(*spot);
+        }
+        player.travel.dead_ends.push(w.to);
+        player.travel.hemmed = None;
+        player.travel.walk = None;
+        return Ok(Walking::Stalled);
+    }
     if flat_distance(at, w.to) <= ARRIVED {
         player.travel.walk = None;
         return Ok(Walking::Arrived);
@@ -334,7 +384,7 @@ pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
     }
     player.travel.walk = Some(w);
     // (A jump ordered stands still a moment before it leaves the ground: judged by the chart, not as a walk.)
-    if w.moved.elapsed() < STALL.div_f64(player.speed.max(1.0)).max(LEAST_STALL) || super::chart::jumping(player) {
+    if w.moved.elapsed() < STALL.div_f64(player.speed.max(1.0)).max(LEAST_STALL) || super::chart::jumping(player) || super::chart::opening(player) {
         return Ok(Walking::Underway);
     }
     if player.saved_at.is_some_and(|t| t.elapsed() < SAVING) {
@@ -746,16 +796,18 @@ fn behind_a_door(player: &Player, who: &str, target: &str) -> Result<bool, Bridg
 /// The party members farther than `near` metres from `host` (those in a fight left out: they have their own
 /// business).
 pub fn strays(player: &mut Player, host: &str, near: f64) -> Result<Vec<String>, BridgeError> {
-    let mut out = Vec::new();
-    for member in super::party(player)? {
-        if same(&member, host) || player.bridge.is("IsInCombat", &member)? {
-            continue;
-        }
-        if player.bridge.distance(&member, host)?.is_some_and(|d| d > near) {
-            out.push(member);
-        }
+    let others: Vec<String> = super::party(player)?.into_iter().filter(|member| !same(member, host)).collect();
+    // (All in one request: each is a wait for the game's next story tick.)
+    let asks: Vec<serde_json::Value> =
+        others.iter().flat_map(|m| [serde_json::json!({ "query": "IsInCombat", "args": [m, null] }), serde_json::json!({ "query": "GetDistanceTo", "args": [m, host, null] })]).collect();
+    if asks.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(out)
+    let answers = player.bridge.batch(&asks)?;
+    let at = |k: usize, i: usize| {
+        answers.get(k).filter(|a| a.get("ok").and_then(serde_json::Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{i}"))).and_then(serde_json::Value::as_f64)
+    };
+    Ok(others.into_iter().enumerate().filter(|(i, _)| at(2 * i, 1) != Some(1.0) && at(2 * i + 1, 2).is_some_and(|d| d > near)).map(|(_, member)| member).collect())
 }
 
 /// How near a platform's lever (flat, and in height) a party member stands when aboard.
@@ -861,6 +913,25 @@ mod tests {
         assert_eq!(t.chasms.len(), 1);
         assert!(t.near_chasm([-40.0, 30.0, 500.0]));
         assert!(!t.near_chasm([-3.9, 33.5, 475.6]));
+    }
+
+    #[test]
+    fn a_walker_about_one_spot_for_long_is_hemmed_in_and_one_that_gets_away_is_not() {
+        let mut t = Travel::default();
+        assert!(!t.hemmed([0.0, 0.0, 0.0], 1.0), "the first look starts the count");
+        // (Looks close together add up; the spot it was first seen at is the anchor, and a step or two about it
+        // changes nothing.)
+        t.hemmed = Some(([0.0, 0.0, 0.0], HEMMED, Instant::now()));
+        assert!(t.hemmed([2.0, 0.5, 1.0], 1.0), "to and fro within a few metres for nine seconds: hemmed in");
+        t.hemmed = Some(([0.0, 0.0, 0.0], HEMMED, Instant::now()));
+        assert!(!t.hemmed([20.0, 0.0, 0.0], 1.0), "got away: the count starts anew");
+        assert!(!t.hemmed([21.0, 0.0, 0.0], 1.0));
+        // (A break between two looks, a fight or a talk, is not time spent walking about.)
+        t.hemmed = Some(([0.0, 0.0, 0.0], Duration::from_secs(1), Instant::now().checked_sub(Duration::from_secs(60)).unwrap()));
+        assert!(!t.hemmed([1.0, 0.0, 0.0], 1.0), "the minute away adds nothing to the second spent");
+        t.hemmed = Some(([0.0, 0.0, 0.0], Duration::from_secs(4), Instant::now()));
+        assert!(t.hemmed([1.0, 0.0, 0.0], 3.0), "four seconds of a game three times as fast is a dozen");
+        assert!(!t.hemmed([1.0, 9.0, 0.0], 3.0), "another floor is no spot about it");
     }
 
     /// No order goes as far as the engine teleports.

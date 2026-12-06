@@ -103,9 +103,9 @@ const CRECHE_WAYPOINT: &str = "S_CRE_Creche_Waypoint_b1af9325-0132-412e-b30a-c1a
 const CRECHE_WIDE: f64 = 400.0;
 /// Whether the party is inside the crèche.
 const IN_CRECHE: Done = Done::Near(CRECHE_WAYPOINT, CRECHE_WIDE);
-/// When the party has no business at the monastery and in the crèche (any more): it has the level the pass's hunts
-/// are for, or the crèche's hunt found nothing left that the party can take on.
-const MONASTERY_DONE: Done = Done::Either(&Done::Level(5), &Done::GivenUp("gain experience in the githyanki crèche"));
+/// When the party has no business at the monastery and in the crèche (any more): its hunt of the crèche is done with
+/// (every fight the party can win is fought, for all the experience there is).
+const MONASTERY_DONE: Done = Done::GivenUp("gain experience in the githyanki crèche");
 
 /// The two death shepherds among the undead on the Mountain Pass's trail down to Act 2.
 const DEATH_SHEPHERDS: [&str; 2] = ["S_CRE_CultistsUndead_GiantSkeleton_000_09f52656-f262-48a2-bdbb-949264077dc4", "S_CRE_CultistsUndead_GiantSkeleton_001_d5aec90b-aa86-4c8a-b27d-53002d0f659e"];
@@ -371,14 +371,17 @@ pub(super) const LINE: &[Objective] = &[
     // Its undead (a ghast, ghouls and giant skeletons of level 6) guard the trail down to Act 2: experience first,
     // from what the pass has that the party can take on (given up when nothing is left).
     // (Hunted on the monastery's side only: what the trail above holds is fought on the way down to Act 2.)
-    Objective { ground: Ground::Below(CAR_MIDWAY), ..plain("gain experience in the Mountain Pass", "CRE_Main_A", Goal::Hunt, Done::Level(5)) },
+    Objective { ground: Ground::Below(CAR_MIDWAY), ..plain("gain experience in the Mountain Pass", "CRE_Main_A", Goal::Hunt, Done::GivenUp("gain experience in the Mountain Pass")) },
     // Under the monastery lies the githyanki crèche: its warriors are of level 5 and more and worth much, and on
     // the story's easiest difficulty of little life. Its two guards lock the gate behind them; the lever beside it
     // opens it, and the door behind leads in. (Hunted by what the party can take on, like anywhere; left when
     // nothing is.)
     plain("open the gate of the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_GATE_LEVER), Done::Either(&Done::Opened(CRECHE_GATE), &Done::Either(&IN_CRECHE, &MONASTERY_DONE))),
     plain("enter the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_WAY_IN), Done::Either(&IN_CRECHE, &MONASTERY_DONE)),
-    Objective { ground: Ground::Around(CRECHE_WAYPOINT, CRECHE_WIDE), ..plain("gain experience in the githyanki crèche", "CRE_Main_A", Goal::Hunt, Done::Level(5)) },
+    Objective {
+        ground: Ground::Around(CRECHE_WAYPOINT, CRECHE_WIDE),
+        ..plain("gain experience in the githyanki crèche", "CRE_Main_A", Goal::Hunt, Done::GivenUp("gain experience in the githyanki crèche"))
+    },
     Objective { passage: true, ..plain("leave the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_WAY_OUT), Done::Far(CRECHE_WAYPOINT, CRECHE_WIDE)) },
     // (Back up from the monastery: the trail down to Act 2 starts above.)
     Objective { passage: true, ..plain("ride the cable car back up to the trail", "CRE_Main_A", Goal::Ride(CAR_LEVER, &[CAR_UP_LEVER, CAR_DOWN_LEVER]), Done::Above(CAR_MIDWAY)) },

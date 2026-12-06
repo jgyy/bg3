@@ -76,6 +76,20 @@ const IDLE: Duration = Duration::from_secs(90);
 /// The HUD widgets that are up while the game is being played.
 const HUD: [&str; 3] = ["HotBar", "PlayerPortraits", "Minimap"];
 
+/// How long a window the bot opens or comes upon is on show before it acts in it, answers it or closes it: long
+/// enough to be seen, as a player takes in what a window holds before the next click.
+pub(crate) const SHOW_FOR: Duration = Duration::from_millis(1500);
+/// The windows that are on show first (by their widgets' names).
+const SHOWN: [&str; 8] = ["Book", "RewardPanel", "MessageBox", "GenericMessageBox", "Dialog_box", "ContainerWidget", "PartyPanel", "Trade"];
+/// Those of them that are pop-ups: answered or closed by the menus once they have been on show.
+const POPUPS: [&str; 5] = ["Book", "RewardPanel", "MessageBox", "GenericMessageBox", "Dialog_box"];
+
+/// Whether the window `name` has been up long enough to be seen, by when each window was first seen up ([`SHOW_FOR`]); a
+/// window that is not up is none to wait for.
+fn up_long_enough(windows: &std::collections::HashMap<&'static str, Instant>, name: &str) -> bool {
+    windows.get(name).is_none_or(|since| since.elapsed() >= SHOW_FOR)
+}
+
 /// The player.
 pub struct Player {
     /// the bridge to the game
@@ -135,6 +149,8 @@ pub struct Player {
     waiting_since: Option<Instant>,
     /// since when the events tell of a dialog that the screen does not show
     dialog_unshown: Option<Instant>,
+    /// the windows on show ([`SHOWN`]) that are up now, and since when
+    windows: std::collections::HashMap<&'static str, Instant>,
     /// when the party was last asked who of it is in a conversation
     dialog_sought: Option<Instant>,
     /// when a game was last loaded
@@ -211,6 +227,7 @@ impl Player {
             careful: false,
             waiting_since: None,
             dialog_unshown: None,
+            windows: std::collections::HashMap::new(),
             dialog_sought: None,
             loaded_at: None,
             undone: 0,
@@ -235,6 +252,8 @@ impl Player {
             player.story.waypoints.places = kept.waypoints.clone();
             player.travel.walls = kept.walls.clone();
             player.story.explore.seen = kept.explored.clone();
+            player.story.explore.restore(&kept.failed);
+            player.travel.chart.restore_jumps(&kept.failed_jumps);
             player.story.loot.books.read = kept.read.clone();
             player.story.hunt.too_strong = kept.too_strong.clone();
             player.story.hunt.fell_at = kept.fell_at.clone();
@@ -402,6 +421,8 @@ impl Player {
             walls: self.travel.walls.clone(),
             explored: self.story.explore.seen.clone(),
             read: self.story.loot.books.read.clone(),
+            failed: self.story.explore.failures(),
+            failed_jumps: self.travel.chart.failing_jumps(),
         };
         if now != *kept {
             now.save(path);
@@ -563,6 +584,22 @@ impl Player {
         Ok(None)
     }
 
+    /// Notes which of the windows on show ([`SHOWN`]) are up, and since when.
+    fn note_windows(&mut self, screen: &Screen) {
+        self.windows.retain(|name, _| screen.has_widget(name));
+        for name in SHOWN {
+            if screen.has_widget(name) {
+                self.windows.entry(name).or_insert_with(Instant::now);
+            }
+        }
+    }
+
+    /// Whether the window `name` has been up long enough to be seen ([`SHOW_FOR`]); a window that is not up is none to
+    /// wait for.
+    pub(crate) fn seen(&self, name: &str) -> bool {
+        up_long_enough(&self.windows, name)
+    }
+
     /// Decides and does one thing.
     fn decide(&mut self) -> Result<Step, BridgeError> {
         self.bridge.new_step();
@@ -575,6 +612,7 @@ impl Player {
             return Ok(Step::Finished);
         }
         let screen = Screen::new(self.bridge.ui()?);
+        self.note_windows(&screen);
         // A conversation (they are played as scenes) or a film: the story's own pace. (A scene without the HUD is
         // told in `no_hud`.)
         // (So is the window for a gift a conversation asks for: the conversation waits on it.)
@@ -669,6 +707,10 @@ impl Player {
             return Ok(step);
         }
         if let Some(act) = menus::decide(&screen, &context) {
+            // (A pop-up to answer or close is on show first: the party's fall, the game's own business, is not.)
+            if let Some(name) = POPUPS.iter().find(|name| screen.has_widget(name) && !self.seen(name)).filter(|_| !menus::game_over(&screen)) {
+                return Ok(Step::Waited(format!("the {name} is on show")));
+            }
             self.no_hud_since = None;
             return self.perform(act);
         }
@@ -908,5 +950,21 @@ impl Player {
                 Ok(Step::Waited(why.into()))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_is_on_show_for_a_moment_before_it_is_acted_in() {
+        let mut windows = std::collections::HashMap::new();
+        assert!(up_long_enough(&windows, "Book"), "a window that is not up is none to wait for");
+        windows.insert("Book", Instant::now());
+        assert!(!up_long_enough(&windows, "Book"), "just opened: on show");
+        windows.insert("Book", Instant::now().checked_sub(SHOW_FOR + Duration::from_millis(10)).unwrap());
+        assert!(up_long_enough(&windows, "Book"), "up long enough to be seen");
+        assert!(POPUPS.iter().all(|w| SHOWN.contains(w)), "every pop-up is tracked");
     }
 }

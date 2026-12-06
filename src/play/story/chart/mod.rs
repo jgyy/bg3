@@ -22,23 +22,26 @@ mod doors;
 mod jumps;
 mod measure;
 mod passages;
+mod watch;
 use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
 use crate::map::barrier::{self, Line};
 use crate::map::falls;
 use crate::map::grid::{place_of, Grid};
-use crate::map::route::{route_for, Leg, Link, Route, FALL};
+use crate::map::route::{route_for, Avoid, Leg, Link, Route, FALL};
 use crate::map::LevelMap;
 use crate::play::Player;
 use crate::{log_debug, log_info, log_warning};
-pub(crate) use doors::{barred, closed_door};
+pub(crate) use doors::{barred, closed_door, opening};
 use doors::{closed, in_height, slid_from, try_door};
 pub(crate) use jumps::jumping;
 pub(crate) use jumps::leap;
 use jumps::{in_the_air, jump, FEATHER_FALL, LONG_FALL};
 pub use measure::{short_of, walk_length, walks_to};
 use passages::{passages, usable};
+use watch::lit;
+pub use watch::{watchers, Watcher};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.chart");
@@ -77,22 +80,8 @@ const TRAPS: [&str; 2] = ["PressurePlate", "GasPit"];
 const SECRET: &str = "Secret";
 /// How near the walker a secret door or wall is minded, in metres.
 const SECRETS_NEAR: f64 = 90.0;
-/// How far a watcher sees one who hides, in metres.
-const SIGHT: f64 = 13.0;
-/// How far to either side of where it looks a watcher sees, in degrees.
-const SIGHT_SIDE: f64 = 70.0;
-/// How near a watcher anyone is seen, whichever way it looks.
-const SIGHT_NEAR: f64 = 4.0;
-/// How far a watcher walks on before the one who hides has taken its next step.
-const WATCHER_STRIDE: f64 = 3.0;
 /// The longest step past watchers, in metres.
 const STALK: f64 = 5.0;
-/// What the game calls a spot where nothing hides who stands there.
-const CLEAR: &str = "Clear";
-/// How far around the two ends of a walk past watchers the ground is asked about its light, in metres.
-const LIT_MARGIN: f64 = 12.0;
-/// The most metres either way the ground is asked about its light.
-const LIT_SPAN: usize = 90;
 /// How near a lit spot a cell is lit itself (the spots are a metre apart).
 const LIT_NEAR: f64 = 0.8;
 /// How far short of its target a way in the dark may end and still be the way taken.
@@ -112,9 +101,31 @@ const LOCKS_AGE: Duration = Duration::from_secs(20);
 /// How long a door that stays shut (locked, or the story's to open) is walked around before it is tried again. and still be on the walker's floor.
 const SAME_FLOOR: f64 = 2.5;
 /// How near the ground's edge the jumper stands to jump (the jump is measured from the edge).
-const TAKE_OFF: f64 = 0.8;
+const TAKE_OFF: f64 = 1.0;
 /// The shortest walk worth ordering, in metres.
 const LEAST_ORDER: f64 = 2.0;
+/// How near a cell of the way the host stands to have walked to it, in metres (no nearer than a jump is taken from).
+const CELL_REACHED: f64 = TAKE_OFF;
+/// How many times in a row the same walk is ordered from the same spot before it counts as one nobody carries out (the
+/// engine has no path to the spot, or the walker is as near as it gets).
+const REPEATS: u32 = 6;
+/// How long the same walk is ordered from the same spot, in the game's time, before that is so (a walker takes a moment
+/// to start, and a game that is saving stands still).
+const REPEAT_FOR: Duration = Duration::from_secs(3);
+/// The least of that in the bot's own time.
+const LEAST_REPEAT: Duration = Duration::from_millis(1200);
+/// How long after a save was asked for the game stands still (the walkers with it).
+const SAVING: Duration = Duration::from_secs(8);
+/// How near two orders' ends, and two walkers' spots, are the same.
+const SAME_ORDER: f64 = 0.5;
+/// How long the spots a walk went to and fro between, or was ordered in vain to, are kept off.
+const LOOP_AGE: Duration = Duration::from_secs(180);
+/// How many walks ordered of late are remembered.
+const ORDERS_KEPT: usize = 16;
+/// How long a spot where a jump did not land is kept from for the first time, and for the second.
+const NO_JUMP_AGE: [Duration; 2] = [Duration::from_secs(180), Duration::from_secs(1800)];
+/// How near the spots of two jumps that did not land are the same.
+const SAME_MISS: f64 = 6.0;
 /// How far short of its target a walked way ends before jumps down are looked for.
 const FALL_SHORT: f64 = 6.0;
 
@@ -183,75 +194,78 @@ pub struct Chart {
     leaps: HashMap<String, (Instant, f64)>,
     /// the jumps ordered of each walker from where it stands
     ordered: HashMap<String, jumps::Ordered>,
-}
-
-/// One who watches: where it stands and which way it looks.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Watcher {
-    /// where it stands
-    pub at: Pos,
-    /// which way it looks, in degrees about the height's axis (0: towards lesser norths; 90: towards lesser easts)
-    pub yaw: f64,
-}
-
-impl Watcher {
-    /// Whether the watcher sees a spot from where it stands, or from where it will stand a stride on: within its
-    /// sight and to no more than seventy degrees of where it looks with nothing of the map in between, or right by
-    /// it whichever way it looks.
-    pub fn sees(&self, grid: &Grid, spot: Pos) -> bool {
-        let ahead = [-self.yaw.to_radians().sin(), -self.yaw.to_radians().cos()];
-        [0.0, WATCHER_STRIDE].iter().any(|stride| {
-            let eye = [self.at[0] + ahead[0] * stride, self.at[1], self.at[2] + ahead[1] * stride];
-            let (dx, dz) = (spot[0] - eye[0], spot[2] - eye[2]);
-            let d = (dx * dx + dz * dz).sqrt();
-            if (spot[1] - eye[1]).abs() > SAME_FLOOR || d > SIGHT {
-                return false;
-            }
-            if d <= SIGHT_NEAR {
-                return true;
-            }
-            let in_view = (dx * ahead[0] + dz * ahead[1]) / d >= SIGHT_SIDE.to_radians().cos();
-            in_view && grid.nearest(eye, 2.0).zip(grid.nearest(spot, 2.0)).is_none_or(|(a, b)| grid.clear(a, b))
-        })
-    }
-}
-
-/// The lit spots of the ground between two positions, a metre apart, at the first one's height (the game tells of
-/// each spot how well it hides who stands there: in the clear, nothing does).
-fn lit(player: &Player, from: Pos, to: Pos) -> Result<Vec<Pos>, BridgeError> {
-    let (west, east) = (from[0].min(to[0]) - LIT_MARGIN, from[0].max(to[0]) + LIT_MARGIN);
-    let (south, north) = (from[2].min(to[2]) - LIT_MARGIN, from[2].max(to[2]) + LIT_MARGIN);
-    let (wide, deep) = (((east - west).ceil() as usize).min(LIT_SPAN), ((north - south).ceil() as usize).min(LIT_SPAN));
-    let spots: Vec<Pos> = (0..wide).flat_map(|i| (0..deep).map(move |j| [west + i as f64 + 0.25, from[1], south + j as f64 + 0.25])).collect();
-    let mut out = Vec::new();
-    for chunk in spots.chunks(200) {
-        let asks: Vec<Value> = chunk.iter().map(|p| json!({ "query": "GetObscuredStateAtPosition", "args": [p[0], p[1], p[2], null] })).collect();
-        let answers = player.bridge.batch(&asks)?;
-        for (spot, answer) in chunk.iter().zip(&answers) {
-            if answer.pointer("/args/3").and_then(Value::as_str) == Some(CLEAR) {
-                out.push(*spot);
-            }
-        }
-    }
-    Ok(out)
-}
-
-/// Where each of `names` stands and looks now (those the game does not place are left out).
-pub fn watchers(player: &Player, names: &[&str]) -> Result<Vec<Watcher>, BridgeError> {
-    let mut out = Vec::new();
-    for name in names {
-        let turned = player.bridge.query("GetRotation", &[json!(name), serde_json::Value::Null, serde_json::Value::Null, serde_json::Value::Null])?;
-        if let (Some(at), Some(yaw)) = (player.bridge.position(name)?, turned.and_then(|a| a.get(2).and_then(serde_json::Value::as_f64))) {
-            out.push(Watcher { at, yaw });
-        }
-    }
-    Ok(out)
+    /// the walk last ordered by the map: where to, from where, how many times in a row, and since when
+    repeat: Option<(Pos, Pos, u32, Instant)>,
+    /// the walks ordered of late: where to, and when (the newest last)
+    orders: std::collections::VecDeque<(Pos, Instant)>,
+    /// where jumps did not land: the spot, when it last happened, and how many times about there
+    missed_jumps: Vec<(Pos, Instant, usize)>,
 }
 
 impl Chart {
     /// Forgets the way being followed (a walk stalled, a game loaded: it is found again from where the host stands).
     pub fn forget_way(&mut self) {
         self.way = None;
+    }
+
+    /// Keeps every walk off `spot` for a while (a walk went to and fro about it, or was ordered there in vain), and
+    /// finds the way again.
+    pub(crate) fn keep_off(&mut self, spot: Pos) {
+        self.shut.insert(format!("loop {:.1} {:.1} {:.1}", spot[0], spot[1], spot[2]), (spot, Instant::now()));
+        self.way = None;
+    }
+
+    /// Notes a walk ordered to `spot`.
+    fn ordered_to(&mut self, spot: Pos) {
+        self.orders.push_back((spot, Instant::now()));
+        while self.orders.len() > ORDERS_KEPT {
+            self.orders.pop_front();
+        }
+    }
+
+    /// The ends of the walks ordered within the last `within` that lie within `reach` of `at`.
+    pub(crate) fn lately_ordered(&self, at: Pos, reach: f64, within: Duration) -> Vec<Pos> {
+        self.orders.iter().filter(|(spot, when)| when.elapsed() <= within && flat_distance(*spot, at) <= reach).map(|(spot, _)| *spot).collect()
+    }
+
+    /// Notes that a jump between `spots` (where it was made from, where it was to land) did not land: no jump starts or
+    /// lands about them for a while (for long where one did not land there before). A jump is one miss, however near
+    /// its two ends are to one another.
+    fn missed_jump(&mut self, spots: &[Pos]) {
+        let mut hit: Vec<usize> = Vec::new();
+        for spot in spots {
+            let at = match self.missed_jumps.iter().position(|(at, _, _)| flat_distance(*at, *spot) <= SAME_MISS) {
+                Some(i) => i,
+                None => {
+                    self.missed_jumps.push((*spot, Instant::now(), 0));
+                    self.missed_jumps.len() - 1
+                }
+            };
+            if !hit.contains(&at) {
+                hit.push(at);
+            }
+        }
+        for i in hit {
+            self.missed_jumps[i].1 = Instant::now();
+            self.missed_jumps[i].2 += 1;
+        }
+    }
+
+    /// The spots about which jumps did not land more than once (kept across runs: a wall mistaken for a gap stays one).
+    pub(crate) fn failing_jumps(&self) -> Vec<Pos> {
+        self.missed_jumps.iter().filter(|(_, _, times)| *times >= 2).map(|(spot, _, _)| *spot).collect()
+    }
+
+    /// Takes up the spots kept of jumps that failed (as if they had just failed again).
+    pub(crate) fn restore_jumps(&mut self, spots: &[Pos]) {
+        for spot in spots {
+            self.missed_jumps.push((*spot, Instant::now(), 2));
+        }
+    }
+
+    /// The spots no jump starts or lands about now.
+    fn no_jumps(&self) -> Vec<Pos> {
+        self.missed_jumps.iter().filter(|(_, when, times)| when.elapsed() < NO_JUMP_AGE[(*times).min(NO_JUMP_AGE.len()) - 1]).map(|(spot, _, _)| *spot).collect()
     }
 
     /// How far short of its target the way being followed ends, if one is.
@@ -388,6 +402,8 @@ fn fixtures(player: &Player, map: &LevelMap, level: &str) -> Result<Fixtures, Br
     // Emerald Grove's stands across the only way in.)
     let mut doors: Vec<String> = named("door").into_iter().chain(named("gate")).filter(|id| !["Button", "Lever", "Mechanism", "BOOK_", "Key"].iter().any(|w| id.contains(w))).collect();
     doors.retain(|id| !leads(id));
+    // (And the doors the story alone names: nothing is walked through that the game stands in the way.)
+    doors.extend(doors::unlisted(player, map, level)?);
     doors.sort();
     doors.dedup();
     let traps: Vec<String> = map.objects.iter().filter(|o| TRAPS.iter().any(|w| o.name.contains(w))).map(|o| o.id()).collect();
@@ -415,7 +431,7 @@ fn fixtures(player: &Player, map: &LevelMap, level: &str) -> Result<Fixtures, Br
     }
     out.links.extend(CLIMBS.iter().filter(|c| c.0 == level).map(|c| Link { item: String::new(), low: c.1, high: c.2, one_way: false }));
     out.links.extend(GATES.iter().filter(|g| g.0 == level).map(|g| Link { item: g.1.to_string(), low: g.2, high: g.3, one_way: false }));
-    out.links.extend(passages(player, &leading)?);
+    out.links.extend(passages(player, &leading, &map.spots)?);
     for (i, id) in doors.iter().enumerate() {
         if let Some(at) = position(ladders.len() + i).filter(|_| !is_ladder(ladders.len() + i)) {
             out.doors.push((id.clone(), at));
@@ -492,6 +508,7 @@ fn ready(player: &mut Player, who: &str) -> Result<Option<Arc<LevelMap>>, Bridge
         let age = match id.starts_with("jump ") {
             true if missed.get(id).is_some_and(|&n| n > 1) => MISSED_AGE,
             true => JUMP_SHUT_AGE,
+            false if id.starts_with("loop ") => LOOP_AGE,
             false => SHUT_AGE,
         };
         since.elapsed() < age
@@ -571,7 +588,9 @@ fn floor_under(grid: &Grid, p: Pos) -> Pos {
 #[allow(clippy::too_many_arguments)]
 fn way_to(player: &mut Player, who: &str, map: &LevelMap, from: Pos, to: Pos, off: &[Pos], danger: &[Pos], reach: f64) -> Result<Option<Route>, BridgeError> {
     let usable = usable(player)?;
-    let walked = route_for(&map.grid, from, to, &usable, off, danger, reach);
+    let no_jump = player.travel.chart.no_jumps();
+    let avoid = Avoid { shut: off, no_jump: &no_jump, danger };
+    let walked = route_for(&map.grid, from, to, &usable, avoid, reach);
     if walked.as_ref().is_some_and(|way| way.short <= FALL_SHORT) || !player.bridge.has_status(who, FEATHER_FALL)? {
         return Ok(walked);
     }
@@ -581,7 +600,7 @@ fn way_to(player: &mut Player, who: &str, map: &LevelMap, from: Pos, to: Pos, of
     }
     let mut links = usable;
     links.extend(jumps.into_iter().map(|(high, low)| Link { item: FALL.to_string(), low, high, one_way: false }));
-    Ok(match (walked, route_for(&map.grid, from, to, &links, off, danger, reach)) {
+    Ok(match (walked, route_for(&map.grid, from, to, &links, avoid, reach)) {
         (Some(walked), Some(fallen)) if walked.short <= fallen.short + 1.0 => Some(walked),
         (walked, fallen) => fallen.or(walked),
     })
@@ -646,7 +665,8 @@ pub fn approach(player: &mut Player, who: &str, to: Pos, reach: f64) -> Result<O
     let Some(map) = ready(player, who)? else { return Ok(None) };
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
     let jumps = leap(player, who)?;
-    let Some(found) = route_for(&map.grid, from, to, &player.travel.chart.fixtures.links, &kept_off(player, &map.grid), &[], jumps) else { return Ok(None) };
+    let (shut, no_jump) = (kept_off(player, &map.grid), player.travel.chart.no_jumps());
+    let Some(found) = route_for(&map.grid, from, to, &player.travel.chart.fixtures.links, Avoid { shut: &shut, no_jump: &no_jump, danger: &[] }, jumps) else { return Ok(None) };
     if found.short > OUT_OF_WALKS {
         // (No walk gets to it: an enemy on a ledge, in the air. Walking about below it gets nowhere.)
         return Ok(None);
@@ -668,8 +688,15 @@ pub(crate) fn climb_towards(player: &mut Player, who: &str, to: Pos, reach: f64)
     let Some(map) = ready(player, who)? else { return Ok(None) };
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
     let jumps = leap(player, who)?;
-    let Some(found) = route_for(&map.grid, from, to, &player.travel.chart.fixtures.links, &kept_off(player, &map.grid), &[], jumps) else { return Ok(None) };
+    let (shut, no_jump) = (kept_off(player, &map.grid), player.travel.chart.no_jumps());
+    let Some(found) = route_for(&map.grid, from, to, &player.travel.chart.fixtures.links, Avoid { shut: &shut, no_jump: &no_jump, danger: &[] }, jumps) else { return Ok(None) };
     Ok(next_climb(&found.legs, from, reach))
+}
+
+/// How many of the walk's cells at the head of `legs` the walker at `from` stands on already (each within
+/// [`CELL_REACHED`] of it, on its floor).
+fn stood_on(legs: &[Leg], from: Pos) -> usize {
+    legs.iter().take_while(|leg| matches!(leg, Leg::Walk(p) if flat_distance(*p, from) < CELL_REACHED && (p[1] - from[1]).abs() <= SAME_FLOOR)).count()
 }
 
 /// The first climb of `legs`, walked from `from`, when `reach` metres of walking (and no jump) get to it.
@@ -743,7 +770,12 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
     // (So a jump not yet made: its far end may lie nearest while the walker still stands at the edge.)
     let takeoff = nearest.checked_sub(1).map(|before| end(&way.legs[before]));
     let jumping = matches!(way.legs[nearest], Leg::Jump(_)) && apart(end(&way.legs[nearest]), from) > takeoff.map_or(jumps::LANDED / 2.0, |edge| jumps::made(edge, end(&way.legs[nearest])));
-    let start = if climbing || jumping { nearest } else { (nearest + 1).min(way.legs.len()) };
+    let mut start = if climbing || jumping { nearest } else { (nearest + 1).min(way.legs.len()) };
+    if !climbing && !jumping {
+        // (The cells of the walk the host stands on are done with too: one a step off is no walk the engine starts, and
+        // ordered again and again it kept the host from the door, the ladder or the jump right after it.)
+        start += stood_on(&way.legs[start..], from);
+    }
     let ahead = &way.legs[start..];
     let Some(first) = ahead.first() else {
         log_info!(LOG, "{name}: the map's way ends here, {:.0} m from {target}", way.short);
@@ -866,8 +898,29 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
         // (Already on its way there: nothing new to order.)
         return Ok(Some(true));
     }
+    // (The same walk ordered from the same spot again and again moves nobody: the engine has no path to it, or the walker
+    // is as near as it gets. The spot is kept off and the way found again, where it was waited on for half a minute.)
+    let saving = player.saved_at.is_some_and(|t| t.elapsed() < SAVING);
+    let (times, since) = match player.travel.chart.repeat {
+        Some((was, at, times, since)) if flat_distance(was, spot) < SAME_ORDER && flat_distance(at, from) < SAME_ORDER && !saving => (times + 1, since),
+        _ => (1, Instant::now()),
+    };
+    player.travel.chart.repeat = Some((spot, from, times, since));
+    if times > REPEATS && since.elapsed() >= REPEAT_FOR.div_f64(player.speed.max(1.0)).max(LEAST_REPEAT) {
+        log_info!(
+            LOG,
+            "{name}: the walk to [{:.1}, {:.1}, {:.1}] was ordered {times} times from where {who} stands, and it did not go: no way is walked across there for a while",
+            spot[0],
+            spot[1],
+            spot[2]
+        );
+        player.travel.chart.repeat = None;
+        player.travel.chart.keep_off(spot);
+        return Ok(Some(false));
+    }
     player.travel.say(format!("{name}: walking towards {target} by the map ({:.0} m to go)", flat_distance(from, to)));
     log_debug!(LOG, "{name}: from [{:.2}, {:.2}, {:.2}] to [{:.2}, {:.2}, {:.2}]", from[0], from[1], from[2], spot[0], spot[1], spot[2]);
+    player.travel.chart.ordered_to(spot);
     if !super::travel::walk_to(player, who, spot, "bg3bot_walk")? {
         // (Barred: this way is not walked.)
         return Ok(Some(false));
@@ -895,6 +948,45 @@ mod tests {
         let top = other_end(&grid, [2.25, 30.2, 2.25]).unwrap();
         assert_eq!(top[1], 12.0, "from the top: the floor below");
         assert_eq!(other_end(&Grid::of(vec![(0, 0, 5.0)]), [0.25, 5.0, 0.25]), None, "one floor: no ladder's end");
+    }
+
+    #[test]
+    fn the_cells_a_walker_stands_on_are_done_with_so_the_door_after_them_is_next() {
+        // The last cell of the walk is a door's own, half a metre off: the door is what is taken, not a step to it.
+        let legs = [Leg::Walk([0.4, 0.0, 0.0]), Leg::Walk([0.9, 0.1, 0.0]), Leg::Walk([3.0, 0.0, 0.0]), Leg::Use("door".into(), [3.0, -20.0, 0.0])];
+        assert_eq!(stood_on(&legs, [0.0, 0.0, 0.0]), 2, "the two within a metre");
+        assert_eq!(stood_on(&legs[2..], [2.9, 0.0, 0.0]), 1);
+        assert!(matches!(legs[2 + stood_on(&legs[2..], [2.9, 0.0, 0.0])], Leg::Use(..)), "and the door is next");
+        assert_eq!(stood_on(&legs, [0.0, 4.0, 0.0]), 0, "nor those on another floor");
+        assert_eq!(stood_on(&[Leg::Jump([0.2, 0.0, 0.0])], [0.0, 0.0, 0.0]), 0, "a jump is made, not stood on");
+    }
+
+    #[test]
+    fn jumps_that_did_not_land_close_the_wall_they_were_along() {
+        let mut chart = Chart::default();
+        chart.missed_jump(&[[33.0, -1.0, -738.0], [31.0, -1.0, -738.0]]);
+        assert_eq!(chart.missed_jumps.len(), 1, "the two ends of a short jump are one place");
+        assert_eq!(chart.missed_jumps[0].2, 1, "and one miss");
+        assert!(chart.failing_jumps().is_empty(), "one miss is not kept across runs");
+        chart.missed_jump(&[[33.5, -1.0, -741.0]]);
+        chart.missed_jump(&[[10.0, -1.0, -738.0]]);
+        assert_eq!(chart.missed_jumps.len(), 2, "two spots about one another are one");
+        assert_eq!(chart.missed_jumps[0].2, 2);
+        assert_eq!(chart.failing_jumps(), vec![[33.0, -1.0, -738.0]], "the one that failed twice is kept");
+        let mut again = Chart::default();
+        again.restore_jumps(&chart.failing_jumps());
+        assert_eq!(again.no_jumps(), vec![[33.0, -1.0, -738.0]], "and no jump is planned about it after a restart");
+        assert_eq!(chart.no_jumps().len(), 2);
+        assert_eq!(chart.lately_ordered([0.0; 3], 5.0, Duration::from_secs(5)), Vec::<Pos>::new());
+        chart.ordered_to([1.0, 0.0, 1.0]);
+        chart.ordered_to([40.0, 0.0, 1.0]);
+        assert_eq!(chart.lately_ordered([0.0; 3], 5.0, Duration::from_secs(5)), vec![[1.0, 0.0, 1.0]], "the ones near, of late");
+        for i in 0..40 {
+            chart.ordered_to([f64::from(i), 0.0, 0.0]);
+        }
+        assert_eq!(chart.orders.len(), ORDERS_KEPT);
+        chart.keep_off([5.0, 0.0, 5.0]);
+        assert!(chart.shut.keys().any(|id| id.starts_with("loop ")), "kept off for a while");
     }
 
     #[test]

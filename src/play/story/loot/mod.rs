@@ -15,6 +15,7 @@
 //! a hunt is what it is at (a party with nothing to eat rests by halves, and loses the fights after).
 
 pub(crate) mod books;
+pub(crate) mod lock;
 mod loose;
 
 use std::time::{Duration, Instant};
@@ -151,6 +152,12 @@ pub struct Loot {
     belongings_left: Option<Instant>,
     /// the loose things lying about picked up, and those yet to
     loose: loose::Loose,
+    /// the containers that stood locked when the level's were looked at
+    locked: Vec<String>,
+    /// the locks being picked
+    locks: lock::Locks,
+    /// the locked containers left for a while (somebody could see them picked), and when
+    deferred: Vec<(String, Instant)>,
     /// the books read
     pub(crate) books: books::Books,
     /// the choices already clicked in the reward window open
@@ -215,7 +222,8 @@ pub fn gold(player: &Player, host: &str) -> Result<i64, BridgeError> {
     Ok(player.bridge.query("PartyGetGold", &[json!(host), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).unwrap_or(0))
 }
 
-/// The level's containers worth a walk, asked of the game once a level: nobody's, unlocked, with something in them.
+/// The level's containers worth a walk, asked of the game once a level: nobody's, with something in them (those that
+/// stand locked are noted in `Loot::locked`).
 fn caches(player: &mut Player) -> Result<Vec<Cache>, BridgeError> {
     let (level, mut names) = super::chart::objects_named(player, &CACHES);
     names.retain(|n| !NOT_CACHES.iter().any(|w| n.contains(w)));
@@ -225,6 +233,7 @@ fn caches(player: &mut Player) -> Result<Vec<Cache>, BridgeError> {
         }
     }
     let mut found = Vec::new();
+    let mut locked = Vec::new();
     for chunk in names.chunks(40) {
         let mut asks = Vec::new();
         for n in chunk {
@@ -238,16 +247,21 @@ fn caches(player: &mut Player) -> Result<Vec<Cache>, BridgeError> {
             let arg = |k: usize, at: usize| answers.get(4 * i + k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}")));
             let full = arg(0, 1).and_then(Value::as_i64) == Some(0);
             let free = arg(1, 1).and_then(Value::as_str).is_none_or(|o| o.is_empty() || o.starts_with("NULL_"));
-            let unlocked = arg(2, 1).and_then(Value::as_i64) != Some(1);
+            let shut = arg(2, 1).and_then(Value::as_i64) == Some(1);
             let at = (1..4).map(|k| arg(3, k).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>();
-            if let (true, true, true, Some(at)) = (full, free, unlocked, at) {
+            if let (true, true, Some(at)) = (full, free, at) {
                 found.push((n.clone(), [at[0], at[1], at[2]]));
+                // (A locked one is picked, where nobody could see it done: see `lock`.)
+                if shut {
+                    locked.push(n.clone());
+                }
             }
         }
     }
     if !level.is_empty() {
-        log_info!(LOG, "{level}: {} containers worth a walk (nobody's, unlocked, not empty)", found.len());
+        log_info!(LOG, "{level}: {} containers worth a walk (nobody's, not empty; {} of them locked)", found.len(), locked.len());
         player.story.loot.caches = Some((level, found.clone()));
+        player.story.loot.locked = locked;
     }
     Ok(found)
 }
@@ -321,6 +335,10 @@ fn take_all(player: &mut Player, host: &str, what: &str, body: bool) -> Result<T
 /// itself; one that stays open with nothing more to take is closed). The step, or None when no such window is up.
 pub fn window(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result<Option<Step>, BridgeError> {
     let Some(shown) = screen.widget(WINDOW.0) else { return Ok(None) };
+    // (What it holds is on show before it is taken: a player looks at it.)
+    if !player.seen(WINDOW.0) {
+        return Ok(Some(Step::Waited("a container's window is on show".into())));
+    }
     let button = |name: &str| shown.named(name).filter(|b| b.enabled != Some(false));
     if player.story.loot.took.is_none_or(|t| t.elapsed() > OPEN_TIME) {
         if let Some(take) = button(WINDOW.1) {
@@ -348,6 +366,9 @@ pub fn reward(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result
     };
     if shown.named("CloseButton").is_some_and(|b| b.is_button()) {
         return Ok(None);
+    }
+    if !player.seen(REWARD) {
+        return Ok(Some(Step::Waited("a reward is on show".into())));
     }
     if player.story.loot.choosing.is_some_and(|t| t.elapsed() < CHOICE_TIME) {
         return Ok(Some(Step::Waited("a reward is being chosen".into())));
@@ -473,10 +494,18 @@ fn near_enough(player: &mut Player, host: &str, thing: &str) -> Result<bool, Bri
 fn nearest_cache(player: &mut Player, host: &str, reach: f64) -> Result<Option<Cache>, BridgeError> {
     let Some(here) = player.bridge.position(host)? else { return Ok(None) };
     let all = caches(player)?;
+    player.story.loot.deferred.retain(|(_, since)| since.elapsed() < lock::DEFER);
+    // (A locked one is walked to only by a host that holds the tools to pick it, and where nobody was seen by it.)
+    let picks = lock::equipped(player, host)?;
+    let loot = &player.story.loot;
     Ok(all
         .into_iter()
         .filter(|(n, at)| {
-            !player.story.loot.emptied.contains(n) && (at[1] - here[1]).abs() <= if reach > IN_PASSING { SAME_FLOORS } else { SAME_FLOOR } && crate::bridge::osi::flat_distance(*at, here) <= reach
+            !loot.emptied.contains(n)
+                && (picks || !loot.locked.contains(n))
+                && !loot.deferred.iter().any(|(d, _)| d == n)
+                && (at[1] - here[1]).abs() <= if reach > IN_PASSING { SAME_FLOORS } else { SAME_FLOOR }
+                && crate::bridge::osi::flat_distance(*at, here) <= reach
         })
         .min_by(|a, b| crate::bridge::osi::flat_distance(a.1, here).total_cmp(&crate::bridge::osi::flat_distance(b.1, here))))
 }
@@ -502,7 +531,28 @@ fn forage(player: &mut Player, host: &str, reach: f64) -> Result<Option<Step>, B
         player.story.loot.emptied.push(cache);
         return Ok(None);
     }
+    let locked = player.story.loot.locked.contains(&cache) && player.bridge.is("IsLocked", &cache)?;
+    if locked && player.story.loot.foraging.as_ref().is_none_or(|(c, _)| *c != cache) {
+        // (Not walked to for a lock that somebody could see picked, or that is somebody's: asked again in a while.)
+        if let Some(why) = lock::forbidden(player, &cache)? {
+            log_info!(LOG, "leaving {cache} ({d:.0} m off), locked: {why}");
+            player.story.loot.deferred.push((cache, Instant::now()));
+            return Ok(None);
+        }
+    }
     if d <= OPEN_REACH {
+        if locked {
+            match lock::pick(player, host, &cache)? {
+                lock::Picked::Underway => return Ok(Some(Step::Acted("picking a lock".into()))),
+                lock::Picked::No(why) => {
+                    log_info!(LOG, "leaving {cache}: its lock stays shut ({why})");
+                    player.story.loot.emptied.push(cache);
+                    player.story.loot.foraging = None;
+                    return Ok(Some(Step::Acted("left a locked container".into())));
+                }
+                lock::Picked::Open => {}
+            }
+        }
         match take_all(player, host, &cache, false)? {
             Taking::Underway => return Ok(Some(Step::Acted("opening a container".into()))),
             Taking::Done => log_info!(LOG, "emptied {cache} (the party has {} gold)", gold(player, host)?),

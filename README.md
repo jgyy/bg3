@@ -201,12 +201,16 @@ a body or a container is opened by the host standing by it and emptied with its 
 no window is nothing a player opens, and is left); the dead of earlier fights still lying about with something on
 them are found and looted the same way. Weapons and armour change hands with the party's panel open (the Tab
 view of everyone's equipment and packs), closed again a moment after the last change. A level earned is taken by
-the button on the member's portrait and the level-up screen's Accept (a fighter's manoeuvres ticked there), after
-the screen's opening has run (a click during it freezes it); a screen that asks for more (spells to pick,
+the button on the member's portrait and the level-up screen's Accept (a fighter's manoeuvres ticked there), once the
+screen's opening show is over (its panel gone from the tree and its texts standing still; a key pressed a few seconds in
+tries to skip it, and a click during the show freezes it, so a screen acted on early that came to nothing makes the bot
+wait the show out in full from then on); a screen that asks for more (spells to pick,
 a feat) is closed, written down in the state folder (`screens/`) and its level left for later: never taken with
 the story's own call, which takes a level with nothing chosen (a wizard reached level 4 so with the six spells it
 began with). A jailed party's belongings are fetched from the prison's chest before
-anything else.
+anything else. No window is answered, acted in or closed before it has been up for a moment (`play::SHOW_FOR`, 1.5 s:
+a book, a reward, a notice, a container's window, the party's panel, a trader's), so that what it shows is seen as a
+player sees it; the map and the level-up screen have their own waits.
 
 **One company.** The six origin companions are never struck by the bot, whatever the game makes of them for a
 moment, and no answer that sets them against each other is ever given ("Side with ..."). Where a failed roll leaves
@@ -224,7 +228,9 @@ goblins' temple to its worg pens) are used as a player uses them. A ladder is us
 climber is on it the game takes it straight back, so a climb ordered is left to end (the bridge clears the climber's
 queued orders as the climb begins, `bridge/climbs.rs`: the engine goes on with a story's use of a ladder for ever
 otherwise), and a walker that has taken one ladder three times in a few minutes leaves what it was after. A jump that
-did not happen keeps its spots off the way for a minute.
+did not happen keeps its spots off the way for a minute, and no jump is planned from or to within six metres of it for
+three minutes (half an hour where two did not land: a wall, a rail or a door the map took for a gap is not tried again spot by
+spot along its length).
 
 **The party follows by itself**, as a player's does: the engine walks the companions after the host and makes them
 jump where the host jumped, for as long as they are linked to the host's group. An order of the bot's own to a
@@ -232,13 +238,42 @@ companion (a fight's) unlinks it, so out of a fight the bot links everyone near 
 way whoever was left far behind.
 
 **Nothing is walked through**: told to walk where it has no way, the engine moves the walker to the far side at
-once. So no walk, jump or use is ordered across a closed door's leaf (read from its place and turn), the way goes
-round or opens it as a player would (a door the story slid away, into the floor or a wall, counts as open though
+once. So no walk, jump or use is ordered across a closed door's leaf (read from its place and turn; the doors are those of
+the level's files and every door or gate the story's scripts name that stands on the level: the crèche's main gate is in
+no level file), the way goes round or opens it as a player would (a door the story slid away, into the floor or a wall, counts as open though
 nothing says so), and a stretch the engine is ever seen to move a walker across, to where it was ordered, is kept for
 good and never ordered across again (`memory.json`: `walls`).
 
+**Locks.** A locked door on the way, and a locked chest that is nobody's with something in it, is picked: the host,
+when it holds the party's thieves' tools (`OBJ_Kit_ThievesTools`), rolls Sleight of Hand against the act's medium
+difficulty (the game's own dice, asked of the story with `RequestPassiveRoll` as its scripts ask for a skill check; the
+answer comes as `RollResult`), and the lock is opened (`Unlock`) on a success, tried again a moment later on a failure
+(six tries). The game's own picking is a click that no story call makes: `Use` on a locked thing only tells the story it
+was used locked (`GLO_UsedLockedItem`). Only where no crime could be: the game's `Lockpicking` crime is seen from 20 m
+and heard from 6, so nothing is picked with anybody alive who is not of the party within 26 m, nor what is somebody's
+(`story::loot::lock`; such a container is left for three minutes, then asked about again).
+
+**Not going in circles.** A walk is ordered a hop at a time, and each way the map finds is followed cell by cell, so
+three loops had to be caught that each lasted a minute or more before: the cell of the way right before a door's use or
+a jump's take-off, a step off, is no walk the engine starts (it is stood on: the next leg is taken), the same walk
+ordered six times from the same spot is one nobody carries out (the spot is kept off and the way found again), and a
+walker about one spot for nine seconds of walking, whatever it does there (to and fro between two cells of a ramp it
+stands above on a bit of scenery), has its walk dropped and the spots it was sent to kept off for three minutes
+(`travel::Travel::hemmed`, `chart::Chart::keep_off`). The explorer asks the map's way about the nearest tile
+before walking to it (a tile the walk costs reach and the way does not, as the doors, locks and jumps stand now, was walked
+towards for minutes: a third of an hour's exploring in the run before), leaves one at once where the way ends more than ten
+metres short of it, and leaves for good a tile no walk got to twice (`memory.json`: `failed`, kept across runs and passes).
+Where no walk leads on it tries every waypoint of the region in turn, so that no part of a map is left unvisited.
+
 **The camera goes with whoever walks**: the game's follows whoever is selected, so a companion walking while the
 selected one stands is selected for as long as it walks, and the host again once nobody does (`bridge/camera.rs`).
+
+**How fast the bot thinks.** Each question to the game waits for the story's next tick (the bridge asks for one every
+10 ms of game time, so a request costs 20-40 ms), whatever the number of questions in the request; so a step asks as
+little as it can, in as few requests as it can (what a step asked the last time is asked ahead in one request, a
+fight's stretches all at once, the party's spread in one), and the loop pauses 30 ms between steps. A fight runs at the
+speed asked for while the others take their turns, and while the party's own blows and spells play out, where nobody
+of it walks.
 
 **The host** (`host/`): starts the game on the integrated GPU (the NVIDIA GPU stays asleep), with a frame-rate
 counter in its top left corner (MangoHud's, where installed; `--no-fps-counter` leaves it out), only ever one copy,

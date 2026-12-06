@@ -47,6 +47,10 @@ pub struct LevelMap {
     pub grid: grid::Grid,
     /// its objects
     pub objects: Vec<objects::Object>,
+    /// the doors and gates the story names, of any level (see [`objects::story_doors`])
+    pub story_doors: Vec<String>,
+    /// where its triggers stand, by GUID (the spots a door that leads elsewhere sets its user down at, many of them)
+    pub spots: HashMap<String, crate::bridge::osi::Pos>,
 }
 
 /// Reads the map of `level` from the packages of the game in `game_dir`.
@@ -57,7 +61,15 @@ pub fn load(game_dir: &Path, level: &str) -> Result<LevelMap, MapError> {
     let mut ground: Option<((u8, usize), &pak::Pak, &pak::Entry)> = None;
     let mut items: Vec<objects::Object> = Vec::new();
     let mut deadly: Vec<zones::Zone> = Vec::new();
+    let mut story_doors = std::collections::BTreeSet::new();
+    let mut spots: HashMap<String, crate::bridge::osi::Pos> = HashMap::new();
     for pak in &paks {
+        for entry in pak.entries.iter().filter(|e| e.name.contains("/Story/RawFiles/Goals/") && e.name.ends_with(".txt")) {
+            match pak.read(entry) {
+                Ok(bytes) => story_doors.extend(objects::story_doors(&String::from_utf8_lossy(&bytes))),
+                Err(e) => log_warning!(LOG, "the story script {}: {e}", entry.name),
+            }
+        }
         for (rank, name) in MODS.iter().rev().enumerate() {
             if let Some(entry) = pak.find(&format!("Mods/{name}/Levels/{level}/Ai/aigrid.data")) {
                 if ground.as_ref().is_none_or(|(best, _, _)| (pak.priority, rank) > *best) {
@@ -74,8 +86,17 @@ pub fn load(game_dir: &Path, level: &str) -> Result<LevelMap, MapError> {
             }
             // The deadly spaces: every mod's and every package's.
             if let Some(entry) = pak.find(&format!("Mods/{name}/Levels/{level}/Triggers/_merged.lsf")) {
-                match pak.read(entry).map_err(|e| e.to_string()).and_then(|bytes| zones::parse(&bytes)) {
-                    Ok(found) => deadly.extend(found),
+                match pak.read(entry).map_err(|e| e.to_string()) {
+                    Ok(bytes) => {
+                        match zones::parse(&bytes) {
+                            Ok(found) => deadly.extend(found),
+                            Err(e) => log_warning!(LOG, "the triggers of {level} in {}: {e}", entry.name),
+                        }
+                        match zones::spots(&bytes) {
+                            Ok(found) => spots.extend(found),
+                            Err(e) => log_warning!(LOG, "the trigger spots of {level} in {}: {e}", entry.name),
+                        }
+                    }
                     Err(e) => log_warning!(LOG, "the triggers of {level} in {}: {e}", entry.name),
                 }
             }
@@ -91,7 +112,7 @@ pub fn load(game_dir: &Path, level: &str) -> Result<LevelMap, MapError> {
     }
     items.sort_by(|a, b| a.guid.cmp(&b.guid));
     items.dedup_by(|a, b| a.guid == b.guid);
-    Ok(LevelMap { grid, objects: items })
+    Ok(LevelMap { grid, objects: items, story_doors: story_doors.into_iter().collect(), spots })
 }
 
 /// The maps read so far, by level: each is read once, when the party first walks the level.
@@ -111,7 +132,7 @@ impl Maps {
         }
         let map = self.game_dir.as_ref().and_then(|dir| match load(dir, level) {
             Ok(map) => {
-                log_info!(LOG, "the map of {level}: {} m2 of ground to walk on, {} objects", map.grid.len() / 4, map.objects.len());
+                log_info!(LOG, "the map of {level}: {} m2 of ground to walk on, {} objects, {} doors named by the story", map.grid.len() / 4, map.objects.len(), map.story_doors.len());
                 Some(Arc::new(map))
             }
             Err(e) => {

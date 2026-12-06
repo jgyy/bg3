@@ -85,8 +85,9 @@ static STORIES: AtomicU64 = AtomicU64::new(0);
 
 /// The name of the bridge's timer.
 pub const TICK_TIMER: &str = "bg3bot_tick";
-/// How often the tick timer fires, in milliseconds of game time.
-const TICK_MS: i32 = 50;
+/// How often the tick timer fires, in milliseconds of game time (a request waits for the next tick: at 50 ms it waited
+/// some 60 ms, which a step of dozens of requests felt as seconds; the story's own tick is finer than this).
+const TICK_MS: i32 = 10;
 
 thread_local! {
     /// Set while this thread runs the bot's jobs (so that events they cause do not run jobs again).

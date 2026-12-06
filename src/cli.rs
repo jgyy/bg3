@@ -266,7 +266,7 @@ pub fn main(args: Vec<String>) -> i32 {
             install_handlers();
             let _awake = awake::KeepAwake::start();
             let new_game = run.new_game || supervisor::new_game_asked(&state_dir);
-            let opts = supervisor::Options { launcher: run.launcher(cli.port, state_dir), no_launch: run.no_launch, max_steps: run.steps, pace: Duration::from_millis(100), new_game };
+            let opts = supervisor::Options { launcher: run.launcher(cli.port, state_dir), no_launch: run.no_launch, max_steps: run.steps, pace: Duration::from_millis(30), new_game };
             match Supervisor::new(opts).run() {
                 Ok(Step::Finished) => {
                     println!("The playthrough is complete: the credits rolled.");

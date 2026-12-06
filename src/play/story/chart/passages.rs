@@ -1,12 +1,13 @@
 //! The doors, hatches and holes that lead elsewhere: where each sets its user down (the level's files tell), which can
 //! be used now (not the locked, not those too small for anybody, not those found to lead nowhere).
 
+use std::collections::HashMap;
 use std::time::Instant;
 
 use serde_json::{json, Value};
 
 use super::LOCKS_AGE;
-use crate::bridge::osi::flat_distance;
+use crate::bridge::osi::{flat_distance, guid, Pos};
 use crate::bridge::BridgeError;
 use crate::map::route::Link;
 use crate::play::Player;
@@ -17,17 +18,20 @@ const TOO_SMALL: [&str; 2] = ["SmallHole", "TinyHole"];
 const STILL_THERE: f64 = 4.0;
 
 /// The links of the doors that lead elsewhere (`leading`: each one and where it sets its user down), where both
-/// ends stand now.
-pub(super) fn passages(player: &Player, leading: &[(String, String)]) -> Result<Vec<Link>, BridgeError> {
+/// ends stand now (where the game does not say, a trigger's spot is the level's file's: `spots`).
+pub(super) fn passages(player: &Player, leading: &[(String, String)], spots: &HashMap<String, Pos>) -> Result<Vec<Link>, BridgeError> {
     let mut out = Vec::new();
     let leading: Vec<&(String, String)> = leading.iter().filter(|(door, _)| !TOO_SMALL.iter().any(|w| door.contains(w))).collect();
     for chunk in leading.chunks(40) {
         let asks: Vec<Value> = chunk.iter().flat_map(|(door, to)| [door, to].map(|id| json!({ "query": "GetPosition", "args": [id, null, null, null] }))).collect();
         let answers = player.bridge.batch(&asks)?;
-        let spot = |k: usize| (1..4).map(|i| answers.get(k).and_then(|a| a.pointer(&format!("/args/{i}"))).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>();
-        for (i, (door, _)) in chunk.iter().enumerate() {
-            if let (Some(at), Some(to)) = (spot(2 * i), spot(2 * i + 1)) {
-                out.push(Link { item: door.clone(), low: [at[0], at[1], at[2]], high: [to[0], to[1], to[2]], one_way: true });
+        let spot = |k: usize| {
+            let said = answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) != Some(false));
+            (1..4).map(|i| said.and_then(|a| a.pointer(&format!("/args/{i}"))).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>().map(|v| [v[0], v[1], v[2]])
+        };
+        for (i, (door, to)) in chunk.iter().enumerate() {
+            if let (Some(at), Some(to)) = (spot(2 * i), spot(2 * i + 1).or_else(|| spots.get(guid(to)).copied())) {
+                out.push(Link { item: door.clone(), low: at, high: to, one_way: true });
             }
         }
     }

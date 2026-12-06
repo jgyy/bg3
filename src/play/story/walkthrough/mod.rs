@@ -157,6 +157,9 @@ pub struct Objective {
     /// whether the map is never taken while it is pursued (what it is after is lost once the party leaves: a
     /// burning inn)
     pub stays: bool,
+    /// whether it is done for good once it is done, though it holds only in another level than its own (a journey to
+    /// another land: not taken up again when the party comes back)
+    pub once: bool,
     /// whether it is only a way out of a part of the level, taken up no more once a later step has been under way
     /// (exploring back that way would otherwise march the party out again and again)
     pub passage: bool,
@@ -190,6 +193,7 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
         guided: false,
         optional: false,
         stays: false,
+        once: false,
         passage: false,
         ground: Ground::Anywhere,
     }
@@ -224,6 +228,8 @@ pub const ISOBEL: &str = "S_GLO_Isobel_263bfbfc-6160-46f4-a9e1-1089cdb5c211";
 pub const JAHEIRA: &str = "S_Player_Jaheira_91b6b200-7d00-4d62-8dc9-99e8339dfa1a";
 /// The druid Halsin: a companion from the second act on.
 pub const HALSIN: &str = "S_GLO_Halsin_7628bc0e-52b8-42a7-856a-13a6fd413323";
+/// Minthara, the drow commander of the goblins (knocked out in the first act, not killed).
+pub const MINTHARA: &str = "S_GOB_DrowCommander_25721313-0c15-4935-8176-9f134385451b";
 /// The courier's dog, Scratch: a pet of the camp.
 pub const SCRATCH: &str = "S_FOR_Courier_Dog_3059f69c-068d-4e28-8491-55953c027901";
 /// The owlbear's cub: a pet of the camp.

@@ -106,7 +106,7 @@ pub struct Waypoints {
 const STUCK_TRIES: usize = 2;
 
 /// Travels towards `target`, stuck walking there, to a waypoint the map shows a walk from comes near it (none tried
-/// already, at most [`STUCK_TRIES`] for a target; a level without a map: any); whether a travel is started.
+/// already, at most `STUCK_TRIES` for a target; a level without a map: any); whether a travel is started.
 pub fn start_towards(player: &mut Player, host: &str, target: &str) -> Result<bool, BridgeError> {
     let (Some(from), Some(to)) = (player.bridge.position(host)?, player.bridge.position(target)?) else { return Ok(false) };
     if super::chart::short_of(player, host, from, to)?.is_none() {
@@ -134,7 +134,7 @@ pub fn start_towards(player: &mut Player, host: &str, target: &str) -> Result<bo
 /// map, a second or so when no walk does).
 const ASKED: usize = 4;
 
-/// A waypoint found from which a walk ends within `within` metres of `to`, if there is one (of the nearest [`ASKED`]).
+/// A waypoint found from which a walk ends within `within` metres of `to`, if there is one (of the nearest `ASKED`).
 pub fn leading_to(player: &mut Player, host: &str, to: Pos, within: f64) -> Result<Option<String>, BridgeError> {
     let mut places: Vec<(String, Pos)> = player.story.waypoints.places.clone().into_iter().collect();
     places.sort_by(|a, b| flat_distance(a.1, to).total_cmp(&flat_distance(b.1, to)));
@@ -181,6 +181,10 @@ pub fn worth_it(now: f64, then: f64) -> bool {
 /// travelling to try the next waypoint, went to and fro for nothing).
 pub fn reach(player: &mut Player, host: &str, target: &str, side: bool) -> Result<Reach, BridgeError> {
     let (Some(from), Some(to)) = (player.bridge.position(host)?, player.bridge.position(target)?) else { return Ok(Reach::Walk) };
+    // (A side matter whose target stands in another land (a companion left behind in the last one) is not walked to.)
+    if side && matches!((player.bridge.region(host)?, player.bridge.region(target)?), (Some(here), Some(there)) if here != there) {
+        return Ok(Reach::Nowhere);
+    }
     let here = super::chart::walk_length(player, host, from, to)?;
     if here.is_some_and(|walk| walk <= LONG_WALK) {
         return Ok(Reach::Walk);
@@ -209,6 +213,14 @@ impl Waypoints {
 /// Starts a fast travel towards `target` (stuck walking there); whether one is to be tried (an untried waypoint may
 /// be left: the map tells).
 pub fn start(player: &mut Player, target: &str) -> bool {
+    start_few(player, target, MOST_TRIES)
+}
+
+/// How many waypoints are tried at most for a target when the map cannot say which one helps.
+const MOST_TRIES: usize = 6;
+
+/// [`start`], with at most `most` waypoints tried for the target.
+pub fn start_few(player: &mut Player, target: &str, most: usize) -> bool {
     if let Some(at) = player.story.waypoints.nowhere {
         let here = player.story.host.as_deref().and_then(|host| player.bridge.position(host).ok().flatten());
         if here.is_none_or(|here| flat_distance(here, at) < NOWHERE_NEAR) {
@@ -221,7 +233,7 @@ pub fn start(player: &mut Player, target: &str) -> bool {
         w.target = target.to_string();
         w.tried.clear();
     }
-    if w.stage != Stage::Idle || w.tried.len() >= 6 || w.refused.is_some_and(|t| t.elapsed() < RETRY) {
+    if w.stage != Stage::Idle || w.tried.len() >= most || w.refused.is_some_and(|t| t.elapsed() < RETRY) {
         return false;
     }
     log_info!(LOG, "the walk to {target} is stuck: fast travel to another waypoint of the region");

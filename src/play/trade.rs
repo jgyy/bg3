@@ -288,6 +288,10 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         });
     };
     let button = |name: &str| window.walk().into_iter().find(|n| n.name == name && n.is_button());
+    // (The wares are on show before anything is picked among them.)
+    if !player.seen("Trade") {
+        return Ok(Some(Step::Waited("the trade's window is on show".into())));
+    }
     let Some(trader) = player.trade.with.filter(|_| !matches!(stage, Stage::Idle | Stage::Going(_))) else {
         click(player, button("TradeCloseBtn"))?;
         return Ok(Some(Step::Acted("closing a trade the bot did not ask for".into())));

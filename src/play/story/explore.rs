@@ -25,9 +25,21 @@ const SEEN_HEIGHT: f64 = 6.0;
 /// How long a walk may get no nearer its tile before the tile is left for this pass (a way round goes the wrong way
 /// for a while).
 const PATIENCE: Duration = Duration::from_secs(60);
+/// How many waypoints are tried when no walk leads on and none is known to (every waypoint of the region, the places
+/// the walks from the others do not come to being among them).
+const EXPLORE_TRIES: usize = 12;
 /// How long the walk to one tile may take in all (ways that flip to and fro get no nearer for good, yet now and
 /// then).
 const TILE_TIME: Duration = Duration::from_secs(180);
+/// How far short of a tile the map's way may end for the tile to be walked to still (the walk's last steps are felt out;
+/// a way that ends farther short gets nowhere near it: walking it to its end is time lost).
+const TILE_SHORT: f64 = 10.0;
+/// How many times no walk gets the party to a tile before the tile is left for good (across passes and runs: the same
+/// tile walked to again and again, as the ground that is left was looked for afresh each pass, cost a third of the time
+/// the explorer had).
+const FAILED_TIMES: u32 = 2;
+/// How many tiles are tried in one look for the next, each asked whether the map's way gets to it.
+const CANDIDATES: usize = 8;
 /// How near enemies too strong for the party a tile is left for now.
 const CLEAR: f64 = 30.0;
 /// How near where the party fell (a fight a whole hall joined) a tile is left until it is stronger.
@@ -58,6 +70,9 @@ pub struct Explorer {
     pub seen: BTreeMap<String, BTreeSet<[i32; 3]>>,
     /// the tiles no walk led to in this pass, and the objective of the pass
     unreached: (String, BTreeSet<[i32; 3]>),
+    /// how many times no walk led to each tile, by level (kept across runs: a tile that was left [`FAILED_TIMES`] times is
+    /// no tile to walk to again)
+    failed: BTreeMap<String, BTreeMap<[i32; 3], u32>>,
     /// the tile walked to now, the nearest the walk got to it, and when it got that near
     going: Option<(Tile, f64, Instant)>,
     /// how long the walk to it has taken (interruptions aside)
@@ -81,6 +96,24 @@ pub struct Explorer {
 impl Explorer {
     /// Forgets the walk under way (a game loaded).
     pub fn loaded(&mut self) {
+        self.going = None;
+    }
+
+    /// Takes up what was kept of the tiles no walk led to.
+    pub fn restore(&mut self, kept: &BTreeMap<String, Vec<([i32; 3], u32)>>) {
+        self.failed = kept.iter().map(|(level, tiles)| (level.clone(), tiles.iter().copied().collect())).collect();
+    }
+
+    /// The tiles no walk led to, as they are kept.
+    pub fn failures(&self) -> BTreeMap<String, Vec<([i32; 3], u32)>> {
+        self.failed.iter().map(|(level, tiles)| (level.clone(), tiles.iter().map(|(k, n)| (*k, *n)).collect())).collect()
+    }
+
+    /// Leaves the tile `key` of `level` for this pass, and notes that no walk got to it (left [`FAILED_TIMES`] times, it is
+    /// left for good).
+    fn leave(&mut self, level: &str, key: [i32; 3]) {
+        self.unreached.1.insert(key);
+        *self.failed.entry(level.to_string()).or_default().entry(key).or_default() += 1;
         self.going = None;
     }
 
@@ -131,8 +164,18 @@ impl Explorer {
     fn unseen(&self, level: &str, dangers: &[Pos], shunned: &[Pos]) -> Vec<Tile> {
         let Some((_, all)) = self.tiles.as_ref().filter(|(of, _)| of == level) else { return Vec::new() };
         let seen = self.seen.get(level);
+        let failed = self.failed.get(level);
         let near = |spots: &[Pos], t: &Tile, reach: f64| spots.iter().any(|d| flat_distance(*d, t.spot) < reach);
-        all.iter().filter(|t| !seen.is_some_and(|s| s.contains(&t.key)) && !self.unreached.1.contains(&t.key) && !near(dangers, t, CLEAR) && !near(shunned, t, FALL_CLEAR)).copied().collect()
+        all.iter()
+            .filter(|t| {
+                !seen.is_some_and(|s| s.contains(&t.key))
+                    && !self.unreached.1.contains(&t.key)
+                    && !failed.is_some_and(|f| f.get(&t.key).is_some_and(|n| *n >= FAILED_TIMES))
+                    && !near(dangers, t, CLEAR)
+                    && !near(shunned, t, FALL_CLEAR)
+            })
+            .copied()
+            .collect()
     }
 }
 
@@ -170,7 +213,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
                 player.story.explore.anchor = None;
                 player.story.explore.stuck += 1;
                 if let Some((tile, _, _)) = player.story.explore.going.take() {
-                    player.story.explore.unreached.1.insert(tile.key);
+                    player.story.explore.leave(&level, tile.key);
                 }
                 log_info!(LOG, "{name}: stuck about [{:.0}, {:.0}, {:.0}] for a minute", from[0], from[1], from[2]);
                 if super::waypoint::start(player, &format!("unstick {}", player.story.explore.stuck)) {
@@ -210,8 +253,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             player.story.explore.going = Some((tile, d, Instant::now()));
         } else if since.elapsed() > PATIENCE || player.story.explore.taken >= TILE_TIME {
             log_info!(LOG, "{name}: no nearer the ground at {:?}: left for now", tile.spot);
-            player.story.explore.unreached.1.insert(tile.key);
-            player.story.explore.going = None;
+            player.story.explore.leave(&level, tile.key);
         }
     }
     if player.story.explore.going.is_none() {
@@ -226,13 +268,41 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             return Ok(None);
         }
         let spots: Vec<Pos> = open.iter().map(|t| t.spot).collect();
-        let Some(walks) = super::chart::walks_to(player, who, from, &spots)? else { return Ok(Some(Step::Waited(format!("{name}: standing off the map")))) };
-        let Some((tile, walk)) = nearest(&open, &walks) else {
+        let Some(mut walks) = super::chart::walks_to(player, who, from, &spots)? else { return Ok(Some(Step::Waited(format!("{name}: standing off the map")))) };
+        // (The nearest by the walk is asked of the map's way itself before it is walked to: a tile the costs reach and the
+        // way does not, as it stands now, is left at once, not after a walk of minutes.)
+        let mut chosen = None;
+        let mut tried = 0;
+        while tried < CANDIDATES {
+            let Some((tile, walk)) = nearest(&open, &walks) else { break };
+            tried += 1;
+            match super::chart::short_of(player, who, from, tile.spot)? {
+                Some(short) if short > TILE_SHORT => {
+                    log_info!(LOG, "{name}: the map's way ends {short:.0} m short of the ground at [{:.0}, {:.0}, {:.0}]: left", tile.spot[0], tile.spot[1], tile.spot[2]);
+                    player.story.explore.leave(&level, tile.key);
+                    if let Some(i) = open.iter().position(|t| t.key == tile.key) {
+                        walks[i] = None;
+                    }
+                }
+                _ => {
+                    chosen = Some((tile, walk));
+                    break;
+                }
+            }
+        }
+        if chosen.is_none() && tried >= CANDIDATES {
+            return Ok(Some(Step::Acted(format!("{name}: looking for the way on"))));
+        }
+        let Some((tile, walk)) = chosen else {
             // (Nothing unseen a walk leads to from here: by the map to a waypoint a walk leads on from, and where
             // there is none, that is all of it.)
             log_info!(LOG, "{name}: no walk leads on from [{:.0}, {:.0}, {:.0}]", from[0], from[1], from[2]);
-            let Some((place, _, _)) = super::waypoint::shortest_from(player, who, &spots)? else { return Ok(None) };
-            return Ok((super::travel::together(player, who) && super::waypoint::travel(player, &place)).then(|| Step::Acted(format!("{name}: fast travel on to {place}"))));
+            if let Some((place, _, _)) = super::waypoint::shortest_from(player, who, &spots)? {
+                return Ok((super::travel::together(player, who) && super::waypoint::travel(player, &place)).then(|| Step::Acted(format!("{name}: fast travel on to {place}"))));
+            }
+            // (No waypoint is known to lead on: the party may stand in a pocket (a cellar behind a door that stays
+            // shut), and the waypoints it has not travelled to are not known by their place. A couple are tried.)
+            return Ok(super::waypoint::start_few(player, "explore", EXPLORE_TRIES).then(|| Step::Acted(format!("{name}: fast travel on"))));
         };
         // (A long walk to the nearest of it: by the map to the waypoint nearest what is unseen, where that saves much.)
         if walk > super::waypoint::LONG_WALK {
@@ -251,9 +321,13 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
     let Some((tile, _, _)) = player.story.explore.going else { return Ok(Some(Step::Acted(format!("{name}: looking for the way on")))) };
     let towards = format!("explore {:?}", tile.key);
     player.travel.heading(&towards, name);
-    if super::chart::hop(player, who, from, tile.spot, &towards, name)? != Some(true) {
-        player.story.explore.unreached.1.insert(tile.key);
-        player.story.explore.going = None;
+    let hopped = super::chart::hop(player, who, from, tile.spot, &towards, name)?;
+    let short = player.travel.chart.short().filter(|short| *short > TILE_SHORT);
+    if hopped != Some(true) || short.is_some() {
+        if let Some(short) = short.filter(|_| hopped == Some(true)) {
+            log_info!(LOG, "{name}: the map's way ends {short:.0} m short of the ground at {:?}: left for this pass", tile.spot);
+        }
+        player.story.explore.leave(&level, tile.key);
     }
     Ok(Some(Step::Acted(format!("{name}: exploring"))))
 }
@@ -281,6 +355,22 @@ mod tests {
         let mut explorer = Explorer::default();
         assert!((0..15).all(|m| !explorer.barren(minute, 400 + m / 4)));
         assert!((0..3).any(|m| explorer.barren(minute, 404 + m / 4)), "a handful in a quarter of an hour: left");
+    }
+
+    #[test]
+    fn a_tile_no_walk_got_to_twice_is_left_for_good_and_remembered() {
+        let mut explorer = Explorer { tiles: Some(("A".into(), vec![tile(0, 0.0), tile(1, 0.0)])), ..Explorer::default() };
+        explorer.leave("A", [1, 0, 0]);
+        assert!(explorer.unreached.1.contains(&[1, 0, 0]), "left for this pass");
+        explorer.unreached.1.clear();
+        assert_eq!(explorer.unseen("A", &[], &[]).len(), 2, "one failure: tried again in another pass");
+        explorer.leave("A", [1, 0, 0]);
+        explorer.unreached.1.clear();
+        assert_eq!(explorer.unseen("A", &[], &[]).iter().map(|t| t.key).collect::<Vec<_>>(), vec![[0, 0, 0]], "two failures: for good");
+        let kept = explorer.failures();
+        let mut again = Explorer::default();
+        again.restore(&kept);
+        assert_eq!(again.failures(), kept, "kept across runs");
     }
 
     #[test]

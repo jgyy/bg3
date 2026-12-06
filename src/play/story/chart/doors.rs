@@ -1,14 +1,16 @@
 //! The doors: which closed one stands in a walk's way, and the opening of it (or the striking, where it is jammed).
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use super::LOG;
-use crate::bridge::osi::Pos;
+use crate::bridge::osi::{guid, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
-use crate::map::barrier;
+use crate::map::{barrier, LevelMap};
+use crate::play::story::loot::lock::{self, Picked};
 use crate::play::Player;
 
 /// How many blows a jammed door is given before the way goes round it.
@@ -19,20 +21,53 @@ const DOOR_AGE: Duration = Duration::from_secs(20);
 const SECRET_DOOR: &str = "SecretDoor";
 /// How many times a door is tried before it counts as one that stays shut.
 const DOOR_TRIES: u32 = 3;
-/// How long a door tried is given to open before it is tried again (it swings open over a second or two).
+/// How long a door tried is given to open before it is tried again, in the game's time (it swings open over a second
+/// or two).
 const DOOR_SWINGS: Duration = Duration::from_secs(3);
+/// The least of that in the bot's own time.
+const LEAST_SWINGS: Duration = Duration::from_millis(1200);
 /// How near the line of a walk a closed door stands to bar it.
 const DOOR_BARS: f64 = 1.6;
 /// How far past a door a walk must lead to go through it (a walk up to a door ends before it).
 const PAST_DOOR: f64 = 0.8;
 
+/// The doors the story names that stand on `level` and that the level's files do not list (the monastery's main gate
+/// among them).
+pub(super) fn unlisted(player: &Player, map: &LevelMap, level: &str) -> Result<Vec<String>, BridgeError> {
+    let listed: HashSet<&str> = map.objects.iter().map(|o| o.guid.as_str()).collect();
+    let named: Vec<&String> = map.story_doors.iter().filter(|d| !listed.contains(guid(d))).collect();
+    let mut out = Vec::new();
+    for chunk in named.chunks(40) {
+        let asks: Vec<Value> = chunk.iter().flat_map(|d| [json!({ "query": "IsItem", "args": [d, null] }), json!({ "query": "GetRegion", "args": [d, null] })]).collect();
+        let answers = player.bridge.batch(&asks)?;
+        let arg = |k: usize| answers.get(k).and_then(|a| a.pointer("/args/1"));
+        out.extend(chunk.iter().enumerate().filter(|(i, _)| arg(2 * i).and_then(Value::as_i64) == Some(1) && arg(2 * i + 1).and_then(Value::as_str) == Some(level)).map(|(_, d)| (*d).clone()));
+    }
+    Ok(out)
+}
+
 /// Opens the closed `door` (at `at`) in reach of `who`; false once it is taken to stay shut (the way then goes round
 /// it, or ends before it, for a while).
 pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name: &str) -> Result<bool, BridgeError> {
+    // (The walk that brought the host here is over: it stands before the door while the door opens, and a walker that
+    // stands is a walk stalled, its way found again and the door tried again, three times and it was a door that stays
+    // shut.)
+    player.travel.walk = None;
     let (mut tries, when) = player.travel.chart.tries.get(door).copied().map_or((0, None), |(n, at)| (n, Some(at)));
     // (Tried a moment ago: it may be swinging open yet.)
-    if when.is_some_and(|at| at.elapsed() < DOOR_SWINGS) {
+    if when.is_some_and(|at| at.elapsed() < DOOR_SWINGS.div_f64(player.speed.max(1.0)).max(LEAST_SWINGS)) {
         return Ok(true);
+    }
+    // (A locked door is picked first, where nobody could see it done: a try is waited for like a door's swing.)
+    if !door.contains(SECRET_DOOR) && player.bridge.is("IsLocked", door)? {
+        match lock::pick(player, who, door)? {
+            Picked::Underway => {
+                player.travel.chart.tries.insert(door.to_string(), (tries, Instant::now()));
+                return Ok(true);
+            }
+            Picked::Open => log_info!(LOG, "{name}: the lock of {door} is open"),
+            Picked::No(why) => log_info!(LOG, "{name}: the lock of {door} is not picked: {why}"),
+        }
     }
     tries += 1;
     player.travel.chart.tries.insert(door.to_string(), (tries, Instant::now()));
@@ -113,6 +148,13 @@ pub(super) fn slid_from(player: &Player, door: &str, now: Pos) -> bool {
 /// well above its floor).
 pub(super) fn in_height(at: Pos, from: Pos, to: Pos) -> bool {
     at[1] >= from[1].min(to[1]) - barrier::DOOR_BELOW && at[1] <= from[1].max(to[1]) + barrier::DOOR_ABOVE
+}
+
+/// Whether a door was told to open a moment ago (it swings open over a second or two: a walker that stands before it
+/// meanwhile has not stalled).
+pub(crate) fn opening(player: &Player) -> bool {
+    let swings = DOOR_SWINGS.div_f64(player.speed.max(1.0)).max(LEAST_SWINGS);
+    player.travel.chart.tries.values().any(|(_, at)| at.elapsed() < swings)
 }
 
 /// Whether a door is closed (one seen open a moment ago is not asked about again).

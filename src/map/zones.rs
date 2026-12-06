@@ -11,6 +11,9 @@ use super::objects::nodes;
 
 /// What the story's deadly triggers have in their names.
 const DEADLY: &str = "DeathTrigger";
+/// What the deadly triggers that kill somebody else have in their names (the priests of the Conquering God die in the
+/// owlbear's cave by one: a corridor of it is no place the party dies in).
+const NOT_OURS: [&str; 1] = ["PriestsConqueringGod"];
 
 /// A deadly space of a level.
 #[derive(Debug, Clone, PartialEq)]
@@ -57,12 +60,30 @@ fn turned(q: [f64; 4], v: [f64; 3]) -> [f64; 3] {
     [v[0] + w * t[0] + s[0], v[1] + w * t[1] + s[1], v[2] + w * t[2] + s[2]]
 }
 
+/// The spots a level's `Triggers/_merged.lsf` file puts its triggers at, by their GUIDs: where a door that leads
+/// elsewhere sets its user down is often one (the game answers for where an item or a character is, not a trigger).
+pub fn spots(bytes: &[u8]) -> Result<Vec<(String, [f64; 3])>, String> {
+    let all = nodes(bytes, &["MapKey", "Position"])?;
+    // (Each node's place: the `Transform` node it holds.)
+    let placed: std::collections::HashMap<i32, &super::objects::Raw> = all.iter().filter(|n| n.kind == "Transform").map(|n| (n.parent, n)).collect();
+    Ok(all
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.kind == "GameObjects")
+        .filter_map(|(i, n)| {
+            let guid = n.text("MapKey").filter(|g| g.len() == 36)?;
+            let at = placed.get(&(i as i32))?.numbers("Position");
+            (at.len() == 3).then(|| (guid, [f64::from(at[0]), f64::from(at[1]), f64::from(at[2])]))
+        })
+        .collect())
+}
+
 /// The deadly spaces of a level's `Triggers/_merged.lsf` file.
 pub fn parse(bytes: &[u8]) -> Result<Vec<Zone>, String> {
     let all = nodes(bytes, &["Name", "Position", "RotationQuat", "Object", "Height", "Extents"])?;
     let mut zones = Vec::new();
     for (i, trigger) in all.iter().enumerate() {
-        if trigger.kind != "GameObjects" || !trigger.text("Name").is_some_and(|n| n.contains(DEADLY)) {
+        if trigger.kind != "GameObjects" || !trigger.text("Name").is_some_and(|n| n.contains(DEADLY) && !NOT_OURS.iter().any(|w| n.contains(w))) {
             continue;
         }
         let inside = || all.iter().filter(move |n| n.parent == i as i32);
@@ -105,7 +126,7 @@ pub(crate) mod tests {
 
     /// An LSF file (the layout without sibling links) of triggers.
     fn file(triggers: &[Trigger]) -> Vec<u8> {
-        let words = ["Templates", "GameObjects", "Name", "Transform", "Position", "Points", "Object", "Height", "Extents", "RotationQuat"];
+        let words = ["Templates", "GameObjects", "Name", "Transform", "Position", "Points", "Object", "Height", "Extents", "RotationQuat", "MapKey"];
         let mut table = 1u32.to_le_bytes().to_vec();
         table.extend((words.len() as u16).to_le_bytes());
         for w in words {
@@ -132,6 +153,7 @@ pub(crate) mod tests {
         for (name, at, extents, points, height) in triggers {
             let trigger = node(&mut nodes, 1, 0);
             attribute(trigger, 2, 23, [name.as_bytes(), &[0]].concat());
+            attribute(trigger, 10, 23, [name.as_bytes(), &[0]].concat());
             match extents {
                 Some(e) => attribute(trigger, 8, 12, floats(e)),
                 None => attribute(trigger, 7, 6, floats(&[*height])),
@@ -166,9 +188,10 @@ pub(crate) mod tests {
             ("S_SHA_DeathTrigger_000", [10.0, -30.0, 20.0], Some([2.0, 3.0, 4.0]), &[], 0.0),
             ("S_SHA_DeathTrigger_FirstPart_000", [100.0, -29.0, 200.0], None, shape, 1.25),
             ("S_SHA_SomeOtherTrigger", [0.0, 0.0, 0.0], Some([50.0, 50.0, 50.0]), &[], 0.0),
+            ("S_FOR_Owlbear_PriestsConqueringGod_DeathTrigger", [-340.0, 0.0, -107.0], Some([10.0, 5.0, 10.0]), &[], 0.0),
         ]))
         .unwrap();
-        assert_eq!(zones.len(), 2, "only the deadly ones");
+        assert_eq!(zones.len(), 2, "only the deadly ones, and not the one that kills priests");
         // The box: its half extents about its place.
         assert_eq!((zones[0].low, zones[0].high), (-33.0, -27.0));
         assert_eq!(zones[0].bounds(), [8.0, 12.0, 16.0, 24.0]);
@@ -179,6 +202,15 @@ pub(crate) mod tests {
         assert!(!zones[1].over(103.0, 203.0), "the corner the shape leaves out");
         assert!(zones[1].near(103.0, 202.5, 1.0) && !zones[1].near(103.5, 203.5, 1.0));
         assert!(parse(b"LSOFxxxx").is_err());
+    }
+
+    #[test]
+    fn the_spots_of_the_triggers_are_found_by_their_guids() {
+        // (A door's target is a trigger: the game answers for the position of items and characters, the file for it.)
+        let guid = "4c88fdf5-aa5f-47ea-a315-7129fdd14cc5";
+        let spots = spots(&file(&[(guid, [-286.5, 1.25, -136.75], Some([1.0, 1.0, 1.0]), &[], 0.0), ("S_NotAGuid", [1.0, 2.0, 3.0], Some([1.0, 1.0, 1.0]), &[], 0.0)])).unwrap();
+        assert_eq!(spots, vec![(guid.to_string(), [-286.5, 1.25, -136.75])], "the one named by a guid");
+        assert!(super::spots(b"LSOFxxxx").is_err());
     }
 
     #[test]

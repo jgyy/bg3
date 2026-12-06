@@ -161,6 +161,9 @@ pub(super) fn step_towards(player: &mut Player, who: &str, to: Pos) -> Result<bo
 
 /// How near a platform's lever a spot to stand on is looked for.
 const BOARD_REACH: f64 = 2.5;
+/// How short a last step onto a platform may be to be ordered whatever the ground along it is asked to be (one who
+/// stands by its edge: the game knows no ground under the gap, and the line over it came to nothing).
+const BOARD_STEP: f64 = 6.0;
 
 /// Walks `who` onto a platform, to a spot by `at` (the lever on it): a floor no map knows and that hangs over a void,
 /// so the line there is only asked for ground at the walk's height. Whether it walks.
@@ -178,7 +181,7 @@ pub fn board(player: &mut Player, who: &str, at: Pos) -> Result<bool, BridgeErro
     }
     let answers = player.bridge.batch(&asks)?;
     let answered = |k: usize| answers.get(k).and_then(|a| a.get("ok")).and_then(serde_json::Value::as_bool) == Some(true);
-    if !(0..n).all(|i| (0..ON_GROUND.len()).any(|h| answered(i * ON_GROUND.len() + h))) {
+    if flat_distance(from, spot) > BOARD_STEP && !(0..n).all(|i| (0..ON_GROUND.len()).any(|h| answered(i * ON_GROUND.len() + h))) {
         return Ok(false);
     }
     walk_to(player, who, spot, "bg3bot_board")

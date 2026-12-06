@@ -29,8 +29,15 @@ const MISSED_AGE: Duration = Duration::from_secs(30);
 
 /// How near its landing a jumper is to have made the jump.
 pub(super) const LANDED: f64 = 2.0;
-/// How long a jump is given to land before it is taken not to have happened.
+/// How long a jump is given to land before it is taken not to have happened, in the game's time.
 const JUMP_TIME: Duration = Duration::from_secs(6);
+/// The least of that in the bot's own time (the faster the game runs, the less of it a jump that is to happen takes).
+const LEAST_JUMP_TIME: Duration = Duration::from_millis(2500);
+
+/// How long a jump is given to land, in the bot's time.
+fn jump_time(player: &Player) -> Duration {
+    JUMP_TIME.div_f64(player.speed.max(1.0)).max(LEAST_JUMP_TIME)
+}
 
 /// A jump of the host's under way.
 #[derive(Debug, Clone, Copy)]
@@ -47,7 +54,7 @@ pub(super) struct Jumping {
 
 /// Whether a jump of the host's is under way (it stands still while it gathers itself for one).
 pub(crate) fn jumping(player: &Player) -> bool {
-    player.travel.chart.jumping.is_some_and(|j| j.since.elapsed() < JUMP_TIME)
+    player.travel.chart.jumping.is_some_and(|j| j.since.elapsed() < jump_time(player))
 }
 
 /// How near the end of a jump from `from` to `landing` a jumper counts as having made it: [`LANDED`], and for a short
@@ -66,7 +73,7 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
         player.travel.chart.jumping = None;
         return false;
     }
-    if !refused && jump.since.elapsed() < JUMP_TIME {
+    if !refused && jump.since.elapsed() < jump_time(player) {
         return true;
     }
     log_info!(LOG, "{name}: the jump to {:?} did not land: going another way", jump.landing);
@@ -76,6 +83,8 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
         *player.travel.chart.missed.entry(key.clone()).or_default() += 1;
         player.travel.chart.shut.insert(key, (spot, Instant::now()));
     }
+    // (And no jump about them: the next spot along the wall that was taken for a gap fares no better.)
+    player.travel.chart.missed_jump(&[jump.landing, jump.from]);
     player.travel.chart.way = None;
     false
 }

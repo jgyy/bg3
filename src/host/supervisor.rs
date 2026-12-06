@@ -215,7 +215,8 @@ impl Supervisor {
         };
         // (While the others take their turns in a fight none of the party walks, and the game's client has none of
         // them to snap back: the speed asked for, whatever the frame rate.)
-        let theirs = self.player.state.in_combat() && self.player.combat.enemies_move;
+        // (Nor while the party's own blows and spells play out, where nobody of it walks.)
+        let theirs = self.player.state.in_combat() && (self.player.combat.enemies_move || !self.player.combat.walking());
         let played = if theirs { self.opts.launcher.speed } else { steadied(self.speed_now, speed_for(self.opts.launcher.speed, self.fps_now)) };
         let slow = self.player.cutscene || self.player.careful || self.meter.probing();
         let speed = if slow || !calm && self.speed_now == Some(1.0) { 1.0 } else { played };

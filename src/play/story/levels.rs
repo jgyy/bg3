@@ -12,9 +12,9 @@ use serde_json::json;
 
 use crate::bridge::ui::{Node, Screen};
 use crate::bridge::BridgeError;
-use crate::log_info;
 use crate::logging::Logger;
 use crate::play::{Player, Step};
+use crate::{log_info, log_warning};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.levels");
@@ -33,10 +33,19 @@ const CHOICES: [&str; 3] = ["subTabsSpellsList", "subTabsPassivesList", "subTabs
 const TABS: &str = "gameplayTabs";
 /// How long between two things done in the screen (it takes a moment to follow).
 const PACE: Duration = Duration::from_millis(700);
-/// How long the screen's opening show ("Level Up!", then what the level brings) runs: nothing is done in the screen
-/// before it ends, since anything done meanwhile stops it from ending, and the screen takes no click from the mouse
-/// while it runs.
+/// How long the screen's opening show ("Level Up!", then what the level brings) runs at the longest: nothing is done in
+/// the screen before it ends, since anything done meanwhile stops it from ending, and the screen takes no click from
+/// the mouse while it runs.
 const INTRO: Duration = Duration::from_secs(22);
+/// What the show is made of, in the screen's tree (there while it runs).
+const SHOW: &str = "LevelUpIntroPanel";
+/// How long into the show its skipping (the screen's `SkipAnimationInput`) is tried: the show takes no key before it
+/// is up.
+const SKIP_AFTER: Duration = Duration::from_secs(3);
+/// How long the screen's texts must stand still, the show gone, before the first thing is done in it.
+const STILL: Duration = Duration::from_millis(1400);
+/// The least a screen is waited on, whatever it shows.
+const AT_LEAST: Duration = Duration::from_secs(5);
 /// How long a level-up screen may stay up without its level taken before it is closed.
 const SCREEN_TIME: Duration = Duration::from_secs(90);
 /// How long a level whose screen asked for more than the bot could give is left before its screen is tried again.
@@ -79,31 +88,40 @@ pub struct Levels {
     failed: Option<Instant>,
     /// the texts of the screen as last written down
     noted: Vec<String>,
+    /// whether the skipping of the screen's show was tried
+    skipped: bool,
+    /// since when the show has been gone and the texts have not changed (None while either holds)
+    still_since: Option<Instant>,
+    /// whether the screen was acted on before its show could have run its course
+    early: bool,
+    /// whether such a screen ever came to nothing (it is then never acted on before the show has run its course)
+    no_early: bool,
 }
 
 impl Levels {
     /// Forgets what was under way (a game loaded: its screens are gone with it).
     pub fn loaded(&mut self) {
-        *self = Levels::default();
+        *self = Levels { no_early: self.no_early, ..Levels::default() };
     }
 }
 
 /// Writes down what the screen shows (the whole of the game's UI, as the bridge reads it) in the state folder, each
-/// time its texts change: a screen the bot cannot work yet is one to learn from.
-fn note(player: &mut Player, window: &Node) {
+/// time its texts change (whether they did): a screen the bot cannot work yet is one to learn from.
+fn note(player: &mut Player, window: &Node) -> bool {
     let shown: Vec<String> = window.texts().iter().map(|t| t.to_string()).collect();
     if shown.is_empty() || player.story.levels.noted == shown {
-        return;
+        return false;
     }
     log_info!(LOG, "the level-up screen shows {:?}", shown.iter().take(40).collect::<Vec<_>>());
     player.story.levels.noted = shown;
-    let Some(dir) = player.state_dir.as_ref().map(|d| d.join("screens")) else { return };
-    let Ok(tree) = player.bridge.post("/ui/tree", &json!({ "all": true })) else { return };
+    let Some(dir) = player.state_dir.as_ref().map(|d| d.join("screens")) else { return true };
+    let Ok(tree) = player.bridge.post("/ui/tree", &json!({ "all": true })) else { return true };
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
     let file = dir.join(format!("levelup-{at}.json"));
     if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(&file, tree.to_string()).is_ok() {
         log_info!(LOG, "the level-up screen as it stands is written to {}", file.display());
     }
+    true
 }
 
 /// Takes the levels due: the step, or None when no level is due and no level-up screen is up.
@@ -115,6 +133,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     let window = screen.widgets().into_iter().find(|w| w.contains(WIDGET)).and_then(|w| screen.widget(w));
     let Some(window) = window else {
         player.story.levels.screen = None;
+        player.story.levels.skipped = false;
+        player.story.levels.still_since = None;
+        player.story.levels.early = false;
         return open(player, screen);
     };
     // (A fight that broke out with the screen up (or that the bot heard of only now) comes first: it is closed.)
@@ -129,9 +150,28 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         return Ok(Some(Step::Waited("the level-up screen is up".into())));
     }
     player.story.levels.acted = Some(Instant::now());
-    note(player, window);
-    if since.elapsed() < INTRO {
+    let changed = note(player, window);
+    // (The show runs while its panel is in the screen's tree; once it is gone and the texts stand still a moment, the
+    // screen takes what is done in it. Its skipping is tried once, a few seconds in.)
+    let showing = window.walk().iter().any(|n| n.name == SHOW);
+    if showing || changed {
+        player.story.levels.still_since = None;
+    } else {
+        player.story.levels.still_since.get_or_insert_with(Instant::now);
+    }
+    if showing && since.elapsed() >= SKIP_AFTER && !player.story.levels.skipped {
+        player.story.levels.skipped = true;
+        log_info!(LOG, "the level-up screen's show is skipped, {:.1} s in (game at {}x)", since.elapsed().as_secs_f64(), player.speed);
+        player.bridge.input(&json!([{ "key": "space" }]))?;
+        return Ok(Some(Step::Acted("skipped the level-up screen's show".into())));
+    }
+    let over = !player.story.levels.no_early && since.elapsed() >= AT_LEAST && player.story.levels.still_since.is_some_and(|t| t.elapsed() >= STILL);
+    if since.elapsed() < INTRO && !over {
         return Ok(Some(Step::Waited("the level-up screen opens its show".into())));
+    }
+    if !player.story.levels.early && since.elapsed() < INTRO {
+        log_info!(LOG, "the level-up screen's show is over after {:.1} s (game at {}x)", since.elapsed().as_secs_f64(), player.speed);
+        player.story.levels.early = true;
     }
     if since.elapsed() <= SCREEN_TIME {
         if let Some(step) = choose(player, window)? {
@@ -151,6 +191,10 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         return Ok(Some(Step::Waited("the level-up screen is up".into())));
     }
     log_info!(LOG, "the level-up screen asks for more than the bot can choose: closed, its level is left for later");
+    if player.story.levels.early {
+        log_warning!(LOG, "a screen acted on before its show had run its course came to nothing: its show is waited out from now on");
+        player.story.levels.no_early = true;
+    }
     player.story.levels.failed = Some(Instant::now());
     player.bridge.input(&json!([{ "key": "escape" }]))?;
     Ok(Some(Step::Acted("closed the level-up screen".into())))

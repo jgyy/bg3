@@ -82,6 +82,9 @@ pub struct GameState {
     /// who was taken out of the running fight by whom (GUIDs: the one paralysed, held, put to sleep ..., and the one
     /// who did it), each pair once
     pub disabled: Vec<(String, String)>,
+    /// the newest answer to each roll the bot asked the story for (by the name it asked under): the event it came
+    /// at, what it was rolled against, and whether it succeeded
+    pub rolls: BTreeMap<String, (i64, String, bool)>,
 }
 
 impl GameState {
@@ -202,6 +205,9 @@ impl GameState {
                     self.long_rests += 1;
                 }
             }
+            "RollResult" if e.s(0).starts_with("bg3bot_") => {
+                self.rolls.insert(e.s(0).to_string(), (e.seq, e.s(2).to_string(), e.i(3) == 1));
+            }
             "CreditsEnded" => self.credits = true,
             "MovieStarted" => self.movie = true,
             "MovieFinished" | "MoviePlaylistFinished" => self.movie = false,
@@ -321,6 +327,17 @@ mod tests {
             s.apply(&ev(seq, "CastedSpell", &[json!(gale), json!("Projectile_FireBolt")]));
         }
         assert_eq!(s.casts[guid(gale)].len(), CASTS_KEPT);
+    }
+
+    #[test]
+    fn the_answer_to_a_roll_the_bot_asked_for_is_kept_by_the_name_it_asked_under() {
+        let mut s = GameState::default();
+        s.apply(&ev(4, "RollResult", &[json!("bg3bot_pick"), json!("Tav"), json!("S_Chest_1"), json!(1), json!(0), json!(0)]));
+        assert_eq!(s.rolls["bg3bot_pick"], (4, "S_Chest_1".to_string(), true));
+        s.apply(&ev(9, "RollResult", &[json!("bg3bot_pick"), json!("Tav"), json!("S_Chest_1"), json!(0), json!(0), json!(0)]));
+        assert_eq!(s.rolls["bg3bot_pick"], (9, "S_Chest_1".to_string(), false), "the newest answer");
+        s.apply(&ev(10, "RollResult", &[json!("LOW_SomeRoll"), json!("Tav"), json!("S_Door"), json!(1), json!(0), json!(0)]));
+        assert_eq!(s.rolls.len(), 1, "the story's own rolls are none of the bot's");
     }
 
     #[test]

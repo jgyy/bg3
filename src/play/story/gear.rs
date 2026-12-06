@@ -44,6 +44,10 @@ const PANEL: (&str, &str) = ("PartyPanel", "tab");
 const PANEL_TIME: Duration = Duration::from_millis(1800);
 /// How long a panel asked for is waited for before a change is made without it.
 const PANEL_WAIT: Duration = Duration::from_secs(3);
+/// How many times the panel's key is pressed to close it before it is left up.
+const CLOSES: u32 = 6;
+/// The windows that lie over the panel and take no key of its own: the menus close them.
+const MODALS: [&str; 5] = ["Book", "RewardPanel", "MessageBox", "GenericMessageBox", "Dialog_box"];
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.gear");
@@ -209,7 +213,9 @@ pub struct Gear {
     /// whether what the host holds was seen to be a whole weapon
     whole: bool,
     /// whether the game's panel of the party's equipment is up
-    panel_up: bool,
+    pub(crate) panel_up: bool,
+    /// how many times the panel was closed with its key while it stayed up
+    closes: u32,
     /// when that panel was last asked for (its key pressed to open it)
     asked: Option<Instant>,
     /// when a change of equipment was last about to be made
@@ -364,7 +370,8 @@ fn numbers(player: &Player, query: &str, items: &[String]) -> Result<Vec<Option<
 pub(crate) fn shown(player: &mut Player) -> Result<bool, BridgeError> {
     player.story.gear.wanted = Some(Instant::now());
     if player.story.gear.panel_up {
-        return Ok(true);
+        // (Up for a moment before anything is changed in it: it is on show.)
+        return Ok(player.seen(PANEL.0));
     }
     match player.story.gear.asked {
         Some(asked) => Ok(asked.elapsed() > PANEL_WAIT),
@@ -379,10 +386,16 @@ pub(crate) fn shown(player: &mut Player) -> Result<bool, BridgeError> {
 /// Keeps the game's panel of the party's equipment: noted as up or not, left up while changes are made in it, and
 /// closed with its key a moment after the last. The step, or None when there is nothing to do about it.
 pub fn panel(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result<Option<Step>, BridgeError> {
+    // (A window opened over it takes no key: it is closed first, by the menus' own handling of it.)
+    if MODALS.iter().any(|w| screen.has_widget(w)) {
+        return Ok(None);
+    }
     let up = screen.has_widget(PANEL.0);
+    let seen = player.seen(PANEL.0);
     let gear = &mut player.story.gear;
     gear.panel_up = up;
     if !up {
+        gear.closes = 0;
         if gear.asked.is_some_and(|t| t.elapsed() > PANEL_WAIT * 2) {
             gear.asked = None;
         }
@@ -392,7 +405,16 @@ pub fn panel(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result<
     if gear.wanted.is_some_and(|t| t.elapsed() < PANEL_TIME) {
         return Ok(None);
     }
+    if !seen {
+        // (On show for a moment before it is closed.)
+        return Ok(Some(Step::Waited("the party's panel is on show".into())));
+    }
     if gear.closing.is_none_or(|t| t.elapsed() > PANEL_WAIT) {
+        // (A panel that stays up after a few tries is left: the game goes on under it, and what shuts it is another's.)
+        gear.closes += 1;
+        if gear.closes > CLOSES {
+            return Ok(None);
+        }
         gear.closing = Some(Instant::now());
         player.bridge.input(&json!([{ "key": PANEL.1 }]))?;
         return Ok(Some(Step::Acted("closed the party's panel".into())));

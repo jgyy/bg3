@@ -47,6 +47,12 @@ pub struct Memory {
     /// the books read (see `story::loot::books`)
     #[serde(default)]
     pub read: BTreeSet<String>,
+    /// the tiles of ground no walk got the party to, by level, and how many times (see `story::explore`)
+    #[serde(default)]
+    pub failed: BTreeMap<String, Vec<([i32; 3], u32)>>,
+    /// where jumps did not land more than once (a wall the map took for a gap: no jump is planned about it)
+    #[serde(default)]
+    pub failed_jumps: Vec<[f64; 3]>,
 }
 
 impl Memory {

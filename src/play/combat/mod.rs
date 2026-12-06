@@ -288,6 +288,12 @@ impl Combat {
         self.ending.is_some()
     }
 
+    /// Whether a party member walks nearer an enemy now (the others stand: a spell or a blow moves nobody, and the
+    /// game may run at full speed for it).
+    pub fn walking(&self) -> bool {
+        self.turn.values().any(|t| t.closing.is_some())
+    }
+
     /// A fight is over: what counts once a fight starts afresh.
     pub fn fight_over(&mut self) {
         self.turn.clear();
@@ -687,6 +693,9 @@ fn stalled(player: &mut Player) -> bool {
 /// Plays the party's running turns; None when no party member's turn runs (the enemies play theirs).
 pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, BridgeError> {
     player.combat.enemies_move = false;
+    // (Every stretch of this step asks ahead in one request: the fight's and each member's.)
+    let stretches: Vec<String> = std::iter::once("fight".to_string()).chain(player.state.turns.iter().map(|who| format!("fight:{who}"))).collect();
+    player.bridge.rehearse_ahead(&stretches)?;
     player.bridge.rehearse("fight")?;
     player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
     if player.combat.gathered.is_none_or(|t| t.elapsed() >= GATHER_EVERY) {

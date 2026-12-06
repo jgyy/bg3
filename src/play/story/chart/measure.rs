@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use super::{kept_off, leap, ready, usable, way_to};
+use super::{kept_off, leap, ready, shut_secrets, usable, way_to};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::map::route::{Leg, Route};
@@ -30,6 +30,9 @@ pub(super) fn around(at: Pos) -> impl Iterator<Item = Pos> {
 fn way(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Option<Route>, BridgeError> {
     let Some(map) = ready(player, who)? else { return Ok(None) };
     let jumps = leap(player, who)?;
+    // (The secret doors and walls that stand shut across the map's way are kept off here as they are in the walk itself:
+    // else a tile the walk's way cannot reach is one the measure says it can.)
+    shut_secrets(player, from)?;
     way_to(player, who, &map, from, to, &kept_off(player, &map.grid), &[], jumps)
 }
 
@@ -50,8 +53,10 @@ pub fn walk_length(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result
 pub fn walks_to(player: &mut Player, who: &str, from: Pos, spots: &[Pos]) -> Result<Option<Vec<Option<f64>>>, BridgeError> {
     let Some(map) = ready(player, who)? else { return Ok(None) };
     let jumps = leap(player, who)?;
+    shut_secrets(player, from)?;
     let links = usable(player)?;
-    let Some(costs) = crate::map::route::costs(&map.grid, from, &links, &kept_off(player, &map.grid), jumps) else { return Ok(None) };
+    let no_jump = player.travel.chart.no_jumps();
+    let Some(costs) = crate::map::route::costs(&map.grid, from, &links, &kept_off(player, &map.grid), &no_jump, jumps) else { return Ok(None) };
     Ok(Some(spots.iter().map(|s| map.grid.nearest(*s, THERE).and_then(|n| costs.get(&n)).map(|c| f64::from(*c))).collect()))
 }
 

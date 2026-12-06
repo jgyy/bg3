@@ -239,11 +239,23 @@ const NETHERSTONE: &str = "S_COL_CrownController_Ketheric_06b8891b-e71c-423b-848
 const DEBRIEFED: &str = "SCE_Debrief_State_Setup_0ebc6b35-0f07-4a73-b6b8-9782ecbcaccf";
 /// The portal out of the colony.
 const COLONY_PORTAL: &str = "S_SCE_Portal_ce5f1b20-6e3b-4fe9-9137-8c4ea3d025af";
+/// The flags set once Halsin, Jaheira and Minthara travel with the party (the origin companions').
+const HALSIN_IN_PARTY: &str = "ORI_Halsin_State_IsInParty_9a3ea4cd-3a44-40f7-9d63-2b29bdb28725";
+/// Jaheira's.
+const JAHEIRA_IN_PARTY: &str = "ORI_Jaheira_State_IsInParty_1b86aa78-a2db-4faa-b4a6-c5591c03bac9";
+/// Minthara's.
+const MINTHARA_IN_PARTY: &str = "ORI_Minthara_State_IsInParty_766b8981-eb17-3ec5-5d30-2626509c550f";
+/// Answers that lose a companion who is asked along (a refusal, a threat, a farewell).
+const ASKED_ALONG_AVOID: &[&str] = &["leave", "not yet", "no thanks", "attack", "kill", "send you away", "go away", "stay behind"];
 /// The road out of the cursed lands, to Baldur's Gate.
 const ACT_EXIT: &str = "S_TWN_ActExit_4df293a7-c9b7-4be4-b4a9-42400ddbe209";
 
 /// The stretch, in order.
 pub(super) const LINE: &[Objective] = &[
+    // The first act's lands the passes there left unexplored (what they judged too strong, what no walk led to then,
+    // and most of the Mountain Pass): the game lets the party go back by the map until the third act, and it does,
+    // while these lands are still ahead, to see all of them and to win the experience that is in them.
+    Objective { once: true, ..plain("go back to the first act's wilderness to explore all of it", "SCL_Main_A", Goal::Travel("Emerald Grove Environs"), Done::LeftLevel("SCL_Main_A")) },
     // (GLO_Pixie.txt: the pixie's ward ends when the party leaves these lands, and her bell calls her back. Rung
     // before anything else here: without the ward the curse wears the party down, and much of what follows takes
     // the ward for granted. She wants her rhyme said, "Oh, my lovely Dolly thrice ...": nothing else moves her.)
@@ -596,6 +608,26 @@ pub(super) const LINE: &[Objective] = &[
     // out of the colony.)
     plain("take Ketheric's Netherstone", "SCL_Main_A", Goal::Take(NETHERSTONE), Done::Either(&Done::Held(NETHERSTONE), &Done::Flag(DEBRIEFED))),
     Objective { passage: true, ..plain("leave the colony by its portal", "SCL_Main_A", Goal::Use(COLONY_PORTAL), Done::Far(SHOWDOWN_DOOR, COLONY_WIDE)) },
+    // The debrief at Last Light once the curse is lifted (Act2_SCE_*.txt): Halsin, Jaheira and Minthara (if she lives)
+    // are asked along, each when it can be, before the road is taken (there is no way back).
+    Objective {
+        optional: true,
+        prefer: RECRUIT,
+        avoid: ASKED_ALONG_AVOID,
+        ..plain("recruit Halsin", "SCL_Main_A", Goal::Talk(HALSIN), Done::Either(&Done::InParty(HALSIN), &Done::Flag(HALSIN_IN_PARTY)))
+    },
+    Objective {
+        optional: true,
+        prefer: RECRUIT,
+        avoid: ASKED_ALONG_AVOID,
+        ..plain("recruit Jaheira", "SCL_Main_A", Goal::Talk(JAHEIRA), Done::Either(&Done::InParty(JAHEIRA), &Done::Flag(JAHEIRA_IN_PARTY)))
+    },
+    Objective {
+        optional: true,
+        prefer: RECRUIT,
+        avoid: ASKED_ALONG_AVOID,
+        ..plain("recruit Minthara", "SCL_Main_A", Goal::Talk(MINTHARA), Done::Either(&Done::InParty(MINTHARA), &Done::Flag(MINTHARA_IN_PARTY)))
+    },
     // GLO_LevelSwap_PostEA.txt, Act2_TWN_LiftingTheCurse_Finale.txt: the road west out of the cursed lands, to
     // Baldur's Gate. It asks whether the party is ready (there is no way back), and companions with business left
     // in these lands have their say.

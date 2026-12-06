@@ -14,6 +14,22 @@ const HEADER: usize = 64;
 /// The layout in which nodes and attributes carry links to their siblings (16 bytes each instead of 12).
 const LINKED: u32 = 1;
 
+/// The doors and gates a story script names (`S_..._Door_<guid>` and the like): the level's own files do not list all
+/// of them (the monastery's main gate is none of them), and a walk through one the bot does not know of is no walk.
+pub fn story_doors(script: &str) -> impl Iterator<Item = String> + '_ {
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    script.split(move |c| !part(c)).filter(|word| word.starts_with("S_") && is_door(word)).map(str::to_string)
+}
+
+/// Whether `word` is a story name and GUID of a door or gate (its name ends with one, numbers aside).
+fn is_door(word: &str) -> bool {
+    let Some(at) = word.len().checked_sub(37) else { return false };
+    let (Some(name), Some(guid)) = (word.get(..at), word.get(at..)) else { return false };
+    let hex = |(i, c): (usize, char)| if [0, 9, 14, 19, 24].contains(&i) { c == if i == 0 { '_' } else { '-' } } else { c.is_ascii_hexdigit() };
+    let name = name.trim_end_matches(|c: char| c == '_' || c.is_ascii_digit());
+    guid.chars().enumerate().all(hex) && ["Door", "Gate", "DOOR", "GATE"].iter().any(|end| name.ends_with(end))
+}
+
 /// The kind of an item's use action that sets its user down elsewhere.
 const TELEPORT: i32 = 3;
 
@@ -112,9 +128,9 @@ pub(super) fn nodes(bytes: &[u8], wanted: &[&str]) -> Result<Vec<Raw>, String> {
     }
     let size = |i: usize| u32_at(bytes, 16 + 4 * i) as usize;
     let layout = u32_at(bytes, 60);
+    // (The file keeps its sections in this order, the keys' (sizes 2 and 3, of no use here) last, if there are any.)
     let mut at = HEADER;
     let table = names(&section(bytes, &mut at, size(0), size(1))?);
-    section(bytes, &mut at, size(2), size(3))?;
     let nodes = section(bytes, &mut at, size(4), size(5))?;
     let attributes = section(bytes, &mut at, size(6), size(7))?;
     let values = section(bytes, &mut at, size(8), size(9))?;
@@ -189,6 +205,19 @@ pub(crate) mod tests {
 
     /// A node of a test file: what it is, the node it lies in, and its attributes (name, type, value).
     type Node<'a> = (&'a str, i32, Vec<(&'a str, u32, Vec<u8>)>);
+
+    #[test]
+    fn the_doors_a_story_script_names_are_found() {
+        let script = "SetOpened(S_CRE_MonasteryMainDoor_b50ee98d-848b-45f6-a4cb-335d28092aa7);\n\
+            Lock(S_PLA_Tavern_RoomDoor3_0c1f1b9e-1234-4abc-9def-0123456789ab,(ITEM)S_PLA_RoomDoorKey_0c1f1b9e-1234-4abc-9def-0123456789ab);\n\
+            TeleportTo(S_DEN_Gate_567055bf-ffeb-4236-8a61-e53877397fde, S_CRE_CaptainJustOutsideDoorArea_567055bf-ffeb-4236-8a61-e53877397fde);";
+        let found: Vec<String> = story_doors(script).collect();
+        assert_eq!(
+            found,
+            vec!["S_CRE_MonasteryMainDoor_b50ee98d-848b-45f6-a4cb-335d28092aa7", "S_PLA_Tavern_RoomDoor3_0c1f1b9e-1234-4abc-9def-0123456789ab", "S_DEN_Gate_567055bf-ffeb-4236-8a61-e53877397fde"],
+            "keys and places are no doors"
+        );
+    }
 
     /// A string attribute's value.
     fn string(text: &str) -> Vec<u8> {

@@ -38,7 +38,8 @@ fn readable(item: &str) -> bool {
 
 /// Takes out the next unread book of the party's, one at a time; None when there is none to read now.
 pub fn read(player: &mut Player) -> Result<Option<Step>, BridgeError> {
-    if player.story.loot.books.next.is_some_and(|at| Instant::now() < at) {
+    // (Not while the party's panel is up for a change of equipment: the book would open over it.)
+    if player.story.loot.books.next.is_some_and(|at| Instant::now() < at) || player.story.gear.panel_up {
         return Ok(None);
     }
     for member in crate::play::story::party(player)? {
