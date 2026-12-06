@@ -59,7 +59,7 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
     // (A climb or a gap the party was ordered over again and again to no avail: left out for a while, whichever way it is crossed.)
     let worn = |l: &Link| l.item.is_empty() && [l.low, l.high].iter().any(|p| player.travel.chart.tired.get(&format!("{:.0},{:.0}", p[0], p[2])).is_some_and(|at| at.elapsed() < TIRED));
     let shut = |l: &Link| fixtures.locked.as_ref().is_some_and(|(_, locked)| locked.contains(&l.item)) || fixtures.nowhere.contains(&l.item) || worn(l) || KEPT_OUT.iter().any(|k| l.item.contains(k));
-    Ok(fixtures.links.iter().filter(|l| !shut(l)).cloned().chain(bridges).collect())
+    Ok(fixtures.links.iter().filter(|l| !shut(l)).cloned().chain(bridges.into_iter().filter(|l| !worn(l))).collect())
 }
 
 /// How long a climb or gap that led the party nowhere is left out of the ways (the engine does not carry out an order over it).
