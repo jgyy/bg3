@@ -56,9 +56,14 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
     let fixtures = &player.travel.chart.fixtures;
     // (A link that sets the party down in a fortress the party is to keep out of: Oliver's portal in Reithwin leads into
     // Moonrise's dungeon, where a walk for the belongings once led the party to its death within a minute.)
-    let shut = |l: &Link| fixtures.locked.as_ref().is_some_and(|(_, locked)| locked.contains(&l.item)) || fixtures.nowhere.contains(&l.item) || KEPT_OUT.iter().any(|k| l.item.contains(k));
+    // (A climb or a gap the party was ordered over again and again to no avail: left out for a while, whichever way it is crossed.)
+    let worn = |l: &Link| l.item.is_empty() && [l.low, l.high].iter().any(|p| fixtures.tired.get(&format!("{:.0},{:.0}", p[0], p[2])).is_some_and(|at| at.elapsed() < TIRED));
+    let shut = |l: &Link| fixtures.locked.as_ref().is_some_and(|(_, locked)| locked.contains(&l.item)) || fixtures.nowhere.contains(&l.item) || worn(l) || KEPT_OUT.iter().any(|k| l.item.contains(k));
     Ok(fixtures.links.iter().filter(|l| !shut(l)).cloned().chain(bridges).collect())
 }
+
+/// How long a climb or gap that led the party nowhere is left out of the ways.
+const TIRED: Duration = Duration::from_secs(10 * 60);
 
 /// How long what the game said of a gap (a bridge there, or none) holds, before it is asked again.
 const GAPS_AGE: Duration = Duration::from_secs(10 * 60);

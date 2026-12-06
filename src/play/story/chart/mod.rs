@@ -149,6 +149,9 @@ struct Fixtures {
     locked: Option<(Instant, std::collections::BTreeSet<String>)>,
     /// the doors that lead elsewhere found to lead nowhere for the party
     nowhere: std::collections::BTreeSet<String>,
+    /// the climbs and gaps without an item that the party was ordered over again and again and got nowhere by, by the place
+    /// they lead to (to a metre), and when: no way leads over them for a while
+    tired: BTreeMap<String, Instant>,
     /// its secret doors and walls (no hand opens them: a device somewhere does, and they may move): their names
     secrets: Vec<String>,
     /// where its traps are set off (pressure plates, the pits of gas and grease)
@@ -333,6 +336,21 @@ pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name
         return take(player, who, ladder, far);
     }
     if ladder.is_empty() {
+        // (A climb or a gap crossed on the game's own path: an order the engine does not carry out (no path over it after all) was
+        // repeated every step for a minute, the party stood by it. Ordered once in a while, and only so often.)
+        let key = format!("{:.0},{:.0}", far[0], far[2]);
+        let climbs = &mut player.travel.chart.climbs;
+        climbs.retain(|(_, _, at)| at.elapsed() < CLIMBS_WITHIN);
+        let mine: Vec<Instant> = climbs.iter().filter(|(w, l, _)| same(w, who) && *l == key).map(|(_, _, at)| *at).collect();
+        if mine.last().is_some_and(|at| at.elapsed() < CLIMB_TIME) {
+            return Ok(true);
+        }
+        if mine.len() >= CLIMBS_MOST {
+            log_info!(LOG, "{name}: {who} was ordered over to [{key}] {} times of late and is no further: not again for now", mine.len());
+            player.travel.chart.fixtures.tired.insert(key, Instant::now());
+            return Ok(false);
+        }
+        player.travel.chart.climbs.push((who.to_string(), key, Instant::now()));
         return take(player, who, ladder, far);
     }
     let climbs = &mut player.travel.chart.climbs;
