@@ -239,6 +239,9 @@ impl Supervisor {
                     Some(_) => log_debug!(LOG, "the game runs at {speed}x"),
                 }
                 self.speed_now = Some(speed);
+                if (self.player.speed - speed).abs() > f64::EPSILON {
+                    self.player.speed_changed = Some(Instant::now());
+                }
                 self.player.speed = speed;
             }
             Err(e) => log_warning!(LOG, "could not set the game's speed: {e}"),

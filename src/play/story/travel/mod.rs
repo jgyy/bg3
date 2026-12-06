@@ -349,12 +349,15 @@ pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
     // then show a run as a leap.)
     let speed = jump / (w.moved.elapsed().as_secs_f64() + STALE).max(0.05);
     w.looked = Instant::now();
-    if !w.leap && speed > TOO_FAST * player.speed.max(1.0) && jump > 3.0 && jump < NEW_MAP && !player.travel.chart.watchers.is_empty() {
+    // (Not judged when the game's clock changed since the walker was last seen to move: a run at the quicker clock, looked at
+    // after a talk at the slower one, reads as a leap.)
+    let clock_changed = player.speed_changed.is_some_and(|t| t > w.moved);
+    if !w.leap && !clock_changed && speed > TOO_FAST * player.speed.max(1.0) && jump > 3.0 && jump < NEW_MAP && !player.travel.chart.watchers.is_empty() {
         // (Set back by a watcher that saw the walker: the story's doing, and nothing against the spot.)
         player.travel.walk = None;
         return Ok(Walking::Stalled);
     }
-    if !w.leap && speed > TOO_FAST * player.speed.max(1.0) && jump > 3.0 && jump < NEW_MAP {
+    if !w.leap && !clock_changed && speed > TOO_FAST * player.speed.max(1.0) && jump > 3.0 && jump < NEW_MAP {
         // (Moved elsewhere than where it was ordered: a journey by the map or a scene, nothing against the walk.)
         if flat_distance(at, w.to) > AT_ONCE_NEAR {
             player.travel.walk = None;

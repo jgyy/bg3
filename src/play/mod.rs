@@ -143,6 +143,8 @@ pub struct Player {
     pub new_game: bool,
     /// how many times faster than normal the game runs now
     pub speed: f64,
+    /// when the game's speed last changed (a run at the quicker clock read at the slower one looks like a leap)
+    pub speed_changed: Option<Instant>,
     /// whether a cutscene or a conversation plays (the host runs the game at normal speed through those)
     pub cutscene: bool,
     /// whether the story is at something that needs the game at its own pace (a walk past watchers)
@@ -231,6 +233,7 @@ impl Player {
             no_fight_since: None,
             new_game: false,
             speed: 1.0,
+            speed_changed: None,
             cutscene: false,
             careful: false,
             waiting_since: None,
