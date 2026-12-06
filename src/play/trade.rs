@@ -113,6 +113,8 @@ pub struct Trade {
     place: Option<String>,
     /// the traders found on a level (its name), where each stands, and when they were looked for
     known: Option<Known>,
+    /// whether the screen of the trade under way was written down
+    dumped: bool,
     /// when the log last said that no trader sells camp supplies
     nothing_said: Option<Instant>,
     /// whether each trader asked of its wares sells camp supplies, and when it was asked
@@ -383,6 +385,7 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
         log_info!(LOG, "asking {trader} to trade ({d:.1} m off)");
         player.bridge.call("ActivateTrade", &[json!(host), json!(trader), json!(1), json!(1), json!("NULL_00000000-0000-0000-0000-000000000000"), json!("")])?;
         player.trade.stage = Stage::Opening(Instant::now());
+        player.trade.dumped = false;
         return Ok(Some(Step::Acted("asked a trader to trade".into())));
     }
     if since.elapsed() > WALK_PATIENCE {
@@ -401,6 +404,17 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
         return Ok(None);
     }
     Ok(Some(Step::Acted("walking to a trader".into())))
+}
+
+/// Writes the whole of the game's UI as the bridge reads it into the state folder (`screens/trade-<time>.json`).
+fn note_screen(player: &Player) {
+    let Some(dir) = player.state_dir.as_ref().map(|d| d.join("screens")) else { return };
+    let Ok(tree) = player.bridge.post("/ui/tree", &json!({ "all": true })) else { return };
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let file = dir.join(format!("trade-{at}.json"));
+    if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(&file, tree.to_string()).is_ok() {
+        log_info!(LOG, "the trade's screen is written to {}", file.display());
+    }
 }
 
 /// Clicks a button of the trade's window; whether it was there to click.
@@ -445,6 +459,12 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             Ok(Some(Step::Waited("the trade is open".into())))
         }
         Stage::Picking => {
+            // (The whole screen of the trade is written down once for each trade: the player's own side of it, where what
+            // is to be sold is put, is learnt from it.)
+            if !player.trade.dumped {
+                player.trade.dumped = true;
+                note_screen(player);
+            }
             let wares = wares(player, &trader)?;
             let cells: Vec<&Node> = window.named("TraderInventory").map(|list| list.walk().into_iter().filter(|n| n.name == "CellRoot").collect()).unwrap_or_default();
             let at = choose(&wares).filter(|_| cells.len() == wares.len()).and_then(|(i, worth)| cells.get(i).and_then(|c| c.centre()).map(|at| (at, worth)));
