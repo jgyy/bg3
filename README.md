@@ -174,9 +174,12 @@ something in them, are walked up to and emptied as a fallen enemy is: those near
 within a long walk when the party is at a hunt (a party with nothing to eat rests by halves and loses the fights
 after). Bait is left alone (an ambush's chest), and so are plain barrels.
 
-**Trading.** When the party's packs hold less camp supplies than a whole night's rest takes (forty) and the purse
-allows, the host goes to the trader of the land it is in (the Harper quartermaster at Last Light, in the
-shadow-cursed lands), walks right up, opens the trade and buys supply packs as a player does: a double-click on the
+**Trading.** The party keeps four nights of camp supplies when it can (160; forty a night). Below two nights' worth, when
+the objective leaves it free (a hunt, exploring) or the trader stands by its way, and always before a long rest the camp
+cannot fully feed, and the purse allows, the host goes to a trader of the land it is in (the Harper quartermaster at Last
+Light in the shadow-cursed lands; on any other level the traders found about the host, nearest first, outside ground
+the party keeps out of, each asked of its wares and left alone for a while when it sells no supply pack), by the
+map's waypoint when that is far, walks right up, opens the trade and buys supply packs as a player does: a double-click on the
 pack among the wares, Balance Offer, Barter. The wares' window names nothing, so the pack is known by its place
 (the wares lie in the order of the trader's pack) and checked by the price the offer comes to before the barter;
 whatever does not add up closes the window and leaves the trader for a while. With a night's supplies to spare,
@@ -201,10 +204,13 @@ a body or a container is opened by the host standing by it and emptied with its 
 no window is nothing a player opens, and is left); the dead of earlier fights still lying about with something on
 them are found and looted the same way. Weapons and armour change hands with the party's panel open (the Tab
 view of everyone's equipment and packs), closed again a moment after the last change. A level earned is taken by
-the button on the member's portrait and the level-up screen's Accept (a fighter's manoeuvres ticked there), once the
-screen's opening show is over (its panel gone from the tree and its texts standing still; a key pressed a few seconds in
-tries to skip it, and a click during the show freezes it, so a screen acted on early that came to nothing makes the bot
-wait the show out in full from then on); a screen that asks for more (spells to pick,
+the button on the member's portrait and the level-up screen's Accept (a fighter's manoeuvres ticked there). The screen's
+opening show runs about twenty seconds whatever the game's speed or a key pressed (tried: Space, Return, Space held,
+closing and opening the screen again, the clock at 8x), and takes no click of the mouse; what the controls' own methods do goes through it: the
+feat tab is chosen in the tabs' list, the feat in the feats' list (an "Ability Improvement": two points to the ability the
+class lives by, clicked on the screen's own plus buttons), and the level taken as soon as Accept allows it, so a level is
+usually done by the time the show would end; what asks the mouse (spells to pick, manoeuvres to tick) waits for the show's end, its panel gone
+from the tree and its texts standing still. The game runs at its fastest while the screen is up; a screen that asks for more (spells to pick,
 a feat) is closed, written down in the state folder (`screens/`) and its level left for later: never taken with
 the story's own call, which takes a level with nothing chosen (a wizard reached level 4 so with the six spells it
 began with). A jailed party's belongings are fetched from the prison's chest before
@@ -269,6 +275,14 @@ is travelled to twice for nothing; a tour that finds none left is not begun agai
 the ground no walk leads to lies (`no walk leads to the N tiles left ...: 11 about [x, y, z]; ...`). A level can make part of
 itself unreachable for good: the Emerald Grove is sealed (gate locked, its lever destroyed) once too many tieflings are gone
 as the party leaves after the goblin camp's fall, and the owlbear's cave and the hag's hut lie past it.
+
+**No endless waiting**: the host waits for companions who trail behind it (past 12 m), but one that mills about without coming
+nearer or walking off (the companions do so in camp, about their corners) is no more on its way than one that stands, the
+camp is told by the minimap's "Campsite" where no event told of the way there (a save loaded in camp), and a host that
+has waited a minute for the party goes on for three minutes without waiting. A tile no walk got to leaves its neighbours
+within 50 m out of the pass as well. A companion's challenge in the night ("Let's fight. I will show you that I'm worthy
+of your obsession.": the duel turns her hostile for its length, which "one company" answers by loading the save, to be
+asked the same again) is declined: the answer that declines is the one taken.
 
 **The camera goes with whoever walks**: the game's follows whoever is selected, so a companion walking while the
 selected one stands is selected for as long as it walks, and the host again once nobody does (`bridge/camera.rs`).
