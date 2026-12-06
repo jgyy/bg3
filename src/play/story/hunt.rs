@@ -42,6 +42,10 @@ const STRIKE: f64 = 14.0;
 /// still to be struck or shot at: the party once walked to and fro for minutes before a fisherman the way ended
 /// twenty metres short of).
 const WALK_SHORT: f64 = 12.0;
+/// How many times the straight distance to prey a walk to it may be (else it is left).
+const DETOUR_TIMES: f64 = 3.0;
+/// How many metres more than that a walk to prey may be.
+const DETOUR_ADD: f64 = 120.0;
 /// How many enemies are looked up on the map in one step (each a search of the level's ground).
 const LOOKUPS: usize = 6;
 /// What a party member strikes for in a round, for each of its levels (a party of four of level 3 was seen to strike
@@ -348,6 +352,20 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
                 return Ok(Some(Step::Acted("looked for prey within reach".into())));
             }
             continue;
+        }
+        // (Nor prey a walk of many times the crow's flight away: the way round a ravine led 1.4 km for a goblin 230 m off.)
+        if let Some(at) = prey.at {
+            let straight = flat_distance(from, at);
+            if let Some(walk) = super::chart::walk_length(player, who, from, at)?.filter(|walk| *walk > DETOUR_TIMES * straight + DETOUR_ADD) {
+                log_info!(LOG, "{name}: the walk to {} is {walk:.0} m for {straight:.0} m as the crow flies: leaving it and those with it", prey.name);
+                let group = player.story.hunt.group(&prey);
+                player.story.hunt.unreachable.extend(group);
+                lookups += 1;
+                if lookups >= LOOKUPS {
+                    return Ok(Some(Step::Acted("looked for prey within reach".into())));
+                }
+                continue;
+            }
         }
         log_info!(LOG, "{name}: hunting {} (level {})", prey.name, prey.level);
         player.story.hunt.travels = 0;
