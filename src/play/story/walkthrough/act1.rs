@@ -192,16 +192,19 @@ pub(super) const LINE: &[Objective] = &[
     // The Nautiloid: the experience (and help) it holds before the helm, from which nothing leads back.
     Objective {
         optional: true,
+        // (Never left for want of a walk from the first room: the lab's doors open later, and nothing leads back once the ship has crashed.)
+        stays: true,
         prefer: &["prise", "extraction", "free", "help", "pull", "remove"],
         avoid: &["destroy", "break", "kill", "mutilate", "crush", "stab", "leave"],
         // (A roll failed and the brain destroyed or damaged: taken back.)
         undo: &["TUT_Lab_State_TryKillBrain_1b90cd28-0d25-4b4c-af09-2a5b1833039a", "TUT_Lab_State_LobotomizedBrain_d303b55f-b9b1-4acc-b052-26622a337867"],
         ..plain("free the brain in the laboratory", "TUT_Avernus_C", Goal::Talk(DEVOURER_VICTIM), Done::Flag(US_FOLLOWS))
     },
-    Objective { optional: true, ..plain("take the pod's rune", "TUT_Avernus_C", Goal::Take(POD_RUNE), Done::Either(&Done::Held(POD_RUNE), &Done::InParty(SHADOWHEART))) },
+    Objective { optional: true, stays: true, ..plain("take the pod's rune", "TUT_Avernus_C", Goal::Take(POD_RUNE), Done::Either(&Done::Held(POD_RUNE), &Done::InParty(SHADOWHEART))) },
     // (Done as either, not InParty alone: that would ask her to come along from inside the pod.)
     Objective {
         optional: true,
+        stays: true,
         prefer: &["key", "rune", "insert", "activate", "release", "free"],
         avoid: &["leave", "ignore", "nothing", "[strength]"],
         ..plain("free Shadowheart from her pod", "TUT_Avernus_C", Goal::Use(POD_CONSOLE), Done::Either(&Done::InParty(SHADOWHEART), &Done::Dead(SHADOWHEART)))
