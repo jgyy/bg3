@@ -231,7 +231,7 @@ every other named, friendly, living person within 30 m and speaks to them once (
 player would click; a conversation that does not begin is left after five seconds). Books are read, containers emptied and
 locks picked as before. Not done: levers, buttons and altars (what they do is not told by their names, and some are traps).
 
-**Never four apart.** Where the host must go on alone (the burning inn, a walk past watchers, a long jump down) the companions
+**Never four apart.** All four stay chained, the burning inn's objectives included. Only where the host must go on alone (a walk past watchers, a long jump down) the companions
 are unlinked from it but stay chained to one another, the first leading and the rest following it: two groups at most (`travel::part`).
 Four soloists is for a puzzle or an event that needs it, and none of the walkthrough's does.
 

@@ -542,9 +542,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         player.story.last_order = None;
         player.travel.forget_ways();
     }
-    if o.alone {
-        travel::part(player, &host)?;
-    }
+    // (The host that goes on "alone" (the burning inn) no longer parts the party: the user asked for all four chained
+    // together, and sees no reason to break off; only walking past watchers and a long jump down part it, below and in
+    // `chart::jumps`, and then the companions stay chained to one another.)
     // Where the host must not be seen, the game is played at its own pace (what watches moves faster than the bot
     // looks, otherwise), and the walking knows where each watcher stands and looks.
     player.careful = !o.unseen.is_empty();
