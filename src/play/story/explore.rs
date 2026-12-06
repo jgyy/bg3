@@ -59,7 +59,12 @@ const COUNTED: Duration = Duration::from_secs(60);
 /// The stretch of exploring the new tiles are counted over.
 const STRETCH: Duration = Duration::from_secs(15 * 60);
 /// The fewest new tiles a stretch must bring.
-const LEAST_GAIN: usize = 15;
+const LEAST_GAIN: usize = 30;
+/// How near a tile that no walk got to the tiles are that are left with it for the pass, in metres, and how far apart in
+/// height they may stand.
+const NEIGHBOURS: f64 = 50.0;
+/// How far apart in height such neighbours may stand.
+const NEIGHBOUR_HEIGHT: f64 = 12.0;
 
 /// Ground kept out of until an objective is reached, by level: the level, the box (east and west, north and south, in
 /// metres), and the objective whose coming lifts it. Moonrise Towers is the Absolute's fortress: its guards turn on
@@ -83,7 +88,7 @@ fn within(boxes: &[[f64; 4]], at: Pos) -> bool {
 }
 
 /// Whether `at` in `level` is ground the party keeps out of now.
-pub(super) fn off_limits(player: &Player, level: &str, at: Pos) -> bool {
+pub(crate) fn off_limits(player: &Player, level: &str, at: Pos) -> bool {
     within(&closed_off(player, level), at)
 }
 
@@ -147,6 +152,13 @@ impl Explorer {
     fn leave(&mut self, level: &str, key: [i32; 3]) {
         self.unreached.1.insert(key);
         *self.failed.entry(level.to_string()).or_default().entry(key).or_default() += 1;
+        // (What no walk got to lies behind a barrier that bars its neighbours as well: they are left for this pass too,
+        // not tried one after another, each at the cost of a walk that ends at the same wall.)
+        if let Some(spot) = self.tiles.as_ref().filter(|(of, _)| of == level).and_then(|(_, all)| all.iter().find(|t| t.key == key)).map(|t| t.spot) {
+            if let Some((_, all)) = self.tiles.as_ref().filter(|(of, _)| of == level) {
+                self.unreached.1.extend(all.iter().filter(|t| flat_distance(t.spot, spot) <= NEIGHBOURS && (t.spot[1] - spot[1]).abs() <= NEIGHBOUR_HEIGHT).map(|t| t.key));
+            }
+        }
         self.going = None;
     }
 

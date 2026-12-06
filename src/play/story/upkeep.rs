@@ -642,7 +642,7 @@ fn out_of_harm(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
 pub(super) fn camp_by_the_map(player: &mut Player, screen: &Screen, host: &str) -> Result<(), BridgeError> {
     if !player.state.in_camp(host) && player.story.upkeep.map_looked.is_none_or(|t| t.elapsed() >= Duration::from_secs(30)) {
         player.story.upkeep.map_looked = Some(Instant::now());
-        log_info!(LOG, "the party is not known to be in camp: the minimap shows {:?}", screen.widget("Minimap").map(|w| w.texts()));
+        crate::log_debug!(LOG, "the party is not known to be in camp: the minimap shows {:?}", screen.widget("Minimap").map(|w| w.texts()));
     }
     if !player.state.in_camp(host) && screen.widget("Minimap").is_some_and(|w| w.texts().contains(&CAMPSITE)) {
         log_info!(LOG, "the map says {CAMPSITE}: the party is in camp");
@@ -698,6 +698,13 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     if rest.is_some() && player.saved_at.is_some_and(|t| t.elapsed() < super::waypoint::AFTER_SAVE) {
         // (The game is being saved: a rest asked for in the middle of it is one thing too many at once.)
         return Ok(Some(Step::Waited("the game is being saved".into())));
+    }
+    // (A long rest the camp cannot fully feed mends half a night: a trader's supply packs are bought first, where one
+    // sells them and the purse allows; with none to buy the night is rested as it is.)
+    if rest == Some(Rest::Long) && !in_camp && crate::play::trade::supplies(player)? < crate::play::trade::NIGHT {
+        if let Some(step) = crate::play::trade::errand(player, host, true)? {
+            return Ok(Some(step));
+        }
     }
     if let Some(rest) = rest {
         // In camp, a long rest whatever the need (the camp is where the day ends).
