@@ -225,6 +225,12 @@ for her letter and the druids' leader talked to with the proof read (`find the s
 Kagha before the druids`: optional, given up like any other when the way or the dialogue does not come off); the goblins' temple
 comes later in the line. Untried on the game yet.
 
+**Interacting with everything that does no harm.** The ground explored, the party walks up to each waypoint of the level it has
+not stood by (a waypoint unlocks as a party member comes by, `explore::shrines`, kept across runs), and, while it explores, to
+every other named, friendly, living person within 30 m and speaks to them once (`talkers`: nothing is left unspoken to that a
+player would click; a conversation that does not begin is left after five seconds). Books are read, containers emptied and
+locks picked as before. Not done: levers, buttons and altars (what they do is not told by their names, and some are traps).
+
 **One company.** The six origin companions are never struck by the bot, whatever the game makes of them for a
 moment, and no answer that sets them against each other is ever given ("Side with ..."). Where a failed roll leaves
 only such answers, or the game has turned one of the company hostile, the last save is loaded and the moment

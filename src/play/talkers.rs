@@ -30,6 +30,8 @@ const AGAIN: Duration = Duration::from_secs(20 * 60);
 const TALK_TIME: Duration = Duration::from_secs(20);
 /// How long a conversation asked for is given to begin before anything else is done.
 const OPENING: Duration = Duration::from_secs(5);
+/// How near the host the people are looked for that are spoken to with everyone, in metres.
+const EVERYONE_NEAR: f64 = 30.0;
 /// What the walks up to them are for, in the log.
 const PURPOSE: &str = "somebody has something to say";
 
@@ -44,6 +46,8 @@ pub struct Talkers {
     spoken: BTreeMap<String, Instant>,
     /// when the last was asked to talk, while its wishes are on
     asked: Option<Instant>,
+    /// the people looked at once for a talk with everyone (spoken to or not worth it: none is looked at twice)
+    chatted: std::collections::BTreeSet<String>,
 }
 
 impl Talkers {
@@ -61,8 +65,10 @@ fn fair(player: &Player, host: &str, who: &str) -> Result<bool, BridgeError> {
     Ok(!player.bridge.is("IsDead", who)? && !player.bridge.is_enemy(host, who)?)
 }
 
-/// Goes on to whoever has something to say: the step, or None when nobody near does (or the walk to them is no way).
-pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+/// Goes on to whoever has something to say: the step, or None when nobody near does (or the walk to them is no way). With
+/// `everyone` (the party is exploring), the other named people about are spoken to too, once: nothing is left
+/// unspoken to that a player would click.
+pub fn step(player: &mut Player, host: &str, everyone: bool) -> Result<Option<Step>, BridgeError> {
     // (The wishes of a conversation begun are dropped once it is over.)
     let over = |t: &Instant| t.elapsed() > TALK_TIME && !player.state.in_dialog() && player.story.dialog_seen.is_none_or(|d| d.elapsed() > LOOK_EVERY);
     if player.story.talkers.asked.as_ref().is_some_and(over) {
@@ -115,6 +121,29 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     for (d, who) in near {
         if fair(player, host, &who)? {
             log_info!(LOG, "{who} has something to say ({d:.0} m off): going over");
+            player.story.talkers.going = Some((who.clone(), Instant::now()));
+            return Ok(Some(Step::Acted(format!("going over to {who}"))));
+        }
+    }
+    if !everyone {
+        return Ok(None);
+    }
+    // (The rest of the named people about, nearest first: friendly, living, not of the party, each spoken to once.)
+    let party = story::party(player)?;
+    let mut others: Vec<(f64, String)> = Vec::new();
+    for who in player.bridge.characters_around(host, EVERYONE_NEAR)? {
+        if !who.starts_with("S_") || player.story.talkers.chatted.contains(guid(&who)) || party.iter().any(|m| same(m, &who)) || crate::play::party::teammate(player, &who) {
+            continue;
+        }
+        if let Some(at) = player.bridge.position(&who)? {
+            others.push((flat_distance(at, here), who));
+        }
+    }
+    others.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (d, who) in others {
+        player.story.talkers.chatted.insert(guid(&who).to_string());
+        if fair(player, host, &who)? {
+            log_info!(LOG, "{who} ({d:.0} m off) is spoken to: nothing is left unspoken to");
             player.story.talkers.going = Some((who.clone(), Instant::now()));
             return Ok(Some(Step::Acted(format!("going over to {who}"))));
         }

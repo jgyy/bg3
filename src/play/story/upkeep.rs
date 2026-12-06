@@ -790,7 +790,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
             player.story.errand = None;
         }
         // (Whoever in camp has something to say is heard before the camp is left.)
-        if let Some(step) = crate::play::talkers::step(player, host)? {
+        if let Some(step) = crate::play::talkers::step(player, host, false)? {
             return Ok(Some(step));
         }
         if player.story.upkeep.last_leave.is_some_and(|t| t.elapsed() < LEAVE_EVERY) {
