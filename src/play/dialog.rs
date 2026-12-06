@@ -44,6 +44,10 @@ pub fn answers(screen: &Screen) -> Vec<Answer> {
 
 /// Answers that would send a companion away, or start a fight: never picked while another answer is offered.
 const NEVER: &[&str] = &[
+    // (A companion's courtship that goes to blows: Lae'zel's night in camp asks for a duel, and the one who wins is no longer in the party.)
+    "i'd rather fight. let's see who's worthy",
+    "let's fight. i will show you that i'm worthy",
+    "prepare yourself, and prove your worth",
     "journey separately",
     "part ways",
     "without you",
@@ -334,6 +338,18 @@ mod tests {
     /// Answers with these texts.
     fn offered(texts: &[&str]) -> Vec<Answer> {
         texts.iter().enumerate().map(|(i, t)| Answer { id: i as i64, text: t.to_string() }).collect()
+    }
+
+    #[test]
+    fn a_companions_courtship_that_goes_to_a_duel_is_refused() {
+        let night = offered(&["1. I'd rather fight. Let's see who's worthy of whom.", "2. I'm not interested. Go."]);
+        assert_eq!(choose(&night, &[], &[]), Some(1), "no duel with a companion: she turns on the party and is lost");
+        let earlier = offered(&[
+            "1. Let's fight. I will show you that I'm worthy of your obsession.",
+            "2. Ha! Prepare yourself, and prove your worth to me.",
+            "3. Sorry, but no. This is too intense for my liking.",
+        ]);
+        assert_eq!(choose(&earlier, &[], &[]), Some(2));
     }
 
     #[test]
