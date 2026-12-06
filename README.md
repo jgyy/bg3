@@ -231,6 +231,10 @@ every other named, friendly, living person within 30 m and speaks to them once (
 player would click; a conversation that does not begin is left after five seconds). Books are read, containers emptied and
 locks picked as before. Not done: levers, buttons and altars (what they do is not told by their names, and some are traps).
 
+**Never four apart.** Where the host must go on alone (the burning inn, a walk past watchers, a long jump down) the companions
+are unlinked from it but stay chained to one another, the first leading and the rest following it: two groups at most (`travel::part`).
+Four soloists is for a puzzle or an event that needs it, and none of the walkthrough's does.
+
 **One company.** The six origin companions are never struck by the bot, whatever the game makes of them for a
 moment, and no answer that sets them against each other is ever given ("Side with ..."). Where a failed roll leaves
 only such answers, or the game has turned one of the company hostile, the last save is loaded and the moment

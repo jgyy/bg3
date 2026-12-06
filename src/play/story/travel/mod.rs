@@ -630,13 +630,23 @@ fn linked(player: &Player, member: &str, host: &str) -> Result<bool, BridgeError
     Ok(player.bridge.query("InSamePartyGroup", &[serde_json::json!(member), serde_json::json!(host), serde_json::Value::Null])?.and_then(|a| a.get(2).and_then(serde_json::Value::as_i64)) == Some(1))
 }
 
-/// Parts the host from the others: each companion linked to its group is unlinked, as a player parts a portrait
-/// from the others', and stays where it stands while the host goes on alone.
+/// Parts the host from the others, as a player parts a portrait from the others': the companions linked to the host's group
+/// are unlinked from it, and stay where they stand while the host goes on alone, but they stay chained to one another (the
+/// first leads, the rest follow it): two groups at most, never everybody alone. (The user asked so: all four apart is for a
+/// puzzle or an event that needs it, and none of the walkthrough's does.)
 pub fn part(player: &mut Player, host: &str) -> Result<(), BridgeError> {
+    let mut parted: Vec<String> = Vec::new();
     for member in super::party(player)? {
         if !same(&member, host) && linked(player, &member, host)? {
             log_info!(LOG, "{member} is parted from the group: the host goes on alone");
             player.bridge.call("DetachFromPartyGroup", &[serde_json::json!(member)])?;
+            parted.push(member);
+        }
+    }
+    if let Some((first, rest)) = parted.split_first() {
+        for member in rest {
+            log_info!(LOG, "{member} stays chained to {first}: the others are two groups, not four");
+            player.bridge.call("AttachToPartyGroup", &[serde_json::json!(member), serde_json::json!(first)])?;
         }
     }
     Ok(())
