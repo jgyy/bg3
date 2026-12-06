@@ -45,3 +45,9 @@ pub fn trapped(player: &Player) -> bool {
 pub fn stranded(player: &Player, name: &str) -> bool {
     player.travel.purpose == name && player.travel.stranded >= STRANDED
 }
+
+/// Starts the count of the ways forgotten over again (a save was loaded to get out of the trap: what comes of that is counted
+/// afresh).
+pub fn reset_trapped(player: &mut Player) {
+    player.travel.forgets = (0, None);
+}

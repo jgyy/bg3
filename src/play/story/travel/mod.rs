@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 mod cut_off;
 mod felt;
 
-pub use cut_off::{forget_when_cut_off, stranded, trapped};
+pub use cut_off::{forget_when_cut_off, reset_trapped, stranded, trapped};
 use felt::{board, next_spot, step_towards};
 pub(crate) use felt::{reachable, walkable};
 

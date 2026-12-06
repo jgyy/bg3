@@ -674,6 +674,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
             // (Cut off, and no waypoint leads on: a fresh look at the ground, not two minutes of standing first.)
             log_info!(LOG, "{}: no way on from here, and no waypoint to go by: the ways tried are forgotten", o.name);
             if travel::trapped(player) {
+                travel::reset_trapped(player);
                 return Ok(player.take_back_a_trap(o.name));
             }
         } else if !player.state.in_combat() && o.level != interlude::INTERLUDE && player.story.cut_off.is_none_or(|t| t.elapsed() >= CUT_OFF_EVERY) {
