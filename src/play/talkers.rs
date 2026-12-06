@@ -58,7 +58,7 @@ impl Talkers {
 }
 
 /// How far from somebody the map's way may end for them to be got to (a perch, a ledge: the talk reaches a few metres).
-const REACHED: f64 = 12.0;
+const REACHED: f64 = 6.0;
 
 /// Whether a walk gets up to `who` (the map's way ends near them, or the level has no map): a talk is not walked towards
 /// across a ditch or a cliff, which held the party a while for each of the spiders about a goblin camp.
