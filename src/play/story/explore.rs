@@ -96,6 +96,10 @@ pub(crate) fn off_limits(player: &Player, level: &str, at: Pos) -> bool {
 const TILE_SIDE: f64 = 20.0;
 /// How near a waypoint the party stands to have been to it (the game unlocks one as a party member comes by).
 const BY_THE_SHRINE: f64 = 4.0;
+/// How many waypoints in a row no walk may lead to before the rest are let be, and for how long.
+const SHRINES_FAIL: u32 = 3;
+/// How long the waypoints are let be then.
+const SHRINES_OFF: Duration = Duration::from_secs(10 * 60);
 /// How long the walk to one waypoint may take before it is given up.
 const SHRINE_TIME: Duration = Duration::from_secs(150);
 
@@ -150,6 +154,10 @@ pub struct Explorer {
     pub(crate) stood_by: BTreeMap<String, BTreeSet<String>>,
     /// the waypoint walked to now, and since when
     shrine: Option<(String, Instant)>,
+    /// how many waypoints in a row no walk led to, and since when the waypoints are let be (the party is cut off from them)
+    shrine_fails: (u32, Option<Instant>),
+    /// the waypoints no walk led to (kept for a while only: unlike those stood by, they are tried again)
+    shrines_failed: BTreeSet<String>,
     /// the levers, switches and buttons of a level (nobody's) and where each stands, looked for once for each level
     tools: Option<(String, Vec<(String, Pos)>)>,
     /// the one walked up to now, and since when
@@ -467,6 +475,14 @@ fn picture(player: &Player, level: &str, open: &[Tile], walks: &[Option<f64>], f
 /// Walks to the waypoints of the level the party has not stood by yet, one after another (a waypoint is unlocked as a party
 /// member comes by it, and what a level holds to be seen includes them); the step, or None when none is left.
 fn shrines(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -> Result<Option<Step>, BridgeError> {
+    match player.story.explore.shrine_fails.1 {
+        Some(t) if t.elapsed() < SHRINES_OFF => return Ok(None),
+        Some(_) => {
+            player.story.explore.shrine_fails = (0, None);
+            player.story.explore.shrines_failed.clear();
+        }
+        None => {}
+    }
     if player.story.explore.shrines.as_ref().is_none_or(|(of, _)| of != level) {
         let Some(map) = player.travel.chart.maps.of(level) else { return Ok(None) };
         let ids: Vec<String> = map.objects.iter().filter(|o| o.name.to_lowercase().contains("waypoint")).map(|o| o.id()).collect();
@@ -489,12 +505,13 @@ fn shrines(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -
     if let Some((id, since)) = player.story.explore.shrine.clone() {
         if since.elapsed() > SHRINE_TIME {
             log_info!(LOG, "{name}: no getting to {id} in {} s: left", SHRINE_TIME.as_secs());
-            player.story.explore.stood_by.entry(level.to_string()).or_default().insert(id);
+            player.story.explore.shrines_failed.insert(id);
             player.story.explore.shrine = None;
         }
     }
     let stood = player.story.explore.stood_by.get(level).cloned().unwrap_or_default();
-    let next = all.iter().filter(|(id, _)| !stood.contains(id)).min_by(|a, b| flat_distance(a.1, from).total_cmp(&flat_distance(b.1, from)));
+    let failed = player.story.explore.shrines_failed.clone();
+    let next = all.iter().filter(|(id, _)| !stood.contains(id) && !failed.contains(id)).min_by(|a, b| flat_distance(a.1, from).total_cmp(&flat_distance(b.1, from)));
     let Some((id, at)) = next.cloned() else { return Ok(None) };
     if player.story.explore.shrine.as_ref().is_none_or(|(of, _)| *of != id) {
         log_info!(LOG, "{name}: on to the waypoint {id} ({:.0} m off)", flat_distance(at, from));
@@ -503,9 +520,14 @@ fn shrines(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -
     let towards = format!("waypoint {id}");
     player.travel.heading(&towards, name);
     if super::chart::hop(player, who, from, at, &towards, name)? != Some(true) {
-        log_info!(LOG, "{name}: no walk leads to the waypoint {id}: left");
-        player.story.explore.stood_by.entry(level.to_string()).or_default().insert(id);
+        log_info!(LOG, "{name}: no walk leads to the waypoint {id}: left for now");
+        player.story.explore.shrines_failed.insert(id);
         player.story.explore.shrine = None;
+        player.story.explore.shrine_fails.0 += 1;
+        if player.story.explore.shrine_fails.0 >= SHRINES_FAIL {
+            log_info!(LOG, "{name}: no walk leads to {SHRINES_FAIL} waypoints in a row: the party is cut off, the rest are let be for a while");
+            player.story.explore.shrine_fails = (0, Some(Instant::now()));
+        }
     }
     Ok(Some(Step::Acted(format!("{name}: walking to a waypoint"))))
 }
