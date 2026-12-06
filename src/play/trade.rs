@@ -226,6 +226,9 @@ pub fn supplies(player: &mut Player) -> Result<i64, BridgeError> {
         }
         holders = bags;
     }
+    if player.trade.counted.is_none_or(|(_, before)| before != total) {
+        log_info!(LOG, "the party has {total} camp supplies (a night's rest takes {NIGHT})");
+    }
     player.trade.counted = Some((Instant::now(), total));
     Ok(total)
 }

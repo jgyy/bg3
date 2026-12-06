@@ -140,6 +140,11 @@ pub fn way_out(offered: &[Answer]) -> Option<usize> {
     WAYS_OUT.iter().find_map(|w| lower.iter().position(|t| harmless(t) && if *w == "leave." { said(t) == "leave." || said(t) == "leave. (end conversation)" } else { t.contains(w) }))
 }
 
+/// Whether an answer costs gold: it ends in the price, in brackets ("... (790)").
+fn priced(text: &str) -> bool {
+    text.trim_end().strip_suffix(')').and_then(|t| t.rsplit_once('(')).is_some_and(|(_, price)| !price.is_empty() && price.chars().all(|c| c.is_ascii_digit()))
+}
+
 /// Which answer to pick (an index into `offered`), given the walkthrough's wishes (texts to prefer, texts to avoid).
 pub fn choose(offered: &[Answer], prefer: &[&str], avoid: &[&str]) -> Option<usize> {
     if offered.is_empty() {
@@ -156,7 +161,9 @@ pub fn choose(offered: &[Answer], prefer: &[&str], avoid: &[&str]) -> Option<usi
     // (An answer that is a blow and nothing else, "Attack." or "Attack the drider.", is one no objective picks
     // without wishing for it: left to itself the bot once struck at Withers in its own camp.)
     let blow = |t: &String| t.split_once(". ").map_or(t.as_str(), |(_, said)| said).starts_with("attack");
-    let avoided = |t: &String| never(t) || blow(t) || avoid.iter().any(|a| t.contains(&a.to_lowercase())) || t.ends_with("(end conversation)");
+    // (An answer that costs gold, "Perhaps some gold would make up for it? (790)": the camp's supplies are bought with that
+    // gold, and a bribe at Moonrise's gate once took all the party had.)
+    let avoided = |t: &String| never(t) || blow(t) || priced(t) || avoid.iter().any(|a| t.contains(&a.to_lowercase())) || t.ends_with("(end conversation)");
     // A stand-off (an answer offered would start a fight): talked down, by whichever answer does that best.
     if lower.iter().any(|t| THREATS.iter().any(|w| t.contains(w))) {
         if let Some(i) = CALMING.iter().find_map(|c| lower.iter().position(|t| t.contains(c) && !avoided(t))) {
@@ -323,6 +330,15 @@ mod tests {
         assert_eq!(choose(&offered(&["1. We should journey separately for now.", "2. Tell me more."]), &[], &[]), Some(1));
         assert_eq!(way_out(&offered(&["1. I won't let you hurt this woman.", "2. I'm not getting involved.", "3. Tell the truth."])), Some(1));
         assert_eq!(way_out(&offered(&["1. Then let the ceremony proceed.", "2. Attack the hobgoblin.", "3. Leave, before the mind flayer can identify you."])), Some(2));
+    }
+
+    #[test]
+    fn no_gold_is_paid_for_want_of_a_better_answer() {
+        assert!(priced("2. Perhaps some gold would make up for my little indiscretion? (790)") && priced("4. Try to buy your way in. (3160)"));
+        assert!(!priced("3. Leave. (end conversation)") && !priced("1. Acquiesce and follow to prison.") && !priced("5. Attack."));
+        let gate = offered(&["1. Acquiesce and follow to prison.", "2. Perhaps some gold would make up for my little indiscretion? (790)", "3. Try to talk your way out of it."]);
+        assert_eq!(choose(&gate, &[], &[]), Some(2));
+        assert_eq!(choose(&gate, &["gold would make up"], &[]), Some(1), "wished for, it is paid");
     }
 
     #[test]
