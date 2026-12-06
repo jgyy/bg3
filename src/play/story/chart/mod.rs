@@ -39,7 +39,7 @@ use doors::{closed, in_height, slid_from, try_door};
 pub(crate) use jumps::jumping;
 pub(crate) use jumps::leap;
 use jumps::{in_the_air, jump, FEATHER_FALL, LONG_FALL};
-pub use measure::{short_of, walk_length, walks_to};
+pub use measure::{comes_back, short_of, walk_length, walks_to};
 use passages::{passages, usable};
 use watch::lit;
 pub use watch::{watchers, Watcher};

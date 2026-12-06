@@ -43,6 +43,37 @@ pub fn short_of(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Op
     Ok(way(player, who, from, to)?.map(|way| way.short))
 }
 
+/// How far down a jump goes to be a drop the walker might not climb back up (what a ledge jump up clears, 2.2 m, is no
+/// drop that matters: the way back is searched for all the same).
+const DROP: f64 = 1.5;
+
+/// The first drop on a way from `from`: where it is jumped from and where it lands.
+fn first_drop(from: Pos, legs: &[Leg]) -> Option<(Pos, Pos)> {
+    let mut before = from;
+    for leg in legs {
+        match leg {
+            Leg::Jump(landing) if before[1] - landing[1] > DROP => return Some((before, *landing)),
+            Leg::Walk(p) | Leg::Use(_, p) | Leg::Jump(p) => before = *p,
+        }
+    }
+    None
+}
+
+/// Whether the walk from `from` to `to` can be walked back: false where it drops down (a jump down no walk, ladder or
+/// jump up leads back from, as the map and the jumps banned stand now) into ground that holds no way back to where it
+/// was jumped from, a pit the walker would stand in for good (the explorer once dropped 3 m into one, 160 m² of ground,
+/// for a tile at its foot). A player does not jump into a hole he cannot climb out of. None when the level has no map or
+/// no way leads to `to` at all.
+pub fn comes_back(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Option<bool>, BridgeError> {
+    let Some(map) = ready(player, who)? else { return Ok(None) };
+    let Some(found) = way(player, who, from, to)? else { return Ok(None) };
+    let Some((takeoff, landing)) = first_drop(from, &found.legs) else { return Ok(Some(true)) };
+    let jumps = leap(player, who)?;
+    shut_secrets(player, from)?;
+    let back = way_to(player, who, &map, landing, takeoff, &kept_off(player, &map.grid), &[], jumps)?;
+    Ok(Some(back.is_some_and(|back| back.short <= THERE)))
+}
+
 /// How long a walk the map's way from `from` to `to` is, for `who`, in metres; None when no way gets there.
 pub fn walk_length(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Option<f64>, BridgeError> {
     Ok(way(player, who, from, to)?.filter(|way| way.short <= THERE).map(|way| length(from, &way.legs)))
@@ -83,6 +114,14 @@ mod tests {
         let legs = [Leg::Walk([3.0, 0.0, 0.0]), Leg::Use("door".into(), [500.0, 0.0, 0.0]), Leg::Walk([504.0, 0.0, 0.0])];
         assert_eq!(length([0.0, 0.0, 0.0], &legs), 3.0 + DOOR_USED + 4.0);
         assert_eq!(length([0.0, 0.0, 0.0], &[]), 0.0);
+    }
+
+    #[test]
+    fn the_first_drop_of_a_way_is_found() {
+        let legs = [Leg::Walk([3.0, 5.0, 0.0]), Leg::Jump([6.0, 4.9, 0.0]), Leg::Walk([8.0, 4.9, 0.0]), Leg::Jump([11.0, 1.5, 0.0]), Leg::Walk([14.0, 1.5, 0.0])];
+        assert_eq!(first_drop([0.0, 5.0, 0.0], &legs), Some(([8.0, 4.9, 0.0], [11.0, 1.5, 0.0])), "a jump across a gap is no drop, the one down 3.4 m is");
+        assert_eq!(first_drop([0.0, 5.0, 0.0], &legs[..3]), None);
+        assert_eq!(first_drop([0.0, 5.0, 0.0], &[]), None);
     }
 
     #[test]

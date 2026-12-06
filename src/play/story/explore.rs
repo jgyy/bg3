@@ -374,6 +374,13 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
                         walks[i] = None;
                     }
                 }
+                _ if super::chart::comes_back(player, who, from, tile.spot)? == Some(false) => {
+                    log_info!(LOG, "{name}: the way to the ground at [{:.0}, {:.0}, {:.0}] drops into a pit nothing leads back out of: left", tile.spot[0], tile.spot[1], tile.spot[2]);
+                    player.story.explore.leave(&level, tile.key);
+                    if let Some(i) = open.iter().position(|t| t.key == tile.key) {
+                        walks[i] = None;
+                    }
+                }
                 _ => {
                     chosen = Some((tile, walk));
                     break;
