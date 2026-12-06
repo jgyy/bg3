@@ -292,7 +292,7 @@ as the party leaves after the goblin camp's fall, and the owlbear's cave and the
 **No endless waiting**: the host waits for companions who trail behind it (past 12 m), but one that mills about without coming
 nearer or walking off (the companions do so in camp, about their corners) is no more on its way than one that stands, the
 camp is told by the minimap's "Campsite" where no event told of the way there (a save loaded in camp), and a host that
-has waited a minute for the party goes on for three minutes without waiting. A tile no walk got to leaves its neighbours
+has waited four minutes for the party goes on for three minutes without waiting (only for a companion who cannot be got back). A tile no walk got to leaves its neighbours
 within 50 m out of the pass as well. A companion's challenge in the night ("Let's fight. I will show you that I'm worthy
 of your obsession.": the duel turns her hostile for its length, which "one company" answers by loading the save, to be
 asked the same again) is declined: the answer that declines is the one taken.

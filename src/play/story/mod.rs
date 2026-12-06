@@ -71,8 +71,9 @@ const GIVEN_UP_KEPT: Duration = Duration::from_secs(2 * 3600);
 const STOOD_NEAR: f64 = 3.0;
 /// How long the host may stand so, with an order under way, before the objective is given up.
 const STOOD_FOR: Duration = Duration::from_secs(40);
-/// How long the host waits for the party to be together before it goes on without waiting.
-const GATHER_PATIENCE: Duration = Duration::from_secs(60);
+/// How long the host waits for the party to be together before it goes on without waiting (long: the party stays together,
+/// and this is for a companion who cannot be got back, never for one who is slow).
+const GATHER_PATIENCE: Duration = Duration::from_secs(4 * 60);
 /// How long it goes on for, before it waits for the party again.
 const GATHER_HOLD: Duration = Duration::from_secs(3 * 60);
 /// How long a side matter is pursued before it is given up.

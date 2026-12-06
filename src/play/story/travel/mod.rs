@@ -103,10 +103,9 @@ const FALLING_FOR: Duration = Duration::from_secs(60);
 const SAME_LEDGE: f64 = 4.0;
 /// How far a companion may be from the host before being called back.
 const STRAY: f64 = 25.0;
-/// How far behind the host a member may be before the host stops for it (the party sticks together: a door and a
-/// journey by the map are gone through only with everybody within [`STRAY`]). A follower walks in formation behind a
-/// host that runs, a dozen metres or more back: at twelve the host stopped a fifth of its time.
-const TRAILING: f64 = 18.0;
+/// How far behind the host a member may be before the host stops for it (the party sticks together, close: the user asked for
+/// it twice; a door and a journey by the map are gone through only with everybody within [`STRAY`]).
+const TRAILING: f64 = 12.0;
 /// How often at most whether anybody trails is asked while the host walks.
 const TRAIL_LOOK: Duration = Duration::from_millis(700);
 /// How long one linked to the party is left to follow by itself before it is called (a call unlinks it).
