@@ -366,6 +366,17 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
                 }
                 continue;
             }
+            // (Nor prey beyond a drop the party could not climb back up: it would stand in a pocket nothing leads out of.)
+            if super::chart::comes_back(player, who, from, at)? == Some(false) {
+                log_info!(LOG, "{name}: the way to {} drops into a pocket nothing leads back out of: leaving it and those with it", prey.name);
+                let group = player.story.hunt.group(&prey);
+                player.story.hunt.unreachable.extend(group);
+                lookups += 1;
+                if lookups >= LOOKUPS {
+                    return Ok(Some(Step::Acted("looked for prey within reach".into())));
+                }
+                continue;
+            }
         }
         log_info!(LOG, "{name}: hunting {} (level {})", prey.name, prey.level);
         player.story.hunt.travels = 0;

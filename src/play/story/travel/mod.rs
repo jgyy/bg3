@@ -27,8 +27,10 @@
 
 use std::time::{Duration, Instant};
 
+mod cut_off;
 mod felt;
 
+pub use cut_off::{forget_when_cut_off, stranded};
 use felt::{board, next_spot, step_towards};
 pub(crate) use felt::{reachable, walkable};
 
@@ -249,6 +251,8 @@ pub struct Travel {
     nearing: Option<(String, f64, u32)>,
     /// how many hops in a row found no way on, the map's way ending far short of the target
     stranded: u32,
+    /// when the ways tried were last forgotten for being cut off (no waypoint leads on)
+    forgot: Option<Instant>,
     /// where the host has been walking about, how long it has been about there while it walked, and when it was
     /// last looked at
     hemmed: Option<(Pos, Duration, Instant)>,
@@ -537,15 +541,6 @@ fn follow_plan(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Opt
     }
     player.travel.plan = None;
     Ok(None)
-}
-
-/// How many hops in a row with no way on, far short of the target, make it cut off from here.
-const STRANDED: u32 = 3;
-
-/// Whether the walk for `name` is cut off from where the walker stands: hop after hop found no way on, the map's way
-/// ending far short of the target (a platform's lever on a floor no way here leads up to).
-pub fn stranded(player: &Player, name: &str) -> bool {
-    player.travel.purpose == name && player.travel.stranded >= STRANDED
 }
 
 /// Walks `who` (the host) one hop towards `target`, the companions along; whether a hop was found.

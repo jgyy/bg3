@@ -664,6 +664,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
             player.travel.forget_ways();
             log_info!(LOG, "{}: no way on from here: by the map to another waypoint", o.name);
             return Ok(Step::Acted("fast travel".into()));
+        } else if o.level != interlude::INTERLUDE && travel::forget_when_cut_off(player, o.name) {
+            // (Cut off, and no waypoint leads on: a fresh look at the ground, not two minutes of standing first.)
+            log_info!(LOG, "{}: no way on from here, and no waypoint to go by: the ways tried are forgotten", o.name);
         } else if !player.state.in_combat() && o.level != interlude::INTERLUDE && player.story.cut_off.is_none_or(|t| t.elapsed() >= CUT_OFF_EVERY) {
             // The level's map shows no walk from here to anywhere near the target (halls behind a door that is
             // no walk, left by a travel): no walking up to a dead end first; another waypoint of the region now.
