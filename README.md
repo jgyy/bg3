@@ -188,6 +188,9 @@ the party rests whole before a hunt.
 **Climbs and sockets.** Scenery a character climbs (a rock face, the rubble of a fallen floor) is in none of the
 files the map reads: the few the walkthrough needs are listed in `chart::CLIMBS`, foot and head, and the route
 takes them as it takes a ladder (the walk goes on to the other end and the game's own path takes the climb). An
+Ground the files lack but the game walks (a bridge the story puts up, a plank, a log) is found as a gap
+between two pieces of the grid, 1.5 to 12 m wide, and is a link only while the game lets a character stand along all of it
+(`FindValidPosition` asked every half metre, again every ten minutes: `chart/bridges.rs`); the Sunlit Wetlands' road bridge is one. An
 altar's sockets are filled standing at the altar: the game's window for it takes the gems by a drag, and what
 the drag ends in (the story told that the gems were set, the gems gone from the pack) is what the bot does.
 
@@ -207,7 +210,9 @@ view of everyone's equipment and packs), closed again a moment after the last ch
 the button on the member's portrait and the level-up screen's Accept (a fighter's manoeuvres ticked there). The screen's
 opening show runs about twenty seconds whatever the game's speed or a key pressed (tried: Space, Return, Space held,
 closing and opening the screen again, the clock at 8x), and takes no click of the mouse; what the controls' own methods do goes through it: the
-feat tab is chosen in the tabs' list, the feat in the feats' list (an "Ability Improvement": two points to the ability the
+feat tab is opened by a mouse click once the show is over (the tabs' own list selects it but builds none of its content, and anything
+done meanwhile keeps the show from ending: a screen once stood stuck for nine minutes that way; the bridge takes whole numbers only for a place
+on the screen), the feat is chosen in the feats' list (an "Ability Improvement": two points to the ability the
 class lives by, clicked on the screen's own plus buttons), and the level taken as soon as Accept allows it, so a level is
 usually done by the time the show would end; what asks the mouse (spells to pick, manoeuvres to tick) waits for the show's end, its panel gone
 from the tree and its texts standing still. The game runs at its fastest while the screen is up; a screen that asks for more (spells to pick,
