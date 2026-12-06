@@ -4,7 +4,7 @@
 use super::*;
 
 /// Answers that pull Gale out of the portal and bring him along.
-const GALE_ANSWERS: &[&str] = &["pull", "grab", "help", "join", "come with", "travel with", "together", "with me", "stay with me", "rejoin"];
+const GALE_ANSWERS: &[&str] = &["touch the sigil", "pull", "grab", "help", "join", "come with", "travel with", "together", "with me", "stay with me", "rejoin"];
 /// The flags set once each of them is of the party's company (in the party, or waiting in its camp).
 const ON_THE_TEAM: [&str; 3] = [
     "GLO_Origin_PartOfTheTeam_Astarion_24ae9cee-0516-47c6-8291-cb143256264d",
