@@ -57,6 +57,8 @@ impl Talkers {
     }
 }
 
+/// What the names of the hag and her kind hold: nobody speaks to them (see `fair`).
+const HAGS: &str = "S_HAG_Hag";
 /// How far from somebody the map's way may end for them to be got to (a perch, a ledge: the talk reaches a few metres).
 const REACHED: f64 = 6.0;
 
@@ -69,6 +71,10 @@ fn reachable(player: &mut Player, host: &str, here: Pos, who: &str) -> Result<bo
 
 /// Whether the one who wants to talk may be spoken to: alive, not hostile, not spoken to of late.
 fn fair(player: &Player, host: &str, who: &str) -> Result<bool, BridgeError> {
+    // (Not the hag: her price for a favour is an eye, and the Hag-eyed debuff that stays for good.)
+    if who.contains(HAGS) {
+        return Ok(false);
+    }
     if same(who, host) || player.story.talkers.spoken.get(guid(who)).is_some_and(|t| t.elapsed() < AGAIN) {
         return Ok(false);
     }

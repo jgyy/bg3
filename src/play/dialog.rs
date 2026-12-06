@@ -70,6 +70,11 @@ const NEVER: &[&str] = &[
     "permanent",
     "forever lose",
     "lose a point of",
+    // (Auntie Ethel's price for taking the tadpole out: an eye, and the Hag-eyed debuff, which nothing removes.)
+    "you have a deal",
+    "take the left eye",
+    "take the right eye",
+    "one of my eyes",
     // (Whatever is tagged as a blow: "[ATTACK]", "[MELEE ATTACK] Pick up a stake and lunge at the monster.")
     "attack]",
     "you should leave",
