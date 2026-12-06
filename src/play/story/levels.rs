@@ -426,8 +426,10 @@ fn feat(player: &mut Player, window: &Node, showing: bool) -> Result<Option<Step
             return Ok(Some(Step::Waited("the feat tab builds its list".into())));
         }
         player.story.levels.tab_clicked = Some(Instant::now());
-        log_info!(LOG, "opening the feat tab of the level-up screen with a click at [{x:.0}, {y:.0}]");
-        player.bridge.input(&json!([{ "move": [x - 8.0, y - 8.0] }, { "wait": 4 }, { "click": [x, y] }]))?;
+        // (Whole numbers: the bridge takes no others for a place on the screen.)
+        let (x, y) = (x.round() as i32, y.round() as i32);
+        log_info!(LOG, "opening the feat tab of the level-up screen with a click at [{x}, {y}]");
+        player.bridge.input(&json!([{ "move": [x - 8, y - 8] }, { "wait": 4 }, { "click": [x, y] }]))?;
         return Ok(Some(Step::Acted("opened the feat tab".into())));
     };
     let class = window.named("classInfo").and_then(|n| n.text.as_deref()).unwrap_or_default();
