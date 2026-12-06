@@ -636,7 +636,7 @@ fn linked(player: &Player, member: &str, host: &str) -> Result<bool, BridgeError
 const CHAIN_EVERY: Duration = Duration::from_secs(6);
 
 /// Keeps the party chained together (the user: all four, always; they follow the host by themselves then): every companion
-/// within [`STRAY`] of the host that is not in its group is attached to it, now and then, out of fights, and not while a long
+/// within `STRAY` of the host that is not in its group is attached to it, now and then, out of fights, and not while a long
 /// jump down is made (those are linked one by one as they land).
 pub fn keep_chained(player: &mut Player, host: &str) -> Result<(), BridgeError> {
     if player.travel.chain_looked.is_some_and(|t| t.elapsed() < CHAIN_EVERY) || player.travel.falling.is_some_and(|t| t.elapsed() < FALLING_FOR) {

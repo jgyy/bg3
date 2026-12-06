@@ -1,0 +1,194 @@
+//! Ground the level's file does not hold but the game walks: a bridge the story puts up (the stone bridge into the
+//! Sunlit Wetlands is the hag's illusion), a plank, a log across a stream. The file knows the level as it is built, so
+//! such ground is a gap between two pieces of ground the grid joins no way; the game's own question "can a character
+//! stand here" (`valid_position` of the bridge) says whether it is ground now.
+//!
+//! Every gap of a level between two pieces of ground, narrow enough to be a bridge, is a link without an item (as the
+//! hand-made climbs are): where the game says a character can stand all along it, at about the height of its two ends,
+//! and only while it says so (the story may take a bridge away again), the way may lead over it.
+
+use std::collections::HashMap;
+
+use serde_json::{json, Value};
+
+use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::BridgeError;
+use crate::map::grid::{Grid, Node, STEP};
+use crate::map::route::Link;
+use crate::play::Player;
+
+/// The fewest cells a piece of ground has to be looked at (a crate's top or a rock is no place to build a bridge to).
+const MIN_PIECE: usize = 120;
+/// The narrowest a gap is, in metres (nearer than that is the grid's own seam).
+const MIN_GAP: f64 = 1.5;
+/// The widest a gap is that a bridge may span, in metres.
+const MAX_GAP: f64 = 8.0;
+/// How far apart in height the two ends of a gap are at most, in metres.
+const MAX_RISE: f64 = 1.5;
+/// How many cells wide the squares are that the cells at a piece's rim are sorted into.
+const SQUARE: i32 = 16;
+/// How many gaps a level has at most (the narrowest first).
+const MOST: usize = 400;
+/// How far apart along a gap the game is asked whether a character can stand, in metres.
+const SAMPLE: f64 = 0.5;
+/// How far from the sample the spot the game names may be, in metres (a bridge's deck is where the line runs).
+const ACCEPT: f64 = 0.45;
+/// How many questions are asked of the game in one go.
+const ASKS: usize = 200;
+
+/// Which gap of a pair of pieces: their roots and the 16 m square of the rim it lies in.
+type Spot = (usize, usize, i32, i32);
+/// A gap: its width and its two ends.
+type Span = (f64, Pos, Pos);
+
+/// Finds the root of a piece in a union-find forest.
+fn root(parent: &mut [usize], mut x: usize) -> usize {
+    while parent[x] != x {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
+    }
+    x
+}
+
+/// The gaps of a grid between two of its pieces of ground (cells joined by steps a walk takes), as links: for each pair
+/// of pieces and each 16 m of rim, the narrowest. The game says which of them can be walked ([`walkable`]).
+pub(super) fn gaps(grid: &Grid) -> Vec<Link> {
+    let mut nodes: Vec<Node> = Vec::new();
+    let mut index: HashMap<Node, usize> = HashMap::new();
+    for ((east, north), floors) in grid.places() {
+        for i in 0..floors.len() {
+            index.insert((east, north, i as u8), nodes.len());
+            nodes.push((east, north, i as u8));
+        }
+    }
+    let mut parent: Vec<usize> = (0..nodes.len()).collect();
+    let mut rim = vec![false; nodes.len()];
+    for (k, node) in nodes.iter().enumerate() {
+        let height = grid.floors(node.0, node.1)[node.2 as usize];
+        for (de, dn) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let (east, north) = (node.0 + de, node.1 + dn);
+            let joined: Vec<usize> =
+                grid.floors(east, north).iter().enumerate().filter(|(_, h)| (**h - height).abs() <= STEP).filter_map(|(j, _)| index.get(&(east, north, j as u8)).copied()).collect();
+            rim[k] |= joined.is_empty();
+            for m in joined {
+                let (a, b) = (root(&mut parent, k), root(&mut parent, m));
+                parent[a] = b;
+            }
+        }
+    }
+    let mut size: HashMap<usize, usize> = HashMap::new();
+    for k in 0..nodes.len() {
+        *size.entry(root(&mut parent, k)).or_default() += 1;
+    }
+    // The cells at the rim of the pieces that are big enough, by square.
+    let mut squares: HashMap<(i32, i32), Vec<(Pos, usize)>> = HashMap::new();
+    for (k, node) in nodes.iter().enumerate() {
+        let piece = root(&mut parent, k);
+        if rim[k] && size[&piece] >= MIN_PIECE {
+            squares.entry((node.0.div_euclid(SQUARE), node.1.div_euclid(SQUARE))).or_default().push((grid.position(*node), piece));
+        }
+    }
+    let mut best: HashMap<Spot, Span> = HashMap::new();
+    for ((east, north), list) in &squares {
+        for (p, a) in list {
+            for (de, dn) in (-1..=1).flat_map(|de| (-1..=1).map(move |dn| (de, dn))) {
+                for (q, b) in squares.get(&(east + de, north + dn)).into_iter().flatten() {
+                    let d = flat_distance(*p, *q);
+                    if a >= b || (p[1] - q[1]).abs() > MAX_RISE || !(MIN_GAP..=MAX_GAP).contains(&d) {
+                        continue;
+                    }
+                    let key = (*a, *b, (p[0] / 16.0).floor() as i32, (p[2] / 16.0).floor() as i32);
+                    if best.get(&key).is_none_or(|known| d < known.0) {
+                        best.insert(key, (d, *p, *q));
+                    }
+                }
+            }
+        }
+    }
+    let mut found: Vec<Span> = best.into_values().collect();
+    found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1[0].total_cmp(&b.1[0])).then(a.1[2].total_cmp(&b.1[2])));
+    found.truncate(MOST);
+    found.into_iter().map(|(_, low, high)| Link { item: String::new(), low, high, one_way: false }).collect()
+}
+
+/// The spots along a link, `SAMPLE` metres apart, at the height of the line between its ends.
+fn samples(link: &Link) -> Vec<Pos> {
+    let n = ((flat_distance(link.low, link.high) / SAMPLE).ceil() as usize).max(2);
+    (0..=n)
+        .map(|i| {
+            let t = i as f64 / n as f64;
+            [0, 1, 2].map(|k| link.low[k] + (link.high[k] - link.low[k]) * t)
+        })
+        .collect()
+}
+
+/// Which of the links the game lets `who` stand along all the way, at about the height of the line: a bridge is there
+/// now; a gap with water, a chasm or a wall in it is not (the game names no spot, or one off the line).
+pub(super) fn walkable(player: &Player, who: &str, links: &[Link]) -> Result<Vec<bool>, BridgeError> {
+    let spots: Vec<Vec<Pos>> = links.iter().map(samples).collect();
+    let asks: Vec<Value> = spots.iter().flatten().map(|p| json!({ "query": "FindValidPosition", "args": [p[0], p[1], p[2], 0.5, who, 0, null, null, null] })).collect();
+    let mut answers: Vec<Value> = Vec::new();
+    for chunk in asks.chunks(ASKS) {
+        answers.extend(player.bridge.batch(chunk)?);
+    }
+    let mut next = 0;
+    Ok(spots
+        .iter()
+        .map(|along| {
+            let said = &answers[next.min(answers.len())..(next + along.len()).min(answers.len())];
+            next += along.len();
+            said.len() == along.len()
+                && along.iter().zip(said).all(|(p, a)| {
+                    let at = |k: usize| a.pointer(&format!("/args/{k}")).and_then(Value::as_f64);
+                    a.get("ok").and_then(Value::as_bool) == Some(true)
+                        && matches!((at(6), at(7), at(8)), (Some(x), Some(y), Some(z)) if flat_distance([x, y, z], *p) <= ACCEPT && (y - p[1]).abs() <= ACCEPT)
+                })
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A square piece of ground `side` cells wide with its corner at (`east`, `north`), flat at `height`.
+    fn piece(east: i32, north: i32, side: i32, height: f32) -> Vec<(i32, i32, f32)> {
+        (0..side).flat_map(|e| (0..side).map(move |n| (east + e, north + n, height))).collect()
+    }
+
+    #[test]
+    fn a_gap_between_two_pieces_is_a_link() {
+        // Two pieces of 144 cells, a gap of 12 cells (6 m) between them.
+        let mut cells = piece(0, 0, 12, 0.0);
+        cells.extend(piece(24, 0, 12, 0.2));
+        let found = gaps(&Grid::of(cells));
+        assert!(!found.is_empty(), "the gap is found");
+        let link = &found[0];
+        let width = flat_distance(link.low, link.high);
+        assert!((5.0..=7.0).contains(&width), "it is the width of the gap: {width}");
+        assert!(link.item.is_empty(), "it is a link without an item");
+    }
+
+    #[test]
+    fn a_gap_too_wide_or_a_piece_too_small_is_none() {
+        let mut far = piece(0, 0, 12, 0.0);
+        far.extend(piece(40, 0, 12, 0.0));
+        assert!(gaps(&Grid::of(far)).is_empty(), "a gap of 14 m is no bridge");
+        let mut small = piece(0, 0, 12, 0.0);
+        small.extend(piece(20, 0, 5, 0.0));
+        assert!(gaps(&Grid::of(small)).is_empty(), "a rock of 25 cells is no place to build a bridge to");
+        let mut steep = piece(0, 0, 12, 0.0);
+        steep.extend(piece(24, 0, 12, 4.0));
+        assert!(gaps(&Grid::of(steep)).is_empty(), "a bridge does not climb 4 m");
+    }
+
+    #[test]
+    fn a_link_is_sampled_along_the_line_between_its_ends() {
+        let link = Link { item: String::new(), low: [0.0, 0.0, 0.0], high: [4.0, 1.0, 0.0], one_way: false };
+        let along = samples(&link);
+        assert_eq!(along.len(), 9, "a spot every half metre, both ends too");
+        assert_eq!(along[0], link.low);
+        assert_eq!(along[8], link.high);
+        assert!((along[4][1] - 0.5).abs() < 1e-9, "at the height of the line");
+    }
+}

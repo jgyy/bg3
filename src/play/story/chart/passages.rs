@@ -2,13 +2,14 @@
 //! be used now (not the locked, not those too small for anybody, not those found to lead nowhere).
 
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::LOCKS_AGE;
+use super::{LOCKS_AGE, LOG};
 use crate::bridge::osi::{flat_distance, guid, Pos};
 use crate::bridge::BridgeError;
+use crate::log_info;
 use crate::map::route::Link;
 use crate::play::Player;
 
@@ -41,6 +42,7 @@ pub(super) fn passages(player: &Player, leading: &[(String, String)], spots: &Ha
 /// The level's links as they can be used now: without the doors that lead elsewhere and are locked (which doors
 /// are is looked at again every [`LOCKS_AGE`]).
 pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
+    let bridges = open_gaps(player)?;
     if player.travel.chart.fixtures.locked.as_ref().is_none_or(|(at, _)| at.elapsed() > LOCKS_AGE) {
         let doors: Vec<String> = player.travel.chart.fixtures.links.iter().filter(|l| l.one_way).map(|l| l.item.clone()).collect();
         let mut locked = std::collections::BTreeSet::new();
@@ -55,7 +57,35 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
     // (A link that sets the party down in a fortress the party is to keep out of: Oliver's portal in Reithwin leads into
     // Moonrise's dungeon, where a walk for the belongings once led the party to its death within a minute.)
     let shut = |l: &Link| fixtures.locked.as_ref().is_some_and(|(_, locked)| locked.contains(&l.item)) || fixtures.nowhere.contains(&l.item) || KEPT_OUT.iter().any(|k| l.item.contains(k));
-    Ok(fixtures.links.iter().filter(|l| !shut(l)).cloned().collect())
+    Ok(fixtures.links.iter().filter(|l| !shut(l)).cloned().chain(bridges).collect())
+}
+
+/// How long what the game said of a gap (a bridge there, or none) holds, before it is asked again.
+const GAPS_AGE: Duration = Duration::from_secs(5 * 60);
+
+/// The gaps of the level the game lets a character stand along now (asked again every [`GAPS_AGE`]: the story puts a bridge
+/// up and takes it away).
+fn open_gaps(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
+    let fixtures = &player.travel.chart.fixtures;
+    if fixtures.gaps.0.is_empty() {
+        return Ok(Vec::new());
+    }
+    if fixtures.gaps.1.as_ref().is_none_or(|(at, _)| at.elapsed() > GAPS_AGE) {
+        let Some(who) = player.story.host.clone() else { return Ok(Vec::new()) };
+        let asked = Instant::now();
+        let open = super::bridges::walkable(player, &who, &player.travel.chart.fixtures.gaps.0)?;
+        log_info!(
+            LOG,
+            "{}: {} of {} gaps in the ground can be walked across now ({} ms)",
+            player.travel.chart.fixtures.level,
+            open.iter().filter(|o| **o).count(),
+            open.len(),
+            asked.elapsed().as_millis()
+        );
+        player.travel.chart.fixtures.gaps.1 = Some((Instant::now(), open));
+    }
+    let (links, looked) = &player.travel.chart.fixtures.gaps;
+    Ok(looked.iter().flat_map(|(_, open)| links.iter().zip(open)).filter(|(_, open)| **open).map(|(link, _)| link.clone()).collect())
 }
 
 /// Links never taken (by their name): they lead into ground the party keeps out of.

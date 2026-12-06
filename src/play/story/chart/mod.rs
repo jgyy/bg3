@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::travel::{Walk, HOP};
+mod bridges;
 mod doors;
 mod jumps;
 mod measure;
@@ -141,6 +142,9 @@ struct Fixtures {
     doors: Vec<(String, Pos)>,
     /// each door's leaf, as it stands when closed
     leaves: BTreeMap<String, Line>,
+    /// the gaps between its pieces of ground a bridge may span ([`bridges`]), and which of them the game lets a character
+    /// stand along (as of when it was looked at)
+    gaps: (Vec<Link>, Option<(Instant, Vec<bool>)>),
     /// which doors that lead elsewhere are locked, and when that was looked at
     locked: Option<(Instant, std::collections::BTreeSet<String>)>,
     /// the doors that lead elsewhere found to lead nowhere for the party
@@ -391,6 +395,7 @@ fn fixtures(player: &Player, map: &LevelMap, level: &str) -> Result<Fixtures, Br
         }
     }
     out.links.extend(CLIMBS.iter().filter(|c| c.0 == level).map(|c| Link { item: String::new(), low: c.1, high: c.2, one_way: false }));
+    out.gaps.0 = bridges::gaps(&map.grid);
     out.links.extend(GATES.iter().filter(|g| g.0 == level).map(|g| Link { item: g.1.to_string(), low: g.2, high: g.3, one_way: false }));
     out.links.extend(passages(player, &leading, &map.spots)?);
     for (i, id) in doors.iter().enumerate() {
