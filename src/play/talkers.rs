@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use crate::bridge::osi::{flat_distance, guid, same};
+use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
@@ -55,6 +55,16 @@ impl Talkers {
     pub fn loaded(&mut self) {
         *self = Talkers::default();
     }
+}
+
+/// How far from somebody the map's way may end for them to be got to (a perch, a ledge: the talk reaches a few metres).
+const REACHED: f64 = 12.0;
+
+/// Whether a walk gets up to `who` (the map's way ends near them, or the level has no map): a talk is not walked towards
+/// across a ditch or a cliff, which held the party a while for each of the spiders about a goblin camp.
+fn reachable(player: &mut Player, host: &str, here: Pos, who: &str) -> Result<bool, BridgeError> {
+    let Some(at) = player.bridge.position(who)? else { return Ok(false) };
+    Ok(story::chart::short_of(player, host, here, at)?.is_none_or(|short| short <= REACHED))
 }
 
 /// Whether the one who wants to talk may be spoken to: alive, not hostile, not spoken to of late.
@@ -128,6 +138,10 @@ pub fn step(player: &mut Player, host: &str, everyone: bool) -> Result<Option<St
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (d, who) in near {
         if fair(player, host, &who)? {
+            if !reachable(player, host, here, &who)? {
+                player.story.talkers.spoken.insert(guid(&who).to_string(), Instant::now());
+                continue;
+            }
             log_info!(LOG, "{who} has something to say ({d:.0} m off): going over");
             player.story.talkers.going = Some((who.clone(), Instant::now()));
             return Ok(Some(Step::Acted(format!("going over to {who}"))));
@@ -150,7 +164,7 @@ pub fn step(player: &mut Player, host: &str, everyone: bool) -> Result<Option<St
     others.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (d, who) in others {
         player.story.talkers.chatted.insert(guid(&who).to_string());
-        if fair(player, host, &who)? {
+        if fair(player, host, &who)? && reachable(player, host, here, &who)? {
             log_info!(LOG, "{who} ({d:.0} m off) is spoken to: nothing is left unspoken to");
             player.story.talkers.going = Some((who.clone(), Instant::now()));
             return Ok(Some(Step::Acted(format!("going over to {who}"))));
