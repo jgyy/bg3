@@ -21,7 +21,7 @@ pub const WISHES: &[&str] = &["i'll help", "i can help", "help you", "tell me mo
 /// How often the map is looked at for who wants to talk.
 const LOOK_EVERY: Duration = Duration::from_secs(4);
 /// How near the host somebody wanting to talk is walked up to, in metres.
-const NEAR: f64 = 45.0;
+const NEAR: f64 = 90.0;
 /// How long a walk up to somebody may take before they are left for later.
 const WALK_TIME: Duration = Duration::from_secs(45);
 /// How long after speaking to somebody (or failing to) they are left be.
