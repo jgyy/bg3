@@ -28,6 +28,8 @@ const GEAR_WORTH: i64 = 30;
 /// How long the host may walk towards one thing before it is left (a thing a few steps off that takes longer lies
 /// somewhere awkward, and is not worth more).
 const PATIENCE: Duration = Duration::from_secs(15);
+/// How long a walk to a thing may get no nearer it before the thing is left.
+const NO_NEARER: Duration = Duration::from_secs(6);
 /// How many things are asked about in one go.
 const CHUNK: usize = 40;
 /// What names of things say they are kept whatever they are worth.
@@ -54,6 +56,8 @@ pub(super) struct Loose {
     done: Vec<String>,
     /// the one walked to now, and since when
     going: Option<(String, Instant)>,
+    /// the nearest the walk got to it, and when it got that near
+    best: Option<(f64, Instant)>,
 }
 
 /// Whether a thing of this name, worth, supply value and weight is worth picking up.
@@ -193,9 +197,21 @@ pub(super) fn pick(player: &mut Player, host: &str, afield: bool) -> Result<Opti
         Some((t, since)) if *t == thing => *since,
         _ => {
             player.story.loot.loose.going = Some((thing.clone(), Instant::now()));
+            player.story.loot.loose.best = None;
             Instant::now()
         }
     };
+    // (No nearer for a few seconds: the way ends short of it (a gap, a ledge), and the walk is not stood at for the whole of the patience.)
+    let best = match player.story.loot.loose.best {
+        Some((b, at)) if d >= b - 1.0 => (b.min(d), at),
+        _ => (d, Instant::now()),
+    };
+    player.story.loot.loose.best = Some(best);
+    if best.1.elapsed() > NO_NEARER {
+        log_info!(LOG, "leaving {thing} ({d:.0} m off): no nearer in {} s", NO_NEARER.as_secs());
+        done(player, thing);
+        return Ok(None);
+    }
     if since.elapsed() > PATIENCE || !travel::hop(player, host, &thing, "pick up")? {
         log_info!(LOG, "leaving {thing} ({d:.0} m off): no quick way to it");
         done(player, thing);
