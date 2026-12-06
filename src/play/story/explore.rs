@@ -100,6 +100,10 @@ const BY_THE_SHRINE: f64 = 4.0;
 const SHRINES_FAIL: u32 = 3;
 /// How long the waypoints are let be then.
 const SHRINES_OFF: Duration = Duration::from_secs(10 * 60);
+/// How near a quest marker the party comes to have been to it, in metres.
+const MARK_NEAR: f64 = 10.0;
+/// How long the walk to one quest marker may take before it is given up.
+const MARK_TIME: Duration = Duration::from_secs(240);
 /// How long the walk to one waypoint may take before it is given up.
 const SHRINE_TIME: Duration = Duration::from_secs(150);
 
@@ -164,6 +168,10 @@ pub struct Explorer {
     tool: Option<(String, Instant)>,
     /// the level whose tiles were last pictured, and when
     pictured: Option<(String, Instant)>,
+    /// the quest markers (the map's, by 30 m square) the party has been to, or could not get to
+    marked: BTreeSet<(String, i32, i32)>,
+    /// the quest marker walked to now (its square, the ground nearest it) and since when
+    marking: Option<((i32, i32), Pos, Instant)>,
 }
 
 impl Explorer {
@@ -472,6 +480,63 @@ fn picture(player: &Player, level: &str, open: &[Tile], walks: &[Option<f64>], f
     }
 }
 
+/// Walks to the quest markers of the map one after another (each a quest's next place: a person to speak to, a thing to find or to
+/// use), nearest first, once each: what is to be done there is done by the talking, the looting and the picking up that go on
+/// wherever the party is. The step, or None when no marker is left that a walk leads to.
+fn quests(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -> Result<Option<Step>, BridgeError> {
+    let square = |at: [f64; 2]| ((at[0] / 30.0).floor() as i32, (at[1] / 30.0).floor() as i32);
+    if let Some((cell, spot, since)) = player.story.explore.marking {
+        let there = flat_distance(from, spot) <= MARK_NEAR && (from[1] - spot[1]).abs() <= SEEN_HEIGHT;
+        if there || since.elapsed() > MARK_TIME {
+            let why = if there { "come to" } else { "not got to in time" };
+            log_info!(LOG, "{name}: the quest marker at about [{:.0}, {:.0}] is {why}", spot[0], spot[2]);
+            player.story.explore.marked.insert((level.to_string(), cell.0, cell.1));
+            player.story.explore.marking = None;
+            return Ok(Some(Step::Acted(format!("{name}: at a quest marker"))));
+        }
+    }
+    if player.story.explore.marking.is_none() {
+        let markers = player.bridge.map_markers()?;
+        // (Not into what the party is no match for yet, nor into ground it keeps out of: as the tiles are left.)
+        let mut dangers = travel::dangers(player, from)?;
+        dangers.extend(super::hunt::beyond(player, who, from)?);
+        let closed = closed_off(player, level);
+        let mut open: Vec<([f64; 2], (i32, i32))> = markers
+            .iter()
+            .filter(|m| m.kind == "QuestMarker")
+            .filter_map(|m| m.at)
+            .map(|at| (at, square(at)))
+            .filter(|(_, cell)| !player.story.explore.marked.contains(&(level.to_string(), cell.0, cell.1)))
+            .filter(|(at, _)| !dangers.iter().any(|d| flat_distance(*d, [at[0], 0.0, at[1]]) < CLEAR) && !within(&closed, [at[0], 0.0, at[1]]))
+            .collect();
+        open.sort_by(|a, b| flat_distance([a.0[0], 0.0, a.0[1]], [from[0], 0.0, from[2]]).total_cmp(&flat_distance([b.0[0], 0.0, b.0[1]], [from[0], 0.0, from[2]])));
+        let Some((at, cell)) = open.first().copied() else { return Ok(None) };
+        // (The ground nearest the marker, for its height: a marker tells north and east only.)
+        let ground = player
+            .story
+            .explore
+            .tiles
+            .as_ref()
+            .filter(|(of, _)| of == level)
+            .and_then(|(_, all)| all.iter().min_by(|a, b| flat_distance(a.spot, [at[0], 0.0, at[1]]).total_cmp(&flat_distance(b.spot, [at[0], 0.0, at[1]]))).map(|t| t.spot));
+        let Some(spot) = ground.filter(|g| flat_distance(*g, [at[0], 0.0, at[1]]) <= 60.0) else {
+            player.story.explore.marked.insert((level.to_string(), cell.0, cell.1));
+            return Ok(None);
+        };
+        log_info!(LOG, "{name}: on to the quest marker at about [{:.0}, {:.0}] ({} on the map)", at[0], at[1], open.len());
+        player.story.explore.marking = Some((cell, spot, Instant::now()));
+    }
+    let Some((cell, spot, _)) = player.story.explore.marking else { return Ok(None) };
+    let towards = format!("quest marker {cell:?}");
+    player.travel.heading(&towards, name);
+    if super::chart::hop(player, who, from, spot, &towards, name)? != Some(true) {
+        log_info!(LOG, "{name}: no walk leads to the quest marker at about [{:.0}, {:.0}]: left", spot[0], spot[2]);
+        player.story.explore.marked.insert((level.to_string(), cell.0, cell.1));
+        player.story.explore.marking = None;
+    }
+    Ok(Some(Step::Acted(format!("{name}: walking to a quest marker"))))
+}
+
 /// Walks to the waypoints of the level the party has not stood by yet, one after another (a waypoint is unlocked as a party
 /// member comes by it, and what a level holds to be seen includes them); the step, or None when none is left.
 fn shrines(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -> Result<Option<Step>, BridgeError> {
@@ -534,6 +599,9 @@ fn shrines(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -
 
 /// What a level's ground seen, the party still comes to: its waypoints, and the levers, switches and buttons nobody owns.
 fn extras(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -> Result<Option<Step>, BridgeError> {
+    if let Some(step) = quests(player, who, level, from, name)? {
+        return Ok(Some(step));
+    }
     if let Some(step) = shrines(player, who, level, from, name)? {
         return Ok(Some(step));
     }

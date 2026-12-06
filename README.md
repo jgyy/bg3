@@ -229,7 +229,9 @@ comes later in the line. Untried on the game yet.
 not stood by (a waypoint unlocks as a party member comes by, `explore::shrines`, kept across runs), and, while it explores, to
 every other named, friendly, living person within 30 m and speaks to them once (`talkers`: nothing is left unspoken to that a
 player would click; a conversation that does not begin is left after five seconds). Books are read, containers emptied and
-locks picked as before. Not done: levers, buttons and altars (what they do is not told by their names, and some are traps).
+locks picked as before. The map's quest markers (the places the active quests point to) are walked to one after another, nearest
+first (`explore::quests`), clear of what the party is no match for and of the grounds it keeps out of; what is to be done there is
+done by the talking, looting and picking up that go on wherever the party is. Not done: levers, buttons and altars (what they do is not told by their names, and some are traps).
 
 **Never four apart.** All four stay chained, the burning inn's objectives included. Only where the host must go on alone (a walk past watchers, a long jump down) the companions
 are unlinked from it but stay chained to one another, the first leading and the rest following it: two groups at most (`travel::part`).
