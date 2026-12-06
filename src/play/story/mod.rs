@@ -61,6 +61,8 @@ const INVISIBILITY_POTION: &str = "CONS_Potion_Invisible_A_809d5026-4896-4b3a-98
 const DRINKS: u32 = 3;
 /// How often at most the host is told to hide.
 const HIDE_EVERY: Duration = Duration::from_secs(3);
+/// How long an objective past watchers is pursued, waiting for them to look away, before the light is crossed at once.
+const BOLD_AFTER: Duration = Duration::from_secs(3 * 60);
 /// How far short of its target the map's way ends when no walk leads there from where the host stands.
 const CUT_OFF: f64 = 80.0;
 /// How often the map is asked whether a walk leads to the objective's target at all.
@@ -543,6 +545,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // looks, otherwise), and the walking knows where each watcher stands and looks.
     player.careful = !o.unseen.is_empty();
     player.travel.chart.watchers = chart::watchers(player, o.unseen)?;
+    // (Past watchers who only set the walker back (a point of damage, the walk begun again), the waiting for them to look away
+    // is given up after a while: one trial's key cost twenty minutes of it.)
+    player.travel.chart.bold = !o.unseen.is_empty() && player.story.current.is_some_and(|(name, since)| name == o.name && since.elapsed() > BOLD_AFTER);
     // Who goes: the host, or past watchers whoever in the party veils itself (the veil is its caster's own, and
     // the others would only be seen), alone.
     let goer = if o.unseen.is_empty() { host.clone() } else { stalker(player, &host)? };

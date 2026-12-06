@@ -198,6 +198,9 @@ pub struct Chart {
     climbs: Vec<(String, String, Instant)>,
     /// who must not see the host on the walk under way (none: nobody)
     pub watchers: Vec<Watcher>,
+    /// whether the walk past them no longer waits for a watcher to look away (where being seen costs a point of damage and the
+    /// walk back, as in the Soft-Step trial, and the waiting has gone on too long): the light is crossed at once
+    pub bold: bool,
     /// the lit spots between the host and the target it walks to past watchers (the target, then the spots)
     lit: Option<(String, Vec<Pos>)>,
     /// how far each walker asked about jumps now, and when it was asked
@@ -876,7 +879,7 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
     // (A watcher behind a wall is none to mind.)
     let in_sight = |w: &Watcher, p: Pos| map.grid.nearest(w.at, 2.0).zip(map.grid.nearest(p, 2.0)).is_none_or(|(a, b)| map.grid.clear(a, b));
     let near = |w: &Watcher| crossing && [spot, halfway].iter().any(|p| flat_distance(w.at, *p) <= LIT_BERTH && in_sight(w, *p));
-    if crossing && watchers.iter().any(|w| near(w) || w.sees(&map.grid, spot) || w.sees(&map.grid, halfway)) {
+    if crossing && !player.travel.chart.bold && watchers.iter().any(|w| near(w) || w.sees(&map.grid, spot) || w.sees(&map.grid, halfway)) {
         // A watcher looks at the step through the light ahead, or is near it: the host stays where it is, in
         // the dark, until it looks away. (In the dark it walks on, hidden: there its hiding holds.)
         player.travel.say(format!("{name}: waiting for a watcher to look away"));
