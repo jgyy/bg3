@@ -61,6 +61,32 @@ const STRETCH: Duration = Duration::from_secs(15 * 60);
 /// The fewest new tiles a stretch must bring.
 const LEAST_GAIN: usize = 15;
 
+/// Ground kept out of until an objective is reached, by level: the level, the box (east and west, north and south, in
+/// metres), and the objective whose coming lifts it. Moonrise Towers is the Absolute's fortress: its guards turn on
+/// trespassers (a fight the party at the level it has then cannot win: the first run fell there again and again), and
+/// storming it is an objective of its own.
+const OFF_LIMITS: [(&str, [f64; 4], &str); 1] = [("SCL_Main_A", [-260.0, -40.0, -310.0, -95.0], "storm Moonrise Towers up to the door of its roof")];
+
+/// The boxes of `level` the party keeps out of now (those whose objective it has not come to).
+fn closed_off(player: &Player, level: &str) -> Vec<[f64; 4]> {
+    let reached = player.story.furthest.get(level).copied();
+    OFF_LIMITS
+        .iter()
+        .filter(|(of, _, until)| *of == level && super::walkthrough::MAIN_LINE.iter().position(|o| o.name == *until).is_some_and(|at| reached.is_none_or(|reached| reached < at)))
+        .map(|(_, boxed, _)| *boxed)
+        .collect()
+}
+
+/// Whether `at` lies in one of `boxes`.
+fn within(boxes: &[[f64; 4]], at: Pos) -> bool {
+    boxes.iter().any(|b| at[0] >= b[0] && at[0] <= b[1] && at[2] >= b[2] && at[2] <= b[3])
+}
+
+/// Whether `at` in `level` is ground the party keeps out of now.
+pub(super) fn off_limits(player: &Player, level: &str, at: Pos) -> bool {
+    within(&closed_off(player, level), at)
+}
+
 /// How wide, in metres, an area is that the tiles no walk leads to are told by.
 const AREA: f64 = 50.0;
 /// How many such areas are told.
@@ -166,9 +192,9 @@ impl Explorer {
         }
     }
 
-    /// The unseen tiles of the level (those left for this pass, those by `dangers` and those about where the party
-    /// fell, `shunned`, aside).
-    fn unseen(&self, level: &str, dangers: &[Pos], shunned: &[Pos]) -> Vec<Tile> {
+    /// The unseen tiles of the level (those left for this pass, those by `dangers`, those about where the party
+    /// fell, `shunned`, and those in the boxes `closed` off, aside).
+    fn unseen(&self, level: &str, dangers: &[Pos], shunned: &[Pos], closed: &[[f64; 4]]) -> Vec<Tile> {
         let Some((_, all)) = self.tiles.as_ref().filter(|(of, _)| of == level) else { return Vec::new() };
         let seen = self.seen.get(level);
         let failed = self.failed.get(level);
@@ -180,6 +206,7 @@ impl Explorer {
                     && !failed.is_some_and(|f| f.get(&t.key).is_some_and(|n| *n >= FAILED_TIMES))
                     && !near(dangers, t, CLEAR)
                     && !near(shunned, t, FALL_CLEAR)
+                    && !within(closed, t.spot)
             })
             .copied()
             .collect()
@@ -270,7 +297,8 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         dangers.extend(player.story.explore.turned_back.iter().copied());
         let strength = player.bridge.level(who)?.unwrap_or(1);
         let fell: Vec<Pos> = player.story.hunt.deathly(strength).collect();
-        let open = player.story.explore.unseen(&level, &dangers, &fell);
+        let closed = closed_off(player, &level);
+        let open = player.story.explore.unseen(&level, &dangers, &fell, &closed);
         if open.is_empty() {
             return Ok(None);
         }
@@ -390,14 +418,24 @@ mod tests {
         explorer.leave("A", [1, 0, 0]);
         assert!(explorer.unreached.1.contains(&[1, 0, 0]), "left for this pass");
         explorer.unreached.1.clear();
-        assert_eq!(explorer.unseen("A", &[], &[]).len(), 2, "one failure: tried again in another pass");
+        assert_eq!(explorer.unseen("A", &[], &[], &[]).len(), 2, "one failure: tried again in another pass");
         explorer.leave("A", [1, 0, 0]);
         explorer.unreached.1.clear();
-        assert_eq!(explorer.unseen("A", &[], &[]).iter().map(|t| t.key).collect::<Vec<_>>(), vec![[0, 0, 0]], "two failures: for good");
+        assert_eq!(explorer.unseen("A", &[], &[], &[]).iter().map(|t| t.key).collect::<Vec<_>>(), vec![[0, 0, 0]], "two failures: for good");
         let kept = explorer.failures();
         let mut again = Explorer::default();
         again.restore(&kept);
         assert_eq!(again.failures(), kept, "kept across runs");
+    }
+
+    #[test]
+    fn ground_in_a_closed_off_box_is_no_ground_to_explore() {
+        let boxes = [OFF_LIMITS[0].1];
+        assert!(within(&boxes, [-150.0, 22.0, -190.0]), "inside Moonrise Towers");
+        assert!(!within(&boxes, [-150.0, 22.0, -60.0]), "on the road outside");
+        assert!(!within(&[], [-150.0, 22.0, -190.0]), "no box, no ground closed off");
+        let explorer = Explorer { tiles: Some(("A".into(), vec![tile(0, 0.0), tile(1, 0.0)])), ..Explorer::default() };
+        assert_eq!(explorer.unseen("A", &[], &[], &[[0.0, 20.0, 0.0, 20.0]]).iter().map(|t| t.key).collect::<Vec<_>>(), vec![[1, 0, 0]], "the tile in the box is left out");
     }
 
     #[test]
@@ -413,14 +451,14 @@ mod tests {
     fn the_unseen_ground_the_shortest_walk_leads_to_is_walked_next() {
         let mut explorer = Explorer { tiles: Some(("A".into(), vec![tile(0, 0.0), tile(1, 0.0), tile(2, 0.0), tile(3, 0.0), tile(1, 12.0)])), ..Explorer::default() };
         explorer.look("A", [10.0, 0.0, 10.0]);
-        let open = explorer.unseen("A", &[], &[]);
+        let open = explorer.unseen("A", &[], &[], &[]);
         assert_eq!(open.iter().map(|t| t.key).collect::<Vec<_>>(), vec![[1, 0, 0], [2, 0, 0], [3, 0, 0], [1, 0, 2]]);
         assert_eq!(nearest(&open, &[Some(300.0), None, Some(50.0), Some(60.0)]).map(|(t, _)| t.key), Some([3, 0, 0]), "by the walk, not the crow's flight");
         assert_eq!(nearest(&open, &[None; 4]), None);
-        let open = explorer.unseen("A", &[[70.0, 0.0, 10.0]], &[]);
+        let open = explorer.unseen("A", &[[70.0, 0.0, 10.0]], &[], &[]);
         assert_eq!(open.iter().map(|t| t.key).collect::<Vec<_>>(), vec![[1, 0, 0], [1, 0, 2]], "clear of what is too strong");
         explorer.unreached.1.insert([1, 0, 0]);
-        assert_eq!(explorer.unseen("A", &[], &[])[0].key, [2, 0, 0]);
+        assert_eq!(explorer.unseen("A", &[], &[], &[])[0].key, [2, 0, 0]);
         explorer.stop([2, 0, 0], [40.0, 0.0, 10.0]);
         assert!(explorer.turned_back.is_empty(), "one talk stops nothing");
         explorer.stop([2, 0, 0], [40.0, 0.0, 10.0]);

@@ -269,6 +269,12 @@ fn caches(player: &mut Player) -> Result<Vec<Cache>, BridgeError> {
 /// Whether somebody the party is no match for stands by a container: a living enemy, or anybody two levels above
 /// the host (a house's master, who speaks first and fights after), within [`GUARD`] metres of it.
 fn guarded(player: &mut Player, host: &str, cache: &str) -> Result<bool, BridgeError> {
+    // (Nor ground the party keeps out of for now: a fortress whose guards turn on whoever trespasses.)
+    if let (Some(level), Some(at)) = (player.state.level.clone(), player.bridge.position(cache)?) {
+        if super::explore::off_limits(player, &level, at) {
+            return Ok(true);
+        }
+    }
     let own = player.bridge.level(host)?.unwrap_or(1);
     let party = super::party(player)?;
     let around: Vec<String> = player.bridge.characters_around(cache, GUARD)?.into_iter().filter(|c| !party.iter().any(|m| crate::bridge::osi::same(m, c))).collect();

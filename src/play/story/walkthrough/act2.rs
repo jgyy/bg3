@@ -259,7 +259,10 @@ pub(super) const LINE: &[Objective] = &[
     // (GLO_Pixie.txt: the pixie's ward ends when the party leaves these lands, and her bell calls her back. Rung
     // before anything else here: without the ward the curse wears the party down, and much of what follows takes
     // the ward for granted. She wants her rhyme said, "Oh, my lovely Dolly thrice ...": nothing else moves her.)
-    Objective { prefer: &["lovely dolly thrice", "dolly dolly dolly"], ..plain("ring the pixie's bell for her ward", "SCL_Main_A", Goal::Use(PIXIE_BELL), Done::Either(&Done::Flag(PIXIE_WARD), &Done::Lacks(PIXIE_BELL))) },
+    Objective {
+        prefer: &["lovely dolly thrice", "dolly dolly dolly"],
+        ..plain("ring the pixie's bell for her ward", "SCL_Main_A", Goal::Use(PIXIE_BELL), Done::Either(&Done::Flag(PIXIE_WARD), &Done::Lacks(PIXIE_BELL)))
+    },
     // Act 2 (SCL_Main_A): the shadow-cursed lands. Act2_SCL_Drider.txt: the drider's convoy carries the moonlantern
     // that crosses the town's blight, a pixie caught inside it. A party that walks the road in from the pass alone
     // brings the convoy to its ambush spot, and the drider speaks to whoever stands there (SCL_Drider_PlayersAmbush):
