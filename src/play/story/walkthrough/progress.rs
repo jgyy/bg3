@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::{Done, Objective, MAIN_LINE};
+use super::{act2, Done, Objective, MAIN_LINE};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
@@ -77,6 +77,21 @@ pub(crate) fn done(player: &mut Player, host: &str, level: &str, o: &Objective) 
     holds(player, host, level, &o.done)
 }
 
+/// The objective that takes the party back to the cursed lands, where it stands in one of the first act's lands after the
+/// journey to them (`first` is the first objective of the level not done): in the pass at once, in the wilderness once
+/// nothing is left but the road on.
+fn way_back(player: &Player, level: &str, first: &Objective) -> Option<&'static Objective> {
+    if !player.story.given_up.contains_key(act2::TRIP) {
+        return None;
+    }
+    let name = match level {
+        "CRE_Main_A" => act2::PASS_BACK,
+        "WLD_Main_A" if first.name == "take the road to the Mountain Pass" => act2::WILDERNESS_BACK,
+        _ => return None,
+    };
+    MAIN_LINE.iter().find(|o| o.name == name)
+}
+
 /// The first objective of the current level not done (nor given up); when every one is done or given up, the one
 /// given up longest ago, taken up again.
 pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>, BridgeError> {
@@ -85,6 +100,11 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
     for (i, o) in MAIN_LINE.iter().enumerate().filter(|(_, o)| o.level == level) {
         let past = o.passage && player.story.furthest.get(o.level).is_some_and(|&reached| reached > i);
         if !past && !player.story.given_up.contains_key(o.name) && !done(player, &host, &level, o)? {
+            // (The journey back to the first act's lands is made: what is left of them is not walked again on the way
+            // back, the walkthrough of the pass is not played over; the party goes back by the map.)
+            if let Some(back) = way_back(player, &level, o) {
+                return Ok(Some((back, host)));
+            }
             let reached = player.story.furthest.entry(o.level).or_insert(i);
             *reached = (*reached).max(i);
             return Ok(Some((o, host)));

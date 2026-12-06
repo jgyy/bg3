@@ -250,12 +250,27 @@ const ASKED_ALONG_AVOID: &[&str] = &["leave", "not yet", "no thanks", "attack", 
 /// The road out of the cursed lands, to Baldur's Gate.
 const ACT_EXIT: &str = "S_TWN_ActExit_4df293a7-c9b7-4be4-b4a9-42400ddbe209";
 
+/// The one-time journey back to the first act's lands.
+pub(super) const TRIP: &str = "go back to the first act's wilderness to explore all of it";
+
+/// The names of the ways back from the wilderness and from the Mountain Pass.
+pub(super) const WILDERNESS_BACK: &str = "go back to the cursed lands from the wilderness";
+/// The way back from the Mountain Pass.
+pub(super) const PASS_BACK: &str = "go back to the cursed lands from the Mountain Pass";
+
+/// The way back to the cursed lands from the wilderness, once the journey to it is made and nothing there is left but the
+/// road on (taken up by [`super::progress::objective_now`], and last in the line, so that the walkthrough as it stands
+/// is not changed by it).
+const BACK_FROM_WILDERNESS: Objective = plain(WILDERNESS_BACK, "WLD_Main_A", Goal::Travel("Last Light Inn"), Done::LeftLevel("WLD_Main_A"));
+/// The same from the Mountain Pass: by the map, whatever the pass asks of a party that came by.
+const BACK_FROM_PASS: Objective = plain(PASS_BACK, "CRE_Main_A", Goal::Travel("Last Light Inn"), Done::LeftLevel("CRE_Main_A"));
+
 /// The stretch, in order.
 pub(super) const LINE: &[Objective] = &[
     // The first act's lands the passes there left unexplored (what they judged too strong, what no walk led to then,
     // and most of the Mountain Pass): the game lets the party go back by the map until the third act, and it does,
     // while these lands are still ahead, to see all of them and to win the experience that is in them.
-    Objective { once: true, ..plain("go back to the first act's wilderness to explore all of it", "SCL_Main_A", Goal::Travel("Emerald Grove Environs"), Done::LeftLevel("SCL_Main_A")) },
+    Objective { once: true, ..plain(TRIP, "SCL_Main_A", Goal::Travel("Emerald Grove Environs"), Done::LeftLevel("SCL_Main_A")) },
     // (GLO_Pixie.txt: the pixie's ward ends when the party leaves these lands, and her bell calls her back. Rung
     // before anything else here: without the ward the curse wears the party down, and much of what follows takes
     // the ward for granted. She wants her rhyme said, "Oh, my lovely Dolly thrice ...": nothing else moves her.)
@@ -639,6 +654,9 @@ pub(super) const LINE: &[Objective] = &[
         avoid: &["not yet", "wait", "stay", "turn back"],
         ..plain("take the road to Baldur's Gate", "SCL_Main_A", Goal::Use(ACT_EXIT), Done::LeftLevel("SCL_Main_A"))
     },
+    // (The ways back from the first act's lands: taken up by `progress::objective_now` once the journey to them is made.)
+    BACK_FROM_WILDERNESS,
+    BACK_FROM_PASS,
 ];
 
 #[cfg(test)]
