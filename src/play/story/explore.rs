@@ -92,6 +92,11 @@ pub(crate) fn off_limits(player: &Player, level: &str, at: Pos) -> bool {
     within(&closed_off(player, level), at)
 }
 
+/// How near a waypoint the party stands to have been to it (the game unlocks one as a party member comes by).
+const BY_THE_SHRINE: f64 = 4.0;
+/// How long the walk to one waypoint may take before it is given up.
+const SHRINE_TIME: Duration = Duration::from_secs(150);
+
 /// How wide, in metres, an area is that the tiles no walk leads to are told by.
 const AREA: f64 = 50.0;
 /// How many such areas are told.
@@ -129,6 +134,12 @@ pub struct Explorer {
     counts: VecDeque<(Duration, usize)>,
     /// the level and the number of tiles left that no walk leads to, as last told in the log
     reported: Option<(String, usize)>,
+    /// the waypoints of a level (the objects named so) and where each stands, looked for once for each level
+    shrines: Option<(String, Vec<(String, Pos)>)>,
+    /// the waypoints the party has stood by (or given up on), by level
+    pub(crate) stood_by: BTreeMap<String, BTreeSet<String>>,
+    /// the waypoint walked to now, and since when
+    shrine: Option<(String, Instant)>,
 }
 
 impl Explorer {
@@ -312,7 +323,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         let closed = closed_off(player, &level);
         let open = player.story.explore.unseen(&level, &dangers, &fell, &closed);
         if open.is_empty() {
-            return Ok(None);
+            return shrines(player, who, &level, from, name);
         }
         let spots: Vec<Pos> = open.iter().map(|t| t.spot).collect();
         let Some(mut walks) = super::chart::walks_to(player, who, from, &spots)? else { return Ok(Some(Step::Waited(format!("{name}: standing off the map")))) };
@@ -344,6 +355,9 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             // (Nothing unseen a walk leads to from here: by the map to a waypoint a walk leads on from, and where
             // there is none, that is all of it.)
             log_info!(LOG, "{name}: no walk leads on from [{:.0}, {:.0}, {:.0}]", from[0], from[1], from[2]);
+            if let Some(step) = shrines(player, who, &level, from, name)? {
+                return Ok(Some(step));
+            }
             if let Some((place, _, _)) = super::waypoint::shortest_from(player, who, &spots)? {
                 return Ok((super::travel::together(player, who) && super::waypoint::travel(player, &place)).then(|| Step::Acted(format!("{name}: fast travel on to {place}"))));
             }
@@ -384,6 +398,52 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         player.story.explore.leave(&level, tile.key);
     }
     Ok(Some(Step::Acted(format!("{name}: exploring"))))
+}
+
+/// Walks to the waypoints of the level the party has not stood by yet, one after another (a waypoint is unlocked as a party
+/// member comes by it, and what a level holds to be seen includes them); the step, or None when none is left.
+fn shrines(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -> Result<Option<Step>, BridgeError> {
+    if player.story.explore.shrines.as_ref().is_none_or(|(of, _)| of != level) {
+        let Some(map) = player.travel.chart.maps.of(level) else { return Ok(None) };
+        let ids: Vec<String> = map.objects.iter().filter(|o| o.name.to_lowercase().contains("waypoint")).map(|o| o.id()).collect();
+        let mut found = Vec::new();
+        for id in ids {
+            if let Some(at) = player.bridge.position(&id)? {
+                found.push((id, at));
+            }
+        }
+        log_info!(LOG, "{name}: {} waypoints on {level}", found.len());
+        player.story.explore.shrines = Some((level.to_string(), found));
+    }
+    let Some((_, all)) = player.story.explore.shrines.clone() else { return Ok(None) };
+    let stood = player.story.explore.stood_by.entry(level.to_string()).or_default();
+    for (id, at) in &all {
+        if flat_distance(*at, from) <= BY_THE_SHRINE && (at[1] - from[1]).abs() <= SEEN_HEIGHT {
+            stood.insert(id.clone());
+        }
+    }
+    if let Some((id, since)) = player.story.explore.shrine.clone() {
+        if since.elapsed() > SHRINE_TIME {
+            log_info!(LOG, "{name}: no getting to {id} in {} s: left", SHRINE_TIME.as_secs());
+            player.story.explore.stood_by.entry(level.to_string()).or_default().insert(id);
+            player.story.explore.shrine = None;
+        }
+    }
+    let stood = player.story.explore.stood_by.get(level).cloned().unwrap_or_default();
+    let next = all.iter().filter(|(id, _)| !stood.contains(id)).min_by(|a, b| flat_distance(a.1, from).total_cmp(&flat_distance(b.1, from)));
+    let Some((id, at)) = next.cloned() else { return Ok(None) };
+    if player.story.explore.shrine.as_ref().is_none_or(|(of, _)| *of != id) {
+        log_info!(LOG, "{name}: on to the waypoint {id} ({:.0} m off)", flat_distance(at, from));
+        player.story.explore.shrine = Some((id.clone(), Instant::now()));
+    }
+    let towards = format!("waypoint {id}");
+    player.travel.heading(&towards, name);
+    if super::chart::hop(player, who, from, at, &towards, name)? != Some(true) {
+        log_info!(LOG, "{name}: no walk leads to the waypoint {id}: left");
+        player.story.explore.stood_by.entry(level.to_string()).or_default().insert(id);
+        player.story.explore.shrine = None;
+    }
+    Ok(Some(Step::Acted(format!("{name}: walking to a waypoint"))))
 }
 
 /// Where the tiles of `open` lie, in the log's words: the biggest areas (50 m squares, any floor) with the tiles each holds

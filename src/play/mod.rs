@@ -252,6 +252,7 @@ impl Player {
             player.story.waypoints.places = kept.waypoints.clone();
             player.travel.walls = kept.walls.clone();
             player.story.explore.seen = kept.explored.clone();
+            player.story.explore.stood_by = kept.shrines.clone();
             player.story.explore.restore(&kept.failed);
             player.travel.chart.restore_jumps(&kept.failed_jumps, &kept.refused_jumps);
             player.story.loot.books.read = kept.read.clone();
@@ -425,6 +426,7 @@ impl Player {
             failed: self.story.explore.failures(),
             failed_jumps,
             refused_jumps,
+            shrines: self.story.explore.stood_by.clone(),
         };
         if now != *kept {
             now.save(path);
