@@ -554,6 +554,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     let goer = if o.unseen.is_empty() { host.clone() } else { stalker(player, &host)? };
     if !o.unseen.is_empty() {
         travel::part(player, &host)?;
+    } else if !player.state.in_combat() && !player.state.in_camp(&host) {
+        travel::keep_chained(player, &host)?;
     }
     if !o.unseen.is_empty() && !player.state.in_combat() && !player.state.in_dialog() && player.story.hid.is_none_or(|t| t.elapsed() >= HIDE_EVERY) {
         if let Some(step) = unseen(player, &goer, o.name)? {

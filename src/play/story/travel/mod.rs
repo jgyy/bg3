@@ -238,6 +238,8 @@ pub struct Travel {
     /// when one last jumped down a long way: meanwhile nobody is linked to another (a linked one follows the leader's
     /// jump, and may fall short of its ground)
     pub(crate) falling: Option<Instant>,
+    /// when the companions were last looked at to be chained to the host's group
+    chain_looked: Option<Instant>,
     /// the companion the host goes back for (it did not come when called)
     pub(crate) fetch: Option<String>,
     /// when the walking last told the log where it goes (walks are ordered several a second: the log hears of one
@@ -628,6 +630,29 @@ pub fn stuck(player: &Player) -> bool {
 /// Whether `member` is linked to `host`'s group (linked members follow the host by themselves).
 fn linked(player: &Player, member: &str, host: &str) -> Result<bool, BridgeError> {
     Ok(player.bridge.query("InSamePartyGroup", &[serde_json::json!(member), serde_json::json!(host), serde_json::Value::Null])?.and_then(|a| a.get(2).and_then(serde_json::Value::as_i64)) == Some(1))
+}
+
+/// How often the companions near the host are looked at to be chained to its group.
+const CHAIN_EVERY: Duration = Duration::from_secs(6);
+
+/// Keeps the party chained together (the user: all four, always; they follow the host by themselves then): every companion
+/// within [`STRAY`] of the host that is not in its group is attached to it, now and then, out of fights, and not while a long
+/// jump down is made (those are linked one by one as they land).
+pub fn keep_chained(player: &mut Player, host: &str) -> Result<(), BridgeError> {
+    if player.travel.chain_looked.is_some_and(|t| t.elapsed() < CHAIN_EVERY) || player.travel.falling.is_some_and(|t| t.elapsed() < FALLING_FOR) {
+        return Ok(());
+    }
+    player.travel.chain_looked = Some(Instant::now());
+    for member in super::party(player)? {
+        if same(&member, host) || player.bridge.is("IsInCombat", &member)? || linked(player, &member, host)? {
+            continue;
+        }
+        if player.bridge.distance(&member, host)?.is_some_and(|d| d <= STRAY) {
+            player.bridge.call("AttachToPartyGroup", &[serde_json::json!(member), serde_json::json!(host)])?;
+            log_info!(LOG, "{member} is chained to the party again");
+        }
+    }
+    Ok(())
 }
 
 /// Parts the host from the others, as a player parts a portrait from the others': the companions linked to the host's group
