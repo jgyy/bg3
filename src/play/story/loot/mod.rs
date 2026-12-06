@@ -636,6 +636,31 @@ fn search(player: &mut Player, host: &str) -> Result<(), BridgeError> {
     Ok(())
 }
 
+/// How many of the nearest bodies are measured by the walk to them.
+const BY_WALK: usize = 4;
+
+/// The body among the nearest of `found` (each with its straight distance) that the shortest walk leads to; the nearest
+/// where the map measures no walk.
+fn nearest_by_walk(player: &mut Player, host: &str, mut found: Vec<(f64, String)>) -> Result<Option<(f64, String)>, BridgeError> {
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    found.truncate(BY_WALK);
+    if found.len() < 2 {
+        return Ok(found.into_iter().next());
+    }
+    let Some(from) = player.bridge.position(host)? else { return Ok(found.into_iter().next()) };
+    let mut best: Option<(f64, (f64, String))> = None;
+    for (d, body) in found {
+        let walk = match player.bridge.position(&body)? {
+            Some(at) => super::chart::walk_length(player, host, from, at)?.unwrap_or(d * 4.0 + 500.0),
+            None => d,
+        };
+        if best.as_ref().is_none_or(|(w, _)| walk < *w) {
+            best = Some((walk, (d, body)));
+        }
+    }
+    Ok(best.map(|(_, found)| found))
+}
+
 /// Loots the nearest body left by the last fight; the step, or None when there is none worth the walk.
 pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     player.story.loot.bodies.retain(|(_, since)| since.elapsed() < FRESH);
@@ -647,8 +672,8 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         player.story.loot.going = None;
         return Ok(None);
     }
-    // The nearest body that is one (dead, with something on it).
-    let mut nearest: Option<(f64, String)> = None;
+    // The bodies that are one (dead, with something on it), and how far each is.
+    let mut found: Vec<(f64, String)> = Vec::new();
     for (body, _) in player.story.loot.bodies.clone() {
         let empty = player.bridge.is("IsInventoryEmpty", &body)?;
         let d = player.bridge.distance(host, &body)?.unwrap_or(f64::MAX);
@@ -665,10 +690,15 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
             player.story.loot.bodies.retain(|(b, _)| *b != body);
             continue;
         }
-        if nearest.as_ref().is_none_or(|(best, _)| d < *best) {
-            nearest = Some((d, body));
-        }
+        found.push((d, body));
     }
+    // (The one walked to stays the one until it is looted: the nearest changes as the walk goes, and bodies on the
+    // platform above and the floor below took turns, up and down the ladder between them.)
+    let kept = player.story.loot.going.as_ref().and_then(|(b, _)| found.iter().find(|(_, f)| f == b).cloned());
+    let nearest = match kept {
+        Some(kept) => Some(kept),
+        None => nearest_by_walk(player, host, found)?,
+    };
     let Some((d, body)) = nearest else {
         player.story.loot.going = None;
         return Ok(None);

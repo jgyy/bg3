@@ -693,6 +693,10 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                     if minor && since.elapsed() > STOOD_FOR && !player.state.in_combat() && !player.state.in_dialog() && !player.state.in_camp(&host) {
                         log_info!(LOG, "{}: the host has stood about [{:.0}, {:.0}, {:.0}] for {} s with an order under way: given up", o.name, at[0], at[1], at[2], since.elapsed().as_secs());
                         player.story.stood = None;
+                        // (Exploring goes on without what held it: one tile or lever lost, not the objective for two hours.)
+                        if o.goal == Goal::Explore && player.story.explore.skip_current(o.level) {
+                            return Ok(Step::Acted(format!("{}: left what held the party", o.name)));
+                        }
                         player.story.give_up(o.name);
                         return Ok(Step::Acted(format!("gave up on {}", o.name)));
                     }

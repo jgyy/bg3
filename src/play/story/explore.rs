@@ -205,6 +205,28 @@ impl Explorer {
         self.going = None;
     }
 
+    /// Leaves what is walked to now (a tile, a waypoint, a lever, a quest marker) for this pass, the party having stood in one
+    /// place for long; whether there was something.
+    pub(crate) fn skip_current(&mut self, level: &str) -> bool {
+        if let Some((tile, ..)) = self.going {
+            self.leave(level, tile.key);
+            return true;
+        }
+        if let Some((id, _)) = self.shrine.take() {
+            self.shrines_failed.insert(id);
+            return true;
+        }
+        if let Some((id, _)) = self.tool.take() {
+            self.stood_by.entry(level.to_string()).or_default().insert(id);
+            return true;
+        }
+        if let Some((cell, ..)) = self.marking.take() {
+            self.marked.insert((level.to_string(), cell.0, cell.1));
+            return true;
+        }
+        false
+    }
+
     /// Notes `gap` more of exploring with `seen` tiles seen; whether the pass has brought too little of late to go
     /// on with.
     fn barren(&mut self, gap: Duration, seen: usize) -> bool {
