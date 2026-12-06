@@ -138,9 +138,12 @@ pub struct Objective {
     /// whether the game is left unsaved when this objective begins (it carries on what the one before began, and
     /// what goes wrong in it is taken back to before both)
     pub unsaved: bool,
-    /// whether the host pursues it alone: the others are parted from its group and stay where they stand (a walk
-    /// only one may take: those who follow take their own way, and where every step off the way kills, they die)
+    /// whether the host pursues it alone: the party is not gathered for it (a walk only one may take)
     pub alone: bool,
+    /// whether the others are parted from the host's group and stay where they stand while it goes on (a path only one may
+    /// take: those who follow take their own way, and where every step off the way kills, they die; the Faith-Leap trial's
+    /// three falls are the whole party's, and the fourth kills)
+    pub apart: bool,
     /// who must not see the host while it pursues it (they set back whom they see: the host goes hidden, and
     /// steps on only where none of them looks)
     pub unseen: &'static [&'static str],
@@ -185,6 +188,7 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
         undo: &[],
         unsaved: false,
         alone: false,
+        apart: false,
         unseen: &[],
         guided: false,
         optional: false,
@@ -287,6 +291,16 @@ mod tests {
     fn what_the_story_needs_is_known() {
         assert!(needed("S_SHA_NightSpear_b2454f89-dc53-48a6-a8cd-92c7a380a6a8"), "the Spear of Night");
         assert!(!needed("WPN_Longsword_00000000-0000-0000-0000-000000000000"));
+    }
+
+    #[test]
+    fn the_faith_leap_walks_part_the_party() {
+        // (The trial's three falls are the whole party's and the fourth kills: companions linked to the host follow it over the
+        // void. One run lost the party in seconds so.)
+        for name in ["take the Faith-Leap trial's gem", "come back from the Faith-Leap trial"] {
+            let o = MAIN_LINE.iter().find(|o| o.name == name).expect("the objective is in the line");
+            assert!(o.apart && o.alone, "{name}: the host goes alone, the others wait");
+        }
     }
 
     #[test]

@@ -423,12 +423,13 @@ pub(super) const LINE: &[Objective] = &[
         prefer: TRIAL_ANSWERS,
         ..plain("begin the Faith-Leap trial", "SCL_Main_A", Goal::Use(FAITH_LEAP), Done::Either(&Done::On(TRIAL_BEGUN, FAITH_LEAP), &Done::On(TRIAL_PASSED, FAITH_LEAP)))
     },
-    Objective { unsaved: true, alone: true, ..plain("take the Faith-Leap trial's gem", "SCL_Main_A", Goal::Take(FAITH_LEAP_GEM), Done::On(TRIAL_PASSED, FAITH_LEAP)) },
+    Objective { unsaved: true, alone: true, apart: true, ..plain("take the Faith-Leap trial's gem", "SCL_Main_A", Goal::Take(FAITH_LEAP_GEM), Done::On(TRIAL_PASSED, FAITH_LEAP)) },
     // (Back by the stone at the path's end, lit once the trial is won: it sets its user down where the trial began.
     // Alone still: the others wait there, and would cross the hall's floor to a host they are linked to.)
     Objective {
         unsaved: true,
         alone: true,
+        apart: true,
         // (Done for good once the Nightsong's door stands open: walking past later, the library lies below the roof
         // and near the stone, and the way back would be taken again, throwing the party to the trial's start.)
         ..plain(
