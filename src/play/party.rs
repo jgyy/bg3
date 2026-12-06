@@ -273,4 +273,14 @@ impl Player {
         self.reload = true;
         Ok(Some(Step::Acted("a debuff that lasts for good is taken back".into())))
     }
+
+    /// The party is trapped (cut off from its target by ground nothing leads out of, no waypoint to go by, the ways tried
+    /// forgotten again and again): an older save is loaded, two further back each time it comes again.
+    pub(crate) fn take_back_a_trap(&mut self, name: &str) -> Step {
+        self.trapped_loads += 1;
+        self.bad_saves = (2 * self.trapped_loads).min(super::MAX_FALLS);
+        log_warning!(LOG, "{name}: trapped where no way leads out: loading a save ({} skipped)", self.bad_saves);
+        self.reload = true;
+        Step::Acted("a trap is taken back".into())
+    }
 }

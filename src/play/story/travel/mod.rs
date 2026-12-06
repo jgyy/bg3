@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 mod cut_off;
 mod felt;
 
-pub use cut_off::{forget_when_cut_off, stranded};
+pub use cut_off::{forget_when_cut_off, stranded, trapped};
 use felt::{board, next_spot, step_towards};
 pub(crate) use felt::{reachable, walkable};
 
@@ -253,6 +253,8 @@ pub struct Travel {
     stranded: u32,
     /// when the ways tried were last forgotten for being cut off (no waypoint leads on)
     forgot: Option<Instant>,
+    /// how many times in a row they were forgotten with the host held about one spot, and where
+    forgets: (u32, Option<Pos>),
     /// where the host has been walking about, how long it has been about there while it walked, and when it was
     /// last looked at
     hemmed: Option<(Pos, Duration, Instant)>,

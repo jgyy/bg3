@@ -193,6 +193,8 @@ pub struct Player {
     lasting_checked: Option<Instant>,
     /// how many saves were loaded in a row for such a debuff
     lasting_loads: i64,
+    /// how many saves were loaded in a row to get out of a trap (ground nothing leads out of)
+    trapped_loads: i64,
 }
 
 impl Player {
@@ -252,6 +254,7 @@ impl Player {
             among_ourselves: None,
             lasting_checked: None,
             lasting_loads: 0,
+            trapped_loads: 0,
         };
         if let Some((_, kept)) = &memory {
             player.saved_ledger = kept.saved_spent.clone();
@@ -415,6 +418,7 @@ impl Player {
         }
         self.bad_saves = 0;
         self.lasting_loads = 0;
+        self.trapped_loads = 0;
         self.story.loot.saved();
         self.saved_at = Some(Instant::now());
         self.saved_before = Some((Instant::now(), std::mem::replace(&mut self.saved_ledger, self.combat.ledger.clone())));
