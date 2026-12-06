@@ -113,7 +113,7 @@ metre for each point of its strength modifier, half of that under a heavy pack a
 and the story's order to jump is carried out whatever the jumper could do (it is then set down where it was told to
 land, at once: nothing a player does). The way is planned for the walker's own reach.
 
-A drop off a ledge is jumped down where the lower floor lies right past the ledge's lip (up to 3.2 m: the way into the
+A way that ends well short of its target (ten metres and more) is cut before its first drop down: it only gets nearer by it, and nothing leads back up from a walled yard. A drop off a ledge is jumped down where the lower floor lies right past the ledge's lip (up to 3.2 m: the way into the
 orthon's lair), and a hunt whose prey no walk leads to from where the party stands tries the region's other waypoints
 before it leaves the prey. What is beyond the party for now is left until it is stronger (the orthon and his gem, below
 level 6): the walkthrough's objectives can wait on the party's level.

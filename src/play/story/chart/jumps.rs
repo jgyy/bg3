@@ -10,7 +10,7 @@ use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::map::falls;
 use crate::map::grid::Grid;
-use crate::map::route::MAX_JUMP;
+use crate::map::route::{Leg, Route, MAX_JUMP};
 use crate::play::story::{party, travel};
 use crate::play::Player;
 use crate::{log_debug, log_info};
@@ -99,6 +99,33 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
     player.travel.chart.missed_jump(&[jump.landing, jump.from], refused);
     player.travel.chart.way = None;
     false
+}
+
+/// How far short of its target a way may end and still have its drops down made (a way that gets there is taken as it is).
+const DROP_SHORT: f64 = 10.0;
+/// How far a jump must go down to be a drop (one the walker cannot climb back up: no walk is planned that way).
+const DROP: f64 = 1.0;
+
+/// A way that does not reach its target, cut short of its first drop down: where the way ends well short of the target it only
+/// gets nearer to it, and a drop made for that is one nothing leads back up from (the party once jumped 3.6 m down into a
+/// walled yard at Waukeen's Rest and stood there, no walk leading on, until a waypoint took it away).
+pub(super) fn without_drops(route: Route, from: Pos, to: Pos) -> Route {
+    if route.short <= DROP_SHORT {
+        return route;
+    }
+    let end = |leg: &Leg| match leg {
+        Leg::Walk(p) | Leg::Use(_, p) | Leg::Jump(p) => *p,
+    };
+    let mut before = from;
+    for (i, leg) in route.legs.iter().enumerate() {
+        if matches!(leg, Leg::Jump(p) if before[1] - p[1] > DROP) {
+            let legs: Vec<Leg> = route.legs[..i].to_vec();
+            let last = legs.last().map_or(from, end);
+            return Route { short: super::apart(last, to), legs };
+        }
+        before = end(leg);
+    }
+    route
 }
 
 /// The jumps ordered of a walker from where it stands.
@@ -253,6 +280,20 @@ impl Chart {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_way_that_falls_short_is_cut_before_its_first_drop() {
+        let from = [0.0, 40.0, 0.0];
+        let to = [30.0, 36.0, 0.0];
+        let legs = vec![Leg::Walk([5.0, 40.0, 0.0]), Leg::Jump([6.5, 36.4, 0.0]), Leg::Walk([8.0, 36.4, 0.0])];
+        let cut = without_drops(Route { legs: legs.clone(), short: 22.0 }, from, to);
+        assert_eq!(cut.legs, vec![Leg::Walk([5.0, 40.0, 0.0])], "the walk to the edge stays, the drop goes");
+        assert!(cut.short > 22.0, "and the way ends farther from the target for it");
+        let reaches = Route { legs: legs.clone(), short: 2.0 };
+        assert_eq!(without_drops(reaches.clone(), from, to), reaches, "a way that gets there is taken as it is");
+        let up = vec![Leg::Walk([5.0, 36.0, 0.0]), Leg::Jump([6.5, 40.4, 0.0])];
+        assert_eq!(without_drops(Route { legs: up.clone(), short: 22.0 }, [0.0, 36.0, 0.0], to).legs, up, "a jump up is no drop");
+    }
 
     #[test]
     fn a_short_jump_is_not_made_where_it_was_to_be_made_from() {

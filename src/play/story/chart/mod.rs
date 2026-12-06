@@ -553,7 +553,7 @@ fn way_to(player: &mut Player, who: &str, map: &LevelMap, from: Pos, to: Pos, of
     let avoid = Avoid { shut: off, no_jump: &no_jump, danger };
     let walked = route_for(&map.grid, from, to, &usable, avoid, reach);
     if walked.as_ref().is_some_and(|way| way.short <= FALL_SHORT) || !player.bridge.has_status(who, FEATHER_FALL)? {
-        return Ok(walked);
+        return Ok(walked.map(|way| jumps::without_drops(way, from, to)));
     }
     let jumps = falls::falls(&map.grid, from, to, reach);
     if jumps.is_empty() {
