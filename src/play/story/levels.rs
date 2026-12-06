@@ -42,6 +42,10 @@ const SHOW: &str = "LevelUpIntroPanel";
 /// How long into the show its skipping (the screen's `SkipAnimationInput`) is tried: the show takes no key before it
 /// is up.
 const SKIP_AFTER: Duration = Duration::from_secs(3);
+/// How long between two tries to skip the show.
+const SKIP_EVERY: Duration = Duration::from_millis(2500);
+/// How many tries to skip the show are made.
+const SKIPS: u32 = 6;
 /// How long the screen's texts must stand still, the show gone, before the first thing is done in it.
 const STILL: Duration = Duration::from_millis(1400);
 /// The least a screen is waited on, whatever it shows.
@@ -62,10 +66,15 @@ const SCHOOLS: [&str; 8] = ["Evocation", "Abjuration", "Transmutation", "Illusio
 const PICKS: [&str; 4] = ["Trip Attack", "Menacing Attack", "Disarming Attack", "Pushing Attack"];
 /// The data class of a spell on offer.
 const SPELL: &str = "VMCharacterCreationSpell";
-/// The feats a weapon fighter takes, best first (none asks for a further choice).
-const MARTIAL_FEATS: [&str; 3] = ["Savage Attacker", "Tough", "Alert"];
-/// The feats a spell caster takes, best first.
-const CASTER_FEATS: [&str; 3] = ["War Caster", "Alert", "Tough"];
+/// What a level that offers a feat takes, best first: two points of the ability the class lives by (the list's first
+/// entry, which asks for the points on the same screen, [`ability`]), else a feat that asks for nothing further.
+const MARTIAL_FEATS: [&str; 4] = [ABILITY_IMPROVEMENT, "Savage Attacker", "Tough", "Alert"];
+/// What a level that offers a feat takes for a spell caster, best first.
+const CASTER_FEATS: [&str; 4] = [ABILITY_IMPROVEMENT, "War Caster", "Alert", "Tough"];
+/// The feat list's entry that gives two ability points.
+const ABILITY_IMPROVEMENT: &str = "Ability Improvement";
+/// The panel that asks for the ability points, and the text of how many are spent of how many.
+const ABILITY_PANEL: &str = "abilitySelection";
 /// The classes that fight with weapons.
 const MARTIAL: [&str; 6] = ["Barbarian", "Fighter", "Monk", "Paladin", "Ranger", "Rogue"];
 /// The feat tab, shown while a feat is due.
@@ -88,17 +97,24 @@ pub struct Levels {
     failed: Option<Instant>,
     /// the texts of the screen as last written down
     noted: Vec<String>,
-    /// whether the skipping of the screen's show was tried
-    skipped: bool,
+    /// how many times the skipping of the screen's show was tried, and whether its end was told
+    skipped: (u32, bool),
     /// since when the show has been gone and the texts have not changed (None while either holds)
     still_since: Option<Instant>,
     /// whether the screen was acted on before its show could have run its course
     early: bool,
     /// whether such a screen ever came to nothing (it is then never acted on before the show has run its course)
     no_early: bool,
+    /// how many times a feat was tried in this screen (the list's own selecting and the mouse's click take turns)
+    feat_tries: u32,
 }
 
 impl Levels {
+    /// Whether a level-up screen is up (nobody walks then: the game may run at its fastest).
+    pub fn up(&self) -> bool {
+        self.screen.is_some()
+    }
+
     /// Forgets what was under way (a game loaded: its screens are gone with it).
     pub fn loaded(&mut self) {
         *self = Levels { no_early: self.no_early, ..Levels::default() };
@@ -133,9 +149,10 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     let window = screen.widgets().into_iter().find(|w| w.contains(WIDGET)).and_then(|w| screen.widget(w));
     let Some(window) = window else {
         player.story.levels.screen = None;
-        player.story.levels.skipped = false;
+        player.story.levels.skipped = (0, false);
         player.story.levels.still_since = None;
         player.story.levels.early = false;
+        player.story.levels.feat_tries = 0;
         return open(player, screen);
     };
     // (A fight that broke out with the screen up (or that the bot heard of only now) comes first: it is closed.)
@@ -159,10 +176,21 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     } else {
         player.story.levels.still_since.get_or_insert_with(Instant::now);
     }
-    if showing && since.elapsed() >= SKIP_AFTER && !player.story.levels.skipped {
-        player.story.levels.skipped = true;
-        log_info!(LOG, "the level-up screen's show is skipped, {:.1} s in (game at {}x)", since.elapsed().as_secs_f64(), player.speed);
-        player.bridge.input(&json!([{ "key": "space" }]))?;
+    let (tried, told) = player.story.levels.skipped;
+    if !showing && tried > 0 && !told {
+        log_info!(LOG, "the level-up screen's show is gone {:.1} s in, after {tried} tries to skip it", since.elapsed().as_secs_f64());
+        player.story.levels.skipped.1 = true;
+    }
+    if showing && tried < SKIPS && since.elapsed() >= SKIP_AFTER + SKIP_EVERY * tried {
+        player.story.levels.skipped.0 += 1;
+        // (Which way skips it is not known: a tap on Space, a tap on Return, Space held a moment, in turn.)
+        let (how, keys) = match tried % 3 {
+            0 => ("a tap on Space", json!([{ "key": "space" }])),
+            1 => ("a tap on Return", json!([{ "key": "return" }])),
+            _ => ("Space held", json!([{ "key_down": "space" }, { "wait": 8 }, { "key_up": "space" }])),
+        };
+        log_info!(LOG, "the level-up screen's show is skipped by {how}, {:.1} s in (game at {}x)", since.elapsed().as_secs_f64(), player.speed);
+        player.bridge.input(&keys)?;
         return Ok(Some(Step::Acted("skipped the level-up screen's show".into())));
     }
     let over = !player.story.levels.no_early && since.elapsed() >= AT_LEAST && player.story.levels.still_since.is_some_and(|t| t.elapsed() >= STILL);
@@ -175,6 +203,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     }
     if since.elapsed() <= SCREEN_TIME {
         if let Some(step) = choose(player, window)? {
+            return Ok(Some(step));
+        }
+        if let Some(step) = ability(player, window)? {
             return Ok(Some(step));
         }
         if let Some(step) = feat(player, screen, window)? {
@@ -347,6 +378,38 @@ fn parent(root: &Node, id: i64) -> Option<&Node> {
     root.walk().into_iter().find(|n| n.children.iter().any(|c| c.id == id))
 }
 
+/// The abilities a class puts its points in, best first (the first whose button still takes a point).
+fn favourites(class: &str) -> [&'static str; 3] {
+    let has = |names: &[&str]| names.iter().any(|n| class.contains(n));
+    if has(&["Wizard"]) {
+        ["Intelligence", "Constitution", "Dexterity"]
+    } else if has(&["Cleric", "Druid"]) {
+        ["Wisdom", "Constitution", "Dexterity"]
+    } else if has(&["Sorcerer", "Warlock", "Bard"]) {
+        ["Charisma", "Constitution", "Dexterity"]
+    } else if has(&["Monk", "Ranger", "Rogue"]) {
+        ["Dexterity", "Constitution", "Wisdom"]
+    } else {
+        ["Strength", "Constitution", "Dexterity"]
+    }
+}
+
+/// Spends the ability points an "Ability Improvement" asks for ("0/2" in its panel): a click on the plus of the
+/// ability the class lives by, the next best where that one takes no more. The step, or None when none is asked.
+fn ability(player: &mut Player, window: &Node) -> Result<Option<Step>, BridgeError> {
+    let Some(panel) = window.named(ABILITY_PANEL) else { return Ok(None) };
+    let Some((spent, of)) = panel.named("AbilitySelectionValue").and_then(|v| v.text.as_deref()).and_then(count).filter(|(spent, of)| spent < of) else { return Ok(None) };
+    let class = window.named("classInfo").and_then(|n| n.text.as_deref()).unwrap_or_default();
+    for ability in favourites(class) {
+        let row = panel.walk().into_iter().find(|n| n.kind == "Grid" && n.named("ShortText").and_then(|t| t.text.as_deref()) == Some(ability) && n.named("rightBtn").is_some());
+        let Some(plus) = row.and_then(|r| r.named("rightBtn")).filter(|b| b.enabled == Some(true)) else { continue };
+        log_info!(LOG, "a point of {ability} in the level-up screen ({spent} of {of} spent)");
+        player.bridge.ui_act(&json!({ "click": { "id": plus.id } }))?;
+        return Ok(Some(Step::Acted("spent an ability point".into())));
+    }
+    Ok(None)
+}
+
 /// Takes a feat where the screen waits for one (its Accept stays greyed out until then): the feat tab is opened and
 /// the list scrolled until the wanted feat shows, then clicked, as a player does (the screen answers its mouse only).
 fn feat(player: &mut Player, screen: &Screen, window: &Node) -> Result<Option<Step>, BridgeError> {
@@ -370,6 +433,11 @@ fn feat(player: &mut Player, screen: &Screen, window: &Node) -> Result<Option<St
     let Some(row) = wanted.iter().find_map(|w| list.walk().into_iter().find(|n| n.text.as_deref() == Some(*w))) else {
         return Ok(None);
     };
+    let index = list.walk().into_iter().filter(|n| n.kind == "ListBoxItem").position(|item| item.walk().iter().any(|n| n.id == row.id));
+    // (Chosen already: what it asks for next is [`ability`]'s, or the screen's own.)
+    if index.is_some_and(|i| list.selected == Some(i as i64)) {
+        return Ok(None);
+    }
     let (Some([_, top, _, height]), Some([_, y, _, h]), Some(at)) = (parent(window, list.id).and_then(|p| p.rect), row.rect, row.centre()) else { return Ok(None) };
     if y < top || y + h > top + height {
         // (The wheel over the middle of what shows of the list.)
@@ -377,8 +445,17 @@ fn feat(player: &mut Player, screen: &Screen, window: &Node) -> Result<Option<St
         player.bridge.input(&json!([{ "move": [x, middle] }, { "wait": 2 }, { "wheel": if y > top { -SCROLL } else { SCROLL } }]))?;
         return Ok(Some(Step::Acted("scrolled the feats".into())));
     }
-    log_info!(LOG, "taking the feat {:?} in the level-up screen", row.text.as_deref().unwrap_or_default());
-    click(player, at)?;
+    log_info!(LOG, "taking the feat {:?} in the level-up screen (try {}, the list has {:?} selected)", row.text.as_deref().unwrap_or_default(), player.story.levels.feat_tries + 1, list.selected);
+    // (The list's own selecting and the mouse's click take turns: a click that went unheard once is not given again
+    // and again for the minute and a half a screen is waited on.)
+    let tries = player.story.levels.feat_tries;
+    player.story.levels.feat_tries += 1;
+    match index {
+        Some(index) if tries % 2 == 0 => {
+            player.bridge.ui_act(&json!({ "select": { "id": list.id, "index": index } }))?;
+        }
+        _ => click(player, at)?,
+    }
     Ok(Some(Step::Acted("took a feat".into())))
 }
 
@@ -417,6 +494,16 @@ mod tests {
         ]});
         let view: View = lenient::model(&json!({"view": 1, "tree": tree}));
         Screen::new(vec![view])
+    }
+
+    #[test]
+    fn each_class_puts_its_ability_points_where_it_lives() {
+        assert_eq!(favourites("Level 6 Fighter")[0], "Strength");
+        assert_eq!(favourites("Wizard (Evocation)")[0], "Intelligence");
+        assert_eq!(favourites("Cleric")[0], "Wisdom");
+        assert_eq!(favourites("Rogue")[0], "Dexterity");
+        assert_eq!(favourites("Warlock")[0], "Charisma");
+        assert_eq!(favourites("")[0], "Strength", "unknown: the martial's");
     }
 
     #[test]

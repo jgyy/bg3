@@ -34,6 +34,8 @@ static LOG: Logger = Logger::new("bg3bot.supervisor");
 pub const HANG: Duration = Duration::from_secs(180);
 /// How long a start may take before the bridge answers.
 pub const START_TIMEOUT: Duration = Duration::from_secs(240);
+/// The speed the game runs at while a level-up screen is up (the most the bridge allows).
+const LEVEL_UP_SPEED: f64 = 8.0;
 /// How long a game that runs already, but whose bridge does not answer, is waited for before it is restarted.
 const GONE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The least average frame rate accepted.
@@ -219,7 +221,14 @@ impl Supervisor {
         let theirs = self.player.state.in_combat() && (self.player.combat.enemies_move || !self.player.combat.walking());
         let played = if theirs { self.opts.launcher.speed } else { steadied(self.speed_now, speed_for(self.opts.launcher.speed, self.fps_now)) };
         let slow = self.player.cutscene || self.player.careful || self.meter.probing();
-        let speed = if slow || !calm && self.speed_now == Some(1.0) { 1.0 } else { played };
+        // (A level-up screen is the interface's alone, its show included: nobody walks, so the frame rate limits nothing.)
+        let speed = if slow || !calm && self.speed_now == Some(1.0) {
+            1.0
+        } else if self.player.story.levels.up() {
+            LEVEL_UP_SPEED
+        } else {
+            played
+        };
         if self.speed_now == Some(speed) {
             return;
         }
