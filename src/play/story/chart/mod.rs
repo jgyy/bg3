@@ -61,6 +61,8 @@ const DOOR_CLICK: f64 = 5.0;
 const LADDER_USE: f64 = 2.0;
 /// How long a climb ordered is left to end before its ladder is used again.
 const CLIMB_TIME: Duration = Duration::from_secs(5);
+/// How many times one walker is ordered over one climb or gap without an item within [`CLIMBS_WITHIN`].
+const GAP_ORDERS: usize = 2;
 /// How many times one walker takes one ladder within [`CLIMBS_WITHIN`].
 const CLIMBS_MOST: usize = 3;
 /// How long a ladder taken counts against [`CLIMBS_MOST`].
@@ -345,9 +347,11 @@ pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name
         if mine.last().is_some_and(|at| at.elapsed() < CLIMB_TIME) {
             return Ok(true);
         }
-        if mine.len() >= CLIMBS_MOST {
+        if mine.len() >= GAP_ORDERS {
             log_info!(LOG, "{name}: {who} was ordered over to [{key}] {} times of late and is no further: not again for now", mine.len());
             player.travel.chart.fixtures.tired.insert(key, Instant::now());
+            // (The way found is dropped, with the climb in it: the next is found without.)
+            player.travel.chart.way = None;
             return Ok(false);
         }
         player.travel.chart.climbs.push((who.to_string(), key, Instant::now()));
