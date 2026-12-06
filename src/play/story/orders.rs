@@ -285,4 +285,3 @@ fn waiting_for_it(player: &mut Player, o: &Objective, why: &str) -> Step {
     }
     Step::Waited(format!("{}: {why}", o.name))
 }
-

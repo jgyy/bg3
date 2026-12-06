@@ -67,6 +67,10 @@ const CUT_OFF: f64 = 80.0;
 const CUT_OFF_EVERY: Duration = Duration::from_secs(20);
 /// How long an objective given up stays given up across runs of the bot.
 const GIVEN_UP_KEPT: Duration = Duration::from_secs(2 * 3600);
+/// How near a spot the host stands to be taken to stand there still, in metres.
+const STOOD_NEAR: f64 = 3.0;
+/// How long the host may stand so, with an order under way, before the objective is given up.
+const STOOD_FOR: Duration = Duration::from_secs(40);
 /// How long the host waits for the party to be together before it goes on without waiting.
 const GATHER_PATIENCE: Duration = Duration::from_secs(60);
 /// How long it goes on for, before it waits for the party again.
@@ -232,6 +236,9 @@ pub struct Story {
     last_gathering: Option<Instant>,
     /// since when the host has waited for the party to be together (None: it does not wait)
     gather_since: Option<Instant>,
+    /// the objective whose order is under way, where the host stood, and since when (it standing there for long is an order
+    /// that moves nobody)
+    stood: Option<(&'static str, crate::bridge::osi::Pos, Instant)>,
     /// when the host last went on without waiting for the party, its patience being out
     gather_held: Option<Instant>,
     /// the check whose dice the bot is clicking, and how often it has
@@ -680,6 +687,21 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         }
     }
     if !on_its_way && player.story.last_order.is_some_and(|t| t.elapsed() < REORDER) {
+        // (An order under way that moves nobody: the host stands where it stood for this long, and the objective is
+        // given up, not waited on for the two minutes after which a walk is taken to be stuck, and again after them.)
+        if let Some(at) = player.bridge.position(&host)? {
+            match player.story.stood {
+                Some((name, was, since)) if name == o.name && crate::bridge::osi::flat_distance(was, at) < STOOD_NEAR => {
+                    if since.elapsed() > STOOD_FOR && !player.state.in_combat() && !player.state.in_dialog() && !player.state.in_camp(&host) {
+                        log_info!(LOG, "{}: the host has stood about [{:.0}, {:.0}, {:.0}] for {} s with an order under way: given up", o.name, at[0], at[1], at[2], since.elapsed().as_secs());
+                        player.story.stood = None;
+                        player.story.give_up(o.name);
+                        return Ok(Step::Acted(format!("gave up on {}", o.name)));
+                    }
+                }
+                _ => player.story.stood = Some((o.name, at, Instant::now())),
+            }
+        }
         return Ok(Step::Waited(format!("{} under way", o.name)));
     }
     // A fight hands control to each party member in turn: it goes back to the host (the party follows who is under
