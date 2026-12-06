@@ -218,6 +218,13 @@ anything else. No window is answered, acted in or closed before it has been up f
 a book, a reward, a notice, a container's window, the party's panel, a trader's), so that what it shows is seen as a
 player sees it; the map and the level-up screen have their own waits.
 
+**The Emerald Grove stays open** (a second run found it locked down for good, with the owlbear's cave and the hag's land
+behind it): the druids' ritual goes ahead, and the Grove seals once the party leaves it after the goblin camp's fall, unless
+Kagha has been denounced first (`DEN_State_RitualStopped`). So, right after Arabella is freed, the swamp's shadow tree is used
+for her letter and the druids' leader talked to with the proof read (`find the shadow druids' letter in the swamp`, `denounce
+Kagha before the druids`: optional, given up like any other when the way or the dialogue does not come off); the goblins' temple
+comes later in the line. Untried on the game yet.
+
 **One company.** The six origin companions are never struck by the bot, whatever the game makes of them for a
 moment, and no answer that sets them against each other is ever given ("Side with ..."). Where a failed roll leaves
 only such answers, or the game has turned one of the company hostile, the last save is loaded and the moment

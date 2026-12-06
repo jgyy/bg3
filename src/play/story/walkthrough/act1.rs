@@ -167,6 +167,14 @@ const SNAKE_COURT: &str = "S_DEN_SnakesCourtStartBox_01d25948-1be8-4cbe-83de-b75
 const ARABELLA: &str = "S_DEN_SnakeKid_02257c1c-bbec-4ae3-9bcb-31c75a0a982f";
 /// Whether the child was let go.
 const ARABELLA_FREED: &str = "DEN_ShadowDruid_State_KidFreed_8d9e9065-7bb5-a516-15c3-c9d8c1f4f5e2";
+/// The secret tree of the swamp, where Kagha's letter is found.
+const SHADOW_TREE: &str = "S_HAG_ShadowTree_30fe7685-0a91-45af-bcfc-9e68a985927a";
+/// The druids' leader, Kagha.
+const KAGHA: &str = "S_DEN_DruidLeader_95eb2b0b-a522-4ea5-8167-c5f4d1418156";
+/// Set once Kagha's letter has been read.
+const KNOWS_LETTER: &str = "DEN_ShadowDruid_Knows_RecruitmentLetter_587f1e08-f890-4740-a588-e76778143fec";
+/// Set when the ritual is stopped by her denouncing.
+const DENOUNCING: &str = "DEN_ShadowDruid_State_DenouncingInProgress_3143a5ba-c508-4a32-a2f1-8091731d83e0";
 /// Whether the snake had the child.
 const ARABELLA_DIED: &str = "DEN_ShadowDruid_State_KidDied_5b5de896-e733-47ae-81df-85a4b25ebfd1";
 /// The helm's weak devils (a blow each, and their experience).
@@ -251,6 +259,24 @@ pub(super) const LINE: &[Objective] = &[
         avoid: &["deserves", "punish", "none of my business", "do what you", "ignore them", "leave"],
         undo: &[ARABELLA_DIED],
         ..plain("free the tiefling child the druids hold", "WLD_Main_A", Goal::Reach(SNAKE_COURT, 2.0), Done::Either(&Done::Flag(ARABELLA_FREED), &Done::Dead(ARABELLA)))
+    },
+    // Act1_DEN_ShadowDruid.txt: the druids' ritual goes ahead, and the Grove is locked down for good once the party leaves
+    // it after the goblin camp's fall, unless Kagha has been denounced before (`DEN_State_RitualStopped`). The proof is
+    // her letter and meeting note, found in the swamp at a shadow tree that a perception roll shows (the books the party
+    // carries are read: the flags are set by the reading); then the druids' leader is talked to. Done before the
+    // goblins' temple, the Grove, the owlbear's cave and the hag's land stay open for the first act's other quests.
+    Objective {
+        optional: true,
+        prefer: &["search", "examine", "investigate", "touch", "open", "take"],
+        avoid: &["leave", "ignore", "burn", "destroy"],
+        ..plain("find the shadow druids' letter in the swamp", "WLD_Main_A", Goal::Use(SHADOW_TREE), Done::Either(&Done::Flag(KNOWS_LETTER), &Done::Flag(DENOUNCING)))
+    },
+    Objective {
+        optional: true,
+        // (Only with the proof read: told to a leader who is shown nothing, it is a quarrel.)
+        prefer: &["letter", "note", "evidence", "proof", "kagha", "shadow", "traitor", "denounce", "expose"],
+        avoid: &["attack", "kill", "leave"],
+        ..plain("denounce Kagha before the druids", "WLD_Main_A", Goal::Talk(KAGHA), Done::Either(&Done::Flag(DENOUNCING), &Done::Unset(KNOWS_LETTER)))
     },
     // The burning inn at Waukeen's Rest (Act1_PLA_TavernInvestigation.txt): Counsellor Florrick is shut in upstairs.
     // The counsellor's way out is cleared first (nothing sends them on again once it is shut): the rubble in the
