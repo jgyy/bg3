@@ -67,7 +67,7 @@ const WINDOW: (&str, &str, &str) = ("ContainerWidget", "ButtonTakeAll", "CloseBt
 const CACHES: [&str; 6] = ["CONT_", "Chest", "Crate", "Barrel", "Backpack", "Sack"];
 /// What containers better left alone have in their names: bait (an ambush's chest, a mimic), and the barrels of
 /// drink, oil, water and powder (what they hold is the barrel).
-const NOT_CACHES: [&str; 11] = ["Ambush", "Mimic", "Trap", "Barrel_Alcohol", "Barrel_Oil", "Barrel_Water", "Barrel_Gunpowder", "OilBarrel", "GoblinBarrel", "Powder", "Throwable"];
+const NOT_CACHES: [&str; 12] = ["Bait", "Ambush", "Mimic", "Trap", "Barrel_Alcohol", "Barrel_Oil", "Barrel_Water", "Barrel_Gunpowder", "OilBarrel", "GoblinBarrel", "Powder", "Throwable"];
 /// How near a container somebody stands to be standing by it, in metres.
 const GUARD: f64 = 25.0;
 /// How many levels above the host somebody by a container is to be no match for the party.
