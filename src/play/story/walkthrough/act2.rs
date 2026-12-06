@@ -255,15 +255,17 @@ pub(super) const TRIP: &str = "go back to the first act's wilderness to explore 
 
 /// The names of the ways back from the wilderness and from the Mountain Pass.
 pub(super) const WILDERNESS_BACK: &str = "go back to the cursed lands from the wilderness";
+/// The waypoint the ways back travel to.
+pub(super) const BACK_TO: &str = "Last Light Inn";
 /// The way back from the Mountain Pass.
 pub(super) const PASS_BACK: &str = "go back to the cursed lands from the Mountain Pass";
 
 /// The way back to the cursed lands from the wilderness, once the journey to it is made and nothing there is left but the
 /// road on (taken up by [`super::progress::objective_now`], and last in the line, so that the walkthrough as it stands
 /// is not changed by it).
-const BACK_FROM_WILDERNESS: Objective = plain(WILDERNESS_BACK, "WLD_Main_A", Goal::Travel("Last Light Inn"), Done::LeftLevel("WLD_Main_A"));
+const BACK_FROM_WILDERNESS: Objective = plain(WILDERNESS_BACK, "WLD_Main_A", Goal::Travel(BACK_TO), Done::LeftLevel("WLD_Main_A"));
 /// The same from the Mountain Pass: by the map, whatever the pass asks of a party that came by.
-const BACK_FROM_PASS: Objective = plain(PASS_BACK, "CRE_Main_A", Goal::Travel("Last Light Inn"), Done::LeftLevel("CRE_Main_A"));
+const BACK_FROM_PASS: Objective = plain(PASS_BACK, "CRE_Main_A", Goal::Travel(BACK_TO), Done::LeftLevel("CRE_Main_A"));
 
 /// The stretch, in order.
 pub(super) const LINE: &[Objective] = &[

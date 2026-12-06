@@ -82,6 +82,11 @@ fn way_back(player: &Player, level: &str, first: &Objective) -> Option<&'static 
     if !player.story.given_up.contains_key(act2::TRIP) {
         return None;
     }
+    // (By the map to the inn only where the map shows the inn: the party that came down once and went straight back has not found
+    // its waypoint, and goes the way it came, by the pass.)
+    if player.story.waypoints.missing(act2::BACK_TO) {
+        return None;
+    }
     let name = match level {
         "CRE_Main_A" => act2::PASS_BACK,
         "WLD_Main_A" if first.name == "take the road to the Mountain Pass" => act2::WILDERNESS_BACK,

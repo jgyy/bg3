@@ -9,7 +9,7 @@
 //! member would be left behind. A travel the game refuses (enemies about) leaves the party where it was: that
 //! waypoint is tried again a minute later.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -108,6 +108,8 @@ pub struct Waypoints {
     wanted: Option<String>,
     /// where a travel to each waypoint set the party down, as far as seen (kept across runs)
     pub(crate) places: BTreeMap<String, Pos>,
+    /// the waypoints a travel was wanted to that the map did not show (not found yet: no travel to them is to be had)
+    missing: BTreeSet<String>,
 }
 
 /// How many waypoints are tried for one target the party is stuck walking to.
@@ -209,6 +211,11 @@ pub fn reach(player: &mut Player, host: &str, target: &str, side: bool) -> Resul
 }
 
 impl Waypoints {
+    /// Whether the map showed no waypoint named `place` when a travel to it was wanted (the party has not found it yet).
+    pub fn missing(&self, place: &str) -> bool {
+        self.missing.contains(place)
+    }
+
     /// Forgets a travel under way, and which were tried (a game loaded: the party stands where the save has it).
     pub fn loaded(&mut self) {
         self.stage = Stage::Idle;
@@ -360,6 +367,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                     Some(place) => {
                         log_info!(LOG, "the map shows no waypoint named {place}");
                         player.story.waypoints.refused = Some(Instant::now());
+                        player.story.waypoints.missing.insert(place);
                     }
                     None => {
                         log_info!(LOG, "no waypoint of the region left to try");
