@@ -145,6 +145,8 @@ const DISC_CALL_BELOW: &str = "S_SHA_Disc_SummonStone_Nightsong_0a57dca7-ae54-49
 /// Done when the disc ride was given up: what lies at the shaft's foot (the Nightsong's door, the pool, the Nightsong) is out of
 /// the party's reach then, and no step there is tried (each trapped the party three times over).
 const NO_DISC: Done = Done::GivenUp("ride the disc down the Gauntlet's shaft");
+/// Done when the library's marked book was given up (no way led to it): the steps after it need it, or the room it opens.
+const NO_LIBRARY: Done = Done::GivenUp("take the library's marked book");
 /// A height between the shaft's head and its foot.
 const SHAFT_MIDWAY: f64 = -40.0;
 /// A rat of the temple, by the door the party came in through.
@@ -538,9 +540,9 @@ pub(super) const LINE: &[Objective] = &[
     // it lies behind a secret door that opens as the right book is set on the plaque (any other springs traps); the
     // scroll room's door before it opens by its button.
     plain("take the library's marked book", "SCL_Main_A", Goal::Take(LIBRARY_BOOK), Done::Either(&Done::Held(LIBRARY_BOOK), &LIBRARY_IN)),
-    plain("open the library's scroll room", "SCL_Main_A", Goal::Use(SCROLL_BUTTON), Done::Either(&Done::Opened(SCROLL_DOOR), &LIBRARY_IN)),
-    plain("set the book on the library's plaque", "SCL_Main_A", Goal::Socket(PLAQUE, &[LIBRARY_BOOK], 1), LIBRARY_IN),
-    plain("take the Spear of Night from the Silent Library", "SCL_Main_A", Goal::Take(NIGHT_SPEAR), HAS_SPEAR),
+    plain("open the library's scroll room", "SCL_Main_A", Goal::Use(SCROLL_BUTTON), Done::Either(&NO_LIBRARY, &Done::Either(&Done::Opened(SCROLL_DOOR), &LIBRARY_IN))),
+    plain("set the book on the library's plaque", "SCL_Main_A", Goal::Socket(PLAQUE, &[LIBRARY_BOOK], 1), Done::Either(&NO_LIBRARY, &LIBRARY_IN)),
+    plain("take the Spear of Night from the Silent Library", "SCL_Main_A", Goal::Take(NIGHT_SPEAR), Done::Either(&NO_LIBRARY, &HAS_SPEAR)),
     // The pool lies behind the Nightsong's door at the shaft's foot: back from Isobel at the inn, the disc takes the
     // party down again.
     plain("go back down to the Nightsong's door", "SCL_Main_A", Goal::Ride(DISC_DOWN, &[DISC_CALL, DISC_CALL_BELOW]), Done::Either(&NO_DISC, &BACK_DOWN)),
