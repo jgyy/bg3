@@ -76,19 +76,20 @@ pub(in crate::play::story) fn ride(player: &mut Player, who: &str, o: &Objective
         }
         aboard = false;
         let host = crate::bridge::osi::same(&member, who);
-        if host && flat_distance(stands, at) > BOARD_FROM && hop(player, who, lever, o.name)? {
-            continue;
-        }
-        // (No way to the lever, far off: to the station's call stone first, from which the lever is near enough to board.)
-        if host
-            && flat_distance(stands, at) > MAX_ORDER
-            && lever_station.is_some_and(|call| flat_distance(stands, at) > BOARD_FROM && player.bridge.position(call).ok().flatten().is_some_and(|c| flat_distance(c, at) <= BOARD_FROM * 1.5))
-        {
+        // (A lever no way leads to, far off: the station's call stone is walked to instead, from which the lever is near enough
+        // to board. One target a tick: a walk that changes its target every look forgets the way it was on, and is never
+        // found to be cut off.)
+        let mut goal = lever;
+        if host && flat_distance(stands, at) > MAX_ORDER {
             if let Some(call) = lever_station {
-                if hop(player, who, call, o.name)? {
-                    continue;
+                let near_lever = player.bridge.position(call)?.is_some_and(|c| flat_distance(c, at) <= BOARD_FROM * 1.5);
+                if near_lever && super::super::chart::short_of(player, who, stands, at)?.is_some_and(|short| short > FELT) {
+                    goal = call;
                 }
             }
+        }
+        if host && flat_distance(stands, at) > BOARD_FROM && hop(player, who, goal, o.name)? {
+            continue;
         }
         // (The last steps are on the platform's own floor, which no map knows.)
         if flat_distance(stands, at) <= MAX_ORDER && board(player, &member, at)? && host {
