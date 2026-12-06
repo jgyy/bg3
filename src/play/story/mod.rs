@@ -310,7 +310,8 @@ impl Story {
         for (name, at) in kept {
             let age = Duration::from_secs(now.saturating_sub(*at));
             let Some(o) = MAIN_LINE.iter().find(|o| o.name == name) else { continue };
-            if age < GIVEN_UP_KEPT {
+            // (A journey made, a one-time objective, stays done for good: a bot started again must not set out on it afresh.)
+            if age < GIVEN_UP_KEPT || o.once {
                 self.given_up.insert(o.name, (Instant::now().checked_sub(age).unwrap_or_else(Instant::now), *at));
             }
         }
