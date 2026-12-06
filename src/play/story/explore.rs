@@ -61,6 +61,11 @@ const STRETCH: Duration = Duration::from_secs(15 * 60);
 /// The fewest new tiles a stretch must bring.
 const LEAST_GAIN: usize = 15;
 
+/// How wide, in metres, an area is that the tiles no walk leads to are told by.
+const AREA: f64 = 50.0;
+/// How many such areas are told.
+const MOST_AREAS: usize = 12;
+
 /// What exploring remembers.
 #[derive(Debug, Clone, Default)]
 pub struct Explorer {
@@ -91,6 +96,8 @@ pub struct Explorer {
     spent: Duration,
     /// the tiles seen, counted now and then in the pass: after how long, and how many
     counts: VecDeque<(Duration, usize)>,
+    /// the level and the number of tiles left that no walk leads to, as last told in the log
+    reported: Option<(String, usize)>,
 }
 
 impl Explorer {
@@ -300,9 +307,16 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             if let Some((place, _, _)) = super::waypoint::shortest_from(player, who, &spots)? {
                 return Ok((super::travel::together(player, who) && super::waypoint::travel(player, &place)).then(|| Step::Acted(format!("{name}: fast travel on to {place}"))));
             }
-            // (No waypoint is known to lead on: the party may stand in a pocket (a cellar behind a door that stays
-            // shut), and the waypoints it has not travelled to are not known by their place. A couple are tried.)
-            return Ok(super::waypoint::start_few(player, "explore", EXPLORE_TRIES).then(|| Step::Acted(format!("{name}: fast travel on"))));
+            // (No waypoint known leads on: the party may stand in a pocket (a cellar behind a door that stays shut), and
+            // the waypoints it has not travelled to are not known by their place. Those are tried, not the others.)
+            if super::waypoint::start_unknown(player, "explore", EXPLORE_TRIES) {
+                return Ok(Some(Step::Acted(format!("{name}: fast travel on"))));
+            }
+            if super::waypoint::tour_over(player, "explore") && player.story.explore.reported.as_ref() != Some(&(level.clone(), open.len())) {
+                log_info!(LOG, "{name}: no walk leads to the {} tiles left, from here or from any waypoint: {}", open.len(), clusters(&open));
+                player.story.explore.reported = Some((level.clone(), open.len()));
+            }
+            return Ok(None);
         };
         // (A long walk to the nearest of it: by the map to the waypoint nearest what is unseen, where that saves much.)
         if walk > super::waypoint::LONG_WALK {
@@ -330,6 +344,19 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         player.story.explore.leave(&level, tile.key);
     }
     Ok(Some(Step::Acted(format!("{name}: exploring"))))
+}
+
+/// Where the tiles of `open` lie, in the log's words: the biggest areas (50 m squares, any floor) with the tiles each holds
+/// and the spot of one of them.
+fn clusters(open: &[Tile]) -> String {
+    let mut areas: BTreeMap<(i32, i32), (usize, Pos)> = BTreeMap::new();
+    for tile in open {
+        let area = areas.entry(((tile.spot[0] / AREA).floor() as i32, (tile.spot[2] / AREA).floor() as i32)).or_insert((0, tile.spot));
+        area.0 += 1;
+    }
+    let mut areas: Vec<(usize, Pos)> = areas.into_values().collect();
+    areas.sort_by_key(|a| std::cmp::Reverse(a.0));
+    areas.iter().take(MOST_AREAS).map(|(n, at)| format!("{n} about [{:.0}, {:.0}, {:.0}]", at[0], at[1], at[2])).collect::<Vec<_>>().join("; ")
 }
 
 /// The tile of `open` the shortest walk leads to (`walks` in the same order), with that walk.
@@ -371,6 +398,15 @@ mod tests {
         let mut again = Explorer::default();
         again.restore(&kept);
         assert_eq!(again.failures(), kept, "kept across runs");
+    }
+
+    #[test]
+    fn the_ground_no_walk_leads_to_is_told_by_the_area() {
+        let open: Vec<Tile> =
+            [(0, 0), (1, 0), (2, 0), (10, 10)].iter().map(|(east, north)| Tile { key: [*east, *north, 0], spot: [f64::from(*east) * 20.0 + 10.0, 0.0, f64::from(*north) * 20.0 + 10.0] }).collect();
+        let told = clusters(&open);
+        assert_eq!(told, "2 about [10, 0, 10]; 1 about [50, 0, 10]; 1 about [210, 0, 210]", "the bigger area first");
+        assert_eq!(clusters(&[]), "");
     }
 
     #[test]

@@ -55,6 +55,9 @@ const RECLICK: Duration = Duration::from_secs(3);
 const CLOSE: f64 = 150.0;
 /// How long the map is given to open before its key is pressed again.
 const REPRESS: Duration = Duration::from_secs(4);
+/// How long a tour of the region's waypoints that found none left to try is held to be over: asked for again within this
+/// time it is not begun (each such try opened the map, and cost half a minute, for nothing).
+const TOUR_OVER: Duration = Duration::from_secs(20 * 60);
 
 /// The name the map gives each level's waypoints (their group's heading).
 const REGIONS: [(&str, &str); 6] = [
@@ -91,6 +94,11 @@ pub struct Waypoints {
     started: Option<Instant>,
     /// when a travel was last refused
     refused: Option<Instant>,
+    /// whether the tour under way tries only the waypoints whose places are not known yet (those known were asked, by the
+    /// map, whether a walk from them leads on, and none did)
+    unknown_only: bool,
+    /// the tour (a target in a level) of the region's waypoints that found none left to try, and when
+    over: Option<(String, Instant)>,
     /// where the map said no fast travel is to be had (the Shadowfell)
     nowhere: Option<Pos>,
     /// which round of re-clicks the waypoint last had (counted in [`RECLICK`]s since the first click), or of the
@@ -221,6 +229,30 @@ const MOST_TRIES: usize = 6;
 
 /// [`start`], with at most `most` waypoints tried for the target.
 pub fn start_few(player: &mut Player, target: &str, most: usize) -> bool {
+    begin(player, target, most, false)
+}
+
+/// [`start_few`], trying only the waypoints whose places are not known yet: where the walks from the waypoints known
+/// were asked of the map and none led on, travelling to those again finds nothing.
+pub fn start_unknown(player: &mut Player, target: &str, most: usize) -> bool {
+    begin(player, target, most, true)
+}
+
+/// The tour for `target` in the level the party is in, as [`Waypoints::over`] names it.
+fn tour_of(player: &Player, target: &str) -> String {
+    format!("{target} in {}", player.state.level.as_deref().unwrap_or("no level"))
+}
+
+/// Whether a tour of the region's waypoints for `target` is over: the map showed none left to try.
+pub fn tour_over(player: &Player, target: &str) -> bool {
+    player.story.waypoints.over.as_ref().is_some_and(|(of, at)| *of == tour_of(player, target) && at.elapsed() < TOUR_OVER)
+}
+
+/// Begins a tour (see [`start_few`], [`start_unknown`]).
+fn begin(player: &mut Player, target: &str, most: usize, unknown_only: bool) -> bool {
+    if tour_over(player, target) {
+        return false;
+    }
     if let Some(at) = player.story.waypoints.nowhere {
         let here = player.story.host.as_deref().and_then(|host| player.bridge.position(host).ok().flatten());
         if here.is_none_or(|here| flat_distance(here, at) < NOWHERE_NEAR) {
@@ -239,6 +271,7 @@ pub fn start_few(player: &mut Player, target: &str, most: usize) -> bool {
     log_info!(LOG, "the walk to {target} is stuck: fast travel to another waypoint of the region");
     w.stage = Stage::Opening(None);
     w.started = Some(Instant::now());
+    w.unknown_only = unknown_only;
     true
 }
 
@@ -305,7 +338,10 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                 Some(place) => named(screen, place),
                 None => {
                     let near = heading(player)?;
-                    choose(screen, region, &player.story.waypoints.tried, &player.story.waypoints.places, near)
+                    let w = &player.story.waypoints;
+                    // (Those whose places are known count as tried when the tour is for the unknown ones only.)
+                    let skip: Vec<String> = w.tried.iter().cloned().chain(w.places.keys().filter(|_| w.unknown_only).cloned()).collect();
+                    choose(screen, region, &skip, &w.places, near)
                 }
             };
             let Some(pick) = pick else {
@@ -316,7 +352,10 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                     }
                     None => {
                         log_info!(LOG, "no waypoint of the region left to try");
-                        player.story.waypoints.tried.push(String::new());
+                        let tour = tour_of(player, &player.story.waypoints.target);
+                        let w = &mut player.story.waypoints;
+                        w.tried.push(String::new());
+                        w.over = Some((tour, Instant::now()));
                     }
                 }
                 player.story.waypoints.stage = Stage::Idle;
