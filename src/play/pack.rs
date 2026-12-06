@@ -45,7 +45,7 @@ const HEAVY: f64 = 1.0;
 /// What a thing the data tells no weight of is taken to weigh.
 const UNKNOWN: f64 = 0.5;
 /// How many things are asked about in one request.
-const CHUNK: usize = 25;
+const CHUNK: usize = 150;
 /// What is never sent to the camp has in its name: the purse, a light against the dark, scrolls, keys.
 const NEVER: [&str; 4] = ["LOOT_Gold", "Torch", "SCROLL", "Key"];
 /// How many looks in a row a member may stay laden with nothing left to send before it is left so for a while.
