@@ -664,6 +664,14 @@ fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) ->
         player.story.explore.tool = Some((id.clone(), Instant::now()));
     }
     if !travel::walk_up(player, who, &id, 2.5, 5.0, name)? {
+        if travel::walk_up_stalled(player, who, &id) {
+            // (No walk leads nearer: the party stood for TOOL_TIME before a lever across a drop, the standstill gave the
+            // exploring up.)
+            log_info!(LOG, "{name}: no walk leads nearer {id}: left");
+            player.story.explore.stood_by.entry(level.to_string()).or_default().insert(id);
+            player.story.explore.tool = None;
+            return Ok(Some(Step::Acted(format!("{name}: left a lever no walk leads to"))));
+        }
         return Ok(Some(Step::Acted(format!("{name}: walking up to something to use"))));
     }
     log_info!(LOG, "{name}: {who} uses {id}");
