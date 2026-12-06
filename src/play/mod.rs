@@ -193,6 +193,8 @@ pub struct Player {
     among_ourselves: Option<Instant>,
     /// when the party was last looked at for a debuff that lasts for good
     lasting_checked: Option<Instant>,
+    /// when the host was last looked at for standing in the prison pocket
+    jail_checked: Option<Instant>,
     /// how many saves were loaded in a row for such a debuff
     lasting_loads: i64,
     /// how many saves were loaded in a row to get out of a trap (ground nothing leads out of)
@@ -256,6 +258,7 @@ impl Player {
             loaded_into_fight: false,
             among_ourselves: None,
             lasting_checked: None,
+            jail_checked: None,
             lasting_loads: 0,
             trapped_loads: 0,
         };
@@ -863,6 +866,9 @@ impl Player {
             return Ok(step);
         }
         if let Some(step) = self.never_a_lasting_debuff()? {
+            return Ok(step);
+        }
+        if let Some(step) = self.never_jailed()? {
             return Ok(step);
         }
         if self.state.in_combat() && !self.fighting {

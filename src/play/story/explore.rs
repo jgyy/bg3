@@ -90,6 +90,12 @@ fn closed_off(player: &Player, level: &str) -> Vec<[f64; 4]> {
         .collect()
 }
 
+/// Whether the party has not come yet to the objective `until` in `level` (its furthest there is short of it).
+pub(crate) fn not_yet(player: &Player, level: &str, until: &str) -> bool {
+    let reached = player.story.furthest.get(level).copied();
+    super::walkthrough::MAIN_LINE.iter().position(|o| o.name == until).is_some_and(|at| reached.is_none_or(|reached| reached < at))
+}
+
 /// Whether `at` lies in one of `boxes`.
 fn within(boxes: &[[f64; 4]], at: Pos) -> bool {
     boxes.iter().any(|b| at[0] >= b[0] && at[0] <= b[1] && at[2] >= b[2] && at[2] <= b[3])

@@ -79,6 +79,10 @@ pub fn lasting_debuff(player: &mut Player, host: &str) -> Result<Option<(String,
     Ok(who.iter().enumerate().find_map(|(i, w)| LASTING.iter().enumerate().find(|(j, _)| has(LASTING.len() * i + j)).map(|(_, s)| (w.clone(), *s))))
 }
 
+/// The prison pocket of Moonrise Towers: its level, its box (east and west, north and south, in metres: the belongings' chest stands
+/// at [568, 33, -654]) and the objective before which the party is kept out of it.
+const JAIL: (&str, [f64; 4], &str) = ("SCL_Main_A", [480.0, 720.0, -740.0, -540.0], "storm Moonrise Towers up to the door of its roof");
+
 /// How near the host one of the company stands to be in the same place as it (the camp, a hall, a field).
 const SAME_PLACE: f64 = 150.0;
 
@@ -272,6 +276,25 @@ impl Player {
         log_warning!(LOG, "{who} has {status}, a debuff that lasts for good: loading a save ({} skipped)", self.bad_saves);
         self.reload = true;
         Ok(Some(Step::Acted("a debuff that lasts for good is taken back".into())))
+    }
+
+    /// The party is never left in the prison pocket of Moonrise Towers before the assault (a scene of the towers' guards sets it down
+    /// there, its belongings taken, and the only way out is a portal that kills): the moment the host stands there, an older save is
+    /// loaded, further back each time (it was not the explorer's wish to go to the towers: the road to them is closed to it).
+    pub(super) fn never_jailed(&mut self) -> Result<Option<Step>, BridgeError> {
+        if self.reload || self.jail_checked.is_some_and(|t| t.elapsed() < super::LASTING_EVERY) {
+            return Ok(None);
+        }
+        self.jail_checked = Some(Instant::now());
+        let (Some(host), Some(level)) = (self.story.host().map(str::to_string), self.state.level.clone()) else { return Ok(None) };
+        if level != JAIL.0 || !super::story::explore::not_yet(self, &level, JAIL.2) {
+            return Ok(None);
+        }
+        let Some(at) = self.bridge.position(&host).ok().flatten() else { return Ok(None) };
+        if at[0] < JAIL.1[0] || at[0] > JAIL.1[1] || at[2] < JAIL.1[2] || at[2] > JAIL.1[3] {
+            return Ok(None);
+        }
+        Ok(Some(self.take_back_a_trap("the prison pocket of Moonrise Towers")))
     }
 
     /// The party is trapped (cut off from its target by ground nothing leads out of, no waypoint to go by, the ways tried
