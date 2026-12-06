@@ -457,17 +457,18 @@ pub(super) const LINE: &[Objective] = &[
     },
     Objective { unsaved: true, ..plain("take the Self-Same trial's gem", "SCL_Main_A", Goal::Take(SELF_SAME_GEM), Done::On(TRIAL_PASSED, SELF_SAME)) },
     Objective { prefer: TRIAL_ANSWERS, ..plain("begin the Soft-Step trial", "SCL_Main_A", Goal::Use(SOFT_STEP), Done::Either(&Done::On(TRIAL_BEGUN, SOFT_STEP), &Done::On(TRIAL_PASSED, SOFT_STEP))) },
-    // (The gem lies behind a locked door at the hall's far end. Its key lies by the hall's middle; the dark way
-    // there leads through a wall that a button beside it slides open.)
-    Objective {
-        unsaved: true,
-        unseen: &SOFT_STEP_SHADOWS,
-        ..plain("take the key of the Soft-Step trial", "SCL_Main_A", Goal::Take(SOFT_STEP_KEY), Done::Either(&Done::Held(SOFT_STEP_KEY), &SOFT_STEP_OVER))
-    },
+    // (The gem lies behind a locked door at the hall's far end. Its key lies by the hall's middle, in the light of a
+    // shadow that sees whoever stands there; the dark way to it leads through a wall that a button beside it slides
+    // open: the button first. The key taken first, the walker was set back to the start for twenty minutes.)
     Objective {
         unsaved: true,
         unseen: &SOFT_STEP_SHADOWS,
         ..plain("open the hidden wall of the Soft-Step trial", "SCL_Main_A", Goal::Use(SOFT_STEP_BUTTON), Done::Either(&Done::Opened(SOFT_STEP_WALL), &SOFT_STEP_OVER))
+    },
+    Objective {
+        unsaved: true,
+        unseen: &SOFT_STEP_SHADOWS,
+        ..plain("take the key of the Soft-Step trial", "SCL_Main_A", Goal::Take(SOFT_STEP_KEY), Done::Either(&Done::Held(SOFT_STEP_KEY), &SOFT_STEP_OVER))
     },
     Objective {
         unsaved: true,
