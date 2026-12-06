@@ -21,8 +21,8 @@ use super::{Player, Step};
 use crate::bridge::osi::same;
 use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
-use crate::log_info;
 use crate::logging::Logger;
+use crate::{log_info, log_warning};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.party");
@@ -57,6 +57,26 @@ pub fn turned(player: &Player, host: &str) -> Result<Option<&'static str>, Bridg
     let int = |k: usize, at: usize| answers.get(k).and_then(|a| a.pointer(&format!("/args/{at}"))).and_then(Value::as_i64);
     let near = |k: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer("/args/2")).and_then(Value::as_f64).is_some_and(|d| d < SAME_PLACE);
     Ok(company.iter().enumerate().find(|(i, _)| int(3 * i, 2) == Some(1) && near(3 * i + 1) && int(3 * i + 2, 1) == Some(0)).map(|(_, t)| *t))
+}
+
+/// Statuses that last for good (nothing removes them, a rest does not): Auntie Ethel's eye, Volo's operation, the cursed tome of
+/// Tharchiate, the prisoners' curse of Cazador's palace. No character is ever left with one: the save before it is loaded.
+pub const LASTING: [&str; 4] = ["HAG_HAGEYED", "CAMP_VOLO_LOBOTOMY", "CURSEDTOME_THARCHIATE_CODEX", "LOW_CAZADORSPALACE_PRISONERSCURSE"];
+
+/// The first of the party's members (and the host) that has one of the [`LASTING`] statuses, with the status, if any. Asked of
+/// the game in one go.
+pub fn lasting_debuff(player: &mut Player, host: &str) -> Result<Option<(String, &'static str)>, BridgeError> {
+    let mut who: Vec<String> = super::story::party(player)?;
+    if !who.iter().any(|w| crate::bridge::osi::same(w, host)) {
+        who.push(host.to_string());
+    }
+    let asks: Vec<Value> = who.iter().flat_map(|w| LASTING.iter().map(move |s| json!({ "query": "HasActiveStatus", "args": [w, s, null] }))).collect();
+    if asks.is_empty() {
+        return Ok(None);
+    }
+    let answers = player.bridge.batch(&asks)?;
+    let has = |k: usize| answers.get(k).and_then(|a| a.pointer("/args/2")).and_then(Value::as_i64) == Some(1);
+    Ok(who.iter().enumerate().find_map(|(i, w)| LASTING.iter().enumerate().find(|(j, _)| has(LASTING.len() * i + j)).map(|(_, s)| (w.clone(), *s))))
 }
 
 /// How near the host one of the company stands to be in the same place as it (the camp, a hall, a field).
@@ -206,4 +226,51 @@ pub fn feed(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         return Ok(Some(Step::Acted("gave an artefact".into())));
     }
     Ok(Some(Step::Waited("the gift is being picked".into())))
+}
+
+impl Player {
+    /// The party's company never fights itself: when the game has turned one of it against the others (a quarrel a
+    /// failed roll brought to blows), nothing of that is fought out; the last save is loaded, and an older one when
+    /// the same thing comes of the newest again, as a player takes back what must not stand.
+    pub(super) fn never_among_ourselves(&mut self) -> Result<Option<Step>, BridgeError> {
+        if self.reload || self.among_ourselves.is_some_and(|t| t.elapsed() < super::AMONG_OURSELVES_EVERY) {
+            return Ok(None);
+        }
+        self.among_ourselves = Some(Instant::now());
+        let Some(host) = self.story.host().map(str::to_string) else { return Ok(None) };
+        let turned = match turned(self, &host) {
+            Ok(turned) => turned,
+            Err(e) if e.busy() || matches!(e, BridgeError::Unavailable(_)) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let Some(mate) = turned else { return Ok(None) };
+        self.falls += 1;
+        if self.falls > super::SAME_SAVE_FALLS {
+            self.bad_saves = (self.falls - super::SAME_SAVE_FALLS).min(super::MAX_FALLS);
+        }
+        log_warning!(LOG, "{mate} has been turned against the party: none of its own is fought: loading a save ({} skipped)", self.bad_saves);
+        self.reload = true;
+        Ok(Some(Step::Acted("a quarrel among the party is taken back".into())))
+    }
+
+    /// No character is ever left with a debuff that lasts for good ([`LASTING`]): the moment one is on somebody, the
+    /// last save (made before it: none is made while one is on anybody) is loaded, and an older one if it comes again.
+    pub(super) fn never_a_lasting_debuff(&mut self) -> Result<Option<Step>, BridgeError> {
+        if self.reload || self.lasting_checked.is_some_and(|t| t.elapsed() < super::LASTING_EVERY) {
+            return Ok(None);
+        }
+        self.lasting_checked = Some(Instant::now());
+        let Some(host) = self.story.host().map(str::to_string) else { return Ok(None) };
+        let found = match lasting_debuff(self, &host) {
+            Ok(found) => found,
+            Err(e) if e.busy() || matches!(e, BridgeError::Unavailable(_)) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let Some((who, status)) = found else { return Ok(None) };
+        self.lasting_loads += 1;
+        self.bad_saves = (self.lasting_loads - 1).min(super::MAX_FALLS);
+        log_warning!(LOG, "{who} has {status}, a debuff that lasts for good: loading a save ({} skipped)", self.bad_saves);
+        self.reload = true;
+        Ok(Some(Step::Acted("a debuff that lasts for good is taken back".into())))
+    }
 }

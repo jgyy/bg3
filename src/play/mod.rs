@@ -70,6 +70,8 @@ const QUICKLOAD_AGAIN: Duration = Duration::from_secs(60);
 const SAME_ACT: Duration = Duration::from_millis(1200);
 /// How often the game is asked whether one of the party's own has turned on it.
 const AMONG_OURSELVES_EVERY: Duration = Duration::from_secs(3);
+/// How often the party is looked at for a debuff that lasts for good.
+const LASTING_EVERY: Duration = Duration::from_secs(15);
 /// How long the bot may do nothing but wait before it tries to unstick the game.
 const IDLE: Duration = Duration::from_secs(90);
 
@@ -187,6 +189,10 @@ pub struct Player {
     loaded_into_fight: bool,
     /// when the game was last asked whether one of the party's own has turned on it
     among_ourselves: Option<Instant>,
+    /// when the party was last looked at for a debuff that lasts for good
+    lasting_checked: Option<Instant>,
+    /// how many saves were loaded in a row for such a debuff
+    lasting_loads: i64,
 }
 
 impl Player {
@@ -244,6 +250,8 @@ impl Player {
             saved_at: None,
             loaded_into_fight: false,
             among_ourselves: None,
+            lasting_checked: None,
+            lasting_loads: 0,
         };
         if let Some((_, kept)) = &memory {
             player.saved_ledger = kept.saved_spent.clone();
@@ -384,6 +392,10 @@ impl Player {
             }
             // (Nor with one of the party dead, nor in the middle of what an objective carries on from the one
             // before: a trial begun, a talk that may yet go wrong.)
+            // (None with a debuff that lasts for good on somebody: the save is the one to go back to.)
+            if party::lasting_debuff(self, &host)?.is_some() {
+                return Ok(());
+            }
             let carried = self.story.current().is_some_and(|o| o.unsaved);
             let mut dead = self.bridge.is("IsDead", &host)?;
             for c in self.story.companions() {
@@ -402,6 +414,7 @@ impl Player {
             }
         }
         self.bad_saves = 0;
+        self.lasting_loads = 0;
         self.story.loot.saved();
         self.saved_at = Some(Instant::now());
         self.saved_before = Some((Instant::now(), std::mem::replace(&mut self.saved_ledger, self.combat.ledger.clone())));
@@ -545,30 +558,6 @@ impl Player {
         log_info!(LOG, "{flag} is set: {} went wrong: loading the last save (try {})", o.name, self.undone + 1);
         self.reload = true;
         Ok(Some(Step::Acted(format!("{}: taken back", o.name))))
-    }
-
-    /// The party's company never fights itself: when the game has turned one of it against the others (a quarrel a
-    /// failed roll brought to blows), nothing of that is fought out; the last save is loaded, and an older one when
-    /// the same thing comes of the newest again, as a player takes back what must not stand.
-    fn never_among_ourselves(&mut self) -> Result<Option<Step>, BridgeError> {
-        if self.reload || self.among_ourselves.is_some_and(|t| t.elapsed() < AMONG_OURSELVES_EVERY) {
-            return Ok(None);
-        }
-        self.among_ourselves = Some(Instant::now());
-        let Some(host) = self.story.host().map(str::to_string) else { return Ok(None) };
-        let turned = match party::turned(self, &host) {
-            Ok(turned) => turned,
-            Err(e) if e.busy() || matches!(e, BridgeError::Unavailable(_)) => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        let Some(mate) = turned else { return Ok(None) };
-        self.falls += 1;
-        if self.falls > SAME_SAVE_FALLS {
-            self.bad_saves = (self.falls - SAME_SAVE_FALLS).min(MAX_FALLS);
-        }
-        log_warning!(LOG, "{mate} has been turned against the party: none of its own is fought: loading a save ({} skipped)", self.bad_saves);
-        self.reload = true;
-        Ok(Some(Step::Acted("a quarrel among the party is taken back".into())))
     }
 
     /// A conversation the events tell of that the screen does not show may be a companion's: somebody spoke to it in
@@ -864,6 +853,9 @@ impl Player {
             return Ok(step);
         }
         if let Some(step) = self.never_among_ourselves()? {
+            return Ok(step);
+        }
+        if let Some(step) = self.never_a_lasting_debuff()? {
             return Ok(step);
         }
         if self.state.in_combat() && !self.fighting {

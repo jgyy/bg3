@@ -75,6 +75,12 @@ const NEVER: &[&str] = &[
     "take the left eye",
     "take the right eye",
     "one of my eyes",
+    // (Every offer to take the tadpole out has a price that lasts: Ethel's eye, Volo's operation, a devil's contract.)
+    "parasite out of me",
+    "get this damn parasite",
+    "operate on me",
+    "perform the operation",
+    "lobotom",
     // (Whatever is tagged as a blow: "[ATTACK]", "[MELEE ATTACK] Pick up a stake and lunge at the monster.")
     "attack]",
     "you should leave",
