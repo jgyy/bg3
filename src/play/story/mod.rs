@@ -224,6 +224,8 @@ pub struct Story {
     pub(crate) furthest: std::collections::BTreeMap<&'static str, usize>,
     /// the objective and what it walks to whose way was last weighed (a walk, a journey first, or no way)
     reach_asked: Option<(&'static str, String)>,
+    /// when the wait for the party to be together was last told in the log
+    last_gathering: Option<Instant>,
     /// the check whose dice the bot is clicking, and how often it has
     pub(crate) rolling: Option<String>,
     /// how often the dice of that check were clicked
@@ -734,6 +736,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     let after_gear = began.elapsed();
     // (In camp everybody stands where they like: nobody is called.)
     // (Nor does a host that must not be seen stand and wait for one who was: it goes on.)
+    upkeep::camp_by_the_map(player, screen, &host)?;
     if let Some(step) = gather(player, &host, o)? {
         return Ok(step);
     }
@@ -774,6 +777,10 @@ fn gather(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Step>
             return Ok(Some(Step::Acted("fast travel to gather the party".into())));
         }
         return Ok(Some(Step::Waited(format!("no walk leads back to {stray}, and no travel is to be had yet"))));
+    }
+    if player.story.last_gathering.is_none_or(|t| t.elapsed() >= Duration::from_secs(20)) {
+        player.story.last_gathering = Some(Instant::now());
+        log_info!(LOG, "the party waits to be together (in camp: {}, in a fight: {}, in a dialog: {})", player.state.in_camp(host), player.state.in_combat(), player.state.in_dialog());
     }
     Ok(Some(Step::Acted("the party waits to be together".into())))
 }

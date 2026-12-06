@@ -39,13 +39,8 @@ const PACE: Duration = Duration::from_millis(700);
 const INTRO: Duration = Duration::from_secs(22);
 /// What the show is made of, in the screen's tree (there while it runs).
 const SHOW: &str = "LevelUpIntroPanel";
-/// How long into the show its skipping (the screen's `SkipAnimationInput`) is tried: the show takes no key before it
-/// is up.
+/// How long into the show what the controls allow is done in the screen: the show takes nothing before it is up.
 const SKIP_AFTER: Duration = Duration::from_secs(3);
-/// How long between two tries to skip the show.
-const SKIP_EVERY: Duration = Duration::from_millis(2500);
-/// How many tries to skip the show are made.
-const SKIPS: u32 = 6;
 /// How long the screen's texts must stand still, the show gone, before the first thing is done in it.
 const STILL: Duration = Duration::from_millis(1400);
 /// The least a screen is waited on, whatever it shows.
@@ -79,12 +74,8 @@ const ABILITY_PANEL: &str = "abilitySelection";
 const MARTIAL: [&str; 6] = ["Barbarian", "Fighter", "Monk", "Paladin", "Ranger", "Rogue"];
 /// The feat tab, shown while a feat is due.
 const FEAT_TAB: &str = "featTab";
-/// How far into a tab's row its icon lies.
-const TAB_ICON: f64 = 35.0;
 /// The list of feats in it.
 const FEATS: &str = "featsList";
-/// How far one scroll of the wheel moves the list of feats towards the one wanted.
-const SCROLL: i32 = 3;
 
 /// What the level-ups remember.
 #[derive(Debug, Clone, Default)]
@@ -97,16 +88,12 @@ pub struct Levels {
     failed: Option<Instant>,
     /// the texts of the screen as last written down
     noted: Vec<String>,
-    /// how many times the skipping of the screen's show was tried, and whether its end was told
-    skipped: (u32, bool),
     /// since when the show has been gone and the texts have not changed (None while either holds)
     still_since: Option<Instant>,
     /// whether the screen was acted on before its show could have run its course
     early: bool,
     /// whether such a screen ever came to nothing (it is then never acted on before the show has run its course)
     no_early: bool,
-    /// how many times a feat was tried in this screen (the list's own selecting and the mouse's click take turns)
-    feat_tries: u32,
 }
 
 impl Levels {
@@ -149,10 +136,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     let window = screen.widgets().into_iter().find(|w| w.contains(WIDGET)).and_then(|w| screen.widget(w));
     let Some(window) = window else {
         player.story.levels.screen = None;
-        player.story.levels.skipped = (0, false);
         player.story.levels.still_since = None;
         player.story.levels.early = false;
-        player.story.levels.feat_tries = 0;
         return open(player, screen);
     };
     // (A fight that broke out with the screen up (or that the bot heard of only now) comes first: it is closed.)
@@ -176,22 +161,22 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     } else {
         player.story.levels.still_since.get_or_insert_with(Instant::now);
     }
-    let (tried, told) = player.story.levels.skipped;
-    if !showing && tried > 0 && !told {
-        log_info!(LOG, "the level-up screen's show is gone {:.1} s in, after {tried} tries to skip it", since.elapsed().as_secs_f64());
-        player.story.levels.skipped.1 = true;
-    }
-    if showing && tried < SKIPS && since.elapsed() >= SKIP_AFTER + SKIP_EVERY * tried {
-        player.story.levels.skipped.0 += 1;
-        // (Which way skips it is not known: a tap on Space, a tap on Return, Space held a moment, in turn.)
-        let (how, keys) = match tried % 3 {
-            0 => ("a tap on Space", json!([{ "key": "space" }])),
-            1 => ("a tap on Return", json!([{ "key": "return" }])),
-            _ => ("Space held", json!([{ "key_down": "space" }, { "wait": 8 }, { "key_up": "space" }])),
-        };
-        log_info!(LOG, "the level-up screen's show is skipped by {how}, {:.1} s in (game at {}x)", since.elapsed().as_secs_f64(), player.speed);
-        player.bridge.input(&keys)?;
-        return Ok(Some(Step::Acted("skipped the level-up screen's show".into())));
+    // (While the show runs the screen takes no click of the mouse, and one made freezes it: what is done meanwhile goes
+    // through the controls' own methods, which take no notice of the show lying over them: the feat and the ability
+    // points, and the level itself when the screen allows it.)
+    if showing && since.elapsed() >= SKIP_AFTER {
+        if let Some(step) = ability(player, window)? {
+            return Ok(Some(step));
+        }
+        if let Some(step) = feat(player, window)? {
+            return Ok(Some(step));
+        }
+        if let Some(accept) = accept(window) {
+            log_info!(LOG, "the level is taken in its screen, {:.1} s in, while its show runs ({:?})", since.elapsed().as_secs_f64(), accept.first_text());
+            player.bridge.ui_act(&json!({ "click": { "id": accept.id } }))?;
+            player.story.levels.screen = None;
+            return Ok(Some(Step::Acted("accepted a level in its screen".into())));
+        }
     }
     let over = !player.story.levels.no_early && since.elapsed() >= AT_LEAST && player.story.levels.still_since.is_some_and(|t| t.elapsed() >= STILL);
     if since.elapsed() < INTRO && !over {
@@ -208,7 +193,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         if let Some(step) = ability(player, window)? {
             return Ok(Some(step));
         }
-        if let Some(step) = feat(player, screen, window)? {
+        if let Some(step) = feat(player, window)? {
             return Ok(Some(step));
         }
     }
@@ -410,22 +395,27 @@ fn ability(player: &mut Player, window: &Node) -> Result<Option<Step>, BridgeErr
     Ok(None)
 }
 
-/// Takes a feat where the screen waits for one (its Accept stays greyed out until then): the feat tab is opened and
-/// the list scrolled until the wanted feat shows, then clicked, as a player does (the screen answers its mouse only).
-fn feat(player: &mut Player, screen: &Screen, window: &Node) -> Result<Option<Step>, BridgeError> {
+/// The items of a list, in order (those its panel holds: a tab's own sub-tabs are not among them).
+fn items(list: &Node) -> Vec<&Node> {
+    list.walk().into_iter().find(|n| n.kind == "VirtualizingStackPanel").map(|panel| panel.children.iter().collect()).unwrap_or_default()
+}
+
+/// Where in `list` the item that holds `id` stands.
+fn place(list: &Node, id: i64) -> Option<usize> {
+    items(list).iter().position(|item| item.walk().iter().any(|n| n.id == id))
+}
+
+/// Takes a feat where the screen waits for one (its Accept stays greyed out until then): the feat tab is opened by
+/// choosing it in the tabs' own list and the wanted feat in the feats' list, through the controls' own methods (the
+/// mouse's click went unheard over and over, and the show lying over the screen takes none).
+fn feat(player: &mut Player, window: &Node) -> Result<Option<Step>, BridgeError> {
     let Some(tab) = window.named(FEAT_TAB) else { return Ok(None) };
     if accept(window).is_some() || open_choice(window).is_some() {
         return Ok(None);
     }
-    let scale = scale(player, screen)?;
-    let click = |player: &mut Player, at: [f64; 2]| -> Result<(), BridgeError> {
-        let (x, y) = pixel(at, scale);
-        player.bridge.input(&json!([{ "move": [x - 4, y - 4] }, { "wait": 2 }, { "move": [x, y] }, { "wait": 2 }, { "click": [x, y] }])).map(|_| ())
-    };
     let Some(list) = window.named(FEATS) else {
-        // (On the tab's icon: the rest of its row takes no click, as a cleric's screen showed.)
-        let Some([x, y, _, h]) = tab.rect else { return Ok(None) };
-        click(player, [x + TAB_ICON, y + h / 2.0])?;
+        let Some((tabs, index)) = window.named(TABS).and_then(|tabs| place(tabs, tab.id).map(|i| (tabs, i))) else { return Ok(None) };
+        player.bridge.ui_act(&json!({ "select": { "id": tabs.id, "index": index } }))?;
         return Ok(Some(Step::Acted("opened the feat tab".into())));
     };
     let class = window.named("classInfo").and_then(|n| n.text.as_deref()).unwrap_or_default();
@@ -433,29 +423,13 @@ fn feat(player: &mut Player, screen: &Screen, window: &Node) -> Result<Option<St
     let Some(row) = wanted.iter().find_map(|w| list.walk().into_iter().find(|n| n.text.as_deref() == Some(*w))) else {
         return Ok(None);
     };
-    let index = list.walk().into_iter().filter(|n| n.kind == "ListBoxItem").position(|item| item.walk().iter().any(|n| n.id == row.id));
+    let Some(index) = place(list, row.id) else { return Ok(None) };
     // (Chosen already: what it asks for next is [`ability`]'s, or the screen's own.)
-    if index.is_some_and(|i| list.selected == Some(i as i64)) {
+    if list.selected == Some(index as i64) {
         return Ok(None);
     }
-    let (Some([_, top, _, height]), Some([_, y, _, h]), Some(at)) = (parent(window, list.id).and_then(|p| p.rect), row.rect, row.centre()) else { return Ok(None) };
-    if y < top || y + h > top + height {
-        // (The wheel over the middle of what shows of the list.)
-        let (x, middle) = pixel([at[0], top + height / 2.0], scale);
-        player.bridge.input(&json!([{ "move": [x, middle] }, { "wait": 2 }, { "wheel": if y > top { -SCROLL } else { SCROLL } }]))?;
-        return Ok(Some(Step::Acted("scrolled the feats".into())));
-    }
-    log_info!(LOG, "taking the feat {:?} in the level-up screen (try {}, the list has {:?} selected)", row.text.as_deref().unwrap_or_default(), player.story.levels.feat_tries + 1, list.selected);
-    // (The list's own selecting and the mouse's click take turns: a click that went unheard once is not given again
-    // and again for the minute and a half a screen is waited on.)
-    let tries = player.story.levels.feat_tries;
-    player.story.levels.feat_tries += 1;
-    match index {
-        Some(index) if tries % 2 == 0 => {
-            player.bridge.ui_act(&json!({ "select": { "id": list.id, "index": index } }))?;
-        }
-        _ => click(player, at)?,
-    }
+    log_info!(LOG, "taking the feat {:?} in the level-up screen (the list has {:?} selected)", row.text.as_deref().unwrap_or_default(), list.selected);
+    player.bridge.ui_act(&json!({ "select": { "id": list.id, "index": index } }))?;
     Ok(Some(Step::Acted("took a feat".into())))
 }
 
@@ -494,6 +468,24 @@ mod tests {
         ]});
         let view: View = lenient::model(&json!({"view": 1, "tree": tree}));
         Screen::new(vec![view])
+    }
+
+    #[test]
+    fn an_item_s_place_in_its_list_counts_the_lists_own_items_only() {
+        let tree: Value = json!({"id": 1, "type": "ls.UIWidget", "name": "CharacterLevelUp", "children": [
+            {"id": 2, "type": "ListBox", "name": "gameplayTabs", "children": [{"id": 3, "type": "VirtualizingStackPanel", "children": [
+                {"id": 4, "type": "ListBoxItem", "children": [{"id": 5, "type": "ListBox", "children": [{"id": 6, "type": "VirtualizingStackPanel", "children": [
+                    {"id": 7, "type": "ListBoxItem"}, {"id": 8, "type": "ListBoxItem"}]}]}]},
+                {"id": 9, "type": "ListBoxItem", "name": "featTab", "children": [{"id": 10, "type": "TextBlock", "text": "Feat"}]}]}]}]});
+        let view: View = lenient::model(&json!({"view": 1, "tree": tree}));
+        let screen = Screen::new(vec![view]);
+        let window = screen.widget("CharacterLevelUp").unwrap();
+        let tabs = window.named("gameplayTabs").unwrap();
+        assert_eq!(items(tabs).len(), 2, "the sub-tabs are not the list's");
+        assert_eq!(place(tabs, 9), Some(1));
+        assert_eq!(place(tabs, 10), Some(1), "an item holds what is in it");
+        assert_eq!(place(tabs, 7), Some(0), "a sub-tab lies in the first");
+        assert_eq!(place(tabs, 99), None);
     }
 
     #[test]

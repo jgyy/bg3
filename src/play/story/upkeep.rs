@@ -635,6 +635,18 @@ fn out_of_harm(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
     Ok(super::travel::dangers(player, from)?.iter().all(|at| crate::bridge::osi::flat_distance(*at, from) > SAVE_CLEAR))
 }
 
+/// Notes that the party is in camp when the minimap names the place, though no event told of the way there (a save made
+/// in camp was loaded).
+pub(super) fn camp_by_the_map(player: &mut Player, screen: &Screen, host: &str) -> Result<(), BridgeError> {
+    if !player.state.in_camp(host) && screen.widget("Minimap").is_some_and(|w| w.texts().contains(&CAMPSITE)) {
+        log_info!(LOG, "the map says {CAMPSITE}: the party is in camp");
+        for member in super::party(player)? {
+            player.state.camp.insert(crate::bridge::osi::guid(&member).to_string());
+        }
+    }
+    Ok(())
+}
+
 /// Keeps the party fit (levels, rests, the way out of camp); the step, or None when nothing is needed now.
 pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<Step>, BridgeError> {
     if player.state.resting {
@@ -671,13 +683,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         }
     }
     level_up(player)?;
-    if !player.state.in_camp(host) && screen.widget("Minimap").is_some_and(|w| w.texts().contains(&CAMPSITE)) {
-        // (A save made in camp was loaded: no event told of the way there, but the map names the place.)
-        log_info!(LOG, "the map says {CAMPSITE}: the party is in camp");
-        for member in super::party(player)? {
-            player.state.camp.insert(crate::bridge::osi::guid(&member).to_string());
-        }
-    }
+    camp_by_the_map(player, screen, host)?;
     let in_camp = player.state.in_camp(host);
     if let Some(step) = raise_the_fallen(player, screen, host, in_camp)? {
         return Ok(Some(step));

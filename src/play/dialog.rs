@@ -72,6 +72,11 @@ const NEVER: &[&str] = &[
     "if i ever see you again",
     // (Guards who caught the party: it does not walk into their cells of its own will.)
     // (A quarrel among the party's own is never settled by taking a side: see `step`.)
+    // (A companion's challenge in the night: the duel turns it hostile for its length, and "one company" has the save
+    // loaded again at that, and the same answer given again, for ever. The way out of it is the answer that declines.)
+    "let's fight.",
+    "prove your worth",
+    "worthy of your obsession",
     "side with shadowheart",
     "side with lae'zel",
     "side with gale",
@@ -318,6 +323,16 @@ mod tests {
         assert_eq!(choose(&offered(&["1. We should journey separately for now.", "2. Tell me more."]), &[], &[]), Some(1));
         assert_eq!(way_out(&offered(&["1. I won't let you hurt this woman.", "2. I'm not getting involved.", "3. Tell the truth."])), Some(1));
         assert_eq!(way_out(&offered(&["1. Then let the ceremony proceed.", "2. Attack the hobgoblin.", "3. Leave, before the mind flayer can identify you."])), Some(2));
+    }
+
+    #[test]
+    fn a_companion_s_challenge_in_the_night_is_declined() {
+        let duel = offered(&[
+            "1. Let's fight. I will show you that I'm worthy of your obsession.",
+            "2. Ha! Prepare yourself, and prove your worth to me.",
+            "3. Sorry, but no. This is too intense for my liking.",
+        ]);
+        assert_eq!(choose(&duel, &[], &[]), Some(2), "no duel with one of the company");
     }
 
     #[test]
