@@ -24,8 +24,8 @@ const EVERY: Duration = Duration::from_millis(500);
 const LEAST: f64 = 8.0;
 /// The most a move is, in metres, to be a walk by the party's own order (past it, a journey by the map, a camp or a scene).
 const MOST: f64 = 150.0;
-/// How fast a character may run, in metres a second at the game's normal clock (sprinting, with something to spare).
-const RUN: f64 = 9.0;
+/// How fast a character may run, in metres a second at the game's normal clock (sprinting).
+const RUN: f64 = 6.5;
 /// How far from the line a move went along a door counts as standing about it, in metres.
 const ABOUT: f64 = 4.0;
 
@@ -90,8 +90,9 @@ mod tests {
     #[test]
     fn a_run_is_no_leap_and_a_move_of_seventeen_metres_in_half_a_second_is() {
         assert!(!too_much_for_a_run(6.0, 0.5, 1.0), "short moves are not judged");
-        assert!(!too_much_for_a_run(30.0, 2.0, 2.0), "a run at the quicker clock covers that");
+        assert!(!too_much_for_a_run(24.0, 2.0, 2.0), "a run at the quicker clock covers that");
         assert!(too_much_for_a_run(17.0, 0.5, 2.0), "seventeen metres in half a second, even at twice the clock");
+        assert!(too_much_for_a_run(19.0, 1.0, 1.75), "the move seen by the Gauntlet's entrance, over a slow look");
         assert!(!too_much_for_a_run(400.0, 0.5, 1.0), "a journey by the map or a camp is no walk");
     }
 }
