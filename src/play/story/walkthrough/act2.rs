@@ -428,7 +428,12 @@ pub(super) const LINE: &[Objective] = &[
     ),
     // (The party that stands outside the Gauntlet with its steps still ahead (a save loaded, a retry from the surface) goes back
     // down by the teleporter: no map link knows it, and a walk from the surface ended in the mausoleum's pocket.)
-    plain("go back down into the Gauntlet of Shar", "SCL_Main_A", Goal::Use(TEMPLE_TELEPORTER), Done::Either(&Done::Near(DISC_BOUNDS, 250.0), &Done::Flag(NIGHTSONG_FATE))),
+    plain(
+        "go back down into the Gauntlet of Shar",
+        "SCL_Main_A",
+        Goal::Use(TEMPLE_TELEPORTER),
+        Done::Either(&Done::Near(DISC_BOUNDS, 250.0), &Done::Either(&Done::Flag(IN_THE_SHADOWFELL), &Done::Flag(NIGHTSONG_FATE))),
+    ),
     // Act2_SHA_Trials_Generics.txt: the Gauntlet's three trials, each begun by an offering of blood at its statue,
     // each won by taking the umbral gem at its end; the gems open the way down to the Nightsong. The Faith-Leap
     // trial is a walk over a path no eye sees (the map knows it: what is not the path lies in the level's deadly
