@@ -48,8 +48,9 @@ const ASKED_A_STEP: usize = 6;
 const STOCKED_FOR: Duration = Duration::from_secs(3 * 60);
 /// How long a trade that did not come about keeps the party from trying any trader.
 const BREATHER: Duration = Duration::from_secs(60);
-/// How many camp supplies a ware is worth at least to be bought for them (a supply pack, not an apple).
-const WORTH: i64 = 20;
+/// How many camp supplies a ware is worth at least to be bought for them (a meal, a loaf, a supply pack; not an apple). The
+/// party buys food where no pack is sold: a camp with nothing to eat rests by halves.
+const WORTH: i64 = 5;
 /// The least gold the party goes to a trader with.
 const PURSE: i64 = 100;
 /// How close the host stands to a trader to trade.
@@ -565,6 +566,11 @@ mod tests {
         assert_eq!(choose(&[gold, potion, pack]), Some((2, 40)));
         assert_eq!(choose(&[feast, apple, potion, pack, pack]), Some((3, 40)), "the first of two alike");
         assert_eq!(choose(&[gold, potion, apple]), None, "nothing worth the walk");
+        let scones = Ware { supply: 10, worth: 10 };
+        let grilled = Ware { supply: 8, worth: 8 };
+        assert_eq!(choose(&[gold, apple, grilled, scones]), Some((2, 8)), "food, where no pack is sold: the first of two as good a buy");
+        assert_eq!(choose(&[grilled, Ware { supply: 10, worth: 8 }]), Some((1, 8)), "the one with more for the gold");
+        assert_eq!(choose(&[scones, pack]), Some((0, 10)), "a meal as good a buy as a pack is as good");
         assert_eq!(choose(&[]), None);
     }
 

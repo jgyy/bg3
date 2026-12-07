@@ -41,11 +41,15 @@ const SCENERY: [&str; 6] = ["FUR_", "DEC_", "PUZ_", "CONT_", "Barrel", "Crate"];
 const WEIGHS: f64 = 3.0;
 /// The most a piece of gear or of food weighs to be carried off, in kilograms.
 const GEAR_WEIGHS: f64 = 12.0;
+/// How far off food is walked to when the camp is short of supplies and the party is free to go, in metres.
+const HUNGRY_REACH: f64 = 200.0;
+/// How many floors off food is walked to then, in metres of height.
+const HUNGRY_FLOORS: f64 = 40.0;
 /// What names of worn things say they are light to carry whatever they are worth.
 const LIGHT: [&str; 3] = ["Ring", "Amulet", "Necklace"];
 
-/// A thing lying about and where it lies.
-type Thing = (String, [f64; 3]);
+/// A thing lying about, where it lies, and how many camp supplies it is worth.
+type Thing = (String, [f64; 3], i64);
 
 /// What picking up remembers.
 #[derive(Debug, Clone, Default)]
@@ -134,7 +138,7 @@ fn scan(player: &mut Player, names: &[String]) -> Result<Vec<Thing>, BridgeError
                 continue;
             }
             if let Some(p) = (1..4).map(|k| arg(at(6), k).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>() {
-                found.push((n.clone(), [p[0], p[1], p[2]]));
+                found.push((n.clone(), [p[0], p[1], p[2]], int(2)));
             }
         }
     }
@@ -160,18 +164,22 @@ fn things(player: &mut Player) -> Result<Vec<Thing>, BridgeError> {
 
 /// Picks up the nearest thing worth it close to the host (farther off when `afield`); the step, or None when there is
 /// none.
-pub(super) fn pick(player: &mut Player, host: &str, afield: bool) -> Result<Option<Step>, BridgeError> {
+pub(super) fn pick(player: &mut Player, host: &str, afield: bool, hungry: bool) -> Result<Option<Step>, BridgeError> {
     let Some(here) = player.bridge.position(host)? else { return Ok(None) };
     let (reach, floors) = if afield { (REACHES.1, SAME_FLOORS) } else { (REACHES.0, SAME_FLOOR) };
     let all = things(player)?;
     let state = &player.story.loot.loose;
-    let underway = state.going.as_ref().map(|(t, _)| t.clone()).filter(|t| !state.done.contains(t) && all.iter().any(|(n, _)| n == t));
-    let nearest = all
-        .iter()
-        .filter(|(n, at)| !state.done.contains(n) && (at[1] - here[1]).abs() <= floors && flat_distance(*at, here) <= reach)
-        .min_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here)))
-        .map(|(n, _)| n.clone());
-    let Some(thing) = underway.or(nearest) else { return Ok(None) };
+    let underway = state.going.as_ref().map(|(t, _)| t.clone()).filter(|t| !state.done.contains(t) && all.iter().any(|(n, _, _)| n == t));
+    let by_distance = |a: &&Thing, b: &&Thing| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here));
+    // (Short of supplies and free to go, food is walked to from far off: the nearest of it before anything else.)
+    let food = hungry
+        .then(|| {
+            all.iter().filter(|(n, at, supply)| *supply > 0 && !state.done.contains(n) && (at[1] - here[1]).abs() <= HUNGRY_FLOORS && flat_distance(*at, here) <= HUNGRY_REACH).min_by(by_distance)
+        })
+        .flatten();
+    let nearest = all.iter().filter(|(n, at, _)| !state.done.contains(n) && (at[1] - here[1]).abs() <= floors && flat_distance(*at, here) <= reach).min_by(by_distance);
+    let Some(thing) = underway.or(food.or(nearest).map(|(n, _, _)| n.clone())) else { return Ok(None) };
+    let food_wanted = hungry && all.iter().any(|(n, _, supply)| *n == thing && *supply > 0);
     let done = |player: &mut Player, thing: String| {
         player.story.loot.loose.done.push(thing);
         player.story.loot.loose.going = None;
@@ -182,7 +190,7 @@ pub(super) fn pick(player: &mut Player, host: &str, afield: bool) -> Result<Opti
         return Ok(None);
     };
     let new = player.story.loot.loose.going.as_ref().is_none_or(|(t, _)| *t != thing);
-    if new && (guarded(player, host, &thing)? || (d > REACH && !near_enough(player, host, &thing)?)) {
+    if new && (guarded(player, host, &thing)? || (d > REACH && !near_enough(player, host, &thing, food_wanted)?)) {
         done(player, thing);
         return Ok(None);
     }

@@ -15,6 +15,7 @@
 //! a hunt is what it is at (a party with nothing to eat rests by halves, and loses the fights after).
 
 pub(crate) mod books;
+mod food;
 pub(crate) mod lock;
 mod loose;
 
@@ -83,6 +84,11 @@ const FAR_AFIELD: f64 = 60.0;
 const ROUND_ABOUT: f64 = 35.0;
 /// How much longer than twice the distance a walk to something to be had may be before it is left.
 const DETOUR: f64 = 20.0;
+/// How much longer than thrice the distance a walk to food, where the camp is short of it, may be before it is left.
+const HUNGRY_DETOUR: f64 = 60.0;
+/// How far off a container known to hold food is walked to when the camp is short of supplies and the party is free to
+/// go, and how many metres of height off.
+const HUNGRY_REACH: (f64, f64) = (200.0, 40.0);
 /// How far above or below the host a container may stand (another floor is another walk).
 const SAME_FLOORS: f64 = 12.0;
 /// How far above or below the host what is taken in passing may be (what stands on another floor is no passing by:
@@ -118,6 +124,8 @@ type Cache = (String, [f64; 3]);
 pub struct Loot {
     /// the level's containers worth a walk (nobody's, unlocked, not empty) and where each stands; the level first
     caches: Option<(String, Vec<Cache>)>,
+    /// which of them hold food for the camp (looked into where the camp is short of supplies)
+    food: food::Food,
     /// the containers emptied, or left as out of reach
     emptied: Vec<String>,
     /// the container walked to now, and since when
@@ -475,8 +483,10 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
         return Ok(Some(step));
     }
     // (A container walked to already is walked on to first.)
+    // (Short of supplies, and free to go: food is gone after from far off, where the story does not wait on it.)
+    let hungry = afield && food::hungry(player)?;
     if player.story.loot.foraging.is_none() {
-        if let Some(step) = loose::pick(player, host, afield)? {
+        if let Some(step) = loose::pick(player, host, afield, hungry)? {
             return Ok(Some(step));
         }
     }
@@ -485,44 +495,55 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
         Goal::Explore => ROUND_ABOUT,
         _ => IN_PASSING,
     };
-    forage(player, host, reach)
+    forage(player, host, reach, hungry)
 }
 
 /// Whether the walk to `thing` is no long way round (what it holds is not worth a walk far out of the way, through
 /// caves below for something a few steps off).
-fn near_enough(player: &mut Player, host: &str, thing: &str) -> Result<bool, BridgeError> {
+fn near_enough(player: &mut Player, host: &str, thing: &str, food: bool) -> Result<bool, BridgeError> {
     let (Some(from), Some(to)) = (player.bridge.position(host)?, player.bridge.position(thing)?) else { return Ok(false) };
-    let short = super::chart::walk_length(player, host, from, to)?.is_some_and(|walk| walk <= 2.0 * crate::bridge::osi::flat_distance(from, to) + DETOUR);
+    // (Food, where the camp is short of it, is worth a longer way round.)
+    let (times, more) = if food { (3.0, HUNGRY_DETOUR) } else { (2.0, DETOUR) };
+    let short = super::chart::walk_length(player, host, from, to)?.is_some_and(|walk| walk <= times * crate::bridge::osi::flat_distance(from, to) + more);
     // (And one the party can walk back: a teleport ladder into the druids' inner grove was taken for a backpack, and the party stood in
     // a pocket there.)
     Ok(short && super::chart::comes_back(player, host, from, to)? != Some(false))
 }
 
 /// The nearest container not yet emptied within `reach` metres of the host, on its floor (or floors near it, for a
-/// reach past one in passing).
-fn nearest_cache(player: &mut Player, host: &str, reach: f64) -> Result<Option<Cache>, BridgeError> {
+/// reach past one in passing). Where the camp is short of supplies (`hungry`), the containers known to hold food come
+/// first, from farther off.
+fn nearest_cache(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<Option<Cache>, BridgeError> {
     let Some(here) = player.bridge.position(host)? else { return Ok(None) };
     let all = caches(player)?;
+    if let Some(level) = player.story.loot.caches.as_ref().map(|(level, _)| level.clone()).filter(|_| hungry) {
+        food::look(player, &level, &all, here)?;
+    }
     player.story.loot.deferred.retain(|(_, since)| since.elapsed() < lock::DEFER);
     // (A locked one is walked to only by a host that holds the tools to pick it, and where nobody was seen by it.)
     let picks = lock::equipped(player, host)?;
     let loot = &player.story.loot;
+    let flat = |at: &[f64; 3]| crate::bridge::osi::flat_distance(*at, here);
     Ok(all
         .into_iter()
         .filter(|(n, at)| {
+            let food = hungry && loot.food.holds(n);
             !loot.emptied.contains(n)
                 && (picks || !loot.locked.contains(n))
                 && !loot.deferred.iter().any(|(d, _)| d == n)
-                && (at[1] - here[1]).abs() <= if reach > IN_PASSING { SAME_FLOORS } else { SAME_FLOOR }
-                && crate::bridge::osi::flat_distance(*at, here) <= reach
+                && (((at[1] - here[1]).abs() <= if reach > IN_PASSING { SAME_FLOORS } else { SAME_FLOOR } && flat(at) <= reach)
+                    || (food && (at[1] - here[1]).abs() <= HUNGRY_REACH.1 && flat(at) <= HUNGRY_REACH.0))
         })
-        .min_by(|a, b| crate::bridge::osi::flat_distance(a.1, here).total_cmp(&crate::bridge::osi::flat_distance(b.1, here))))
+        .min_by(|a, b| {
+            let rank = |c: &Cache| u8::from(!(hungry && loot.food.holds(&c.0)));
+            rank(a).cmp(&rank(b)).then(flat(&a.1).total_cmp(&flat(&b.1)))
+        }))
 }
 
 /// Empties the nearest container worth a walk within `reach` metres of the host; the step, or None when there is
 /// none.
-fn forage(player: &mut Player, host: &str, reach: f64) -> Result<Option<Step>, BridgeError> {
-    let nearest = nearest_cache(player, host, reach)?;
+fn forage(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<Option<Step>, BridgeError> {
+    let nearest = nearest_cache(player, host, reach, hungry)?;
     let all = caches(player)?;
     // (The container walked to already is walked to on: the nearest changes with every ladder taken, and a host
     // that turns for it each time goes nowhere.)
@@ -582,7 +603,7 @@ fn forage(player: &mut Player, host: &str, reach: f64) -> Result<Option<Step>, B
     let since = match &player.story.loot.foraging {
         Some((c, since)) if *c == cache => *since,
         _ => {
-            if !near_enough(player, host, &cache)? {
+            if !near_enough(player, host, &cache, hungry && player.story.loot.food.holds(&cache))? {
                 player.story.loot.emptied.push(cache);
                 return Ok(None);
             }
