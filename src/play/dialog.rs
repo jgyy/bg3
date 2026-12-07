@@ -245,7 +245,7 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     player.story.rolling = Some(check.clone());
     if player.story.rolls > ROLL_TRIES {
         if let Some(host) = player.story.host().map(str::to_string) {
-            if player.bridge.host_character()?.is_some_and(|c| !crate::bridge::osi::same(&c, &host)) {
+            if !player.bridge.controlled(&host)? {
                 log_info!(LOG, "the dice do not roll: taking the host back under control for its check");
                 player.bridge.control(&host)?;
                 player.story.rolls = 0;

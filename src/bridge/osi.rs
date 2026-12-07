@@ -74,6 +74,12 @@ impl Bridge {
         Ok(self.query("GetHostCharacter", &[Value::Null])?.map(|a| s(&a, 0)).filter(|g| !g.is_empty()))
     }
 
+    /// Whether the player controls `character` now (it is the one selected, whom the others in its group follow). Not the same as
+    /// [`Bridge::host_character`], which names the player's own character whoever is selected.
+    pub fn controlled(&self, character: &str) -> Result<bool, BridgeError> {
+        self.is("IsControlled", character)
+    }
+
     /// Whether a character is the player's own (the avatar made in character creation, not a companion).
     pub fn is_avatar(&self, character: &str) -> Result<bool, BridgeError> {
         Ok(self.query("IsTagged", &[json!(character), json!(AVATAR_TAG), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1))

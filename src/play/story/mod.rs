@@ -732,8 +732,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         return Ok(Step::Waited(format!("{} under way", o.name)));
     }
     // A fight hands control to each party member in turn: it goes back to the host (the party follows who is under
-    // control, and the game's menus act for them). Not while the camera is with one of the others for its walk.
-    if !player.camera.following() && player.bridge.host_character()?.is_some_and(|c| !crate::bridge::osi::same(&c, &host)) {
+    // control, and the game's menus act for them). Not while the camera is with one of the others for its walk. (Asked of
+    // the one selected: with the freed brain selected, the host walked back to it after every ladder, up and down for ever.)
+    if !player.camera.following() && !player.bridge.controlled(&host)? && player.bridge.hitpoints(&host)?.is_some_and(|hp| hp > 0) {
         log_info!(LOG, "taking the host back under control");
         player.bridge.control(&host)?;
     }
