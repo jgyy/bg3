@@ -1,0 +1,235 @@
+//! Walking where the map has no ground: a flood of the engine's own ground.
+//!
+//! The level's map is baked from the game's files and misses ground the engine walks (the Gauntlet of Shar's orthon's lair:
+//! a closed pocket to the map, walkable out to the west for the engine). Where the map's way ends far short of the target,
+//! the ground is flooded best-first from the walker's spot towards the target on a lattice of 2 m, each cell asked of the
+//! engine's `FindValidPosition`, and the way to the cell nearest the target is walked a few cells at a time, each hop only
+//! along a line the engine says can be walked (the engine puts a walker it cannot walk to somewhere at once, which no player
+//! can).
+
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use super::felt::engine_line;
+use super::{walk_to, Walk};
+use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::BridgeError;
+use crate::log_info;
+use crate::logging::Logger;
+use crate::play::Player;
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.flood");
+
+/// Metres between the cells of the flood.
+const LATTICE: f64 = 2.0;
+/// The most a step of the flood may climb or drop, in metres (stairs, a ramp).
+const STEP: f64 = 1.1;
+/// The most asks of the engine one flood spends.
+const MOST_ASKS: usize = 9000;
+/// The longest one flood runs.
+const MOST_TIME: Duration = Duration::from_secs(25);
+/// How many cells a round of the flood looks at (their neighbours are asked of the engine in one request).
+const ROUND: usize = 24;
+/// How much nearer the target than its start the flood's best cell must be to be walked to, in metres.
+const GAIN: f64 = 8.0;
+/// How long a flood's way is held for its target (one that found none the same).
+const HELD: Duration = Duration::from_secs(300);
+/// How many cells ahead of the walker one order may reach (the farthest of them along a line found walkable).
+const AHEAD: usize = 3;
+/// How near a cell of the way the walker must stand for the way to be the one it is on, in metres.
+const ON_THE_WAY: f64 = 6.0;
+
+/// A way found by flooding, held for its target.
+#[derive(Debug, Clone)]
+pub(crate) struct Flood {
+    /// where it leads (the target's spot)
+    target: Pos,
+    /// its cells in order, the walker's own first (none: the flood found nothing nearer)
+    path: Vec<Pos>,
+    /// when it was found
+    at: Instant,
+}
+
+/// A cell of the lattice, by its east and north index.
+type Cell = (i32, i32);
+
+/// The cell of a spot.
+fn cell_of(p: Pos) -> Cell {
+    ((p[0] / LATTICE).round() as i32, (p[2] / LATTICE).round() as i32)
+}
+
+/// A cell waiting in the flood, by its distance to the target (the nearest first).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Open {
+    /// how far from the target it lies (height counted a little)
+    nearness: f64,
+    /// the cell
+    cell: Cell,
+}
+
+impl Eq for Open {}
+
+impl Ord for Open {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other.nearness.total_cmp(&self.nearness).then(self.cell.cmp(&other.cell))
+    }
+}
+
+impl PartialOrd for Open {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// How near `p` lies to `to`, for the flood's order: flat distance and a part of the height between.
+fn nearness(p: Pos, to: Pos) -> f64 {
+    flat_distance(p, to) + 0.4 * (p[1] - to[1]).abs()
+}
+
+/// The way over the engine's ground from `start` to the cell nearest `to`, flooding best-first: `ground` answers, for each
+/// spot asked, the engine's valid position there (None: none). At most `most` spots are asked. Empty when the nearest cell
+/// reached is not [`GAIN`] nearer the target than the start.
+pub(super) fn search(start: Pos, to: Pos, most: usize, mut ground: impl FnMut(&[Pos]) -> Vec<Option<Pos>>) -> Vec<Pos> {
+    let mut seen: HashMap<Cell, (Option<Cell>, Pos)> = HashMap::from([(cell_of(start), (None, start))]);
+    let mut open = BinaryHeap::from([Open { nearness: nearness(start, to), cell: cell_of(start) }]);
+    let mut best = cell_of(start);
+    let mut asked = 0;
+    let began = Instant::now();
+    while !open.is_empty() && asked < most && began.elapsed() < MOST_TIME {
+        // (The neighbours of the nearest cells waiting, each asked from the height of the cell it comes from.)
+        let mut probes: Vec<(Cell, Pos, Cell)> = Vec::new();
+        for _ in 0..ROUND {
+            let Some(Open { cell, .. }) = open.pop() else { break };
+            let at = seen[&cell].1;
+            for (de, dn) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let next = (cell.0 + de, cell.1 + dn);
+                if !seen.contains_key(&next) && !probes.iter().any(|(c, ..)| *c == next) {
+                    probes.push((next, [at[0] + f64::from(de) * LATTICE, at[1], at[2] + f64::from(dn) * LATTICE], cell));
+                }
+            }
+        }
+        let spots: Vec<Pos> = probes.iter().map(|(_, p, _)| *p).collect();
+        asked += spots.len();
+        let answers = ground(&spots);
+        for ((next, asked_at, parent), answer) in probes.iter().zip(answers) {
+            let Some(found) = answer.filter(|f| (f[1] - asked_at[1]).abs() <= STEP && flat_distance(*f, *asked_at) <= LATTICE) else { continue };
+            if seen.contains_key(next) {
+                continue;
+            }
+            seen.insert(*next, (Some(*parent), found));
+            open.push(Open { nearness: nearness(found, to), cell: *next });
+            if nearness(found, to) < nearness(seen[&best].1, to) {
+                best = *next;
+            }
+        }
+    }
+    if nearness(seen[&best].1, to) + GAIN > nearness(start, to) {
+        return Vec::new();
+    }
+    let mut path = Vec::new();
+    let mut at = Some(best);
+    while let Some(cell) = at {
+        let (parent, spot) = seen[&cell];
+        path.push(spot);
+        at = parent;
+    }
+    path.reverse();
+    path
+}
+
+/// The engine's valid positions for `spots`, in one request (None where it names none).
+fn ground(player: &Player, who: &str, spots: &[Pos]) -> Result<Vec<Option<Pos>>, BridgeError> {
+    if spots.is_empty() {
+        return Ok(Vec::new());
+    }
+    let asks: Vec<Value> = spots.iter().map(|p| json!({ "query": "FindValidPosition", "args": [p[0], p[1], p[2], 0.5, who, 0, null, null, null] })).collect();
+    let answers = player.bridge.batch(&asks)?;
+    Ok((0..spots.len())
+        .map(|i| {
+            let a = answers.get(i)?;
+            let at = |k: usize| a.pointer(&format!("/args/{k}")).and_then(Value::as_f64);
+            if a.get("ok").and_then(Value::as_bool) != Some(true) {
+                return None;
+            }
+            Some([at(6)?, at(7)?, at(8)?])
+        })
+        .collect())
+}
+
+/// Walks `who` a hop along a way found by flooding the engine's ground towards `to`, where the map has none; whether an order was
+/// given. The way is found once and held for its target.
+pub(super) fn step(player: &mut Player, who: &str, from: Pos, to: Pos, name: &str) -> Result<bool, BridgeError> {
+    if player.state.in_combat() {
+        return Ok(false);
+    }
+    let held =
+        player.travel.flood.as_ref().is_some_and(|f| flat_distance(f.target, to) < 3.0 && f.at.elapsed() < HELD && (f.path.is_empty() || f.path.iter().any(|c| flat_distance(*c, from) < ON_THE_WAY)));
+    if !held {
+        let mut failed = None;
+        let path = search(from, to, MOST_ASKS, |spots| match ground(player, who, spots) {
+            Ok(found) => found,
+            Err(e) => {
+                failed = Some(e);
+                vec![None; spots.len()]
+            }
+        });
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        match path.len() {
+            0 => log_info!(LOG, "{name}: the engine's ground leads no nearer {to:?} than the map's way"),
+            n => log_info!(LOG, "{name}: the map has no way on: the engine's ground leads {n} cells on towards {to:?}"),
+        }
+        player.travel.flood = Some(Flood { target: to, path, at: Instant::now() });
+    }
+    let Some(flood) = player.travel.flood.clone() else { return Ok(false) };
+    // The walker's place on the way: its cell nearest it; the hop ahead is the farthest of the next few along a line the engine
+    // says can be walked.
+    let Some(i) = flood.path.iter().enumerate().min_by(|a, b| flat_distance(*a.1, from).total_cmp(&flat_distance(*b.1, from))).map(|(i, _)| i) else { return Ok(false) };
+    for j in (i + 1..=(i + AHEAD).min(flood.path.len().saturating_sub(1))).rev() {
+        let at = flood.path[j];
+        if engine_line(player, who, from, at)? {
+            player.travel.say(format!("{name}: walking on the engine's ground towards {to:?}"));
+            if !walk_to(player, who, at, "bg3bot_walk")? {
+                return Ok(false);
+            }
+            player.travel.walk = Some(Walk { to: at, last: from, moved: Instant::now(), looked: Instant::now(), leap: false, ordered: Instant::now() });
+            player.travel.visited.push(at);
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A floor of 60 by 60 metres with a wall across it (east 10 to 12, north from -10 to 20): the way round lies north of 20 or south of -10.
+    fn floor(p: Pos) -> Option<Pos> {
+        let wall = (10.0..=12.0).contains(&p[0]) && (-10.0..=20.0).contains(&p[2]);
+        ((-30.0..=30.0).contains(&p[0]) && (-30.0..=30.0).contains(&p[2]) && !wall).then_some([(p[0] / 0.5).round() * 0.5, 0.0, (p[2] / 0.5).round() * 0.5])
+    }
+
+    #[test]
+    fn the_flood_finds_the_way_round_a_wall() {
+        let path = search([0.0, 0.0, 0.0], [20.0, 0.0, 0.0], 4000, |spots| spots.iter().map(|p| floor(*p)).collect());
+        assert!(path.len() > 10, "a way round: {} cells", path.len());
+        let end = path.last().copied().unwrap_or_default();
+        assert!(flat_distance(end, [20.0, 0.0, 0.0]) <= LATTICE, "it ends by the target");
+        assert!(path.windows(2).all(|w| flat_distance(w[0], w[1]) <= LATTICE * 1.01), "each step is a cell's");
+        assert!(path.iter().all(|p| floor(*p).is_some()), "all on the floor");
+    }
+
+    #[test]
+    fn a_flood_that_gets_no_nearer_walks_nowhere() {
+        // (A pocket: ground only within 6 m of the start, the target beyond it.)
+        let pocket = |p: Pos| ((p[0].abs() <= 6.0) && (p[2].abs() <= 6.0)).then_some(p);
+        let path = search([0.0, 0.0, 0.0], [40.0, 0.0, 0.0], 4000, |spots| spots.iter().map(|p| pocket(*p)).collect());
+        assert!(path.is_empty(), "no gain: {} cells", path.len());
+    }
+}

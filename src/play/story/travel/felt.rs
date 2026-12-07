@@ -75,6 +75,15 @@ pub(super) fn too_steep(from: Pos, to: Pos) -> bool {
     (to[1] - from[1]).abs() > STEEP_STEP + STEEPEST * flat_distance(from, to)
 }
 
+/// Whether the engine's own ground lies all along the straight line from `from` to `to` ([`clear_line`], the map not asked:
+/// where the map lacks ground the engine has).
+pub(super) fn engine_line(player: &Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
+    if too_steep(from, to) {
+        return Ok(false);
+    }
+    clear_line(player, who, from, to)
+}
+
 /// Whether `who` can walk the straight line from `from` to `to`: on the fine grid's ground where the grid reaches, and
 /// found walkable ([`clear_line`]).
 pub(crate) fn walkable(player: &Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {

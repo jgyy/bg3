@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 
 mod cut_off;
 mod felt;
+mod flood;
 mod ride;
 
 pub use cut_off::{forget_when_cut_off, reset_trapped, stranded, trapped};
@@ -257,6 +258,8 @@ pub struct Travel {
     stranded: u32,
     /// when the ways tried were last forgotten for being cut off (no waypoint leads on)
     forgot: Option<Instant>,
+    /// the way found by flooding the engine's ground where the map has none, held for its target
+    flood: Option<flood::Flood>,
     /// how many times in a row they were forgotten with the host held about one spot, and where
     forgets: (u32, Option<Pos>),
     /// where the host has been walking about, how long it has been about there while it walked, and when it was
@@ -582,6 +585,10 @@ fn hop_towards(player: &mut Player, who: &str, target: &str, name: &str) -> Resu
             return Ok(true);
         }
         Some(false) if d > HOP => {
+            // (The map's way ends far short: the engine's own ground may lead on where the map has none.)
+            if player.travel.chart.short().is_some_and(|short| short > FELT) && flood::step(player, who, from, to, name)? {
+                return Ok(true);
+            }
             log_info!(LOG, "{name}: no way on towards {target} from here ({d:.0} m to go)");
             return Ok(false);
         }
