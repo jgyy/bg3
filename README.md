@@ -231,9 +231,17 @@ Kagha before the druids`: optional, given up like any other when the way or the 
 comes later in the line. Untried on the game yet.
 
 **Interacting with everything that does no harm.** The ground explored, the party walks up to each waypoint of the level it has
-not stood by (a waypoint unlocks as a party member comes by, `explore::shrines`, kept across runs), and, while it explores, to
-every other named, friendly, living person within 30 m and speaks to them once (`talkers`: nothing is left unspoken to that a
-player would click; a conversation that does not begin is left after five seconds). Books are read, containers emptied and
+not stood by (a waypoint unlocks as a party member comes by, `explore::shrines`, kept across runs), and, while it explores or
+hunts and in camp, to every other friendly, living character within 30 m that has something to say (the story's named people,
+anybody the game has a dialog for, and every animal, the camp's pets in camp too) and speaks to them once (`talkers`: nothing is
+left unspoken to that a player would click; a conversation that does not begin is left after five seconds; who was spoken to
+before the last save is not walked up to again after a load). **Animals are spoken to in their own tongue**: an animal answers
+only one who speaks with animals (the game tags that one `PETPAL`), so before a talk with one, whoever of the party knows a
+speak-with-animals spell (a druid's, a ranger's, a bard's, a wild-heart barbarian's, a warlock's beast speech, a forest gnome's)
+casts it on itself, which out of a fight is a ritual and costs no slot, else drinks a potion of animal speaking from its own
+pack; the one who has the tongue walks up and speaks (selected, as the game shows a conversation only to the one in it), and the
+walkthrough's own talks with animals (the courier's dog, the squirrel, the bear in the elevator) are had so too where the host
+can come by the tongue. Books are read, containers emptied and
 locks picked as before. The map's quest markers (the places the active quests point to) within a short walk (160 m) are gone to before the ground is
 explored, so the short sidequests are done first (and whoever has a "!" within 90 m is spoken to); the rest are walked to one after another, nearest
 first (`explore::quests`), clear of what the party is no match for and of the grounds it keeps out of; what is to be done there is

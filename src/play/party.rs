@@ -38,6 +38,11 @@ const TO_JOIN: [&str; 2] = [walkthrough::HALSIN, walkthrough::JAHEIRA];
 /// quarrel of the company's).
 const PETS: [&str; 2] = [walkthrough::SCRATCH, walkthrough::OWLBEAR_CUB];
 
+/// Whether `who` is one of the camp's pets (the courier's dog, the owlbear cub).
+pub fn pet(who: &str) -> bool {
+    PETS.iter().any(|p| same(p, who))
+}
+
 /// Whether `who` is one of the party's company (the host, a companion in the party or in its camp, one who has
 /// been in the party, or one to be recruited later).
 pub fn teammate(player: &Player, who: &str) -> bool {

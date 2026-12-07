@@ -430,6 +430,7 @@ impl Player {
         self.lasting_loads = 0;
         self.trapped_loads = 0;
         self.story.loot.saved();
+        self.story.talkers.saved();
         self.saved_at = Some(Instant::now());
         self.saved_before = Some((Instant::now(), std::mem::replace(&mut self.saved_ledger, self.combat.ledger.clone())));
         self.bridge.input(&json!([{ "key": "f5" }]))?;

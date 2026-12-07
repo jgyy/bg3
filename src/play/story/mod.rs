@@ -789,7 +789,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         }
         // (Whoever has something to say is heard, where the objective under way is none that must not wait.)
         if o.unseen.is_empty() && !o.unsaved && o.wards.is_empty() {
-            if let Some(step) = crate::play::talkers::step(player, &host, o.goal == Goal::Explore)? {
+            if let Some(step) = crate::play::talkers::step(player, &host, matches!(o.goal, Goal::Explore | Goal::Hunt))? {
                 return Ok(step);
             }
         }

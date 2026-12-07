@@ -77,6 +77,13 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
                 if let Some(step) = ward(player, o)? {
                     return Ok(step);
                 }
+                // (An animal is spoken to with the tongue of animals where the host can come by it: a spell it knows, a
+                // potion it carries. The walkthrough's talks are the host's own.)
+                if crate::play::talkers::animal(player, npc)? {
+                    if let crate::play::talkers::Ready::First(step) = crate::play::talkers::ready_for_animal(player, &[who.to_string()])? {
+                        return Ok(step);
+                    }
+                }
             }
             if travel::walk_up(player, who, npc, TALK_NEAR, TALK_RANGE, o.name)? {
                 log_info!(LOG, "{}: talking to {npc}", o.name);
