@@ -572,6 +572,9 @@ pub(super) const LINE: &[Objective] = &[
         prefer: &["enter", "step into", "ready", "go on", "let's go", "go look", "back to the library"],
         avoid: &["not yet", "wait", "turn back", "leave", "forget", "don't care"],
         rested: true,
+        // (Not before the Spear of Night is held: at the pool without it Shadowheart has her say, and insisting loses her for good.
+        // The line stops here until it is, and what was given up (the library) is tried again.)
+        needs: Some(&HAS_SPEAR),
         ..plain("step into the pool to the Shadowfell", "SCL_Main_A", Goal::Use(SHADOWFELL_POOL), Done::Either(&NO_DISC, &Done::Either(&Done::Flag(IN_THE_SHADOWFELL), &Done::Flag(NIGHTSONG_FATE))))
     },
     // The necromancer Balthazar stands by her, come to take her to Moonrise for his master (who cannot die while
