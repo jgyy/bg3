@@ -699,7 +699,12 @@ fn shrines(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -
     }
     let stood = player.story.explore.stood_by.get(level).cloned().unwrap_or_default();
     let failed = player.story.explore.shrines_failed.clone();
-    let next = all.iter().filter(|(id, _)| !stood.contains(id) && !failed.contains(id)).min_by(|a, b| flat_distance(a.1, from).total_cmp(&flat_distance(b.1, from)));
+    // (The one walked to stays the one, to its end or its time.)
+    let current = player.story.explore.shrine.as_ref().map(|(id, _)| id.clone());
+    let next = all
+        .iter()
+        .find(|(id, _)| current.as_ref() == Some(id) && !stood.contains(id) && !failed.contains(id))
+        .or_else(|| all.iter().filter(|(id, _)| !stood.contains(id) && !failed.contains(id)).min_by(|a, b| flat_distance(a.1, from).total_cmp(&flat_distance(b.1, from))));
     let Some((id, at)) = next.cloned() else { return Ok(None) };
     if player.story.explore.shrine.as_ref().is_none_or(|(of, _)| *of != id) {
         log_info!(LOG, "{name}: on to the waypoint {id} ({:.0} m off)", flat_distance(at, from));
@@ -784,11 +789,14 @@ fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, name: &str, ne
     dangers.extend(super::hunt::beyond(player, who, from)?);
     let closed = closed_off(player, level);
     let busy = player.story.explore.tool.as_ref().map(|(id, _)| id.clone());
-    let next = all
-        .iter()
-        .filter(|(id, _)| !done.contains(id))
-        .filter(|(id, at)| busy.as_ref() == Some(id) || (near.is_none_or(|n| flat_distance(*at, from) <= n) && !dangers.iter().any(|d| flat_distance(*d, *at) < CLEAR) && !within(&closed, *at)))
-        .min_by(|a, b| flat_distance(a.1, from).total_cmp(&flat_distance(b.1, from)));
+    // (The one walked to stays the one, to its end or its time: the nearest, picked afresh at each step, swapped between two
+    // buttons on different floors of one hall, each "0 m off" and out of reach, and the time of neither ran out.)
+    let next = all.iter().find(|(id, _)| busy.as_ref() == Some(id) && !done.contains(id)).or_else(|| {
+        all.iter()
+            .filter(|(id, _)| !done.contains(id))
+            .filter(|(_, at)| near.is_none_or(|n| flat_distance(*at, from) <= n) && !dangers.iter().any(|d| flat_distance(*d, *at) < CLEAR) && !within(&closed, *at))
+            .min_by(|a, b| flat_distance(a.1, from).total_cmp(&flat_distance(b.1, from)))
+    });
     let Some((id, at)) = next.cloned() else { return Ok(None) };
     if player.story.explore.tool.as_ref().is_none_or(|(of, _)| *of != id) {
         log_info!(LOG, "{name}: on to {id} ({:.0} m off), to try it", flat_distance(at, from));

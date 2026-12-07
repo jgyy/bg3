@@ -745,7 +745,7 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
         let Some(found) = found else { return Ok(None) };
         let length: f64 = std::iter::once(from).chain(found.legs.iter().map(end)).collect::<Vec<Pos>>().windows(2).map(|w| flat_distance(w[0], w[1])).sum();
         log_info!(LOG, "{name}: a way of {length:.0} m on the map, ending {:.0} m from {target}", found.short);
-        log_debug!(LOG, "{name}: that way ends at {:?}", found.legs.last().map(end));
+        log_debug!(LOG, "{name}: that way ends at {:?}; its first legs: {:?}", found.legs.last().map(end), found.legs.iter().take(4).collect::<Vec<_>>());
         player.travel.chart.way = Some(Way { target: target.to_string(), to, legs: found.legs, short: found.short, found: Instant::now() });
     }
     let Some(way) = player.travel.chart.way.clone() else { return Ok(None) };
