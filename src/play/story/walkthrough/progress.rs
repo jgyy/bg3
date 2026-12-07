@@ -123,7 +123,9 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
     let mut oldest: Option<(&'static Objective, Instant)> = None;
     for o in MAIN_LINE.iter().filter(|o| o.level == level) {
         let Some(&(when, _)) = player.story.given_up.get(o.name) else { continue };
-        if oldest.is_none_or(|(_, t)| when < t) && !done(player, &host, &level, o)? {
+        // (The required ones first: a side matter that failed is no better the next time round, and each costs a walk and a stand.)
+        let better = oldest.is_none_or(|(held, t)| (held.optional && !o.optional) || (held.optional == o.optional && when < t));
+        if better && !done(player, &host, &level, o)? {
             oldest = Some((o, when));
         }
     }
