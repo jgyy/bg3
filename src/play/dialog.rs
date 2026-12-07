@@ -380,6 +380,13 @@ mod tests {
     }
 
     #[test]
+    fn the_freed_brain_is_taken_along_and_not_turned_away() {
+        let asks = offered(&["1. All right, let's go.", "2. What's at the helm?", "3. I helped you once, but that's all I can do.", "4. I'll go - but not with you.", "5. Attack the brain."]);
+        let brain = crate::play::story::walkthrough::MAIN_LINE.iter().find(|o| o.name == "free the brain in the laboratory").expect("the objective");
+        assert_eq!(choose(&asks, brain.prefer, brain.avoid), Some(0));
+    }
+
+    #[test]
     fn a_companions_courtship_that_goes_to_a_duel_is_refused() {
         let night = offered(&["1. I'd rather fight. Let's see who's worthy of whom.", "2. I'm not interested. Go."]);
         assert_eq!(choose(&night, &[], &[]), Some(1), "no duel with a companion: she turns on the party and is lost");
