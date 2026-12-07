@@ -282,7 +282,8 @@ fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> 
     };
     let mut reader = None;
     for member in &living {
-        if player.bridge.item_in_inventory(REVIVIFY_SCROLL, member)?.is_some() {
+        // (Not one who is silenced: a scroll's words cannot be spoken in the Silent Library, and the reading goes on for ever there.)
+        if player.bridge.item_in_inventory(REVIVIFY_SCROLL, member)?.is_some() && !player.bridge.silenced(member)? {
             reader = Some(member.clone());
             break;
         }

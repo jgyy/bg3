@@ -65,6 +65,9 @@ fn s(args: &[Value], i: usize) -> String {
     args.get(i).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
+/// The statuses that silence a character.
+const SILENCES: [&str; 2] = ["SILENCED", "SHA_SILENTLIBRARY_LIBRARIANSILENCE_STATUS"];
+
 impl Bridge {
     /// The character the player controls (the host's), as a GUID.
     pub fn host_character(&self) -> Result<Option<String>, BridgeError> {
@@ -315,6 +318,13 @@ impl Bridge {
     /// Whether a character has a status (`RAGE` ...) on.
     pub fn has_status(&self, character: &str, status: &str) -> Result<bool, BridgeError> {
         Ok(self.query("HasActiveStatus", &[json!(character), json!(status), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1))
+    }
+
+    /// Whether `character` is silenced: no spell's words and no scroll's can be spoken (by the spell, by its aura, or by the
+    /// Silent Library's librarian, whose silence holds while the party stands in the library).
+    pub fn silenced(&self, character: &str) -> Result<bool, BridgeError> {
+        let asks: Vec<Value> = SILENCES.iter().map(|status| json!({ "query": "HasActiveStatus", "args": [character, status, null] })).collect();
+        Ok(self.batch(&asks)?.iter().any(|a| a.get("ok").and_then(Value::as_bool) == Some(true) && a.pointer("/args/2").and_then(Value::as_i64) == Some(1)))
     }
 
     /// The conversation `character` is in (its instance), or None when it is in none.
