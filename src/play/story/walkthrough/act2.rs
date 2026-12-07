@@ -555,7 +555,7 @@ pub(super) const LINE: &[Objective] = &[
         "ride the disc back up the Gauntlet's shaft",
         "SCL_Main_A",
         Goal::Ride(DISC_UP, &[DISC_CALL, DISC_CALL_BELOW]),
-        Done::Either(&Done::Above(SHAFT_MIDWAY), &Done::Either(&NO_DISC, &Done::Flag(NIGHTSONG_FATE))),
+        Done::Either(&Done::Above(SHAFT_MIDWAY), &Done::Either(&HAS_SPEAR, &NO_DISC)),
     ),
     plain("take the library's marked book", "SCL_Main_A", Goal::Take(LIBRARY_BOOK), Done::Either(&Done::Held(LIBRARY_BOOK), &LIBRARY_IN)),
     plain("open the library's scroll room", "SCL_Main_A", Goal::Use(SCROLL_BUTTON), Done::Either(&NO_LIBRARY, &Done::Either(&Done::Opened(SCROLL_DOOR), &LIBRARY_IN))),
