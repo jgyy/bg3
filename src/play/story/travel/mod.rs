@@ -601,6 +601,10 @@ fn hop_towards(player: &mut Player, who: &str, target: &str, name: &str) -> Resu
         // (The map's way ends a long way short: nothing felt out gets there either, and feeling about only led the
         // walker to and fro between the map's way and its own.)
         Some(false) if player.travel.chart.short().is_some_and(|short| short > FELT) => {
+            // (The engine's own ground may lead on where the map's does not.)
+            if flood::step(player, who, from, to, name)? {
+                return Ok(true);
+            }
             log_info!(LOG, "{name}: the map leads no nearer {target} ({d:.0} m to go)");
             return Ok(false);
         }
