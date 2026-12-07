@@ -76,6 +76,8 @@ const STOOD_FOR: Duration = Duration::from_secs(40);
 /// How long the host waits for the party to be together before it goes on without waiting (long: the party stays together,
 /// and this is for a companion who cannot be got back, never for one who is slow).
 const GATHER_PATIENCE: Duration = Duration::from_secs(4 * 60);
+/// How long the host waits for a companion no walk leads back to, where no travel is to be had either (the Shadowfell).
+const NO_WAY_PATIENCE: Duration = Duration::from_secs(45);
 /// How long it goes on for, before it waits for the party again.
 const GATHER_HOLD: Duration = Duration::from_secs(3 * 60);
 /// How long a side matter is pursued before it is given up.
@@ -834,6 +836,14 @@ fn gather(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Step>
         if waypoint::start(player, GATHERING) {
             log_info!(LOG, "no walk leads back to {stray}: by the map to a waypoint, where the party is set down together");
             return Ok(Some(Step::Acted("fast travel to gather the party".into())));
+        }
+        // (Nor does the wait go on for ever where there is neither: the host goes on for a while without it, as below.)
+        let since = *player.story.gather_since.get_or_insert_with(Instant::now);
+        if since.elapsed() > NO_WAY_PATIENCE {
+            log_info!(LOG, "no walk leads back to {stray}, and no travel is to be had: the party goes on for a while without waiting");
+            player.story.gather_since = None;
+            player.story.gather_held = Some(Instant::now());
+            return Ok(None);
         }
         return Ok(Some(Step::Waited(format!("no walk leads back to {stray}, and no travel is to be had yet"))));
     }
