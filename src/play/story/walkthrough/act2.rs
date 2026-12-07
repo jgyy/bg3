@@ -149,6 +149,10 @@ const NO_DISC: Done = Done::GivenUp("ride the disc down the Gauntlet's shaft");
 const NO_LIBRARY: Done = Done::GivenUp("take the library's marked book");
 /// The Nightsong's fate decided (freed, or killed): the towers' storm may begin.
 const NIGHTSONG_SETTLED: Done = Done::Flag(NIGHTSONG_FATE);
+/// The mausoleum's temple teleporter: the way down into the Gauntlet of Shar.
+const TEMPLE_TELEPORTER: &str = "S_SHA_Mausoleum_TempleTeleporter_d2cf7c3d-d9bb-4ae4-8764-d7e95b62a6b7";
+/// The box at the disc's head station, in the Gauntlet's heart.
+const DISC_BOUNDS: &str = "S_SHA_Disc_Bounds_ed943df3-d3ca-43e4-890f-4ef9bd30faa1";
 /// A height between the shaft's head and its foot.
 const SHAFT_MIDWAY: f64 = -40.0;
 /// A rat of the temple, by the door the party came in through.
@@ -411,7 +415,7 @@ pub(super) const LINE: &[Objective] = &[
         Goal::UseEach(MAUSOLEUM_BUTTONS),
         Done::Either(&Done::Opened("S_SHA_Mausoleum_SecretDoor_000_5c9a72eb-fe02-404c-ad4f-4cb44c6fae73"), &Done::Flag(IN_GAUNTLET)),
     ),
-    plain("go down into the Gauntlet of Shar", "SCL_Main_A", Goal::Use("S_SHA_Mausoleum_TempleTeleporter_d2cf7c3d-d9bb-4ae4-8764-d7e95b62a6b7"), Done::Flag(IN_GAUNTLET)),
+    plain("go down into the Gauntlet of Shar", "SCL_Main_A", Goal::Use(TEMPLE_TELEPORTER), Done::Flag(IN_GAUNTLET)),
     // Act2_SHA_Crypt.txt: the entrance hall's rings throw back whoever crosses them until the device at their heart
     // is used; then the doors onward open.
     plain(
@@ -420,6 +424,9 @@ pub(super) const LINE: &[Objective] = &[
         Goal::Use("S_SHA_Crypt_TrapDefuser_03ba50b7-b34d-4416-9e90-72d6d8bb08c4"),
         Done::Opened("S_SHA_Crypt_DoorToWestCrypt_220e44f0-85df-40d1-9519-404837d84ce8"),
     ),
+    // (The party that stands outside the Gauntlet with its steps still ahead (a save loaded, a retry from the surface) goes back
+    // down by the teleporter: no map link knows it, and a walk from the surface ended in the mausoleum's pocket.)
+    plain("go back down into the Gauntlet of Shar", "SCL_Main_A", Goal::Use(TEMPLE_TELEPORTER), Done::Either(&Done::Near(DISC_BOUNDS, 250.0), &Done::Flag(NIGHTSONG_FATE))),
     // Act2_SHA_Trials_Generics.txt: the Gauntlet's three trials, each begun by an offering of blood at its statue,
     // each won by taking the umbral gem at its end; the gems open the way down to the Nightsong. The Faith-Leap
     // trial is a walk over a path no eye sees (the map knows it: what is not the path lies in the level's deadly

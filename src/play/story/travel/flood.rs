@@ -42,6 +42,11 @@ const HELD: Duration = Duration::from_secs(300);
 const AHEAD: usize = 3;
 /// How near a cell of the way the walker must stand for the way to be the one it is on, in metres.
 const ON_THE_WAY: f64 = 6.0;
+/// How many orders may leave the walker within [`STALLED_WITHIN`] metres of where it stood before the way is dropped (cells the
+/// engine names valid are not always cells it walks to: the floor of a hall it only places things on).
+const STALL_ORDERS: u32 = 12;
+/// How far the walker must have got in [`STALL_ORDERS`] orders, in metres.
+const STALLED_WITHIN: f64 = 6.0;
 
 /// A way found by flooding, held for its target.
 #[derive(Debug, Clone)]
@@ -52,6 +57,8 @@ pub(crate) struct Flood {
     path: Vec<Pos>,
     /// when it was found
     at: Instant,
+    /// how many orders were given since the walker last was found six metres from where it stood, and where that was
+    orders: (u32, Pos),
 }
 
 /// A cell of the lattice, by its east and north index.
@@ -181,7 +188,7 @@ pub(in crate::play::story) fn leads(player: &mut Player, who: &str, from: Pos, t
             return Err(e);
         }
         log_info!(LOG, "the map has no way to {to:?}: the engine's ground leads {} cells nearer", path.len());
-        player.travel.flood = Some(Flood { target: to, path, at: Instant::now() });
+        player.travel.flood = Some(Flood { target: to, path, at: Instant::now(), orders: (0, from) });
     }
     Ok(player.travel.flood.as_ref().is_some_and(|f| !f.path.is_empty()))
 }
@@ -210,7 +217,7 @@ pub(super) fn step(player: &mut Player, who: &str, from: Pos, to: Pos, name: &st
             0 => log_info!(LOG, "{name}: the engine's ground leads no nearer {to:?} than the map's way"),
             n => log_info!(LOG, "{name}: the map has no way on: the engine's ground leads {n} cells on towards {to:?}"),
         }
-        player.travel.flood = Some(Flood { target: to, path, at: Instant::now() });
+        player.travel.flood = Some(Flood { target: to, path, at: Instant::now(), orders: (0, from) });
     }
     let Some(flood) = player.travel.flood.clone() else { return Ok(false) };
     // The walker's place on the way: its cell nearest it; the hop ahead is the farthest of the next few along a line the engine
@@ -230,6 +237,19 @@ pub(super) fn step(player: &mut Player, who: &str, from: Pos, to: Pos, name: &st
         }
     }
     let at = ahead.unwrap_or(flood.path[i + 1]);
+    // (A walker the orders do not move: the way is no way, and not asked for again for a while.)
+    if let Some(f) = player.travel.flood.as_mut() {
+        if flat_distance(f.orders.1, from) >= STALLED_WITHIN {
+            f.orders = (0, from);
+        }
+        f.orders.0 += 1;
+        if f.orders.0 > STALL_ORDERS {
+            log_info!(LOG, "{name}: {} orders left the walker where it stood: the engine's ground is no way", f.orders.0);
+            f.path.clear();
+            f.at = Instant::now();
+            return Ok(false);
+        }
+    }
     player.travel.say(format!("{name}: walking on the engine's ground towards {to:?}"));
     if !walk_to(player, who, at, "bg3bot_walk")? {
         return Ok(false);
