@@ -15,6 +15,9 @@ use crate::play::story::{party, travel};
 use crate::play::Player;
 use crate::{log_debug, log_info};
 
+/// Where the game refused every jump asked of it, run after run (a rail or a wall the map takes for a gap): the level
+/// and a spot, kept clear of jumps from the start. (In the shadow-cursed lands a line of them held a run for 38 tries.)
+const REFUSING: [(&str, Pos); 1] = [("SCL_Main_A", [32.5, -0.5, -739.0])];
 /// The status of one whom no fall hurts (given in the Shadowfell, whose floating rocks are jumped down).
 pub(super) const FEATHER_FALL: &str = "FEATHER_FALL";
 /// A jump this far down is a long way: made one at a time, nobody linked to another.
@@ -105,10 +108,17 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
 const DROP_SHORT: f64 = 10.0;
 /// How far a jump must go down to be a drop (one the walker cannot climb back up: no walk is planned that way).
 const DROP: f64 = 1.0;
+/// How far short of its target a way may end and still go through a passage that sets its user down elsewhere.
+const PASSAGE_SHORT: f64 = 40.0;
+/// How far a passage sets its user down for it to lead elsewhere (a ladder or a climb comes out where it goes in).
+const ELSEWHERE: f64 = 25.0;
 
 /// A way that does not reach its target, cut short of its first drop down: where the way ends well short of the target it only
 /// gets nearer to it, and a drop made for that is one nothing leads back up from (the party once jumped 3.6 m down into a
-/// walled yard at Waukeen's Rest and stood there, no walk leading on, until a waypoint took it away).
+/// walled yard at Waukeen's Rest and stood there, no walk leading on, until a waypoint took it away). Likewise a way that
+/// ends far short is cut before a passage to another part of the level: the parts lie side by side on the level's ground,
+/// so "nearer" there means nothing (a way 1,364 m long, to end 199 m from the crypt, led down a village well into
+/// another cave).
 pub(super) fn without_drops(route: Route, from: Pos, to: Pos) -> Route {
     if route.short <= DROP_SHORT {
         return route;
@@ -118,7 +128,9 @@ pub(super) fn without_drops(route: Route, from: Pos, to: Pos) -> Route {
     };
     let mut before = from;
     for (i, leg) in route.legs.iter().enumerate() {
-        if matches!(leg, Leg::Jump(p) if before[1] - p[1] > DROP) {
+        let drop = matches!(leg, Leg::Jump(p) if before[1] - p[1] > DROP);
+        let passage = route.short > PASSAGE_SHORT && matches!(leg, Leg::Use(_, p) if flat_distance(before, *p) > ELSEWHERE);
+        if drop || passage {
             let legs: Vec<Leg> = route.legs[..i].to_vec();
             let last = legs.last().map_or(from, end);
             return Route { short: super::apart(last, to), legs };
@@ -273,7 +285,8 @@ impl Chart {
 
     /// The spots no jump starts or lands about now.
     pub(super) fn no_jumps(&self) -> Vec<Pos> {
-        self.missed_jumps.iter().filter(|(_, when, times)| when.elapsed() < NO_JUMP_AGE[(*times).min(NO_JUMP_AGE.len()) - 1]).map(|(spot, _, _)| *spot).collect()
+        let known = REFUSING.iter().filter(|(level, _)| *level == self.fixtures.level).map(|(_, at)| *at);
+        self.missed_jumps.iter().filter(|(_, when, times)| when.elapsed() < NO_JUMP_AGE[(*times).min(NO_JUMP_AGE.len()) - 1]).map(|(spot, _, _)| *spot).chain(known).collect()
     }
 }
 
@@ -293,6 +306,10 @@ mod tests {
         assert_eq!(without_drops(reaches.clone(), from, to), reaches, "a way that gets there is taken as it is");
         let up = vec![Leg::Walk([5.0, 36.0, 0.0]), Leg::Jump([6.5, 40.4, 0.0])];
         assert_eq!(without_drops(Route { legs: up.clone(), short: 22.0 }, [0.0, 36.0, 0.0], to).legs, up, "a jump up is no drop");
+        let well = vec![Leg::Walk([5.0, 40.0, 0.0]), Leg::Use("well".into(), [400.0, 0.0, 200.0]), Leg::Walk([402.0, 0.0, 200.0])];
+        let far = without_drops(Route { legs: well.clone(), short: 199.0 }, from, to);
+        assert_eq!(far.legs, vec![Leg::Walk([5.0, 40.0, 0.0])], "no passage elsewhere for a way that ends far short");
+        assert_eq!(without_drops(Route { legs: well.clone(), short: 20.0 }, from, to).legs, well, "but one that all but gets there takes it");
     }
 
     #[test]

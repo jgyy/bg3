@@ -724,6 +724,13 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     if player.state.resting {
         return Ok(Some(Step::Waited("the party rests".into())));
     }
+    // (Whoever wants a word in camp comes before all else there: the day used to be ended on them as the party arrived.)
+    if player.state.in_camp(host) && !player.state.in_dialog() && !player.state.in_combat() {
+        if let Some(step) = crate::play::talkers::camp(player, host)? {
+            player.story.upkeep.day_ended = None;
+            return Ok(Some(step));
+        }
+    }
     if !player.state.in_dialog() {
         if let Some(step) = night(player, host)? {
             return Ok(Some(step));
@@ -869,6 +876,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         if click(player, screen, "GoToCampItem")? {
             log_info!(LOG, "the party rested: leaving camp");
             player.story.upkeep.left_camp = Some(Instant::now());
+            player.story.talkers.left_camp();
             return Ok(Some(Step::Acted("left camp".into())));
         }
     }

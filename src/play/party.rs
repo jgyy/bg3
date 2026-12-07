@@ -134,6 +134,24 @@ fn muster(player: &mut Player, host: &str) -> Result<(), BridgeError> {
     Ok(())
 }
 
+/// Asks in one request what every step asks about the party one thing at a time (who is in it, who is dead, where each
+/// stands): each question of its own waits for the story's next tick, and a step spent half a second on them.
+pub(crate) fn foresee(player: &Player) -> Result<(), BridgeError> {
+    let Some(host) = player.story.host.clone() else { return Ok(()) };
+    let mut asks: Vec<(&str, Vec<Value>)> = Vec::new();
+    for c in player.story.companions() {
+        asks.push(("IsPartyMember", vec![json!(c), json!(0), Value::Null]));
+        asks.push(("IsDead", vec![json!(c), Value::Null]));
+        asks.push(("GetPosition", vec![json!(c), Value::Null, Value::Null, Value::Null]));
+    }
+    for query in ["IsDead", "IsInCombat", "IsControlled", "GetRegion", "GetLevel"] {
+        asks.push((query, vec![json!(host), Value::Null]));
+    }
+    asks.push(("GetPosition", vec![json!(host), Value::Null, Value::Null, Value::Null]));
+    asks.push(("GetItemByTemplateInInventory", vec![json!(super::story::loot::lock::KIT), json!(host), Value::Null]));
+    player.bridge.ask_ahead(&asks)
+}
+
 /// The party: the host and the living companions in it.
 pub fn party(player: &mut Player) -> Result<Vec<String>, BridgeError> {
     if let Some((asked, list)) = &player.story.party {

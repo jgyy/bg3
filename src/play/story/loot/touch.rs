@@ -1,15 +1,38 @@
 //! Where everything is touched: the prologue's ship, which nothing leads back to once it has crashed. Every thing of the story on
 //! it is used once (pods, chairs, tablets, jars, signs, levers, chests, strange loot), and whatever can be carried is picked up. Left
 //! alone is only what hurts or ends the prologue: the helm (using it crashes the ship), the brine pool and the explosive devices,
-//! the acid maw, and what is no thing to a hand (helpers, points and effects).
+//! the acid maw, the mind-drain machine's levers that kill its captives or turn them on the party and the one that makes a mind
+//! flayer of a captive (the "Free" one is the walkthrough's), and what is no thing to a hand (helpers, points and effects).
 
 /// The level where everything is touched.
 const SHIP: &str = "TUT_Avernus_C";
 /// What the names of its things that are used begin with (or hold).
 const TOUCHED: [&str; 7] = ["s_tut_", "loot_", "s_chest", "s_backpack", "s_low_mindflayerchest", "puz_mf_nautiloid_mind_draining", "wpn_"];
 /// What is left alone whatever it begins with.
-const NOT_TOUCHED: [&str; 17] =
-    ["helm", "brinepool", "explosive", "contraption", "acidmaw", "transformpod", "helper", "point", "blocker", "speaker", "firerain", "dragon", "cine_", "stalkbulb", "tentacle", "rubble", "trigger"];
+const NOT_TOUCHED: [&str; 21] = [
+    "helm",
+    "brinepool",
+    "explosive",
+    "contraption",
+    "acidmaw",
+    "transformpod",
+    "transformchamber_lever_001",
+    "transformchamber_lever_002",
+    "transformchamber_lever_005",
+    // (Shadowheart's pod's console is the walkthrough's: poked in passing, a roll lost on it would lock it for good.)
+    "podlock",
+    "helper",
+    "point",
+    "blocker",
+    "speaker",
+    "firerain",
+    "dragon",
+    "cine_",
+    "stalkbulb",
+    "tentacle",
+    "rubble",
+    "trigger",
+];
 
 /// Whether everything on `level` is touched.
 pub(crate) fn everything_on(level: &str) -> bool {
@@ -31,7 +54,7 @@ mod tests {
         for yes in [
             "S_TUT_PlayerPod",
             "S_TUT_Lab_Book_002",
-            "S_TUT_TransformChamber_Lever_001",
+            "S_TUT_TransformChamber_Lever_003",
             "S_TUT_Lab_AdventurerBrainJar",
             "LOOT_MF_StrangeLoot_A_005",
             "S_Chest_Potions",
@@ -46,6 +69,10 @@ mod tests {
             "S_TUT_Start_Brinepool",
             "PUZ_MF_Explosive_Contraption_A",
             "S_TUT_Lab_AcidMaw",
+            "S_TUT_TransformChamber_Lever_001",
+            "S_TUT_TransformChamber_Lever_002",
+            "S_TUT_TransformChamber_Lever_005",
+            "S_TUT_TransformChamber_PodLock",
             "S_TUT_UpperDeck_FireRainHelper",
             "FUR_MF_Chair_A",
             "DEC_MF_Brain_Jar_C",

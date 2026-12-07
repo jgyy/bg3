@@ -205,7 +205,8 @@ impl Bridge {
     /// Looks at many characters at once (in batches): how `looker` sees them.
     pub fn survey(&self, looker: &str, names: &[String]) -> Result<Vec<Sighting>, BridgeError> {
         let mut out = Vec::new();
-        for chunk in names.chunks(40) {
+        // (Large chunks: a batch of hundreds costs one tick of the game, as one question does.)
+        for chunk in names.chunks(160) {
             let mut asks = Vec::new();
             for n in chunk {
                 asks.push(json!({ "query": "IsEnemy", "args": [looker, n, null] }));

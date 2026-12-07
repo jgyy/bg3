@@ -85,6 +85,8 @@ pub struct GameState {
     /// the newest answer to each roll the bot asked the story for (by the name it asked under): the event it came
     /// at, what it was rolled against, and whether it succeeded
     pub rolls: BTreeMap<String, (i64, String, bool)>,
+    /// when the game last told that a use of something tried once (the explorer's) was over
+    pub used_at: Option<std::time::Instant>,
 }
 
 impl GameState {
@@ -205,6 +207,7 @@ impl GameState {
                     self.long_rests += 1;
                 }
             }
+            "EntityEvent" if e.s(1) == "bg3bot_tinker" => self.used_at = Some(std::time::Instant::now()),
             "RollResult" if e.s(0).starts_with("bg3bot_") => {
                 self.rolls.insert(e.s(0).to_string(), (e.seq, e.s(2).to_string(), e.i(3) == 1));
             }

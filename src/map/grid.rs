@@ -18,6 +18,7 @@
 //! such a space.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
 
 use super::pak::{u16_at, u32_at, unlz4, unzlib};
 use super::zones::Zone;
@@ -58,23 +59,60 @@ const MAX_PATCH: usize = 1 << 20;
 /// A floor of a place of the grid: east and north in cells, and which of the place's floors (lowest first).
 pub type Node = (i32, i32, u8);
 
+/// A quick hash for the cells' small keys. The standard one, made to withstand keys chosen against it, was most of a
+/// search's time: a search looks up some millions of cells, and the party stood while it did.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CellHasher(u64);
+
+impl CellHasher {
+    /// Mixes one more number of a key in.
+    fn add(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+impl Hasher for CellHasher {
+    fn finish(&self) -> u64 {
+        self.0.rotate_left(26)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.add(u64::from(*b));
+        }
+    }
+
+    fn write_u8(&mut self, i: u8) {
+        self.add(u64::from(i));
+    }
+
+    fn write_i32(&mut self, i: i32) {
+        self.add(u64::from(i.cast_unsigned()));
+    }
+}
+
+/// A table by cell or place.
+pub type Cells<K, V> = HashMap<K, V, BuildHasherDefault<CellHasher>>;
+/// A set of places.
+pub type Places = HashSet<(i32, i32), BuildHasherDefault<CellHasher>>;
+
 /// The walkable ground of a level.
 #[derive(Debug, Clone, Default)]
 pub struct Grid {
     /// each place with ground: where its floors start in `heights`, and how many they are
-    places: HashMap<(i32, i32), (u32, u8)>,
+    places: Cells<(i32, i32), (u32, u8)>,
     /// the floors' heights, place after place, lowest first
     heights: Vec<f32>,
     /// each place with cells that are no ground (walls, lips, furniture): the heights of those cells
-    solid: HashMap<(i32, i32), Vec<f32>>,
+    solid: Cells<(i32, i32), Vec<f32>>,
     /// each place with cells under something low that a jump clears: the heights of those cells
-    hurdles: HashMap<(i32, i32), Vec<f32>>,
+    hurdles: Cells<(i32, i32), Vec<f32>>,
     /// the level's deadly spaces
     zones: Vec<Zone>,
     /// the places right beside ground that a deadly space took out of the grid
-    edges: HashSet<(i32, i32)>,
+    edges: Places,
     /// the places with ground the game's own walking shuns (once the deadly spaces are known: those by one only)
-    shunned: HashSet<(i32, i32)>,
+    shunned: Places,
 }
 
 /// The place of the grid a position is in.
@@ -90,9 +128,9 @@ impl Grid {
         let patches = u32_at(bytes, at) as usize;
         at += 4;
         let mut cells: Vec<(i32, i32, f32)> = Vec::new();
-        let mut solid: HashMap<(i32, i32), Vec<f32>> = HashMap::new();
-        let mut hurdles: HashMap<(i32, i32), Vec<f32>> = HashMap::new();
-        let mut shunned: HashSet<(i32, i32)> = HashSet::new();
+        let mut solid: Cells<(i32, i32), Vec<f32>> = Cells::default();
+        let mut hurdles: Cells<(i32, i32), Vec<f32>> = Cells::default();
+        let mut shunned: Places = Places::default();
         for _ in 0..patches {
             let head = bytes.get(at..at + 106).ok_or("the file ends inside a patch")?;
             let (wide, deep) = (u32_at(head, 4) as usize, u32_at(head, 8) as usize);

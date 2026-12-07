@@ -25,6 +25,12 @@ const MIN_GAP: f64 = 1.5;
 const MAX_GAP: f64 = 12.0;
 /// How far apart in height the two ends of a gap are at most, in metres.
 const MAX_RISE: f64 = 1.5;
+/// How much a crossing rises at most for each metre it spans, beside a step of [`LEVEL`]: what is walked over (a
+/// bridge, a plank, a log) lies nearly level. A ledge 1.3 m down and 1.5 m across passed for one in the druids' woods,
+/// the game naming ground all along it, and no walk ordered over it ever moved the party.
+const MAX_SLOPE: f64 = 0.35;
+/// The rise that is a step, whatever the width.
+const LEVEL: f64 = 0.25;
 /// How many cells wide the squares are that the cells at a piece's rim are sorted into.
 const SQUARE: i32 = 16;
 /// How many gaps a level has at most (the narrowest first).
@@ -34,7 +40,7 @@ const SAMPLE: f64 = 0.5;
 /// How far from the sample the spot the game names may be, in metres (a bridge's deck is where the line runs).
 const ACCEPT: f64 = 0.45;
 /// How many questions are asked of the game in one go.
-const ASKS: usize = 200;
+const ASKS: usize = 1000;
 
 /// Which gap of a pair of pieces: their roots and the 16 m square of the rim it lies in.
 type Spot = (usize, usize, i32, i32);
@@ -105,7 +111,8 @@ pub(super) fn gaps(grid: &Grid) -> Vec<Link> {
             }
         }
     }
-    let mut found: Vec<Span> = best.into_values().collect();
+    // (Judged at its narrowest: a ledge steep there is a ledge, though farther cells of it make a gentler line.)
+    let mut found: Vec<Span> = best.into_values().filter(|(d, p, q)| (p[1] - q[1]).abs() <= LEVEL + MAX_SLOPE * d).collect();
     found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1[0].total_cmp(&b.1[0])).then(a.1[2].total_cmp(&b.1[2])));
     found.truncate(MOST);
     found.into_iter().map(|(_, low, high)| Link { item: String::new(), low, high, one_way: false }).collect()
@@ -180,6 +187,9 @@ mod tests {
         let mut steep = piece(0, 0, 12, 0.0);
         steep.extend(piece(24, 0, 12, 4.0));
         assert!(gaps(&Grid::of(steep)).is_empty(), "a bridge does not climb 4 m");
+        let mut ledge = piece(0, 0, 12, 0.0);
+        ledge.extend(piece(14, 0, 12, 1.3));
+        assert!(gaps(&Grid::of(ledge)).is_empty(), "a ledge 1.3 m up and 1.5 m across is no crossing to walk");
     }
 
     #[test]

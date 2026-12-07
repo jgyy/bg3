@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::{guarded, near_enough, travel, SAME_FLOOR, SAME_FLOORS};
-use crate::bridge::osi::flat_distance;
+use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
@@ -31,7 +31,7 @@ const PATIENCE: Duration = Duration::from_secs(15);
 /// How long a walk to a thing may get no nearer it before the thing is left.
 const NO_NEARER: Duration = Duration::from_secs(6);
 /// How many things are asked about in one go.
-const CHUNK: usize = 40;
+const CHUNK: usize = 200;
 /// What names of things say they are kept whatever they are worth.
 const KEPT: [&str; 6] = ["Key", "BOOK_", "Scroll", "SCR_", "Gold", "Rune"];
 /// What names of things say they are no thing to carry off: furniture, ornaments, a puzzle's pieces, barrels and
@@ -170,18 +170,39 @@ fn things(player: &mut Player) -> Result<Vec<Thing>, BridgeError> {
     Ok(found)
 }
 
-/// Picks up the nearest thing worth it close to the host (farther off when `afield`); the step, or None when there is
-/// none.
-pub(super) fn pick(player: &mut Player, host: &str, afield: bool, food_reach: f64) -> Result<Option<Step>, BridgeError> {
+/// How far off things are picked up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reach {
+    /// on the way somewhere the story wants the party
+    Passing,
+    /// out exploring or hunting
+    Afield,
+    /// all of the level's left, once it is explored
+    All,
+}
+
+/// Picks up the nearest thing worth it within `reach` of the host: at hand or by the way being walked, unless the party
+/// is free to go anywhere for it (`anywhere`: a hunt, the sweep after exploring); the step, or None when there is none.
+pub(super) fn pick(player: &mut Player, host: &str, reach: Reach, food_reach: f64, anywhere: bool) -> Result<Option<Step>, BridgeError> {
     let Some(here) = player.bridge.position(host)? else { return Ok(None) };
-    let (reach, floors) = if afield { (REACHES.1, SAME_FLOORS) } else { (REACHES.0, SAME_FLOOR) };
+    let (far, floors) = match reach {
+        Reach::Passing => (REACHES.0, SAME_FLOOR),
+        Reach::Afield => (REACHES.1, SAME_FLOORS),
+        Reach::All => (f64::MAX, f64::MAX),
+    };
     let all = things(player)?;
-    let state = &player.story.loot.loose;
+    let (state, round) = (&player.story.loot.loose, &player.story.loot.round);
+    let here_and_now = |n: &String| reach == Reach::All || !round.contains(n);
     let underway = state.going.as_ref().map(|(t, _)| t.clone()).filter(|t| !state.done.contains(t) && all.iter().any(|(n, _, _)| n == t));
     let by_distance = |a: &&Thing, b: &&Thing| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here));
     // (While the larder is not full, food is walked to from farther off than anything else (see `food::reach`): the nearest of it first.)
-    let food = all.iter().filter(|(n, at, supply)| *supply > 0 && !state.done.contains(n) && (at[1] - here[1]).abs() <= HUNGRY_FLOORS && flat_distance(*at, here) <= food_reach).min_by(by_distance);
-    let nearest = all.iter().filter(|(n, at, _)| !state.done.contains(n) && (at[1] - here[1]).abs() <= floors && flat_distance(*at, here) <= reach).min_by(by_distance);
+    let food = all
+        .iter()
+        .filter(|(n, at, supply)| *supply > 0 && !state.done.contains(n) && here_and_now(n) && (at[1] - here[1]).abs() <= HUNGRY_FLOORS && flat_distance(*at, here) <= food_reach)
+        .min_by(by_distance);
+    let on_the_way = |at: Pos| anywhere || flat_distance(at, here) <= super::AT_HAND || super::super::chart::passes_by(player, here, at, super::AT_HAND);
+    let nearest =
+        all.iter().filter(|(n, at, _)| !state.done.contains(n) && here_and_now(n) && (at[1] - here[1]).abs() <= floors && flat_distance(*at, here) <= far && on_the_way(*at)).min_by(by_distance);
     let Some(thing) = underway.or(food.or(nearest).map(|(n, _, _)| n.clone())) else { return Ok(None) };
     let food_wanted = food_reach > 0.0 && all.iter().any(|(n, _, supply)| *n == thing && *supply > 0);
     let done = |player: &mut Player, thing: String| {
@@ -194,8 +215,16 @@ pub(super) fn pick(player: &mut Player, host: &str, afield: bool, food_reach: f6
         return Ok(None);
     };
     let new = player.story.loot.loose.going.as_ref().is_none_or(|(t, _)| *t != thing);
-    if new && (guarded(player, host, &thing)? || (d > REACH && !near_enough(player, host, &thing, food_wanted)?)) {
+    if new && guarded(player, host, &thing)? {
         done(player, thing);
+        return Ok(None);
+    }
+    if new && d > REACH && !near_enough(player, host, &thing, food_wanted, reach != Reach::All)? {
+        if reach == Reach::All {
+            done(player, thing);
+        } else {
+            player.story.loot.round.insert(thing);
+        }
         return Ok(None);
     }
     // (Not through a closed door: the walk to it goes by the map, and the door is opened on the way.)

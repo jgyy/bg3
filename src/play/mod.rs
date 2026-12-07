@@ -624,6 +624,10 @@ impl Player {
         self.read_events()?;
         self.combat.rested(self.state.short_rests, self.state.long_rests);
         self.remember();
+        // (A story that is paused, loading or over answers nothing: whoever asks next finds that out for itself.)
+        if let Err(e) = party::foresee(self) {
+            log_debug!(LOG, "nothing asked ahead: {e}");
+        }
         self.check_fight()?;
         if self.state.credits {
             return Ok(Step::Finished);

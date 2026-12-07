@@ -2,6 +2,8 @@
 
 use std::time::{Duration, Instant};
 
+use serde_json::{json, Value};
+
 use super::{act2, Done, Objective, MAIN_LINE};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
@@ -26,22 +28,64 @@ const UNSET_HOLDS: Duration = Duration::from_secs(10);
 /// How long the objective a fight goes on for, once the one pursued is done, is taken to hold.
 const NEXT_HOLDS: Duration = Duration::from_secs(60);
 
-/// Whether the global story flag `flag` is set. A flag found set is kept as if its setting had been heard, one found
-/// not set is taken to be so for a moment: not asked about again at every step.
-fn flag_set(player: &mut Player, flag: &str) -> Result<bool, BridgeError> {
+/// Whether the story flag `flag` is set, for the world or on the host (what a talk or a find tells the one who had it:
+/// the squirrel's friendship is the host's). A flag found set is kept as if its setting had been heard, one found not
+/// set is taken to be so for a moment: not asked about again at every step.
+fn flag_set(player: &mut Player, host: &str, flag: &str) -> Result<bool, BridgeError> {
     if player.state.flags.contains(flag) {
         return Ok(true);
     }
     if player.state.unset.get(flag).is_some_and(|t| t.elapsed() < UNSET_HOLDS) {
         return Ok(false);
     }
-    let set = player.bridge.flag(flag, NULL_GUID)?;
+    let set = player.bridge.flag(flag, NULL_GUID)? || player.bridge.flag(flag, host)?;
     if set {
         player.state.flags.insert(flag.to_string());
     } else {
         player.state.unset.insert(flag.to_string(), Instant::now());
     }
     Ok(set)
+}
+
+/// The questions [`holds`] will put to the game for `done`, as it puts them (a flag already known is not asked about).
+fn asks(player: &Player, host: &str, done: &Done, out: &mut Vec<(&'static str, Vec<Value>)>) {
+    let about = |query: &'static str, obj: &str| (query, vec![json!(obj), Value::Null]);
+    match *done {
+        Done::Either(a, b) => {
+            asks(player, host, a, out);
+            asks(player, host, b, out);
+        }
+        Done::Flag(flag) | Done::Unset(flag) => {
+            let known = player.state.flags.contains(flag) || player.state.unset.get(flag).is_some_and(|t| t.elapsed() < UNSET_HOLDS);
+            if !known {
+                out.extend([NULL_GUID, host].map(|owner| ("GetFlag", vec![json!(flag), json!(owner), Value::Null])));
+            }
+        }
+        Done::InParty(c) => out.push(("IsPartyMember", vec![json!(c), json!(0), Value::Null])),
+        Done::Near(obj, _) | Done::Far(obj, _) => out.push(("GetDistanceTo", vec![json!(host), json!(obj), Value::Null])),
+        Done::Destroyed(obj) => out.push(about("IsDestroyed", obj)),
+        Done::Dead(who) => out.push(about("IsDead", who)),
+        Done::Opened(door) => out.push(about("IsOpened", door)),
+        Done::There(obj) | Done::Gone(obj) => out.push(about("IsOnStage", obj)),
+        Done::Level(_) => out.push(about("GetLevel", host)),
+        Done::On(flag, obj) => out.push(("GetFlag", vec![json!(flag), json!(obj), Value::Null])),
+        Done::Status(status, who) => out.push(("HasActiveStatus", vec![json!(who), json!(status), Value::Null])),
+        Done::Below(_) | Done::Above(_) => out.push(("GetPosition", vec![json!(host), Value::Null, Value::Null, Value::Null])),
+        Done::LeftLevel(_) | Done::GivenUp(_) | Done::Held(_) | Done::Lacks(_) => {}
+    }
+}
+
+/// Asks in one request what the level's objectives will be told done by: asked one by one at every step, each a tick of
+/// the game, they made each step a large part of a second, the party standing meanwhile.
+fn foresee(player: &Player, host: &str, level: &str) -> Result<(), BridgeError> {
+    let mut all = Vec::new();
+    for o in MAIN_LINE.iter().filter(|o| o.level == level && !player.story.given_up.contains_key(o.name)) {
+        asks(player, host, &o.done, &mut all);
+        if let Some(need) = o.needs {
+            asks(player, host, need, &mut all);
+        }
+    }
+    player.bridge.ask_ahead(&all)
 }
 
 /// Whether a done-test holds.
@@ -53,10 +97,10 @@ fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bo
         Done::Destroyed(obj) => player.bridge.is("IsDestroyed", obj)?,
         Done::Dead(who) => player.bridge.is("IsDead", who)?,
         Done::Either(a, b) => holds(player, host, level, a)? || holds(player, host, level, b)?,
-        Done::Flag(flag) => flag_set(player, flag)?,
+        Done::Flag(flag) => flag_set(player, host, flag)?,
         Done::Level(n) => player.bridge.level(host)?.is_some_and(|l| l >= n),
         Done::GivenUp(name) => player.story.given_up.contains_key(name),
-        Done::Unset(flag) => !flag_set(player, flag)?,
+        Done::Unset(flag) => !flag_set(player, host, flag)?,
         Done::Opened(door) => player.bridge.is("IsOpened", door)?,
         Done::Below(height) => player.bridge.position(host)?.is_some_and(|at| at[1] < height),
         Done::Above(height) => player.bridge.position(host)?.is_some_and(|at| at[1] > height),
@@ -100,6 +144,7 @@ fn way_back(player: &Player, level: &str, first: &Objective) -> Option<&'static 
 pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>, BridgeError> {
     let Some(host) = host(player)? else { return Ok(None) };
     let Some(level) = level(player, &host)? else { return Ok(None) };
+    foresee(player, &host, &level)?;
     for (i, o) in MAIN_LINE.iter().enumerate().filter(|(_, o)| o.level == level) {
         let past = o.passage && player.story.furthest.get(o.level).is_some_and(|&reached| reached > i);
         if !past && !player.story.given_up.contains_key(o.name) && !done(player, &host, &level, o)? {

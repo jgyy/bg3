@@ -56,6 +56,12 @@ const NEVER: &[&str] = &[
     "wait for me in camp",
     "wait for me in my camp",
     "no more use of you",
+    // (Trading is done by the bot's own trade, with the larder in mind; a talk that opens a trader's window brought the
+    // same answers back as it closed, and the bot picked it again for three minutes running.)
+    "your wares",
+    "let's trade",
+    "show me your goods",
+    "are you selling",
     "could do with a rest",
     "can stay at camp",
     "can step aside",
@@ -114,6 +120,31 @@ const NEVER: &[&str] = &[
 ];
 /// What the answers that set the party's own against each other say.
 const SPLITS: &[&str] = &["side with shadowheart", "side with lae'zel", "side with gale", "side with astarion", "side with wyll", "side with karlach", "'s defence"];
+/// Words of answers that pick a quarrel: none is given unless an objective wishes for it. (The first answer offered was
+/// taken before: "Keep threatening me. See what happens." to a goblin child and "I'd sooner spit in your face" to a drunk
+/// goblin, and the camp's goblins were fought.)
+const PROVOKING: &[&str] = &[
+    "spit",
+    "see what happens",
+    "demonstration",
+    "threatening me",
+    "kiss my",
+    "[intimidation]",
+    "shut up",
+    "shut your",
+    "out of my way",
+    "or else",
+    "you'll regret",
+    "make me",
+    "punch",
+    "kick",
+    "slap",
+    "fight me",
+    "i'll kill",
+    "bring it",
+    "piss off",
+    "go to hell",
+];
 /// Words of answers that start a fight: where one is offered, the conversation is a stand-off.
 const THREATS: &[&str] = &["attack", "kill", "draw your weapon", "strike first"];
 /// Answers that talk a stand-off down, best first.
@@ -193,6 +224,25 @@ fn priced(text: &str) -> bool {
     text.trim_end().strip_suffix(')').and_then(|t| t.rsplit_once('(')).is_some_and(|(_, price)| !price.is_empty() && price.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// How long the answers given to a set of answers offered are remembered.
+const SAME_MENU: Duration = Duration::from_secs(60);
+/// How many times a wished-for answer is given to the same answers offered before it too is left.
+const WISHED_AGAIN: usize = 3;
+
+/// The answers offered last (their texts), which of them were picked each time they came up, and when last.
+pub type Menu = (Vec<String>, Vec<usize>, Instant);
+
+/// The answer to give where the same answers have come up again and again: a conversation that comes back to where it
+/// was after an answer would be given that answer for ever. A way out where one is offered, else the first not yet
+/// picked; None where the pick may stand (not yet repeated, or wished for and not repeated too often).
+fn not_again(offered: &[Answer], picked: &[usize], pick: usize, wished: bool) -> Option<usize> {
+    let times = picked.iter().filter(|i| **i == pick).count();
+    if times == 0 || (wished && times < WISHED_AGAIN) || way_out(offered) == Some(pick) {
+        return None;
+    }
+    way_out(offered).or_else(|| (0..offered.len()).find(|i| !picked.contains(i) && !NEVER.iter().any(|n| offered[*i].text.to_lowercase().contains(n))))
+}
+
 /// Which answer to pick (an index into `offered`), given the walkthrough's wishes (texts to prefer, texts to avoid).
 pub fn choose(offered: &[Answer], prefer: &[&str], avoid: &[&str]) -> Option<usize> {
     if offered.is_empty() {
@@ -218,7 +268,9 @@ pub fn choose(offered: &[Answer], prefer: &[&str], avoid: &[&str]) -> Option<usi
             return Some(i);
         }
     }
-    lower.iter().position(|t| !avoided(t)).or_else(|| lower.iter().position(|t| !never(t))).or(Some(0))
+    // (A civil answer; else the way out; only with neither one that picks a quarrel.)
+    let provoking = |t: &String| PROVOKING.iter().any(|w| t.contains(w));
+    lower.iter().position(|t| !avoided(t) && !provoking(t)).or_else(|| way_out(offered)).or_else(|| lower.iter().position(|t| !avoided(t))).or_else(|| lower.iter().position(|t| !never(t))).or(Some(0))
 }
 
 /// A skill check's dice (the `ActiveRoll` widget): the die is clicked to roll it, then the result's Continue pressed.
@@ -306,6 +358,32 @@ fn turned_away(player: &mut Player) -> Result<(), BridgeError> {
 const CLICK_SCALES: [f64; 4] = [1.0, 2560.0 / 1920.0, 2560.0 / 1680.0, 2.0];
 /// How often the dice are clicked before the bot looks at who is selected.
 const ROLL_TRIES: u32 = 2;
+/// How long a conversation may show one line and no answers before it is taken to be stuck (one stood on an empty line
+/// for minutes, deaf to every key: a save was the way out).
+const STUCK_LINE: Duration = Duration::from_secs(45);
+/// How long a line may be out of sight and still be the same showing of it: the same words seen again after longer are
+/// another talk's (the squirrel's one line, talk after talk, passed for a frozen conversation and had a save loaded
+/// every other minute).
+const SAME_SHOWING: Duration = Duration::from_secs(3);
+
+/// A line a conversation shows without answers.
+#[derive(Debug, Clone)]
+pub struct Line {
+    /// its words
+    words: String,
+    /// since when it has been shown
+    since: Instant,
+    /// when it was last seen
+    seen: Instant,
+}
+
+/// How long `words` have been on show, `known` being the line seen last and `now` the time: what is to be remembered,
+/// and for how long.
+fn shown(known: Option<Line>, words: String, now: Instant) -> (Line, Duration) {
+    let since = known.filter(|k| k.words == words && now.duration_since(k.seen) <= SAME_SHOWING).map_or(now, |k| k.since);
+    (Line { words, since, seen: now }, now.duration_since(since))
+}
+
 /// How often a playing line is skipped (Space).
 const SKIP_EVERY: Duration = Duration::from_millis(600);
 
@@ -313,6 +391,21 @@ const SKIP_EVERY: Duration = Duration::from_millis(600);
 pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     let offered = answers(screen);
     if offered.is_empty() {
+        let line = screen.widget("Dialogue").and_then(|w| w.named("TextBodyContainer")).and_then(|n| n.first_text()).unwrap_or_default().to_string();
+        let (kept, lasted) = shown(player.story.line.take(), line, Instant::now());
+        if lasted >= STUCK_LINE && !player.reload {
+            log_info!(LOG, "the conversation has shown the same line for {} s and takes no key: loading the last save", lasted.as_secs());
+            // (What stood on the screen is told: an answer the bot does not know the look of reads as none.)
+            if let Some(w) = screen.widget("Dialogue") {
+                let buttons: Vec<String> = w.walk().into_iter().filter(|n| n.is_button()).map(|n| format!("{}{:?}", n.name, n.texts())).collect();
+                log_info!(LOG, "the frozen conversation showed {:?}; its buttons: {buttons:?}", w.texts());
+            }
+            player.story.talkers.never_again();
+            player.story.give_up_the_talk();
+            player.reload = true;
+            return Ok(Step::Acted("a stuck conversation is taken back".into()));
+        }
+        player.story.line = Some(kept);
         let skippable = screen.widget("Dialogue").is_some_and(|w| w.named("SkipDialoguePrompt").is_some());
         if skippable && player.story.last_skip.is_none_or(|t| t.elapsed() >= SKIP_EVERY) {
             player.story.last_skip = Some(Instant::now());
@@ -321,6 +414,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         }
         return Ok(Step::Waited("a dialog line is playing".into()));
     }
+    player.story.line = None;
     if offered.iter().all(|a| SPLITS.iter().any(|w| a.text.to_lowercase().contains(w))) {
         // Every answer left sets the party's own against each other (a roll failed): none is given. The last save
         // is loaded and the moment played again, as a player takes it back.
@@ -346,11 +440,18 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // An answer the walkthrough wishes for comes first, even in an idle chat (a companion left in camp asked along).
     let wished = choose(&offered, &prefer, &avoid).filter(|&i| prefer.iter().any(|p| offered[i].text.to_lowercase().contains(&p.to_lowercase())));
     let pick = wished.or_else(|| if chatting || !player.story.in_talks() { way_out(&offered) } else { None });
-    let Some(i) = pick.or_else(|| choose(&offered, &prefer, &avoid)) else { return Ok(Step::Waited("no answer to pick".into())) };
-    let pick = &offered[i];
-    if player.story.last_answer.as_ref().is_some_and(|(id, t)| *id == pick.id && t.elapsed() < Duration::from_secs(2)) {
+    let Some(mut i) = pick.or_else(|| choose(&offered, &prefer, &avoid)) else { return Ok(Step::Waited("no answer to pick".into())) };
+    if player.story.last_answer.as_ref().is_some_and(|(id, t)| *id == offered[i].id && t.elapsed() < Duration::from_secs(2)) {
         return Ok(Step::Waited("the answer is being taken".into()));
     }
+    let texts: Vec<String> = offered.iter().map(|a| a.text.clone()).collect();
+    let mut picked = player.story.menu.take().filter(|(menu, _, at)| *menu == texts && at.elapsed() < SAME_MENU).map_or_else(Vec::new, |(_, picked, _)| picked);
+    if let Some(other) = not_again(&offered, &picked, i, wished == Some(i)) {
+        i = other;
+    }
+    picked.push(i);
+    player.story.menu = Some((texts, picked, Instant::now()));
+    let pick = &offered[i];
     log_info!(LOG, "answering: {:?} (of {:?})", pick.text, offered.iter().map(|a| a.text.as_str()).collect::<Vec<_>>());
     if way_out(&offered) == Some(i) {
         turned_away(player)?;
@@ -364,6 +465,19 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_same_words_in_another_talk_are_not_one_frozen_line() {
+        let start = Instant::now();
+        let at = |secs: u64| start + Duration::from_secs(secs);
+        let (line, lasted) = shown(None, "Chitter".into(), at(0));
+        assert_eq!(lasted, Duration::ZERO);
+        let (line, lasted) = shown(Some(line), "Chitter".into(), at(2));
+        assert_eq!(lasted, Duration::from_secs(2), "still on show");
+        let (line, lasted) = shown(Some(line), "Chitter".into(), at(12));
+        assert_eq!(lasted, Duration::ZERO, "gone for ten seconds: another talk");
+        assert_eq!(shown(Some(line), "Squeak".into(), at(13)).1, Duration::ZERO);
+    }
 
     /// Answers with these texts.
     fn offered(texts: &[&str]) -> Vec<Answer> {
@@ -380,10 +494,32 @@ mod tests {
     }
 
     #[test]
+    fn no_quarrel_is_picked_unless_it_is_wished_for() {
+        let kid = offered(&["1. Keep threatening me. See what happens.", "2. Sorry - I don't want any trouble.", "3. Who's the child here?"]);
+        assert_eq!(choose(&kid, &[], &[]), Some(1));
+        let drunk = offered(&["1. I'd sooner spit in your face.", "2. [BARBARIAN] [INTIMIDATION] NO. KISS MY FOOT.", "3. Attack the goblin.", "4. Leave."]);
+        assert_eq!(choose(&drunk, &[], &[]), Some(3), "nothing civil: the way out");
+        assert_eq!(choose(&drunk, &["intimidation"], &[]), Some(1), "but a quarrel wished for is had");
+    }
+
+    #[test]
     fn the_freed_brain_is_taken_along_and_not_turned_away() {
         let asks = offered(&["1. All right, let's go.", "2. What's at the helm?", "3. I helped you once, but that's all I can do.", "4. I'll go - but not with you.", "5. Attack the brain."]);
         let brain = crate::play::story::walkthrough::MAIN_LINE.iter().find(|o| o.name == "free the brain in the laboratory").expect("the objective");
         assert_eq!(choose(&asks, brain.prefer, brain.avoid), Some(0));
+    }
+
+    #[test]
+    fn the_pod_console_is_worked_to_the_end_and_not_left() {
+        let pod = crate::play::story::walkthrough::MAIN_LINE.iter().find(|o| o.name == "free Shadowheart from her pod").expect("the objective");
+        let lit = offered(&["1. Place your hand on the console.", "2. [ARCANA] Take a closer look at the powered-up console.", "3. Leave."]);
+        assert_eq!(choose(&lit, pod.prefer, pod.avoid), Some(0), "the rune in, a hand is laid on the console");
+        let stirring = offered(&["1. Will the pod to open.", "2. Ignore the sensation."]);
+        assert_eq!(choose(&stirring, pod.prefer, pod.avoid), Some(0));
+        let her = crate::play::story::walkthrough::MAIN_LINE.iter().find(|o| o.name == "ask Shadowheart along on the ship").expect("the objective");
+        let out = offered(&["1. We are finished. Be on your way, elf.", "2. Come with me, then.", "3. First you beg for help, then cast suspicion on me?"]);
+        assert_eq!(choose(&out, her.prefer, her.avoid), Some(1), "she is asked along");
+        assert_eq!(choose(&offered(&["1. No, you're on your own.", "2. All right then, let's get going."]), her.prefer, her.avoid), Some(1));
     }
 
     #[test]
@@ -396,6 +532,19 @@ mod tests {
             "3. Sorry, but no. This is too intense for my liking.",
         ]);
         assert_eq!(choose(&earlier, &[], &[]), Some(2));
+    }
+
+    #[test]
+    fn a_menu_that_comes_back_is_not_answered_the_same_again() {
+        let smith = offered(&["1. Let me see your wares.", "2. That forge is holding on by a thread. Are you a smith?", "3. Leave."]);
+        assert_ne!(choose(&smith, &[], &[]), Some(0), "no trade is opened from a talk");
+        assert_eq!(not_again(&smith, &[1], 1, false), Some(2), "picked before: the way out");
+        assert_eq!(not_again(&smith, &[], 1, false), None, "not yet picked: it stands");
+        assert_eq!(not_again(&smith, &[2], 2, false), None, "leaving may be done again");
+        assert_eq!(not_again(&smith, &[1], 1, true), None, "a wished answer is given again");
+        assert_eq!(not_again(&smith, &[1, 1, 1], 1, true), Some(2), "but not for ever");
+        let stuck = offered(&["1. Tell me more.", "2. Tell me about the others."]);
+        assert_eq!(not_again(&stuck, &[0], 0, false), Some(1), "no way out: the next not yet picked");
     }
 
     #[test]

@@ -11,6 +11,8 @@ use crate::bridge::osi::same;
 pub enum Goal {
     /// use an item: a device, a door, a level's exit (the character walks to it first)
     Use(&'static str),
+    /// use an item once: a lever the story answers to only the first time, done with as soon as it was used
+    UseOnce(&'static str),
     /// talk to a character (walk up, then ask them to talk as a click on them does)
     Talk(&'static str),
     /// get within some metres of an object
@@ -280,7 +282,7 @@ pub(crate) fn needed(item: &str) -> bool {
     MAIN_LINE.iter().any(|o| {
         looked_for(&o.done, item)
             || match o.goal {
-                Goal::Take(t) | Goal::Use(t) => same(t, item),
+                Goal::Take(t) | Goal::Use(t) | Goal::UseOnce(t) => same(t, item),
                 Goal::Socket(_, things, _) => things.iter().any(|t| same(t, item)),
                 _ => false,
             }
@@ -311,7 +313,7 @@ mod tests {
     fn every_objective_names_a_guid() {
         for o in MAIN_LINE {
             let target = match o.goal {
-                Goal::Use(t) | Goal::Talk(t) | Goal::Reach(t, _) | Goal::Attack(t) | Goal::Take(t) | Goal::TryEach(t) | Goal::Ride(t, _) | Goal::Socket(t, ..) => t,
+                Goal::Use(t) | Goal::UseOnce(t) | Goal::Talk(t) | Goal::Reach(t, _) | Goal::Attack(t) | Goal::Take(t) | Goal::TryEach(t) | Goal::Ride(t, _) | Goal::Socket(t, ..) => t,
                 Goal::UseEach(items) => {
                     assert!(!items.is_empty() && items.iter().all(|t| t.len() > 36 && t.as_bytes()[t.len() - 37] == b'_'), "{}", o.name);
                     continue;

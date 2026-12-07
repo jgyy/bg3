@@ -32,8 +32,9 @@ const STEP: f64 = 1.1;
 const MOST_ASKS: usize = 9000;
 /// The longest one flood runs.
 const MOST_TIME: Duration = Duration::from_secs(25);
-/// How many cells a round of the flood looks at (their neighbours are asked of the engine in one request).
-const ROUND: usize = 24;
+/// How many cells a round of the flood looks at (their neighbours are asked of the engine in one request: one of 768
+/// spots takes no longer than one of 96, a tick of the story's, and by 96 a flood stood the party for ten seconds).
+const ROUND: usize = 192;
 /// How much nearer the target than its start the flood's best cell must be to be walked to, in metres.
 const GAIN: f64 = 8.0;
 /// How long a flood's way is held for its target (one that found none the same).

@@ -29,7 +29,7 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
                 player.bridge.talk(c, who)?;
             }
         }
-        Goal::Use(item) => {
+        Goal::Use(item) | Goal::UseOnce(item) => {
             // What the party carries is used out of the pack of whoever has it (a bell rung, a potion drunk).
             let holder = player.bridge.query("GetInventoryOwner", &[serde_json::json!(item), serde_json::Value::Null])?.and_then(|a| a.get(1).and_then(serde_json::Value::as_str).map(str::to_string));
             if let Some(holder) = holder.filter(|h| !h.is_empty() && !h.starts_with("NULL_")) {
@@ -40,6 +40,7 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
                     log_info!(LOG, "{}: {holder} uses {item} out of its pack", o.name);
                     player.bridge.use_item(&holder, item, "bg3bot_use")?;
                     player.story.last_order = Some(Instant::now());
+                    used(player, o);
                     return Ok(Step::Acted(o.name.to_string()));
                 }
             }
@@ -57,6 +58,7 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
                     player.asked = Some(Instant::now());
                 }
                 player.bridge.use_item(who, item, "bg3bot_use")?;
+                used(player, o);
             }
         }
         Goal::Talk(npc) => {
@@ -86,11 +88,29 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
                 }
             }
             if travel::walk_up(player, who, npc, TALK_NEAR, TALK_RANGE, o.name)? {
+                // (Asked a moment ago: the conversation is given time to begin.)
+                if player.story.asked_to_talk.is_some_and(|t| t.elapsed() < TALK_BEGINS) {
+                    return Ok(Step::Waited(format!("{}: asked to talk", o.name)));
+                }
+                // (An optional talk that does not bring the objective about is not asked for ever: a squirrel only one who
+                // speaks with animals befriends was talked to for eight minutes.)
+                if o.optional && player.story.talks.0 == o.name && player.story.talks.1 >= TALK_TRIES {
+                    log_info!(LOG, "{}: talked to {TALK_TRIES} times and nothing came of it: given up", o.name);
+                    player.story.give_up(o.name);
+                    return Ok(Step::Acted(format!("gave up on {}", o.name)));
+                }
                 log_info!(LOG, "{}: talking to {npc}", o.name);
+                let times = if player.story.talks.0 == o.name { player.story.talks.1 + 1 } else { 1 };
+                player.story.talks = (o.name, times);
+                player.story.asked_to_talk = Some(Instant::now());
                 player.bridge.talk(npc, who)?;
             }
         }
-        Goal::Reach(obj, _) => {
+        Goal::Reach(obj, near) => {
+            // (Already by them: waited with them (one led out of a burning house), not ordered to walk where one stands.)
+            if player.bridge.distance(who, obj)?.is_some_and(|d| d <= near) {
+                return Ok(Step::Waited(format!("{}: by them", o.name)));
+            }
             travel::hop(player, who, obj, o.name)?;
         }
         Goal::UseEach(items) => {
@@ -104,6 +124,12 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
             let Some(&item) = items.get(used) else {
                 // All used and the objective not done (a wrong start, a use that did not take): once more from the first.
                 if since.elapsed() > SEQUENCE_AGAIN {
+                    // (A side puzzle started from where somebody left it is not solved by the same turns again.)
+                    if o.optional {
+                        log_info!(LOG, "{}: all used and nothing came of it: given up", o.name);
+                        player.story.give_up(o.name);
+                        return Ok(Step::Acted(format!("gave up on {}", o.name)));
+                    }
                     log_info!(LOG, "{}: all used and nothing came of it: once more from the first", o.name);
                     player.story.sequence = Some((o.name, 0, Instant::now() - SEQUENCE_STEP));
                 }
@@ -252,6 +278,26 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
     }
     Ok(Step::Acted(o.name.to_string()))
 }
+
+/// The objective's item was used: one used only once ([`Goal::UseOnce`]) is done with, whatever came of it.
+fn used(player: &mut Player, o: &Objective) {
+    let times = if player.story.uses.0 == o.name { player.story.uses.1 + 1 } else { 1 };
+    player.story.uses = (o.name, times);
+    if matches!(o.goal, Goal::UseOnce(_)) {
+        log_info!(LOG, "{}: used, and the story answers to it only once: done with", o.name);
+        player.story.give_up(o.name);
+    } else if o.optional && times >= USE_TRIES {
+        log_info!(LOG, "{}: used {times} times and nothing came of it: given up", o.name);
+        player.story.give_up(o.name);
+    }
+}
+
+/// How many uses of an optional objective's item, with the objective not done after them, are all it is given.
+const USE_TRIES: u32 = 4;
+/// How many talks an optional objective is given to come about.
+const TALK_TRIES: u32 = 4;
+/// How long a conversation asked for is given to begin before it is asked for again.
+const TALK_BEGINS: Duration = Duration::from_secs(4);
 
 /// Casts the next of the objective's wards on those it wants kept alive, before the talk that brings the fight on:
 /// each spell once on each, by a party member who knows it and has what it costs (written down as in a fight: the

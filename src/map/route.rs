@@ -10,9 +10,9 @@
 //! the way keeps to the middle of the ground beside one, and no jump goes through one.
 
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::BinaryHeap;
 
-use super::grid::{Grid, Node, CELL, STEP};
+use super::grid::{Cells, Grid, Node, CELL, STEP};
 use crate::bridge::osi::Pos;
 
 /// How far from a target its ground may be (a device on a wall, a character on a perch).
@@ -233,13 +233,13 @@ pub fn route_for(grid: &Grid, from: Pos, to: Pos, links: &[Link], avoid: Avoid, 
 
 /// How far the walk is from `from` to every cell it reaches (links and jumps with it), for a walker that jumps `leap`
 /// metres at most.
-pub fn costs(grid: &Grid, from: Pos, links: &[Link], shut: &[Pos], no_jump: &[Pos], leap: f64) -> Option<HashMap<Node, f32>> {
+pub fn costs(grid: &Grid, from: Pos, links: &[Link], shut: &[Pos], no_jump: &[Pos], leap: f64) -> Option<Cells<Node, f32>> {
     let (reached, ..) = search(grid, from, None, links, Avoid { shut, no_jump, danger: &[] }, leap)?;
     Some(reached.into_iter().map(|(node, (cost, ..))| (node, cost)).collect())
 }
 
 /// What each cell reached cost, where it was reached from, and by which link (if by one).
-type Reached = HashMap<Node, (f32, Node, Option<usize>)>;
+type Reached = Cells<Node, (f32, Node, Option<usize>)>;
 
 /// The search of the walks from `from`: towards `to` (and no farther than it takes to get there), or, with none,
 /// all of them. What was reached, where it started, and the cell nearest `to` with how near it is.
@@ -255,7 +255,7 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid,
     // (A walker that stands within a spot's keep-off already is kept no nearer to it than it stands: it has to get
     // away from there.)
     // (Kept by place: a way past many such spots asks of every cell it looks at whether it is one to keep off.)
-    let mut off: HashMap<(i32, i32), Vec<(Pos, f64)>> = HashMap::new();
+    let mut off: Cells<(i32, i32), Vec<(Pos, f64)>> = Cells::default();
     for s in shut {
         let berth = KEEP_OFF.min(distance(*s, grid.position(start)) - 0.25);
         if berth <= 0.0 {
@@ -277,7 +277,8 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid,
     let goal = to.and_then(|to| grid.nearest(to, GOAL_REACH).filter(|g| (grid.position(*g)[1] - to[1]).abs() <= FLOOR_SPAN));
     let joins: Vec<(Node, Node, usize)> = links.iter().enumerate().filter_map(|(i, l)| ends(grid, l).map(|(a, b)| (a, b, i))).collect();
     // What each cell reached cost, where it was reached from, and by which link (if by one).
-    let mut reached: HashMap<Node, (f32, Node, Option<usize>)> = HashMap::from([(start, (0.0, start, None))]);
+    let mut reached = Reached::default();
+    reached.insert(start, (0.0, start, None));
     let mut open = BinaryHeap::from([Open { estimate: toward(grid.position(start)) as f32, node: start }]);
     let near = |p: Pos| to.map_or(0.0, |to| nearness(p, to));
     let mut best = (start, toward(grid.position(start)));
@@ -309,8 +310,13 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid,
                 continue; // no cutting a wall's corner
             }
             let rise = (grid.position(n)[1] as f32 - height).abs();
-            let walls = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter(|(e, d)| grid.floor_near(n.0 + e, n.1 + d, height, STEP).is_none()).count();
             let length = if de != 0 && dn != 0 { std::f32::consts::SQRT_2 } else { 1.0 } * CELL as f32;
+            // (Reached as cheaply already as this step could be at best: its walls and edges are not looked up, which
+            // only add to it.)
+            if reached.get(&n).is_some_and(|&(old, ..)| old <= cost + length + 0.3 * rise) {
+                continue;
+            }
+            let walls = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter(|(e, d)| grid.floor_near(n.0 + e, n.1 + d, height, STEP).is_none()).count();
             let edge = if grid.edgy(n.0, n.1) { EDGE_COST } else { 0.0 };
             next.push((n, length + 0.3 * rise + if walls > 0 { WALL_COST } else { 0.0 } + edge + wary(grid.position(n)), None));
         }

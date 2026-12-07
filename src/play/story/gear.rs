@@ -423,6 +423,21 @@ pub fn panel(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result<
     Ok(Some(Step::Waited("the party's panel is closing".into())))
 }
 
+impl Gear {
+    /// Whether the weapons or what else is worn were seen to since `since`.
+    pub(crate) fn seen_to_since(&self, since: Instant) -> bool {
+        [self.armed, self.worn].iter().any(|at| at.is_some_and(|at| at >= since))
+    }
+}
+
+/// Asks in one request what every slot of every member holds, which the passes over the gear ask one slot at a time
+/// (each a wait for the story's tick: forty of them stood the party for two seconds).
+fn foresee_slots(player: &Player, members: &[String]) -> Result<(), BridgeError> {
+    let slots = [HANDS.0, HANDS.1, HANDS.2, BODY].into_iter().chain(WORN.iter().flat_map(|(_, names)| names.iter().copied()));
+    let asks: Vec<(&str, Vec<Value>)> = slots.flat_map(|slot| members.iter().map(move |m| ("GetEquippedItem", vec![json!(m), json!(slot), Value::Null]))).collect();
+    player.bridge.ask_ahead(&asks)
+}
+
 /// Sees to the party's weapons: each member, for the hand it strikes with and for the one it shoots with, takes the
 /// best weapon the host carries spare that it is proficient with, when that is better than what it holds (or it
 /// holds none: a fighter disarmed fights with its fists); what it held goes back to the host's pack. The step, or
@@ -468,6 +483,7 @@ pub fn arms(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         None => false,
     };
     let mut changed = 0;
+    foresee_slots(player, &members)?;
     for member in members {
         for ranged in [false, true] {
             // (The host's striking hand is the torch's while it walks the dark: see `light`.)
@@ -553,7 +569,9 @@ pub fn wear(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     spare.sort_by_key(|(_, worth, _)| std::cmp::Reverse(*worth));
     let weapons = player.story.gear.weapons.clone().unwrap_or_default();
     let mut put_on = 0;
-    for member in super::party(player)? {
+    let members = super::party(player)?;
+    foresee_slots(player, &members)?;
+    for member in members {
         // The places the member has nothing in: each of what is worn, and the shield arm of one who casts from
         // the back with a weapon for one hand (a striker keeps both hands on its weapon: what it does with them
         // ends a fight sooner than a shield lengthens it).

@@ -21,9 +21,11 @@ use super::travel::{Walk, HOP};
 mod bridges;
 mod doors;
 mod jumps;
+mod ladders;
 mod measure;
 mod passages;
 mod watch;
+
 use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
@@ -35,11 +37,12 @@ use crate::map::LevelMap;
 use crate::play::Player;
 use crate::{log_debug, log_info, log_warning};
 pub(crate) use doors::{barred, closed_door, doors_along, opening};
-use doors::{closed, in_height, slid_from, try_door};
+use doors::{closed, farthest_clear, in_height, slid_from, try_door};
 pub(crate) use jumps::jumping;
 pub(crate) use jumps::leap;
 use jumps::{in_the_air, jump, FEATHER_FALL, LONG_FALL};
-pub use measure::{comes_back, deadly_at, short_of, walk_length, walks_to};
+use ladders::{other_end, CLIMBS, GATES};
+pub use measure::{comes_back, deadly_at, passes_by, short_of, walk_length, walks_from, walks_to, way_there, Walks};
 use passages::{passages, usable};
 use watch::lit;
 pub use watch::{watchers, Watcher};
@@ -47,10 +50,6 @@ pub use watch::{watchers, Watcher};
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.chart");
 
-/// How far from a ladder the floor it leads to is looked for.
-const LADDER_REACH: f64 = 3.0;
-/// How much higher or lower than a ladder's own end its other end is at least.
-const LADDER_RISE: f64 = 1.5;
 /// How near the way a closed door must be to be in it.
 const DOOR_ON_WAY: f64 = 2.5;
 /// How close the host walks to a door before opening it.
@@ -259,57 +258,6 @@ fn end(leg: &Leg) -> Pos {
     }
 }
 
-/// The floor a ladder standing at `at` leads to: the nearest one above within reach, else the nearest one below.
-fn other_end(grid: &Grid, at: Pos) -> Option<Pos> {
-    let (east, north) = crate::map::grid::place_of(at[0], at[2]);
-    let span = (LADDER_REACH / crate::map::grid::CELL).ceil() as i32;
-    let mut above: Option<Pos> = None;
-    let mut below: Option<Pos> = None;
-    for de in -span..=span {
-        for dn in -span..=span {
-            for k in 0..grid.floors(east + de, north + dn).len() {
-                let p = grid.position((east + de, north + dn, k as u8));
-                if flat_distance(p, at) > LADDER_REACH {
-                    continue;
-                }
-                let rise = p[1] - at[1];
-                // (The lowest floor above, the highest below; of those the nearest.)
-                let better = |old: &Option<Pos>, up: bool| {
-                    old.is_none_or(|o| {
-                        let closer_height = if up { p[1] < o[1] - 0.5 } else { p[1] > o[1] + 0.5 };
-                        closer_height || ((p[1] - o[1]).abs() <= 0.5 && flat_distance(p, at) < flat_distance(o, at))
-                    })
-                };
-                if rise > LADDER_RISE && better(&above, true) {
-                    above = Some(p);
-                } else if rise < -LADDER_RISE && better(&below, false) {
-                    below = Some(p);
-                }
-            }
-        }
-    }
-    above.or(below)
-}
-
-/// The climbs no file of the game lists among a level's objects (a rock face, the rubble of a fallen floor: scenery
-/// a character climbs as the game's own path-finding takes it): the level, the foot and the head of each, both
-/// places the game was seen to walk a character between.
-const CLIMBS: [(&str, Pos, Pos); 2] = [
-    // (The Gauntlet of Shar: from the hall of the trials down the broken floor to a ledge, and from that ledge
-    // down into the chamber of the rats under it.)
-    ("SCL_Main_A", [-721.2, -38.3, -749.1], [-732.8, -20.7, -752.3]),
-    ("SCL_Main_A", [-716.5, -48.1, -731.5], [-714.1, -38.3, -741.9]),
-];
-
-/// The gates and doors whose ground the level's grid leaves out (they stand on it, shut, in the game's files): the
-/// level, the gate, and the two spots either side of it between which a character walks while it stands open.
-const GATES: [(&str, &str, Pos, Pos); 2] = [
-    // (The Emerald Grove's, opened by its keepers once the goblin raid is driven off.)
-    ("WLD_Main_A", "S_DEN_Gate_567055bf-ffeb-4236-8a61-e53877397fde", [208.75, 24.6, 435.75], [208.25, 24.7, 439.25]),
-    // (The jammed door upstairs in the burning inn at Waukeen's Rest, on the way to the counsellor.)
-    ("WLD_Main_A", "S_PLA_TavernInvestigation_DesireDoor2_e6b2f9ca-a59b-4842-8c1b-1b6499b884f7", [-57.75, 42.85, 618.25], [-55.25, 42.85, 618.25]),
-];
-
 /// Takes `who` over a link of the way: up or down a ladder by using it, over a climb without one by walking on to
 /// its other end (the game's own path between the two takes the climb), through a gate by walking on likewise,
 /// while it stands open (through a shut one the engine has no path, and would put the walker there at once), and
@@ -339,6 +287,9 @@ pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name
             }
         }
         return take(player, who, ladder, far);
+    }
+    if let Some(waiting) = passages::unlock(player, who, ladder, name)? {
+        return Ok(waiting);
     }
     if ladder.is_empty() {
         // (A climb or a gap crossed on the game's own path: an order the engine does not carry out (no path over it after all) was
@@ -415,7 +366,7 @@ fn fixtures(player: &Player, map: &LevelMap, level: &str) -> Result<Fixtures, Br
     let mut out = Fixtures { level: level.to_string(), ..Fixtures::default() };
     for (i, id) in ladders.iter().enumerate() {
         let Some(at) = position(i).filter(|_| is_ladder(i)) else { continue };
-        match other_end(&map.grid, at) {
+        match other_end(&map.grid, at, id) {
             Some(far) => out.links.push(Link { item: id.clone(), low: at, high: far, one_way: false }),
             None => log_warning!(LOG, "the ladder {id} at {at:?} leads to no floor the map knows"),
         }
@@ -562,7 +513,7 @@ fn kept_off(player: &Player, grid: &Grid) -> Vec<Pos> {
             None => off.push(*at),
         }
     }
-    off.extend(chart.fixtures.traps.iter().copied());
+    off.extend(chart.fixtures.traps.iter().copied().chain(player.story.loot.traps.spots()));
     off.extend(player.travel.walls.iter().flat_map(|stretch| barrier::along(*stretch)));
     off.extend(player.story.turned.iter().filter(|(_, at)| at.elapsed() < measure::TURNED_AGE).flat_map(|(spot, _)| measure::around(*spot)));
     off
@@ -598,12 +549,6 @@ fn way_to(player: &mut Player, who: &str, map: &LevelMap, from: Pos, to: Pos, of
     })
 }
 
-/// The farthest spot of `walk` (cells of a way, in order) that `here` has a straight line of ground to, else the
-/// first.
-fn farthest_clear(grid: &Grid, here: crate::map::grid::Node, walk: &[Pos]) -> Option<Pos> {
-    walk.iter().rev().find(|p| grid.nearest(**p, 1.0).is_some_and(|n| grid.clear(here, n))).or(walk.first()).copied()
-}
-
 /// Orders `who` (a party member left behind) the next stretch of the map's way to `to`: a walk of a hop at most, a
 /// jump, a ladder (the doors on the way are the host's to open). None when the level has no map or `who` stands off
 /// it; Some(false) when the map shows no way on.
@@ -625,7 +570,7 @@ pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, Bri
         Some(Leg::Jump(landing)) => jump(player, &map.grid, who, *landing).map(|at| Some(at.is_some())),
         Some(Leg::Walk(_)) => {
             let walk: Vec<Pos> = found.legs.iter().take_while(|l| matches!(l, Leg::Walk(_))).map(end).take_while(|p| flat_distance(*p, from) <= HOP).collect();
-            let spot = farthest_clear(&map.grid, here, &walk);
+            let spot = farthest_clear(player, &map.grid, (from, here), &walk);
             log_debug!(LOG, "{who} is led from [{:.1}, {:.1}] to {:?} (a way of {} cells, ending {:.1} m short)", from[0], from[2], spot.map(|p| [p[0], p[2]]), found.legs.len(), found.short);
             let used_up = found.legs.last().is_none_or(|l| flat_distance(end(l), from) <= WAY_USED_UP);
             if found.short > LED_SHORT && used_up && !map.grid.perilous(from) {
@@ -869,7 +814,7 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
         }
     }
     // The farthest cell of the walk the host can walk straight to.
-    let Some(spot) = farthest_clear(&map.grid, here, &walk[..limit.max(1)]) else {
+    let Some(spot) = farthest_clear(player, &map.grid, (from, here), &walk[..limit.max(1)]) else {
         log_debug!(LOG, "{name}: no spot of the walk can be walked to straight from [{:.2}, {:.2}, {:.2}]", from[0], from[1], from[2]);
         return Ok(Some(false));
     };
@@ -910,6 +855,10 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
         player.travel.chart.keep_off(spot);
         return Ok(Some(false));
     }
+    // (A second go at the same walk from the same place is a short step along the way: the engine finds no path to a far
+    // cell at times, though it walks to a near one, and from there on.)
+    let near_step = (times == 2).then(|| walk.iter().find(|p| flat_distance(**p, from) >= LEAST_ORDER).copied()).flatten();
+    let spot = near_step.unwrap_or(spot);
     player.travel.say(format!("{name}: walking towards {target} by the map ({:.0} m to go)", flat_distance(from, to)));
     log_debug!(LOG, "{name}: from [{:.2}, {:.2}, {:.2}] to [{:.2}, {:.2}, {:.2}]", from[0], from[1], from[2], spot[0], spot[1], spot[2]);
     player.travel.chart.ordered_to(spot);
@@ -924,23 +873,6 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_ladder_leads_to_the_next_floor_up_or_else_down() {
-        // A hold at 2 m, a deck at 12 m over it, and a mast top at 30 m.
-        let mut cells: Vec<(i32, i32, f32)> = Vec::new();
-        for i in 0..8 {
-            for j in 0..8 {
-                cells.extend([(i, j, 2.0), (i, j, 12.0), (i, j, 30.0)]);
-            }
-        }
-        let grid = Grid::of(cells);
-        let up = other_end(&grid, [2.25, 2.1, 2.25]).unwrap();
-        assert_eq!(up, [2.25, 12.0, 2.25], "from the hold: the deck, right above, not the mast top");
-        let top = other_end(&grid, [2.25, 30.2, 2.25]).unwrap();
-        assert_eq!(top[1], 12.0, "from the top: the floor below");
-        assert_eq!(other_end(&Grid::of(vec![(0, 0, 5.0)]), [0.25, 5.0, 0.25]), None, "one floor: no ladder's end");
-    }
 
     #[test]
     fn the_cells_a_walker_stands_on_are_done_with_so_the_door_after_them_is_next() {

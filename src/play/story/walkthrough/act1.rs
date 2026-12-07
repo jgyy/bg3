@@ -120,6 +120,8 @@ const POD_RUNE: &str = "S_TUT_TransformChamber_PodKey_19df3203-a4fb-4513-be14-fe
 const DRAIN_FREE_LEVER: &str = "S_TUT_TransformChamber_Lever_003_72b5d40e-6c60-48fe-99ad-5170d0f19fdd";
 /// Set once the mind-drain machine is destroyed (any of its three levers does it).
 const DRAIN_MACHINE_GONE: &str = "TUT_TransformChamber_State_MindDrainingMachineDestroyed_d6df60d9-46ef-4925-a06b-a6f71840a988";
+/// Set once Shadowheart's pod has opened (she then waits to be spoken to).
+const SHADOWHEART_OUT: &str = "TUT_TransformChamber_State_ShadowheartFreed_c5b714f1-b88c-4268-9736-47bcdc538b4f";
 /// The console beside Shadowheart's pod.
 const POD_CONSOLE: &str = "S_TUT_TransformChamber_PodLock_adf5f444-02e5-4502-b0f0-2d02c614b33f";
 
@@ -203,10 +205,10 @@ const MELI: &str = "S_DEN_RobberKid_94e865e9-790d-4633-a378-8fb50832b5e9";
 const BARTH: &str = "S_DEN_RobbedAdventurer_534bceaf-678c-40a0-8ca9-e1134f95ba0d";
 /// The locket Meli took from Barth.
 const LOCKET: &str = "S_DEN_AdventurerLocket_dbfd4598-a941-4169-927c-9e823aad81c5";
-/// The beam that pins Benryn in the burning inn, him, the trigger he is led to, and the flag of the inn's end.
+/// Benryn, pinned under a beam in the burning inn.
 const BENRYN: &str = "S_PLA_StuckHalfElf_5fcc3167-5a0c-41e7-b44c-d629d34370cb";
-/// Where Benryn is safe.
-const BENRYN_SAFE: &str = "S_PLA_StuckHalfElf_FreedTrigger_37541d1f-d461-4411-8704-af2e767908f5";
+/// Set once the beam is off Benryn (they then make their own way out).
+const BENRYN_FREED: &str = "PLA_StuckHalfElf_State_Freed_b45d2b7b-a865-4612-8138-e19c7ae17044";
 /// The button of the side chamber in the Dank Crypt (the secret door and the skeletons), and the flag it sets.
 const JERGAL_BUTTON: &str = "S_CHA_FL0_ButtonToSecretDoor_51cdb6e6-e998-46ad-af8c-e6a531654137";
 /// Set once the secret room is open and Jergal lies in his sarcophagus.
@@ -231,6 +233,17 @@ const VOLO_CAGE: &str = "S_GOB_VoloBallad_CageDoor_e370ae71-e10a-4a6c-9635-94783
 const VOLO_GIVEN: &str = "GOB_VoloBallad_State_GuardGaveVoloToPlayers_e1041faa-5c24-bb66-92e9-4826f46d7e90";
 /// Set once Volo is out of his cage.
 const VOLO_ESCAPED: &str = "GOB_VoloBallad_State_VoloEscaped_13ae819f-b0b7-434d-9ebb-cee412b1a407";
+/// The moon disks of the defiled temple's puzzle (Act1_GOB_TempleAccess.txt): two rows of two.
+const MOON_DISKS: [&str; 4] = [
+    "S_GOB_TempleAccess_Disk11_a8bd8016-7cc5-4a5a-92de-15613aebc266",
+    "S_GOB_TempleAccess_Disk12_75ae740b-0cf0-411f-b49d-9d339711493c",
+    "S_GOB_TempleAccess_Disk21_242d119d-cb79-45d4-a394-b190f488fa22",
+    "S_GOB_TempleAccess_Disk22_fca07efd-bd0c-4936-9e9d-2df2532864f7",
+];
+/// The shortest turning of them that opens the door, from how they stand untouched (worked out from the script's rules).
+const MOON_TURNS: &[&str] = &[MOON_DISKS[0], MOON_DISKS[0], MOON_DISKS[1], MOON_DISKS[2], MOON_DISKS[3], MOON_DISKS[3], MOON_DISKS[1]];
+/// Set once the disks stand right and the door opens: the way down to the Underdark.
+const MOONS_SET: &str = "GOB_TempleAccess_Event_PuzzleSolved_e48a7760-a5b2-4f2e-9e9c-52645d772bd3";
 /// Whether the snake had the child.
 const ARABELLA_DIED: &str = "DEN_ShadowDruid_State_KidDied_5b5de896-e733-47ae-81df-85a4b25ebfd1";
 /// The helm's weak devils (a blow each, and their experience).
@@ -261,16 +274,38 @@ pub(super) const LINE: &[Objective] = &[
     },
     Objective { optional: true, stays: true, ..plain("take the pod's rune", "TUT_Avernus_C", Goal::Take(POD_RUNE), Done::Either(&Done::Held(POD_RUNE), &Done::InParty(SHADOWHEART))) },
     // (Done as either, not InParty alone: that would ask her to come along from inside the pod.)
+    // (The rune in, the console wants a hand laid on it, and then the will to open the pod, a roll: a console that refused once
+    // refuses for good, so that roll is taken back.)
     Objective {
         optional: true,
         stays: true,
-        prefer: &["key", "rune", "insert", "activate", "release", "free"],
+        prefer: &["key", "rune", "insert", "activate", "release", "free", "hand on the console", "pod to open"],
         avoid: &["leave", "ignore", "nothing"],
-        ..plain("free Shadowheart from her pod", "TUT_Avernus_C", Goal::Use(POD_CONSOLE), Done::Either(&Done::InParty(SHADOWHEART), &Done::Dead(SHADOWHEART)))
+        undo: &["TUT_TransformChamber_State_LockDeniedAccess_f074ca40-bc90-454c-8d4e-dc870b9daa9e"],
+        ..plain(
+            "free Shadowheart from her pod",
+            "TUT_Avernus_C",
+            Goal::Use(POD_CONSOLE),
+            Done::Either(&Done::Flag(SHADOWHEART_OUT), &Done::Either(&Done::InParty(SHADOWHEART), &Done::Dead(SHADOWHEART))),
+        )
     },
-    // The mind-drain machine's captives are let out first (its "Free" lever): every one of its levers destroys the machine, so
-    // whatever is pulled after it, as everything on the ship is, harms nobody.
-    Objective { optional: true, stays: true, ..plain("free the captives of the mind-drain machine", "TUT_Avernus_C", Goal::Use(DRAIN_FREE_LEVER), Done::Flag(DRAIN_MACHINE_GONE)) },
+    // Out of it she waits to be spoken to; a talk that does not ask her along sends her off alone.
+    Objective {
+        optional: true,
+        stays: true,
+        prefer: &["come with", "come on", "get going", "lead on", "lead the way", "because you asked"],
+        avoid: &["on your own", "we are finished", "changed my mind"],
+        ..plain(
+            "ask Shadowheart along on the ship",
+            "TUT_Avernus_C",
+            Goal::Talk(SHADOWHEART),
+            Done::Either(&Done::Unset(SHADOWHEART_OUT), &Done::Either(&Done::InParty(SHADOWHEART), &Done::Dead(SHADOWHEART))),
+        )
+    },
+    // The mind-drain machine's captives are let out first (its "Free" lever). The story answers the lever only the first time and
+    // sets no flag for it, so it is pulled once; the machine's other levers, which would still kill the captives or turn them on
+    // the party, are among what the ship's touching leaves alone.
+    Objective { optional: true, stays: true, once: true, ..plain("free the captives of the mind-drain machine", "TUT_Avernus_C", Goal::UseOnce(DRAIN_FREE_LEVER), Done::Flag(DRAIN_MACHINE_GONE)) },
     // The whole ship is walked before the helm: nothing leads back to it once it has crashed (the crash site, the beach,
     // is the wilderness's, and explored with it).
     plain("explore the Nautiloid", "TUT_Avernus_C", Goal::Explore, Done::GivenUp("explore the Nautiloid")),
@@ -359,7 +394,8 @@ pub(super) const LINE: &[Objective] = &[
         avoid: &["attack", "punch", "kill", "kick", "hit", "stab"],
         ..plain("wake the bear in the Sacred Pool's elevator", "WLD_Main_A", Goal::Talk(ELEVATOR_BEAR), Done::Flag(ELEVATOR_BEAR_MOVED))
     },
-    Objective { optional: true, ..plain("move the rock by the zen bear", "WLD_Main_A", Goal::Use(BEAR_ROCK), Done::Flag(BEAR_REWARD_SHOWN)) },
+    // (Moved or broken, it shows what it hides; a use does neither. It is nobody's, with next to no life.)
+    Objective { optional: true, ..plain("break the rock by the zen bear", "WLD_Main_A", Goal::Attack(BEAR_ROCK), Done::Flag(BEAR_REWARD_SHOWN)) },
     // The locket (Barth's, taken by the kid Meli): asked back of her by a kind word, then handed to him (he leaves once the
     // grove's state moves on). Neither threat is taken: Barth turns hostile if told it is had and kept.
     Objective {
@@ -420,7 +456,9 @@ pub(super) const LINE: &[Objective] = &[
         stays: true,
         prefer: &["follow me", "come on", "lift", "pull", "help", "free"],
         avoid: &["leave him", "abandon", "kill", "ignore"],
-        ..plain("free Benryn from the beam in the burning inn", "WLD_Main_A", Goal::Talk(BENRYN), Done::Either(&Done::Near(BENRYN_SAFE, 6.0), &INN_OVER))
+        // (Done once the beam is off. By where the host stood near the spot Benryn runs to, it came and went with each step
+        // of the walk after the counsellor, and the party turned back and forth between the two.)
+        ..plain("free Benryn from the beam in the burning inn", "WLD_Main_A", Goal::Talk(BENRYN), Done::Either(&Done::Flag(BENRYN_FREED), &INN_OVER))
     },
     // (The counsellor is out once past the entrance; the host stays by them till then.)
     Objective { optional: true, alone: true, stays: true, ..plain("see the counsellor out of the burning inn", "WLD_Main_A", Goal::Reach(FLORRICK, 5.0), INN_OVER) },
@@ -493,6 +531,8 @@ pub(super) const LINE: &[Objective] = &[
         avoid: &["attack the bear", "throw a rock at the bear", "aim for his eye", "leave the bear"],
         ..plain("free the druid Halsin", "WLD_Main_A", Goal::Talk(HALSIN), Done::Either(&Done::Flag(HALSIN_LEAVES), &Done::Flag(HALSIN_BACK)))
     },
+    // (Before the temple is left: the door behind the moon disks leads down to the Underdark, a land of its own to explore.)
+    Objective { optional: true, ..plain("open the way under the goblins' temple", "WLD_Main_A", Goal::UseEach(MOON_TURNS), Done::Flag(MOONS_SET)) },
     Objective { passage: true, ..plain("leave the goblins' temple", "WLD_Main_A", Goal::Use(TEMPLE_DOORS.1), Done::Far(TEMPLE_DOORS.1, TEMPLE_WIDE)) },
     // The goblin hunt's reward from Zevlor (Act1_DEN_TieflingRefugees.txt): the camp night that celebrates it plays on a long rest
     // before the tieflings leave, which the bot's rests bring on.

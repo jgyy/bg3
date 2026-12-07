@@ -435,7 +435,7 @@ impl Supervisor {
             let took = began.elapsed();
             if took >= SLOW_STEP {
                 let tally = self.player.bridge.take_tally();
-                let asked: Vec<String> = tally.iter().take(8).map(|(what, n)| format!("{what} x{n}")).collect();
+                let asked: Vec<String> = tally.iter().take(24).map(|(what, n)| format!("{what} x{n}")).collect();
                 log_debug!(LOG, "a step of {} ms: {} questions ({})", took.as_millis(), tally.iter().map(|(_, n)| n).sum::<u32>(), asked.join(", "));
             }
             self.set_speed();

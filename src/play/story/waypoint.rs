@@ -88,6 +88,8 @@ pub struct Waypoints {
     stage: Stage,
     /// the target the waypoints were tried for
     target: String,
+    /// a target no waypoint near it leads to, and when that was found
+    fruitless: Option<(String, Instant)>,
     /// waypoints tried for it
     tried: Vec<String>,
     /// when a travel was last started for it
@@ -110,6 +112,8 @@ pub struct Waypoints {
     pub(crate) places: BTreeMap<String, Pos>,
     /// the waypoints a travel was wanted to that the map did not show (not found yet: no travel to them is to be had)
     missing: BTreeSet<String>,
+    /// the walks searched from each waypoint (by level and name), and when
+    walks: BTreeMap<String, (Instant, super::chart::Walks)>,
 }
 
 /// The waypoints no travel is made to before the ground about them is the party's to walk: the waypoint's name, the level, and the
@@ -136,16 +140,21 @@ pub fn start_towards(player: &mut Player, host: &str, target: &str) -> Result<bo
         w.target = target.to_string();
         w.tried.clear();
     }
-    if w.tried.len() >= STUCK_TRIES {
+    if w.tried.len() >= STUCK_TRIES || w.fruitless.as_ref().is_some_and(|(of, at)| of == target && at.elapsed() < FORGET) {
         return Ok(false);
     }
     let tried = w.tried.clone();
-    for (name, at) in player.story.waypoints.places.clone() {
-        if !tried.contains(&name) && !kept_from(player, &name) && super::chart::short_of(player, host, at, to)?.is_some_and(|short| short <= NEAR_ENOUGH) && travel(player, &name) {
+    // (Each waypoint asked searches the map, over a second where no walk leads: the nearest few only, and a target none of
+    // them leads to is not asked about again for a while.)
+    let mut places: Vec<(String, Pos)> = player.story.waypoints.places.clone().into_iter().filter(|(name, _)| !tried.contains(name) && !kept_from(player, name)).collect();
+    places.sort_by(|a, b| flat_distance(a.1, to).total_cmp(&flat_distance(b.1, to)));
+    for (name, at) in places.into_iter().take(ASKED) {
+        if super::chart::short_of(player, host, at, to)?.is_some_and(|short| short <= NEAR_ENOUGH) && travel(player, &name) {
             player.story.waypoints.started = Some(Instant::now());
             return Ok(true);
         }
     }
+    player.story.waypoints.fruitless = Some((target.to_string(), Instant::now()));
     Ok(false)
 }
 
@@ -175,15 +184,24 @@ pub enum Reach {
     Nowhere,
 }
 
+/// How long the walks searched from a waypoint hold (doors opened since change them).
+const WALKS_HOLD: Duration = Duration::from_secs(600);
+
 /// Of the waypoints found, the one from which a walk to one of `spots` is the shortest, with the spot's index and the
-/// walk (asked of the level's map, from each).
+/// walk (asked of the level's map, from each: searched once, and held a while, since each search takes a second or two).
 pub fn shortest_from(player: &mut Player, host: &str, spots: &[Pos]) -> Result<Option<(String, usize, f64)>, BridgeError> {
     let mut best: Option<(String, usize, f64)> = None;
+    let level = player.state.level.clone().unwrap_or_default();
     for (name, at) in player.story.waypoints.places.clone() {
         if kept_from(player, &name) {
             continue;
         }
-        let Some(walks) = super::chart::walks_to(player, host, at, spots)? else { continue };
+        let key = format!("{level}/{name}");
+        if player.story.waypoints.walks.get(&key).is_none_or(|(since, _)| since.elapsed() >= WALKS_HOLD) {
+            let Some(walks) = super::chart::walks_from(player, host, at)? else { continue };
+            player.story.waypoints.walks.insert(key.clone(), (Instant::now(), walks));
+        }
+        let Some(walks) = player.story.waypoints.walks.get(&key).map(|(_, walks)| walks.to(spots)) else { continue };
         for (i, walk) in walks.iter().enumerate() {
             if let Some(walk) = walk.filter(|walk| best.as_ref().is_none_or(|(_, _, b)| walk < b)) {
                 best = Some((name.clone(), i, walk));
@@ -223,6 +241,11 @@ pub fn reach(player: &mut Player, host: &str, target: &str, side: bool) -> Resul
 }
 
 impl Waypoints {
+    /// Forgets the walks searched from the waypoints: they are searched afresh when next asked for.
+    pub(crate) fn forget_walks(&mut self) {
+        self.walks.clear();
+    }
+
     /// Whether the map showed no waypoint named `place` when a travel to it was wanted (the party has not found it yet).
     pub fn missing(&self, place: &str) -> bool {
         self.missing.contains(place)
@@ -234,6 +257,8 @@ impl Waypoints {
         self.tried.clear();
         self.refused = None;
         self.nowhere = None;
+        // (A save has its doors as they were: searched afresh.)
+        self.walks.clear();
     }
 }
 

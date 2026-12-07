@@ -217,6 +217,9 @@ impl Turn {
     }
 }
 
+/// How many rounds without a strike of the party make a fight a stalemate.
+const STALEMATE: i64 = 3;
+
 /// What the bot knows of the fights.
 #[derive(Debug, Clone, Default)]
 pub struct Combat {
@@ -244,6 +247,8 @@ pub struct Combat {
     pub summoned: BTreeSet<String>,
     /// the enemies struck at in this fight (if the party falls, they are too strong for it)
     pub foes: BTreeSet<String>,
+    /// the round of the fight in which the party last struck at an enemy (see [`Combat::stalemate`])
+    struck: i64,
     /// who was found around the fight, and when (looked for afresh after a moment: each look costs the game's story a
     /// pass or two, and every member's every decision asks)
     around: Option<(Instant, Vec<String>)>,
@@ -296,6 +301,7 @@ impl Combat {
 
     /// A fight is over: what counts once a fight starts afresh.
     pub fn fight_over(&mut self) {
+        self.struck = 0;
         self.turn.clear();
         self.ending = None;
         self.summoned.clear();
@@ -311,6 +317,19 @@ impl Combat {
         self.disablers.clear();
         self.gathered = None;
         self.to_draw = None;
+    }
+
+    /// Whether the party has struck at nobody for [`STALEMATE`] rounds running, at `round`: enemies it cannot get to
+    /// as it stands (up on rocks, out of sight). Whoever strikes with a weapon then makes for them however long the way,
+    /// turn after turn, rather than pass its turns while they shoot down the casters: one such fight ran to its
+    /// eighteenth round, the party reviving one another under four goblins with a handful of hit points.
+    pub(crate) fn stalemate(&self, round: i64) -> bool {
+        round >= self.struck + STALEMATE
+    }
+
+    /// Notes that the party strikes at an enemy in `round`.
+    pub(crate) fn strikes(&mut self, round: i64) {
+        self.struck = round;
     }
 
     /// Brings the ledger up to date with the rests the events told of (`short` and `long` count them since the story

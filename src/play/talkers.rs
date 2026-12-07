@@ -30,10 +30,22 @@ pub const WISHES: &[&str] = &["i'll help", "i can help", "help you", "tell me mo
 const LOOK_EVERY: Duration = Duration::from_secs(4);
 /// How near the host somebody wanting to talk is walked up to, in metres.
 const NEAR: f64 = 90.0;
+/// How near somebody is spoken to whatever the way, and somebody with something to say ("!"), in metres.
+const AT_HAND: (f64, f64) = (8.0, 20.0);
+/// How near the way being walked somebody stands to be spoken to in passing, in metres.
+const IN_PASSING: f64 = 10.0;
+/// How much longer than the straight line the walk up to somebody may be to be made in passing: so many times it, and so
+/// many metres more.
+const ROUND: (f64, f64) = (1.5, 12.0);
 /// How long a walk up to somebody may take before they are left for later.
-const WALK_TIME: Duration = Duration::from_secs(45);
+const WALK_TIME: Duration = Duration::from_secs(25);
 /// How long after speaking to somebody (or failing to) they are left be.
 const AGAIN: Duration = Duration::from_secs(20 * 60);
+/// How long after a talk in camp somebody who still shows the "!" is heard again (they have another thing to say), and how
+/// many times in one stay (a "!" that no talk clears is not to hold the camp for ever).
+const CAMP_AGAIN: (Duration, u32) = (Duration::from_secs(20), 3);
+/// How long after the party comes to camp the map is given to show who wants a word, before anything else is done there.
+const CAMP_SETTLES: Duration = Duration::from_secs(3);
 /// How long after asking somebody to talk the conversation is given to begin and end before the wishes are dropped.
 const TALK_TIME: Duration = Duration::from_secs(20);
 /// How long a conversation asked for is given to begin before anything else is done.
@@ -85,13 +97,45 @@ pub struct Talkers {
     chatted_kept: BTreeSet<String>,
     /// who of the party was last given the tongue of animals (a spell cast, a potion drunk), and when
     tongue_given: Option<(String, Instant)>,
+    /// who was asked to talk last
+    last: Option<String>,
+    /// those whose conversation stuck, never to be asked again (kept through a load)
+    stuck: BTreeSet<String>,
+    /// those seen off the way, with where they stood: spoken to once the ground is explored (see [`remaining`])
+    later: BTreeMap<String, Pos>,
+    /// how many times each was gone to for the "!" in this stay in camp
+    heard: BTreeMap<String, u32>,
+    /// when the bot last asked somebody to talk (kept after the talk is over)
+    spoke: Option<Instant>,
+    /// since when this stay in camp has lasted
+    camped: Option<Instant>,
 }
 
 impl Talkers {
     /// Forgets what was under way (a game loaded: whoever was spoken to since the save wants to talk again).
     pub fn loaded(&mut self) {
-        let kept = std::mem::take(&mut self.chatted_kept);
-        *self = Talkers { chatted: kept.clone(), chatted_kept: kept, ..Talkers::default() };
+        let (kept, stuck) = (std::mem::take(&mut self.chatted_kept), std::mem::take(&mut self.stuck));
+        let chatted: BTreeSet<String> = kept.iter().chain(&stuck).cloned().collect();
+        *self = Talkers { chatted, chatted_kept: kept, stuck, ..Talkers::default() };
+    }
+
+    /// The conversation asked for last stuck: whoever it was with is not asked again.
+    pub(crate) fn never_again(&mut self) {
+        if let Some(who) = self.last.take() {
+            self.chatted.insert(who.clone());
+            self.stuck.insert(who);
+        }
+    }
+
+    /// Whether the bot has asked somebody to talk since `when`: a conversation of its own, not one that stopped it.
+    pub(crate) fn spoke_since(&self, when: Instant) -> bool {
+        self.spoke.is_some_and(|t| t > when)
+    }
+
+    /// The party leaves camp: the next stay hears everybody afresh.
+    pub(crate) fn left_camp(&mut self) {
+        self.heard.clear();
+        self.camped = None;
     }
 
     /// Notes who had been spoken to when the game was saved.
@@ -212,21 +256,51 @@ const HAGS: &str = "S_HAG_Hag";
 /// How far from somebody the map's way may end for them to be got to (a perch, a ledge: the talk reaches a few metres).
 const REACHED: f64 = 6.0;
 
-/// Whether a walk gets up to `who` (the map's way ends near them, or the level has no map): a talk is not walked towards
-/// across a ditch or a cliff, which held the party a while for each of the spiders about a goblin camp.
-fn reachable(player: &mut Player, host: &str, here: Pos, who: &str) -> Result<bool, BridgeError> {
-    let Some(at) = player.bridge.position(who)? else { return Ok(false) };
-    Ok(story::chart::short_of(player, host, here, at)?.is_none_or(|short| short <= REACHED))
+/// How the walk up to somebody goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Way {
+    /// about as far as it looks (or the level has no map)
+    Straight,
+    /// a long way round, to where they stand: up on a ledge 2 m off, 70 m by the ramp
+    Round(Pos),
+    /// no walk gets there
+    Never,
 }
 
-/// Whether the one who wants to talk may be spoken to: alive, not hostile, not spoken to of late.
-fn fair(player: &Player, host: &str, who: &str) -> Result<bool, BridgeError> {
+/// How a walk gets up to `who`: a talk is not walked towards across a ditch or a cliff, which held the party a while for
+/// each of the spiders about a goblin camp, nor a long way round in passing, which had it pacing up and down the ledges
+/// of an ambush.
+fn way_up(player: &mut Player, host: &str, here: Pos, who: &str) -> Result<Way, BridgeError> {
+    let Some(at) = player.bridge.position(who)? else { return Ok(Way::Never) };
+    Ok(story::chart::way_there(player, host, here, at)?.map_or(Way::Straight, |(short, long)| judge(short, long, flat_distance(here, at), at)))
+}
+
+/// [`way_up`] of a way that ends `short` of somebody at `at` and is `long`, they being `off` in a straight line.
+fn judge(short: f64, long: f64, off: f64, at: Pos) -> Way {
+    match () {
+        () if short > REACHED => Way::Never,
+        () if long > ROUND.0 * off + ROUND.1 => Way::Round(at),
+        () => Way::Straight,
+    }
+}
+
+/// The statuses of one who sleeps: waking one for a chat set a goblin camp's sleepers on the party.
+const ASLEEP: [&str; 2] = ["SLEEP", "SLEEPING"];
+
+/// Whether the one who wants to talk may be spoken to: alive, not hostile, not spoken to in the last `again`.
+fn fair(player: &Player, host: &str, who: &str, again: Duration) -> Result<bool, BridgeError> {
     // (Not the hag: her price for a favour is an eye, and the Hag-eyed debuff that stays for good.)
     if who.contains(HAGS) {
         return Ok(false);
     }
-    if same(who, host) || player.story.talkers.spoken.get(guid(who)).is_some_and(|t| t.elapsed() < AGAIN) {
+    if same(who, host) || player.story.talkers.stuck.contains(guid(who)) || player.story.talkers.spoken.get(guid(who)).is_some_and(|t| t.elapsed() < again) {
         return Ok(false);
+    }
+    // (Let sleepers lie.)
+    for status in ASLEEP {
+        if player.bridge.has_status(who, status)? {
+            return Ok(false);
+        }
     }
     Ok(!player.bridge.is("IsDead", who)? && !player.bridge.is_enemy(host, who)?)
 }
@@ -279,20 +353,28 @@ pub fn step(player: &mut Player, host: &str, everyone: bool) -> Result<Option<St
     }
     player.story.talkers.looked = Some(Instant::now());
     let Some(here) = player.bridge.position(host)? else { return Ok(None) };
-    let mut near: Vec<(f64, String)> = player
-        .bridge
-        .map_markers()?
-        .into_iter()
-        .filter(|m| m.wants_to_talk && !m.uuid.is_empty())
-        .filter_map(|m| m.at.map(|[x, z]| (flat_distance(here, [x, here[1], z]), m.uuid)))
-        .filter(|(d, _)| *d <= NEAR)
-        .collect();
-    near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (d, who) in near {
-        if fair(player, host, &who)? {
-            if !reachable(player, host, here, &who)? {
-                player.story.talkers.spoken.insert(guid(&who).to_string(), Instant::now());
-                continue;
+    let camp = player.state.in_camp(host);
+    for (d, who) in wanting(player, here)? {
+        // (Only at hand or on the way: walking off to each as it was noticed, and back to the way after, had the party
+        // pacing to and fro all over the grove.)
+        let off_way = player.bridge.position(&who)?.is_some_and(|at| !camp && d > AT_HAND.1 && !story::chart::passes_by(player, here, at, IN_PASSING));
+        if off_way {
+            if let Some(at) = player.bridge.position(&who)? {
+                player.story.talkers.later.insert(guid(&who).to_string(), at);
+            }
+            continue;
+        }
+        if fair(player, host, &who, AGAIN)? {
+            match way_up(player, host, here, &who)? {
+                Way::Never => {
+                    player.story.talkers.spoken.insert(guid(&who).to_string(), Instant::now());
+                    continue;
+                }
+                Way::Round(at) if !camp => {
+                    player.story.talkers.later.insert(guid(&who).to_string(), at);
+                    continue;
+                }
+                _ => {}
             }
             log_info!(LOG, "{who} has something to say ({d:.0} m off): going over");
             player.story.talkers.go(&who);
@@ -315,12 +397,25 @@ pub fn step(player: &mut Player, host: &str, everyone: bool) -> Result<Option<St
         .collect();
     let mut others: Vec<(f64, String)> = Vec::new();
     for (who, at) in worth_a_word(player, &around)? {
-        others.push((flat_distance(at, here), who));
+        let d = flat_distance(at, here);
+        if !camp && d > AT_HAND.0 && !story::chart::passes_by(player, here, at, IN_PASSING) {
+            player.story.talkers.later.insert(guid(&who).to_string(), at);
+            continue;
+        }
+        others.push((d, who));
     }
     others.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (d, who) in others {
+        let way = if fair(player, host, &who, AGAIN)? { way_up(player, host, here, &who)? } else { Way::Never };
+        if let Way::Round(at) = way {
+            if !camp {
+                player.story.talkers.later.insert(guid(&who).to_string(), at);
+                continue;
+            }
+        }
         player.story.talkers.chatted.insert(guid(&who).to_string());
-        if fair(player, host, &who)? && reachable(player, host, here, &who)? {
+        player.story.talkers.later.remove(guid(&who));
+        if way != Way::Never {
             log_info!(LOG, "{who} ({d:.0} m off) is spoken to: nothing is left unspoken to");
             player.story.talkers.go(&who);
             return Ok(Some(Step::Acted(format!("going over to {who}"))));
@@ -329,10 +424,66 @@ pub fn step(player: &mut Player, host: &str, everyone: bool) -> Result<Option<St
     Ok(None)
 }
 
+/// Who within reach shows the "!", with how far off from `here`, the nearest first.
+fn wanting(player: &Player, here: Pos) -> Result<Vec<(f64, String)>, BridgeError> {
+    let mut near: Vec<(f64, String)> = player
+        .bridge
+        .map_markers()?
+        .into_iter()
+        .filter(|m| m.wants_to_talk && !m.uuid.is_empty())
+        .filter_map(|m| m.at.map(|[x, z]| (flat_distance(here, [x, here[1], z]), m.uuid)))
+        .filter(|(d, _)| *d <= NEAR)
+        .collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Ok(near)
+}
+
+/// In camp, whoever wants a word is heard before anything else is done there (the day ended, a rest, the way out): the
+/// step, or None when nobody does.
+pub(crate) fn camp(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    // (One under way is carried through.)
+    if player.story.talkers.going.is_some() || player.story.talkers.asked.is_some_and(|t| t.elapsed() < OPENING) {
+        return step(player, host, false);
+    }
+    let Some(here) = player.bridge.position(host)? else { return Ok(None) };
+    let camped = *player.story.talkers.camped.get_or_insert_with(Instant::now);
+    for (d, who) in wanting(player, here)? {
+        let times = player.story.talkers.heard.get(guid(&who)).copied().unwrap_or_default();
+        if times >= CAMP_AGAIN.1 || !fair(player, host, &who, CAMP_AGAIN.0)? || way_up(player, host, here, &who)? == Way::Never {
+            continue;
+        }
+        log_info!(LOG, "{who} wants a word in camp ({d:.0} m off): heard before anything else");
+        player.story.talkers.heard.insert(guid(&who).to_string(), times + 1);
+        player.story.talkers.go(&who);
+        return Ok(Some(Step::Acted(format!("going over to {who}"))));
+    }
+    // (Just arrived: the "!" shows a moment after, and the day was ended on it.)
+    Ok((camped.elapsed() < CAMP_SETTLES).then(|| Step::Waited("looking who wants a word in camp".into())))
+}
+
+/// Once the ground is explored: the nearest of those seen off the way is gone to; None when nobody is left.
+pub(crate) fn remaining(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    if player.story.talkers.going.is_some() {
+        return step(player, host, true);
+    }
+    let Some(here) = player.bridge.position(host)? else { return Ok(None) };
+    loop {
+        let nearest = player.story.talkers.later.iter().min_by(|a, b| flat_distance(*a.1, here).total_cmp(&flat_distance(*b.1, here))).map(|(who, _)| who.clone());
+        let Some(who) = nearest else { return Ok(None) };
+        player.story.talkers.later.remove(&who);
+        if !player.story.talkers.chatted.insert(who.clone()) || !fair(player, host, &who, AGAIN)? || way_up(player, host, here, &who)? == Way::Never {
+            continue;
+        }
+        log_info!(LOG, "{who} was passed by off the way: going back to speak to them now the ground is seen");
+        player.story.talkers.go(&who);
+        return Ok(Some(Step::Acted(format!("going over to {who}"))));
+    }
+}
+
 /// How many questions [`worth_a_word`] asks about each character.
 const WORD_ASKS: usize = 5;
 /// How many characters [`worth_a_word`] asks about in one request.
-const WORD_CHUNK: usize = 40;
+const WORD_CHUNK: usize = 150;
 
 /// Which of `around` are worth a word, with where each stands (all asked of the game in one request): the story's own
 /// people (named `S_`: the story gives them their dialogs), and anybody else the game has a dialog for or that is an
@@ -406,7 +557,9 @@ fn speak(player: &mut Player, host: &str, who: &str) -> Result<Step, BridgeError
     }
     player.story.talkers.going = None;
     player.story.talkers.spoken.insert(guid(who).to_string(), Instant::now());
+    player.story.talkers.last = Some(guid(who).to_string());
     player.story.talkers.asked = Some(Instant::now());
+    player.story.talkers.spoke = Some(Instant::now());
     if player.story.errand.is_none() {
         player.story.errand = Some(WISHES);
     }
@@ -481,6 +634,14 @@ mod tests {
         assert_eq!(found.into_iter().map(|(n, _)| n).collect::<Vec<_>>(), expected);
         // (One with no place is nobody to walk up to.)
         assert!(worthy(&["S_x".to_string()], &[json!({ "ok": false })]).is_empty());
+    }
+
+    #[test]
+    fn a_long_way_round_is_told_from_a_walk_and_from_none() {
+        let at = [1.0, 2.0, 3.0];
+        assert_eq!(judge(1.0, 14.0, 10.0, at), Way::Straight);
+        assert_eq!(judge(1.0, 71.0, 2.0, at), Way::Round(at), "2 m off and 71 m by the way");
+        assert_eq!(judge(20.0, 5.0, 2.0, at), Way::Never);
     }
 
     #[test]

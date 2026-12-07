@@ -19,7 +19,9 @@ mod food;
 pub(crate) mod lock;
 mod loose;
 pub(crate) mod touch;
+pub(crate) mod traps;
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -37,6 +39,7 @@ impl Loot {
     pub(crate) fn look_again(&mut self) {
         self.loose.forget_done();
         self.emptied.clear();
+        self.round.clear();
     }
 }
 
@@ -85,6 +88,9 @@ const GUARD: f64 = 25.0;
 const GUARD_LEVELS: i64 = 2;
 /// How many containers are emptied before the game is saved for it.
 const KEEP_EVERY: u32 = 3;
+/// How near something stands to be had whatever the way, and how near the way being walked it stands to be had in
+/// passing: what is farther off waits for its turn (the sweep after exploring), not a walk there and back.
+pub(super) const AT_HAND: f64 = 10.0;
 /// How far from the host a container may stand to be emptied in passing.
 const IN_PASSING: f64 = 25.0;
 /// How far from the host a container may stand to be walked to when the party is at a hunt.
@@ -94,6 +100,9 @@ const FAR_AFIELD: f64 = 60.0;
 const ROUND_ABOUT: f64 = 35.0;
 /// How much longer than twice the distance a walk to something to be had may be before it is left.
 const DETOUR: f64 = 20.0;
+/// How much longer than the distance it may be to be made in passing: so many times it, and so many metres more. What is
+/// farther round waits for the sweep after exploring.
+const IN_STRIDE: (f64, f64) = (1.5, 10.0);
 /// How much longer than thrice the distance a walk to food, where the camp is short of it, may be before it is left.
 const HUNGRY_DETOUR: f64 = 60.0;
 /// How far off a container known to hold food is walked to when the camp is short of supplies and the party is free to
@@ -138,6 +147,8 @@ pub struct Loot {
     food: food::Food,
     /// the containers emptied, or left as out of reach
     emptied: Vec<String>,
+    /// things and containers a long way round: left for the sweep after exploring
+    round: BTreeSet<String>,
     /// the container walked to now, and since when
     foraging: Option<(String, Instant)>,
     /// the nearest the host has come to that container, and when it came that near
@@ -173,7 +184,9 @@ pub struct Loot {
     /// the containers that stood locked when the level's were looked at
     locked: Vec<String>,
     /// the locks being picked
-    locks: lock::Locks,
+    pub(crate) locks: lock::Locks,
+    /// the traps spotted, and their disarming
+    pub(crate) traps: traps::Traps,
     /// the locked containers left for a while (somebody could see them picked), and when
     deferred: Vec<(String, Instant)>,
     /// the books read
@@ -229,6 +242,8 @@ impl Loot {
         self.loose = loose::Loose::default();
         self.caches = None;
         self.emptied.clear();
+        self.round.clear();
+        self.traps = traps::Traps::default();
         self.foraging = None;
         self.belongings_asked = None;
         self.belongings = None;
@@ -252,22 +267,26 @@ fn caches(player: &mut Player) -> Result<Vec<Cache>, BridgeError> {
     }
     let mut found = Vec::new();
     let mut locked = Vec::new();
-    for chunk in names.chunks(40) {
+    for chunk in names.chunks(150) {
         let mut asks = Vec::new();
         for n in chunk {
             asks.push(json!({ "query": "IsInventoryEmpty", "args": [n, null] }));
             asks.push(json!({ "query": "GetOwner", "args": [n, null] }));
             asks.push(json!({ "query": "IsLocked", "args": [n, null] }));
             asks.push(json!({ "query": "GetPosition", "args": [n, null, null, null] }));
+            asks.push(json!({ "query": "IsContainer", "args": [n, null] }));
         }
         let answers = player.bridge.batch(&asks)?;
         for (i, n) in chunk.iter().enumerate() {
-            let arg = |k: usize, at: usize| answers.get(4 * i + k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}")));
+            let arg = |k: usize, at: usize| answers.get(5 * i + k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}")));
             let full = arg(0, 1).and_then(Value::as_i64) == Some(0);
             let free = arg(1, 1).and_then(Value::as_str).is_none_or(|o| o.is_empty() || o.starts_with("NULL_"));
             let shut = arg(2, 1).and_then(Value::as_i64) == Some(1);
             let at = (1..4).map(|k| arg(3, k).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>();
-            if let (true, true, Some(at)) = (full, free, at) {
+            // (A crate that is scenery holds things and opens for nobody: the ship's two on its platforms were walked
+            // to again at every start, down a ladder and back up.)
+            let opens = arg(4, 1).and_then(Value::as_i64) == Some(1);
+            if let (true, true, Some(at)) = (full && opens, free, at) {
                 found.push((n.clone(), [at[0], at[1], at[2]]));
                 // (A locked one is picked, where nobody could see it done: see `lock`.)
                 if shut {
@@ -489,6 +508,10 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
     }
     // (At a hunt or exploring, the party goes after what is to be had.)
     let afield = matches!(o.goal, Goal::Hunt | Goal::Explore);
+    // (A trap spotted close by is made safe before anything else is gone after past it.)
+    if let Some(step) = traps::disarm(player, host, if afield { traps::REACHES.1 } else { traps::REACHES.0 })? {
+        return Ok(Some(step));
+    }
     if let Some(step) = crate::play::trade::errand(player, host, afield)? {
         return Ok(Some(step));
     }
@@ -497,7 +520,7 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
     let food_reach = food::reach(player, afield)?;
     let hungry = food_reach >= food::FAR;
     if player.story.loot.foraging.is_none() {
-        if let Some(step) = loose::pick(player, host, afield, food_reach)? {
+        if let Some(step) = loose::pick(player, host, if afield { loose::Reach::Afield } else { loose::Reach::Passing }, food_reach, o.goal == Goal::Hunt)? {
             return Ok(Some(step));
         }
     }
@@ -509,12 +532,31 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
     forage(player, host, reach, hungry)
 }
 
-/// Whether the walk to `thing` is no long way round (what it holds is not worth a walk far out of the way, through
-/// caves below for something a few steps off).
-fn near_enough(player: &mut Player, host: &str, thing: &str, food: bool) -> Result<bool, BridgeError> {
+/// Once the ground is explored, what was passed by off the way is collected, the nearest first, however far: the step,
+/// or None when nothing is left.
+pub(crate) fn sweep(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    // (The traps left standing first: what lies beyond them is then got at.)
+    if let Some(step) = traps::disarm(player, host, f64::MAX)? {
+        return Ok(Some(step));
+    }
+    if player.story.loot.foraging.is_none() {
+        if let Some(step) = loose::pick(player, host, loose::Reach::All, 0.0, true)? {
+            return Ok(Some(step));
+        }
+    }
+    forage(player, host, f64::MAX, false)
+}
+
+/// How the walk to `thing` goes: a long way round is not made for it (through caves below for something a few steps off),
+/// and in passing (`in_stride`) only a walk about as long as it looks.
+fn near_enough(player: &mut Player, host: &str, thing: &str, food: bool, in_stride: bool) -> Result<bool, BridgeError> {
     let (Some(from), Some(to)) = (player.bridge.position(host)?, player.bridge.position(thing)?) else { return Ok(false) };
     // (Food, where the camp is short of it, is worth a longer way round.)
-    let (times, more) = if food { (3.0, HUNGRY_DETOUR) } else { (2.0, DETOUR) };
+    let (times, more) = match () {
+        () if food => (3.0, HUNGRY_DETOUR),
+        () if in_stride => IN_STRIDE,
+        () => (2.0, DETOUR),
+    };
     let short = super::chart::walk_length(player, host, from, to)?.is_some_and(|walk| walk <= times * crate::bridge::osi::flat_distance(from, to) + more);
     // (And one the party can walk back: a teleport ladder into the druids' inner grove was taken for a backpack, and the party stood in
     // a pocket there.)
@@ -535,14 +577,16 @@ fn nearest_cache(player: &mut Player, host: &str, reach: f64, hungry: bool) -> R
     let picks = lock::equipped(player, host)?;
     let loot = &player.story.loot;
     let flat = |at: &[f64; 3]| crate::bridge::osi::flat_distance(*at, here);
+    let on_the_way = |at: &[f64; 3]| reach >= FAR_AFIELD || flat(at) <= AT_HAND || super::chart::passes_by(player, here, *at, AT_HAND);
     Ok(all
         .into_iter()
         .filter(|(n, at)| {
             let food = hungry && loot.food.holds(n);
             !loot.emptied.contains(n)
+                && (reach == f64::MAX || !loot.round.contains(n))
                 && (picks || !loot.locked.contains(n))
                 && !loot.deferred.iter().any(|(d, _)| d == n)
-                && (((at[1] - here[1]).abs() <= if reach > IN_PASSING { SAME_FLOORS } else { SAME_FLOOR } && flat(at) <= reach)
+                && (((at[1] - here[1]).abs() <= if reach > IN_PASSING { SAME_FLOORS } else { SAME_FLOOR } && flat(at) <= reach && on_the_way(at))
                     || (food && (at[1] - here[1]).abs() <= HUNGRY_REACH.1 && flat(at) <= HUNGRY_REACH.0))
         })
         .min_by(|a, b| {
@@ -616,8 +660,13 @@ fn forage(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<O
     let since = match &player.story.loot.foraging {
         Some((c, since)) if *c == cache => *since,
         _ => {
-            if !near_enough(player, host, &cache, hungry && player.story.loot.food.holds(&cache))? {
-                player.story.loot.emptied.push(cache);
+            if !near_enough(player, host, &cache, hungry && player.story.loot.food.holds(&cache), reach < f64::MAX)? {
+                // (Too far round even for the sweep: left for good; else left for it.)
+                if reach == f64::MAX {
+                    player.story.loot.emptied.push(cache);
+                } else {
+                    player.story.loot.round.insert(cache);
+                }
                 return Ok(None);
             }
             log_info!(LOG, "walking to {cache} ({d:.0} m off) for what it holds");

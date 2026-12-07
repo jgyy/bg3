@@ -120,7 +120,8 @@ pub(super) fn walk_nearer(player: &mut Player, who: &str, t: &mut Turn, towards:
     // up to an enemy at all: it strikes from where it stands.)
     let foes = tactics::foes(player, who)?;
     let spent = foes.iter().any(|e| e.name == towards) && player.bridge.hitpoints(who)?.zip(player.bridge.max_hitpoints(who)?).is_some_and(|(hp, max)| (hp as f64) < max as f64 * NEAR_DEATH);
-    let alone = !spent && foes.iter().any(|e| e.name == towards) && exposed(&foes, &standing(player, who)?, at);
+    // (Where the fight stands still, or only those to be spared are left, nobody waits for company.)
+    let alone = !spent && !t.closing_in && foes.iter().any(|e| e.name == towards) && exposed(&foes, &standing(player, who)?, at);
     if spent || alone || provokes(&foes, from, at) {
         log_info!(
             LOG,

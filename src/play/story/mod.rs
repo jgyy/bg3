@@ -19,6 +19,7 @@ pub mod levels;
 pub mod loot;
 mod orders;
 pub mod path;
+pub mod shrines;
 pub mod travel;
 pub mod upkeep;
 pub mod walkthrough;
@@ -44,6 +45,8 @@ static LOG: Logger = Logger::new("bg3bot.story");
 
 /// How long an order other than a walk (a use, a talk, an attack) is given before it is given again.
 const REORDER: Duration = Duration::from_secs(3);
+/// How long after the game told a use was over the next order waits (what the use opens, a talk or a window, begins).
+const AFTER_USE: Duration = Duration::from_millis(900);
 /// The action by which a character hides, and the status of one who is hidden.
 const HIDE: &str = "Shout_Hide";
 /// The status of a character who is hidden.
@@ -66,10 +69,13 @@ const HIDE_EVERY: Duration = Duration::from_secs(3);
 const BOLD_AFTER: Duration = Duration::from_secs(3 * 60);
 /// How far short of its target the map's way ends when no walk leads there from where the host stands.
 const CUT_OFF: f64 = 80.0;
+/// How far short of its target the map's way may end for the engine's own ground to be looked over for a way on.
+const FLOOD_WORTH: f64 = 200.0;
 /// How often the map is asked whether a walk leads to the objective's target at all.
 const CUT_OFF_EVERY: Duration = Duration::from_secs(20);
-/// How long an objective given up stays given up across runs of the bot.
-const GIVEN_UP_KEPT: Duration = Duration::from_secs(2 * 3600);
+/// How long an objective given up stays given up across runs of the bot, and a side matter: its walk there and its
+/// failure are not paid for again at every restart (once nothing else of its level is left it is taken up again anyway).
+const GIVEN_UP_KEPT: (Duration, Duration) = (Duration::from_secs(2 * 3600), Duration::from_secs(48 * 3600));
 /// How near a spot the host stands to be taken to stand there still, in metres.
 const STOOD_NEAR: f64 = 3.0;
 /// How long the host may stand so, with an order under way, before the objective is given up.
@@ -177,6 +183,10 @@ const ALWAYS_PREFER: &[&str] = &[
 pub struct Story {
     /// the answer last clicked in a dialog, and when (so a slow dialog is not clicked twice)
     pub last_answer: Option<(i64, Instant)>,
+    /// the answers last offered and which were picked from them
+    pub menu: Option<crate::play::dialog::Menu>,
+    /// the line a conversation shows without answers
+    pub line: Option<crate::play::dialog::Line>,
     /// when a dialog line was last skipped
     pub last_skip: Option<Instant>,
     /// the objective pursued now, and since when
@@ -187,6 +197,12 @@ pub struct Story {
     pub(crate) fought_next: Option<(&'static str, Option<&'static Objective>, Instant)>,
     /// when the last order was given
     last_order: Option<Instant>,
+    /// the objective whose item was used last, and how many times running (an optional one no use brings about is left)
+    uses: (&'static str, u32),
+    /// the talks asked for of an objective: its name and how many
+    talks: (&'static str, u32),
+    /// when the objective's talk was last asked for
+    asked_to_talk: Option<Instant>,
     /// objectives given up, and when (as the bot's clock tells it, and as the calendar does: the second is kept
     /// across runs)
     given_up: BTreeMap<&'static str, (Instant, u64)>,
@@ -215,6 +231,8 @@ pub struct Story {
     pub loot: loot::Loot,
     /// the armour the party wears
     pub gear: gear::Gear,
+    /// where the level's waypoint shrines stand
+    pub shrines: shrines::Shrines,
     /// the items of a sequence used so far: the objective, how many, and when the last was used
     sequence: Option<(&'static str, usize, Instant)>,
     /// the party as last asked of the game, and when (asked afresh after a moment: each question costs a tick of
@@ -311,6 +329,13 @@ impl Story {
         self.given_up.insert(name, (Instant::now(), now));
     }
 
+    /// A talk froze: where the objective under way is an optional one to talk to somebody, it is given up.
+    pub(crate) fn give_up_the_talk(&mut self) {
+        if let Some(o) = self.current().filter(|o| o.optional && matches!(o.goal, Goal::Talk(_))) {
+            self.give_up(o.name);
+        }
+    }
+
     /// The objectives given up, each with when (seconds of the calendar), to be kept across runs.
     pub fn given_up(&self) -> BTreeMap<String, u64> {
         self.given_up.iter().map(|(name, (_, at))| (name.to_string(), *at)).collect()
@@ -324,7 +349,7 @@ impl Story {
             let age = Duration::from_secs(now.saturating_sub(*at));
             let Some(o) = MAIN_LINE.iter().find(|o| o.name == name) else { continue };
             // (A journey made, a one-time objective, stays done for good: a bot started again must not set out on it afresh.)
-            if age < GIVEN_UP_KEPT || o.once {
+            if age < if o.optional { GIVEN_UP_KEPT.1 } else { GIVEN_UP_KEPT.0 } || o.once {
                 self.given_up.insert(o.name, (Instant::now().checked_sub(age).unwrap_or_else(Instant::now), *at));
             }
         }
@@ -383,7 +408,7 @@ pub fn host(player: &mut Player) -> Result<Option<String>, BridgeError> {
 /// The target of a goal (a hunt's changes as it goes).
 fn target(goal: &Goal) -> Option<&'static str> {
     match *goal {
-        Goal::Use(t) | Goal::Talk(t) | Goal::Reach(t, _) | Goal::Attack(t) | Goal::Take(t) | Goal::TryEach(t) | Goal::Ride(t, _) | Goal::Socket(t, ..) => Some(t),
+        Goal::Use(t) | Goal::UseOnce(t) | Goal::Talk(t) | Goal::Reach(t, _) | Goal::Attack(t) | Goal::Take(t) | Goal::TryEach(t) | Goal::Ride(t, _) | Goal::Socket(t, ..) => Some(t),
         Goal::UseEach(items) => items.first().copied(),
         Goal::Hunt | Goal::Explore | Goal::Travel(_) => None,
     }
@@ -603,7 +628,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     }
     // (A walk for something else, to the body of the prey just felled, is none towards the goal, whatever it is
     // named after: the host is not sent on from it.)
-    let towards_goal = player.travel.purpose() == o.name && target(&o.goal).or(player.story.hunt.prey()).is_some_and(|goal| goal == player.travel.towards());
+    // (Exploring has no one thing to walk to, and its walks are the objective's own all the same: without being sent on
+    // before it arrived, the party stopped at the end of every stretch while it was seen to, half its time standing.)
+    let towards_goal = player.travel.purpose() == o.name && (o.goal == Goal::Explore || target(&o.goal).or(player.story.hunt.prey()).is_some_and(|goal| goal == player.travel.towards()));
     let due = player.story.seen_to.is_none_or(|t| t.elapsed() >= SEE_TO_EVERY);
     let on_its_way = match walk {
         travel::Walking::Nearing if towards_goal && !due => return order(player, &host, o),
@@ -617,6 +644,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
             true
         }
         travel::Walking::Stalled => {
+            if travel::cut_a_looping_climb(player, &host)? {
+                return Ok(Step::Acted("cut off a climb that went on of itself".into()));
+            }
             // (The walk stalled may be one made for something else, a chest, a trader: named by its own purpose.)
             log_info!(LOG, "{}: the walk stalled: another way", player.travel.purpose());
             player.story.last_order = None;
@@ -637,6 +667,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // (Any of the party moved at once, where the engine had no way to walk it: told, and the stretch kept from.)
     travel::watch_for_leaps(player)?;
     ask_ahead(player, &host)?;
+    shrines::learn(player, &host)?;
     if let Some(step) = waypoint::step(player, screen)? {
         return Ok(step);
     }
@@ -655,9 +686,11 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                     }
                 }
                 waypoint::Reach::Nowhere => {
-                    // (The engine's own ground may lead there where the map's does not: the walk is tried then.)
+                    // (The engine's own ground may lead there where the map's does not: the walk is tried then. Not where
+                    // the map's way ends a long way off: there the target is in another part of the level, which "nearer" over
+                    // the ground does not tell of.)
                     let leads = match (player.bridge.position(&host)?, player.bridge.position(&bound)?) {
-                        (Some(from), Some(to)) => travel::flood_leads(player, &host, from, to)?,
+                        (Some(from), Some(to)) => chart::short_of(player, &host, from, to)?.is_none_or(|short| short <= FLOOD_WORTH) && travel::flood_leads(player, &host, from, to)?,
                         _ => false,
                     };
                     if !leads {
@@ -689,7 +722,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                 travel::reset_trapped(player);
                 return Ok(player.take_back_a_trap(o.name));
             }
-        } else if !player.state.in_combat() && o.level != interlude::INTERLUDE && player.story.cut_off.is_none_or(|t| t.elapsed() >= CUT_OFF_EVERY) {
+        } else if !player.state.in_combat() && o.level != interlude::INTERLUDE && !player.story.waypoints.places.is_empty() && player.story.cut_off.is_none_or(|t| t.elapsed() >= CUT_OFF_EVERY) {
             // The level's map shows no walk from here to anywhere near the target (halls behind a door that is
             // no walk, left by a travel): no walking up to a dead end first; another waypoint of the region now.
             // (None in the intermezzo: its astral plane has no waypoint, its gaps are the walk's to jump.)
@@ -706,7 +739,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
             }
         }
     }
-    if !on_its_way && player.story.last_order.is_some_and(|t| t.elapsed() < REORDER) {
+    // (A use the game has told is over is not waited out: the ship's sixty things stood the party for three seconds each.)
+    let over = player.state.used_at.zip(player.story.last_order).is_some_and(|(done, ordered)| done >= ordered && done.elapsed() >= AFTER_USE);
+    if !on_its_way && !over && player.story.last_order.is_some_and(|t| t.elapsed() < REORDER) {
         // (An order under way that moves nobody: the host stands where it stood for this long, and the objective is
         // given up, not waited on for the two minutes after which a walk is taken to be stuck, and again after them.)
         if let Some(at) = player.bridge.position(&host)? {
@@ -770,11 +805,17 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         if let Some(step) = gear::arms(player, &host)? {
             return Ok(step);
         }
-        if let Some(step) = gear::wear(player, &host)? {
-            return Ok(step);
+        // (One of the three checks a pass: each lists the packs, and all three at once stood the party for five seconds
+        // after every looting.)
+        if !player.story.gear.seen_to_since(began) {
+            if let Some(step) = gear::wear(player, &host)? {
+                return Ok(step);
+            }
         }
-        if let Some(step) = gear::step(player, &host)? {
-            return Ok(step);
+        if !player.story.gear.seen_to_since(began) {
+            if let Some(step) = gear::step(player, &host)? {
+                return Ok(step);
+            }
         }
         if let Some(step) = crate::play::pack::tidy(player, &host)? {
             return Ok(step);

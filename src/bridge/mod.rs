@@ -359,7 +359,9 @@ impl Bridge {
     /// Runs several calls and queries in one pass of the story's thread; each one's answer (`{ok, args}` or
     /// `{error}`).
     pub fn batch(&self, requests: &[Value]) -> Result<Vec<Value>, BridgeError> {
-        self.count("batch");
+        // (Told apart in the log by what each begins with: which of them a step spends its time on.)
+        let first = requests.first().and_then(|r| r.get("query").or_else(|| r.get("call"))).and_then(Value::as_str).unwrap_or_default();
+        self.count(&format!("batch of {first}"));
         let v = self.post("/osi/batch", &Value::from(requests.to_vec()))?;
         Ok(v.as_array().cloned().unwrap_or_default())
     }

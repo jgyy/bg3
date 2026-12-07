@@ -23,7 +23,7 @@ use crate::play::Player;
 static LOG: Logger = Logger::new("bg3bot.lock");
 
 /// What the party's thieves' tools are made from (the kit the game's own lockpicking asks for).
-const KIT: &str = "OBJ_Kit_ThievesTools_e32a200c-5b63-414d-ae57-00e7b38f125b";
+pub(crate) const KIT: &str = "OBJ_Kit_ThievesTools_e32a200c-5b63-414d-ae57-00e7b38f125b";
 /// The name the roll's answer comes by (`RollResult`).
 pub(crate) const ROLL: &str = "bg3bot_pick";
 /// The skill rolled.
@@ -72,9 +72,24 @@ struct Tries {
 pub struct Locks {
     /// the tries, by the lock's name
     tries: HashMap<String, Tries>,
+    /// the passages whose lock was not to be picked, and when (see [`Locks::may_pick`])
+    refused: HashMap<String, Instant>,
 }
 
+/// How long a passage whose lock was not to be picked is left out of the ways.
+const PASSAGE_LEFT: Duration = Duration::from_secs(600);
+
 impl Locks {
+    /// Notes that the lock of the passage `door` was not to be picked (rolls lost, somebody looking, somebody's).
+    pub(crate) fn refuse(&mut self, door: &str) {
+        self.refused.insert(door.to_string(), Instant::now());
+    }
+
+    /// Whether the lock of the passage `door` may be tried: not refused of late.
+    pub(crate) fn may_pick(&self, door: &str) -> bool {
+        self.refused.get(door).is_none_or(|at| at.elapsed() >= PASSAGE_LEFT)
+    }
+
     /// How the picking of `what` stands, `gap` being how long between two tries: Some(true) while a try is waited for or
     /// the gap is not out, Some(false) once the tries are used up, None when a try may be made now.
     fn standing(&self, what: &str, gap: Duration) -> Option<bool> {
@@ -94,7 +109,7 @@ impl Locks {
 }
 
 /// The difficulty class of a lock on `level` (the act's medium one).
-fn difficulty(level: Option<&str>) -> &'static str {
+pub(super) fn difficulty(level: Option<&str>) -> &'static str {
     let act = match level.unwrap_or_default().split('_').next().unwrap_or_default() {
         "WLD" | "CRE" | "Cre" | "TUT" => "1",
         "SCL" => "2",

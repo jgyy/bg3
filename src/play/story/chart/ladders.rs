@@ -1,0 +1,114 @@
+//! The ways up and down no walk takes: ladders (and which floor each leads to), the climbs no file lists, and the gates
+//! whose ground the grid leaves out.
+
+use crate::bridge::osi::{flat_distance, Pos};
+use crate::map::grid::{Grid, CELL};
+
+/// How far from a ladder the floor it leads to is looked for.
+const LADDER_REACH: f64 = 3.0;
+/// How much higher or lower than a ladder's own end its other end is at least.
+const LADDER_RISE: f64 = 1.5;
+/// How far off the height a ladder's name gives its other end may be, in metres (it leans, and stands on what is uneven).
+const NAMED_WITHIN: f64 = 1.5;
+
+/// How high a ladder is, where its name says ("Ladder_4n5H": four and a half metres; "9H": nine).
+fn named_height(name: &str) -> Option<f64> {
+    name.split('_').find_map(|word| {
+        let metres = word.strip_suffix('H')?;
+        let (whole, part) = metres.split_once('n').unwrap_or((metres, "0"));
+        format!("{}.{part}", whole.parse::<u32>().ok()?).parse().ok()
+    })
+}
+
+/// The floor the ladder `name`, standing at `at`, leads to. Where its name gives its height, the floor that far above
+/// (or below, for one hung from the top); else the nearest one above within reach, else the nearest one below. (The
+/// nearest above was a step of 1.7 m under the gallery a 4.5 m ladder leads to at Waukeen's Rest: the party climbed it
+/// and stood on ground the map thought it had never come to. Twelve of the level's ladders were read so.)
+pub(super) fn other_end(grid: &Grid, at: Pos, name: &str) -> Option<Pos> {
+    let (east, north) = crate::map::grid::place_of(at[0], at[2]);
+    let span = (LADDER_REACH / CELL).ceil() as i32;
+    let floors: Vec<Pos> = (-span..=span)
+        .flat_map(|de| (-span..=span).map(move |dn| (east + de, north + dn)))
+        .flat_map(|(e, n)| (0..grid.floors(e, n).len()).map(move |k| grid.position((e, n, k as u8))))
+        .filter(|p| flat_distance(*p, at) <= LADDER_REACH)
+        .collect();
+    if let Some(height) = named_height(name) {
+        // (Above before below, then the nearest in height, then across.)
+        let off = |p: &Pos| ((p[1] - at[1]).abs() - height).abs();
+        let rank = |p: &Pos| (u8::from(p[1] < at[1]), (off(p) * 2.0).round() as i64, (flat_distance(*p, at) * 4.0).round() as i64);
+        if let Some(found) = floors.iter().filter(|p| off(p) <= NAMED_WITHIN && (p[1] - at[1]).abs() > LADDER_RISE).min_by_key(|p| rank(p)) {
+            return Some(*found);
+        }
+    }
+    // (The lowest floor above, the highest below; of those the nearest.)
+    let mut above: Option<Pos> = None;
+    let mut below: Option<Pos> = None;
+    for p in floors {
+        let rise = p[1] - at[1];
+        let better = |old: &Option<Pos>, up: bool| {
+            old.is_none_or(|o| {
+                let closer_height = if up { p[1] < o[1] - 0.5 } else { p[1] > o[1] + 0.5 };
+                closer_height || ((p[1] - o[1]).abs() <= 0.5 && flat_distance(p, at) < flat_distance(o, at))
+            })
+        };
+        if rise > LADDER_RISE && better(&above, true) {
+            above = Some(p);
+        } else if rise < -LADDER_RISE && better(&below, false) {
+            below = Some(p);
+        }
+    }
+    above.or(below)
+}
+
+/// The climbs no file of the game lists among a level's objects (a rock face, the rubble of a fallen floor: scenery
+/// a character climbs as the game's own path-finding takes it): the level, the foot and the head of each, both
+/// places the game was seen to walk a character between.
+pub(super) const CLIMBS: [(&str, Pos, Pos); 2] = [
+    // (The Gauntlet of Shar: from the hall of the trials down the broken floor to a ledge, and from that ledge
+    // down into the chamber of the rats under it.)
+    ("SCL_Main_A", [-721.2, -38.3, -749.1], [-732.8, -20.7, -752.3]),
+    ("SCL_Main_A", [-716.5, -48.1, -731.5], [-714.1, -38.3, -741.9]),
+];
+
+/// The gates and doors whose ground the level's grid leaves out (they stand on it, shut, in the game's files): the
+/// level, the gate, and the two spots either side of it between which a character walks while it stands open.
+pub(super) const GATES: [(&str, &str, Pos, Pos); 2] = [
+    // (The Emerald Grove's, opened by its keepers once the goblin raid is driven off.)
+    ("WLD_Main_A", "S_DEN_Gate_567055bf-ffeb-4236-8a61-e53877397fde", [208.75, 24.6, 435.75], [208.25, 24.7, 439.25]),
+    // (The jammed door upstairs in the burning inn at Waukeen's Rest, on the way to the counsellor.)
+    ("WLD_Main_A", "S_PLA_TavernInvestigation_DesireDoor2_e6b2f9ca-a59b-4842-8c1b-1b6499b884f7", [-57.75, 42.85, 618.25], [-55.25, 42.85, 618.25]),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Eight by eight cells with a floor at each of `heights`.
+    fn decks(heights: &[f32]) -> Grid {
+        Grid::of((0..8).flat_map(|i| (0..8).flat_map(move |j| heights.iter().map(move |h| (i, j, *h)))).collect())
+    }
+
+    #[test]
+    fn a_ladder_leads_to_the_next_floor_up_or_else_down() {
+        // A hold at 2 m, a deck at 12 m over it, and a mast top at 30 m.
+        let grid = decks(&[2.0, 12.0, 30.0]);
+        let up = other_end(&grid, [2.25, 2.1, 2.25], "S_Ladder").unwrap();
+        assert_eq!(up, [2.25, 12.0, 2.25], "from the hold: the deck, right above, not the mast top");
+        let top = other_end(&grid, [2.25, 30.2, 2.25], "S_Ladder").unwrap();
+        assert_eq!(top[1], 12.0, "from the top: the floor below");
+        assert_eq!(other_end(&Grid::of(vec![(0, 0, 5.0)]), [0.25, 5.0, 0.25], "S_Ladder"), None, "one floor: no ladder's end");
+    }
+
+    #[test]
+    fn a_ladder_whose_name_gives_its_height_leads_that_far() {
+        assert_eq!(named_height("TOOL_Goblins_Ladder_4n5H_A_009"), Some(4.5));
+        assert_eq!(named_height("TOOL_Ladder_Cliff_Granite_9H_A_000"), Some(9.0));
+        assert_eq!(named_height("S_DEN_GruntingKid_Ladder"), None);
+        // A step at 38.2 m under the gallery at 41 m, above a ladder's foot at 36.5 m.
+        let grid = decks(&[36.5, 38.25, 41.0]);
+        assert_eq!(other_end(&grid, [2.25, 36.5, 2.25], "TOOL_Goblins_Ladder_4n5H_A_009").unwrap()[1], 41.0);
+        assert_eq!(other_end(&grid, [2.25, 36.5, 2.25], "S_Ladder").unwrap()[1], 38.25, "no height named: the nearest above");
+        assert_eq!(other_end(&grid, [2.25, 36.5, 2.25], "TOOL_Ladder_12H_A").unwrap()[1], 38.25, "none that far: as before");
+        assert_eq!(other_end(&grid, [2.25, 41.0, 2.25], "TOOL_Ladder_Rope_4n5H_A").unwrap()[1], 36.5, "hung from the top");
+    }
+}

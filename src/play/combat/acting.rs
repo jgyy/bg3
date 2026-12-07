@@ -84,7 +84,8 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     let afar = to_shoot_at(foes, objective);
     // (With only those to be spared left, no spell or shot may be aimed at anyone: every member walks up to strike.)
     let only_spared = !foes.is_empty() && afar.is_empty();
-    t.closing_in = only_spared;
+    let stale = !foes.is_empty() && player.combat.stalemate(player.state.round);
+    t.closing_in = only_spared || stale;
     // (The extra attack's second blow is a blow: nothing else is done with it.)
     let whole = t.blows == 0;
     if whole {
@@ -137,6 +138,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
         // (None of these is aimed at, or burns, one to be knocked out: a spell's hurt kills.)
         if let Some((spell, target, cost)) = tactics::control(player, who, t, &afar, focus, afar.len() < foes.len())? {
             log_info!(LOG, "{who} casts {spell} on {target}");
+            player.combat.strikes(player.state.round);
             cast(player, who, t, spell, &cost, &target)?;
             return Ok(Some(Step::Acted(format!("cast {spell}"))));
         }
@@ -144,7 +146,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     let caster = tactics::caster(who);
     // (A fighter with an enemy beside it strikes one beside it: walking off would draw its free blow, and a bow drawn
     // in its face goes wide.)
-    let reach = if only_spared {
+    let reach = if only_spared || stale && !caster {
         f64::MAX
     } else if caster {
         SPELL_RANGE
@@ -166,6 +168,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
                 // (a hop down to a lower rock) or refuses, where the map's walk led nowhere nearer.)
                 t.stepped.push(enemy.name.clone());
                 player.combat.foes.insert(enemy.name.clone());
+                player.combat.strikes(player.state.round);
                 log_info!(LOG, "{who} casts {spell} at {} from just out of range, the engine walking up", enemy.name);
                 t.walk_up = true;
                 cast(player, who, t, spell, &cost, &enemy.name)?;
@@ -177,6 +180,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             }
             let Some(enemy) = Some(enemy).filter(|e| e.seen && e.distance <= range).or_else(|| afar.iter().filter(|e| e.seen && e.distance <= range).min_by_key(|e| e.hp)) else { return Ok(None) };
             player.combat.foes.insert(enemy.name.clone());
+            player.combat.strikes(player.state.round);
             log_info!(LOG, "{who} casts {spell} at {}", enemy.name);
             cast(player, who, t, spell, &cost, &enemy.name)?;
             return Ok(Some(Step::Acted(format!("struck at {}", enemy.name))));
@@ -222,6 +226,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             let swing = knows(SWING) && (hovers != (way == 2));
             let rooted = knows(SWING) && way == 0;
             log_info!(LOG, "{who} attacks {} ({:.1} m off, way {way})", enemy.name, enemy.distance);
+            player.combat.strikes(player.state.round);
             // (A barbarian's first blow of the turn is a reckless one: every blow of the turn then lands more often.)
             // (Struck from where the barbarian stands, so only at an enemy right beside it; refused, the plain blow
             // is ordered next.)
@@ -281,6 +286,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             let in_range: Vec<Foe> = afar.iter().filter(|e| e.seen && e.distance <= range).cloned().collect();
             if let Some(enemy) = tactics::target(&in_range, focus, &[], range) {
                 player.combat.foes.insert(enemy.name.clone());
+                player.combat.strikes(player.state.round);
                 log_info!(LOG, "{who} casts {spell} at {} (out of its weapon's reach)", enemy.name);
                 let extra = if whole && spell == tactics::SHOT { extra_blows(player, who, t)? } else { 0 };
                 cast(player, who, t, spell, &cost, &enemy.name)?;

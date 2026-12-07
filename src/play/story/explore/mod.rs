@@ -15,6 +15,10 @@ use crate::map::tiles::{tiles, Tile};
 use crate::play::{Player, Step};
 use crate::{log_info, log_warning};
 
+mod tinker;
+
+use tinker::{look_again, tinker, TOOL_NEAR};
+
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.explore");
 
@@ -125,12 +129,16 @@ pub(crate) fn off_limits(player: &Player, level: &str, at: Pos) -> bool {
 const TILE_SIDE: f64 = 20.0;
 /// How near a waypoint the party stands to have been to it (the game unlocks one as a party member comes by).
 const BY_THE_SHRINE: f64 = 4.0;
+/// How long a waypoint the exploring brought the party to is not travelled to again.
+const BROUGHT: Duration = Duration::from_secs(10 * 60);
 /// How many waypoints in a row no walk may lead to before the rest are let be, and for how long.
 const SHRINES_FAIL: u32 = 3;
 /// How long the waypoints are let be then.
 const SHRINES_OFF: Duration = Duration::from_secs(10 * 60);
-/// How long a walk to a quest marker may be for it to be gone to before the ground is explored (a short sidequest, in metres).
-const QUEST_WALK: f64 = 160.0;
+/// How long a walk to a quest marker may be for it to be gone to before the ground is explored (a short sidequest, in
+/// metres): farther ones are come by as the exploring gets there, not walked off to and back from (160 m had the party
+/// crossing its own ground again).
+const QUEST_WALK: f64 = 60.0;
 /// How often the quest markers are looked at for one within a short walk.
 const QUEST_LOOK: Duration = Duration::from_secs(25);
 /// How many of the nearest quest markers are measured by the walk to them.
@@ -145,37 +153,6 @@ const MARK_NEAR: f64 = 10.0;
 const MARK_TIME: Duration = Duration::from_secs(240);
 /// How long the walk to one waypoint may take before it is given up.
 const SHRINE_TIME: Duration = Duration::from_secs(150);
-
-/// What is pulled and pressed once each, as the party comes by (their names tell: a lever, a switch, a button, what a puzzle
-/// is made of).
-const PULLED: [&str; 12] = ["lever", "switch", "button", "crank", "wheel", "valve", "handle", "pedestal", "orb", "sigil", "glyph", "idol"];
-/// What is left alone whatever it is called: traps and bombs, the ship's helm (it starts the crash), a gate's or a platform's
-/// own (the walkthrough works those), what holds somebody's, the Silent Library's armed false buttons, the mind-drain machine's
-/// levers (one kills its captives) and the Morgue's cliff door lever (it opens only after a hidden one in the lab).
-const LEFT_ALONE: [&str; 17] = [
-    "trap",
-    "bomb",
-    "explosive",
-    "grenade",
-    "mimic",
-    "helm",
-    "transponder",
-    "console",
-    "panel",
-    "gate",
-    "elevator",
-    "cable",
-    "falsebutton",
-    "transformchamber",
-    "cliffdoorlever",
-    // (The githyanki infirmary's device takes a point off three abilities for good.)
-    "infirmary",
-    "device",
-];
-/// How long the walk up to one of them may take before it is left.
-const TOOL_TIME: Duration = Duration::from_secs(90);
-/// How near one is, as the party explores, to be gone to at once, in metres (the rest wait for the ground to be seen).
-const TOOL_NEAR: f64 = 40.0;
 
 /// How wide, in metres, an area is that the tiles no walk leads to are told by.
 const AREA: f64 = 50.0;
@@ -243,12 +220,19 @@ pub struct Explorer {
     marking: Option<((i32, i32), Pos, Instant)>,
     /// when the map's quest markers were last looked at for a short walk
     looked_markers: Option<Instant>,
+    /// the waypoints the exploring brought the party to, and when
+    brought: BTreeMap<String, Instant>,
 }
 
 impl Explorer {
     /// Forgets the walk under way (a game loaded).
     pub fn loaded(&mut self) {
         self.going = None;
+    }
+
+    /// Whether the exploring brought the party to `place` of late.
+    fn brought_of_late(&self, place: &str) -> bool {
+        self.brought.get(place).is_some_and(|t| t.elapsed() < BROUGHT)
     }
 
     /// Takes up what was kept of the tiles no walk led to.
@@ -431,7 +415,8 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         }
     }
     if let (Some((tile, _, _)), Some(before)) = (player.story.explore.going, before) {
-        if player.story.dialog_seen.is_some_and(|t| t > before) {
+        // (Not by a talk the bot asked for itself: those were counted as being turned back, and the ground left.)
+        if player.story.dialog_seen.is_some_and(|t| t > before) && !player.story.talkers.spoke_since(before) {
             player.story.explore.stop(tile.key, from);
         }
     }
@@ -489,7 +474,9 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
                 }
                 _ if super::chart::comes_back(player, who, from, tile.spot)? == Some(false) => {
                     log_info!(LOG, "{name}: the way to the ground at [{:.0}, {:.0}, {:.0}] drops into a pit nothing leads back out of: left", tile.spot[0], tile.spot[1], tile.spot[2]);
-                    player.story.explore.leave(&level, tile.key);
+                    // (For this pass only: the drop may be one right by where the party stands, and every tile beyond it
+                    // was counted against so, dozens left for good.)
+                    player.story.explore.unreached.1.insert(tile.key);
                     if let Some(i) = open.iter().position(|t| t.key == tile.key) {
                         walks[i] = None;
                     }
@@ -517,8 +504,14 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             if let Some(step) = look_again(player, &level, name) {
                 return Ok(Some(step));
             }
-            if let Some((place, _, _)) = super::waypoint::shortest_from(player, who, &spots)? {
-                return Ok((super::travel::together(player, who) && super::waypoint::travel(player, &place)).then(|| Step::Acted(format!("{name}: fast travel on to {place}"))));
+            if let Some((place, i, _)) = super::waypoint::shortest_from(player, who, &spots)? {
+                // (Brought there a moment ago, and the ground it promised is still no walk: left, not travelled for again.)
+                if let Some(tile) = open.get(i).filter(|_| player.story.explore.brought_of_late(&place)) {
+                    log_info!(LOG, "{name}: no walk from {place} after all to the ground at {:?}: left", tile.spot);
+                    player.story.explore.leave(&level, tile.key);
+                    return Ok(Some(Step::Acted(format!("{name}: looking for the way on"))));
+                }
+                return Ok(bring(player, who, &place).then(|| Step::Acted(format!("{name}: fast travel on to {place}"))));
             }
             // (No waypoint known leads on: the party may stand in a pocket (a cellar behind a door that stays shut), and
             // the waypoints it has not travelled to are not known by their place. Those are tried, not the others.)
@@ -534,7 +527,9 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         // (A long walk to the nearest of it: by the map to the waypoint nearest what is unseen, where that saves much.)
         if walk > super::waypoint::LONG_WALK {
             if let Some((place, i, then)) = super::waypoint::shortest_from(player, who, &spots)? {
-                if super::waypoint::worth_it(walk, then) && super::travel::together(player, who) && super::waypoint::travel(player, &place) {
+                // (Not to one it was brought to of late: the walks searched from it said 159 m where the walk from there
+                // was 449 m, and the party was brought there seven times running.)
+                if super::waypoint::worth_it(walk, then) && !player.story.explore.brought_of_late(&place) && bring(player, who, &place) {
                     log_info!(LOG, "{name}: the ground at {:?} is {then:.0} m from {place} ({walk:.0} m from here)", spots[i]);
                     return Ok(Some(Step::Acted(format!("{name}: fast travel on"))));
                 }
@@ -557,6 +552,17 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         player.story.explore.leave(&level, tile.key);
     }
     Ok(Some(Step::Acted(format!("{name}: exploring"))))
+}
+
+/// Brings the party to `place` by the map where it is together; whether the journey was begun. What is walked from there
+/// is searched afresh the next time: ways close (a lock left alone, a jump that failed).
+fn bring(player: &mut Player, who: &str, place: &str) -> bool {
+    if !(super::travel::together(player, who) && super::waypoint::travel(player, place)) {
+        return false;
+    }
+    player.story.explore.brought.insert(place.to_string(), Instant::now());
+    player.story.waypoints.forget_walks();
+    true
 }
 
 /// Writes a picture of the level's tiles into the state folder (`screens/reach-<level>-<time>.txt`), a character to each: `.` seen,
@@ -762,122 +768,13 @@ fn extras(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) ->
     if let Some(step) = shrines(player, who, level, from, name)? {
         return Ok(Some(step));
     }
+    if let Some(step) = crate::play::talkers::remaining(player, who)? {
+        return Ok(Some(step));
+    }
+    if let Some(step) = super::loot::sweep(player, who)? {
+        return Ok(Some(step));
+    }
     tinker(player, who, level, from, name, None)
-}
-
-/// Pulls the levers, flips the switches and presses the buttons of the level that nobody owns, one after another, each walked
-/// up to and used once: what a player who tries everything does, with what sets a trap or the story off left alone.
-fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, name: &str, near: Option<f64>) -> Result<Option<Step>, BridgeError> {
-    if player.story.explore.tools.as_ref().is_none_or(|(of, _)| of != level) {
-        let Some(map) = player.travel.chart.maps.of(level) else { return Ok(None) };
-        let ids: Vec<String> = map
-            .objects
-            .iter()
-            .filter(|o| {
-                // (On the ship everything of the story's is touched: nothing leads back to it.)
-                if super::loot::touch::everything_on(level) {
-                    return super::loot::touch::touched(&o.name);
-                }
-                let n = o.name.to_lowercase();
-                PULLED.iter().any(|p| n.contains(p)) && !LEFT_ALONE.iter().any(|l| n.contains(l))
-            })
-            .map(|o| o.id())
-            .collect();
-        let mut found = Vec::new();
-        for id in ids {
-            let free = player
-                .bridge
-                .query("GetOwner", &[serde_json::json!(id), serde_json::Value::Null])?
-                .and_then(|a| a.get(1).and_then(serde_json::Value::as_str).map(|o| o.is_empty() || o.starts_with("NULL_")))
-                .unwrap_or(true);
-            if let (true, Some(at)) = (free || super::loot::touch::everything_on(level), player.bridge.position(&id)?) {
-                found.push((id, at));
-            }
-        }
-        log_info!(
-            LOG,
-            "{name}: {} levers, switches and buttons to try on {level}: {}",
-            found.len(),
-            found.iter().map(|(id, _)| id.split('_').take(4).collect::<Vec<_>>().join("_")).collect::<Vec<_>>().join(", ")
-        );
-        player.story.explore.tools = Some((level.to_string(), found));
-    }
-    let Some((_, all)) = player.story.explore.tools.clone() else { return Ok(None) };
-    if let Some((id, since)) = player.story.explore.tool.clone() {
-        if since.elapsed() > TOOL_TIME {
-            log_info!(LOG, "{name}: no getting to {id} in {} s: left", TOOL_TIME.as_secs());
-            player.story.explore.tools_left.insert(id.clone());
-            player.story.explore.stood_by.entry(level.to_string()).or_default().insert(id);
-            player.story.explore.tool = None;
-        }
-    }
-    let done = player.story.explore.stood_by.get(level).cloned().unwrap_or_default();
-    // (Not by what the party is no match for yet, nor in ground it keeps out of; and, as the party explores, only what is near.)
-    let mut dangers = travel::dangers(player, from)?;
-    dangers.extend(super::hunt::beyond(player, who, from)?);
-    let closed = closed_off(player, level);
-    let busy = player.story.explore.tool.as_ref().map(|(id, _)| id.clone());
-    // (The one walked to stays the one, to its end or its time: the nearest, picked afresh at each step, swapped between two
-    // buttons on different floors of one hall, each "0 m off" and out of reach, and the time of neither ran out.)
-    let next = all.iter().find(|(id, _)| busy.as_ref() == Some(id) && !done.contains(id)).or_else(|| {
-        all.iter()
-            .filter(|(id, _)| !done.contains(id))
-            .filter(|(_, at)| near.is_none_or(|n| flat_distance(*at, from) <= n) && !dangers.iter().any(|d| flat_distance(*d, *at) < CLEAR) && !within(&closed, *at))
-            .min_by(|a, b| flat_distance(a.1, from).total_cmp(&flat_distance(b.1, from)))
-    });
-    let Some((id, at)) = next.cloned() else { return Ok(None) };
-    if player.story.explore.tool.as_ref().is_none_or(|(of, _)| *of != id) {
-        log_info!(LOG, "{name}: on to {id} ({:.0} m off), to try it", flat_distance(at, from));
-        player.story.explore.tool = Some((id.clone(), Instant::now()));
-    }
-    if !travel::walk_up(player, who, &id, 2.5, 5.0, name)? {
-        if travel::walk_up_stalled(player, who, &id) {
-            // (No walk leads nearer: the party stood for TOOL_TIME before a lever across a drop, the standstill gave the
-            // exploring up.)
-            log_info!(LOG, "{name}: no walk leads nearer {id}: left");
-            player.story.explore.tools_left.insert(id.clone());
-            player.story.explore.stood_by.entry(level.to_string()).or_default().insert(id);
-            player.story.explore.tool = None;
-            player.story.explore.extra_failed(name);
-            return Ok(Some(Step::Acted(format!("{name}: left a lever no walk leads to"))));
-        }
-        return Ok(Some(Step::Acted(format!("{name}: walking up to something to use"))));
-    }
-    player.story.explore.cut_off.0 = 0;
-    log_info!(LOG, "{name}: {who} uses {id}");
-    player.bridge.use_item(who, &id, "bg3bot_tinker")?;
-    player.story.explore.stood_by.entry(level.to_string()).or_default().insert(id);
-    player.story.explore.tool = None;
-    Ok(Some(Step::Acted(format!("{name}: used something"))))
-}
-
-/// Where everything is touched (the prologue's ship), a second look once all of it seems done: the ground and the things no walk led to
-/// are tried again (doors opened and ladders climbed since may lead to them now), once. The second time nothing is left to try, what was
-/// never reached is told, and None.
-fn look_again(player: &mut Player, level: &str, name: &str) -> Option<Step> {
-    if !super::loot::touch::everything_on(level) {
-        return None;
-    }
-    let explorer = &mut player.story.explore;
-    if !explorer.looked_again.insert(level.to_string()) {
-        if explorer.tools_left.is_empty() {
-            return None;
-        }
-        log_info!(LOG, "{name}: never reached on a second look: {}", std::mem::take(&mut explorer.tools_left).into_iter().collect::<Vec<_>>().join(", "));
-        return None;
-    }
-    log_info!(LOG, "{name}: a second look about {level}: {} things and what ground no walk led to are tried again", explorer.tools_left.len());
-    explorer.unreached.1.clear();
-    explorer.failed.remove(level);
-    if let Some(stood) = explorer.stood_by.get_mut(level) {
-        for id in &explorer.tools_left {
-            stood.remove(id);
-        }
-    }
-    explorer.tools_left.clear();
-    explorer.cut_off = (0, None);
-    player.story.loot.look_again();
-    Some(Step::Acted(format!("{name}: a second look about")))
 }
 
 /// Where the tiles of `open` lie, in the log's words: the biggest areas (50 m squares, any floor) with the tiles each holds

@@ -11,19 +11,27 @@ use crate::bridge::osi::{flat_distance, guid, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::map::route::Link;
+use crate::play::story::loot::lock::{self, Picked};
 use crate::play::Player;
 
-/// What the names of holes too small for the party's characters say.
-const TOO_SMALL: [&str; 2] = ["SmallHole", "TinyHole"];
+/// What the names of holes the party's characters are not to go through say: those made for the small and the tiny, the
+/// goblins' crawl-holes between the floors of their camp and the children's into their hideout. Used by the party they
+/// set all of it down metres off at once, which to whoever watches is a teleport.
+const HOLES: [&str; 4] = ["SmallHole", "TinyHole", "GoblinHole", "ThieflingSmall"];
 /// How near where it was used a user is still found when a door that leads elsewhere did nothing.
 const STILL_THERE: f64 = 4.0;
+
+/// Whether the passage `door` is a hole the party is not to go through (see [`HOLES`]).
+fn a_hole(door: &str) -> bool {
+    HOLES.iter().any(|w| door.contains(w))
+}
 
 /// The links of the doors that lead elsewhere (`leading`: each one and where it sets its user down), where both
 /// ends stand now (where the game does not say, a trigger's spot is the level's file's: `spots`).
 pub(super) fn passages(player: &Player, leading: &[(String, String)], spots: &HashMap<String, Pos>) -> Result<Vec<Link>, BridgeError> {
     let mut out = Vec::new();
-    let leading: Vec<&(String, String)> = leading.iter().filter(|(door, _)| !TOO_SMALL.iter().any(|w| door.contains(w))).collect();
-    for chunk in leading.chunks(40) {
+    let leading: Vec<&(String, String)> = leading.iter().filter(|(door, _)| !a_hole(door)).collect();
+    for chunk in leading.chunks(200) {
         let asks: Vec<Value> = chunk.iter().flat_map(|(door, to)| [door, to].map(|id| json!({ "query": "GetPosition", "args": [id, null, null, null] }))).collect();
         let answers = player.bridge.batch(&asks)?;
         let spot = |k: usize| {
@@ -46,19 +54,27 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
     if player.travel.chart.fixtures.locked.as_ref().is_none_or(|(at, _)| at.elapsed() > LOCKS_AGE) {
         let doors: Vec<String> = player.travel.chart.fixtures.links.iter().filter(|l| l.one_way).map(|l| l.item.clone()).collect();
         let mut locked = std::collections::BTreeSet::new();
-        for chunk in doors.chunks(40) {
+        for chunk in doors.chunks(200) {
             let asks: Vec<Value> = chunk.iter().map(|d| json!({ "query": "IsLocked", "args": [d, null] })).collect();
             let answers = player.bridge.batch(&asks)?;
             locked.extend(chunk.iter().zip(&answers).filter(|(_, a)| a.pointer("/args/1").and_then(Value::as_i64) == Some(1)).map(|(d, _)| d.clone()));
         }
         player.travel.chart.fixtures.locked = Some((Instant::now(), locked));
     }
+    // (A locked passage is on the way for a host with thieves' tools, which picks it as it comes to it: the crypt under
+    // the chapel is behind three locked ones, and was never entered.)
+    let picks = match player.story.host() {
+        Some(host) => crate::play::story::loot::lock::equipped(player, host)?,
+        None => false,
+    };
     let fixtures = &player.travel.chart.fixtures;
+    let locks = &player.story.loot.locks;
     // (A link that sets the party down in a fortress the party is to keep out of: Oliver's portal in Reithwin leads into
     // Moonrise's dungeon, where a walk for the belongings once led the party to its death within a minute.)
     // (A climb or a gap the party was ordered over again and again to no avail: left out for a while, whichever way it is crossed.)
     let worn = |l: &Link| l.item.is_empty() && [l.low, l.high].iter().any(|p| player.travel.chart.tired.get(&format!("{:.0},{:.0}", p[0], p[2])).is_some_and(|at| at.elapsed() < TIRED));
-    let shut = |l: &Link| fixtures.locked.as_ref().is_some_and(|(_, locked)| locked.contains(&l.item)) || fixtures.nowhere.contains(&l.item) || worn(l) || KEPT_OUT.iter().any(|k| l.item.contains(k));
+    let locked = |item: &str| fixtures.locked.as_ref().is_some_and(|(_, locked)| locked.contains(item)) && !(picks && locks.may_pick(item));
+    let shut = |l: &Link| locked(&l.item) || fixtures.nowhere.contains(&l.item) || worn(l) || KEPT_OUT.iter().any(|k| l.item.contains(k));
     Ok(fixtures.links.iter().filter(|l| !shut(l)).cloned().chain(bridges.into_iter().filter(|l| !worn(l))).collect())
 }
 
@@ -106,4 +122,37 @@ pub(super) fn did_nothing(player: &mut Player, who: &str, door: &str) -> Result<
     player.travel.chart.fixtures.nowhere.insert(link.item);
     player.travel.chart.way = None;
     Ok(true)
+}
+
+/// Picks the lock of a passage the way takes, where it stands locked: Some(true) while the picking goes on, Some(false)
+/// where it is not to be picked (it is then left out of the ways for a while), None where it stands open.
+pub(super) fn unlock(player: &mut Player, who: &str, door: &str, name: &str) -> Result<Option<bool>, BridgeError> {
+    if door.is_empty() || !player.bridge.is("IsLocked", door)? {
+        return Ok(None);
+    }
+    Ok(match lock::pick(player, who, door)? {
+        Picked::Underway => Some(true),
+        Picked::Open => None,
+        Picked::No(why) => {
+            log_info!(LOG, "{name}: the lock of {door} is not picked ({why}): the way round it");
+            player.story.loot.locks.refuse(door);
+            player.travel.chart.way = None;
+            Some(false)
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_party_crawls_through_no_hole() {
+        for hole in ["S_GOB_Festivities_GoblinHole_07A_616f4ced", "S_SmallHoleSharFort_001_x", "S_TinyHole_ZhentPrison_002_x", "S_DEN_ThieflingSmallEntry_x"] {
+            assert!(a_hole(hole), "{hole}");
+        }
+        for way in ["S_FOR_HiddenGardenHatch_x", "S_PLA_ToTollhouseLadder_x", "S_SmallEntrance_OwlBearToForest_001_x", "S_GOB_ThroneRoom_Door_Entrance_x"] {
+            assert!(!a_hole(way), "{way}");
+        }
+    }
 }

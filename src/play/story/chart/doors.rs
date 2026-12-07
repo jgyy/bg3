@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::LOG;
-use crate::bridge::osi::{guid, Pos};
+use crate::bridge::osi::{guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
+use crate::map::grid::Grid;
 use crate::map::{barrier, LevelMap};
 use crate::play::story::loot::lock::{self, Picked};
 use crate::play::Player;
@@ -26,6 +27,11 @@ const DOOR_TRIES: u32 = 3;
 const DOOR_SWINGS: Duration = Duration::from_secs(3);
 /// The least of that in the bot's own time.
 const LEAST_SWINGS: Duration = Duration::from_millis(1200);
+/// The gates no hand opens: their keeper opens them to a party that stands near, else only the winch above does (the
+/// Emerald Grove's portcullis, before and after the goblins broke it).
+const KEPT_GATES: [&str; 2] = ["S_DEN_Gate_567055bf-ffeb-4236-8a61-e53877397fde", "S_DEN_RepairedGate_de5708cf-758e-47d2-aef7-b7d7162ba69e"];
+/// How long the keeper of such a gate is waited for.
+const KEEPER: Duration = Duration::from_secs(12);
 /// How near the line of a walk a closed door stands to bar it.
 const DOOR_BARS: f64 = 1.6;
 /// How far past a door a walk must lead to go through it (a walk up to a door ends before it).
@@ -37,7 +43,7 @@ pub(super) fn unlisted(player: &Player, map: &LevelMap, level: &str) -> Result<V
     let listed: HashSet<&str> = map.objects.iter().map(|o| o.guid.as_str()).collect();
     let named: Vec<&String> = map.story_doors.iter().filter(|d| !listed.contains(guid(d))).collect();
     let mut out = Vec::new();
-    for chunk in named.chunks(40) {
+    for chunk in named.chunks(200) {
         let asks: Vec<Value> = chunk.iter().flat_map(|d| [json!({ "query": "IsItem", "args": [d, null] }), json!({ "query": "GetRegion", "args": [d, null] })]).collect();
         let answers = player.bridge.batch(&asks)?;
         let arg = |k: usize| answers.get(k).and_then(|a| a.pointer("/args/1"));
@@ -53,6 +59,10 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
     // stands is a walk stalled, its way found again and the door tried again, three times and it was a door that stays
     // shut.)
     player.travel.walk = None;
+    // (Used by hand, as it was three times over, a kept gate does nothing: the party then took the long way round.)
+    if KEPT_GATES.iter().any(|gate| same(gate, door)) {
+        return Ok(wait_for_keeper(player, door, at, name));
+    }
     let (mut tries, when) = player.travel.chart.tries.get(door).copied().map_or((0, None), |(n, at)| (n, Some(at)));
     // (Tried a moment ago: it may be swinging open yet.)
     if when.is_some_and(|at| at.elapsed() < DOOR_SWINGS.div_f64(player.speed.max(1.0)).max(LEAST_SWINGS)) {
@@ -71,8 +81,9 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
     }
     tries += 1;
     player.travel.chart.tries.insert(door.to_string(), (tries, Instant::now()));
-    // (One a fire or a blow has jammed gives way to blows, not to a hand: struck instead.)
-    if tries > DOOR_TRIES && tries <= DOOR_TRIES + DOOR_BLOWS && !player.bridge.is("IsLocked", door)? && damaged(player, door)? {
+    // (One a fire or a blow has jammed gives way to blows, not to a hand: struck instead, once a hand's try has failed
+    // (the party went round the burning inn and back between tries, half a minute each).)
+    if tries > 1 && tries <= DOOR_TRIES + DOOR_BLOWS && !player.bridge.is("IsLocked", door)? && damaged(player, door)? {
         log_info!(LOG, "{name}: the door {door} is jammed: {who} strikes it");
         player.bridge.attack(who, door)?;
         return Ok(true);
@@ -89,6 +100,25 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
     log_info!(LOG, "{name}: {who} opens the door {door}");
     player.bridge.use_item(who, door, "bg3bot_door")?;
     Ok(true)
+}
+
+/// Waits for the keeper of the gate `door` to open it; false once nobody has in [`KEEPER`] (the way then goes round).
+fn wait_for_keeper(player: &mut Player, door: &str, at: Pos, name: &str) -> bool {
+    let waited = player.travel.chart.tries.get(door).map(|(_, since)| since.elapsed());
+    // (A wait begun on an earlier visit, long past, is none of this one's.)
+    if waited.is_none_or(|w| w > KEEPER * 3) {
+        log_info!(LOG, "{name}: waiting at {door} for its keeper to open it");
+        player.travel.chart.tries.insert(door.to_string(), (1, Instant::now()));
+        return true;
+    }
+    if waited.is_some_and(|w| w < KEEPER) {
+        return true;
+    }
+    log_info!(LOG, "{name}: nobody opens {door}: going another way");
+    player.travel.chart.tries.remove(door);
+    player.travel.chart.shut.insert(door.to_string(), (at, Instant::now()));
+    player.travel.chart.way = None;
+    false
 }
 
 /// Whether `door` is damaged: it has hit points, and fewer than it was made with.
@@ -114,11 +144,23 @@ fn flat_from(at: Pos, stretch: &[Pos; 2]) -> f64 {
 /// is ever ordered across either: with no way through, the engine puts the walker on the far side at once, which no
 /// player can.
 pub(crate) fn barred(player: &Player, from: Pos, to: Pos) -> Result<Option<String>, BridgeError> {
-    // (A walker standing at a stretch (the engine put it there) walks off it: only a walk across it from afar is barred.)
-    if player.travel.walls.iter().any(|stretch| flat_from(from, stretch) > AT_WALL && barrier::meets(from, to, *stretch)) {
+    if walled(player, from, to) {
         return Ok(Some("a stretch no walk gets through".to_string()));
     }
     closed_door(player, from, to)
+}
+
+/// Whether a walk straight from `from` to `to` would cross a stretch the engine walks nobody through. (A walker
+/// standing at a stretch (the engine put it there) walks off it: only a walk across it from afar is barred.)
+fn walled(player: &Player, from: Pos, to: Pos) -> bool {
+    player.travel.walls.iter().any(|stretch| flat_from(from, stretch) > AT_WALL && barrier::meets(from, to, *stretch))
+}
+
+/// The farthest spot of `walk` (cells of a way, in order) that the walker at `from` (on the cell `here`) has a straight
+/// line of ground to, across no stretch that is barred, else the first. (A line cut short across a barred stretch was
+/// ordered and refused again and again at one ledge, though the way's own cells led down round it.)
+pub(super) fn farthest_clear(player: &Player, grid: &Grid, (from, here): (Pos, crate::map::grid::Node), walk: &[Pos]) -> Option<Pos> {
+    walk.iter().rev().find(|p| !walled(player, from, **p) && grid.nearest(**p, 1.0).is_some_and(|n| grid.clear(here, n))).or(walk.first()).copied()
 }
 
 /// The closed door a walk straight from `from` to `to` would lead through, if any: through its leaf, or close by its
