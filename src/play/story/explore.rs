@@ -231,6 +231,10 @@ pub struct Explorer {
     tools: Option<(String, Vec<(String, Pos)>)>,
     /// the one walked up to now, and since when
     tool: Option<(String, Instant)>,
+    /// the ones left for want of a walk (or of time), to be tried again on a second look
+    tools_left: BTreeSet<String>,
+    /// the levels given their second look (see `look_again`)
+    looked_again: BTreeSet<String>,
     /// the level whose tiles were last pictured, and when
     pictured: Option<(String, Instant)>,
     /// the quest markers (the map's, by 30 m square) the party has been to, or could not get to
@@ -462,7 +466,8 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         let closed = closed_off(player, &level);
         let open = player.story.explore.unseen(&level, &dangers, &fell, &closed);
         if open.is_empty() {
-            return extras(player, who, &level, from, name);
+            let step = extras(player, who, &level, from, name)?;
+            return Ok(step.or_else(|| look_again(player, &level, name)));
         }
         let spots: Vec<Pos> = open.iter().map(|t| t.spot).collect();
         let Some(mut walks) = super::chart::walks_to(player, who, from, &spots)? else { return Ok(Some(Step::Waited(format!("{name}: standing off the map")))) };
@@ -506,6 +511,9 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
                 picture(player, &level, &open, &walks, from);
             }
             if let Some(step) = extras(player, who, &level, from, name)? {
+                return Ok(Some(step));
+            }
+            if let Some(step) = look_again(player, &level, name) {
                 return Ok(Some(step));
             }
             if let Some((place, _, _)) = super::waypoint::shortest_from(player, who, &spots)? {
@@ -797,6 +805,7 @@ fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, name: &str, ne
     if let Some((id, since)) = player.story.explore.tool.clone() {
         if since.elapsed() > TOOL_TIME {
             log_info!(LOG, "{name}: no getting to {id} in {} s: left", TOOL_TIME.as_secs());
+            player.story.explore.tools_left.insert(id.clone());
             player.story.explore.stood_by.entry(level.to_string()).or_default().insert(id);
             player.story.explore.tool = None;
         }
@@ -825,6 +834,7 @@ fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, name: &str, ne
             // (No walk leads nearer: the party stood for TOOL_TIME before a lever across a drop, the standstill gave the
             // exploring up.)
             log_info!(LOG, "{name}: no walk leads nearer {id}: left");
+            player.story.explore.tools_left.insert(id.clone());
             player.story.explore.stood_by.entry(level.to_string()).or_default().insert(id);
             player.story.explore.tool = None;
             player.story.explore.extra_failed(name);
@@ -838,6 +848,35 @@ fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, name: &str, ne
     player.story.explore.stood_by.entry(level.to_string()).or_default().insert(id);
     player.story.explore.tool = None;
     Ok(Some(Step::Acted(format!("{name}: used something"))))
+}
+
+/// Where everything is touched (the prologue's ship), a second look once all of it seems done: the ground and the things no walk led to
+/// are tried again (doors opened and ladders climbed since may lead to them now), once. The second time nothing is left to try, what was
+/// never reached is told, and None.
+fn look_again(player: &mut Player, level: &str, name: &str) -> Option<Step> {
+    if !super::loot::touch::everything_on(level) {
+        return None;
+    }
+    let explorer = &mut player.story.explore;
+    if !explorer.looked_again.insert(level.to_string()) {
+        if explorer.tools_left.is_empty() {
+            return None;
+        }
+        log_info!(LOG, "{name}: never reached on a second look: {}", std::mem::take(&mut explorer.tools_left).into_iter().collect::<Vec<_>>().join(", "));
+        return None;
+    }
+    log_info!(LOG, "{name}: a second look about {level}: {} things and what ground no walk led to are tried again", explorer.tools_left.len());
+    explorer.unreached.1.clear();
+    explorer.failed.remove(level);
+    if let Some(stood) = explorer.stood_by.get_mut(level) {
+        for id in &explorer.tools_left {
+            stood.remove(id);
+        }
+    }
+    explorer.tools_left.clear();
+    explorer.cut_off = (0, None);
+    player.story.loot.look_again();
+    Some(Step::Acted(format!("{name}: a second look about")))
 }
 
 /// Where the tiles of `open` lie, in the log's words: the biggest areas (50 m squares, any floor) with the tiles each holds

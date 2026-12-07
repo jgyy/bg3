@@ -254,8 +254,9 @@ pub(super) const LINE: &[Objective] = &[
         // that's all I can do", which turns the brain away, kills it by the story, and sent the party back to the same roll for ever.)
         prefer: &["prise", "extraction", "let's go", "free", "pull", "remove"],
         avoid: &["destroy", "break", "kill", "mutilate", "crush", "stab", "leave", "attack", "i helped you once", "not with you"],
-        // (A roll failed and the brain destroyed or damaged: taken back.)
-        undo: &["TUT_Lab_State_TryKillBrain_1b90cd28-0d25-4b4c-af09-2a5b1833039a", "TUT_Lab_State_LobotomizedBrain_d303b55f-b9b1-4acc-b052-26622a337867"],
+        // (A roll failed and the brain damaged: taken back. Not `TUT_Lab_State_TryKillBrain`: it is set when the brain comes out
+        // whole too, the body it leaves dying of it.)
+        undo: &["TUT_Lab_State_LobotomizedBrain_d303b55f-b9b1-4acc-b052-26622a337867"],
         ..plain("free the brain in the laboratory", "TUT_Avernus_C", Goal::Talk(DEVOURER_VICTIM), Done::Flag(US_FOLLOWS))
     },
     Objective { optional: true, stays: true, ..plain("take the pod's rune", "TUT_Avernus_C", Goal::Take(POD_RUNE), Done::Either(&Done::Held(POD_RUNE), &Done::InParty(SHADOWHEART))) },

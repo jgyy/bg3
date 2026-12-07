@@ -62,6 +62,14 @@ pub(super) struct Loose {
     best: Option<(f64, Instant)>,
 }
 
+impl Loose {
+    /// Forgets which things were picked up or left (see `Loot::look_again`).
+    pub(super) fn forget_done(&mut self) {
+        self.done.clear();
+        self.going = None;
+    }
+}
+
 /// Whether a thing of this name, worth, supply value and weight is worth picking up.
 fn wanted(name: &str, worth: i64, supply: i64, worn: bool, weight: f64) -> bool {
     if KEPT.iter().any(|w| name.contains(w)) {

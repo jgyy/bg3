@@ -31,6 +31,15 @@ use crate::log_info;
 use crate::logging::Logger;
 use crate::play::{Player, Step};
 
+impl Loot {
+    /// Forgets which loose things and containers were done with, for a second look about: what was taken is gone and is passed over,
+    /// what no walk got to is tried again.
+    pub(crate) fn look_again(&mut self) {
+        self.loose.forget_done();
+        self.emptied.clear();
+    }
+}
+
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.loot");
 
