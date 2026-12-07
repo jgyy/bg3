@@ -138,6 +138,8 @@ const NECROMANCER: &str = "S_SHA_Necromancer_53651a9f-7ea8-444f-ba2d-224390b72f7
 const NIGHTSONG: &str = "S_GLO_Nightsong_6c55edb0-901b-4ba4-b9e8-3475a8392d9b";
 /// The stone on the disc that sends it down the shaft.
 const DISC_DOWN: &str = "S_SHA_Disc_ControlStone_Nightsong_ec5dd167-4149-4bf0-a1d5-7c533ec802b1";
+/// The stone on the disc that sends it up the shaft.
+const DISC_UP: &str = "S_SHA_Disc_ControlStone_Entrance_23c55a79-46b1-4495-b78e-9a2b72839f4d";
 /// The stone at the shaft's head that calls the disc up.
 const DISC_CALL: &str = "S_SHA_Disc_SummonStone_Entrance_c6487f7b-8dc3-42ac-8e63-b3534be96281";
 /// The stone at the shaft's foot that calls the disc down there: it tells the disc that it waits below.
@@ -548,6 +550,13 @@ pub(super) const LINE: &[Objective] = &[
     // and insisting, turns her against the party for good (she leaves it and fights). Act2_SHA_SilentLibrary.txt:
     // it lies behind a secret door that opens as the right book is set on the plaque (any other springs traps); the
     // scroll room's door before it opens by its button.
+    // (The party stands at the shaft's foot after the Nightsong's door: the library lies above, and no map knows the disc.)
+    plain(
+        "ride the disc back up the Gauntlet's shaft",
+        "SCL_Main_A",
+        Goal::Ride(DISC_UP, &[DISC_CALL, DISC_CALL_BELOW]),
+        Done::Either(&Done::Above(SHAFT_MIDWAY), &Done::Either(&NO_DISC, &Done::Flag(NIGHTSONG_FATE))),
+    ),
     plain("take the library's marked book", "SCL_Main_A", Goal::Take(LIBRARY_BOOK), Done::Either(&Done::Held(LIBRARY_BOOK), &LIBRARY_IN)),
     plain("open the library's scroll room", "SCL_Main_A", Goal::Use(SCROLL_BUTTON), Done::Either(&NO_LIBRARY, &Done::Either(&Done::Opened(SCROLL_DOOR), &LIBRARY_IN))),
     plain("set the book on the library's plaque", "SCL_Main_A", Goal::Socket(PLAQUE, &[LIBRARY_BOOK], 1), Done::Either(&NO_LIBRARY, &LIBRARY_IN)),
