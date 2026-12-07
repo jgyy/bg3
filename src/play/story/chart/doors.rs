@@ -146,6 +146,19 @@ pub(crate) fn closed_door(player: &Player, from: Pos, to: Pos) -> Result<Option<
     Ok(None)
 }
 
+/// The doors the level's files list that stand within `wide` metres of the line from `from` to `to` (at its height), each told
+/// with whether it is open and locked now: what a move at once across the line may have been put through.
+pub(crate) fn doors_along(player: &Player, from: Pos, to: Pos, wide: f64) -> Result<Vec<String>, BridgeError> {
+    let mut out = Vec::new();
+    for (door, at) in &player.travel.chart.fixtures.doors {
+        if in_height(*at, from, to) && flat_from(*at, &[from, to]) <= wide {
+            let (opened, locked) = (player.bridge.is("IsOpened", door)?, player.bridge.is("IsLocked", door)?);
+            out.push(format!("{door} (opened: {opened}, locked: {locked})"));
+        }
+    }
+    Ok(out)
+}
+
 /// Whether `door` has moved from where it stood: one the story slides away (into the floor, into a wall) is never
 /// told as opened.
 fn slid(player: &Player, door: &str) -> Result<bool, BridgeError> {

@@ -34,7 +34,7 @@ use crate::map::route::{route_for, Avoid, Leg, Link, Route, FALL};
 use crate::map::LevelMap;
 use crate::play::Player;
 use crate::{log_debug, log_info, log_warning};
-pub(crate) use doors::{barred, closed_door, opening};
+pub(crate) use doors::{barred, closed_door, doors_along, opening};
 use doors::{closed, in_height, slid_from, try_door};
 pub(crate) use jumps::jumping;
 pub(crate) use jumps::leap;

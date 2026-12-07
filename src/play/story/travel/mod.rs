@@ -30,12 +30,14 @@ use std::time::{Duration, Instant};
 mod cut_off;
 mod felt;
 mod flood;
+mod leaps;
 mod ride;
 
 pub use cut_off::{forget_when_cut_off, reset_trapped, stranded, trapped};
 use felt::{board, next_spot, step_towards};
 pub(crate) use felt::{reachable, walkable};
 pub(in crate::play::story) use flood::leads as flood_leads;
+pub(in crate::play::story) use leaps::watch as watch_for_leaps;
 pub(in crate::play::story) use ride::{ride, riding};
 
 use super::walkthrough::Objective;
@@ -220,6 +222,8 @@ pub struct Travel {
     /// stretches the engine walked nobody through: it moved the walker across at once (kept across runs; no walk is
     /// ordered across one again)
     pub walls: Vec<crate::map::barrier::Line>,
+    /// where the party's members were last seen (see [`leaps`])
+    pub(crate) seen: leaps::Seen,
     /// the host's walk under way
     pub(crate) walk: Option<Walk>,
     /// walking by the level's map, where the game's files give one
@@ -855,7 +859,7 @@ pub fn walk_up_stalled(player: &Player, who: &str, target: &str) -> bool {
 
 /// Whether a closed door stands between `who` and `target` (other than the target itself): the engine, told to use
 /// what lies behind one, walks its user through it.
-fn behind_a_door(player: &Player, who: &str, target: &str) -> Result<bool, BridgeError> {
+pub(crate) fn behind_a_door(player: &Player, who: &str, target: &str) -> Result<bool, BridgeError> {
     let (Some(from), Some(to)) = (player.bridge.position(who)?, player.bridge.position(target)?) else { return Ok(false) };
     Ok(super::chart::closed_door(player, from, to)?.is_some_and(|door| !same(&door, target)))
 }

@@ -194,7 +194,8 @@ pub(super) fn pick(player: &mut Player, host: &str, afield: bool, hungry: bool) 
         done(player, thing);
         return Ok(None);
     }
-    if d <= REACH {
+    // (Not through a closed door: the walk to it goes by the map, and the door is opened on the way.)
+    if d <= REACH && !travel::behind_a_door(player, host, &thing)? {
         log_info!(LOG, "{host} picks up {thing}");
         player.bridge.call("Pickup", &[json!(host), json!(thing), json!("bg3bot_take"), json!(1)])?;
         player.story.gear.check = true;

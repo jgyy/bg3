@@ -570,7 +570,9 @@ fn forage(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<O
             return Ok(None);
         }
     }
-    if d <= OPEN_REACH {
+    // (Not through a closed door a few metres off: the engine, told to open what lies behind one, puts its user on the far side at once. The
+    // walk to it goes by the map, and the door is opened, or its lock picked, on the way.)
+    if d <= OPEN_REACH && !travel::behind_a_door(player, host, &cache)? {
         if locked {
             match lock::pick(player, host, &cache)? {
                 lock::Picked::Underway => return Ok(Some(Step::Acted("picking a lock".into()))),
@@ -727,7 +729,7 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         player.story.loot.going = None;
         return Ok(None);
     };
-    if d <= REACH {
+    if d <= REACH && !travel::behind_a_door(player, host, &body)? {
         match take_all(player, host, &body, true)? {
             Taking::Underway => return Ok(Some(Step::Acted("opening a body".into()))),
             Taking::Done => log_info!(LOG, "looted {body} (the party has {} gold)", gold(player, host)?),

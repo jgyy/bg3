@@ -634,6 +634,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     };
     player.story.seen_to = Some(Instant::now());
     let began = Instant::now();
+    // (Any of the party moved at once, where the engine had no way to walk it: told, and the stretch kept from.)
+    travel::watch_for_leaps(player)?;
     ask_ahead(player, &host)?;
     if let Some(step) = waypoint::step(player, screen)? {
         return Ok(step);

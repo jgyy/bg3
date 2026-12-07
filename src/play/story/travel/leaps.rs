@@ -1,0 +1,97 @@
+//! Party members moved at once: the engine, told to walk somebody where it has no way to (a door the map does not show, a
+//! locked one, a barrier of the story's), puts the walker on the far side as if it had walked there, which no player can. The
+//! host's own walk is judged as it goes ([`super::walking`]); here every member of the party is looked at, now and then, for a
+//! move too long for a run in the time between two looks. Where one is found, it is told (with the doors that stand about the
+//! line it moved along, open and locked), and the stretch is kept as one the engine walks nobody through: no walk is ordered
+//! across it again ([`super::super::chart::barred`]).
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use super::super::chart;
+use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::BridgeError;
+use crate::log_warning;
+use crate::logging::Logger;
+use crate::play::Player;
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.travel");
+
+/// How often the party is looked at.
+const EVERY: Duration = Duration::from_millis(500);
+/// The least a move is, in metres, to be judged.
+const LEAST: f64 = 8.0;
+/// The most a move is, in metres, to be a walk by the party's own order (past it, a journey by the map, a camp or a scene).
+const MOST: f64 = 150.0;
+/// How fast a character may run, in metres a second at the game's normal clock (sprinting, with something to spare).
+const RUN: f64 = 9.0;
+/// How far from the line a move went along a door counts as standing about it, in metres.
+const ABOUT: f64 = 4.0;
+
+/// What the watch remembers: where each member was last seen, and when.
+#[derive(Debug, Clone, Default)]
+pub struct Seen {
+    /// each member's spot at the last look, and the time of it
+    last: BTreeMap<String, (Pos, Instant)>,
+    /// when the party was last looked at
+    looked: Option<Instant>,
+}
+
+/// Whether a move of `jump` metres (height counted) in `seconds` of the bot's time, at the game's clock `speed`, is more than a run.
+pub(crate) fn too_much_for_a_run(jump: f64, seconds: f64, speed: f64) -> bool {
+    (LEAST..=MOST).contains(&jump) && jump > RUN * speed.max(1.0) * seconds + 3.0
+}
+
+/// Looks at where the party's members are, and tells of any that was moved at once since the last look.
+pub(crate) fn watch(player: &mut Player) -> Result<(), BridgeError> {
+    if player.travel.seen.looked.is_some_and(|t| t.elapsed() < EVERY) {
+        return Ok(());
+    }
+    player.travel.seen.looked = Some(Instant::now());
+    // (Not while the game is being saved, loaded, ridden through a shaft or timed anew: the positions then tell nothing.)
+    let quiet = player.saved_at.is_some_and(|t| t.elapsed() < Duration::from_secs(8)) || super::riding(player) || chart::jumping(player) || player.reload;
+    for member in crate::play::story::party(player)? {
+        let Some(at) = player.bridge.position(&member)? else { continue };
+        let now = Instant::now();
+        let before = player.travel.seen.last.insert(member.clone(), (at, now));
+        let Some((from, when)) = before else { continue };
+        let seconds = now.duration_since(when).as_secs_f64();
+        let jump = (flat_distance(at, from).powi(2) + (at[1] - from[1]).powi(2)).sqrt();
+        let clock_changed = player.speed_changed.is_some_and(|t| t > when);
+        if quiet || clock_changed || !too_much_for_a_run(jump, seconds, player.speed) {
+            continue;
+        }
+        let doors = chart::doors_along(player, from, at, ABOUT)?;
+        log_warning!(
+            LOG,
+            "{member} was moved {jump:.0} m in {seconds:.1} s, which no run is (the engine moved it at once): from [{:.0}, {:.0}, {:.0}] to [{:.0}, {:.0}, {:.0}]; doors about the line: {}",
+            from[0],
+            from[1],
+            from[2],
+            at[0],
+            at[1],
+            at[2],
+            if doors.is_empty() { "none the map lists".to_string() } else { doors.join(", ") }
+        );
+        // (No walk is ordered across the stretch again, by the host or by those it leads.)
+        if !player.travel.walls.iter().any(|w| flat_distance(w[0], from) < 2.0 && flat_distance(w[1], at) < 2.0) {
+            player.travel.walls.push([from, at]);
+            player.travel.chart.forget_way();
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_is_no_leap_and_a_move_of_seventeen_metres_in_half_a_second_is() {
+        assert!(!too_much_for_a_run(6.0, 0.5, 1.0), "short moves are not judged");
+        assert!(!too_much_for_a_run(30.0, 2.0, 2.0), "a run at the quicker clock covers that");
+        assert!(too_much_for_a_run(17.0, 0.5, 2.0), "seventeen metres in half a second, even at twice the clock");
+        assert!(!too_much_for_a_run(400.0, 0.5, 1.0), "a journey by the map or a camp is no walk");
+    }
+}

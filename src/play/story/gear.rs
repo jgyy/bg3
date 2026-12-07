@@ -306,8 +306,9 @@ pub fn light(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeErro
             }
         }
         let Some((d, lying)) = nearest else { return Ok(None) };
-        if d > TAKE {
-            // (A walk under way is left to go on; one that ended or stalled is ordered afresh.)
+        if d > TAKE || super::travel::behind_a_door(player, host, lying)? {
+            // (A walk under way is left to go on; one that ended or stalled is ordered afresh. Nor is a torch behind a closed door taken
+            // from here: the engine would put the host through it.)
             super::travel::walking(player, host)?;
             player.story.gear.fetching = super::travel::hop(player, host, lying, "a torch against the shadows")?;
             return Ok(player.story.gear.fetching.then(|| Step::Acted("walking to a torch".into())));
