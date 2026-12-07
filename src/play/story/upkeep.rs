@@ -16,9 +16,9 @@ use serde_json::json;
 use super::walkthrough::{Goal, GALE, SHADOWHEART};
 use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
-use crate::log_info;
 use crate::logging::Logger;
 use crate::play::{Player, Step};
+use crate::{log_info, log_warning};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.upkeep");
@@ -79,9 +79,16 @@ const HELP_EVERY: Duration = Duration::from_secs(6);
 /// How near a downed party member the helper walks before helping (Help is a touch).
 const HELP_REACH: f64 = 2.0;
 
+/// How many times the way to camp is asked for, for a companion fallen for good, before it is taken to lead nowhere from where the
+/// party stands (the Gauntlet of Shar lets nobody leave for camp) and the last save is loaded instead.
+const CAMP_ASKS: u32 = 3;
+
 /// What the upkeep remembers.
 #[derive(Debug, Clone, Default)]
 pub struct Upkeep {
+    /// how many times the way to camp was asked for since a companion fell for good (told by the party standing in camp, or nobody
+    /// lying dead)
+    camp_asks: u32,
     /// when the camp's supplies last fell short of a whole night's rest (another long rest mends no more until
     /// there is more to eat)
     pub short_of_supplies: Option<Instant>,
@@ -519,13 +526,28 @@ fn raise_the_fallen(player: &mut Player, screen: &Screen, host: &str, in_camp: b
         if player.story.errand == Some(RAISE) {
             player.story.errand = None;
         }
+        player.story.upkeep.camp_asks = 0;
         return Ok(None);
+    }
+    if in_camp {
+        player.story.upkeep.camp_asks = 0;
     }
     if player.story.upkeep.last_raise.is_some_and(|t| t.elapsed() < NIGHT_PACE * 2) {
         return Ok(Some(Step::Waited("raising the fallen".into())));
     }
     player.story.upkeep.last_raise = Some(Instant::now());
     if !in_camp {
+        // (No way to camp from where the party stands: asked for again and again, and the party left lying where it fell, with
+        // the dead unraised. The last save is loaded, as a player takes back what cannot be mended.)
+        if player.story.upkeep.camp_asks >= CAMP_ASKS {
+            log_warning!(LOG, "{fallen:?} fell for good and the way to camp was asked for {CAMP_ASKS} times in vain: loading the last save");
+            player.story.upkeep.camp_asks = 0;
+            player.falls += 1;
+            player.last_fall = Some(Instant::now());
+            player.reload = true;
+            return Ok(Some(Step::Acted("loading a save: no way to camp to raise the fallen".into())));
+        }
+        player.story.upkeep.camp_asks += 1;
         log_info!(LOG, "{fallen:?} fell for good: to camp, where Withers raises the dead");
         player.asked = Some(Instant::now());
         click(player, screen, "GoToCampItem")?;

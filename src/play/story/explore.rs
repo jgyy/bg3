@@ -70,20 +70,24 @@ const NEIGHBOUR_HEIGHT: f64 = 12.0;
 /// metres), and the objective whose coming lifts it. Moonrise Towers is the Absolute's fortress: its guards turn on
 /// trespassers (a fight the party at the level it has then cannot win: the first run fell there again and again), and
 /// storming it is an objective of its own.
-const OFF_LIMITS: [(&str, [f64; 4], &str); 4] = [
-    ("SCL_Main_A", [-260.0, -40.0, -310.0, -95.0], "storm Moonrise Towers up to the door of its roof"),
+const OFF_LIMITS: [(&str, [f64; 6], &str); 5] = [
+    ("SCL_Main_A", [-260.0, -40.0, -310.0, -95.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
     // (The road to the towers' gate, where an army's guards take the party and a scene sets it down in the prison pocket far to the
     // east, its belongings taken and the only way out a portal that kills: the explorer went in at about [-282, -20] on 2026-12-07.)
-    ("SCL_Main_A", [-345.0, -255.0, -60.0, 60.0], "storm Moonrise Towers up to the door of its roof"),
+    ("SCL_Main_A", [-345.0, -255.0, -60.0, 60.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
     // (The prison pocket of the towers: no walk of the explorer's is to lead there before the assault, by the gate or the portal.)
-    ("SCL_Main_A", [480.0, 720.0, -740.0, -540.0], "storm Moonrise Towers up to the door of its roof"),
+    ("SCL_Main_A", [480.0, 720.0, -740.0, -540.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
     // (The githyanki crèche's halls lie a land away from the pass on the map: the pass is not explored from inside them, where its
     // warriors are above the party's level and no walk leads back out to the trail.)
-    ("CRE_Main_A", [1000.0, 3000.0, -3000.0, 3000.0], "storm Moonrise Towers up to the door of its roof"),
+    ("CRE_Main_A", [1000.0, 3000.0, -3000.0, 3000.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
+    // (The Gauntlet of Shar's trial halls and the library beneath them, below the surface of the lands (the box's last two numbers are the
+    // heights it holds): the Faith-Leap's path runs over a void, and the party that explored there fell to its death again and again; the
+    // trials are the walkthrough's, each begun at its statue, and no ground of theirs is walked for the sake of seeing it.)
+    ("SCL_Main_A", [-870.0, -660.0, -800.0, -690.0, -70.0, 8.0], "storm Moonrise Towers up to the door of its roof"),
 ];
 
 /// The boxes of `level` the party keeps out of now (those whose objective it has not come to).
-fn closed_off(player: &Player, level: &str) -> Vec<[f64; 4]> {
+fn closed_off(player: &Player, level: &str) -> Vec<[f64; 6]> {
     let reached = player.story.furthest.get(level).copied();
     OFF_LIMITS
         .iter()
@@ -98,9 +102,15 @@ pub(crate) fn not_yet(player: &Player, level: &str, until: &str) -> bool {
     super::walkthrough::MAIN_LINE.iter().position(|o| o.name == until).is_some_and(|at| reached.is_none_or(|reached| reached < at))
 }
 
-/// Whether `at` lies in one of `boxes`.
-fn within(boxes: &[[f64; 4]], at: Pos) -> bool {
-    boxes.iter().any(|b| at[0] >= b[0] && at[0] <= b[1] && at[2] >= b[2] && at[2] <= b[3])
+/// Whether `at` lies in one of `boxes` (east, north and height each between the box's two numbers for it).
+fn within(boxes: &[[f64; 6]], at: Pos) -> bool {
+    boxes.iter().any(|b| at[0] >= b[0] && at[0] <= b[1] && at[2] >= b[2] && at[2] <= b[3] && at[1] >= b[4] && at[1] <= b[5])
+}
+
+/// Whether the east and north of `at` lie in one of the boxes that hold every height (a point whose height is not known is
+/// left out of the boxes that hold some: a marker's spot may lie above the cellar that is closed off).
+fn within_flat(boxes: &[[f64; 6]], at: Pos) -> bool {
+    boxes.iter().filter(|b| b[4] <= -1.0e8 && b[5] >= 1.0e8).any(|b| at[0] >= b[0] && at[0] <= b[1] && at[2] >= b[2] && at[2] <= b[3])
 }
 
 /// Whether `at` in `level` is ground the party keeps out of now.
@@ -335,7 +345,7 @@ impl Explorer {
 
     /// The unseen tiles of the level (those left for this pass, those by `dangers`, those about where the party
     /// fell, `shunned`, and those in the boxes `closed` off, aside).
-    fn unseen(&self, level: &str, dangers: &[Pos], shunned: &[Pos], closed: &[[f64; 4]]) -> Vec<Tile> {
+    fn unseen(&self, level: &str, dangers: &[Pos], shunned: &[Pos], closed: &[[f64; 6]]) -> Vec<Tile> {
         let Some((_, all)) = self.tiles.as_ref().filter(|(of, _)| of == level) else { return Vec::new() };
         let seen = self.seen.get(level);
         let failed = self.failed.get(level);
@@ -617,7 +627,7 @@ fn quests(player: &mut Player, who: &str, level: &str, from: Pos, name: &str, wa
             .filter_map(|m| m.at)
             .map(|at| (at, square(at)))
             .filter(|(_, cell)| !player.story.explore.marked.contains(&(level.to_string(), cell.0, cell.1)))
-            .filter(|(at, _)| !dangers.iter().any(|d| flat_distance(*d, [at[0], 0.0, at[1]]) < CLEAR) && !within(&closed, [at[0], 0.0, at[1]]))
+            .filter(|(at, _)| !dangers.iter().any(|d| flat_distance(*d, [at[0], 0.0, at[1]]) < CLEAR) && !within_flat(&closed, [at[0], 0.0, at[1]]))
             .collect();
         open.sort_by(|a, b| flat_distance([a.0[0], 0.0, a.0[1]], [from[0], 0.0, from[2]]).total_cmp(&flat_distance([b.0[0], 0.0, b.0[1]], [from[0], 0.0, from[2]])));
         // (The nearest few, by the walk where only a short one counts: the others wait for the ground to be seen.)
@@ -882,8 +892,12 @@ mod tests {
         assert!(within(&boxes, [-150.0, 22.0, -190.0]), "inside Moonrise Towers");
         assert!(!within(&boxes, [-150.0, 22.0, -60.0]), "on the road outside");
         assert!(!within(&[], [-150.0, 22.0, -190.0]), "no box, no ground closed off");
+        let gauntlet = [OFF_LIMITS[4].1];
+        assert!(within(&gauntlet, [-766.0, -26.0, -727.0]), "the Faith-Leap's dais");
+        assert!(!within(&gauntlet, [-766.0, 25.0, -727.0]), "the lands' surface above the trials");
+        assert!(!within_flat(&gauntlet, [-766.0, 0.0, -727.0]), "a marker whose height is not known is not shut out by a box of some heights");
         let explorer = Explorer { tiles: Some(("A".into(), vec![tile(0, 0.0), tile(1, 0.0)])), ..Explorer::default() };
-        assert_eq!(explorer.unseen("A", &[], &[], &[[0.0, 20.0, 0.0, 20.0]]).iter().map(|t| t.key).collect::<Vec<_>>(), vec![[1, 0, 0]], "the tile in the box is left out");
+        assert_eq!(explorer.unseen("A", &[], &[], &[[0.0, 20.0, 0.0, 20.0, -1.0e9, 1.0e9]]).iter().map(|t| t.key).collect::<Vec<_>>(), vec![[1, 0, 0]], "the tile in the box is left out");
     }
 
     #[test]
