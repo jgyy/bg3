@@ -693,6 +693,7 @@ impl Player {
             new_game: self.new_game,
             reload: self.reload,
             just_did: self.last_act.as_ref().filter(|(_, t)| t.elapsed() < Duration::from_secs(10)).map(|(a, _)| a.why()),
+            larder_short: self.trade.larder_short(),
         };
         if menus::game_over(&screen) && !screen.has_widget("LoadGame") {
             // The party fell: on from the last quicksave, by its key where that works on this screen.

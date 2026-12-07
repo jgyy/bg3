@@ -32,12 +32,16 @@ static LOG: Logger = Logger::new("bg3bot.trade");
 const TRADERS: [(&str, &str, &str); 1] = [("SCL_Main_A", "S_HAV_HavenOutcasts_HarperQuartermaster_f769815c-d437-4a45-9ae4-aebd53ec8f7c", "Last Light Inn")];
 /// How many camp supplies a whole night's rest takes.
 pub const NIGHT: i64 = 40;
-/// How many camp supplies the party keeps when it can (two nights): a night's rest to spare is spent on a hunt, and
-/// below this the party goes to a trader when it is free to.
-pub const STOCK: i64 = 80;
-/// How many camp supplies the party buys up to (four nights): a camp that runs short mends half a night, and costs the
-/// fights that follow.
-const FILL: i64 = 160;
+/// How many camp supplies the party keeps when it can (five nights): below this food is gone after from far off, and a trader
+/// is gone to when the party is free to.
+pub const STOCK: i64 = 200;
+/// How many camp supplies the party fills its larder up to (ten nights), buying and picking up on the way: a camp that runs
+/// short mends half a night, costs the fights that follow, and the camp's scenes that wait on a rest.
+pub const LARDER: i64 = 400;
+/// How many camp supplies the party has to have before it spends a night it does not need (to go into a hunt fresh).
+pub const SPARE: i64 = 280;
+/// How many camp supplies the party buys up to when it trades.
+const FILL: i64 = LARDER;
 /// How far about the host the traders of a level are looked for, in metres.
 const SCAN_RADIUS: f64 = 3000.0;
 /// How long the traders found on a level are taken to be all there are.
@@ -51,8 +55,8 @@ const BREATHER: Duration = Duration::from_secs(60);
 /// How many camp supplies a ware is worth at least to be bought for them (a meal, a loaf, a supply pack; not an apple). The
 /// party buys food where no pack is sold: a camp with nothing to eat rests by halves.
 const WORTH: i64 = 5;
-/// The least gold the party goes to a trader with.
-const PURSE: i64 = 100;
+/// The least gold the party goes to a trader with, and keeps back from buying (a companion is raised for 200).
+const PURSE: i64 = 300;
 /// How close the host stands to a trader to trade.
 const REACH: f64 = 3.0;
 /// How near a trader the host is passing by it.
@@ -198,6 +202,13 @@ fn wares(player: &Player, trader: &str) -> Result<Vec<Ware>, BridgeError> {
     Ok(out)
 }
 
+impl Trade {
+    /// Whether the camp's supplies, as last counted, are short of a night's rest.
+    pub(crate) fn larder_short(&self) -> bool {
+        self.counted.is_some_and(|(_, supplies)| supplies < NIGHT)
+    }
+}
+
 /// The camp supplies in the party's packs (and in the bags inside them, and in the camp's chest once the bot has
 /// sent something there), counted now and then.
 pub fn supplies(player: &mut Player) -> Result<i64, BridgeError> {
@@ -234,7 +245,7 @@ pub fn supplies(player: &mut Player) -> Result<i64, BridgeError> {
         holders = bags;
     }
     if player.trade.counted.is_none_or(|(_, before)| before != total) {
-        log_info!(LOG, "the party has {total} camp supplies (a night's rest takes {NIGHT})");
+        log_info!(LOG, "the party has {total} camp supplies: {} nights (a night's rest takes {NIGHT}; the larder is filled to {LARDER})", total / NIGHT);
     }
     player.trade.counted = Some((Instant::now(), total));
     Ok(total)

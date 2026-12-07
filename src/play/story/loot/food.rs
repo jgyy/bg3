@@ -29,9 +29,28 @@ impl Food {
     }
 }
 
-/// Whether the camp is short of supplies for a night's rest (counted now and then).
-pub(super) fn hungry(player: &mut Player) -> Result<bool, BridgeError> {
-    Ok(crate::play::trade::supplies(player)? < crate::play::trade::NIGHT)
+/// How far off food is walked to when the stock is low and the party is free to go, and how far off on the way when the larder is
+/// only not full, in metres.
+pub(super) const FAR: f64 = 200.0;
+/// How far off food is walked to, on the way, while the larder is not full.
+const NEAR: f64 = 40.0;
+
+/// How far off food is worth walking to now, in metres: far where the camp's stock is low (under five nights) and the party is free to
+/// go, a little way off while the larder is not full (ten nights), and no farther than anything else once it is (0).
+pub(super) fn reach(player: &mut Player, afield: bool) -> Result<f64, BridgeError> {
+    let supplies = crate::play::trade::supplies(player)?;
+    Ok(reach_for(supplies, afield))
+}
+
+/// The reach for a larder holding `supplies` (see [`reach`]).
+fn reach_for(supplies: i64, afield: bool) -> f64 {
+    if supplies < crate::play::trade::STOCK && afield {
+        FAR
+    } else if supplies < crate::play::trade::LARDER {
+        NEAR
+    } else {
+        0.0
+    }
 }
 
 /// Looks into the few nearest of `caches` (those of `level`) not looked into yet, and notes which hold food.
@@ -61,3 +80,16 @@ pub(super) fn look(player: &mut Player, level: &str, caches: &[(String, Pos)], h
 
 /// The logger of this module.
 static LOG: crate::logging::Logger = crate::logging::Logger::new("bg3bot.loot");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_lower_the_larder_the_farther_food_is_gone_for() {
+        assert_eq!(reach_for(0, true), FAR, "nothing to eat, free to go");
+        assert_eq!(reach_for(0, false), NEAR, "nothing to eat, the story waiting: on the way only");
+        assert_eq!(reach_for(250, true), NEAR, "five nights held: no long walk");
+        assert_eq!(reach_for(400, true), 0.0, "a full larder");
+    }
+}

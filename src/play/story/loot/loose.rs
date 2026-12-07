@@ -41,8 +41,6 @@ const SCENERY: [&str; 6] = ["FUR_", "DEC_", "PUZ_", "CONT_", "Barrel", "Crate"];
 const WEIGHS: f64 = 3.0;
 /// The most a piece of gear or of food weighs to be carried off, in kilograms.
 const GEAR_WEIGHS: f64 = 12.0;
-/// How far off food is walked to when the camp is short of supplies and the party is free to go, in metres.
-const HUNGRY_REACH: f64 = 200.0;
 /// How many floors off food is walked to then, in metres of height.
 const HUNGRY_FLOORS: f64 = 40.0;
 /// What names of worn things say they are light to carry whatever they are worth.
@@ -164,22 +162,18 @@ fn things(player: &mut Player) -> Result<Vec<Thing>, BridgeError> {
 
 /// Picks up the nearest thing worth it close to the host (farther off when `afield`); the step, or None when there is
 /// none.
-pub(super) fn pick(player: &mut Player, host: &str, afield: bool, hungry: bool) -> Result<Option<Step>, BridgeError> {
+pub(super) fn pick(player: &mut Player, host: &str, afield: bool, food_reach: f64) -> Result<Option<Step>, BridgeError> {
     let Some(here) = player.bridge.position(host)? else { return Ok(None) };
     let (reach, floors) = if afield { (REACHES.1, SAME_FLOORS) } else { (REACHES.0, SAME_FLOOR) };
     let all = things(player)?;
     let state = &player.story.loot.loose;
     let underway = state.going.as_ref().map(|(t, _)| t.clone()).filter(|t| !state.done.contains(t) && all.iter().any(|(n, _, _)| n == t));
     let by_distance = |a: &&Thing, b: &&Thing| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here));
-    // (Short of supplies and free to go, food is walked to from far off: the nearest of it before anything else.)
-    let food = hungry
-        .then(|| {
-            all.iter().filter(|(n, at, supply)| *supply > 0 && !state.done.contains(n) && (at[1] - here[1]).abs() <= HUNGRY_FLOORS && flat_distance(*at, here) <= HUNGRY_REACH).min_by(by_distance)
-        })
-        .flatten();
+    // (While the larder is not full, food is walked to from farther off than anything else (see `food::reach`): the nearest of it first.)
+    let food = all.iter().filter(|(n, at, supply)| *supply > 0 && !state.done.contains(n) && (at[1] - here[1]).abs() <= HUNGRY_FLOORS && flat_distance(*at, here) <= food_reach).min_by(by_distance);
     let nearest = all.iter().filter(|(n, at, _)| !state.done.contains(n) && (at[1] - here[1]).abs() <= floors && flat_distance(*at, here) <= reach).min_by(by_distance);
     let Some(thing) = underway.or(food.or(nearest).map(|(n, _, _)| n.clone())) else { return Ok(None) };
-    let food_wanted = hungry && all.iter().any(|(n, _, supply)| *n == thing && *supply > 0);
+    let food_wanted = food_reach > 0.0 && all.iter().any(|(n, _, supply)| *n == thing && *supply > 0);
     let done = |player: &mut Player, thing: String| {
         player.story.loot.loose.done.push(thing);
         player.story.loot.loose.going = None;

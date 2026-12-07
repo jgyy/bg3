@@ -53,6 +53,9 @@ pub struct Context {
     pub reload: bool,
     /// why the last act on a screen was done, when it was done a moment ago
     pub just_did: Option<&'static str>,
+    /// whether the camp holds less than a night's supplies: the partial rest then takes none of them, and they grow into a
+    /// whole night's
+    pub larder_short: bool,
 }
 
 /// Why the camp's supplies are chosen (the act after it starts the rest).
@@ -108,6 +111,13 @@ pub fn decide(screen: &Screen, context: &Context) -> Option<Act> {
         // supplies fall short).
         let short = w.texts().iter().any(|t| t.split_once('/').is_some_and(|(a, b)| a.trim().parse::<u32>().ok() < b.trim().parse::<u32>().ok()));
         if short && context.just_did != Some(CHOOSE_SUPPLIES) {
+            // (A larder short of a night is not burnt on half of one: the partial rest is started with nothing picked. Where that
+            // did not take (the window still stands), the game picks what there is.)
+            if context.larder_short && context.just_did != Some(PARTIAL_REST) {
+                if let Some(act) = click(screen.button("StartRestBtn"), PARTIAL_REST) {
+                    return Some(act);
+                }
+            }
             if let Some(act) = click(screen.button("AutoSelectBtn"), CHOOSE_SUPPLIES) {
                 return Some(act);
             }
@@ -316,6 +326,11 @@ mod tests {
         assert_eq!(decide(&camp("40/40"), &Context::default()), Some(Act::Click { id: 72, why: "starting the long rest" }));
         let after = Context { just_did: Some(CHOOSE_SUPPLIES), ..Context::default() };
         assert_eq!(decide(&camp("0/40"), &after), Some(Act::Click { id: 72, why: PARTIAL_REST }), "no supplies: a partial rest");
+        let short = Context { larder_short: true, ..Context::default() };
+        assert_eq!(decide(&camp("0/40"), &short), Some(Act::Click { id: 72, why: PARTIAL_REST }), "a short larder is kept: nothing is picked");
+        assert_eq!(decide(&camp("40/40"), &short), Some(Act::Click { id: 72, why: "starting the long rest" }));
+        let refused = Context { larder_short: true, just_did: Some(PARTIAL_REST), ..Context::default() };
+        assert_eq!(decide(&camp("0/40"), &refused), Some(Act::Click { id: 71, why: CHOOSE_SUPPLIES }), "the window still stands: the game picks what there is");
     }
 
     #[test]

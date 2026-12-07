@@ -483,10 +483,11 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
         return Ok(Some(step));
     }
     // (A container walked to already is walked on to first.)
-    // (Short of supplies, and free to go: food is gone after from far off, where the story does not wait on it.)
-    let hungry = afield && food::hungry(player)?;
+    // (While the larder is not full, food is gone after: from far off where the stock is low and the story does not wait on it.)
+    let food_reach = food::reach(player, afield)?;
+    let hungry = food_reach >= food::FAR;
     if player.story.loot.foraging.is_none() {
-        if let Some(step) = loose::pick(player, host, afield, hungry)? {
+        if let Some(step) = loose::pick(player, host, afield, food_reach)? {
             return Ok(Some(step));
         }
     }

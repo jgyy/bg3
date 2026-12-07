@@ -381,7 +381,7 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
                 worn |= max > 0 && hp > 0 && (hp as f64) < SPARED * max as f64;
             }
         }
-        if worn && crate::play::trade::supplies(player)? >= crate::play::trade::STOCK {
+        if worn && crate::play::trade::supplies(player)? >= crate::play::trade::SPARE {
             log_info!(LOG, "the camp has a night's supplies to spare and the party is worn ({left:.0} of {full:.0} spell slots left): long rest before the hunt");
             let level = player.bridge.level(host)?;
             if player.story.upkeep.retried != level && !player.story.hunt.too_strong.is_empty() {
@@ -773,8 +773,10 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         }
     }
     if let Some(rest) = rest {
-        // In camp, a long rest whatever the need (the camp is where the day ends).
-        let rest = if in_camp { Rest::Long } else { rest };
+        // In camp, a long rest whatever the need (the camp is where the day ends); but a short rest on offer is a short rest: a night
+        // spends forty supplies where a breather spends none.
+        let short_on_offer = screen.named("ShortRestItem").and_then(|n| n.enabled) == Some(true);
+        let rest = if in_camp && !(rest == Rest::Short && short_on_offer) { Rest::Long } else { rest };
         if rest == Rest::Long && !in_camp && screen.named("GoToCampItem").is_some_and(|n| n.enabled == Some(false)) {
             // (Where the game lets nobody leave for camp, a trial of the Gauntlet under way, no long rest begins:
             // none is asked for, and the party goes on as it is.)
