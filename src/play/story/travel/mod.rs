@@ -222,6 +222,8 @@ pub struct Travel {
     /// stretches the engine walked nobody through: it moved the walker across at once (kept across runs; no walk is
     /// ordered across one again)
     pub walls: Vec<crate::map::barrier::Line>,
+    /// who is on a ladder now: the height it leads to, and when it was taken up
+    pub(crate) ladders: std::collections::BTreeMap<String, (f64, Instant)>,
     /// where the party's members were last seen (see [`leaps`])
     pub(crate) seen: leaps::Seen,
     /// the host's walk under way
@@ -434,12 +436,27 @@ pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
 /// door ([`super::chart::barred`]). Whether the walk was ordered.
 pub(crate) fn walk_to(player: &Player, who: &str, to: Pos, event: &str) -> Result<bool, BridgeError> {
     if let Some(from) = player.bridge.position(who)? {
+        // (On a ladder: an order now takes the climber off it half way, down it falls, and up it climbs again, for ever. The climb
+        // is left to end.)
+        if player.travel.ladders.get(crate::bridge::osi::guid(who)).is_some_and(|(far, since)| on_the_ladder(from, *far, since.elapsed())) {
+            return Ok(true);
+        }
         if let Some(door) = super::chart::barred(player, from, to)? {
             log_info!(LOG, "no walk for {who}: the closed door {door} stands in the way");
             return Ok(false);
         }
     }
     player.bridge.move_to(who, to, "Run", event)
+}
+
+/// How long a climb is given to end, at the longest.
+const LADDER_BUSY: Duration = Duration::from_secs(12);
+/// How near the height a ladder leads to the climber is off it, in metres.
+const OFF_LADDER: f64 = 1.0;
+
+/// Whether a climber standing at `at`, `since` after taking up a ladder that leads to the height `far`, is on it still.
+fn on_the_ladder(at: Pos, far: f64, since: Duration) -> bool {
+    since < LADDER_BUSY && (at[1] - far).abs() > OFF_LADDER
 }
 
 /// The distance between two positions, height counted.
@@ -884,6 +901,14 @@ pub fn strays(player: &mut Player, host: &str, near: f64) -> Result<Vec<String>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_climb_is_not_broken_off_half_way() {
+        let (half, top) = ([-41.0, 14.4, -356.5], 18.0);
+        assert!(on_the_ladder(half, top, Duration::from_secs(2)), "two seconds up a ten metre ladder");
+        assert!(!on_the_ladder([-41.0, 17.8, -356.5], top, Duration::from_secs(2)), "at its end");
+        assert!(!on_the_ladder(half, top, Duration::from_secs(13)), "a climb that did not end is given up on");
+    }
 
     #[test]
     fn a_chasm_is_noted_once_and_kept_clear_of() {

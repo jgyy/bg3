@@ -377,6 +377,7 @@ pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name
     player.travel.chart.climbs.push((who.to_string(), ladder.to_string(), Instant::now()));
     let height = player.bridge.position(who)?.map_or(f64::NAN, |p| p[1]);
     log_info!(LOG, "{name}: {who} takes the {ladder} (from a height of {height:.1} to one of {:.1})", far[1]);
+    player.travel.ladders.insert(crate::bridge::osi::guid(who).to_string(), (far[1], Instant::now()));
     take(player, who, ladder, far)
 }
 
