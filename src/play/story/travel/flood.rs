@@ -160,6 +160,31 @@ fn ground(player: &Player, who: &str, spots: &[Pos]) -> Result<Vec<Option<Pos>>,
         .collect())
 }
 
+/// Whether the engine's ground leads nearer `to` than `from` (flooded once, the way held for the target): where the map has no
+/// way to a target, the objective is not given up for want of one before this is asked.
+pub(in crate::play::story) fn leads(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
+    if player.state.in_combat() {
+        return Ok(false);
+    }
+    let held = player.travel.flood.as_ref().is_some_and(|f| flat_distance(f.target, to) < 3.0 && f.at.elapsed() < HELD);
+    if !held {
+        let mut failed = None;
+        let path = search(from, to, MOST_ASKS, |spots| match ground(player, who, spots) {
+            Ok(found) => found,
+            Err(e) => {
+                failed = Some(e);
+                vec![None; spots.len()]
+            }
+        });
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        log_info!(LOG, "the map has no way to {to:?}: the engine's ground leads {} cells nearer", path.len());
+        player.travel.flood = Some(Flood { target: to, path, at: Instant::now() });
+    }
+    Ok(player.travel.flood.as_ref().is_some_and(|f| !f.path.is_empty()))
+}
+
 /// Walks `who` a hop along a way found by flooding the engine's ground towards `to`, where the map has none; whether an order was
 /// given. The way is found once and held for its target.
 pub(super) fn step(player: &mut Player, who: &str, from: Pos, to: Pos, name: &str) -> Result<bool, BridgeError> {

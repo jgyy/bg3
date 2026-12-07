@@ -650,9 +650,16 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                     }
                 }
                 waypoint::Reach::Nowhere => {
-                    log_warning!(LOG, "{}: no walk comes near {bound}, from here or from any waypoint found: left", o.name);
-                    player.story.give_up(o.name);
-                    return Ok(Step::Acted(format!("gave up on {}", o.name)));
+                    // (The engine's own ground may lead there where the map's does not: the walk is tried then.)
+                    let leads = match (player.bridge.position(&host)?, player.bridge.position(&bound)?) {
+                        (Some(from), Some(to)) => travel::flood_leads(player, &host, from, to)?,
+                        _ => false,
+                    };
+                    if !leads {
+                        log_warning!(LOG, "{}: no walk comes near {bound}, from here or from any waypoint found: left", o.name);
+                        player.story.give_up(o.name);
+                        return Ok(Step::Acted(format!("gave up on {}", o.name)));
+                    }
                 }
             }
         }

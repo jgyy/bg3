@@ -35,6 +35,7 @@ mod ride;
 pub use cut_off::{forget_when_cut_off, reset_trapped, stranded, trapped};
 use felt::{board, next_spot, step_towards};
 pub(crate) use felt::{reachable, walkable};
+pub(in crate::play::story) use flood::leads as flood_leads;
 pub(in crate::play::story) use ride::{ride, riding};
 
 use super::walkthrough::Objective;
