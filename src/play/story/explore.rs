@@ -742,7 +742,8 @@ fn shrines(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -
 /// What a level's ground seen, the party still comes to: its waypoints, and the levers, switches and buttons nobody owns.
 fn extras(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -> Result<Option<Step>, BridgeError> {
     match player.story.explore.cut_off.1 {
-        Some(t) if t.elapsed() < EXTRAS_OFF => return Ok(None),
+        // (Not on the ship, where everything is touched and nothing is left for later: there is no later.)
+        Some(t) if t.elapsed() < EXTRAS_OFF && !super::loot::touch::everything_on(level) => return Ok(None),
         Some(_) => player.story.explore.cut_off.1 = None,
         None => {}
     }
@@ -764,6 +765,10 @@ fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, name: &str, ne
             .objects
             .iter()
             .filter(|o| {
+                // (On the ship everything of the story's is touched: nothing leads back to it.)
+                if super::loot::touch::everything_on(level) {
+                    return super::loot::touch::touched(&o.name);
+                }
                 let n = o.name.to_lowercase();
                 PULLED.iter().any(|p| n.contains(p)) && !LEFT_ALONE.iter().any(|l| n.contains(l))
             })
@@ -776,7 +781,7 @@ fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, name: &str, ne
                 .query("GetOwner", &[serde_json::json!(id), serde_json::Value::Null])?
                 .and_then(|a| a.get(1).and_then(serde_json::Value::as_str).map(|o| o.is_empty() || o.starts_with("NULL_")))
                 .unwrap_or(true);
-            if let (true, Some(at)) = (free, player.bridge.position(&id)?) {
+            if let (true, Some(at)) = (free || super::loot::touch::everything_on(level), player.bridge.position(&id)?) {
                 found.push((id, at));
             }
         }

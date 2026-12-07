@@ -116,6 +116,10 @@ const DEVOURER_VICTIM: &str = "S_TUT_Lab_DevourerVictim_37f50067-bc94-4b77-9e3c-
 const US_FOLLOWS: &str = "TUT_Lab_DevourerIsFollower_fdac4665-45bf-40ec-9f87-12674cbad1d6";
 /// The rune that opens Shadowheart's pod on the Nautiloid, and the console it is set into (TUT_TransformChamber.txt).
 const POD_RUNE: &str = "S_TUT_TransformChamber_PodKey_19df3203-a4fb-4513-be14-fe036acffc0e";
+/// The mind-drain machine's lever that frees its captives.
+const DRAIN_FREE_LEVER: &str = "S_TUT_TransformChamber_Lever_003_72b5d40e-6c60-48fe-99ad-5170d0f19fdd";
+/// Set once the mind-drain machine is destroyed (any of its three levers does it).
+const DRAIN_MACHINE_GONE: &str = "TUT_TransformChamber_State_MindDrainingMachineDestroyed_d6df60d9-46ef-4925-a06b-a6f71840a988";
 /// The console beside Shadowheart's pod.
 const POD_CONSOLE: &str = "S_TUT_TransformChamber_PodLock_adf5f444-02e5-4502-b0f0-2d02c614b33f";
 
@@ -258,9 +262,12 @@ pub(super) const LINE: &[Objective] = &[
         optional: true,
         stays: true,
         prefer: &["key", "rune", "insert", "activate", "release", "free"],
-        avoid: &["leave", "ignore", "nothing", "[strength]"],
+        avoid: &["leave", "ignore", "nothing"],
         ..plain("free Shadowheart from her pod", "TUT_Avernus_C", Goal::Use(POD_CONSOLE), Done::Either(&Done::InParty(SHADOWHEART), &Done::Dead(SHADOWHEART)))
     },
+    // The mind-drain machine's captives are let out first (its "Free" lever): every one of its levers destroys the machine, so
+    // whatever is pulled after it, as everything on the ship is, harms nobody.
+    Objective { optional: true, stays: true, ..plain("free the captives of the mind-drain machine", "TUT_Avernus_C", Goal::Use(DRAIN_FREE_LEVER), Done::Flag(DRAIN_MACHINE_GONE)) },
     // The whole ship is walked before the helm: nothing leads back to it once it has crashed (the crash site, the beach,
     // is the wilderness's, and explored with it).
     plain("explore the Nautiloid", "TUT_Avernus_C", Goal::Explore, Done::GivenUp("explore the Nautiloid")),

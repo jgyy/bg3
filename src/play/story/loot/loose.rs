@@ -90,7 +90,7 @@ fn nobody(answer: Option<&Value>) -> bool {
 }
 
 /// The things of `names` that lie about unowned and are worth picking up, with where each lies.
-fn scan(player: &mut Player, names: &[String]) -> Result<Vec<Thing>, BridgeError> {
+fn scan(player: &mut Player, names: &[String], everything: bool) -> Result<Vec<Thing>, BridgeError> {
     let weights = crate::play::pack::weights(player);
     let mut lying = Vec::new();
     for chunk in names.chunks(CHUNK) {
@@ -132,7 +132,9 @@ fn scan(player: &mut Player, names: &[String]) -> Result<Vec<Thing>, BridgeError
             let int = |k: usize| arg(at(k), 1).and_then(Value::as_i64).unwrap_or(0);
             let weight = arg(at(7), 1).and_then(Value::as_str).and_then(|stat| weights.field(stat, "Weight")).and_then(|w| w.parse().ok()).unwrap_or(0.0);
             // (A container is emptied where it stands, a story's thing is the story's to hand out.)
-            if !nobody(at(0)) || int(4) == 1 || int(5) == 1 || !wanted(n, int(1), int(2), int(3) == 1, weight) {
+            // (Where everything is touched, whatever can be carried is, junk and all.)
+            let kept = wanted(n, int(1), int(2), int(3) == 1, weight) || (everything && weight <= GEAR_WEIGHS && !n.to_lowercase().contains("explosive"));
+            if !nobody(at(0)) || int(4) == 1 || int(5) == 1 || !kept {
                 continue;
             }
             if let Some(p) = (1..4).map(|k| arg(at(6), k).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>() {
@@ -154,7 +156,7 @@ fn things(player: &mut Player) -> Result<Vec<Thing>, BridgeError> {
             return Ok(known.clone());
         }
     }
-    let found = scan(player, &names)?;
+    let found = scan(player, &names, super::touch::everything_on(&level))?;
     log_info!(LOG, "{level}: {} things lying about worth picking up", found.len());
     player.story.loot.loose.things = Some((level, found.clone()));
     Ok(found)
