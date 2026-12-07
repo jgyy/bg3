@@ -36,6 +36,14 @@ const DRIDER_AVOID: &[&str] = &["attack the drider", "let's go", "roar", "take t
 const PIXIE_BELL: &str = "S_GLO_PixieBell_8c99b6c7-51b1-4784-9412-d927c4d77fdc";
 /// Answers that free the pixie and ask for her ward.
 const PIXIE_ANSWERS: &[&str] = &["free", "release", "protect", "blessing", "curse", "shield"];
+/// He Who Was, the Shadar-kai on the ruined battlefield.
+const HE_WHO_WAS: &str = "S_SCL_ServantOfTheRaven_ShadarKai_a66dd998-1e87-433b-b147-359c0572e700";
+/// The Harpers' ledger, behind the bar of The Waning Moon.
+const RAVEN_LEDGER: &str = "S_SCL_ServantOfTheRaven_HarperLedger_c2e4b6e3-5d33-4cdf-afc0-5b583a1aabf0";
+/// Set once He Who Was has asked for the ledger.
+const RAVEN_ASKED: &str = "SCL_ServantOfTheRaven_State_DialogUnlocked_7d5cc6c3-ea5c-4c5d-bfd7-bfe5d65f02de";
+/// Set once his task is done.
+const RAVEN_DONE: &str = "SCL_ServantOfTheRaven_State_TaskCompleted_0271ade4-4b59-4287-9fba-10e4aedf013b";
 /// The flag set once the party has gone down from the Thorm mausoleum into the Gauntlet of Shar.
 const IN_GAUNTLET: &str = "SHA_PartyProgress_EnteredSharTemple_d212e499-d006-4043-9dee-8aac504098e5";
 /// The three buttons under the paintings of the Thorm mausoleum, in the order that opens its secret doors
@@ -614,6 +622,22 @@ pub(super) const LINE: &[Objective] = &[
     plain("explore what is left of the shadow-cursed lands", "SCL_Main_A", Goal::Explore, Done::GivenUp("explore what is left of the shadow-cursed lands")),
     // (Every enemy left in it, for its experience.)
     plain("hunt down the last of the shadow-cursed lands", "SCL_Main_A", Goal::Hunt, Done::GivenUp("hunt down the last of the shadow-cursed lands")),
+    // The side quests still open, before the towers are stormed (the act's end closes them). Act2_SCL_Raven.txt, "Punish the
+    // Wicked": He Who Was, on the ruined battlefield, asks for the Harpers' ledger behind the bar of The Waning Moon, then for
+    // his judgement of Madeline, who is made to stab herself and told to stop (forgiving her turns him on the party).
+    Objective {
+        optional: true,
+        prefer: &["what do i have to do", "where is this ledger", "fine"],
+        avoid: &["attack", "kill"],
+        ..plain("hear He Who Was out", "SCL_Main_A", Goal::Talk(HE_WHO_WAS), Done::Either(&Done::Flag(RAVEN_ASKED), &Done::Flag(RAVEN_DONE)))
+    },
+    Objective { optional: true, ..plain("take the Harpers' ledger from The Waning Moon", "SCL_Main_A", Goal::Take(RAVEN_LEDGER), Done::Either(&Done::Held(RAVEN_LEDGER), &Done::Flag(RAVEN_DONE))) },
+    Objective {
+        optional: true,
+        prefer: &["here - take it", "here, take it", "sees justice", "witness her", "stab yourself", "start stabbing", "stop. you've done enough", "done enough"],
+        avoid: &["that is enough for me", "willing to hurt yourself", "attack", "kill"],
+        ..plain("hand He Who Was the ledger and judge Madeline", "SCL_Main_A", Goal::Talk(HE_WHO_WAS), Done::Flag(RAVEN_DONE))
+    },
     // Act2_MOO_Assault.txt: with the Nightsong freed the towers' master can die, and the Harpers storm Moonrise
     // (those of Last Light, if the inn still stands: Jaheira waits at the bridge and joins the party for the asking).
     // The gate's guards are dead already; inside, the towers' own stand in the hall, on the stairs and before the

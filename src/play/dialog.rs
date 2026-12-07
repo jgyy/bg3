@@ -143,6 +143,8 @@ const CAMP_INVITES: &[&str] = &[
     "a place at our camp",
     "a place in our camp",
 ];
+/// News owed to somebody of the camp (a quest of theirs ends on it).
+const NEWS: &[&str] = &["your parents are dead", "parents are dead"];
 /// A promise of help, which takes a quest on (a "Leave." there turns it down for good).
 const PROMISES: &[&str] = &["you have my word", "i'll rescue", "i will rescue"];
 /// The ways out of a conversation that needs nothing from the bot, best first.
@@ -330,6 +332,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     prefer.extend(BLOOD);
     prefer.extend(PROMISES);
     prefer.extend(CAMP_INVITES);
+    prefer.extend(NEWS);
     // A conversation the walkthrough wants nothing from (an idle chat, a stranger's door on the way) is left when it
     // can be: the first answer may open a door on a fight the party is not ready for.
     // An answer the walkthrough wishes for comes first, even in an idle chat (a companion left in camp asked along).

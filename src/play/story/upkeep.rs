@@ -453,6 +453,10 @@ fn night(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
         return Ok(Some(Step::Waited("the camp's night".into())));
     }
     player.story.upkeep.last_night = Some(Instant::now());
+    // (News owed to somebody in camp is told before the day ends: sleep comes without a word otherwise, and the quest waits.)
+    if let Some(step) = tell_news(player, host)? {
+        return Ok(Some(step));
+    }
     // The day's end, asked for when the night begins and again after each talk; an asking that brings no sleep in
     // a while means somebody is to be spoken to first.
     let end_the_day = |player: &mut Player| -> Result<Option<Step>, BridgeError> {
@@ -516,6 +520,39 @@ fn night(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     // (Everybody spoken to, and no sleep: asked for once more, from the start.)
     player.story.upkeep.talked.clear();
     end_the_day(player)
+}
+
+/// News owed to somebody of the camp: who, the flag that makes it due, and the flag that says it was told (Arabella is owed
+/// word of her parents, found dead in the House of Healing).
+const NEWS: [(&str, &str, &str); 1] = [(
+    "S_DEN_SnakeKid_02257c1c-bbec-4ae3-9bcb-31c75a0a982f",
+    "TWN_ArabellasPowers_State_RecognisedParents_305b596e-fa8f-3c70-759d-47ce7648d074",
+    "TWN_ArabellasPowers_State_ToldParentsDead_cc1a3765-9334-cb88-602f-49ca052de39c",
+)];
+
+/// Walks up to whoever in camp is owed news that is due and not yet told, and talks to them; the step, or None when nothing is
+/// owed (or they are not in camp, or the walk up to them leads nowhere: left for this night).
+fn tell_news(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    for (who, due, told) in NEWS {
+        if player.story.upkeep.talked.iter().any(|t| t == who) || !player.bridge.flag(due, super::NULL_GUID)? || player.bridge.flag(told, super::NULL_GUID)? {
+            continue;
+        }
+        if player.bridge.distance(host, who)?.is_none_or(|d| d >= CAMP) {
+            continue;
+        }
+        if !super::travel::walk_up(player, host, who, super::TALK_NEAR, TALK_AT_MOST, "the camp's night")? {
+            player.story.upkeep.walked_up += 1;
+            if player.story.upkeep.walked_up <= WALKS_UP {
+                return Ok(Some(Step::Acted(format!("walking up to {who} with news"))));
+            }
+        }
+        player.story.upkeep.walked_up = 0;
+        player.story.upkeep.talked.push(who.to_string());
+        log_info!(LOG, "{who} is owed news: talking");
+        player.bridge.talk(who, host)?;
+        return Ok(Some(Step::Acted(format!("told {who} the news"))));
+    }
+    Ok(None)
 }
 
 /// A companion who fell for good (dead, not down) is raised by Withers in camp (for gold): the party goes to camp
