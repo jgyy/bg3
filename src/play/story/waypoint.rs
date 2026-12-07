@@ -112,6 +112,15 @@ pub struct Waypoints {
     missing: BTreeSet<String>,
 }
 
+/// The waypoints no travel is made to before the ground about them is the party's to walk: the waypoint's name, the level, and the
+/// objective whose coming lifts it (a travel into the towers' gate on 2026-12-07 set the party down among the watchers that jail it).
+const KEPT_FROM: [(&str, &str, &str); 1] = [("Moonrise Towers", "SCL_Main_A", "storm Moonrise Towers up to the door of its roof")];
+
+/// Whether no travel is made to the waypoint named `name` yet.
+fn kept_from(player: &Player, name: &str) -> bool {
+    KEPT_FROM.iter().any(|(waypoint, level, until)| name.contains(waypoint) && super::explore::not_yet(player, level, until))
+}
+
 /// How many waypoints are tried for one target the party is stuck walking to.
 const STUCK_TRIES: usize = 2;
 
@@ -132,7 +141,7 @@ pub fn start_towards(player: &mut Player, host: &str, target: &str) -> Result<bo
     }
     let tried = w.tried.clone();
     for (name, at) in player.story.waypoints.places.clone() {
-        if !tried.contains(&name) && super::chart::short_of(player, host, at, to)?.is_some_and(|short| short <= NEAR_ENOUGH) && travel(player, &name) {
+        if !tried.contains(&name) && !kept_from(player, &name) && super::chart::short_of(player, host, at, to)?.is_some_and(|short| short <= NEAR_ENOUGH) && travel(player, &name) {
             player.story.waypoints.started = Some(Instant::now());
             return Ok(true);
         }
@@ -146,7 +155,7 @@ const ASKED: usize = 4;
 
 /// A waypoint found from which a walk ends within `within` metres of `to`, if there is one (of the nearest `ASKED`).
 pub fn leading_to(player: &mut Player, host: &str, to: Pos, within: f64) -> Result<Option<String>, BridgeError> {
-    let mut places: Vec<(String, Pos)> = player.story.waypoints.places.clone().into_iter().collect();
+    let mut places: Vec<(String, Pos)> = player.story.waypoints.places.clone().into_iter().filter(|(name, _)| !kept_from(player, name)).collect();
     places.sort_by(|a, b| flat_distance(a.1, to).total_cmp(&flat_distance(b.1, to)));
     for (name, at) in places.into_iter().take(ASKED) {
         if super::chart::short_of(player, host, at, to)?.is_some_and(|short| short <= within) {
@@ -171,6 +180,9 @@ pub enum Reach {
 pub fn shortest_from(player: &mut Player, host: &str, spots: &[Pos]) -> Result<Option<(String, usize, f64)>, BridgeError> {
     let mut best: Option<(String, usize, f64)> = None;
     for (name, at) in player.story.waypoints.places.clone() {
+        if kept_from(player, &name) {
+            continue;
+        }
         let Some(walks) = super::chart::walks_to(player, host, at, spots)? else { continue };
         for (i, walk) in walks.iter().enumerate() {
             if let Some(walk) = walk.filter(|walk| best.as_ref().is_none_or(|(_, _, b)| walk < b)) {
@@ -293,7 +305,7 @@ fn begin(player: &mut Player, target: &str, most: usize, unknown_only: bool) -> 
 /// Starts a fast travel to the waypoint named `place` on the map (in whatever region: a journey the walkthrough asks
 /// for); whether one is started (not while one is under way, nor right after the game refused one).
 pub fn travel(player: &mut Player, place: &str) -> bool {
-    if barred_here(player) {
+    if kept_from(player, place) || barred_here(player) {
         return false;
     }
     let w = &mut player.story.waypoints;
@@ -358,7 +370,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                     let near = heading(player)?;
                     let w = &player.story.waypoints;
                     // (Those whose places are known count as tried when the tour is for the unknown ones only.)
-                    let skip: Vec<String> = w.tried.iter().cloned().chain(w.places.keys().filter(|_| w.unknown_only).cloned()).collect();
+                    let shut = KEPT_FROM.iter().filter(|(name, _, _)| kept_from(player, name)).map(|(name, _, _)| name.to_string());
+                    let skip: Vec<String> = w.tried.iter().cloned().chain(w.places.keys().filter(|_| w.unknown_only).cloned()).chain(shut).collect();
                     choose(screen, region, &skip, &w.places, near)
                 }
             };
