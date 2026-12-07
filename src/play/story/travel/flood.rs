@@ -155,7 +155,8 @@ fn ground(player: &Player, who: &str, spots: &[Pos]) -> Result<Vec<Option<Pos>>,
             if a.get("ok").and_then(Value::as_bool) != Some(true) {
                 return None;
             }
-            Some([at(6)?, at(7)?, at(8)?])
+            // (Never ground the story kills in: the map took it off, the engine still walks it.)
+            Some([at(6)?, at(7)?, at(8)?]).filter(|p| !super::super::chart::deadly_at(player, *p))
         })
         .collect())
 }
@@ -215,19 +216,27 @@ pub(super) fn step(player: &mut Player, who: &str, from: Pos, to: Pos, name: &st
     // The walker's place on the way: its cell nearest it; the hop ahead is the farthest of the next few along a line the engine
     // says can be walked.
     let Some(i) = flood.path.iter().enumerate().min_by(|a, b| flat_distance(*a.1, from).total_cmp(&flat_distance(*b.1, from))).map(|(i, _)| i) else { return Ok(false) };
-    for j in (i + 1..=(i + AHEAD).min(flood.path.len().saturating_sub(1))).rev() {
-        let at = flood.path[j];
-        if engine_line(player, who, from, at)? {
-            player.travel.say(format!("{name}: walking on the engine's ground towards {to:?}"));
-            if !walk_to(player, who, at, "bg3bot_walk")? {
-                return Ok(false);
-            }
-            player.travel.walk = Some(Walk { to: at, last: from, moved: Instant::now(), looked: Instant::now(), leap: false, ordered: Instant::now() });
-            player.travel.visited.push(at);
-            return Ok(true);
+    let last = flood.path.len().saturating_sub(1);
+    if i >= last {
+        return Ok(false);
+    }
+    // (Cells two or more ahead only along a line the engine says can be walked; else the next cell, which the flood itself
+    // found valid, a step of 2 m.)
+    let mut ahead = None;
+    for j in (i + 2..=(i + AHEAD).min(last)).rev() {
+        if engine_line(player, who, from, flood.path[j])? {
+            ahead = Some(flood.path[j]);
+            break;
         }
     }
-    Ok(false)
+    let at = ahead.unwrap_or(flood.path[i + 1]);
+    player.travel.say(format!("{name}: walking on the engine's ground towards {to:?}"));
+    if !walk_to(player, who, at, "bg3bot_walk")? {
+        return Ok(false);
+    }
+    player.travel.walk = Some(Walk { to: at, last: from, moved: Instant::now(), looked: Instant::now(), leap: false, ordered: Instant::now() });
+    player.travel.visited.push(at);
+    Ok(true)
 }
 
 #[cfg(test)]

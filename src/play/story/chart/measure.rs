@@ -43,6 +43,12 @@ pub fn short_of(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Op
     Ok(way(player, who, from, to)?.map(|way| way.short))
 }
 
+/// Whether a spot lies in, or right by, one of the deadly spaces of the level read last (the ground the map took off is the
+/// engine's still).
+pub fn deadly_at(player: &Player, at: Pos) -> bool {
+    player.travel.chart.maps.peek(&player.travel.chart.fixtures.level).is_some_and(|map| map.grid.deadly(at, at))
+}
+
 /// How far down a jump goes to be a drop the walker might not climb back up (what a ledge jump up clears, 2.2 m, is no
 /// drop that matters: the way back is searched for all the same).
 const DROP: f64 = 1.5;
