@@ -125,6 +125,24 @@ const KINDNESS: &[&str] = &["pet him", "pet her", "pet the", "reach out to pet",
 /// Astarion's hunger at night: the answers that let him drink from the avatar (the achievement "Just a Nibble"; the bite is a
 /// hurt that passes with a rest, no lasting debuff).
 const BLOOD: &[&str] = &["drink from me", "feed on me", "bite me", "let him bite", "let him drink", "you may bite", "you can bite"];
+/// An invitation to the party's camp, offered to somebody who is no companion (a rescued prisoner, a stray, an ally): the more of them
+/// the camp holds, the better. (Never "stay in camp", which would leave a companion behind: see `NEVER`.)
+const CAMP_INVITES: &[&str] = &[
+    "come to my camp",
+    "come to our camp",
+    "come with us to camp",
+    "come back to camp",
+    "join us at camp",
+    "join us at our camp",
+    "join me at camp",
+    "meet us at camp",
+    "find us at camp",
+    "follow us to camp",
+    "stay at my camp",
+    "stay at our camp",
+    "a place at our camp",
+    "a place in our camp",
+];
 /// A promise of help, which takes a quest on (a "Leave." there turns it down for good).
 const PROMISES: &[&str] = &["you have my word", "i'll rescue", "i will rescue"];
 /// The ways out of a conversation that needs nothing from the bot, best first.
@@ -311,6 +329,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     prefer.extend(KINDNESS);
     prefer.extend(BLOOD);
     prefer.extend(PROMISES);
+    prefer.extend(CAMP_INVITES);
     // A conversation the walkthrough wants nothing from (an idle chat, a stranger's door on the way) is left when it
     // can be: the first answer may open a door on a fight the party is not ready for.
     // An answer the walkthrough wishes for comes first, even in an idle chat (a companion left in camp asked along).
@@ -338,6 +357,15 @@ mod tests {
     /// Answers with these texts.
     fn offered(texts: &[&str]) -> Vec<Answer> {
         texts.iter().enumerate().map(|(i, t)| Answer { id: i as i64, text: t.to_string() }).collect()
+    }
+
+    #[test]
+    fn an_invitation_to_the_camp_is_taken_up_and_a_companion_is_not_left_there() {
+        let asked = offered(&["1. Maybe another time.", "2. You are welcome to come to our camp.", "3. Leave."]);
+        let (prefer, avoid): (Vec<&str>, Vec<&str>) = (CAMP_INVITES.to_vec(), Vec::new());
+        assert_eq!(choose(&asked, &prefer, &avoid), Some(1));
+        let left = offered(&["1. You can stay at camp while we go on.", "2. Come along."]);
+        assert_eq!(choose(&left, &prefer, &avoid), Some(1), "the companion left in camp is refused, whatever the invitation's words");
     }
 
     #[test]

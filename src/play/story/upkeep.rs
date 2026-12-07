@@ -86,6 +86,8 @@ const CAMP_ASKS: u32 = 3;
 /// What the upkeep remembers.
 #[derive(Debug, Clone, Default)]
 pub struct Upkeep {
+    /// when the camp's company was last counted (see [`super::company`])
+    pub(super) company_at: Option<Instant>,
     /// how many times the way to camp was asked for since a companion fell for good (told by the party standing in camp, or nobody
     /// lying dead)
     camp_asks: u32,
@@ -427,6 +429,10 @@ const END_TIME: Duration = Duration::from_secs(14);
 /// talk. (Everybody used to be talked to before every night's sleep: a minute and more of each long rest.) The
 /// step, or None when it is not night in camp.
 fn night(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    // (Who of the camp's company stands in it: counted now and then, where the party is in camp.)
+    if player.state.in_camp(host) {
+        super::company::report(player, host)?;
+    }
     if !player.state.flags.contains(NIGHT) && player.state.in_camp(host) && player.story.upkeep.night_asked.is_none_or(|t| t.elapsed() >= NIGHT_PACE) {
         // (A game loaded in the camp's night tells nothing of the night's beginning: the game is asked. The
         // camp is not left by night, whatever the party came for: the way out is to end the day.)

@@ -1,0 +1,136 @@
+//! The camp's company: the people and creatures that can join the party's camp besides its companions (Withers, Volo, Scratch the
+//! dog, the owlbear cub, Arabella, Halsin, Jaheira, the gnome, the Nightsong, Isobel, Minthara and the rest). Most join by the story's own
+//! doing (a rescue, a favour, a camp night's scene on a long rest once what it asks for holds), and the walkthrough and the rests bring
+//! that about; what this module does is keep the count: where the party is in its camp, it looks at who stands there, and tells (to the
+//! log, now and then) who is in camp, who lives elsewhere, and who is lost, so that what is still to bring home is known.
+
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use crate::bridge::BridgeError;
+use crate::log_info;
+use crate::logging::Logger;
+use crate::play::Player;
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.company");
+
+/// How often the company is counted.
+const EVERY: Duration = Duration::from_secs(10 * 60);
+/// How far from the host (who stands in camp) somebody still counts as being in the camp, in metres.
+const CAMP_WIDE: f64 = 60.0;
+
+/// The people and creatures that can join the camp: what each is called, and who it is.
+pub(crate) const COMPANY: [(&str, &str); 16] = [
+    ("Withers", "S_GLO_JergalAvatar_0133f2ad-e121-4590-b5f0-a79413919805"),
+    ("Volo", "S_GLO_Volo_2af25a85-5b9a-4794-85d3-0bd4c4d262fa"),
+    ("Scratch", "S_FOR_Courier_Dog_3059f69c-068d-4e28-8491-55953c027901"),
+    ("the owlbear cub", "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09"),
+    ("the gnome", "S_FOR_UnfortunateGnome_6e45a00b-bad2-40bb-9403-147b9e92d976"),
+    ("Arabella", "S_DEN_SnakeKid_02257c1c-bbec-4ae3-9bcb-31c75a0a982f"),
+    ("Halsin", "S_GLO_Halsin_7628bc0e-52b8-42a7-856a-13a6fd413323"),
+    ("Minthara", "S_GOB_DrowCommander_25721313-0c15-4935-8176-9f134385451b"),
+    ("Jaheira", "S_Player_Jaheira_91b6b200-7d00-4d62-8dc9-99e8339dfa1a"),
+    ("Minsc", "S_Player_Minsc_0de603c5-42e2-4811-9dad-f652de080eba"),
+    ("Isobel", "S_GLO_Isobel_263bfbfc-6160-46f4-a9e1-1089cdb5c211"),
+    ("the Nightsong", "S_GLO_Nightsong_6c55edb0-901b-4ba4-b9e8-3475a8392d9b"),
+    ("Tara the tressym", "S_GLO_Gale_Tressym_ada7ee81-829d-48c7-ba73-9c9ec191d236"),
+    ("Elminster", "S_GLO_Elminster_75bb6396-1132-4064-bafe-205a3f156b9b"),
+    ("Ravengard", "S_GLO_Ravengard_f6620372-ebd0-4511-a39d-8c2d4ad03f03"),
+    ("Yenna", "S_GLO_Yenna_d496d903-d3d6-4314-a324-18542de77b0f"),
+];
+
+/// Where one of the company stands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Whereabouts {
+    /// in the camp (near the host, who stands in it)
+    InCamp,
+    /// alive on the stage, this many metres from the host
+    Elsewhere(f64),
+    /// not on the stage (not come yet, or gone)
+    Away,
+    /// dead
+    Fallen,
+}
+
+/// Where somebody is, given whether they are dead, on the stage, and how far from the host.
+pub(crate) fn whereabouts(dead: bool, on_stage: bool, distance: Option<f64>) -> Whereabouts {
+    match (dead, on_stage, distance) {
+        (true, _, _) => Whereabouts::Fallen,
+        (_, false, _) | (_, _, None) => Whereabouts::Away,
+        (_, true, Some(d)) if d <= CAMP_WIDE => Whereabouts::InCamp,
+        (_, true, Some(d)) => Whereabouts::Elsewhere(d),
+    }
+}
+
+/// The count told in words: who is in camp, who is elsewhere (with the way off), who is away, who has fallen.
+pub(crate) fn told(found: &[(&str, Whereabouts)]) -> String {
+    let of =
+        |keep: &dyn Fn(&Whereabouts) -> bool, show: &dyn Fn(&str, &Whereabouts) -> String| -> String { found.iter().filter(|(_, w)| keep(w)).map(|(n, w)| show(n, w)).collect::<Vec<_>>().join(", ") };
+    let in_camp = of(&|w| *w == Whereabouts::InCamp, &|n, _| n.to_string());
+    let elsewhere = of(&|w| matches!(w, Whereabouts::Elsewhere(_)), &|n, w| if let Whereabouts::Elsewhere(d) = w { format!("{n} ({d:.0} m)") } else { n.to_string() });
+    let away = of(&|w| *w == Whereabouts::Away, &|n, _| n.to_string());
+    let fallen = of(&|w| *w == Whereabouts::Fallen, &|n, _| n.to_string());
+    format!("in camp: {}; elsewhere: {}; not here: {}; fallen: {}", or_none(&in_camp), or_none(&elsewhere), or_none(&away), or_none(&fallen))
+}
+
+/// A list's words, or "none" for none.
+fn or_none(list: &str) -> &str {
+    if list.is_empty() {
+        "none"
+    } else {
+        list
+    }
+}
+
+/// Counts the camp's company, where the host stands in camp (now and then), and tells it in the log.
+pub(crate) fn report(player: &mut Player, host: &str) -> Result<(), BridgeError> {
+    if player.story.upkeep.company_at.is_some_and(|t| t.elapsed() < EVERY) {
+        return Ok(());
+    }
+    player.story.upkeep.company_at = Some(Instant::now());
+    let mut asks = Vec::new();
+    for (_, who) in COMPANY {
+        asks.push(serde_json::json!({ "query": "IsDead", "args": [who, null] }));
+        asks.push(serde_json::json!({ "query": "IsOnStage", "args": [who, null] }));
+        asks.push(serde_json::json!({ "query": "GetDistanceTo", "args": [who, host, null] }));
+    }
+    let answers = player.bridge.batch(&asks)?;
+    let at = |i: usize, k: usize, arg: usize| answers.get(3 * i + k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{arg}")));
+    let found: Vec<(&str, Whereabouts)> = COMPANY
+        .iter()
+        .enumerate()
+        .map(|(i, (name, _))| (*name, whereabouts(at(i, 0, 1).and_then(Value::as_i64) == Some(1), at(i, 1, 1).and_then(Value::as_i64) == Some(1), at(i, 2, 2).and_then(Value::as_f64))))
+        .collect();
+    log_info!(LOG, "the camp's company: {}", told(&found));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whoever_stands_near_the_host_in_camp_is_in_camp() {
+        assert_eq!(whereabouts(false, true, Some(12.0)), Whereabouts::InCamp);
+        assert_eq!(whereabouts(false, true, Some(1286.0)), Whereabouts::Elsewhere(1286.0));
+        assert_eq!(whereabouts(false, false, Some(5.0)), Whereabouts::Away, "off the stage, whatever the distance");
+        assert_eq!(whereabouts(true, true, Some(5.0)), Whereabouts::Fallen);
+        assert_eq!(whereabouts(false, true, None), Whereabouts::Away, "nowhere to measure from");
+    }
+
+    #[test]
+    fn the_count_is_told_in_words() {
+        let found = [("Withers", Whereabouts::InCamp), ("the gnome", Whereabouts::Elsewhere(1046.4)), ("Isobel", Whereabouts::Away), ("Minsc", Whereabouts::Away)];
+        assert_eq!(told(&found), "in camp: Withers; elsewhere: the gnome (1046 m); not here: Isobel, Minsc; fallen: none");
+    }
+
+    #[test]
+    fn every_one_of_the_company_is_named_once() {
+        let mut who: Vec<&str> = COMPANY.iter().map(|(_, g)| *g).collect();
+        who.sort_unstable();
+        who.dedup();
+        assert_eq!(who.len(), COMPANY.len());
+    }
+}

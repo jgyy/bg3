@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 pub mod chart;
+pub(crate) mod company;
 pub mod explore;
 pub mod gear;
 pub mod hunt;
