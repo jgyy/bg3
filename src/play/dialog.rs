@@ -143,6 +143,11 @@ const CAMP_INVITES: &[&str] = &[
     "a place at our camp",
     "a place in our camp",
 ];
+/// The marching army's arrest on the west road (`TWN_MarchingArmy_Arrest`): backing off sets the party down clear of it; any other
+/// answer jails it.
+const ARREST_TALK: &str = "MarchingArmy";
+/// The ways of backing off from it.
+const BACK_OFF: &[&str] = &["back off", "back away", "we'll go", "turn back", "we're leaving"];
 /// News owed to somebody of the camp (a quest of theirs ends on it).
 const NEWS: &[&str] = &["your parents are dead", "parents are dead"];
 /// A promise of help, which takes a quest on (a "Leave." there turns it down for good).
@@ -328,6 +333,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     let chatting = player.state.dialogs.values().any(|d| idle_chat(d));
     super::story::recall(player)?;
     let (mut prefer, avoid) = player.story.dialog_wishes(&player.state);
+    if player.state.dialogs.values().any(|d| d.contains(ARREST_TALK)) {
+        prefer.splice(0..0, BACK_OFF.iter().copied());
+    }
     prefer.extend(KINDNESS);
     prefer.extend(BLOOD);
     prefer.extend(PROMISES);
