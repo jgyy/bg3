@@ -222,8 +222,8 @@ pub struct Travel {
     /// stretches the engine walked nobody through: it moved the walker across at once (kept across runs; no walk is
     /// ordered across one again)
     pub walls: Vec<crate::map::barrier::Line>,
-    /// who is on a ladder now: the height it leads to, and when it was taken up
-    pub(crate) ladders: std::collections::BTreeMap<String, (f64, Instant)>,
+    /// who is on a ladder now: where it was taken up from, the height it leads to, and when
+    pub(crate) ladders: std::collections::BTreeMap<String, (Pos, f64, Instant)>,
     /// where the party's members were last seen (see [`leaps`])
     pub(crate) seen: leaps::Seen,
     /// the host's walk under way
@@ -275,6 +275,11 @@ pub struct Travel {
 }
 
 impl Travel {
+    /// Whether `who`, standing at `at`, is on a ladder it took up and has not finished climbing.
+    pub(crate) fn climbing(&self, who: &str, at: Pos) -> bool {
+        self.ladders.get(crate::bridge::osi::guid(who)).is_some_and(|(foot, far, since)| on_the_ladder(at, *foot, *far, since.elapsed()))
+    }
+
     /// Notes a chasm a character fell into at `at`.
     pub fn fell(&mut self, at: Pos) {
         if !self.chasms.iter().any(|c| flat_distance(*c, at) < 2.0) {
@@ -438,7 +443,7 @@ pub(crate) fn walk_to(player: &Player, who: &str, to: Pos, event: &str) -> Resul
     if let Some(from) = player.bridge.position(who)? {
         // (On a ladder: an order now takes the climber off it half way, down it falls, and up it climbs again, for ever. The climb
         // is left to end.)
-        if player.travel.ladders.get(crate::bridge::osi::guid(who)).is_some_and(|(far, since)| on_the_ladder(from, *far, since.elapsed())) {
+        if player.travel.climbing(who, from) {
             return Ok(true);
         }
         if let Some(door) = super::chart::barred(player, from, to)? {
@@ -451,12 +456,15 @@ pub(crate) fn walk_to(player: &Player, who: &str, to: Pos, event: &str) -> Resul
 
 /// How long a climb is given to end, at the longest.
 const LADDER_BUSY: Duration = Duration::from_secs(12);
-/// How near the height a ladder leads to the climber is off it, in metres.
-const OFF_LADDER: f64 = 1.0;
+/// How near the height a ladder leads to the climber is at its end, in metres.
+const OFF_LADDER: f64 = 0.4;
+/// How far a climber has stepped from where it took the ladder up once it is off it, in metres.
+const STEPPED_OFF: f64 = 0.8;
 
-/// Whether a climber standing at `at`, `since` after taking up a ladder that leads to the height `far`, is on it still.
-fn on_the_ladder(at: Pos, far: f64, since: Duration) -> bool {
-    since < LADDER_BUSY && (at[1] - far).abs() > OFF_LADDER
+/// Whether a climber standing at `at`, `since` after taking up at `foot` a ladder that leads to the height `far`, is on it
+/// still: not at that height, or at it and not yet stepped off (the last half metre of a climb is climbing yet).
+fn on_the_ladder(at: Pos, foot: Pos, far: f64, since: Duration) -> bool {
+    since < LADDER_BUSY && ((at[1] - far).abs() > OFF_LADDER || flat_distance(at, foot) < STEPPED_OFF)
 }
 
 /// The distance between two positions, height counted.
@@ -588,6 +596,10 @@ pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<b
 /// Orders the hop [`hop`] counts.
 fn hop_towards(player: &mut Player, who: &str, target: &str, name: &str) -> Result<bool, BridgeError> {
     let (Some(from), Some(to)) = (player.bridge.position(who)?, player.bridge.position(target)?) else { return Ok(false) };
+    // (Nor is a way planned from a ladder: a climber half way up stands off the map, and the way planned from there leads down.)
+    if player.travel.climbing(who, from) {
+        return Ok(true);
+    }
     if player.travel.towards != target || player.travel.purpose != name {
         player.travel.towards = target.to_string();
         player.travel.purpose = name.to_string();
@@ -904,10 +916,13 @@ mod tests {
 
     #[test]
     fn a_climb_is_not_broken_off_half_way() {
-        let (half, top) = ([-41.0, 14.4, -356.5], 18.0);
-        assert!(on_the_ladder(half, top, Duration::from_secs(2)), "two seconds up a ten metre ladder");
-        assert!(!on_the_ladder([-41.0, 17.8, -356.5], top, Duration::from_secs(2)), "at its end");
-        assert!(!on_the_ladder(half, top, Duration::from_secs(13)), "a climb that did not end is given up on");
+        let (foot, top) = ([-41.0, 8.0, -356.5], 18.0);
+        let soon = Duration::from_secs(2);
+        assert!(on_the_ladder([-41.0, 14.4, -356.5], foot, top, soon), "two seconds up a ten metre ladder");
+        assert!(on_the_ladder([-41.0, 17.3, -356.5], foot, top, soon), "short of its end");
+        assert!(on_the_ladder([-41.0, 18.0, -356.5], foot, top, soon), "at its height, not yet stepped off");
+        assert!(!on_the_ladder([-39.8, 18.1, -355.6], foot, top, soon), "stepped off at the top");
+        assert!(!on_the_ladder([-41.0, 14.4, -356.5], foot, top, Duration::from_secs(13)), "a climb that did not end is given up on");
     }
 
     #[test]
