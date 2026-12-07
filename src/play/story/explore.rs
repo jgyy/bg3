@@ -419,7 +419,8 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
     let before = player.story.explore.looked.replace(Instant::now());
     let gap = before.map_or(Duration::ZERO, |t| t.elapsed());
     let count = player.story.explore.seen.get(&level).map_or(0, BTreeSet::len);
-    if player.story.explore.barren(if gap <= AWAY { gap } else { Duration::ZERO }, count) {
+    // (Never on the ship, where everything is touched: using a thing brings no new ground, and nothing leads back for it.)
+    if player.story.explore.barren(if gap <= AWAY { gap } else { Duration::ZERO }, count) && !super::loot::touch::everything_on(&level) {
         log_info!(LOG, "{name}: little new ground of late ({count} tiles seen): the rest is left for another time");
         player.story.explore.counts.clear();
         return Ok(None);
