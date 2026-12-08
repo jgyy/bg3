@@ -83,7 +83,10 @@ screen, and do one thing:
   after counts no fight and no loading). Out of harm's way it saves every few minutes; where a fight went badly is
   remembered and kept clear of until the party is stronger. A party member who falls for good is raised with a scroll of revivify
   when a living member carries one (read from beside the body), else by Withers for gold, else an older save is
-  loaded; a save that opens in a fight already lost is skipped for the one before it.
+  loaded; a save that opens in a fight already lost is skipped for the one before it. **Everyone who may join the party
+  or its camp is kept alive** (the six companions, Halsin, Jaheira, Minsc, Minthara, Withers, Volo, Scratch, the owlbear
+  cub, the gnome Barcus, Arabella, Isobel, the Nightsong and the rest, `story/company.rs`): one found dead who was seen
+  alive loads the last save, one further back while they are dead in it too, and no save is made meanwhile.
 
 **Walking is a player's walking.** The engine walks a character up to about 56 m; a farther order, or one to a spot
 it has no path to, moves the character there at once, so no order goes farther than a 20 m hop along ground known to

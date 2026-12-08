@@ -18,9 +18,11 @@ const PULLED: [&str; 12] = ["lever", "switch", "button", "crank", "wheel", "valv
 /// What is left alone whatever it is called: traps and bombs, the ship's helm (it starts the crash), a gate's or a platform's
 /// own (the walkthrough works those), what holds somebody's, the Silent Library's armed false buttons, the mind-drain machine's
 /// levers (one kills its captives) and the Morgue's cliff door lever (it opens only after a hidden one in the lab).
-const LEFT_ALONE: [&str; 18] = [
+const LEFT_ALONE: [&str; 19] = [
     // (The grove's idol: taken, the druids seal the grove for good, with half the first act behind it.)
     "silvanusidol",
+    // (The windmill's levers: one spins it faster and flings the gnome strapped to it to its death. The walkthrough stops it.)
+    "unfortunategnome",
     "trap",
     "bomb",
     "explosive",

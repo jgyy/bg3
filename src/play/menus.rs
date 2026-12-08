@@ -45,6 +45,8 @@ pub enum Act {
 pub struct Context {
     /// which save a load picks: 0 the newest, 1 the one before ... (the party fell on the newer ones)
     pub saves_back: i64,
+    /// the quicksave and autosave numbers below which saves are of a timeline gone back from, and never loaded
+    pub floor: (u64, u64),
     /// whether the bot just asked for something the game asks to confirm (a journey, a rest)
     pub confirm: bool,
     /// whether a new playthrough is wanted (to the main menu, then New Game)
@@ -84,6 +86,25 @@ fn click(node: Option<&Node>, why: &'static str) -> Option<Act> {
 /// counterspell, which is worth the slot it takes (an enemy's spell is not cast at all).
 const REACTIONS: [&str; 3] = ["Reckless Attack", "Opportunity Attack", "Counterspell"];
 
+/// The kind (a quicksave or not) and number of a save as the Load list names it ("Quicksave 242 - Wilderness").
+fn save_number(text: &str) -> Option<(bool, u64)> {
+    let (quick, rest) = text.strip_prefix("Quicksave ").map(|rest| (true, rest)).or_else(|| text.strip_prefix("Autosave ").map(|rest| (false, rest)))?;
+    rest.split_whitespace().next()?.parse().ok().map(|number| (quick, number))
+}
+
+/// Where in the Load list (newest first) the save `back` before the newest stands, counting only those at or past
+/// `floor`: after the playthrough was gone back to an earlier save, the later ones left in the list are another
+/// timeline's (a trap once skipped two saves back, into the act just gone back from).
+fn pick_save(list: &Node, back: i64, floor: (u64, u64)) -> i64 {
+    let back = back.max(0);
+    let ours: Vec<i64> = list.texts().into_iter().filter_map(save_number).zip(0..).filter(|((quick, number), _)| *number >= if *quick { floor.0 } else { floor.1 }).map(|(_, index)| index).collect();
+    let any = back.min(list.count.unwrap_or(1) - 1).max(0);
+    if floor == (0, 0) {
+        return any;
+    }
+    usize::try_from(back).ok().and_then(|back| ours.get(back)).or_else(|| ours.last()).copied().unwrap_or(0)
+}
+
 /// The one thing to do on the screens around the game, or None when the screen is the game itself (or unknown).
 pub fn decide(screen: &Screen, context: &Context) -> Option<Act> {
     if let Some(act) = popup(screen) {
@@ -99,7 +120,7 @@ pub fn decide(screen: &Screen, context: &Context) -> Option<Act> {
     if screen.has_widget("LoadGame") {
         // The newest save is the one picked when the list opens.
         if let Some(list) = screen.named("PlaythroughSavegames") {
-            let wanted = context.saves_back.min(list.count.unwrap_or(1) - 1).max(0);
+            let wanted = pick_save(list, context.saves_back, context.floor);
             if list.selected != Some(wanted) {
                 return Some(Act::Select { id: list.id, index: wanted, why: "picking an older save (the party fell on the newer ones)" });
             }
@@ -363,5 +384,21 @@ mod tests {
     fn menus_in_the_way_are_closed_and_the_game_itself_is_left_alone() {
         assert_eq!(decide(&screen("GameMenu", json!([button(30, "ResumeButton", "Resume", true)])), &Context::default()), Some(Act::Click { id: 30, why: "closing the pause menu" }));
         assert_eq!(decide(&screen("HotBar", json!([])), &Context::default()), None);
+    }
+
+    #[test]
+    fn saves_of_a_timeline_gone_back_from_are_never_picked() {
+        let name = |text: &str| json!({"id": 1, "type": "TextBlock", "text": text});
+        let saves = screen(
+            "LoadGame",
+            json!([{"id": 45, "type": "ls.LSListBox", "name": "PlaythroughSavegames", "selected": 0, "count": 4, "children": [name("Quicksave 243 - Wilderness"), name("Quicksave 242 - Wilderness"), name("Quicksave 241 - Wyrm's Crossing"), name("Autosave 80 - Wyrm's Crossing")]}, button(44, "LoadSaveBtn", "Load Game", true)]),
+        );
+        let older = Context { saves_back: 3, floor: (242, 81), ..Context::default() };
+        assert_eq!(decide(&saves, &older), Some(Act::Select { id: 45, index: 1, why: "picking an older save (the party fell on the newer ones)" }), "no further back than the floor");
+        assert_eq!(
+            decide(&saves, &Context { saves_back: 3, ..Context::default() }),
+            Some(Act::Select { id: 45, index: 3, why: "picking an older save (the party fell on the newer ones)" }),
+            "no floor: any save"
+        );
     }
 }

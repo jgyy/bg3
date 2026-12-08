@@ -108,12 +108,14 @@ const WITHERS: &str = "S_GLO_JergalAvatar_0133f2ad-e121-4590-b5f0-a79413919805";
 
 /// The stretch, in order.
 pub(super) const LINE: &[Objective] = &[
-    // Act3_WYR_South.txt: the checkpoint on the way into Wyrm's Crossing. Its guard speaks to whoever comes; custody
-    // means a cell, a fight means the Steel Watch for good.
+    // Act3_WYR_South.txt: the checkpoint on the way into Wyrm's Crossing. Its guard speaks to whoever comes, once; after a
+    // talk that did not pass the party, only on being spoken to (the party stood by him without a word for ten minutes).
+    // One taken for a refugee shows it can support itself, which costs 200 gold; custody means a cell, a fight means the
+    // Steel Watch for good.
     Objective {
-        prefer: &["baldurian", "not a refugee", "business", "adventurer", "pay"],
+        prefer: &["take care of myself", "baldurian", "not a refugee", "business", "adventurer", "pay"],
         avoid: &["custody", "arrest", "come quietly", "attack", "leave"],
-        ..plain("pass the South Span checkpoint", "BGO_Main_A", Goal::Reach(SOUTH_GUARD, 3.0), Done::Flag(SOUTH_PASSED))
+        ..plain("pass the South Span checkpoint", "BGO_Main_A", Goal::Talk(SOUTH_GUARD), Done::Flag(SOUTH_PASSED))
     },
     // Rivington and its camps, before the bridge.
     plain("explore Rivington", "BGO_Main_A", Goal::Explore, Done::GivenUp("explore Rivington")),

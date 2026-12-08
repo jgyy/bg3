@@ -187,6 +187,8 @@ pub struct Player {
     saved_ledger: combat::budget::Ledger,
     /// the same of the saves before it, the newest last (an older save loaded takes the party back to its own)
     saved_history: Vec<combat::budget::Ledger>,
+    /// the quicksave and autosave numbers below which saves are of a timeline gone back from
+    save_floor: (u64, u64),
     /// what the party had spent at the save before the last, and when the last was asked for: kept until the game
     /// is seen to live on past the save (a game that dies as it saves comes back at the save before)
     saved_before: Option<(Instant, combat::budget::Ledger)>,
@@ -200,6 +202,8 @@ pub struct Player {
     lasting_checked: Option<Instant>,
     /// when the host was last looked at for standing in the prison pocket
     jail_checked: Option<Instant>,
+    /// who of those who may join the camp is alive, and who is being had back
+    kept: story::company::Kept,
     /// how many saves were loaded in a row for such a debuff
     lasting_loads: i64,
     /// how many saves were loaded in a row to get out of a trap (ground nothing leads out of)
@@ -261,12 +265,14 @@ impl Player {
             quickload: None,
             saved_ledger: combat::budget::Ledger::default(),
             saved_history: Vec::new(),
+            save_floor: (0, 0),
             saved_before: None,
             saved_at: None,
             loaded_into_fight: false,
             among_ourselves: None,
             lasting_checked: None,
             jail_checked: None,
+            kept: story::company::Kept::default(),
             lasting_loads: 0,
             trapped_loads: 0,
             trap_counts: BTreeMap::new(),
@@ -411,6 +417,8 @@ impl Player {
             for flag in self.story.current().map_or(&[][..], |o| o.undo) {
                 wrong = wrong || self.state.flags.contains(*flag) || self.bridge.flag(flag, story::NULL_GUID)?;
             }
+            // (Nor with one who may join the camp just dead: that is taken back.)
+            wrong = wrong || story::company::dead_and_living(self)?.is_some_and(|(gone, _)| gone.iter().any(|name| self.kept.alive.contains(name) && !self.kept.let_be.contains(name)));
             // (Nor with one of the party's own turned against it: that is never kept.)
             wrong = wrong || party::turned(self, &host)?.is_some() || self.state.hurts() > 0;
             if carried || dead || wrong {
@@ -424,6 +432,7 @@ impl Player {
         self.story.loot.saved();
         self.story.talkers.saved();
         self.saved_at = Some(Instant::now());
+        chores::keep_a_save(&mut self.chores);
         self.saved_history.push(self.saved_ledger.clone());
         self.saved_history.drain(..self.saved_history.len().saturating_sub(SAVES_KEPT));
         self.saved_before = Some((Instant::now(), std::mem::replace(&mut self.saved_ledger, self.combat.ledger.clone())));
@@ -657,11 +666,13 @@ impl Player {
             self.combat = combat::Combat::default();
             self.saved_ledger = combat::budget::Ledger::default();
             self.saved_history.clear();
+            self.save_floor = (0, 0);
             self.falls = 0;
             self.bad_saves = 0;
         }
         let context = menus::Context {
             saves_back: self.bad_saves,
+            floor: self.save_floor,
             confirm: self.asked.is_some_and(|t| t.elapsed() < Duration::from_secs(30)),
             new_game: self.new_game,
             reload: self.reload,
@@ -853,6 +864,9 @@ impl Player {
             return Ok(step);
         }
         if let Some(step) = self.never_jailed()? {
+            return Ok(step);
+        }
+        if let Some(step) = self.never_lose_a_follower()? {
             return Ok(step);
         }
         if self.state.in_combat() && !self.fighting {

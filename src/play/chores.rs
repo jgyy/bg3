@@ -1,12 +1,13 @@
-//! Chores done once, at a quiet moment (the HUD up, no fight, no dialog): turning the game's tutorials off.
+//! Chores: turning the game's tutorials off, once, at a quiet moment (the HUD up, no fight, no dialog); and keeping a
+//! copy of a save aside now and then.
 //!
 //! The tutorial pop-ups stop the game until they are closed, and the bot needs none: it opens the pause menu, the
 //! options, unticks "Show Tutorials" (Gameplay), and goes back. The setting is the profile's, so it is done once; a
 //! file in the bot's state folder remembers it. While a chore runs, it comes before the screens' own handling (which
 //! would close the menus it opens).
 
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::json;
 
@@ -51,14 +52,19 @@ pub struct Chores {
     dropped: Option<Instant>,
     /// the file that marks the tutorials as turned off
     pub marker: Option<PathBuf>,
+    /// the folder the copies of saves are kept in
+    saves: Option<PathBuf>,
+    /// when a save was last copied
+    kept_save: Option<Instant>,
 }
 
 impl Chores {
     /// Chores remembered in `state_dir`.
     pub fn new(state_dir: Option<PathBuf>) -> Self {
-        let marker = state_dir.map(|d| d.join("tutorials_off"));
+        let marker = state_dir.as_ref().map(|d| d.join("tutorials_off"));
         let stage = if marker.as_ref().is_some_and(|m| m.exists()) { Stage::Done } else { Stage::Idle };
-        Chores { stage, since: None, dropped: None, marker }
+        let saves = state_dir.map(|d| d.join("saves-aside").join("milestones"));
+        Chores { stage, since: None, dropped: None, marker, saves, kept_save: None }
     }
 
     /// Moves to `stage`.
@@ -66,6 +72,51 @@ impl Chores {
         self.stage = stage;
         self.since = Some(Instant::now());
     }
+}
+
+/// How often a save is copied aside.
+const KEEP_EVERY: Duration = Duration::from_secs(30 * 60);
+/// How many copies are kept, the newest.
+const COPIES: usize = 80;
+
+/// Keeps a copy of the newest save aside, now and then: the game keeps only its last fifty, and the way back to before
+/// a companion was lost unnoticed was once only in Steam's cloud copy, an act and more further back.
+pub(super) fn keep_a_save(chores: &mut Chores) {
+    let (Some(into), Some(home)) = (chores.saves.clone(), std::env::var_os("HOME")) else { return };
+    if chores.kept_save.is_some_and(|t| t.elapsed() < KEEP_EVERY) {
+        return;
+    }
+    chores.kept_save = Some(Instant::now());
+    let from = PathBuf::from(home).join(".local/share/Larian Studios/Baldur's Gate 3/PlayerProfiles/Public/Savegames/Story");
+    if let Err(e) = copy_newest(&from, &into, COPIES) {
+        log_warning!(LOG, "no copy of a save is kept: {e}");
+    }
+}
+
+/// The folders in `dir`, oldest first by when each was last written.
+fn by_age(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut folders: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(dir)?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p))).collect();
+    folders.sort();
+    Ok(folders.into_iter().map(|(_, p)| p).collect())
+}
+
+/// Copies the newest save folder of `from` into `into` (once), and drops the oldest copies past `most`.
+fn copy_newest(from: &Path, into: &Path, most: usize) -> std::io::Result<()> {
+    let Some(newest) = by_age(from)?.pop() else { return Ok(()) };
+    let Some(name) = newest.file_name() else { return Ok(()) };
+    let to = into.join(name);
+    if !to.exists() {
+        std::fs::create_dir_all(&to)?;
+        for file in std::fs::read_dir(&newest)?.flatten() {
+            std::fs::copy(file.path(), to.join(file.file_name()))?;
+        }
+        log_info!(LOG, "a copy of the save {} is kept in {}", name.to_string_lossy(), into.display());
+    }
+    let copies = by_age(into)?;
+    for old in copies.iter().take(copies.len().saturating_sub(most)) {
+        std::fs::remove_dir_all(old)?;
+    }
+    Ok(())
 }
 
 /// Does the next part of a chore; None when no chore is under way or due.
@@ -134,5 +185,26 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             Ok(Some(Step::Acted("back to the game".into())))
         }
         Stage::Idle | Stage::Done => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_newest_save_is_copied_and_only_so_many_copies_are_kept() {
+        let root = std::env::temp_dir().join(format!("bg3bot-saves-{}", std::process::id()));
+        let (from, into) = (root.join("story"), root.join("kept"));
+        for name in ["one", "two", "three"] {
+            std::fs::create_dir_all(from.join(name)).unwrap();
+            std::fs::write(from.join(name).join("save.lsv"), name).unwrap();
+            copy_newest(&from, &into, 2).unwrap();
+            // (Folder times a tick apart, so that the newest is told.)
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(std::fs::read_to_string(into.join("three").join("save.lsv")).unwrap(), "three");
+        assert_eq!(by_age(&into).unwrap().len(), 2, "the oldest copy is dropped");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

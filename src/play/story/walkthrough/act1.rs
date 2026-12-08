@@ -143,6 +143,12 @@ const INN_DOOR: &str = "S_PLA_TavernInvestigation_RoomDoor3_9fff6aeb-8bd1-43bd-b
 /// off as they walk about.)
 const INN_OVER: Done =
     Done::Either(&Done::Flag("GLO_Desire_State_FreedInAct1_1c35d0f4-4a04-4153-9310-19b5e87f3c92"), &Done::Flag("PLA_TavernInvestigation_State_BurntDown_ad34c392-4499-402c-ae51-8c3d40985f8b"));
+/// The gnome of the windmill, Barcus Wroot.
+const BARCUS: &str = "S_FOR_UnfortunateGnome_6e45a00b-bad2-40bb-9403-147b9e92d976";
+/// Set while he works among the duergar of the Underdark.
+const BARCUS_AMONG_DUERGAR: &str = "UND_UnfortunateGnome_State_Present_3bfdff8e-c1fc-4031-9910-c9cfca2135ef";
+/// Set once he is told to go to the party's camp.
+const BARCUS_TO_CAMP: &str = "UND_UnfortunateGnome_Event_GoCamp_ce63b2ca-4692-551f-db78-0bff8dd0da6d";
 /// The windmill's brake lever, its chains holding the gnome, and whether it stands still.
 const WINDMILL_BRAKE: &str = "S_FOR_UnfortunateGnome_Lever2_3c4f6a14-7b10-48ec-ace1-6324142cb994";
 /// The chains holding the gnome to the windmill.
@@ -468,15 +474,16 @@ pub(super) const LINE: &[Objective] = &[
     Objective { optional: true, ..plain("open the crypt's secret chamber", "WLD_Main_A", Goal::Use(JERGAL_BUTTON), Done::Flag(JERGAL_ROOM_OPEN)) },
     Objective { optional: true, rested: true, focus: &[CRYPT_SKELETON], ..plain("put down the crypt's skeletons", "WLD_Main_A", Goal::Attack(CRYPT_SKELETON), Done::Flag(CRYPT_SKELETONS_DOWN)) },
     Objective { optional: true, avoid: &["attack", "strike", "fight", "kill"], ..plain("open Jergal's tomb", "WLD_Main_A", Goal::Use(JERGAL_LID), Done::Flag(JERGAL_SPOKEN)) },
+    // The gnome the goblins strapped to the windmill's sail (Act1_FOR_UnfortunateGnome*.txt): the windmill is stopped
+    // (its second lever; the first spins it faster, and the gnome off it), and the chains opened. Before any exploring,
+    // and long before another land is gone to (he dies as the level is left with him still on it): he comes to the camp.
+    plain("stop the windmill", "WLD_Main_A", Goal::Use(WINDMILL_BRAKE), Done::Either(&Done::Flag(WINDMILL_STILL), &GNOME_SEEN_TO)),
+    Objective { prefer: &["help", "free", "yes"], ..plain("free the gnome from the windmill", "WLD_Main_A", Goal::Use(GNOME_CHAINS), GNOME_SEEN_TO) },
     // Every part of the wild country that a walk leads to, before the story goes on: the experience and the gear the
     // hard fights ahead are won with.
     plain("explore the wild country", "WLD_Main_A", Goal::Explore, Done::GivenUp("explore the wild country")),
     // (Every enemy left in it, for its experience.)
     plain("hunt down what is left in the wild country", "WLD_Main_A", Goal::Hunt, Done::GivenUp("hunt down what is left in the wild country")),
-    // The gnome the goblins strapped to the windmill's sail (Act1_FOR_UnfortunateGnome*.txt): the windmill is stopped
-    // (its second lever; the first spins it faster, and the gnome off it), and the chains opened.
-    Objective { optional: true, ..plain("stop the windmill", "WLD_Main_A", Goal::Use(WINDMILL_BRAKE), Done::Either(&Done::Flag(WINDMILL_STILL), &GNOME_SEEN_TO)) },
-    Objective { optional: true, prefer: &["help", "free", "yes"], ..plain("free the gnome from the windmill", "WLD_Main_A", Goal::Use(GNOME_CHAINS), GNOME_SEEN_TO) },
     // The Mountain Pass warns a party below level 5 ("bitterly difficult"): experience first.
     plain("gain experience", "WLD_Main_A", Goal::Hunt, Done::Level(5)),
     // Act1_PLA_KarlachRecruitment.txt: three of Zariel's own wait at the tollhouse for her head, dressed as
@@ -490,11 +497,10 @@ pub(super) const LINE: &[Objective] = &[
     // short). The camp lets a marked one walk in; each leader is struck where it stands, the priestess first (she
     // has the fewest about her), after a night's rest and with the game saved at the door. With all three dead the
     // druid Halsin, whom they hold, is free.
-    // (Their temple is another place on the level's map: its door in the camp's yard leads there, and the door
-    // inside leads back.)
-    plain("enter the goblins' temple", "WLD_Main_A", Goal::Use(TEMPLE_DOORS.0), Done::Either(&Done::Near(TEMPLE_DOORS.1, TEMPLE_WIDE), &Done::Flag(LEADERS_DEAD))),
-    // Volo in his cage in the sanctum (Act1_GOB_VoloBallad.txt): before the leaders fall. His guard is talked round (the
-    // persuading, frightening and lying answers; never the blow), and the cage opened.
+    // Volo, whom the goblins hold (Act1_GOB_VoloBallad.txt), in their camp's yard or in his cage in the sanctum: before the
+    // leaders fall. His guard is talked round (the persuading, frightening and lying answers; never the blow), and the cage
+    // opened. (Before the temple is entered: listed after it, with Volo out in the yard, the party went in, out to the
+    // guard, in again, and so on.)
     Objective {
         optional: true,
         prefer: &["persuad", "intimidat", "decept", "let him go", "key", "free him"],
@@ -502,6 +508,9 @@ pub(super) const LINE: &[Objective] = &[
         ..plain("talk Volo's guard into giving him up", "WLD_Main_A", Goal::Talk(VOLO_GUARD), Done::Either(&Done::Flag(VOLO_GIVEN), &Done::Flag(VOLO_ESCAPED)))
     },
     Objective { optional: true, ..plain("open Volo's cage", "WLD_Main_A", Goal::Use(VOLO_CAGE), Done::Flag(VOLO_ESCAPED)) },
+    // (Their temple is another place on the level's map: its door in the camp's yard leads there, and the door
+    // inside leads back.)
+    plain("enter the goblins' temple", "WLD_Main_A", Goal::Use(TEMPLE_DOORS.0), Done::Either(&Done::Near(TEMPLE_DOORS.1, TEMPLE_WIDE), &Done::Flag(LEADERS_DEAD))),
     Objective {
         focus: &[GOBLIN_LEADERS[0]],
         rested: true,
@@ -540,6 +549,14 @@ pub(super) const LINE: &[Objective] = &[
     // The owlbear in its cave (Act1_FOR_Owlbear.txt): after its fall and a long rest away from the cave, its cub
     // finds its way to the goblins' camp, and with no goblins left to claim it, to the party's.
     Objective { optional: true, rested: true, ..plain("slay the owlbear in its cave", "WLD_Main_A", Goal::Attack(OWLBEAR), Done::Dead(OWLBEAR)) },
+    // Act1_UND_UnfortunateGnome.txt: freed at the windmill, Barcus Wroot turns up among the duergar of the Underdark,
+    // working for them; spoken to there, he runs for the party's camp (and is found in the later acts' camps).
+    Objective {
+        optional: true,
+        prefer: &["my camp", "our camp", "camp", "come with", "join us", "get out of here"],
+        avoid: &["attack", "kill", "back to work", "none of my"],
+        ..plain("send Barcus to the camp", "WLD_Main_A", Goal::Talk(BARCUS), Done::Either(&Done::Flag(BARCUS_TO_CAMP), &Done::Unset(BARCUS_AMONG_DUERGAR)))
+    },
     // (What was too strong before the goblins fell, and what opened since.)
     plain("explore what is left of the wild country", "WLD_Main_A", Goal::Explore, Done::GivenUp("explore what is left of the wild country")),
     // (Every enemy left in it, for its experience.)

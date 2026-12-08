@@ -4,10 +4,12 @@
 //! that about; what this module does is keep the count: where the party is in its camp, it looks at who stands there, and tells (to the
 //! log, now and then) who is in camp, who lives elsewhere, and who is lost, so that what is still to bring home is known.
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::walkthrough;
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
@@ -40,6 +42,51 @@ pub(crate) const COMPANY: [(&str, &str); 16] = [
     ("Ravengard", "S_GLO_Ravengard_f6620372-ebd0-4511-a39d-8c2d4ad03f03"),
     ("Yenna", "S_GLO_Yenna_d496d903-d3d6-4314-a324-18542de77b0f"),
 ];
+
+/// The companions who may join the party besides those of the company above.
+const COMPANIONS: [(&str, &str); 3] = [("Astarion", walkthrough::ASTARION), ("Wyll", walkthrough::WYLL), ("Karlach", walkthrough::KARLACH)];
+
+/// Who of those who may join has been seen alive, and who is being had back (see `Player::never_lose_a_follower`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Kept {
+    /// those seen alive at the last look
+    pub(crate) alive: BTreeSet<&'static str>,
+    /// one found dead, and how many saves have been loaded to have them back
+    pub(crate) lost: Option<(&'static str, i64)>,
+    /// those no save loaded brought back: let be
+    pub(crate) let_be: BTreeSet<&'static str>,
+    /// when they were last looked at
+    pub(crate) looked: Option<Instant>,
+}
+
+/// Who is dead, and who lives, of those who may join.
+pub(crate) type Standing = (Vec<&'static str>, BTreeSet<&'static str>);
+
+/// Of everyone who may join the party or its camp and is none of its members now (those are raised again): who is dead
+/// and who lives. None where the game does not answer for all of them (loading).
+pub(crate) fn dead_and_living(player: &Player) -> Result<Option<Standing>, BridgeError> {
+    let all: Vec<(&'static str, &'static str)> = COMPANIONS.into_iter().chain(COMPANY).collect();
+    let asks: Vec<Value> =
+        all.iter().flat_map(|(_, who)| [serde_json::json!({ "query": "IsDead", "args": [who, null] }), serde_json::json!({ "query": "IsPartyMember", "args": [who, 0, null] })]).collect();
+    let answers = player.bridge.batch(&asks)?;
+    if answers.len() != asks.len() || answers.iter().step_by(2).any(|a| a.get("ok").and_then(Value::as_bool) != Some(true)) {
+        return Ok(None);
+    }
+    let yes = |k: usize, arg: usize| answers.get(k).and_then(|a| a.pointer(&format!("/args/{arg}"))).and_then(Value::as_i64) == Some(1);
+    let mut dead = Vec::new();
+    let mut living = BTreeSet::new();
+    for (i, (name, _)) in all.iter().enumerate() {
+        if yes(2 * i + 1, 2) {
+            continue;
+        }
+        if yes(2 * i, 1) {
+            dead.push(*name);
+        } else {
+            living.insert(*name);
+        }
+    }
+    Ok(Some((dead, living)))
+}
 
 /// Where one of the company stands.
 #[derive(Debug, Clone, Copy, PartialEq)]
