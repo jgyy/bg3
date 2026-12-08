@@ -101,6 +101,11 @@ const PAST_UNSEEN: f64 = 45.0;
 /// Where a guide tells what a level holds, how far at most the walk is to a lone patch of bare ground: it is swept in
 /// passing. Rafters, pit floors and ledges walked to one by one, up to 190 m off, was roaming about doing nothing.
 const GROUND_TRIP: f64 = 40.0;
+/// How near the walk to a place of the guide's route is for it to be taken before an earlier one farther off.
+const AT_HAND_ON_ROUTE: f64 = 60.0;
+/// With none at hand, how many of the route's next places the nearest is taken of: strictly the next, the party walked
+/// 370 m for one watch post past others half as far.
+const AHEAD_ON_ROUTE: usize = 6;
 /// How many places of bare ground are worth a journey what one of a guide's places is.
 const GROUND_PER_PLACE: usize = 4;
 /// The fewest places of a guide a stretch must bring (they stand farther apart than tiles of ground): under one a minute,
@@ -401,14 +406,21 @@ impl Explorer {
     /// The spot of `open` (their walks in `walks`) to go to next: the nearest by the walk of the area toured, else of the
     /// guide's places; but unseen ground much nearer than that is swept on the way, not left to be come back for.
     fn next_of_tour(&self, open: &[Tile], walks: &[Option<f64>], whole: &[Option<f64>]) -> Option<(Tile, f64)> {
-        // (The guide's route first: the earliest of its places not yet seen that a walk leads to, in its own order. What
-        // is nearest of what is left, picked afresh each time, was to and fro over the same ground.)
-        let on_route = open.iter().zip(whole).filter_map(|(t, walk)| {
-            let at = self.route.get(&(t.key[0], t.key[1]))?;
-            let walk = walk.filter(|walk| *walk <= FAR_TRIP && !self.unreached.1.contains(&t.key))?;
-            Some((*at, *t, walk))
-        });
-        if let Some((_, tile, walk)) = on_route.min_by_key(|(at, ..)| *at) {
+        // (The guide's route first: of its places not yet seen that a walk leads to, the earliest a short walk off, else
+        // the nearest of the next few in its order. What is nearest of all that is left, picked afresh each time, was to
+        // and fro over the same ground.)
+        let mut on_route: Vec<(usize, Tile, f64)> = open
+            .iter()
+            .zip(whole)
+            .filter_map(|(t, walk)| {
+                let at = self.route.get(&(t.key[0], t.key[1]))?;
+                let walk = walk.filter(|walk| *walk <= FAR_TRIP && !self.unreached.1.contains(&t.key))?;
+                Some((*at, *t, walk))
+            })
+            .collect();
+        on_route.sort_by_key(|(at, ..)| *at);
+        let at_hand = on_route.iter().find(|(.., walk)| *walk <= AT_HAND_ON_ROUTE);
+        if let Some(&(_, tile, walk)) = at_hand.or_else(|| on_route.iter().take(AHEAD_ON_ROUTE).min_by(|a, b| a.2.total_cmp(&b.2))) {
             return Some((tile, walk));
         }
         let swept = |t: &Tile, walk: f64| self.route.is_empty() || guide::guided(t.key) || walk <= GROUND_TRIP;
@@ -902,14 +914,16 @@ mod tests {
 
     #[test]
     fn the_guide_s_route_is_followed_in_its_order() {
-        let first = Tile { key: [100_001, 100_001, 0], spot: [500.0, 0.0, 10.0] };
-        let second = Tile { key: [100_002, 100_001, 0], spot: [600.0, 0.0, 10.0] };
-        let explorer = Explorer { route: [((100_001, 100_001), 0), ((100_002, 100_001), 1)].into(), ..Explorer::default() };
-        let open = [second, first, tile(0, 0.0)];
-        let walks = [Some(10.0), Some(120.0), Some(5.0)];
-        assert_eq!(explorer.next_of_tour(&open, &walks, &walks).map(|(t, _)| t.key), Some(first.key), "the earlier on the route, though farther");
-        let gone = [Some(10.0), None, Some(5.0)];
-        assert_eq!(explorer.next_of_tour(&open, &gone, &gone).map(|(t, _)| t.key), Some(second.key), "what no walk leads to is passed over");
+        let place = |n: i32| Tile { key: [100_001 + n, 100_001, 0], spot: [500.0 + f64::from(n), 0.0, 10.0] };
+        let explorer = Explorer { route: (0..8).map(|n| ((100_001 + n, 100_001), n as usize)).collect(), ..Explorer::default() };
+        let open: Vec<Tile> = (0..8).rev().map(place).collect();
+        // (The walks in the order of `open`: the last of the route first.)
+        let walks = |far: [f64; 8]| far.iter().rev().map(|w| Some(*w)).collect::<Vec<_>>();
+        let pick = |far: [f64; 8]| explorer.next_of_tour(&open, &walks(far), &walks(far)).map(|(t, _)| t.key[0] - 100_001);
+        assert_eq!(pick([200.0, 90.0, 300.0, 300.0, 300.0, 300.0, 70.0, 65.0]), Some(1), "the nearest of the next six, not the last two though nearer");
+        assert_eq!(pick([200.0, 90.0, 50.0, 300.0, 30.0, 300.0, 70.0, 65.0]), Some(2), "of those at hand the earliest");
+        let gone = [None, Some(10.0)];
+        assert_eq!(explorer.next_of_tour(&[place(0), place(1)], &gone, &gone).map(|(t, _)| t.key), Some(place(1).key), "what no walk leads to is passed over");
     }
 
     #[test]

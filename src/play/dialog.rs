@@ -407,6 +407,8 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     if let Some(b) = w.walk().into_iter().find(|n| n.is_button() && n.texts().contains(&"Continue")) {
         let id = b.id;
         log_info!(LOG, "the roll is done: continuing");
+        player.story.rolls = 0;
+        player.story.rolling = None;
         player.bridge.ui_act(&json!({ "click": { "id": id } }))?;
         return Ok(Some(Step::Acted("continued after a roll".into())));
     }
@@ -435,16 +437,18 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     // (Nor do they roll for a click that lands elsewhere: with the game drawn smaller than the screen it fills, a
     // lower step of the graphics ladder, the game reads the mouse in the screen's measure, not its own. The
     // click is tried in each measure the ladder has, and the one that rolled is kept.)
-    if player.story.rolls > ROLL_TRIES {
+    if player.story.rolls > SCALE_AFTER {
         player.story.click_scale = (player.story.click_scale + 1) % CLICK_SCALES.len();
         player.story.rolls = 1;
     }
-    let scale = CLICK_SCALES[player.story.click_scale];
+    let scale = CLICK_SCALES[player.story.click_scale % CLICK_SCALES.len()];
     log_info!(LOG, "rolling the dice: {check}");
     let offered: Vec<String> = w.walk().into_iter().filter(|n| n.is_button()).map(|n| format!("{}{:?}", n.name, n.texts())).collect();
     log_debug!(LOG, "the roll's screen: {:?}; its buttons: {offered:?}", w.texts());
     let (x, y) = ((x * scale).round() as i64, (y * scale).round() as i64);
-    player.bridge.input(&json!([{ "move": [x - 8, y - 8] }, { "wait": 4 }, { "click": [x, y] }]))?;
+    // (The pointer rests on the die before the click: clicked at once, as it came, the die did not roll, five and six
+    // times over, with the party standing before the dice.)
+    player.bridge.input(&json!([{ "move": [x - 8, y - 8] }, { "wait": HOVER }, { "move": [x, y] }, { "wait": HOVER }, { "click": [x, y] }]))?;
     Ok(Some(Step::Acted("rolled the dice".into())))
 }
 
@@ -483,6 +487,10 @@ fn turned_away(player: &mut Player) -> Result<(), BridgeError> {
 /// What the game's own measure of the screen is multiplied by to give the screen's, on each step of the graphics
 /// ladder (`host::settings`: 2560 wide drawn 2560, 1920, 1680 or 1280 wide).
 const CLICK_SCALES: [f64; 4] = [1.0, 2560.0 / 1920.0, 2560.0 / 1680.0, 2.0];
+/// How many frames the pointer rests on the die before it is clicked.
+const HOVER: u32 = 20;
+/// How often the dice are clicked in vain before the click is tried in another measure of the screen.
+const SCALE_AFTER: u32 = 4;
 /// How often the dice are clicked before the bot looks at who is selected.
 const ROLL_TRIES: u32 = 2;
 /// How long a conversation may show one line and no answers before it is taken to be stuck (one stood on an empty line

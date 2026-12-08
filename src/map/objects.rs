@@ -332,14 +332,21 @@ pub(super) fn nodes(bytes: &[u8], wanted: &[&str]) -> Result<Vec<Raw>, String> {
     Ok(found)
 }
 
+/// The sizes an object's use may ask for that nobody of the party is.
+const TOO_SMALL: [&str; 2] = ["WEIGHT_TINY", "WEIGHT_SMALL"];
+
 /// The objects of an `_merged.lsf` file.
 pub fn parse(bytes: &[u8]) -> Result<Vec<Object>, String> {
-    let found = nodes(bytes, &["Name", "MapKey", "ActionType", "Target", "Key"])?;
+    let found = nodes(bytes, &["Name", "MapKey", "ActionType", "Target", "Key", "Conditions"])?;
     // (The node a node lies in, when it is of the kind asked for.)
     let up = |n: &Raw, kind: &str| usize::try_from(n.parent).ok().filter(|&p| found.get(p).is_some_and(|p| p.kind == kind));
     // Where each object that leads elsewhere sets its user down: its use actions' `Attributes` of a teleport.
     let mut leads: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
     for n in found.iter().filter(|n| n.kind == "Attributes") {
+        // (Nor one made for the small and the tiny, a crawl-hole: the party used by it is set down metres off at once.)
+        if n.text("Conditions").is_some_and(|c| TOO_SMALL.iter().any(|size| c.contains(size))) {
+            continue;
+        }
         let Some(target) = n.text("Target").filter(|t| t.len() == 36) else { continue };
         let Some(action) = up(n, "Action") else { continue };
         if found[action].numbers_i32("ActionType") != Some(TELEPORT) {
@@ -457,6 +464,13 @@ pub(crate) mod tests {
             ("Attributes", 2, vec![("Target", 22, string(spot))]),
         ]);
         assert_eq!(parse(&bytes).unwrap(), vec![Object { name: "S_Door".into(), guid: door.into(), teleport: Some(spot.into()), key: None }]);
+        let hole = lsf(&[
+            ("GameObjects", -1, vec![("Name", 23, string("S_Vent")), ("MapKey", 22, string(door))]),
+            ("OnUsePeaceActions", 0, Vec::new()),
+            ("Action", 1, vec![("ActionType", 4, 3i32.to_le_bytes().to_vec())]),
+            ("Attributes", 2, vec![("Target", 22, string(spot)), ("Conditions", 23, string("Tagged('WEIGHT_TINY', context.Source)"))]),
+        ]);
+        assert_eq!(parse(&hole).unwrap()[0].teleport, None, "a crawl-hole is no way for the party");
     }
 
     #[test]

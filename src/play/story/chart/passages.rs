@@ -61,6 +61,27 @@ pub(super) fn party_at(player: &mut Player, who: &str, door: &str) -> Result<boo
     Ok(false)
 }
 
+/// The ways the story makes, which no level's file tells of: using the item plays a scene and moves the party
+/// (Act1_UND_TransitionCinematic.txt). Each is the item, where one stands to use it (the temple's stairs go down a shaft,
+/// their own spot ten metres below any ground) and where it takes the party: the defiled temple's stairs down to the
+/// Underdark and back up, and the Zhentarim's lift once it is mended. Without them the whole Underdark was a land no way
+/// led to.
+const STORY_WAYS: [(&str, &str, &str); 3] = [
+    (TEMPLE_STAIRS_DOWN, TEMPLE_TOP, TEMPLE_FOOT),
+    ("S_SHA_TempleAccess_StairsDownstairs_3780fa8f-9257-4998-81c4-1b28c293b26e", TEMPLE_FOOT, TEMPLE_TOP),
+    (
+        "S_PLA_ZhentDungeon_LiftDown_2e18ea36-cf07-49df-a3f6-f98ec020e4af",
+        "S_PLA_ZhentDungeon_LiftDown_2e18ea36-cf07-49df-a3f6-f98ec020e4af",
+        "S_UND_Elevetor_FromCaravanSerai_905f9fe5-b31b-4595-97cd-ea51d4f08be8",
+    ),
+];
+/// The defiled temple's stairs down.
+const TEMPLE_STAIRS_DOWN: &str = "S_GOB_TempleAccess_Stairs_79bd8cb0-c407-49f3-b35b-9a5c9da9f20a";
+/// Where one stands at the top of them.
+const TEMPLE_TOP: &str = "S_GOB_TempleAccess_TriggerUpstairs_67b88035-5a5c-4303-bf67-daa9b04497e5";
+/// Where one stands at their foot.
+const TEMPLE_FOOT: &str = "S_SHA_TempleAccess_TriggerDownstairs_c00e302b-4c70-48a1-94c4-5b72619f0983";
+
 /// Whether the passage `door` is a hole the party is not to go through (see [`HOLES`]).
 fn a_hole(door: &str) -> bool {
     HOLES.iter().any(|w| door.contains(w))
@@ -82,6 +103,13 @@ pub(super) fn passages(player: &Player, leading: &[(String, String)], spots: &Ha
             if let (Some(at), Some(to)) = (spot(2 * i), spot(2 * i + 1).or_else(|| spots.get(guid(to)).copied())) {
                 out.push(Link { item: door.clone(), low: at, high: to, one_way: true });
             }
+        }
+    }
+    // (The story's own ways beside the files': those of another level have no spot now, and are left out.)
+    for (item, stand, to) in STORY_WAYS {
+        if let (Some(at), Some(to)) = (player.bridge.position(stand)?, player.bridge.position(to)?) {
+            out.retain(|link| link.item != item);
+            out.push(Link { item: item.to_string(), low: at, high: to, one_way: true });
         }
     }
     Ok(out)

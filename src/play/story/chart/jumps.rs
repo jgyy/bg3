@@ -97,6 +97,7 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
     // (Height counted: a jump up a ledge lands barely a step off, on another floor.)
     if !refused && super::apart(at, jump.landing) <= made(jump.from, jump.landing) {
         player.travel.chart.jumping = None;
+        player.travel.landed = Some(Instant::now());
         return false;
     }
     if !refused && jump.since.elapsed() < jump_time(player) {

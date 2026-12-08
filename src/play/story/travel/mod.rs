@@ -80,6 +80,8 @@ const STALL: Duration = Duration::from_millis(1800);
 /// The least a walker stands, in the bot's own time, before its walk counts as stalled (the bot looks a few times a
 /// second: one look that finds it where it stood is none to go by).
 const LEAST_STALL: Duration = Duration::from_millis(600);
+/// How long after a jump has landed a walker that stands is not stalled (it picks itself up first).
+const LANDING: Duration = Duration::from_millis(2000);
 /// How long after a save was asked for a walker that stands is not stalled (the game stands still while it writes).
 const SAVING: Duration = Duration::from_secs(8);
 /// How far a walker gets from where it was to have got somewhere.
@@ -218,6 +220,8 @@ const FAR_END: f64 = 15.0;
 /// What the walking remembers.
 #[derive(Debug, Clone, Default)]
 pub struct Travel {
+    /// when the host last landed a jump (it takes a moment to get going again)
+    pub(crate) landed: Option<Instant>,
     /// the way planned to the target, if any
     plan: Option<Plan>,
     /// where party members fell into a chasm (kept across loads: the chasms stay where they are)
@@ -426,7 +430,8 @@ pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
     }
     player.travel.walk = Some(w);
     // (A jump ordered stands still a moment before it leaves the ground: judged by the chart, not as a walk.)
-    if w.moved.elapsed() < STALL.div_f64(player.speed.max(1.0)).max(LEAST_STALL) || super::chart::jumping(player) || super::chart::opening(player) {
+    let landing = player.travel.landed.is_some_and(|t| t.elapsed() < LANDING);
+    if w.moved.elapsed() < STALL.div_f64(player.speed.max(1.0)).max(LEAST_STALL) || landing || super::chart::jumping(player) || super::chart::opening(player) {
         return Ok(Walking::Underway);
     }
     if player.saved_at.is_some_and(|t| t.elapsed() < SAVING) {

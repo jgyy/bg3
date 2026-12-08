@@ -111,10 +111,11 @@ fn click(node: Option<&Node>, why: &'static str) -> Option<Act> {
     node.filter(|n| n.is_button()).map(|n| Act::Click { id: n.id, why })
 }
 
-/// The reactions taken when offered, as the game names them (one of several kinds is named "name: kind"): blows, what
-/// wards blows off and what adds to them, a counterspell (an enemy's spell is not cast at all). Declined are the rest,
-/// among them those that bend luck, spend luck or carry the character off elsewhere.
-const REACTIONS: [&str; 27] = [
+/// The reactions taken when offered, as the game names them (one of several kinds is named "name: kind" or "name
+/// (kind)"): blows, what wards blows off and what adds to them, a counterspell (an enemy's spell is not cast at all).
+/// Declined are the rest, among them those that bend luck, spend luck, may strike a friend or carry the character off
+/// elsewhere.
+const REACTIONS: [&str; 65] = [
     "Reckless Attack",
     "Opportunity Attack",
     "Counterspell",
@@ -126,7 +127,8 @@ const REACTIONS: [&str; 27] = [
     "Warding Flare",
     "Cutting Words",
     "Protection",
-    "Projected Ward",
+    "Projected
+    Ward",
     "Divine Smite",
     "Sneak Attack",
     "Divine Strike",
@@ -142,11 +144,51 @@ const REACTIONS: [&str; 27] = [
     "War Caster",
     "Mage Slayer",
     "Indomitable",
+    "Shield Master",
+    "Riposte",
+    "Supreme Githyanki Parry",
+    "Improved Warding Flare",
+    "Defensive Duellist",
+    "Dampen
+    Elements",
+    "Absorb Elements",
+    "Divine Smite on Critical",
+    "Divine Strike on Critical",
+    "Sneak Attack Critical Hit",
+    "Armour of Hexes",
+    "Accursed Spectre",
+    "Entropic Ward",
+    "Illusory Self",
+    "Instinctive Charm",
+    "Storm's Fury",
+    "Giant Killer",
+    "Fungal Infestation",
+    "Splinter Shadow",
+    "Unstable Backlash",
+    "Curving Shot",
+    "Psionic Backlash",
+    "Psionic Dominance",
+    "Luck of the Far
+    Realms",
+    "Second Chance",
+    "Ring of Evasion",
+    "Unflinching Protection",
+    "Infernal Resistance",
+    "Missile Snaring",
+    "Executioner",
+    "Paralysing Critical",
+    "Kushigo Counter",
+    "Shield Blow",
+    "Bulwark Rebuke",
+    "Withering Cut",
+    "Defensive Attack",
+    "Tenacity",
+    "Soul Catching",
 ];
 
 /// Whether the reaction offered under `text` is one taken.
 fn worth_taking(text: &str) -> bool {
-    REACTIONS.iter().any(|name| text.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with(':')))
+    REACTIONS.iter().any(|name| text.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with(':') || rest.starts_with(" (")))
 }
 
 /// The kind (a quicksave or not) and number of a save as the Load list names it ("Quicksave 242 - Wilderness").
@@ -359,6 +401,7 @@ mod tests {
     #[test]
     fn reactions_are_told_by_their_names() {
         assert!(["Shield", "Divine Strike: Radiant", "Opportunity Attack", "Infernal Legacy: Hellish Rebuke"].iter().all(|r| worth_taking(r)));
+        assert!(["Sneak Attack (Critical Hit)", "Divine Strike on Critical: Radiant", "Improved Warding Flare", "Riposte"].iter().all(|r| worth_taking(r)));
         assert!(!["Shield of Faith", "Bend Luck", "Lucky", "Misty Escape", "Protection from Evil and Good"].iter().any(|r| worth_taking(r)));
     }
 

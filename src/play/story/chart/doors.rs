@@ -27,7 +27,11 @@ const DOOR_TRIES: u32 = 3;
 /// How often the level's doors are asked how they stand, for the ways to go round those that stay shut.
 const SURVEY: Duration = Duration::from_secs(20);
 /// How long what was found of a locked door's being opened unseen is taken to hold.
-const WATCHED_FOR: Duration = Duration::from_secs(150);
+const WATCHED_FOR: Duration = Duration::from_secs(900);
+/// How much of one step the judging of locked doors may take: all of them at once stood the party for eleven seconds.
+const JUDGING: Duration = Duration::from_millis(1200);
+/// How soon the survey goes on where it had to leave doors unjudged.
+const SOON: Duration = Duration::from_secs(3);
 /// How near a locked door somebody stands for whoever picked it to be seen, as the ways are planned, in metres.
 const ONLOOKERS: f64 = 15.0;
 /// How many questions [`survey`] asks about each door.
@@ -60,8 +64,8 @@ const LEVERED: [(&str, &str, [&str; 2]); 1] = [(
 /// How the level's doors were last found to stand.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Survey {
-    /// when they were last asked about
-    at: Option<Instant>,
+    /// when they are next to be asked about
+    due: Option<Instant>,
     /// those kept off for standing shut, by what was found
     barred: BTreeSet<String>,
     /// whether each locked one asked about may be opened unseen, and when that was found
@@ -72,10 +76,10 @@ pub(super) struct Survey {
 /// is taken towards them: a secret door or wall that is closed, and a locked door that cannot be opened unseen. Ways
 /// planned through them cost the party walks of a hundred metres and more to a shut door and back again.
 pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
-    if player.travel.chart.survey.at.is_some_and(|t| t.elapsed() < SURVEY) {
+    if player.travel.chart.survey.due.is_some_and(|due| Instant::now() < due) {
         return Ok(());
     }
-    player.travel.chart.survey.at = Some(Instant::now());
+    player.travel.chart.survey.due = Some(Instant::now() + SURVEY);
     let mut doors: Vec<String> = player.travel.chart.fixtures.doors.iter().map(|(door, _)| door.clone()).chain(player.travel.chart.fixtures.secrets.iter().cloned()).collect();
     doors.sort();
     doors.dedup();
@@ -92,6 +96,7 @@ pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
     }
     let said = |k: usize, at: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}"))).and_then(Value::as_f64);
     let mut barred = BTreeSet::new();
+    let (began, mut unjudged) = (Instant::now(), false);
     for (i, door) in doors.iter().enumerate() {
         let first = SURVEY_ASKS * i;
         let (Some(x), Some(y), Some(z)) = (said(first, 1), said(first, 2), said(first, 3)) else { continue };
@@ -99,10 +104,19 @@ pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
         let flag = |k: usize| said(first + k, 1) == Some(1.0);
         let closed = !flag(1) && !flag(3) && said(first + 4, 1) != Some(0.0) && !slid_from(player, door, at);
         let secret = door.contains(SECRET_DOOR) || player.travel.chart.fixtures.secrets.contains(door);
-        if closed && (secret || (flag(2) && !openable(player, door)?)) {
+        let mut locked_to_us = || -> Result<bool, BridgeError> {
+            let judged = openable(player, door, began.elapsed() < JUDGING)?;
+            unjudged |= judged.is_none();
+            // (Not judged yet: taken to stand shut until it is.)
+            Ok(!judged.unwrap_or(false))
+        };
+        if closed && (secret || (flag(2) && locked_to_us()?)) {
             player.travel.chart.shut.insert(door.clone(), (at, Instant::now()));
             barred.insert(door.clone());
         }
+    }
+    if unjudged {
+        player.travel.chart.survey.due = Some(Instant::now() + SOON);
     }
     let before = std::mem::replace(&mut player.travel.chart.survey.barred, barred);
     if before != player.travel.chart.survey.barred {
@@ -110,24 +124,32 @@ pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
             player.travel.chart.shut.remove(door);
         }
         log_info!(LOG, "{} doors of the level stand shut to the party: the ways go round them", player.travel.chart.survey.barred.len());
-        player.travel.chart.way = None;
-        player.story.waypoints.forget_walks();
+        // (A way is found again only for a door newly shut: one found open takes nothing from the way walked, and the way
+        // dropped for each, as they were judged one after another, was found afresh every few seconds.)
+        if player.travel.chart.survey.barred.difference(&before).next().is_some() {
+            player.travel.chart.way = None;
+            player.story.waypoints.forget_walks();
+        }
     }
     Ok(())
 }
 
-/// Whether the locked `door` may be opened by the party: by a lever, or picked or broken with nobody to see it.
-fn openable(player: &mut Player, door: &str) -> Result<bool, BridgeError> {
+/// Whether the locked `door` may be opened by the party: by a lever, or picked or broken with nobody to see it. It is
+/// judged anew only where `judge` allows (else what was found before holds on, and None where nothing was).
+fn openable(player: &mut Player, door: &str, judge: bool) -> Result<Option<bool>, BridgeError> {
     if LEVERED.iter().any(|g| same(g.1, door)) || key_held(player, door)? {
-        return Ok(true);
+        return Ok(Some(true));
     }
-    if let Some((_, open)) = player.travel.chart.survey.openable.get(door).filter(|(at, _)| at.elapsed() < WATCHED_FOR) {
-        return Ok(*open);
+    let known = player.travel.chart.survey.openable.get(door).map(|(at, open)| (at.elapsed() < WATCHED_FOR, *open));
+    match known {
+        Some((fresh, open)) if fresh || !judge => return Ok(Some(open)),
+        None if !judge => return Ok(None),
+        _ => {}
     }
-    let Some(host) = player.story.host().map(str::to_string) else { return Ok(true) };
+    let Some(host) = player.story.host().map(str::to_string) else { return Ok(Some(true)) };
     let open = (lock::equipped(player, &host)? || plain(door)) && lock::forbidden(player, door, door)?.is_none() && !lock::watched_over(player, door, ONLOOKERS)?;
     player.travel.chart.survey.openable.insert(door.to_string(), (Instant::now(), open));
-    Ok(open)
+    Ok(Some(open))
 }
 
 /// The doors the story names that stand on `level` and that the level's files do not list (the monastery's main gate

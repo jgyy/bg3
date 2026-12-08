@@ -410,14 +410,16 @@ fn cast(player: &mut Player, who: &str, t: &mut Turn, spell: &str, cost: &Cost, 
     if cost.concentration {
         player.combat.concentrating.insert(guid(who).to_string());
     }
+    // (A spell with a choice in it, or cast from a higher slot, goes by another name: the game's events name it so too.)
+    let order = player.combat.costs.ordered(spell, cost.slot);
     if spell == tactics::BLESS && !same(story::walkthrough::LAEZEL, who) && !same(story::walkthrough::LAEZEL, target) && player.bridge.in_party(story::walkthrough::LAEZEL)? {
         // (A bless takes more than one: the party's fighter with whoever it was meant for.)
-        player.bridge.call("UseSpell", &[json!(who), json!(spell), json!(target), json!(story::walkthrough::LAEZEL), json!(0)])?;
+        player.bridge.call("UseSpell", &[json!(who), json!(order), json!(target), json!(story::walkthrough::LAEZEL), json!(0)])?;
     } else if t.walk_up {
-        player.bridge.use_spell(who, spell, target)?;
+        player.bridge.use_spell(who, &order, target)?;
     } else {
         // (From where the caster stands: the bot has walked it into range and sight itself.)
-        player.bridge.use_spell_here(who, spell, target)?;
+        player.bridge.use_spell_here(who, &order, target)?;
     }
     t.doing = Some(Doing {
         since: Instant::now(),
@@ -425,11 +427,25 @@ fn cast(player: &mut Player, who: &str, t: &mut Turn, spell: &str, cost: &Cost, 
         done: None,
         wait: ACTION_TIME,
         charged: Some((spell.to_string(), cost.clone())),
-        deed: Deed::Spell(spell.to_string()),
+        deed: Deed::Spell(order),
         action: cost.action,
         at: Some(target.to_string()),
     });
     Ok(())
+}
+
+/// The turn `who` has just begun: with what it has beyond one action and one bonus action (a thief's quick hands give a
+/// second bonus action, haste a second action).
+fn begun(player: &Player, who: &str) -> Result<Turn, BridgeError> {
+    let mut t = Turn::fresh();
+    let quick = player.bridge.query("HasPassive", &[json!(who), json!("FastHands"), serde_json::Value::Null])?;
+    if quick.and_then(|a| a.get(2).and_then(serde_json::Value::as_i64)) == Some(1) {
+        t.bonus += 1;
+    }
+    if player.bridge.has_status(who, "HASTE")? {
+        t.actions += 1;
+    }
+    Ok(t)
 }
 
 /// Acts for one party member whose turn runs; the step, or None when this member needs nothing now.
@@ -437,7 +453,10 @@ fn act_for(player: &mut Player, who: &str) -> Result<Option<Step>, BridgeError> 
     if player.combat.ended.get(who).is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
         return Ok(None);
     }
-    let mut t = player.combat.turn.remove(who).unwrap_or_else(Turn::fresh);
+    let mut t = match player.combat.turn.remove(who) {
+        Some(t) => t,
+        None => begun(player, who)?,
+    };
     let step = play(player, who, &mut t);
     player.combat.turn.insert(who.to_string(), t);
     step

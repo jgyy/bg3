@@ -465,7 +465,7 @@ pub fn arms(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         for (i, item) in carried.iter().enumerate() {
             let Some(weapon) = stats_of[i].as_ref().and_then(|stat| known.get(stat).copied()) else { continue };
             // (Nor is what the story needs as it is: the Spear of Night is carried, not fought with.)
-            if item.contains("Broken") || worn[i] == Some(1) || walkthrough::needed(item) {
+            if !wearable_by_name(item) || worn[i] == Some(1) || walkthrough::needed(item) {
                 continue;
             }
             // (What the story lends the party is no weapon, whatever hand it goes in.)
@@ -533,8 +533,27 @@ pub fn arms(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
 /// `GetEquipmentSlotForItem` answers) and the names it is asked by (a ring goes on either hand).
 const WORN: [(i64, &[&str]); 6] = [(0, &["Helmet"]), (2, &["Cloak"]), (9, &["Boots"]), (10, &["Gloves"]), (11, &["Amulet"]), (7, &["Ring", "Ring2"])];
 /// What is carried and never put on, by what its name holds: the hag's masks (they take the wearer's mind), the monk's
-/// amulet (madness), and lockets, which are somebody's keepsake a quest wants back (one was put on a companion).
-const NEVER_WORN: [&str; 5] = ["hagmask", "monkamulet", "locket", "cursed", "idol"];
+/// amulets (madness), the Gondians' collar (the story blows its wearer up), the crown, rings, cloaks and amulets that
+/// harm their wearer or are a quest's, and lockets, which are somebody's keepsake (one was put on a companion).
+const NEVER_WORN: [&str; 17] = [
+    "hagmask",
+    "hag_mask",
+    "monkamulet",
+    "sentientamulet",
+    "explodingcollar",
+    "petcollar",
+    "crown_karsus",
+    "riskyattack",
+    "wetcloak",
+    "minotaur_beltamulet",
+    "amulet_of_bhaal",
+    "bhaalamulet",
+    "merregonmask",
+    "orin_teleportring",
+    "locket",
+    "cursed",
+    "idol",
+];
 
 /// Whether `item` may be put on.
 fn wearable_by_name(item: &str) -> bool {
@@ -648,7 +667,7 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     let carried = player.bridge.inventory(host)?;
     let (stats_of, worn) = (stat_names(player, &carried)?, numbers(player, "IsEquipped", &carried)?);
     for (i, item) in carried.into_iter().enumerate() {
-        if worn[i] == Some(1) {
+        if worn[i] == Some(1) || !wearable_by_name(&item) {
             continue;
         }
         if let Some(armour) = stats_of[i].as_ref().and_then(|stat| known.get(stat).copied()) {

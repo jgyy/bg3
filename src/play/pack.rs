@@ -51,6 +51,9 @@ const NEVER: [&str; 4] = ["LOOT_Gold", "Torch", "SCROLL", "Key"];
 /// What is never sold has in its name: tools, light, scrolls and potions, food, books, keys, runes, quest and unique
 /// things.
 const NEVER_SELL: [&str; 17] = ["LOOT_Gold", "Torch", "SCROLL", "Scroll", "Key", "ThievesTools", "Disarm", "Potion", "CONS_", "BOOK_", "Quest", "UNI_", "MAG_", "Revivify", "Arrow", "Bomb", "Rune"];
+/// Nor what a story, a companion or a forge is still to ask for, though its name passes for loot: Karlach's iron and
+/// soul coins, the forge's metals and moulds, the hammer against the elder brain, the netherstones and the like.
+const WANTED_LATER: [&str; 11] = ["Infernal", "SoulCoin", "StargazerCoin", "Adamantine", "Mithral", "Forge_Mold", "Orphic", "PetCollar", "MerregonMask", "Netherstone", "Crown_Karsus"];
 /// How many looks in a row a member may stay laden with nothing left to send before it is left so for a while.
 const TRIES: u32 = 4;
 /// How long a member that stays laden whatever is sent is left so.
@@ -122,7 +125,7 @@ impl Thing {
             && !self.bag
             && !self.used_up
             && self.supply == 0
-            && !NEVER_SELL.iter().any(|w| self.item.contains(w))
+            && !NEVER_SELL.iter().chain(&WANTED_LATER).any(|w| self.item.contains(w))
             && !story::walkthrough::needed(&self.item)
             && (self.junk || self.wearable || self.item.contains("LOOT_"))
     }

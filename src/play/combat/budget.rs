@@ -29,7 +29,7 @@ const SPELL_FILES: [&str; 9] =
     ["Spell_Target.txt", "Spell_Shout.txt", "Spell_Projectile.txt", "Spell_Zone.txt", "Spell_Rush.txt", "Spell_Throw.txt", "Spell_Teleportation.txt", "Spell_Wall.txt", "Spell_ProjectileStrike.txt"];
 /// Costs the turn itself counts, or the engine does (the metres walked, the reactions it takes by itself), and what
 /// comes back every turn.
-const NOT_KEPT: [&str; 6] = ["ActionPoint", "BonusActionPoint", "Movement", "ReactionActionPoint", "SneakAttack_Charge", "SwarmCharge"];
+const NOT_KEPT: [&str; 8] = ["ActionPoint", "BonusActionPoint", "Movement", "ReactionActionPoint", "SneakAttack_Charge", "SwarmCharge", "CurvingShot_Charge", "EyeStalkActionPoint"];
 /// The resources a short rest brings back (the others come back with a long rest).
 const SHORT_REST: [&str; 8] = ["ChannelDivinity", "SuperiorityDie", "KiPoint", "ChannelOath", "WildShape", "ArcaneShot", "TidesOfChaos", "WeaponActionPoint"];
 /// The slots of the spells a character learnt by a lesson or from its level: most casters'.
@@ -131,6 +131,9 @@ impl Cost {
     }
 }
 
+/// Of a spell that opens a choice, the one taken: thunder is resisted least, and leaves no surface behind.
+const PREFERRED: &str = "_Thunder";
+
 /// What the game's spells cost, read from its data when first asked.
 #[derive(Debug, Clone, Default)]
 pub struct Costs {
@@ -146,6 +149,27 @@ impl Costs {
             log_info!(LOG, "{} spells and actions in the game's data", read.len());
             self.stats = Some(read);
         }
+    }
+
+    /// The name the game is ordered `spell` by, cast from a slot of level `slot`: a spell that opens a choice of spells
+    /// is no spell itself (ordered so, it only spent), and one cast from a higher slot has an entry of its own, the base
+    /// name giving only the base effect.
+    pub fn ordered(&self, spell: &str, slot: Option<i64>) -> String {
+        let Some(stats) = &self.stats else { return spell.to_string() };
+        let mut name = spell.to_string();
+        if let Some(choices) = stats.field(spell, "ContainerSpells") {
+            let mut choices = choices.split(';').map(str::trim).filter(|c| !c.is_empty());
+            if let Some(first) = choices.clone().next() {
+                name = choices.find(|c| c.ends_with(PREFERRED)).unwrap_or(first).to_string();
+            }
+        }
+        if let Some(slot) = slot {
+            let higher = format!("{name}_{slot}");
+            if stats.field(&higher, "RootSpellID") == Some(name.as_str()) {
+                name = higher;
+            }
+        }
+        name
     }
 
     /// What `spell` costs (an action, for something the data do not know or before they are read).
@@ -272,6 +296,33 @@ pub fn slots(player: &Player, who: &str) -> Result<(f64, f64), BridgeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_choice_of_spells_and_a_higher_slot_have_names_of_their_own() {
+        let mut stats = Stats::default();
+        stats.parse(
+            r#"
+new entry "Projectile_ChromaticOrb"
+data "ContainerSpells" "Projectile_ChromaticOrb_Acid;Projectile_ChromaticOrb_Thunder"
+
+new entry "Projectile_ChromaticOrb_Acid"
+
+new entry "Projectile_ChromaticOrb_Thunder"
+using "Projectile_ChromaticOrb_Acid"
+
+new entry "Projectile_ChromaticOrb_Thunder_2"
+using "Projectile_ChromaticOrb_Thunder"
+data "RootSpellID" "Projectile_ChromaticOrb_Thunder"
+
+new entry "Projectile_MagicMissile"
+"#,
+        );
+        let costs = Costs { stats: Some(stats) };
+        assert_eq!(costs.ordered("Projectile_ChromaticOrb", Some(1)), "Projectile_ChromaticOrb_Thunder");
+        assert_eq!(costs.ordered("Projectile_ChromaticOrb", Some(2)), "Projectile_ChromaticOrb_Thunder_2");
+        assert_eq!(costs.ordered("Projectile_MagicMissile", Some(2)), "Projectile_MagicMissile", "no entry of its own: its name");
+        assert_eq!(costs.ordered("Target_MainHandAttack", None), "Target_MainHandAttack");
+    }
 
     /// The game's data for a few spells.
     fn stats() -> Stats {

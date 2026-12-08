@@ -150,6 +150,11 @@ fn way_back(player: &Player, level: &str, first: &Objective) -> Option<&'static 
     MAIN_LINE.iter().find(|o| o.name == name)
 }
 
+/// Whether an objective of `level` after the one at `i` of the line was given up: the party has been that far.
+fn given_up_beyond(player: &Player, level: &str, i: usize) -> bool {
+    MAIN_LINE.iter().skip(i + 1).any(|o| o.level == level && player.story.given_up.contains_key(o.name))
+}
+
 /// The first objective of the current level not done (nor given up); when every one is done or given up, the one
 /// given up longest ago, taken up again.
 pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>, BridgeError> {
@@ -157,7 +162,10 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
     let Some(level) = level(player, &host)? else { return Ok(None) };
     foresee(player, &host, &level)?;
     for (i, o) in MAIN_LINE.iter().enumerate().filter(|(_, o)| o.level == level) {
-        let past = o.passage && player.story.furthest.get(o.level).is_some_and(|&reached| reached > i);
+        // (Past a passage: the party came farther along, this run or, as a later one given up shows, an earlier one. Not
+        // remembered across a restart, the exit of the goblins' temple marched the party out of it while its exploring of
+        // it went on, and straight back in.)
+        let past = o.passage && (player.story.furthest.get(o.level).is_some_and(|&reached| reached > i) || given_up_beyond(player, o.level, i));
         if !past && !player.story.given_up.contains_key(o.name) && !done(player, &host, &level, o)? {
             // (A gate: nothing from here on is taken up before what it needs holds.)
             if let Some(need) = o.needs {

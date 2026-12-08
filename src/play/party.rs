@@ -9,7 +9,7 @@
 //!
 //! Gale must be fed: now and then he asks for a magic artefact to consume, and a Gale refused over and over leaves
 //! the party for good. When he asks, the bot says yes, and the game opens its window for the gift ([`feed`]): one
-//! artefact out of the host's pack (never one a party member holds in hand) is picked and given, as a player picks
+//! uncommon artefact out of the packs (never one somebody wears or holds, never rarer gear) is picked and given, as a player picks
 //! it there, and the window is closed.
 
 use std::time::{Duration, Instant};
@@ -69,7 +69,9 @@ pub fn turned(player: &Player, host: &str) -> Result<Option<&'static str>, Bridg
 
 /// Statuses that last for good (nothing removes them, a rest does not): Auntie Ethel's eye, Volo's operation, the cursed tome of
 /// Tharchiate, the prisoners' curse of Cazador's palace. No character is ever left with one: the save before it is loaded.
-pub const LASTING: [&str; 10] = [
+pub const LASTING: [&str; 12] = [
+    "LOW_STORMSHORETABERNACLE_GODCURSED",
+    "GLO_PIXIECURSE",
     "HAG_HAGEYED",
     "CAMP_VOLO_LOBOTOMY",
     "CURSEDTOME_THARCHIATE_CODEX",
@@ -200,37 +202,157 @@ const ARTEFACT: &str = "ORI_GALE_CONSUMABLEARTEFACT_7b96246c-54ba-43ea-b01d-4e0b
 /// hands back all of them when more than one was given).
 const FED: Duration = Duration::from_secs(30);
 
-/// Takes an artefact the party has to the host's hand: out of a companion's pack, or else off whoever wears one; None
-/// when the party has none (or one was taken to hand a moment ago, and the window has yet to list it).
+/// The only things Gale is given: the uncommon artefacts, by their template's name. He is tagged to eat many more,
+/// rarer gear among them (the Blood of Lathander of the first act too), and none of that is his.
+const MEALS: [&str; 92] = [
+    "ARM_Barbarian_Magic",
+    "ARM_ChainShirt_Justiciar_Magic",
+    "ARM_Cloth_B_2",
+    "ARM_Gloves_Barbarian_Magic",
+    "ARM_Shar_Crown_B_Broken_Magic",
+    "CHA_CompassSpear",
+    "CHA_OutpostJewelry",
+    "CRE_MAG_Githborn_Amulet",
+    "DEC_Ketheric_Armor_Mask_Scrap_A_Magic",
+    "DEN_Apprentice_DaggerOfShar",
+    "DEN_BearRerward_Amulet",
+    "DEN_CapturedGoblin_MurderDagger",
+    "EQ_HAG_Phylactery",
+    "GOB_DrowCommander_Mace",
+    "GOB_Torturer_Spear",
+    "HAG_HagLair_EyeballNecklace",
+    "HAG_HagsRing",
+    "LOOT_ARM_HalfPlate_EndGame_Footwear",
+    "MAG_Bard_HealingBardicInspiration_Hat",
+    "MAG_Bard_TempHP_Armor",
+    "MAG_ChargedLightning_LightningBlast_Amulet",
+    "MAG_ChargedLightning_Resistance_Ring",
+    "MAG_ChargedLightning_StaticDischarge_Shield",
+    "MAG_ChargedLightning_TempHP_Circlet",
+    "MAG_Dawn_Morningstar",
+    "MAG_Fire_ApplyBurningOnFireDamage_Gloves",
+    "MAG_Fire_IncreasePiercingDamageToBurning_HandCrossbow",
+    "MAG_Fire_IncreaseSlashingDamageToBurning_Handaxe",
+    "MAG_Fire_Ring_IncreasedDamage",
+    "MAG_Githborn_Telekinetic_HeavyCrossbow",
+    "MAG_Healer_DisengageOnHeal_ChainShirt",
+    "MAG_Healer_TempHPOnHeal_Boots",
+    "MAG_LowHP_CounterOnDamage_ChainShirt",
+    "MAG_LowHP_IgnoreAttackOfOpportunity_Amulet",
+    "MAG_LowHP_IncreaseSpeed_Boots",
+    "MAG_LowHP_IncreasedSpellDamage_Amulet",
+    "MAG_LowHP_ResistanceFire_Gloves",
+    "MAG_LowHP_TemporaryHP_Shield",
+    "MAG_Mobility_ExplosionOnJump_Maul",
+    "MAG_Mobility_JumpOnDash_Gloves",
+    "MAG_Mobility_LowHP_Momentum_Ring",
+    "MAG_Mobility_MomentumOnAttack_Scimitar",
+    "MAG_Mobility_SprintForMomentum_ChainShirt",
+    "MAG_Monk_Magic_Armor",
+    "MAG_OfRupture_Rapier",
+    "MAG_Paladin_LayOnHandsSupport_Gloves",
+    "MAG_Paladin_MomentumOnConcentration_Boots",
+    "MAG_Paladin_SmiteSpellsSupport_Helmet",
+    "MAG_Poison_Greatclub",
+    "MAG_Revitalizing_Warpick",
+    "MAG_Spellbreaker_Battleaxe",
+    "UND_FairyRings_AntiCharmHelmet",
+    "UND_StrengthChair_Leg",
+    "UNI_ARM_MartyrAmulet",
+    "UNI_ARM_OfArchery_Gloves",
+    "UNI_Bow_SpellslotRecharge",
+    "UNI_DEN_Arabella_Locket",
+    "UNI_DEN_HarpyMeal_NestRing",
+    "UNI_DEN_RaidingParty_GoblinCaptain_Gloves",
+    "UNI_DEN_TieflingLeader_HellridersPride",
+    "UNI_DoomHammer",
+    "UNI_FOR_OgresForHire_HeadbandOfIntellect",
+    "UNI_FOR_SpiderQueen_Robe",
+    "UNI_FOR_SpiderstepShoes",
+    "UNI_GOB_DrowCommander_Amulet",
+    "UNI_GOB_SeluneAmulet",
+    "UNI_MassHealRing",
+    "UNI_PLA_WPN_SwordOfJustice",
+    "UNI_PLA_ZhentCave_Gloves",
+    "UNI_RepeatStaff",
+    "UNI_RobeOfSummer",
+    "UNI_UND_DuergarBlacksmithHammer",
+    "UNI_UND_DuergarRaft_GruesomeHammer",
+    "UNI_UND_DuergarRaft_PestKillerAxe",
+    "UNI_UND_Duergar_ShortswordOfFirstBlood",
+    "UNI_UND_Minotaur_BeltAmulet",
+    "UNI_UND_Myco_Alchemist_HealerGloves",
+    "UNI_UND_SocietyOfBrilliance_DarkvisionRing",
+    "UNI_UND_SocietyOfBrilliance_MagicMissileNecklace",
+    "UNI_UND_SocietyOfBrilliance_PullingRing",
+    "UNI_UND_Tower_BootsFeatherFall",
+    "UNI_UND_Tower_RingArcana",
+    "UNI_UND_Tower_RingOfLight",
+    "UNI_UND_Tower_StaffBlessMystra",
+    "UNI_UND_WPN_SwordOfScreams",
+    "WPN_GOB_PainPriest_Dagger",
+    "WPN_GOB_PainPriest_Handaxe",
+    "WPN_GOB_PainPriest_Scourge",
+    "WPN_GTY_Greatsword_A_LowHP_IncreasedDamagePsychic",
+    "WPN_GTY_HeavyCrossbow_A_LowHP_IncreasedDamagePsychic",
+    "WPN_GTY_Longsword_A_LowHP_IncreasedDamagePsychic",
+    "WPN_GTY_Shortsword_A_LowHP_IncreasedDamagePsychic",
+];
+
+/// Whether the thing of the template `named` (a template's name, with its identifier) may be given to Gale.
+fn a_meal(named: &str) -> bool {
+    let template = named.rsplit_once('_').map_or(named, |(name, id)| if id.len() == 36 { name } else { named });
+    MEALS.contains(&template)
+}
+
+/// An artefact in a pack that Gale may be given.
+struct Meal {
+    /// its place among the pack's artefacts, as the gift's window lists them
+    at: usize,
+    /// the item
+    item: String,
+    /// whether somebody wears it or holds it
+    held: bool,
+}
+
+/// Which of `carried` are artefacts Gale may be given, each with whether it is held in hand or worn, in the order of
+/// the pack; and how many artefacts of any sort there are (the gift's window lists them all).
+fn meals(player: &Player, carried: &[String]) -> Result<(Vec<Meal>, usize), BridgeError> {
+    let asks: Vec<Value> = carried
+        .iter()
+        .flat_map(|item| {
+            [json!({ "query": "IsTagged", "args": [item, ARTEFACT, null] }), json!({ "query": "IsEquipped", "args": [item, null] }), json!({ "query": "GetTemplate", "args": [item, null] })]
+        })
+        .collect();
+    let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
+    let arg = |k: usize, at: usize| answers.get(k).and_then(|a| a.pointer(&format!("/args/{at}")));
+    let yes = |k: usize, at: usize| arg(k, at).and_then(Value::as_i64) == Some(1);
+    let (mut meals, mut listed) = (Vec::new(), 0);
+    for (i, item) in carried.iter().enumerate().filter(|(i, _)| yes(3 * i, 2)) {
+        if arg(3 * i + 2, 1).and_then(Value::as_str).is_some_and(a_meal) {
+            meals.push(Meal { at: listed, item: item.clone(), held: yes(3 * i + 1, 1) });
+        }
+        listed += 1;
+    }
+    Ok((meals, listed))
+}
+
+/// Takes an artefact Gale may be given to the host's hand, out of a companion's pack; None when none is spare (or one
+/// was taken to hand a moment ago, and the window has yet to list it). Nothing is taken off a wearer.
 fn ready_artefact(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     if player.story.readied.is_some_and(|t| t.elapsed() < FED) {
         return Ok(None);
     }
-    let mut worn = None;
-    for member in party(player)? {
+    for member in party(player)?.into_iter().filter(|member| !same(member, host)) {
         let carried = player.bridge.inventory(&member)?;
-        let asks: Vec<Value> = carried.iter().flat_map(|item| [json!({ "query": "IsTagged", "args": [item, ARTEFACT, null] }), json!({ "query": "IsEquipped", "args": [item, null] })]).collect();
-        let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
-        let yes = |k: usize, at: usize| answers.get(k).and_then(|a| a.pointer(&format!("/args/{at}"))).and_then(Value::as_i64) == Some(1);
-        for (i, item) in carried.iter().enumerate().filter(|(i, _)| yes(2 * i, 2)) {
-            if yes(2 * i + 1, 1) {
-                worn.get_or_insert((member.clone(), item.clone()));
-            } else if !same(&member, host) {
-                log_info!(LOG, "{member} hands {item} over, to be given");
-                player.bridge.call("ToInventory", &[json!(item), json!(host), json!(1), json!(0), json!(0)])?;
-                player.story.readied = Some(Instant::now());
-                return Ok(Some(Step::Acted("took an artefact to hand".into())));
-            }
+        if let Some(Meal { item, .. }) = meals(player, &carried)?.0.into_iter().find(|meal| !meal.held) {
+            log_info!(LOG, "{member} hands {item} over, to be given");
+            player.bridge.call("ToInventory", &[json!(item), json!(host), json!(1), json!(0), json!(0)])?;
+            player.story.readied = Some(Instant::now());
+            return Ok(Some(Step::Acted("took an artefact to hand".into())));
         }
     }
-    let Some((wearer, item)) = worn else { return Ok(None) };
-    log_info!(LOG, "{wearer} takes off {item}, to be given");
-    player.bridge.call("Unequip", &[json!(wearer), json!(item)])?;
-    if !same(&wearer, host) {
-        player.bridge.call("ToInventory", &[json!(item), json!(host), json!(1), json!(0), json!(0)])?;
-    }
-    player.story.readied = Some(Instant::now());
-    Ok(Some(Step::Acted("took an artefact to hand".into())))
+    Ok(None)
 }
 
 /// The window in which a party member is given something out of the packs (Gale, a magic artefact to consume): the
@@ -249,21 +371,19 @@ pub fn feed(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         return Ok(Some(Step::Acted("closed the gift's window".into())));
     }
     let Some(host) = host(player)? else { return Ok(Some(Step::Waited("the gift's window is up".into()))) };
-    // The artefacts the host carries, in the order of its pack, each with whether it is held in hand or worn.
+    // The artefacts the host carries that may be given, each with its place in the window's list and whether it is held
+    // in hand or worn; and how many artefacts the window lists.
     let carried = player.bridge.inventory(&host)?;
-    let asks: Vec<Value> = carried.iter().flat_map(|item| [json!({ "query": "IsTagged", "args": [item, ARTEFACT, null] }), json!({ "query": "IsEquipped", "args": [item, null] })]).collect();
-    let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
-    let yes = |k: usize, at: usize| answers.get(k).and_then(|a| a.pointer(&format!("/args/{at}"))).and_then(Value::as_i64) == Some(1);
-    let artefacts: Vec<(&String, bool)> = carried.iter().enumerate().filter(|(i, _)| yes(2 * i, 2)).map(|(i, item)| (item, yes(2 * i + 1, 1))).collect();
+    let (meals, listed) = meals(player, &carried)?;
     let list = window.all_named("Inventory").into_iter().next();
-    // (None to hand: one a companion carries, or one worn, is taken to hand first, as a player does.)
-    if artefacts.iter().all(|(_, held)| *held) {
+    // (None to hand: one a companion carries is taken to hand first, as a player does.)
+    if meals.iter().all(|meal| meal.held) {
         if let Some(step) = ready_artefact(player, &host)? {
             return Ok(Some(step));
         }
     }
-    let (Some(index), Some(list)) = (artefacts.iter().position(|(_, held)| !held), list.filter(|l| l.count == Some(artefacts.len() as i64))) else {
-        log_info!(LOG, "nothing to give ({} artefacts in the host's pack, all in hand or none listed): closing the gift's window", artefacts.len());
+    let (Some(Meal { at: index, item, .. }), Some(list)) = (meals.into_iter().find(|meal| !meal.held), list.filter(|l| l.count == Some(listed as i64))) else {
+        log_info!(LOG, "nothing to give ({listed} artefacts in the host's pack, none of them spare for it or none listed): closing the gift's window");
         player.story.fed = Some(Instant::now());
         click(player, "CloseBtn")?;
         return Ok(Some(Step::Acted("closed the gift's window".into())));
@@ -273,7 +393,7 @@ pub fn feed(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         return Ok(Some(Step::Acted("picked an artefact to give".into())));
     }
     if click(player, "DonateBtn")? {
-        log_info!(LOG, "giving {} to be consumed", artefacts[index].0);
+        log_info!(LOG, "giving {item} to be consumed");
         player.story.fed = Some(Instant::now());
         return Ok(Some(Step::Acted("gave an artefact".into())));
     }
@@ -403,6 +523,14 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gale_is_given_only_what_is_safe_to_lose() {
+        assert!(a_meal("UNI_GOB_SeluneAmulet_01234567-89ab-cdef-0123-456789abcdef"));
+        assert!(a_meal("UNI_DEN_HarpyMeal_NestRing"));
+        assert!(!a_meal("MAG_TheBloodOfLathander_Mace_01234567-89ab-cdef-0123-456789abcdef"), "rare gear is not his");
+        assert!(!a_meal("UNI_UND_MonkAmulet_01234567-89ab-cdef-0123-456789abcdef"));
+    }
 
     #[test]
     fn an_origin_s_host_is_not_counted_twice_and_another_walks_in_its_place() {
