@@ -1,9 +1,12 @@
 //! The action of a character's turn: what the story needs under fire, a downed ally helped up, a spell that takes
 //! enemies out of the fight, else a blow at an enemy (from afar or walked up to).
 
+use super::classes;
 use super::*;
 use crate::play::story::walkthrough::Goal;
 
+/// The share of its hit points below which a caster walks no nearer the enemy.
+const HURT_CASTER: f64 = 0.5;
 /// The party's non-lethal blows: a passive toggled for the whole party, and the status it gives while on.
 const NON_LETHAL: (&str, &str) = ("NonLethal", "NON_LETHAL");
 
@@ -116,7 +119,7 @@ fn make_for(player: &mut Player, who: &str, t: &mut Turn, o: &Objective, movemen
 }
 
 /// The statuses that hold an ally helpless until a hand helps it out of them.
-const HELD: [&str; 1] = ["COL_NIGHTSONG_SOULCAGE"];
+const HELD: [&str; 2] = ["COL_NIGHTSONG_SOULCAGE", "LOW_CAZADORSPALACE_RITUAL_INCAPACITATED"];
 
 /// How far off one held helpless is walked to, in metres (a few turns' walk).
 const FREE_REACH: f64 = 45.0;
@@ -273,11 +276,12 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             // (One in range but out of sight, round a corner or up a ledge, is walked nearer too: half the way, for
             // a line of sight.)
             let want = if enemy.distance <= range { (enemy.distance / 2.0).max(OUT_OF_SIGHT_NEAR) } else { range - WELL_WITHIN };
-            if enemy.seen && (range..range + JUST_OUT).contains(&enemy.distance) && !t.stepped.contains(&enemy.name) {
+            if enemy.seen && (range..range + JUST_OUT).contains(&enemy.distance) && !t.stepped.contains(&enemy.name) && tactics::health(player, who)?.is_none_or(|share| share >= HURT_CASTER) {
                 // (Just out of range: the engine's own walk up, as a player's click on it makes. It finds its own way
                 // (a hop down to a lower rock) or refuses, where the map's walk led nowhere nearer.)
                 t.stepped.push(enemy.name.clone());
                 player.combat.foes.insert(enemy.name.clone());
+                player.combat.last_target = Some(enemy.name.clone());
                 player.combat.strikes(player.state.round);
                 log_info!(LOG, "{who} casts {spell} at {} from just out of range, the engine walking up", enemy.name);
                 t.walk_up = true;
@@ -285,11 +289,14 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
                 t.walk_up = false;
                 return Ok(Some(Step::Acted(format!("struck at {}", enemy.name))));
             }
-            if !(enemy.seen && enemy.distance <= range) && walk_nearer(player, who, t, &enemy.name, enemy.at, enemy.distance, want, movement)? {
+            // (A caster hurt stays where it is: walked up to an ogre at one hit point, it went down again and again.)
+            let hurt = tactics::health(player, who)?.is_some_and(|share| share < HURT_CASTER);
+            if !hurt && !(enemy.seen && enemy.distance <= range) && walk_nearer(player, who, t, &enemy.name, enemy.at, enemy.distance, want, movement)? {
                 return Ok(Some(Step::Acted(format!("walked towards {}", enemy.name))));
             }
             let Some(enemy) = Some(enemy).filter(|e| e.seen && e.distance <= range).or_else(|| afar.iter().filter(|e| e.seen && e.distance <= range).min_by_key(|e| e.hp)) else { return Ok(None) };
             player.combat.foes.insert(enemy.name.clone());
+            player.combat.last_target = Some(enemy.name.clone());
             player.combat.strikes(player.state.round);
             log_info!(LOG, "{who} casts {spell} at {}", enemy.name);
             cast(player, who, t, spell, &cost, &enemy.name)?;
@@ -300,6 +307,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     let here = player.bridge.position(who)?.unwrap_or_default();
     if let Some(enemy) = tactics::target(foes, focus, &t.out_of_reach, reach) {
         player.combat.foes.insert(enemy.name.clone());
+        player.combat.last_target = Some(enemy.name.clone());
         // (Within the weapon's reach as far as the bot knows it: nearer than any spot a blow at this enemy was
         // refused from.)
         let refused_from = player.combat.too_far.get(&(who.to_string(), enemy.name.clone())).copied();
@@ -311,6 +319,18 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             t.stepped.push(enemy.name.clone());
             if walk_nearer(player, who, t, &enemy.name, enemy.at, enemy.distance, BESIDE, movement)? {
                 return Ok(Some(Step::Acted(format!("stepped up to {}", enemy.name))));
+            }
+        }
+        // (A class's own blow in place of the turn's first plain one, where there is one for this enemy.)
+        if tactics::in_reach(here, enemy) && within && whole && objective.is_none_or(|o| o.knock_out.is_empty()) {
+            if let Some((spell, cost)) = classes::blow(player, who, t, enemy)? {
+                player.combat.strikes(player.state.round);
+                log_info!(LOG, "{who} uses {spell} on {}", enemy.name);
+                let extra = extra_blows(player, who, t)?;
+                t.used.push(spell.to_string());
+                cast(player, who, t, spell, &cost, &enemy.name)?;
+                t.blows = extra;
+                return Ok(Some(Step::Acted(format!("struck at {}", enemy.name))));
             }
         }
         if tactics::in_reach(here, enemy) && within {
@@ -396,6 +416,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             let in_range: Vec<Foe> = afar.iter().filter(|e| e.seen && e.distance <= range).cloned().collect();
             if let Some(enemy) = tactics::target(&in_range, focus, &[], range) {
                 player.combat.foes.insert(enemy.name.clone());
+                player.combat.last_target = Some(enemy.name.clone());
                 player.combat.strikes(player.state.round);
                 log_info!(LOG, "{who} casts {spell} at {} (out of its weapon's reach)", enemy.name);
                 let extra = if whole && spell == tactics::SHOT { extra_blows(player, who, t)? } else { 0 };

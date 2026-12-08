@@ -26,10 +26,10 @@ pub mod upkeep;
 pub mod walkthrough;
 pub mod waypoint;
 
-pub use super::party::{party, COMPANIONS};
+pub use super::party::party;
 use super::state::GameState;
 use super::{Player, Step};
-use crate::bridge::osi::flat_distance;
+use crate::bridge::osi::{flat_distance, same};
 use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
@@ -71,7 +71,7 @@ const BOLD_AFTER: Duration = Duration::from_secs(3 * 60);
 /// How far short of its target the map's way ends when no walk leads there from where the host stands.
 const CUT_OFF: f64 = 80.0;
 /// How far short of its target the map's way may end for the engine's own ground to be looked over for a way on.
-const FLOOD_WORTH: f64 = 200.0;
+const FLOOD_WORTH: f64 = 40.0;
 /// How often the map is asked whether a walk leads to the objective's target at all.
 const CUT_OFF_EVERY: Duration = Duration::from_secs(20);
 /// How long an objective given up stays given up across runs of the bot, and a side matter: its walk there and its
@@ -90,8 +90,9 @@ const NO_WAY_PATIENCE: Duration = Duration::from_secs(45);
 const GATHER_HOLD: Duration = Duration::from_secs(3 * 60);
 /// How long a side matter is pursued before it is given up.
 pub(crate) const OPTIONAL_TIME: Duration = Duration::from_secs(5 * 60);
-/// How long a level is explored before the rest of it is left.
-const EXPLORE_TIME: Duration = Duration::from_secs(90 * 60);
+/// How long a level is explored before the rest of it is left (the first act's lands hold some four hundred places of
+/// a guide; a pass that brings little ends of itself long before this).
+const EXPLORE_TIME: Duration = Duration::from_secs(3 * 3600);
 /// How long an objective may be pursued before it is given up.
 const GIVE_UP: Duration = Duration::from_secs(1800);
 /// How long a hunt is given its experience before the story goes on (a level of some thousands of experience is not
@@ -182,10 +183,10 @@ const ALWAYS_PREFER: &[&str] = &[
 /// The walkthrough's progress.
 #[derive(Debug, Clone, Default)]
 pub struct Story {
-    /// the answer last clicked in a dialog, and when (so a slow dialog is not clicked twice)
-    pub last_answer: Option<(i64, Instant)>,
     /// the answers last offered and which were picked from them
     pub menu: Option<crate::play::dialog::Menu>,
+    /// the conversations taken back for having nothing left but jail or blows (kept through a load)
+    pub(crate) dead_ends: std::collections::BTreeSet<String>,
     /// the line a conversation shows without answers
     pub line: Option<crate::play::dialog::Line>,
     /// when a dialog line was last skipped
@@ -372,7 +373,8 @@ impl Story {
     /// Everybody who may be in the party beside the host: the walkthrough's companions, then whoever else the game
     /// was seen to count among it.
     pub fn companions(&self) -> Vec<String> {
-        COMPANIONS.iter().map(|c| c.to_string()).chain(self.roster.iter().cloned()).collect()
+        let walking = super::party::walking_with(self.host().unwrap_or_default());
+        walking.iter().map(|c| c.to_string()).chain(self.roster.iter().filter(|r| !walking.iter().any(|w| same(w, r))).cloned()).collect()
     }
 
     /// The answers the walkthrough wants picked (texts to prefer) and avoided, for the dialog running now.
@@ -705,6 +707,11 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                         _ => false,
                     };
                     if !leads {
+                        // (Not from a pocket: out of it first, and asked again from there.)
+                        if let Some(step) = waypoint::escape(player, &host, o.name)? {
+                            player.story.reach_asked = None;
+                            return Ok(step);
+                        }
                         log_warning!(LOG, "{}: no walk comes near {bound}, from here or from any waypoint found: left", o.name);
                         player.story.give_up(o.name);
                         return Ok(Step::Acted(format!("gave up on {}", o.name)));
@@ -726,6 +733,14 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
             player.travel.forget_ways();
             log_info!(LOG, "{}: no way on from here: by the map to another waypoint", o.name);
             return Ok(Step::Acted("fast travel".into()));
+        } else if o.optional && o.level != interlude::INTERLUDE && travel::still_cut_off(player, o.name) {
+            // (A side matter no way leads to, looked at afresh: left at once, not stood by for the most of a minute.)
+            if let Some(step) = waypoint::escape(player, &host, o.name)? {
+                return Ok(step);
+            }
+            log_info!(LOG, "{}: no way on, looked at afresh: left", o.name);
+            player.story.give_up(o.name);
+            return Ok(Step::Acted(format!("gave up on {}", o.name)));
         } else if o.level != interlude::INTERLUDE && travel::forget_when_cut_off(player, o.name) {
             // (Cut off, and no waypoint leads on: a fresh look at the ground, not two minutes of standing first.)
             log_info!(LOG, "{}: no way on from here, and no waypoint to go by: the ways tried are forgotten", o.name);
@@ -762,6 +777,11 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                     // may stand a while at a time while the crash site's scenes play.)
                     let minor = o.optional || matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Take(_));
                     if minor && since.elapsed() > STOOD_FOR && !player.state.in_combat() && !player.state.in_dialog() && !player.state.in_camp(&host) {
+                        // (Standing in a pocket is no failing of the objective: out of it by the map.)
+                        if let Some(step) = waypoint::escape(player, &host, o.name)? {
+                            player.story.stood = None;
+                            return Ok(step);
+                        }
                         log_info!(LOG, "{}: the host has stood about [{:.0}, {:.0}, {:.0}] for {} s with an order under way: given up", o.name, at[0], at[1], at[2], since.elapsed().as_secs());
                         player.story.stood = None;
                         // (Exploring goes on without what held it: one tile or lever lost, not the objective for two hours.)

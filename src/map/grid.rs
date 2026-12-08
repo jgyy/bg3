@@ -30,12 +30,19 @@ pub const CELL: f64 = 0.5;
 const RECORD: usize = 16;
 /// How much height one step of a cell's height is, in metres.
 const HEIGHT_STEP: f32 = 0.02;
-/// Flag bits of which any makes a cell no ground to walk on (walls, voids, furniture, what only flies cross, and in
-/// the top byte the deep water nobody stands in). Measured against the running game, flag value by flag value, by
-/// asking it whether a character can stand on cells of each: the bits left out (`0x8`, `0x40`, `0x100`, `0x800`,
-/// `0x4000`, `0x10000`) mark ground a character does stand on; a band of `0x40` cells lies right across the road
-/// down from the Mountain Pass.
-const BLOCKED: u32 = 0xff00_80b7;
+/// Flag bits of which any makes a cell no ground to walk on (walls, voids, furniture, what only flies cross).
+/// Measured against the running game, flag value by flag value, by asking it whether a character can stand on cells of
+/// each: the bits left out (`0x8`, `0x40`, `0x100`, `0x800`, `0x4000`, `0x10000`) mark ground a character does stand
+/// on; a band of `0x40` cells lies right across the road down from the Mountain Pass.
+const BLOCKED: u32 = 0x0000_80b7;
+/// The top byte of a cell's flags is the kind of its surface, and this one alone is deep water nobody stands in. (Asked
+/// of the running game: sixty cells of each other kind were all stood on, the mud and the shallows of the wetlands
+/// among them, which as walls kept the party from the shadow druids' tree and much of the bog.)
+const DEEP_WATER: u32 = 0x19;
+/// The flags of a cell with nothing of its own: a patch's filler, written at world height 0 (at the patch's own where
+/// that lies above it). Over real ground or water lower down it is nothing that stands in a jump's way (read as walls,
+/// these kept every jump near sea level, a stream of the wetlands among them, off the map).
+const FILLER: [u32; 2] = [0x8005, 0x1900_8001];
 /// The flags of a cell under something low lying across a floor (rubble, a fallen beam: found as a band of such
 /// cells across the terrace before Rosymorn Monastery): nobody stands or walks there, but a jump clears it.
 const HURDLE: u32 = 0x0100_0000;
@@ -107,12 +114,19 @@ pub struct Grid {
     solid: Cells<(i32, i32), Vec<f32>>,
     /// each place with cells under something low that a jump clears: the heights of those cells
     hurdles: Cells<(i32, i32), Vec<f32>>,
+    /// each place with deep water, by its lowest surface
+    water: Cells<(i32, i32), f32>,
     /// the level's deadly spaces
     zones: Vec<Zone>,
     /// the places right beside ground that a deadly space took out of the grid
     edges: Places,
     /// the places with ground the game's own walking shuns (once the deadly spaces are known: those by one only)
     shunned: Places,
+}
+
+/// Whether a cell of these flags is no ground to walk on (a low thing lying across a floor among them).
+fn blocked(flags: u32) -> bool {
+    flags & BLOCKED != 0 || flags >> 24 == DEEP_WATER || flags == HURDLE
 }
 
 /// The place of the grid a position is in.
@@ -130,7 +144,10 @@ impl Grid {
         let mut cells: Vec<(i32, i32, f32)> = Vec::new();
         let mut solid: Cells<(i32, i32), Vec<f32>> = Cells::default();
         let mut hurdles: Cells<(i32, i32), Vec<f32>> = Cells::default();
+        let mut water: Cells<(i32, i32), f32> = Cells::default();
         let mut shunned: Places = Places::default();
+        let mut fillers: Vec<((i32, i32), f32)> = Vec::new();
+        let mut real: Places = Places::default();
         for _ in 0..patches {
             let head = bytes.get(at..at + 106).ok_or("the file ends inside a patch")?;
             let (wide, deep) = (u32_at(head, 4) as usize, u32_at(head, 8) as usize);
@@ -151,7 +168,16 @@ impl Grid {
             for (n, cell) in records.as_chunks::<RECORD>().0.iter().enumerate() {
                 let y = corner[1] + f32::from(u16_at(cell, 8)) * HEIGHT_STEP;
                 let place = (east + (n % wide) as i32, north + (n / wide) as i32);
-                if u32_at(cell, 0) & BLOCKED == 0 {
+                if FILLER.contains(&u32_at(cell, 0)) && (u16_at(cell, 8) == 0 || y.abs() < HEIGHT_STEP) {
+                    fillers.push((place, y));
+                    continue;
+                }
+                real.insert(place);
+                if u32_at(cell, 0) >> 24 == DEEP_WATER {
+                    let low = water.entry(place).or_insert(y);
+                    *low = low.min(y);
+                }
+                if !blocked(u32_at(cell, 0)) {
                     cells.push((place.0, place.1, y));
                     if u32_at(cell, 0) & SHUNNED != 0 {
                         shunned.insert(place);
@@ -167,9 +193,17 @@ impl Grid {
                 }
             }
         }
+        // (Where a place holds nothing but filler it is kept as no ground, not taken for a drop.)
+        for (place, y) in fillers.into_iter().filter(|(place, _)| !real.contains(place)) {
+            let at = solid.entry(place).or_default();
+            if !at.iter().any(|h| (h - y).abs() < SAME_FLOOR) {
+                at.push(y);
+            }
+        }
         let mut grid = Grid::of(cells);
         grid.solid = solid;
         grid.hurdles = hurdles;
+        grid.water = water;
         grid.shunned = shunned;
         Ok(grid)
     }
@@ -263,6 +297,17 @@ impl Grid {
         self.hurdles.get(&(east, north)).is_some_and(|cells| cells.iter().any(|h| (h - y).abs() <= reach))
     }
 
+    /// Whether deep water lies at a place below height `y` (or up to [`STEP`] above it): who comes down there drowns.
+    pub fn drowns(&self, east: i32, north: i32, y: f32) -> bool {
+        self.water.get(&(east, north)).is_some_and(|surface| *surface <= y + STEP)
+    }
+
+    /// Notes deep water at a place, its surface at `y`.
+    #[cfg(test)]
+    pub fn flood(&mut self, east: i32, north: i32, y: f32) {
+        self.water.insert((east, north), y);
+    }
+
     /// Takes the ground inside the level's deadly spaces out of the grid (it is kept as cells that are no ground:
     /// no void to jump across either), and marks the places right beside it as edges.
     pub fn doom(&mut self, zones: Vec<Zone>) {
@@ -289,8 +334,8 @@ impl Grid {
                 }
             }
         }
-        let (solid, hurdles) = (std::mem::take(&mut self.solid), std::mem::take(&mut self.hurdles));
-        *self = Grid { solid, hurdles, zones, shunned, ..Grid::of(kept) };
+        let (solid, hurdles, water) = (std::mem::take(&mut self.solid), std::mem::take(&mut self.hurdles), std::mem::take(&mut self.water));
+        *self = Grid { solid, hurdles, water, zones, shunned, ..Grid::of(kept) };
         for (east, north, y) in doomed {
             self.block(east, north, y);
             for (de, dn) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
@@ -421,6 +466,16 @@ pub(crate) mod tests {
             out.extend(p);
         }
         out
+    }
+
+    #[test]
+    fn mud_and_shallows_are_ground_and_deep_water_and_walls_are_not() {
+        for walkable in [0, 0x40, 0x800, 0x0d00_0000, 0x0900_0000, 0x1500_0000, 0x0f00_0000] {
+            assert!(!blocked(walkable), "{walkable:#x}");
+        }
+        for not in [0x8005, 0xc00e, 0x1900_0000, 0x1900_8000, 0x0d00_c006, HURDLE] {
+            assert!(blocked(not), "{not:#x}");
+        }
     }
 
     #[test]

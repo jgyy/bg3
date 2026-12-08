@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::budget::Cost;
+use super::classes;
 use super::{can_cast, Turn};
 use crate::bridge::osi::{guid, same, Pos};
 use crate::bridge::BridgeError;
@@ -44,6 +45,10 @@ const TURNED: &str = "TURNED";
 pub const TURN_PACK: usize = 3;
 /// Below this share of their hit points, a party member with no healing coming drinks a potion.
 const DRINK: f64 = 0.4;
+/// And when badly outnumbered.
+const DRINK_OUTNUMBERED: f64 = 0.6;
+/// How many enemies are badly outnumbering.
+const OUTNUMBERED: usize = 6;
 /// How many hit points an enemy alone must have for a spiritual weapon to be worth its slot.
 const WEAPON_WORTH: i64 = 25;
 /// The most hit points an enemy may have to fall to a wizard's sleep (the spell's own limit).
@@ -87,10 +92,11 @@ const BLAST: f64 = 4.0;
 const CLEAR_OF_BLAST: f64 = 1.0;
 /// How many hit points a lone enemy has at least to be worth a fireball.
 const BLAST_WORTH: i64 = 40;
-/// The companions who fight from afar (Gale the wizard, Shadowheart the cleric).
-const CASTERS: [&str; 2] = ["ad9af97d-75da-406a-ae13-7071c563f604", "3ed74f06-3c60-42dc-83f6-f034cb47c679"];
+/// The companions who fight from afar (Gale the wizard, Shadowheart the cleric, Wyll the warlock).
+const CASTERS: [&str; 3] = ["ad9af97d-75da-406a-ae13-7071c563f604", "3ed74f06-3c60-42dc-83f6-f034cb47c679", "c774d764-4a17-48dc-b470-32ace9ce447d"];
 /// Ranged cantrips, best first: cast by casters, and by anyone whose enemy is out of reach.
-const CANTRIPS: [&str; 4] = ["Projectile_FireBolt", "Target_SacredFlame", "Projectile_RayOfFrost", "Projectile_EldritchBlast"];
+const CANTRIPS: [&str; 8] =
+    ["Projectile_EldritchBlast", "Projectile_FireBolt", "Target_SacredFlame", "Target_TollTheDead", "Projectile_RayOfFrost", "Target_ViciousMockery", "Target_ThornWhip", "Projectile_AcidSplash"];
 /// A cleric's own cantrip: cast with its wisdom, where the fire bolt its blood gave it goes by an intelligence it
 /// has little of.
 const CLERIC_CANTRIP: &str = "Target_SacredFlame";
@@ -100,13 +106,24 @@ pub const RECKLESS: &str = "Target_RecklessAttack";
 /// Spells that strike from afar with a spell slot, best first, and how many slots of their level are kept back (a
 /// cleric keeps one for a healing word).
 const SLOT_SPELLS: [(&str, f64); 4] = [("Projectile_ScorchingRay", 0.0), ("Projectile_ChromaticOrb", 0.0), ("Projectile_MagicMissile", 0.0), ("Projectile_GuidingBolt", 1.0)];
-/// A barbarian's rages, the one of its path first.
-const RAGES: [&str; 2] = ["Shout_Rage_Frenzy", "Shout_Rage"];
-/// The statuses of a barbarian in a rage.
-const RAGING: [&str; 4] = ["RAGE", "RAGE_FRENZY", "RAGE_FRENZY_2", "RAGE_2"];
+/// A barbarian's rages: each path knows its own in place of the plain one.
+const RAGES: [&str; 9] = [
+    "Shout_Rage_Frenzy",
+    "Shout_Rage_Totem_Bear",
+    "Shout_Rage_Totem_Wolf",
+    "Shout_Rage_Totem_Eagle",
+    "Shout_Rage_Totem_Elk",
+    "Shout_Rage_Totem_Tiger",
+    "Shout_Rage_Giant",
+    "Shout_Rage_WildMagic",
+    "Shout_Rage",
+];
+/// The group of the statuses of a barbarian in a rage.
+const RAGING: &str = "SG_Rage";
 /// The healing potions, best first (their templates).
-pub(crate) const POTIONS: [&str; 3] = [
+pub(crate) const POTIONS: [&str; 4] = [
     "CONS_Potion_Healing_A_Supreme_7d78f227-e8d4-486d-8121-25cf0bee751d",
+    "CONS_Potion_Healing_A_Superior_df4f3495-abaf-4732-b82f-55bcccd561db",
     "CONS_Potion_Healing_A_Greater_e3b95c96-dc26-40fe-bfc0-baa05e1abd20",
     "CONS_Potion_Healing_A_d47006e9-8a51-453d-b200-9e0d42e9bbab",
 ];
@@ -117,7 +134,7 @@ const HUMANOIDS: [&str; 9] = ["Gith", "Bandit", "Cultist", "Drow", "Duergar", "Z
 /// The shot with the bow or crossbow carried (a character has it while it carries one).
 pub const SHOT: &str = "Projectile_MainHandAttack";
 /// Every spell and action the choices below may make: which of them a party member knows is asked once a turn.
-const SPELLS: [&str; 29] = [
+const SPELLS: [&str; 40] = [
     FIREBALL,
     SHOT,
     RECKLESS,
@@ -141,6 +158,17 @@ const SPELLS: [&str; 29] = [
     "Target_SacredFlame",
     "Projectile_RayOfFrost",
     "Projectile_EldritchBlast",
+    "Target_TollTheDead",
+    "Target_ViciousMockery",
+    "Target_ThornWhip",
+    "Projectile_AcidSplash",
+    "Shout_Rage_Totem_Bear",
+    "Shout_Rage_Totem_Wolf",
+    "Shout_Rage_Totem_Eagle",
+    "Shout_Rage_Totem_Elk",
+    "Shout_Rage_Totem_Tiger",
+    "Shout_Rage_Giant",
+    "Shout_Rage_WildMagic",
     "Shout_Dash",
     "Target_Help",
     "Target_MainHandAttack",
@@ -234,9 +262,10 @@ pub fn foes(player: &mut Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
 
 /// Which of the spells and actions the choices here may make `who` knows.
 pub fn known(player: &Player, who: &str) -> Result<Vec<&'static str>, BridgeError> {
-    let asks: Vec<Value> = SPELLS.iter().map(|spell| json!({ "query": "HasSpell", "args": [who, spell, null] })).collect();
+    let all = SPELLS.iter().chain(&classes::SPELLS);
+    let asks: Vec<Value> = all.clone().map(|spell| json!({ "query": "HasSpell", "args": [who, spell, null] })).collect();
     let answers = player.bridge.batch(&asks)?;
-    Ok(SPELLS.iter().zip(&answers).filter(|(_, a)| a.get("args").and_then(|a| a.get(2)).and_then(Value::as_i64) == Some(1)).map(|(spell, _)| *spell).collect())
+    Ok(all.zip(&answers).filter(|(_, a)| a.get("args").and_then(|a| a.get(2)).and_then(Value::as_i64) == Some(1)).map(|(spell, _)| *spell).collect())
 }
 
 /// Whether `who` fights from afar.
@@ -272,7 +301,7 @@ pub fn target<'a>(foes: &'a [Foe], focus: &[&str], skip: &[String], reach: f64) 
 }
 
 /// The share of their hit points a character has (None when unknown or dead).
-fn health(player: &Player, who: &str) -> Result<Option<f64>, BridgeError> {
+pub(super) fn health(player: &Player, who: &str) -> Result<Option<f64>, BridgeError> {
     match (player.bridge.hitpoints(who)?, player.bridge.max_hitpoints(who)?) {
         (Some(hp), Some(max)) if max > 0 && !player.bridge.is("IsDead", who)? => Ok(Some(hp as f64 / max as f64)),
         _ => Ok(None),
@@ -320,12 +349,7 @@ fn ally_in_need(player: &Player, who: &str) -> Result<Option<String>, BridgeErro
 
 /// Whether `who` is in a rage.
 fn raging(player: &Player, who: &str) -> Result<bool, BridgeError> {
-    for status in RAGING {
-        if player.bridge.has_status(who, status)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(player.bridge.query("HasActiveStatusWithGroup", &[json!(who), json!(RAGING), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1))
 }
 
 /// A bonus action.
@@ -367,7 +391,9 @@ pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reac
             }
         }
     }
-    if t.bonus > 0 && own.is_some_and(|share| share <= DRINK) {
+    // (Outnumbered badly, a potion is drunk sooner: a few blows in one round take more than the last of it.)
+    let drink = if foes.len() >= OUTNUMBERED { DRINK_OUTNUMBERED } else { DRINK };
+    if t.bonus > 0 && own.is_some_and(|share| share <= drink) {
         let asked: Vec<(&str, &str)> = POTIONS.iter().map(|p| (*p, who)).collect();
         if let Some(item) = player.bridge.items_in_inventories(&asked)?.into_iter().flatten().next() {
             return Ok(Some(Bonus::Drink(item)));
@@ -378,6 +404,11 @@ pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reac
             if let Some(cost) = can_cast(player, who, t, rage, 0.0)? {
                 return Ok(Some(Bonus::Spell(rage, who.to_string(), cost)));
             }
+        }
+    }
+    if t.bonus > 0 {
+        if let Some(bonus) = classes::open(player, who, t, foes)? {
+            return Ok(Some(bonus));
         }
     }
     if !player.combat.summoned.contains(guid(who)) {
@@ -402,7 +433,7 @@ pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reac
 /// The bonus action `who` (standing at `here`) should take once its action is spent, if any: a berserker's frenzied
 /// strike at an enemy in reach.
 pub fn bonus_after(player: &Player, who: &str, t: &Turn, foes: &[Foe], focus: &[&str], here: Pos) -> Result<Option<Bonus>, BridgeError> {
-    let Some(cost) = can_cast(player, who, t, "Target_FrenziedStrike", 0.0)? else { return Ok(None) };
+    let Some(cost) = can_cast(player, who, t, "Target_FrenziedStrike", 0.0)? else { return classes::follow_up(player, who, t, foes, focus, here) };
     let near: Vec<Foe> = foes.iter().filter(|e| in_reach(here, e)).cloned().collect();
     let Some(enemy) = target(&near, focus, &[], MELEE_REACH) else { return Ok(None) };
     Ok(raging(player, who)?.then(|| Bonus::Spell("Target_FrenziedStrike", enemy.name.clone(), cost)))

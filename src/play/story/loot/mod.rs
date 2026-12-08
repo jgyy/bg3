@@ -559,8 +559,8 @@ fn near_enough(player: &mut Player, host: &str, thing: &str, food: bool, in_stri
     };
     let short = super::chart::walk_length(player, host, from, to)?.is_some_and(|walk| walk <= times * crate::bridge::osi::flat_distance(from, to) + more);
     // (And one the party can walk back: a teleport ladder into the druids' inner grove was taken for a backpack, and the party stood in
-    // a pocket there.)
-    Ok(short && super::chart::comes_back(player, host, from, to)? != Some(false))
+    // a pocket there. In passing, nothing is jumped for.)
+    Ok(short && super::chart::comes_back(player, host, from, to)? != Some(false) && (food || !in_stride || super::chart::on_foot(player, host, from, to)?))
 }
 
 /// The nearest container not yet emptied within `reach` metres of the host, on its floor (or floors near it, for a

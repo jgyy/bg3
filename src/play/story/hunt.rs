@@ -176,7 +176,12 @@ impl Hunt {
     /// The enemies seen alive that the hunt may go after at all.
     fn alive(&self, dead: &BTreeSet<String>) -> Vec<&Sighting> {
         let out_of_reach = |name: &str| OUT_OF_REACH.iter().any(|p| name.starts_with(p)) && !IN_REACH.iter().any(|p| name.starts_with(p));
-        self.sightings.iter().filter(|s| s.enemy && !s.dead && s.at.is_some() && !dead.contains(guid(&s.name)) && !out_of_reach(&s.name)).collect()
+        self.foes(dead).into_iter().filter(|s| !out_of_reach(&s.name)).collect()
+    }
+
+    /// Every enemy seen alive, wherever it stands.
+    fn foes(&self, dead: &BTreeSet<String>) -> Vec<&Sighting> {
+        self.sightings.iter().filter(|s| s.enemy && !s.dead && s.at.is_some() && !dead.contains(guid(&s.name))).collect()
     }
 
     /// Whether `s` (one of `alive`) is fair prey: a walk may lead to it, and its group is one the party can be
@@ -294,7 +299,9 @@ pub fn beyond(player: &mut Player, who: &str, from: Pos) -> Result<Vec<Pos>, Bri
     survey(player, who, from, "what is beyond the party", Ground::Anywhere)?;
     let party = strength(player)?;
     let hunt = &player.story.hunt;
-    let alive = hunt.alive(&player.state.dead);
+    // (Every enemy about, the dens' too that are never hunted: left out of what the hunt goes after, the phase spiders'
+    // matriarch was no danger to the explorer, which walked a party of level 4 into her lair.)
+    let alive = hunt.foes(&player.state.dead);
     let hard = |s: &Sighting| {
         let foes: Vec<(i64, i64)> = alive.iter().filter(|o| o.at.zip(s.at).is_some_and(|(a, b)| together(a, b))).map(|o| (o.level, o.hp)).collect();
         !beatable_staking(party, &foes, BOLD)
@@ -317,7 +324,13 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         let safe = kept.or_else(|| player.story.hunt.choose(from, host_level, party, &player.state.dead));
         let Some(prey) = safe.or_else(|| player.story.hunt.choose_staking(from, host_level, party, &player.state.dead, BOLD)) else {
             player.story.hunt.prey = None;
-            return Ok(None);
+            // (Out of a pocket no walk leads from, what was found out of reach from there is looked at afresh.)
+            let escape = super::waypoint::escape(player, who, name)?;
+            if escape.is_some() {
+                player.story.hunt.unreachable.clear();
+                player.story.hunt.surveyed = None;
+            }
+            return Ok(escape);
         };
         if player.story.hunt.prey.as_deref() == Some(prey.name.as_str()) {
             break prey;
@@ -479,6 +492,14 @@ mod tests {
     /// An enemy of some level and hit points at some spot.
     fn enemy(name: &str, level: i64, hp: i64, x: f64) -> Sighting {
         Sighting { name: name.into(), enemy: true, dead: false, level, hp, at: Some([x, 0.0, 0.0]) }
+    }
+
+    #[test]
+    fn the_dens_creatures_are_enemies_though_never_hunted() {
+        let h = Hunt { sightings: vec![enemy("S_FOR_Bottomless_SpiderQueen", 5, 90, 0.0), enemy("S_Gnoll", 2, 15, 50.0)], ..Default::default() };
+        let dead = BTreeSet::new();
+        assert_eq!(h.alive(&dead).len(), 1, "the queen is never hunted");
+        assert_eq!(h.foes(&dead).len(), 2, "but she is a danger to keep clear of");
     }
 
     #[test]

@@ -3,9 +3,12 @@
 //! Each screen is told by its widget (a top-level `ls.UIWidget` of the UI tree: `MainMenu`, `DMSettings`,
 //! `CharacterCreation` ...). The decisions are pure: [`decide`] reads a [`Screen`] and answers the one [`Act`] to do,
 //! which the player carries out. A new playthrough is Explorer difficulty (the story before the fights) with the
-//! default custom character (a High Elf Barbarian named Tav); a game with saves goes on from the latest one.
+//! default custom character (a High Elf Barbarian named Tav) unless another was asked for ([`creation`]); a game with
+//! saves goes on from the latest one.
 
 use crate::bridge::ui::{Node, Screen};
+
+pub(crate) mod creation;
 
 /// One thing to do on a screen.
 #[derive(Debug, Clone, PartialEq)]
@@ -23,6 +26,15 @@ pub enum Act {
         id: i64,
         /// the item
         index: i64,
+        /// why, for the log
+        why: &'static str,
+    },
+    /// type into a text box, in place of what it holds
+    Type {
+        /// the box's id
+        id: i64,
+        /// what it is to hold
+        text: String,
         /// why, for the log
         why: &'static str,
     },
@@ -65,6 +77,23 @@ const CHOOSE_SUPPLIES: &str = "choosing the camp supplies";
 /// Why a long rest is started without the supplies for it (it brings back half of what a whole one does).
 pub const PARTIAL_REST: &str = "starting a partial rest (the camp's supplies fall short)";
 
+/// Why the tutorials' box is unticked (the pop-up is accepted after it).
+const NO_TUTORIALS: &str = "turning the tutorial pop-ups off";
+
+/// The tick that would turn the tutorials on, where a new game asks (it comes ticked): unticked before the question is
+/// accepted. Tried once at a time: a click that did not take must not keep the question open for ever.
+fn tutorials_off(screen: &Screen, context: &Context) -> Option<Act> {
+    if context.just_did == Some(NO_TUTORIALS) {
+        return None;
+    }
+    ["Dialog_box", "CharacterCreation", "MessageBox", "GenericMessageBox"]
+        .iter()
+        .filter_map(|w| screen.widget(w))
+        .flat_map(|w| w.walk())
+        .find(|n| n.kind.ends_with("CheckBox") && n.checked() && n.texts().contains(&"Turn on pop-ups"))
+        .map(|n| Act::Click { id: n.id, why: NO_TUTORIALS })
+}
+
 /// Buttons of pop-ups the bot is willing to press, best first.
 const POPUP_ANSWERS: [&str; 10] = ["Don't Reset", "Continue", "OK", "Ok", "Accept", "Confirm", "Yes", "Close", "Got it", "Skip"];
 
@@ -72,7 +101,7 @@ impl Act {
     /// Why it is done.
     pub fn why(&self) -> &'static str {
         match self {
-            Act::Click { why, .. } | Act::Select { why, .. } | Act::Key { why, .. } | Act::Wait { why } => why,
+            Act::Click { why, .. } | Act::Select { why, .. } | Act::Type { why, .. } | Act::Key { why, .. } | Act::Wait { why } => why,
         }
     }
 }
@@ -82,9 +111,43 @@ fn click(node: Option<&Node>, why: &'static str) -> Option<Act> {
     node.filter(|n| n.is_button()).map(|n| Act::Click { id: n.id, why })
 }
 
-/// The reactions taken when offered, as the game names them: those that cost nothing a rest brings back, and a
-/// counterspell, which is worth the slot it takes (an enemy's spell is not cast at all).
-const REACTIONS: [&str; 3] = ["Reckless Attack", "Opportunity Attack", "Counterspell"];
+/// The reactions taken when offered, as the game names them (one of several kinds is named "name: kind"): blows, what
+/// wards blows off and what adds to them, a counterspell (an enemy's spell is not cast at all). Declined are the rest,
+/// among them those that bend luck, spend luck or carry the character off elsewhere.
+const REACTIONS: [&str; 27] = [
+    "Reckless Attack",
+    "Opportunity Attack",
+    "Counterspell",
+    "Shield",
+    "Uncanny Dodge",
+    "Deflect Missiles",
+    "Parry",
+    "Githyanki Parry",
+    "Warding Flare",
+    "Cutting Words",
+    "Protection",
+    "Projected Ward",
+    "Divine Smite",
+    "Sneak Attack",
+    "Divine Strike",
+    "Guided Strike",
+    "War God's Blessing",
+    "Touch of Death",
+    "Destructive Wrath",
+    "Wrath of the Storm",
+    "Hellish Rebuke",
+    "Infernal Legacy",
+    "Sentinel",
+    "Polearm Master",
+    "War Caster",
+    "Mage Slayer",
+    "Indomitable",
+];
+
+/// Whether the reaction offered under `text` is one taken.
+fn worth_taking(text: &str) -> bool {
+    REACTIONS.iter().any(|name| text.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with(':')))
+}
 
 /// The kind (a quicksave or not) and number of a save as the Load list names it ("Quicksave 242 - Wilderness").
 fn save_number(text: &str) -> Option<(bool, u64)> {
@@ -107,7 +170,7 @@ fn pick_save(list: &Node, back: i64, floor: (u64, u64)) -> i64 {
 
 /// The one thing to do on the screens around the game, or None when the screen is the game itself (or unknown).
 pub fn decide(screen: &Screen, context: &Context) -> Option<Act> {
-    if let Some(act) = popup(screen) {
+    if let Some(act) = tutorials_off(screen, context).or_else(|| popup(screen)) {
         return Some(act);
     }
     if let Some(w) = screen.widget("Dialog_box").filter(|_| game_over(screen)) {
@@ -148,7 +211,7 @@ pub fn decide(screen: &Screen, context: &Context) -> Option<Act> {
     if screen.has_widget("ReactionDecisionPopup") {
         // A reaction the game asks about (the fight waits on it): the ones worth taking are taken, any other is
         // declined, and the fight goes on.
-        let worth = screen.walk().into_iter().find(|n| n.name == "ReactButton" && n.is_button() && n.texts().iter().any(|t| REACTIONS.contains(t)));
+        let worth = screen.walk().into_iter().find(|n| n.name == "ReactButton" && n.is_button() && n.texts().iter().any(|t| worth_taking(t)));
         if let Some(act) = click(worth, "taking a reaction worth taking") {
             return Some(act);
         }
@@ -257,6 +320,8 @@ fn difficulty(screen: &Screen) -> Option<Act> {
 fn character_creation(screen: &Screen) -> Option<Act> {
     click(screen.button("ventureForth"), "venturing forth")
         .or_else(|| click(screen.button("namingToCompanion"), "keeping the name"))
+        // (An origin whose looks are its own goes from the first page straight on to the guardian.)
+        .or_else(|| click(screen.button("GameplayToCompanionButton"), "keeping the origin's own looks"))
         .or_else(|| click(screen.button("GameplayProceedButton"), "keeping the default character"))
         .or(Some(Act::Wait { why: "character creation is loading" }))
 }
@@ -278,6 +343,23 @@ mod tests {
     /// A button.
     fn button(id: i64, name: &str, text: &str, enabled: bool) -> Value {
         json!({"id": id, "type": "ls.LSButton", "name": name, "enabled": enabled, "children": [{"id": id + 1000, "type": "TextBlock", "text": text}]})
+    }
+
+    #[test]
+    fn the_tutorials_are_unticked_before_the_question_is_accepted() {
+        let ask = screen(
+            "Dialog_box",
+            json!([{"id": 30, "type": "ls.LSCheckBox", "checked_raw": [true, true], "children": [{"id": 31, "type": "TextBlock", "text": "Turn on pop-ups"}]}, button(32, "Btn", "Accept", true)]),
+        );
+        assert_eq!(decide(&ask, &Context::default()), Some(Act::Click { id: 30, why: NO_TUTORIALS }));
+        let after = Context { just_did: Some(NO_TUTORIALS), ..Context::default() };
+        assert_eq!(decide(&ask, &after), Some(Act::Click { id: 32, why: "closing a notice" }));
+    }
+
+    #[test]
+    fn reactions_are_told_by_their_names() {
+        assert!(["Shield", "Divine Strike: Radiant", "Opportunity Attack", "Infernal Legacy: Hellish Rebuke"].iter().all(|r| worth_taking(r)));
+        assert!(!["Shield of Faith", "Bend Luck", "Lucky", "Misty Escape", "Protection from Evil and Good"].iter().any(|r| worth_taking(r)));
     }
 
     #[test]
@@ -358,8 +440,8 @@ mod tests {
     fn a_reaction_asked_for_is_declined_unless_it_is_worth_taking() {
         let popup = screen("ReactionDecisionPopup", json!([{"id": 60, "type": "ToggleButton", "name": "ReactButton"}, button(61, "DoNotReactButton", "Do Not React", true)]));
         assert_eq!(decide(&popup, &Context::default()), Some(Act::Click { id: 61, why: "declining a reaction" }));
-        let shield = json!({"id": 60, "type": "ToggleButton", "name": "ReactButton", "enabled": true, "children": [{"id": 62, "type": "TextBlock", "name": "Name", "text": "Shield"}]});
-        let popup = screen("ReactionDecisionPopup", json!([shield, button(61, "DoNotReactButton", "Do Not React", true)]));
+        let luck = json!({"id": 60, "type": "ToggleButton", "name": "ReactButton", "enabled": true, "children": [{"id": 62, "type": "TextBlock", "name": "Name", "text": "Bend Luck"}]});
+        let popup = screen("ReactionDecisionPopup", json!([luck, button(61, "DoNotReactButton", "Do Not React", true)]));
         assert_eq!(decide(&popup, &Context::default()), Some(Act::Click { id: 61, why: "declining a reaction" }));
         let reckless = json!({"id": 60, "type": "ToggleButton", "name": "ReactButton", "enabled": true, "children": [{"id": 62, "type": "TextBlock", "name": "Name", "text": "Reckless Attack"}]});
         let popup = screen("ReactionDecisionPopup", json!([reckless, button(61, "DoNotReactButton", "Do Not React", true)]));

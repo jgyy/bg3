@@ -31,8 +31,10 @@ screen, and do one thing:
 - the screens around the game (`menus`): splash, main menu (Continue, or New Game with `--new-game`), Explorer
   difficulty, the default character, pop-ups, rewards (where one asks which thing to take, the most valuable) and
   questions (yes only to what the bot asked for: a journey, a rest),
-  the game over (the last quicksave by its key, older saves through the Load list after repeated falls);
-- dialogs (`dialog`): skip lines, roll the dice, pick answers (the walkthrough's wishes, kindness to an animal and
+  the game over (the last quicksave by its key, older saves through the Load list after repeated falls; with the whole
+  party down in a fight the quicksave is loaded at once, not after the death scenes);
+- dialogs (`dialog`): skip lines, roll the dice, pick answers (an answer clicked is not clicked again while the list
+  is still on its way off the screen; a talk with nothing left but jail or blows is taken back, once), (the walkthrough's wishes, kindness to an animal and
   a promise of help, which takes the quest on, else a way out of a conversation it wants nothing from; never send a
   companion away). The game shows a conversation only to the one
   in it: when somebody speaks to a companion in passing, the bot selects that companion and answers (left
@@ -63,7 +65,7 @@ screen, and do one thing:
   left as the party is: a gate no foe can open would hold it for good),
   **exploring** each level before the story goes on (`explore`): where a guide's places are known (`story/guide/`:
   chests, people, quests, secrets, books, levers and ways in from bg3.wiki, by their in-game map coordinates), those are
-  walked to; elsewhere every part of the walkable ground. The nearest unseen by the walk first, one area of a guide
+  walked to first, then every part of the walkable ground not seen on the way. The nearest unseen by the walk first, one area of a guide
   finished before the next, none more than 350 m off by every way, clear of what is too strong yet; loose things
   worth carrying, food and gold and the like, are picked up on the way, `loot/loose`; a pass that has found little new
   ground for a quarter of an hour, or whose last three walks brought none, is left for a later one (the quest markers,
@@ -101,6 +103,9 @@ exits and, to a waypoint it has found, by the map. A spot felt out where no map 
 lower than stairs would climb: the engine's own search for ground answers inside buildings at any height, and a walk
 ordered to such a spot put the walker on a roof at once.
 
+**Pockets.** A walker that reaches hardly any ground (a ledge a failed jump left it on) gets out by the map before
+anything is given up for want of a way: a whole land was once taken to be explored and hunted out from such a ledge.
+
 **The map** (`src/map/`) is the game's own, read from its packages (`Data/*.pak`) as a player reads the map: each
 level's walkability grid (`Ai/aigrid.data`: half-metre cells with their floor heights, several floors where decks lie
 over one another) and its objects (`Items/_merged.lsf`: doors and ladders among them). The way to a target is an A*
@@ -130,6 +135,12 @@ A way that ends well short of its target (ten metres and more) is cut before its
 orthon's lair), and a hunt whose prey no walk leads to from where the party stands tries the region's other waypoints
 before it leaves the prey. What is beyond the party for now is left until it is stronger (the orthon and his gem, below
 level 6): the walkthrough's objectives can wait on the party's level.
+
+The top byte of a grid cell's flags is its surface's kind; only deep water (`0x19`) cannot be stood on (asked of the
+game), so the mud and shallows of the wetlands are ground. A patch's filler cells (written at world height 0) are no
+walls to a jump where real geometry lies at the same place. No jump goes over deep water, and a jump over a drop is no
+longer than the weakest linked follower can make (with a metre to spare): a companion drowned following the host over a
+ravine.
 
 **Long ways down** (`src/map/falls.rs`): under Feather Fall (the Shadowfell, whose floating rocks are made for it) the
 way goes down by jumps of up to 45 m, as far across as the game's high-ground range extension gives (a metre for each
@@ -187,6 +198,10 @@ rings go on whoever has nothing in that place, the dearest first, and a shield o
 back. The healing potions go round too: a member drinks only out of its own pack, so whoever has none is handed one.
 So do the scrolls of revivify, one each; where the fallen carried them all, one of the living walks up and takes one
 off the body.
+
+**Selling.** Below 400 gold the party sells at a trader it passes (or, free to go, one about) what it has no use for:
+the game's junk, spare common arms and armour and trinkets, never tools, light, scrolls, potions, food, books, keys,
+magic or story things. Each is double-clicked into the offer (the cells tell which item they hold), balanced, bartered.
 
 **Foraging.** The chests, crates and packs a level is furnished with that nobody owns, that stand unlocked with
 something in them, are walked up to and emptied as a fallen enemy is: those near the host's way as it goes, and all
@@ -283,8 +298,9 @@ sets everybody down together.
 
 **Doors and ladders.** No walk is ever ordered through a closed door (the engine would set the walker down behind
 it); a door on the way (a walk's or a jump's) is opened first, one a fire or a blow has jammed is struck down, and a
-locked one ends the way. A door the level's grid leaves no ground under is listed (`chart::GATES`) and walked through
-once it is open or broken. Doors, hatches and holes that lead to a part of the level no ground joins to the rest (the
+locked one ends the way. A gate whose name says neither door nor gate is listed with the levers that work it (the Dank
+Crypt's metal gate): whoever comes up against it, host or follower, pulls the lever on its own side. A door the level's
+grid leaves no ground under is listed (`chart::GATES`) and walked through once it is open or broken. Doors, hatches and holes that lead to a part of the level no ground joins to the rest (the
 goblins' temple to its worg pens) are used as a player uses them. A ladder is used once a climb: used again while the
 climber is on it the game takes it straight back, so a climb ordered is left to end (the bridge clears the climber's
 queued orders as the climb begins, `bridge/climbs.rs`: the engine goes on with a story's use of a ladder for ever
@@ -305,15 +321,28 @@ no level file), the way goes round or opens it as a player would (a door the sto
 nothing says so), and a stretch the engine is ever seen to move a walker across, to where it was ordered, is kept for
 good and never ordered across again (`memory.json`: `walls`).
 
+**Another character.** `run --new-game --race Drow --subrace "Seldarine Drow" --class Bard --background Charlatan
+--name Nym` (also `--subclass`, for the classes that choose one at the first level) asks for that character: the creation
+screen's tabs are gone through and each is picked by its label, and what is still pending is filled with the game's own
+recommendation (`menus::creation`). Names are checked against the game's lists before anything starts. This has not
+been run against a live creation screen yet, and the fighting is still written for the companions' and the default
+character's abilities.
+
 **Locks.** A locked door on the way, and a locked chest that is nobody's with something in it, is picked: the host,
 when it holds the party's thieves' tools (`OBJ_Kit_ThievesTools`), rolls Sleight of Hand against the act's medium
-difficulty (the game's own dice, asked of the story with `RequestPassiveRoll` as its scripts ask for a skill check; the
-answer comes as `RollResult`), and the lock is opened (`Unlock`) on a success, tried again a moment later on a failure
+difficulty (the game's own dice in their window on screen, asked of the story with `RequestActiveRoll` as its scripts ask
+for a skill check; the die is clicked as in a conversation and the answer comes as `RollResult`; traps are disarmed the
+same way), and the lock is opened (`Unlock`) on a success, tried again a moment later on a failure
 (six tries). The game's own picking is a click that no story call makes: `Use` on a locked thing only tells the story it
 was used locked (`GLO_UsedLockedItem`). Only where no crime could be: the game's `Lockpicking` crime is seen from 20 m
 and heard from 6, so nothing is picked while somebody alive who is not of the party (and no animal) sees it (`HasLineOfSight`,
 within 26 m) or stands within 6 m; a door is picked whoever's it is, a chest only when it is nobody's (what is taken from
 another is stolen) (`story::loot::lock`; such a container is left for three minutes, then asked about again).
+
+Where a guide's places are known they are walked to first, and unseen ground much nearer than the next of them is
+swept on the way; an area is left for the while when a place elsewhere is less than half the walk of what is left of
+it. Somebody who walks off while being walked up to for a word is not followed round. then every remaining part of the walkable ground, so no corner is left. Enemies too strong (the
+dens' creatures too, never hunted) are kept clear of until the party is stronger.
 
 **Not going in circles.** A walk is ordered a hop at a time, and each way the map finds is followed cell by cell, so
 three loops had to be caught that each lasted a minute or more before: the cell of the way right before a door's use or
@@ -321,7 +350,8 @@ a jump's take-off, a step off, is no walk the engine starts (it is stood on: the
 ordered six times from the same spot is one nobody carries out (the spot is kept off and the way found again), and a
 walker about one spot for nine seconds of walking, whatever it does there (to and fro between two cells of a ramp it
 stands above on a bit of scenery), has its walk dropped and the spots it was sent to kept off for three minutes
-(`travel::Travel::hemmed`, `chart::Chart::keep_off`). The explorer asks the map's way about the nearest tile
+(`travel::Travel::hemmed`, `chart::Chart::keep_off`; a spot that stops the party on a second visit is kept off for
+three quarters of an hour). The explorer asks the map's way about the nearest tile
 before walking to it (a tile the walk costs reach and the way does not, as the doors, locks and jumps stand now, was walked
 towards for minutes: a third of an hour's exploring in the run before), leaves one at once where the way ends more than ten
 metres short of it, and leaves for good a tile no walk got to twice (`memory.json`: `failed`, kept across runs and passes).

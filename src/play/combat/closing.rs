@@ -240,6 +240,8 @@ fn provokes(foes: &[Foe], from: Pos, at: Pos) -> bool {
 
 /// The healer's word from afar, a bonus action.
 const HEALING_WORD: &str = "Target_HealingWord";
+/// How far off a scroll of revivify is read over the fallen (it reaches nine metres).
+const REVIVE_REACH: f64 = 8.0;
 /// The spell a scroll of revivify casts.
 const REVIVIFY: &str = "Teleportation_Revivify_Scroll";
 /// A touch heal.
@@ -275,7 +277,7 @@ pub(super) fn rescue(player: &mut Player, who: &str, t: &mut Turn, movement: f64
         }
         if player.bridge.is("IsDead", &ally)? {
             let (true, Some(at), Some(d)) = (carries, player.bridge.position(&ally)?, player.bridge.distance(who, &ally)?) else { continue };
-            if d <= HELP_REACH {
+            if d <= REVIVE_REACH {
                 player.combat.helped.insert(guid(&ally).to_string(), Instant::now());
                 log_info!(LOG, "{who} reads a scroll of revivify over {ally}");
                 t.actions -= 1;
@@ -292,7 +294,7 @@ pub(super) fn rescue(player: &mut Player, who: &str, t: &mut Turn, movement: f64
                 });
                 return Ok(Some(Step::Acted(format!("raised {ally}"))));
             }
-            if d - BESIDE <= movement && walk_nearer(player, who, t, &ally, at, d, BESIDE, movement)? {
+            if d - REVIVE_REACH <= movement && walk_nearer(player, who, t, &ally, at, d, REVIVE_REACH - 1.0, movement)? {
                 return Ok(Some(Step::Acted(format!("walked over to raise {ally}"))));
             }
         } else if let Some(cost) = can_cast(player, who, t, CURE, 0.0)? {
@@ -339,7 +341,8 @@ pub(super) fn first_down(player: &mut Player, objective: Option<&'static Objecti
             player.combat.disablers.push(foe.name.clone());
         }
     }
-    player.combat.raisers.iter().cloned().chain(player.combat.disablers.iter().cloned()).chain(objective.iter().flat_map(|o| o.focus.iter().map(|f| f.to_string()))).collect()
+    let named = objective.iter().flat_map(|o| o.focus.iter().map(|f| f.to_string()));
+    player.combat.raisers.iter().cloned().chain(player.combat.disablers.iter().cloned()).chain(named).chain(super::plans::first(foes)).collect()
 }
 
 /// A cleric who can still turn the undead walks over to whoever the walkthrough wants kept alive (`guard`) when the

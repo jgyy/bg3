@@ -189,6 +189,39 @@ pub(crate) fn leap(player: &mut Player, who: &str) -> Result<f64, BridgeError> {
     Ok(leap)
 }
 
+/// How much farther than a follower's reach it is kept from a jump over a drop (followers take off where they stand,
+/// not at the edge the leader jumped from).
+const FOLLOWER_SPARE: f64 = 1.0;
+/// How long what the followers can jump is taken to hold.
+const FOLLOWERS_AGE: Duration = Duration::from_secs(5);
+
+/// The longest jump over a drop that `who`'s way may take while others follow it: the reach of the weakest of the
+/// party linked to it, with a metre to spare. None for one who walks alone (a companion led: each of its jumps is
+/// ordered from its edge).
+pub(super) fn drop_leap(player: &mut Player, who: &str) -> Result<Option<f64>, BridgeError> {
+    if player.story.host.as_deref().is_none_or(|host| !same(host, who)) {
+        return Ok(None);
+    }
+    if let Some((at, most)) = player.travel.chart.followers {
+        if at.elapsed() < FOLLOWERS_AGE {
+            return Ok(most);
+        }
+    }
+    let mut most: Option<f64> = None;
+    for member in party(player)? {
+        if same(&member, who) || player.bridge.hitpoints(&member)? == Some(0) {
+            continue;
+        }
+        let linked = player.bridge.query("InSamePartyGroup", &[json!(member), json!(who), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1);
+        if linked {
+            let reach = (leap(player, &member)? - FOLLOWER_SPARE).max(0.0);
+            most = Some(most.map_or(reach, |m| m.min(reach)));
+        }
+    }
+    player.travel.chart.followers = Some((Instant::now(), most));
+    Ok(most)
+}
+
 /// Whether a long jump was made a moment ago (the next waits: two in the air may knock one off).
 pub(super) fn in_the_air(player: &Player) -> bool {
     player.travel.falling.is_some_and(|t| t.elapsed() < FALL_PACE.div_f64(player.speed.max(1.0)))

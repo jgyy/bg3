@@ -48,6 +48,9 @@ const UNKNOWN: f64 = 0.5;
 const CHUNK: usize = 150;
 /// What is never sent to the camp has in its name: the purse, a light against the dark, scrolls, keys.
 const NEVER: [&str; 4] = ["LOOT_Gold", "Torch", "SCROLL", "Key"];
+/// What is never sold has in its name: tools, light, scrolls and potions, food, books, keys, runes, quest and unique
+/// things.
+const NEVER_SELL: [&str; 17] = ["LOOT_Gold", "Torch", "SCROLL", "Scroll", "Key", "ThievesTools", "Disarm", "Potion", "CONS_", "BOOK_", "Quest", "UNI_", "MAG_", "Revivify", "Arrow", "Bomb", "Rune"];
 /// How many looks in a row a member may stay laden with nothing left to send before it is left so for a while.
 const TRIES: u32 = 4;
 /// How long a member that stays laden whatever is sent is left so.
@@ -112,6 +115,18 @@ impl Thing {
         !self.kept() && !self.bag && (self.wearable || self.junk || (self.weight >= HEAVY && !self.used_up && self.supply == 0))
     }
 
+    /// Whether a trader may have it: what is spare (junk, arms and armour nobody wears) and trinkets, never what the
+    /// story, the camp or the party's work needs (see [`NEVER_SELL`]).
+    fn sellable(&self) -> bool {
+        !self.kept()
+            && !self.bag
+            && !self.used_up
+            && self.supply == 0
+            && !NEVER_SELL.iter().any(|w| self.item.contains(w))
+            && !story::walkthrough::needed(&self.item)
+            && (self.junk || self.wearable || self.item.contains("LOOT_"))
+    }
+
     /// Whether it may be sent off when its holder is laden still with nothing spare left (potions stay: they are
     /// what a pack is for).
     fn ballast(&self) -> bool {
@@ -167,6 +182,12 @@ fn things(player: &Player, weights: &Stats, holder: &str) -> Result<Vec<Thing>, 
         }
     }
     Ok(out)
+}
+
+/// The things in `holder`'s pack a trader may have (see [`Thing::sellable`]).
+pub(crate) fn for_sale(player: &mut Player, holder: &str) -> Result<Vec<String>, BridgeError> {
+    let weights = weights(player);
+    Ok(things(player, &weights, holder)?.into_iter().filter(Thing::sellable).map(|t| t.item).collect())
 }
 
 /// Who of `members` is laden, asked of the game in one go.
@@ -330,6 +351,11 @@ mod tests {
             assert!(!later.spare() && later.ballast(), "{} goes only when nothing spare is left", later.item);
         }
         assert!(!potion.spare() && !potion.ballast(), "potions stay in the pack");
+        let goblet = thing("LOOT_GEN_Goblet_A_00000000-0000-0000-0000-000000000002", 0.5);
+        assert!(scimitar.sellable() && bone.sellable() && goblet.sellable(), "spare arms, junk and trinkets are sold");
+        for held in [&in_hand, &lyre, &gold, &torch, &scroll, &potion, &cheese, &sack, &kit, &hammer] {
+            assert!(!held.sellable(), "{} is not sold", held.item);
+        }
         assert_eq!((hammer.load(), cheese.load()), (4.0, 6.0));
     }
 }

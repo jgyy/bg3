@@ -14,6 +14,7 @@ use crate::host::service::{self, ServiceAction};
 use crate::host::supervisor::{self, Supervisor};
 use crate::host::{awake, lock, settings};
 use crate::logging::{self, Handler, Level, RotatingFile, Sink, DEFAULT_FORMAT};
+use crate::play::menus::creation::Character;
 use crate::play::Step;
 
 /// A bot that plays Baldur's Gate 3 from a new game to the end credits.
@@ -119,15 +120,66 @@ pub struct RunArgs {
     /// start a new playthrough (the main menu's New Game) instead of going on from the latest save
     #[arg(long)]
     pub new_game: bool,
+    /// play an origin character: astarion, gale, karlach, laezel, shadowheart, wyll or durge (the Dark Urge)
+    #[arg(long, requires = "new_game")]
+    pub origin: Option<String>,
+    /// the new character's race (with --new-game; the game's own default is a High Elf Barbarian named Tav)
+    #[arg(long, requires = "new_game")]
+    pub race: Option<String>,
+    /// its subrace (a dragonborn's colour alone)
+    #[arg(long, requires = "race")]
+    pub subrace: Option<String>,
+    /// its class
+    #[arg(long, requires = "new_game")]
+    pub class: Option<String>,
+    /// its subclass, for the classes that choose one at the first level
+    #[arg(long, requires = "class")]
+    pub subclass: Option<String>,
+    /// its background
+    #[arg(long, requires = "new_game")]
+    pub background: Option<String>,
+    /// its name
+    #[arg(long, requires = "new_game")]
+    pub name: Option<String>,
 }
 
 impl Default for RunArgs {
     fn default() -> Self {
-        RunArgs { no_launch: false, game_dir: None, bridge: None, dgpu: false, no_fps_counter: false, speed: SPEED, steps: None, new_game: false }
+        RunArgs {
+            no_launch: false,
+            game_dir: None,
+            bridge: None,
+            dgpu: false,
+            no_fps_counter: false,
+            speed: SPEED,
+            steps: None,
+            new_game: false,
+            origin: None,
+            race: None,
+            subrace: None,
+            class: None,
+            subclass: None,
+            background: None,
+            name: None,
+        }
     }
 }
 
 impl RunArgs {
+    /// The character asked for the new playthrough, its names checked.
+    fn character(&self) -> Result<Character, String> {
+        let wanted = Character {
+            origin: self.origin.clone(),
+            race: self.race.clone(),
+            subrace: self.subrace.clone(),
+            class: self.class.clone(),
+            subclass: self.subclass.clone(),
+            background: self.background.clone(),
+            name: self.name.clone(),
+        };
+        wanted.checked()
+    }
+
     /// The launcher these arguments describe.
     fn launcher(&self, port: u16, state_dir: PathBuf) -> Launcher {
         Launcher {
@@ -263,6 +315,13 @@ pub fn main(args: Vec<String>) -> i32 {
                     return 1;
                 }
             };
+            if run.new_game {
+                let asked = run.character().and_then(|c| supervisor::ask_new_game(&state_dir, &c).map_err(|e| e.to_string()));
+                if let Err(e) = asked {
+                    eprintln!("could not ask for a new playthrough: {e}");
+                    return 1;
+                }
+            }
             install_handlers();
             let _awake = awake::KeepAwake::start();
             let new_game = run.new_game || supervisor::new_game_asked(&state_dir);
@@ -360,7 +419,7 @@ pub fn main(args: Vec<String>) -> i32 {
 /// `bg3bot run --detach`: hands the playing over to the service.
 fn detach(port: u16, state_dir: &Path, verbose: bool, run: &RunArgs) -> i32 {
     if run.new_game {
-        if let Err(e) = supervisor::ask_new_game(state_dir) {
+        if let Err(e) = run.character().and_then(|c| supervisor::ask_new_game(state_dir, &c).map_err(|e| e.to_string())) {
             eprintln!("could not ask for a new playthrough in {}: {e}", state_dir.display());
             return 1;
         }
@@ -469,7 +528,17 @@ mod tests {
         let state = Path::new("/var/tmp/bg3bot-state");
         let plain = service_words(DEFAULT_PORT, state, false, &RunArgs { game_dir: Some("/games/bg3".into()), ..RunArgs::default() });
         assert_eq!(plain, ["--log-dir", "/var/tmp/bg3bot-state", "run", "--game-dir", "/games/bg3"]);
-        let run = RunArgs { no_launch: true, game_dir: Some("/games/bg3".into()), bridge: Some("libbridge.so".into()), dgpu: true, no_fps_counter: true, speed: 3.5, steps: Some(9), new_game: true };
+        let run = RunArgs {
+            no_launch: true,
+            game_dir: Some("/games/bg3".into()),
+            bridge: Some("libbridge.so".into()),
+            dgpu: true,
+            no_fps_counter: true,
+            speed: 3.5,
+            steps: Some(9),
+            new_game: true,
+            ..RunArgs::default()
+        };
         let words = service_words(DEFAULT_PORT + 1, state, true, &run);
         let here = std::env::current_dir().unwrap().join("libbridge.so");
         let expected = [

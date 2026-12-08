@@ -18,7 +18,31 @@ const PULLED: [&str; 12] = ["lever", "switch", "button", "crank", "wheel", "valv
 /// What is left alone whatever it is called: traps and bombs, the ship's helm (it starts the crash), a gate's or a platform's
 /// own (the walkthrough works those), what holds somebody's, the Silent Library's armed false buttons, the mind-drain machine's
 /// levers (one kills its captives) and the Morgue's cliff door lever (it opens only after a hidden one in the lab).
-const LEFT_ALONE: [&str; 19] = [
+const LEFT_ALONE: [&str; 39] = [
+    // (Found once the sub-levels' things were read: the spider pit's and the hag's pen levers, the forge's hammer and lava,
+    // the prison's cell and alarm levers and false books, levers that give a running trial up or change its puzzle, the one
+    // that decides the pods' captives, a devil's house's trapped and alarmed buttons, the house of grief's altar, the
+    // deep prison's levers (each pull shuts as much as it opens); and a bench, whose name holds "orb".)
+    "spidernest_lever",
+    "pendoorlever",
+    "adamantineforge",
+    "moo_celllever",
+    "emergencylever",
+    "trapbook",
+    "encounterlever",
+    "ofdarknesslever",
+    "brazierslever",
+    "tadpolingcentre",
+    "portraitbutton",
+    "prisondoorbutton",
+    "griefaltar",
+    "irn_",
+    "gluttony",
+    "bench",
+    // (A poison trap's button, the levers that let the wolves out of their pens, the forge's lava valve.)
+    "poisonbutton",
+    "wolfpens_leverforcage",
+    "lavavalve",
     // (The grove's idol: taken, the druids seal the grove for good, with half the first act behind it.)
     "silvanusidol",
     // (The windmill's levers: one spins it faster and flings the gnome strapped to it to its death. The walkthrough stops it.)
@@ -38,6 +62,8 @@ const LEFT_ALONE: [&str; 19] = [
     "falsebutton",
     "transformchamber",
     "cliffdoorlever",
+    // (The Dank Crypt's: each pull opens or shuts its gate; the walking pulls them as it comes to the gate shut.)
+    "metallever",
     // (The githyanki infirmary's device takes a point off three abilities for good.)
     "infirmary",
     "device",

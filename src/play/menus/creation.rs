@@ -1,0 +1,327 @@
+//! Character creation to order: the race, subrace, class, subclass, background and name asked for with
+//! `run --new-game`, picked tab by tab by the labels on screen; whatever the creation screen then still asks (abilities,
+//! spells to prepare) is filled with the game's own recommendation, and the default flow proceeds from there.
+//!
+//! The element names are the creation screen's own (its XAML, `Mods/MainUI/GUI/Pages/CharacterCreation.xaml`); which
+//! race, class and background there are comes from the game's data. Not yet run against a live creation screen.
+
+use serde::{Deserialize, Serialize};
+
+use super::Act;
+use crate::bridge::ui::{Node, Screen};
+use crate::log_warning;
+use crate::logging::Logger;
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.creation");
+
+/// The character asked for; what is None is left as the game proposes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Character {
+    /// origin, as the origin lists name it (a companion's origin fixes everything else)
+    pub(crate) origin: Option<String>,
+    /// race, as the race list names it
+    pub(crate) race: Option<String>,
+    /// subrace, as the subrace list names it (a dragonborn's colour alone)
+    pub(crate) subrace: Option<String>,
+    /// class
+    pub(crate) class: Option<String>,
+    /// the subclass chosen at the first level (clerics, paladins, sorcerers and warlocks have one then)
+    pub(crate) subclass: Option<String>,
+    /// background
+    pub(crate) background: Option<String>,
+    /// name
+    pub(crate) name: Option<String>,
+}
+
+/// The origins, each with other words for it.
+const ORIGINS: [(&str, &[&str]); 8] =
+    [("Custom", &["tav"]), ("The Dark Urge", &["dark urge", "durge"]), ("Astarion", &[]), ("Gale", &[]), ("Karlach", &[]), ("Lae'zel", &["laezel"]), ("Shadowheart", &[]), ("Wyll", &[])];
+/// The origins that leave the race, the class and the rest to the player.
+const FREE_ORIGINS: [&str; 2] = ["Custom", "The Dark Urge"];
+
+/// The races, each with its subraces (none for those without).
+const RACES: [(&str, &[&str]); 11] = [
+    ("Elf", &["High Elf", "Wood Elf"]),
+    ("Tiefling", &["Asmodeus Tiefling", "Mephistopheles Tiefling", "Zariel Tiefling"]),
+    ("Drow", &["Lolth-Sworn Drow", "Seldarine Drow"]),
+    ("Human", &[]),
+    ("Githyanki", &[]),
+    ("Dwarf", &["Gold Dwarf", "Shield Dwarf", "Duergar"]),
+    ("Half-Elf", &["High Half-Elf", "Wood Half-Elf", "Drow Half-Elf"]),
+    ("Halfling", &["Lightfoot Halfling", "Strongheart Halfling"]),
+    ("Gnome", &["Rock Gnome", "Forest Gnome", "Deep Gnome"]),
+    ("Dragonborn", &["Black", "Blue", "Brass", "Bronze", "Copper", "Gold", "Green", "Red", "Silver", "White"]),
+    ("Half-Orc", &[]),
+];
+
+/// The classes, each with the subclasses chosen at the first level (none where it comes later).
+const CLASSES: [(&str, &[&str]); 12] = [
+    ("Barbarian", &[]),
+    ("Bard", &[]),
+    ("Cleric", &["Death", "Knowledge", "Life", "Light", "Nature", "Tempest", "Trickery", "War"]),
+    ("Druid", &[]),
+    ("Fighter", &[]),
+    ("Monk", &[]),
+    ("Paladin", &["Oath of the Ancients", "Oath of Devotion", "Oath of Vengeance", "Oath of the Crown"]),
+    ("Ranger", &[]),
+    ("Rogue", &[]),
+    ("Sorcerer", &["Draconic Bloodline", "Shadow Magic", "Storm Sorcery", "Wild Magic"]),
+    ("Warlock", &["The Archfey", "The Fiend", "The Great Old One", "The Hexblade"]),
+    ("Wizard", &[]),
+];
+
+/// The backgrounds.
+const BACKGROUNDS: [&str; 11] = ["Acolyte", "Charlatan", "Criminal", "Entertainer", "Folk Hero", "Guild Artisan", "Noble", "Outlander", "Sage", "Soldier", "Urchin"];
+
+/// The origin tab, and the lists its choices stand in.
+const ORIGIN_TAB: i64 = 0;
+/// Those lists.
+const ORIGIN_LISTS: [&str; 2] = ["presetOrigins", "customOrigins"];
+/// The creation screen's tabs the bot picks on, by their place in its list of tabs, and each one's list.
+const RACE_TAB: (i64, &str) = (1, "raceListBox");
+/// The subrace tab.
+const SUBRACE_TAB: (i64, &str) = (2, "subraceListBox");
+/// The class tab.
+const CLASS_TAB: (i64, &str) = (3, "classList");
+/// The subclass tab.
+const SUBCLASS_TAB: (i64, &str) = (4, "SubclassesList");
+/// The deity tab (clerics).
+const DEITY_TAB: (i64, &str) = (5, "deityListBox");
+/// The background tab.
+const BACKGROUND_TAB: (i64, &str) = (6, "backgroundListBox");
+/// The ability scores' tab.
+const ABILITY_TAB: i64 = 7;
+/// The buttons that take up a spell offered.
+const TAKE_SPELL: [&str; 2] = ["SelectAvailableSpell", "SelectSelectableSpell"];
+
+/// The name in `all` that `wanted` means, case and spaces aside.
+fn named<'a>(all: impl IntoIterator<Item = &'a str>, wanted: &str) -> Option<&'a str> {
+    let plain = |s: &str| s.to_lowercase().replace([' ', '-', '_', '\''], "");
+    all.into_iter().find(|n| plain(n) == plain(wanted))
+}
+
+impl Character {
+    /// Whether nothing is asked for.
+    pub(crate) fn is_default(&self) -> bool {
+        *self == Character::default()
+    }
+
+    /// The character with its names written as the creation screen writes them; what is wrong where one is not known
+    /// or does not go with the others.
+    pub(crate) fn checked(mut self) -> Result<Character, String> {
+        let known = |all: &[&str]| all.join(", ");
+        if let Some(origin) = &self.origin {
+            let found = ORIGINS.iter().find(|o| named(std::iter::once(o.0).chain(o.1.iter().copied()), origin).is_some());
+            let name = found.ok_or_else(|| format!("no origin {origin:?}; there are: {}", known(&ORIGINS.map(|o| o.0))))?.0;
+            let fixed = [&self.race, &self.subrace, &self.class, &self.subclass, &self.background, &self.name];
+            if !FREE_ORIGINS.contains(&name) && fixed.iter().any(|f| f.is_some()) {
+                return Err(format!("{name} comes with its own race, class, background and name: leave those out"));
+            }
+            self.origin = Some(name.to_string());
+        }
+        if let Some(race) = &self.race {
+            let name = named(RACES.iter().map(|r| r.0), race).ok_or_else(|| format!("no race {race:?}; there are: {}", known(&RACES.map(|r| r.0))))?;
+            self.race = Some(name.to_string());
+        }
+        if let Some(subrace) = &self.subrace {
+            let race = self.race.as_deref().ok_or("a subrace needs its race (--race)")?;
+            let subraces = RACES.iter().find(|r| r.0 == race).map_or(&[][..], |r| r.1);
+            let name = named(subraces.iter().copied(), subrace).ok_or_else(|| format!("{race} has no subrace {subrace:?}; there are: {}", known(subraces)))?;
+            self.subrace = Some(name.to_string());
+        }
+        if let Some(class) = &self.class {
+            let name = named(CLASSES.iter().map(|c| c.0), class).ok_or_else(|| format!("no class {class:?}; there are: {}", known(&CLASSES.map(|c| c.0))))?;
+            self.class = Some(name.to_string());
+        }
+        if let Some(subclass) = &self.subclass {
+            let class = self.class.as_deref().ok_or("a subclass needs its class (--class)")?;
+            let subclasses = CLASSES.iter().find(|c| c.0 == class).map_or(&[][..], |c| c.1);
+            if subclasses.is_empty() {
+                return Err(format!("{class} chooses its subclass later, at a level-up, not at creation"));
+            }
+            let name = named(subclasses.iter().copied(), subclass).ok_or_else(|| format!("{class} has no subclass {subclass:?}; there are: {}", known(subclasses)))?;
+            self.subclass = Some(name.to_string());
+        }
+        if let Some(background) = &self.background {
+            let name = named(BACKGROUNDS, background).ok_or_else(|| format!("no background {background:?}; there are: {}", known(&BACKGROUNDS)))?;
+            self.background = Some(name.to_string());
+        }
+        if self.name.as_ref().is_some_and(|n| n.trim().is_empty() || n.chars().count() > 20) {
+            return Err("a name has 1 to 20 characters".into());
+        }
+        Ok(self)
+    }
+}
+
+/// The text of the first element named `name` under `node`.
+fn text_of<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
+    node.walk().into_iter().find(|n| n.name == name).and_then(|n| n.texts().first().copied())
+}
+
+/// The items of a list, in order (the creation screen's grids lay all of theirs out).
+fn items(list: &Node) -> Vec<&Node> {
+    list.walk().into_iter().filter(|n| n.kind.ends_with("ListBoxItem")).collect()
+}
+
+/// The one thing to do on the creation screen for the character asked for; None where the screen's default flow goes
+/// on (nothing left to pick, a later page, a pop-up over it).
+pub(crate) fn step(screen: &Screen, wanted: &Character) -> Option<Act> {
+    let w = screen.widget("CharacterCreation")?;
+    if w.walk().into_iter().any(|n| n.is_button() && n.name == "Btn") {
+        return None;
+    }
+    if let Some(name) = &wanted.name {
+        let on_naming = w.walk().into_iter().any(|n| n.name == "namingToCompanion");
+        let field = w.walk().into_iter().find(|n| n.name == "characterName" && n.kind.ends_with("TextBox"));
+        if let Some(field) = field.filter(|f| on_naming && !f.texts().contains(&name.as_str())) {
+            return Some(Act::Type { id: field.id, text: name.clone(), why: "naming the character" });
+        }
+    }
+    let tabs = w.named("gameplayTabs")?;
+    let tab_items = items(tabs);
+    if let Some(act) = wanted.origin.as_deref().and_then(|origin| pick_origin(w, tabs, origin)) {
+        return Some(act);
+    }
+    let wishes = [(RACE_TAB, &wanted.race), (SUBRACE_TAB, &wanted.subrace), (CLASS_TAB, &wanted.class), (SUBCLASS_TAB, &wanted.subclass), (BACKGROUND_TAB, &wanted.background)];
+    for ((index, list), want) in wishes {
+        let Some(want) = want else { continue };
+        let chosen = tab_items.get(index as usize).and_then(|t| text_of(t, "selection")).unwrap_or_default();
+        // (A subclass's tab names it in full, its tile in short: "Life Domain", "Life".)
+        if named([chosen], want).is_some() || chosen.to_lowercase().starts_with(&want.to_lowercase()) {
+            continue;
+        }
+        if tabs.selected != Some(index) {
+            return Some(Act::Select { id: tabs.id, index, why: "opening a tab of the character's creation" });
+        }
+        let Some(list) = w.named(list) else { return Some(Act::Wait { why: "the creation tab is opening" }) };
+        let labels: Vec<String> = items(list).iter().map(|i| text_of(i, "label").or_else(|| i.texts().first().copied()).unwrap_or_default().to_string()).collect();
+        match labels.iter().position(|l| named([l.as_str()], want).is_some()) {
+            Some(i) if list.selected != Some(i as i64) => return Some(Act::Select { id: list.id, index: i as i64, why: "choosing what was asked for the character" }),
+            Some(_) => {}
+            None => log_warning!(LOG, "the creation screen offers no {want:?} (it offers {labels:?}): left as proposed"),
+        }
+    }
+    complete(w, tabs)
+}
+
+/// The one thing to do for the origin `want` to be the one chosen; None once it is (or the screen offers none such). The
+/// companions' tiles are portraits that may bear no name: those are gone through one after another until the tab says the
+/// one wanted is chosen.
+fn pick_origin(w: &Node, tabs: &Node, want: &str) -> Option<Act> {
+    let chosen = items(tabs).get(ORIGIN_TAB as usize).and_then(|t| text_of(t, "selection")).unwrap_or_default();
+    if named([chosen], want).is_some() {
+        return None;
+    }
+    if tabs.selected != Some(ORIGIN_TAB) {
+        return Some(Act::Select { id: tabs.id, index: ORIGIN_TAB, why: "opening the origins" });
+    }
+    let lists: Vec<&Node> = ORIGIN_LISTS.iter().filter_map(|name| w.named(name)).collect();
+    for list in &lists {
+        let at = items(list).iter().position(|i| text_of(i, "label").or_else(|| i.texts().first().copied()).is_some_and(|l| named([l], want).is_some()));
+        if let Some(at) = at.map(|at| at as i64).filter(|at| list.selected != Some(*at)) {
+            return Some(Act::Select { id: list.id, index: at, why: "choosing the origin asked for" });
+        }
+    }
+    let portraits = lists.first()?;
+    let next = portraits.selected.map_or(0, |s| s + 1);
+    if next < items(portraits).len() as i64 {
+        return Some(Act::Select { id: portraits.id, index: next, why: "looking for the origin asked for" });
+    }
+    log_warning!(LOG, "the creation screen shows no origin {want:?}: left as it is");
+    None
+}
+
+/// Fills a tab still pending with the game's own recommendation; None when none is.
+fn complete(w: &Node, tabs: &Node) -> Option<Act> {
+    let pending = items(tabs).iter().position(|t| t.walk().into_iter().any(|n| n.name == "cross"))? as i64;
+    if tabs.selected != Some(pending) {
+        return Some(Act::Select { id: tabs.id, index: pending, why: "opening a tab with choices pending" });
+    }
+    if pending == SUBCLASS_TAB.0 || pending == DEITY_TAB.0 {
+        let list = w.named(if pending == SUBCLASS_TAB.0 { SUBCLASS_TAB.1 } else { DEITY_TAB.1 })?;
+        return Some(Act::Select { id: list.id, index: 0, why: "choosing the first offered" });
+    }
+    let button = |names: &[&str]| w.walk().into_iter().find(|n| n.is_button() && names.contains(&n.name.as_str())).map(|n| n.id);
+    if pending == ABILITY_TAB {
+        return button(&["Recommend"]).map(|id| Act::Click { id, why: "taking the recommended ability scores" });
+    }
+    button(&TAKE_SPELL).map(|id| Act::Click { id, why: "taking up a spell offered" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::base::lenient;
+    use crate::bridge::ui::View;
+    use serde_json::{json, Value};
+
+    /// A screen of the creation widget with these children.
+    fn screen(children: Value) -> Screen {
+        let view: View =
+            lenient::model(&json!({"view": 1, "tree": {"id": 1, "type": "ls.UICanvas", "children": [{"id": 2, "type": "ls.UIWidget", "name": "CharacterCreation", "children": children}]}}));
+        Screen::new(vec![view])
+    }
+
+    /// A tab: what it shows as chosen, and whether it is pending.
+    fn tab(id: i64, chosen: &str, pending: bool) -> Value {
+        let mut parts = vec![json!({"id": id + 1, "type": "TextBlock", "name": "selection", "text": chosen})];
+        if pending {
+            parts.push(json!({"id": id + 2, "type": "Image", "name": "cross"}));
+        }
+        json!({"id": id, "type": "ListBoxItem", "children": parts})
+    }
+
+    /// The tabs' list with `selected` open, and the race, class and background chosen.
+    fn tabs(selected: i64, race: &str, class: &str, background: &str, pending: Option<usize>) -> Value {
+        let chosen = ["Custom", race, "High Elf", class, "", "", background, "", ""];
+        let items: Vec<Value> = chosen.iter().enumerate().map(|(i, c)| tab(100 + 10 * i as i64, c, pending == Some(i))).collect();
+        json!({"id": 50, "type": "ls.LSListBox", "name": "gameplayTabs", "selected": selected, "children": items})
+    }
+
+    /// A list of tiles by their labels.
+    fn list(name: &str, labels: &[&str]) -> Value {
+        let items: Vec<Value> =
+            labels.iter().enumerate().map(|(i, l)| json!({"id": 200 + i, "type": "ListBoxItem", "children": [{"id": 300 + i, "type": "TextBlock", "name": "label", "text": l}]})).collect();
+        json!({"id": 60, "type": "ls.LSListBox", "name": name, "children": items})
+    }
+
+    #[test]
+    fn names_are_checked_and_written_as_the_game_writes_them() {
+        let c = Character { race: Some("half elf".into()), subrace: Some("wood half-elf".into()), class: Some("PALADIN".into()), subclass: Some("oath of vengeance".into()), ..Character::default() };
+        let c = c.checked().expect("known");
+        assert_eq!((c.race.as_deref(), c.subrace.as_deref(), c.subclass.as_deref()), (Some("Half-Elf"), Some("Wood Half-Elf"), Some("Oath of Vengeance")));
+        assert!(Character { class: Some("Bard".into()), subclass: Some("Lore".into()), ..Character::default() }.checked().is_err(), "a bard's college comes at level 3");
+        assert!(Character { race: Some("Orc".into()), ..Character::default() }.checked().is_err());
+        assert!(Character { subrace: Some("Gold".into()), ..Character::default() }.checked().is_err(), "a subrace needs its race");
+    }
+
+    #[test]
+    fn an_origin_is_checked_and_found_among_portraits_without_names() {
+        let wyll = Character { origin: Some("wyll".into()), ..Character::default() }.checked().expect("known");
+        assert_eq!(wyll.origin.as_deref(), Some("Wyll"));
+        assert!(Character { origin: Some("Gale".into()), class: Some("Bard".into()), ..Character::default() }.checked().is_err(), "a companion's class is its own");
+        assert_eq!(Character { origin: Some("durge".into()), class: Some("Bard".into()), ..Character::default() }.checked().expect("free").origin.as_deref(), Some("The Dark Urge"));
+        let portraits = |selected: i64| json!({"id": 60, "type": "ls.LSListBox", "name": "presetOrigins", "selected": selected, "children": [{"id": 200, "type": "ListBoxItem"}, {"id": 201, "type": "ListBoxItem"}]});
+        let at = screen(json!([tabs(0, "Elf", "Barbarian", "Sage", None), portraits(0)]));
+        assert_eq!(step(&at, &wyll), Some(Act::Select { id: 60, index: 1, why: "looking for the origin asked for" }));
+        let none_left = screen(json!([tabs(0, "Elf", "Barbarian", "Sage", None), portraits(1)]));
+        assert_eq!(step(&none_left, &wyll), None);
+    }
+
+    #[test]
+    fn the_tabs_are_opened_and_what_was_asked_for_is_picked() {
+        let wanted = Character { race: Some("Drow".into()), class: Some("Bard".into()), ..Character::default() };
+        let first = screen(json!([tabs(0, "Elf", "Barbarian", "Sage", None)]));
+        assert_eq!(step(&first, &wanted), Some(Act::Select { id: 50, index: 1, why: "opening a tab of the character's creation" }));
+        let race = screen(json!([tabs(1, "Elf", "Barbarian", "Sage", None), list("raceListBox", &["Elf", "Tiefling", "Drow"])]));
+        assert_eq!(step(&race, &wanted), Some(Act::Select { id: 60, index: 2, why: "choosing what was asked for the character" }));
+        let class = screen(json!([tabs(3, "Drow", "Barbarian", "Sage", None), list("classList", &["Barbarian", "Bard"])]));
+        assert_eq!(step(&class, &wanted), Some(Act::Select { id: 60, index: 1, why: "choosing what was asked for the character" }));
+        let done = screen(json!([tabs(3, "Drow", "Bard", "Sage", None)]));
+        assert_eq!(step(&done, &wanted), None, "all as asked: the default flow proceeds");
+        let pending = screen(json!([tabs(7, "Drow", "Bard", "Sage", Some(7)), {"id": 70, "type": "ls.LSButton", "name": "Recommend", "enabled": true}]));
+        assert_eq!(step(&pending, &wanted), Some(Act::Click { id: 70, why: "taking the recommended ability scores" }));
+    }
+}

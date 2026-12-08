@@ -44,6 +44,32 @@ pub fn answers(screen: &Screen) -> Vec<Answer> {
 
 /// Answers that would send a companion away, or start a fight: never picked while another answer is offered.
 const NEVER: &[&str] = &[
+    // (Volo's eye operation: none of the words refused before are in its real answers, and it was let go ahead.)
+    "by any means necessary",
+    "let him carry on",
+    "clench your fists",
+    "hold your breath",
+    // (Told to the drow commander, where the grove lies: the goblins fall on it.)
+    "location of the grove",
+    "where the grove is",
+    "seen the place myself",
+    // (A sleeping draught from the goblins' priestess, the camp's whereabouts to a vampire's hunter, an amulet's madness.)
+    "drink the potion",
+    // (First answers that cost for good: a devil's contract, a monk's madness, a ritual that takes a companion's soul, a
+    // companion given up, memories traded to a mirror, a night with a devil's incubus, poison in a glass.)
+    "sign the contract",
+    "bear the madness",
+    "carve the symbols",
+    "begin the ritual",
+    "she's all yours",
+    "offer memories",
+    "give up memories",
+    "relinquish memories",
+    "my heart and soul",
+    "have my body",
+    "love a glass",
+    "how to find your camp",
+    "accept happiness",
     // (A companion's courtship that goes to blows: Lae'zel's night in camp asks for a duel, and the one who wins is no longer in the party.)
     "i'd rather fight. let's see who's worthy",
     "let's fight. i will show you that i'm worthy",
@@ -173,14 +199,42 @@ const CAMP_INVITES: &[&str] = &[
     "stay at our camp",
     "a place at our camp",
     "a place in our camp",
+    "stay in my camp",
+    "go to my camp",
+    "see you at camp",
 ];
+/// Scenes with a way of their own to win or avoid a fight, by a part of the dialog's name: what to say, and what
+/// never to say. (The gnoll flind turned on its own pack; the ogres cowed by the Absolute's brand; the githyanki
+/// patrol played along with; the lich queen knelt to; no companion given to the fish god.)
+const SCENES: [(&str, &[&str], &[&str]); 10] = [
+    ("PLA_ConflictedFlind", &["feast on the other gnolls", "devour the other gnolls", "counter her rage"], &[]),
+    ("GithChokepoint", &["play along"], &["the truth"]),
+    ("FOR_SchoolOgres", &["brand", "chosen disciples", "roar"], &[]),
+    // (Her audience alone: the githyanki companion's own night with Vlaakith is named for her too, and kneeling there
+    // loses her at the story's end.)
+    ("CRE_ChainOfCommand_Vlaakith", &["kneel"], &["shadowheart", "do it yourself", "[detect thoughts]"]),
+    ("KuoToaGod", &[], &["sacrifice"]),
+    // (A guard's warning off ground the party is going to: "I'll be on my way" sets the party back, and it walked straight
+    // in again, over and over. Talking its way through is tried.)
+    ("Warning_Trespassing", &["belong here"], &["on my way", "attack", "buy your way"]),
+    // (Her night with Vlaakith in camp: standing up to the queen keeps her.)
+    ("Laezel_VlaakithVisit", &["stand your ground", "vlaakith's lies", "reject her", "denounce her", "vlaakith's mind"], &["kneel", "commander of dragons"]),
+    ("CAMP_VoloOperation", &["leave.", "stop", "no, thank"], &["do it", "carry on", "go ahead", "any means"]),
+    // (The shadow child's game: "I've changed my mind. You're on your own." set his family on the party.)
+    ("OliverShadow", &["you want to play? fine", "all right. let's begin", "know who you really are"], &["changed my mind", "don't have time", "we're done", "i'm finished", "lunge"]),
+    // (The githyanki's ultimatum: the line that needs no roll; the one that rolls loses her when it fails.)
+    ("ProgressInAct2WithoutCreche", &["forget the cr"], &["is a priority", "leave if you have to", "slit your throat", "[intimidation]", "staying with me"]),
+];
+
 /// The marching army's arrest on the west road (`TWN_MarchingArmy_Arrest`): backing off sets the party down clear of it; any other
 /// answer jails it.
 const ARREST_TALK: &str = "MarchingArmy";
 /// The ways of backing off from it.
-const BACK_OFF: &[&str] = &["back off", "back away", "we'll go", "turn back", "we're leaving"];
+const BACK_OFF: &[&str] = &["back off", "back away", "we'll go", "turn back", "we're leaving", "head back"];
+/// What goes on into it.
+const PRESS_ON: &[&str] = &["press on", "continue forward"];
 /// News owed to somebody of the camp (a quest of theirs ends on it).
-const NEWS: &[&str] = &["your parents are dead", "parents are dead"];
+const NEWS: &[&str] = &["your parents are dead", "parents are dead", "passed on", "with the gods", "they're gone", "with kelemvor"];
 /// A promise of help, which takes a quest on (a "Leave." there turns it down for good).
 const PROMISES: &[&str] = &["you have my word", "i'll rescue", "i will rescue"];
 /// The ways out of a conversation that needs nothing from the bot, best first.
@@ -228,9 +282,80 @@ fn priced(text: &str) -> bool {
 const SAME_MENU: Duration = Duration::from_secs(60);
 /// How many times a wished-for answer is given to the same answers offered before it too is left.
 const WISHED_AGAIN: usize = 3;
+/// How long the answers are given to leave the screen after one is picked before the click is taken to have gone unheard.
+const TAKES: Duration = Duration::from_secs(3);
+/// How long the answers may be out of the bot's sight and still be the same showing of them.
+const AWAY: Duration = Duration::from_secs(5);
+/// How many times an unheard click is given again before another answer is tried.
+const CLICKS_AGAIN: u32 = 2;
 
-/// The answers offered last (their texts), which of them were picked each time they came up, and when last.
-pub type Menu = (Vec<String>, Vec<usize>, Instant);
+/// The answers offered last, which of them were picked each time they came up, and whether they have left the screen
+/// since.
+#[derive(Debug, Clone)]
+pub struct Menu {
+    /// what the answers said
+    texts: Vec<String>,
+    /// those picked, one for each time they came up
+    picked: Vec<usize>,
+    /// when an answer was last clicked
+    at: Instant,
+    /// when the answers were last seen on show
+    seen: Instant,
+    /// whether they have left the screen since that click
+    gone: bool,
+    /// how many times the last click went unheard
+    unheard: u32,
+}
+
+impl Menu {
+    /// Notes that the answers are off the screen: shown again, they have come back.
+    fn left(&mut self) {
+        self.gone = true;
+    }
+}
+
+/// What is to be done about the answers on show, given those remembered.
+#[derive(Debug, PartialEq)]
+enum Showing {
+    /// an answer was just picked and the answers are still leaving the screen (the list is drawn anew meanwhile, its
+    /// buttons with it: taken for the same answers come back, every other one of them was clicked in turn)
+    Leaving,
+    /// the click went unheard: given again
+    Unheard(usize),
+    /// to be answered, with the picks made the times they came up before
+    Fresh(Vec<usize>),
+}
+
+/// What is to be done about the answers `texts` on show at `now`, `menu` being those answered last.
+fn showing(menu: Option<&Menu>, texts: &[String], now: Instant) -> Showing {
+    let Some(m) = menu.filter(|m| m.texts == texts && now.duration_since(m.at) < SAME_MENU) else { return Showing::Fresh(Vec::new()) };
+    if m.gone || now.duration_since(m.seen) >= AWAY {
+        return Showing::Fresh(m.picked.clone());
+    }
+    if now.duration_since(m.at) < TAKES {
+        return Showing::Leaving;
+    }
+    match m.picked.last() {
+        Some(&i) if m.unheard < CLICKS_AGAIN => Showing::Unheard(i),
+        _ => Showing::Fresh(m.picked.clone()),
+    }
+}
+
+/// Answers that give the party over to whoever holds it up.
+const SURRENDERS: &[&str] = &["to prison", "return to your cell", "give in", "acquiesce", "surrender"];
+
+/// Whether a talk has gone wrong beyond mending: every answer left gives the party over to guards, buys them off or
+/// strikes at them, and no objective wishes for any of them.
+fn dead_end(offered: &[Answer], prefer: &[&str]) -> bool {
+    let lower: Vec<String> = offered.iter().map(|a| a.text.to_lowercase()).collect();
+    let surrender = |t: &String| SURRENDERS.iter().any(|w| t.contains(w));
+    lower.iter().any(surrender) && lower.iter().all(|t| surrender(t) || blow(t) || priced(t) || t.contains("attack]")) && !prefer.iter().any(|p| lower.iter().any(|t| t.contains(&p.to_lowercase())))
+}
+
+/// Whether an answer is a blow and nothing else, "Attack." or "Attack the drider.".
+fn blow(text: &str) -> bool {
+    text.split_once(". ").map_or(text, |(_, said)| said).starts_with("attack")
+}
 
 /// The answer to give where the same answers have come up again and again: a conversation that comes back to where it
 /// was after an answer would be given that answer for ever. A way out where one is offered, else the first not yet
@@ -256,9 +381,8 @@ pub fn choose(offered: &[Answer], prefer: &[&str], avoid: &[&str]) -> Option<usi
             return Some(i);
         }
     }
-    // (An answer that is a blow and nothing else, "Attack." or "Attack the drider.", is one no objective picks
-    // without wishing for it: left to itself the bot once struck at Withers in its own camp.)
-    let blow = |t: &String| t.split_once(". ").map_or(t.as_str(), |(_, said)| said).starts_with("attack");
+    // (An answer that is a blow and nothing else is one no objective picks without wishing for it: left to itself the
+    // bot once struck at Withers in its own camp.)
     // (An answer that costs gold, "Perhaps some gold would make up for it? (790)": the camp's supplies are bought with that
     // gold, and a bribe at Moonrise's gate once took all the party had.)
     let avoided = |t: &String| never(t) || blow(t) || priced(t) || avoid.iter().any(|a| t.contains(&a.to_lowercase())) || t.ends_with("(end conversation)");
@@ -277,6 +401,9 @@ pub fn choose(offered: &[Answer], prefer: &[&str], avoid: &[&str]) -> Option<usi
 /// None when no roll is shown.
 pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, BridgeError> {
     let Some(w) = screen.widget("ActiveRoll") else { return Ok(None) };
+    if let Some(menu) = player.story.menu.as_mut() {
+        menu.left();
+    }
     if let Some(b) = w.walk().into_iter().find(|n| n.is_button() && n.texts().contains(&"Continue")) {
         let id = b.id;
         log_info!(LOG, "the roll is done: continuing");
@@ -391,6 +518,9 @@ const SKIP_EVERY: Duration = Duration::from_millis(600);
 pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     let offered = answers(screen);
     if offered.is_empty() {
+        if let Some(menu) = player.story.menu.as_mut() {
+            menu.left();
+        }
         let line = screen.widget("Dialogue").and_then(|w| w.named("TextBodyContainer")).and_then(|n| n.first_text()).unwrap_or_default().to_string();
         let (kept, lasted) = shown(player.story.line.take(), line, Instant::now());
         if lasted >= STUCK_LINE && !player.reload {
@@ -426,40 +556,88 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     }
     let chatting = player.state.dialogs.values().any(|d| idle_chat(d));
     super::story::recall(player)?;
-    let (mut prefer, avoid) = player.story.dialog_wishes(&player.state);
+    let (mut prefer, mut avoid) = player.story.dialog_wishes(&player.state);
+    for (_, wished, never) in SCENES.iter().filter(|(mark, _, _)| player.state.dialogs.values().any(|d| d.contains(mark))) {
+        prefer.splice(0..0, wished.iter().copied());
+        avoid.extend_from_slice(never);
+    }
     if player.state.dialogs.values().any(|d| d.contains(ARREST_TALK)) {
         prefer.splice(0..0, BACK_OFF.iter().copied());
+        avoid.extend_from_slice(PRESS_ON);
     }
     prefer.extend(KINDNESS);
     prefer.extend(BLOOD);
     prefer.extend(PROMISES);
     prefer.extend(CAMP_INVITES);
     prefer.extend(NEWS);
+    let texts: Vec<String> = offered.iter().map(|a| a.text.clone()).collect();
+    let now = Instant::now();
+    let picked = match showing(player.story.menu.as_ref(), &texts, now) {
+        Showing::Leaving => {
+            if let Some(menu) = player.story.menu.as_mut() {
+                menu.seen = now;
+            }
+            return Ok(Step::Waited("the answer is being taken".into()));
+        }
+        Showing::Unheard(i) => {
+            if let (Some(menu), Some(answer)) = (player.story.menu.as_mut(), offered.get(i)) {
+                menu.at = now;
+                menu.seen = now;
+                menu.unheard += 1;
+                log_info!(LOG, "the answer {:?} was not taken: clicked again", answer.text);
+                player.bridge.ui_act(&json!({ "click": { "id": answer.id } }))?;
+                return Ok(Step::Acted(format!("answered {:?} again", answer.text)));
+            }
+            Vec::new()
+        }
+        Showing::Fresh(picked) => picked,
+    };
+    if let Some(step) = talk_gone_wrong(player, &offered, &prefer)? {
+        return Ok(step);
+    }
     // A conversation the walkthrough wants nothing from (an idle chat, a stranger's door on the way) is left when it
     // can be: the first answer may open a door on a fight the party is not ready for.
     // An answer the walkthrough wishes for comes first, even in an idle chat (a companion left in camp asked along).
     let wished = choose(&offered, &prefer, &avoid).filter(|&i| prefer.iter().any(|p| offered[i].text.to_lowercase().contains(&p.to_lowercase())));
-    let pick = wished.or_else(|| if chatting || !player.story.in_talks() { way_out(&offered) } else { None });
+    // (Held up by guards a second time, the bribe is paid.)
+    let bribe = dead_end(&offered, &prefer).then(|| offered.iter().position(|a| priced(&a.text))).flatten();
+    let pick = wished.or(bribe).or_else(|| if chatting || !player.story.in_talks() { way_out(&offered) } else { None });
     let Some(mut i) = pick.or_else(|| choose(&offered, &prefer, &avoid)) else { return Ok(Step::Waited("no answer to pick".into())) };
-    if player.story.last_answer.as_ref().is_some_and(|(id, t)| *id == offered[i].id && t.elapsed() < Duration::from_secs(2)) {
-        return Ok(Step::Waited("the answer is being taken".into()));
-    }
-    let texts: Vec<String> = offered.iter().map(|a| a.text.clone()).collect();
-    let mut picked = player.story.menu.take().filter(|(menu, _, at)| *menu == texts && at.elapsed() < SAME_MENU).map_or_else(Vec::new, |(_, picked, _)| picked);
+    let mut picked = picked;
     if let Some(other) = not_again(&offered, &picked, i, wished == Some(i)) {
         i = other;
     }
     picked.push(i);
-    player.story.menu = Some((texts, picked, Instant::now()));
+    player.story.menu = Some(Menu { texts, picked, at: now, seen: now, gone: false, unheard: 0 });
     let pick = &offered[i];
     log_info!(LOG, "answering: {:?} (of {:?})", pick.text, offered.iter().map(|a| a.text.as_str()).collect::<Vec<_>>());
     if way_out(&offered) == Some(i) {
         turned_away(player)?;
     }
-    player.story.last_answer = Some((pick.id, Instant::now()));
     player.bridge.ui_act(&json!({ "click": { "id": pick.id } }))?;
     log_debug!(LOG, "clicked answer {}", pick.id);
     Ok(Step::Acted(format!("answered {:?}", pick.text)))
+}
+
+/// A talk gone wrong beyond mending (see [`dead_end`]) is taken back the first time, as a player loads the save before
+/// it: the one met is not asked to talk again and the spot is kept clear of. The step, or None when the talk goes on.
+fn talk_gone_wrong(player: &mut Player, offered: &[Answer], prefer: &[&str]) -> Result<Option<Step>, BridgeError> {
+    if !dead_end(offered, prefer) || player.reload {
+        return Ok(None);
+    }
+    let talk = player.state.dialogs.values().rev().find(|d| !idle_chat(d)).cloned().unwrap_or_default();
+    if !player.story.dead_ends.insert(talk.clone()) {
+        return Ok(None);
+    }
+    log_info!(LOG, "{talk}: nothing left but {:?}: taken back, the last save is loaded", offered.iter().map(|a| a.text.as_str()).collect::<Vec<_>>());
+    player.story.talkers.never_again();
+    if let Some(host) = player.story.host().map(str::to_string) {
+        if let Some(at) = player.bridge.position(&host)? {
+            player.story.turned.push((at, Instant::now()));
+        }
+    }
+    player.reload = true;
+    Ok(Some(Step::Acted("a talk gone wrong is taken back".into())))
 }
 
 #[cfg(test)]
@@ -523,6 +701,23 @@ mod tests {
     }
 
     #[test]
+    fn minthara_s_mind_is_saved_and_they_are_sent_to_the_camp() {
+        let step = |at: usize| {
+            let name = crate::play::story::walkthrough::MOONRISE_VISIT[at];
+            crate::play::story::walkthrough::MAIN_LINE.iter().find(|o| o.name == name).expect("the objective")
+        };
+        let torturer = step(3);
+        let chair = offered(&["1. Erase her. Leave nothing behind.", "2. Let me handle this prisoner myself.", "3. Leave."]);
+        assert_eq!(choose(&chair, torturer.prefer, torturer.avoid), Some(1));
+        let out = step(4);
+        let parting = offered(&["1. You're on your own from here.", "2. Go to my camp. You'll be safe there."]);
+        assert_eq!(choose(&parting, out.prefer, out.avoid), Some(1));
+        let order: Vec<usize> = (0..5).map(|at| crate::play::story::walkthrough::MAIN_LINE.iter().position(|o| o.name == step(at).name).expect("listed")).collect();
+        let pool = crate::play::story::walkthrough::MAIN_LINE.iter().position(|o| o.name == "go down into the Gauntlet of Shar").expect("listed");
+        assert!(order.windows(2).all(|w| w[0] < w[1]) && order[4] < pool, "in order, and before the way to the Nightsong");
+    }
+
+    #[test]
     fn a_companions_courtship_that_goes_to_a_duel_is_refused() {
         let night = offered(&["1. I'd rather fight. Let's see who's worthy of whom.", "2. I'm not interested. Go."]);
         assert_eq!(choose(&night, &[], &[]), Some(1), "no duel with a companion: she turns on the party and is lost");
@@ -545,6 +740,32 @@ mod tests {
         assert_eq!(not_again(&smith, &[1, 1, 1], 1, true), Some(2), "but not for ever");
         let stuck = offered(&["1. Tell me more.", "2. Tell me about the others."]);
         assert_eq!(not_again(&stuck, &[0], 0, false), Some(1), "no way out: the next not yet picked");
+    }
+
+    #[test]
+    fn answers_still_on_their_way_off_the_screen_are_not_answered_again() {
+        let texts: Vec<String> = vec!["1. A".into(), "2. B".into()];
+        let start = Instant::now();
+        let at = |secs: u64| start + Duration::from_secs(secs);
+        let mut menu = Menu { texts: texts.clone(), picked: vec![1], at: at(0), seen: at(0), gone: false, unheard: 0 };
+        assert_eq!(showing(Some(&menu), &texts, at(1)), Showing::Leaving, "the click is being taken");
+        assert_eq!(showing(Some(&menu), &["3. C".to_string()], at(1)), Showing::Fresh(Vec::new()), "other answers");
+        menu.seen = at(3);
+        assert_eq!(showing(Some(&menu), &texts, at(4)), Showing::Unheard(1), "still there: the same is clicked again");
+        menu.unheard = CLICKS_AGAIN;
+        assert_eq!(showing(Some(&menu), &texts, at(4)), Showing::Fresh(vec![1]), "but not for ever");
+        menu.left();
+        assert_eq!(showing(Some(&menu), &texts, at(1)), Showing::Fresh(vec![1]), "gone and back: they have come round again");
+        assert_eq!(showing(Some(&menu), &texts, at(100)), Showing::Fresh(Vec::new()), "long ago");
+    }
+
+    #[test]
+    fn a_talk_with_nothing_left_but_jail_or_blows_is_a_dead_end() {
+        assert!(dead_end(&offered(&["1. Acquiesce and follow to prison.", "2. Attack."]), &[]));
+        assert!(dead_end(&offered(&["1. Acquiesce and follow to prison.", "2. Offer a bribe. (490)", "3. Attack."]), &[]));
+        assert!(!dead_end(&offered(&["1. Acquiesce and follow to prison.", "2. Try to talk your way out of it.", "3. Attack."]), &[]), "talking is left");
+        assert!(!dead_end(&offered(&["1. Attack.", "2. Leave."]), &[]));
+        assert!(!dead_end(&offered(&["1. Surrender.", "2. Attack."]), &["attack"]), "a blow the story wishes for");
     }
 
     #[test]

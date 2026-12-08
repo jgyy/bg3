@@ -39,6 +39,8 @@ const IN_PASSING: f64 = 4.0;
 const ROUND: (f64, f64) = (1.3, 5.0);
 /// How long a walk up to somebody may take before they are left for later.
 const WALK_TIME: Duration = Duration::from_secs(25);
+/// How far from where they stood when set off to somebody may walk before they are not followed any further, in metres.
+const WANDERED: f64 = 7.0;
 /// How long after speaking to somebody (or failing to) they are left be.
 const AGAIN: Duration = Duration::from_secs(20 * 60);
 /// How long after a talk in camp somebody who still shows the "!" is heard again (they have another thing to say), and how
@@ -86,6 +88,8 @@ pub struct Talkers {
     looked: Option<Instant>,
     /// who is walked up to, and since when
     going: Option<(String, Instant)>,
+    /// where the one walked up to stood when the walk to them began
+    stood: Option<Pos>,
     /// whether the host has got to the one walked up to
     arrived: bool,
     /// who was spoken to (or could not be got to), and when
@@ -162,6 +166,7 @@ impl Talkers {
     /// Sets off towards `who`.
     fn go(&mut self, who: &str) {
         self.going = Some((who.to_string(), Instant::now()));
+        self.stood = None;
         self.arrived = false;
     }
 
@@ -282,7 +287,7 @@ pub fn ready_for_animal(player: &mut Player, members: &[String]) -> Result<Ready
 }
 
 /// What the names of the hag and her kind hold: nobody speaks to them (see `fair`).
-const HAGS: &str = "S_HAG_Hag";
+const HAGS: [&str; 2] = ["S_HAG_Hag_", "S_HAG_HagAmbush_Hag"];
 /// How far from somebody the map's way may end for them to be got to (a perch, a ledge: the talk reaches a few metres).
 const REACHED: f64 = 6.0;
 
@@ -320,11 +325,18 @@ const ASLEEP: [&str; 2] = ["SLEEP", "SLEEPING"];
 /// Whether the one who wants to talk may be spoken to: alive, not hostile, not spoken to in the last `again`.
 fn fair(player: &Player, host: &str, who: &str, again: Duration) -> Result<bool, BridgeError> {
     // (Not the hag: her price for a favour is an eye, and the Hag-eyed debuff that stays for good.)
-    if who.contains(HAGS) {
+    // (Her own shapes alone: the woman she holds and that woman's brothers are named alike, and have quests to give.)
+    if HAGS.iter().any(|hag| who.contains(hag)) {
         return Ok(false);
     }
     if same(who, host) || player.story.talkers.stuck.contains(guid(who)) || player.story.talkers.spoken.get(guid(who)).is_some_and(|t| t.elapsed() < again) {
         return Ok(false);
+    }
+    // (Nobody where the party keeps out of: the goblins' inner guards, before the story goes among them.)
+    if let (Some(level), Some(at)) = (player.state.level.clone(), player.bridge.position(who)?) {
+        if story::explore::off_limits(player, &level, at) {
+            return Ok(false);
+        }
     }
     // (Let sleepers lie.)
     for status in ASLEEP {
@@ -353,6 +365,15 @@ fn approach(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     }
     // (Once there the host is not walked up again: an animal's speaker may still have a few steps to take.)
     if !player.story.talkers.arrived {
+        // (One that walks about is not followed round: a chicken was chased to and fro for half a minute.)
+        if let Some(at) = player.bridge.position(&who)? {
+            let stood = *player.story.talkers.stood.get_or_insert(at);
+            if flat_distance(stood, at) > WANDERED {
+                log_info!(LOG, "{who} walks off: not followed");
+                player.story.talkers.give_up_on(&who);
+                return Ok(None);
+            }
+        }
         if !story::travel::walk_up(player, host, &who, story::TALK_NEAR, story::TALK_RANGE, PURPOSE)? {
             if story::travel::walk_up_stalled(player, host, &who) {
                 // (No way leads there: the host stood for the whole of WALK_TIME for a small spider across a ditch, and the

@@ -27,10 +27,17 @@ static LOG: Logger = Logger::new("bg3bot.budget");
 /// The files of the game's data that describe spells.
 const SPELL_FILES: [&str; 9] =
     ["Spell_Target.txt", "Spell_Shout.txt", "Spell_Projectile.txt", "Spell_Zone.txt", "Spell_Rush.txt", "Spell_Throw.txt", "Spell_Teleportation.txt", "Spell_Wall.txt", "Spell_ProjectileStrike.txt"];
-/// Costs the turn itself counts, or the engine does (the metres walked, the reactions it takes by itself).
-const NOT_KEPT: [&str; 4] = ["ActionPoint", "BonusActionPoint", "Movement", "ReactionActionPoint"];
+/// Costs the turn itself counts, or the engine does (the metres walked, the reactions it takes by itself), and what
+/// comes back every turn.
+const NOT_KEPT: [&str; 6] = ["ActionPoint", "BonusActionPoint", "Movement", "ReactionActionPoint", "SneakAttack_Charge", "SwarmCharge"];
 /// The resources a short rest brings back (the others come back with a long rest).
-const SHORT_REST: [&str; 6] = ["ChannelDivinity", "SuperiorityDie", "KiPoint", "WarlockSpellSlot", "ChannelOath", "WildShape"];
+const SHORT_REST: [&str; 8] = ["ChannelDivinity", "SuperiorityDie", "KiPoint", "ChannelOath", "WildShape", "ArcaneShot", "TidesOfChaos", "WeaponActionPoint"];
+/// The slots of the spells a character learnt by a lesson or from its level: most casters'.
+const SLOTS: &str = "SpellSlot";
+/// A warlock's own slots: few, all of its highest level, and back with a short rest.
+const PACT_SLOTS: &str = "WarlockSpellSlot";
+/// The highest level a warlock's slots come in.
+const TOP_PACT_SLOT: i64 = 5;
 /// What a spell that may be used once a short rest is written down under, before its name.
 const ONCE_SHORT: &str = "short:";
 /// What a spell that may be used once a long rest is written down under, before its name.
@@ -61,12 +68,16 @@ pub struct Cost {
     pub bonus: bool,
     /// the level of the spell slot it takes, if any
     pub slot: Option<i64>,
+    /// whether that slot is a warlock's own
+    pub pact: bool,
     /// what else it takes (a rage, a channel divinity), by the game's names
     pub other: Vec<String>,
     /// how often it may be used
     pub cooldown: Cooldown,
     /// how far it reaches, in metres, when the data says so in metres
     pub range: Option<f64>,
+    /// whether it lasts only while its caster keeps its mind on it (another such ends it)
+    pub concentration: bool,
 }
 
 impl Cost {
@@ -81,7 +92,9 @@ impl Cost {
             return Cost::action();
         }
         let mut cost = Cost::default();
-        for part in stats.field(spell, "UseCosts").unwrap_or("").split(';') {
+        // (What is paid on a hit (a smite, a manoeuvre, a stunning strike) is written apart, and is paid all the same.)
+        let on_hit = stats.field(spell, "HitCosts").unwrap_or("");
+        for part in stats.field(spell, "UseCosts").unwrap_or("").split(';').chain(on_hit.split(';')) {
             let mut words = part.trim().split(':').map(str::trim);
             match words.next() {
                 Some("ActionPoint") => cost.action = true,
@@ -100,13 +113,15 @@ impl Cost {
             _ => Cooldown::None,
         };
         cost.range = stats.field(spell, "TargetRadius").and_then(|r| r.parse().ok());
+        cost.concentration = stats.field(spell, "SpellFlags").is_some_and(|flags| flags.split(';').any(|f| f.trim() == "IsConcentration"));
         cost
     }
 
     /// What it is written down under in the ledger: its slot, what else it takes, and its own name when it may be
     /// used once a rest.
     fn keys(&self, spell: &str) -> Vec<String> {
-        let mut keys: Vec<String> = self.slot.map(|level| format!("SpellSlot{level}")).into_iter().chain(self.other.iter().cloned()).collect();
+        let of = if self.pact { PACT_SLOTS } else { SLOTS };
+        let mut keys: Vec<String> = self.slot.map(|level| format!("{of}{level}")).into_iter().chain(self.other.iter().cloned()).collect();
         match self.cooldown {
             Cooldown::ShortRest => keys.push(format!("{ONCE_SHORT}{spell}")),
             Cooldown::LongRest => keys.push(format!("{ONCE_LONG}{spell}")),
@@ -172,7 +187,7 @@ impl Ledger {
     /// A short rest: what it brings back is no longer spent.
     pub fn short_rest(&mut self) {
         for spent in self.spent.values_mut() {
-            spent.retain(|key, _| !key.starts_with(ONCE_SHORT) && !SHORT_REST.contains(&key.as_str()));
+            spent.retain(|key, _| !key.starts_with(ONCE_SHORT) && !key.starts_with(PACT_SLOTS) && !SHORT_REST.contains(&key.as_str()));
         }
     }
 
@@ -204,19 +219,27 @@ pub fn payable(player: &Player, who: &str, spell: &str, cost: &Cost, keep: f64) 
     if let Some(level) = cost.slot {
         let mut from = None;
         for slot in level..=TOP_SLOT {
-            let has = player.bridge.resource(who, "SpellSlot", slot)?.unwrap_or(0.0);
+            let has = player.bridge.resource(who, SLOTS, slot)?.unwrap_or(0.0);
             if has <= 0.0 && slot > level {
                 break;
             }
-            if has - f64::from(ledger.spent(who, &format!("SpellSlot{slot}"))) >= 1.0 + if slot == level { keep } else { 0.0 } {
-                from = Some(slot);
+            if has - f64::from(ledger.spent(who, &format!("{SLOTS}{slot}"))) >= 1.0 + if slot == level { keep } else { 0.0 } {
+                from = Some((slot, false));
                 break;
             }
         }
+        // (A warlock has none of those: its own, all of one level.)
         if from.is_none() {
-            return Ok(None);
+            for slot in level..=TOP_PACT_SLOT {
+                let has = player.bridge.resource(who, PACT_SLOTS, slot)?.unwrap_or(0.0);
+                if has - f64::from(ledger.spent(who, &format!("{PACT_SLOTS}{slot}"))) >= 1.0 {
+                    from = Some((slot, true));
+                    break;
+                }
+            }
         }
-        cost.slot = from;
+        let Some((slot, pact)) = from else { return Ok(None) };
+        (cost.slot, cost.pact) = (Some(slot), pact);
     }
     for name in &cost.other {
         let has = player.bridge.resource(who, name, 0)?.unwrap_or(0.0);
@@ -334,5 +357,24 @@ data "UseCosts" "ActionPoint:1	"
         assert_eq!(text, r#"{"spent":{"ad9af97d-75da-406a-ae13-7071c563f604":{"SpellSlot2":1}}}"#);
         assert_eq!(serde_json::from_str::<Ledger>(&text).unwrap(), ledger);
         assert_eq!(serde_json::from_str::<Ledger>("{}").unwrap(), Ledger::default());
+    }
+
+    #[test]
+    fn a_warlock_s_own_slots_are_counted_apart_and_come_back_with_a_short_rest() {
+        let (warlock, wizard) = ("c774d764-4a17-48dc-b470-32ace9ce447d", "ad9af97d-75da-406a-ae13-7071c563f604");
+        let mut ledger = Ledger::default();
+        ledger.charge(warlock, &Cost { slot: Some(2), pact: true, ..Cost::default() }, "Target_Hex");
+        ledger.charge(wizard, &Cost { slot: Some(2), ..Cost::default() }, "Projectile_ScorchingRay");
+        assert_eq!((ledger.spent(warlock, "WarlockSpellSlot2"), ledger.spent(warlock, "SpellSlot2")), (1, 0));
+        ledger.short_rest();
+        assert_eq!((ledger.spent(warlock, "WarlockSpellSlot2"), ledger.spent(wizard, "SpellSlot2")), (0, 1));
+    }
+
+    #[test]
+    fn what_must_be_kept_in_mind_is_read_from_the_spell_s_flags() {
+        let mut stats = Stats::default();
+        stats.parse("new entry \"Target_Bless\"\ndata \"UseCosts\" \"ActionPoint:1\"\ndata \"SpellFlags\" \"HasVerbalComponent;IsConcentration\"\n");
+        assert!(Cost::read(&stats, "Target_Bless").concentration);
+        assert!(!Cost::read(&stats, "Target_MainHandAttack").concentration);
     }
 }

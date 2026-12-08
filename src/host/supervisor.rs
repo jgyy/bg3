@@ -24,6 +24,7 @@ use super::settings;
 use crate::base::{sleep, stopped, Interrupted};
 use crate::bridge::{Bridge, BridgeError};
 use crate::logging::Logger;
+use crate::play::menus::creation::Character;
 use crate::play::{Player, Step};
 use crate::{log_debug, log_error, log_info, log_warning};
 
@@ -115,9 +116,21 @@ fn new_game_file(state_dir: &std::path::Path) -> PathBuf {
 }
 
 /// Asks the bot that runs next in `state_dir` for a new playthrough.
-pub fn ask_new_game(state_dir: &std::path::Path) -> std::io::Result<()> {
+pub(crate) fn ask_new_game(state_dir: &std::path::Path, character: &Character) -> std::io::Result<()> {
     std::fs::create_dir_all(state_dir)?;
+    // (Kept until another new game is asked for: it is read on the creation screen alone.)
+    std::fs::write(character_file(state_dir), serde_json::to_string(character).map_err(std::io::Error::other)?)?;
     std::fs::write(new_game_file(state_dir), "a new playthrough was asked for: the bot removes this file once it has started\n")
+}
+
+/// The file that keeps the character asked for the next playthrough in `state_dir`.
+fn character_file(state_dir: &std::path::Path) -> PathBuf {
+    state_dir.join("character.json")
+}
+
+/// The character asked for in `state_dir` (the default where none was).
+fn asked_character(state_dir: &std::path::Path) -> Character {
+    std::fs::read_to_string(character_file(state_dir)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
 /// Takes back a wish for a new playthrough in `state_dir`.
@@ -183,6 +196,7 @@ impl Supervisor {
         let bridge = Bridge::new(opts.launcher.port);
         let mut player = Player::new(bridge, Some(opts.launcher.state_dir.clone()));
         player.new_game = opts.new_game;
+        player.character = asked_character(&opts.launcher.state_dir);
         player.speed = opts.launcher.speed;
         // The game's own files give the maps the walking goes by.
         player.travel.chart.maps.game_dir = Some(opts.launcher.game_dir.clone());

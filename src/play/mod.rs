@@ -27,6 +27,7 @@ use crate::bridge::{Bridge, BridgeError};
 use crate::logging::Logger;
 use crate::{log_debug, log_info, log_warning};
 
+use combat::defeat::FALL_COUNTED;
 use menus::Act;
 use state::GameState;
 
@@ -144,6 +145,8 @@ pub struct Player {
     no_fight_since: Option<Instant>,
     /// whether a new playthrough is wanted: the game is left for the main menu, and New Game started there
     pub new_game: bool,
+    /// the character asked for the next playthrough's creation
+    pub(crate) character: menus::creation::Character,
     /// how many times faster than normal the game runs now
     pub speed: f64,
     /// when the game's speed last changed (a run at the quicker clock read at the slower one looks like a leap)
@@ -245,6 +248,7 @@ impl Player {
             reload: false,
             no_fight_since: None,
             new_game: false,
+            character: menus::creation::Character::default(),
             speed: 1.0,
             speed_changed: None,
             cutscene: false,
@@ -632,30 +636,11 @@ impl Player {
         if let Some(step) = chores::step(self, &screen)? {
             return Ok(step);
         }
-        if menus::game_over(&screen) && self.last_fall.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
-            self.falls += 1;
-            self.last_fall = Some(Instant::now());
-            self.story.hunt.fell();
-            // (Where it fell is kept clear of until it is stronger: noted as the fight began, since the story is not
-            // to be asked once it is over.)
-            if let Some((at, level)) = self.fight_began.take() {
-                self.story.hunt.fell_at(at, level);
-            }
-            // Whoever the party fought is too strong for it: kept clear of from now on.
-            for foe in std::mem::take(&mut self.combat.foes) {
-                self.story.hunt.too_strong.insert(foe);
-            }
-            log_info!(LOG, "the party fell ({} times since the story last moved on)", self.falls);
-            if std::mem::take(&mut self.loaded_into_fight) {
-                // The save just loaded opened in the middle of this fight, and the fight was lost from it: no place
-                // to go on from. The one before it next.
-                self.bad_saves += 1;
-                log_info!(LOG, "the save loaded held a fight already lost: an older one next ({} skipped)", self.bad_saves);
-            } else if self.falls > SAME_SAVE_FALLS {
-                // Fallen again and again from the newest save: an older one, each time one further back.
-                self.bad_saves = (self.falls - SAME_SAVE_FALLS).min(MAX_FALLS);
-                log_info!(LOG, "fallen {} times from the newest save: an older one next ({} skipped)", self.falls, self.bad_saves);
-            }
+        if menus::game_over(&screen) && self.last_fall.is_none_or(|t| t.elapsed() > FALL_COUNTED) {
+            self.note_fall();
+        }
+        if let Some(step) = self.give_up_a_lost_fight()? {
+            return Ok(step);
         }
         if self.new_game && (screen.has_widget("DMSettings") || screen.has_widget("CharacterCreation")) {
             log_info!(LOG, "a new playthrough is starting");
@@ -706,6 +691,11 @@ impl Player {
         }
         if let Some(step) = story::levels::step(self, &screen)? {
             return Ok(step);
+        }
+        // (Another character than the game's default was asked for: picked on the creation screen first.)
+        if let Some(act) = Some(&self.character).filter(|c| !c.is_default()).and_then(|c| menus::creation::step(&screen, c)) {
+            self.no_hud_since = None;
+            return self.perform(act);
         }
         if let Some(act) = menus::decide(&screen, &context) {
             // (A pop-up to answer or close is on show first: the party's fall, the game's own business, is not.)
@@ -913,26 +903,6 @@ impl Player {
         Ok(Step::Waited(format!("loading or a cutscene ({})", screen.widgets().join(", "))))
     }
 
-    /// Loads the last quicksave by its key, where the newest save is the one wanted: the game then loads at once,
-    /// where its Load screen first reads every save there is (some eight seconds with thirty of them). The step, or
-    /// None when the key is no way now (an older save is wanted, or the key was pressed and nothing came of it: the
-    /// menus load the save).
-    fn quickload(&mut self) -> Result<Option<Step>, BridgeError> {
-        if self.bad_saves > 0 {
-            return Ok(None);
-        }
-        match self.quickload {
-            Some(pressed) if pressed.elapsed() < QUICKLOAD_TIME => Ok(Some(Step::Waited("the last quicksave is asked for".into()))),
-            Some(pressed) if pressed.elapsed() < QUICKLOAD_AGAIN => Ok(None),
-            _ => {
-                self.quickload = Some(Instant::now());
-                // (The game asks whether to load: the bot is the one asking.)
-                self.asked = Some(Instant::now());
-                self.perform(Act::Key { key: "f8", why: "loading the last quicksave" }).map(Some)
-            }
-        }
-    }
-
     /// Carries out a screen's act (the same one is not repeated at once: the screen may be changing).
     pub fn perform(&mut self, act: Act) -> Result<Step, BridgeError> {
         if !matches!(act, Act::Wait { .. }) {
@@ -954,6 +924,11 @@ impl Player {
             Act::Select { id, index, why } => {
                 log_info!(LOG, "{why}");
                 self.bridge.ui_act(&json!({ "select": { "id": id, "index": index } }))?;
+                Ok(Step::Acted(why.into()))
+            }
+            Act::Type { id, text, why } => {
+                log_info!(LOG, "{why}: {text}");
+                self.bridge.ui_act(&json!({ "set_text": { "id": id, "text": text } }))?;
                 Ok(Step::Acted(why.into()))
             }
             Act::Key { key, why } => {

@@ -40,7 +40,7 @@ const CHUNK: usize = 400;
 /// How many rolls a trap is given before it is left (and kept off).
 const TRIES: u32 = 4;
 /// How long a roll asked for is waited on.
-const ANSWER: Duration = Duration::from_secs(3);
+const ANSWER: Duration = Duration::from_secs(20);
 /// How long the walk up to one may take before it is left.
 const WALK_TIME: Duration = Duration::from_secs(30);
 
@@ -186,7 +186,8 @@ pub(super) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
         let class = difficulty(player.state.level.as_deref());
         log_info!(LOG, "{host} sets about disarming {trap} ({d:.1} m off)");
         player.story.loot.traps.asked = Some((trap.clone(), player.state.cursor, Instant::now()));
-        player.bridge.call("RequestPassiveRoll", &[json!(host), json!(trap), json!("SkillCheck"), json!("SleightOfHand"), json!(class), json!(0), json!(ROLL)])?;
+        // (In the dice's window on the screen, as a player sees it done.)
+        player.bridge.call("RequestActiveRoll", &[json!(host), json!(trap), json!("SkillCheck"), json!("SleightOfHand"), json!(class), json!(0), json!(ROLL)])?;
         return Ok(Some(Step::Acted("disarming a trap".into())));
     }
     match &player.story.loot.traps.going {

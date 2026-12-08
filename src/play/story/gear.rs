@@ -532,6 +532,16 @@ pub fn arms(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
 /// The places a party member wears something beside its armour and its weapons: the game's number for each (what
 /// `GetEquipmentSlotForItem` answers) and the names it is asked by (a ring goes on either hand).
 const WORN: [(i64, &[&str]); 6] = [(0, &["Helmet"]), (2, &["Cloak"]), (9, &["Boots"]), (10, &["Gloves"]), (11, &["Amulet"]), (7, &["Ring", "Ring2"])];
+/// What is carried and never put on, by what its name holds: the hag's masks (they take the wearer's mind), the monk's
+/// amulet (madness), and lockets, which are somebody's keepsake a quest wants back (one was put on a companion).
+const NEVER_WORN: [&str; 5] = ["hagmask", "monkamulet", "locket", "cursed", "idol"];
+
+/// Whether `item` may be put on.
+fn wearable_by_name(item: &str) -> bool {
+    let name = item.to_lowercase();
+    !item.contains("Broken") && !NEVER_WORN.iter().any(|never| name.contains(never))
+}
+
 /// The game's number for what the hand that holds no weapon carries: a shield.
 const SHIELD_HAND: i64 = 4;
 
@@ -559,7 +569,7 @@ pub fn wear(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     let mut spare: Vec<(i64, i64, String)> = Vec::new();
     for (i, item) in carried.iter().enumerate() {
         let Some(slot) = slots[i].filter(|s| *s == SHIELD_HAND || WORN.iter().any(|(n, _)| n == s)) else { continue };
-        if in_use[i] != Some(1) && wearable[i] == Some(1) && !item.contains("Broken") {
+        if in_use[i] != Some(1) && wearable[i] == Some(1) && wearable_by_name(item) {
             spare.push((slot, worth[i].unwrap_or(0), item.clone()));
         }
     }

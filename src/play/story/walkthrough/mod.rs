@@ -214,6 +214,7 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
 
 mod act1;
 mod act2;
+pub(crate) use act2::MOONRISE_VISIT;
 mod act3;
 pub(crate) mod interlude;
 pub mod progress;

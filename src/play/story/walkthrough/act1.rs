@@ -164,14 +164,8 @@ const HALSIN_LEAVES: &str = "GOB_WolfPens_Event_HalsinLeavesGoblinCamp_a247e755-
 const HALSIN_BACK: &str = "GLO_Halsin_State_Returned_5af86099-47f9-ba69-199a-fe91292a41bd";
 /// The owlbear in its cave (its cub is never struck).
 const OWLBEAR: &str = "S_FOR_OwlBear_e903a41f-8ef7-46dc-a847-7d0ec2804d08";
-/// The courier's dog is befriended (any of the ways its master's death is told to it).
-const DOG_BEFRIENDED: Done = Done::Either(
-    &Done::Flag("FOR_Courier_State_DogFriend_ed3e66ea-8b65-8380-eea5-bfb06d458f84"),
-    &Done::Either(
-        &Done::Flag("FOR_Courier_State_DogCalm_4bc486f9-804c-4d77-6f4a-8ce64e18e8e6"),
-        &Done::Either(&Done::Flag("FOR_Courier_State_DogPlayful_ff912beb-5895-3c16-70cc-c9ac5b350169"), &Done::Flag("CAMP_Courier_Dog_Moved2Camp_7dcb7732-1c76-463a-bec9-251f30860e6c")),
-    ),
-);
+/// The courier's dog has gone to the camp. (Calmed or at play it is not yet a follower: the invitation comes after.)
+const DOG_BEFRIENDED: Done = Done::Flag("CAMP_Courier_Dog_Moved2Camp_7dcb7732-1c76-463a-bec9-251f30860e6c");
 /// The grove's inner court where the druid Kagha holds a tiefling child (walking in starts the talk), the child
 /// (Arabella), and the story flags of the child's fate (Act1_DEN_ShadowDruid.txt).
 const SNAKE_COURT: &str = "S_DEN_SnakesCourtStartBox_01d25948-1be8-4cbe-83de-b75b9cb10fed";
@@ -366,56 +360,6 @@ pub(super) const LINE: &[Objective] = &[
         undo: &[ARABELLA_DIED],
         ..plain("free the tiefling child the druids hold", "WLD_Main_A", Goal::Reach(SNAKE_COURT, 2.0), Done::Either(&Done::Flag(ARABELLA_FREED), &Done::Dead(ARABELLA)))
     },
-    // Act1_DEN_ShadowDruid.txt: the druids' ritual goes ahead, and the Grove is locked down for good once the party leaves
-    // it after the goblin camp's fall, unless Kagha has been denounced before (`DEN_State_RitualStopped`). The proof is
-    // her letter and meeting note, found in the swamp at a shadow tree that a perception roll shows (the books the party
-    // carries are read: the flags are set by the reading); then the druids' leader is talked to. Done before the
-    // goblins' temple, the Grove, the owlbear's cave and the hag's land stay open for the first act's other quests.
-    Objective {
-        optional: true,
-        prefer: &["search", "examine", "investigate", "touch", "open", "take"],
-        avoid: &["leave", "ignore", "burn", "destroy"],
-        ..plain("find the shadow druids' letter in the swamp", "WLD_Main_A", Goal::Use(SHADOW_TREE), Done::Either(&Done::Flag(KNOWS_LETTER), &Done::Flag(DENOUNCING)))
-    },
-    Objective {
-        optional: true,
-        // (Only with the proof read: told to a leader who is shown nothing, it is a quarrel.)
-        prefer: &["letter", "note", "evidence", "proof", "kagha", "shadow", "traitor", "denounce", "expose"],
-        avoid: &["attack", "kill", "leave"],
-        ..plain("denounce Kagha before the druids", "WLD_Main_A", Goal::Talk(KAGHA), Done::Either(&Done::Flag(DENOUNCING), &Done::Unset(KNOWS_LETTER)))
-    },
-    // The Emerald Grove's small matters (the research of the scripts: they lapse once the grove's state moves on at the
-    // goblin camp's fall, so they are done before it): the hay stack's hidden chest, the squirrel, the bear in the
-    // elevator, the rock by the zen bear. All a use or a kind word; the unkind answers are avoided.
-    Objective { optional: true, ..plain("look in the tiefling camp's hay stack", "WLD_Main_A", Goal::Use(HAY_STACK), Done::Flag(HAY_KNOWN)) },
-    Objective {
-        optional: true,
-        prefer: &["friend", "calm", "gentle", "nut", "sorry", "apolog", "kind", "help", "pet"],
-        avoid: &["punch", "kill", "attack", "punt", "kick", "hit", "stomp", "squash"],
-        ..plain("make friends with the squirrel Timber", "WLD_Main_A", Goal::Talk(SQUIRREL), Done::Flag(SQUIRREL_FRIEND))
-    },
-    Objective {
-        optional: true,
-        prefer: &["wake", "nudge", "gentl", "please", "move", "coax", "friend", "persuade"],
-        avoid: &["attack", "punch", "kill", "kick", "hit", "stab"],
-        ..plain("wake the bear in the Sacred Pool's elevator", "WLD_Main_A", Goal::Talk(ELEVATOR_BEAR), Done::Flag(ELEVATOR_BEAR_MOVED))
-    },
-    // (Moved or broken, it shows what it hides; a use does neither. It is nobody's, with next to no life.)
-    Objective { optional: true, ..plain("break the rock by the zen bear", "WLD_Main_A", Goal::Attack(BEAR_ROCK), Done::Flag(BEAR_REWARD_SHOWN)) },
-    // The locket (Barth's, taken by the kid Meli): asked back of her by a kind word, then handed to him (he leaves once the
-    // grove's state moves on). Neither threat is taken: Barth turns hostile if told it is had and kept.
-    Objective {
-        optional: true,
-        prefer: &["give it back", "return", "give the locket", "give him", "persuade", "convince", "please"],
-        avoid: &["threaten", "intimidate", "kill", "attack", "keep it", "steal"],
-        ..plain("get the locket back from the kid Meli", "WLD_Main_A", Goal::Talk(MELI), Done::Held(LOCKET))
-    },
-    Objective {
-        optional: true,
-        prefer: &["give", "here", "return", "locket", "found"],
-        avoid: &["keep", "kill", "attack", "intimidate", "threaten"],
-        ..plain("give the locket back to Barth", "WLD_Main_A", Goal::Talk(BARTH), Done::Lacks(LOCKET))
-    },
     // The burning inn at Waukeen's Rest (Act1_PLA_TavernInvestigation.txt): Counsellor Florrick is shut in upstairs.
     // The counsellor's way out is cleared first (nothing sends them on again once it is shut): the rubble in the
     // entrance, and a great barrel where the counsellor jumps down to ("We can talk when you get me out of here!").
@@ -468,12 +412,6 @@ pub(super) const LINE: &[Objective] = &[
     },
     // (The counsellor is out once past the entrance; the host stays by them till then.)
     Objective { optional: true, alone: true, stays: true, ..plain("see the counsellor out of the burning inn", "WLD_Main_A", Goal::Reach(FLORRICK, 5.0), INN_OVER) },
-    // The Dank Crypt's tomb of Jergal (Act1_CHA_Chapel.txt, GLO_Jergal.txt): Withers, the camp's reviver, is freed by
-    // opening the side chamber, putting the five skeletons it wakes down, and opening the lid; he comes to the camp a
-    // rest later.
-    Objective { optional: true, ..plain("open the crypt's secret chamber", "WLD_Main_A", Goal::Use(JERGAL_BUTTON), Done::Flag(JERGAL_ROOM_OPEN)) },
-    Objective { optional: true, rested: true, focus: &[CRYPT_SKELETON], ..plain("put down the crypt's skeletons", "WLD_Main_A", Goal::Attack(CRYPT_SKELETON), Done::Flag(CRYPT_SKELETONS_DOWN)) },
-    Objective { optional: true, avoid: &["attack", "strike", "fight", "kill"], ..plain("open Jergal's tomb", "WLD_Main_A", Goal::Use(JERGAL_LID), Done::Flag(JERGAL_SPOKEN)) },
     // The gnome the goblins strapped to the windmill's sail (Act1_FOR_UnfortunateGnome*.txt): the windmill is stopped
     // (its second lever; the first spins it faster, and the gnome off it), and the chains opened. Before any exploring,
     // and long before another land is gone to (he dies as the level is left with him still on it): he comes to the camp.
@@ -482,6 +420,71 @@ pub(super) const LINE: &[Objective] = &[
     // Every part of the wild country that a walk leads to, before the story goes on: the experience and the gear the
     // hard fights ahead are won with.
     plain("explore the wild country", "WLD_Main_A", Goal::Explore, Done::GivenUp("explore the wild country")),
+    // The side matters come once the land is walked: its waypoints found, each is a short way off (before it, they had
+    // the party crossing the whole map for one after another, and several could not be done yet). Before the goblins
+    // fall: the grove's matters lapse after that.
+    // Act1_DEN_ShadowDruid.txt: the druids' ritual goes ahead, and the Grove is locked down for good once the party leaves
+    // it after the goblin camp's fall, unless Kagha has been denounced before (`DEN_State_RitualStopped`). The proof is
+    // her letter and meeting note, found in the swamp at a shadow tree that a perception roll shows (the books the party
+    // carries are read: the flags are set by the reading); then the druids' leader is talked to. Done before the
+    // goblins' temple, the Grove, the owlbear's cave and the hag's land stay open for the first act's other quests.
+    Objective {
+        optional: true,
+        prefer: &["search", "examine", "investigate", "touch", "open", "take"],
+        avoid: &["leave", "ignore", "burn", "destroy"],
+        // (The tree opens like a chest: the flag comes only when the letter is read, which may be a moment after it is taken.)
+        ..plain(
+            "find the shadow druids' letter in the swamp",
+            "WLD_Main_A",
+            Goal::Use(SHADOW_TREE),
+            Done::Either(&Done::Held("S_DEN_ShadowDruidsLetter_b0da8ce3-139f-425b-bbce-ae67663b8a2c"), &Done::Either(&Done::Flag(KNOWS_LETTER), &Done::Flag(DENOUNCING))),
+        )
+    },
+    Objective {
+        optional: true,
+        // (Only with the proof read: told to a leader who is shown nothing, it is a quarrel.)
+        prefer: &["don't let the shadows corrupt", "recite the frescoes", "letter", "note", "evidence", "proof", "kagha", "shadow", "traitor", "denounce", "expose"],
+        avoid: &["attack", "kill", "leave", "overdue some change", "won't interfere"],
+        ..plain("denounce Kagha before the druids", "WLD_Main_A", Goal::Talk(KAGHA), Done::Either(&Done::Flag(DENOUNCING), &Done::Unset(KNOWS_LETTER)))
+    },
+    // The Emerald Grove's small matters (the research of the scripts: they lapse once the grove's state moves on at the
+    // goblin camp's fall, so they are done before it): the hay stack's hidden chest, the squirrel, the bear in the
+    // elevator, the rock by the zen bear. All a use or a kind word; the unkind answers are avoided.
+    Objective { optional: true, ..plain("look in the tiefling camp's hay stack", "WLD_Main_A", Goal::Use(HAY_STACK), Done::Flag(HAY_KNOWN)) },
+    Objective {
+        optional: true,
+        prefer: &["friend", "calm", "gentle", "nut", "sorry", "apolog", "kind", "help", "pet"],
+        avoid: &["punch", "kill", "attack", "punt", "kick", "hit", "stomp", "squash"],
+        ..plain("make friends with the squirrel Timber", "WLD_Main_A", Goal::Talk(SQUIRREL), Done::Flag(SQUIRREL_FRIEND))
+    },
+    Objective {
+        optional: true,
+        prefer: &["wake", "nudge", "gentl", "please", "move", "coax", "friend", "persuade"],
+        avoid: &["attack", "punch", "kill", "kick", "hit", "stab"],
+        ..plain("wake the bear in the Sacred Pool's elevator", "WLD_Main_A", Goal::Talk(ELEVATOR_BEAR), Done::Flag(ELEVATOR_BEAR_MOVED))
+    },
+    // (Moved or broken, it shows what it hides; a use does neither. It is nobody's, with next to no life.)
+    Objective { optional: true, ..plain("break the rock by the zen bear", "WLD_Main_A", Goal::Attack(BEAR_ROCK), Done::Flag(BEAR_REWARD_SHOWN)) },
+    // The locket (Barth's, taken by the kid Meli): asked back of her by a kind word, then handed to him (he leaves once the
+    // grove's state moves on). Neither threat is taken: Barth turns hostile if told it is had and kept.
+    Objective {
+        optional: true,
+        prefer: &["give it back", "return", "give the locket", "give him", "persuade", "convince", "please"],
+        avoid: &["threaten", "intimidate", "kill", "attack", "keep it", "steal"],
+        ..plain("get the locket back from the kid Meli", "WLD_Main_A", Goal::Talk(MELI), Done::Held(LOCKET))
+    },
+    Objective {
+        optional: true,
+        prefer: &["give", "here", "return", "locket", "found"],
+        avoid: &["keep", "kill", "attack", "intimidate", "threaten"],
+        ..plain("give the locket back to Barth", "WLD_Main_A", Goal::Talk(BARTH), Done::Lacks(LOCKET))
+    },
+    // The Dank Crypt's tomb of Jergal (Act1_CHA_Chapel.txt, GLO_Jergal.txt): Withers, the camp's reviver, is freed by
+    // opening the side chamber, putting the five skeletons it wakes down, and opening the lid; he comes to the camp a
+    // rest later.
+    Objective { optional: true, ..plain("open the crypt's secret chamber", "WLD_Main_A", Goal::Use(JERGAL_BUTTON), Done::Flag(JERGAL_ROOM_OPEN)) },
+    Objective { optional: true, rested: true, focus: &[CRYPT_SKELETON], ..plain("put down the crypt's skeletons", "WLD_Main_A", Goal::Attack(CRYPT_SKELETON), Done::Flag(CRYPT_SKELETONS_DOWN)) },
+    Objective { optional: true, avoid: &["attack", "strike", "fight", "kill"], ..plain("open Jergal's tomb", "WLD_Main_A", Goal::Use(JERGAL_LID), Done::Flag(JERGAL_SPOKEN)) },
     // (Every enemy left in it, for its experience.)
     plain("hunt down what is left in the wild country", "WLD_Main_A", Goal::Hunt, Done::GivenUp("hunt down what is left in the wild country")),
     // The Mountain Pass warns a party below level 5 ("bitterly difficult"): experience first.
@@ -516,11 +519,6 @@ pub(super) const LINE: &[Objective] = &[
         rested: true,
         ..plain("strike down the goblins' priestess", "WLD_Main_A", Goal::Attack(GOBLIN_LEADERS[0]), Done::Either(&Done::Dead(GOBLIN_LEADERS[0]), &Done::Flag(LEADERS_DEAD)))
     },
-    Objective {
-        focus: &[GOBLIN_LEADERS[1]],
-        rested: true,
-        ..plain("strike down the goblins' war chief", "WLD_Main_A", Goal::Attack(GOBLIN_LEADERS[1]), Done::Either(&Done::Dead(GOBLIN_LEADERS[1]), &Done::Flag(LEADERS_DEAD)))
-    },
     // (The drow, Minthara, is knocked out, not killed: Minthara joins the party at Moonrise if they live.)
     Objective {
         focus: &[GOBLIN_LEADERS[2]],
@@ -532,6 +530,13 @@ pub(super) const LINE: &[Objective] = &[
             Goal::Attack(GOBLIN_LEADERS[2]),
             Done::Either(&Done::Dead(GOBLIN_LEADERS[2]), &Done::Either(&Done::Status("KNOCKED_OUT", GOBLIN_LEADERS[2]), &Done::Flag(LEADERS_DEAD))),
         )
+    },
+    // (The war chief last: with him down the checkpoint's guards, the backup, the worg pens and the scrying eyes turn on
+    // the party (Act1_GOB_BattleStations.txt), and the drow is better struck with them still looking on.)
+    Objective {
+        focus: &[GOBLIN_LEADERS[1]],
+        rested: true,
+        ..plain("strike down the goblins' war chief", "WLD_Main_A", Goal::Attack(GOBLIN_LEADERS[1]), Done::Either(&Done::Dead(GOBLIN_LEADERS[1]), &Done::Flag(LEADERS_DEAD)))
     },
     // (Halsin, in the worg pens beyond (Act1_GOB_WolfPens.txt), in a bear's shape the goblins torment: the bear is
     // taken up for, never struck. A companion from the second act on, once back at the grove from here.)
@@ -549,6 +554,9 @@ pub(super) const LINE: &[Objective] = &[
     // The owlbear in its cave (Act1_FOR_Owlbear.txt): after its fall and a long rest away from the cave, its cub
     // finds its way to the goblins' camp, and with no goblins left to claim it, to the party's.
     Objective { optional: true, rested: true, ..plain("slay the owlbear in its cave", "WLD_Main_A", Goal::Attack(OWLBEAR), Done::Dead(OWLBEAR)) },
+    // The way down under the temple is open by now, and others with it: the Underdark, and what was shut before, are
+    // seen the guide's way before anything there is sought. (Most of the land's places left unseen lie below.)
+    plain("explore the Underdark and what was shut before", "WLD_Main_A", Goal::Explore, Done::GivenUp("explore the Underdark and what was shut before")),
     // Act1_UND_UnfortunateGnome.txt: freed at the windmill, Barcus Wroot turns up among the duergar of the Underdark,
     // working for them; spoken to there, he runs for the party's camp (and is found in the later acts' camps).
     Objective {

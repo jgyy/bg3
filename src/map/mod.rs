@@ -76,9 +76,12 @@ pub fn load(game_dir: &Path, level: &str) -> Result<LevelMap, MapError> {
                     ground = Some(((pak.priority, rank), pak, entry));
                 }
             }
-            // The objects: every mod's and every package's, each object once.
-            for kind in ["Levels", "Globals"] {
-                let Some(entry) = pak.find(&format!("Mods/{name}/{kind}/{level}/Items/_merged.lsf")) else { continue };
+            // The objects: every mod's and every package's, each object once; those of the region's own files and of the
+            // sub-levels it is built from.
+            let own = ["Levels", "Globals"].map(|kind| format!("Mods/{name}/{kind}/{level}/Items/_merged.lsf"));
+            let parts = objects::parts_of(level).iter().map(|part| format!("Mods/{name}/Levels/{part}/Items/_merged.lsf"));
+            for path in own.into_iter().chain(parts) {
+                let Some(entry) = pak.find(&path) else { continue };
                 match pak.read(entry).map_err(|e| e.to_string()).and_then(|bytes| objects::parse(&bytes)) {
                     Ok(found) => items.extend(found),
                     Err(e) => log_warning!(LOG, "the objects of {level} in {}: {e}", entry.name),

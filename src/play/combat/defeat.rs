@@ -1,0 +1,109 @@
+//! The party's defeat: noted (who was too strong, where it fell, how far back to go), and a save loaded as soon as
+//! it is sure, by the quicksave's key.
+
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use crate::bridge::BridgeError;
+use crate::log_info;
+use crate::logging::Logger;
+use crate::play::menus::Act;
+use crate::play::{story, Player, Step, MAX_FALLS, QUICKLOAD_AGAIN, QUICKLOAD_TIME, SAME_SAVE_FALLS};
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.play");
+
+/// How long after a fall was counted the game over it leads to is not counted again.
+pub(crate) const FALL_COUNTED: Duration = Duration::from_secs(60);
+
+impl Player {
+    /// Counts a fall of the party and learns from it.
+    pub(crate) fn note_fall(&mut self) {
+        self.falls += 1;
+        self.last_fall = Some(Instant::now());
+        self.story.hunt.fell();
+        // (Where it fell is kept clear of until it is stronger: noted as the fight began, since the story is not
+        // to be asked once it is over.)
+        if let Some((at, level)) = self.fight_began.take() {
+            self.story.hunt.fell_at(at, level);
+        }
+        // Whoever the party fought is too strong for it: kept clear of from now on.
+        for foe in std::mem::take(&mut self.combat.foes) {
+            self.story.hunt.too_strong.insert(foe);
+        }
+        log_info!(LOG, "the party fell ({} times since the story last moved on)", self.falls);
+        if std::mem::take(&mut self.loaded_into_fight) {
+            // The save just loaded opened in the middle of this fight, and the fight was lost from it: no place
+            // to go on from. The one before it next.
+            self.bad_saves += 1;
+            log_info!(LOG, "the save loaded held a fight already lost: an older one next ({} skipped)", self.bad_saves);
+        } else if self.falls > SAME_SAVE_FALLS {
+            // Fallen again and again from the newest save: an older one, each time one further back.
+            self.bad_saves = (self.falls - SAME_SAVE_FALLS).min(MAX_FALLS);
+            log_info!(LOG, "fallen {} times from the newest save: an older one next ({} skipped)", self.falls, self.bad_saves);
+        }
+    }
+
+    /// A fight with everybody of the party down is lost: the save is loaded at once, not after the death scenes and the
+    /// Game Over screen (some twenty seconds of them). The step, or None while anybody stands.
+    pub(crate) fn give_up_a_lost_fight(&mut self) -> Result<Option<Step>, BridgeError> {
+        if !self.state.in_combat() || self.last_fall.is_some_and(|t| t.elapsed() <= FALL_COUNTED) || !self.wiped()? {
+            return Ok(None);
+        }
+        log_info!(LOG, "everybody of the party is down: the fight is lost");
+        self.note_fall();
+        self.reload = true;
+        self.quickload()
+    }
+
+    /// Whether everybody of the party is down or dead.
+    fn wiped(&mut self) -> Result<bool, BridgeError> {
+        let members = story::party(self)?;
+        if members.is_empty() {
+            return Ok(false);
+        }
+        let asks: Vec<Value> = members.iter().map(|m| json!({ "query": "GetHitpoints", "args": [m, null] })).collect();
+        let answers = self.bridge.batch(&asks)?;
+        Ok(all_down(&answers))
+    }
+
+    /// Loads the last quicksave by its key, where the newest save is the one wanted: the game then loads at once,
+    /// where its Load screen first reads every save there is (some eight seconds with thirty of them). The step, or
+    /// None when the key is no way now (an older save is wanted, or the key was pressed and nothing came of it: the
+    /// menus load the save).
+    pub(crate) fn quickload(&mut self) -> Result<Option<Step>, BridgeError> {
+        if self.bad_saves > 0 {
+            return Ok(None);
+        }
+        match self.quickload {
+            Some(pressed) if pressed.elapsed() < QUICKLOAD_TIME => Ok(Some(Step::Waited("the last quicksave is asked for".into()))),
+            Some(pressed) if pressed.elapsed() < QUICKLOAD_AGAIN => Ok(None),
+            _ => {
+                self.quickload = Some(Instant::now());
+                // (The game asks whether to load: the bot is the one asking.)
+                self.asked = Some(Instant::now());
+                self.perform(Act::Key { key: "f8", why: "loading the last quicksave" }).map(Some)
+            }
+        }
+    }
+}
+
+/// Whether every answer to a party's `GetHitpoints` says none is left.
+fn all_down(answers: &[Value]) -> bool {
+    !answers.is_empty() && answers.iter().all(|a| a.get("ok").and_then(Value::as_bool) == Some(true) && a.pointer("/args/1").and_then(Value::as_i64) == Some(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_fight_is_lost_only_with_everybody_down() {
+        let hp = |n: i64| json!({ "ok": true, "args": ["m", n] });
+        assert!(all_down(&[hp(0), hp(0)]));
+        assert!(!all_down(&[hp(0), hp(3)]), "one still stands");
+        assert!(!all_down(&[hp(0), json!({ "ok": false })]), "an answer that did not come is no fall");
+        assert!(!all_down(&[]));
+    }
+}

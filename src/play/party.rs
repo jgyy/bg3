@@ -69,7 +69,18 @@ pub fn turned(player: &Player, host: &str) -> Result<Option<&'static str>, Bridg
 
 /// Statuses that last for good (nothing removes them, a rest does not): Auntie Ethel's eye, Volo's operation, the cursed tome of
 /// Tharchiate, the prisoners' curse of Cazador's palace. No character is ever left with one: the save before it is loaded.
-pub const LASTING: [&str; 4] = ["HAG_HAGEYED", "CAMP_VOLO_LOBOTOMY", "CURSEDTOME_THARCHIATE_CODEX", "LOW_CAZADORSPALACE_PRISONERSCURSE"];
+pub const LASTING: [&str; 10] = [
+    "HAG_HAGEYED",
+    "CAMP_VOLO_LOBOTOMY",
+    "CURSEDTOME_THARCHIATE_CODEX",
+    "LOW_CAZADORSPALACE_PRISONERSCURSE",
+    "CRE_BRAINDAMAGE_INT",
+    "CRE_BRAINDAMAGE_WIS",
+    "CRE_BRAINDAMAGE_CON",
+    "GLO_DANGEROUSBOOK_MADNESS",
+    "GLO_DANGEROUSBOOK_MAJORMADNESS",
+    "UND_MONKAMULET_HAUNTED",
+];
 
 /// The first of the party's members (and the host) that has one of the [`LASTING`] statuses, with the status, if any. Asked of
 /// the game in one go.
@@ -99,6 +110,14 @@ const SAME_PLACE: f64 = 150.0;
 
 /// The companions the walkthrough recruits.
 pub const COMPANIONS: [&str; 3] = [walkthrough::SHADOWHEART, walkthrough::LAEZEL, walkthrough::GALE];
+/// Who takes the place of one of those where the host is that very one (an origin played), the first first.
+const STAND_INS: [&str; 3] = [walkthrough::KARLACH, walkthrough::ASTARION, walkthrough::WYLL];
+
+/// The three who walk with `host`: the walkthrough's companions, with another in the host's own place where the host
+/// is one of them.
+pub(crate) fn walking_with(host: &str) -> Vec<&'static str> {
+    COMPANIONS.iter().chain(STAND_INS.iter()).copied().filter(|c| !same(c, host)).take(COMPANIONS.len()).collect()
+}
 
 /// How long the party's list is taken to hold.
 const PARTY_AGE: Duration = Duration::from_millis(1500);
@@ -350,7 +369,9 @@ impl Player {
         }
         self.jail_checked = Some(Instant::now());
         let (Some(host), Some(level)) = (self.story.host().map(str::to_string), self.state.level.clone()) else { return Ok(None) };
-        if level != JAIL.0 || !super::story::explore::not_yet(self, &level, JAIL.2) {
+        // (The visit for Minthara goes into the prison on purpose: no trap while one of its steps is under way.)
+        let visiting = self.story.current().is_some_and(|o| walkthrough::MOONRISE_VISIT.contains(&o.name));
+        if visiting || level != JAIL.0 || !super::story::explore::not_yet(self, &level, JAIL.2) {
             return Ok(None);
         }
         let Some(at) = self.bridge.position(&host).ok().flatten() else { return Ok(None) };
@@ -376,5 +397,17 @@ impl Player {
         log_warning!(LOG, "{name}: trapped where no way leads out: loading a save ({} skipped)", self.bad_saves);
         self.reload = true;
         Step::Acted("a trap is taken back".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_origin_s_host_is_not_counted_twice_and_another_walks_in_its_place() {
+        assert_eq!(walking_with("ad589514-3a4f-52c5-5d6f-a2f002b6a086"), COMPANIONS.to_vec(), "a character of the player's own");
+        assert_eq!(walking_with(walkthrough::GALE), vec![walkthrough::SHADOWHEART, walkthrough::LAEZEL, walkthrough::KARLACH]);
+        assert_eq!(walking_with(walkthrough::KARLACH), COMPANIONS.to_vec(), "a stand-in as host takes nobody's place");
     }
 }

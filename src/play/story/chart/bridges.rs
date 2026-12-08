@@ -34,7 +34,12 @@ const LEVEL: f64 = 0.25;
 /// How many cells wide the squares are that the cells at a piece's rim are sorted into.
 const SQUARE: i32 = 16;
 /// How many gaps a level has at most (the narrowest first).
-const MOST: usize = 1500;
+const MOST: usize = 2500;
+/// How many gaps are asked about for each pair of pieces in a square of rim: the narrowest is not always the one with
+/// the bridge (a bridge north of the village stood beside a narrower hole, and the land past it was never reached).
+const EACH: usize = 4;
+/// How far apart two such gaps start, in metres, to be two.
+const APART: f64 = 2.5;
 /// How far apart along a gap the game is asked whether a character can stand, in metres.
 const SAMPLE: f64 = 0.5;
 /// How far from the sample the spot the game names may be, in metres (a bridge's deck is where the line runs).
@@ -94,7 +99,7 @@ pub(super) fn gaps(grid: &Grid) -> Vec<Link> {
             squares.entry((node.0.div_euclid(SQUARE), node.1.div_euclid(SQUARE))).or_default().push((grid.position(*node), piece));
         }
     }
-    let mut best: HashMap<Spot, Span> = HashMap::new();
+    let mut best: HashMap<Spot, Vec<Span>> = HashMap::new();
     for ((east, north), list) in &squares {
         for (p, a) in list {
             for (de, dn) in (-1..=1).flat_map(|de| (-1..=1).map(move |dn| (de, dn))) {
@@ -104,18 +109,37 @@ pub(super) fn gaps(grid: &Grid) -> Vec<Link> {
                         continue;
                     }
                     let key = (*a, *b, (p[0] / 16.0).floor() as i32, (p[2] / 16.0).floor() as i32);
-                    if best.get(&key).is_none_or(|known| d < known.0) {
-                        best.insert(key, (d, *p, *q));
-                    }
+                    keep(best.entry(key).or_default(), (d, *p, *q));
                 }
             }
         }
     }
-    // (Judged at its narrowest: a ledge steep there is a ledge, though farther cells of it make a gentler line.)
-    let mut found: Vec<Span> = best.into_values().filter(|(d, p, q)| (p[1] - q[1]).abs() <= LEVEL + MAX_SLOPE * d).collect();
+    // (Steepness is judged against the narrowest of them: a ledge steep there is a ledge, though farther cells of it make a
+    // gentler line.)
+    let mut found: Vec<Span> = Vec::new();
+    for kept in best.into_values() {
+        let narrowest = kept.iter().map(|span| span.0).fold(f64::MAX, f64::min);
+        found.extend(kept.into_iter().filter(|(_, p, q)| (p[1] - q[1]).abs() <= LEVEL + MAX_SLOPE * narrowest));
+    }
     found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1[0].total_cmp(&b.1[0])).then(a.1[2].total_cmp(&b.1[2])));
     found.truncate(MOST);
     found.into_iter().map(|(_, low, high)| Link { item: String::new(), low, high, one_way: false }).collect()
+}
+
+/// Keeps `span` among the narrowest few `kept` that start apart from one another, where it belongs there.
+fn keep(kept: &mut Vec<Span>, span: Span) {
+    if let Some(near) = kept.iter().position(|k| flat_distance(k.1, span.1) < APART) {
+        if span.0 < kept[near].0 {
+            kept[near] = span;
+        }
+        return;
+    }
+    kept.push(span);
+    if kept.len() > EACH {
+        if let Some(widest) = (0..kept.len()).max_by(|&a, &b| kept[a].0.total_cmp(&kept[b].0)) {
+            kept.remove(widest);
+        }
+    }
 }
 
 /// The spots along a link, `SAMPLE` metres apart, at the height of the line between its ends.
@@ -190,6 +214,17 @@ mod tests {
         let mut ledge = piece(0, 0, 12, 0.0);
         ledge.extend(piece(14, 0, 12, 1.3));
         assert!(gaps(&Grid::of(ledge)).is_empty(), "a ledge 1.3 m up and 1.5 m across is no crossing to walk");
+    }
+
+    #[test]
+    fn a_wider_gap_beside_a_narrower_one_is_asked_about_too() {
+        // Two banks that come nearest at one end (a hole there, as it may be) and run wider apart farther along.
+        let mut cells = piece(0, 0, 12, 0.0);
+        cells.extend((14..26).flat_map(|e| (0..4).map(move |n| (e, n, 0.0))));
+        cells.extend((20..32).flat_map(|e| (4..12).map(move |n| (e, n, 0.0))));
+        let found = gaps(&Grid::of(cells));
+        let widths: Vec<f64> = found.iter().map(|l| flat_distance(l.low, l.high)).collect();
+        assert!(widths.iter().any(|w| *w < 2.0) && widths.iter().any(|w| *w > 4.0), "both the narrow place and the wide one: {widths:?}");
     }
 
     #[test]

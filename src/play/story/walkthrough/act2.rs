@@ -51,6 +51,10 @@ const MAUSOLEUM_BUTTONS: &[&str] = &[
     "S_SHA_MausoleumPuzzle_Button_001_d3c4b3b1-8bf7-4e7c-8024-6edb6c4b12d1",
     "S_SHA_MausoleumPuzzle_Button_002_5973dbc4-3094-4a05-9d69-c8a514e4151c",
 ];
+/// What stands by Isobel as Marcus takes her.
+const ISOBEL_STOOD_BY: &[&str] = &["touch her", "fight our way out", "aren't going anywhere", "i'm not like you", "protect", "blessing", "curse", "defend", "won't let", "stand with"];
+/// What sides with him.
+const ISOBEL_BETRAYED: &[&str] = &["take her", "she's yours", "step aside", "say nothing", "with you", "go quietly", "follow marcus", "to ketheric", "meet ketheric", "let's do this", "winged freak"];
 /// The flag set once Isobel has given the party her blessing (Marcus comes for her as that talk ends).
 const ISOBEL_BLESSED: &str = "HAV_TakingIsobel_Event_GiveOintment_efb6aed5-fd07-433b-b0c5-b980bf77bb2c";
 /// The flag set once Marcus and his ghouls have fallen before she did.
@@ -274,6 +278,36 @@ const HALSIN_IN_PARTY: &str = "ORI_Halsin_State_IsInParty_9a3ea4cd-3a44-40f7-9d6
 const JAHEIRA_IN_PARTY: &str = "ORI_Jaheira_State_IsInParty_1b86aa78-a2db-4faa-b4a6-c5591c03bac9";
 /// Minthara's.
 const MINTHARA_IN_PARTY: &str = "ORI_Minthara_State_IsInParty_766b8981-eb17-3ec5-5d30-2626509c550f";
+
+// The visit to Moonrise before the assault, for Minthara, held in its prison (Act2_MOO_MintharaFate): freed and walked out
+// they go to the camp; once the Nightsong's fate is decided the prison is cleared out and they are lost.
+/// Where the guards at the towers' bridge ask the party who it is.
+const MOONRISE_GATE: &str = "S_MOO_EntranceSpotBox_c61282a8-def0-4a81-8085-84f366db0a76";
+/// Set once they have let the party in.
+const MOONRISE_ADMITTED: &str = "MOO_EntranceCheckpoint_AllowedIn_eaac9acc-ec76-fb91-edc4-a694fc9c8156";
+/// Where the towers' master's judgement is held (walking in is how the party is received).
+const JUDGEMENT_HALL: &str = "S_MOO_ExecutionArea_12abecc1-49d4-4253-a435-01d82d00abda";
+/// Set once the judgement is over.
+const JUDGEMENT_OVER: &str = "MOO_GroundFloor_State_ExecutionOver_1560c0ae-5fec-4e7c-a6e7-35e9c33bbbeb";
+/// The door by the water that leads into the prison.
+const PRISON_DOOR: &str = "S_MOO_DockDoor_ada141ae-e0a8-4915-a9c7-355093370992";
+/// The mind flayer's servant at work on Minthara.
+const MIND_TORTURER: &str = "S_MOO_MindTorturer_001_480b89b1-ae6c-46e7-ad79-1b3babe3655e";
+/// Where Minthara, following, takes their leave of the towers.
+const DROW_ESCAPE: &str = "S_MOO_DrowEscapeArea_b2805435-6f50-4f8b-afa4-a1370e8f1fc6";
+/// Set while they follow the party out.
+const DROW_FOLLOWING: &str = "MOO_MintharaFate_State_Following_f745cd7c-b3e6-cca7-10f3-a68efc02c4d3";
+/// Set once their mind was broken (nothing mends it: the save before is loaded).
+const DROW_PACIFIED: &str = "MOO_MintharaFate_State_Pacified_bddd4113-9486-84fe-a88b-70ad9d87d00c";
+/// Set once they have gone to the camp.
+const DROW_TO_CAMP: &str = "MOO_MintharaFate_State_ToCamp_4e0701b1-c16d-4017-8be6-5781c3c682f4";
+/// Set once the towers have turned on the party (the save before is loaded).
+const MOONRISE_OUTCAST: &str = "MOO_MoonriseTower_State_Outcast_93565546-9052-4776-8563-2a1aca8d899e";
+/// Nothing more to do for them there: in the camp or the party, dead, or too late.
+const DROW_SETTLED: Done = Done::Either(&Done::Flag(DROW_TO_CAMP), &Done::Either(&Done::Flag(MINTHARA_IN_PARTY), &Done::Either(&Done::Dead(MINTHARA), &Done::Flag(NIGHTSONG_FATE))));
+/// The steps of that visit inside the towers, where the party is let be though it is kept out of them otherwise.
+pub(crate) const MOONRISE_VISIT: [&str; 5] =
+    ["present the party at Moonrise's gate", "see the judgement in Moonrise's hall", "go down to Moonrise's prison", "free Minthara from the mind's torturer", "walk Minthara out of Moonrise"];
 /// Answers that lose a companion who is asked along (a refusal, a threat, a farewell).
 const ASKED_ALONG_AVOID: &[&str] = &["leave", "not yet", "no thanks", "attack", "kill", "send you away", "go away", "stay behind"];
 /// The road out of the cursed lands, to Baldur's Gate.
@@ -361,8 +395,11 @@ pub(super) const LINE: &[Objective] = &[
     // conversation ends, with six winged ghouls, and strikes her first: so before it she is warded (a warding bond
     // halves what she takes for the day, a sanctuary turns the first blows away from her).
     Objective {
-        prefer: &["protect", "blessing", "curse", "moonrise"],
+        // (No "moonrise": an offer to bring her to Ketheric at Moonrise Towers is the other side's.)
+        prefer: &["protect", "blessing", "curse"],
+        avoid: ISOBEL_BETRAYED,
         guard: &[ISOBEL],
+        focus: &[MARCUS],
         wards: &["Target_WardingBond", "Target_Sanctuary"],
         rested: true,
         ..plain("ask Isobel for her blessing", "SCL_Main_A", Goal::Talk(ISOBEL), Done::Either(&Done::Flag(ISOBEL_BLESSED), &ISOBEL_LEFT_BE))
@@ -371,9 +408,11 @@ pub(super) const LINE: &[Objective] = &[
     // (Act2_HAV_TakingIsobel_Capture.txt); when she falls its people turn on the party, the shadows lay siege to
     // it, and the story goes on without them.
     Objective {
-        prefer: &["protect", "defend", "won't let", "stand with"],
-        avoid: &["take her", "she's yours", "step aside"],
+        prefer: ISOBEL_STOOD_BY,
+        avoid: ISOBEL_BETRAYED,
         guard: &[ISOBEL],
+        focus: &[MARCUS],
+        undo: &[ISOBEL_TAKEN],
         ..plain("defend Isobel", "SCL_Main_A", Goal::Talk(ISOBEL), Done::Either(&Done::Flag(ISOBEL_DEFENDED), &ISOBEL_LEFT_BE))
     },
     // A party without the lantern still has the Harpers' way to it, where the story left it open: a party that
@@ -412,6 +451,48 @@ pub(super) const LINE: &[Objective] = &[
         ..plain("fight the drider's convoy for his lantern", "SCL_Main_A", Goal::Attack(DRIDER), Done::Either(&Done::Dead(DRIDER), &Done::Flag(LANTERN_GIVEN)))
     },
     Objective { prefer: PIXIE_ANSWERS, avoid: &["keep you", "stay in"], ..plain("take the drider's moonlantern and free its pixie", "SCL_Main_A", Goal::Take(MOONLANTERN), Done::Flag(PIXIE_WARD)) },
+    // The visit to Moonrise, while the Nightsong is yet held: in by the front, the judgement watched, down to the prison
+    // by the water door, Minthara freed from their torturer and walked out. Nothing is struck, taken or opened that the
+    // towers' own would see; if they turn on the party the save is loaded.
+    Objective {
+        optional: true,
+        rested: true,
+        prefer: &["in her name", "true soul", "absolute"],
+        avoid: &["take your head", "attack", "fight"],
+        undo: &[MOONRISE_OUTCAST],
+        ..plain(MOONRISE_VISIT[0], "SCL_Main_A", Goal::Reach(MOONRISE_GATE, 3.0), Done::Either(&Done::Flag(MOONRISE_ADMITTED), &DROW_SETTLED))
+    },
+    Objective {
+        optional: true,
+        prefer: &["release them", "free them", "loyal servant", "watch and say nothing"],
+        avoid: &["fight me", "kill her", "beg! choke!", "split yourselves"],
+        undo: &[MOONRISE_OUTCAST],
+        ..plain(MOONRISE_VISIT[1], "SCL_Main_A", Goal::Reach(JUDGEMENT_HALL, 4.0), Done::Either(&Done::Flag(JUDGEMENT_OVER), &DROW_SETTLED))
+    },
+    Objective {
+        optional: true,
+        undo: &[MOONRISE_OUTCAST],
+        ..plain(MOONRISE_VISIT[2], "SCL_Main_A", Goal::Use(PRISON_DOOR), Done::Either(&Done::Near(MIND_TORTURER, 80.0), &Done::Either(&Done::Flag(DROW_FOLLOWING), &DROW_SETTLED)))
+    },
+    Objective {
+        optional: true,
+        rested: true,
+        prefer: &["handle this prisoner", "reshaped her", "fake obedience", "strike the guards down", "putting a stop", "come. we'd better move"],
+        avoid: &["erase her", "finish her", "wait here"],
+        guard: &[MINTHARA],
+        undo: &[DROW_PACIFIED, MOONRISE_OUTCAST],
+        ..plain(MOONRISE_VISIT[3], "SCL_Main_A", Goal::Talk(MIND_TORTURER), Done::Either(&Done::Flag(DROW_FOLLOWING), &DROW_SETTLED))
+    },
+    // (Walked, never by the map or the camp: they follow on foot only.)
+    Objective {
+        optional: true,
+        stays: true,
+        prefer: &["find your camp", "go to my camp"],
+        avoid: &["on your own", "out of my way", "kill you", "will die"],
+        guard: &[MINTHARA],
+        undo: &[MOONRISE_OUTCAST],
+        ..plain(MOONRISE_VISIT[4], "SCL_Main_A", Goal::Reach(DROW_ESCAPE, 4.0), Done::Either(&Done::Unset(DROW_FOLLOWING), &DROW_SETTLED))
+    },
     // The mausoleum's halls lie far off on the level's map, behind its door (a way in that is no walk): the door is
     // walked up to and used. (Done only while the party is in them: gone out again, it goes back in, even with the
     // secret doors open already.)
@@ -444,8 +525,10 @@ pub(super) const LINE: &[Objective] = &[
     // (Taken up once the Nightsong's door is open, and listed before the step back down into the Gauntlet: after it, the
     // party went to the inn for her, was sent 1600 m back down for being out of the Gauntlet, went to the inn again, and so on.)
     Objective {
-        prefer: &["protect", "blessing", "curse", "moonrise", "defend", "won't let", "stand with"],
-        avoid: &["take her", "she's yours", "step aside"],
+        // (In the talk as Marcus takes her, "Say nothing.", "Sounds like fun - I'm with you." and "Just go quietly,
+        // Isobel." side with him, and so does an offer to bring her to Ketheric at Moonrise: no "moonrise" is wished for.)
+        prefer: ISOBEL_STOOD_BY,
+        avoid: ISOBEL_BETRAYED,
         guard: &[ISOBEL],
         focus: &[MARCUS],
         wards: &["Target_WardingBond", "Target_Sanctuary"],
@@ -649,6 +732,8 @@ pub(super) const LINE: &[Objective] = &[
     Objective {
         prefer: &["join", "with us", "together", "fight beside", "ready", "let's go"],
         rested: true,
+        // (Jaheira fights beside the party here, and can die for good.)
+        guard: &[JAHEIRA],
         // (Not before the Nightsong's fate is settled: with her held, the towers' master cannot die, the Harpers do not storm
         // the gate, and a party at its guarded gate is taken to the prison pocket from which only a deadly portal leads.)
         needs: Some(&NIGHTSONG_SETTLED),
@@ -657,7 +742,7 @@ pub(super) const LINE: &[Objective] = &[
     // Act2_MOO_Assault_BossFight.txt: on the roof Ketheric fights with the Nightsong at the party's side until he
     // has lost more than half his life; then he takes her down into the colony under the towers, and a hole opens
     // where he stood.
-    Objective { focus: &[KETHERIC], ..plain("fight Ketheric on the roof of Moonrise", "SCL_Main_A", Goal::Attack(KETHERIC), KETHERIC_GONE_BELOW) },
+    Objective { focus: &[KETHERIC], guard: &[JAHEIRA], ..plain("fight Ketheric on the roof of Moonrise", "SCL_Main_A", Goal::Attack(KETHERIC), KETHERIC_GONE_BELOW) },
     // (The hole asks whether the party is gathered and ready, and takes all of it down: no way leads back up
     // before the towers' master is dead.)
     Objective {
@@ -678,15 +763,16 @@ pub(super) const LINE: &[Objective] = &[
     // is the one who speaks in the scene that follows, and is offered to end it all there with the orb in his
     // chest: that ends the game (its credits roll over the party's graves).
     Objective {
-        prefer: &["enter", "go in", "open", "ready", "let's go"],
-        avoid: &["detonate", "orb", "do it", "blow", "explode", "sacrifice", "ignite", "not yet", "wait", "leave"],
+        prefer: &["trust me, gale", "stand down", "condemn us", "enter", "go in", "open", "ready", "let's go"],
+        avoid: &["detonate", "orb", "do it", "blow", "explode", "sacrifice", "ignite", "end of ends", "end this together", "no other choice", "go ahead", "not yet", "wait", "leave"],
         rested: true,
         ..plain("go in to where Ketheric stands with the chosen", "SCL_Main_A", Goal::Use(SHOWDOWN_DOOR), Done::Either(&Done::Flag(SHOWDOWN_BEGUN), &Done::Flag(KETHERIC_DEAD)))
     },
     // (Ketheric, then what his god makes of him: one fight, the second the harder. The Nightsong is freed from
     // the fight's first rounds on and fights beside the party.)
     Objective {
-        avoid: &["detonate", "orb", "do it", "blow", "explode", "sacrifice", "ignite"],
+        prefer: &["trust me, gale", "stand down", "condemn us"],
+        avoid: &["detonate", "orb", "do it", "blow", "explode", "sacrifice", "ignite", "end of ends", "end this together", "no other choice", "go ahead"],
         focus: &[KETHERIC],
         // (The Nightsong lies in her soul cage at the fight's start: a helping hand frees her, and she fights beside the
         // party. Left caged, the party fell four times running.)

@@ -1,0 +1,170 @@
+//! What a class does with its turn beyond a plain blow or spell: the mark a ranger or warlock lays and moves, a bard's
+//! inspiration, a rogue's sneak attack, a paladin's smite, a monk's stun and flurry, a battle master's trip, the
+//! off hand's strike. Each is used only by whoever the game says knows it, so a party of any classes uses its own.
+
+use std::collections::BTreeMap;
+
+use serde_json::{json, Value};
+
+use super::budget::Cost;
+use super::tactics::{self, Bonus, Foe};
+use super::{can_cast, Turn};
+use crate::bridge::osi::{guid, same, Pos};
+use crate::bridge::BridgeError;
+use crate::play::{story, Player};
+
+/// The marks laid on one enemy for the rest of a fight, each with its moving on once that one has fallen, and the
+/// status its layer bears while it lasts.
+const MARKS: [(&str, &str, &str); 3] = [
+    ("Target_Hex_Dexterity", "Target_Hex_Reapply_Dexterity", "HEX_OWNER"),
+    ("Target_Hex_Wisdom", "Target_Hex_Reapply_Wisdom", "HEX_OWNER"),
+    ("Target_HuntersMark", "Target_HuntersMark_Reapply", "HUNTERS_MARK_OWNER"),
+];
+/// A bard's inspirations (a college's own first).
+const INSPIRATIONS: [&str; 2] = ["Target_BardicInspiration_Combat", "Target_BardicInspiration"];
+/// A rogue's sneak attack.
+const SNEAK: &str = "Target_SneakAttack";
+/// A paladin's smite.
+const SMITE: &str = "Target_Smite_Divine";
+/// A monk's stunning strikes, with and without a weapon.
+const STUNS: [&str; 2] = ["Target_StunningStrike_Unarmed", "Target_StunningStrike"];
+/// A battle master's trip.
+const TRIP: &str = "Target_TripAttack";
+/// The strikes made with the bonus action after the action's, best first (a way of the open hand's own flurry before the
+/// plain one, a flurry before the single free blow, then the other hand's).
+const FOLLOW_UPS: [&str; 4] = ["Target_OpenHandTechnique_Knock", "Target_FlurryOfBlows", "Target_UnarmedStrike_Monk", "Target_OffhandAttack"];
+/// Every one of the above, to be asked about with the other spells.
+pub(super) const SPELLS: [&str; 17] = [
+    "Target_Hex_Dexterity",
+    "Target_Hex_Reapply_Dexterity",
+    "Target_Hex_Wisdom",
+    "Target_Hex_Reapply_Wisdom",
+    "Target_HuntersMark",
+    "Target_HuntersMark_Reapply",
+    "Target_BardicInspiration_Combat",
+    "Target_BardicInspiration",
+    SNEAK,
+    SMITE,
+    "Target_StunningStrike_Unarmed",
+    "Target_StunningStrike",
+    TRIP,
+    "Target_OpenHandTechnique_Knock",
+    "Target_FlurryOfBlows",
+    "Target_UnarmedStrike_Monk",
+    "Target_OffhandAttack",
+];
+/// How near an enemy one of the party stands for a rogue to strike it unawares, in metres.
+const FLANKS: f64 = 2.0;
+/// How many hit points an enemy has at least to be worth a slot, a die or a point of ki on a blow.
+const WORTH: i64 = 30;
+
+/// What was laid on whom in the fight under way.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Laid {
+    /// whom each one who marks (by GUID) marked last
+    marked: BTreeMap<String, String>,
+    /// who was inspired already (by GUID)
+    inspired: Vec<String>,
+}
+
+impl Laid {
+    /// Forgets it all: a fight is over.
+    pub(crate) fn forget(&mut self) {
+        *self = Laid::default();
+    }
+}
+
+/// The class's bonus action at the turn's start, if it has one to take: a mark laid on the strongest enemy (or moved
+/// on from one fallen), an inspiration for whoever strikes hardest.
+pub(super) fn open(player: &mut Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<Bonus>, BridgeError> {
+    let strongest = foes.iter().filter(|e| e.seen).max_by_key(|e| e.hp);
+    if let Some(enemy) = strongest {
+        let last = player.combat.laid.marked.get(guid(who)).cloned();
+        let fallen = last.as_ref().is_some_and(|of| !foes.iter().any(|e| same(&e.name, of)));
+        for (mark, moved, owner) in MARKS {
+            let spell = if fallen {
+                moved
+            } else if last.is_none() && !player.bridge.has_status(who, owner)? {
+                mark
+            } else {
+                continue;
+            };
+            if let Some(cost) = can_cast(player, who, t, spell, 0.0)? {
+                player.combat.laid.marked.insert(guid(who).to_string(), enemy.name.clone());
+                return Ok(Some(Bonus::Spell(spell, enemy.name.clone(), cost)));
+            }
+        }
+    }
+    for spell in INSPIRATIONS {
+        let Some(cost) = can_cast(player, who, t, spell, 0.0)? else { continue };
+        // (Those who strike with a weapon first: a die added to a blow tells every time one is rolled.)
+        let mut party: Vec<String> = story::party(player)?.into_iter().filter(|m| !same(m, who) && !player.combat.laid.inspired.iter().any(|i| i == guid(m))).collect();
+        party.sort_by_key(|m| tactics::caster(m));
+        if let Some(ally) = party.into_iter().next() {
+            player.combat.laid.inspired.push(guid(&ally).to_string());
+            return Ok(Some(Bonus::Spell(spell, ally, cost)));
+        }
+    }
+    Ok(None)
+}
+
+/// The blow of the class's own to strike `enemy` with in place of a plain one, if any.
+pub(super) fn blow(player: &mut Player, who: &str, t: &Turn, enemy: &Foe) -> Result<Option<(&'static str, Cost)>, BridgeError> {
+    if let Some(cost) = can_cast(player, who, t, SNEAK, 0.0)? {
+        if !t.used.iter().any(|u| u == SNEAK) && flanked(player, who, enemy)? {
+            return Ok(Some((SNEAK, cost)));
+        }
+    }
+    if enemy.hp < WORTH {
+        return Ok(None);
+    }
+    if let Some(cost) = can_cast(player, who, t, SMITE, 0.0)? {
+        return Ok(Some((SMITE, cost)));
+    }
+    for stun in STUNS {
+        if let Some(cost) = can_cast(player, who, t, stun, 0.0)? {
+            if !player.bridge.has_status(&enemy.name, "STUNNED")? {
+                return Ok(Some((stun, cost)));
+            }
+        }
+    }
+    if let Some(cost) = can_cast(player, who, t, TRIP, 0.0)? {
+        if !player.bridge.has_status(&enemy.name, "PRONE")? {
+            return Ok(Some((TRIP, cost)));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether one of the party other than `who` stands beside `enemy`.
+fn flanked(player: &mut Player, who: &str, enemy: &Foe) -> Result<bool, BridgeError> {
+    let others: Vec<String> = story::party(player)?.into_iter().filter(|m| !same(m, who)).collect();
+    let asks: Vec<Value> = others.iter().map(|m| json!({ "query": "GetDistanceTo", "args": [m, enemy.name, null] })).collect();
+    let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
+    Ok(answers.iter().any(|a| a.pointer("/args/2").and_then(Value::as_f64).is_some_and(|d| d <= FLANKS)))
+}
+
+/// The class's bonus strike once the action is spent, at an enemy in reach of `who` (standing at `here`).
+pub(super) fn follow_up(player: &Player, who: &str, t: &Turn, foes: &[Foe], focus: &[&str], here: Pos) -> Result<Option<Bonus>, BridgeError> {
+    let near: Vec<Foe> = foes.iter().filter(|e| tactics::in_reach(here, e)).cloned().collect();
+    let Some(enemy) = tactics::target(&near, focus, &[], tactics::MELEE_REACH) else { return Ok(None) };
+    for spell in FOLLOW_UPS {
+        if let Some(cost) = can_cast(player, who, t, spell, 0.0)? {
+            return Ok(Some(Bonus::Spell(spell, enemy.name.clone(), cost)));
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_move_is_among_the_spells_asked_about() {
+        let moves = MARKS.iter().flat_map(|(mark, moved, _)| [*mark, *moved]).chain(INSPIRATIONS).chain(STUNS).chain(FOLLOW_UPS).chain([SNEAK, SMITE, TRIP]);
+        for spell in moves {
+            assert!(SPELLS.contains(&spell), "{spell} is never learnt of: it would never be used");
+        }
+    }
+}

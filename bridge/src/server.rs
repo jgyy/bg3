@@ -33,6 +33,11 @@ use crate::{osiris, sdl, speed, ui};
 pub const DEFAULT_PORT: u16 = 15541;
 /// How long a request waits for the story's thread.
 const STORY_WAIT: Duration = Duration::from_secs(8);
+/// How long since the story's last tick before it is taken to run none (a menu, a loading screen).
+const STORY_STALE: Duration = Duration::from_secs(3);
+/// How long a request waits for a story that runs none: asked at each step of the menus and loading screens, each
+/// waited the whole of [`STORY_WAIT`] before, and a load after a game over took half a minute of it.
+const STALE_WAIT: Duration = Duration::from_millis(500);
 /// How long a request waits for the UI's thread.
 const UI_WAIT: Duration = Duration::from_secs(5);
 /// The largest body accepted.
@@ -161,11 +166,11 @@ fn route(req: &Request) -> Result<Value, Failure> {
         }
         ("POST", "/osi") => {
             let one: OsiRequest = body(req)?;
-            STORY.ask(STORY_WAIT, move || one.run()).ok_or((503, "the story's thread did not run the request (no story loaded?)".to_string()))?.map_err(|e| (400, e))
+            STORY.ask(story_wait(osiris::since_tick()), move || one.run()).ok_or((503, "the story's thread did not run the request (no story loaded?)".to_string()))?.map_err(|e| (400, e))
         }
         ("POST", "/osi/batch") => {
             let many: Vec<OsiRequest> = body(req)?;
-            let answers = STORY.ask(STORY_WAIT, move || many.into_iter().map(|r| r.run().unwrap_or_else(|e| json!({ "error": e }))).collect::<Vec<Value>>());
+            let answers = STORY.ask(story_wait(osiris::since_tick()), move || many.into_iter().map(|r| r.run().unwrap_or_else(|e| json!({ "error": e }))).collect::<Vec<Value>>());
             answers.map(Value::from).ok_or((503, "the story's thread did not run the request (no story loaded?)".to_string()))
         }
         ("POST", "/input") => {
@@ -283,9 +288,24 @@ impl OsiRequest {
     }
 }
 
+/// How long a request waits for a story that last ticked `since` ago (None: never yet).
+fn story_wait(since: Option<Duration>) -> Duration {
+    match since {
+        Some(since) if since <= STORY_STALE => STORY_WAIT,
+        _ => STALE_WAIT,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_story_that_runs_none_is_not_waited_long_for() {
+        assert_eq!(story_wait(Some(Duration::from_millis(20))), STORY_WAIT, "running");
+        assert_eq!(story_wait(Some(Duration::from_secs(5))), STALE_WAIT, "loading");
+        assert_eq!(story_wait(None), STALE_WAIT, "at the main menu");
+    }
 
     /// A request with this method, path and query.
     fn req(method: &str, target: &str, body: &str) -> Request {

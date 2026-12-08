@@ -1,6 +1,7 @@
 //! Locks: a locked door or container that stands between the party and where it means to go, or holds what it lives
 //! on, is picked as a player picks it: whoever holds the party's thieves' tools rolls Sleight of Hand against the
-//! lock (the game's own dice, asked of the story as its own scripts ask for a skill check), and the lock is open when
+//! lock (the game's own dice, in their window on the screen as a player sees them: an active check, asked of the story as
+//! its own scripts ask for one), and the lock is open when
 //! the roll succeeds (a failed one is tried again, a few times). Only where nobody could see it done: lockpicking seen
 //! is a crime (the game's `Lockpicking` crime is noticed by whoever can see from within 20 m, or hear from within 6),
 //! and what a crime sets off is a town against the party. What belongs to somebody is not picked at all.
@@ -49,7 +50,7 @@ const BETWEEN: Duration = Duration::from_secs(2);
 /// The least of that in the bot's own time.
 const LEAST_BETWEEN: Duration = Duration::from_millis(700);
 /// How long a roll asked for is waited on before it counts as lost.
-const ANSWER: Duration = Duration::from_secs(3);
+const ANSWER: Duration = Duration::from_secs(20);
 
 /// How the picking of a lock stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,7 +84,7 @@ pub struct Locks {
 }
 
 /// How long a passage whose lock was not to be picked is left out of the ways.
-const PASSAGE_LEFT: Duration = Duration::from_secs(600);
+const PASSAGE_LEFT: Duration = Duration::from_secs(45 * 60);
 
 impl Locks {
     /// Notes that the lock of the passage `door` was not to be picked (rolls lost, somebody looking, somebody's).
@@ -163,6 +164,24 @@ pub(crate) fn forbidden(player: &mut Player, what: &str, seen: &str) -> Result<O
     Ok(None)
 }
 
+/// Whether somebody who would mind stands within `near` metres of `what`, seeing it or not: whoever picks it stands
+/// before it, in sight of those about. (For planning a way, before anybody is there to be seen.)
+pub(crate) fn watched_over(player: &mut Player, what: &str, near: f64) -> Result<bool, BridgeError> {
+    let party = crate::play::story::party(player)?;
+    let host = player.story.host().map(str::to_string).unwrap_or_default();
+    let around: Vec<String> = player.bridge.characters_around(what, near)?.into_iter().filter(|c| !party.iter().any(|m| same(m, c))).collect();
+    if around.is_empty() {
+        return Ok(false);
+    }
+    let asks: Vec<Value> = around
+        .iter()
+        .flat_map(|c| [json!({ "query": "IsDead", "args": [c, null] }), json!({ "query": "IsTagged", "args": [c, BEAST, null] }), json!({ "query": "IsEnemy", "args": [c, host, null] })])
+        .collect();
+    let answers = player.bridge.batch(&asks)?;
+    let said = |k: usize, at: usize| answers.get(k).and_then(|a| a.pointer(&format!("/args/{at}"))).and_then(Value::as_i64);
+    Ok((0..around.len()).any(|i| said(3 * i, 1) == Some(0) && said(3 * i + 1, 2) != Some(1) && said(3 * i + 2, 2) != Some(1)))
+}
+
 /// Reads the answers [`forbidden`] asks about each character: the first of them alive, no animal and no enemy, who sees
 /// it or is near enough to hear it.
 fn witnessed(answers: &[Value]) -> Option<usize> {
@@ -220,7 +239,7 @@ pub(crate) fn pick(player: &mut Player, who: &str, what: &str) -> Result<Picked,
     let class = difficulty(player.state.level.as_deref());
     let n = player.story.loot.locks.asked_for(what, player.state.cursor);
     log_info!(LOG, "{who} tries the lock of {what} with the thieves' tools (try {n} of {TRIES}; nobody to see it)");
-    player.bridge.call("RequestPassiveRoll", &[json!(who), json!(what), json!("SkillCheck"), json!(SKILL), json!(class), json!(0), json!(ROLL)])?;
+    player.bridge.call("RequestActiveRoll", &[json!(who), json!(what), json!("SkillCheck"), json!(SKILL), json!(class), json!(0), json!(ROLL)])?;
     Ok(Picked::Underway)
 }
 

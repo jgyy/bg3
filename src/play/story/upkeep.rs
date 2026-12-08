@@ -936,7 +936,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     if in_camp {
         // A companion waiting in camp (one Withers raised stands there, out of the party) is asked along again
         // before the camp is left: walked up to and talked to, the answers that bring it along looked for.
-        for c in super::COMPANIONS {
+        for c in crate::play::party::walking_with(host) {
             if player.bridge.in_party(c)? || !player.bridge.distance(host, c)?.is_some_and(|d| d < CAMP) || player.bridge.is("IsDead", c)? {
                 continue;
             }

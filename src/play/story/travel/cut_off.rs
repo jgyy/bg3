@@ -21,6 +21,7 @@ pub fn forget_when_cut_off(player: &mut Player, name: &str) -> bool {
     }
     player.travel.forget_ways();
     player.travel.forgot = Some(Instant::now());
+    player.travel.forgot_for = name.to_string();
     // (How long the host has been held about one spot: the same series of forgetting while it moves no farther.)
     let here = player.story.host().and_then(|host| player.bridge.position(host).ok().flatten());
     player.travel.forgets = match (player.travel.forgets, here) {
@@ -44,6 +45,12 @@ pub fn trapped(player: &Player) -> bool {
 /// ending far short of the target (a platform's lever on a floor no way here leads up to).
 pub fn stranded(player: &Player, name: &str) -> bool {
     player.travel.purpose == name && player.travel.stranded >= STRANDED
+}
+
+/// Whether the walk for `name` is cut off still after the ways tried were forgotten and the ground looked at afresh:
+/// no more standing about makes a way of it.
+pub fn still_cut_off(player: &Player, name: &str) -> bool {
+    stranded(player, name) && player.travel.forgot_for == name && player.travel.forgot.is_some_and(|t| t.elapsed() < FORGET_EVERY)
 }
 
 /// Starts the count of the ways forgotten over again (a save was loaded to get out of the trap: what comes of that is counted

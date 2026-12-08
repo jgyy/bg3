@@ -7,11 +7,13 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::{LOCKS_AGE, LOG};
-use crate::bridge::osi::{flat_distance, guid, Pos};
+use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::map::route::Link;
+use crate::play::story::explore::off_limits;
 use crate::play::story::loot::lock::{self, Picked};
+use crate::play::story::walkthrough::Goal;
 use crate::play::Player;
 
 /// What the names of holes the party's characters are not to go through say: those made for the small and the tiny, the
@@ -20,6 +22,44 @@ use crate::play::Player;
 const HOLES: [&str; 4] = ["SmallHole", "TinyHole", "GoblinHole", "ThieflingSmall"];
 /// How near where it was used a user is still found when a door that leads elsewhere did nothing.
 const STILL_THERE: f64 = 4.0;
+
+/// How near the host the others stand before a door that leads elsewhere is used, in metres.
+const BESIDE_DOOR: f64 = 6.0;
+/// How long the host waits at such a door for them before it uses it all the same.
+const WAITED: Duration = Duration::from_secs(20);
+
+/// Whether the host may use `door` yet: at once unless the door leads elsewhere, in which case once the others stand
+/// beside it (those who lag are called), or after [`WAITED`]. Such a door carries the whole party from wherever each
+/// stands: companions ten metres off were seen to be carried through it, which to whoever watches is a teleport.
+pub(super) fn party_at(player: &mut Player, who: &str, door: &str) -> Result<bool, BridgeError> {
+    let leads = player.travel.chart.fixtures.links.iter().any(|l| l.one_way && l.item == door);
+    if !leads || !player.story.host().is_some_and(|host| same(host, who)) {
+        return Ok(true);
+    }
+    let lagging = crate::play::story::travel::strays(player, who, BESIDE_DOOR)?;
+    if lagging.is_empty() {
+        player.travel.chart.waiting = None;
+        return Ok(true);
+    }
+    let since = match &player.travel.chart.waiting {
+        Some((at, since)) if at == door && since.elapsed() < WAITED * 3 => *since,
+        _ => {
+            log_info!(LOG, "waiting at {door} for the others before it is used");
+            let now = Instant::now();
+            player.travel.chart.waiting = Some((door.to_string(), now));
+            now
+        }
+    };
+    if since.elapsed() >= WAITED {
+        return Ok(true);
+    }
+    if let Some(here) = player.bridge.position(who)? {
+        for member in lagging {
+            super::lead(player, &member, here)?;
+        }
+    }
+    Ok(false)
+}
 
 /// Whether the passage `door` is a hole the party is not to go through (see [`HOLES`]).
 fn a_hole(door: &str) -> bool {
@@ -67,6 +107,18 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
         Some(host) => crate::play::story::loot::lock::equipped(player, host)?,
         None => false,
     };
+    // (Nor into ground the party keeps out of, from outside it, while it explores or hunts: a way to somewhere else ran in
+    // through the goblins' temple and out again, and its guards offered the party their prison. From inside, every way
+    // out stays open; and a step of the story's that names something in there goes there: Volo's cage is.)
+    let level = player.travel.chart.fixtures.level.clone();
+    let roaming = player.story.current().is_none_or(|o| matches!(o.goal, Goal::Explore | Goal::Hunt));
+    let inside = !roaming
+        || match player.story.host() {
+            Some(host) => player.bridge.position(host)?.is_some_and(|at| off_limits(player, &level, at)),
+            None => false,
+        };
+    let into: std::collections::BTreeSet<String> =
+        player.travel.chart.fixtures.links.iter().filter(|l| !inside && (off_limits(player, &level, l.low) || off_limits(player, &level, l.high))).map(|l| l.item.clone()).collect();
     let fixtures = &player.travel.chart.fixtures;
     let locks = &player.story.loot.locks;
     // (A link that sets the party down in a fortress the party is to keep out of: Oliver's portal in Reithwin leads into
@@ -74,7 +126,7 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
     // (A climb or a gap the party was ordered over again and again to no avail: left out for a while, whichever way it is crossed.)
     let worn = |l: &Link| l.item.is_empty() && [l.low, l.high].iter().any(|p| player.travel.chart.tired.get(&format!("{:.0},{:.0}", p[0], p[2])).is_some_and(|at| at.elapsed() < TIRED));
     let locked = |item: &str| fixtures.locked.as_ref().is_some_and(|(_, locked)| locked.contains(item)) && !(picks && locks.may_pick(item));
-    let shut = |l: &Link| locked(&l.item) || fixtures.nowhere.contains(&l.item) || worn(l) || KEPT_OUT.iter().any(|k| l.item.contains(k));
+    let shut = |l: &Link| locked(&l.item) || fixtures.nowhere.contains(&l.item) || worn(l) || into.contains(&l.item) || KEPT_OUT.iter().any(|k| l.item.contains(k));
     Ok(fixtures.links.iter().filter(|l| !shut(l)).cloned().chain(bridges.into_iter().filter(|l| !worn(l))).collect())
 }
 

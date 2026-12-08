@@ -71,7 +71,9 @@ impl Loose {
 }
 
 /// What is never picked up whatever it is worth: the grove's idol, whose taking seals the grove for good.
-const NEVER_TAKEN: [&str; 1] = ["SilvanusIdol"];
+/// (The monastery's Blood of Lathander is taken only once the Dawnmaster's Crest is set in its altar: without it a
+/// lance brings the monastery and the crèche down within a few turns.)
+const NEVER_TAKEN: [&str; 2] = ["SilvanusIdol", "S_CRE_BloodOfLathander_e26f0c19"];
 
 /// Whether a thing of this name, worth, supply value and weight is worth picking up.
 fn wanted(name: &str, worth: i64, supply: i64, worn: bool, weight: f64) -> bool {
@@ -278,6 +280,7 @@ mod tests {
     fn food_keys_and_what_is_worth_something_are_picked_up() {
         assert!(wanted("S_CONS_Food_Cheese", 0, 4, false, 0.5), "food for the camp");
         assert!(!wanted("S_DEN_SilvanusIdol_a841", 500, 0, false, 1.0), "never the grove's idol");
+        assert!(!wanted("S_CRE_BloodOfLathander_e26f0c19-6185-43a7-b7f7-7155b936c59c", 900, 0, true, 2.0), "nor the monastery's mace");
         assert!(wanted("S_TUT_PodKey", 0, 0, false, 0.1) && wanted("BOOK_Diary", 1, 0, false, 0.5), "keys and books whatever their worth");
         assert!(wanted("GEN_Gem_Ruby", 40, 0, false, 0.1));
         assert!(!wanted("S_Plate", 2, 0, false, 0.5) && !wanted("FUR_Vase", 20, 0, false, 1.0), "no crockery, no furniture");

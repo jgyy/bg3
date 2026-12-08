@@ -34,7 +34,7 @@ mod ladder;
 mod leaps;
 mod ride;
 
-pub use cut_off::{forget_when_cut_off, reset_trapped, stranded, trapped};
+pub use cut_off::{forget_when_cut_off, reset_trapped, still_cut_off, stranded, trapped};
 use felt::{board, next_spot, step_towards};
 pub(crate) use felt::{reachable, walkable};
 pub(in crate::play::story) use flood::leads as flood_leads;
@@ -268,6 +268,8 @@ pub struct Travel {
     stranded: u32,
     /// when the ways tried were last forgotten for being cut off (no waypoint leads on)
     forgot: Option<Instant>,
+    /// what the ways were last forgotten for (a walk's name)
+    forgot_for: String,
     /// the way found by flooding the engine's ground where the map has none, held for its target
     flood: Option<flood::Flood>,
     /// how many times in a row they were forgotten with the host held about one spot, and where
@@ -677,7 +679,7 @@ fn linked(player: &Player, member: &str, host: &str) -> Result<bool, BridgeError
 }
 
 /// How often the companions near the host are looked at to be chained to its group.
-const CHAIN_EVERY: Duration = Duration::from_secs(6);
+const CHAIN_EVERY: Duration = Duration::from_secs(2);
 
 /// Keeps the party chained together (the user: all four, always; they follow the host by themselves then): every companion
 /// within `STRAY` of the host that is not in its group is attached to it, now and then, out of fights, and not while a long

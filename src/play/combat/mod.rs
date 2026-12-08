@@ -24,8 +24,11 @@
 
 mod acting;
 pub mod budget;
+mod classes;
 mod closing;
+pub(crate) mod defeat;
 mod ending;
+mod plans;
 pub mod tactics;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -257,6 +260,12 @@ pub struct Combat {
     /// what was used in this fight that may be used once a fight (who, by GUID, and the spell; for a wizard's sleep,
     /// who it was cast at)
     used: BTreeSet<(String, String)>,
+    /// the enemy struck at last in this fight
+    last_target: Option<String>,
+    /// the marks and inspirations laid in this fight
+    laid: classes::Laid,
+    /// who (by GUID) has cast in this fight what it keeps its mind on
+    concentrating: BTreeSet<String>,
     /// whether each character met in this fight is the party's to play (asked once)
     ours: BTreeMap<String, bool>,
     /// when the party members out of the fight were last looked for
@@ -308,6 +317,9 @@ impl Combat {
         self.held.clear();
         self.turned.clear();
         self.used.clear();
+        self.laid.forget();
+        self.last_target = None;
+        self.concentrating.clear();
         self.ended_at.clear();
         self.last_end = None;
         self.ours.clear();
@@ -369,7 +381,10 @@ fn can_cast(player: &Player, who: &str, t: &Turn, spell: &'static str, keep: f64
         Cooldown::Combat => player.combat.used.contains(&(guid(who).to_string(), spell.to_string())),
         _ => false,
     };
-    if !turn_has || used {
+    // (One thing at a time is kept in mind: a second ends the first, a hold cast over the party's blessing among them.
+    // A mark moved on from the fallen is the same one.)
+    let second = cost.concentration && !spell.contains("Reapply") && player.combat.concentrating.contains(guid(who));
+    if !turn_has || used || second {
         return Ok(None);
     }
     budget::payable(player, who, spell, &cost, keep)
@@ -392,6 +407,9 @@ fn cast(player: &mut Player, who: &str, t: &mut Turn, spell: &str, cost: &Cost, 
         _ => {}
     }
     player.combat.ledger.charge(who, cost, spell);
+    if cost.concentration {
+        player.combat.concentrating.insert(guid(who).to_string());
+    }
     if spell == tactics::BLESS && !same(story::walkthrough::LAEZEL, who) && !same(story::walkthrough::LAEZEL, target) && player.bridge.in_party(story::walkthrough::LAEZEL)? {
         // (A bless takes more than one: the party's fighter with whoever it was meant for.)
         player.bridge.call("UseSpell", &[json!(who), json!(spell), json!(target), json!(story::walkthrough::LAEZEL), json!(0)])?;
@@ -477,6 +495,9 @@ fn settled(player: &mut Player, who: &str, t: &mut Turn) -> bool {
             Some((spell, cost)) => {
                 log_info!(LOG, "the game refused {who}'s {spell}");
                 player.combat.ledger.refund(who, &cost, &spell);
+                if cost.concentration {
+                    player.combat.concentrating.remove(guid(who));
+                }
                 player.combat.used.remove(&(guid(who).to_string(), spell.clone()));
                 if spell == SURGE {
                     t.actions = t.actions.saturating_sub(1);
@@ -545,12 +566,18 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
         }
     };
     let guard: &[&str] = objective.map_or(&[], |o| o.guard);
-    let foes = tactics::foes(player, who)?;
-    let focus = first_down(player, objective, &foes);
-    let focus: Vec<&str> = focus.iter().map(String::as_str).collect();
-    let focus = focus.as_slice();
+    // (A known fight's plan holds whatever brought the fight on.)
+    let foes = plans::without_spared(tactics::foes(player, who)?);
+    let mut focus = first_down(player, objective, &foes);
     let movement = player.bridge.resource(who, "Movement", 0)?.unwrap_or(0.0);
     let reach = if tactics::caster(who) { SPELL_RANGE } else { movement + MELEE_REACH };
+    // (The one the party struck at last is struck at again where this one gets to it: seven goblins each struck once were
+    // seven goblins standing, while one struck by all falls.)
+    if let Some(struck) = player.combat.last_target.clone().filter(|struck| foes.iter().any(|f| f.name == *struck && f.seen && f.distance <= reach && !f.asleep)) {
+        focus.push(struck);
+    }
+    let focus: Vec<&str> = focus.iter().map(String::as_str).collect();
+    let focus = focus.as_slice();
     if !t.surge_seen {
         t.surge_seen = true;
         if foes.iter().any(|e| e.seen && e.distance <= reach) {
@@ -620,14 +647,24 @@ fn ward(player: &mut Player, who: &str, t: &mut Turn, objective: Option<&'static
     Ok(None)
 }
 
+/// The passives that add blows to an attack, with how many, the most first (a fighter's eleventh level takes the plain
+/// extra attack away for its second).
+const EXTRA_ATTACKS: [(&str, u32); 5] = [("ExtraAttack_2", 2), ("ExtraAttack", 1), ("WildStrike_2", 2), ("WildStrike", 1), ("ThirstingBlade_Blade", 1)];
+
 /// How many blows `who`'s extra attack adds to an attack (asked once a turn).
 fn extra_blows(player: &Player, who: &str, t: &mut Turn) -> Result<u32, BridgeError> {
     if let Some(extra) = t.extra {
         return Ok(extra);
     }
-    let has = player.bridge.query("HasPassive", &[json!(who), json!("ExtraAttack"), serde_json::Value::Null])?.and_then(|a| a.get(2).and_then(serde_json::Value::as_i64)) == Some(1);
-    t.extra = Some(u32::from(has));
-    Ok(u32::from(has))
+    let mut extra = 0;
+    for (passive, blows) in EXTRA_ATTACKS {
+        if player.bridge.query("HasPassive", &[json!(who), json!(passive), serde_json::Value::Null])?.and_then(|a| a.get(2).and_then(serde_json::Value::as_i64)) == Some(1) {
+            extra = blows;
+            break;
+        }
+    }
+    t.extra = Some(extra);
+    Ok(extra)
 }
 
 /// Brings party members who are out of the fight to an ally who is in it (a fight split from the party stalls: the

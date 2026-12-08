@@ -55,6 +55,10 @@ const AMULET: &str = "S_LOW_MurderTribunal_BhaalAmulet_Sarevok_305049b2-b725-4e8
 const TEMPLE_DOORS: &str = "S_LOW_BhaalTemple_MainDoors_a0774eb3-06c6-40ca-90c8-3dc14fae25f2";
 /// They were opened.
 const TEMPLE_OPEN: &str = "LOW_BhaalTemple_Event_OpenedMainDoor_6f6497c1-6254-46ad-a3e9-46fcd0909b83";
+/// Set once Orin's captive is killed (whom she took from the party's camp).
+const ORIN_KILLED_THE_CAPTIVE: &str = "LOW_BhaalTemple_State_KilledVictim_ba91f332-45d5-483c-b460-dfec2e6d87e9";
+/// Set once Gale climbs the brain's stem alone, to end it and himself.
+const GALE_GOES_ALONE: &str = "END_BrainBattle_Event_GaleAscendsTheStalkAlone_217731da-1297-09b6-52b0-e9ee8580e70c";
 /// Orin.
 const ORIN: &str = "S_GLO_Orin_bf24e0ec-a3a6-4905-bd2d-45dc8edf8101";
 /// The fight in her temple has begun.
@@ -153,7 +157,9 @@ pub(super) const LINE: &[Objective] = &[
     },
     // His death frees the death knights' hold and weakens the ghosts of the court: he is struck first.
     Objective {
-        prefer: &["attack", "refuse", "no", "never"],
+        // (Not "no", which is part of "know"; never the answers that offer him one of the party.)
+        prefer: &["attack", "refuse", "never"],
+        avoid: &["offering"],
         focus: &[SAREVOK],
         rested: true,
         ..plain("kill Sarevok at the Murder Tribunal", "CTY_Main_A", Goal::Attack(SAREVOK), Done::Flag(SAREVOK_DEAD))
@@ -162,16 +168,18 @@ pub(super) const LINE: &[Objective] = &[
     Objective { prefer: &["amulet"], ..plain("open Bhaal's temple with the amulet", "CTY_Main_A", Goal::Use(TEMPLE_DOORS), Done::Flag(TEMPLE_OPEN)) },
     // Act3b_LOW_BhaalTemple.txt: Orin speaks as she sees the party; the fight follows. Her chanting reapers make her
     // unstoppable while they chant.
-    Objective { rested: true, ..plain("go to Orin in her temple", "CTY_Main_A", Goal::Reach(ORIN, 5.0), Done::Either(&Done::Flag(ORIN_FIGHT), &ORIN_BEATEN)) },
-    Objective { focus: &[ORIN], ..plain("kill Orin", "CTY_Main_A", Goal::Attack(ORIN), ORIN_BEATEN) },
+    Objective { rested: true, undo: &[ORIN_KILLED_THE_CAPTIVE], ..plain("go to Orin in her temple", "CTY_Main_A", Goal::Reach(ORIN, 5.0), Done::Either(&Done::Flag(ORIN_FIGHT), &ORIN_BEATEN)) },
+    Objective { focus: &[ORIN], undo: &[ORIN_KILLED_THE_CAPTIVE], ..plain("kill Orin", "CTY_Main_A", Goal::Attack(ORIN), ORIN_BEATEN) },
     plain("take Orin's stone", "CTY_Main_A", Goal::Take(ORIN_DAGGER), Done::Flag(ORIN_STONE)),
     plain("go back to Wyrm's Rock for Gortash", "CTY_Main_A", Goal::Use(TO_WYRMS_ROCK), Done::Either(&Done::LeftLevel("CTY_Main_A"), &Done::Either(&Done::Flag(PACT), &Done::Flag(POOL_OPEN)))),
     // Act3_WYR_KillDirectorGortash.txt (the pact): in his office, with Orin's stone in hand, he agrees to meet at the
     // pool: no fight, and the way to the pool opens.
     plain("go up to Gortash's office", "BGO_Main_A", Goal::Use(OFFICE_DOOR), Done::Either(&Done::Opened(OFFICE_DOOR), &Done::Flag(PACT))),
     Objective {
-        prefer: &["morphic pool", "together", "agreed", "pact", "alliance", "accept"],
-        avoid: &["attack", "betray", "die", "kill", "destroy"],
+        // (His second menu offers the stones up first: "Take the Netherstones." No word that matches "alliance" or
+        // "pact": "An alliance? All I want is your head." holds one.)
+        prefer: &["stay with me", "split between us", "morphic pool", "together", "agreed"],
+        avoid: &["take the netherstones", "kill you", "all i want", "benefit from", "attack", "betray", "die", "kill", "destroy"],
         undo: &[ALERT],
         ..plain("make a pact with Gortash", "BGO_Main_A", Goal::Reach(OFFICE, 4.0), Done::Either(&Done::Flag(PACT), &Done::Flag(POOL_OPEN)))
     },
@@ -214,8 +222,10 @@ pub(super) const LINE: &[Objective] = &[
     // fight); then the whole party goes through the portal into the brain's mind and destroys it before its fifth
     // turn ends.
     Objective {
-        prefer: &["fight", "together", "no"],
-        avoid: &["gale", "orb", "detonate"],
+        // (The safe answers name Gale and the orb too; those that send Gale alone say neither.)
+        prefer: &["move forward", "let's proceed", "say nothing", "end this together", "live to tell", "together", "fight"],
+        avoid: &["farewell", "goodbye", "unleash", "if this is truly", "alone", "only way", "sacrifice will save", "only guarantee", "detonate"],
+        undo: &[GALE_GOES_ALONE],
         casts: &[DOMINATION],
         ..plain("dominate the crown atop the brain", "END_Main", Goal::Reach(CROWN, 15.0), Done::Either(&Done::Flag(MIND_OPEN), &DESTROYED))
     },
@@ -228,8 +238,9 @@ pub(super) const LINE: &[Objective] = &[
     },
     // Act3c_EPI.txt: the epilogue's party, ended with Withers: then the credits.
     Objective {
-        prefer: &["ready", "leave", "goodbye", "toast", "time"],
-        avoid: &["come with you", "kill", "end my life"],
+        // (Not "leave": the answer "Leave." walks off from Withers, and the credits never roll.)
+        prefer: &["caught up with everyone", "what comes next", "ready", "goodbye", "toast", "time"],
+        avoid: &["leave.", "come with you", "kill", "end my life"],
         ..plain("end the party with Withers", "EPI_Main_A", Goal::Talk(WITHERS), Done::Flag("EPI_Epilogue_State_EndEpilogue_72e1d047-ec76-4b10-b2f3-fb6929105059"))
     },
 ];

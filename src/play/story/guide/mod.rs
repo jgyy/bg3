@@ -1,4 +1,5 @@
-//! The places a guide sends a completionist to, level by level: chests, people, quests, secrets, books, levers and ways in,
+//! The places a guide sends a completionist to, level by level, in the order they are walked (one route through each level:
+//! area after area with no coming back, minding what is gated and what is deadly): chests, people, quests, secrets, books, levers and ways in,
 //! as bg3.wiki's location pages give them (gathered 2026-12-07; `actN.json` beside this file: east, north, kind, name and
 //! area).
 //! The coordinates are the in-game map's, which are the engine's east and north (checked against where the waypoints set
@@ -76,6 +77,15 @@ pub(crate) fn guided(key: [i32; 3]) -> bool {
 /// The name of the guide's place a spot of `level` is for, with what is there.
 pub(crate) fn name(level: &str, key: [i32; 3]) -> Option<String> {
     points(level).into_iter().find(|p| p.0.round() as i32 + APART == key[0] && p.1.round() as i32 + APART == key[1]).map(|Point(_, _, kind, name, _)| format!("{name} ({kind})"))
+}
+
+/// Where on the route through `level` each of its places comes, by the first two numbers of its spots' keys.
+pub(crate) fn route(level: &str) -> BTreeMap<(i32, i32), usize> {
+    let mut route = BTreeMap::new();
+    for (at, Point(east, north, ..)) in points(level).into_iter().enumerate() {
+        route.entry((east.round() as i32 + APART, north.round() as i32 + APART)).or_insert(at);
+    }
+    route
 }
 
 /// The area of each of `level`'s places, by the first two numbers of its spots' keys: a tour finishes one before the next.

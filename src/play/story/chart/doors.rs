@@ -1,12 +1,12 @@
 //! The doors: which closed one stands in a walk's way, and the opening of it (or the striking, where it is jammed).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use super::LOG;
-use crate::bridge::osi::{guid, same, Pos};
+use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::map::grid::Grid;
@@ -24,6 +24,16 @@ const SECRET_DOOR: &str = "SecretDoor";
 const MEMBRANE: &str = "Membrane";
 /// How many times a door is tried before it counts as one that stays shut.
 const DOOR_TRIES: u32 = 3;
+/// How often the level's doors are asked how they stand, for the ways to go round those that stay shut.
+const SURVEY: Duration = Duration::from_secs(20);
+/// How long what was found of a locked door's being opened unseen is taken to hold.
+const WATCHED_FOR: Duration = Duration::from_secs(150);
+/// How near a locked door somebody stands for whoever picked it to be seen, as the ways are planned, in metres.
+const ONLOOKERS: f64 = 15.0;
+/// How many questions [`survey`] asks about each door.
+const SURVEY_ASKS: usize = 5;
+/// How much longer than another door a locked one that stays shut is walked round.
+const LOCKED_LONGER: Duration = Duration::from_secs(25 * 60);
 /// How long a door tried is given to open before it is tried again, in the game's time (it swings open over a second
 /// or two).
 const DOOR_SWINGS: Duration = Duration::from_secs(3);
@@ -39,8 +49,89 @@ const DOOR_BARS: f64 = 1.6;
 /// How far past a door a walk must lead to go through it (a walk up to a door ends before it).
 const PAST_DOOR: f64 = 0.8;
 
+/// The gates a lever beside them works, whose names say neither door nor gate (each: its level, itself, its levers, one
+/// on each side). The Dank Crypt's metal gate was walked into again and again: the map did not know it stood there.
+const LEVERED: [(&str, &str, [&str; 2]); 1] = [(
+    "WLD_Main_A",
+    "S_CHA_FL1_MetalGateReplacement_1c9609ee-fc96-4826-bac1-856a609564ac",
+    ["S_CHA_FL1_MetalLever_41140570-efdb-44d0-8943-8ea29584dd42", "S_CHA_FL1_MetalLever_2_7c41cd46-c233-438c-ad5b-03d79cac9a44"],
+)];
+
+/// How the level's doors were last found to stand.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Survey {
+    /// when they were last asked about
+    at: Option<Instant>,
+    /// those kept off for standing shut, by what was found
+    barred: BTreeSet<String>,
+    /// whether each locked one asked about may be opened unseen, and when that was found
+    openable: BTreeMap<String, (Instant, bool)>,
+}
+
+/// Asks the game how the level's doors stand, now and then, and keeps the ways off those that stay shut before a step
+/// is taken towards them: a secret door or wall that is closed, and a locked door that cannot be opened unseen. Ways
+/// planned through them cost the party walks of a hundred metres and more to a shut door and back again.
+pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
+    if player.travel.chart.survey.at.is_some_and(|t| t.elapsed() < SURVEY) {
+        return Ok(());
+    }
+    player.travel.chart.survey.at = Some(Instant::now());
+    let mut doors: Vec<String> = player.travel.chart.fixtures.doors.iter().map(|(door, _)| door.clone()).chain(player.travel.chart.fixtures.secrets.iter().cloned()).collect();
+    doors.sort();
+    doors.dedup();
+    let asks: Vec<Value> = doors
+        .iter()
+        .flat_map(|d| {
+            let ask = |query: &str| json!({ "query": query, "args": [d, null] });
+            [json!({ "query": "GetPosition", "args": [d, null, null, null] }), ask("IsOpened"), ask("IsLocked"), ask("IsDestroyed"), ask("IsOnStage")]
+        })
+        .collect();
+    let mut answers = Vec::with_capacity(asks.len());
+    for chunk in asks.chunks(100 * SURVEY_ASKS) {
+        answers.extend(player.bridge.batch(chunk)?);
+    }
+    let said = |k: usize, at: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}"))).and_then(Value::as_f64);
+    let mut barred = BTreeSet::new();
+    for (i, door) in doors.iter().enumerate() {
+        let first = SURVEY_ASKS * i;
+        let (Some(x), Some(y), Some(z)) = (said(first, 1), said(first, 2), said(first, 3)) else { continue };
+        let at = [x, y, z];
+        let flag = |k: usize| said(first + k, 1) == Some(1.0);
+        let closed = !flag(1) && !flag(3) && said(first + 4, 1) != Some(0.0) && !slid_from(player, door, at);
+        let secret = door.contains(SECRET_DOOR) || player.travel.chart.fixtures.secrets.contains(door);
+        if closed && (secret || (flag(2) && !openable(player, door)?)) {
+            player.travel.chart.shut.insert(door.clone(), (at, Instant::now()));
+            barred.insert(door.clone());
+        }
+    }
+    let before = std::mem::replace(&mut player.travel.chart.survey.barred, barred);
+    if before != player.travel.chart.survey.barred {
+        for door in before.difference(&player.travel.chart.survey.barred) {
+            player.travel.chart.shut.remove(door);
+        }
+        log_info!(LOG, "{} doors of the level stand shut to the party: the ways go round them", player.travel.chart.survey.barred.len());
+        player.travel.chart.way = None;
+        player.story.waypoints.forget_walks();
+    }
+    Ok(())
+}
+
+/// Whether the locked `door` may be opened by the party: by a lever, or picked or broken with nobody to see it.
+fn openable(player: &mut Player, door: &str) -> Result<bool, BridgeError> {
+    if LEVERED.iter().any(|g| same(g.1, door)) || key_held(player, door)? {
+        return Ok(true);
+    }
+    if let Some((_, open)) = player.travel.chart.survey.openable.get(door).filter(|(at, _)| at.elapsed() < WATCHED_FOR) {
+        return Ok(*open);
+    }
+    let Some(host) = player.story.host().map(str::to_string) else { return Ok(true) };
+    let open = (lock::equipped(player, &host)? || plain(door)) && lock::forbidden(player, door, door)?.is_none() && !lock::watched_over(player, door, ONLOOKERS)?;
+    player.travel.chart.survey.openable.insert(door.to_string(), (Instant::now(), open));
+    Ok(open)
+}
+
 /// The doors the story names that stand on `level` and that the level's files do not list (the monastery's main gate
-/// among them).
+/// among them), and the levered gates there.
 pub(super) fn unlisted(player: &Player, map: &LevelMap, level: &str) -> Result<Vec<String>, BridgeError> {
     let listed: HashSet<&str> = map.objects.iter().map(|o| o.guid.as_str()).collect();
     let named: Vec<&String> = map.story_doors.iter().filter(|d| !listed.contains(guid(d))).collect();
@@ -51,7 +142,41 @@ pub(super) fn unlisted(player: &Player, map: &LevelMap, level: &str) -> Result<V
         let arg = |k: usize| answers.get(k).and_then(|a| a.pointer("/args/1"));
         out.extend(chunk.iter().enumerate().filter(|(i, _)| arg(2 * i).and_then(Value::as_i64) == Some(1) && arg(2 * i + 1).and_then(Value::as_str) == Some(level)).map(|(_, d)| (*d).clone()));
     }
+    out.extend(LEVERED.iter().filter(|g| g.0 == level).map(|g| g.1.to_string()));
     Ok(out)
+}
+
+/// Whether one of the party holds the key of `door`: an item that carries the same word as the lock.
+fn key_held(player: &mut Player, door: &str) -> Result<bool, BridgeError> {
+    let Some(map) = player.travel.chart.maps.peek(&player.travel.chart.fixtures.level) else { return Ok(false) };
+    let Some(word) = map.objects.iter().find(|o| same(&o.guid, door)).and_then(|o| o.key.clone()) else { return Ok(false) };
+    let asks: Vec<Value> =
+        map.objects.iter().filter(|o| o.key.as_ref() == Some(&word) && !same(&o.guid, door)).map(|o| json!({ "query": "GetFirstInventoryOwnerCharacter", "args": [o.id(), null] })).collect();
+    if asks.is_empty() {
+        return Ok(false);
+    }
+    let party = crate::play::story::party(player)?;
+    let answers = player.bridge.batch(&asks)?;
+    Ok(answers.iter().filter_map(|a| a.pointer("/args/1").and_then(Value::as_str)).any(|holder| party.iter().any(|member| same(member, holder))))
+}
+
+/// The lever of the levered gate `door` on the side of it `who` stands on; None for any other door.
+fn lever_of(player: &Player, who: &str, door: &str) -> Result<Option<&'static str>, BridgeError> {
+    let Some((_, _, levers)) = LEVERED.iter().find(|g| same(g.1, door)) else { return Ok(None) };
+    let Some(leaf) = player.travel.chart.fixtures.leaves.get(door).copied() else { return Ok(None) };
+    let Some(from) = player.bridge.position(who)? else { return Ok(None) };
+    for lever in levers {
+        if player.bridge.position(lever)?.is_some_and(|at| same_side(leaf, from, at)) {
+            return Ok(Some(lever));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether `a` and `b` are on the same side of the line `leaf`, as seen from above.
+fn same_side(leaf: barrier::Line, a: Pos, b: Pos) -> bool {
+    let side = |p: Pos| (leaf[1][0] - leaf[0][0]) * (p[2] - leaf[0][2]) - (leaf[1][2] - leaf[0][2]) * (p[0] - leaf[0][0]);
+    side(a) * side(b) > 0.0
 }
 
 /// Opens the closed `door` (at `at`) in reach of `who`; false once it is taken to stay shut (the way then goes round
@@ -77,6 +202,22 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
         player.bridge.attack(who, door)?;
         return Ok(true);
     }
+    // (A levered gate is opened by its lever, pulled only while the gate is locked: another pull would shut it again.)
+    if tries < DOOR_TRIES && player.bridge.is("IsLocked", door)? {
+        if let Some(lever) = lever_of(player, who, door)? {
+            player.travel.chart.tries.insert(door.to_string(), (tries + 1, Instant::now()));
+            log_info!(LOG, "{name}: {who} pulls {lever} to open {door}");
+            player.bridge.use_item(who, lever, "bg3bot_door")?;
+            return Ok(true);
+        }
+    }
+    // (With its key in the party's hands, a locked door is simply opened, as a player's character does.)
+    if player.bridge.is("IsLocked", door)? && key_held(player, door)? {
+        log_info!(LOG, "{name}: {who} unlocks {door} with its key");
+        player.bridge.call("Unlock", &[json!(door), json!(who)])?;
+        player.travel.chart.tries.insert(door.to_string(), (tries, Instant::now()));
+        return Ok(true);
+    }
     // (A locked door is picked first, where nobody could see it done: a try is waited for like a door's swing.)
     if !door.contains(SECRET_DOOR) && player.bridge.is("IsLocked", door)? {
         match lock::pick(player, who, door)? {
@@ -97,18 +238,55 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
         player.bridge.attack(who, door)?;
         return Ok(true);
     }
+    // (A plain door that stays locked is broken down, where nobody could see it done: none of the story's, which may
+    // be wanted whole. One that two blows left whole is not to be broken.)
+    if tries <= DOOR_BLOWS
+        && plain(door)
+        && player.bridge.is("IsLocked", door)?
+        && hit_points(player, door)?.1 > 0
+        && (tries <= 2 || damaged(player, door)?)
+        && lock::forbidden(player, door, who)?.is_none()
+    {
+        log_info!(LOG, "{name}: the door {door} stays locked: {who} breaks it down");
+        player.bridge.attack(who, door)?;
+        return Ok(true);
+    }
     // (A secret door is no door to a hand: a device somewhere opens it, or nothing does.)
     if tries > DOOR_TRIES || door.contains(SECRET_DOOR) || player.bridge.is("IsLocked", door)? {
         // Locked, or the story's to open.
         log_info!(LOG, "{name}: the door {door} stays shut: going another way");
         player.travel.chart.tries.remove(door);
-        player.travel.chart.shut.insert(door.to_string(), (at, Instant::now()));
+        // (A locked one nobody picked stays so: walked round and tried again every five minutes, it was a trip across the
+        // map each time. A time yet to come reads as no time passed, so the door's keeping starts from then.)
+        let from = if player.bridge.is("IsLocked", door)? {
+            // (Seen to be shut to the party at the door itself, where whoever picks it may be seen though the lock is
+            // not: the survey takes that for what it found, and no way is planned through it for as long.)
+            player.travel.chart.survey.openable.insert(door.to_string(), (Instant::now() + LOCKED_LONGER, false));
+            player.travel.chart.survey.barred.insert(door.to_string());
+            Instant::now() + LOCKED_LONGER
+        } else {
+            Instant::now()
+        };
+        player.travel.chart.shut.insert(door.to_string(), (at, from));
+        // (What the walks from the waypoints led through it is searched again.)
+        player.story.waypoints.forget_walks();
         player.travel.chart.way = None;
         return Ok(false);
     }
     log_info!(LOG, "{name}: {who} opens the door {door}");
     player.bridge.use_item(who, door, "bg3bot_door")?;
     Ok(true)
+}
+
+/// Opens the closed door that bars `who`'s walk from `from` to `to`, where it stands within reach; whether one is
+/// being opened.
+pub(super) fn open_for(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
+    let Some(door) = closed_door(player, from, to)? else { return Ok(false) };
+    let Some(at) = player.travel.chart.fixtures.doors.iter().find(|(d, _)| *d == door).map(|(_, at)| *at) else { return Ok(false) };
+    if flat_distance(from, at) > super::DOOR_REACH || player.travel.chart.shut.contains_key(&door) {
+        return Ok(false);
+    }
+    try_door(player, who, &door, at, "led")
 }
 
 /// Waits for the keeper of the gate `door` to open it; false once nobody has in [`KEEPER`] (the way then goes round).
@@ -130,10 +308,20 @@ fn wait_for_keeper(player: &mut Player, door: &str, at: Pos, name: &str) -> bool
     false
 }
 
+/// Whether `door` is none of the story's own, by its name: the story calls its own `S_...`.
+fn plain(door: &str) -> bool {
+    !door.starts_with("S_")
+}
+
+/// A door's hit points, and how many it was made with (none for what no blow touches).
+fn hit_points(player: &Player, door: &str) -> Result<(i64, i64), BridgeError> {
+    let hit = |query: &str| -> Result<i64, BridgeError> { Ok(player.bridge.query(query, &[json!(door), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).unwrap_or(0)) };
+    Ok((hit("GetHitpoints")?, hit("GetMaxHitpoints")?))
+}
+
 /// Whether `door` is damaged: it has hit points, and fewer than it was made with.
 fn damaged(player: &Player, door: &str) -> Result<bool, BridgeError> {
-    let hit = |query: &str| -> Result<i64, BridgeError> { Ok(player.bridge.query(query, &[json!(door), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).unwrap_or(0)) };
-    let (now, most) = (hit("GetHitpoints")?, hit("GetMaxHitpoints")?);
+    let (now, most) = hit_points(player, door)?;
     Ok(now > 0 && now < most)
 }
 
@@ -259,5 +447,19 @@ mod tests {
         assert!(flat_from([5.0, 0.0, 1.0], &stretch) < AT_WALL, "a walker beside the stretch");
         assert!((flat_from([5.0, 0.0, 6.0], &stretch) - 6.0).abs() < 1e-9, "and one far from it");
         assert!((flat_from([13.0, 0.0, 4.0], &stretch) - 5.0).abs() < 1e-9, "past its end the end counts");
+    }
+
+    #[test]
+    fn only_a_door_that_is_none_of_the_story_s_is_broken_down() {
+        assert!(plain("REF_DOOR_A_Wood_001_0c1f1b9e-1234-4abc-9def-0123456789ab"));
+        assert!(!plain("S_DEN_StorageDoor_0c1f1b9e-1234-4abc-9def-0123456789ab"));
+    }
+
+    #[test]
+    fn the_lever_on_the_walker_s_side_of_a_gate_is_the_one() {
+        // (The crypt's gate, the walker north of it, one lever on each side.)
+        let (leaf, walker) = (barrier::leaf([-173.4, 20.3, -303.1], 0.0), [-169.0, 18.0, -291.0]);
+        assert!(same_side(leaf, walker, [-171.55, 22.2, -301.9]));
+        assert!(!same_side(leaf, walker, [-171.6, 22.3, -303.6]));
     }
 }

@@ -7,18 +7,22 @@
 //! when that is far, then on foot right up to the trader, as for any talk), opens the trade and buys as a player
 //! does: a double-click on the pack among the trader's wares, Balance Offer for the gold it costs, Barter.
 //!
+//! A party short of gold sells first what it has no use for (junk, spare arms and armour, trinkets: see
+//! [`super::pack::for_sale`]): each is double-clicked into its offer, the trader's gold balanced against it, and the
+//! barter made. Each cell of the party's side tells which item it holds.
+//!
 //! The wares' window names nothing: its cells are pictures. The cell is known by its place (the wares are laid out
 //! in the order the trader's pack lists them, what it wears left out), and what it is taken to be is checked twice:
 //! by the price the offer comes to before the barter (not less than the pack's worth, not thrice it), and by the gold
 //! and the supplies after it. Whatever does not add up closes the window and leaves the trader for a while.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use super::story::{self, loot, travel, waypoint};
-use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::osi::{flat_distance, guid, Pos};
 use crate::bridge::ui::{Node, Screen};
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -77,6 +81,14 @@ const PATIENCE: Duration = Duration::from_secs(12);
 const WALK_PATIENCE: Duration = Duration::from_secs(240);
 /// How wide the screen is, in its own measure (the game reads the mouse in it, whatever width it draws itself at).
 const SCREEN_WIDTH: f64 = 2560.0;
+/// Below this much gold the party sells what it has no use for at a trader it comes to.
+const SELL_BELOW: i64 = 400;
+/// How many things it takes to make a sale worth the walk.
+const LEAST_SALE: usize = 4;
+/// The most things offered in one sale.
+const MOST_SALE: usize = 12;
+/// How long after a sale the next is not begun (what it brought is spent first).
+const SALE_AGAIN: Duration = Duration::from_secs(20 * 60);
 /// The most a ware may cost for what it is worth (a trader who dislikes the party asks about twice the worth).
 const DEAREST: i64 = 3;
 
@@ -96,8 +108,14 @@ enum Stage {
     Offered(i64, Instant),
     /// the offer of a ware worth this much was balanced then: its price is to be read
     Balanced(i64, Instant),
-    /// the barter was asked for then, the party having had this much gold
-    Bartered(i64, Instant),
+    /// the barter was asked for then, the party having had this much gold and this many camp supplies
+    Bartered(i64, i64, Instant),
+    /// the window is up and things are being put in the party's offer, so many so far
+    Offering(usize),
+    /// the offer was balanced for a sale then: it is to be bartered
+    SaleBalanced(Instant),
+    /// the sale was bartered then, the party having had this much gold
+    Sold(i64, Instant),
     /// the window is to be closed (asked for then, if it was)
     Closing(Option<Instant>),
 }
@@ -134,6 +152,12 @@ pub struct Trade {
     counted: Option<(Instant, i64)>,
     /// when a trader was last left without a trade
     left: Option<Instant>,
+    /// the things of the host's to be sold in the trade under way (item GUIDs), none while buying
+    selling: BTreeSet<String>,
+    /// the cells of the party's side already looked at in the sale under way
+    looked: BTreeSet<i64>,
+    /// when something was last sold
+    sold_at: Option<Instant>,
 }
 
 impl Trade {
@@ -344,6 +368,42 @@ fn pick(player: &mut Player, host: &str, level: &str) -> Result<Option<Picked>, 
     Ok(None)
 }
 
+/// Goes to sell what the party has no use for when it is short of gold and a trader is at hand, or, free to go, at a
+/// trader about; the step, or None when there is nothing to do.
+fn sale(player: &mut Player, host: &str, region: &str, purse: i64, free: bool) -> Result<Option<(String, Option<String>)>, BridgeError> {
+    if purse >= SELL_BELOW || player.trade.sold_at.is_some_and(|t| t.elapsed() < SALE_AGAIN) {
+        return Ok(None);
+    }
+    let junk = super::pack::for_sale(player, host)?;
+    if junk.len() < LEAST_SALE {
+        return Ok(None);
+    }
+    let Some(here) = player.bridge.position(host)? else { return Ok(None) };
+    let mut near = found(player, host, region)?;
+    near.sort_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here)));
+    let Some((trader, at)) =
+        near.into_iter().find(|(trader, at)| !story::explore::off_limits(player, region, *at) && player.trade.verdicts.get(trader).is_none_or(|(t, yes)| *yes || t.elapsed() >= AGAIN))
+    else {
+        return Ok(None);
+    };
+    let passing = flat_distance(here, at) <= PASSING;
+    if !(passing || free) {
+        return Ok(None);
+    }
+    let place = match waypoint::reach(player, host, &trader, true)? {
+        waypoint::Reach::Nowhere => {
+            player.trade.verdicts.insert(trader, (Instant::now(), false));
+            return Ok(None);
+        }
+        waypoint::Reach::Travel(place) => Some(place),
+        waypoint::Reach::Walk => None,
+    };
+    log_info!(LOG, "the party has {purse} gold and {} things it has no use for: to {trader} to sell them", junk.len());
+    player.trade.selling = junk.iter().map(|item| guid(item).to_string()).collect();
+    player.trade.looked.clear();
+    Ok(Some((trader, place)))
+}
+
 /// Goes for camp supplies when the party is short of them and a trader of this land sells them; the step, or None
 /// when there is nothing to buy, nothing to buy it with, or no need.
 pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step>, BridgeError> {
@@ -356,6 +416,13 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
         (Stage::Idle, _) => {
             // (Cheap things first: the purse, and the count of what the packs hold, taken now and then.)
             let purse = loot::gold(player, host)?;
+            player.trade.selling.clear();
+            if let Some((trader, place)) = sale(player, host, &region, purse, free)? {
+                player.trade.with = Some(trader.clone());
+                player.trade.place = place;
+                player.trade.stage = Stage::Going(Instant::now());
+                return Ok(Some(Step::Acted(format!("going to {trader} to sell"))));
+            }
             if purse < PURSE {
                 return Ok(None);
             }
@@ -479,8 +546,34 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     match stage {
         Stage::Idle | Stage::Going(_) => Ok(None),
         Stage::Opening(_) => {
-            player.trade.stage = Stage::Picking;
+            player.trade.stage = if player.trade.selling.is_empty() { Stage::Picking } else { Stage::Offering(0) };
             Ok(Some(Step::Waited("the trade is open".into())))
+        }
+        Stage::Offering(offered) => offer(player, screen, window, offered),
+        Stage::SaleBalanced(since) => {
+            if since.elapsed() > Duration::from_secs(1) && click(player, button("BarterBtn"))? {
+                player.trade.stage = Stage::Sold(loot::gold(player, &host)?, Instant::now());
+                return Ok(Some(Step::Acted("bartered".into())));
+            }
+            if since.elapsed() > PATIENCE {
+                leave(player, "the sale was not balanced");
+            }
+            Ok(Some(Step::Waited("the offer is balanced".into())))
+        }
+        Stage::Sold(before, since) => {
+            let purse = loot::gold(player, &host)?;
+            if purse > before {
+                log_info!(LOG, "sold for {} gold: the party has {purse}", purse - before);
+                player.trade.sold_at = Some(Instant::now());
+                player.trade.selling.clear();
+                player.trade.counted = None;
+                player.trade.stage = Stage::Closing(None);
+                return Ok(Some(Step::Acted("sold".into())));
+            }
+            if since.elapsed() > PATIENCE {
+                leave(player, "the sale did not go through");
+            }
+            Ok(Some(Step::Waited("the sale goes through".into())))
         }
         Stage::Picking => {
             // (The whole screen of the trade is written down once for each trade: the player's own side of it, where what
@@ -524,7 +617,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             match window.named("PlayerBarterOffer").and_then(price) {
                 Some(asked) if fair(asked, worth) && asked <= purse && click(player, button("BarterBtn"))? => {
                     log_info!(LOG, "buying camp supplies worth {worth} gold for {asked} (the party has {purse})");
-                    player.trade.stage = Stage::Bartered(purse, Instant::now());
+                    player.trade.stage = Stage::Bartered(purse, supplies(player)?, Instant::now());
                     Ok(Some(Step::Acted("bartered".into())))
                 }
                 Some(asked) if !fair(asked, worth) || asked > purse => {
@@ -539,12 +632,18 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                 }
             }
         }
-        Stage::Bartered(before, since) => {
+        Stage::Bartered(before, had, since) => {
             let purse = loot::gold(player, &host)?;
             if purse < before {
                 player.trade.counted = None;
                 let have = supplies(player)?;
                 log_info!(LOG, "bought for {} gold: the camp has {have} supplies, the party {purse} gold", before - purse);
+                // (Gold gone and no food come: what was picked was no food, and no more of it is bought. A grove's
+                // servant was paid three times over for nothing so.)
+                if have <= had {
+                    leave(player, &format!("the gold went and no camp supplies came ({had} before, {have} after)"));
+                    return Ok(Some(Step::Acted("a purchase brought nothing".into())));
+                }
                 if have >= NIGHT {
                     // (A whole night's rest is to be had again.)
                     player.story.upkeep.short_of_supplies = None;
@@ -566,6 +665,42 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             Ok(Some(Step::Acted("closing the trade".into())))
         }
     }
+}
+
+/// Double-clicks the next thing to be sold into the party's offer; with all in it (or enough), balances the offer.
+fn offer(player: &mut Player, screen: &Screen, window: &Node, offered: usize) -> Result<Option<Step>, BridgeError> {
+    let Some(list) = window.named("PlayerInventory") else {
+        leave(player, "no pack of the party's is shown");
+        return Ok(Some(Step::Waited("nothing to sell from".into())));
+    };
+    let bounds = list.rect.unwrap_or([0.0, 0.0, f64::MAX, f64::MAX]);
+    let shown = |c: &&Node| c.centre().is_some_and(|[x, y]| x >= bounds[0] && x <= bounds[0] + bounds[2] && y >= bounds[1] && y <= bounds[1] + bounds[3]);
+    if offered < MOST_SALE {
+        for cell in list.walk().into_iter().filter(|n| n.name == "CellRoot").filter(shown) {
+            if !player.trade.looked.insert(cell.id) {
+                continue;
+            }
+            let data = player.bridge.ui_data(cell.id)?;
+            let text = |name: &str| data.value(name).and_then(Value::as_str).unwrap_or_default().to_string();
+            // (Only the common: a magic thing is worth more to the party than its price.)
+            if !player.trade.selling.contains(guid(&text("EntityUUID"))) || text("Rarity") != "Common" || text("Equipped") != "NotEquipped" {
+                continue;
+            }
+            let Some([x, y]) = cell.centre() else { continue };
+            let scale = screen.named("CanvasRoot").and_then(|c| c.rect).map_or(1.0, |r| SCREEN_WIDTH / r[2].max(1.0));
+            player.bridge.input(&json!([{ "double_click": [(x * scale).round() as i64, (y * scale).round() as i64] }]))?;
+            player.trade.stage = Stage::Offering(offered + 1);
+            return Ok(Some(Step::Acted("put a thing up for sale".into())));
+        }
+    }
+    let button = |name: &str| window.walk().into_iter().find(|n| n.name == name && n.is_button());
+    if offered > 0 && click(player, button("BalanceBtn"))? {
+        log_info!(LOG, "{offered} things offered for sale: balancing the offer with the trader's gold");
+        player.trade.stage = Stage::SaleBalanced(Instant::now());
+        return Ok(Some(Step::Acted("balancing the offer".into())));
+    }
+    leave(player, "nothing of the party's could be offered");
+    Ok(Some(Step::Waited("nothing to sell".into())))
 }
 
 #[cfg(test)]

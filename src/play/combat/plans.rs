@@ -1,0 +1,96 @@
+//! Plans for the hard fights, whatever brought them on: who is struck first, and who is left alone while others stand.
+//! A fight is told by who stands in it, so a lair walked into while exploring is fought as well as one the story leads
+//! to. The enemies are named by (parts of) their story names; the sources are the story's scripts and bg3.wiki.
+
+use super::tactics::Foe;
+
+/// A hard fight's plan.
+struct Plan {
+    /// a part of the name of the enemy that tells the fight
+    marks: &'static str,
+    /// those struck first, in this order (parts of names)
+    focus: &'static [&'static str],
+    /// those not struck while anybody else stands (charmed, petrified, or to be spared)
+    spare: &'static [&'static str],
+}
+
+/// The plans, by the enemy that tells each fight.
+const PLANS: &[Plan] = &[
+    // (The phase spiders' matriarch hatches more from the eggs about her: she falls first, her ettercaps after.)
+    Plan { marks: "S_FOR_Bottomless_SpiderQueen", focus: &["S_FOR_Bottomless_SpiderQueen", "S_FOR_Bottomless_Ettercap"], spare: &[] },
+    // (True Soul Nere turns minds: struck first.)
+    Plan { marks: "S_UND_TheDrowNere", focus: &["S_UND_TheDrowNere"], spare: &[] },
+    // (The inquisitor parries blows and punishes saves: his four officers first.)
+    Plan { marks: "S_CRE_Templar_", focus: &["S_CRE_SecurityOfficer01", "S_CRE_SecurityOfficer02", "S_CRE_IntelligenceOfficer03", "S_CRE_IntelligenceOfficer04", "S_CRE_Templar_"], spare: &[] },
+    // (The hag's illusions burst at any harm: the hag herself first; the masked thralls can be saved.)
+    Plan { marks: "S_HAG_Hag_c457d064", focus: &["S_HAG_Hag_c457d064"], spare: &["S_HAG_Hag_MaskedVictim"] },
+    // (The gnoll flind rallies her pack: she first, then Yeenoghu's fang and the archers.)
+    Plan { marks: "S_PLA_ConflictedFlind_Boss", focus: &["S_PLA_ConflictedFlind_Boss", "S_PLA_ConflictedFlind_Gnoll_FangOfYeenoghu", "S_PLA_ConflictedFlind_Gnoll_Ranger"], spare: &[] },
+    // (Priestess Gut calls for help: down before the call.)
+    Plan { marks: "S_GOB_GoblinPriest_b983c336", focus: &["S_GOB_GoblinPriest_b983c336"], spare: &[] },
+    // (The spectator's rays: all on it; the drow it turned to stone are left stone.)
+    Plan { marks: "S_UND_PetrifiedDrow_Spectator", focus: &["S_UND_PetrifiedDrow_Spectator"], spare: &["S_UND_PetrifiedDrow_Wizard", "S_UND_PetrifiedDrow_Warrior"] },
+    // The second act (battles-act2.md): Marcus before his flying ghouls (only his fall counts); the Harpers' waves'
+    // archers and wraiths; Yurgir before his merregons; the necromancer among the Nightsong's prison's skeletons.
+    Plan { marks: "S_HAV_FlamingSpy", focus: &["S_HAV_FlamingSpy", "S_HAV_FlyingGhoul"], spare: &[] },
+    Plan { marks: "S_HAV_Wave", focus: &["ShadowCursed_Ranger", "_Wraith_"], spare: &[] },
+    Plan { marks: "S_GLO_Orthon", focus: &["S_GLO_Orthon", "S_SHA_Merregon"], spare: &[] },
+    Plan { marks: "S_SHA_NightsongPrison_Skeleton", focus: &["S_SHA_Necromancer_5365"], spare: &[] },
+    // Ketheric on the roof (under two fifths is enough), then in the colony: his flayers, devourers and necromites
+    // before him (and before the Apostle of Myrkul).
+    Plan { marks: "S_MOO_RoofNecromite", focus: &["S_MOO_Ketheric"], spare: &[] },
+    Plan { marks: "S_COL_Showdown", focus: &["Mindflayer", "IntDev", "Necromite", "S_MOO_Ketheric"], spare: &[] },
+    // Moonrise's Z'rell, the tollhouse's faces (not its master), Malus Thorm's nurses, the brewer's drowned, the colony's
+    // pod flayers, and Oliver's shadows (never Oliver's own).
+    Plan { marks: "S_MOO_Executioner_8e75", focus: &["S_MOO_Executioner_8e75", "S_MOO_ExecutionerOgre"], spare: &[] },
+    Plan { marks: "S_TWN_Tollhouse_TollhouseMaster", focus: &["S_TWN_Tollhouse_Face_"], spare: &["S_TWN_Tollhouse_TollhouseMaster"] },
+    Plan { marks: "S_TWN_Hospital_Surgeon", focus: &["ZealousAssistant", "S_TWN_Hospital_Surgeon"], spare: &[] },
+    Plan { marks: "S_TWN_Distillery_Brewer", focus: &["Brewer_Zombie", "S_TWN_Distillery_Brewer_4d9e"], spare: &[] },
+    Plan { marks: "S_COL_TadpolingCentre", focus: &["TadpolingCentre_Mindflayer"], spare: &[] },
+    Plan { marks: "OliverShadow", focus: &["MomShadow", "DadShadow", "Owlbear"], spare: &["S_SCL_OliversDiary_OliverShadow"] },
+];
+
+/// The plan of the fight these enemies are in, if it has one.
+fn plan(foes: &[Foe]) -> Option<&'static Plan> {
+    PLANS.iter().find(|p| foes.iter().any(|f| f.name.contains(p.marks)))
+}
+
+/// The names of `foes` the plan of their fight has struck first, in its order.
+pub(super) fn first(foes: &[Foe]) -> Vec<String> {
+    let Some(plan) = plan(foes) else { return Vec::new() };
+    plan.focus.iter().flat_map(|part| foes.iter().filter(move |f| f.name.contains(part)).map(|f| f.name.clone())).collect()
+}
+
+/// `foes` without those the plan of their fight leaves alone while anybody else stands.
+pub(super) fn without_spared(foes: Vec<Foe>) -> Vec<Foe> {
+    let Some(plan) = plan(&foes) else { return foes };
+    let spared = |f: &Foe| plan.spare.iter().any(|part| f.name.contains(part));
+    if foes.iter().all(spared) {
+        return foes;
+    }
+    foes.into_iter().filter(|f| !spared(f)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A foe by its name.
+    fn foe(name: &str) -> Foe {
+        Foe { name: name.into(), distance: 1.0, hp: 10, seen: true, at: [0.0; 3], asleep: false }
+    }
+
+    #[test]
+    fn the_leader_of_a_known_fight_falls_first_and_the_thralls_are_left() {
+        let lair = vec![foe("S_HAG_Hag_MaskedVictim1_d283"), foe("S_HAG_Hag_c457d064-83fb"), foe("HAG_Illusion_1")];
+        assert_eq!(first(&lair), vec!["S_HAG_Hag_c457d064-83fb".to_string()]);
+        assert_eq!(without_spared(lair).len(), 2, "the masked thrall is not struck while others stand");
+        let thralls = vec![foe("S_HAG_Hag_MaskedVictim1_d283"), foe("S_HAG_Hag_c457d064-83fb")];
+        assert_eq!(without_spared(thralls.clone()).len(), 1);
+        let alone = vec![foe("S_HAG_Hag_MaskedVictim1_d283")];
+        assert!(first(&alone).is_empty(), "no hag, no plan");
+        assert_eq!(without_spared(alone).len(), 1);
+        let queen = vec![foe("FOR_PhaseSpider_Spawn_1"), foe("S_FOR_Bottomless_Ettercap_01"), foe("S_FOR_Bottomless_SpiderQueen_e6b2")];
+        assert_eq!(first(&queen), vec!["S_FOR_Bottomless_SpiderQueen_e6b2".to_string(), "S_FOR_Bottomless_Ettercap_01".to_string()]);
+    }
+}

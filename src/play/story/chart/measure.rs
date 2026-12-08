@@ -3,11 +3,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{kept_off, leap, ready, shut_secrets, usable, way_to};
+use super::{kept_off, leap, ready, usable, way_to};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::map::grid::{Cells, Node};
-use crate::map::route::{Leg, Route};
+use crate::map::route::{Avoid, Leg, Route};
 use crate::map::LevelMap;
 use crate::play::Player;
 
@@ -33,7 +33,6 @@ fn way(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Option<Rout
     let jumps = leap(player, who)?;
     // (The secret doors and walls that stand shut across the map's way are kept off here as they are in the walk itself:
     // else a tile the walk's way cannot reach is one the measure says it can.)
-    shut_secrets(player, from)?;
     way_to(player, who, &map, from, to, &kept_off(player, &map.grid), &[], jumps)
 }
 
@@ -78,7 +77,6 @@ pub fn comes_back(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<
     let Some(found) = way(player, who, from, to)? else { return Ok(None) };
     let Some((takeoff, landing)) = first_drop(from, &found.legs) else { return Ok(Some(true)) };
     let jumps = leap(player, who)?;
-    shut_secrets(player, from)?;
     let back = way_to(player, who, &map, landing, takeoff, &kept_off(player, &map.grid), &[], jumps)?;
     Ok(Some(back.is_some_and(|back| back.short <= THERE)))
 }
@@ -92,6 +90,12 @@ pub fn way_there(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<O
 /// How long a walk the map's way from `from` to `to` is, for `who`, in metres; None when no way gets there.
 pub fn walk_length(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Option<f64>, BridgeError> {
     Ok(way(player, who, from, to)?.filter(|way| way.short <= THERE).map(|way| length(from, &way.legs)))
+}
+
+/// Whether the map's way from `from` to `to` for `who` gets there by walking and climbing alone, with no jump: what a
+/// thing passed by is worth (a herb was jumped down a ledge for, and the ledge jumped back up).
+pub fn on_foot(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
+    Ok(way(player, who, from, to)?.is_some_and(|way| !way.legs.iter().any(|leg| matches!(leg, Leg::Jump(_)))))
 }
 
 /// How far the walk from `from` to each of `spots` is for `who`, where one gets there (None when the level has no
@@ -142,13 +146,42 @@ impl Walks {
 
 /// The walks from `from` for `who` (None when the level has no map or the walker stands off it).
 pub fn walks_from(player: &mut Player, who: &str, from: Pos) -> Result<Option<Walks>, BridgeError> {
-    let Some(map) = ready(player, who)? else { return Ok(None) };
+    Ok(walks_from_each(player, who, &[from])?.pop().flatten())
+}
+
+/// The walks from each of `froms` for `who`, searched side by side: a search of a level takes most of a second, and a
+/// fast travel weighed from every waypoint one after another stood the party for nine.
+pub fn walks_from_each(player: &mut Player, who: &str, froms: &[Pos]) -> Result<Vec<Option<Walks>>, BridgeError> {
+    let Some(map) = ready(player, who)? else { return Ok(vec![None; froms.len()]) };
     let jumps = leap(player, who)?;
-    shut_secrets(player, from)?;
+    let drop_leap = super::jumps::drop_leap(player, who)?;
     let links = usable(player)?;
     let no_jump = player.travel.chart.no_jumps();
-    let costs = crate::map::route::costs(&map.grid, from, &links, &kept_off(player, &map.grid), &no_jump, jumps);
-    Ok(costs.map(|costs| Walks { map, costs: Arc::new(costs) }))
+    let (shut, bars) = (kept_off(player, &map.grid), super::shut_bars(player, &map.grid));
+    let found: Vec<Option<Cells<Node, f32>>> = std::thread::scope(|scope| {
+        let (grid, links, no_jump, shut, bars) = (&map.grid, &links, &no_jump, &shut, &bars);
+        let searches: Vec<_> = froms.iter().map(|&from| scope.spawn(move || crate::map::route::costs(grid, from, links, Avoid { shut, no_jump, danger: &[], drop_leap, bars }, jumps))).collect();
+        searches.into_iter().map(|search| search.join().ok().flatten()).collect()
+    });
+    Ok(found.into_iter().map(|costs| costs.map(|costs| Walks { map: map.clone(), costs: Arc::new(costs) })).collect())
+}
+
+/// Where the map's way from `from` towards `to` ends for `who`, and how long a walk it is: what a walk to something
+/// off the ground (up a tree, out on the water) comes to. None when the level has no map or no way sets out.
+pub fn way_end(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Option<(Pos, f64)>, BridgeError> {
+    let end = |leg: &Leg| match leg {
+        Leg::Walk(p) | Leg::Use(_, p) | Leg::Jump(p) => *p,
+    };
+    Ok(way(player, who, from, to)?.and_then(|way| way.legs.last().map(end).map(|last| (last, length(from, &way.legs)))))
+}
+
+/// The fewest cells of ground (half a metre each way) a walker reaches that stands in no pocket: 500 m2.
+const POCKET: usize = 2000;
+
+/// Whether `who`, standing at `from`, stands in a pocket: the walks from there reach hardly any ground (a ledge a jump
+/// that failed left it on, the jumps off it banned a while). Nothing found out of reach from there is out of reach.
+pub fn cramped(player: &mut Player, who: &str, from: Pos) -> Result<bool, BridgeError> {
+    Ok(walks_from(player, who, from)?.is_some_and(|walks| walks.costs.len() < POCKET))
 }
 
 /// How much of a way's stretches is left to walk from `from`: from the one nearest it on.

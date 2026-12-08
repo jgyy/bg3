@@ -132,6 +132,8 @@ pub struct EventPage {
 /// How long an answer asked for ahead holds.
 const AHEAD: Duration = Duration::from_millis(1200);
 /// The calls that are orders: what they bring about takes the game a while (a walk, a blow, a use), so what was
+/// The most requests of a batch sent at once.
+const BATCH_MOST: usize = 600;
 /// asked ahead a moment before stands. Any other call may change what a query answers at once.
 const ORDERS: [&str; 7] = ["CharacterMoveToPosition", "CharacterMoveTo", "UseSpell", "UseSpellAtPosition", "Use", "Attack", "MakePlayerActive"];
 /// The queries whose answers are never kept: who is under control changes with a click of the game's own.
@@ -362,8 +364,20 @@ impl Bridge {
         // (Told apart in the log by what each begins with: which of them a step spends its time on.)
         let first = requests.first().and_then(|r| r.get("query").or_else(|| r.get("call"))).and_then(Value::as_str).unwrap_or_default();
         self.count(&format!("batch of {first}"));
-        let v = self.post("/osi/batch", &Value::from(requests.to_vec()))?;
-        Ok(v.as_array().cloned().unwrap_or_default())
+        // (The game answers a batch within one frame: thousands at once, a level's every object asked about, would hold
+        // that frame for long. Asked a few hundred at a time, the answers in the order asked.)
+        let mut answers = Vec::with_capacity(requests.len());
+        for chunk in requests.chunks(BATCH_MOST) {
+            let v = self.post("/osi/batch", &Value::from(chunk.to_vec()))?;
+            let said = v.as_array().cloned().unwrap_or_default();
+            let short = said.len() != chunk.len();
+            answers.extend(said);
+            // (A short answer would put every later one against the wrong question: nothing more is asked.)
+            if short {
+                break;
+            }
+        }
+        Ok(answers)
     }
 
     /// The events after `since`.

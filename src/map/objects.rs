@@ -30,6 +30,159 @@ fn is_door(word: &str) -> bool {
     guid.chars().enumerate().all(hex) && ["Door", "Gate", "DOOR", "GATE"].iter().any(|end| name.ends_with(end))
 }
 
+/// The sub-levels each region is built from (folders of their own under `Levels/`, with their own items): most of a
+/// region's ladders, many of its doors and levers are in these. Their platforms (`PLT_`), camps, systems and cinematics
+/// are left out. (From each region's `LevelTemplates`.)
+const PARTS: [(&str, &[&str]); 8] = [
+    (
+        "WLD_Main_A",
+        &[
+            "GLO_Cambion_C",
+            "LT_PLT_CHA_CageBottom",
+            "WLD_Campfire_E",
+            "WLD_Chapel_Push",
+            "WLD_Crashsite_D",
+            "WLD_DaisyIntroIsland_A",
+            "WLD_DenSubs_B",
+            "WLD_DruidSubs_B",
+            "WLD_Forest_G",
+            "WLD_GoblinCamp_D",
+            "WLD_HagLair_D",
+            "WLD_Hag_C_Evil",
+            "WLD_Hag_C_Happy",
+            "WLD_NautiloidCockpit_A",
+            "WLD_OwlbearCave_B",
+            "WLD_Plains_D",
+            "WLD_RangerCamp_I",
+            "WLD_UnderdarkShrine_A",
+            "WLD_UnderdarkSubs_C",
+            "WLD_UnderdarkSubs_SharVista_A",
+            "WLD_UnderdarkTransitions_B",
+            "WLD_UnderdarkTransitions_C",
+            "WLD_Underdark_C",
+            "WLD_VillageSubs_C",
+            "WLD_ZhentarimBasement_B",
+        ],
+    ),
+    ("CRE_Main_A", &["CRE_AstralPlane_E_Art", "CRE_GithDungeon_A", "Cre_GithCreche_D"]),
+    (
+        "SCL_Main_A",
+        &[
+            "CRE_AstralPlane_E_Art",
+            "GLO_Cambion_C",
+            "SCL_Campfire_A",
+            "SCL_Foundation_A",
+            "SCL_KethericEntrance_A",
+            "SCL_Mausoleum_E",
+            "SCL_MindflayerColony_G",
+            "SCL_MoonriseDungeon_E_ART",
+            "SCL_Nightsong_A",
+            "SCL_RuinsBattlefield_G",
+            "SCL_VillageSubs_E",
+            "WLD_SharTemple_E",
+        ],
+    ),
+    ("INT_Main_A", &["BGO_WyrmsCrossing_Vista", "CRE_AstralPlane_E_Art", "SCL_Intermezzo_C_ART"]),
+    (
+        "BGO_Main_A",
+        &[
+            "BGO_BlacksmithCellar_A",
+            "BGO_JungleOfChult_A",
+            "BGO_MerchantHouseBasement_A",
+            "BGO_SmugglerTunnel_A",
+            "BGO_SmugglersCave_Basement_A",
+            "BGO_WellDepths_A",
+            "BGO_WindmillCellar_A",
+            "BGO_WyrmRockDungeon_D_Art",
+            "BGO_WyrmsCrossing_C",
+            "BGO_WyrmswayArena_Crystal_Art",
+            "BGO_Wyrmsway_C",
+            "CRE_AstralPlane_E_Art",
+        ],
+    ),
+    (
+        "CTY_Main_A",
+        &[
+            "BGH_ArtistHouse_A",
+            "BGH_ArtistHouse_A_Haunted",
+            "BGH_BaldursMouthGazette_A",
+            "BGH_BaldursMouth_Basement_A",
+            "BGH_Barracks_A_Art",
+            "BGH_BlushingMermaidCellarB",
+            "BGH_BlushingMermaid_A",
+            "BGH_BonecloaksApothecary_A",
+            "BGH_BonecloaksApothecary_Basement_A",
+            "BGH_CountingHouseVaultConnection_A",
+            "BGH_CountingHouseVault_C",
+            "BGH_Countinghouse_C",
+            "BGH_DiabolistHouse_A_ART",
+            "BGH_ElfSongTavern_A_Art",
+            "BGH_ElfsongTavern_PrivateRoom_Bloodied",
+            "BGH_ElfsongTavern_PrivateRoom_Clean",
+            "BGH_FigaroCosmeticShop_A",
+            "BGH_Highberrys_cellar_A",
+            "BGH_House_of_Grief",
+            "BGH_PhilgraveMansion_A",
+            "BGH_SerialKiller_A_ART",
+            "BGH_SorcerersSundries_A_ART",
+            "BGH_SteelWatchFoundry_B",
+            "BGH_StormshoreTabernacle_A",
+            "BGH_WaterQueenHouse_B_ART",
+            "BGO_BloodMerchantLab_A_ART",
+            "BGO_ElfsongBasement_A",
+            "BGO_HagSupportHouse_A",
+            "BGO_Heapside_Prison_A_Art",
+            "BGO_HouseOfHope_C",
+            "BGO_JaheiraBasement_B",
+            "BGO_RamazithTower_A_ART",
+            "BGO_Sharran_Grotto",
+            "BGO_SteelWatchLabControlCenter_B",
+            "BGO_UC_CazadorChapel_A",
+            "BGO_UC_GuildHall_A",
+            "BGO_UC_Ruins_B",
+            "BGO_UC_Sewer_D_Backup",
+            "CRE_AstralPlane_E_Art",
+            "CTY_AncientLair_A",
+            "CTY_Catacombs_A",
+            "CTY_CazSideRooms_A",
+            "CTY_CazadorPalace_A",
+            "CTY_DevilandSmithBasement",
+            "CTY_DjinniLamp_A",
+            "CTY_DockWarehouseBasement_A",
+            "CTY_Figaro_Basement_A",
+            "CTY_FireWorks_Basement_A",
+            "CTY_GardenerStoreRoom_A",
+            "CTY_GeneralStore_Basement_A",
+            "CTY_Golbraith_Basement_A",
+            "CTY_Groundkeeper_Basement_A",
+            "CTY_Guildhall_Basement_A",
+            "CTY_HagSurvivor_Basement_A",
+            "CTY_LodgeBasement_A",
+            "CTY_LowerCity_A",
+            "CTY_MurderTribunal_A",
+            "CTY_MusicStore_Basement_A",
+            "CTY_Peartree_Basement_A",
+            "CTY_PhilgraveBasement_A",
+            "CTY_Rainforest_Basement_A",
+            "CTY_SorcerousSundriesBasement_A",
+            "CTY_Submersible_A",
+            "CTY_Tabernacle_Basement_A",
+            "CTY_Thumbo_Basement_A",
+            "CTY_WQH_Basement_A",
+            "IRN_Submersible_A",
+            "LT_CTY_WineFestival",
+            "LT_LOW_BaldursMouth_MoveableWalkway",
+        ],
+    ),
+    ("IRN_Main_A", &["IRN_IronThrone_C", "IRN_Submersible_A"]),
+    ("END_Main", &["BGO_MorphicPool_A", "CRE_AstralPlane_E_Art", "END_AstarionCave_A", "END_Beach_A", "END_HighHallSewers_A", "END_HighHall_C", "END_KarlachDock_A", "END_NetherBrainArenas_E"]),
+];
+
+/// The sub-levels `level` is built from.
+pub fn parts_of(level: &str) -> &'static [&'static str] {
+    PARTS.iter().find(|(region, _)| *region == level).map_or(&[], |(_, parts)| parts)
+}
+
 /// The kind of an item's use action that sets its user down elsewhere.
 const TELEPORT: i32 = 3;
 
@@ -42,7 +195,12 @@ pub struct Object {
     pub guid: String,
     /// where using it sets its user down (the GUID of the spot, or of the other door), when it leads elsewhere
     pub teleport: Option<String>,
+    /// the word a lock and its key share: a locked thing and the item that opens it carry the same one
+    pub key: Option<String>,
 }
+
+/// What a lock's word says when no item carries it: the lock is picked, worked by a device, or the story's.
+const NO_KEY: [&str; 6] = ["NOKEY", "NO_KEY", "NONE", "IMPOSSIBLE", "STORY_LOCK", "STORYLOCK"];
 
 impl Object {
     /// The name the story's built-ins take: the story name and the GUID.
@@ -176,7 +334,7 @@ pub(super) fn nodes(bytes: &[u8], wanted: &[&str]) -> Result<Vec<Raw>, String> {
 
 /// The objects of an `_merged.lsf` file.
 pub fn parse(bytes: &[u8]) -> Result<Vec<Object>, String> {
-    let found = nodes(bytes, &["Name", "MapKey", "ActionType", "Target"])?;
+    let found = nodes(bytes, &["Name", "MapKey", "ActionType", "Target", "Key"])?;
     // (The node a node lies in, when it is of the kind asked for.)
     let up = |n: &Raw, kind: &str| usize::try_from(n.parent).ok().filter(|&p| found.get(p).is_some_and(|p| p.kind == kind));
     // Where each object that leads elsewhere sets its user down: its use actions' `Attributes` of a teleport.
@@ -195,7 +353,10 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Object>, String> {
         .iter()
         .enumerate()
         .filter(|(_, n)| n.kind == "GameObjects")
-        .filter_map(|(i, n)| Some(Object { name: n.text("Name")?, guid: n.text("MapKey").filter(|g| g.len() == 36)?, teleport: leads.get(&i).cloned() }))
+        .filter_map(|(i, n)| {
+            let key = n.text("Key").filter(|key| !key.is_empty() && !NO_KEY.iter().any(|none| key.eq_ignore_ascii_case(none)));
+            Some(Object { name: n.text("Name")?, guid: n.text("MapKey").filter(|g| g.len() == 36)?, teleport: leads.get(&i).cloned(), key })
+        })
         .collect())
 }
 
@@ -205,6 +366,17 @@ pub(crate) mod tests {
 
     /// A node of a test file: what it is, the node it lies in, and its attributes (name, type, value).
     type Node<'a> = (&'a str, i32, Vec<(&'a str, u32, Vec<u8>)>);
+
+    #[test]
+    fn a_lock_s_word_is_kept_where_a_key_may_carry_it() {
+        let (door, other) = ("691bc533-4696-4df1-aaca-55fe647b8678", "a8e40469-0efa-4077-b125-47058511202e");
+        let bytes = lsf(&[
+            ("GameObjects", -1, vec![("Name", 23, string("S_Door")), ("MapKey", 22, string(door)), ("Key", 23, string("CHA_MetalDoor"))]),
+            ("GameObjects", -1, vec![("Name", 23, string("S_Gate")), ("MapKey", 22, string(other)), ("Key", 23, string("NOKEY"))]),
+        ]);
+        let keys: Vec<Option<String>> = parse(&bytes).unwrap().into_iter().map(|o| o.key).collect();
+        assert_eq!(keys, vec![Some("CHA_MetalDoor".to_string()), None]);
+    }
 
     #[test]
     fn the_doors_a_story_script_names_are_found() {
@@ -284,7 +456,7 @@ pub(crate) mod tests {
             ("Action", 1, vec![("ActionType", 4, 3i32.to_le_bytes().to_vec())]),
             ("Attributes", 2, vec![("Target", 22, string(spot))]),
         ]);
-        assert_eq!(parse(&bytes).unwrap(), vec![Object { name: "S_Door".into(), guid: door.into(), teleport: Some(spot.into()) }]);
+        assert_eq!(parse(&bytes).unwrap(), vec![Object { name: "S_Door".into(), guid: door.into(), teleport: Some(spot.into()), key: None }]);
     }
 
     #[test]
@@ -293,7 +465,7 @@ pub(crate) mod tests {
         let ladder = ("TOOL_Ladder_MF_Membrane_3H_A_002", "a8e40469-0efa-4077-b125-47058511202e");
         let objects = parse(&file(&[door, ladder])).unwrap();
         assert_eq!(objects.len(), 2);
-        assert_eq!(objects[0], Object { name: door.0.into(), guid: door.1.into(), teleport: None });
+        assert_eq!(objects[0], Object { name: door.0.into(), guid: door.1.into(), teleport: None, key: None });
         assert_eq!(objects[1].id(), "TOOL_Ladder_MF_Membrane_3H_A_002_a8e40469-0efa-4077-b125-47058511202e");
         assert!(parse(b"LSOFxxxx").is_err());
         assert!(parse(&[]).is_err());

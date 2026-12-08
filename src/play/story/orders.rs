@@ -303,8 +303,9 @@ fn used(player: &mut Player, o: &Objective) {
 const USE_TRIES: u32 = 4;
 /// How long what an objective used is given to answer before it is used again.
 const USE_ANSWERS: Duration = Duration::from_secs(4);
-/// How many talks an optional objective is given to come about.
-const TALK_TRIES: u32 = 4;
+/// How many talks an optional objective is given to come about (one that has nothing to say yet answers none: each
+/// try stands the party a while).
+const TALK_TRIES: u32 = 2;
 /// How long a conversation asked for is given to begin before it is asked for again.
 const TALK_BEGINS: Duration = Duration::from_secs(4);
 

@@ -49,6 +49,10 @@ const LEDGE_JUMP: f64 = 2.0;
 const JUMP_COST: f32 = 6.0;
 /// How far above the ground jumped from a jump may land.
 const JUMP_UP: f32 = 1.0;
+/// How far below the take-off there must be nothing for a gap to be one over a deadly drop: who comes up short falls to
+/// its death. (Taken as two and a half metres, nearly every ledge of the land was one, and the land was cut apart: of
+/// nine hundred places unseen, a walk led to three.)
+const DEADLY_FALL: f32 = 8.0;
 /// How far below the ground jumped from a jump may land (a drop no deeper hurts nobody: the way down into the
 /// orthon's lair in the Gauntlet of Shar is one of 2.8 m).
 const JUMP_DOWN: f32 = 3.2;
@@ -150,14 +154,21 @@ fn ends(grid: &Grid, link: &Link) -> Option<(Node, Node)> {
 
 /// Where a jump from `node` (at `height`) in the direction (`de`, `dn`) lands, and how many cells off: the first ground
 /// at about that height past a void, the void's lips aside, or the first ground a drop below past a ledge's lip; None
-/// when ground, a wall or nothing within a jump of `most` metres is there.
-fn jump(grid: &Grid, node: Node, height: f32, de: i32, dn: i32, most: f64) -> Option<(Node, i32)> {
+/// when ground, a wall or nothing within a jump of `most` metres is there, or the jump goes over a drop and is longer
+/// than `over_drop` metres.
+fn jump(grid: &Grid, node: Node, height: f32, de: i32, dn: i32, most: f64, over_drop: f64) -> Option<(Node, i32)> {
     let length = if de != 0 && dn != 0 { std::f64::consts::SQRT_2 } else { 1.0 } * CELL;
     let reach = (most / length).floor() as i32;
     // Past the take-off's lip, the void, then the landing's lip: in that order only.
     let (mut lip, mut voids, mut far_lip) = (0, 0, 0);
+    let mut falls = false;
     for k in 1..=reach {
         let (east, north) = (node.0 + k * de, node.1 + k * dn);
+        // (No jump over deep water: one who comes up short drowns, and the party's weaker jumpers follow the leader's
+        // leap from wherever they stand. One companion drowned so.)
+        if grid.drowns(east, north, height) && grid.floor_near(east, north, height, STEP).is_none() {
+            return None;
+        }
         let landing =
             grid.floors(east, north).iter().enumerate().filter(|(_, h)| **h - height <= JUMP_UP && height - **h <= JUMP_DOWN).min_by(|a, b| (a.1 - height).abs().total_cmp(&(b.1 - height).abs()));
         if let Some((floor, h)) = landing {
@@ -165,8 +176,10 @@ fn jump(grid: &Grid, node: Node, height: f32, de: i32, dn: i32, most: f64) -> Op
             // drop too deep to step down, the lower floor right past the lip. A wall has a foot like a lip's: the
             // engine lets nobody jump through one, and a jump that does not land is not tried again.)
             let drop = voids == 0 && height - *h > STEP;
-            return ((voids > 0 || drop) && k >= 2).then_some(((east, north, floor as u8), k));
+            let safe = !falls || f64::from(k) * length <= over_drop;
+            return ((voids > 0 || drop) && k >= 2 && safe).then_some(((east, north, floor as u8), k));
         }
+        falls |= grid.void(east, north, height - DEADLY_FALL / 2.0, DEADLY_FALL / 2.0);
         // (What lies low across a floor is cleared as a void is.)
         if grid.void(east, north, height, IN_THE_WAY) || grid.hurdled(east, north, height, STEP) {
             if far_lip > 0 {
@@ -208,7 +221,14 @@ pub struct Avoid<'a> {
     pub no_jump: &'a [Pos],
     /// where enemies too strong for the walker's party stand (kept clear of where another way is not much longer)
     pub danger: &'a [Pos],
+    /// the longest jump made over a drop, where it is shorter than the walker's own: its weakest follower's (None: any)
+    pub drop_leap: Option<f64>,
+    /// lines no step or jump crosses: the leaves of doors that stay shut (walking past one is another matter)
+    pub bars: &'a [crate::map::barrier::Line],
 }
+
+/// How far above or below the floor stepped from a bar still bars, in metres.
+const BAR_HEIGHT: f64 = 2.5;
 
 /// The way from `from` to `to` over `grid`, using `links` where no walk joins the floors and keeping off the spots in
 /// `avoid`, for a walker that jumps `leap` metres at most (its strength's reach, less under a heavy pack: none at all for
@@ -235,8 +255,8 @@ pub fn route_for(grid: &Grid, from: Pos, to: Pos, links: &[Link], avoid: Avoid, 
 
 /// How far the walk is from `from` to every cell it reaches (links and jumps with it), for a walker that jumps `leap`
 /// metres at most.
-pub fn costs(grid: &Grid, from: Pos, links: &[Link], shut: &[Pos], no_jump: &[Pos], leap: f64) -> Option<Cells<Node, f32>> {
-    let (reached, ..) = search(grid, from, None, links, Avoid { shut, no_jump, danger: &[] }, leap)?;
+pub fn costs(grid: &Grid, from: Pos, links: &[Link], avoid: Avoid, leap: f64) -> Option<Cells<Node, f32>> {
+    let (reached, ..) = search(grid, from, None, links, Avoid { danger: &[], ..avoid }, leap)?;
     Some(reached.into_iter().map(|(node, (cost, ..))| (node, cost)).collect())
 }
 
@@ -248,6 +268,7 @@ type Reached = Cells<Node, (f32, Node, Option<usize>)>;
 fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid, leap: f64) -> Option<(Reached, Node, (Node, f64))> {
     let (shut, danger) = (avoid.shut, avoid.danger);
     let leap = leap.min(MAX_JUMP);
+    let over_drop = avoid.drop_leap.map_or(leap, |most| most.min(leap));
     // (A danger the walker already stands within the berth of is kept no nearer to than the walker stands now: it
     // has to get away, and may not go deeper in.)
     let danger: Vec<(Pos, f64)> = danger.iter().map(|d| (*d, DANGER_BERTH.min(distance(*d, from) - 1.0))).collect();
@@ -327,7 +348,7 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid,
             if beside(de, dn).is_some() {
                 continue;
             }
-            let Some((n, cells)) = jump(grid, node, height, de, dn, leap) else { continue };
+            let Some((n, cells)) = jump(grid, node, height, de, dn, leap, over_drop) else { continue };
             if grid.deadly(here, grid.position(n)) {
                 continue; // no jump through a space the story kills in
             }
@@ -377,7 +398,21 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid,
                 }
             }
         }
+        // (The bars near enough for a step or a jump from here to meet: few places have any.)
+        let about: Vec<crate::map::barrier::Line> = avoid
+            .bars
+            .iter()
+            .copied()
+            .filter(|bar| {
+                (bar[0][1] - here[1]).abs() <= BAR_HEIGHT
+                    && crate::bridge::osi::flat_distance(here, [(bar[0][0] + bar[1][0]) / 2.0, here[1], (bar[0][2] + bar[1][2]) / 2.0]) <= MAX_JUMP + crate::map::barrier::HALF_DOOR
+            })
+            .collect();
         for (n, step, link) in next {
+            // (Nothing is stepped or jumped through a door that stays shut; a ladder or a door used is no such step.)
+            if link.is_none_or(|l| l == JUMPED) && about.iter().any(|bar| crate::map::barrier::crossing(here, grid.position(n), *bar).is_some()) {
+                continue;
+            }
             let c = cost + step;
             if reached.get(&n).is_none_or(|&(old, _, _)| c < old) {
                 reached.insert(n, (c, node, link));
@@ -413,6 +448,58 @@ mod tests {
     /// The middle of a cell at a height.
     fn spot(east: i32, north: i32, y: f64) -> Pos {
         [(f64::from(east) + 0.5) * CELL, y, (f64::from(north) + 0.5) * CELL]
+    }
+
+    #[test]
+    fn a_gap_is_jumped_and_a_stream_of_deep_water_is_not() {
+        // Two banks at 5 m with a gap of 2 m between them.
+        let mut cells = room(0, 0, 10, 6, 5.0);
+        cells.extend(room(14, 0, 10, 6, 5.0));
+        let mut grid = Grid::of(cells);
+        let (near, far) = (spot(2, 3, 5.0), spot(20, 3, 5.0));
+        assert!(route(&grid, near, far, &[], &[]).unwrap().short < 0.1, "a dry gap is jumped");
+        for east in 10..14 {
+            for north in 0..6 {
+                grid.flood(east, north, 1.0);
+            }
+        }
+        assert!(route(&grid, near, far, &[], &[]).unwrap().short > 4.0, "over deep water nobody jumps");
+    }
+
+    #[test]
+    fn a_jump_over_a_drop_is_no_longer_than_the_weakest_follower_s() {
+        // Two banks at 5 m with 3 m of nothing between them.
+        let mut cells = room(0, 0, 10, 6, 5.0);
+        cells.extend(room(16, 0, 10, 6, 5.0));
+        let grid = Grid::of(cells);
+        let (near, far) = (spot(2, 3, 5.0), spot(22, 3, 5.0));
+        assert!(route_for(&grid, near, far, &[], Avoid::default(), MAX_JUMP).unwrap().short < 0.1, "alone it jumps it");
+        let led = Avoid { drop_leap: Some(2.5), ..Avoid::default() };
+        assert!(route_for(&grid, near, far, &[], led, MAX_JUMP).unwrap().short > 4.0, "not with one who would fall short");
+    }
+
+    #[test]
+    fn a_gap_with_ground_not_far_below_is_jumped_with_followers_all_the_same() {
+        // Two banks at 5 m, the same gap between them, with ground 4 m below it.
+        let mut cells = room(0, 0, 10, 6, 5.0);
+        cells.extend(room(16, 0, 10, 6, 5.0));
+        cells.extend(room(10, 0, 6, 6, 1.0));
+        let grid = Grid::of(cells);
+        let led = Avoid { drop_leap: Some(2.5), ..Avoid::default() };
+        assert!(route_for(&grid, spot(2, 3, 5.0), spot(22, 3, 5.0), &[], led, MAX_JUMP).unwrap().short < 0.1, "a fall there kills nobody");
+    }
+
+    #[test]
+    fn a_shut_door_bars_the_way_through_it_and_not_the_way_past_it() {
+        // One hall, with a door's leaf across its middle that leaves room at the far side.
+        let grid = Grid::of(room(0, 0, 20, 12, 0.0));
+        let (from, to) = (spot(2, 2, 0.0), spot(18, 2, 0.0));
+        let leaf = [[5.0, 0.0, -1.0], [5.0, 0.0, 3.0]];
+        let round = route_for(&grid, from, to, &[], Avoid { bars: &[leaf], ..Avoid::default() }, 0.0).unwrap();
+        assert!(round.short < 0.1, "round its end");
+        let whole = [[5.0, 0.0, -1.0], [5.0, 0.0, 7.0]];
+        let stopped = route_for(&grid, from, to, &[], Avoid { bars: &[whole], ..Avoid::default() }, 0.0).unwrap();
+        assert!(stopped.short > 3.0, "and not through it: {}", stopped.short);
     }
 
     #[test]
