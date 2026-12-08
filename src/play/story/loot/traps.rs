@@ -26,7 +26,7 @@ const KIT: &str = "TOOL_GEN_Disam_Toolkit_A_22c74b5e-bef2-41b1-b9ed-f4acc766d4ee
 const ROLL: &str = "bg3bot_disarm";
 /// How near the host a spotted trap is disarmed as the party goes by on the story's business, and while it is out
 /// exploring or hunting, in metres.
-pub(super) const REACHES: (f64, f64) = (14.0, 30.0);
+pub(super) const REACHES: (f64, f64) = (8.0, 12.0);
 /// How far apart in height a trap is still on the host's floor.
 const SAME_FLOOR: f64 = 4.0;
 /// How near the host walks up to a trap, and how near it may be to reach it: never onto it.

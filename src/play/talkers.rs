@@ -31,12 +31,12 @@ const LOOK_EVERY: Duration = Duration::from_secs(4);
 /// How near the host somebody wanting to talk is walked up to, in metres.
 const NEAR: f64 = 90.0;
 /// How near somebody is spoken to whatever the way, and somebody with something to say ("!"), in metres.
-const AT_HAND: (f64, f64) = (8.0, 20.0);
+const AT_HAND: (f64, f64) = (5.0, 12.0);
 /// How near the way being walked somebody stands to be spoken to in passing, in metres.
-const IN_PASSING: f64 = 10.0;
+const IN_PASSING: f64 = 4.0;
 /// How much longer than the straight line the walk up to somebody may be to be made in passing: so many times it, and so
 /// many metres more.
-const ROUND: (f64, f64) = (1.5, 12.0);
+const ROUND: (f64, f64) = (1.3, 5.0);
 /// How long a walk up to somebody may take before they are left for later.
 const WALK_TIME: Duration = Duration::from_secs(25);
 /// How long after speaking to somebody (or failing to) they are left be.
@@ -69,6 +69,9 @@ const ANIMAL_SPEECH: [&str; 6] = [
     "Shout_SpeakWithAnimals_BeastSpeech",
     "Shout_SpeakWithAnimals_ForestGnome",
 ];
+/// The spell the one who speaks is given where nobody of the party has a way to speak with animals (the player asked
+/// for the party to be able to): the Wildheart barbarian's, a ritual that costs no slot.
+const GIVEN_SPEECH: &str = "Shout_SpeakWithAnimals_Barbarian";
 /// The potion of animal speaking.
 const ANIMAL_POTION: &str = "CONS_Potion_AnimalSpeaking_A_447ee8a9-9319-4758-9dc7-2d8ba94e45b5";
 /// How long a spell cast or a potion drunk for the tongue of animals is given to take before the talk goes on without.
@@ -97,6 +100,8 @@ pub struct Talkers {
     chatted_kept: BTreeSet<String>,
     /// who of the party was last given the tongue of animals (a spell cast, a potion drunk), and when
     tongue_given: Option<(String, Instant)>,
+    /// whether the spell was given to the party already in this run
+    taught: bool,
     /// who was asked to talk last
     last: Option<String>,
     /// those whose conversation stuck, never to be asked again (kept through a load)
@@ -138,6 +143,17 @@ impl Talkers {
         self.camped = None;
     }
 
+    /// Who was spoken to once already.
+    pub(crate) fn chatted(&self) -> &BTreeSet<String> {
+        &self.chatted
+    }
+
+    /// Takes up who was spoken to in an earlier run.
+    pub(crate) fn restore(&mut self, chatted: &BTreeSet<String>) {
+        self.chatted = chatted.clone();
+        self.chatted_kept = chatted.clone();
+    }
+
     /// Notes who had been spoken to when the game was saved.
     pub fn saved(&mut self) {
         self.chatted_kept = self.chatted.clone();
@@ -147,6 +163,12 @@ impl Talkers {
     fn go(&mut self, who: &str) {
         self.going = Some((who.to_string(), Instant::now()));
         self.arrived = false;
+    }
+
+    /// Leaves `who`, who was not got to, for later.
+    fn give_up_on(&mut self, who: &str) {
+        self.spoken.insert(guid(who).to_string(), Instant::now());
+        self.going = None;
     }
 }
 
@@ -224,7 +246,15 @@ pub fn ready_for_animal(player: &mut Player, members: &[String]) -> Result<Ready
     if player.state.in_combat() {
         return Ok(Ready::Speaker(first));
     }
-    let Some(t) = tongue(player, members)? else { return Ok(Ready::Speaker(first)) };
+    let Some(t) = tongue(player, members)? else {
+        if player.story.talkers.taught || first.is_empty() {
+            return Ok(Ready::Speaker(first));
+        }
+        player.story.talkers.taught = true;
+        log_info!(LOG, "nobody of the party can speak with animals: {first} is given the ritual of it ({GIVEN_SPEECH})");
+        player.bridge.call("AddSpell", &[json!(first), json!(GIVEN_SPEECH), json!(1), json!(1)])?;
+        return Ok(Ready::First(Step::Acted(format!("{first} learns to speak with animals"))));
+    };
     let who = match &t {
         Tongue::Has(who) => return Ok(Ready::Speaker(who.clone())),
         Tongue::Spell(who, _) | Tongue::Potion(who, _) => who.clone(),
@@ -305,6 +335,39 @@ fn fair(player: &Player, host: &str, who: &str, again: Duration) -> Result<bool,
     Ok(!player.bridge.is("IsDead", who)? && !player.bridge.is_enemy(host, who)?)
 }
 
+/// Sets off to `who` and orders the first stretch of the walk in the same step: the host walking on as it was until the
+/// party is next seen to had it a long way past whoever it had chosen, and then walk all the way back to them.
+fn set_off(player: &mut Player, host: &str, who: &str) -> Result<Option<Step>, BridgeError> {
+    player.story.talkers.go(who);
+    approach(player, host)
+}
+
+/// Walks up to the one set off to and talks to them once there: the step, or None when nobody is set off to or they are
+/// left for later.
+fn approach(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    let Some((who, since)) = player.story.talkers.going.clone() else { return Ok(None) };
+    if since.elapsed() > WALK_TIME {
+        log_info!(LOG, "{who} is not got to: left for later");
+        player.story.talkers.give_up_on(&who);
+        return Ok(None);
+    }
+    // (Once there the host is not walked up again: an animal's speaker may still have a few steps to take.)
+    if !player.story.talkers.arrived {
+        if !story::travel::walk_up(player, host, &who, story::TALK_NEAR, story::TALK_RANGE, PURPOSE)? {
+            if story::travel::walk_up_stalled(player, host, &who) {
+                // (No way leads there: the host stood for the whole of WALK_TIME for a small spider across a ditch, and the
+                // standstill gave the exploration up.)
+                log_info!(LOG, "{who} is not to be got to (no way leads nearer): left for later");
+                player.story.talkers.give_up_on(&who);
+                return Ok(None);
+            }
+            return Ok(Some(Step::Acted(format!("walking up to {who}, who has something to say"))));
+        }
+        player.story.talkers.arrived = true;
+    }
+    speak(player, host, &who).map(Some)
+}
+
 /// Goes on to whoever has something to say: the step, or None when nobody near does (or the walk to them is no way). With
 /// `everyone` (the party is exploring, hunting or in camp), the other people and animals about are spoken to too, once:
 /// nothing is left unspoken to that a player would click.
@@ -324,29 +387,8 @@ pub fn step(player: &mut Player, host: &str, everyone: bool) -> Result<Option<St
     if player.story.talkers.asked.is_some_and(|t| t.elapsed() < OPENING) && player.story.dialog_seen.is_none_or(|d| d.elapsed() > OPENING) {
         return Ok(Some(Step::Waited("a conversation asked for is to begin".into())));
     }
-    if let Some((who, since)) = player.story.talkers.going.clone() {
-        if since.elapsed() > WALK_TIME {
-            log_info!(LOG, "{who} is not got to: left for later");
-            player.story.talkers.spoken.insert(guid(&who).to_string(), Instant::now());
-            player.story.talkers.going = None;
-            return Ok(None);
-        }
-        // (Once there the host is not walked up again: an animal's speaker may still have a few steps to take.)
-        if !player.story.talkers.arrived {
-            if !story::travel::walk_up(player, host, &who, story::TALK_NEAR, story::TALK_RANGE, PURPOSE)? {
-                if story::travel::walk_up_stalled(player, host, &who) {
-                    // (No way leads there: the host stood for the whole of WALK_TIME for a small spider across a ditch, and the
-                    // standstill gave the exploration up.)
-                    log_info!(LOG, "{who} is not to be got to (no way leads nearer): left for later");
-                    player.story.talkers.spoken.insert(guid(&who).to_string(), Instant::now());
-                    player.story.talkers.going = None;
-                    return Ok(None);
-                }
-                return Ok(Some(Step::Acted(format!("walking up to {who}, who has something to say"))));
-            }
-            player.story.talkers.arrived = true;
-        }
-        return speak(player, host, &who).map(Some);
+    if player.story.talkers.going.is_some() {
+        return approach(player, host);
     }
     if player.story.talkers.looked.is_some_and(|t| t.elapsed() < LOOK_EVERY) {
         return Ok(None);
@@ -377,8 +419,7 @@ pub fn step(player: &mut Player, host: &str, everyone: bool) -> Result<Option<St
                 _ => {}
             }
             log_info!(LOG, "{who} has something to say ({d:.0} m off): going over");
-            player.story.talkers.go(&who);
-            return Ok(Some(Step::Acted(format!("going over to {who}"))));
+            return set_off(player, host, &who);
         }
     }
     if !everyone {
@@ -417,8 +458,7 @@ pub fn step(player: &mut Player, host: &str, everyone: bool) -> Result<Option<St
         player.story.talkers.later.remove(guid(&who));
         if way != Way::Never {
             log_info!(LOG, "{who} ({d:.0} m off) is spoken to: nothing is left unspoken to");
-            player.story.talkers.go(&who);
-            return Ok(Some(Step::Acted(format!("going over to {who}"))));
+            return set_off(player, host, &who);
         }
     }
     Ok(None)
@@ -454,8 +494,7 @@ pub(crate) fn camp(player: &mut Player, host: &str) -> Result<Option<Step>, Brid
         }
         log_info!(LOG, "{who} wants a word in camp ({d:.0} m off): heard before anything else");
         player.story.talkers.heard.insert(guid(&who).to_string(), times + 1);
-        player.story.talkers.go(&who);
-        return Ok(Some(Step::Acted(format!("going over to {who}"))));
+        return set_off(player, host, &who);
     }
     // (Just arrived: the "!" shows a moment after, and the day was ended on it.)
     Ok((camped.elapsed() < CAMP_SETTLES).then(|| Step::Waited("looking who wants a word in camp".into())))
@@ -475,8 +514,9 @@ pub(crate) fn remaining(player: &mut Player, host: &str) -> Result<Option<Step>,
             continue;
         }
         log_info!(LOG, "{who} was passed by off the way: going back to speak to them now the ground is seen");
-        player.story.talkers.go(&who);
-        return Ok(Some(Step::Acted(format!("going over to {who}"))));
+        if let Some(step) = set_off(player, host, &who)? {
+            return Ok(Some(step));
+        }
     }
 }
 

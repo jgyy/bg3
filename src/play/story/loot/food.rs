@@ -27,15 +27,29 @@ impl Food {
     pub(super) fn holds(&self, cache: &str) -> bool {
         self.held.get(cache).is_some_and(|supplies| *supplies > 0)
     }
+
+    /// How many camp supplies the container is known to hold.
+    pub(super) fn supplies_in(&self, cache: &str) -> i64 {
+        self.held.get(cache).copied().unwrap_or(0)
+    }
+}
+
+/// How many metres a walk for food is worth, for each camp supply it brings.
+const PER_SUPPLY: f64 = 8.0;
+
+/// How far off food of `supplies` camp supplies is worth walking to: never a long way for a mushroom (one 196 m round was
+/// walked for, a fortieth of a night's rest).
+pub(super) fn worth_walking(supplies: i64) -> f64 {
+    (supplies as f64 * PER_SUPPLY).clamp(NEAR, FAR)
 }
 
 /// How far off food is walked to when the stock is low and the party is free to go, and how far off on the way when the larder is
 /// only not full, in metres.
 pub(super) const FAR: f64 = 200.0;
-/// How far off food is walked to, on the way, while the larder is not full.
-const NEAR: f64 = 40.0;
+/// How far off food is walked to, off the way or not, while the larder is not full (farther food waits to be come by).
+const NEAR: f64 = 8.0;
 
-/// How far off food is worth walking to now, in metres: far where the camp's stock is low (under five nights) and the party is free to
+/// How far off food is worth walking to now, in metres: far where the camp's stock is short (under two nights) and the party is free to
 /// go, a little way off while the larder is not full (ten nights), and no farther than anything else once it is (0).
 pub(super) fn reach(player: &mut Player, afield: bool) -> Result<f64, BridgeError> {
     let supplies = crate::play::trade::supplies(player)?;
@@ -44,7 +58,8 @@ pub(super) fn reach(player: &mut Player, afield: bool) -> Result<f64, BridgeErro
 
 /// The reach for a larder holding `supplies` (see [`reach`]).
 fn reach_for(supplies: i64, afield: bool) -> f64 {
-    if supplies < crate::play::trade::STOCK && afield {
+    // (Not with nights in hand: mushrooms a hundred metres off, one after another, were most of an hour's roaming.)
+    if supplies < crate::play::trade::SHORT && afield {
         FAR
     } else if supplies < crate::play::trade::LARDER {
         NEAR
@@ -89,7 +104,8 @@ mod tests {
     fn the_lower_the_larder_the_farther_food_is_gone_for() {
         assert_eq!(reach_for(0, true), FAR, "nothing to eat, free to go");
         assert_eq!(reach_for(0, false), NEAR, "nothing to eat, the story waiting: on the way only");
-        assert_eq!(reach_for(250, true), NEAR, "five nights held: no long walk");
+        assert_eq!(reach_for(100, true), NEAR, "two nights held: no long walk");
         assert_eq!(reach_for(400, true), 0.0, "a full larder");
+        assert_eq!((worth_walking(1), worth_walking(10), worth_walking(60)), (NEAR, 80.0, FAR), "the more food, the longer the walk it is worth");
     }
 }

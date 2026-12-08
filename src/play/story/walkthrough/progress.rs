@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{act2, Done, Objective, MAIN_LINE};
+use super::{act2, Done, Goal, Objective, MAIN_LINE};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
 use crate::play::story::{host, NULL_GUID};
@@ -67,7 +67,7 @@ fn asks(player: &Player, host: &str, done: &Done, out: &mut Vec<(&'static str, V
         Done::Dead(who) => out.push(about("IsDead", who)),
         Done::Opened(door) => out.push(about("IsOpened", door)),
         Done::There(obj) | Done::Gone(obj) => out.push(about("IsOnStage", obj)),
-        Done::Level(_) => out.push(about("GetLevel", host)),
+        Done::Level(_) | Done::PartyLevel(_) => out.push(about("GetLevel", host)),
         Done::On(flag, obj) => out.push(("GetFlag", vec![json!(flag), json!(obj), Value::Null])),
         Done::Status(status, who) => out.push(("HasActiveStatus", vec![json!(who), json!(status), Value::Null])),
         Done::Below(_) | Done::Above(_) => out.push(("GetPosition", vec![json!(host), Value::Null, Value::Null, Value::Null])),
@@ -99,6 +99,7 @@ fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bo
         Done::Either(a, b) => holds(player, host, level, a)? || holds(player, host, level, b)?,
         Done::Flag(flag) => flag_set(player, host, flag)?,
         Done::Level(n) => player.bridge.level(host)?.is_some_and(|l| l >= n),
+        Done::PartyLevel(n) => party_at_least(player, n)?,
         Done::GivenUp(name) => player.story.given_up.contains_key(name),
         Done::Unset(flag) => !flag_set(player, host, flag)?,
         Done::Opened(door) => player.bridge.is("IsOpened", door)?,
@@ -112,6 +113,16 @@ fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bo
         Done::Held(item) => held(player, item)?,
         Done::Lacks(item) => !held(player, item)?,
     })
+}
+
+/// Whether every member of the party is at least level `n`.
+fn party_at_least(player: &mut Player, n: i64) -> Result<bool, BridgeError> {
+    let members = crate::play::story::party(player)?;
+    let asks: Vec<Value> = members.iter().map(|m| json!({ "query": "GetLevel", "args": [m, null] })).collect();
+    if asks.is_empty() {
+        return Ok(false);
+    }
+    Ok(player.bridge.batch(&asks)?.iter().all(|a| a.pointer("/args/1").and_then(Value::as_i64).is_some_and(|level| level >= n)))
 }
 
 /// Whether an objective is done.
@@ -187,12 +198,38 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
 /// knew its objective gave the first answer offered, once, where a roll was wished for).
 pub fn recall(player: &mut Player) -> Result<(), BridgeError> {
     if player.story.current.is_none() {
-        if let Some((o, _)) = objective_now(player)? {
+        let found = match fought_now(player)? {
+            Some(o) => Some(o),
+            None => objective_now(player)?.map(|(o, _)| o),
+        };
+        if let Some(o) = found {
             log_info!(LOG, "objective (taken up in the middle of things): {}", o.name);
             player.story.current = Some((o.name, Instant::now()));
         }
     }
     Ok(())
+}
+
+/// The objective of the level not done whose enemy is in the fight under way, if the party is in one: a bot started in
+/// the middle of a boss fight fought it by the rules of whatever came first in the list, none of its own.
+fn fought_now(player: &mut Player) -> Result<Option<&'static Objective>, BridgeError> {
+    let Some(host) = host(player)? else { return Ok(None) };
+    if !player.bridge.is("IsInCombat", &host)? {
+        return Ok(None);
+    }
+    let Some(level) = level(player, &host)? else { return Ok(None) };
+    for o in MAIN_LINE.iter().filter(|o| o.level == level) {
+        let attacked = match o.goal {
+            Goal::Attack(foe) => Some(foe),
+            _ => None,
+        };
+        for foe in o.focus.iter().copied().chain(attacked) {
+            if player.bridge.is("IsInCombat", foe)? && !done(player, &host, &level, o)? {
+                return Ok(Some(o));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The objective a fight is fought for: the one pursued, or, once that is done (the fight outlasts it, or is what

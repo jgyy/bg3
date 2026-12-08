@@ -59,6 +59,8 @@ pub enum Done {
     Flag(&'static str),
     /// the host is at least this level
     Level(i64),
+    /// every member of the party is at least this level (what an act is not left without: see [`ACT_LEVELS`])
+    PartyLevel(i64),
     /// the named objective was given up (nothing more to gain from it)
     GivenUp(&'static str),
     /// a global story flag is not set (an objective of one branch of the story is done with where the other is played)
@@ -95,6 +97,11 @@ pub enum Ground {
     /// lower than a height, on foot from where the party stands
     Below(f64),
 }
+
+/// The level the whole party has reached before each act is left: the first act's lands, the second's, and the last
+/// before the way to the brain, which nothing leads back from (the player's rule; an act whose hunt finds nothing more
+/// to hunt is left as the party is).
+pub(crate) const ACT_LEVELS: [i64; 3] = [5, 8, 12];
 
 /// One objective.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -292,6 +299,23 @@ pub(crate) fn needed(item: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_act_is_left_below_its_level() {
+        for (name, level) in [
+            ("take the road to the Mountain Pass", ACT_LEVELS[0]),
+            ("go down to the Shadow-Cursed Lands", ACT_LEVELS[0]),
+            ("take the road to Baldur's Gate", ACT_LEVELS[1]),
+            ("take the boat to the Morphic Pool", ACT_LEVELS[2]),
+        ] {
+            let at = MAIN_LINE.iter().position(|o| o.name == name).unwrap();
+            let grow = &MAIN_LINE[at - 1];
+            // (Or the hunt left with nothing more to hunt: a gate no foe is left to open would hold the party for good.)
+            let Some(&Done::Either(&Done::PartyLevel(needed), &Done::GivenUp(left))) = MAIN_LINE[at].needs else { panic!("{name}: gated by the level") };
+            assert_eq!((needed, left), (level, grow.name), "{name}");
+            assert!(grow.goal == Goal::Hunt && grow.done == Done::PartyLevel(level) && grow.level == MAIN_LINE[at].level, "{name}: a hunt grows to it first");
+        }
+    }
 
     #[test]
     fn what_the_story_needs_is_known() {

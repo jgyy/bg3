@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::combat::budget::Ledger;
+use super::Player;
 use crate::log_warning;
 use crate::logging::Logger;
 
@@ -29,6 +30,9 @@ pub struct Memory {
     /// what the party had spent when the game was last saved (a save loaded takes the party back to it)
     #[serde(default)]
     pub saved_spent: Ledger,
+    /// the same of the saves before it, the newest last
+    #[serde(default)]
+    pub earlier_spent: Vec<Ledger>,
     /// the walkthrough's objectives given up, each with when (seconds of the calendar)
     #[serde(default)]
     pub given_up: BTreeMap<String, u64>,
@@ -53,6 +57,12 @@ pub struct Memory {
     /// where jumps did not land more than once (a wall the map took for a gap: no jump is planned about it)
     #[serde(default)]
     pub failed_jumps: Vec<[f64; 3]>,
+    /// the pass of exploring under way, and the spots it left (a restart does not walk to them all again)
+    #[serde(default)]
+    pub unreached: (String, BTreeSet<[i32; 3]>),
+    /// who was spoken to once already (see `play::talkers`: a restart does not send the party to them all again)
+    #[serde(default)]
+    pub chatted: BTreeSet<String>,
     /// the waypoints the party has stood by, by level (a level's waypoints are walked to once)
     #[serde(default)]
     pub shrines: BTreeMap<String, BTreeSet<String>>,
@@ -87,6 +97,60 @@ impl Memory {
         let written = serde_json::to_string_pretty(self).map_err(|e| e.to_string()).and_then(|text| std::fs::write(path, text + "\n").map_err(|e| e.to_string()));
         if let Err(e) = written {
             log_warning!(LOG, "could not keep the memory in {}: {e}", path.display());
+        }
+    }
+}
+
+impl Player {
+    /// Takes up what was kept of the runs before.
+    pub(super) fn take_up(&mut self, kept: &Memory) {
+        self.saved_ledger = kept.saved_spent.clone();
+        self.saved_history = kept.earlier_spent.clone();
+        self.story.restore_given_up(&kept.given_up);
+        self.travel.chasms = kept.chasms.clone();
+        self.story.waypoints.places = kept.waypoints.clone();
+        self.travel.walls = kept.walls.clone();
+        self.story.explore.seen = kept.explored.clone();
+        self.story.explore.stood_by = kept.shrines.clone();
+        self.story.explore.restore(&kept.failed, &kept.unreached);
+        self.story.talkers.restore(&kept.chatted);
+        self.travel.chart.restore_jumps(&kept.failed_jumps, &kept.refused_jumps);
+        self.travel.chart.tired.extend(kept.tired_climbs.iter().map(|key| (key.clone(), std::time::Instant::now())));
+        self.story.loot.books.read = kept.read.clone();
+        self.story.hunt.too_strong = kept.too_strong.clone();
+        self.story.hunt.fell_at = kept.fell_at.clone();
+        self.combat.ledger = kept.spent.clone();
+        // (Blows struck just before the bot started are told to it as it starts: they are none to flee from.)
+        self.state.forget_hurts();
+    }
+
+    /// Keeps what the bot learned across runs, when it changed.
+    pub(super) fn remember(&mut self) {
+        let (failed_jumps, refused_jumps) = self.travel.chart.failing_jumps();
+        let Some((path, kept)) = &mut self.memory else { return };
+        let now = Memory {
+            chasms: self.travel.chasms.clone(),
+            too_strong: self.story.hunt.too_strong.clone(),
+            fell_at: self.story.hunt.fell_at.clone(),
+            spent: self.combat.ledger.clone(),
+            saved_spent: self.saved_ledger.clone(),
+            earlier_spent: self.saved_history.clone(),
+            given_up: self.story.given_up(),
+            waypoints: self.story.waypoints.places.clone(),
+            walls: self.travel.walls.clone(),
+            explored: self.story.explore.seen.clone(),
+            read: self.story.loot.books.read.clone(),
+            failed: self.story.explore.failures(),
+            unreached: self.story.explore.left_for_pass(),
+            failed_jumps,
+            refused_jumps,
+            tired_climbs: self.travel.chart.tired.keys().cloned().collect(),
+            shrines: self.story.explore.stood_by.clone(),
+            chatted: self.story.talkers.chatted().clone(),
+        };
+        if now != *kept {
+            now.save(path);
+            *kept = now;
         }
     }
 }

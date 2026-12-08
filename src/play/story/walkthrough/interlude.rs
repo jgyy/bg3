@@ -51,12 +51,16 @@ pub(super) const LINE: &[Objective] = &[
     Objective { in_combat: Some(""), ..plain("flee through the astral portal", INTERLUDE, Goal::Use(PORTAL), THROUGH) },
     // Refusing the Emperor ends the game; so does his fall.
     Objective {
-        prefer: &["help", "stand with you", "ally", "agree", "trust"],
-        avoid: &["die", "kill", "never", "monster", "attack", "refuse"],
+        // ("I'm not helping a mind flayer" holds "help" as well: what refuses is avoided first.)
+        prefer: &["i will do it", "how do i help", "help", "stand with you", "ally", "agree", "trust"],
+        avoid: &["die", "kill", "never", "monster", "attack", "refuse", "not helping", "no part", "i'm not"],
         guard: EMPEROR,
+        // (Healed on the way: the guards attack as the talk ends.)
+        rested: true,
         ..plain("hear the Emperor out", INTERLUDE, Goal::Reach(REVEAL, 2.0), Done::Either(&Done::Flag(HELPED), &Done::Flag(SCENE_OVER)))
     },
-    Objective { avoid: &["consume", "tadpole", "attack"], focus: GUARDS, guard: EMPEROR, ..plain("beat the royal guard", INTERLUDE, Goal::Reach(GUARD, 8.0), Done::Flag(SCENE_OVER)) },
+    // (Gone into healed: the party fell to them straight from the fight before, half its life gone.)
+    Objective { avoid: &["consume", "tadpole", "attack"], focus: GUARDS, guard: EMPEROR, rested: true, ..plain("beat the royal guard", INTERLUDE, Goal::Reach(GUARD, 8.0), Done::Flag(SCENE_OVER)) },
     Objective { avoid: &["consume", "tadpole"], ..plain("go back from the astral plane", INTERLUDE, Goal::Use(WAY_BACK), Done::Near(CAMPFIRE, CAMP_WIDE)) },
     // The night goes on: the upkeep sleeps it through and leaves camp in the morning, for Rivington.
     plain("rest, then take the road to Rivington", INTERLUDE, Goal::Reach(CAMPFIRE, 5.0), Done::LeftLevel(INTERLUDE)),

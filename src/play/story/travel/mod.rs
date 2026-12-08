@@ -40,6 +40,7 @@ pub(crate) use felt::{reachable, walkable};
 pub(in crate::play::story) use flood::leads as flood_leads;
 pub(crate) use ladder::cut_a_looping_climb;
 pub(in crate::play::story) use leaps::watch as watch_for_leaps;
+pub(in crate::play::story) mod harm;
 pub(in crate::play::story) use ride::{ride, riding};
 
 use super::walkthrough::Objective;
@@ -595,12 +596,17 @@ fn hop_towards(player: &mut Player, who: &str, target: &str, name: &str) -> Resu
         player.travel.forget_ways();
     }
     let d = flat_distance(from, to);
-    match player.travel.nearest {
-        Some((best, _)) if d >= best - 1.0 => {}
-        _ => player.travel.nearest = Some((d, Instant::now())),
-    }
     // By the level's map, where the game's files give one: the way is known, doors and ladders with it.
-    match super::chart::hop(player, who, from, to, target, name)? {
+    let mapped = super::chart::hop(player, who, from, to, target, name)?;
+    // (Nearer by what is left of the map's way: through a door that leads elsewhere the straight line grows. Only where
+    // there is no map is the straight line the measure.)
+    if let Some(left) = player.travel.chart.left(target, from).or_else(|| mapped.is_none().then_some(d)) {
+        match player.travel.nearest {
+            Some((best, _)) if left >= best - 1.0 => {}
+            _ => player.travel.nearest = Some((left, Instant::now())),
+        }
+    }
+    match mapped {
         Some(true) => {
             if let Some(walk) = player.travel.walk {
                 player.travel.visited.push(walk.to);
@@ -715,11 +721,12 @@ pub fn part(player: &mut Player, host: &str) -> Result<(), BridgeError> {
     Ok(())
 }
 
-/// Whether nobody of the party still stands up on a ledge above `at` (one given up on for a while aside).
+/// Whether nobody of the party still stands up on a ledge above `at` (one given up on for a while aside, and one down:
+/// it cannot follow, and the party waited at the next drop for it, walking back and forth, for good).
 pub(super) fn all_down(player: &mut Player, host: &str, at: Pos) -> Result<bool, BridgeError> {
     for member in super::party(player)? {
         let left = player.travel.recalls.get(&member).is_some_and(|r| r.left.is_some_and(|t| t.elapsed() < LEFT_BEHIND));
-        if !same(&member, host) && !left && player.bridge.position(&member)?.is_some_and(|p| p[1] > at[1] + SAME_LEDGE) {
+        if !same(&member, host) && !left && player.bridge.hitpoints(&member)?.is_none_or(|hp| hp > 0) && player.bridge.position(&member)?.is_some_and(|p| p[1] > at[1] + SAME_LEDGE) {
             return Ok(false);
         }
     }
@@ -735,7 +742,8 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
     let mut fetch = None;
     let falling = player.travel.falling.is_some_and(|t| t.elapsed() < FALLING_FOR);
     for member in super::party(player)? {
-        if same(&member, host) || player.bridge.is("IsInCombat", &member)? {
+        // (Nor is one down called or gone back for: it is helped up where a walk gets to it.)
+        if same(&member, host) || player.bridge.is("IsInCombat", &member)? || player.bridge.hitpoints(&member)? == Some(0) {
             continue;
         }
         let d = player.bridge.distance(&member, host)?.unwrap_or(0.0);

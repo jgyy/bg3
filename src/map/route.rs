@@ -66,6 +66,8 @@ const LIP: i32 = 3;
 const JUMPED: usize = usize::MAX;
 /// The item of a link that is no climb but a jump down ([`super::falls`]): taken one way, from its high end to its low.
 pub const FALL: &str = "fall";
+/// The item of a link that is a jump made by hand both ways (a ledge higher than the router's own jumps climb).
+pub const LEAP: &str = "leap";
 
 /// Something a character uses at one place to come out at another: a ladder, or a door that leads elsewhere.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -352,6 +354,14 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid,
             next.push((n, (grid.position(n)[1] as f32 - height).abs() + LEDGE_COST, Some(JUMPED)));
         }
         for &(a, b, i) in &joins {
+            if links[i].item == LEAP {
+                for (near, far) in [(a, b), (b, a)] {
+                    if near == node && !kept_off(far) && !no_jump(here) && !no_jump(grid.position(far)) {
+                        next.push((far, distance(here, grid.position(far)) as f32 + LEDGE_COST, Some(JUMPED)));
+                    }
+                }
+                continue;
+            }
             if links[i].item == FALL {
                 if b == node && !kept_off(a) && !no_jump(here) && !no_jump(grid.position(a)) {
                     next.push((a, distance(here, grid.position(a)) as f32 + LEDGE_COST, Some(JUMPED)));

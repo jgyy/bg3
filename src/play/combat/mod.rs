@@ -42,7 +42,7 @@ use crate::logging::Logger;
 use crate::{log_info, log_warning};
 use acting::{act, mind_the_blows, to_shoot_at};
 use budget::{Cooldown, Cost};
-use closing::{first_down, pressed, rescue, spend_scroll, stand_by, story_cast, take_bonus, turn_the_pack, under_fire, under_way, walk_nearer, walking, Closing};
+use closing::{first_down, pressed, rescue, spend_scroll, stand_by, story_cast, take_bonus, turn_the_pack, under_fire, under_way, walk_nearer, walking, withdraw, Closing};
 use ending::{confirm, end_turns, had_its_turn, selected, unstall};
 use tactics::{Foe, MELEE_REACH, SPELL_RANGE};
 
@@ -325,6 +325,11 @@ impl Combat {
     /// eighteenth round, the party reviving one another under four goblins with a handful of hit points.
     pub(crate) fn stalemate(&self, round: i64) -> bool {
         round >= self.struck + STALEMATE
+    }
+
+    /// The round in which somebody of the party last struck at an enemy (0: none yet).
+    pub(crate) fn last_struck(&self) -> i64 {
+        self.struck
     }
 
     /// Notes that the party strikes at an enemy in `round`.

@@ -547,7 +547,9 @@ pub(super) const LINE: &[Objective] = &[
     // GLO_LevelSwap_PostEA.txt: the plains' teleporter to the Mountain Pass (CRE_Main_A). The road passes the bridge
     // where a githyanki patrol questions the party (Lae'zel answers for it): told the truth, the patrol's captain has
     // the party killed; played along with, the patrol flies off.
+    plain("grow strong enough to leave the wild country", "WLD_Main_A", Goal::Hunt, Done::PartyLevel(ACT_LEVELS[0])),
     Objective {
+        needs: Some(&Done::Either(&Done::PartyLevel(ACT_LEVELS[0]), &Done::GivenUp("grow strong enough to leave the wild country"))),
         prefer: &["play along"],
         ..plain("take the road to the Mountain Pass", "WLD_Main_A", Goal::Use("S_PLA_TeleporterToCrecheFromPlains_016525f4-0ddd-4cf1-85ab-3feaa6f6292a"), Done::LeftLevel("WLD_Main_A"))
     },
@@ -588,7 +590,9 @@ pub(super) const LINE: &[Objective] = &[
     // The Mountain Pass's way down into the Shadow-Cursed Lands (SCL_Main_A): Act 2.
     // (The trail passes undead that fell a party of level 3 every time it came by: the party goes rested, and
     // strikes down the two death shepherds first, giant skeletons that raise every ghoul felled beside them.)
+    plain("grow strong enough to leave the Mountain Pass", "CRE_Main_A", Goal::Hunt, Done::PartyLevel(ACT_LEVELS[0])),
     Objective {
+        needs: Some(&Done::Either(&Done::PartyLevel(ACT_LEVELS[0]), &Done::GivenUp("grow strong enough to leave the Mountain Pass"))),
         rested: true,
         focus: &DEATH_SHEPHERDS,
         ..plain("go down to the Shadow-Cursed Lands", "CRE_Main_A", Goal::Use("S_CRE_TeleporterToSCL02_45ddbbd7-9316-477a-8e37-1d11256b40f6"), Done::LeftLevel("CRE_Main_A"))

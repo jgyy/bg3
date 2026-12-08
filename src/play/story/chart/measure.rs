@@ -15,8 +15,6 @@ use crate::play::Player;
 const THERE: f64 = 6.0;
 /// A stretch longer than this is a door that sets its user down elsewhere.
 const LEAP: f64 = 25.0;
-/// What using such a door counts as, in metres.
-const DOOR_USED: f64 = 10.0;
 /// How long a spot where the party was turned back is kept clear of.
 pub(super) const TURNED_AGE: Duration = Duration::from_secs(900);
 /// How wide about it, in metres.
@@ -153,6 +151,15 @@ pub fn walks_from(player: &mut Player, who: &str, from: Pos) -> Result<Option<Wa
     Ok(costs.map(|costs| Walks { map, costs: Arc::new(costs) }))
 }
 
+/// How much of a way's stretches is left to walk from `from`: from the one nearest it on.
+pub(super) fn left_of(from: Pos, legs: &[Leg]) -> f64 {
+    let spot = |leg: &Leg| match leg {
+        Leg::Walk(p) | Leg::Use(_, p) | Leg::Jump(p) => *p,
+    };
+    let here = (0..legs.len()).min_by(|&a, &b| super::apart(spot(&legs[a]), from).total_cmp(&super::apart(spot(&legs[b]), from)));
+    here.map_or(0.0, |here| length(from, &legs[here..]))
+}
+
 /// The length of a way's stretches, walked from `from`.
 fn length(from: Pos, legs: &[Leg]) -> f64 {
     let ends = legs.iter().map(|leg| match leg {
@@ -160,8 +167,9 @@ fn length(from: Pos, legs: &[Leg]) -> f64 {
     });
     let (mut sum, mut last) = (0.0, from);
     for p in ends {
-        let step = flat_distance(last, p);
-        sum += if step > LEAP { DOOR_USED } else { step };
+        // (A door that leads elsewhere counts as far as it sets its user down: counted as a few steps, a potion on the
+        // floor below was picked up by way of a mushroom ring and back.)
+        sum += flat_distance(last, p);
         last = p;
     }
     sum
@@ -182,10 +190,20 @@ mod tests {
     }
 
     #[test]
-    fn a_walk_s_length_counts_a_door_used_as_a_few_steps() {
+    fn a_walk_s_length_counts_a_door_that_leads_elsewhere_as_far_as_it_leads() {
         let legs = [Leg::Walk([3.0, 0.0, 0.0]), Leg::Use("door".into(), [500.0, 0.0, 0.0]), Leg::Walk([504.0, 0.0, 0.0])];
-        assert_eq!(length([0.0, 0.0, 0.0], &legs), 3.0 + DOOR_USED + 4.0);
+        assert_eq!(length([0.0, 0.0, 0.0], &legs), 504.0);
         assert_eq!(length([0.0, 0.0, 0.0], &[]), 0.0);
+    }
+
+    #[test]
+    fn what_is_left_of_a_way_shrinks_as_it_is_walked_however_far_its_door_leads() {
+        let legs = [Leg::Walk([10.0, 0.0, 0.0]), Leg::Walk([20.0, 0.0, 0.0]), Leg::Use("door".into(), [900.0, 0.0, 0.0]), Leg::Walk([930.0, 0.0, 0.0])];
+        let start = left_of([0.0, 0.0, 0.0], &legs);
+        let on = left_of([19.0, 0.0, 0.0], &legs);
+        let through = left_of([901.0, 0.0, 0.0], &legs);
+        assert!(on < start && through < on, "{start} {on} {through}");
+        assert_eq!(left_of([0.0, 0.0, 0.0], &[]), 0.0);
     }
 
     #[test]

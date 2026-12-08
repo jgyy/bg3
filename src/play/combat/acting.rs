@@ -2,6 +2,7 @@
 //! enemies out of the fight, else a blow at an enemy (from afar or walked up to).
 
 use super::*;
+use crate::play::story::walkthrough::Goal;
 
 /// The party's non-lethal blows: a passive toggled for the whole party, and the status it gives while on.
 const NON_LETHAL: (&str, &str) = ("NonLethal", "NON_LETHAL");
@@ -76,6 +77,106 @@ fn draw_melee(player: &mut Player) -> Result<bool, BridgeError> {
     Ok(true)
 }
 
+/// How near what the objective uses in a fight `who` has to be for the order to use it, in metres.
+const USE_FROM: f64 = 3.0;
+
+/// Makes for what the objective uses in the fight, as far as the turn's movement goes along the map's way, blows or no
+/// blows (the way out is what matters), dashing first where it is farther off than that: ordered the long walk at once, the
+/// party moved a few metres a turn to the astral portal and fell short of it. None once it is within reach (the order uses
+/// it then), or where the turn has no walk left.
+fn make_for(player: &mut Player, who: &str, t: &mut Turn, o: &Objective, movement: f64) -> Result<Option<Step>, BridgeError> {
+    let item = match o.goal {
+        Goal::Use(item) | Goal::UseOnce(item) => item,
+        _ => return Ok(None),
+    };
+    let (Some(d), Some(from), Some(to)) = (player.bridge.distance(who, item)?, player.bridge.position(who)?, player.bridge.position(item)?) else { return Ok(None) };
+    if d <= USE_FROM {
+        return Ok(None);
+    }
+    if !t.dashed && d > movement + USE_FROM && can_cast(player, who, t, "Shout_Dash", 0.0)?.is_some() {
+        // (The metres are walked here: no run at an enemy with them.)
+        (t.dashed, t.ran_on) = (true, true);
+        log_info!(LOG, "{who} dashes, for {}", o.name);
+        player.bridge.use_spell(who, "Shout_Dash", who)?;
+        t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
+        return Ok(Some(Step::Acted("dashed".into())));
+    }
+    let walk = (d - 1.0).min(movement - 0.2);
+    if walk < LEAST_WALK || t.walks >= MAX_WALKS {
+        return Ok(None);
+    }
+    let Some(at) = story::chart::approach(player, who, to, walk)? else { return Ok(None) };
+    log_info!(LOG, "{who} makes for {item}: {walk:.0} m ({d:.0} m off)");
+    if !story::travel::walk_to(player, who, at, "bg3bot_close_in")? {
+        return Ok(None);
+    }
+    t.walks += 1;
+    t.closing = Some(Closing { since: Instant::now(), from, last: from, moved: Instant::now(), towards: item.to_string() });
+    Ok(Some(Step::Acted(format!("made for {item}"))))
+}
+
+/// The statuses that hold an ally helpless until a hand helps it out of them.
+const HELD: [&str; 1] = ["COL_NIGHTSONG_SOULCAGE"];
+
+/// How far off one held helpless is walked to, in metres (a few turns' walk).
+const FREE_REACH: f64 = 45.0;
+/// How far across a jump up to one held helpless on a raised spot is made from, in metres.
+const JUMP_UP: f64 = 4.5;
+/// How far short of it, across the ground, the foot of its raised spot is walked to.
+const FOOT: f64 = 2.5;
+
+/// Whether no member of the party on its feet stands nearer `of` than `who` does.
+fn nearest_to(player: &mut Player, who: &str, d: f64, of: &str) -> Result<bool, BridgeError> {
+    for member in story::party(player)? {
+        if !crate::bridge::osi::same(&member, who) && player.bridge.hitpoints(&member)?.is_some_and(|hp| hp > 0) && player.bridge.distance(&member, of)?.is_some_and(|other| other < d - 0.5) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Frees one of those the walkthrough wants kept alive who is held helpless in a way a hand ends: helped by whoever
+/// stands near enough, else walked towards by the member nearest to it, turn by turn, while the others fight on.
+fn free(player: &mut Player, who: &str, t: &mut Turn, guard: &[&'static str], movement: f64) -> Result<Option<Step>, BridgeError> {
+    for &kept in guard {
+        let mut held = false;
+        for status in HELD {
+            held = held || player.bridge.has_status(kept, status)?;
+        }
+        if !held {
+            continue;
+        }
+        let (Some(at), Some(d)) = (player.bridge.position(kept)?, player.bridge.distance(who, kept)?) else { continue };
+        if d <= HELP_REACH {
+            log_info!(LOG, "{who} frees {kept}");
+            let cost = player.combat.costs.of("Target_Help");
+            cast(player, who, t, "Target_Help", &cost, kept)?;
+            return Ok(Some(Step::Acted(format!("freed {kept}"))));
+        }
+        let Some(from) = player.bridge.position(who)? else { continue };
+        let across = crate::bridge::osi::flat_distance(from, at);
+        // (A spot `back` metres short of it, towards the walker, at the height given.)
+        let short_of = |back: f64, height: f64| [at[0] + (from[0] - at[0]) * back / across.max(0.1), height, at[2] + (from[2] - at[2]) * back / across.max(0.1)];
+        if across <= JUMP_UP && at[1] - from[1] > 1.0 {
+            // (Up on a raised spot no walk leads to, as the Nightsong lies: jumped up to, beside it.)
+            if t.bonus > 0 {
+                let landing = short_of(BESIDE, at[1]);
+                log_info!(LOG, "{who} jumps up beside {kept}, to free it");
+                t.bonus -= 1;
+                player.bridge.call("UseSpellAtPosition", &[json!(who), json!("Projectile_Jump"), json!(landing[0]), json!(landing[1]), json!(landing[2]), json!(0)])?;
+                t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
+                return Ok(Some(Step::Acted(format!("jumped up to {kept}"))));
+            }
+        } else if d <= FREE_REACH && nearest_to(player, who, d, kept)? {
+            let foot = short_of(FOOT, from[1]);
+            if walk_nearer(player, who, t, kept, foot, crate::bridge::osi::flat_distance(from, foot), 0.5, movement)? {
+                return Ok(Some(Step::Acted(format!("walked towards {kept}, to free it"))));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Spends `who`'s action (or goes on with the attack it was spent on); None when there is nothing to spend it on.
 pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64, objective: Option<&'static Objective>, focus: &[&str]) -> Result<Option<Step>, BridgeError> {
     // (A summon's blows are not the party's, and kill all the same: it leaves those to be knocked out alone.)
@@ -88,8 +189,14 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     t.closing_in = only_spared || stale;
     // (The extra attack's second blow is a blow: nothing else is done with it.)
     let whole = t.blows == 0;
+    if whole && withdraw(player, who, t, foes, movement)? {
+        return Ok(Some(Step::Acted("walked off from a fight nothing can be struck in".into())));
+    }
     if whole {
         if let Some(o) = objective.filter(|o| under_fire(o, foes, player.state.round)) {
+            if let Some(step) = make_for(player, who, t, o, movement)? {
+                return Ok(Some(step));
+            }
             t.actions -= 1;
             t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
             let step = story::order(player, who, o)?;
@@ -98,6 +205,9 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             return Ok(Some(step));
         }
         if let Some(step) = story_cast(player, who, t, objective, movement)? {
+            return Ok(Some(step));
+        }
+        if let Some(step) = free(player, who, t, objective.map_or(&[], |o| o.guard), movement)? {
             return Ok(Some(step));
         }
         if let Some((ally, d)) = tactics::downed_ally(player, who)? {

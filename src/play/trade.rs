@@ -33,8 +33,12 @@ const TRADERS: [(&str, &str, &str); 1] = [("SCL_Main_A", "S_HAV_HavenOutcasts_Ha
 /// How many camp supplies a whole night's rest takes.
 pub const NIGHT: i64 = 40;
 /// How many camp supplies the party keeps when it can (five nights): below this food is gone after from far off, and a trader
-/// is gone to when the party is free to.
+/// is looked for.
 pub const STOCK: i64 = 200;
+/// Below this (two nights) a trip is made to a trader out of the way, where the party is free to go; with more, only a
+/// trader passed by is bought from (a trip from the Underdark to the goblin camp for food, three nights in the larder, is
+/// roaming).
+pub(crate) const SHORT: i64 = 2 * NIGHT;
 /// How many camp supplies the party fills its larder up to (ten nights), buying and picking up on the way: a camp that runs
 /// short mends half a night, costs the fights that follow, and the camp's scenes that wait on a rest.
 pub const LARDER: i64 = 400;
@@ -60,7 +64,7 @@ const PURSE: i64 = 300;
 /// How close the host stands to a trader to trade.
 const REACH: f64 = 3.0;
 /// How near a trader the host is passing by it.
-const PASSING: f64 = 60.0;
+const PASSING: f64 = 15.0;
 /// How far off a trader is gone to by the map's waypoint first.
 const FAR: f64 = 150.0;
 /// How long a trader is left alone after a trade that did not come about.
@@ -365,8 +369,9 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
             // errand across the land in the middle of what the story asks next is one the story does not wait for (a
             // party fresh into the cursed lands once left for the inn's trader, unwarded, past the convoy it was there
             // to meet). Short of two nights' worth the trader is gone to; passing by, the stock is filled up.)
+            // (And nothing is bought out of the way while two nights and more are held.)
             let passing = player.bridge.position(host)?.is_some_and(|here| flat_distance(here, at) <= PASSING);
-            if have >= if passing { FILL } else { STOCK } || !(free || passing) {
+            if have >= if passing { FILL } else { SHORT } || !(free || passing) {
                 return Ok(None);
             }
             let place = match place {

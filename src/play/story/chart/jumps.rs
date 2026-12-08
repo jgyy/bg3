@@ -19,7 +19,18 @@ use crate::{log_debug, log_info};
 /// and a spot, kept clear of jumps from the start. (In the shadow-cursed lands a line of them held a run for 38 tries.)
 const REFUSING: [(&str, Pos); 1] = [("SCL_Main_A", [32.5, -0.5, -739.0])];
 /// The status of one whom no fall hurts (given in the Shadowfell, whose floating rocks are jumped down).
-pub(super) const FEATHER_FALL: &str = "FEATHER_FALL";
+const FEATHER_FALL: &str = "FEATHER_FALL";
+/// The status of the astral plane's gravity: three times the jump, and no fall hurts.
+const ASTRAL_GRAVITY: &str = "CRE_ASTRALPRISON_GRAVITY";
+/// How many times as far a character jumps in it.
+const ASTRAL_TIMES: f64 = 3.0;
+/// The most a jump is asked to go there, in metres.
+const ASTRAL_JUMP: f64 = 15.0;
+
+/// Whether no fall hurts `who` now: it has Feather Fall, or floats in the astral plane's gravity.
+pub(crate) fn floats(player: &Player, who: &str) -> Result<bool, BridgeError> {
+    Ok(player.bridge.has_status(who, FEATHER_FALL)? || player.bridge.has_status(who, ASTRAL_GRAVITY)?)
+}
 /// A jump this far down is a long way: made one at a time, nobody linked to another.
 pub(super) const LONG_FALL: f64 = 3.5;
 /// How long one long jump is given before the next is made (the game's time): they follow close on one another, apart
@@ -173,7 +184,7 @@ pub(crate) fn leap(player: &mut Player, who: &str) -> Result<f64, BridgeError> {
     }
     let strength = player.bridge.query("GetAbility", &[json!(who), json!("Strength"), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)).unwrap_or(10);
     let reach = (JUMP_BASE + (strength - 10).div_euclid(2) as f64) * crate::play::pack::jump_share(player, who)?;
-    let leap = reach.clamp(0.0, MAX_JUMP);
+    let leap = if player.bridge.has_status(who, ASTRAL_GRAVITY)? { (reach * ASTRAL_TIMES).clamp(0.0, ASTRAL_JUMP) } else { reach.clamp(0.0, MAX_JUMP) };
     player.travel.chart.leaps.insert(key, (Instant::now(), leap));
     Ok(leap)
 }
@@ -207,7 +218,7 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         }
     }
     // (A jump down reaches farther: asked only of one whom the fall does not hurt.)
-    let down = from[1] - landing[1] > 1.0 && player.bridge.has_status(who, FEATHER_FALL)?;
+    let down = from[1] - landing[1] > 1.0 && floats(player, who)?;
     let reach = if down { falls::reach_down(reach, from[1] - landing[1]) } else { reach };
     let long = down && from[1] - landing[1] > LONG_FALL;
     let mut spot = landing;

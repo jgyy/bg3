@@ -152,6 +152,42 @@ pub(super) fn walk_nearer(player: &mut Player, who: &str, t: &mut Turn, towards:
     Ok(true)
 }
 
+/// How many rounds with no blow struck by anybody of the party before it walks off: what is left cannot be got at (one
+/// goblin with one hit point, up a floor nobody saw into, held a whole party in turns without an end).
+const WITHDRAW_AFTER: i64 = 8;
+/// In how many directions a way off from an enemy is looked for.
+const WAYS_OFF: u32 = 8;
+
+/// Walks `who` away from the nearest of `foes`, as far as its turn goes, once nothing has been struck for
+/// [`WITHDRAW_AFTER`] rounds: a fight with enemies nobody can get at is left, as a player leaves one. Whether a walk was
+/// ordered.
+pub(super) fn withdraw(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64) -> Result<bool, BridgeError> {
+    let walk = movement - 0.2;
+    let Some(foe) = foes.iter().min_by(|a, b| a.distance.total_cmp(&b.distance)).map(|f| f.at) else { return Ok(false) };
+    if player.state.round < player.combat.last_struck() + WITHDRAW_AFTER || walk < LEAST_WALK || t.walks >= MAX_WALKS {
+        return Ok(false);
+    }
+    let Some(from) = player.bridge.position(who)? else { return Ok(false) };
+    let mut best: Option<(f64, Pos)> = None;
+    for way in 0..WAYS_OFF {
+        let angle = f64::from(way) * std::f64::consts::TAU / f64::from(WAYS_OFF);
+        let toward = [from[0] + walk * angle.cos(), from[1], from[2] + walk * angle.sin()];
+        let Some(spot) = player.bridge.valid_position(toward, 2.0, who)?.filter(|p| (p[1] - from[1]).abs() < 4.0) else { continue };
+        let off = flat_distance(spot, foe);
+        if off > flat_distance(from, foe) && best.is_none_or(|(d, _)| off > d) && story::travel::walkable(player, who, from, spot)? {
+            best = Some((off, spot));
+        }
+    }
+    let Some((off, at)) = best else { return Ok(false) };
+    if !story::travel::walk_to(player, who, at, "bg3bot_close_in")? {
+        return Ok(false);
+    }
+    log_info!(LOG, "{who} walks off from a fight nothing can be struck in ({off:.0} m from the nearest enemy then)");
+    t.walks += 1;
+    t.closing = Some(Closing { since: Instant::now(), from, last: from, moved: Instant::now(), towards: String::new() });
+    Ok(true)
+}
+
 /// How near an enemy stands to strike whoever walks away from it.
 const ITS_REACH: f64 = 2.0;
 /// Below this share of its hit points a character walks up to no enemy.

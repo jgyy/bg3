@@ -47,7 +47,7 @@ impl Loot {
 static LOG: Logger = Logger::new("bg3bot.loot");
 
 /// How far from the host a body may lie to be looted.
-const NEAR: f64 = 45.0;
+const NEAR: f64 = 25.0;
 /// How close the host stands to a body to take what it carried.
 const REACH: f64 = 3.0;
 /// The window a reward is given in.
@@ -90,19 +90,19 @@ const GUARD_LEVELS: i64 = 2;
 const KEEP_EVERY: u32 = 3;
 /// How near something stands to be had whatever the way, and how near the way being walked it stands to be had in
 /// passing: what is farther off waits for its turn (the sweep after exploring), not a walk there and back.
-pub(super) const AT_HAND: f64 = 10.0;
+pub(super) const AT_HAND: f64 = 6.0;
 /// How far from the host a container may stand to be emptied in passing.
-const IN_PASSING: f64 = 25.0;
+const IN_PASSING: f64 = 10.0;
 /// How far from the host a container may stand to be walked to when the party is at a hunt.
-const FAR_AFIELD: f64 = 60.0;
+const FAR_AFIELD: f64 = 30.0;
 /// How far from the host a container may stand to be walked to when the party is out exploring (it walks by every
 /// part of the level anyway).
-const ROUND_ABOUT: f64 = 35.0;
+const ROUND_ABOUT: f64 = 12.0;
 /// How much longer than twice the distance a walk to something to be had may be before it is left.
 const DETOUR: f64 = 20.0;
 /// How much longer than the distance it may be to be made in passing: so many times it, and so many metres more. What is
 /// farther round waits for the sweep after exploring.
-const IN_STRIDE: (f64, f64) = (1.5, 10.0);
+const IN_STRIDE: (f64, f64) = (1.3, 4.0);
 /// How much longer than thrice the distance a walk to food, where the camp is short of it, may be before it is left.
 const HUNGRY_DETOUR: f64 = 60.0;
 /// How far off a container known to hold food is walked to when the camp is short of supplies and the party is free to
@@ -587,7 +587,7 @@ fn nearest_cache(player: &mut Player, host: &str, reach: f64, hungry: bool) -> R
                 && (picks || !loot.locked.contains(n))
                 && !loot.deferred.iter().any(|(d, _)| d == n)
                 && (((at[1] - here[1]).abs() <= if reach > IN_PASSING { SAME_FLOORS } else { SAME_FLOOR } && flat(at) <= reach && on_the_way(at))
-                    || (food && (at[1] - here[1]).abs() <= HUNGRY_REACH.1 && flat(at) <= HUNGRY_REACH.0))
+                    || (food && (at[1] - here[1]).abs() <= HUNGRY_REACH.1 && flat(at) <= HUNGRY_REACH.0.min(food::worth_walking(loot.food.supplies_in(n)))))
         })
         .min_by(|a, b| {
             let rank = |c: &Cache| u8::from(!(hungry && loot.food.holds(&c.0)));
@@ -619,7 +619,7 @@ fn forage(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<O
     let locked = player.story.loot.locked.contains(&cache) && player.bridge.is("IsLocked", &cache)?;
     if locked && player.story.loot.foraging.as_ref().is_none_or(|(c, _)| *c != cache) {
         // (Not walked to for a lock that somebody could see picked, or that is somebody's: asked again in a while.)
-        if let Some(why) = lock::forbidden(player, &cache)? {
+        if let Some(why) = lock::forbidden(player, &cache, &cache)? {
             log_info!(LOG, "leaving {cache} ({d:.0} m off), locked: {why}");
             player.story.loot.deferred.push((cache, Instant::now()));
             return Ok(None);
@@ -713,8 +713,16 @@ fn search(player: &mut Player, host: &str) -> Result<(), BridgeError> {
     let int = |k: usize| answers.get(k).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64);
     // (On the host's own floor: see `SAME_FLOOR`.)
     let level = |k: usize| answers.get(k).and_then(|a| a.pointer("/args/2")).and_then(Value::as_f64).is_some_and(|y| (y - height).abs() <= SAME_FLOOR);
-    let found: Vec<String> =
+    let lying: Vec<String> =
         around.into_iter().enumerate().filter(|(i, _)| int(4 * i) == Some(1) && int(4 * i + 1) == Some(0) && int(4 * i + 2) == Some(1) && level(4 * i + 3)).map(|(_, c)| c).collect();
+    // (The dead the party did not fell may be somebody's to mourn: looted only where nobody can see it. The myconids took
+    // the emptying of their dead for theft, and the whole colony turned on the party.)
+    let mut found = Vec::new();
+    for body in lying {
+        if lock::forbidden(player, &body, &body)?.is_none() {
+            found.push(body);
+        }
+    }
     if !found.is_empty() {
         log_info!(LOG, "{} of the dead lying about have something on them still", found.len());
         player.story.loot.fallen(found);

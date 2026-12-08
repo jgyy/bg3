@@ -49,25 +49,35 @@ screen, and do one thing:
   story's calls the bot acts through cost a character nothing in the engine's
   books, so the bot keeps a player's books itself (`combat/budget`): what each spell costs is read from the game's
   own data, and the spell slots, rages and once-a-rest abilities spent are kept in `memory.json` until the rest that
-  brings them back (a save loaded takes the books back to what they were when the game was saved);
+  brings them back (a save loaded takes the books back to what they were when that save was made, older ones too).
+  One whom the walkthrough keeps alive and who is held helpless (the caged Nightsong in the fight with Ketheric) is
+  freed with a helping hand by the member nearest, jumping up where no walk leads;
 - the story (`story/`): the walkthrough's objectives in order (`walkthrough`: use the Nautiloid's helm, recruit
   every origin companion (Shadowheart, Lae'zel, Gale and Astarion at the crash site, Wyll in the grove once the
   goblin raid is driven off, Karlach by the river once the false paladins who hunt her have fallen: with the party
   full they are sent to its camp), befriend the courier's dog, free the child the druids hold (before anything
   changes the grove: a persuasion roll lost to the snake is taken back), gain experience, take the road to the
-  Mountain Pass ...; the owlbear is slain so that its cub comes to the camp),
-  **exploring** each level's ground to its last corner before the story goes on (`explore`: every part of the
-  walkable ground is walked to, the nearest unseen by the walk first, clear of what is too strong yet; loose things
+  Mountain Pass ...; the owlbear is slain so that its cub comes to the camp). **No act is left below its level**: the
+  whole party is at least level 5 before it leaves the first act's lands, 8 before the second's, and 12 before the boat
+  to the brain (`walkthrough::ACT_LEVELS`; a hunt grows it first; where that hunt finds nothing left to fight, the act is
+  left as the party is: a gate no foe can open would hold it for good),
+  **exploring** each level before the story goes on (`explore`): where a guide's places are known (`story/guide/`:
+  chests, people, quests, secrets, books, levers and ways in from bg3.wiki, by their in-game map coordinates), those are
+  walked to; elsewhere every part of the walkable ground. The nearest unseen by the walk first, one area of a guide
+  finished before the next, none more than 350 m off by every way, clear of what is too strong yet; loose things
   worth carrying, food and gold and the like, are picked up on the way, `loot/loose`; a pass that has found little new
-  ground for a quarter of an hour is left for a later one; where the nearest unseen ground is a long walk and a
-  waypoint lies much nearer it, the party travels there by the map first),
+  ground for a quarter of an hour, or whose last three walks brought none, is left for a later one (the quest markers,
+  waypoints, levers and what was passed by are seen to first); where the nearest unseen ground is a long walk and a
+  waypoint lies much nearer it, the party travels there by the map first. How near a walk has got is told by what is
+  left of its way, not by the straight line, which grows on the way to a door that leads elsewhere),
   hunting the enemies the party can be expected to beat, for experience (`hunt`: the rounds the party needs to
   strike a group down against what the group strikes for meanwhile; a harder fight before the hunt is given up; the
   party gathers before it walks into the enemy's sight; a hunt keeps to the prey it chose while that stands, leaves
   groups three levels and more beneath the party alone, and where the walkthrough keeps it to one part of a level
   it goes nowhere by the map), levels
   and rests (`upkeep`: short rest, then long rest in camp, leave camp; a long rest first when an objective leads
-  into a hard fight and the party is worn), and walking (`travel`). Where the walkthrough names an outcome as
+  into a hard fight and the party is worn; where the game allows no rest, potions and healing spells instead), and
+  walking (`travel`). Where the walkthrough names an outcome as
   beyond mending (a failed roll that turns a talk into a fight the party cannot win), the bot loads the last save
   and tries again, as a player does, and gives the objective up after ten tries (the time an objective is given up
   after counts no fight and no loading). Out of harm's way it saves every few minutes; where a fight went badly is
@@ -139,6 +149,12 @@ its turn, a guest the game calls no player (Jaheira at Moonrise) too. In a fight
 walkthrough names a leader for, the cleric commands him to halt turn after turn before anything else, and lays the
 objective's wards on whoever is to be kept alive.
 
+**Leaving what cannot be fought, or stood in.** A fight in which nobody of the party has struck at anybody for eight
+rounds is walked away from (one goblin with one hit point, up a floor nobody saw into, once held the party in turns
+without end). Out of a fight, three direct blows within ten seconds from what is not of the party (a statue's beams, a
+turret, mushrooms going off) mark the spot as one to keep clear of until the party is stronger, and the party leaves by
+the map (`travel/harm.rs`); no game is saved while it is struck.
+
 **Keeping the party alive** comes before the blows. A healing word (a bonus action) goes to the downed first, then
 to whoever is under two fifths of its life (the healer itself under half), then to an ally fighting beside the party,
 not of it, down or nearly, while a slot is to spare; a member under two fifths with no healing coming drinks a potion;
@@ -174,9 +190,8 @@ something in them, are walked up to and emptied as a fallen enemy is: those near
 within a long walk when the party is at a hunt (a party with nothing to eat rests by halves and loses the fights
 after). Bait is left alone (an ambush's chest), and so are plain barrels.
 
-**Trading.** The party keeps four nights of camp supplies when it can (160; forty a night). Below two nights' worth, when
-the objective leaves it free (a hunt, exploring) or the trader stands by its way, and always before a long rest the camp
-cannot fully feed, and the purse allows, the host goes to a trader of the land it is in (the Harper quartermaster at Last
+**Trading.** The party keeps five nights of camp supplies when it can (200; forty a night). Below two nights' worth, when
+the objective leaves it free (a hunt, exploring), or below five when a trader stands by its way, and the purse allows, the host goes to a trader of the land it is in (the Harper quartermaster at Last
 Light in the shadow-cursed lands; on any other level the traders found about the host, nearest first, outside ground
 the party keeps out of, each asked of its wares and left alone for a while when it sells no supply pack), by the
 map's waypoint when that is far, walks right up, opens the trade and buys supply packs as a player does: a double-click on the
@@ -205,7 +220,8 @@ have fallen).
 **Through the game's own windows.** What a player does in a window of the HUD the bot does there too, in sight:
 a body or a container is opened by the host standing by it and emptied with its window's Take All (what brings up
 no window is nothing a player opens, and is left); the dead of earlier fights still lying about with something on
-them are found and looted the same way. Weapons and armour change hands with the party's panel open (the Tab
+them are found and looted the same way, but only where nobody could see it (the myconids take the emptying of their
+dead for theft). The Emerald Grove's idol is never taken or used. Weapons and armour change hands with the party's panel open (the Tab
 view of everyone's equipment and packs), closed again a moment after the last change. A level earned is taken by
 the button on the member's portrait and the level-up screen's Accept (a fighter's manoeuvres ticked there). The screen's
 opening show runs about twenty seconds whatever the game's speed or a key pressed (tried: Space, Return, Space held,
@@ -239,13 +255,16 @@ before the last save is not walked up to again after a load). **Animals are spok
 only one who speaks with animals (the game tags that one `PETPAL`), so before a talk with one, whoever of the party knows a
 speak-with-animals spell (a druid's, a ranger's, a bard's, a wild-heart barbarian's, a warlock's beast speech, a forest gnome's)
 casts it on itself, which out of a fight is a ritual and costs no slot, else drinks a potion of animal speaking from its own
-pack; the one who has the tongue walks up and speaks (selected, as the game shows a conversation only to the one in it), and the
+pack; where nobody can, the host is given the Wildheart barbarian's ritual of it (`AddSpell`: not a thing a player does,
+done because the player asked for the party to talk with animals); the one who has the tongue walks up and speaks (selected, as the game shows a conversation only to the one in it), and the
 walkthrough's own talks with animals (the courier's dog, the squirrel, the bear in the elevator) are had so too where the host
 can come by the tongue. Books are read, containers emptied and
-locks picked as before. The map's quest markers (the places the active quests point to) within a short walk (160 m) are gone to before the ground is
+locks picked as before. Whatever is done in passing (a talk, a thing picked up, a chest, a trap) is walked to at once,
+only where it is a few metres off or by the way, and never by a long way round or through a door that leads elsewhere;
+what is passed by is not gone back for (but on the ship). The map's quest markers (the places the active quests point to) within a short walk (15 m) are gone to before the ground is
 explored, so the short sidequests are done first (and whoever has a "!" within 90 m is spoken to); the rest are walked to one after another, nearest
 first (`explore::quests`), clear of what the party is no match for and of the grounds it keeps out of; what is to be done there is
-done by the talking, looting and picking up that go on wherever the party is. The levers, switches, buttons, cranks, wheels, valves, handles, pedestals, orbs, sigils, glyphs and idols that nobody owns are tried once each: those within 40 m of the party as it explores (clear of what it is no match for), the rest once the ground is seen; traps, bombs, mimics, gates, elevators and panels are left alone, and what the walkthrough works (a platform's lever, an altar's sockets) is its own.
+done by the talking, looting and picking up that go on wherever the party is. The levers, switches, buttons, cranks, wheels, valves, handles, pedestals, orbs, sigils, glyphs and idols that nobody owns are tried once each: those within 10 m of the party as it explores (clear of what it is no match for); traps, bombs, mimics, gates, elevators and panels are left alone, and what the walkthrough works (a platform's lever, an altar's sockets) is its own.
 
 **Never four apart.** All four stay chained, the burning inn's objectives included. Only where the host must go on alone (a walk past watchers, a long jump down) the companions
 are unlinked from it but stay chained to one another, the first leading and the rest following it: two groups at most (`travel::part`).
@@ -289,8 +308,9 @@ difficulty (the game's own dice, asked of the story with `RequestPassiveRoll` as
 answer comes as `RollResult`), and the lock is opened (`Unlock`) on a success, tried again a moment later on a failure
 (six tries). The game's own picking is a click that no story call makes: `Use` on a locked thing only tells the story it
 was used locked (`GLO_UsedLockedItem`). Only where no crime could be: the game's `Lockpicking` crime is seen from 20 m
-and heard from 6, so nothing is picked with anybody alive who is not of the party within 26 m, nor what is somebody's
-(`story::loot::lock`; such a container is left for three minutes, then asked about again).
+and heard from 6, so nothing is picked while somebody alive who is not of the party (and no animal) sees it (`HasLineOfSight`,
+within 26 m) or stands within 6 m; a door is picked whoever's it is, a chest only when it is nobody's (what is taken from
+another is stolen) (`story::loot::lock`; such a container is left for three minutes, then asked about again).
 
 **Not going in circles.** A walk is ordered a hop at a time, and each way the map finds is followed cell by cell, so
 three loops had to be caught that each lasted a minute or more before: the cell of the way right before a door's use or

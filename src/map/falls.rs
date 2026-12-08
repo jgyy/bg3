@@ -83,19 +83,22 @@ fn roomy(grid: &Grid, n: Node) -> bool {
 }
 
 /// Where to land for a jump planned at `planned`: the spot nearest it with room all round that nobody of `taken` stands
-/// by; the planned one when there is none.
+/// by; where a small rock has none, the nearest nobody stands by (the game refuses a jump onto a companion: three stood
+/// above for good, their one landing occupied); the planned one when there is none.
 pub fn landing(grid: &Grid, planned: Pos, taken: &[Pos]) -> Pos {
     let Some(at) = grid.nearest(planned, 1.0) else { return planned };
     let height = grid.position(at)[1] as f32;
     let span = (SHIFT / CELL).ceil() as i32;
-    (-span..=span)
+    let free: Vec<Node> = (-span..=span)
         .flat_map(|de| (-span..=span).map(move |dn| (de, dn)))
         .filter_map(|(de, dn)| grid.floor_near(at.0 + de, at.1 + dn, height, 1.0))
-        .filter(|&n| roomy(grid, n))
-        .map(|n| grid.position(n))
-        .filter(|p| taken.iter().all(|t| (t[1] - p[1]).abs() > 2.0 || flat_distance(*t, *p) > CROWDED))
-        .min_by(|a, b| distance(*a, planned).total_cmp(&distance(*b, planned)))
-        .unwrap_or(planned)
+        .filter(|&n| {
+            let p = grid.position(n);
+            taken.iter().all(|t| (t[1] - p[1]).abs() > 2.0 || flat_distance(*t, p) > CROWDED)
+        })
+        .collect();
+    let nearest = |roomy_only: bool| free.iter().filter(|&&n| !roomy_only || roomy(grid, n)).map(|&n| grid.position(n)).min_by(|a, b| distance(*a, planned).total_cmp(&distance(*b, planned)));
+    nearest(true).or_else(|| nearest(false)).unwrap_or(planned)
 }
 
 /// The jumps down that bring a walker from `from` to the ground at `to`, or as near it as jumps down lead, in order:
@@ -197,5 +200,10 @@ mod tests {
         assert!(grid.nearest(spot, 0.3).is_some_and(|n| roomy(&grid, n)), "{spot:?}");
         let beside = landing(&grid, jumps[0].1, &[spot]);
         assert!(flat_distance(beside, spot) > CROWDED, "{beside:?} {spot:?}");
+        // A rock too small to have room all round: a second jumper still lands beside the first.
+        let small = Grid::of(rock(0, 0, 5, 0.0).collect::<Vec<_>>());
+        let first = landing(&small, [1.25, 0.0, 1.25], &[]);
+        let second = landing(&small, first, &[first]);
+        assert!(flat_distance(second, first) > CROWDED && small.nearest(second, 0.3).is_some(), "{first:?} {second:?}");
     }
 }

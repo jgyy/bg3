@@ -4,7 +4,7 @@
 use serde_json::{json, Value};
 
 use super::SAME_FLOOR;
-use crate::bridge::osi::Pos;
+use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::map::grid::Grid;
 use crate::play::Player;
@@ -53,6 +53,14 @@ impl Watcher {
             in_view && grid.nearest(eye, 2.0).zip(grid.nearest(spot, 2.0)).is_none_or(|(a, b)| grid.clear(a, b))
         })
     }
+}
+
+/// Whether a step from `from` to `to` is watched: a watcher sees its end or its middle, or stands within `berth` metres of
+/// one of them with nothing of the map in between.
+pub(super) fn watched(watchers: &[Watcher], grid: &Grid, from: Pos, to: Pos, berth: f64) -> bool {
+    let halfway = [(from[0] + to[0]) / 2.0, to[1], (from[2] + to[2]) / 2.0];
+    let in_sight = |at: Pos, p: Pos| grid.nearest(at, 2.0).zip(grid.nearest(p, 2.0)).is_none_or(|(a, b)| grid.clear(a, b));
+    watchers.iter().any(|w| [to, halfway].iter().any(|p| w.sees(grid, *p) || (flat_distance(w.at, *p) <= berth && in_sight(w.at, *p))))
 }
 
 /// The lit spots of the ground between two positions, a metre apart, at the first one's height (the game tells of

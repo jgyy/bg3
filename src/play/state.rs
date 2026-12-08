@@ -87,9 +87,39 @@ pub struct GameState {
     pub rolls: BTreeMap<String, (i64, String, bool)>,
     /// when the game last told that a use of something tried once (the explorer's) was over
     pub used_at: Option<std::time::Instant>,
+    /// when the party was struck out of a fight by what is not of the party (a statue's beam, a trap), newest last
+    pub hurt: Vec<std::time::Instant>,
+    /// until when blows are not counted: the party has just left what struck it
+    pub unhurt_until: Option<std::time::Instant>,
+}
+
+/// How long a blow out of a fight counts.
+const HURT_KEPT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Whether an event told at `ms` (milliseconds of the calendar; 0 where none is told) is of late.
+fn fresh(ms: i64) -> bool {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    ms <= 0 || now.saturating_sub(u128::try_from(ms).unwrap_or_default()) < HURT_KEPT.as_millis()
 }
 
 impl GameState {
+    /// How many blows out of a fight the party has taken of late (see [`Self::hurt`]).
+    pub fn hurts(&self) -> usize {
+        self.hurt.iter().filter(|t| t.elapsed() < HURT_KEPT).count()
+    }
+
+    /// Forgets the blows taken, and counts none for a while: the party leaves what struck it, and the blows struck
+    /// before it was gone come told after (they once sent it fleeing from the cliffs it had fled to).
+    pub fn forget_hurts(&mut self) {
+        self.hurt.clear();
+        self.unhurt_until = Some(std::time::Instant::now() + HURT_KEPT);
+    }
+
+    /// Whether `name` is one of the party's.
+    fn ours(&self, name: &str) -> bool {
+        name.contains("Player") || self.party.contains(guid(name))
+    }
+
     /// Takes in one event.
     pub fn apply(&mut self, e: &Event) {
         self.cursor = self.cursor.max(e.seq);
@@ -166,6 +196,18 @@ impl GameState {
             }
             "FlagCleared" => {
                 self.flags.remove(e.s(0));
+            }
+            "AttackedBy" => {
+                let (struck, by) = (e.s(0), e.s(1));
+                // (A blow that hurts, struck anew: not the ticks of a bleeding that goes along wherever the party goes,
+                // which sent it fleeing from three harmless places one after another.)
+                // (Nor one of long ago: a bot started again reads the game's events from before it, and fled from the
+                // village for blows struck in another land.)
+                let blow = e.i(4) > 0 && e.s(5) == "Attack" && fresh(e.ms) && self.unhurt_until.is_none_or(|t| std::time::Instant::now() >= t);
+                if blow && !self.in_combat() && self.ours(struck) && !self.ours(by) && !by.is_empty() && !by.starts_with("NULL_") {
+                    self.hurt.retain(|t| t.elapsed() < HURT_KEPT);
+                    self.hurt.push(std::time::Instant::now());
+                }
             }
             "Died" => {
                 self.dead.insert(guid(e.s(0)).to_string());
@@ -274,6 +316,33 @@ mod tests {
     /// An event.
     fn ev(seq: i64, name: &str, args: &[Value]) -> Event {
         Event { seq, name: name.into(), args: args.to_vec(), ms: 0 }
+    }
+
+    #[test]
+    fn blows_out_of_a_fight_from_what_is_not_of_the_party_count() {
+        let mut s = GameState::default();
+        let blow = |seq, struck: &str, by: &str, damage: i64, cause: &str| ev(seq, "AttackedBy", &[json!(struck), json!(by), json!(by), json!("Radiant"), json!(damage), json!(cause)]);
+        let hit = |seq, struck: &str, by: &str| blow(seq, struck, by, 5, "Attack");
+        s.apply(&hit(1, "S_Player_Gale_x", "S_UND_RightTurretHelper_y"));
+        s.apply(&hit(2, "S_Player_Gale_x", "S_Player_Laezel_z"));
+        s.apply(&hit(3, "S_UND_Myconid_a", "S_UND_RightTurretHelper_y"));
+        s.apply(&hit(4, "S_Player_Gale_x", "NULL_00000000-0000-0000-0000-000000000000"));
+        s.apply(&blow(4, "S_Player_Gale_x", "S_HAG_SpikeTrap_z", 2, "StatusTick"));
+        s.apply(&blow(4, "S_Player_Gale_x", "S_HAG_SpikeTrap_z", 0, "Attack"));
+        assert_eq!(s.hurts(), 1, "only the turret's blow on a party member");
+        s.apply(&ev(5, "CombatStarted", &[json!("combat")]));
+        s.apply(&hit(6, "S_Player_Gale_x", "S_UND_Bulette_b"));
+        assert_eq!(s.hurts(), 1, "a fight's blows are the fight's");
+        s.forget_hurts();
+        assert_eq!(s.hurts(), 0);
+        s.combats.clear();
+        s.apply(&hit(7, "S_Player_Gale_x", "S_UND_RightTurretHelper_y"));
+        assert_eq!(s.hurts(), 0, "none counted just after leaving");
+        s.unhurt_until = None;
+        let mut old = hit(7, "S_Player_Gale_x", "S_UND_RightTurretHelper_y");
+        old.ms = 1;
+        s.apply(&old);
+        assert_eq!(s.hurts(), 0, "a blow of long ago, read at a start");
     }
 
     #[test]

@@ -14,6 +14,7 @@ pub mod chart;
 pub(crate) mod company;
 pub mod explore;
 pub mod gear;
+pub(crate) mod guide;
 pub mod hunt;
 pub mod levels;
 pub mod loot;
@@ -32,7 +33,7 @@ use crate::bridge::osi::flat_distance;
 use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
-use crate::{log_info, log_warning};
+use crate::{log_debug, log_info, log_warning};
 use walkthrough::interlude;
 use walkthrough::progress::done;
 use walkthrough::{Done, Goal, Ground, Objective, MAIN_LINE};
@@ -199,6 +200,8 @@ pub struct Story {
     last_order: Option<Instant>,
     /// the objective whose item was used last, and how many times running (an optional one no use brings about is left)
     uses: (&'static str, u32),
+    /// when the objective's item was last used
+    used_at: Option<Instant>,
     /// the talks asked for of an objective: its name and how many
     talks: (&'static str, u32),
     /// when the objective's talk was last asked for
@@ -620,6 +623,10 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     let walk = travel::walking(player, &host)?;
     // (The camp, found by the map where no event told of it, before anybody is called out of it.)
     upkeep::camp_by_the_map(player, screen, &host)?;
+    // (A place that harms the party is left before anything else is done there.)
+    if let Some(step) = travel::harm::flee(player, &host, o.level)? {
+        return Ok(step);
+    }
     // (Nobody is walked away from: one trailing is waited for, or gone back for, before the next stretch.)
     if !player.state.in_combat() && travel::trailing(player, &host)? {
         if let Some(step) = gather(player, &host, o)? {
@@ -684,6 +691,10 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                         log_info!(LOG, "{}: walked to {bound} from {place}", o.name);
                         return Ok(Step::Acted("fast travel".into()));
                     }
+                    // (Asked again once the party can go: asked once only, with a companion far off at that moment, the
+                    // host walked on towards a part of the level no walk leads to.)
+                    log_debug!(LOG, "{}: {bound} is come to from {place}, and the party is not ready to travel", o.name);
+                    player.story.reach_asked = None;
                 }
                 waypoint::Reach::Nowhere => {
                     // (The engine's own ground may lead there where the map's does not: the walk is tried then. Not where

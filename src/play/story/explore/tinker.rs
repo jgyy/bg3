@@ -18,7 +18,9 @@ const PULLED: [&str; 12] = ["lever", "switch", "button", "crank", "wheel", "valv
 /// What is left alone whatever it is called: traps and bombs, the ship's helm (it starts the crash), a gate's or a platform's
 /// own (the walkthrough works those), what holds somebody's, the Silent Library's armed false buttons, the mind-drain machine's
 /// levers (one kills its captives) and the Morgue's cliff door lever (it opens only after a hidden one in the lab).
-const LEFT_ALONE: [&str; 17] = [
+const LEFT_ALONE: [&str; 18] = [
+    // (The grove's idol: taken, the druids seal the grove for good, with half the first act behind it.)
+    "silvanusidol",
     "trap",
     "bomb",
     "explosive",
@@ -45,7 +47,7 @@ const TOOL_TIME: Duration = Duration::from_secs(90);
 /// How far short of one the map's way may end for it to be walked to at all, in metres.
 const TOOL_SHORT: f64 = 8.0;
 /// How near one is, as the party explores, to be gone to at once, in metres (the rest wait for the ground to be seen).
-pub(super) const TOOL_NEAR: f64 = 20.0;
+pub(super) const TOOL_NEAR: f64 = 10.0;
 
 /// Pulls the levers, flips the switches and presses the buttons of the level that nobody owns, one after another, each walked
 /// up to and used once: what a player who tries everything does, with what sets a trap or the story off left alone.

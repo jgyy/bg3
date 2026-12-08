@@ -175,7 +175,13 @@ pub(super) const LINE: &[Objective] = &[
     },
     plain("return to the Lower City for the brain", "BGO_Main_A", Goal::Use(TO_LOWER_CITY), Done::LeftLevel("BGO_Main_A")),
     // Act3b_END_EmperorPreludeCave.txt: the boat from the dock takes the party to the pool, with no way back.
-    Objective { prefer: &["go", "board", "ready", "yes"], rested: true, ..plain("take the boat to the Morphic Pool", "CTY_Main_A", Goal::Use(BOAT), Done::LeftLevel("CTY_Main_A")) },
+    plain("grow strong enough for the brain", "CTY_Main_A", Goal::Hunt, Done::PartyLevel(ACT_LEVELS[2])),
+    Objective {
+        needs: Some(&Done::Either(&Done::PartyLevel(ACT_LEVELS[2]), &Done::GivenUp("grow strong enough for the brain"))),
+        prefer: &["go", "board", "ready", "yes"],
+        rested: true,
+        ..plain("take the boat to the Morphic Pool", "CTY_Main_A", Goal::Use(BOAT), Done::LeftLevel("CTY_Main_A"))
+    },
     // Act3c_END_MorphicPool.txt: the stones are shown the brain; it does not yield, and the party wakes in the prism.
     Objective {
         prefer: &["stones", "dominate", "command"],

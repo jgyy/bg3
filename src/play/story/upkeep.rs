@@ -76,6 +76,11 @@ const WALK_PACE: Duration = Duration::from_millis(1200);
 const WALKS_UP: u32 = 25;
 /// How long a helper is given to reach a downed party member and help them up before being asked again.
 const HELP_EVERY: Duration = Duration::from_secs(6);
+/// How many times a fallen member is gone to before it is left to other means (a rest) for a while: a helper no walk
+/// leads to them from was sent for five minutes.
+const HELP_TRIES: u32 = 8;
+/// How long it is left then.
+const HELP_LEFT: Duration = Duration::from_secs(5 * 60);
 /// How near a downed party member the helper walks before helping (Help is a touch).
 const HELP_REACH: f64 = 2.0;
 
@@ -132,10 +137,16 @@ pub struct Upkeep {
     last_help: Option<Instant>,
     /// whether someone was helped up since the last save (the save waits until all are up)
     helped: bool,
+    /// who was last gone to, how many times, and since when they are left to other means
+    fallen: (String, u32, Option<Instant>),
     /// the objective the party last rested for before pursuing it (a hard fight is gone into rested, once)
     rested_for: Option<&'static str>,
     /// the objective a rest is called for now (it counts as rested for once the rest is asked of the game)
     resting_for: Option<&'static str>,
+    /// when the party last healed itself before a hard fight
+    patched: Option<Instant>,
+    /// the objective whose hard fight healing spells were cast before, and how many
+    patch_casts: Option<(&'static str, u32)>,
     /// when the party last left camp (the game is saved once it stands in the world again)
     left_camp: Option<Instant>,
     /// when the party was last looked at for the day's spells
@@ -172,7 +183,7 @@ enum Rest {
 /// nobody is down, the game is saved if a fight's save waited for it. The step, or None when nobody is down.
 fn help_up(player: &mut Player) -> Result<Option<Step>, BridgeError> {
     let mut down = None;
-    let mut helper = None;
+    let mut able = Vec::new();
     for member in super::party(player)? {
         // (The dead are not helped up: they are raised, by a scroll or by Withers.)
         if player.bridge.is("IsDead", &member)? {
@@ -182,7 +193,7 @@ fn help_up(player: &mut Player) -> Result<Option<Step>, BridgeError> {
             // (Down, not merely at no hit points: the story's own damage can leave a character standing with
             // none, whom no helping hand does anything for: a rest does.)
             Some(0) if down.is_none() && player.bridge.has_status(&member, DOWNED)? => down = Some(member),
-            Some(hp) if hp > 0 && helper.is_none() => helper = Some(member),
+            Some(hp) if hp > 0 => able.push(member),
             _ => {}
         }
     }
@@ -193,9 +204,31 @@ fn help_up(player: &mut Player) -> Result<Option<Step>, BridgeError> {
         }
         return Ok(None);
     };
-    let Some(helper) = helper else { return Ok(None) };
+    // (Whoever stands nearest helps: the host, a quarter of a kilometre off, was sent to help for five minutes while a
+    // companion stood a few steps from the fallen.)
+    let mut helper: Option<(f64, String)> = None;
+    for member in able {
+        let d = player.bridge.distance(&member, &down)?.unwrap_or(f64::MAX);
+        if helper.as_ref().is_none_or(|(best, _)| d < *best) {
+            helper = Some((d, member));
+        }
+    }
+    let Some((_, helper)) = helper else { return Ok(None) };
     if player.story.upkeep.last_help.is_some_and(|t| t.elapsed() < HELP_EVERY) {
         return Ok(Some(Step::Waited(format!("{helper} helps {down} up"))));
+    }
+    let fallen = &mut player.story.upkeep.fallen;
+    if fallen.0 != down {
+        *fallen = (down.clone(), 0, None);
+    }
+    if fallen.2.is_some_and(|since| since.elapsed() < HELP_LEFT) {
+        return Ok(None);
+    }
+    fallen.1 += 1;
+    if fallen.1 > HELP_TRIES {
+        log_info!(LOG, "{down} is not got up after {HELP_TRIES} tries: left to a rest for a while");
+        *fallen = (down, 0, Some(Instant::now()));
+        return Ok(None);
     }
     player.story.upkeep.last_help = Some(Instant::now());
     player.story.upkeep.helped = true;
@@ -670,6 +703,62 @@ fn day_spells(player: &mut Player) -> Result<Option<Step>, BridgeError> {
     Ok(None)
 }
 
+/// How much of its life a member goes into a hard fight with at least, where no rest gives it back.
+const PATCHED: f64 = 0.7;
+/// How long a potion drunk or a healing cast is given to take before the next.
+const PATCH_TIME: Duration = Duration::from_secs(3);
+/// How many healing spells at most are cast before one hard fight: its own slots are wanted too (seven went before the
+/// astral plane's guards).
+const PATCH_SPELLS: u32 = 3;
+/// The healing spells cast out of a fight, the one that mends most first.
+const HEALS: [&str; 2] = ["Target_CureWounds", "Target_HealingWord"];
+
+/// Heals the party before a hard fight no rest can be had for: a member short of [`PATCHED`] drinks a potion it carries,
+/// or is healed by whoever knows how. (The roof of Moonrise was gone up to near death, the game barring a long rest
+/// during the assault.) The step, or None when nobody needs it or nothing is left to heal with.
+fn patch_up(player: &mut Player) -> Result<Option<Step>, BridgeError> {
+    if !player.story.current().is_some_and(|o| o.rested) || player.state.in_combat() || player.state.in_dialog() {
+        return Ok(None);
+    }
+    let party = super::party(player)?;
+    for member in &party {
+        let (Some(hp), Some(max)) = (player.bridge.hitpoints(member)?, player.bridge.max_hitpoints(member)?) else { continue };
+        if hp <= 0 || max <= 0 || hp as f64 >= PATCHED * max as f64 {
+            continue;
+        }
+        if player.story.upkeep.patched.is_some_and(|t| t.elapsed() < PATCH_TIME) {
+            return Ok(Some(Step::Waited("healing up before a hard fight".into())));
+        }
+        let asked: Vec<(&str, &str)> = crate::play::combat::tactics::POTIONS.iter().map(|potion| (*potion, member.as_str())).collect();
+        if let Some(potion) = player.bridge.items_in_inventories(&asked)?.into_iter().flatten().next() {
+            log_info!(LOG, "{member} drinks a healing potion before the fight ahead ({hp}/{max})");
+            player.bridge.use_item(member, &potion, "bg3bot_drink")?;
+            player.story.upkeep.patched = Some(Instant::now());
+            return Ok(Some(Step::Acted("drank a potion".into())));
+        }
+        let name = player.story.current().map_or("", |o| o.name);
+        let spent = player.story.upkeep.patch_casts.filter(|(of, _)| *of == name).map_or(0, |(_, casts)| casts);
+        if spent >= PATCH_SPELLS {
+            continue;
+        }
+        player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
+        for (spell, healer) in HEALS.iter().flat_map(|spell| party.iter().map(move |healer| (*spell, healer))) {
+            if !player.bridge.has_spell(healer, spell)? {
+                continue;
+            }
+            let cost = player.combat.costs.of(spell);
+            let Some(paid) = crate::play::combat::budget::payable(player, healer, spell, &cost, 0.0)? else { continue };
+            log_info!(LOG, "{healer} casts {spell} on {member} before the fight ahead ({hp}/{max})");
+            player.combat.ledger.charge(healer, &paid, spell);
+            player.bridge.use_spell(healer, spell, member)?;
+            player.story.upkeep.patched = Some(Instant::now());
+            player.story.upkeep.patch_casts = Some((name, spent + 1));
+            return Ok(Some(Step::Acted(format!("cast {spell}"))));
+        }
+    }
+    Ok(None)
+}
+
 /// Clicks a menu item of the HUD by name; whether it was there.
 fn click(player: &mut Player, screen: &Screen, name: &str) -> Result<bool, BridgeError> {
     let Some(id) = screen.named(name).map(|n| n.id) else { return Ok(false) };
@@ -792,7 +881,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
             }
             player.story.upkeep.last_rest = Some(Instant::now());
             player.story.upkeep.long = false;
-            return Ok(None);
+            return patch_up(player);
         }
         player.story.upkeep.last_rest = Some(Instant::now());
         player.story.upkeep.long = rest == Rest::Long;
@@ -802,7 +891,10 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
             Rest::Short => "ShortRestItem",
             Rest::Long => "LongRestItem",
         };
-        if click(player, screen, item)? {
+        // (A click the game refuses, the HUD gone for a conversation just begun, asks for nothing: not taken as asked, or
+        // the party waits five minutes in camp for a night that never comes.)
+        let clicked = click(player, screen, item).inspect_err(|_| player.story.upkeep.last_rest = None)?;
+        if clicked {
             // (The rest stops whoever walks: no stall of the walk's way.)
             player.travel.walk = None;
             if rest == Rest::Long {
@@ -816,6 +908,11 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         // (The HUD's item was not there to click: asked again at the next look.)
         player.story.upkeep.last_rest = None;
         return Ok(None);
+    }
+    if !in_camp {
+        if let Some(step) = patch_up(player)? {
+            return Ok(Some(step));
+        }
     }
     if !in_camp && player.story.upkeep.left_camp.is_some_and(|t| t.elapsed() > SETTLED) {
         // Back from camp, rested: kept (a fall in the fight ahead is taken up again from here, rested).

@@ -20,6 +20,8 @@ const DOOR_BLOWS: u32 = 6;
 const DOOR_AGE: Duration = Duration::from_secs(20);
 /// What a door that no hand opens has in its name.
 const SECRET_DOOR: &str = "SecretDoor";
+/// What the names of membranes grown across a way hold.
+const MEMBRANE: &str = "Membrane";
 /// How many times a door is tried before it counts as one that stays shut.
 const DOOR_TRIES: u32 = 3;
 /// How long a door tried is given to open before it is tried again, in the game's time (it swings open over a second
@@ -66,6 +68,13 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
     let (mut tries, when) = player.travel.chart.tries.get(door).copied().map_or((0, None), |(n, at)| (n, Some(at)));
     // (Tried a moment ago: it may be swinging open yet.)
     if when.is_some_and(|at| at.elapsed() < DOOR_SWINGS.div_f64(player.speed.max(1.0)).max(LEAST_SWINGS)) {
+        return Ok(true);
+    }
+    // (A membrane is no door to a hand either, and gives way to a blow.)
+    if door.contains(MEMBRANE) && tries < DOOR_TRIES {
+        player.travel.chart.tries.insert(door.to_string(), (tries + 1, Instant::now()));
+        log_info!(LOG, "{name}: {who} strikes the membrane {door}");
+        player.bridge.attack(who, door)?;
         return Ok(true);
     }
     // (A locked door is picked first, where nobody could see it done: a try is waited for like a door's swing.)

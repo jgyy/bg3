@@ -20,7 +20,7 @@ static LOG: Logger = Logger::new("bg3bot.pickup");
 const REACH: f64 = 3.0;
 /// How far off a thing is picked up on the way, and when the party is out exploring (what it walks the whole level
 /// for, it comes by anyway).
-const REACHES: (f64, f64) = (12.0, 25.0);
+const REACHES: (f64, f64) = (6.0, 10.0);
 /// The least a thing is worth to be picked up, when it is no food and nothing worn.
 const WORTH: i64 = 5;
 /// The least a weapon or a suit of armour is worth to be carried off (to wear or to sell).
@@ -70,8 +70,14 @@ impl Loose {
     }
 }
 
+/// What is never picked up whatever it is worth: the grove's idol, whose taking seals the grove for good.
+const NEVER_TAKEN: [&str; 1] = ["SilvanusIdol"];
+
 /// Whether a thing of this name, worth, supply value and weight is worth picking up.
 fn wanted(name: &str, worth: i64, supply: i64, worn: bool, weight: f64) -> bool {
+    if NEVER_TAKEN.iter().any(|w| name.contains(w)) {
+        return false;
+    }
     if KEPT.iter().any(|w| name.contains(w)) {
         return true;
     }
@@ -198,7 +204,9 @@ pub(super) fn pick(player: &mut Player, host: &str, reach: Reach, food_reach: f6
     // (While the larder is not full, food is walked to from farther off than anything else (see `food::reach`): the nearest of it first.)
     let food = all
         .iter()
-        .filter(|(n, at, supply)| *supply > 0 && !state.done.contains(n) && here_and_now(n) && (at[1] - here[1]).abs() <= HUNGRY_FLOORS && flat_distance(*at, here) <= food_reach)
+        .filter(|(n, at, supply)| {
+            *supply > 0 && !state.done.contains(n) && here_and_now(n) && (at[1] - here[1]).abs() <= HUNGRY_FLOORS && flat_distance(*at, here) <= food_reach.min(super::food::worth_walking(*supply))
+        })
         .min_by(by_distance);
     let on_the_way = |at: Pos| anywhere || flat_distance(at, here) <= super::AT_HAND || super::super::chart::passes_by(player, here, at, super::AT_HAND);
     let nearest =
@@ -269,6 +277,7 @@ mod tests {
     #[test]
     fn food_keys_and_what_is_worth_something_are_picked_up() {
         assert!(wanted("S_CONS_Food_Cheese", 0, 4, false, 0.5), "food for the camp");
+        assert!(!wanted("S_DEN_SilvanusIdol_a841", 500, 0, false, 1.0), "never the grove's idol");
         assert!(wanted("S_TUT_PodKey", 0, 0, false, 0.1) && wanted("BOOK_Diary", 1, 0, false, 0.5), "keys and books whatever their worth");
         assert!(wanted("GEN_Gem_Ruby", 40, 0, false, 0.1));
         assert!(!wanted("S_Plate", 2, 0, false, 0.5) && !wanted("FUR_Vase", 20, 0, false, 1.0), "no crockery, no furniture");

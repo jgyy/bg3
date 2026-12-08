@@ -70,13 +70,22 @@ pub(super) const CLIMBS: [(&str, Pos, Pos); 2] = [
     ("SCL_Main_A", [-716.5, -48.1, -731.5], [-714.1, -38.3, -741.9]),
 ];
 
+/// The ledges a character jumps up or down that stand higher than the router's own jumps go: the level and the two
+/// spots, both seen jumped between in the game.
+pub(super) const LEAPS: [(&str, Pos, Pos); 1] = [
+    // (The platform in the colony under Moonrise where the portal out of it opens.)
+    ("SCL_Main_A", [869.25, -52.65, -36.25], [869.25, -49.3, -32.25]),
+];
+
 /// The gates and doors whose ground the level's grid leaves out (they stand on it, shut, in the game's files): the
 /// level, the gate, and the two spots either side of it between which a character walks while it stands open.
-pub(super) const GATES: [(&str, &str, Pos, Pos); 2] = [
+pub(super) const GATES: [(&str, &str, Pos, Pos); 3] = [
     // (The Emerald Grove's, opened by its keepers once the goblin raid is driven off.)
     ("WLD_Main_A", "S_DEN_Gate_567055bf-ffeb-4236-8a61-e53877397fde", [208.75, 24.6, 435.75], [208.25, 24.7, 439.25]),
     // (The jammed door upstairs in the burning inn at Waukeen's Rest, on the way to the counsellor.)
     ("WLD_Main_A", "S_PLA_TavernInvestigation_DesireDoor2_e6b2f9ca-a59b-4842-8c1b-1b6499b884f7", [-57.75, 42.85, 618.25], [-55.25, 42.85, 618.25]),
+    // (The membrane across the one way from where the party lands in the colony under Moonrise: a blow destroys it.)
+    ("SCL_Main_A", "DEC_MF_Nautiloid_Membrane_A_Colony_000_c2ce348e-48c2-489a-bb40-f895971b5a45", [642.25, 25.7, -17.25], [646.25, 25.7, -16.75]),
 ];
 
 #[cfg(test)]

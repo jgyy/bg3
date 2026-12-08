@@ -44,8 +44,6 @@ const RAVEN_LEDGER: &str = "S_SCL_ServantOfTheRaven_HarperLedger_c2e4b6e3-5d33-4
 const RAVEN_ASKED: &str = "SCL_ServantOfTheRaven_State_DialogUnlocked_7d5cc6c3-ea5c-4c5d-bfd7-bfe5d65f02de";
 /// Set once his task is done.
 const RAVEN_DONE: &str = "SCL_ServantOfTheRaven_State_TaskCompleted_0271ade4-4b59-4287-9fba-10e4aedf013b";
-/// The flag set once the party has gone down from the Thorm mausoleum into the Gauntlet of Shar.
-const IN_GAUNTLET: &str = "SHA_PartyProgress_EnteredSharTemple_d212e499-d006-4043-9dee-8aac504098e5";
 /// The three buttons under the paintings of the Thorm mausoleum, in the order that opens its secret doors
 /// (Act2_SHA_Mausoleum.txt: any other order turns the traps on).
 const MAUSOLEUM_BUTTONS: &[&str] = &[
@@ -67,6 +65,14 @@ const ISOBEL_LEFT_BE: Done = Done::Either(&Done::Flag(ISOBEL_TAKEN), &Done::Flag
 const MAUSOLEUM_DOOR: &str = "S_TELEPORTDOOR_Invisible_A_MausoleumEntry_2716d53b-ec00-4e80-a638-6475576eb5c1";
 /// How far from its buttons the mausoleum's halls reach at most.
 const MAUSOLEUM_WIDE: f64 = 150.0;
+/// The device at the heart of the rings of the Gauntlet's entrance hall, and the door onward it opens.
+const DEFUSER: &str = "S_SHA_Crypt_TrapDefuser_03ba50b7-b34d-4416-9e90-72d6d8bb08c4";
+/// The door onward from the Gauntlet's entrance hall.
+const WEST_CRYPT_DOOR: &str = "S_SHA_Crypt_DoorToWestCrypt_220e44f0-85df-40d1-9519-404837d84ce8";
+/// When the party is down in the Gauntlet: by the rings of its entrance hall, or past them. (Not by the story's flag of
+/// having entered, which comes some seconds after the teleporter has set the party down there: in between, the party was
+/// travelled out again to enter the mausoleum, and could not get back to the rings from the surface.)
+const AT_THE_RINGS: Done = Done::Either(&Done::Near(DEFUSER, 300.0), &Done::Opened(WEST_CRYPT_DOOR));
 /// When the Harpers are no way to the drider's lantern: Isobel was taken (they fell with the inn), or the convoy
 /// already waits for the party alone.
 const NO_HARPERS: Done = Done::Either(&Done::Flag(ISOBEL_TAKEN), &Done::Flag(CONVOY_FOUND));
@@ -98,6 +104,8 @@ const SOFT_STEP_WALL: &str = "S_SHA_LightTrial_SecretSlidingWall_8b379499-f6c5-4
 const SOFT_STEP_DOOR: &str = "S_SHA_LightTrial_GoalDoor_b4422935-6cb2-4390-82e1-a8d9ad3bc46b";
 /// The Soft-Step trial is won.
 const SOFT_STEP_OVER: Done = Done::On(TRIAL_PASSED, SOFT_STEP);
+/// The wall of the Soft-Step trial is no more in the way: the key is in hand or has opened its door, or the trial is won.
+const SOFT_STEP_PAST_WALL: Done = Done::Either(&Done::Either(&Done::Held(SOFT_STEP_KEY), &Done::Opened(SOFT_STEP_DOOR)), &SOFT_STEP_OVER);
 /// The gem in the orthon's lair.
 const ORTHON_GEM: &str = "S_SHA_TrialGem_006_7fbf6a88-bce1-49e0-a216-0cb2ce23b0eb";
 /// The orthon Yurgir.
@@ -290,10 +298,8 @@ const BACK_FROM_PASS: Objective = plain(PASS_BACK, "CRE_Main_A", Goal::Travel(BA
 
 /// The stretch, in order.
 pub(super) const LINE: &[Objective] = &[
-    // The first act's lands the passes there left unexplored (what they judged too strong, what no walk led to then,
-    // and most of the Mountain Pass): the game lets the party go back by the map until the third act, and it does,
-    // while these lands are still ahead, to see all of them and to win the experience that is in them.
-    Objective { once: true, ..plain(TRIP, "SCL_Main_A", Goal::Travel("Emerald Grove Environs"), Done::LeftLevel("SCL_Main_A")) },
+    // (No journey back to the first act's lands any more: made at once on arriving, it found nothing the passes there
+    // would walk, and the way back to these lands, whose first waypoint was not found yet, was the whole road again.)
     // (GLO_Pixie.txt: the pixie's ward ends when the party leaves these lands, and her bell calls her back. Rung
     // before anything else here: without the ward the curse wears the party down, and much of what follows takes
     // the ward for granted. She wants her rhyme said, "Oh, my lovely Dolly thrice ...": nothing else moves her.)
@@ -413,7 +419,7 @@ pub(super) const LINE: &[Objective] = &[
         "enter the Thorm mausoleum",
         "SCL_Main_A",
         Goal::Use(MAUSOLEUM_DOOR),
-        Done::Either(&Done::Near("S_SHA_MausoleumPuzzle_Button_000_fe4be1c0-e975-47b0-a8b0-4c842d9adaba", MAUSOLEUM_WIDE), &Done::Flag(IN_GAUNTLET)),
+        Done::Either(&Done::Near("S_SHA_MausoleumPuzzle_Button_000_fe4be1c0-e975-47b0-a8b0-4c842d9adaba", MAUSOLEUM_WIDE), &AT_THE_RINGS),
     ),
     // Act2_SHA_Mausoleum.txt: the Thorm mausoleum in the cursed town (the pixie's ward holds there). Its three
     // buttons pressed in order open the secret doors; behind them a gem takes the party down into the Gauntlet of
@@ -423,17 +429,30 @@ pub(super) const LINE: &[Objective] = &[
         "open the Thorm mausoleum's secret doors",
         "SCL_Main_A",
         Goal::UseEach(MAUSOLEUM_BUTTONS),
-        Done::Either(&Done::Opened("S_SHA_Mausoleum_SecretDoor_000_5c9a72eb-fe02-404c-ad4f-4cb44c6fae73"), &Done::Flag(IN_GAUNTLET)),
+        Done::Either(&Done::Opened("S_SHA_Mausoleum_SecretDoor_000_5c9a72eb-fe02-404c-ad4f-4cb44c6fae73"), &AT_THE_RINGS),
     ),
-    plain("go down into the Gauntlet of Shar", "SCL_Main_A", Goal::Use(TEMPLE_TELEPORTER), Done::Flag(IN_GAUNTLET)),
+    plain("go down into the Gauntlet of Shar", "SCL_Main_A", Goal::Use(TEMPLE_TELEPORTER), AT_THE_RINGS),
     // Act2_SHA_Crypt.txt: the entrance hall's rings throw back whoever crosses them until the device at their heart
     // is used; then the doors onward open.
-    plain(
-        "still the rings of the Gauntlet's entrance",
-        "SCL_Main_A",
-        Goal::Use("S_SHA_Crypt_TrapDefuser_03ba50b7-b34d-4416-9e90-72d6d8bb08c4"),
-        Done::Opened("S_SHA_Crypt_DoorToWestCrypt_220e44f0-85df-40d1-9519-404837d84ce8"),
-    ),
+    plain("still the rings of the Gauntlet's entrance", "SCL_Main_A", Goal::Use(DEFUSER), Done::Opened(WEST_CRYPT_DOOR)),
+    // Isobel, before the Shadowfell: she dies when the party enters it with her unsaved, and the inn's Harpers with
+    // her, who would storm the towers beside the party. A party of level 5 that strikes twice a turn stands where
+    // one of level 4 fell: it goes back for her now. Marcus comes down on her as her talk ends (or as the party
+    // walks in, where she has said her piece before): he is struck first, she is warded and kept on her feet, and
+    // a fight in which she is taken is taken back. One objective for the talk and the fight: no moment lies
+    // between the two.
+    // (Taken up once the Nightsong's door is open, and listed before the step back down into the Gauntlet: after it, the
+    // party went to the inn for her, was sent 1600 m back down for being out of the Gauntlet, went to the inn again, and so on.)
+    Objective {
+        prefer: &["protect", "blessing", "curse", "moonrise", "defend", "won't let", "stand with"],
+        avoid: &["take her", "she's yours", "step aside"],
+        guard: &[ISOBEL],
+        focus: &[MARCUS],
+        wards: &["Target_WardingBond", "Target_Sanctuary"],
+        rested: true,
+        undo: &[ISOBEL_TAKEN],
+        ..plain("save Isobel before the Shadowfell", "SCL_Main_A", Goal::Talk(ISOBEL), Done::Either(&ISOBEL_SAVED, &Done::Unset(NIGHTSONG_OPEN)))
+    },
     // (The party that stands outside the Gauntlet with its steps still ahead (a save loaded, a retry from the surface) goes back
     // down by the teleporter: no map link knows it, and a walk from the surface ended in the mausoleum's pocket.)
     plain(
@@ -492,7 +511,7 @@ pub(super) const LINE: &[Objective] = &[
     Objective {
         unsaved: true,
         unseen: &SOFT_STEP_SHADOWS,
-        ..plain("open the hidden wall of the Soft-Step trial", "SCL_Main_A", Goal::Use(SOFT_STEP_BUTTON), Done::Either(&Done::Opened(SOFT_STEP_WALL), &SOFT_STEP_OVER))
+        ..plain("open the hidden wall of the Soft-Step trial", "SCL_Main_A", Goal::Use(SOFT_STEP_BUTTON), Done::Either(&Done::Opened(SOFT_STEP_WALL), &SOFT_STEP_PAST_WALL))
     },
     Objective {
         unsaved: true,
@@ -543,22 +562,6 @@ pub(super) const LINE: &[Objective] = &[
     plain("take the orthon's gem", "SCL_Main_A", Goal::Take(ORTHON_GEM), Done::Either(&Done::Held(ORTHON_GEM), &Done::Flag(NIGHTSONG_OPEN))),
     plain("ride the disc down the Gauntlet's shaft", "SCL_Main_A", Goal::Ride(DISC_DOWN, &[DISC_CALL, DISC_CALL_BELOW]), Done::Either(&Done::Below(SHAFT_MIDWAY), &Done::Flag(NIGHTSONG_OPEN))),
     plain("open the Nightsong's door with three gems", "SCL_Main_A", Goal::Socket(LOWER_ALTAR, &UMBRAL_GEMS, 3), Done::Either(&NO_DISC, &Done::Flag(NIGHTSONG_OPEN))),
-    // Isobel, before the Shadowfell: she dies when the party enters it with her unsaved, and the inn's Harpers with
-    // her, who would storm the towers beside the party. A party of level 5 that strikes twice a turn stands where
-    // one of level 4 fell: it goes back for her now. Marcus comes down on her as her talk ends (or as the party
-    // walks in, where she has said her piece before): he is struck first, she is warded and kept on her feet, and
-    // a fight in which she is taken is taken back. One objective for the talk and the fight: no moment lies
-    // between the two.
-    Objective {
-        prefer: &["protect", "blessing", "curse", "moonrise", "defend", "won't let", "stand with"],
-        avoid: &["take her", "she's yours", "step aside"],
-        guard: &[ISOBEL],
-        focus: &[MARCUS],
-        wards: &["Target_WardingBond", "Target_Sanctuary"],
-        rested: true,
-        undo: &[ISOBEL_TAKEN],
-        ..plain("save Isobel before the Shadowfell", "SCL_Main_A", Goal::Talk(ISOBEL), ISOBEL_SAVED)
-    },
     // The Silent Library's Spear of Night, which Shadowheart was sent to bring: entering the Shadowfell without it,
     // and insisting, turns her against the party for good (she leaves it and fights). Act2_SHA_SilentLibrary.txt:
     // it lies behind a secret door that opens as the right book is set on the plaque (any other springs traps); the
@@ -685,6 +688,9 @@ pub(super) const LINE: &[Objective] = &[
     Objective {
         avoid: &["detonate", "orb", "do it", "blow", "explode", "sacrifice", "ignite"],
         focus: &[KETHERIC],
+        // (The Nightsong lies in her soul cage at the fight's start: a helping hand frees her, and she fights beside the
+        // party. Left caged, the party fell four times running.)
+        guard: &[NIGHTSONG],
         ..plain("kill Ketheric and the avatar of his god", "SCL_Main_A", Goal::Attack(KETHERIC), Done::Flag(KETHERIC_DEAD))
     },
     // (His stone lies on his body: taking it starts the scene that ends the act's story, and brings forth the way
@@ -714,7 +720,9 @@ pub(super) const LINE: &[Objective] = &[
     // GLO_LevelSwap_PostEA.txt, Act2_TWN_LiftingTheCurse_Finale.txt: the road west out of the cursed lands, to
     // Baldur's Gate. It asks whether the party is ready (there is no way back), and companions with business left
     // in these lands have their say.
+    plain("grow strong enough to leave the shadow-cursed lands", "SCL_Main_A", Goal::Hunt, Done::PartyLevel(ACT_LEVELS[1])),
     Objective {
+        needs: Some(&Done::Either(&Done::PartyLevel(ACT_LEVELS[1]), &Done::GivenUp("grow strong enough to leave the shadow-cursed lands"))),
         prefer: &["leave", "ready", "let's go", "go on", "baldur's gate", "onward"],
         avoid: &["not yet", "wait", "stay", "turn back"],
         ..plain("take the road to Baldur's Gate", "SCL_Main_A", Goal::Use(ACT_EXIT), Done::LeftLevel("SCL_Main_A"))

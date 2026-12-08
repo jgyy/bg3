@@ -15,9 +15,9 @@ use serde_json::{json, Value};
 
 use crate::bridge::osi::same;
 use crate::bridge::BridgeError;
-use crate::log_info;
 use crate::logging::Logger;
 use crate::play::Player;
+use crate::{log_debug, log_info};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.lock");
@@ -33,9 +33,15 @@ const DIFFICULTY: [(&str, &str); 3] =
     [("1", "Act1_Medium_fa621d38-6f83-4e42-a55c-6aa651a75d46"), ("2", "Act2_Medium_89f0acd4-346f-479d-8b7a-1a3eb5382f6d"), ("3", "Act3_Medium_77cee1c4-384a-4217-b670-67db3c7add57")];
 /// How long a locked container somebody could see picked is left before it is asked about again.
 pub(crate) const DEFER: Duration = Duration::from_secs(180);
-/// How far from a lock somebody who is alive and not of the party is a witness, in metres (the crime is seen from 20,
-/// and a little more is kept: they walk).
+/// How far from a lock somebody who is alive and not of the party may be a witness, in metres (the crime is seen from
+/// 20, and a little more is kept: they walk).
 pub(crate) const WITNESS: f64 = 26.0;
+/// How near somebody hears a lock picked whether or not they see it, in metres.
+const HEARD: f64 = 6.0;
+/// How many questions are asked about each character who may be a witness.
+const WITNESS_ASKS: usize = 5;
+/// The tag of the animals: they tell nobody.
+const BEAST: &str = "BEAST_890b5a2a-e773-48df-b191-c887d87bec16";
 /// How many times a lock is tried before it is left (a roll may fail).
 const TRIES: u32 = 6;
 /// How long between two tries, in the game's time.
@@ -123,23 +129,52 @@ pub(crate) fn equipped(player: &Player, who: &str) -> Result<bool, BridgeError> 
     Ok(player.bridge.query("GetItemByTemplateInInventory", &[json!(KIT), json!(who), Value::Null])?.is_some())
 }
 
-/// Why `what` is not to be picked just now, if it is not: it is somebody's, or somebody who is not of the party could
-/// see (or hear) it done.
-pub(crate) fn forbidden(player: &mut Player, what: &str) -> Result<Option<&'static str>, BridgeError> {
-    let owner = player.bridge.query("GetOwner", &[json!(what), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_str).map(str::to_string));
-    if owner.is_some_and(|o| !o.is_empty() && !o.starts_with("NULL_")) {
-        return Ok(Some("it is somebody's"));
+/// Why `what` is not to be picked just now, if it is not: it is a chest of somebody's (what is taken from it is stolen),
+/// or somebody who is neither of the party nor its enemy could see `seen` (the picker, or the lock before anybody stands
+/// at it) or is near enough to hear. A door is picked whoever's it is: unseen, nobody knows of it.
+pub(crate) fn forbidden(player: &mut Player, what: &str, seen: &str) -> Result<Option<&'static str>, BridgeError> {
+    if player.bridge.is("IsContainer", what)? {
+        let owner = player.bridge.query("GetOwner", &[json!(what), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_str).map(str::to_string));
+        if owner.is_some_and(|o| !o.is_empty() && !o.starts_with("NULL_")) {
+            return Ok(Some("it is somebody's"));
+        }
     }
     let party = crate::play::story::party(player)?;
+    let host = player.story.host().map_or_else(|| seen.to_string(), str::to_string);
     let around: Vec<String> = player.bridge.characters_around(what, WITNESS)?.into_iter().filter(|c| !party.iter().any(|m| same(m, c))).collect();
     for chunk in around.chunks(40) {
-        let asks: Vec<Value> = chunk.iter().map(|c| json!({ "query": "IsDead", "args": [c, null] })).collect();
-        let answers = player.bridge.batch(&asks)?;
-        if answers.iter().any(|a| a.get("ok").and_then(Value::as_bool) == Some(true) && a.pointer("/args/1").and_then(Value::as_i64) == Some(0)) {
+        let asks: Vec<Value> = chunk
+            .iter()
+            .flat_map(|c| {
+                [
+                    json!({ "query": "IsDead", "args": [c, null] }),
+                    json!({ "query": "IsTagged", "args": [c, BEAST, null] }),
+                    json!({ "query": "GetDistanceTo", "args": [c, what, null] }),
+                    json!({ "query": "HasLineOfSight", "args": [c, seen, null] }),
+                    json!({ "query": "IsEnemy", "args": [c, host, null] }),
+                ]
+            })
+            .collect();
+        if let Some(i) = witnessed(&player.bridge.batch(&asks)?) {
+            log_debug!(LOG, "{what}: {} could see it picked", chunk[i]);
             return Ok(Some("somebody could see it done"));
         }
     }
     Ok(None)
+}
+
+/// Reads the answers [`forbidden`] asks about each character: the first of them alive, no animal and no enemy, who sees
+/// it or is near enough to hear it.
+fn witnessed(answers: &[Value]) -> Option<usize> {
+    answers.chunks(WITNESS_ASKS).position(|a| {
+        let said = |k: usize, at: usize| a.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}"))).and_then(Value::as_f64);
+        let alive = said(0, 1) == Some(0.0);
+        let animal = said(1, 2) == Some(1.0);
+        let heard = said(2, 2).is_some_and(|d| d <= HEARD);
+        let seen = said(3, 2) == Some(1.0);
+        let enemy = said(4, 2) == Some(1.0);
+        alive && !animal && !enemy && (heard || seen)
+    })
 }
 
 /// Picks the lock of `what` (a door or a container), asked again and again until it is open or left: `who` (the host,
@@ -176,7 +211,7 @@ pub(crate) fn pick(player: &mut Player, who: &str, what: &str) -> Result<Picked,
         Some(false) => return Ok(Picked::No("the rolls did not open it")),
         None => {}
     }
-    if let Some(why) = forbidden(player, what)? {
+    if let Some(why) = forbidden(player, what, who)? {
         return Ok(Picked::No(why));
     }
     if !equipped(player, who)? {
@@ -209,6 +244,22 @@ mod tests {
         locks.tries.get_mut("chest").unwrap().asked = None;
         assert_eq!(locks.standing("chest", Duration::ZERO), Some(false), "the tries used up: left");
         assert_eq!(locks.standing("door", Duration::ZERO), None, "another lock has its own");
+    }
+
+    #[test]
+    fn only_a_living_person_who_sees_or_hears_is_a_witness() {
+        let ok = |v: Value| json!({ "ok": true, "args": v });
+        let one =
+            |dead: i64, beast: i64, far: f64, sees: i64| vec![ok(json!(["c", dead])), ok(json!(["c", "t", beast])), ok(json!(["c", "w", far])), ok(json!(["c", "p", sees])), ok(json!(["c", "h", 0]))];
+        assert_eq!(witnessed(&one(0, 0, 20.0, 1)), Some(0), "seen from afar");
+        assert_eq!(witnessed(&one(0, 0, 4.0, 0)), Some(0), "heard close by");
+        assert_eq!(witnessed(&one(0, 0, 20.0, 0)), None, "behind a wall: no witness");
+        assert!(witnessed(&one(1, 0, 4.0, 1)).is_none() && witnessed(&one(0, 1, 4.0, 1)).is_none(), "neither the dead nor an animal tells");
+        assert_eq!(witnessed(&[one(1, 0, 4.0, 1), one(0, 0, 10.0, 1)].concat()), Some(1), "one is enough");
+        let mut foe = one(0, 0, 4.0, 1);
+        foe[4] = ok(json!(["c", "h", 1]));
+        assert_eq!(witnessed(&foe), None, "an enemy is no witness to a crime");
+        assert_eq!(witnessed(&[]), None);
     }
 
     #[test]

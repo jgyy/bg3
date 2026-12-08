@@ -47,10 +47,16 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
             // The character walks right up to the item first, as a player's does (the engine's use reaches it from
             // where the character stands).
             if travel::walk_up(player, who, item, USE_NEAR, USE_RANGE, o.name)? {
-                if !o.alone && o.in_combat.is_none() && !travel::together(player, who) {
+                if !o.alone && !o.apart && o.unseen.is_empty() && o.in_combat.is_none() && !travel::together(player, who) {
                     // (A door or a device may lead elsewhere: used with the party gathered, not ahead of it. In a
-                    // fight it is used by whoever's turn finds them at it.)
+                    // fight it is used by whoever's turn finds them at it, and where the walker was parted from the
+                    // others on purpose nobody is waited for.)
                     return Ok(Step::Waited(format!("{}: waiting for the party to gather", o.name)));
+                }
+                // (What was used a moment ago is given time to answer: a button pressed again each second slid a
+                // wall open and shut and open.)
+                if player.story.uses.0 == o.name && player.story.used_at.is_some_and(|t| t.elapsed() < USE_ANSWERS) {
+                    return Ok(Step::Waited(format!("{}: used", o.name)));
                 }
                 log_info!(LOG, "{}: {who} uses {item}", o.name);
                 if matches!(o.done, Done::LeftLevel(_)) || item.contains("Teleporter") || item.contains("Portal") || item.contains("EntranceHelper") {
@@ -283,6 +289,7 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
 fn used(player: &mut Player, o: &Objective) {
     let times = if player.story.uses.0 == o.name { player.story.uses.1 + 1 } else { 1 };
     player.story.uses = (o.name, times);
+    player.story.used_at = Some(Instant::now());
     if matches!(o.goal, Goal::UseOnce(_)) {
         log_info!(LOG, "{}: used, and the story answers to it only once: done with", o.name);
         player.story.give_up(o.name);
@@ -294,6 +301,8 @@ fn used(player: &mut Player, o: &Objective) {
 
 /// How many uses of an optional objective's item, with the objective not done after them, are all it is given.
 const USE_TRIES: u32 = 4;
+/// How long what an objective used is given to answer before it is used again.
+const USE_ANSWERS: Duration = Duration::from_secs(4);
 /// How many talks an optional objective is given to come about.
 const TALK_TRIES: u32 = 4;
 /// How long a conversation asked for is given to begin before it is asked for again.

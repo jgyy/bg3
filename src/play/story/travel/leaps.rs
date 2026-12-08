@@ -59,7 +59,13 @@ pub(crate) fn watch(player: &mut Player) -> Result<(), BridgeError> {
         let seconds = now.duration_since(when).as_secs_f64();
         let jump = (flat_distance(at, from).powi(2) + (at[1] - from[1]).powi(2)).sqrt();
         let clock_changed = player.speed_changed.is_some_and(|t| t > when);
-        if quiet || clock_changed || !too_much_for_a_run(jump, seconds, player.speed) {
+        // (Nor a move through a door that leads elsewhere: a player's character is brought so too.)
+        if quiet || clock_changed || !too_much_for_a_run(jump, seconds, player.speed) || chart::through_a_passage(player, from, at) {
+            continue;
+        }
+        // (Nor a jump of one no fall hurts, down or across the astral plane's rocks: a companion's is seen as a move at
+        // once, and the line of it taken for a wall afterwards.)
+        if chart::floats(player, &member)? {
             continue;
         }
         let doors = chart::doors_along(player, from, at, ABOUT)?;

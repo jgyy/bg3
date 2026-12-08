@@ -46,6 +46,8 @@ pub enum Step {
 
 /// The most saves back the bot goes (beyond, it plays on from where it is).
 const MAX_FALLS: i64 = 5;
+/// Of how many of the latest saves what the party had spent at each is kept.
+const SAVES_KEPT: usize = 40;
 /// How long after a save is asked for the game has it written, if it lives on.
 const SAVE_LANDS: Duration = Duration::from_secs(20);
 /// How many times the party may fall from the newest save before an older one is loaded.
@@ -183,6 +185,8 @@ pub struct Player {
     quickload: Option<Instant>,
     /// what the party had spent when the game was last saved (a save loaded takes the party back to it)
     saved_ledger: combat::budget::Ledger,
+    /// the same of the saves before it, the newest last (an older save loaded takes the party back to its own)
+    saved_history: Vec<combat::budget::Ledger>,
     /// what the party had spent at the save before the last, and when the last was asked for: kept until the game
     /// is seen to live on past the save (a game that dies as it saves comes back at the save before)
     saved_before: Option<(Instant, combat::budget::Ledger)>,
@@ -256,6 +260,7 @@ impl Player {
             just_loaded: false,
             quickload: None,
             saved_ledger: combat::budget::Ledger::default(),
+            saved_history: Vec::new(),
             saved_before: None,
             saved_at: None,
             loaded_into_fight: false,
@@ -267,20 +272,7 @@ impl Player {
             trap_counts: BTreeMap::new(),
         };
         if let Some((_, kept)) = &memory {
-            player.saved_ledger = kept.saved_spent.clone();
-            player.story.restore_given_up(&kept.given_up);
-            player.travel.chasms = kept.chasms.clone();
-            player.story.waypoints.places = kept.waypoints.clone();
-            player.travel.walls = kept.walls.clone();
-            player.story.explore.seen = kept.explored.clone();
-            player.story.explore.stood_by = kept.shrines.clone();
-            player.story.explore.restore(&kept.failed);
-            player.travel.chart.restore_jumps(&kept.failed_jumps, &kept.refused_jumps);
-            player.travel.chart.tired.extend(kept.tired_climbs.iter().map(|key| (key.clone(), std::time::Instant::now())));
-            player.story.loot.books.read = kept.read.clone();
-            player.story.hunt.too_strong = kept.too_strong.clone();
-            player.story.hunt.fell_at = kept.fell_at.clone();
-            player.combat.ledger = kept.spent.clone();
+            player.take_up(kept);
         }
         player.memory = memory;
         player
@@ -420,7 +412,7 @@ impl Player {
                 wrong = wrong || self.state.flags.contains(*flag) || self.bridge.flag(flag, story::NULL_GUID)?;
             }
             // (Nor with one of the party's own turned against it: that is never kept.)
-            wrong = wrong || party::turned(self, &host)?.is_some();
+            wrong = wrong || party::turned(self, &host)?.is_some() || self.state.hurts() > 0;
             if carried || dead || wrong {
                 log_debug!(LOG, "no save now (in the middle of an objective: {carried}; one of the party dead: {dead}; the objective gone wrong: {wrong})");
                 return Ok(());
@@ -432,36 +424,11 @@ impl Player {
         self.story.loot.saved();
         self.story.talkers.saved();
         self.saved_at = Some(Instant::now());
+        self.saved_history.push(self.saved_ledger.clone());
+        self.saved_history.drain(..self.saved_history.len().saturating_sub(SAVES_KEPT));
         self.saved_before = Some((Instant::now(), std::mem::replace(&mut self.saved_ledger, self.combat.ledger.clone())));
         self.bridge.input(&json!([{ "key": "f5" }]))?;
         Ok(())
-    }
-
-    /// Keeps what the bot learned across runs, when it changed.
-    fn remember(&mut self) {
-        let (failed_jumps, refused_jumps) = self.travel.chart.failing_jumps();
-        let Some((path, kept)) = &mut self.memory else { return };
-        let now = memory::Memory {
-            chasms: self.travel.chasms.clone(),
-            too_strong: self.story.hunt.too_strong.clone(),
-            fell_at: self.story.hunt.fell_at.clone(),
-            spent: self.combat.ledger.clone(),
-            saved_spent: self.saved_ledger.clone(),
-            given_up: self.story.given_up(),
-            waypoints: self.story.waypoints.places.clone(),
-            walls: self.travel.walls.clone(),
-            explored: self.story.explore.seen.clone(),
-            read: self.story.loot.books.read.clone(),
-            failed: self.story.explore.failures(),
-            failed_jumps,
-            refused_jumps,
-            tired_climbs: self.travel.chart.tired.keys().cloned().collect(),
-            shrines: self.story.explore.stood_by.clone(),
-        };
-        if now != *kept {
-            now.save(path);
-            *kept = now;
-        }
     }
 
     /// Asks the game which level it plays when the events do not say (a level started longer ago than the bridge keeps
@@ -689,6 +656,7 @@ impl Player {
             self.story = story::Story::default();
             self.combat = combat::Combat::default();
             self.saved_ledger = combat::budget::Ledger::default();
+            self.saved_history.clear();
             self.falls = 0;
             self.bad_saves = 0;
         }
@@ -783,10 +751,16 @@ impl Player {
             // (A save that opens in the middle of a fight: noted, for a fall from it.)
             self.loaded_into_fight = load && self.state.in_combat();
             self.quickload = None;
-            if load && self.combat.ledger != self.saved_ledger {
+            // (An older save holds what the party had then: given the newest save's, three casters rested whole in it were
+            // taken to have no spell left, and each retry of a lost fight went the worse for it.)
+            let held = match usize::try_from(self.bad_saves).unwrap_or(0) {
+                0 => self.saved_ledger.clone(),
+                skipped => self.saved_history.iter().rev().nth(skipped - 1).cloned().unwrap_or_default(),
+            };
+            if load && self.combat.ledger != held {
                 // What was spent since the save is unspent again: the party is as the save holds it.
                 log_info!(LOG, "a save was loaded: the party has what it had when the game was saved");
-                self.combat.ledger = self.saved_ledger.clone();
+                self.combat.ledger = held;
             }
             self.story.loaded();
             self.trade.loaded();
