@@ -33,6 +33,9 @@ pub enum BridgeError {
         /// the bridge's message
         error: String,
     },
+    /// A listing the game is still making (see `iterate` in `osi`): the step is told again on a later one.
+    #[error("the game is still listing {0}")]
+    Pending(String),
 }
 
 impl BridgeError {
@@ -155,6 +158,8 @@ pub struct Bridge {
     tally: Tally,
     /// what the packs held when last listed (see [`Bridge::inventory`])
     packs: Packs,
+    /// listings the game is still making, by their query (see `iterate` in `osi`)
+    listings: Listings,
 }
 
 /// Each holder's pack as last listed, and when.
@@ -166,10 +171,35 @@ const PACK_AGE: Duration = Duration::from_secs(5);
 /// How often each thing was asked of the game: a query or call by its name, a batch, a screen read.
 type Tally = std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, u32>>>;
 
+/// Listings the game is still making, each by the query that asked for it (see `iterate` in `osi`).
+type Listings = std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, Listing>>>;
+
+/// A listing the game is making: a call whose entries come as events tagged for it, read back on the steps after.
+#[derive(Debug)]
+struct Listing {
+    /// the sequence number the entries come after
+    cursor: i64,
+    /// the tag the entries carry
+    tag: String,
+    /// the event that ends the listing
+    done: String,
+    /// the entries found so far
+    found: Vec<String>,
+    /// when the listing was asked for
+    asked: std::time::Instant,
+}
+
 impl Bridge {
     /// The bridge on `127.0.0.1:port`.
     pub fn new(port: u16) -> Self {
-        Bridge { addr: SocketAddr::from(([127, 0, 0, 1], port)), timeout: Duration::from_secs(15), ahead: Ahead::default(), tally: Tally::default(), packs: Packs::default() }
+        Bridge {
+            addr: SocketAddr::from(([127, 0, 0, 1], port)),
+            timeout: Duration::from_secs(15),
+            ahead: Ahead::default(),
+            tally: Tally::default(),
+            packs: Packs::default(),
+            listings: Listings::default(),
+        }
     }
 
     /// Notes that `what` was asked of the game.

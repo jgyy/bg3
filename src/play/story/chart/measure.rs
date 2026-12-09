@@ -11,6 +11,15 @@ use crate::map::route::{Avoid, Leg, Route};
 use crate::map::LevelMap;
 use crate::play::Player;
 
+/// How far short of its target a way on the map may end and still be walked (beyond it the map leads nowhere near).
+use crate::logging::Logger;
+
+/// The logger of the chart's measures.
+static LOG: Logger = Logger::new("bg3bot.chart");
+
+/// How far short of its target a way on the map may end and still be walked (beyond it the map leads nowhere near).
+pub(super) const FAR_SHORT: f64 = 15.0;
+
 /// How far short of its target a way may end and still get there.
 const THERE: f64 = 6.0;
 /// A stretch longer than this is a door that sets its user down elsewhere.
@@ -181,7 +190,13 @@ const POCKET: usize = 2000;
 /// Whether `who`, standing at `from`, stands in a pocket: the walks from there reach hardly any ground (a ledge a jump
 /// that failed left it on, the jumps off it banned a while). Nothing found out of reach from there is out of reach.
 pub fn cramped(player: &mut Player, who: &str, from: Pos) -> Result<bool, BridgeError> {
-    Ok(walks_from(player, who, from)?.is_some_and(|walks| walks.costs.len() < POCKET))
+    let Some(walks) = walks_from(player, who, from)? else { return Ok(false) };
+    if walks.costs.len() < POCKET {
+        return Ok(true);
+    }
+    // (Ground of any size that no waypoint the party has found walks to is a pocket as well: a collapsed corridor of
+    // the Underdark held the party for minutes, more than 500 m2 of it, shut off from every waypoint.)
+    Ok(super::super::waypoint::reached_from_a_waypoint(player, who, from)? == Some(false))
 }
 
 /// How much of a way's stretches is left to walk from `from`: from the one nearest it on.
@@ -206,6 +221,16 @@ fn length(from: Pos, legs: &[Leg]) -> f64 {
         last = p;
     }
     sum
+}
+
+/// Whether a way on the map ends too far short of its target to be walked (walked, it would stop at the nearest ground
+/// there is: the teleporter 758 m off did so), with the reason logged.
+pub(super) fn too_far_short(name: &str, target: &str, short: f64) -> bool {
+    let far = short > FAR_SHORT;
+    if far {
+        crate::log_info!(LOG, "{name}: the map's way ends {short:.0} m from {target}: no way on from here");
+    }
+    far
 }
 
 #[cfg(test)]

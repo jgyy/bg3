@@ -4,9 +4,23 @@
 //! without the name in front (`S_Player_Gale_ad9af97d-...` or `ad9af97d-...`). Positions are `[x, y, z]` with `y`
 //! up: `x` and `z` are the map's coordinates.
 
+use std::time::{Duration, Instant};
+
 use serde_json::{json, Value};
 
-use super::{Bridge, BridgeError};
+use super::{Bridge, BridgeError, Event, Listing};
+use crate::log_warning;
+use crate::logging::Logger;
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.bridge");
+
+/// How long a listing may be under way before what it has found is taken as it is.
+const LISTING_WAIT: Duration = Duration::from_secs(8);
+/// How long a step waits for a listing to end before it goes on with the listing read again on a later step.
+const IN_STEP: Duration = Duration::from_secs(2);
+/// How often a listing is read while a step waits for it.
+const POLL: Duration = Duration::from_millis(20);
 
 /// A position in the world: x, height, z.
 pub type Pos = [f64; 3];
@@ -149,36 +163,74 @@ impl Bridge {
     }
 
     /// What an iterating call of the story's names (each through an `EntityEvent` tagged for this call, read back
-    /// here): `call` is given `args`, then the tag and the event that ends the iteration.
+    /// here): `call` is given `args`, then the tag and the event that ends the iteration. A listing takes several
+    /// passes of the story, so nothing waits for it: it is started, read back on each later step until it ends, and
+    /// meanwhile the step is told it is [`BridgeError::Pending`] (a step that waited here stood for many seconds, the
+    /// host standing with it).
     fn iterate(&self, call: &str, args: &[Value], what: &str) -> Result<Vec<String>, BridgeError> {
-        let start = self.events(i64::MAX)?.last;
-        let tag = format!("bg3bot_{what}_{start}");
-        let done = format!("{tag}_done");
-        let args: Vec<Value> = args.iter().cloned().chain([json!(tag), json!(done)]).collect();
-        // (Listing changes nothing in the game.)
-        if !self.call_unchanging(call, &args)? {
-            return Ok(Vec::new());
-        }
-        let mut found = Vec::new();
-        let mut cursor = start;
-        for _ in 0..100 {
-            let page = self.events(cursor)?;
-            cursor = page.last.max(cursor);
-            let mut finished = false;
-            for e in &page.events {
-                if e.name == "EntityEvent" && e.s(1) == tag {
-                    found.push(e.s(0).to_string());
+        let key = format!("{call} {}", Value::from(args.to_vec()));
+        let mut listing = match self.take_listing(&key) {
+            Some(listing) => listing,
+            None => {
+                let cursor = self.events(i64::MAX)?.last;
+                let tag = format!("bg3bot_{what}_{cursor}");
+                let done = format!("{tag}_done");
+                let asked: Vec<Value> = args.iter().cloned().chain([json!(tag), json!(done)]).collect();
+                // (Listing changes nothing in the game.)
+                if !self.call_unchanging(call, &asked)? {
+                    return Ok(Vec::new());
                 }
-                if e.s(1) == done || e.s(0) == done {
-                    finished = true;
-                }
+                Listing { cursor, tag, done, found: Vec::new(), asked: Instant::now() }
             }
-            if finished {
+        };
+        // (A listing ends within a few passes of the story, a fraction of a second: it is waited for here, up to
+        // `IN_STEP`, so that the step goes on as a whole. One still open after that is read again on the next step.)
+        let waited = Instant::now();
+        loop {
+            let page = self.events(listing.cursor)?;
+            listing.cursor = page.last.max(listing.cursor);
+            if Self::read_listing(&page.events, &listing.tag, &listing.done, &mut listing.found) {
+                return Ok(listing.found);
+            }
+            if listing.asked.elapsed() >= LISTING_WAIT {
+                log_warning!(LOG, "{call} for {what} did not end in {} s: what it found is taken as it is", LISTING_WAIT.as_secs());
+                return Ok(listing.found);
+            }
+            if waited.elapsed() >= IN_STEP {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::thread::sleep(POLL);
         }
-        Ok(found)
+        self.put_listing(key, listing);
+        Err(BridgeError::Pending(what.to_string()))
+    }
+
+    /// Reads the entries of a listing out of `events`: each entry tagged `tag` is added to `found`; the answer is
+    /// whether `done` has come.
+    fn read_listing(events: &[Event], tag: &str, done: &str, found: &mut Vec<String>) -> bool {
+        let mut finished = false;
+        for e in events {
+            if e.name == "EntityEvent" && e.s(1) == tag {
+                found.push(e.s(0).to_string());
+            }
+            if e.s(1) == done || e.s(0) == done {
+                finished = true;
+            }
+        }
+        finished
+    }
+
+    /// The listing under way for `key`, taken out of the bridge (see [`Bridge::iterate`]).
+    fn take_listing(&self, key: &str) -> Option<Listing> {
+        self.listings.lock().ok()?.remove(key)
+    }
+
+    /// Keeps a listing under way for the steps after; listings asked for longer ago than [`LISTING_WAIT`] are dropped.
+    fn put_listing(&self, key: String, listing: Listing) {
+        if let Ok(mut listings) = self.listings.lock() {
+            listings.retain(|_, l| l.asked.elapsed() < LISTING_WAIT);
+            listings.insert(key, listing);
+        }
     }
 
     /// The characters within `radius` of `obj`.
@@ -349,6 +401,18 @@ impl Bridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_listing_is_read_back_until_its_end() {
+        let page: crate::bridge::EventPage = crate::base::lenient::model(&json!({"events": [
+            {"seq": 4, "name": "EntityEvent", "args": ["S_Player_Gale_ad9af97d-75da-406a-ae13-7071c563f604", "tag"]},
+            {"seq": 5, "name": "EntityEvent", "args": ["NULL", "tag_done"]}
+        ], "last": 5}));
+        let mut found = Vec::new();
+        assert!(!Bridge::read_listing(&page.events[..1], "tag", "tag_done", &mut found));
+        assert!(Bridge::read_listing(&page.events[1..], "tag", "tag_done", &mut found));
+        assert_eq!(found, vec!["S_Player_Gale_ad9af97d-75da-406a-ae13-7071c563f604".to_string()]);
+    }
 
     #[test]
     fn guids_and_distances() {

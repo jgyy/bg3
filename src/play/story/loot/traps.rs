@@ -37,6 +37,8 @@ const BERTH: f64 = 1.0;
 const LOOK_EVERY: Duration = Duration::from_secs(3);
 /// How many objects are asked about in one request.
 const CHUNK: usize = 400;
+/// How long a step asks the level's objects about before it goes on with the rest on a later step.
+const SWEEP_SLICE: Duration = Duration::from_millis(1500);
 /// How many rolls a trap is given before it is left (and kept off).
 const TRIES: u32 = 4;
 /// How long a roll asked for is waited on.
@@ -49,6 +51,8 @@ const WALK_TIME: Duration = Duration::from_secs(30);
 pub(crate) struct Traps {
     /// the level's traps, and which level they are of
     all: Option<(String, Vec<String>)>,
+    /// the sweep of the level's objects under way: its level, the next object to ask about, and the traps found so far
+    sweep: Option<(String, usize, Vec<String>)>,
     /// those spotted and armed still, with where each lies
     armed: Vec<(String, Pos)>,
     /// when they were last looked at
@@ -78,7 +82,8 @@ fn about(at: Pos) -> [Pos; 5] {
 
 /// Looks at the level's traps: which are spotted, armed and there.
 fn look(player: &mut Player) -> Result<(), BridgeError> {
-    if player.story.loot.traps.looked.is_some_and(|t| t.elapsed() < LOOK_EVERY) {
+    let sweeping = player.story.loot.traps.sweep.is_some();
+    if !sweeping && player.story.loot.traps.looked.is_some_and(|t| t.elapsed() < LOOK_EVERY) {
         return Ok(());
     }
     player.story.loot.traps.looked = Some(Instant::now());
@@ -86,11 +91,26 @@ fn look(player: &mut Player) -> Result<(), BridgeError> {
     if player.story.loot.traps.all.as_ref().is_none_or(|(of, _)| *of != level) {
         let Some(map) = player.travel.chart.maps.of(&level) else { return Ok(()) };
         let ids: Vec<String> = map.objects.iter().map(|o| o.id()).collect();
-        let mut found = Vec::new();
-        for chunk in ids.chunks(CHUNK) {
+        // (The level's objects are asked about a slice at a step, the sweep kept from step to step: the whole level in
+        // one step held the party still for tens of seconds.)
+        let (mut next, mut found) = match player.story.loot.traps.sweep.take() {
+            Some((of, next, found)) if of == level => (next, found),
+            _ => (0, Vec::new()),
+        };
+        let started = Instant::now();
+        while next < ids.len() {
+            let chunk = &ids[next..(next + CHUNK).min(ids.len())];
             let asks: Vec<Value> = chunk.iter().map(|id| json!({ "query": "IsTrap", "args": [id, null] })).collect();
             let answers = player.bridge.batch(&asks)?;
             found.extend(chunk.iter().zip(&answers).filter(|(_, a)| a.pointer("/args/1").and_then(Value::as_i64) == Some(1)).map(|(id, _)| id.clone()));
+            next += chunk.len();
+            if started.elapsed() >= SWEEP_SLICE {
+                break;
+            }
+        }
+        if next < ids.len() {
+            player.story.loot.traps.sweep = Some((level, next, found));
+            return Ok(());
         }
         log_info!(LOG, "{level}: {} traps", found.len());
         player.story.loot.traps.all = Some((level, found));

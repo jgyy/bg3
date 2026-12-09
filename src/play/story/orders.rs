@@ -3,6 +3,11 @@
 
 use super::*;
 
+/// How many steps in a row a walk to the teleporter may find no way on before its objective is given up.
+const NO_WAY_GIVE_UP: u32 = 12;
+/// The level's teleporter to the Mountain Pass (the plains' road to it): what a way the map does not show falls back on.
+const ROAD_TELEPORTER: &str = "S_PLA_TeleporterToCrecheFromPlains_016525f4-0ddd-4cf1-85ab-3feaa6f6292a";
+
 /// Orders `who` towards the objective's goal (one order; the engine carries it out over the next moments).
 pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, BridgeError> {
     player.story.last_order = Some(Instant::now());
@@ -219,6 +224,19 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
         Goal::Travel(place) => {
             if !o.alone && !travel::together(player, who) {
                 return Ok(Step::Waited(format!("{}: waiting for the party to gather", o.name)));
+            }
+            if player.story.waypoints.missing(place) {
+                // (A waypoint the map does not show (never found in this playthrough) cannot be travelled to, and the wait
+                // for it never ends: the level's teleporter, the road to the Mountain Pass, is walked to and used instead.)
+                if player.travel.no_way >= NO_WAY_GIVE_UP {
+                    // (A road no walk of the map finds, tried again and again, is given up as a walk that leads nowhere is:
+                    // the story goes on by its other objectives instead of standing here.)
+                    log_info!(LOG, "{}: no way to {place} or its teleporter in {} tries: given up", o.name, NO_WAY_GIVE_UP);
+                    player.travel.no_way = 0;
+                    player.story.give_up(o.name);
+                    return Ok(Step::Acted(format!("gave up on {}", o.name)));
+                }
+                return order(player, who, &Objective { goal: Goal::Use(ROAD_TELEPORTER), ..*o });
             }
             return Ok(match waypoint::travel(player, place) {
                 true => Step::Acted(format!("{}: travelling to {place} by the map", o.name)),

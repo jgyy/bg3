@@ -248,6 +248,8 @@ pub struct Travel {
     visited: Vec<Pos>,
     /// the nearest the host got to the target, and when
     pub nearest: Option<(f64, Instant)>,
+    /// steps in a row a walk to its target found no way on by the map (the objective is given up after too many)
+    pub no_way: u32,
     /// where enemies too strong for the party stand (looked up when a way is planned)
     danger: Vec<Pos>,
     /// the ground the fine grid last found (hops and the companions' walks keep to it where it reaches)
@@ -615,12 +617,14 @@ fn hop_towards(player: &mut Player, who: &str, target: &str, name: &str) -> Resu
     }
     match mapped {
         Some(true) => {
+            player.travel.no_way = 0;
             if let Some(walk) = player.travel.walk {
                 player.travel.visited.push(walk.to);
             }
             return Ok(true);
         }
         Some(false) if d > HOP => {
+            player.travel.no_way += 1;
             // (The map's way ends far short: the engine's own ground may lead on where the map has none.)
             if player.travel.chart.short().is_some_and(|short| short > FELT) && flood::step(player, who, from, to, name)? {
                 return Ok(true);

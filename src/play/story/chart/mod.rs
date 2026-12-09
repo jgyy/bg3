@@ -10,8 +10,7 @@
 //! changes (a door, where an object stands now) is asked of the game. A party member left behind is led back along
 //! the map's way too ([`lead`]).
 
-use std::collections::BTreeMap;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -748,6 +747,9 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
             _ => way_to(player, who, &map, from, to, &kept_off(player, &map.grid), &danger, reach)?,
         };
         let Some(found) = found else { return Ok(None) };
+        if measure::too_far_short(name, target, found.short) {
+            return Ok(Some(false));
+        }
         let length: f64 = std::iter::once(from).chain(found.legs.iter().map(end)).collect::<Vec<Pos>>().windows(2).map(|w| flat_distance(w[0], w[1])).sum();
         log_info!(LOG, "{name}: a way of {length:.0} m on the map, ending {:.0} m from {target}", found.short);
         log_debug!(LOG, "{name}: that way ends at {:?}; its first legs: {:?}", found.legs.last().map(end), found.legs.iter().take(4).collect::<Vec<_>>());

@@ -32,6 +32,8 @@ const PATIENCE: Duration = Duration::from_secs(15);
 const NO_NEARER: Duration = Duration::from_secs(6);
 /// How many things are asked about in one go.
 const CHUNK: usize = 200;
+/// How long a step asks the level's names about before it goes on with the rest on a later step.
+const SWEEP_SLICE: Duration = Duration::from_millis(1500);
 /// What names of things say they are kept whatever they are worth.
 const KEPT: [&str; 6] = ["Key", "BOOK_", "Scroll", "SCR_", "Gold", "Rune"];
 /// What names of things say they are no thing to carry off: furniture, ornaments, a puzzle's pieces, barrels and
@@ -54,6 +56,8 @@ type Thing = (String, [f64; 3], i64);
 pub(super) struct Loose {
     /// the level's things worth picking up, and the level they lie in
     things: Option<(String, Vec<Thing>)>,
+    /// the sweep of the level's names under way: its level, the next name to ask about, and the names lying about so far
+    sweep: Option<(String, usize, Vec<String>)>,
     /// those picked up, or left
     done: Vec<String>,
     /// the one walked to now, and since when
@@ -105,9 +109,8 @@ fn nobody(answer: Option<&Value>) -> bool {
     arg(answer, 1).and_then(Value::as_str).is_none_or(|o| o.is_empty() || o.starts_with("NULL_"))
 }
 
-/// The things of `names` that lie about unowned and are worth picking up, with where each lies.
-fn scan(player: &mut Player, names: &[String], everything: bool) -> Result<Vec<Thing>, BridgeError> {
-    let weights = crate::play::pack::weights(player);
+/// The names among `names` that lie about unowned, asked of the game (a chunk at a time).
+fn lying_among(player: &mut Player, names: &[String]) -> Result<Vec<String>, BridgeError> {
     let mut lying = Vec::new();
     for chunk in names.chunks(CHUNK) {
         let asks: Vec<Value> = chunk
@@ -125,6 +128,12 @@ fn scan(player: &mut Player, names: &[String], everything: bool) -> Result<Vec<T
         let yes = |k: usize| arg(answers.get(k), 1).and_then(Value::as_i64) == Some(1);
         lying.extend(chunk.iter().enumerate().filter(|(i, _)| yes(4 * i) && yes(4 * i + 1) && nobody(answers.get(4 * i + 2)) && yes(4 * i + 3)).map(|(_, n)| n.clone()));
     }
+    Ok(lying)
+}
+
+/// The things among `lying` that are worth picking up, with where each lies.
+fn worth(player: &mut Player, lying: &[String], everything: bool) -> Result<Vec<Thing>, BridgeError> {
+    let weights = crate::play::pack::weights(player);
     let mut found = Vec::new();
     for chunk in lying.chunks(CHUNK) {
         let asks: Vec<Value> = chunk
@@ -172,7 +181,26 @@ fn things(player: &mut Player) -> Result<Vec<Thing>, BridgeError> {
             return Ok(known.clone());
         }
     }
-    let found = scan(player, &names, super::touch::everything_on(&level))?;
+    // (The names are asked about a slice at a step, the sweep kept from step to step: a whole level in one step held the
+    // party still for tens of seconds.)
+    let (mut next, mut lying) = match player.story.loot.loose.sweep.take() {
+        Some((of, next, lying)) if of == level => (next, lying),
+        _ => (0, Vec::new()),
+    };
+    let started = Instant::now();
+    while next < names.len() {
+        let end = (next + CHUNK).min(names.len());
+        lying.extend(lying_among(player, &names[next..end])?);
+        next = end;
+        if started.elapsed() >= SWEEP_SLICE {
+            break;
+        }
+    }
+    if next < names.len() {
+        player.story.loot.loose.sweep = Some((level, next, lying));
+        return Ok(Vec::new());
+    }
+    let found = worth(player, &lying, super::touch::everything_on(&level))?;
     log_info!(LOG, "{level}: {} things lying about worth picking up", found.len());
     player.story.loot.loose.things = Some((level, found.clone()));
     Ok(found)

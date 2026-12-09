@@ -222,6 +222,15 @@ fn walks_of(player: &mut Player, host: &str) -> Result<Vec<(String, super::chart
     Ok(places.into_iter().filter_map(|(name, _)| player.story.waypoints.walks.get(&format!("{level}/{name}")).map(|(_, walks)| (name.clone(), walks.clone()))).collect())
 }
 
+/// Whether a walk from one of the waypoints the party has found reaches `spot` on this level: None when none is known
+/// (nothing can then say the spot is shut off).
+pub(crate) fn reached_from_a_waypoint(player: &mut Player, host: &str, spot: Pos) -> Result<Option<bool>, BridgeError> {
+    if walks_of(player, host)?.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(shortest_from(player, host, &[spot])?.is_some()))
+}
+
 /// Of the waypoints found, the one from which a walk to one of `spots` is the shortest, with the spot's index and the
 /// walk, asked of the level's map.
 pub fn shortest_from(player: &mut Player, host: &str, spots: &[Pos]) -> Result<Option<(String, usize, f64)>, BridgeError> {
