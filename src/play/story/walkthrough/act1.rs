@@ -566,9 +566,29 @@ pub(super) const LINE: &[Objective] = &[
         ..plain("send Barcus to the camp", "WLD_Main_A", Goal::Talk(BARCUS), Done::Either(&Done::Flag(BARCUS_TO_CAMP), &Done::Unset(BARCUS_AMONG_DUERGAR)))
     },
     // (What was too strong before the goblins fell, and what opened since.)
+    // The Blighted Village's Shabby Wooden Doors (the masterwork cellar's outside door, S_FOR_MasterworkOutsideDoor) are locked,
+    // and a lock is not picked in sight of the villagers. The key lies on the ground in the village (52, 35, 420): it is taken
+    // first, and the door is then unlocked with it, as a player does (the explorer stood before the door for want of it).
+    Objective {
+        optional: true,
+        ..plain(
+            "take the masterwork cellar's key",
+            "WLD_Main_A",
+            Goal::Take("S_FOR_MasterworkKey_5800deab-10e2-4f78-9077-3b3d4d283fb6"),
+            Done::Held("S_FOR_MasterworkKey_5800deab-10e2-4f78-9077-3b3d4d283fb6"),
+        )
+    },
     plain("explore what is left of the wild country", "WLD_Main_A", Goal::Explore, Done::GivenUp("explore what is left of the wild country")),
     // (Every enemy left in it, for its experience.)
     plain("hunt down the last of the wild country", "WLD_Main_A", Goal::Hunt, Done::GivenUp("hunt down the last of the wild country")),
+    // Gale cannot cross the gap on the road to the Mountain Pass: his reach is 3.5 m (Strength 8) against the gap's 4.0 m,
+    // and no way round it exists. Once that road has been given up, he is asked to journey on separately (a companion may:
+    // the one parting answer an objective is allowed to prefer) and is left at the goblin camp; the party then takes the road.
+    Objective {
+        needs: Some(&Done::GivenUp("take the road to the Mountain Pass")),
+        prefer: crate::play::dialog::PARTING,
+        ..plain("part ways with Gale for the road to the Mountain Pass", "WLD_Main_A", Goal::Talk(GALE), Done::Apart(GALE))
+    },
     // GLO_LevelSwap_PostEA.txt: the plains' teleporter to the Mountain Pass (CRE_Main_A). The road passes the bridge
     // where a githyanki patrol questions the party (Lae'zel answers for it): told the truth, the patrol's captain has
     // the party killed; played along with, the patrol flies off.

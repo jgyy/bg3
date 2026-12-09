@@ -94,6 +94,8 @@ pub struct Levels {
     still_since: Option<Instant>,
     /// whether the screen was acted on before its show could have run its course
     early: bool,
+    /// whether the show was clicked through in this screen (a player's click on its panel, a few seconds in)
+    show_clicked: bool,
     /// whether such a screen ever came to nothing (it is then never acted on before the show has run its course)
     no_early: bool,
     /// when the feat tab was last clicked (a click again before its list is built starts it over)
@@ -142,6 +144,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         player.story.levels.screen = None;
         player.story.levels.still_since = None;
         player.story.levels.early = false;
+        player.story.levels.show_clicked = false;
         return open(player, screen);
     };
     // (A fight that broke out with the screen up (or that the bot heard of only now) comes first: it is closed.)
@@ -181,6 +184,14 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             player.story.levels.screen = None;
             return Ok(Some(Step::Acted("accepted a level in its screen".into())));
         }
+    }
+    // (The show is a player's to click through: its panel is clicked once, a few seconds in, instead of waited out.)
+    let panel = window.walk().iter().find(|n| n.name == SHOW).map(|n| n.id);
+    if let Some(id) = panel.filter(|_| showing && since.elapsed() >= SKIP_AFTER && !player.story.levels.show_clicked) {
+        player.story.levels.show_clicked = true;
+        log_info!(LOG, "the level-up show is clicked through, {:.1} s in", since.elapsed().as_secs_f64());
+        player.bridge.ui_act(&json!({ "click": { "id": id } }))?;
+        return Ok(Some(Step::Acted("clicked through the level-up show".into())));
     }
     let over = !player.story.levels.no_early && since.elapsed() >= AT_LEAST && player.story.levels.still_since.is_some_and(|t| t.elapsed() >= STILL);
     if since.elapsed() < INTRO && !over {

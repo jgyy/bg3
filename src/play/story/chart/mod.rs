@@ -18,6 +18,9 @@ use serde_json::{json, Value};
 
 use super::travel::{Walk, HOP};
 mod bridges;
+pub(super) use bridges::shadow_near;
+use bridges::{open_hop, FOLLOW_HOP, OPEN_WALL_REACH, SOFT_STEP_WALL_ID};
+mod diag;
 mod doors;
 mod jumps;
 mod ladders;
@@ -36,7 +39,7 @@ use crate::map::LevelMap;
 use crate::play::Player;
 use crate::{log_debug, log_info, log_warning};
 pub(crate) use doors::{barred, closed_door, doors_along, opening};
-use doors::{closed, farthest_clear, in_height, open_for, try_door};
+use doors::{closed, farthest_clear, in_height, open_for, shut_bars, try_door};
 pub(crate) use jumps::floats;
 pub(crate) use jumps::jumping;
 pub(crate) use jumps::leap;
@@ -508,7 +511,7 @@ fn ready(player: &mut Player, who: &str) -> Result<Option<Arc<LevelMap>>, Bridge
 /// aside: it has to leave it).
 fn in_the_dark(player: &mut Player, grid: &Grid, from: Pos, to: Pos, target: &str, name: &str) -> Result<Vec<Pos>, BridgeError> {
     let mut off = kept_off(player, grid);
-    if !player.travel.chart.watchers.is_empty() {
+    if !player.travel.chart.watchers.is_empty() && !bridges::bold(player) {
         if player.travel.chart.lit.as_ref().is_none_or(|(of, _)| of != target) {
             let lit = lit(player, from, to)?;
             log_info!(LOG, "{name}: {} lit spots between here and {target}: the way keeps to the dark", lit.len());
@@ -539,19 +542,6 @@ fn kept_off(player: &Player, grid: &Grid) -> Vec<Pos> {
     off
 }
 
-/// The leaves of the doors that stay shut, each at the height of the floor under it: no way crosses them. (Kept off all
-/// round as spots are, one locked house's door cut the path past its porch, and with it half the land.)
-fn shut_bars(player: &Player, grid: &Grid) -> Vec<Line> {
-    let chart = &player.travel.chart;
-    let leaves = chart.shut.keys().filter_map(|id| chart.fixtures.leaves.get(id));
-    leaves
-        .map(|[a, b]| {
-            let floor = floor_under(grid, [(a[0] + b[0]) / 2.0, a[1], (a[2] + b[2]) / 2.0])[1];
-            [[a[0], floor, a[2]], [b[0], floor, b[2]]]
-        })
-        .collect()
-}
-
 /// The spot on the floor under `p` (a door's leaf at its anchor's height), or `p` where the map has none near.
 fn floor_under(grid: &Grid, p: Pos) -> Pos {
     let (east, north) = place_of(p[0], p[2]);
@@ -567,6 +557,7 @@ fn way_to(player: &mut Player, who: &str, map: &LevelMap, from: Pos, to: Pos, of
     let no_jump = player.travel.chart.no_jumps();
     let avoid = Avoid { shut: off, no_jump: &no_jump, danger, drop_leap: jumps::drop_leap(player, who)?, bars: &shut_bars(player, &map.grid) };
     let walked = route_for(&map.grid, from, to, &usable, avoid, reach);
+    let walked = diag::retry(&map.grid, from, to, &usable, avoid, reach, walked);
     if walked.as_ref().is_some_and(|way| way.short <= FALL_SHORT) || !floats(player, who)? {
         return Ok(walked.map(|way| jumps::without_drops(way, from, to)));
     }
@@ -589,6 +580,9 @@ pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, Bri
     let Some(map) = ready(player, who)? else { return Ok(None) };
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
     let Some(here) = map.grid.nearest(from, 4.0) else { return Ok(None) };
+    if shadow_near(player, to)? {
+        return Ok(Some(true));
+    }
     let off = in_the_dark(player, &map.grid, from, to, who, "a walk past watchers")?;
     let reach = leap(player, who)?;
     let Some(mut found) = way_to(player, who, &map, from, to, &off, &[], reach)? else { return Ok(None) };
@@ -611,7 +605,8 @@ pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, Bri
         Some(Leg::Jump(landing)) if from[1] - landing[1] > LONG_FALL && in_the_air(player) => Ok(Some(true)),
         Some(Leg::Jump(landing)) => jump(player, &map.grid, who, *landing).map(|at| Some(at.is_some())),
         Some(Leg::Walk(_)) => {
-            let stride = if watchers.is_empty() { HOP } else { STALK };
+            // (A follower's order is a short hop: the engine moves a walker at once where it finds no path.)
+            let stride = if watchers.is_empty() { FOLLOW_HOP } else { STALK };
             let walk: Vec<Pos> = found.legs.iter().take_while(|l| matches!(l, Leg::Walk(_))).map(end).take_while(|p| flat_distance(*p, from) <= stride).collect();
             let spot = farthest_clear(player, &map.grid, (from, here), &walk);
             if through_light && !player.travel.chart.bold && spot.is_some_and(|spot| watched(&watchers, &map.grid, from, spot, LIT_BERTH)) {
@@ -627,6 +622,11 @@ pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, Bri
                 if found.short <= LED_STRAIGHT && super::travel::walkable(player, who, from, to)? {
                     log_info!(LOG, "{who}: the map's way ends here, {:.0} m short: the last steps straight on", found.short);
                     return super::travel::walk_to(player, who, to, "bg3bot_follow").map(Some);
+                }
+                if player.bridge.is("IsOpened", SOFT_STEP_WALL_ID)? && flat_distance(from, to) <= OPEN_WALL_REACH {
+                    let hop = open_hop(from, to);
+                    log_info!(LOG, "{who}: the way is shut on the map but the sliding wall is open: a short hop towards {:?}", to);
+                    return super::travel::walk_to(player, who, hop, "bg3bot_follow").map(Some);
                 }
                 return Ok(Some(false));
             }

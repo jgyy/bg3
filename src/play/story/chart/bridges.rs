@@ -8,6 +8,7 @@
 //! and only while it says so (the story may take a bridge away again), the way may lead over it.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -19,6 +20,46 @@ use crate::play::Player;
 
 /// The fewest cells a piece of ground has to be looked at (a crate's top or a rock is no place to build a bridge to).
 const MIN_PIECE: usize = 40;
+/// The Soft-Step trial's sliding wall (opened by its button): the way through it is the game's, not the map's.
+pub(super) const SOFT_STEP_WALL_ID: &str = "S_SHA_LightTrial_SecretSlidingWall_8b379499-f6c5-479a-9e2b-2e2b51868dde";
+/// How far off a led one may be for the short hops through an open wall, and each hop's length.
+pub(super) const OPEN_WALL_REACH: f64 = 25.0;
+/// The length of each short hop through an open wall.
+pub(super) const OPEN_WALL_HOP: f64 = 4.0;
+/// The short hop of a walk from `from` towards `to`: at most [`OPEN_WALL_HOP`] metres along the line.
+pub(super) fn open_hop(from: Pos, to: Pos) -> Pos {
+    let (dx, dz) = (to[0] - from[0], to[2] - from[2]);
+    let len = (dx * dx + dz * dz).sqrt().max(1e-6);
+    let step = OPEN_WALL_HOP.min(len);
+    [from[0] + dx / len * step, from[1], from[2] + dz / len * step]
+}
+
+/// How near a shadow the objective waits out must stand to the spot a walk is taken to, for the walk to wait.
+const SHADOW_NEAR: f64 = 14.0;
+
+/// How long the walk to the Soft-Step trial's moving-walls button may stall before it crosses the light for it.
+const BOLD_AFTER: Duration = Duration::from_secs(60);
+
+/// Whether the walk to the moving walls' button has stalled for [`BOLD_AFTER`]: the way then crosses the light, where
+/// it kept to the dark before (being seen sets the party back to the start, a stall in the dark is worse).
+pub(super) fn bold(player: &Player) -> bool {
+    player.story.current.is_some_and(|(name, since)| name.contains("moving walls") && since.elapsed() > BOLD_AFTER)
+}
+
+/// Whether one of the shadows the objective in hand waits out stands near `to`: the walk waits for it to pass by.
+pub(in crate::play::story) fn shadow_near(player: &mut Player, to: Pos) -> Result<bool, BridgeError> {
+    let Some(objective) = player.story.current() else { return Ok(false) };
+    for shadow in objective.unseen.iter() {
+        if player.bridge.position(shadow)?.is_some_and(|at| flat_distance(at, to) < SHADOW_NEAR) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The hop of one order to a follower (the engine moves a walker at once where it finds no path).
+pub(super) const FOLLOW_HOP: f64 = 4.0;
+
 /// The narrowest a gap is, in metres (nearer than that is the grid's own seam).
 const MIN_GAP: f64 = 1.5;
 /// The widest a gap is that a bridge may span, in metres.

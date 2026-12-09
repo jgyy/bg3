@@ -87,6 +87,11 @@ const WORTH_A_JOURNEY: usize = 3;
 const GROUP: f64 = 40.0;
 /// The longest walk made for a group, in metres.
 const FAR_TRIP: f64 = 450.0;
+/// The unseen ground the nearest-first walk takes up: none more than this far off by any way (the rest is left for a later pass,
+/// so the party does not cross the map for one tile and back for the next).
+const NEAREST_CAP: f64 = 350.0;
+/// How far short of a tile the map's way may end (from where the walker stands) before the tile is left at once.
+const NO_ROUTE_SHORT: f64 = 200.0;
 /// What a walk is counted as at least when a group's worth is weighed against it, in metres.
 const NO_TRIP: f64 = 60.0;
 /// How much shorter the walk from a waypoint must be for the journey to be made by the map.
@@ -584,6 +589,12 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             player.story.explore.going = None;
         } else if let Some(d) = left.filter(|d| *d < best - 2.0 && player.story.explore.taken < TILE_TIME) {
             player.story.explore.going = Some((tile, d, Instant::now()));
+        } else if player.travel.chart.short().is_some_and(|short| short > NO_ROUTE_SHORT) {
+            // (The map has no way to it from here: left at once, not walked at and about for minutes while the walk's patience
+            // keeps starting anew.)
+            log_info!(LOG, "{name}: the map has no way to {:?} from here: left for now", tile.spot);
+            player.story.explore.leave(&level, tile.key);
+            player.story.explore.in_vain(name, count);
         } else if since.elapsed() > PATIENCE || player.story.explore.taken >= TILE_TIME {
             log_info!(LOG, "{name}: no nearer the ground at {:?}: left for now", tile.spot);
             player.story.explore.leave(&level, tile.key);
@@ -765,7 +776,7 @@ fn bring(player: &mut Player, who: &str, place: &str) -> bool {
 
 /// The tile of `open` the shortest walk leads to (`walks` in the same order), with that walk.
 fn nearest(open: &[Tile], walks: &[Option<f64>]) -> Option<(Tile, f64)> {
-    open.iter().zip(walks).filter_map(|(t, w)| w.map(|w| (*t, w))).min_by(|a, b| a.1.total_cmp(&b.1))
+    open.iter().zip(walks).filter_map(|(t, w)| w.filter(|w| *w <= NEAREST_CAP).map(|w| (*t, w))).min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
 /// Of the unseen `spots`, the one to journey to when none is a short walk off: that of the largest group for the walk to

@@ -77,6 +77,8 @@ const LEFT_ALONE: [&str; 44] = [
 ];
 /// How many things are asked about in one request.
 const CHUNK: usize = 150;
+/// How many steps in a row the travel finds no way on toward a lever before it is left.
+const LEVER_NO_WAY: u32 = 4;
 /// How long the walk up to one of them may take before it is left.
 const TOOL_TIME: Duration = Duration::from_secs(90);
 /// How far short of one the map's way may end for it to be walked to at all, in metres.
@@ -155,7 +157,8 @@ pub(super) fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, nam
         player.story.explore.tool = Some((id.clone(), Instant::now()));
     }
     if !travel::walk_up(player, who, &id, 2.5, 5.0, name)? {
-        if travel::walk_up_stalled(player, who, &id) {
+        // (The travel has found no way on [LEVER_NO_WAY] steps running: the lever is left, not walked at for longer.)
+        if player.travel.no_way >= LEVER_NO_WAY || travel::walk_up_stalled(player, who, &id) {
             // (No walk leads nearer: the party stood for TOOL_TIME before a lever across a drop, the standstill gave the
             // exploring up.)
             log_info!(LOG, "{name}: no walk leads nearer {id}: left");

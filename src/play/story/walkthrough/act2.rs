@@ -102,6 +102,10 @@ const FAITH_LEAP_ROOF: f64 = -20.0;
 const SOFT_STEP_KEY: &str = "S_SHA_LightTrialGoalKey_c3daa5ff-0f98-4cff-adcf-cb9cf9d8f993";
 /// The button that slides open the wall across the dark way through the Soft-Step trial's hall, and the wall.
 const SOFT_STEP_BUTTON: &str = "S_SHA_LightTrial_SecretSlidingWallButton_815b344a-0acd-40f8-867b-c0ce1d426aaf";
+/// The button that swaps which of the two moving walls across the Soft-Step trial's hall stands open (the way to the key).
+const SOFT_STEP_WALLS_BUTTON: &str = "S_SHA_LightTrial_SecretDoorsButton_1802df6c-3f14-4fac-9655-9d50e3b1601e";
+/// The moving wall that stands across the way to the key, shut until the walls' button swaps it.
+const SOFT_STEP_MOVING_WALL: &str = "S_SHA_LightTrial_SecretDoor_001_df4c4827-5127-43cb-9f15-87631279441b";
 /// The wall across the dark way through the Soft-Step trial's hall.
 const SOFT_STEP_WALL: &str = "S_SHA_LightTrial_SecretSlidingWall_8b379499-f6c5-479a-9e2b-2e2b51868dde";
 /// The locked door before the Soft-Step trial's gem.
@@ -591,6 +595,13 @@ pub(super) const LINE: &[Objective] = &[
     // (The gem lies behind a locked door at the hall's far end. Its key lies by the hall's middle, in the light of a
     // shadow that sees whoever stands there; the dark way to it leads through a wall that a button beside it slides
     // open: the button first. The key taken first, the walker was set back to the start for twenty minutes.)
+    // (The way to the key runs through one of two moving walls: the button swaps which one stands open. Pressed once: a
+    // second press swaps them back, and the wall's state does not read as open, so it is not waited for.)
+    Objective {
+        unsaved: true,
+        unseen: &SOFT_STEP_SHADOWS,
+        ..plain("swap the moving walls of the Soft-Step trial", "SCL_Main_A", Goal::UseOnce(SOFT_STEP_WALLS_BUTTON), Done::Either(&Done::Opened(SOFT_STEP_MOVING_WALL), &SOFT_STEP_PAST_WALL))
+    },
     Objective {
         unsaved: true,
         unseen: &SOFT_STEP_SHADOWS,

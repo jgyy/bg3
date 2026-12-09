@@ -47,6 +47,8 @@ pub enum Done {
     LeftLevel(&'static str),
     /// the character is in the party
     InParty(&'static str),
+    /// the character is not in the party (left behind on purpose: a companion may journey on separately)
+    Apart(&'static str),
     /// the host is within some metres of an object
     Near(&'static str, f64),
     /// an object is destroyed

@@ -459,6 +459,19 @@ pub(super) fn closed(player: &mut Player, door: &str) -> Result<bool, BridgeErro
     Ok(true)
 }
 
+/// The leaves of the doors that stay shut, each at the height of the floor under it: no way crosses them. (Kept off all
+/// round as spots are, one locked house's door cut the path past its porch, and with it half the land.)
+pub(super) fn shut_bars(player: &Player, grid: &Grid) -> Vec<barrier::Line> {
+    let chart = &player.travel.chart;
+    let leaves = chart.shut.keys().filter_map(|id| chart.fixtures.leaves.get(id));
+    leaves
+        .map(|[a, b]| {
+            let floor = super::floor_under(grid, [(a[0] + b[0]) / 2.0, a[1], (a[2] + b[2]) / 2.0])[1];
+            [[a[0], floor, a[2]], [b[0], floor, b[2]]]
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

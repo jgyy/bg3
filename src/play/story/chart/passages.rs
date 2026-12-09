@@ -162,7 +162,7 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
 const TIRED: Duration = Duration::from_secs(12 * 3600);
 
 /// How long what the game said of a gap (a bridge there, or none) holds, before it is asked again.
-const GAPS_AGE: Duration = Duration::from_secs(10 * 60);
+const GAPS_AGE: Duration = Duration::from_secs(60);
 
 /// The gaps of the level the game lets a character stand along now (asked again every [`GAPS_AGE`]: the story puts a bridge
 /// up and takes it away).

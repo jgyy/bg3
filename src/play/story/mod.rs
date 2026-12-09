@@ -471,8 +471,20 @@ fn ask_ahead(player: &mut Player, host: &str) -> Result<(), BridgeError> {
 
 /// Who of the party goes where it must not be seen: whoever knows the veil (pass without trace: it is its caster's
 /// own wherever it goes), else the host.
-fn stalker(player: &mut Player, host: &str) -> Result<String, BridgeError> {
+pub(super) fn stalker(player: &mut Player, host: &str) -> Result<String, BridgeError> {
+    let soft_step = player.story.current().is_some_and(|o| o.name.contains("Soft-Step"));
+    // (The Soft-Step trial is walked by one: the stealthiest, Astarion, as the guides have it; the rest wait out of it.)
+    if soft_step {
+        for member in party(player)? {
+            if crate::play::story::walkthrough::ASTARION == member.as_str() && !player.bridge.is("IsDead", &member)? {
+                return Ok(member);
+            }
+        }
+    }
     for member in party(player)? {
+        if soft_step && crate::play::story::walkthrough::SHADOWHEART == member.as_str() {
+            continue;
+        }
         if player.bridge.has_spell(&member, VEIL)? && !player.bridge.is("IsDead", &member)? {
             return Ok(member);
         }
@@ -583,6 +595,12 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     player.travel.chart.bold = !o.unseen.is_empty() && player.story.current.is_some_and(|(name, since)| name == o.name && since.elapsed() > BOLD_AFTER);
     // Who goes: the host, or past watchers whoever in the party veils itself (the veil is its caster's own, and
     // the others would only be seen), alone.
+    // (A member at no hit points, not dead, lies there until a rest mends it: upkeep is looked to before the objective's own steps.)
+    if !player.state.in_combat() && someone_at_no_hp(player)? {
+        if let Some(step) = upkeep::step(player, screen, &host)? {
+            return Ok(step);
+        }
+    }
     let goer = if o.unseen.is_empty() { host.clone() } else { stalker(player, &host)? };
     if !o.unseen.is_empty() || o.apart {
         travel::part(player, &host)?;
@@ -775,7 +793,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                 Some((name, was, since)) if name == o.name && crate::bridge::osi::flat_distance(was, at) < STOOD_NEAR => {
                     // (Not for what the story cannot go on without: the last metres to a companion are felt out, and the host
                     // may stand a while at a time while the crash site's scenes play.)
-                    let minor = o.optional || matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Take(_));
+                    let minor = o.optional || (matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Take(_)) && o.unseen.is_empty());
                     if minor && since.elapsed() > STOOD_FOR && !player.state.in_combat() && !player.state.in_dialog() && !player.state.in_camp(&host) {
                         // (Standing in a pocket is no failing of the objective: out of it by the map.)
                         if let Some(step) = waypoint::escape(player, &host, o.name)? {
@@ -937,6 +955,27 @@ fn gather(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Step>
         log_info!(LOG, "the party waits to be together (in camp: {}, in a fight: {}, in a dialog: {})", player.state.in_camp(host), player.state.in_combat(), player.state.in_dialog());
     }
     Ok(Some(Step::Acted("the party waits to be together".into())))
+}
+
+/// Whether a party member lies at no hit points and is not dead (a rest is what mends it).
+fn someone_at_no_hp(player: &mut Player) -> Result<bool, BridgeError> {
+    for member in party(player)? {
+        if player.bridge.hitpoints(&member)? == Some(0) && !player.bridge.is("IsDead", &member)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether a party member lies down (at no hit points, not dead) within a few metres of the host: helped up where it lies,
+/// even where the host goes alone (nobody walks anywhere for it then).
+pub(super) fn downed_near(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
+    for member in party(player)? {
+        if player.bridge.hitpoints(&member)? == Some(0) && !player.bridge.is("IsDead", &member)? && player.bridge.distance(host, &member)?.is_some_and(|d| d < 4.0) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]

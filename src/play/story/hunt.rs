@@ -75,6 +75,8 @@ const GATHER_TIME: Duration = Duration::from_secs(20);
 const TRAVELS: u32 = 3;
 /// How many times the host casts at a prey no walk leads to before the prey is left.
 const SHOTS: u32 = 3;
+/// How many prey in a row no walk leads to before the hunt is given up (a town of shadows out of reach, one after another).
+const UNREACHABLE_GIVE_UP: u32 = 6;
 /// How many times the walk to a prey may find no way on before the prey is left.
 const NO_WAY: u32 = 3;
 /// How many levels above the host an enemy may be (higher, its blows fell a party member each).
@@ -103,6 +105,8 @@ const IN_REACH: [&str; 4] = ["S_SHA_SilentLibrary_", "S_SHA_TadpoledSkeletons_",
 /// The hunt's knowledge.
 #[derive(Debug, Clone, Default)]
 pub struct Hunt {
+    /// prey in a row that no walk led to (the hunt is given up after [`UNREACHABLE_GIVE_UP`])
+    unreachable_streak: u32,
     /// the enemies around, as last looked at
     sightings: Vec<Sighting>,
     /// when they were looked at
@@ -360,6 +364,15 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             }
             log_info!(LOG, "{name}: no walk leads to {} (the map's way ends {:.0} m short): leaving it and those with it", prey.name, short.unwrap_or_default());
             player.story.hunt.unreachable.extend(group);
+            player.story.hunt.unreachable_streak += 1;
+            if player.story.hunt.unreachable_streak >= UNREACHABLE_GIVE_UP {
+                player.story.hunt.unreachable_streak = 0;
+                if let Some(objective) = player.story.current().map(|o| o.name) {
+                    log_info!(LOG, "{name}: {UNREACHABLE_GIVE_UP} prey in a row out of reach: the hunt is given up");
+                    player.story.give_up(objective);
+                }
+                return Ok(Some(Step::Acted("the hunt is given up: its prey is out of reach".into())));
+            }
             lookups += 1;
             if lookups >= LOOKUPS {
                 return Ok(Some(Step::Acted("looked for prey within reach".into())));
@@ -404,6 +417,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             }
         }
         log_info!(LOG, "{name}: hunting {} (level {})", prey.name, prey.level);
+        player.story.hunt.unreachable_streak = 0;
         player.story.hunt.travels = 0;
         player.story.hunt.prey = Some(prey.name.clone());
         player.story.hunt.nearest = None;

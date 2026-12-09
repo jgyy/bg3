@@ -14,9 +14,11 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::walkthrough::{Goal, GALE, SHADOWHEART};
+use crate::bridge::osi::same;
 use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
+use crate::play::party::{FILL_EVERY, FULL_PARTY, REST_CAMP_WAIT};
 use crate::play::{Player, Step};
 use crate::{log_info, log_warning};
 
@@ -107,6 +109,8 @@ pub struct Upkeep {
     retried: Option<i64>,
     /// when a rest was last asked for
     last_rest: Option<Instant>,
+    /// when a long rest in camp was last asked for to fill a party short of four (the companions waiting there are asked along)
+    pub(super) fill_camp: Option<Instant>,
     /// when a companion waiting in camp was last asked along
     asked_along: Option<Instant>,
     /// the companions asked along, once for each asking
@@ -369,6 +373,13 @@ fn level_up(player: &mut Player) -> Result<(), BridgeError> {
 
 /// The rest the party needs now, if any.
 fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Option<Rest>, BridgeError> {
+    // (A party short of four takes a long rest in camp now and then, where the companions waiting there are asked along.)
+    let size = super::party(player)?.len();
+    if size < FULL_PARTY && player.story.upkeep.fill_camp.is_none_or(|t| t.elapsed() > FILL_EVERY) {
+        player.story.upkeep.fill_camp = Some(Instant::now());
+        log_info!(LOG, "the party is {size} strong: a long rest in camp to ask a companion along");
+        return Ok(Some(Rest::Long));
+    }
     let mut hurt = None;
     let (mut left, mut full) = (0.0, 0.0);
     for member in super::party(player)? {
@@ -830,8 +841,14 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         // A long rest asked for takes the party to camp, then the night's scenes, then the rest itself: no other
         // order (and no leaving camp) until it ends, or it would be called off.
         let begun = player.state.in_camp(host) || player.state.in_dialog() || u.last_rest.is_some_and(|t| t.elapsed() < REST_START);
-        if begun {
+        // (In camp, a long rest not begun within a minute is given up, not waited on for five minutes.)
+        let stuck_in_camp = !player.state.resting && u.last_rest.is_some_and(|t| t.elapsed() > REST_CAMP_WAIT) && player.state.in_camp(host);
+        if begun && !stuck_in_camp {
             return Ok(Some(Step::Waited("the long rest is under way".into())));
+        }
+        if stuck_in_camp {
+            log_info!(LOG, "the long rest did not begin in camp within a minute: given up for now");
+            player.story.upkeep.long = false;
         }
         // (Asked for, and the party stands where it stood: the asking did not take, as right after a load.)
         log_info!(LOG, "the long rest asked for did not begin: asking again");
@@ -842,7 +859,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         return Ok(None);
     }
     // (Where the host goes alone, nobody walks after it, to help it up or to raise it either: who walks there dies.)
-    if !player.story.current().is_some_and(|o| o.alone) {
+    if !player.story.current().is_some_and(|o| o.alone) || super::downed_near(player, host)? {
         if let Some(step) = help_up(player)? {
             return Ok(Some(step));
         }
@@ -936,8 +953,10 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     if in_camp {
         // A companion waiting in camp (one Withers raised stands there, out of the party) is asked along again
         // before the camp is left: walked up to and talked to, the answers that bring it along looked for.
-        for c in crate::play::party::walking_with(host) {
-            if player.bridge.in_party(c)? || !player.bridge.distance(host, c)?.is_some_and(|d| d < CAMP) || player.bridge.is("IsDead", c)? {
+        let full = super::party(player)?.len() >= FULL_PARTY;
+        for c in crate::play::party::camp_candidates(host) {
+            // (Gale was parted at the Mountain Pass road's gap: he is not asked along again.)
+            if player.bridge.in_party(c)? || !player.bridge.distance(host, c)?.is_some_and(|d| d < CAMP) || player.bridge.is("IsDead", c)? || same(c, GALE) || full {
                 continue;
             }
             // (One that will not come, asked a few times, is left in camp: Gale stays there for want of a magic

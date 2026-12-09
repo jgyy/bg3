@@ -24,7 +24,9 @@ RestartSec=15
 RestartPreventExitStatus=0
 # Exit code 130 is the bot told to stop (SIGTERM): a clean end, not a failure.
 SuccessExitStatus=130
-TimeoutStopSec=30
+# A stop (SIGTERM) only sets the stop flag: the bot finishes the request it is in first, and a step can take half a
+# minute (the bridge answers slowly when the game is busy). Killed sooner, the game is left half-way through a save.
+TimeoutStopSec=120
 
 [Install]
 WantedBy=graphical-session.target

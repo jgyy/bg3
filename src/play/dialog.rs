@@ -368,6 +368,9 @@ fn not_again(offered: &[Answer], picked: &[usize], pick: usize, wished: bool) ->
     way_out(offered).or_else(|| (0..offered.len()).find(|i| !picked.contains(i) && !NEVER.iter().any(|n| offered[*i].text.to_lowercase().contains(n))))
 }
 
+/// The answers that part a companion from the party: never picked, save where an objective prefers one of them.
+pub const PARTING: &[&str] = &["journey separately", "part ways", "go alone", "leave the party", "rather than on the road", "remain in the camp", "travel together again"];
+
 /// Which answer to pick (an index into `offered`), given the walkthrough's wishes (texts to prefer, texts to avoid).
 pub fn choose(offered: &[Answer], prefer: &[&str], avoid: &[&str]) -> Option<usize> {
     if offered.is_empty() {
@@ -377,7 +380,9 @@ pub fn choose(offered: &[Answer], prefer: &[&str], avoid: &[&str]) -> Option<usi
     let never = |t: &String| NEVER.iter().any(|n| t.contains(n));
     for p in prefer {
         let p = p.to_lowercase();
-        if let Some(i) = lower.iter().position(|t| t.contains(&p) && !never(t)) {
+        // (A parting answer is picked only where an objective asks for it: a companion who cannot cross a gap goes on alone.)
+        let parting = PARTING.contains(&p.as_str());
+        if let Some(i) = lower.iter().position(|t| t.contains(&p) && (parting || !never(t))) {
             return Some(i);
         }
     }

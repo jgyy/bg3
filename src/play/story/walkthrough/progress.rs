@@ -61,7 +61,7 @@ fn asks(player: &Player, host: &str, done: &Done, out: &mut Vec<(&'static str, V
                 out.extend([NULL_GUID, host].map(|owner| ("GetFlag", vec![json!(flag), json!(owner), Value::Null])));
             }
         }
-        Done::InParty(c) => out.push(("IsPartyMember", vec![json!(c), json!(0), Value::Null])),
+        Done::InParty(c) | Done::Apart(c) => out.push(("IsPartyMember", vec![json!(c), json!(0), Value::Null])),
         Done::Near(obj, _) | Done::Far(obj, _) => out.push(("GetDistanceTo", vec![json!(host), json!(obj), Value::Null])),
         Done::Destroyed(obj) => out.push(about("IsDestroyed", obj)),
         Done::Dead(who) => out.push(about("IsDead", who)),
@@ -93,6 +93,7 @@ fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bo
     Ok(match *done {
         Done::LeftLevel(l) => level != l,
         Done::InParty(c) => player.bridge.in_party(c)?,
+        Done::Apart(c) => !player.bridge.in_party(c)?,
         Done::Near(obj, r) => player.bridge.distance(host, obj)?.is_some_and(|d| d <= r),
         Done::Destroyed(obj) => player.bridge.is("IsDestroyed", obj)?,
         Done::Dead(who) => player.bridge.is("IsDead", who)?,

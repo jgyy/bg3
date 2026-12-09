@@ -121,6 +121,25 @@ pub(crate) fn walking_with(host: &str) -> Vec<&'static str> {
     COMPANIONS.iter().chain(STAND_INS.iter()).copied().filter(|c| !same(c, host)).take(COMPANIONS.len()).collect()
 }
 
+/// The companions a camp asks along to fill the party: the three who walk with the host, then the others the walkthrough
+/// recruits (Gale is never asked: he is left in camp).
+pub(crate) fn camp_candidates(host: &str) -> Vec<&'static str> {
+    let mut out = walking_with(host);
+    for c in [walkthrough::WYLL, walkthrough::ASTARION, walkthrough::KARLACH, walkthrough::HALSIN, walkthrough::JAHEIRA] {
+        if !out.iter().any(|o| same(o, c)) {
+            out.push(c);
+        }
+    }
+    out.retain(|c| !same(c, host) && !same(c, walkthrough::GALE));
+    out
+}
+
+/// The party's full size: a party short of it goes to camp to ask a companion along.
+pub(crate) const FULL_PARTY: usize = 4;
+/// How often a party short of four goes to camp for a long rest.
+pub(crate) const FILL_EVERY: Duration = Duration::from_secs(15 * 60);
+/// How long a long rest asked for in camp may take to begin before it is given up.
+pub(crate) const REST_CAMP_WAIT: Duration = Duration::from_secs(60);
 /// How long the party's list is taken to hold.
 const PARTY_AGE: Duration = Duration::from_millis(1500);
 /// How often the game is asked who else has joined the party.

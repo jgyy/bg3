@@ -717,7 +717,25 @@ pub fn keep_chained(player: &mut Player, host: &str) -> Result<(), BridgeError> 
 pub fn part(player: &mut Player, host: &str) -> Result<(), BridgeError> {
     let mut parted: Vec<String> = Vec::new();
     for member in super::party(player)? {
-        if !same(&member, host) && linked(player, &member, host)? {
+        if same(&member, host) {
+            continue;
+        }
+        // (In the Soft-Step trial Shadowheart is split off from the party: the others go on as one group, and she is neither
+        // called back nor waited for, whether or not she is still linked.)
+        let stalker = if player.story.current().is_some_and(|o| o.name.contains("Soft-Step")) { Some(crate::play::story::stalker(player, host)?) } else { None };
+        if stalker.as_ref().is_some_and(|w| !same(w, &member) && !same(&member, host)) {
+            let now = Instant::now();
+            let fresh = player.travel.recalls.get(&member).is_none_or(|r| r.left.is_none());
+            player.travel.recalls.insert(member.clone(), Recall { called: now, since: now, walked: ([0.0; 3], now, 0.0), left: Some(now), fetched: None });
+            if fresh {
+                log_info!(LOG, "{member} is split off from the party for the Soft-Step trial: the others go on");
+            }
+            if linked(player, &member, host)? {
+                player.bridge.call("DetachFromPartyGroup", &[serde_json::json!(member)])?;
+            }
+            continue;
+        }
+        if linked(player, &member, host)? {
             log_info!(LOG, "{member} is parted from the group: the host goes on alone");
             player.bridge.call("DetachFromPartyGroup", &[serde_json::json!(member)])?;
             parted.push(member);
@@ -921,7 +939,8 @@ pub fn strays(player: &mut Player, host: &str, near: f64) -> Result<Vec<String>,
     let at = |k: usize, i: usize| {
         answers.get(k).filter(|a| a.get("ok").and_then(serde_json::Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{i}"))).and_then(serde_json::Value::as_f64)
     };
-    Ok(others.into_iter().enumerate().filter(|(i, _)| at(2 * i, 1) != Some(1.0) && at(2 * i + 1, 2).is_some_and(|d| d > near)).map(|(_, member)| member).collect())
+    let left: Vec<bool> = others.iter().map(|m| player.travel.recalls.get(m).is_some_and(|r| r.left.is_some_and(|t| t.elapsed() < LEFT_BEHIND))).collect();
+    Ok(others.into_iter().enumerate().filter(|(i, _)| !left[*i] && at(2 * i, 1) != Some(1.0) && at(2 * i + 1, 2).is_some_and(|d| d > near)).map(|(_, member)| member).collect())
 }
 
 #[cfg(test)]

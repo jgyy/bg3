@@ -5,6 +5,12 @@ use super::*;
 
 /// How many steps in a row a walk to the teleporter may find no way on before its objective is given up.
 const NO_WAY_GIVE_UP: u32 = 12;
+/// The Soft-Step trial's key (its name's prefix), its sliding wall, and how near the key the walk straight to it is made.
+const SOFT_STEP_KEY_PREFIX: &str = "S_SHA_LightTrialGoalKey_";
+/// The wall across the Soft-Step trial's dark way (opened by its button).
+const SOFT_STEP_WALL: &str = "S_SHA_LightTrial_SecretSlidingWall_8b379499-f6c5-479a-9e2b-2e2b51868dde";
+/// How near the Soft-Step key the party walks straight to it, once its wall is open.
+const SOFT_STEP_REACH: f64 = 10.0;
 /// The level's teleporter to the Mountain Pass (the plains' road to it): what a way the map does not show falls back on.
 const ROAD_TELEPORTER: &str = "S_PLA_TeleporterToCrecheFromPlains_016525f4-0ddd-4cf1-85ab-3feaa6f6292a";
 
@@ -205,6 +211,22 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
             // Where it is: lying in the world, or in something (a body, a chest), which is walked up to instead.
             let holder = player.bridge.query("GetInventoryOwner", &[serde_json::json!(item), serde_json::Value::Null])?.and_then(|a| a.get(1).and_then(serde_json::Value::as_str).map(str::to_string));
             let holder = holder.filter(|h| !h.is_empty() && !h.starts_with("NULL_"));
+            // (A shadow that watches the item is waited out: the party seen by it is sent back to the start of its walk.)
+            // (The Soft-Step key is saved for before it is walked to: a game lost on the way (a graphics crash) would lose it.)
+            if item.starts_with(SOFT_STEP_KEY_PREFIX) && player.story.saved_for != Some(o.name) {
+                player.story.saved_for = Some(o.name);
+                log_info!(LOG, "{}: saving the game before the key is walked to", o.name);
+                player.save()?;
+            }
+            // (Waited for at most SHADOW_PATIENCE: a shadow that stays by the item stays for good, and the party goes on hidden.)
+            let patient = player.story.current.is_some_and(|(name, since)| name == o.name && since.elapsed() > SHADOW_PATIENCE);
+            if holder.is_none() && !patient {
+                if let Some(at) = player.bridge.position(item)? {
+                    if super::chart::shadow_near(player, at)? {
+                        return Ok(waiting_for_it(player, o, "a shadow watches it"));
+                    }
+                }
+            }
             match holder {
                 Some(holder) if player.bridge.in_party(&holder)? => return Ok(waiting_for_it(player, o, "the party has it")),
                 Some(holder) if !travel::walk_up(player, who, &holder, USE_NEAR, TAKE_RANGE, o.name)? => {}
@@ -214,6 +236,17 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
                 }
                 // (What is not there to see is not there to take: a prize the story has yet to bring forth.)
                 None if !player.bridge.is("IsOnStage", item)? => return Ok(waiting_for_it(player, o, "it is not there")),
+                // (The Soft-Step trial's key, on the table behind its sliding wall: once the wall is open the map still shows it
+                // shut, and the way to the key ends short of it. The key is walked to straight, the engine having its way through.)
+                None if item.starts_with(SOFT_STEP_KEY_PREFIX)
+                    && player.bridge.is("IsOpened", SOFT_STEP_WALL)?
+                    && player.bridge.distance(who, item)?.is_some_and(|d| d < SOFT_STEP_REACH.max(25.0))
+                    && !travel::walk_up(player, who, item, USE_NEAR, TAKE_RANGE, o.name)? =>
+                {
+                    if let Some(at) = player.bridge.position(item)? {
+                        travel::walk_to(player, who, at, "bg3bot_take")?;
+                    }
+                }
                 None if !travel::walk_up(player, who, item, USE_NEAR, TAKE_RANGE, o.name)? => {}
                 None => {
                     log_info!(LOG, "{}: {who} picks up {item}", o.name);
@@ -363,10 +396,14 @@ fn ward(player: &mut Player, o: &Objective) -> Result<Option<Step>, BridgeError>
 /// is given up: nothing the bot does brings it about, and the story's own has long been done (the pixie's lantern, freed
 /// and gone, stood a party in the cursed lands waiting two minutes at a time).
 const TAKE_PATIENCE: Duration = Duration::from_secs(30);
+/// How long a take waits for a shadow to pass the item before going on hidden.
+const SHADOW_PATIENCE: Duration = Duration::from_secs(25);
 
 /// The step while the item to take cannot be had: a wait, and once it has lasted [`TAKE_PATIENCE`], the objective given up.
 fn waiting_for_it(player: &mut Player, o: &Objective, why: &str) -> Step {
-    if player.story.current.is_some_and(|(name, since)| name == o.name && since.elapsed() > TAKE_PATIENCE) {
+    // (A shadow that watches the thing passes by in time, as a trial's guard does: the party waits, hidden, for it.)
+    let watched = why == "a shadow watches it";
+    if !watched && player.story.current.is_some_and(|(name, since)| name == o.name && since.elapsed() > TAKE_PATIENCE) {
         log_info!(LOG, "{}: {why}, and nothing the party does changes that: given up", o.name);
         player.story.give_up(o.name);
         return Step::Acted(format!("gave up on {}", o.name));

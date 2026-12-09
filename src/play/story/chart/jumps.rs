@@ -192,7 +192,7 @@ pub(crate) fn leap(player: &mut Player, who: &str) -> Result<f64, BridgeError> {
 
 /// How much farther than a follower's reach it is kept from a jump over a drop (followers take off where they stand,
 /// not at the edge the leader jumped from).
-const FOLLOWER_SPARE: f64 = 1.0;
+pub(super) const FOLLOWER_SPARE: f64 = 1.0;
 /// How long what the followers can jump is taken to hold.
 const FOLLOWERS_AGE: Duration = Duration::from_secs(5);
 
