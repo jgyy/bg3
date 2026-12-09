@@ -117,6 +117,8 @@ pub struct Waypoints {
     reclicked: u64,
     /// the waypoint a travel is wanted to, by its name on the map (None: any untried one of the region)
     wanted: Option<String>,
+    /// the last travel started and when, so the same one is not started again and again
+    last: Option<(String, Instant)>,
     /// where a travel to each waypoint set the party down, as far as seen (kept across runs)
     pub(crate) places: BTreeMap<String, Pos>,
     /// the waypoints a travel was wanted to that the map did not show (not found yet: no travel to them is to be had),
@@ -161,6 +163,10 @@ pub fn start_towards(player: &mut Player, host: &str, target: &str) -> Result<bo
     let mut places: Vec<(String, Pos)> = player.story.waypoints.shown().filter(|(name, _)| !tried.contains(name) && !kept_from(player, name)).collect();
     places.sort_by(|a, b| flat_distance(a.1, to).total_cmp(&flat_distance(b.1, to)));
     for (name, at) in places.into_iter().take(ASKED) {
+        // (A waypoint the party stands by is no way on: the next one is asked, not the same again and again.)
+        if already_there(player, &name) {
+            continue;
+        }
         if super::chart::short_of(player, host, at, to)?.is_some_and(|short| short <= NEAR_ENOUGH) && travel(player, &name) {
             player.story.waypoints.started = Some(Instant::now());
             return Ok(true);
@@ -355,6 +361,20 @@ pub fn tour_over(player: &Player, target: &str) -> bool {
     player.story.waypoints.over.as_ref().is_some_and(|(of, at)| *of == tour_of(player, target) && at.elapsed() < TOUR_OVER)
 }
 
+/// How long before the same travel may be started again.
+const REPEAT_AFTER: Duration = Duration::from_secs(90);
+
+/// How near the place a travel sets the party down, the party is there already and no travel to it is worth a thing.
+const ALREADY_THERE: f64 = 25.0;
+
+/// Whether the party stands by the place a travel to `place` would set it down: a travel then goes nowhere, and was ordered
+/// again and again at the Gauntlet of Shar's waypoint.
+fn already_there(player: &mut Player, place: &str) -> bool {
+    let Some(set_down) = player.story.waypoints.places.get(place).copied() else { return false };
+    let here = player.story.host.as_deref().and_then(|host| player.bridge.position(host).ok().flatten());
+    here.is_some_and(|here| flat_distance(here, set_down) < ALREADY_THERE)
+}
+
 /// Whether the game barred fast travel about where the host stands (the map said so lately): none is tried while the party
 /// stays about here (the githyanki crèche allows none, and a try every few seconds crowded out every other way out).
 fn barred_here(player: &mut Player) -> bool {
@@ -415,13 +435,17 @@ pub fn escape(player: &mut Player, host: &str, name: &str) -> Result<Option<Step
 /// Starts a fast travel to the waypoint named `place` on the map (in whatever region: a journey the walkthrough asks
 /// for); whether one is started (not while one is under way, nor right after the game refused one).
 pub fn travel(player: &mut Player, place: &str) -> bool {
-    if kept_from(player, place) || player.story.waypoints.missing(place) || barred_here(player) {
+    if kept_from(player, place) || player.story.waypoints.missing(place) || barred_here(player) || already_there(player, place) {
         return false;
     }
     let w = &mut player.story.waypoints;
     if w.stage != Stage::Idle || w.refused.is_some_and(|t| t.elapsed() < RETRY) {
         return false;
     }
+    if w.last.as_ref().is_some_and(|(name, at)| name == place && at.elapsed() < REPEAT_AFTER) {
+        return false;
+    }
+    w.last = Some((place.to_string(), Instant::now()));
     log_info!(LOG, "fast travel to {place}, by the map");
     w.wanted = Some(place.to_string());
     w.stage = Stage::Opening(None);

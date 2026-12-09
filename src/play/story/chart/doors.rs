@@ -20,6 +20,9 @@ const DOOR_BLOWS: u32 = 6;
 const DOOR_AGE: Duration = Duration::from_secs(20);
 /// What a door that no hand opens has in its name.
 const SECRET_DOOR: &str = "SecretDoor";
+/// The name every one of the Soft-Step trial's two moving walls carries: they slide by a button or a lever, the game does
+/// not read their open state, and a way runs through the gap they leave, so they are not counted shut.
+const MOVING_WALL: &str = "S_SHA_LightTrial_SecretDoor_00";
 /// What the names of membranes grown across a way hold.
 const MEMBRANE: &str = "Membrane";
 /// How many times a door is tried before it counts as one that stays shut.
@@ -110,7 +113,7 @@ pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
             // (Not judged yet: taken to stand shut until it is.)
             Ok(!judged.unwrap_or(false))
         };
-        if closed && (secret || (flag(2) && locked_to_us()?)) {
+        if closed && !door.starts_with(MOVING_WALL) && (secret || (flag(2) && locked_to_us()?)) {
             player.travel.chart.shut.insert(door.clone(), (at, Instant::now()));
             barred.insert(door.clone());
         }
@@ -391,7 +394,7 @@ pub(crate) fn closed_door(player: &Player, from: Pos, to: Pos) -> Result<Option<
         return Ok(None);
     }
     for (door, at) in &player.travel.chart.fixtures.doors {
-        if !in_height(*at, from, to) {
+        if !in_height(*at, from, to) || door.starts_with(MOVING_WALL) {
             continue;
         }
         // (A walk that ends at the door, to open it, does not go through it.)

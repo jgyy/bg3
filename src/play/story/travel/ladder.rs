@@ -36,6 +36,10 @@ pub(crate) fn cut_a_looping_climb(player: &Player, who: &str) -> Result<bool, Br
     if !player.bridge.has_status(who, CLIMBING)? {
         return Ok(false);
     }
+    // (A rock face the map knows is climbed by the game's own path: it is left to end, not cut off half way.)
+    if player.bridge.position(who)?.is_some_and(crate::play::story::chart::ladders::near_a_climb) {
+        return Ok(false);
+    }
     log_warning!(LOG, "{who} climbs still while its walk stands: the climb goes on of itself, and is cut off");
     player.bridge.call("FlushOsirisQueue", &[json!(who)])?;
     Ok(true)

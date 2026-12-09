@@ -100,10 +100,11 @@ pub enum Ground {
     Below(f64),
 }
 
-/// The level the whole party has reached before each act is left: the first act's lands, the second's, and the last
-/// before the way to the brain, which nothing leads back from (the player's rule; an act whose hunt finds nothing more
-/// to hunt is left as the party is).
-pub(crate) const ACT_LEVELS: [i64; 3] = [5, 8, 12];
+/// The level the whole party has reached before each act is left, by the player's XP table for each stage (the XP a level
+/// takes: 6,500 for the 5th, 34,000 for the 8th, 64,000 for the 10th): the first act's lands (Goblin Camp, late Act 1), the
+/// second act's end (Moonrise Towers, Ketheric Thorm), and Lower City before the brain, which nothing leads back from (an
+/// act whose hunt finds nothing more to hunt is left as the party is).
+pub(crate) const ACT_LEVELS: [i64; 3] = [5, 8, 10];
 
 /// One objective.
 #[derive(Debug, Clone, Copy, PartialEq)]

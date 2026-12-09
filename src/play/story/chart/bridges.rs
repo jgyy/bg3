@@ -38,7 +38,7 @@ pub(super) fn open_hop(from: Pos, to: Pos) -> Pos {
 const SHADOW_NEAR: f64 = 14.0;
 
 /// How long the walk to the Soft-Step trial's moving-walls button may stall before it crosses the light for it.
-const BOLD_AFTER: Duration = Duration::from_secs(60);
+const BOLD_AFTER: Duration = Duration::from_secs(20);
 
 /// Whether the walk to the moving walls' button has stalled for [`BOLD_AFTER`]: the way then crosses the light, where
 /// it kept to the dark before (being seen sets the party back to the start, a stall in the dark is worse).

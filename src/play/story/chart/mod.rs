@@ -23,7 +23,7 @@ use bridges::{open_hop, FOLLOW_HOP, OPEN_WALL_REACH, SOFT_STEP_WALL_ID};
 mod diag;
 mod doors;
 mod jumps;
-mod ladders;
+pub(in crate::play::story) mod ladders;
 mod measure;
 mod passages;
 mod watch;
@@ -84,7 +84,7 @@ const TRAPS: [&str; 2] = ["PressurePlate", "GasPit"];
 /// What the level's secret doors and walls have in their names.
 const SECRET: &str = "Secret";
 /// The longest step past watchers, in metres.
-const STALK: f64 = 5.0;
+const STALK: f64 = 8.0;
 /// How near a lit spot a cell is lit itself (the spots are a metre apart).
 const LIT_NEAR: f64 = 0.8;
 /// How far short of its target a way in the dark may end and still be the way taken.
@@ -580,7 +580,7 @@ pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, Bri
     let Some(map) = ready(player, who)? else { return Ok(None) };
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
     let Some(here) = map.grid.nearest(from, 4.0) else { return Ok(None) };
-    if shadow_near(player, to)? {
+    if shadow_near(player, to)? && !bridges::bold(player) {
         return Ok(Some(true));
     }
     let off = in_the_dark(player, &map.grid, from, to, who, "a walk past watchers")?;

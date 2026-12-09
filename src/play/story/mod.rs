@@ -77,10 +77,12 @@ const CUT_OFF_EVERY: Duration = Duration::from_secs(20);
 /// How long an objective given up stays given up across runs of the bot, and a side matter: its walk there and its
 /// failure are not paid for again at every restart (once nothing else of its level is left it is taken up again anyway).
 const GIVEN_UP_KEPT: (Duration, Duration) = (Duration::from_secs(2 * 3600), Duration::from_secs(48 * 3600));
-/// How near a spot the host stands to be taken to stand there still, in metres.
+/// How near a spot the host stands to be taken to stand there still (metres).
 const STOOD_NEAR: f64 = 3.0;
-/// How long the host may stand so, with an order under way, before the objective is given up.
+/// How long the host may stand so, an order under way, before the objective is given up.
 const STOOD_FOR: Duration = Duration::from_secs(40);
+/// How long a needed step may see the host stand so (an order under way), before it is given up.
+const STOOD_LONG: Duration = Duration::from_secs(300);
 /// How long the host waits for the party to be together before it goes on without waiting (long: the party stays together,
 /// and this is for a companion who cannot be got back, never for one who is slow).
 const GATHER_PATIENCE: Duration = Duration::from_secs(4 * 60);
@@ -588,7 +590,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // one another.)
     // Where the host must not be seen, the game is played at its own pace (what watches moves faster than the bot
     // looks, otherwise), and the walking knows where each watcher stands and looks.
-    player.careful = !o.unseen.is_empty();
+    // (The Soft-Step trial is played at 1x from its first step to its gem: the trial is not raced.)
+    player.careful = !o.unseen.is_empty() || o.name.contains("Soft-Step");
     player.travel.chart.watchers = chart::watchers(player, o.unseen)?;
     // (Past watchers who only set the walker back (a point of damage, the walk begun again), the waiting for them to look away
     // is given up after a while: one trial's key cost twenty minutes of it.)
@@ -791,11 +794,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         if let Some(at) = player.bridge.position(&host)? {
             match player.story.stood {
                 Some((name, was, since)) if name == o.name && crate::bridge::osi::flat_distance(was, at) < STOOD_NEAR => {
-                    // (Not for what the story cannot go on without: the last metres to a companion are felt out, and the host
-                    // may stand a while at a time while the crash site's scenes play.)
+                    // (Not for what the story cannot go on without, for long: felt out, and the host may stand while scenes play.)
                     let minor = o.optional || (matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Take(_)) && o.unseen.is_empty());
-                    if minor && since.elapsed() > STOOD_FOR && !player.state.in_combat() && !player.state.in_dialog() && !player.state.in_camp(&host) {
-                        // (Standing in a pocket is no failing of the objective: out of it by the map.)
+                    if (minor && since.elapsed() > STOOD_FOR || since.elapsed() > STOOD_LONG) && !player.state.in_combat() && !player.state.in_dialog() && !player.state.in_camp(&host) {
                         if let Some(step) = waypoint::escape(player, &host, o.name)? {
                             player.story.stood = None;
                             return Ok(step);

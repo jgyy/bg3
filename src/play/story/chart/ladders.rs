@@ -70,6 +70,15 @@ pub(super) const CLIMBS: [(&str, Pos, Pos); 2] = [
     ("SCL_Main_A", [-716.5, -48.1, -731.5], [-714.1, -38.3, -741.9]),
 ];
 
+/// How near an end of a rock-face climb a climber must stand to be on it (the climbs are about 12 m across).
+const CLIMB_NEAR: f64 = 15.0;
+
+/// Whether `at` is on one of the rock-face climbs the map knows (a climber there climbs by the game\'s own path, and is not
+/// one looping on a ladder).
+pub(in crate::play::story) fn near_a_climb(at: Pos) -> bool {
+    CLIMBS.iter().any(|(_, foot, head)| flat_distance(at, *foot) <= CLIMB_NEAR || flat_distance(at, *head) <= CLIMB_NEAR)
+}
+
 /// The ledges a character jumps up or down that stand higher than the router's own jumps go: the level and the two
 /// spots, both seen jumped between in the game.
 pub(super) const LEAPS: [(&str, Pos, Pos); 1] = [

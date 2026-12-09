@@ -106,6 +106,8 @@ const SOFT_STEP_BUTTON: &str = "S_SHA_LightTrial_SecretSlidingWallButton_815b344
 const SOFT_STEP_WALLS_BUTTON: &str = "S_SHA_LightTrial_SecretDoorsButton_1802df6c-3f14-4fac-9655-9d50e3b1601e";
 /// The moving wall that stands across the way to the key, shut until the walls' button swaps it.
 const SOFT_STEP_MOVING_WALL: &str = "S_SHA_LightTrial_SecretDoor_001_df4c4827-5127-43cb-9f15-87631279441b";
+/// The other moving wall: shut while the key's wall stands open, and the one the gem's door lies behind.
+const SOFT_STEP_OTHER_WALL: &str = "S_SHA_LightTrial_SecretDoor_000_80e08f57-9619-4c30-9c52-e75020262ad4";
 /// The wall across the dark way through the Soft-Step trial's hall.
 const SOFT_STEP_WALL: &str = "S_SHA_LightTrial_SecretSlidingWall_8b379499-f6c5-479a-9e2b-2e2b51868dde";
 /// The locked door before the Soft-Step trial's gem.
@@ -545,7 +547,9 @@ pub(super) const LINE: &[Objective] = &[
     plain(
         "go back down into the Gauntlet of Shar",
         "SCL_Main_A",
-        Goal::Use(TEMPLE_TELEPORTER),
+        // (Used once: the party lands near the disc's bounds, and an explore that walks it out of that reach again made the
+        // step count as not done, and the teleporter was taken again and again.)
+        Goal::UseOnce(TEMPLE_TELEPORTER),
         Done::Either(&Done::Near(DISC_BOUNDS, 250.0), &Done::Either(&Done::Flag(IN_THE_SHADOWFELL), &Done::Flag(NIGHTSONG_FATE))),
     ),
     // Act2_SHA_Trials_Generics.txt: the Gauntlet's three trials, each begun by an offering of blood at its statue,
@@ -611,6 +615,18 @@ pub(super) const LINE: &[Objective] = &[
         unsaved: true,
         unseen: &SOFT_STEP_SHADOWS,
         ..plain("take the key of the Soft-Step trial", "SCL_Main_A", Goal::Take(SOFT_STEP_KEY), Done::Either(&Done::Held(SOFT_STEP_KEY), &SOFT_STEP_OVER))
+    },
+    // (The walls swap once more, with the key had: the gem's door lies behind the other wall. Without it the way to the
+    // door runs out of the hall and round the level. A wall struck down is as good as swapped.)
+    Objective {
+        unsaved: true,
+        unseen: &SOFT_STEP_SHADOWS,
+        ..plain(
+            "swap the moving walls back for the Soft-Step trial's gem",
+            "SCL_Main_A",
+            Goal::UseOnce(SOFT_STEP_WALLS_BUTTON),
+            Done::Either(&Done::Opened(SOFT_STEP_OTHER_WALL), &Done::Either(&Done::Destroyed(SOFT_STEP_MOVING_WALL), &SOFT_STEP_OVER)),
+        )
     },
     Objective {
         unsaved: true,

@@ -66,7 +66,8 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
                 }
                 // (What was used a moment ago is given time to answer: a button pressed again each second slid a
                 // wall open and shut and open.)
-                if player.story.uses.0 == o.name && player.story.used_at.is_some_and(|t| t.elapsed() < USE_ANSWERS) {
+                let answers = if o.name.contains("wall") { WALL_ANSWERS } else { USE_ANSWERS };
+                if player.story.uses.0 == o.name && player.story.used_at.is_some_and(|t| t.elapsed() < answers) {
                     return Ok(Step::Waited(format!("{}: used", o.name)));
                 }
                 log_info!(LOG, "{}: {who} uses {item}", o.name);
@@ -205,6 +206,13 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
         Goal::Socket(altar, gems, count) => {
             if let Some(step) = gear::socket(player, who, o.name, altar, gems, count)? {
                 return Ok(step);
+            }
+            // (Gems the party never gets (the one in a pocket nobody reaches) left the step waiting for ever: given up once it
+            // has lasted [`SOCKET_SHORT_FOR`].)
+            if player.story.current.is_some_and(|(name, since)| name == o.name && since.elapsed() > SOCKET_SHORT_FOR) {
+                log_info!(LOG, "{}: the altar still lacks its gems after {} s: given up", o.name, SOCKET_SHORT_FOR.as_secs());
+                player.story.give_up(o.name);
+                return Ok(Step::Acted(format!("gave up on {}", o.name)));
             }
         }
         Goal::Take(item) => {
@@ -354,6 +362,9 @@ fn used(player: &mut Player, o: &Objective) {
 const USE_TRIES: u32 = 4;
 /// How long what an objective used is given to answer before it is used again.
 const USE_ANSWERS: Duration = Duration::from_secs(4);
+/// How long a wall's button is given to slide the wall: a wall moves for longer than a door swings, and a press again
+/// while it moves slides it back.
+const WALL_ANSWERS: Duration = Duration::from_secs(12);
 /// How many talks an optional objective is given to come about (one that has nothing to say yet answers none: each
 /// try stands the party a while).
 const TALK_TRIES: u32 = 2;
@@ -396,6 +407,8 @@ fn ward(player: &mut Player, o: &Objective) -> Result<Option<Step>, BridgeError>
 /// is given up: nothing the bot does brings it about, and the story's own has long been done (the pixie's lantern, freed
 /// and gone, stood a party in the cursed lands waiting two minutes at a time).
 const TAKE_PATIENCE: Duration = Duration::from_secs(30);
+/// How long a socket waits for the gems it lacks before the objective is given up.
+const SOCKET_SHORT_FOR: Duration = Duration::from_secs(300);
 /// How long a take waits for a shadow to pass the item before going on hidden.
 const SHADOW_PATIENCE: Duration = Duration::from_secs(25);
 
