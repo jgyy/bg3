@@ -150,6 +150,8 @@ const HAS_SPEAR: Done = Done::Either(&Done::Held(NIGHT_SPEAR), &Done::Either(&Do
 const BACK_DOWN: Done = Done::Either(&Done::Below(SHAFT_MIDWAY), &Done::Either(&Done::Flag(IN_THE_SHADOWFELL), &Done::Flag(NIGHTSONG_FATE)));
 /// The portal out of the Shadowfell, there once the Nightsong's fate is decided.
 const SHADOWFELL_EXIT: &str = "S_SHA_NightsongPrison_ExitPortal_3e872c6c-95d1-47ef-85b5-bfa835ebb525";
+/// A height above all of the Shadowfell and below the halls the party goes back to from it.
+const SHADOWFELL_TOP: f64 = -70.0;
 /// The party is in the Shadowfell.
 const IN_THE_SHADOWFELL: &str = "SHA_NightsongPrison_State_PlayerEnteredPrison_f2cbe7cf-5223-4522-a649-879d08638282";
 /// The Nightsong's fate is decided.
@@ -320,7 +322,9 @@ const ASKED_ALONG_AVOID: &[&str] = &["leave", "not yet", "no thanks", "attack", 
 const ACT_EXIT: &str = "S_TWN_ActExit_4df293a7-c9b7-4be4-b4a9-42400ddbe209";
 
 /// The one-time journey back to the first act's lands.
-pub(super) const TRIP: &str = "go back to the first act's wilderness to explore all of it";
+pub(super) const TRIP: &str = "go back to the first act's wilderness for Karlach";
+/// The flag set once Karlach is of the party's company.
+const KARLACH_JOINED: &str = "GLO_Origin_PartOfTheTeam_Karlach_b1e6f12a-600a-4e2e-9871-b08a9fe3a617";
 
 /// The names of the ways back from the wilderness and from the Mountain Pass.
 pub(super) const WILDERNESS_BACK: &str = "go back to the cursed lands from the wilderness";
@@ -338,8 +342,9 @@ const BACK_FROM_PASS: Objective = plain(PASS_BACK, "CRE_Main_A", Goal::Travel(BA
 
 /// The stretch, in order.
 pub(super) const LINE: &[Objective] = &[
-    // (No journey back to the first act's lands any more: made at once on arriving, it found nothing the passes there
-    // would walk, and the way back to these lands, whose first waypoint was not found yet, was the whole road again.)
+    // (No journey back to the first act's lands on arriving: made at once, it found nothing the passes there would walk,
+    // and the way back to these lands, whose first waypoint was not found yet, was the whole road again. The one made for
+    // Karlach comes later, below.)
     // (GLO_Pixie.txt: the pixie's ward ends when the party leaves these lands, and her bell calls her back. Rung
     // before anything else here: without the ward the curse wears the party down, and much of what follows takes
     // the ward for granted. She wants her rhyme said, "Oh, my lovely Dolly thrice ...": nothing else moves her.)
@@ -442,7 +447,7 @@ pub(super) const LINE: &[Objective] = &[
     // The drider (level 6, with a convoy of goblins) and what lies beyond are meant for a party of level 5 and more,
     // the temple under the town for one of level 6: experience first, from what these lands hold that the party can
     // take on.
-    plain("gain experience in the shadow-cursed lands", "SCL_Main_A", Goal::Hunt, Done::Level(6)),
+    plain("gain experience in the shadow-cursed lands", "SCL_Main_A", Goal::Hunt, Done::PartyLevel(6)),
     // Without the Harpers: the convoy comes to its ambush spot for a party that walks into the road alone, and is
     // fought there for the lantern.
     plain("find the drider's convoy", "SCL_Main_A", Goal::Reach(CONVOY_ALONE, 3.0), Done::Either(&Done::Flag(CONVOY_FOUND), &Done::Dead(DRIDER))),
@@ -664,6 +669,7 @@ pub(super) const LINE: &[Objective] = &[
         avoid: &["ally", "help you", "together", "spare", "agree", "deal", "join"],
         ..plain("kill the last justiciar", "SCL_Main_A", Goal::Attack(LAST_JUSTICIAR), Done::Flag(JUSTICIAR_KILLED))
     },
+    // (His lair is a pocket entered by a drop over deep water, jumped one at a time: see `chart::ladders::DROPS`.)
     Objective {
         prefer: ORTHON_ANSWERS,
         avoid: &["attack", "kill you", "fight", "die", "shar"],
@@ -689,7 +695,20 @@ pub(super) const LINE: &[Objective] = &[
     plain("take the Spear of Night from the Silent Library", "SCL_Main_A", Goal::Take(NIGHT_SPEAR), Done::Either(&NO_LIBRARY, &HAS_SPEAR)),
     // The pool lies behind the Nightsong's door at the shaft's foot: back from Isobel at the inn, the disc takes the
     // party down again.
-    plain("go back down to the Nightsong's door", "SCL_Main_A", Goal::Ride(DISC_DOWN, &[DISC_CALL, DISC_CALL_BELOW]), Done::Either(&NO_DISC, &BACK_DOWN)),
+    // Karlach left behind in the first act's lands: gone back for by the map while the way is open (there is none from
+    // the third act), and what is unfinished there gives experience for the stages ahead. Back by the map once only the
+    // road on is left there (see `progress::way_back`).
+    Objective {
+        once: true,
+        ..plain(TRIP, "SCL_Main_A", Goal::Travel("Blighted Village"), Done::Either(&Done::LeftLevel("SCL_Main_A"), &Done::Either(&Done::Flag(KARLACH_JOINED), &Done::Dead(KARLACH))))
+    },
+    // (The party is of level 7 before the Shadowfell: hunted for here, before the ride back down, since the ride is done by
+    // standing below and a hunt that walks the party up again would send it down and up for ever.)
+    grow!("grow to level 7 for the Shadowfell", "SCL_Main_A", 7),
+    Objective {
+        needs: Some(&grown!("grow to level 7 for the Shadowfell", 7)),
+        ..plain("go back down to the Nightsong's door", "SCL_Main_A", Goal::Ride(DISC_DOWN, &[DISC_CALL, DISC_CALL_BELOW]), Done::Either(&NO_DISC, &BACK_DOWN))
+    },
     // Act2_SHA_NightsongPrison.txt: behind the door a pool leads into the Shadowfell, where the Nightsong is held.
     // Using it asks whether the party is gathered, then whether it is ready (there is no way back to what the
     // lands still held: the act's point of no return), and takes all of it there. Without the spear Shadowheart
@@ -700,7 +719,7 @@ pub(super) const LINE: &[Objective] = &[
         rested: true,
         // (Not before the Spear of Night is held: at the pool without it Shadowheart has her say, and insisting loses her for good.
         // The line stops here until it is, and what was given up (the library) is tried again.)
-        needs: Some(&HAS_SPEAR),
+        needs: Some(&Done::Both(&HAS_SPEAR, &grown!("grow to level 7 for the Shadowfell", 7))),
         ..plain("step into the pool to the Shadowfell", "SCL_Main_A", Goal::Use(SHADOWFELL_POOL), Done::Either(&NO_DISC, &Done::Either(&Done::Flag(IN_THE_SHADOWFELL), &Done::Flag(NIGHTSONG_FATE))))
     },
     // The necromancer Balthazar stands by her, come to take her to Moonrise for his master (who cannot die while
@@ -730,7 +749,9 @@ pub(super) const LINE: &[Objective] = &[
         undo: &[NIGHTSONG_KILLED],
         ..plain("see the Nightsong freed", "SCL_Main_A", Goal::Talk(NIGHTSONG), Done::Either(&NO_DISC, &Done::Flag(NIGHTSONG_FATE)))
     },
-    plain("leave the Shadowfell", "SCL_Main_A", Goal::Use(SHADOWFELL_EXIT), Done::Unset(IN_THE_SHADOWFELL)),
+    // (Held: given up from inside, the exploring and hunting after it were judged there, where nothing is reached, and
+    // dropped. Out is told by the height too: the story keeps its flag of having entered.)
+    Objective { held: true, ..plain("leave the Shadowfell", "SCL_Main_A", Goal::Use(SHADOWFELL_EXIT), Done::Either(&Done::Unset(IN_THE_SHADOWFELL), &Done::Above(SHADOWFELL_TOP))) },
     // Before the towers are stormed (there is no going back from the roof): all the lands still hold.
     plain("explore what is left of the shadow-cursed lands", "SCL_Main_A", Goal::Explore, Done::GivenUp("explore what is left of the shadow-cursed lands")),
     // (Every enemy left in it, for its experience.)
@@ -756,6 +777,7 @@ pub(super) const LINE: &[Objective] = &[
     // The gate's guards are dead already; inside, the towers' own stand in the hall, on the stairs and before the
     // door to the roof. None of them bars that door: the party goes up to it, fights whoever comes at it on the
     // way, and uses it. (Rested first: there is no rest between the hall and the roof.)
+    grow!("grow to level 8 for Moonrise Towers", "SCL_Main_A", 8),
     Objective {
         prefer: &["join", "with us", "together", "fight beside", "ready", "let's go"],
         rested: true,
@@ -763,7 +785,7 @@ pub(super) const LINE: &[Objective] = &[
         guard: &[JAHEIRA],
         // (Not before the Nightsong's fate is settled: with her held, the towers' master cannot die, the Harpers do not storm
         // the gate, and a party at its guarded gate is taken to the prison pocket from which only a deadly portal leads.)
-        needs: Some(&NIGHTSONG_SETTLED),
+        needs: Some(&Done::Both(&NIGHTSONG_SETTLED, &grown!("grow to level 8 for Moonrise Towers", 8))),
         ..plain("storm Moonrise Towers up to the door of its roof", "SCL_Main_A", Goal::Use(ROOF_DOOR), Done::Either(&Done::Flag(ROOF_FIGHT_BEGUN), &KETHERIC_GONE_BELOW))
     },
     // Act2_MOO_Assault_BossFight.txt: on the roof Ketheric fights with the Nightsong at the party's side until he
@@ -833,9 +855,9 @@ pub(super) const LINE: &[Objective] = &[
     // GLO_LevelSwap_PostEA.txt, Act2_TWN_LiftingTheCurse_Finale.txt: the road west out of the cursed lands, to
     // Baldur's Gate. It asks whether the party is ready (there is no way back), and companions with business left
     // in these lands have their say.
-    plain("grow strong enough to leave the shadow-cursed lands", "SCL_Main_A", Goal::Hunt, Done::PartyLevel(ACT_LEVELS[1])),
+    grow!("grow strong enough to leave the shadow-cursed lands", "SCL_Main_A", 9),
     Objective {
-        needs: Some(&Done::Either(&Done::PartyLevel(ACT_LEVELS[1]), &Done::GivenUp("grow strong enough to leave the shadow-cursed lands"))),
+        needs: Some(&grown!("grow strong enough to leave the shadow-cursed lands", 9)),
         prefer: &["leave", "ready", "let's go", "go on", "baldur's gate", "onward"],
         avoid: &["not yet", "wait", "stay", "turn back"],
         ..plain("take the road to Baldur's Gate", "SCL_Main_A", Goal::Use(ACT_EXIT), Done::LeftLevel("SCL_Main_A"))

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::combat::budget::Ledger;
 use super::Player;
+use crate::bridge::osi::flat_distance;
 use crate::log_warning;
 use crate::logging::Logger;
 
@@ -114,7 +115,9 @@ impl Player {
         self.story.restore_given_up(&kept.given_up);
         self.travel.chasms = kept.chasms.clone();
         self.story.waypoints.places = kept.waypoints.clone();
-        self.travel.walls = kept.walls.clone();
+        // (Longer stretches were no moves through a wall: scenes and journeys, kept so by an earlier watch.)
+        let long = |w: &crate::map::barrier::Line| flat_distance(w[0], w[1]).hypot(w[0][1] - w[1][1]);
+        self.travel.walls = kept.walls.iter().filter(|w| long(w) <= crate::play::story::travel::LEAP_MOST).copied().collect();
         self.story.explore.seen = kept.explored.clone();
         self.story.explore.stood_by = kept.shrines.clone();
         self.story.explore.restore(&kept.failed, &kept.unreached);

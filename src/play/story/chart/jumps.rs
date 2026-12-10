@@ -5,12 +5,13 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use super::ladders::{CROSSINGS, DROPS};
 use super::{closed_door, Chart, LOG, NO_JUMP_AGE, SAME_MISS};
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::map::falls;
-use crate::map::grid::Grid;
-use crate::map::route::{Leg, Route, MAX_JUMP};
+use crate::map::grid::{place_of, Grid, STEP};
+use crate::map::route::{joined, Leg, Route, MAX_JUMP};
 use crate::play::story::{party, travel};
 use crate::play::Player;
 use crate::{log_debug, log_info};
@@ -33,6 +34,11 @@ pub(crate) fn floats(player: &Player, who: &str) -> Result<bool, BridgeError> {
 }
 /// A jump this far down is a long way: made one at a time, nobody linked to another.
 pub(super) const LONG_FALL: f64 = 3.5;
+/// The least a jump is asked to go across, in metres: the game refuses one of half a metre (up or down a ledge's lip),
+/// and each refusal kept jumps from the spot for hours.
+const SHORT_JUMP: f64 = 1.5;
+/// How far from both ends of its jump a jumper is taken to have been moved elsewhere (a journey by the map, a scene).
+const MOVED_ELSEWHERE: f64 = 12.0;
 /// How long one long jump is given before the next is made (the game's time): they follow close on one another, apart
 /// no longer than they must be.
 const FALL_PACE: Duration = Duration::from_secs(3);
@@ -51,6 +57,98 @@ const LEAST_JUMP_TIME: Duration = Duration::from_millis(2500);
 /// How long a jump is given to land, in the bot's time.
 fn jump_time(player: &Player) -> Duration {
     JUMP_TIME.div_f64(player.speed.max(1.0)).max(LEAST_JUMP_TIME)
+}
+
+/// How near a drop's landing somebody is for the drop to part them from others (see [`across_a_drop`]).
+const BY_A_DROP: f64 = 80.0;
+/// How near a landing spot another stands to take it (the game refuses a jump onto a companion).
+const TAKEN: f64 = 0.9;
+
+/// Whether a way over deep water parts `who` from `host`: one of the level's drops is by them and no walk joins them.
+/// Linked across it, a follower jumps after the leader from wherever it stands (one fell into the chasm so).
+pub(crate) fn across_a_drop(player: &mut Player, who: &str, host: &str) -> Result<bool, BridgeError> {
+    let level = player.travel.chart.fixtures.level.clone();
+    let ends: Vec<Pos> = DROPS.iter().chain(&CROSSINGS).filter(|d| d.0 == level).map(|d| d.2).collect();
+    if ends.is_empty() {
+        return Ok(false);
+    }
+    let (Some(a), Some(b)) = (player.bridge.position(who)?, player.bridge.position(host)?) else { return Ok(false) };
+    if !ends.iter().any(|end| flat_distance(*end, a) < BY_A_DROP || flat_distance(*end, b) < BY_A_DROP) {
+        return Ok(false);
+    }
+    Ok(super::ready(player, who)?.is_some_and(|map| !joined(&map.grid, a, b)))
+}
+
+/// Whether a walk alone joins `a` and `b` on the map of the level `who` is in.
+pub(crate) fn one_ground(player: &mut Player, who: &str, a: Pos, b: Pos) -> Result<bool, BridgeError> {
+    Ok(super::ready(player, who)?.is_some_and(|map| joined(&map.grid, a, b)))
+}
+
+/// The spot on the landing's floor nearest `landing` that nobody of `taken` stands on and `from` can reach with a jump
+/// of `reach` metres; `landing` itself where there is none.
+fn free_near(grid: &Grid, landing: Pos, taken: &[Pos], from: Pos, reach: f64) -> Pos {
+    let (east, north) = place_of(landing[0], landing[2]);
+    let free = (-3..=3)
+        .flat_map(|de| (-3..=3).map(move |dn| (de, dn)))
+        .filter_map(|(de, dn)| grid.floor_near(east + de, north + dn, landing[1] as f32, STEP))
+        .map(|node| grid.position(node))
+        .filter(|p| flat_distance(from, *p) <= reach && taken.iter().all(|t| (t[1] - p[1]).abs() > 2.0 || flat_distance(*t, *p) > TAKEN));
+    free.min_by(|a, b| super::apart(*a, landing).total_cmp(&super::apart(*b, landing))).unwrap_or(landing)
+}
+
+/// The spells that triple a jump (they leave [`LONG_JUMP`]): the githyanki's own first (once a rest, no slot spent).
+const JUMP_SPELLS: [&str; 2] = ["Target_Jump_Githyanki", "Target_Jump"];
+/// The status those spells leave, and how many times as far its bearer jumps.
+const LONG_JUMP: (&str, f64) = ("LONG_JUMP", 3.0);
+/// How near the one a jump spell is for its caster stands (it is cast by touch: from farther, the engine would walk the
+/// caster there, across the very gap).
+const TOUCH_NEAR: f64 = 6.0;
+/// How long a jump spell is given to take before it is cast again.
+const SPELL_TAKES: Duration = Duration::from_secs(8);
+/// How often a jump spell that did not take is cast on one before it is given up.
+const SPELL_TRIES: u8 = 3;
+
+/// Casts on `weak` a spell that triples its jump, by a member standing near it: whether one is cast or still awaited.
+fn boost(player: &mut Player, weak: &str) -> Result<bool, BridgeError> {
+    let tries = match &player.travel.boosted {
+        Some((of, at, tries)) if same(of, weak) && at.elapsed() < SPELL_TAKES => return Ok(*tries <= SPELL_TRIES),
+        Some((of, _, tries)) if same(of, weak) => *tries,
+        _ => 0,
+    };
+    if tries >= SPELL_TRIES {
+        return Ok(false);
+    }
+    for member in party(player)? {
+        if !same(&member, weak) && !player.bridge.distance(&member, weak)?.is_some_and(|d| d <= TOUCH_NEAR) {
+            continue;
+        }
+        for spell in JUMP_SPELLS {
+            if player.bridge.has_spell(&member, spell)? && player.bridge.hitpoints(&member)? != Some(0) {
+                log_info!(LOG, "{member} casts {spell} on {weak}, who cannot make the jump alone");
+                player.bridge.use_spell(&member, spell, weak)?;
+                player.travel.boosted = Some((weak.to_string(), Instant::now(), tries + 1));
+                player.travel.chart.leaps.remove(guid(weak));
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// The member beside `who` (other than it and the host, which crosses first) that cannot jump `gap` metres without a
+/// jump spell, if any: it is helped over before `who`, the caster perhaps, leaves its side.
+fn left_short(player: &mut Player, who: &str, gap: f64) -> Result<Option<String>, BridgeError> {
+    let host = player.story.host.clone().unwrap_or_default();
+    for member in party(player)? {
+        if same(&member, who) || same(&member, &host) || !player.bridge.distance(&member, who)?.is_some_and(|d| d <= TOUCH_NEAR) {
+            continue;
+        }
+        let reach = leap(player, &member)?;
+        if reach + LEAP_SLACK < gap && reach * LONG_JUMP.1 + LEAP_SLACK >= gap {
+            return Ok(Some(member));
+        }
+    }
+    Ok(None)
 }
 
 /// A jump of the host's under way.
@@ -102,6 +200,11 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
     }
     if !refused && jump.since.elapsed() < jump_time(player) {
         return true;
+    }
+    // (Moved elsewhere meanwhile, by the map or a scene: nothing against the spot.)
+    if super::apart(at, jump.landing) > MOVED_ELSEWHERE && super::apart(at, jump.from) > MOVED_ELSEWHERE {
+        player.travel.chart.jumping = None;
+        return false;
     }
     log_info!(LOG, "{name}: the jump to {:?} did not land: going another way", jump.landing);
     player.travel.chart.jumping = None;
@@ -184,7 +287,8 @@ pub(crate) fn leap(player: &mut Player, who: &str) -> Result<f64, BridgeError> {
         }
     }
     let strength = player.bridge.query("GetAbility", &[json!(who), json!("Strength"), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)).unwrap_or(10);
-    let reach = (JUMP_BASE + (strength - 10).div_euclid(2) as f64) * crate::play::pack::jump_share(player, who)?;
+    let times = if player.bridge.has_status(who, LONG_JUMP.0)? { LONG_JUMP.1 } else { 1.0 };
+    let reach = (JUMP_BASE + (strength - 10).div_euclid(2) as f64) * crate::play::pack::jump_share(player, who)? * times;
     let leap = if player.bridge.has_status(who, ASTRAL_GRAVITY)? { (reach * ASTRAL_TIMES).clamp(0.0, ASTRAL_JUMP) } else { reach.clamp(0.0, MAX_JUMP) };
     player.travel.chart.leaps.insert(key, (Instant::now(), leap));
     Ok(leap)
@@ -254,7 +358,22 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     // (A jump down reaches farther: asked only of one whom the fall does not hurt.)
     let down = from[1] - landing[1] > 1.0 && floats(player, who)?;
     let reach = if down { falls::reach_down(reach, from[1] - landing[1]) } else { reach };
-    let long = down && from[1] - landing[1] > LONG_FALL;
+    // (Over deep water and wide gaps too: one at a time, the others unlinked, which jump from wherever they stand.)
+    let level = player.travel.chart.fixtures.level.clone();
+    let over_water = DROPS.iter().any(|d| d.0 == level && flat_distance(d.2, landing) < LANDED)
+        || CROSSINGS.iter().any(|c| c.0 == level && [c.1, c.2].iter().any(|end| flat_distance(*end, landing) < LANDED) && flat_distance(from, landing) > SHORT_JUMP * 2.0);
+    if over_water && in_the_air(player) {
+        return Ok(None);
+    }
+    let host_leads = player.story.host.as_deref().is_some_and(|h| same(h, who));
+    if over_water && !host_leads {
+        if let Some(weak) = left_short(player, who, flat_distance(from, landing))? {
+            if boost(player, &weak)? {
+                return Ok(None);
+            }
+        }
+    }
+    let long = (down && from[1] - landing[1] > LONG_FALL) || over_water;
     let mut spot = landing;
     if long || !missed.is_empty() {
         let mut taken = missed.clone();
@@ -263,18 +382,33 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
                 taken.extend(player.bridge.position(&member)?);
             }
         }
-        spot = Some(falls::landing(grid, landing, &taken)).filter(|s| flat_distance(from, *s) <= reach + LEAP_SLACK).unwrap_or(landing);
+        // (Over deep water as near the take-off as it can be: the farther, the likelier it falls short.)
+        spot = if over_water {
+            free_near(grid, landing, &taken, from, reach)
+        } else {
+            Some(falls::landing(grid, landing, &taken)).filter(|s| flat_distance(from, *s) <= reach + LEAP_SLACK).unwrap_or(landing)
+        };
         if !missed.is_empty() {
             log_info!(LOG, "{who} did not jump to {landing:?}: to {spot:?} instead");
         }
     }
+    if flat_distance(from, spot) < SHORT_JUMP {
+        spot = farther(grid, from, spot);
+    }
     if flat_distance(from, spot) > reach + LEAP_SLACK {
+        if over_water && !host_leads {
+            if reach * LONG_JUMP.1 + LEAP_SLACK >= flat_distance(from, spot) && boost(player, who)? {
+                return Ok(None);
+            }
+            // (Nobody can help it over: it waits where it is, neither called nor gone back for.)
+            travel::leave_behind(player, who);
+        }
         log_info!(LOG, "{who} cannot jump to {spot:?} now (it jumps {reach:.1} m): no jump is ordered");
         return Ok(None);
     }
     if long {
         if let Some(host) = player.story.host.clone() {
-            travel::part(player, &host)?;
+            travel::scatter(player, &host)?;
         }
         player.travel.falling = Some(Instant::now());
     }
@@ -284,6 +418,19 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         player.travel.chart.ordered.insert(key, Ordered { from, spots: missed, at: Instant::now() });
     }
     Ok(ordered.then_some(spot))
+}
+
+/// The ground [`SHORT_JUMP`] from `from` in the direction of `to`, on the floor `to` is on: a jump so short the game
+/// refuses it is made to a spot farther along; `to` where the ground does not go on that far.
+fn farther(grid: &Grid, from: Pos, to: Pos) -> Pos {
+    let (east, north) = (to[0] - from[0], to[2] - from[2]);
+    let len = (east * east + north * north).sqrt();
+    if len < 0.05 {
+        return to;
+    }
+    let along = [from[0] + east / len * SHORT_JUMP, to[1], from[2] + north / len * SHORT_JUMP];
+    let (e, n) = place_of(along[0], along[2]);
+    grid.floor_near(e, n, to[1] as f32, STEP / 2.0).map_or(to, |node| grid.position(node))
 }
 
 impl Chart {
@@ -355,6 +502,15 @@ mod tests {
         let far = without_drops(Route { legs: well.clone(), short: 199.0 }, from, to);
         assert_eq!(far.legs, vec![Leg::Walk([5.0, 40.0, 0.0])], "no passage elsewhere for a way that ends far short");
         assert_eq!(without_drops(Route { legs: well.clone(), short: 20.0 }, from, to).legs, well, "but one that all but gets there takes it");
+    }
+
+    #[test]
+    fn a_jump_the_game_would_refuse_as_too_short_goes_farther_where_the_ground_goes_on() {
+        let grid = Grid::of((0..12).map(|i| (i, 0, 2.0)).collect());
+        let spot = farther(&grid, [0.25, 1.2, 0.25], [0.75, 2.0, 0.25]);
+        assert_eq!(spot, [1.75, 2.0, 0.25]);
+        let short = Grid::of(vec![(0, 0, 2.0), (1, 0, 2.0)]);
+        assert_eq!(farther(&short, [0.25, 1.2, 0.25], [0.75, 2.0, 0.25]), [0.75, 2.0, 0.25], "nowhere farther to go");
     }
 
     #[test]

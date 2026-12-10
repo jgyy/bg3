@@ -90,17 +90,6 @@ const GATHER_PATIENCE: Duration = Duration::from_secs(4 * 60);
 const NO_WAY_PATIENCE: Duration = Duration::from_secs(45);
 /// How long it goes on for, before it waits for the party again.
 const GATHER_HOLD: Duration = Duration::from_secs(3 * 60);
-/// How long a side matter is pursued before it is given up.
-pub(crate) const OPTIONAL_TIME: Duration = Duration::from_secs(5 * 60);
-/// How long a level is explored before the rest of it is left (the first act's lands hold some four hundred places of
-/// a guide; a pass that brings little ends of itself long before this).
-const EXPLORE_TIME: Duration = Duration::from_secs(3 * 3600);
-/// How long an objective may be pursued before it is given up.
-const GIVE_UP: Duration = Duration::from_secs(1800);
-/// How long a hunt is given its experience before the story goes on (a level of some thousands of experience is not
-/// to be had from the prey about: the story's own quests give it faster, and the hunt is taken up again when nothing
-/// else is left).
-const HUNT_TIME: Duration = Duration::from_secs(20 * 60);
 /// How often the party is seen to (rests, loot, stragglers) while the host walks.
 const SEE_TO_EVERY: Duration = Duration::from_secs(6);
 /// How far from a character the host may ask them to talk at most, where no walk leads nearer (a caged or perched
@@ -153,6 +142,7 @@ const RANGED_CANTRIPS: [&str; 4] = ["Projectile_FireBolt", "Projectile_RayOfFros
 /// for something the bot has not chosen (Gale asking for a magic item out of the packs).
 const ALWAYS_AVOID: &[&str] = &[
     "[attack]",
+    "no one's forcing you",
     "attack them",
     "prepare to attack",
     "attack him",
@@ -173,6 +163,8 @@ const ALWAYS_PREFER: &[&str] = &[
     "stand down, lae'zel",
     "stand down, shadowheart",
     "you don't have to do this",
+    // (A companion upset with the party: made up with, never shown the door.)
+    "sorry, i should have listened to you",
     // (The githyanki patrol at the bridge: talked past, without a fight the party would lose.)
     "'play along'",
     // (A companion to be recruited, asked: Halsin, Jaheira, Minthara, Minsc.)
@@ -264,6 +256,8 @@ pub struct Story {
     reach_asked: Option<(&'static str, String)>,
     /// when the wait for the party to be together was last told in the log
     last_gathering: Option<Instant>,
+    /// the gates already weighed for how far the party stands short of their level (told once)
+    pub(crate) short: std::collections::BTreeSet<&'static str>,
     /// since when the host has waited for the party to be together (None: it does not wait)
     gather_since: Option<Instant>,
     /// the objective whose order is under way, where the host stood, and since when (it standing there for long is an order
@@ -277,6 +271,10 @@ pub struct Story {
     pub(crate) rolls: u32,
     /// which measure of the screen the clicks on the dice are given in (the one that rolled them last)
     pub(crate) click_scale: usize,
+    /// when the way to camp was last asked for to fetch something out of its chest
+    camp_visit: Option<Instant>,
+    /// the check whose bonus was gone for, and how many steps went into it
+    pub(crate) boost: Option<(String, u8)>,
     /// when the host was last told to hide
     hid: Option<Instant>,
     /// how often the host was told to drink a potion of invisibility (a drink that does not take is not asked for
@@ -543,6 +541,12 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     if o.level == interlude::INTERLUDE {
         interlude::camp(player, &host)?;
     }
+    if let Some(step) = orders::from_the_camp(player, screen, &host, o)? {
+        return Ok(step);
+    }
+    if let Some(step) = orders::gather_at_camp(player, screen, &host, o)? {
+        return Ok(step);
+    }
     if player.state.in_camp(&host) && !matches!(o.done, Done::InParty(_)) {
         // In camp nothing of the walkthrough is pursued but a companion asked along again: the camp is another
         // place (what an objective tells by where the host stands does not hold there), and it is only seen to: its
@@ -630,13 +634,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         return order(player, &goer, o);
     }
     let since = player.story.current.map(|(_, t)| t.elapsed()).unwrap_or_default();
-    let patience = match o.goal {
-        Goal::Hunt => HUNT_TIME,
-        Goal::Explore => EXPLORE_TIME,
-        _ if o.optional => OPTIONAL_TIME,
-        _ => GIVE_UP,
-    };
-    if since > patience {
+    if since > orders::patience(o) {
         log_warning!(LOG, "giving up on {} after {} minutes", o.name, since.as_secs() / 60);
         player.story.give_up(o.name);
         return Ok(Step::Acted(format!("gave up on {}", o.name)));
@@ -704,7 +702,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // (A long walk is begun from the waypoint nearest its end, a hunt's to its prey too, one kept to no part of the
     // level, and a side matter no walk comes near is left.)
     if !o.alone && !o.stays && o.unseen.is_empty() && o.level != interlude::INTERLUDE && !player.state.in_combat() {
-        let bound = target(&o.goal).map(str::to_string).or_else(|| player.story.hunt.prey().filter(|_| o.goal == Goal::Hunt && o.ground == Ground::Anywhere).map(str::to_string));
+        let bound = orders::bound_of(player, &host, o)?;
         if let Some(bound) = bound.filter(|bound| player.story.reach_asked.as_ref().is_none_or(|(name, asked)| *name != o.name || asked != bound)) {
             player.story.reach_asked = Some((o.name, bound.clone()));
             match waypoint::reach(player, &host, &bound, o.optional)? {

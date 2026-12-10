@@ -465,34 +465,50 @@ impl Player {
         Ok(Some(Step::Acted("a debuff that lasts for good is taken back".into())))
     }
 
-    /// Nobody who may join the party or its camp is let die: one found dead who was seen alive is had back by loading the
-    /// last save, one further back each time they are dead in it too, and let be after [`BACK_TRIES`] (the player wants
-    /// everyone in the camp: a lever once flung the gnome off the windmill, and Wyll and Minthara were lost unnoticed).
+    /// Nobody who may join the party or its camp is let die, nor an origin companion walk out of the company: one found
+    /// dead (or gone) who was seen alive (and of it) is had back by loading the last save, one further back each time
+    /// they are lost in it too, and let be after [`BACK_TRIES`] (the player wants everyone in the camp: a lever once flung
+    /// the gnome off the windmill, Wyll and Minthara were lost unnoticed, and Astarion left over a broken bargain).
     pub(super) fn never_lose_a_follower(&mut self) -> Result<Option<Step>, BridgeError> {
         if self.reload || self.kept.looked.is_some_and(|t| t.elapsed() < super::LASTING_EVERY) {
             return Ok(None);
         }
         self.kept.looked = Some(Instant::now());
         let Some((dead, living)) = company::dead_and_living(self)? else { return Ok(None) };
+        let Some(team) = company::of_the_team(self)? else { return Ok(None) };
         if let Some((name, loads)) = self.kept.lost.take() {
-            if dead.contains(&name) {
+            if dead.contains(&name) || (self.kept.departed == Some(name) && !team.contains(name)) {
                 if loads < BACK_TRIES {
                     return Ok(Some(self.load_for(name, loads + 1)));
                 }
-                log_warning!(LOG, "{name} is dead in {BACK_TRIES} saves and more: let be");
+                log_warning!(LOG, "{name} is lost in {BACK_TRIES} saves and more: let be");
                 self.kept.let_be.insert(name);
             }
         }
+        self.kept.departed = None;
         if let Some(name) = dead.iter().copied().find(|name| self.kept.alive.contains(name) && !self.kept.let_be.contains(name)) {
             return Ok(Some(self.load_for(name, 0)));
         }
+        if let Some(name) = company::departed(&self.kept, &team, self.parting()) {
+            self.kept.departed = Some(name);
+            return Ok(Some(self.load_for(name, 0)));
+        }
         self.kept.alive = living;
+        self.kept.team = team;
         Ok(None)
+    }
+
+    /// Who the objective under way asks to journey on without the party, if it asks anyone.
+    pub(super) fn parting(&self) -> Option<&'static str> {
+        match self.story.current().map(|o| o.done) {
+            Some(walkthrough::Done::Apart(who)) => Some(who),
+            _ => None,
+        }
     }
 
     /// Loads the save `back` before the newest to have `name` back.
     fn load_for(&mut self, name: &'static str, back: i64) -> Step {
-        log_warning!(LOG, "{name} has died: loading a save to have them back ({back} skipped)");
+        log_warning!(LOG, "{name} is lost: loading a save to have them back ({back} skipped)");
         self.kept.lost = Some((name, back));
         self.bad_saves = back;
         self.reload = true;

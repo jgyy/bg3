@@ -9,7 +9,7 @@ use crate::bridge::BridgeError;
 use crate::logging::Logger;
 use crate::play::story::{host, NULL_GUID};
 use crate::play::Player;
-use crate::{log_debug, log_info};
+use crate::{log_debug, log_info, log_warning};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.story");
@@ -51,7 +51,7 @@ fn flag_set(player: &mut Player, host: &str, flag: &str) -> Result<bool, BridgeE
 fn asks(player: &Player, host: &str, done: &Done, out: &mut Vec<(&'static str, Vec<Value>)>) {
     let about = |query: &'static str, obj: &str| (query, vec![json!(obj), Value::Null]);
     match *done {
-        Done::Either(a, b) => {
+        Done::Either(a, b) | Done::Both(a, b) => {
             asks(player, host, a, out);
             asks(player, host, b, out);
         }
@@ -88,6 +88,15 @@ fn foresee(player: &Player, host: &str, level: &str) -> Result<(), BridgeError> 
     player.bridge.ask_ahead(&all)
 }
 
+/// The party level a gate asks for, if it asks for one.
+fn asked_level(need: &Done) -> Option<i64> {
+    match *need {
+        Done::PartyLevel(level) => Some(level),
+        Done::Either(a, b) | Done::Both(a, b) => asked_level(a).or_else(|| asked_level(b)),
+        _ => None,
+    }
+}
+
 /// Whether a done-test holds.
 fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bool, BridgeError> {
     Ok(match *done {
@@ -98,6 +107,7 @@ fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bo
         Done::Destroyed(obj) => player.bridge.is("IsDestroyed", obj)?,
         Done::Dead(who) => player.bridge.is("IsDead", who)?,
         Done::Either(a, b) => holds(player, host, level, a)? || holds(player, host, level, b)?,
+        Done::Both(a, b) => holds(player, host, level, a)? && holds(player, host, level, b)?,
         Done::Flag(flag) => flag_set(player, host, flag)?,
         Done::Level(n) => player.bridge.level(host)?.is_some_and(|l| l >= n),
         Done::PartyLevel(n) => party_at_least(player, n)?,
@@ -162,6 +172,12 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
     let Some(host) = host(player)? else { return Ok(None) };
     let Some(level) = level(player, &host)? else { return Ok(None) };
     foresee(player, &host, &level)?;
+    // (What holds the party where it is comes before all else, given up or not.)
+    for o in MAIN_LINE.iter().filter(|o| o.level == level && o.held) {
+        if !done(player, &host, &level, o)? {
+            return Ok(Some((o, host)));
+        }
+    }
     for (i, o) in MAIN_LINE.iter().enumerate().filter(|(_, o)| o.level == level) {
         // (Past a passage: the party came farther along, this run or, as a later one given up shows, an earlier one. Not
         // remembered across a restart, the exit of the goblins' temple marched the party out of it while its exploring of
@@ -173,6 +189,11 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
                 if !holds(player, &host, &level, need)? {
                     log_debug!(LOG, "{}: not before what it needs holds: the line stops here", o.name);
                     break;
+                }
+            }
+            if let Some(level_asked) = o.needs.and_then(asked_level) {
+                if player.story.short.insert(o.name) && !party_at_least(player, level_asked)? {
+                    log_warning!(LOG, "{}: the party is below level {level_asked}, and no experience is left to be had here: going on short", o.name);
                 }
             }
             // (The journey back to the first act's lands is made: what is left of them is not walked again on the way

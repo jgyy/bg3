@@ -86,6 +86,22 @@ pub(super) const LEAPS: [(&str, Pos, Pos); 1] = [
     ("SCL_Main_A", [869.25, -52.65, -36.25], [869.25, -49.3, -32.25]),
 ];
 
+/// The jumps down over deep water, which the router will not plan of itself (one who comes up short drowns), each well
+/// within a jump: the level, the take-off and the landing. Only one who goes with nobody linked to it takes them (those
+/// who follow jump from wherever they stand). Nothing leads back up.
+pub(super) const DROPS: [(&str, Pos, Pos); 1] = [
+    // (The way into the orthon Yurgir's lair in the Gauntlet of Shar: from the south walkway, 2.1 m across a flooded
+    // chasm and 2.6 m down. The party leaves it by the map.)
+    ("SCL_Main_A", [-688.75, 1.31, -785.75], [-687.25, -1.34, -787.25]),
+];
+
+/// The gaps the party crosses one at a time, either way, too wide for some of it without the jump spell: the level and
+/// the two sides (see `jumps::jump`).
+pub(super) const CROSSINGS: [(&str, Pos, Pos); 1] = [
+    // (The broken road north of the Blighted Village, to the Risen Road and its inn: 4.5 m.)
+    ("WLD_Main_A", [-9.25, 33.53, 492.75], [-9.25, 33.52, 497.25]),
+];
+
 /// The gates and doors whose ground the level's grid leaves out (they stand on it, shut, in the game's files): the
 /// level, the gate, and the two spots either side of it between which a character walks while it stands open.
 pub(super) const GATES: [(&str, &str, Pos, Pos); 3] = [

@@ -97,12 +97,8 @@ fn shrines(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -
     if player.story.explore.shrines.as_ref().is_none_or(|(of, _)| of != level) {
         let Some(map) = player.travel.chart.maps.of(level) else { return Ok(None) };
         let ids: Vec<String> = map.objects.iter().filter(|o| o.name.to_lowercase().contains("waypoint")).map(|o| o.id()).collect();
-        let mut found = Vec::new();
-        for id in ids {
-            if let Some(at) = player.bridge.position(&id)? {
-                found.push((id, at));
-            }
-        }
+        let at = player.bridge.positions(&ids.iter().map(String::as_str).collect::<Vec<_>>())?;
+        let found: Vec<_> = ids.into_iter().zip(at).filter_map(|(id, at)| at.map(|at| (id, at))).collect();
         log_info!(LOG, "{name}: {} waypoints on {level}", found.len());
         player.story.explore.shrines = Some((level.to_string(), found));
     }

@@ -44,6 +44,12 @@ pub enum Command {
     Launch(RunArgs),
     /// Stop playing: the bot (its service, or one in a terminal) and the game
     Stop,
+    /// Have the bot load a save: the newest, or the one so many before it (autosaves counted)
+    Load {
+        /// how many saves before the newest
+        #[arg(default_value_t = 0)]
+        back: u32,
+    },
     /// What the running game shows: the bridge, the level, the party, the quests
     Status,
     /// Print the game's UI tree
@@ -353,6 +359,16 @@ pub fn main(args: Vec<String>) -> i32 {
             }
         }
         Command::Stop => stop(&state_dir),
+        Command::Load { back } => match supervisor::ask_load(&state_dir, back) {
+            Ok(()) => {
+                println!("the bot is asked to load the save {back} before the newest");
+                0
+            }
+            Err(e) => {
+                eprintln!("could not ask for a load in {}: {e}", state_dir.display());
+                1
+            }
+        },
         Command::Status => status(&bridge),
         Command::Ui { json } => match bridge.ui() {
             Ok(views) => {
@@ -519,6 +535,8 @@ mod tests {
         assert!(Cli::try_parse_from(["bg3bot", "launch", "--detach"]).is_err(), "only playing is done in the background");
         let c = Cli::try_parse_from(["bg3bot", "service", "restart"]).unwrap();
         assert!(matches!(c.command, Some(Command::Service(ServiceAction::Restart))));
+        let c = Cli::try_parse_from(["bg3bot", "load", "1"]).unwrap();
+        assert!(matches!(c.command, Some(Command::Load { back: 1 })));
         let c = Cli::try_parse_from(["bg3bot", "osi", "query", "GetPosition", "S_x", "_", "_", "_"]).unwrap();
         assert!(matches!(c.command, Some(Command::Osi { .. })));
     }

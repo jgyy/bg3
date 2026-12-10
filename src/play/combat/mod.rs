@@ -718,7 +718,8 @@ fn join_fight(player: &mut Player) -> Result<bool, BridgeError> {
                 continue;
             }
         }
-        if player.bridge.distance(&m, &ally)?.is_some_and(|d| d > 6.0) {
+        // (One stranded a land away walks to no fight: camp brings them back after it.)
+        if player.bridge.distance(&m, &ally)?.is_some_and(|d| d > 6.0 && d < 100.0) {
             log_info!(LOG, "{m} joins the fight by {ally}");
             story::travel::join(player, &m, &ally)?;
             sent = true;

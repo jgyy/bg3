@@ -16,6 +16,13 @@ use super::LOG;
 const DIAG_SHORT: f64 = 30.0;
 /// How often a diagnosis (or a note on a way taken anyway) is logged at most.
 const DIAG_EVERY: Duration = Duration::from_secs(20);
+/// How near a spot the unconstrained way passes for the spot to be told as one that cuts the way, in metres.
+const CUTS: f64 = 1.5;
+
+/// Whether two spots are within `reach` of each other on the ground, on about the same floor.
+fn near(a: Pos, b: Pos, reach: f64) -> bool {
+    (a[0] - b[0]).hypot(a[2] - b[2]) <= reach && (a[1] - b[1]).abs() <= 2.0
+}
 
 /// The walked way from `from` to `to`, as planned (`walked`): where it ends well short or not at all, a drop beyond the
 /// followers' spare is taken at their whole reach when the way then reaches its target (the spare is a margin; where no
@@ -68,6 +75,22 @@ fn diagnose(grid: &Grid, from: Pos, to: Pos, usable: &[Link], avoid: Avoid, reac
             })
             .collect();
         log_info!(LOG, "diagnosis: the way with no constraints jumps at {jumps:?} (the jump limit {:?})", avoid.drop_leap);
+        let across: Vec<Pos> = way
+            .legs
+            .iter()
+            .map(|leg| match leg {
+                Leg::Walk(p) | Leg::Use(_, p) | Leg::Jump(p) => *p,
+            })
+            .collect();
+        let mut cut: Vec<Pos> = Vec::new();
+        for spot in avoid.shut {
+            if across.iter().any(|p| near(*p, *spot, CUTS)) && !cut.iter().any(|c| near(*c, *spot, 2.0 * CUTS)) {
+                cut.push(*spot);
+            }
+        }
+        if !cut.is_empty() {
+            log_info!(LOG, "diagnosis: kept-off spots on that way: {:?}", &cut[..cut.len().min(6)]);
+        }
     }
     log_info!(
         LOG,

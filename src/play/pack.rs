@@ -107,9 +107,10 @@ impl Thing {
         self.weight * self.amount.max(1) as f64
     }
 
-    /// Whether it is never sent to the camp: worn, the story's, or one of [`NEVER`].
+    /// Whether it is never sent to the camp: worn, the story's, one the walkthrough takes or looks for (the Spear of
+    /// Night, a weapon nobody wore, was sent off and the pool waited on it), or one of [`NEVER`].
     fn kept(&self) -> bool {
-        self.worn || self.story || NEVER.iter().any(|w| self.item.contains(w))
+        self.worn || self.story || story::walkthrough::needed(&self.item) || NEVER.iter().any(|w| self.item.contains(w))
     }
 
     /// Whether it is sent off as soon as its holder is laden: arms and armour nobody wears, junk, and whatever
@@ -126,7 +127,6 @@ impl Thing {
             && !self.used_up
             && self.supply == 0
             && !NEVER_SELL.iter().chain(&WANTED_LATER).any(|w| self.item.contains(w))
-            && !story::walkthrough::needed(&self.item)
             && (self.junk || self.wearable || self.item.contains("LOOT_"))
     }
 

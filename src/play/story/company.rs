@@ -46,11 +46,43 @@ pub(crate) const COMPANY: [(&str, &str); 16] = [
 /// The companions who may join the party besides those of the company above.
 const COMPANIONS: [(&str, &str); 3] = [("Astarion", walkthrough::ASTARION), ("Wyll", walkthrough::WYLL), ("Karlach", walkthrough::KARLACH)];
 
+/// The origin companions, each with the story flag set while it is of the party's company: in the party, waiting in its
+/// camp, or journeying on separately.
+const TEAM: [(&str, &str); 6] = [
+    ("Shadowheart", "GLO_Origin_PartOfTheTeam_Shadowheart_7f9ac9e8-1e8d-4bf8-8716-68215f0f066e"),
+    ("Lae'zel", "GLO_Origin_PartOfTheTeam_Laezel_57d93a1d-4400-4307-845f-25d9a250d332"),
+    ("Gale", "GLO_Origin_PartOfTheTeam_Gale_4f1acb3b-17e8-4036-a43c-fc6ee2828061"),
+    ("Astarion", "GLO_Origin_PartOfTheTeam_Astarion_24ae9cee-0516-47c6-8291-cb143256264d"),
+    ("Wyll", "GLO_Origin_PartOfTheTeam_Wyll_24e24ca7-3446-440b-b645-19404845e108"),
+    ("Karlach", "GLO_Origin_PartOfTheTeam_Karlach_b1e6f12a-600a-4e2e-9871-b08a9fe3a617"),
+];
+
+/// Which of the origin companions are of the company now (None where the game does not answer for all of them).
+pub(crate) fn of_the_team(player: &Player) -> Result<Option<BTreeSet<&'static str>>, BridgeError> {
+    let asks: Vec<Value> = TEAM.iter().map(|(_, flag)| serde_json::json!({ "query": "GetFlag", "args": [flag, super::NULL_GUID, null] })).collect();
+    let answers = player.bridge.batch(&asks)?;
+    if answers.len() != asks.len() || answers.iter().any(|a| a.get("ok").and_then(Value::as_bool) != Some(true)) {
+        return Ok(None);
+    }
+    Ok(Some(TEAM.iter().zip(&answers).filter(|(_, a)| a.pointer("/args/2").and_then(Value::as_i64) == Some(1)).map(|((name, _), _)| *name).collect()))
+}
+
+/// Who of the company at the last look has left it since, neither let be nor sent on its own way (`parting`: the
+/// objective under way asks it to).
+pub(crate) fn departed(kept: &Kept, team: &BTreeSet<&'static str>, parting: Option<&str>) -> Option<&'static str> {
+    let parting_name = parting.and_then(|who| COMPANIONS.iter().chain(&COMPANY).map(|&(name, id)| (name, id)).chain([("Gale", walkthrough::GALE)]).find(|(_, id)| *id == who).map(|(name, _)| name));
+    kept.team.iter().copied().find(|name| !team.contains(name) && !kept.let_be.contains(name) && parting_name != Some(*name))
+}
+
 /// Who of those who may join has been seen alive, and who is being had back (see `Player::never_lose_a_follower`).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Kept {
     /// those seen alive at the last look
     pub(crate) alive: BTreeSet<&'static str>,
+    /// the origin companions of the company at the last look (forgotten when a save is loaded)
+    pub(crate) team: BTreeSet<&'static str>,
+    /// one that left the company, being had back
+    pub(crate) departed: Option<&'static str>,
     /// one found dead, and how many saves have been loaded to have them back
     pub(crate) lost: Option<(&'static str, i64)>,
     /// those no save loaded brought back: let be
@@ -165,6 +197,15 @@ mod tests {
         assert_eq!(whereabouts(false, false, Some(5.0)), Whereabouts::Away, "off the stage, whatever the distance");
         assert_eq!(whereabouts(true, true, Some(5.0)), Whereabouts::Fallen);
         assert_eq!(whereabouts(false, true, None), Whereabouts::Away, "nowhere to measure from");
+    }
+
+    #[test]
+    fn one_who_leaves_the_company_is_noticed_unless_sent_on_its_way() {
+        let kept = Kept { team: ["Astarion", "Gale"].into(), ..Kept::default() };
+        let now: BTreeSet<&'static str> = ["Gale"].into();
+        assert_eq!(departed(&kept, &now, None), Some("Astarion"));
+        assert_eq!(departed(&kept, &["Astarion"].into(), Some(walkthrough::GALE)), None, "Gale is asked to journey on");
+        assert_eq!(departed(&Kept { let_be: ["Astarion"].into(), ..kept }, &now, None), None, "given up on");
     }
 
     #[test]

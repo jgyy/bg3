@@ -320,13 +320,10 @@ fn found(player: &mut Player, host: &str, level: &str) -> Result<Vec<(String, Po
         }
         let answers = player.bridge.batch(&asks)?;
         let int = |i: usize, k: usize, at: &str| answers.get(3 * i + k).and_then(|a| a.pointer(at)).and_then(Value::as_i64);
-        for (i, c) in chunk.iter().enumerate() {
-            if int(i, 0, "/args/1") == Some(1) && int(i, 1, "/args/1") != Some(1) && int(i, 2, "/args/2") != Some(1) {
-                if let Some(at) = player.bridge.position(c)? {
-                    out.push((c.clone(), at));
-                }
-            }
-        }
+        let trading: Vec<&String> =
+            chunk.iter().enumerate().filter(|&(i, _)| int(i, 0, "/args/1") == Some(1) && int(i, 1, "/args/1") != Some(1) && int(i, 2, "/args/2") != Some(1)).map(|(_, c)| c).collect();
+        let at = player.bridge.positions(&trading.iter().map(|c| c.as_str()).collect::<Vec<_>>())?;
+        out.extend(trading.into_iter().zip(at).filter_map(|(c, at)| at.map(|at| (c.clone(), at))));
     }
     log_info!(LOG, "{level}: {} traders about", out.len());
     player.trade.known = Some(Known { level: level.to_string(), traders: out.clone(), at: Instant::now() });

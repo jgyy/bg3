@@ -57,11 +57,13 @@ pub enum Done {
     Dead(&'static str),
     /// either is done
     Either(&'static Done, &'static Done),
+    /// both are done
+    Both(&'static Done, &'static Done),
     /// a global story flag is set
     Flag(&'static str),
     /// the host is at least this level
     Level(i64),
-    /// every member of the party is at least this level (what an act is not left without: see [`ACT_LEVELS`])
+    /// every member of the party is at least this level (what a stage of the story is not entered without)
     PartyLevel(i64),
     /// the named objective was given up (nothing more to gain from it)
     GivenUp(&'static str),
@@ -100,11 +102,19 @@ pub enum Ground {
     Below(f64),
 }
 
-/// The level the whole party has reached before each act is left, by the player's XP table for each stage (the XP a level
-/// takes: 6,500 for the 5th, 34,000 for the 8th, 64,000 for the 10th): the first act's lands (Goblin Camp, late Act 1), the
-/// second act's end (Moonrise Towers, Ketheric Thorm), and Lower City before the brain, which nothing leads back from (an
-/// act whose hunt finds nothing more to hunt is left as the party is).
-pub(crate) const ACT_LEVELS: [i64; 3] = [5, 8, 10];
+/// A hunt that grows the party to `$level` before the stage ahead (the stages are listed in the tests below).
+macro_rules! grow {
+    ($name:literal, $map:literal, $level:expr) => {
+        plain($name, $map, Goal::Hunt, Done::PartyLevel($level))
+    };
+}
+
+/// What a stage waits on: the party at `$level`, or no experience left to be had (its hunt `$grow` given up).
+macro_rules! grown {
+    ($grow:literal, $level:expr) => {
+        Done::Either(&Done::PartyLevel($level), &Done::GivenUp($grow))
+    };
+}
 
 /// One objective.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -165,7 +175,7 @@ pub struct Objective {
     /// whether a check of the host's lies ahead (a talk that turns on one roll): the cleric's guidance is kept on
     /// it while it walks there
     pub guided: bool,
-    /// whether it is a side matter: left sooner when nothing comes of it (see `story::OPTIONAL_TIME`), rather
+    /// whether it is a side matter: left sooner when nothing comes of it (see `story::orders::patience`), rather
     /// than the story waiting half an hour for it
     pub optional: bool,
     /// whether the map is never taken while it is pursued (what it is after is lost once the party leaves: a
@@ -180,6 +190,9 @@ pub struct Objective {
     /// where a hunt seeks its prey (a hunt kept to one part of a level goes nowhere by the map: a journey to prey
     /// elsewhere would undo what brought the party here, and the objective before it would bring it back)
     pub ground: Ground,
+    /// whether nothing after it can be taken up until it is done (it leads out of a place that only it is the way out of):
+    /// it is not skipped though given up
+    pub held: bool,
 }
 
 /// An objective with nothing wished for in dialogs or fights.
@@ -212,6 +225,7 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
         once: false,
         passage: false,
         ground: Ground::Anywhere,
+        held: false,
     }
 }
 
@@ -286,7 +300,7 @@ pub(crate) fn needed(item: &str) -> bool {
     fn looked_for(done: &Done, item: &str) -> bool {
         match done {
             Done::Held(i) | Done::Lacks(i) => same(i, item),
-            Done::Either(a, b) => looked_for(a, item) || looked_for(b, item),
+            Done::Either(a, b) | Done::Both(a, b) => looked_for(a, item) || looked_for(b, item),
             _ => false,
         }
     }
@@ -304,20 +318,44 @@ pub(crate) fn needed(item: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// The level the whole party has reached at each stage of the story (the user's table, by the game's own experience table: 300,
+    /// 900, 2,700, 6,500, 14,000, 23,000, 34,000, 48,000, 64,000, 85,000 and 100,000 XP for levels 2 to 12), with the objective
+    /// that begins the stage: a hunt grows the party before it, and it is not taken up until the level is had, or no experience
+    /// is left to be had where the party stands (a gate no foe can open would hold the playthrough for good).
+    const STAGES: [(i64, &str); 13] = [
+        (2, "recruit Wyll"),                                    // arrival at the Emerald Grove
+        (3, "strike down the false paladins at the tollhouse"), // the Risen Road, the wetlands, the owlbear's cave
+        (4, "enter the goblins' temple"),                       // the Underdark, the goblin camp
+        (5, "take the road to the Mountain Pass"),              // late first act: the githyanki patrol, the hag's swamp
+        (6, "go down to the Shadow-Cursed Lands"),              // the end of the first act
+        (7, "go back down to the Nightsong's door"),            // the middle of the second act: the Shadowfell
+        (7, "step into the pool to the Shadowfell"),
+        (8, "storm Moonrise Towers up to the door of its roof"), // Moonrise Towers and Ketheric Thorm
+        (9, "take the road to Baldur's Gate"),                   // the start of the third act
+        (10, "go on into the Lower City"),                       // the middle of the third act
+        (11, "get past the death knight"),                       // late third act
+        (12, "go to Orin in her temple"),                        // the last stretch
+        (12, "take the boat to the Morphic Pool"),
+    ];
+
+    /// The level a gate asks for, and the hunt it may be left by.
+    fn asked(done: &Done) -> Option<(i64, &'static str)> {
+        match *done {
+            Done::Either(&Done::PartyLevel(level), &Done::GivenUp(left)) => Some((level, left)),
+            Done::Both(a, b) => asked(a).or_else(|| asked(b)),
+            _ => None,
+        }
+    }
+
     #[test]
-    fn no_act_is_left_below_its_level() {
-        for (name, level) in [
-            ("take the road to the Mountain Pass", ACT_LEVELS[0]),
-            ("go down to the Shadow-Cursed Lands", ACT_LEVELS[0]),
-            ("take the road to Baldur's Gate", ACT_LEVELS[1]),
-            ("take the boat to the Morphic Pool", ACT_LEVELS[2]),
-        ] {
-            let at = MAIN_LINE.iter().position(|o| o.name == name).unwrap();
-            let grow = &MAIN_LINE[at - 1];
-            // (Or the hunt left with nothing more to hunt: a gate no foe is left to open would hold the party for good.)
-            let Some(&Done::Either(&Done::PartyLevel(needed), &Done::GivenUp(left))) = MAIN_LINE[at].needs else { panic!("{name}: gated by the level") };
-            assert_eq!((needed, left), (level, grow.name), "{name}");
-            assert!(grow.goal == Goal::Hunt && grow.done == Done::PartyLevel(level) && grow.level == MAIN_LINE[at].level, "{name}: a hunt grows to it first");
+    fn each_stage_is_entered_at_its_level() {
+        for (level, name) in STAGES {
+            let at = MAIN_LINE.iter().position(|o| o.name == name).unwrap_or_else(|| panic!("{name}: in the line"));
+            let stage = &MAIN_LINE[at];
+            let (needed, left) = stage.needs.and_then(asked).unwrap_or_else(|| panic!("{name}: gated by the level"));
+            assert_eq!(needed, level, "{name}");
+            let hunt = MAIN_LINE[..at].iter().find(|o| o.name == left).unwrap_or_else(|| panic!("{name}: its hunt comes before it"));
+            assert!(hunt.goal == Goal::Hunt && hunt.done == Done::PartyLevel(level) && hunt.level == stage.level, "{name}: a hunt grows to it first");
         }
     }
 

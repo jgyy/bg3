@@ -424,6 +424,9 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     }
     player.story.last_skip = Some(Instant::now());
     let check = w.texts().into_iter().take(3).collect::<Vec<_>>().join(" / ");
+    if let Some(step) = bonus(player, w, &check)? {
+        return Ok(Some(step));
+    }
     // Dice that do not roll for the clicking are another's to roll: the game shows a check to whoever of the party
     // is selected, and only the one who speaks rolls it. The host is selected again (it is the one the bot talks
     // with), as a player clicks its portrait.
@@ -455,6 +458,51 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     // times over, with the party standing before the dice.)
     player.bridge.input(&json!([{ "move": [x - 8, y - 8] }, { "wait": HOVER }, { "move": [x, y] }, { "wait": HOVER }, { "click": [x, y] }]))?;
     Ok(Some(Step::Acted("rolled the dice".into())))
+}
+
+/// A bonus offered on a roll that costs the party nothing: the cleric's guidance.
+const FREE_BONUS: &str = "Guidance";
+/// The most steps that go into adding a bonus to one roll (the list opened, the bonus clicked, the list closed).
+const BONUS_STEPS: u8 = 4;
+
+/// Adds [`FREE_BONUS`] to the roll where the screen offers it, as a player does before rolling: the "Add Bonus" list is
+/// opened, the bonus clicked by the mouse (its list's own selection adds nothing) and the list closed. The step, or
+/// None once there is nothing more to add.
+fn bonus(player: &mut Player, w: &Node, check: &str) -> Result<Option<Step>, BridgeError> {
+    let steps = match &player.story.boost {
+        Some((of, steps)) if of == check => *steps,
+        _ => 0,
+    };
+    let has = |node: &Node| node.walk().iter().any(|n| n.text.as_deref() == Some(FREE_BONUS));
+    let added = w.named("selectedboostmodlist").is_some_and(has);
+    let close = w.walk().into_iter().find(|n| n.name == "CloseBoostListButton");
+    let (step, click) = if let Some(close) = close {
+        let offered = w.all_named("boostmodlist").into_iter().find(|l| has(l)).and_then(|l| l.centre());
+        match offered.filter(|_| !added && steps < BONUS_STEPS - 1) {
+            Some(at) => ("added a bonus to the roll", Err(at)),
+            None => ("closed the bonus list", Ok(close.id)),
+        }
+    } else if !added && steps == 0 {
+        match w.walk().into_iter().find(|n| n.name == "AddBonusButton" && n.is_button() && n.enabled != Some(false)) {
+            Some(add) => ("opened the roll's bonuses", Ok(add.id)),
+            None => return Ok(None),
+        }
+    } else {
+        return Ok(None);
+    };
+    player.story.boost = Some((check.to_string(), steps.saturating_add(1).min(BONUS_STEPS)));
+    match click {
+        Ok(id) => {
+            player.bridge.ui_act(&json!({ "click": { "id": id } }))?;
+        }
+        Err([x, y]) => {
+            let scale = CLICK_SCALES[player.story.click_scale % CLICK_SCALES.len()];
+            let (x, y) = ((x * scale).round() as i64, (y * scale).round() as i64);
+            log_info!(LOG, "{check}: {FREE_BONUS} is added to the roll");
+            player.bridge.input(&json!([{ "move": [x - 8, y - 8] }, { "wait": HOVER }, { "move": [x, y] }, { "wait": HOVER }, { "click": [x, y] }]))?;
+        }
+    }
+    Ok(Some(Step::Acted(step.into())))
 }
 
 /// How soon after a conversation was left, left again, it counts as turning the party back.

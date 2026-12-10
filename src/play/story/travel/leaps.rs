@@ -9,7 +9,10 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use super::super::chart;
-use crate::bridge::osi::{flat_distance, Pos};
+use super::{Recall, LEFT_BEHIND};
+use serde_json::json;
+
+use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_warning;
 use crate::logging::Logger;
@@ -22,12 +25,35 @@ static LOG: Logger = Logger::new("bg3bot.travel");
 const EVERY: Duration = Duration::from_millis(500);
 /// The least a move is, in metres, to be judged.
 const LEAST: f64 = 8.0;
-/// The most a move is, in metres, to be a walk by the party's own order (past it, a journey by the map, a camp or a scene).
-const MOST: f64 = 150.0;
+/// The most a move is, in metres, to be a walk by the party's own order, whose hops are 20 m at most (past it, a journey
+/// by the map, a camp or a scene: kept as walls, such moves cut lines of a hundred metres and more off the map).
+pub(crate) const MOST: f64 = 40.0;
+/// The longest time between two looks over which a move is still judged (over a longer one the party was loading, in a
+/// scene or on its way by the map).
+const LOOK_GAP: f64 = 3.0;
 /// How fast a character may run, in metres a second at the game's normal clock (sprinting).
 const RUN: f64 = 6.5;
 /// How far from the line a move went along a door counts as standing about it, in metres.
 const ABOUT: f64 = 4.0;
+
+/// Unlinks every member of the party from every other, as before a long way down or over deep water: a linked member
+/// follows the leader's jump from wherever it stands, and one chained to another linked again comes along with it.
+pub(crate) fn scatter(player: &mut Player, host: &str) -> Result<(), BridgeError> {
+    for member in crate::play::story::party(player)? {
+        if !same(&member, host) {
+            player.bridge.call("DetachFromPartyGroup", &[json!(member)])?;
+        }
+    }
+    Ok(())
+}
+
+/// Leaves `who` where it stands for a while, neither called back nor gone back for: one that cannot make a jump the
+/// others made (calling it across, the engine would move it at once).
+pub(crate) fn leave_behind(player: &mut Player, who: &str) {
+    let now = Instant::now();
+    let recall = Recall { called: now, since: now, walked: ([0.0; 3], now, 0.0), left: Some(now + LEFT_BEHIND * 5), fetched: None };
+    player.travel.recalls.insert(who.to_string(), recall);
+}
 
 /// What the watch remembers: where each member was last seen, and when.
 #[derive(Debug, Clone, Default)]
@@ -60,7 +86,7 @@ pub(crate) fn watch(player: &mut Player) -> Result<(), BridgeError> {
         let jump = (flat_distance(at, from).powi(2) + (at[1] - from[1]).powi(2)).sqrt();
         let clock_changed = player.speed_changed.is_some_and(|t| t > when);
         // (Nor a move through a door that leads elsewhere: a player's character is brought so too.)
-        if quiet || clock_changed || !too_much_for_a_run(jump, seconds, player.speed) || chart::through_a_passage(player, from, at) {
+        if quiet || clock_changed || seconds > LOOK_GAP || !too_much_for_a_run(jump, seconds, player.speed) || chart::through_a_passage(player, from, at) {
             continue;
         }
         // (Nor a jump of one no fall hurts, down or across the astral plane's rocks: a companion's is seen as a move at

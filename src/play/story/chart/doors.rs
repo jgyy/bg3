@@ -140,7 +140,7 @@ pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
 /// Whether the locked `door` may be opened by the party: by a lever, or picked or broken with nobody to see it. It is
 /// judged anew only where `judge` allows (else what was found before holds on, and None where nothing was).
 fn openable(player: &mut Player, door: &str, judge: bool) -> Result<Option<bool>, BridgeError> {
-    if LEVERED.iter().any(|g| same(g.1, door)) || key_held(player, door)? {
+    if LEVERED.iter().any(|g| same(g.1, door)) {
         return Ok(Some(true));
     }
     let known = player.travel.chart.survey.openable.get(door).map(|(at, open)| (at.elapsed() < WATCHED_FOR, *open));
@@ -150,7 +150,9 @@ fn openable(player: &mut Player, door: &str, judge: bool) -> Result<Option<bool>
         _ => {}
     }
     let Some(host) = player.story.host().map(str::to_string) else { return Ok(Some(true)) };
-    let open = (lock::equipped(player, &host)? || plain(door)) && lock::forbidden(player, door, door)?.is_none() && !lock::watched_over(player, door, ONLOOKERS)?;
+    // (The key's holder is asked about only as the door is judged: asked of every shut door at each survey, one request
+    // each, a load stood the party half a minute.)
+    let open = key_held(player, door)? || ((lock::equipped(player, &host)? || plain(door)) && lock::forbidden(player, door, door)?.is_none() && !lock::watched_over(player, door, ONLOOKERS)?);
     player.travel.chart.survey.openable.insert(door.to_string(), (Instant::now(), open));
     Ok(Some(open))
 }

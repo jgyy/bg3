@@ -260,6 +260,27 @@ pub fn costs(grid: &Grid, from: Pos, links: &[Link], avoid: Avoid, leap: f64) ->
     Some(reached.into_iter().map(|(node, (cost, ..))| (node, cost)).collect())
 }
 
+/// Whether the grid joins `a` and `b` by walking alone: no jump, no ladder, no door elsewhere.
+pub fn joined(grid: &Grid, a: Pos, b: Pos) -> bool {
+    let (Some(start), Some(goal)) = (grid.nearest(a, START_REACH), grid.nearest(b, START_REACH)) else { return false };
+    let mut seen: std::collections::HashSet<Node, std::hash::BuildHasherDefault<super::grid::CellHasher>> = [start].into_iter().collect();
+    let mut open = vec![start];
+    while let Some(node) = open.pop() {
+        if node == goal {
+            return true;
+        }
+        let height = grid.position(node)[1] as f32;
+        for (de, dn) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+            if let Some(next) = grid.floor_near(node.0 + de, node.1 + dn, height, STEP) {
+                if seen.insert(next) {
+                    open.push(next);
+                }
+            }
+        }
+    }
+    false
+}
+
 /// What each cell reached cost, where it was reached from, and by which link (if by one).
 type Reached = Cells<Node, (f32, Node, Option<usize>)>;
 
@@ -464,6 +485,17 @@ mod tests {
             }
         }
         assert!(route(&grid, near, far, &[], &[]).unwrap().short > 4.0, "over deep water nobody jumps");
+    }
+
+    #[test]
+    fn what_a_gap_parts_is_not_joined_by_walking() {
+        // Two banks at 5 m with a gap between them, and a third reached from the first by walking.
+        let mut cells = room(0, 0, 10, 6, 5.0);
+        cells.extend(room(14, 0, 10, 6, 5.0));
+        cells.extend(room(0, 6, 4, 8, 5.2));
+        let grid = Grid::of(cells);
+        assert!(joined(&grid, spot(2, 3, 5.0), spot(2, 12, 5.2)), "walked");
+        assert!(!joined(&grid, spot(2, 3, 5.0), spot(20, 3, 5.0)), "only jumped");
     }
 
     #[test]

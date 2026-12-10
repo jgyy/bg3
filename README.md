@@ -38,7 +38,8 @@ screen, and do one thing:
   a promise of help, which takes the quest on, else a way out of a conversation it wants nothing from; never send a
   companion away). The game shows a conversation only to the one
   in it: when somebody speaks to a companion in passing, the bot selects that companion and answers (left
-  unanswered, the companion cannot move and the party can leave for nowhere);
+  unanswered, the companion cannot move and the party can leave for nowhere); a roll that offers the cleric's guidance
+  has it added through the roll window's "Add Bonus" before the die is clicked;
 - fights (`combat/`): on each party member's turn what a player's turn holds and no more: one action (the story's
   need, a downed ally helped up, a spell that takes enemies out of the fight, else a strike at the enemy the party
   focuses on: whoever was seen to raise the fallen first, then the one the walkthrough names as the fight's leader,
@@ -59,10 +60,12 @@ screen, and do one thing:
   goblin raid is driven off, Karlach by the river once the false paladins who hunt her have fallen: with the party
   full they are sent to its camp), befriend the courier's dog, free the child the druids hold (before anything
   changes the grove: a persuasion roll lost to the snake is taken back), gain experience, take the road to the
-  Mountain Pass ...; the owlbear is slain so that its cub comes to the camp). **No act is left below its level**: the
-  whole party is at least level 5 before it leaves the first act's lands, 8 before the second's, and 12 before the boat
-  to the brain (`walkthrough::ACT_LEVELS`; a hunt grows it first; where that hunt finds nothing left to fight, the act is
-  left as the party is: a gate no foe can open would hold it for good),
+  Mountain Pass ...; the owlbear is slain so that its cub comes to the camp). **No stage is entered below its level**:
+  the party is level 2 inside the grove, 3 for the Risen Road, 4 at the goblin camp, 5 for the Mountain Pass, 6 for
+  the second act, 7 for the Shadowfell, 8 for Moonrise, 9 for the third act, 10 for the Lower City, 11 for the Murder
+  Tribunal and 12 for Bhaal's temple and the brain (`STAGES` in `walkthrough/mod.rs`'s tests; a hunt grows the party
+  first, and runs until no prey is left; where nothing is left to gain, the stage is entered short, with a warning in
+  the log: a gate no foe can open would hold the playthrough for good),
   **exploring** each level before the story goes on (`explore`): where a guide's places are known (`story/guide/`:
   chests, people, quests, secrets, books, levers and ways in from bg3.wiki, by their in-game map coordinates), those are
   walked to first, then every part of the walkable ground not seen on the way. The nearest unseen by the walk first, one area of a guide
@@ -88,7 +91,9 @@ screen, and do one thing:
   loaded; a save that opens in a fight already lost is skipped for the one before it. **Everyone who may join the party
   or its camp is kept alive** (the six companions, Halsin, Jaheira, Minsc, Minthara, Withers, Volo, Scratch, the owlbear
   cub, the gnome Barcus, Arabella, Isobel, the Nightsong and the rest, `story/company.rs`): one found dead who was seen
-  alive loads the last save, one further back while they are dead in it too, and no save is made meanwhile.
+  alive loads the last save, one further back while they are dead in it too, and no save is made meanwhile. A companion
+  who walks out of the company (their team flag cleared, as over a broken bargain) is had back the same way. Karlach,
+  left behind in the first act's lands, is gone back for by the map from the second.
 
 **Walking is a player's walking.** The engine walks a character up to about 56 m; a farther order, or one to a spot
 it has no path to, moves the character there at once, so no order goes farther than a 20 m hop along ground known to
@@ -103,8 +108,9 @@ exits and, to a waypoint it has found, by the map. A spot felt out where no map 
 lower than stairs would climb: the engine's own search for ground answers inside buildings at any height, and a walk
 ordered to such a spot put the walker on a roof at once.
 
-**Pockets.** A walker that reaches hardly any ground (a ledge a failed jump left it on) gets out by the map before
-anything is given up for want of a way: a whole land was once taken to be explored and hunted out from such a ledge.
+**Pockets.** A walker that reaches hardly any ground (a ledge a failed jump left it on), or has no walk to a waypoint
+and back (below a drop), gets out by the map before anything is given up for want of a way: a whole land was once taken
+to be explored and hunted out from such a ledge.
 
 **The map** (`src/map/`) is the game's own, read from its packages (`Data/*.pak`) as a player reads the map: each
 level's walkability grid (`Ai/aigrid.data`: half-metre cells with their floor heights, several floors where decks lie
@@ -140,7 +146,13 @@ The top byte of a grid cell's flags is its surface's kind; only deep water (`0x1
 game), so the mud and shallows of the wetlands are ground. A patch's filler cells (written at world height 0) are no
 walls to a jump where real geometry lies at the same place. No jump goes over deep water, and a jump over a drop is no
 longer than the weakest linked follower can make (with a metre to spare): a companion drowned following the host over a
-ravine.
+ravine. The few ways that lead only over deep water are listed by hand (`chart::ladders::DROPS`: the drop into the
+orthon's lair): before one, everybody is unlinked from everybody (a linked companion jumps after the leader from where
+it stands, and companions chained together come along when one is linked again), each jumps alone, and nobody is linked
+again while no walk joins them to the host. Gaps too wide for the weakest of the party are listed the same way
+(`chart::ladders::CROSSINGS`: the broken road to the Risen Road, 4.5 m): crossed one at a time, with the githyanki's
+jump or Enhance Leap cast first on whoever cannot make it, while a caster still stands beside them; one nobody can help
+over waits where it is.
 
 **Long ways down** (`src/map/falls.rs`): under Feather Fall (the Shadowfell, whose floating rocks are made for it) the
 way goes down by jumps of up to 45 m, as far across as the game's high-ground range extension gives (a metre for each
@@ -192,8 +204,9 @@ soon laden, then heavily laden: a stroll for a run, no jump, three times the met
 every blow and check rolled twice for the worse (a whole land was played so once: 196 kg in 187 things). So whoever
 is laden sends what it has no use for to the camp's chest, as a player's "Send to Camp" does, with the party's panel
 up (`play/pack.rs`): the arms and armour nobody wears, junk, heavy tools; laden still, the heaviest of what is left,
-one thing a look (food too: the camp's chest feeds a night's rest like a pack). Gold, potions, scrolls, torches and
-the story's own things stay. Before that, what is worth wearing is worn: helmets, cloaks, boots, gloves, amulets and
+one thing a look (food too: the camp's chest feeds a night's rest like a pack). Gold, potions, scrolls, torches, the
+story's own things and whatever the walkthrough takes or looks for stay; one of those found in the camp's chest is
+fetched from camp. Before that, what is worth wearing is worn: helmets, cloaks, boots, gloves, amulets and
 rings go on whoever has nothing in that place, the dearest first, and a shield on the arm of those who cast from the
 back. The healing potions go round too: a member drinks only out of its own pack, so whoever has none is handed one.
 So do the scrolls of revivify, one each; where the fallen carried them all, one of the living walks up and takes one
@@ -415,6 +428,7 @@ target/release/bg3bot run --detach    # play in the background (a systemd user s
 target/release/bg3bot run -v          # or play in this terminal (Ctrl-C stops the bot, the game keeps running)
 target/release/bg3bot run --new-game  # start a new playthrough instead of continuing the latest save
 target/release/bg3bot status          # the level, the party, the quests
+target/release/bg3bot load 1          # have the bot load the save before the newest (autosaves counted)
 target/release/bg3bot ui              # the game's UI tree
 target/release/bg3bot osi query GetPosition S_Player_Gale_ad9af97d-75da-406a-ae13-7071c563f604 _ _ _
 target/release/bg3bot stop            # stop playing: the bot (its service, or one in a terminal) and the game

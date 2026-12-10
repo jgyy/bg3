@@ -194,9 +194,9 @@ pub fn cramped(player: &mut Player, who: &str, from: Pos) -> Result<bool, Bridge
     if walks.costs.len() < POCKET {
         return Ok(true);
     }
-    // (Ground of any size that no waypoint the party has found walks to is a pocket as well: a collapsed corridor of
-    // the Underdark held the party for minutes, more than 500 m2 of it, shut off from every waypoint.)
-    Ok(super::super::waypoint::reached_from_a_waypoint(player, who, from)? == Some(false))
+    // (Ground of any size with no round trip to a waypoint the party has found is a pocket as well: a collapsed
+    // corridor of the Underdark held the party for minutes, more than 500 m2 of it, shut off from every waypoint.)
+    Ok(super::super::waypoint::round_trip(player, who, from, &walks)? == Some(false))
 }
 
 /// How much of a way's stretches is left to walk from `from`: from the one nearest it on.

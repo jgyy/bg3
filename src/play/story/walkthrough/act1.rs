@@ -342,7 +342,8 @@ pub(super) const LINE: &[Objective] = &[
     // Act1_DEN_WyllRecruitment.txt: after the fight at the gate Wyll stands inside the grove, by the tieflings'
     // cave, and is asked along there. Before Karlach, and before the Mountain Pass: he leaves the grove for good
     // when she is recruited first, and when the pass is entered without him.
-    Objective { prefer: COMPANY, avoid: COMPANY_AVOID, ..plain("recruit Wyll", "WLD_Main_A", Goal::Talk(WYLL), Done::Flag(ON_THE_TEAM[1])) },
+    grow!("grow to level 2 for the grove", "WLD_Main_A", 2),
+    Objective { needs: Some(&grown!("grow to level 2 for the grove", 2)), prefer: COMPANY, avoid: COMPANY_AVOID, ..plain("recruit Wyll", "WLD_Main_A", Goal::Talk(WYLL), Done::Flag(ON_THE_TEAM[1])) },
     // The courier's dog, by its dead master (Act1a_FOR_Courier.txt): befriended, it comes to the camp.
     Objective {
         optional: true,
@@ -493,7 +494,13 @@ pub(super) const LINE: &[Objective] = &[
     // paladins of Tyr. They fall first (she is told so, and comes along gladly; left alive they come between her
     // and the party at the next change of land: GLO_Origin_Karlach_PostEA.txt), then she is asked along at the
     // river.
-    Objective { focus: &FALSE_PALADINS, rested: true, ..plain("strike down the false paladins at the tollhouse", "WLD_Main_A", Goal::Attack(FALSE_PALADINS[0]), Done::Flag(PALADINS_DEFEATED)) },
+    grow!("grow to level 3 for the Risen Road", "WLD_Main_A", 3),
+    Objective {
+        needs: Some(&grown!("grow to level 3 for the Risen Road", 3)),
+        focus: &FALSE_PALADINS,
+        rested: true,
+        ..plain("strike down the false paladins at the tollhouse", "WLD_Main_A", Goal::Attack(FALSE_PALADINS[0]), Done::Flag(PALADINS_DEFEATED))
+    },
     Objective { prefer: COMPANY, avoid: COMPANY_AVOID, ..plain("recruit Karlach", "WLD_Main_A", Goal::Talk(KARLACH), Done::Flag(ON_THE_TEAM[2])) },
     // The goblin camp (Act1_GOB_*.txt): its three leaders are what the first act is about, and the experience the
     // lands beyond are meant to be entered with (a party that walked past them stood at their gates three levels
@@ -513,7 +520,11 @@ pub(super) const LINE: &[Objective] = &[
     Objective { optional: true, ..plain("open Volo's cage", "WLD_Main_A", Goal::Use(VOLO_CAGE), Done::Flag(VOLO_ESCAPED)) },
     // (Their temple is another place on the level's map: its door in the camp's yard leads there, and the door
     // inside leads back.)
-    plain("enter the goblins' temple", "WLD_Main_A", Goal::Use(TEMPLE_DOORS.0), Done::Either(&Done::Near(TEMPLE_DOORS.1, TEMPLE_WIDE), &Done::Flag(LEADERS_DEAD))),
+    grow!("grow to level 4 for the goblin camp", "WLD_Main_A", 4),
+    Objective {
+        needs: Some(&grown!("grow to level 4 for the goblin camp", 4)),
+        ..plain("enter the goblins' temple", "WLD_Main_A", Goal::Use(TEMPLE_DOORS.0), Done::Either(&Done::Near(TEMPLE_DOORS.1, TEMPLE_WIDE), &Done::Flag(LEADERS_DEAD)))
+    },
     Objective {
         focus: &[GOBLIN_LEADERS[0]],
         rested: true,
@@ -592,9 +603,9 @@ pub(super) const LINE: &[Objective] = &[
     // GLO_LevelSwap_PostEA.txt: the plains' teleporter to the Mountain Pass (CRE_Main_A). The road passes the bridge
     // where a githyanki patrol questions the party (Lae'zel answers for it): told the truth, the patrol's captain has
     // the party killed; played along with, the patrol flies off.
-    plain("grow strong enough to leave the wild country", "WLD_Main_A", Goal::Hunt, Done::PartyLevel(ACT_LEVELS[0])),
+    grow!("grow strong enough to leave the wild country", "WLD_Main_A", 5),
     Objective {
-        needs: Some(&Done::Either(&Done::PartyLevel(ACT_LEVELS[0]), &Done::GivenUp("grow strong enough to leave the wild country"))),
+        needs: Some(&grown!("grow strong enough to leave the wild country", 5)),
         prefer: &["play along"],
         ..plain("take the road to the Mountain Pass", "WLD_Main_A", Goal::Use("S_PLA_TeleporterToCrecheFromPlains_016525f4-0ddd-4cf1-85ab-3feaa6f6292a"), Done::LeftLevel("WLD_Main_A"))
     },
@@ -635,9 +646,9 @@ pub(super) const LINE: &[Objective] = &[
     // The Mountain Pass's way down into the Shadow-Cursed Lands (SCL_Main_A): Act 2.
     // (The trail passes undead that fell a party of level 3 every time it came by: the party goes rested, and
     // strikes down the two death shepherds first, giant skeletons that raise every ghoul felled beside them.)
-    plain("grow strong enough to leave the Mountain Pass", "CRE_Main_A", Goal::Hunt, Done::PartyLevel(ACT_LEVELS[0])),
+    grow!("grow strong enough to leave the Mountain Pass", "CRE_Main_A", 6),
     Objective {
-        needs: Some(&Done::Either(&Done::PartyLevel(ACT_LEVELS[0]), &Done::GivenUp("grow strong enough to leave the Mountain Pass"))),
+        needs: Some(&grown!("grow strong enough to leave the Mountain Pass", 6)),
         rested: true,
         focus: &DEATH_SHEPHERDS,
         ..plain("go down to the Shadow-Cursed Lands", "CRE_Main_A", Goal::Use("S_CRE_TeleporterToSCL02_45ddbbd7-9316-477a-8e37-1d11256b40f6"), Done::LeftLevel("CRE_Main_A"))

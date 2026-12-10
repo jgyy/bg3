@@ -131,6 +131,18 @@ impl Bridge {
         Ok(self.query("GetPosition", &[json!(obj), Value::Null, Value::Null, Value::Null])?.map(|a| [f(&a, 1), f(&a, 2), f(&a, 3)]))
     }
 
+    /// Where each of `objects` is, asked in one request (a question one at a time costs a tick of the game each).
+    pub fn positions(&self, objects: &[&str]) -> Result<Vec<Option<Pos>>, BridgeError> {
+        let asks: Vec<Value> = objects.iter().map(|o| json!({ "query": "GetPosition", "args": [o, null, null, null] })).collect();
+        if asks.is_empty() {
+            return Ok(Vec::new());
+        }
+        let found = self.batch(&asks)?;
+        Ok((0..objects.len())
+            .map(|i| found.get(i).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.get("args").and_then(Value::as_array)).map(|a| [f(a, 1), f(a, 2), f(a, 3)]))
+            .collect())
+    }
+
     /// An object's hit points.
     pub fn hitpoints(&self, obj: &str) -> Result<Option<i64>, BridgeError> {
         Ok(self.query("GetHitpoints", &[json!(obj), Value::Null])?.map(|a| n(&a, 1)))

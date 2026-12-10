@@ -14,6 +14,89 @@ const SOFT_STEP_REACH: f64 = 10.0;
 /// The level's teleporter to the Mountain Pass (the plains' road to it): what a way the map does not show falls back on.
 const ROAD_TELEPORTER: &str = "S_PLA_TeleporterToCrecheFromPlains_016525f4-0ddd-4cf1-85ab-3feaa6f6292a";
 
+/// What the way to the objective is weighed by: what it is after, or the hunt's prey; for a platform ride, the call
+/// stone nearest `who` (the lever lies on the platform, which may stand at the other end of its shaft: the Gauntlet's
+/// disc, and every step below it, was given up so).
+pub(super) fn bound_of(player: &mut Player, who: &str, o: &Objective) -> Result<Option<String>, BridgeError> {
+    if let Goal::Ride(_, calls) = o.goal {
+        let mut nearest: Option<(f64, &str)> = None;
+        for &call in calls {
+            if let Some(d) = player.bridge.distance(who, call)? {
+                if nearest.is_none_or(|(n, _)| d < n) {
+                    nearest = Some((d, call));
+                }
+            }
+        }
+        if let Some((_, call)) = nearest {
+            return Ok(Some(call.to_string()));
+        }
+    }
+    Ok(target(&o.goal).map(str::to_string).or_else(|| player.story.hunt.prey().filter(|_| o.goal == Goal::Hunt && o.ground == Ground::Anywhere).map(str::to_string)))
+}
+
+/// How long the way to camp, once asked, is given before it is asked again.
+const CAMP_VISIT_EVERY: Duration = Duration::from_secs(10);
+/// How far from the host, in metres, a member of the party the map shows no way to is stranded.
+const STRANDED: f64 = 100.0;
+/// How near the map's way to a member far off has to end for the member to be walked to rather than gathered by camp.
+const STRANDED_SHORT: f64 = 30.0;
+/// How long after a visit to camp the next one for a stranded member is made at the earliest.
+const GATHER_EVERY: Duration = Duration::from_secs(120);
+
+/// Takes the party to camp where a member of it is stranded far off with no way to them (one stood on a rock of the
+/// Shadowfell while the others travelled to Moonrise): the game brings all of the party to camp, and it leaves together.
+pub(super) fn gather_at_camp(player: &mut Player, screen: &Screen, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
+    let busy = player.state.in_combat() || player.state.in_dialog() || player.state.in_camp(host);
+    if busy || o.alone || o.apart || o.stays || player.story.camp_visit.is_some_and(|t| t.elapsed() < GATHER_EVERY) {
+        return Ok(None);
+    }
+    for member in party(player)? {
+        if same(&member, host) || player.bridge.hitpoints(&member)? == Some(0) || player.bridge.distance(&member, host)?.is_none_or(|d| d <= STRANDED) {
+            continue;
+        }
+        let (Some(from), Some(to)) = (player.bridge.position(host)?, player.bridge.position(&member)?) else { continue };
+        if super::chart::short_of(player, host, from, to)?.is_some_and(|short| short <= STRANDED_SHORT) || screen.named("GoToCampItem").is_some_and(|n| n.enabled == Some(false)) {
+            continue;
+        }
+        if upkeep::click(player, screen, "GoToCampItem")? {
+            log_warning!(LOG, "{member} is stranded, no way to them from here: to camp, which gathers the party");
+            player.story.camp_visit = Some(Instant::now());
+            player.travel.walk = None;
+            return Ok(Some(Step::Acted("to camp to gather the party".into())));
+        }
+    }
+    Ok(None)
+}
+
+/// Fetches what the objective takes out of the camp's chest, where it was sent with the party's spare things (the Spear
+/// of Night once lay there for good): the party goes to camp, where it is taken out, and the camp is left again as after
+/// a night. None where it does not lie there.
+pub(super) fn from_the_camp(player: &mut Player, screen: &Screen, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
+    let Goal::Take(item) = o.goal else { return Ok(None) };
+    let named = |player: &mut Player, query: &str, of: &str| -> Result<Option<String>, BridgeError> {
+        Ok(player.bridge.query(query, &[serde_json::json!(of), serde_json::Value::Null])?.and_then(|a| a.get(1).and_then(serde_json::Value::as_str).map(str::to_string)))
+    };
+    let Some(holder) = named(player, "GetInventoryOwner", item)?.filter(|h| !h.is_empty() && !h.starts_with("NULL_")) else { return Ok(None) };
+    if !named(player, "GetTemplate", &holder)?.is_some_and(|t| t.contains("CampChest")) || player.state.in_combat() || player.state.in_dialog() {
+        return Ok(None);
+    }
+    if player.state.in_camp(host) {
+        log_info!(LOG, "{}: {host} takes {item} out of the camp's chest", o.name);
+        player.bridge.call("ToInventory", &[serde_json::json!(item), serde_json::json!(host), serde_json::json!(1), serde_json::json!(1), serde_json::json!(1)])?;
+        return Ok(Some(Step::Acted(format!("{}: taken out of the camp's chest", o.name))));
+    }
+    if player.story.camp_visit.is_some_and(|t| t.elapsed() < CAMP_VISIT_EVERY) {
+        return Ok(Some(Step::Waited(format!("{}: on the way to the camp's chest", o.name))));
+    }
+    player.story.camp_visit = Some(Instant::now());
+    if upkeep::click(player, screen, "GoToCampItem")? {
+        log_info!(LOG, "{}: to camp for {item}, which lies in its chest", o.name);
+        player.travel.walk = None;
+        return Ok(Some(Step::Acted(format!("{}: to camp", o.name))));
+    }
+    Ok(None)
+}
+
 /// Orders `who` towards the objective's goal (one order; the engine carries it out over the next moments).
 pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, BridgeError> {
     player.story.last_order = Some(Instant::now());
@@ -344,6 +427,32 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
     Ok(Step::Acted(o.name.to_string()))
 }
 
+/// How long a side matter is pursued before it is given up.
+const OPTIONAL_TIME: Duration = Duration::from_secs(5 * 60);
+/// How long a level is explored before the rest of it is left (the first act's lands hold some four hundred places of
+/// a guide; a pass that brings little ends of itself long before this).
+const EXPLORE_TIME: Duration = Duration::from_secs(3 * 3600);
+/// How long an objective may be pursued before it is given up.
+const GIVE_UP: Duration = Duration::from_secs(1800);
+/// How long a hunt is given its experience before the story goes on (a level of some thousands of experience is not
+/// to be had from the prey about: the story's own quests give it faster, and the hunt is taken up again when nothing
+/// else is left).
+const HUNT_TIME: Duration = Duration::from_secs(20 * 60);
+/// How long a hunt that grows the party to the level of the stage ahead is given: that level must be had (it ends of
+/// itself, before this, when it finds no prey).
+const GROW_TIME: Duration = Duration::from_secs(2 * 3600);
+
+/// How long the objective may be pursued before it is given up.
+pub(super) fn patience(o: &Objective) -> Duration {
+    match o.goal {
+        Goal::Hunt if matches!(o.done, Done::PartyLevel(_)) => GROW_TIME,
+        Goal::Hunt => HUNT_TIME,
+        Goal::Explore => EXPLORE_TIME,
+        _ if o.optional => OPTIONAL_TIME,
+        _ => GIVE_UP,
+    }
+}
+
 /// The objective's item was used: one used only once ([`Goal::UseOnce`]) is done with, whatever came of it.
 fn used(player: &mut Player, o: &Objective) {
     let times = if player.story.uses.0 == o.name { player.story.uses.1 + 1 } else { 1 };
@@ -407,8 +516,9 @@ fn ward(player: &mut Player, o: &Objective) -> Result<Option<Step>, BridgeError>
 /// is given up: nothing the bot does brings it about, and the story's own has long been done (the pixie's lantern, freed
 /// and gone, stood a party in the cursed lands waiting two minutes at a time).
 const TAKE_PATIENCE: Duration = Duration::from_secs(30);
-/// How long a socket waits for the gems it lacks before the objective is given up.
-const SOCKET_SHORT_FOR: Duration = Duration::from_secs(300);
+/// How long a socket waits for the gems it lacks before the objective is given up (a moment for a gem just taken to be
+/// told of: the one in a pocket not reached held the party five minutes at the altar, over and over).
+const SOCKET_SHORT_FOR: Duration = Duration::from_secs(30);
 /// How long a take waits for a shadow to pass the item before going on hidden.
 const SHADOW_PATIENCE: Duration = Duration::from_secs(25);
 

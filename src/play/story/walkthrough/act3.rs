@@ -140,7 +140,11 @@ pub(super) const LINE: &[Objective] = &[
         undo: &[ALERT],
         ..plain("see Gortash crowned", "BGO_Main_A", Goal::Reach(GORTASH, 5.0), Done::Either(&Done::Flag(CROWNED), &Done::Flag(ORIN_STONE)))
     },
-    plain("go on into the Lower City", "BGO_Main_A", Goal::Use(TO_LOWER_CITY), Done::Either(&Done::LeftLevel("BGO_Main_A"), &Done::Flag(ORIN_STONE))),
+    grow!("grow to level 10 for the Lower City", "BGO_Main_A", 10),
+    Objective {
+        needs: Some(&grown!("grow to level 10 for the Lower City", 10)),
+        ..plain("go on into the Lower City", "BGO_Main_A", Goal::Use(TO_LOWER_CITY), Done::Either(&Done::LeftLevel("BGO_Main_A"), &Done::Flag(ORIN_STONE)))
+    },
     // The Lower City, before the story goes under it.
     plain("explore the Lower City", "CTY_Main_A", Goal::Explore, Done::GivenUp("explore the Lower City")),
     // (Every enemy left in it, for its experience.)
@@ -150,7 +154,9 @@ pub(super) const LINE: &[Objective] = &[
     plain("take down the tombstone shop's painting", "CTY_Main_A", Goal::Take(PAINTING), Done::Either(&Done::Held(PAINTING), &Done::Flag(CELLAR_OPEN))),
     plain("press the button behind the painting", "CTY_Main_A", Goal::Use(BOOKCASE_BUTTON), Done::Either(&Done::Near(CELLAR_DOOR, 3.0), &Done::Flag(CELLAR_OPEN))),
     Objective { prefer: &["sicarius"], ..plain("give the cellar door the word of passage", "CTY_Main_A", Goal::Use(CELLAR_DOOR), Done::Flag(CELLAR_OPEN)) },
+    grow!("grow to level 11 for the Murder Tribunal", "CTY_Main_A", 11),
     Objective {
+        needs: Some(&grown!("grow to level 11 for the Murder Tribunal", 11)),
         prefer: &["murder", "trial", "enter", "pass"],
         rested: true,
         ..plain("get past the death knight", "CTY_Main_A", Goal::Reach(DEATH_KNIGHT, 4.0), Done::Either(&PAST_KNIGHT, &Done::Flag(SAREVOK_DEAD)))
@@ -168,7 +174,13 @@ pub(super) const LINE: &[Objective] = &[
     Objective { prefer: &["amulet"], ..plain("open Bhaal's temple with the amulet", "CTY_Main_A", Goal::Use(TEMPLE_DOORS), Done::Flag(TEMPLE_OPEN)) },
     // Act3b_LOW_BhaalTemple.txt: Orin speaks as she sees the party; the fight follows. Her chanting reapers make her
     // unstoppable while they chant.
-    Objective { rested: true, undo: &[ORIN_KILLED_THE_CAPTIVE], ..plain("go to Orin in her temple", "CTY_Main_A", Goal::Reach(ORIN, 5.0), Done::Either(&Done::Flag(ORIN_FIGHT), &ORIN_BEATEN)) },
+    grow!("grow to level 12 for Bhaal's temple", "CTY_Main_A", 12),
+    Objective {
+        needs: Some(&grown!("grow to level 12 for Bhaal's temple", 12)),
+        rested: true,
+        undo: &[ORIN_KILLED_THE_CAPTIVE],
+        ..plain("go to Orin in her temple", "CTY_Main_A", Goal::Reach(ORIN, 5.0), Done::Either(&Done::Flag(ORIN_FIGHT), &ORIN_BEATEN))
+    },
     Objective { focus: &[ORIN], undo: &[ORIN_KILLED_THE_CAPTIVE], ..plain("kill Orin", "CTY_Main_A", Goal::Attack(ORIN), ORIN_BEATEN) },
     plain("take Orin's stone", "CTY_Main_A", Goal::Take(ORIN_DAGGER), Done::Flag(ORIN_STONE)),
     plain("go back to Wyrm's Rock for Gortash", "CTY_Main_A", Goal::Use(TO_WYRMS_ROCK), Done::Either(&Done::LeftLevel("CTY_Main_A"), &Done::Either(&Done::Flag(PACT), &Done::Flag(POOL_OPEN)))),
@@ -185,9 +197,9 @@ pub(super) const LINE: &[Objective] = &[
     },
     plain("return to the Lower City for the brain", "BGO_Main_A", Goal::Use(TO_LOWER_CITY), Done::LeftLevel("BGO_Main_A")),
     // Act3b_END_EmperorPreludeCave.txt: the boat from the dock takes the party to the pool, with no way back.
-    plain("grow strong enough for the brain", "CTY_Main_A", Goal::Hunt, Done::PartyLevel(ACT_LEVELS[2])),
+    grow!("grow strong enough for the brain", "CTY_Main_A", 12),
     Objective {
-        needs: Some(&Done::Either(&Done::PartyLevel(ACT_LEVELS[2]), &Done::GivenUp("grow strong enough for the brain"))),
+        needs: Some(&grown!("grow strong enough for the brain", 12)),
         prefer: &["go", "board", "ready", "yes"],
         rested: true,
         ..plain("take the boat to the Morphic Pool", "CTY_Main_A", Goal::Use(BOAT), Done::LeftLevel("CTY_Main_A"))

@@ -771,7 +771,7 @@ fn patch_up(player: &mut Player) -> Result<Option<Step>, BridgeError> {
 }
 
 /// Clicks a menu item of the HUD by name; whether it was there.
-fn click(player: &mut Player, screen: &Screen, name: &str) -> Result<bool, BridgeError> {
+pub(super) fn click(player: &mut Player, screen: &Screen, name: &str) -> Result<bool, BridgeError> {
     let Some(id) = screen.named(name).map(|n| n.id) else { return Ok(false) };
     player.bridge.ui_act(&json!({ "click": { "id": id } }))?;
     Ok(true)

@@ -365,7 +365,9 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             log_info!(LOG, "{name}: no walk leads to {} (the map's way ends {:.0} m short): leaving it and those with it", prey.name, short.unwrap_or_default());
             player.story.hunt.unreachable.extend(group);
             player.story.hunt.unreachable_streak += 1;
-            if player.story.hunt.unreachable_streak >= UNREACHABLE_GIVE_UP {
+            // (A hunt that grows the party to a stage's level goes through all the prey there is before it is given up.)
+            let growing = player.story.current().is_some_and(|o| matches!(o.done, super::walkthrough::Done::PartyLevel(_)));
+            if player.story.hunt.unreachable_streak >= UNREACHABLE_GIVE_UP && !growing {
                 player.story.hunt.unreachable_streak = 0;
                 if let Some(objective) = player.story.current().map(|o| o.name) {
                     log_info!(LOG, "{name}: {UNREACHABLE_GIVE_UP} prey in a row out of reach: the hunt is given up");
@@ -441,7 +443,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
     if d <= GATHER && !player.state.in_combat() {
         // The party goes into a fight together: near the prey the host waits for whoever fell behind (a jump the
         // others took their time over), and brings them up, before it walks on into the enemy's sight.
-        let behind = travel::strays(player, who, TOGETHER)?;
+        let behind = travel::strays(player, who, TOGETHER, false)?;
         if behind.is_empty() {
             player.story.hunt.gathering = None;
         } else if player.story.hunt.gathering.get_or_insert_with(Instant::now).elapsed() < GATHER_TIME {

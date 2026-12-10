@@ -336,8 +336,8 @@ impl Player {
         Ok(members.iter().enumerate().filter(|(i, _)| yes(2 * i, 1) && (*i == 0 || yes(2 * i + 1, 2))).map(|(_, m)| m.clone()).collect())
     }
 
-    /// Whether party members lie dead for good (the host among them) and the party has neither the scrolls of
-    /// revivify nor the gold to raise them (200 each, with Withers).
+    /// Whether party members lie dead (the host among them) so that a save is to be loaded: more than one, or one the
+    /// party has neither the scroll of revivify nor the gold to raise (200, with Withers).
     fn unraisable(&self, host: &str) -> Result<bool, BridgeError> {
         let mut fallen = i64::from(self.bridge.is("IsDead", host)?);
         if fallen > 0 && self.story.current().is_some_and(|o| o.alone) {
@@ -351,6 +351,10 @@ impl Player {
         }
         if fallen == 0 {
             return Ok(false);
+        }
+        // (Two or more dead is a fight all but lost: taken back from the save before it, whatever could raise them.)
+        if fallen > 1 {
+            return Ok(true);
         }
         // (A scroll of revivify in a living member's pack raises one.)
         let scrolls = story::upkeep::revivify_scrolls(self, host)? as i64;
@@ -423,6 +427,7 @@ impl Player {
             }
             // (Nor with one who may join the camp just dead: that is taken back.)
             wrong = wrong || story::company::dead_and_living(self)?.is_some_and(|(gone, _)| gone.iter().any(|name| self.kept.alive.contains(name) && !self.kept.let_be.contains(name)));
+            wrong = wrong || story::company::of_the_team(self)?.is_some_and(|team| story::company::departed(&self.kept, &team, self.parting()).is_some());
             // (Nor with one of the party's own turned against it: that is never kept.)
             wrong = wrong || party::turned(self, &host)?.is_some() || self.state.hurts() > 0;
             if carried || dead || wrong {
@@ -492,6 +497,13 @@ impl Player {
                 return Ok(());
             }
         }
+    }
+
+    /// Loads the save `back` before the newest, as asked from the command line.
+    pub(crate) fn load_back(&mut self, back: i64) {
+        log_info!(LOG, "asked to load a save ({back} before the newest)");
+        self.bad_saves = back;
+        self.reload = true;
     }
 
     /// Does one thing.
@@ -745,7 +757,8 @@ impl Player {
             }
             self.stories_seen = self.state.stories;
             self.fighting = false;
-            self.reload = false;
+            // (A load asked for before the bot's first look (from the command line) is still to be made.)
+            self.reload &= first_look;
             self.keep_fallen = false;
             self.just_loaded = true;
             self.loaded_at = Some(Instant::now());
@@ -764,6 +777,10 @@ impl Player {
                 self.combat.ledger = held;
             }
             self.story.loaded();
+            // (What the loaded save holds is looked at afresh: nobody left it since the last look.)
+            if load {
+                self.kept.team.clear();
+            }
             self.trade.loaded();
             self.travel.loaded();
         } else if self.saved_before.as_ref().is_some_and(|(at, _)| at.elapsed() > SAVE_LANDS) {
@@ -777,7 +794,7 @@ impl Player {
                     if self.just_loaded {
                         self.bad_saves += 1;
                     }
-                    log_info!(LOG, "party members lie dead with no gold to raise them: loading a save ({} skipped)", self.bad_saves);
+                    log_info!(LOG, "party members lie dead for good: loading a save ({} skipped)", self.bad_saves);
                     // Whoever the party just fought cost it a member: too strong for it, as if the whole party fell.
                     self.story.hunt.fell();
                     for foe in std::mem::take(&mut self.combat.foes) {
@@ -820,7 +837,7 @@ impl Player {
                 if unraisable && (!alive || self.falls == 0) {
                     // Lost (the host fell), or won with companions dead for good: fought again from the last save
                     // before it (once; won again so, the win is kept).
-                    log_info!(LOG, "the fight is over, but party members fell for good and there is no gold to raise them: fighting it again from the last save");
+                    log_info!(LOG, "the fight is over, but party members fell for good: fighting it again from the last save");
                     self.falls += 1;
                     self.last_fall = Some(Instant::now());
                     self.reload = true;

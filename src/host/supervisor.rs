@@ -143,6 +143,24 @@ pub fn new_game_asked(state_dir: &std::path::Path) -> bool {
     new_game_file(state_dir).exists()
 }
 
+/// The file by which `bg3bot load` asks the bot to load a save: how many before the newest.
+fn load_file(state_dir: &std::path::Path) -> PathBuf {
+    state_dir.join("load")
+}
+
+/// Asks the bot of `state_dir` to load the save `back` before the newest (the running one at once, else the next).
+pub(crate) fn ask_load(state_dir: &std::path::Path, back: u32) -> std::io::Result<()> {
+    std::fs::create_dir_all(state_dir)?;
+    std::fs::write(load_file(state_dir), format!("{back}\n"))
+}
+
+/// The load asked for in `state_dir`, taken (once).
+fn take_load(state_dir: &std::path::Path) -> Option<i64> {
+    let asked = std::fs::read_to_string(load_file(state_dir)).ok()?;
+    let _ = std::fs::remove_file(load_file(state_dir));
+    asked.trim().parse().ok()
+}
+
 /// The graphics ladder's step kept in the state folder (0 when none).
 pub fn ladder_step(state_dir: &std::path::Path) -> i64 {
     std::fs::read_to_string(ladder_file(state_dir)).ok().and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(0).clamp(-settings::BOOSTS, settings::STEPS)
@@ -443,6 +461,9 @@ impl Supervisor {
             }
             if self.regrade && self.restart_for_graphics()? {
                 continue;
+            }
+            if let Some(back) = take_load(&self.opts.launcher.state_dir) {
+                self.player.load_back(back);
             }
             let (began, _) = (Instant::now(), self.player.bridge.take_tally());
             let step = self.player.step();

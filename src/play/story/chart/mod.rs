@@ -40,9 +40,7 @@ use crate::play::Player;
 use crate::{log_debug, log_info, log_warning};
 pub(crate) use doors::{barred, closed_door, doors_along, opening};
 use doors::{closed, farthest_clear, in_height, open_for, shut_bars, try_door};
-pub(crate) use jumps::floats;
-pub(crate) use jumps::jumping;
-pub(crate) use jumps::leap;
+pub(crate) use jumps::{across_a_drop, floats, jumping, leap, one_ground};
 use jumps::{in_the_air, jump, LONG_FALL};
 use ladders::{other_end, CLIMBS, GATES, LEAPS};
 pub use measure::{comes_back, cramped, deadly_at, on_foot, passes_by, short_of, walk_length, walks_from_each, walks_to, way_end, way_there, Walks};
@@ -596,6 +594,8 @@ pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, Bri
             (found, through_light) = (lit_way, true);
         }
     }
+    // (The cells stood on are walked already: ordered there again, one led stood for good before the jump after them.)
+    found.legs.drain(..stood_on(&found.legs, from));
     match found.legs.first() {
         None => Ok(Some(false)),
         Some(Leg::Use(ladder, far)) => {

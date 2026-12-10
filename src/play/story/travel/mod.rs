@@ -32,6 +32,8 @@ mod felt;
 mod flood;
 mod ladder;
 mod leaps;
+pub(crate) use leaps::MOST as LEAP_MOST;
+pub(crate) use leaps::{leave_behind, scatter};
 mod ride;
 
 pub use cut_off::{forget_when_cut_off, reset_trapped, still_cut_off, stranded, trapped};
@@ -114,8 +116,8 @@ const NEW_MAP: f64 = 400.0;
 const AT_ONCE_NEAR: f64 = 8.0;
 /// How long after a jump down a long way only those on the host's own ledge are linked to it.
 const FALLING_FOR: Duration = Duration::from_secs(60);
-/// How far apart in height two may stand on one ledge.
-const SAME_LEDGE: f64 = 4.0;
+/// How far apart in height two may stand on one ledge, where no walk joins them (the drop into the orthon's lair is 2.6 m).
+const SAME_LEDGE: f64 = 2.0;
 /// How far a companion may be from the host before being called back.
 const STRAY: f64 = 25.0;
 /// How far behind the host a member may be before the host stops for it (the party sticks together, close: the user asked for
@@ -229,6 +231,8 @@ pub struct Travel {
     /// stretches the engine walked nobody through: it moved the walker across at once (kept across runs; no walk is
     /// ordered across one again)
     pub walls: Vec<crate::map::barrier::Line>,
+    /// the jump spell last cast, on whom, when and how often
+    pub(crate) boosted: Option<(String, Instant, u8)>,
     /// who is on a ladder now: where it was taken up from, the height it leads to, and when
     pub(crate) ladders: std::collections::BTreeMap<String, (Pos, f64, Instant)>,
     /// where the party's members were last seen (see [`leaps`])
@@ -702,7 +706,7 @@ pub fn keep_chained(player: &mut Player, host: &str) -> Result<(), BridgeError> 
         if same(&member, host) || player.bridge.is("IsInCombat", &member)? || linked(player, &member, host)? {
             continue;
         }
-        if player.bridge.distance(&member, host)?.is_some_and(|d| d <= STRAY) {
+        if player.bridge.distance(&member, host)?.is_some_and(|d| d <= STRAY) && !super::chart::across_a_drop(player, &member, host)? {
             player.bridge.call("AttachToPartyGroup", &[serde_json::json!(member), serde_json::json!(host)])?;
             log_info!(LOG, "{member} is chained to the party again");
         }
@@ -750,12 +754,22 @@ pub fn part(player: &mut Player, host: &str) -> Result<(), BridgeError> {
     Ok(())
 }
 
+/// Whether one at `p` stands on the ledge of the host at `at`: about as high, or on ground a walk joins to it (a floating
+/// rock slopes by more than a ledge's height: followers 3 m up the host's own rock were waited for for good).
+fn on_the_ledge(player: &mut Player, host: &str, p: Pos, at: Pos) -> Result<bool, BridgeError> {
+    Ok((p[1] - at[1]).abs() < SAME_LEDGE || super::chart::one_ground(player, host, p, at)?)
+}
+
 /// Whether nobody of the party still stands up on a ledge above `at` (one given up on for a while aside, and one down:
 /// it cannot follow, and the party waited at the next drop for it, walking back and forth, for good).
 pub(super) fn all_down(player: &mut Player, host: &str, at: Pos) -> Result<bool, BridgeError> {
     for member in super::party(player)? {
         let left = player.travel.recalls.get(&member).is_some_and(|r| r.left.is_some_and(|t| t.elapsed() < LEFT_BEHIND));
-        if !same(&member, host) && !left && player.bridge.hitpoints(&member)?.is_none_or(|hp| hp > 0) && player.bridge.position(&member)?.is_some_and(|p| p[1] > at[1] + SAME_LEDGE) {
+        if same(&member, host) || left || player.bridge.hitpoints(&member)? == Some(0) {
+            continue;
+        }
+        let Some(p) = player.bridge.position(&member)? else { continue };
+        if p[1] > at[1] && !on_the_ledge(player, host, p, at)? {
             return Ok(false);
         }
     }
@@ -779,8 +793,8 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
         let mut together = linked(player, &member, host)?;
         // (Linked again as soon as it is on the host's own ledge: only one still up on a ledge above is left unlinked,
         // which would jump after the host from where it stands.)
-        let here = !falling || player.bridge.position(&member)?.is_some_and(|p| (p[1] - at[1]).abs() < SAME_LEDGE);
-        if !together && d <= STRAY && here {
+        let here = !falling || matches!(player.bridge.position(&member)?, Some(p) if on_the_ledge(player, host, p, at)?);
+        if !together && d <= STRAY && here && !super::chart::across_a_drop(player, &member, host)? {
             // (The engine links none from afar: then it is called nearer first.)
             player.bridge.call("AttachToPartyGroup", &[serde_json::json!(member), serde_json::json!(host)])?;
             together = linked(player, &member, host)?;
@@ -846,16 +860,16 @@ pub fn trailing(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
     if let Some((_, behind)) = player.travel.trail.filter(|(at, _)| at.elapsed() < TRAIL_LOOK) {
         return Ok(behind);
     }
-    let behind = !strays(player, host, TRAILING)?.is_empty();
+    let behind = !strays(player, host, TRAILING, false)?.is_empty();
     player.travel.trail = Some((Instant::now(), behind));
     Ok(behind)
 }
 
 /// Whether the party is together: nobody of it farther from the host than a companion strays before it is called
 /// back (those in a fight are where the fight is). The party travels by the map, and goes through a door that
-/// leads elsewhere, only together: who is not with the host then is left where it stands.
+/// leads elsewhere, only together (one left behind for a while counts too: one was left in the Shadowfell so).
 pub fn together(player: &mut Player, host: &str) -> bool {
-    strays(player, host, STRAY).map_or(true, |s| s.is_empty())
+    strays(player, host, STRAY, true).map_or(true, |s| s.is_empty())
 }
 
 /// Brings `who` (a party member out of a fight) a hop nearer `ally` (one in it).
@@ -926,8 +940,8 @@ pub(crate) fn behind_a_door(player: &Player, who: &str, target: &str) -> Result<
 }
 
 /// The party members farther than `near` metres from `host` (those in a fight left out: they have their own
-/// business).
-pub fn strays(player: &mut Player, host: &str, near: f64) -> Result<Vec<String>, BridgeError> {
+/// business); those left behind for a while among them when `all`.
+pub fn strays(player: &mut Player, host: &str, near: f64, all: bool) -> Result<Vec<String>, BridgeError> {
     let others: Vec<String> = super::party(player)?.into_iter().filter(|member| !same(member, host)).collect();
     // (All in one request: each is a wait for the game's next story tick.)
     let asks: Vec<serde_json::Value> =
@@ -939,7 +953,7 @@ pub fn strays(player: &mut Player, host: &str, near: f64) -> Result<Vec<String>,
     let at = |k: usize, i: usize| {
         answers.get(k).filter(|a| a.get("ok").and_then(serde_json::Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{i}"))).and_then(serde_json::Value::as_f64)
     };
-    let left: Vec<bool> = others.iter().map(|m| player.travel.recalls.get(m).is_some_and(|r| r.left.is_some_and(|t| t.elapsed() < LEFT_BEHIND))).collect();
+    let left: Vec<bool> = others.iter().map(|m| !all && player.travel.recalls.get(m).is_some_and(|r| r.left.is_some_and(|t| t.elapsed() < LEFT_BEHIND))).collect();
     Ok(others.into_iter().enumerate().filter(|(i, _)| !left[*i] && at(2 * i, 1) != Some(1.0) && at(2 * i + 1, 2).is_some_and(|d| d > near)).map(|(_, member)| member).collect())
 }
 

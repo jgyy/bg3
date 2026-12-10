@@ -228,13 +228,16 @@ fn walks_of(player: &mut Player, host: &str) -> Result<Vec<(String, super::chart
     Ok(places.into_iter().filter_map(|(name, _)| player.story.waypoints.walks.get(&format!("{level}/{name}")).map(|(_, walks)| (name.clone(), walks.clone()))).collect())
 }
 
-/// Whether a walk from one of the waypoints the party has found reaches `spot` on this level: None when none is known
-/// (nothing can then say the spot is shut off).
-pub(crate) fn reached_from_a_waypoint(player: &mut Player, host: &str, spot: Pos) -> Result<Option<bool>, BridgeError> {
-    if walks_of(player, host)?.is_empty() {
+/// Whether some waypoint the party has found walks to `spot` and `spot` back to it (`back`: the walks from the spot):
+/// None when none is known (nothing can then say the spot is shut off). Ground come into one way only, down a drop into
+/// the orthon's lair, is shut off though a walk leads into it.
+pub(crate) fn round_trip(player: &mut Player, host: &str, spot: Pos, back: &super::chart::Walks) -> Result<Option<bool>, BridgeError> {
+    let walks = walks_of(player, host)?;
+    if walks.is_empty() {
         return Ok(None);
     }
-    Ok(Some(shortest_from(player, host, &[spot])?.is_some()))
+    let there = |name: &str, from: &super::chart::Walks| from.to(&[spot])[0].is_some() && player.story.waypoints.places.get(name).is_some_and(|at| back.to(&[*at])[0].is_some());
+    Ok(Some(walks.iter().any(|(name, from)| there(name, from))))
 }
 
 /// Of the waypoints found, the one from which a walk to one of `spots` is the shortest, with the spot's index and the
