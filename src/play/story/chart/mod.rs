@@ -382,7 +382,7 @@ fn fixtures(player: &Player, map: &LevelMap, level: &str) -> Result<Fixtures, Br
     // (A button or a lever that works doors is none itself, nor is a gate's mechanism. A gate is a door: the
     // Emerald Grove's stands across the only way in.)
     let mut doors: Vec<String> = named("door").into_iter().chain(named("gate")).filter(|id| !["Button", "Lever", "Mechanism", "BOOK_", "Key"].iter().any(|w| id.contains(w))).collect();
-    doors.retain(|id| !leads(id));
+    doors.retain(|id| !leads(id) && !passages::story_way(id));
     // (And the doors the story alone names: nothing is walked through that the game stands in the way.)
     doors.extend(doors::unlisted(player, map, level)?);
     // (And what is listed as a gate though its name says no door.)
@@ -577,7 +577,7 @@ fn way_to(player: &mut Player, who: &str, map: &LevelMap, from: Pos, to: Pos, of
 pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, BridgeError> {
     let Some(map) = ready(player, who)? else { return Ok(None) };
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
-    let Some(here) = map.grid.nearest(from, 4.0) else { return Ok(None) };
+    let Some(here) = crate::map::route::start_near(&map.grid, from) else { return Ok(None) };
     if shadow_near(player, to)? && !bridges::bold(player) {
         return Ok(Some(true));
     }
@@ -596,6 +596,14 @@ pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, Bri
     }
     // (The cells stood on are walked already: ordered there again, one led stood for good before the jump after them.)
     found.legs.drain(..stood_on(&found.legs, from));
+    // (Led to the lip of a jump and the walk there done, the jump it is: ordered to the lip again and again, Lae'zel stood
+    // at it for good while the party waited 16.9 m below in the Shadowfell.)
+    if let Some(landing) = jumps::lip_of_a_jump(&found.legs, from) {
+        if from[1] - landing[1] > LONG_FALL && in_the_air(player) {
+            return Ok(Some(true));
+        }
+        return jump(player, &map.grid, who, landing).map(|at| Some(at.is_some()));
+    }
     match found.legs.first() {
         None => Ok(Some(false)),
         Some(Leg::Use(ladder, far)) => {
@@ -683,32 +691,13 @@ pub(crate) fn climb_towards(player: &mut Player, who: &str, to: Pos, reach: f64)
     else {
         return Ok(None);
     };
-    Ok(next_climb(&found.legs, from, reach))
+    Ok(measure::next_climb(&found.legs, from, reach))
 }
 
 /// How many of the walk's cells at the head of `legs` the walker at `from` stands on already (each within
 /// [`CELL_REACHED`] of it, on its floor).
 fn stood_on(legs: &[Leg], from: Pos) -> usize {
     legs.iter().take_while(|leg| matches!(leg, Leg::Walk(p) if flat_distance(*p, from) < CELL_REACHED && (p[1] - from[1]).abs() <= SAME_FLOOR)).count()
-}
-
-/// The first climb of `legs`, walked from `from`, when `reach` metres of walking (and no jump) get to it.
-fn next_climb(legs: &[Leg], from: Pos, reach: f64) -> Option<(String, Pos)> {
-    let (mut walked, mut last) = (0.0, from);
-    for leg in legs {
-        match leg {
-            Leg::Walk(p) => {
-                walked += flat_distance(last, *p);
-                last = *p;
-                if walked > reach {
-                    return None;
-                }
-            }
-            Leg::Use(ladder, far) => return Some((ladder.clone(), *far)),
-            Leg::Jump(_) => return None,
-        }
-    }
-    None
 }
 
 /// Whether a walker at `at` has left a way of `legs` found from `start`: it is by none of its spots. (Where the way
@@ -726,8 +715,8 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
     if jumps::in_flight(player, who, from, name) {
         return Ok(Some(true));
     }
-    let Some(here) = map.grid.nearest(from, 4.0) else {
-        // The host stands where the map has no ground (a ledge, a lift): the walking feels its way from here.
+    let Some(here) = crate::map::route::start_near(&map.grid, from) else {
+        // The host stands where the map has no ground near (a ledge): the walking feels its way from here.
         return Ok(None);
     };
     // The way: found afresh when there is none for this target, it grew old, the target moved or the host left it.
@@ -987,14 +976,10 @@ mod tests {
     }
 
     #[test]
-    fn a_climb_within_reach_is_the_next_to_take() {
+    fn a_way_left_is_one_by_none_of_its_spots() {
         let passage = [Leg::Use("door".into(), [-400.0, 0.0, -300.0]), Leg::Walk([-402.0, 0.0, -300.0])];
         assert!(!left_it([0.0, 0.0, 0.0], &passage, [0.5, 0.0, 0.0]), "at the door the way starts with: not left");
         assert!(!left_it([0.0, 0.0, 0.0], &passage, [-401.0, 0.0, -300.0]), "beyond it: not left");
         assert!(left_it([0.0, 0.0, 0.0], &passage, [30.0, 0.0, 0.0]), "off it altogether");
-        let legs = [Leg::Walk([3.0, 0.0, 0.0]), Leg::Use("ladder".into(), [3.0, 8.0, 0.0]), Leg::Walk([5.0, 8.0, 0.0])];
-        assert_eq!(next_climb(&legs, [0.0, 0.0, 0.0], 4.0), Some(("ladder".to_string(), [3.0, 8.0, 0.0])));
-        assert_eq!(next_climb(&legs, [0.0, 0.0, 0.0], 2.0), None, "the walk to it is more than is left");
-        assert_eq!(next_climb(&[Leg::Walk([1.0, 0.0, 0.0]), Leg::Jump([6.0, 0.0, 0.0])], [0.0, 0.0, 0.0], 9.0), None);
     }
 }

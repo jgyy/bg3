@@ -486,6 +486,13 @@ impl Player {
             }
         }
         self.kept.departed = None;
+        let newly: Vec<&'static str> = dead.iter().copied().filter(|name| self.kept.alive.contains(name) && !self.kept.let_be.contains(name)).collect();
+        for name in newly {
+            if company::past_saving(self, name)? {
+                log_warning!(LOG, "{name} died as the story had it since a time long past (no later save would have them back): let be");
+                self.kept.let_be.insert(name);
+            }
+        }
         if let Some(name) = dead.iter().copied().find(|name| self.kept.alive.contains(name) && !self.kept.let_be.contains(name)) {
             return Ok(Some(self.load_for(name, 0)));
         }

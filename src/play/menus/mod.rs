@@ -59,6 +59,8 @@ pub struct Context {
     pub saves_back: i64,
     /// the quicksave and autosave numbers below which saves are of a timeline gone back from, and never loaded
     pub floor: (u64, u64),
+    /// the quicksaves never loaded, first to last ((0, 0): none): those made behind a fade that never lifted bring it back
+    pub skip: (u64, u64),
     /// whether the bot just asked for something the game asks to confirm (a journey, a rest)
     pub confirm: bool,
     /// whether a new playthrough is wanted (to the main menu, then New Game)
@@ -200,11 +202,19 @@ fn save_number(text: &str) -> Option<(bool, u64)> {
 /// Where in the Load list (newest first) the save `back` before the newest stands, counting only those at or past
 /// `floor`: after the playthrough was gone back to an earlier save, the later ones left in the list are another
 /// timeline's (a trap once skipped two saves back, into the act just gone back from).
-fn pick_save(list: &Node, back: i64, floor: (u64, u64)) -> i64 {
+fn pick_save(list: &Node, back: i64, floor: (u64, u64), skip: (u64, u64)) -> i64 {
     let back = back.max(0);
-    let ours: Vec<i64> = list.texts().into_iter().filter_map(save_number).zip(0..).filter(|((quick, number), _)| *number >= if *quick { floor.0 } else { floor.1 }).map(|(_, index)| index).collect();
+    let spoilt = |quick: bool, number: u64| quick && skip != (0, 0) && (skip.0..=skip.1).contains(&number);
+    let ours: Vec<i64> = list
+        .texts()
+        .into_iter()
+        .filter_map(save_number)
+        .zip(0..)
+        .filter(|((quick, number), _)| *number >= if *quick { floor.0 } else { floor.1 } && !spoilt(*quick, *number))
+        .map(|(_, index)| index)
+        .collect();
     let any = back.min(list.count.unwrap_or(1) - 1).max(0);
-    if floor == (0, 0) {
+    if floor == (0, 0) && skip == (0, 0) {
         return any;
     }
     usize::try_from(back).ok().and_then(|back| ours.get(back)).or_else(|| ours.last()).copied().unwrap_or(0)
@@ -225,7 +235,7 @@ pub fn decide(screen: &Screen, context: &Context) -> Option<Act> {
     if screen.has_widget("LoadGame") {
         // The newest save is the one picked when the list opens.
         if let Some(list) = screen.named("PlaythroughSavegames") {
-            let wanted = pick_save(list, context.saves_back, context.floor);
+            let wanted = pick_save(list, context.saves_back, context.floor, context.skip);
             if list.selected != Some(wanted) {
                 return Some(Act::Select { id: list.id, index: wanted, why: "picking an older save (the party fell on the newer ones)" });
             }
@@ -368,6 +378,54 @@ fn character_creation(screen: &Screen) -> Option<Act> {
         .or(Some(Act::Wait { why: "character creation is loading" }))
 }
 
+/// How long a fade that takes no input may keep the screen black before a save from before it is loaded.
+pub(crate) const FADE_STUCK: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Whether a fade that takes no input lies over the screen (black, the loading spinner turning): the HUD's widgets are
+/// listed under it all the same, and keys and clicks through the window go nowhere. Over a ladder's passage one never
+/// lifted, and the saves made under it brought it back with every load.
+pub(crate) fn faded(screen: &Screen) -> bool {
+    screen.walk().into_iter().any(|n| n.name == "ScreenFade" && n.named("BlockingInput").is_some())
+}
+
+/// The way to the pause menu, to load a save: the HUD's own menu button where it shows (a click on it goes through a
+/// fade that takes no keys), else the key.
+pub(crate) fn pause_menu(screen: &Screen) -> Act {
+    match screen.button("GameMenuBtn") {
+        Some(b) => Act::Click { id: b.id, why: "opening the pause menu (to load a save)" },
+        None => Act::Key { key: "escape", why: "opening the pause menu (to load a save)" },
+    }
+}
+
+/// The logger of the menus.
+static LOG: crate::logging::Logger = crate::logging::Logger::new("bg3bot.menus");
+/// How many presses for the pause menu go unanswered before the game is taken to take no keys.
+const PAUSE_PRESSES: u32 = 30;
+/// How long the pause menu is asked for at the least before the game is started again.
+const PAUSE_PATIENCE: std::time::Duration = std::time::Duration::from_secs(40);
+
+/// The presses of the key that opens the pause menu, to load a save: a game that takes no keys never shows its menu
+/// (pressed 1,420 times over a quarter of an hour, before the game hung and was started again, where keys reach it).
+#[derive(Debug, Default)]
+pub(crate) struct Presses {
+    /// how many presses, and since when
+    count: Option<(u32, std::time::Instant)>,
+}
+
+impl Presses {
+    /// Counts one press more; whether the game is taken to take no keys (then the count starts afresh).
+    pub(crate) fn unanswered(&mut self) -> bool {
+        let (presses, since) = self.count.get_or_insert((0, std::time::Instant::now()));
+        *presses += 1;
+        if *presses < PAUSE_PRESSES || since.elapsed() <= PAUSE_PATIENCE {
+            return false;
+        }
+        crate::log_warning!(LOG, "the pause menu did not open for {presses} presses: the game takes no keys, it is started again");
+        self.count = None;
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,6 +443,19 @@ mod tests {
     /// A button.
     fn button(id: i64, name: &str, text: &str, enabled: bool) -> Value {
         json!({"id": id, "type": "ls.LSButton", "name": name, "enabled": enabled, "children": [{"id": id + 1000, "type": "TextBlock", "text": text}]})
+    }
+
+    #[test]
+    fn a_fade_that_takes_no_input_is_told_and_the_menu_is_clicked_open() {
+        let black = screen(
+            "ScreenFade",
+            json!([{"id": 5, "type": "Grid", "name": "Root", "children": [{"id": 6, "type": "Control", "name": "Spinner"}, {"id": 7, "type": "ls.LSInputBinding", "name": "BlockingInput"}]}]),
+        );
+        assert!(faded(&black));
+        assert!(!faded(&screen("ScreenFade", json!([]))), "the empty fade is always there");
+        let hud = screen("HudIndicator", json!([button(9, "GameMenuBtn", "", true)]));
+        assert_eq!(pause_menu(&hud), Act::Click { id: 9, why: "opening the pause menu (to load a save)" });
+        assert!(matches!(pause_menu(&black), Act::Key { key: "escape", .. }));
     }
 
     #[test]
@@ -518,6 +589,8 @@ mod tests {
             "LoadGame",
             json!([{"id": 45, "type": "ls.LSListBox", "name": "PlaythroughSavegames", "selected": 0, "count": 4, "children": [name("Quicksave 243 - Wilderness"), name("Quicksave 242 - Wilderness"), name("Quicksave 241 - Wyrm's Crossing"), name("Autosave 80 - Wyrm's Crossing")]}, button(44, "LoadSaveBtn", "Load Game", true)]),
         );
+        let spoilt = Context { saves_back: 1, skip: (242, 242), ..Context::default() };
+        assert_eq!(decide(&saves, &spoilt), Some(Act::Select { id: 45, index: 2, why: "picking an older save (the party fell on the newer ones)" }), "past the spoilt one");
         let older = Context { saves_back: 3, floor: (242, 81), ..Context::default() };
         assert_eq!(decide(&saves, &older), Some(Act::Select { id: 45, index: 1, why: "picking an older save (the party fell on the newer ones)" }), "no further back than the floor");
         assert_eq!(

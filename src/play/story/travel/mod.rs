@@ -435,9 +435,12 @@ pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
         return Ok(if near { Walking::Nearing } else { Walking::Underway });
     }
     player.travel.walk = Some(w);
-    // (A jump ordered stands still a moment before it leaves the ground: judged by the chart, not as a walk.)
+    // (A jump ordered stands still a moment before it leaves the ground: judged by the chart, not as a walk. A climber
+    // goes up, not across: taken for stalled half a second up a ladder, its climb was cut off half way, and up and down
+    // the same ladder the host went three times; only one on it longer than a climb takes is one the engine loops.)
     let landing = player.travel.landed.is_some_and(|t| t.elapsed() < LANDING);
-    if w.moved.elapsed() < STALL.div_f64(player.speed.max(1.0)).max(LEAST_STALL) || landing || super::chart::jumping(player) || super::chart::opening(player) {
+    let climbing = player.travel.climbing(who, at);
+    if w.moved.elapsed() < STALL.div_f64(player.speed.max(1.0)).max(LEAST_STALL) || landing || climbing || super::chart::jumping(player) || super::chart::opening(player) {
         return Ok(Walking::Underway);
     }
     if player.saved_at.is_some_and(|t| t.elapsed() < SAVING) {

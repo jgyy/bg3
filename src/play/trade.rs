@@ -1,4 +1,5 @@
-//! Trading: when the camp has too little to eat for a whole night's rest, the host buys more from a trader.
+//! Trading: when the camp has too little to eat for a whole night's rest, the host buys more from a trader; and when the
+//! party's packs hold too few healing potions (a fight's last hit points, its fallen helped up), it buys those too.
 //!
 //! A long rest takes forty camp supplies; with fewer the night mends half (half the hit points, half the spell
 //! slots, and what only a whole night lifts stays). A party that fights its way through a land finds too little to
@@ -91,6 +92,23 @@ const MOST_SALE: usize = 12;
 const SALE_AGAIN: Duration = Duration::from_secs(20 * 60);
 /// The most a ware may cost for what it is worth (a trader who dislikes the party asks about twice the worth).
 const DEAREST: i64 = 3;
+/// How many healing potions the party keeps for each of its members (a barbarian at death's door, its last potion drunk,
+/// was kept standing by healing words of ten hit points a round, the party's gold unspent).
+const POTIONS_EACH: i64 = 2;
+/// The least gold the party goes for potions with (the camp's food comes first: it buys them with what is over).
+const POTION_PURSE: i64 = 500;
+/// The most one potion may be worth to be bought (the plain and the greater; the dearer ones are for the luck of the loot).
+const POTION_DEAREST: i64 = 150;
+
+/// What a trade is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+enum Want {
+    /// camp supplies
+    #[default]
+    Supplies,
+    /// healing potions
+    Potions,
+}
 
 /// How far a trade has come.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -108,7 +126,7 @@ enum Stage {
     Offered(i64, Instant),
     /// the offer of a ware worth this much was balanced then: its price is to be read
     Balanced(i64, Instant),
-    /// the barter was asked for then, the party having had this much gold and this many camp supplies
+    /// the barter was asked for then, the party having had this much gold and this many of what it wanted
     Bartered(i64, i64, Instant),
     /// the window is up and things are being put in the party's offer, so many so far
     Offering(usize),
@@ -148,6 +166,10 @@ pub struct Trade {
     nothing_said: Option<Instant>,
     /// whether each trader asked of its wares sells camp supplies, and when it was asked
     verdicts: BTreeMap<String, (Instant, bool)>,
+    /// the same for healing potions
+    potion_verdicts: BTreeMap<String, (Instant, bool)>,
+    /// what the trade under way is for
+    want: Want,
     /// the camp supplies in the party's packs, and when they were counted
     counted: Option<(Instant, i64)>,
     /// when a trader was last left without a trade
@@ -189,11 +211,38 @@ struct Ware {
     supply: i64,
     /// what one is worth, in gold
     worth: i64,
+    /// whether it is a healing potion
+    potion: bool,
 }
 
 /// The place among the wares of the one to buy for the camp (the most supplies for its worth), and its worth.
 fn choose(wares: &[Ware]) -> Option<(usize, i64)> {
     wares.iter().enumerate().filter(|(_, w)| w.supply >= WORTH && w.worth > 0).max_by(|a, b| (a.1.supply * b.1.worth).cmp(&(b.1.supply * a.1.worth)).then(b.0.cmp(&a.0))).map(|(i, w)| (i, w.worth))
+}
+
+/// The place among the wares of the healing potion to buy (the best one not too dear), and its worth.
+fn choose_potion(wares: &[Ware]) -> Option<(usize, i64)> {
+    wares.iter().enumerate().filter(|(_, w)| w.potion && w.worth > 0 && w.worth <= POTION_DEAREST).max_by(|a, b| a.1.worth.cmp(&b.1.worth).then(b.0.cmp(&a.0))).map(|(i, w)| (i, w.worth))
+}
+
+/// The place of the ware to buy for `want`, and its worth.
+fn choose_for(want: Want, wares: &[Ware]) -> Option<(usize, i64)> {
+    match want {
+        Want::Supplies => choose(wares),
+        Want::Potions => choose_potion(wares),
+    }
+}
+
+/// The healing potions in the party's packs: each member's stacks of each kind, counted.
+fn potions(player: &mut Player) -> Result<i64, BridgeError> {
+    let members = story::party(player)?;
+    let asked: Vec<(&str, &str)> = members.iter().flat_map(|m| crate::play::combat::tactics::POTIONS.iter().map(move |p| (*p, m.as_str()))).collect();
+    let items: Vec<String> = player.bridge.items_in_inventories(&asked)?.into_iter().flatten().collect();
+    if items.is_empty() {
+        return Ok(0);
+    }
+    let asks: Vec<Value> = items.iter().map(|i| json!({ "query": "GetStackAmount", "args": [i, null, null] })).collect();
+    Ok(player.bridge.batch(&asks)?.iter().map(|a| a.pointer("/args/1").and_then(Value::as_i64).unwrap_or(1).max(1)).sum())
 }
 
 /// Whether a price is one a ware of this worth may cost.
@@ -217,13 +266,16 @@ fn wares(player: &Player, trader: &str) -> Result<Vec<Ware>, BridgeError> {
             asks.push(json!({ "query": "ItemGetSupplyValue", "args": [i, null] }));
             asks.push(json!({ "query": "ItemGetGoldValue", "args": [i, null] }));
             asks.push(json!({ "query": "GetStackAmount", "args": [i, null, null] }));
+            asks.push(json!({ "query": "GetTemplate", "args": [i, null] }));
         }
         let answers = player.bridge.batch(&asks)?;
         for i in 0..chunk.len() {
-            let int = |k: usize| answers.get(4 * i + k).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64).unwrap_or(0);
+            let int = |k: usize| answers.get(5 * i + k).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64).unwrap_or(0);
+            let template = answers.get(5 * i + 4).and_then(|a| a.pointer("/args/1")).and_then(Value::as_str).unwrap_or_default();
+            let potion = crate::play::combat::tactics::POTIONS.iter().any(|p| template.ends_with(guid(p)));
             if int(0) != 1 {
                 // (A stack's worth is the whole stack's; its supplies are one's.)
-                out.push(Ware { supply: int(1), worth: int(2) / int(3).max(1) });
+                out.push(Ware { supply: int(1), worth: int(2) / int(3).max(1), potion });
             }
         }
     }
@@ -283,24 +335,42 @@ pub fn supplies(player: &mut Player) -> Result<i64, BridgeError> {
 fn leave(player: &mut Player, why: &str) {
     log_info!(LOG, "no trade: {why}");
     if let Some(trader) = player.trade.with.take() {
-        player.trade.verdicts.insert(trader, (Instant::now(), false));
+        let want = player.trade.want;
+        verdicts_mut(&mut player.trade, want).insert(trader, (Instant::now(), false));
     }
     player.trade.place = None;
     player.trade.left = Some(Instant::now());
     player.trade.stage = if matches!(player.trade.stage, Stage::Idle | Stage::Going(_) | Stage::Opening(_)) { Stage::Idle } else { Stage::Closing(None) };
 }
 
-/// Whether `trader` sells camp supplies (asked of its wares, and taken to hold for a while).
+/// Whether `trader` sells what the party wants now (asked of its wares, and taken to hold for a while).
 fn sells(player: &mut Player, trader: &str) -> Result<bool, BridgeError> {
-    if let Some((at, yes)) = player.trade.verdicts.get(trader) {
+    let want = player.trade.want;
+    if let Some((at, yes)) = verdicts(&player.trade, want).get(trader) {
         if at.elapsed() < if *yes { STOCKED_FOR } else { AGAIN } {
             return Ok(*yes);
         }
     }
     let int = |name: &str| -> Result<Option<i64>, BridgeError> { Ok(player.bridge.query(name, &[json!(trader), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64))) };
-    let yes = int("IsDead")? != Some(1) && int("CanTrade")? == Some(1) && choose(&wares(player, trader)?).is_some();
-    player.trade.verdicts.insert(trader.to_string(), (Instant::now(), yes));
+    let yes = int("IsDead")? != Some(1) && int("CanTrade")? == Some(1) && choose_for(want, &wares(player, trader)?).is_some();
+    verdicts_mut(&mut player.trade, want).insert(trader.to_string(), (Instant::now(), yes));
     Ok(yes)
+}
+
+/// What the traders were found to sell of what is wanted.
+fn verdicts(trade: &Trade, want: Want) -> &BTreeMap<String, (Instant, bool)> {
+    match want {
+        Want::Supplies => &trade.verdicts,
+        Want::Potions => &trade.potion_verdicts,
+    }
+}
+
+/// The same, to be written.
+fn verdicts_mut(trade: &mut Trade, want: Want) -> &mut BTreeMap<String, (Instant, bool)> {
+    match want {
+        Want::Supplies => &mut trade.verdicts,
+        Want::Potions => &mut trade.potion_verdicts,
+    }
 }
 
 /// The traders of the level about the host (alive, and no enemy), and where each stands; looked for now and then.
@@ -334,7 +404,7 @@ fn found(player: &mut Player, host: &str, level: &str) -> Result<Vec<(String, Po
 /// supplies and stands outside ground the party keeps out of (a fortress's); with the waypoint to go to it from by the
 /// map where it is far.
 fn pick(player: &mut Player, host: &str, level: &str) -> Result<Option<Picked>, BridgeError> {
-    if let Some(&(_, trader, place)) = TRADERS.iter().find(|t| t.0 == level) {
+    if let Some(&(_, trader, place)) = TRADERS.iter().find(|t| t.0 == level && player.trade.want == Want::Supplies) {
         if sells(player, trader)? {
             if let Some(at) = player.bridge.position(trader)? {
                 return Ok(Some(Picked { trader: trader.to_string(), place: Some(place.to_string()), at }));
@@ -346,7 +416,7 @@ fn pick(player: &mut Player, host: &str, level: &str) -> Result<Option<Picked>, 
     near.sort_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here)));
     let mut asked = 0;
     for (trader, at) in near {
-        if story::explore::off_limits(player, level, at) || player.trade.verdicts.get(&trader).is_some_and(|(t, yes)| !*yes && t.elapsed() < AGAIN) {
+        if story::explore::off_limits(player, level, at) || verdicts(&player.trade, player.trade.want).get(&trader).is_some_and(|(t, yes)| !*yes && t.elapsed() < AGAIN) {
             continue;
         }
         asked += 1;
@@ -360,7 +430,7 @@ fn pick(player: &mut Player, host: &str, level: &str) -> Result<Option<Picked>, 
     }
     if player.trade.nothing_said.is_none_or(|t| t.elapsed() >= Duration::from_secs(300)) {
         player.trade.nothing_said = Some(Instant::now());
-        log_info!(LOG, "no trader of {level} sells camp supplies now ({asked} asked of their wares)");
+        log_info!(LOG, "no trader of {level} sells {} now ({asked} asked of their wares)", if player.trade.want == Want::Supplies { "camp supplies" } else { "healing potions" });
     }
     Ok(None)
 }
@@ -426,8 +496,9 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
             let have = supplies(player)?;
             // (Before the sweep of the traders' wares, which is long: the party goes shopping short of two nights' worth only.)
             if have >= STOCK {
-                return Ok(None);
+                return potion_errand(player, host, &region, purse, free);
             }
+            player.trade.want = Want::Supplies;
             let Some(Picked { trader, place, at }) = pick(player, host, &region)? else { return Ok(None) };
             // (Only when the party is free to go (it is at a hunt, or exploring), or the trader stands by its way: an
             // errand across the land in the middle of what the story asks next is one the story does not wait for (a
@@ -443,7 +514,7 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
                 None => match waypoint::reach(player, host, &trader, true)? {
                     waypoint::Reach::Nowhere => {
                         log_info!(LOG, "no walk leads to {trader}, from here or from any waypoint found");
-                        player.trade.verdicts.insert(trader, (Instant::now(), false));
+                        verdicts_mut(&mut player.trade, Want::Supplies).insert(trader, (Instant::now(), false));
                         return Ok(None);
                     }
                     waypoint::Reach::Travel(place) => Some(place),
@@ -492,6 +563,41 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
         return Ok(None);
     }
     Ok(Some(Step::Acted("walking to a trader".into())))
+}
+
+/// With the camp's food in hand: goes for healing potions when the packs hold fewer than [`POTIONS_EACH`] a member and the
+/// purse allows, at a trader passed by, or about when the party is free to go; the step, or None.
+fn potion_errand(player: &mut Player, host: &str, region: &str, purse: i64, free: bool) -> Result<Option<Step>, BridgeError> {
+    if purse < POTION_PURSE {
+        return Ok(None);
+    }
+    let want = POTIONS_EACH * story::party(player)?.len() as i64;
+    let have = potions(player)?;
+    if have >= want {
+        return Ok(None);
+    }
+    player.trade.want = Want::Potions;
+    let Some(Picked { trader, place, at }) = pick(player, host, region)? else { return Ok(None) };
+    let passing = player.bridge.position(host)?.is_some_and(|here| flat_distance(here, at) <= PASSING);
+    if !(free || passing) {
+        return Ok(None);
+    }
+    let place = match place {
+        Some(place) => Some(place),
+        None => match waypoint::reach(player, host, &trader, true)? {
+            waypoint::Reach::Nowhere => {
+                verdicts_mut(&mut player.trade, Want::Potions).insert(trader, (Instant::now(), false));
+                return Ok(None);
+            }
+            waypoint::Reach::Travel(place) => Some(place),
+            waypoint::Reach::Walk => None,
+        },
+    };
+    log_info!(LOG, "the party carries {have} healing potions (it keeps {want}) and has {purse} gold: to {trader} for more");
+    player.trade.with = Some(trader.clone());
+    player.trade.place = place;
+    player.trade.stage = Stage::Going(Instant::now());
+    Ok(Some(Step::Acted(format!("going to {trader} for healing potions"))))
 }
 
 /// Writes the whole of the game's UI as the bridge reads it into the state folder (`screens/trade-<time>.json`).
@@ -581,15 +687,16 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             }
             let wares = wares(player, &trader)?;
             let cells: Vec<&Node> = window.named("TraderInventory").map(|list| list.walk().into_iter().filter(|n| n.name == "CellRoot").collect()).unwrap_or_default();
-            let at = choose(&wares).filter(|_| cells.len() == wares.len()).and_then(|(i, worth)| cells.get(i).and_then(|c| c.centre()).map(|at| (at, worth)));
+            let want = player.trade.want;
+            let at = choose_for(want, &wares).filter(|_| cells.len() == wares.len()).and_then(|(i, worth)| cells.get(i).and_then(|c| c.centre()).map(|at| (at, worth)));
             let Some(([x, y], worth)) = at else {
-                leave(player, &format!("the wares on show ({}) are not the trader's pack ({}), or hold no camp supplies", cells.len(), wares.len()));
+                leave(player, &format!("the wares on show ({}) are not the trader's pack ({}), or hold none of what is wanted ({want:?})", cells.len(), wares.len()));
                 return Ok(Some(Step::Waited("no ware to buy".into())));
             };
             // (The game reads the mouse in the screen's measure, whatever width it draws itself at.)
             let scale = screen.named("CanvasRoot").and_then(|c| c.rect).map_or(1.0, |r| SCREEN_WIDTH / r[2].max(1.0));
             let (x, y) = ((x * scale).round() as i64, (y * scale).round() as i64);
-            log_info!(LOG, "picking the camp supplies among {trader}'s wares (worth {worth} gold)");
+            log_info!(LOG, "picking {} among {trader}'s wares (worth {worth} gold)", if want == Want::Supplies { "the camp supplies" } else { "a healing potion" });
             player.bridge.input(&json!([{ "double_click": [x, y] }]))?;
             player.trade.stage = Stage::Offered(worth, Instant::now());
             Ok(Some(Step::Acted("picked a ware".into())))
@@ -613,8 +720,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             let purse = loot::gold(player, &host)?;
             match window.named("PlayerBarterOffer").and_then(price) {
                 Some(asked) if fair(asked, worth) && asked <= purse && click(player, button("BarterBtn"))? => {
-                    log_info!(LOG, "buying camp supplies worth {worth} gold for {asked} (the party has {purse})");
-                    player.trade.stage = Stage::Bartered(purse, supplies(player)?, Instant::now());
+                    log_info!(LOG, "buying {:?} worth {worth} gold for {asked} (the party has {purse})", player.trade.want);
+                    let had = if player.trade.want == Want::Supplies { supplies(player)? } else { potions(player)? };
+                    player.trade.stage = Stage::Bartered(purse, had, Instant::now());
                     Ok(Some(Step::Acted("bartered".into())))
                 }
                 Some(asked) if !fair(asked, worth) || asked > purse => {
@@ -631,6 +739,18 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         }
         Stage::Bartered(before, had, since) => {
             let purse = loot::gold(player, &host)?;
+            if purse < before && player.trade.want == Want::Potions {
+                let have = potions(player)?;
+                log_info!(LOG, "bought for {} gold: the party carries {have} healing potions and {purse} gold", before - purse);
+                if have <= had {
+                    leave(player, &format!("the gold went and no healing potion came ({had} before, {have} after)"));
+                    return Ok(Some(Step::Acted("a purchase brought nothing".into())));
+                }
+                let want = POTIONS_EACH * story::party(player)?.len() as i64;
+                let more = have < want && purse >= POTION_PURSE && choose_potion(&wares(player, &trader)?).is_some();
+                player.trade.stage = if more { Stage::Picking } else { Stage::Closing(None) };
+                return Ok(Some(Step::Acted("bought a healing potion".into())));
+            }
             if purse < before {
                 player.trade.counted = None;
                 let have = supplies(player)?;
@@ -706,20 +826,31 @@ mod tests {
 
     #[test]
     fn the_ware_bought_is_the_one_with_the_most_supplies_for_its_worth() {
-        let gold = Ware { supply: 0, worth: 1 };
-        let potion = Ware { supply: 0, worth: 10 };
-        let pack = Ware { supply: 40, worth: 40 };
-        let feast = Ware { supply: 30, worth: 90 };
-        let apple = Ware { supply: 2, worth: 1 };
+        let gold = Ware { supply: 0, worth: 1, potion: false };
+        let potion = Ware { supply: 0, worth: 10, potion: true };
+        let pack = Ware { supply: 40, worth: 40, potion: false };
+        let feast = Ware { supply: 30, worth: 90, potion: false };
+        let apple = Ware { supply: 2, worth: 1, potion: false };
         assert_eq!(choose(&[gold, potion, pack]), Some((2, 40)));
         assert_eq!(choose(&[feast, apple, potion, pack, pack]), Some((3, 40)), "the first of two alike");
         assert_eq!(choose(&[gold, potion, apple]), None, "nothing worth the walk");
-        let scones = Ware { supply: 10, worth: 10 };
-        let grilled = Ware { supply: 8, worth: 8 };
+        let scones = Ware { supply: 10, worth: 10, potion: false };
+        let grilled = Ware { supply: 8, worth: 8, potion: false };
         assert_eq!(choose(&[gold, apple, grilled, scones]), Some((2, 8)), "food, where no pack is sold: the first of two as good a buy");
-        assert_eq!(choose(&[grilled, Ware { supply: 10, worth: 8 }]), Some((1, 8)), "the one with more for the gold");
+        assert_eq!(choose(&[grilled, Ware { supply: 10, worth: 8, potion: false }]), Some((1, 8)), "the one with more for the gold");
         assert_eq!(choose(&[scones, pack]), Some((0, 10)), "a meal as good a buy as a pack is as good");
         assert_eq!(choose(&[]), None);
+    }
+
+    #[test]
+    fn the_potion_bought_is_the_best_not_too_dear() {
+        let plain = Ware { supply: 0, worth: 50, potion: true };
+        let greater = Ware { supply: 0, worth: 100, potion: true };
+        let superior = Ware { supply: 0, worth: 400, potion: true };
+        let pack = Ware { supply: 40, worth: 40, potion: false };
+        assert_eq!(choose_potion(&[pack, plain, greater, superior]), Some((2, 100)));
+        assert_eq!(choose_potion(&[pack, superior]), None, "none at a price for the luck of the loot");
+        assert_eq!(choose_for(Want::Supplies, &[plain, pack]), Some((1, 40)));
     }
 
     #[test]

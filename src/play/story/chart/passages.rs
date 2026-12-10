@@ -67,8 +67,17 @@ pub(super) fn party_at(player: &mut Player, who: &str, door: &str) -> Result<boo
 /// their own spot ten metres below any ground) and where it takes the party: the defiled temple's stairs down to the
 /// Underdark and back up, and the Zhentarim's lift once it is mended. Without them the whole Underdark was a land no way
 /// led to.
-const STORY_WAYS: [(&str, &str, &str); 3] = [
+const STORY_WAYS: [(&str, &str, &str); 8] = [
     (TEMPLE_STAIRS_DOWN, TEMPLE_TOP, TEMPLE_FOOT),
+    // (The shadow-cursed lands' cellars, whose doors carry no way in the level's file (their templates' own): the Last
+    // Light Inn's cellar (the meenlocks' lair beyond its breakable wall: not by the vine ladder, whose landing no walk
+    // leaves, the game's own walk then taking the party up it and back), the Mason's Guild's basement and the House of
+    // Healing's morgue (out to the lake shore), with fights the hunt had no walk to.)
+    (HAVEN_CELLAR_DOOR, HAVEN_CELLAR_DOOR, HAVEN_CELLAR_STAIRS),
+    (HAVEN_CELLAR_STAIRS, HAVEN_CELLAR_STAIRS, HAVEN_CELLAR_DOOR),
+    (MASONS_HATCH, MASONS_HATCH, MASONS_LADDER),
+    (MASONS_LADDER, MASONS_LADDER, MASONS_HATCH),
+    (MORGUE_OUT, MORGUE_OUT, MORGUE_IN),
     ("S_SHA_TempleAccess_StairsDownstairs_3780fa8f-9257-4998-81c4-1b28c293b26e", TEMPLE_FOOT, TEMPLE_TOP),
     (
         "S_PLA_ZhentDungeon_LiftDown_2e18ea36-cf07-49df-a3f6-f98ec020e4af",
@@ -76,12 +85,30 @@ const STORY_WAYS: [(&str, &str, &str); 3] = [
         "S_UND_Elevetor_FromCaravanSerai_905f9fe5-b31b-4595-97cd-ea51d4f08be8",
     ),
 ];
+/// The Last Light Inn's cellar door, and the stairs up out of the cellar.
+const HAVEN_CELLAR_DOOR: &str = "S_Door_HavenCellarEntry_0ab0a1e5-9a71-4038-94f9-6ad3f990a534";
+/// The stairs up out of the inn's cellar.
+const HAVEN_CELLAR_STAIRS: &str = "S_HAV_Cellar_StairsUp_8b46f537-047c-4909-b524-d934e796122c";
+/// Where the morgue's door out sets the party down, on the lake shore (used from there, it leads nowhere: the morgue is
+/// gone into through the House of Healing, by a passage of the level's own).
+const MORGUE_IN: &str = "S_Teleport_Lakeside_to_Morgue_61f0292a-176a-463b-ad5b-5328bbceee90";
+/// The morgue's door out (to the lake shore).
+const MORGUE_OUT: &str = "S_Door_MorgueInterior_Teleport_a2f480f2-d02f-4c63-bb2f-906d04ee8223";
+/// The Mason's Guild's hatch down to its basement.
+const MASONS_HATCH: &str = "S_TWN_MasonsGuild_HatchToBasement_ccb81739-f582-406d-ae54-a4a46aab7030";
+/// The basement's ladder up to the hatch.
+const MASONS_LADDER: &str = "S_TELEPORT_Ladder_MasonGuildCellar_c12de602-f25c-46c3-9442-519c03ec3fc9";
 /// The defiled temple's stairs down.
 const TEMPLE_STAIRS_DOWN: &str = "S_GOB_TempleAccess_Stairs_79bd8cb0-c407-49f3-b35b-9a5c9da9f20a";
 /// Where one stands at the top of them.
 const TEMPLE_TOP: &str = "S_GOB_TempleAccess_TriggerUpstairs_67b88035-5a5c-4303-bf67-daa9b04497e5";
 /// Where one stands at their foot.
 const TEMPLE_FOOT: &str = "S_SHA_TempleAccess_TriggerDownstairs_c00e302b-4c70-48a1-94c4-5b72619f0983";
+
+/// Whether `item` is one of the story's own ways (see [`STORY_WAYS`]): a passage, never a door to open on a walk past it.
+pub(super) fn story_way(item: &str) -> bool {
+    STORY_WAYS.iter().any(|(way, ..)| *way == item)
+}
 
 /// Whether the passage `door` is a hole the party is not to go through (see [`HOLES`]).
 fn a_hole(door: &str) -> bool {

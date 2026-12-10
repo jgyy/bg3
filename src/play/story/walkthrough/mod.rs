@@ -231,6 +231,7 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
 
 mod act1;
 mod act2;
+mod curse;
 pub(crate) use act2::MOONRISE_VISIT;
 mod act3;
 pub(crate) mod interlude;
@@ -267,9 +268,9 @@ pub const SCRATCH: &str = "S_FOR_Courier_Dog_3059f69c-068d-4e28-8491-55953c02790
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 4] = [act1::LINE, act2::LINE, interlude::LINE, act3::LINE];
+const PARTS: [&[Objective]; 6] = [act1::LINE, act2::LINE, curse::LINE, act2::EXIT, interlude::LINE, act3::LINE];
 /// How many objectives the main line has.
-const COUNT: usize = act1::LINE.len() + act2::LINE.len() + interlude::LINE.len() + act3::LINE.len();
+const COUNT: usize = act1::LINE.len() + act2::LINE.len() + curse::LINE.len() + act2::EXIT.len() + interlude::LINE.len() + act3::LINE.len();
 
 /// The stretches laid end to end.
 const fn joined() -> [Objective; COUNT] {
@@ -322,7 +323,7 @@ mod tests {
     /// 900, 2,700, 6,500, 14,000, 23,000, 34,000, 48,000, 64,000, 85,000 and 100,000 XP for levels 2 to 12), with the objective
     /// that begins the stage: a hunt grows the party before it, and it is not taken up until the level is had, or no experience
     /// is left to be had where the party stands (a gate no foe can open would hold the playthrough for good).
-    const STAGES: [(i64, &str); 13] = [
+    const STAGES: [(i64, &str); 14] = [
         (2, "recruit Wyll"),                                    // arrival at the Emerald Grove
         (3, "strike down the false paladins at the tollhouse"), // the Risen Road, the wetlands, the owlbear's cave
         (4, "enter the goblins' temple"),                       // the Underdark, the goblin camp
@@ -331,10 +332,11 @@ mod tests {
         (7, "go back down to the Nightsong's door"),            // the middle of the second act: the Shadowfell
         (7, "step into the pool to the Shadowfell"),
         (8, "storm Moonrise Towers up to the door of its roof"), // Moonrise Towers and Ketheric Thorm
-        (9, "take the road to Baldur's Gate"),                   // the start of the third act
-        (10, "go on into the Lower City"),                       // the middle of the third act
-        (11, "get past the death knight"),                       // late third act
-        (12, "go to Orin in her temple"),                        // the last stretch
+        (8, "jump down after Ketheric into the colony"),
+        (8, "take the road to Baldur's Gate"), // the start of the third act (8: the user's word of 2026-12-10)
+        (10, "go on into the Lower City"),     // the middle of the third act
+        (11, "get past the death knight"),     // late third act
+        (12, "go to Orin in her temple"),      // the last stretch
         (12, "take the boat to the Morphic Pool"),
     ];
 
@@ -392,7 +394,7 @@ mod tests {
 
     #[test]
     fn the_main_line_is_its_stretches_in_order() {
-        assert_eq!(MAIN_LINE.len(), act1::LINE.len() + act2::LINE.len() + interlude::LINE.len() + act3::LINE.len());
+        assert_eq!(MAIN_LINE.len(), act1::LINE.len() + act2::LINE.len() + curse::LINE.len() + act2::EXIT.len() + interlude::LINE.len() + act3::LINE.len());
         assert_eq!(MAIN_LINE.first().map(|o| o.name), act1::LINE.first().map(|o| o.name));
         assert_eq!(MAIN_LINE.last().map(|o| o.name), act3::LINE.last().map(|o| o.name));
         let mut names: Vec<&str> = MAIN_LINE.iter().map(|o| o.name).collect();

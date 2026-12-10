@@ -38,6 +38,9 @@ pub struct Memory {
     /// hand after loading an older save to play on from it): no older save is picked past them
     #[serde(default)]
     pub save_floor: (u64, u64),
+    /// the quicksaves never loaded, first to last ((0, 0): none)
+    #[serde(default)]
+    pub skipped_saves: (u64, u64),
     /// the walkthrough's objectives given up, each with when (seconds of the calendar)
     #[serde(default)]
     pub given_up: BTreeMap<String, u64>,
@@ -78,6 +81,9 @@ pub struct Memory {
     /// for hours), by the place they lead to
     #[serde(default)]
     pub tired_climbs: Vec<String>,
+    /// how many times each stage's gate found the party short of its level and an older save was loaded for it
+    #[serde(default)]
+    pub short_reloads: BTreeMap<String, u32>,
 }
 
 impl Memory {
@@ -112,6 +118,7 @@ impl Player {
         self.saved_ledger = kept.saved_spent.clone();
         self.saved_history = kept.earlier_spent.clone();
         self.save_floor = kept.save_floor;
+        self.skipped_saves = kept.skipped_saves;
         self.story.restore_given_up(&kept.given_up);
         self.travel.chasms = kept.chasms.clone();
         self.story.waypoints.places = kept.waypoints.clone();
@@ -127,6 +134,7 @@ impl Player {
         self.story.loot.books.read = kept.read.clone();
         self.story.hunt.too_strong = kept.too_strong.clone();
         self.story.hunt.fell_at = kept.fell_at.clone();
+        self.story.hunt.short_reloads = kept.short_reloads.clone();
         self.combat.ledger = kept.spent.clone();
         // (Blows struck just before the bot started are told to it as it starts: they are none to flee from.)
         self.state.forget_hurts();
@@ -144,6 +152,7 @@ impl Player {
             saved_spent: self.saved_ledger.clone(),
             earlier_spent: self.saved_history.clone(),
             save_floor: self.save_floor,
+            skipped_saves: self.skipped_saves,
             given_up: self.story.given_up(),
             waypoints: self.story.waypoints.places.clone(),
             walls: self.travel.walls.clone(),
@@ -156,6 +165,7 @@ impl Player {
             tired_climbs: self.travel.chart.tired.keys().cloned().collect(),
             shrines: self.story.explore.stood_by.clone(),
             chatted: self.story.talkers.chatted().clone(),
+            short_reloads: self.story.hunt.short_reloads.clone(),
         };
         if now != *kept {
             now.save(path);

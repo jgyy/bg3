@@ -26,6 +26,13 @@ static LOG: Logger = Logger::new("bg3bot.hunt");
 
 /// How far around the host enemies are looked for (a region of Act 1 is about this wide).
 const SURVEY_RADIUS: f64 = 1500.0;
+/// How far a walk sets the party down at once for it to be taken as carried off by the game's own walk, in metres.
+const CARRIED: f64 = 50.0;
+/// Within how long of the hunt's last step a jump counts as the walk's (a loading screen takes some seconds).
+const CARRIED_WITHIN: Duration = Duration::from_secs(45);
+/// How many times one prey is set out after at the most (a far one is set out after afresh after each detour, the
+/// morgue's zombies three times and more: a fight with it ends the count, it falls).
+const CHOSEN_MOST: u32 = 8;
 /// How long the party may fail to get nearer its prey before the prey is taken as out of reach.
 const NO_NEARER: Duration = Duration::from_secs(90);
 /// How far the host may have moved since the enemies around were looked at before they are looked at again.
@@ -99,12 +106,16 @@ const OUT_OF_REACH: [&str; 9] = ["S_UND_", "S_PLA_ZhentDungeon_", "S_FOR_Bottoml
 /// goblin camp, once the party is beyond what its story could change (it came back to the wilderness from the
 /// lands beyond for the experience it passed by: the hunt weighs the camp's groups as it does any), and the
 /// cursed town's shadows, which the pixie's ward lets the party walk among (the town's masters are weighed as too
-/// strong, or remembered so).
-const IN_REACH: [&str; 4] = ["S_SHA_SilentLibrary_", "S_SHA_TadpoledSkeletons_", "S_GOB_", "S_TWN_"];
+/// strong, or remembered so), and the colony's necromancy room, its raised dead no part of Ketheric's last stand (the
+/// party, down in the colony with no way back up before him, grows on them first).
+const IN_REACH: [&str; 5] = ["S_SHA_SilentLibrary_", "S_SHA_TadpoledSkeletons_", "S_GOB_", "S_TWN_", "S_COL_NecromancerRoom_"];
 
 /// The hunt's knowledge.
 #[derive(Debug, Clone, Default)]
 pub struct Hunt {
+    /// how many times each stage's gate found the party short of its level and an older save was loaded for it (kept
+    /// across runs: each time one further back)
+    pub(crate) short_reloads: std::collections::BTreeMap<String, u32>,
     /// prey in a row that no walk led to (the hunt is given up after [`UNREACHABLE_GIVE_UP`])
     unreachable_streak: u32,
     /// the enemies around, as last looked at
@@ -132,6 +143,13 @@ pub struct Hunt {
     prey: Option<String>,
     /// the nearest the party got to its prey, and when
     nearest: Option<(f64, Instant)>,
+    /// how many times each prey was set out after (see [`CHOSEN_MOST`])
+    chosen: std::collections::BTreeMap<String, u32>,
+    /// prey left for the rest of the run (the party carried off from it, or set out after it too often): unlike the
+    /// unreachable, not looked at afresh from another place, for the game's own walk takes the party to another place
+    left_for_good: BTreeSet<String>,
+    /// where the host stood at the last step of the hunt, the prey it went after then, how far that prey was, and when
+    last_step: Option<(Pos, String, f64, Instant)>,
     /// how many times the walk to the prey found no way on
     no_way: u32,
     /// since when the host waits near its prey for the party members behind it
@@ -192,7 +210,7 @@ impl Hunt {
     /// expected to beat with `bold` times the usual share of its hit points at stake.
     fn fair(&self, s: &Sighting, alive: &[&Sighting], host_level: i64, party: (i64, i64), bold: f64) -> bool {
         let Some(at) = s.at else { return false };
-        if self.too_strong.contains(&s.name) || self.unreachable.contains(&s.name) {
+        if self.too_strong.contains(&s.name) || self.unreachable.contains(&s.name) || self.left_for_good.contains(&s.name) {
             return false;
         }
         let group: Vec<&&Sighting> = alive.iter().filter(|o| o.at.is_some_and(|p| together(p, at))).collect();
@@ -418,6 +436,18 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
                 continue;
             }
         }
+        // (One set out after again and again and never come to is left: two meenlocks chased by turns, the party carried up
+        // a ladder and down again by the game's own walks, each choice starting the count of "no nearer" afresh.)
+        let times = {
+            let n = player.story.hunt.chosen.entry(prey.name.clone()).or_insert(0);
+            *n += 1;
+            *n
+        };
+        if times > CHOSEN_MOST {
+            log_info!(LOG, "{name}: {} was set out after {CHOSEN_MOST} times and never come to: leaving it", prey.name);
+            player.story.hunt.left_for_good.insert(prey.name.clone());
+            return Ok(Some(Step::Acted("left prey never come to".into())));
+        }
         log_info!(LOG, "{name}: hunting {} (level {})", prey.name, prey.level);
         player.story.hunt.unreachable_streak = 0;
         player.story.hunt.travels = 0;
@@ -429,16 +459,40 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         break prey;
     };
     let d = player.bridge.distance(who, &prey.name)?.unwrap_or(f64::MAX);
+    // (Carried off: the game's own walk takes a ladder or a passage it knows of when the walk ordered leads nowhere it can
+    // go, and set the party down far off, farther from what it went after. That one is left, and those with it: two
+    // meenlocks were chased up and down a ladder, a loading screen each way, for a quarter of an hour.)
+    let here = player.bridge.position(who)?;
+    if let (Some(at), Some((was, after, then, _))) = (here, player.story.hunt.last_step.take().filter(|s| s.3.elapsed() < CARRIED_WITHIN)) {
+        let now = player.bridge.distance(who, &after)?.unwrap_or(f64::MAX);
+        // (Only from near it: a fast travel from far off on the way to it may set the party farther in a straight line.)
+        if then < CARRIED * 2.0 && flat_distance(at, was) > CARRIED && now > then + CARRIED / 2.0 && !player.state.in_combat() {
+            log_info!(LOG, "{name}: the game's own walk carried the party off from {after} ({then:.0} m, now {now:.0} m): leaving it and those with it");
+            let with: Vec<String> = player.story.hunt.sightings.iter().find(|s| s.name == after).map(|s| player.story.hunt.group(s)).unwrap_or_else(|| vec![after.clone()]);
+            player.story.hunt.left_for_good.extend(with);
+            player.story.hunt.prey = None;
+            return Ok(Some(Step::Acted("left prey the party was carried off from".into())));
+        }
+    }
+    if let Some(at) = here {
+        player.story.hunt.last_step = Some((at, prey.name.clone(), d, Instant::now()));
+    }
+    // (Nearer by the way followed where there is one: through a door that leads elsewhere the straight line to the prey
+    // does not shrink as the party walks to the door, and the meenlocks in Last Light's cellar were left "out of reach"
+    // nineteen metres from its door.)
+    let from = player.bridge.position(who)?;
+    let gone = from.and_then(|from| player.travel.chart.left(&prey.name, from)).unwrap_or(d);
     match player.story.hunt.nearest {
-        Some((best, since)) if d > best - 5.0 => {
+        Some((best, since)) if gone > best - 5.0 => {
             if since.elapsed() > NO_NEARER && !player.state.in_combat() {
-                log_info!(LOG, "{name}: {} is out of reach ({d:.0} m): leaving it", prey.name);
-                player.story.hunt.unreachable.insert(prey.name.clone());
+                log_info!(LOG, "{name}: {} is out of reach ({d:.0} m): leaving it and those with it", prey.name);
+                let with = player.story.hunt.group(&prey);
+                player.story.hunt.unreachable.extend(with);
                 player.story.hunt.prey = None;
                 return Ok(Some(Step::Acted("left prey out of reach".into())));
             }
         }
-        _ => player.story.hunt.nearest = Some((d, Instant::now())),
+        _ => player.story.hunt.nearest = Some((gone, Instant::now())),
     }
     if d <= GATHER && !player.state.in_combat() {
         // The party goes into a fight together: near the prey the host waits for whoever fell behind (a jump the

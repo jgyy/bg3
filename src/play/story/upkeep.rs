@@ -982,7 +982,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         }
         // (Whoever in camp has something to say is heard before the camp is left, and the camp's other people and animals
         // are spoken to once.)
-        if let Some(step) = crate::play::talkers::step(player, host, true)? {
+        if let Some(step) = crate::play::talkers::step(player, host, true)?.map_or_else(|| super::orders::camp_talk(player, host), |s| Ok(Some(s)))? {
             return Ok(Some(step));
         }
         if player.story.upkeep.last_leave.is_some_and(|t| t.elapsed() < LEAVE_EVERY) {

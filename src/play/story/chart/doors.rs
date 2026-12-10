@@ -23,8 +23,11 @@ const SECRET_DOOR: &str = "SecretDoor";
 /// The name every one of the Soft-Step trial's two moving walls carries: they slide by a button or a lever, the game does
 /// not read their open state, and a way runs through the gap they leave, so they are not counted shut.
 const MOVING_WALL: &str = "S_SHA_LightTrial_SecretDoor_00";
-/// What the names of membranes grown across a way hold.
-const MEMBRANE: &str = "Membrane";
+/// What the names of membranes grown across a way hold, and of the story's walls built to be broken (Last Light's cellar
+/// is walled off from the meenlocks' lair): no hand opens them, a blow does.
+const MEMBRANE: [&str; 2] = ["Membrane", "BreakableWall"];
+/// How many shots a wall built to be broken is given (one of twenty-two hit points took four a shot).
+const WALL_SHOTS: u32 = 10;
 /// How many times a door is tried before it counts as one that stays shut.
 const DOOR_TRIES: u32 = 3;
 /// How often the level's doors are asked how they stand, for the ways to go round those that stay shut.
@@ -222,11 +225,17 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
     if when.is_some_and(|at| at.elapsed() < DOOR_SWINGS.div_f64(player.speed.max(1.0)).max(LEAST_SWINGS)) {
         return Ok(true);
     }
-    // (A membrane is no door to a hand either, and gives way to a blow.)
-    if door.contains(MEMBRANE) && tries < DOOR_TRIES {
+    // (A membrane is no door to a hand either, and gives way to a blow. A wall built to be broken takes no blow the game
+    // is ordered (an attack on it is let drop, the cellar's wall measured so): it is shot at, a few hit points a shot.)
+    let wall = door.contains(MEMBRANE[1]);
+    if MEMBRANE.iter().any(|m| door.contains(m)) && tries < if wall { WALL_SHOTS } else { DOOR_TRIES } {
         player.travel.chart.tries.insert(door.to_string(), (tries + 1, Instant::now()));
-        log_info!(LOG, "{name}: {who} strikes the membrane {door}");
-        player.bridge.attack(who, door)?;
+        log_info!(LOG, "{name}: {who} strikes {door} down");
+        if wall {
+            player.bridge.use_spell(who, crate::play::combat::tactics::SHOT, door)?;
+        } else {
+            player.bridge.attack(who, door)?;
+        }
         return Ok(true);
     }
     // (A levered gate is opened by its lever, pulled only while the gate is locked: another pull would shut it again.)

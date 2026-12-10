@@ -16,8 +16,24 @@ const BRIDGE_GUARD: &str = "S_WYR_WyrmRock_SouthBridgeGuard_001_44b0baf1-84e8-4a
 const BRIDGE_PASSED: &str = "WYR_WyrmRock_SouthBridge_State_GainedAccess_4002c43d-55f3-4d1c-b170-f0ffa1f6b5fd";
 /// Gortash.
 const GORTASH: &str = "S_GLO_Gortash_b878a854-f790-4999-95c4-3f20f00f65ac";
-/// His coronation is over.
+/// His coronation is over (cleared again as the party leaves the level: the flag shares a group with his office's).
 const CROWNED: &str = "WYR_KillDirectorGortash_State_AfterCeremony_a05a6945-21ad-400d-80bc-7b4934571c57";
+/// He was met (set at the coronation, and kept).
+const GORTASH_MET: &str = "GLO_Gortash_HasMet_74cffb8f-fc93-4c67-a12e-aa2cc8890291";
+/// Cora Highberry, whose wine festival the Bhaalist Dolor means to end in murder.
+const CORA: &str = "S_LOW_CoraHighberry_8a520cf7-c5da-419f-bdd4-792b27c5c679";
+/// Dolor, the Bhaalist serial killer.
+const DOLOR: &str = "S_LOW_Dolor_55837c0f-0171-4020-a4a3-dd6de7ffc134";
+/// He is dead.
+const DOLOR_DEAD: &str = "LOW_SerialKiller_State_DolorIsDead_fa48e3fe-dc3c-b5c5-09f1-039a5b6974cf";
+/// Orin's note to him, in his pack: it holds the Murder Tribunal's word of passage.
+const ORIN_NOTE: &str = "S_LOW_SerialKiller_NoteFromOrin_9c029a99-2636-4c19-9ff3-c7564a91cd35";
+/// The word of passage is known (by the note taken or read: the cellar door offers no guess at it).
+const KNOWS_WORD: &str = "LOW_MurderTribunal_Knows_WordOfPassage_839150e6-d168-4c89-a980-68b9e9f60556";
+/// Ketheric's netherstone (the one of the party's who speaks with Gortash about a pact carries both stones).
+const KETHERIC_STONE: &str = "S_COL_CrownController_Ketheric_06b8891b-e71c-423b-8482-2680c3c16a4d";
+/// Orin's netherstone, once her dagger has turned into it.
+const ORIN_NETHERSTONE: &str = "S_LOW_CrownController_Orin_360b0dfd-8e0b-48d2-a079-fcf68c104d6b";
 /// Wyrm's Rock turned against the party (a blow at the coronation): the last save.
 const ALERT: &str = "WYR_WyrmRock_State_AlertState_3d238a15-bb39-411a-8023-23385c98f2b8";
 /// The way from Wyrm's Crossing into the Lower City.
@@ -118,7 +134,8 @@ pub(super) const LINE: &[Objective] = &[
     // Steel Watch for good.
     Objective {
         prefer: &["take care of myself", "baldurian", "not a refugee", "business", "adventurer", "pay"],
-        avoid: &["custody", "arrest", "come quietly", "attack", "leave"],
+        // ("Ready yourself" starts a fight, "stand still" marks the party at the inspection.)
+        avoid: &["custody", "arrest", "come quietly", "attack", "leave", "ready yourself", "stand still", "on my way", "come back later"],
         ..plain("pass the South Span checkpoint", "BGO_Main_A", Goal::Talk(SOUTH_GUARD), Done::Flag(SOUTH_PASSED))
     },
     // Rivington and its camps, before the bridge.
@@ -136,9 +153,9 @@ pub(super) const LINE: &[Objective] = &[
     // taken (nothing makes it binding); a blow there fights the whole hall.
     Objective {
         prefer: &["accept", "alliance", "agree", "together", "think about it"],
-        avoid: &["attack", "never", "die", "kill"],
+        avoid: &["attack", "never", "die", "kill", "prepare for battle", "stop this", "ending this here"],
         undo: &[ALERT],
-        ..plain("see Gortash crowned", "BGO_Main_A", Goal::Reach(GORTASH, 5.0), Done::Either(&Done::Flag(CROWNED), &Done::Flag(ORIN_STONE)))
+        ..plain("see Gortash crowned", "BGO_Main_A", Goal::Reach(GORTASH, 5.0), Done::Either(&Done::Flag(CROWNED), &Done::Either(&Done::Flag(GORTASH_MET), &Done::Flag(ORIN_STONE))))
     },
     grow!("grow to level 10 for the Lower City", "BGO_Main_A", 10),
     Objective {
@@ -149,15 +166,35 @@ pub(super) const LINE: &[Objective] = &[
     plain("explore the Lower City", "CTY_Main_A", Goal::Explore, Done::GivenUp("explore the Lower City")),
     // (Every enemy left in it, for its experience.)
     plain("hunt down what is left in the Lower City", "CTY_Main_A", Goal::Hunt, Done::GivenUp("hunt down what is left in the Lower City")),
+    // Act3b_LOW_SerialKiller_*.txt, Act3b_LOW_MurderTribunal.txt: the cellar door under the tombstone shop is the story's
+    // to lock (no pick opens it) and asks the word of passage, known only from Orin's note in the pack of her killer
+    // Dolor: he is found out at Cora Highberry's wine festival (her drink is poisoned), struck down, and the note taken
+    // from his body and read.
+    Objective {
+        prefer: &["wine is poisonous", "your life is in danger", "poison", "drink first", "attack the poisoner", "murderer"],
+        avoid: &["love a glass", "bottoms up", "cheers", "drink up"],
+        focus: &[DOLOR],
+        ..plain(
+            "warn Cora Highberry of the poisoner at her festival",
+            "CTY_Main_A",
+            Goal::Talk(CORA),
+            Done::Either(&Done::Flag(DOLOR_DEAD), &Done::Either(&Done::Flag(KNOWS_WORD), &Done::Flag(CELLAR_OPEN))),
+        )
+    },
+    // (Taken from his body only: while he lives, it is his.)
+    plain("take Orin's note from Dolor", "CTY_Main_A", Goal::Take(ORIN_NOTE), Done::Either(&Done::Flag(KNOWS_WORD), &Done::Either(&Done::Flag(CELLAR_OPEN), &Done::Unset(DOLOR_DEAD)))),
     // Act3b_LOW_MurderTribunal.txt: the tombstone shop's painting bars the button that opens the way down; the cellar
     // door asks the word of passage ("Sicarius").
     plain("take down the tombstone shop's painting", "CTY_Main_A", Goal::Take(PAINTING), Done::Either(&Done::Held(PAINTING), &Done::Flag(CELLAR_OPEN))),
-    plain("press the button behind the painting", "CTY_Main_A", Goal::Use(BOOKCASE_BUTTON), Done::Either(&Done::Near(CELLAR_DOOR, 3.0), &Done::Flag(CELLAR_OPEN))),
+    // (Pressed once: the script answers one press, and the host stands some 7 m from the door it opens.)
+    plain("press the button behind the painting", "CTY_Main_A", Goal::UseOnce(BOOKCASE_BUTTON), Done::Either(&Done::Near(CELLAR_DOOR, 3.0), &Done::Flag(CELLAR_OPEN))),
     Objective { prefer: &["sicarius"], ..plain("give the cellar door the word of passage", "CTY_Main_A", Goal::Use(CELLAR_DOOR), Done::Flag(CELLAR_OPEN)) },
     grow!("grow to level 11 for the Murder Tribunal", "CTY_Main_A", 11),
     Objective {
         needs: Some(&grown!("grow to level 11 for the Murder Tribunal", 11)),
-        prefer: &["murder", "trial", "enter", "pass"],
+        // (Only a victim's hand lets the party in; "Let me pass." starts the fight. Fought instead, the courtroom's door
+        // stays locked: it is picked, or opened with the key from the crypt.)
+        prefer: &["victim's hand", "hand", "murder", "trial", "enter"],
         rested: true,
         ..plain("get past the death knight", "CTY_Main_A", Goal::Reach(DEATH_KNIGHT, 4.0), Done::Either(&PAST_KNIGHT, &Done::Flag(SAREVOK_DEAD)))
     },
@@ -186,6 +223,9 @@ pub(super) const LINE: &[Objective] = &[
     plain("go back to Wyrm's Rock for Gortash", "CTY_Main_A", Goal::Use(TO_WYRMS_ROCK), Done::Either(&Done::LeftLevel("CTY_Main_A"), &Done::Either(&Done::Flag(PACT), &Done::Flag(POOL_OPEN)))),
     // Act3_WYR_KillDirectorGortash.txt (the pact): in his office, with Orin's stone in hand, he agrees to meet at the
     // pool: no fight, and the way to the pool opens.
+    // (His greeting with a pact in it is for one who carries both stones: they are gathered first.)
+    plain("carry Ketheric's netherstone to Gortash", "BGO_Main_A", Goal::Take(KETHERIC_STONE), Done::Either(&Done::Held(KETHERIC_STONE), &Done::Either(&Done::Flag(PACT), &Done::Flag(POOL_OPEN)))),
+    plain("carry Orin's netherstone to Gortash", "BGO_Main_A", Goal::Take(ORIN_NETHERSTONE), Done::Either(&Done::Held(ORIN_NETHERSTONE), &Done::Either(&Done::Flag(PACT), &Done::Flag(POOL_OPEN)))),
     plain("go up to Gortash's office", "BGO_Main_A", Goal::Use(OFFICE_DOOR), Done::Either(&Done::Opened(OFFICE_DOOR), &Done::Flag(PACT))),
     Objective {
         // (His second menu offers the stones up first: "Take the Netherstones." No word that matches "alliance" or
@@ -208,6 +248,9 @@ pub(super) const LINE: &[Objective] = &[
     Objective {
         prefer: &["stones", "dominate", "command"],
         avoid: &["submit", "kneel", "surrender"],
+        // (Gortash, with the party by the pact, waits at the pool: a blow at him bars the confrontation until his stone
+        // is looted.)
+        guard: &[GORTASH],
         ..plain(
             "confront the Netherbrain",
             "END_Main",

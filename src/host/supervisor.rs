@@ -467,6 +467,10 @@ impl Supervisor {
             }
             let (began, _) = (Instant::now(), self.player.bridge.take_tally());
             let step = self.player.step();
+            if std::mem::take(&mut self.player.restart_game) && !self.opts.no_launch {
+                launch::stop_game(Duration::from_secs(20));
+                self.frames = None;
+            }
             let took = began.elapsed();
             if took >= SLOW_STEP {
                 let tally = self.player.bridge.take_tally();

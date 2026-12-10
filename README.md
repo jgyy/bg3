@@ -64,8 +64,9 @@ screen, and do one thing:
   the party is level 2 inside the grove, 3 for the Risen Road, 4 at the goblin camp, 5 for the Mountain Pass, 6 for
   the second act, 7 for the Shadowfell, 8 for Moonrise, 9 for the third act, 10 for the Lower City, 11 for the Murder
   Tribunal and 12 for Bhaal's temple and the brain (`STAGES` in `walkthrough/mod.rs`'s tests; a hunt grows the party
-  first, and runs until no prey is left; where nothing is left to gain, the stage is entered short, with a warning in
-  the log: a gate no foe can open would hold the playthrough for good),
+  first, and runs until no prey is left; where nothing is left to gain, an older save is loaded, three saves further back
+  each time the same gate finds the party short, the level's hunts and exploring taken up again and the foes it fell to
+  tried again: the user's rule, 2026-12-10; after ten such loads the stage is entered short, with a warning in the log),
   **exploring** each level before the story goes on (`explore`): where a guide's places are known (`story/guide/`:
   chests, people, quests, secrets, books, levers and ways in from bg3.wiki, by their in-game map coordinates), those are
   walked to first, then every part of the walkable ground not seen on the way. The nearest unseen by the walk first, one area of a guide
@@ -186,7 +187,19 @@ to whoever is under two fifths of its life (the healer itself under half), then 
 not of it, down or nearly, while a slot is to spare; a member under two fifths with no healing coming drinks a potion;
 one at death's door beside a healer is healed by touch; one killed is raised in the fight by whoever carries a scroll of
 revivify and gets to the body (each member carries one). Nobody walks out of an able enemy's reach (its free blow),
-and a Guardian of Faith is never walked up to.
+and a Guardian of Faith is never walked up to. Where the walkthrough wants someone or something kept whole (Halsin and
+his portal), the enemies within five metres of it are struck first, nobody walks farther than nine metres from it,
+and no fireball or grenade bursts over it.
+
+**The kit** (`play/combat/kit.rs`). Those who fight with weapons coat their weapon once a fight (a poison, an oil
+against the undead), drink a potion of speed at a hard fight (haste's second action is a second attack), throw a
+grenade where two enemies or more stand in its burst and none of the party, and read a scroll at an enemy their weapon
+does not reach. Out of fights each member drinks an elixir that suits it (a giant's strength, bloodlust or
+viciousness for weapons, battlemage's power or peerless focus for casters), lasting until the next long rest.
+
+**Alchemy** (`play/alchemy.rs`). Every quarter of an hour out of fights and talks the Alchemy panel is opened: every
+ingredient is extracted, the list is filtered to what can be brewed, and each recipe is brewed until its extracts run
+out, the healing potions first. What is brewed lands in the selected member's pack and is handed round from there.
 
 **Weapons and the party.** After every looting, and after every game loaded, each party member takes in hand the
 best weapon it is proficient with among those the host carries spare and those in its own pack (none the
@@ -208,13 +221,15 @@ one thing a look (food too: the camp's chest feeds a night's rest like a pack). 
 story's own things and whatever the walkthrough takes or looks for stay; one of those found in the camp's chest is
 fetched from camp. Before that, what is worth wearing is worn: helmets, cloaks, boots, gloves, amulets and
 rings go on whoever has nothing in that place, the dearest first, and a shield on the arm of those who cast from the
-back. The healing potions go round too: a member drinks only out of its own pack, so whoever has none is handed one.
+back. The healing potions go round too: a member drinks only out of its own pack, so whoever has none is handed one
+(by whoever has more than one, or by one who does not use them); so do the potions of speed, coatings and grenades,
+to those who fight with weapons.
 So do the scrolls of revivify, one each; where the fallen carried them all, one of the living walks up and takes one
 off the body.
 
 **Selling.** Below 400 gold the party sells at a trader it passes (or, free to go, one about) what it has no use for:
 the game's junk, spare common arms and armour and trinkets, never tools, light, scrolls, potions, food, books, keys,
-magic or story things. Each is double-clicked into the offer (the cells tell which item they hold), balanced, bartered.
+magic or story things, alchemy's ingredients and extracts, or grenades. Each is double-clicked into the offer (the cells tell which item they hold), balanced, bartered.
 
 **Foraging.** The chests, crates and packs a level is furnished with that nobody owns, that stand unlocked with
 something in them, are walked up to and emptied as a fallen enemy is: those near the host's way as it goes, and all
@@ -276,6 +291,10 @@ Kagha has been denounced first (`DEN_State_RitualStopped`). So, right after Arab
 for her letter and the druids' leader talked to with the proof read (`find the shadow druids' letter in the swamp`, `denounce
 Kagha before the druids`: optional, given up like any other when the way or the dialogue does not come off); the goblins' temple
 comes later in the line. Untried on the game yet.
+
+**Talks in camp.** A companion out of the party waits in camp, off the level's map (Halsin back from his portal with
+Thaniel): a talk the walkthrough wants with one is had there. No walk leading to it, the party goes to camp, walks up to it
+and talks to it, whether or not it shows something to say, before the camp is left (twice at most for one talk).
 
 **Interacting with everything that does no harm.** The ground explored, the party walks up to each waypoint of the level it has
 not stood by (a waypoint unlocks as a party member comes by, `explore::shrines`, kept across runs), and, while it explores or

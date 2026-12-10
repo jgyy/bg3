@@ -28,6 +28,7 @@ mod classes;
 mod closing;
 pub(crate) mod defeat;
 mod ending;
+pub(crate) mod kit;
 mod plans;
 pub mod tactics;
 
@@ -260,6 +261,9 @@ pub struct Combat {
     /// what was used in this fight that may be used once a fight (who, by GUID, and the spell; for a wizard's sleep,
     /// who it was cast at)
     used: BTreeSet<(String, String)>,
+    /// whom (or what) the walkthrough wants kept alive in this fight, as the last turn found it: no blast falls on them,
+    /// and nobody walks off far from them
+    guarded: Vec<&'static str>,
     /// the enemy struck at last in this fight
     last_target: Option<String>,
     /// the marks and inspirations laid in this fight
@@ -314,6 +318,7 @@ impl Combat {
         self.turn.clear();
         self.ending = None;
         self.summoned.clear();
+        self.guarded.clear();
         self.held.clear();
         self.turned.clear();
         self.used.clear();
@@ -442,7 +447,7 @@ fn begun(player: &Player, who: &str) -> Result<Turn, BridgeError> {
     if quick.and_then(|a| a.get(2).and_then(serde_json::Value::as_i64)) == Some(1) {
         t.bonus += 1;
     }
-    if player.bridge.has_status(who, "HASTE")? {
+    if player.bridge.has_status(who, "HASTE")? || player.bridge.has_status(who, kit::SPEEDY)? {
         t.actions += 1;
     }
     Ok(t)
@@ -585,9 +590,10 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
         }
     };
     let guard: &[&str] = objective.map_or(&[], |o| o.guard);
+    player.combat.guarded = guard.iter().copied().filter(|g| *g != story::HOST).collect();
     // (A known fight's plan holds whatever brought the fight on.)
     let foes = plans::without_spared(tactics::foes(player, who)?);
-    let mut focus = first_down(player, objective, &foes);
+    let mut focus = first_down(player, objective, &foes)?;
     let movement = player.bridge.resource(who, "Movement", 0)?.unwrap_or(0.0);
     let reach = if tactics::caster(who) { SPELL_RANGE } else { movement + MELEE_REACH };
     // (The one the party struck at last is struck at again where this one gets to it: seven goblins each struck once were

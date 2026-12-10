@@ -273,6 +273,8 @@ pub struct Story {
     pub(crate) click_scale: usize,
     /// when the way to camp was last asked for to fetch something out of its chest
     camp_visit: Option<Instant>,
+    /// the objectives the party went to camp for, a talk with one waiting there, once each time
+    camp_talks: Vec<&'static str>,
     /// the check whose bonus was gone for, and how many steps went into it
     pub(crate) boost: Option<(String, u8)>,
     /// when the host was last told to hide
@@ -731,9 +733,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                             player.story.reach_asked = None;
                             return Ok(step);
                         }
-                        log_warning!(LOG, "{}: no walk comes near {bound}, from here or from any waypoint found: left", o.name);
-                        player.story.give_up(o.name);
-                        return Ok(Step::Acted(format!("gave up on {}", o.name)));
+                        return orders::no_walk(player, screen, &host, o, &bound);
                     }
                 }
             }

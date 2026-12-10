@@ -724,6 +724,13 @@ mod tests {
     }
 
     #[test]
+    fn the_south_span_checkpoint_is_passed_by_what_the_walkthrough_wishes() {
+        let asked = offered(&["1. I can take care of myself. (200)", "2. I don't need any money to support myself. I live off what I find in nature.", "3. Never mind. I'll be on my way."]);
+        let prefer = ["take care of myself", "baldurian", "not a refugee", "business", "adventurer", "pay"];
+        assert_eq!(choose(&asked, &prefer, &["custody", "arrest", "come quietly", "attack", "leave"]), Some(0));
+    }
+
+    #[test]
     fn an_invitation_to_the_camp_is_taken_up_and_a_companion_is_not_left_there() {
         let asked = offered(&["1. Maybe another time.", "2. You are welcome to come to our camp.", "3. Leave."]);
         let (prefer, avoid): (Vec<&str>, Vec<&str>) = (CAMP_INVITES.to_vec(), Vec::new());

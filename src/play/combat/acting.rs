@@ -389,8 +389,20 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             t.out_of_reach.push(enemy.name.clone());
         }
         if whole && !t.dashed && !t.out_of_reach.contains(&enemy.name) && movement < LEAST_WALK + 0.2 {
-            // Out of movement and not there yet: a dash (the action) takes the member as far again.
-            if let Some(cost) = can_cast(player, who, t, "Shout_Dash", 0.0)? {
+            // Out of movement and not there yet: a dash (the action) takes the member as far again (where the walk it
+            // buys is one the member would make: else the action goes to a shot).
+            // (Nor where a shot or a cantrip reaches an enemy now: dashed the last metres, a druid had only its off hand's
+            // blow left for the turn, where a thorn whip from where it stood struck harder.)
+            let shot_reaches = !caster
+                && objective.is_none_or(|o| o.knock_out.is_empty())
+                && tactics::ranged(player, who, t, true)?.is_some_and(|(_, cost)| afar.iter().any(|e| e.seen && e.distance <= cost.range.unwrap_or(SPELL_RANGE).min(SPELL_RANGE)));
+            if closing::dash_wasted(player, who, t, &enemy.name, enemy.at, beside)? {
+                log_info!(LOG, "{who} does not dash towards {}: the walk it buys would not be made", enemy.name);
+                t.out_of_reach.push(enemy.name.clone());
+            } else if shot_reaches {
+                log_info!(LOG, "{who} does not dash towards {}: a shot reaches from here", enemy.name);
+                t.out_of_reach.push(enemy.name.clone());
+            } else if let Some(cost) = can_cast(player, who, t, "Shout_Dash", 0.0)? {
                 log_info!(LOG, "{who} dashes towards {} ({:.0} m away)", enemy.name, enemy.distance);
                 t.dashed = true;
                 cast(player, who, t, "Shout_Dash", &cost, who)?;
@@ -398,8 +410,32 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             }
         }
     }
-    // No enemy the weapon gets to this turn: a shot at one in sight with the bow or crossbow carried (the extra
-    // attack's second blow may be one too), else a cantrip, for who knows one.
+    // No enemy the weapon gets to this turn: a grenade the pack holds thrown where two enemies or more stand in its
+    // burst and none of the party (a rage stops no throw), where nobody is to be knocked out.
+    if whole && !caster && objective.is_none_or(|o| o.knock_out.is_empty()) {
+        if let Some((grenade, spell, cost, enemy)) = kit::grenade(player, who, foes)? {
+            log_info!(LOG, "{who} throws {} at {enemy}", kit::short(grenade));
+            player.combat.foes.insert(enemy.clone());
+            player.combat.strikes(player.state.round);
+            cast(player, who, t, spell, &cost, &enemy)?;
+            kit::spend(player, who, grenade)?;
+            return Ok(Some(Step::Acted(format!("threw a grenade at {enemy}"))));
+        }
+    }
+    // No enemy the weapon gets to this turn: a scroll the pack holds read at one worth it (a fighter's twenty scrolls
+    // went unread through a lost fight), where nobody is to be knocked out and its reader is in no rage.
+    if whole && !caster && objective.is_none_or(|o| o.knock_out.is_empty()) && !tactics::raging(player, who)? {
+        if let Some((scroll, spell, cost, enemy)) = kit::pick(player, who, &afar, focus)? {
+            log_info!(LOG, "{who} reads a scroll of {spell} at {enemy}");
+            player.combat.foes.insert(enemy.clone());
+            player.combat.strikes(player.state.round);
+            cast(player, who, t, spell, &cost, &enemy)?;
+            kit::spend(player, who, scroll)?;
+            return Ok(Some(Step::Acted(format!("read a scroll at {enemy}"))));
+        }
+    }
+    // A shot at one in sight with the bow or crossbow carried (the extra attack's second blow may be one too), else a
+    // cantrip, for who knows one.
     let again = std::mem::take(&mut t.blows) > 0 && !whole;
     // (Nor a shot where somebody is to be knocked out: drawing the bow would leave the melee weapons away.)
     if (whole || again) && !caster && objective.is_none_or(|o| o.knock_out.is_empty()) {

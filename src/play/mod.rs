@@ -5,6 +5,7 @@
 //! ([`dialog`]), a combat turn to play ([`combat`]), or the next thing the story needs ([`story`], from its
 //! walkthrough).
 
+pub mod alchemy;
 pub mod chores;
 pub mod combat;
 pub mod dialog;
@@ -122,6 +123,12 @@ pub struct Player {
     pub travel: story::travel::Travel,
     /// what the trading remembers (the trade under way)
     pub trade: trade::Trade,
+    /// what the alchemy has under way
+    pub alchemy: alchemy::Alchemy,
+    /// the presses for the pause menu, to load a save
+    pause_presses: menus::Presses,
+    /// whether the game is to be started again (it takes no keys), for the supervisor
+    pub restart_game: bool,
     /// what the bot knows of the packs (who is laden, the camp's chest)
     pub pack: pack::Pack,
     /// how often the party fell since the story last moved on (each fall loads an older save)
@@ -192,6 +199,8 @@ pub struct Player {
     saved_history: Vec<combat::budget::Ledger>,
     /// the quicksave and autosave numbers below which saves are of a timeline gone back from
     save_floor: (u64, u64),
+    /// the quicksaves never loaded, first to last (see `menus::Context::skip`)
+    skipped_saves: (u64, u64),
     /// what the party had spent at the save before the last, and when the last was asked for: kept until the game
     /// is seen to live on past the save (a game that dies as it saves comes back at the save before)
     saved_before: Option<(Instant, combat::budget::Ledger)>,
@@ -236,6 +245,9 @@ impl Player {
             chores: chores::Chores::new(state_dir),
             travel: story::travel::Travel::default(),
             trade: trade::Trade::default(),
+            alchemy: alchemy::Alchemy::default(),
+            pause_presses: menus::Presses::default(),
+            restart_game: false,
             pack: pack::Pack::default(),
             falls: 0,
             last_fall: None,
@@ -270,6 +282,7 @@ impl Player {
             saved_ledger: combat::budget::Ledger::default(),
             saved_history: Vec::new(),
             save_floor: (0, 0),
+            skipped_saves: (0, 0),
             saved_before: None,
             saved_at: None,
             loaded_into_fight: false,
@@ -409,9 +422,7 @@ impl Player {
                 // (No save in the middle of a fight: it would be no place to go on from.)
                 return Ok(());
             }
-            // (Nor with one of the party dead, nor in the middle of what an objective carries on from the one
-            // before: a trial begun, a talk that may yet go wrong.)
-            // (None with a debuff that lasts for good on somebody: the save is the one to go back to.)
+            // (Nor with one dead, mid-trial, mid-talk, or with a lasting debuff on somebody: the save is gone back to.)
             if party::lasting_debuff(self, &host)?.is_some() {
                 return Ok(());
             }
@@ -539,8 +550,7 @@ impl Player {
     /// outcome (the flag is found set right after a load), or after [`MAX_UNDO`] tries, the objective is given up and
     /// the story goes on without it. The step, or None when nothing went wrong.
     fn undo(&mut self) -> Result<Option<Step>, BridgeError> {
-        // (In a fight, the objective the fight is fought for: the talk that brought it on may still be the one the
-        // story believes pursued.)
+        // (In a fight, the objective the fight is fought for, though the story may still believe its talk pursued.)
         let fought = self.story.fought_for.filter(|_| self.state.in_combat()).and_then(|name| story::walkthrough::MAIN_LINE.iter().find(|o| o.name == name));
         let Some(o) = fought.filter(|o| !o.undo.is_empty()).or_else(|| self.story.current().filter(|o| !o.undo.is_empty())) else { return Ok(None) };
         let mut wrong = o.undo.iter().copied().find(|flag| self.state.flags.contains(*flag));
@@ -626,9 +636,7 @@ impl Player {
         }
         let screen = Screen::new(self.bridge.ui()?);
         self.note_windows(&screen);
-        // A conversation (they are played as scenes) or a film: the story's own pace. (A scene without the HUD is
-        // told in `no_hud`.)
-        // (So is the window for a gift a conversation asks for: the conversation waits on it.)
+        // A conversation (played as a scene), the window for a gift it asks for, or a film: the story's own pace.
         self.cutscene = screen.has_widget("Dialogue") || screen.has_widget("Donate") || self.state.movie;
         // (A check's dice are the conversation's too: while they roll the screen shows them, and no line.)
         if screen.has_widget("Dialogue") || screen.has_widget("ActiveRoll") || !self.state.in_dialog() {
@@ -636,8 +644,7 @@ impl Player {
         } else if let Some(step) = self.shown_elsewhere()? {
             return Ok(step);
         } else if self.dialog_unshown.get_or_insert_with(Instant::now).elapsed() > STALE_DIALOG {
-            // A dialog the events tell of that the screen has not shown for this long is over (its end went unheard)
-            // or is no conversation (a remark in passing): the bot does not stand waiting for it.
+            // A dialog the events tell of and the screen has not shown for long is over, or a remark: not waited for.
             log_info!(LOG, "no dialog on screen for {} s: the {} believed running are over", STALE_DIALOG.as_secs(), self.state.dialogs.len());
             self.state.dialogs.clear();
             self.dialog_unshown = None;
@@ -657,8 +664,7 @@ impl Player {
         if self.new_game && (screen.has_widget("DMSettings") || screen.has_widget("CharacterCreation")) {
             log_info!(LOG, "a new playthrough is starting");
             self.new_game = false;
-            // (What the bot learnt of the old one is not true of this one: who was too strong for that party, what
-            // it had spent, what it gave up.)
+            // (What the bot learnt of the old one is not true of this one.)
             self.story = story::Story::default();
             self.combat = combat::Combat::default();
             self.saved_ledger = combat::budget::Ledger::default();
@@ -670,6 +676,7 @@ impl Player {
         let context = menus::Context {
             saves_back: self.bad_saves,
             floor: self.save_floor,
+            skip: self.skipped_saves,
             confirm: self.asked.is_some_and(|t| t.elapsed() < Duration::from_secs(30)),
             new_game: self.new_game,
             reload: self.reload,
@@ -696,6 +703,9 @@ impl Player {
             return Ok(step);
         }
         if let Some(step) = story::loot::reward(self, &screen)? {
+            return Ok(step);
+        }
+        if let Some(step) = alchemy::step(self, &screen)? {
             return Ok(step);
         }
         if let Some(step) = story::gear::panel(self, &screen)? {
@@ -733,7 +743,7 @@ impl Player {
             // A trade under way (its window up: no HUD either).
             return Ok(step);
         }
-        let hud = HUD.iter().any(|w| screen.has_widget(w));
+        let hud = HUD.iter().any(|w| screen.has_widget(w)) && !menus::faded(&screen);
         if !hud {
             return self.no_hud(&screen);
         }
@@ -745,9 +755,7 @@ impl Player {
         }
         let first_look = !std::mem::replace(&mut self.looked, true);
         if self.state.stories != self.stories_seen {
-            // A game loaded: whatever fight was running is gone with it, neither won nor lost.
-            // (The first story the bot sees is the one that was running when it started: no load, even when it is
-            // the first the game loaded: the bot may be the one that was started again.)
+            // A game loaded: whatever fight ran is gone with it. (Not the first story the bot sees: it may be the one restarted.)
             let load = !first_look && (self.stories_seen != 0 || self.state.stories == 1);
             if let Some((_, before)) = self.saved_before.take().filter(|_| self.state.stories < self.stories_seen) {
                 // The game started afresh moments after a save was asked for: it died saving, and comes back at
@@ -815,8 +823,13 @@ impl Player {
             if let Some(step) = self.quickload()? {
                 return Ok(step);
             }
-            return self.perform(Act::Key { key: "escape", why: "opening the pause menu (to load a save)" });
+            if self.pause_presses.unanswered() {
+                self.restart_game = true;
+                return Ok(Step::Acted("the game is to be started again".into()));
+            }
+            return self.perform(menus::pause_menu(&screen));
         }
+        self.pause_presses = menus::Presses::default();
         if self.fighting && !self.state.in_combat() {
             self.fighting = false;
             // (Nor is it time the objective pursued has taken: it is not given up for its fights.)
@@ -906,6 +919,14 @@ impl Player {
             return Ok(Step::Waited("a dialog's shot".into()));
         }
         let since = *self.no_hud_since.get_or_insert_with(Instant::now);
+        // (Not a load's own fade-in, which takes no input for a few seconds too: one that never lifts.)
+        if menus::faded(screen) && since.elapsed() > menus::FADE_STUCK {
+            if !self.reload {
+                log_warning!(LOG, "the screen stays black behind a fade that takes no input: loading a save from before it");
+                (self.bad_saves, self.reload) = (self.bad_saves + 1, true);
+            }
+            return self.perform(menus::pause_menu(screen));
+        }
         let in_story = self.state.level.is_some() || self.state.movie;
         // (In a level and no HUD: a scene plays. A loading screen, the game's `root` widget, may go as fast as it
         // can.)

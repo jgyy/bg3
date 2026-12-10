@@ -97,6 +97,55 @@ pub(super) fn from_the_camp(player: &mut Player, screen: &Screen, host: &str, o:
     Ok(None)
 }
 
+/// How often the party goes to camp for one objective's talk with somebody waiting there.
+const CAMP_TALKS: usize = 2;
+/// How far off a companion out of the party stands for it to be taken as waiting in camp (each level's camp lies off
+/// its map, hundreds of metres from any ground of it), in metres.
+const IN_CAMP_FAR: f64 = 300.0;
+
+/// No walk comes near `bound`, the objective's target: where it is a companion out of the party waiting in camp (Halsin
+/// there with Thaniel after his portal), the party goes to camp, where whoever has something to say is heard (see
+/// `upkeep`), at most [`CAMP_TALKS`] times; else the objective is left.
+pub(super) fn no_walk(player: &mut Player, screen: &Screen, host: &str, o: &Objective, bound: &str) -> Result<Step, BridgeError> {
+    let companion = crate::play::party::camp_candidates(host).iter().any(|c| same(c, bound));
+    let far = player.bridge.distance(host, bound)?.is_none_or(|d| d > IN_CAMP_FAR);
+    let tries = player.story.camp_talks.iter().filter(|n| **n == o.name).count();
+    if companion && far && tries < CAMP_TALKS && !player.bridge.in_party(bound)? && !player.state.in_camp(host) && upkeep::click(player, screen, "GoToCampItem")? {
+        log_info!(LOG, "{}: {bound} waits in camp: to camp, to hear it", o.name);
+        player.story.camp_talks.push(o.name);
+        player.story.camp_visit = Some(Instant::now());
+        player.travel.walk = None;
+        return Ok(Step::Acted(format!("{}: to camp", o.name)));
+    }
+    log_warning!(LOG, "{}: no walk comes near {bound}, from here or from any waypoint found: left", o.name);
+    player.story.give_up(o.name);
+    Ok(Step::Acted(format!("gave up on {}", o.name)))
+}
+
+/// How near in camp the one the party came to hear stands to be walked up to, in metres.
+const CAMP_NEAR: f64 = 60.0;
+/// How near a talk is begun from.
+const TALK_FROM: f64 = 4.5;
+
+/// In camp, the one the party came to hear (see [`no_walk`]) is walked up to and talked to, whether or not it shows
+/// it has something to say (Halsin back from his portal showed nothing, and the party left camp unheard): at most
+/// [`CAMP_TALKS`] talks for the objective. The step, if one was taken.
+pub(super) fn camp_talk(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    let Some(o) = player.story.current() else { return Ok(None) };
+    let Goal::Talk(target) = o.goal else { return Ok(None) };
+    let times = player.story.camp_talks.iter().filter(|n| **n == o.name).count();
+    if times == 0 || times > CAMP_TALKS * 2 || player.state.in_dialog() || !player.bridge.distance(host, target)?.is_some_and(|d| d < CAMP_NEAR) {
+        return Ok(None);
+    }
+    if !travel::walk_up(player, host, target, TALK_NEAR, TALK_FROM, o.name)? {
+        return Ok(Some(Step::Acted(format!("{}: walking up to {target} in camp", o.name))));
+    }
+    log_info!(LOG, "{}: talking to {target} in camp", o.name);
+    player.story.camp_talks.push(o.name);
+    player.bridge.talk(target, host)?;
+    Ok(Some(Step::Acted(format!("{}: talked to {target} in camp", o.name))))
+}
+
 /// Orders `who` towards the objective's goal (one order; the engine carries it out over the next moments).
 pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, BridgeError> {
     player.story.last_order = Some(Instant::now());
@@ -352,7 +401,9 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
             if player.story.waypoints.missing(place) {
                 // (A waypoint the map does not show (never found in this playthrough) cannot be travelled to, and the wait
                 // for it never ends: the level's teleporter, the road to the Mountain Pass, is walked to and used instead.)
-                if player.travel.no_way >= NO_WAY_GIVE_UP {
+                // (Out of the wilderness there is no such teleporter: from the cursed lands after Ketheric's fall the map lists
+                // no land of the first act, and the journey there is given up at once.)
+                if player.travel.no_way >= NO_WAY_GIVE_UP || o.level != "WLD_Main_A" {
                     // (A road no walk of the map finds, tried again and again, is given up as a walk that leads nowhere is:
                     // the story goes on by its other objectives instead of standing here.)
                     log_info!(LOG, "{}: no way to {place} or its teleporter in {} tries: given up", o.name, NO_WAY_GIVE_UP);

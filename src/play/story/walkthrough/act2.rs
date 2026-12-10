@@ -274,6 +274,18 @@ const COLONY_DEPTHS: f64 = 70.0;
 const COLONY_WIDE: f64 = 350.0;
 /// The party stands before the three chosen.
 const SHOWDOWN_BEGUN: &str = "COL_KethericShowdown_State_Started_33489af3-23b7-4340-bbf6-19033c9dae03";
+/// The pod in the colony's tadpole chamber that holds Mizora, Wyll's patron (its control panel frees her or kills her).
+const MIZORA_POD: &str = "S_COL_TadpoleChamber_Thralls_Pod_003_b051e95c-8a5d-4cf3-badd-5c9112cb5739";
+/// She was freed.
+const MIZORA_SAVED: &str = "COL_MizorasRescue_State_SavedMizora_148bcec2-5367-2b72-3c93-29fb32fc0181";
+/// She was killed, and Wyll with her: the save before is loaded.
+const MIZORA_KILLED: &str = "COL_MizorasRescue_State_KilledMizora_55d5833a-c07d-3461-8c88-a98da5207674";
+/// Wyll is of the company.
+const WYLL_ON_TEAM: &str = "GLO_Origin_PartOfTheTeam_Wyll_24e24ca7-3446-440b-b645-19404845e108";
+/// Nothing more to do for her: freed, or Wyll is none of the company (his pact is all she is to the party).
+const MIZORA_SETTLED: Done = Done::Either(&Done::Flag(MIZORA_SAVED), &Done::Unset(WYLL_ON_TEAM));
+/// A height between the colony's upper halls (about 11 to 17) and its depths (about -44), where its lift goes.
+const COLONY_MIDWAY: f64 = -15.0;
 /// Ketheric's Netherstone.
 const NETHERSTONE: &str = "S_COL_CrownController_Ketheric_06b8891b-e71c-423b-8482-2680c3c16a4d";
 /// The scene that follows the stone's taking is over: the way out of the colony is there.
@@ -284,6 +296,13 @@ const COLONY_PORTAL: &str = "S_SCE_Portal_ce5f1b20-6e3b-4fe9-9137-8c4ea3d025af";
 const HALSIN_IN_PARTY: &str = "ORI_Halsin_State_IsInParty_9a3ea4cd-3a44-40f7-9d63-2b29bdb28725";
 /// Jaheira's.
 const JAHEIRA_IN_PARTY: &str = "ORI_Jaheira_State_IsInParty_1b86aa78-a2db-4faa-b4a6-c5591c03bac9";
+/// The flags set while each later companion is of the party's company (in the party or waiting in camp: "Meet me at
+/// camp" recruits as well as "Join me now", and a recruit step that asked for the party alone stood waiting).
+const HALSIN_ON_TEAM: &str = "GLO_Origin_PartOfTheTeam_Halsin_77382f4f-8302-4642-b6ba-6f0bc8acf5c3";
+/// Jaheira's.
+const JAHEIRA_ON_TEAM: &str = "GLO_Origin_PartOfTheTeam_Jaheira_d7d29efe-70bb-47c2-9db3-bc8a10347bc6";
+/// Minthara's.
+const MINTHARA_ON_TEAM: &str = "GLO_Origin_PartOfTheTeam_Minthara_fa0e4e0b-08f9-4094-bfed-5205481c683c";
 /// Minthara's.
 const MINTHARA_IN_PARTY: &str = "ORI_Minthara_State_IsInParty_766b8981-eb17-3ec5-5d30-2626509c550f";
 
@@ -325,7 +344,22 @@ const ACT_EXIT: &str = "S_TWN_ActExit_4df293a7-c9b7-4be4-b4a9-42400ddbe209";
 pub(super) const TRIP: &str = "go back to the first act's wilderness for Karlach";
 /// The flag set once Karlach is of the party's company.
 const KARLACH_JOINED: &str = "GLO_Origin_PartOfTheTeam_Karlach_b1e6f12a-600a-4e2e-9871-b08a9fe3a617";
+/// The flag set once Karlach was first asked along: with her not of the company now, she has left it for good (no
+/// journey back brings her: GLO_Origin_Karlach_PostEA.txt, _GLO_Shared_Origins.txt's leaving for good).
+const KARLACH_ONCE_JOINED: &str = "ORI_Karlach_State_Recruited_ed56dd05-9a92-4729-88bc-f4e6c6fb5be8";
 
+/// The flag the party's first steps in the cursed lands set: the hunts of the first act's lands for the end of the second
+/// are for after it (`held` in the wilderness, they would otherwise hold a first act's party there).
+const IN_ACT2: &str = "VISITEDREGION_SCL_Main_A_f6e72539-9bc6-42e1-a20f-390f3a17ad8d";
+/// The hunt of the cursed lands for the eighth level, before the first act's lands are gone back to for it.
+const HUNT_HERE: &str = "hunt the shadow-cursed lands down for level 8";
+/// The journey back to the first act's wilderness for the eighth level (given up where the map lists no waypoint of it).
+pub(super) const TO_WILDS: &str = "go back to the first act's wilderness to hunt for level 8";
+/// The hunt of the first act's wilderness for the eighth level (once it is made, the end of the second act's gate is
+/// gone on short rather than taken back by older saves: see `progress`).
+pub(super) const HUNT_WILDS: &str = "hunt the first act's wilderness down for level 8";
+/// The way back to the cursed lands after the wilderness's hunt.
+const FROM_WILDS: &str = "come back to the cursed lands from the wilderness's hunt";
 /// The names of the ways back from the wilderness and from the Mountain Pass.
 pub(super) const WILDERNESS_BACK: &str = "go back to the cursed lands from the wilderness";
 /// The waypoint the ways back travel to.
@@ -700,7 +734,12 @@ pub(super) const LINE: &[Objective] = &[
     // road on is left there (see `progress::way_back`).
     Objective {
         once: true,
-        ..plain(TRIP, "SCL_Main_A", Goal::Travel("Blighted Village"), Done::Either(&Done::LeftLevel("SCL_Main_A"), &Done::Either(&Done::Flag(KARLACH_JOINED), &Done::Dead(KARLACH))))
+        ..plain(
+            TRIP,
+            "SCL_Main_A",
+            Goal::Travel("Blighted Village"),
+            Done::Either(&Done::LeftLevel("SCL_Main_A"), &Done::Either(&Done::Either(&Done::Flag(KARLACH_JOINED), &Done::Flag(KARLACH_ONCE_JOINED)), &Done::Dead(KARLACH))),
+        )
     },
     // (The party is of level 7 before the Shadowfell: hunted for here, before the ride back down, since the ride is done by
     // standing below and a hunt that walks the party up again would send it down and up for ever.)
@@ -792,9 +831,14 @@ pub(super) const LINE: &[Objective] = &[
     // has lost more than half his life; then he takes her down into the colony under the towers, and a hole opens
     // where he stood.
     Objective { focus: &[KETHERIC], guard: &[JAHEIRA], ..plain("fight Ketheric on the roof of Moonrise", "SCL_Main_A", Goal::Attack(KETHERIC), KETHERIC_GONE_BELOW) },
+    // (Ketheric and his god's avatar below are the act's hardest fight: the party grows to the level Moonrise asked for
+    // first, on the smaller fights left in these lands (the user's wish, 2026-12-10: a level-7 party lost Moonrise's
+    // hall), the roof being walked down from as long as nobody has jumped.)
+    grow!("grow to level 8 before the colony", "SCL_Main_A", 8),
     // (The hole asks whether the party is gathered and ready, and takes all of it down: no way leads back up
     // before the towers' master is dead.)
     Objective {
+        needs: Some(&grown!("grow to level 8 before the colony", 8)),
         prefer: &["jump", "go down", "follow", "ready", "let's go"],
         avoid: &["not yet", "wait", "turn back", "leave"],
         rested: true,
@@ -802,6 +846,27 @@ pub(super) const LINE: &[Objective] = &[
     },
     // Act2_COL_General.txt: the colony's one device on the way is its lift (it starts at the top, the party
     // aboard uses the control on it); then the way leads to the door of the hall where the three chosen stand.
+    // Act2_COL_KethericShowdown.txt ("Mizora Rescue: Wyll death"): with Mizora left in her pod, the hall's door kills
+    // Wyll for her pact as the party goes in (the bot loaded its save over and over at the door). She is freed first,
+    // through the pod's panel: the device on the right lets her out, the one on the left (or "annihilate") kills her,
+    // and Wyll with her. (Act2_OriginMoments_Wyll.txt, COL_MizorasRescue.)
+    Objective {
+        avoid: &["not yet", "wait", "turn back", "leave"],
+        ..plain(
+            "ride the colony's lift back up for Mizora",
+            "SCL_Main_A",
+            Goal::Ride(COLONY_LIFT, &[COLONY_LIFT_UP, COLONY_LIFT_DOWN]),
+            Done::Either(&Done::Above(COLONY_MIDWAY), &Done::Either(&MIZORA_SETTLED, &Done::Either(&Done::Flag(SHOWDOWN_BEGUN), &Done::Flag(KETHERIC_DEAD)))),
+        )
+    },
+    Objective {
+        prefer: &["device on the right and activate", "'unleash' device", "examine the device on the right", "poor thing", "let's get on with it", "smash the pod", "smash your foot"],
+        avoid: &["annihilate", "device on the left", "leave her there", "half a mind to kill", "infect you", "abi, diabole"],
+        undo: &[MIZORA_KILLED],
+        ..plain("free Mizora from her pod for Wyll", "SCL_Main_A", Goal::Use(MIZORA_POD), Done::Either(&MIZORA_SETTLED, &Done::Either(&Done::Flag(SHOWDOWN_BEGUN), &Done::Flag(KETHERIC_DEAD))))
+    },
+    // (No hunt down here, though the necromancy room's raised dead are smaller fights: the colony allows no camp, and a
+    // party that hunted them walked into Ketheric's hall with none of its eleven spell slots left.)
     plain(
         "ride the colony's lift down",
         "SCL_Main_A",
@@ -838,26 +903,43 @@ pub(super) const LINE: &[Objective] = &[
         optional: true,
         prefer: RECRUIT,
         avoid: ASKED_ALONG_AVOID,
-        ..plain("recruit Halsin", "SCL_Main_A", Goal::Talk(HALSIN), Done::Either(&Done::InParty(HALSIN), &Done::Flag(HALSIN_IN_PARTY)))
+        ..plain("recruit Halsin", "SCL_Main_A", Goal::Talk(HALSIN), Done::Either(&Done::InParty(HALSIN), &Done::Either(&Done::Flag(HALSIN_IN_PARTY), &Done::Flag(HALSIN_ON_TEAM))))
     },
     Objective {
         optional: true,
         prefer: RECRUIT,
         avoid: ASKED_ALONG_AVOID,
-        ..plain("recruit Jaheira", "SCL_Main_A", Goal::Talk(JAHEIRA), Done::Either(&Done::InParty(JAHEIRA), &Done::Flag(JAHEIRA_IN_PARTY)))
+        ..plain("recruit Jaheira", "SCL_Main_A", Goal::Talk(JAHEIRA), Done::Either(&Done::InParty(JAHEIRA), &Done::Either(&Done::Flag(JAHEIRA_IN_PARTY), &Done::Flag(JAHEIRA_ON_TEAM))))
     },
     Objective {
         optional: true,
         prefer: RECRUIT,
         avoid: ASKED_ALONG_AVOID,
-        ..plain("recruit Minthara", "SCL_Main_A", Goal::Talk(MINTHARA), Done::Either(&Done::InParty(MINTHARA), &Done::Flag(MINTHARA_IN_PARTY)))
+        ..plain("recruit Minthara", "SCL_Main_A", Goal::Talk(MINTHARA), Done::Either(&Done::InParty(MINTHARA), &Done::Either(&Done::Flag(MINTHARA_IN_PARTY), &Done::Flag(MINTHARA_ON_TEAM))))
     },
+];
+
+/// The act's end, after the shadow curse's chain (`super::curse`): what is left to grow, and the road on.
+pub(super) const EXIT: &[Objective] = &[
+    // (The party of level 8 before the third act, hunted for over the two first acts' lands, the user's word of
+    // 2026-12-10, "go dig entire act 1 and 2 and find all mobs hunt them all down and hit level 8": the cursed lands
+    // first, then the first act's wilderness by the map, every enemy the party can take on there, and back.)
+    plain(HUNT_HERE, "SCL_Main_A", Goal::Hunt, Done::PartyLevel(8)),
+    Objective {
+        once: true,
+        // (No level asked here: a level asked is a gate the strict reloads hold to, see `progress`; at level 8 the
+        // journey is done all the same.)
+        needs: Some(&Done::GivenUp(HUNT_HERE)),
+        ..plain(TO_WILDS, "SCL_Main_A", Goal::Travel("Blighted Village"), Done::Either(&Done::PartyLevel(8), &Done::LeftLevel("SCL_Main_A")))
+    },
+    Objective { held: true, ..plain(HUNT_WILDS, "WLD_Main_A", Goal::Hunt, Done::Either(&Done::PartyLevel(8), &Done::Either(&Done::GivenUp(HUNT_WILDS), &Done::Unset(IN_ACT2)))) },
+    Objective { held: true, ..plain(FROM_WILDS, "WLD_Main_A", Goal::Travel(BACK_TO), Done::Either(&Done::Unset(IN_ACT2), &Done::LeftLevel("WLD_Main_A"))) },
     // GLO_LevelSwap_PostEA.txt, Act2_TWN_LiftingTheCurse_Finale.txt: the road west out of the cursed lands, to
     // Baldur's Gate. It asks whether the party is ready (there is no way back), and companions with business left
     // in these lands have their say.
-    grow!("grow strong enough to leave the shadow-cursed lands", "SCL_Main_A", 9),
+    grow!("grow strong enough to leave the shadow-cursed lands", "SCL_Main_A", 8),
     Objective {
-        needs: Some(&grown!("grow strong enough to leave the shadow-cursed lands", 9)),
+        needs: Some(&grown!("grow strong enough to leave the shadow-cursed lands", 8)),
         prefer: &["leave", "ready", "let's go", "go on", "baldur's gate", "onward"],
         avoid: &["not yet", "wait", "stay", "turn back"],
         ..plain("take the road to Baldur's Gate", "SCL_Main_A", Goal::Use(ACT_EXIT), Done::LeftLevel("SCL_Main_A"))

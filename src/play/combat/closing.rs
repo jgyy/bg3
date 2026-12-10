@@ -115,25 +115,8 @@ pub(super) fn walk_nearer(player: &mut Player, who: &str, t: &mut Turn, towards:
         }
         return Ok(false);
     };
-    // (Walking out of an able enemy's reach draws its free blow, as no player walks: whoever stands in reach is
-    // struck instead. A barbarian at death's door walked past three so and was cut down. Nor does one near death walk
-    // up to an enemy at all: it strikes from where it stands.)
-    let foes = tactics::foes(player, who)?;
-    let spent = foes.iter().any(|e| e.name == towards) && player.bridge.hitpoints(who)?.zip(player.bridge.max_hitpoints(who)?).is_some_and(|(hp, max)| (hp as f64) < max as f64 * NEAR_DEATH);
-    // (Where the fight stands still, or only those to be spared are left, nobody waits for company.)
-    let alone = !spent && !t.closing_in && foes.iter().any(|e| e.name == towards) && exposed(&foes, &standing(player, who)?, at);
-    if spent || alone || provokes(&foes, from, at) {
-        log_info!(
-            LOG,
-            "{who} does not walk towards {towards}: {}",
-            if spent {
-                "near death"
-            } else if alone {
-                "alone into them"
-            } else {
-                "an enemy on the way would strike"
-            }
-        );
+    if let Some(why) = refused(player, who, t, towards, from, at)? {
+        log_info!(LOG, "{who} does not walk towards {towards}: {why}");
         t.out_of_reach.push(towards.to_string());
         return Ok(false);
     }
@@ -150,6 +133,45 @@ pub(super) fn walk_nearer(player: &mut Player, who: &str, t: &mut Turn, towards:
     t.walks += 1;
     t.closing = Some(Closing { since: Instant::now(), from, last: from, moved: Instant::now(), towards: towards.to_string() });
     Ok(true)
+}
+
+/// Why `who` does not walk from `from` to `at` towards `towards`, if it does not. Walking out of an able enemy's reach
+/// draws its free blow, as no player walks: whoever stands in reach is struck instead (a barbarian at death's door
+/// walked past three so and was cut down). Nor does one near death walk up to an enemy at all: it strikes from where
+/// it stands. Nor does one walk alone among enemies (where the fight stands still, or only those to be spared are
+/// left, nobody waits for company), nor farther than [`LEASH`] from whom the walkthrough wants kept alive.
+fn refused(player: &mut Player, who: &str, t: &Turn, towards: &str, from: Pos, at: Pos) -> Result<Option<&'static str>, BridgeError> {
+    let foes = tactics::foes(player, who)?;
+    let spent = foes.iter().any(|e| e.name == towards) && player.bridge.hitpoints(who)?.zip(player.bridge.max_hitpoints(who)?).is_some_and(|(hp, max)| (hp as f64) < max as f64 * NEAR_DEATH);
+    if spent {
+        return Ok(Some("near death"));
+    }
+    if !t.closing_in && foes.iter().any(|e| e.name == towards) && exposed(&foes, &standing(player, who)?, at) {
+        return Ok(Some("alone into them"));
+    }
+    // (Nor far from whom it guards: the party chased the archers fifteen metres off Halsin's portal while the shades at
+    // it broke it.)
+    let guarded = player.combat.guarded.clone();
+    let mut kept_at = Vec::new();
+    for kept in &guarded {
+        if let Some(p) = player.bridge.position(kept)? {
+            kept_at.push(p);
+        }
+    }
+    if !kept_at.is_empty() && kept_at.iter().all(|k| flat_distance(*k, at) > LEASH && flat_distance(*k, at) > flat_distance(*k, from)) {
+        return Ok(Some("it would leave whom it guards"));
+    }
+    Ok(provokes(&foes, from, at).then_some("an enemy on the way would strike"))
+}
+
+/// Whether a dash towards `towards` at `to` would buy a walk the walker does not make: up to `want` metres of it, the
+/// spot is one [`refused`] (a fighter dashed, then would not walk alone into the enemies, its turn spent on nothing).
+pub(super) fn dash_wasted(player: &mut Player, who: &str, t: &Turn, towards: &str, to: Pos, want: f64) -> Result<bool, BridgeError> {
+    let Some(from) = player.bridge.position(who)? else { return Ok(true) };
+    let d = flat_distance(from, to);
+    let k = ((d - want) / d.max(0.1)).clamp(0.0, 1.0);
+    let at = [from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * k, from[2] + (to[2] - from[2]) * k];
+    Ok(refused(player, who, t, towards, from, at)?.is_some())
 }
 
 /// How many rounds with no blow struck by anybody of the party before it walks off: what is left cannot be got at (one
@@ -329,7 +351,7 @@ const RAISES: [&str; 5] = ["RiseUndead", "AnimateDead", "Revivify", "Resurrect",
 /// whoever was seen to take one of the party out of the fight (a ghast's claws paralyse whom they strike, and every
 /// blow at one paralysed strikes true and twice as hard: a fighter stood so through a whole fight while the party
 /// struck at others), then those the walkthrough names.
-pub(super) fn first_down(player: &mut Player, objective: Option<&'static Objective>, foes: &[Foe]) -> Vec<String> {
+pub(super) fn first_down(player: &mut Player, objective: Option<&'static Objective>, foes: &[Foe]) -> Result<Vec<String>, BridgeError> {
     for foe in foes {
         let raises = player.state.casts.get(guid(&foe.name)).is_some_and(|casts| casts.iter().any(|c| !c.refused && RAISES.iter().any(|r| c.spell.contains(r))));
         if raises && player.combat.raisers.insert(foe.name.clone()) {
@@ -341,9 +363,22 @@ pub(super) fn first_down(player: &mut Player, objective: Option<&'static Objecti
             player.combat.disablers.push(foe.name.clone());
         }
     }
+    // (Those at whatever the walkthrough wants kept alive, nearest it first: the shades that went for Halsin's portal
+    // broke it, and Halsin with it, while the party shot at the archers behind them.)
+    let mut pressing: Vec<(f64, String)> = Vec::new();
+    for &kept in objective.map_or(&[][..], |o| o.guard).iter().filter(|k| **k != story::HOST) {
+        let Some(at) = player.bridge.position(kept)? else { continue };
+        pressing.extend(foes.iter().map(|e| (flat_distance(e.at, at), e.name.clone())).filter(|(d, _)| *d <= PRESSING));
+    }
+    pressing.sort_by(|a, b| a.0.total_cmp(&b.0));
     let named = objective.iter().flat_map(|o| o.focus.iter().map(|f| f.to_string()));
-    player.combat.raisers.iter().cloned().chain(player.combat.disablers.iter().cloned()).chain(named).chain(super::plans::first(foes)).collect()
+    Ok(player.combat.raisers.iter().cloned().chain(player.combat.disablers.iter().cloned()).chain(pressing.into_iter().map(|(_, n)| n)).chain(named).chain(super::plans::first(foes)).collect())
 }
+
+/// How far from whom it guards a member walks at the most in a fight, in metres (farther only towards it).
+const LEASH: f64 = 9.0;
+/// How near an enemy stands to whoever the walkthrough wants kept alive to be struck first, in metres.
+const PRESSING: f64 = 5.0;
 
 /// A cleric who can still turn the undead walks over to whoever the walkthrough wants kept alive (`guard`) when the
 /// undead press on them: the turning reaches those around the cleric. Whom it walks over to, if it does.
@@ -414,6 +449,15 @@ pub(super) fn take_bonus(player: &mut Player, who: &str, t: &mut Turn, bonus: Bo
             log_info!(LOG, "{who} drinks a healing potion");
             t.bonus = t.bonus.saturating_sub(1);
             player.bridge.use_item(who, &item, "bg3bot_drink")?;
+            t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
+        }
+        Bonus::Use(item, what, hasted) => {
+            log_info!(LOG, "{who} uses {what}");
+            t.bonus = t.bonus.saturating_sub(1);
+            player.bridge.use_item(who, &item, "bg3bot_kit")?;
+            if hasted {
+                t.actions += 1;
+            }
             t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
         }
     }

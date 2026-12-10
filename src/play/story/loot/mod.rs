@@ -88,6 +88,9 @@ const GUARD: f64 = 25.0;
 const GUARD_LEVELS: i64 = 2;
 /// How many containers are emptied before the game is saved for it.
 const KEEP_EVERY: u32 = 3;
+/// The least time between two saves made for what was looted (a save every half minute while foraging pushed the older
+/// saves out of the game's twenty-five, and "a few saves back" came to a minute).
+const KEEP_GAP: std::time::Duration = std::time::Duration::from_secs(4 * 60);
 /// How near something stands to be had whatever the way, and how near the way being walked it stands to be had in
 /// passing: what is farther off waits for its turn (the sweep after exploring), not a walk there and back.
 pub(super) const AT_HAND: f64 = 6.0;
@@ -650,7 +653,7 @@ fn forage(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<O
         player.story.loot.foraging = None;
         // (Kept now and then: a fall on the way to the next would take it all back.)
         player.story.loot.unsaved += 1;
-        if player.story.loot.unsaved >= KEEP_EVERY {
+        if player.story.loot.unsaved >= KEEP_EVERY && player.saved_at.is_none_or(|t| t.elapsed() >= KEEP_GAP) {
             player.story.loot.unsaved = 0;
             log_info!(LOG, "saving the game (quicksave)");
             player.save()?;

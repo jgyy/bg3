@@ -482,9 +482,27 @@ impl Chart {
     }
 }
 
+/// The landing of the jump right after the walk at the head of `legs`, when every step of that walk lies within a
+/// take-off of `from`: one standing there makes the jump, it does not walk.
+pub(super) fn lip_of_a_jump(legs: &[Leg], from: Pos) -> Option<Pos> {
+    let walks = legs.iter().take_while(|leg| matches!(leg, Leg::Walk(_))).count();
+    let Some(Leg::Jump(landing)) = legs.get(walks) else { return None };
+    legs[..walks].iter().all(|leg| flat_distance(super::end(leg), from) <= super::TAKE_OFF).then_some(*landing)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_led_to_the_lip_of_a_jump_makes_it() {
+        let (lip, below) = ([-569.75, -116.6, -1440.25], [-581.75, -133.5, -1433.25]);
+        let legs = [Leg::Walk(lip), Leg::Jump(below), Leg::Walk([-585.0, -133.5, -1431.0])];
+        assert_eq!(lip_of_a_jump(&legs, [-569.8, -116.6, -1440.2]), Some(below), "standing at the lip");
+        assert_eq!(lip_of_a_jump(&legs, [-560.0, -116.6, -1440.2]), None, "the walk to the lip comes first");
+        assert_eq!(lip_of_a_jump(&legs[1..], lip), Some(below), "the jump next of all");
+        assert_eq!(lip_of_a_jump(&[Leg::Walk(lip)], lip), None, "no jump on the way");
+    }
 
     #[test]
     fn a_way_that_falls_short_is_cut_before_its_first_drop() {

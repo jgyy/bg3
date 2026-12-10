@@ -19,6 +19,11 @@ use crate::bridge::osi::Pos;
 const GOAL_REACH: f64 = 6.0;
 /// How far from its own position a walker's ground is looked for.
 const START_REACH: f64 = 4.0;
+/// How far off the ground a way starts from may be, for a walker that stands where the map has none (a lift's platform):
+/// at about its own height.
+const OFF_MAP_REACH: f64 = 12.0;
+/// How much higher or lower than such a walker that ground may lie.
+const OFF_MAP_HEIGHT: f64 = 2.5;
 /// How far from a link's end the ground it joins is looked for.
 const LINK_REACH: f64 = 3.0;
 /// The most cells one search looks at.
@@ -253,6 +258,30 @@ pub fn route_for(grid: &Grid, from: Pos, to: Pos, links: &[Link], avoid: Avoid, 
     Some(Route { legs, short: best.1 })
 }
 
+/// The cell a way from `from` starts at: the ground under the walker, else (one on a lift's platform, which the map does not
+/// hold: every way from the colony's lift came back empty, and the host stood on it for good) the nearest ground at about
+/// its height a few strides off.
+pub fn start_near(grid: &Grid, from: Pos) -> Option<Node> {
+    grid.nearest(from, START_REACH).or_else(|| {
+        let (east, north) = super::grid::place_of(from[0], from[2]);
+        let span = (OFF_MAP_REACH / CELL).ceil() as i32;
+        let mut best: Option<(f64, Node)> = None;
+        for de in -span..=span {
+            for dn in -span..=span {
+                for (k, &h) in grid.floors(east + de, north + dn).iter().enumerate() {
+                    let node = (east + de, north + dn, k as u8);
+                    let p = grid.position(node);
+                    let d = ((p[0] - from[0]).powi(2) + (p[2] - from[2]).powi(2)).sqrt();
+                    if d <= OFF_MAP_REACH && (f64::from(h) - from[1]).abs() <= OFF_MAP_HEIGHT && best.is_none_or(|(b, _)| d < b) {
+                        best = Some((d, node));
+                    }
+                }
+            }
+        }
+        best.map(|(_, node)| node)
+    })
+}
+
 /// How far the walk is from `from` to every cell it reaches (links and jumps with it), for a walker that jumps `leap`
 /// metres at most.
 pub fn costs(grid: &Grid, from: Pos, links: &[Link], avoid: Avoid, leap: f64) -> Option<Cells<Node, f32>> {
@@ -295,7 +324,7 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid,
     let danger: Vec<(Pos, f64)> = danger.iter().map(|d| (*d, DANGER_BERTH.min(distance(*d, from) - 1.0))).collect();
     let wary = |p: Pos| if danger.iter().any(|(d, berth)| distance(p, *d) <= *berth) { DANGER_COST } else { 0.0 };
     let toward = |p: Pos| to.map_or(0.0, |to| distance(p, to));
-    let start = grid.nearest(from, START_REACH)?;
+    let start = start_near(grid, from)?;
     // (A walker that stands within a spot's keep-off already is kept no nearer to it than it stands: it has to get
     // away from there.)
     // (Kept by place: a way past many such spots asks of every cell it looks at whether it is one to keep off.)
@@ -469,6 +498,17 @@ mod tests {
     /// The middle of a cell at a height.
     fn spot(east: i32, north: i32, y: f64) -> Pos {
         [(f64::from(east) + 0.5) * CELL, y, (f64::from(north) + 0.5) * CELL]
+    }
+
+    #[test]
+    fn a_way_starts_from_the_ground_beside_a_lift_the_map_does_not_hold() {
+        // A hall at 11 m; the lift's platform stands 6 m off its edge, where the map has no ground.
+        let grid = Grid::of(room(0, 0, 10, 10, 11.0));
+        let lift = [(10.0 + 6.0 / CELL).mul_add(CELL, 0.0), 11.4, 2.5];
+        assert!(grid.nearest(lift, START_REACH).is_none());
+        assert!(start_near(&grid, lift).is_some(), "the hall's edge, a few strides off");
+        assert!(route(&grid, lift, spot(2, 2, 11.0), &[], &[]).is_some_and(|r| r.short < 0.1));
+        assert!(start_near(&grid, [lift[0], 30.0, lift[2]]).is_none(), "nor ground far below one up in the air");
     }
 
     #[test]

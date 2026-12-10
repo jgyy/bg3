@@ -97,6 +97,37 @@ fn asked_level(need: &Done) -> Option<i64> {
     }
 }
 
+/// How many saves further back each time a stage's gate finds the party short of its level loads.
+const SHORT_BACK: u32 = 3;
+/// How many times a stage's gate loads an older save for its level before the party goes on short.
+const SHORT_TRIES: u32 = 10;
+
+/// The user's rule (2026-12-10): each stage is entered at its level, and where the party comes to it short with nothing
+/// left to hunt, an older save is loaded, one further back each time (the hunts and the exploring of the level taken up
+/// again, and the enemies the party fell to tried again: what was given up is what the replay is to find). How many
+/// saves back to load, or None once [`SHORT_TRIES`] were made for this gate.
+fn short_reload(player: &mut Player, o: &Objective, level_asked: i64) -> Option<i64> {
+    // (Not in the cursed lands once the first act's wilderness was hunted down as well: older saves give back no
+    // experience the hunts of both acts did not find, the user's word of 2026-12-10.)
+    // (Nor where the journey there was given up: after Ketheric falls the map lists the first act's lands no more.)
+    if o.level == "SCL_Main_A" && [act2::HUNT_WILDS, act2::TO_WILDS].iter().any(|n| player.story.given_up.contains_key(n)) {
+        return None;
+    }
+    let tries = player.story.hunt.short_reloads.entry(o.name.to_string()).or_insert(0);
+    if *tries >= SHORT_TRIES {
+        return None;
+    }
+    *tries += 1;
+    let back = *tries * SHORT_BACK;
+    log_warning!(LOG, "{}: the party is below level {level_asked} and nothing is left to hunt: loading the save {back} before the newest (try {} of {SHORT_TRIES})", o.name, *tries);
+    let again: Vec<&'static str> = MAIN_LINE.iter().filter(|m| m.level == o.level && matches!(m.goal, Goal::Hunt | Goal::Explore)).map(|m| m.name).collect();
+    for name in again {
+        player.story.given_up.remove(name);
+    }
+    player.story.hunt.too_strong.clear();
+    Some(i64::from(back))
+}
+
 /// Whether a done-test holds.
 fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bool, BridgeError> {
     Ok(match *done {
@@ -192,8 +223,17 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
                 }
             }
             if let Some(level_asked) = o.needs.and_then(asked_level) {
-                if player.story.short.insert(o.name) && !party_at_least(player, level_asked)? {
-                    log_warning!(LOG, "{}: the party is below level {level_asked}, and no experience is left to be had here: going on short", o.name);
+                if !party_at_least(player, level_asked)? {
+                    if let Some(back) = short_reload(player, o, level_asked) {
+                        player.bad_saves = back;
+                        player.reload = true;
+                        return Ok(None);
+                    }
+                    if player.story.short.insert(o.name) {
+                        log_warning!(LOG, "{}: the party is below level {level_asked} after {SHORT_TRIES} older saves were played again for it: going on short", o.name);
+                    }
+                } else {
+                    player.story.hunt.short_reloads.remove(o.name);
                 }
             }
             // (The journey back to the first act's lands is made: what is left of them is not walked again on the way

@@ -46,11 +46,13 @@ const HEAVY: f64 = 1.0;
 const UNKNOWN: f64 = 0.5;
 /// How many things are asked about in one request.
 const CHUNK: usize = 150;
-/// What is never sent to the camp has in its name: the purse, a light against the dark, scrolls, keys.
-const NEVER: [&str; 4] = ["LOOT_Gold", "Torch", "SCROLL", "Key"];
+/// What is never sent to the camp has in its name: the purse, a light against the dark, scrolls, keys, and what alchemy
+/// is brewed from (its herbs, mushrooms and extracts are taken from the party's own packs only).
+const NEVER: [&str; 7] = ["LOOT_Gold", "Torch", "SCROLL", "Key", "ALCH_", "CONS_Herbs", "CONS_Mushrooms"];
 /// What is never sold has in its name: tools, light, scrolls and potions, food, books, keys, runes, quest and unique
-/// things.
-const NEVER_SELL: [&str; 17] = ["LOOT_Gold", "Torch", "SCROLL", "Scroll", "Key", "ThievesTools", "Disarm", "Potion", "CONS_", "BOOK_", "Quest", "UNI_", "MAG_", "Revivify", "Arrow", "Bomb", "Rune"];
+/// things, alchemy's extracts and grenades.
+const NEVER_SELL: [&str; 19] =
+    ["LOOT_Gold", "Torch", "SCROLL", "Scroll", "Key", "ThievesTools", "Disarm", "Potion", "CONS_", "BOOK_", "Quest", "UNI_", "MAG_", "Revivify", "Arrow", "Bomb", "Rune", "ALCH_", "GRN_"];
 /// Nor what a story, a companion or a forge is still to ask for, though its name passes for loot: Karlach's iron and
 /// soul coins, the forge's metals and moulds, the hammer against the elder brain, the netherstones and the like.
 const WANTED_LATER: [&str; 11] = ["Infernal", "SoulCoin", "StargazerCoin", "Adamantine", "Mithral", "Forge_Mold", "Orphic", "PetCollar", "MerregonMask", "Netherstone", "Crown_Karsus"];
@@ -216,29 +218,57 @@ pub(crate) fn jump_share(player: &Player, who: &str) -> Result<f64, BridgeError>
     })
 }
 
-/// Hands one of `templates` (healing potions, revivify scrolls: `what` in the log) to each party member who carries
-/// none of them, out of the host's pack, while the host has more than one of a kind (the least of its kinds first);
-/// whether one changed hands.
-fn share(player: &Player, host: &str, members: &[String], templates: &[&str], what: &str) -> Result<bool, BridgeError> {
-    let others: Vec<&String> = members.iter().filter(|m| !same(m, host)).collect();
-    let asked: Vec<(&str, &str)> = others.iter().flat_map(|m| templates.iter().map(move |t| (*t, m.as_str()))).chain(templates.iter().map(|t| (*t, host))).collect();
+/// Hands one of `templates` (healing potions, revivify scrolls, a fighter's kit: `what` in the log) to each of `takers`
+/// who carries none of them, out of another party member's pack: one who takes none of them gives what it has, a taker
+/// only what it has more than one of (the alchemy puts what it brews in whoever's pack the game has selected: a run's
+/// three potions of speed lay in its cleric's); whether one changed hands.
+fn share(player: &Player, members: &[String], takers: &[String], templates: &[&str], what: &str) -> Result<bool, BridgeError> {
+    let n = templates.len();
+    let asked: Vec<(&str, &str)> = members.iter().flat_map(|m| templates.iter().map(move |t| (*t, m.as_str()))).collect();
     let found = player.bridge.items_in_inventories(&asked)?;
-    let host_has = &found[others.len() * templates.len()..];
-    for (k, member) in others.iter().enumerate() {
-        if found[k * templates.len()..(k + 1) * templates.len()].iter().any(Option::is_some) {
+    let has = |i: usize| found[i * n..(i + 1) * n].iter().any(Option::is_some);
+    for (i, member) in members.iter().enumerate() {
+        if !takers.iter().any(|t| same(t, member)) || has(i) {
             continue;
         }
-        for stack in host_has.iter().rev().flatten() {
-            let amount = player.bridge.query("GetStackAmount", &[json!(stack), Value::Null, Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).unwrap_or(1);
-            if amount < 2 {
-                continue;
+        for (g, giver) in members.iter().enumerate().filter(|(g, _)| *g != i) {
+            let taker = takers.iter().any(|t| same(t, giver));
+            for stack in found[g * n..(g + 1) * n].iter().rev().flatten() {
+                let amount = player.bridge.query("GetStackAmount", &[json!(stack), Value::Null, Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).unwrap_or(1);
+                if taker && amount < 2 {
+                    continue;
+                }
+                log_info!(LOG, "{giver} hands {member} {what} (it had none; {giver} keeps {})", amount - 1);
+                player.bridge.call("ToInventory", &[json!(stack), json!(member), json!(1), json!(0), json!(0)])?;
+                return Ok(true);
             }
-            log_info!(LOG, "{host} hands {member} {what} (it had none; the host keeps {})", amount - 1);
-            player.bridge.call("ToInventory", &[json!(stack), json!(member), json!(1), json!(0), json!(0)])?;
-            return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// Hands the host's scrolls for a fight (see `crate::play::combat::kit`) to the members who would read them, where the
+/// host fights in rages and reads none in one: one at a look, to whoever of the others (no caster: it has its own
+/// spells) holds fewest; whether one changed hands.
+fn hand_scrolls(player: &Player, host: &str, members: &[String]) -> Result<bool, BridgeError> {
+    let readers: Vec<&String> = members.iter().filter(|m| !same(m, host) && !crate::play::combat::tactics::caster(m)).collect();
+    if readers.is_empty() || !crate::play::combat::tactics::rager(player, host)? {
+        return Ok(false);
+    }
+    let templates = crate::play::combat::kit::templates();
+    let held = |who: &str| -> Result<Vec<Option<String>>, BridgeError> { player.bridge.items_in_inventories(&templates.iter().map(|t| (*t, who)).collect::<Vec<_>>()) };
+    let Some(scroll) = held(host)?.into_iter().flatten().next() else { return Ok(false) };
+    let mut fewest: Option<(usize, &String)> = None;
+    for reader in readers {
+        let count = held(reader)?.into_iter().flatten().count();
+        if fewest.is_none_or(|(c, _)| count < c) {
+            fewest = Some((count, reader));
+        }
+    }
+    let Some((_, reader)) = fewest else { return Ok(false) };
+    log_info!(LOG, "{host} hands {reader} a scroll to read in fights ({scroll})");
+    player.bridge.call("ToInventory", &[json!(scroll), json!(reader), json!(1), json!(0), json!(0)])?;
+    Ok(true)
 }
 
 /// Sends `thing` from `holder`'s pack to the camp's chest, as a player's "Send to Camp" does.
@@ -265,10 +295,23 @@ pub fn tidy(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         }
     }
     let members = story::party(player)?;
-    if share(player, host, &members, &[REVIVIFY_SCROLL], "a scroll of revivify")? || share(player, host, &members, &POTIONS, "a healing potion")? {
+    // (Those who fight with weapons are handed a potion of speed, a weapon coating and a grenade each: see `combat::kit`.)
+    let strikers: Vec<String> = members.iter().filter(|m| !crate::play::combat::tactics::caster(m)).cloned().collect();
+    if share(player, &members, &members, &[REVIVIFY_SCROLL], "a scroll of revivify")?
+        || share(player, &members, &members, &POTIONS, "a healing potion")?
+        || hand_scrolls(player, host, &members)?
+        || share(player, &members, &strikers, &[crate::play::combat::kit::SPEED], "a potion of speed")?
+        || share(player, &members, &strikers, &crate::play::combat::kit::coatings(), "a weapon coating")?
+        || share(player, &members, &strikers, &crate::play::combat::kit::grenades(), "a grenade")?
+    {
         // (The next who has none at the next look, soon.)
         player.pack.looked = Some(Instant::now() - LOOK_EVERY + Duration::from_secs(1));
         return Ok(Some(Step::Acted("handed a potion or a scroll round".into())));
+    }
+    if let Some(done) = crate::play::combat::kit::elixirs(player, &members)? {
+        log_info!(LOG, "{done}");
+        player.pack.looked = Some(Instant::now() - LOOK_EVERY + Duration::from_secs(3));
+        return Ok(Some(Step::Acted("saw to an elixir".into())));
     }
     let heavy = laden(player, &members)?;
     if heavy.is_empty() {

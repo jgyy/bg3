@@ -104,13 +104,17 @@ pub(super) const CROSSINGS: [(&str, Pos, Pos); 1] = [
 
 /// The gates and doors whose ground the level's grid leaves out (they stand on it, shut, in the game's files): the
 /// level, the gate, and the two spots either side of it between which a character walks while it stands open.
-pub(super) const GATES: [(&str, &str, Pos, Pos); 3] = [
+pub(super) const GATES: [(&str, &str, Pos, Pos); 5] = [
     // (The Emerald Grove's, opened by its keepers once the goblin raid is driven off.)
     ("WLD_Main_A", "S_DEN_Gate_567055bf-ffeb-4236-8a61-e53877397fde", [208.75, 24.6, 435.75], [208.25, 24.7, 439.25]),
     // (The jammed door upstairs in the burning inn at Waukeen's Rest, on the way to the counsellor.)
     ("WLD_Main_A", "S_PLA_TavernInvestigation_DesireDoor2_e6b2f9ca-a59b-4842-8c1b-1b6499b884f7", [-57.75, 42.85, 618.25], [-55.25, 42.85, 618.25]),
     // (The membrane across the one way from where the party lands in the colony under Moonrise: a blow destroys it.)
     ("SCL_Main_A", "DEC_MF_Nautiloid_Membrane_A_Colony_000_c2ce348e-48c2-489a-bb40-f895971b5a45", [642.25, 25.7, -17.25], [646.25, 25.7, -16.75]),
+    // (Last Light's cellar's two walls built to be broken, each a gap of no ground two metres and a half wide between
+    // floors at its sides (read off the grid): the way to the meenlocks' lair and to the cellar's back door.)
+    ("SCL_Main_A", "S_HavenCellar_BreakableWall_738c2881-fde0-4666-a469-c8874ea30cce", [21.25, -2.0, -715.75], [24.75, -2.0, -715.75]),
+    ("SCL_Main_A", "S_HavenCellar_BreakableWall2_ac192e61-52e4-404f-a5b4-49fe0fb237cd", [22.75, -1.0, -757.75], [25.75, -1.0, -757.75]),
 ];
 
 #[cfg(test)]

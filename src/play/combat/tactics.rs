@@ -127,8 +127,9 @@ pub(crate) const POTIONS: [&str; 4] = [
     "CONS_Potion_Healing_A_Greater_e3b95c96-dc26-40fe-bfc0-baa05e1abd20",
     "CONS_Potion_Healing_A_d47006e9-8a51-453d-b200-9e0d42e9bbab",
 ];
-/// Names of the undead (turned by a cleric).
-const UNDEAD: [&str; 6] = ["Ghoul", "Ghast", "Skeleton", "Zombie", "Undead", "Wight"];
+/// Names of the undead (turned by a cleric; no poison takes on them). The shadow-cursed lands' wraiths and shadows
+/// among them: a poisoned blade and a ray of sickness went to waste on the wraiths at Halsin's portal.
+const UNDEAD: [&str; 15] = ["Ghoul", "Ghast", "Skeleton", "Zombie", "Undead", "Wight", "Wraith", "_Shadow_", "Shadows_", "Ghost", "Spectre", "Banshee", "Mummy", "Vampire", "Revenant"];
 /// Names of humanoids (held by a cleric's hold person).
 const HUMANOIDS: [&str; 9] = ["Gith", "Bandit", "Cultist", "Drow", "Duergar", "Zhent", "Human", "Goblin", "Orc"];
 /// The shot with the bow or crossbow carried (a character has it while it carries one).
@@ -273,6 +274,11 @@ pub fn caster(who: &str) -> bool {
     CASTERS.contains(&guid(who))
 }
 
+/// Whether `name` is a humanoid's (one a hold person takes hold of).
+pub fn humanoid(name: &str) -> bool {
+    HUMANOIDS.iter().any(|h| name.contains(h))
+}
+
 /// Whether an enemy's name says it is undead.
 pub fn undead(name: &str) -> bool {
     UNDEAD.iter().any(|u| name.contains(u))
@@ -347,8 +353,18 @@ fn ally_in_need(player: &Player, who: &str) -> Result<Option<String>, BridgeErro
     Ok(need.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, c)| c.to_string()))
 }
 
+/// Whether `who` fights in rages (a barbarian: it reads no scroll in one).
+pub(crate) fn rager(player: &Player, who: &str) -> Result<bool, BridgeError> {
+    for rage in RAGES {
+        if player.bridge.has_spell(who, rage)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Whether `who` is in a rage.
-fn raging(player: &Player, who: &str) -> Result<bool, BridgeError> {
+pub(super) fn raging(player: &Player, who: &str) -> Result<bool, BridgeError> {
     Ok(player.bridge.query("HasActiveStatusWithGroup", &[json!(who), json!(RAGING), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1))
 }
 
@@ -359,6 +375,9 @@ pub enum Bonus {
     Spell(&'static str, String, Cost),
     /// a healing potion to drink (the item)
     Drink(String),
+    /// an item of the kit used (see `super::kit`): the item, what it is (for the log), and whether it gives a second
+    /// action this turn (a potion of speed)
+    Use(String, &'static str, bool),
 }
 
 /// The bonus action `who` should take before its action, if any: a healing word for an ally in danger (the party's,
@@ -369,8 +388,14 @@ pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reac
     if let Some(cost) = can_cast(player, who, t, "Target_HealingWord", 0.0)? {
         let mut worst: Option<(f64, String)> = None;
         // (The healer itself sooner than the others: with it down, nobody is healed.)
-        let allies: Vec<(String, f64)> =
-            story::party(player)?.into_iter().map(|a| if same(&a, who) { (a, OWN_LOW) } else { (a, LOW) }).chain(guard.iter().map(|g| (g.to_string(), GUARDED_LOW))).collect();
+        // (A thing kept whole, as Halsin's portal, is no one a healing word heals.)
+        let mut kept = Vec::new();
+        for g in guard {
+            if !player.bridge.is("IsItem", g)? {
+                kept.push((g.to_string(), GUARDED_LOW));
+            }
+        }
+        let allies: Vec<(String, f64)> = story::party(player)?.into_iter().map(|a| if same(&a, who) { (a, OWN_LOW) } else { (a, LOW) }).chain(kept).collect();
         let names: Vec<&str> = allies.iter().map(|(a, _)| a.as_str()).collect();
         let shares = healths(player, who, &names)?;
         for ((ally, low), state) in allies.into_iter().zip(shares) {
@@ -407,6 +432,9 @@ pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reac
         }
     }
     if t.bonus > 0 {
+        if let Some(bonus) = super::kit::bonus(player, who, foes, true)? {
+            return Ok(Some(bonus));
+        }
         if let Some(bonus) = classes::open(player, who, t, foes)? {
             return Ok(Some(bonus));
         }
@@ -427,6 +455,10 @@ pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reac
             return Ok(Some(Bonus::Spell("Shout_SecondWind", who.to_string(), cost)));
         }
     }
+    if t.bonus > 0 {
+        // (Nothing better for the bonus action: a coating on the weapon.)
+        return super::kit::bonus(player, who, foes, false);
+    }
     Ok(None)
 }
 
@@ -439,19 +471,25 @@ pub fn bonus_after(player: &Player, who: &str, t: &Turn, foes: &[Foe], focus: &[
     Ok(raging(player, who)?.then(|| Bonus::Spell("Target_FrenziedStrike", enemy.name.clone(), cost)))
 }
 
-/// Whom a fireball is thrown at: the enemy in sight whose blast catches the most enemies (two or more, or a strong
-/// one alone) and none of the party's own nor of those standing by who are not enemies; None when there is none.
+/// Whom a fireball is thrown at (see [`blast_at`]).
 fn blast(player: &Player, who: &str, foes: &[Foe]) -> Result<Option<String>, BridgeError> {
+    blast_at(player, who, foes, BLAST, SPELL_RANGE, Some(BLAST_WORTH))
+}
+
+/// Whom a blast of `radius` metres is aimed at from within `range`: the enemy in sight whose blast catches the most
+/// enemies (two or more, or one with `alone` life or more) and none of the party's own nor of those standing by who are
+/// not enemies; None when there is none.
+pub(super) fn blast_at(player: &Player, who: &str, foes: &[Foe], radius: f64, range: f64, alone: Option<i64>) -> Result<Option<String>, BridgeError> {
     let flat = |a: Pos, b: Pos| crate::bridge::osi::flat_distance(a, b);
-    let near = |a: Pos, b: Pos| flat(a, b) <= BLAST && (a[1] - b[1]).abs() <= MELEE_HEIGHT;
+    let near = |a: Pos, b: Pos| flat(a, b) <= radius && (a[1] - b[1]).abs() <= MELEE_HEIGHT;
     let mut caught: Vec<(usize, i64, &Foe)> = foes
         .iter()
-        .filter(|e| e.seen && e.distance <= SPELL_RANGE)
+        .filter(|e| e.seen && e.distance <= range)
         .map(|e| {
             let hit: Vec<&Foe> = foes.iter().filter(|o| near(o.at, e.at)).collect();
             (hit.len(), hit.iter().map(|o| o.hp).sum(), e)
         })
-        .filter(|(n, hp, _)| *n >= 2 || *hp >= BLAST_WORTH)
+        .filter(|(n, hp, _)| *n >= 2 || alone.is_some_and(|worth| *hp >= worth))
         .collect();
     if caught.is_empty() {
         return Ok(None);
@@ -461,7 +499,10 @@ fn blast(player: &Player, who: &str, foes: &[Foe]) -> Result<Option<String>, Bri
     let around = player.combat.around.as_ref().map(|(_, found)| found.clone()).unwrap_or_default();
     let others: Vec<&String> = around.iter().filter(|c| !foes.iter().any(|f| same(&f.name, c))).collect();
     let party: Vec<String> = player.story.party.as_ref().map(|(_, p)| p.clone()).unwrap_or_default();
-    let names: Vec<&str> = party.iter().map(String::as_str).chain(others.iter().map(|c| c.as_str())).chain(std::iter::once(who)).collect();
+    // (And whatever the walkthrough wants kept whole: a fire flask thrown at the shades beside Halsin's portal burnt a
+    // third of the portal away.)
+    let guarded = player.combat.guarded.clone();
+    let names: Vec<&str> = party.iter().map(String::as_str).chain(others.iter().map(|c| c.as_str())).chain(std::iter::once(who)).chain(guarded).collect();
     let asks: Vec<Value> = names.iter().flat_map(|n| [json!({ "query": "GetPosition", "args": [n, null, null, null] }), json!({ "query": "IsDead", "args": [n, null] })]).collect();
     let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
     let friends: Vec<Pos> = (0..names.len())
@@ -471,7 +512,7 @@ fn blast(player: &Player, who: &str, foes: &[Foe]) -> Result<Option<String>, Bri
             Some([at.pointer("/args/1")?.as_f64()?, at.pointer("/args/2")?.as_f64()?, at.pointer("/args/3")?.as_f64()?])
         })
         .collect();
-    Ok(caught.into_iter().find(|(_, _, e)| friends.iter().all(|f| flat(*f, e.at) > BLAST + CLEAR_OF_BLAST)).map(|(_, _, e)| e.name.clone()))
+    Ok(caught.into_iter().find(|(_, _, e)| friends.iter().all(|f| flat(*f, e.at) > radius + CLEAR_OF_BLAST)).map(|(_, _, e)| e.name.clone()))
 }
 
 /// A spell that takes enemies out of the fight, when one is worth it: a cleric's turn undead when the undead press
@@ -667,5 +708,7 @@ mod tests {
         assert!(!in_reach([0.0, 0.0, 0.0], &foe("S_Far", 30, 5.0, true)));
         assert!(caster("S_Player_Gale_ad9af97d-75da-406a-ae13-7071c563f604") && !caster("S_Player_Laezel_58a69333-40bf-8358-1d17-fff240d7fb12"));
         assert!(undead("S_HAV_FlyingGhoul_001") && !undead("S_HAV_FlamingSpy"));
+        assert!(undead("S_HAV_Wave0_Wraith_001") && undead("S_HAV_Wave0_Shadow_008") && undead("S_TWN_BasementShadows_001"));
+        assert!(!undead("S_DEN_ShadowDruid_001"), "a shadow druid is a living one");
     }
 }

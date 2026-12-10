@@ -501,7 +501,10 @@ pub(super) const LINE: &[Objective] = &[
         rested: true,
         ..plain("strike down the false paladins at the tollhouse", "WLD_Main_A", Goal::Attack(FALSE_PALADINS[0]), Done::Flag(PALADINS_DEFEATED))
     },
-    Objective { prefer: COMPANY, avoid: COMPANY_AVOID, ..plain("recruit Karlach", "WLD_Main_A", Goal::Talk(KARLACH), Done::Flag(ON_THE_TEAM[2])) },
+    // (Only once they have fallen: asked along with them alive, she left the party for good on its way out of these
+    // lands (run 4: `GLO_Companion_Leave`, off stage in the Mountain Pass, no way to have her back). Until then the
+    // asking is held, and taken up as soon as they fall.)
+    Objective { prefer: COMPANY, avoid: COMPANY_AVOID, ..plain("recruit Karlach", "WLD_Main_A", Goal::Talk(KARLACH), Done::Either(&Done::Flag(ON_THE_TEAM[2]), &Done::Unset(PALADINS_DEFEATED))) },
     // The goblin camp (Act1_GOB_*.txt): its three leaders are what the first act is about, and the experience the
     // lands beyond are meant to be entered with (a party that walked past them stood at their gates three levels
     // short). The camp lets a marked one walk in; each leader is struck where it stands, the priestess first (she
@@ -604,6 +607,19 @@ pub(super) const LINE: &[Objective] = &[
     // where a githyanki patrol questions the party (Lae'zel answers for it): told the truth, the patrol's captain has
     // the party killed; played along with, the patrol flies off.
     grow!("grow strong enough to leave the wild country", "WLD_Main_A", 5),
+    // Act1a_Camp_PostEA.txt, GLO_Origin_Karlach_PostEA.txt: Karlach of the party with the tollhouse's paladins alive leaves
+    // it for good at the next land the party comes to (run 4 lost her so in the Mountain Pass: the camp's scene that
+    // held the road for them was answered and the road taken all the same). They fall first, whatever else is left.
+    Objective {
+        focus: &FALSE_PALADINS,
+        rested: true,
+        ..plain(
+            "strike down the false paladins before Karlach leaves these lands",
+            "WLD_Main_A",
+            Goal::Attack(FALSE_PALADINS[0]),
+            Done::Either(&Done::Flag(PALADINS_DEFEATED), &Done::Unset(ON_THE_TEAM[2])),
+        )
+    },
     Objective {
         needs: Some(&grown!("grow strong enough to leave the wild country", 5)),
         prefer: &["play along"],

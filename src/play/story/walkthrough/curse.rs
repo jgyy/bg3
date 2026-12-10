@@ -1,0 +1,101 @@
+//! The shadow curse lifted, before the second act is left: without it Halsin leaves the company for good on the road to
+//! Baldur's Gate (Act2_TWN_LiftingTheCurse_Finale.txt), and the chain is a long way of experience besides.
+//!
+//! The way in where Art Cullagh is dead (the debrief after Ketheric's fall kills him): his body is asked where Thaniel
+//! is by Speak with Dead, Halsin is told and opens his portal at the lake's shore, the party holds it against three waves
+//! of shadows, Halsin learns that Thaniel's other half is the shadow child Oliver, who is given his prize, told who he
+//! is, and found again in Reithwin's square inside his night-dome: his family's shadows struck down (each breaks the
+//! dome), he lets Thaniel have his strength back. Nothing here waits on the act's main line: the scripts take it up
+//! after Ketheric's fall too (Act2_SCE_LiftingTheCurse_HalsinFollowUp.txt, Act2_CAMP_LiftingTheCurse.txt). Steps and
+//! answers from the scripts and their dialogs (research of 2026-12-10).
+
+use super::{plain, Done, Goal, Objective, HALSIN};
+
+/// Art Cullagh's body, in Last Light.
+const ART: &str = "S_HAV_AncientFist_MartCullagh_378938e2-2193-49a3-a06e-8e26cc128055";
+/// Oliver, the shadow child.
+const OLIVER: &str = "S_SCL_OliversDiary_OliverShadow_4f6e63a1-b143-46b1-ac0e-834494dfdc6a";
+/// Where one stands for Halsin's return from his portal to start (one of the party, awake, inside it).
+const TETHER: &str = "S_HAV_TetherLeaveBounds_7ae97f8d-1809-4236-b8b2-d64ef1142f3c";
+/// Halsin's portal: the shades go for it, and Halsin falls with it (`battles-act2.md` #5): kept whole by the party, and
+/// Halsin with it (he stands in the fight, and is lost for good if he is knocked out before the curse lifts:
+/// `GLO_Journal.txt`, `DB_KnockedOut` sets his `PermaDefeated`).
+const PORTAL: &str = "S_HAV_HalsinPortal_f2b5ad7f-013c-4c9e-a755-5fe9ff3287f6";
+/// Oliver's night-dome (`battles-act2.md` #7): broken by his family's shadows falling, never by a blow.
+const NIGHTDOME: &str = "S_SCL_OliverFight_Nightdome_d5ca84a9-98a4-47e4-ab5f-ee8b245c48d5";
+/// The ground in Reithwin's square that starts the fight at Oliver's night-dome as the party walks into it.
+const SPOTTING_AREA: &str = "S_SCL_OliverFight_SpottingArea_3c99c39d-c4a4-4e40-ab18-42e0918f8da6";
+/// Halsin is dead: the save before is loaded (losing the portal kills him).
+const HALSIN_DEAD: &str = "GLO_Halsin_State_PermaDefeated_86bc3df1-08b4-fbc4-b542-6241bcd03df1";
+
+/// The end: the breath of the land restored, and Halsin kept.
+const LIFTED: Done = Done::Either(&Done::Flag("GLO_LiftingTheCurse_State_BreathHasBeenRestored_2113b54e-a140-4aa0-97ac-219fa7b7d038"), &Done::Dead(HALSIN));
+/// Oliver's night-dome broken.
+const DOME_BROKEN: Done = Done::Either(&Done::Flag("SCL_LiftingTheCurse_State_NightdomeDestroyed_ea76f9be-6d12-441d-8c63-de999d5b3e0c"), &LIFTED);
+/// Oliver gone back to the town square.
+const OLIVER_FLED: Done = Done::Either(&Done::Flag("SCL_LiftingTheCurse_State_OliverFledToTown_47018478-a3ef-42cc-8334-1516c6ed40f7"), &DOME_BROKEN);
+/// Oliver given his prize for the hide and seek.
+const LAID_TO_REST: Done = Done::Either(&Done::Flag("SCL_OliversDiary_State_LaidToRest_523e7f1c-2e13-428a-b9e9-fe63fa237075"), &OLIVER_FLED);
+/// Halsin knows Oliver is Thaniel's other half (not told by Oliver's prize: his hide and seek is a matter of its own,
+/// and it was won with this unknown, which left Oliver with nothing to say).
+const KNOWS_OLIVER: Done = Done::Either(&Done::Flag("SCL_ShadowCurse_Knows_Oliver_Is_Thaniel_56af8bbd-eafe-3861-22a2-c253f16952e2"), &OLIVER_FLED);
+/// Halsin came back through his portal.
+const HALSIN_BACK: Done = Done::Either(
+    &Done::Flag("GLO_LiftingtheCurse_State_ThanielReleased_a27f02bf-29cf-48b8-887c-547ae4108384"),
+    &Done::Either(&Done::Flag("HAV_LiftingTheCurse_Event_HalsinClosesPortal_33aa334a-3127-4be1-ad94-518aa4f24ef4"), &KNOWS_OLIVER),
+);
+/// The portal held to its end.
+const PORTAL_HELD: Done = Done::Either(&Done::Flag("HAV_LiftingTheCurse_State_ChannelingComplete_1afd47bc-e8d5-464d-823a-7dba82fcf5c3"), &HALSIN_BACK);
+/// Halsin's portal opened.
+const PORTAL_OPEN: Done = Done::Either(&Done::Flag("HAV_LiftingTheCurse_State_ReachedPortal_9deedd00-3ffc-4b91-98ff-56aa4873c850"), &PORTAL_HELD);
+/// Halsin on his way to the lake, or there.
+const HALSIN_TOLD: Done = Done::Either(
+    &Done::Flag("GLO_LiftingTheCurse_Event_TravelToLakeside_e06813a1-899a-498e-bd18-d22bee7d30e6"),
+    &Done::Either(&Done::Flag("HAV_LiftingTheCurse_State_HalsinAtLakeside_0bb942dc-420d-45f9-9594-83805760fd29"), &PORTAL_OPEN),
+);
+/// Art's body told where the breath of the land is.
+const KNOWS_BREATH: Done = Done::Either(&Done::Flag("HAV_LiftingTheCurse_State_KnowsBreathLocation_cb21724a-b0ee-4aea-a866-2d5f6b55423c"), &HALSIN_TOLD);
+
+/// Answers that set Oliver's family on the party.
+const OLIVER_AVOID: &[&str] = &["changed my mind", "i'm finished", "we're done", "lunge", "leave"];
+
+/// The chain, in order.
+pub(super) const LINE: &[Objective] = &[
+    // (A corpse answers five questions ever, and the second here is open only after the first in the same casting: these
+    // two, and then the way out.)
+    Objective {
+        prefer: &["what happened to you", "looking for thaniel", "leave."],
+        wards: &["Target_SpeakWithDead"],
+        guard: &[ART],
+        ..plain("ask Art Cullagh's body where Thaniel is", "SCL_Main_A", Goal::Talk(ART), KNOWS_BREATH)
+    },
+    Objective {
+        prefer: &["share what you learned"],
+        avoid: &["you have to come", "do as you wish", "always your burden", "didn't turn out"],
+        ..plain("tell Halsin what Art's body knew", "SCL_Main_A", Goal::Talk(HALSIN), HALSIN_TOLD)
+    },
+    // (At the lake's shore, rested and together: three waves of shadows come at the portal. Nobody uses it: whoever
+    // steps through it kills Halsin.)
+    Objective {
+        prefer: &["let's do it", "you can count on me"],
+        avoid: &["come with you", "need my help anymore", "already did my part"],
+        rested: true,
+        undo: &[HALSIN_DEAD],
+        ..plain("open Halsin's portal at the shore", "SCL_Main_A", Goal::Talk(HALSIN), PORTAL_OPEN)
+    },
+    // (The waves are the fight's; the host keeps by the portal, inside the bounds where its end is seen, as are all within
+    // thirty metres.)
+    Objective { undo: &[HALSIN_DEAD], guard: &[PORTAL, HALSIN], ..plain("hold Halsin's portal against the shadows", "SCL_Main_A", Goal::Reach(TETHER, 2.0), PORTAL_HELD) },
+    Objective { undo: &[HALSIN_DEAD], guard: &[PORTAL, HALSIN], ..plain("see Halsin back through his portal", "SCL_Main_A", Goal::Reach(TETHER, 2.0), HALSIN_BACK) },
+    Objective { prefer: &["tell me how i can help", "shadow child", "leave it to me"], ..plain("ask Halsin about Thaniel's other half", "SCL_Main_A", Goal::Talk(HALSIN), KNOWS_OLIVER) },
+    Objective { avoid: OLIVER_AVOID, ..plain("let Oliver have his prize", "SCL_Main_A", Goal::Talk(OLIVER), LAID_TO_REST) },
+    Objective { prefer: &["i know who you really are", "you don't belong here"], avoid: OLIVER_AVOID, ..plain("tell Oliver who he really is", "SCL_Main_A", Goal::Talk(OLIVER), OLIVER_FLED) },
+    // (Walked into: the fight at his night-dome begins. Oliver himself is never struck (`combat::plans`): his family's
+    // shadows break the dome as they fall.)
+    // (The dome and Oliver kept clear of every blast: the dome gives back what strikes it.)
+    Objective { rested: true, guard: &[NIGHTDOME, OLIVER], ..plain("break Oliver's night-dome in Reithwin's square", "SCL_Main_A", Goal::Reach(SPOTTING_AREA, 2.0), DOME_BROKEN) },
+    Objective {
+        prefer: &["lend thaniel your strength", "nobody's to blame", "of course he will"],
+        ..plain("let Oliver give Thaniel his strength back", "SCL_Main_A", Goal::Reach(OLIVER, 8.0), LIFTED)
+    },
+];

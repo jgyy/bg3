@@ -24,7 +24,7 @@ const EVERY: Duration = Duration::from_secs(10 * 60);
 const CAMP_WIDE: f64 = 60.0;
 
 /// The people and creatures that can join the camp: what each is called, and who it is.
-pub(crate) const COMPANY: [(&str, &str); 16] = [
+pub(crate) const COMPANY: [(&str, &str); 21] = [
     ("Withers", "S_GLO_JergalAvatar_0133f2ad-e121-4590-b5f0-a79413919805"),
     ("Volo", "S_GLO_Volo_2af25a85-5b9a-4794-85d3-0bd4c4d262fa"),
     ("Scratch", "S_FOR_Courier_Dog_3059f69c-068d-4e28-8491-55953c027901"),
@@ -41,20 +41,58 @@ pub(crate) const COMPANY: [(&str, &str); 16] = [
     ("Elminster", "S_GLO_Elminster_75bb6396-1132-4064-bafe-205a3f156b9b"),
     ("Ravengard", "S_GLO_Ravengard_f6620372-ebd0-4511-a39d-8c2d4ad03f03"),
     ("Yenna", "S_GLO_Yenna_d496d903-d3d6-4314-a324-18542de77b0f"),
+    // (Those who stay with the camp a while, or come to it later, as the story's camp lists have them: the user's wish,
+    // 2026-12-10, that every one of them lives, the passing ones too.)
+    ("Yenna's cat", "S_GLO_YennasCat_6583b752-ac47-4ae9-ab9d-d75cebaf9b71"),
+    ("Mizora", "S_GLO_Wyll_Cambion_491a7686-3081-405b-983c-289ec8781e0a"),
+    ("Alfira", "S_DEN_Bard_4a405fba-3000-4c63-97e5-a8001ebb883c"),
+    ("Shadowheart's father", "S_LOW_ShadowheartFather_c12d561f-beae-4ef6-917e-0bec2f829449"),
+    ("Shadowheart's mother", "S_LOW_ShadowheartMother_d085272a-f1d0-4ff8-a498-80728030f83e"),
 ];
 
+/// Deaths the story brings about once a time has passed that no save after it can mend: who, the flag that tells the
+/// time has passed, and the flag that tells they were saved before it (then a death is one to take back as ever).
+const PAST_SAVING: [(&str, &str, &str); 1] = [
+    // (Minthara, left in Moonrise's prison past the Nightsong's freeing, dies at the debrief after Ketheric's fall
+    // (Act2_SCE_MintharaFollowUp.txt): the bot loaded save after save for her, back towards the fight with him.)
+    ("Minthara", "SHA_NightsongPrison_State_NightsongFateDecided_4a61bbda-83ef-2738-e366-d3d3a4fa75e3", "MOO_MintharaFate_State_ToCamp_4e0701b1-c16d-4017-8be6-5781c3c682f4"),
+];
+
+/// Whether `name`'s death is one the story made unavoidable long before (see [`PAST_SAVING`]): let be, not taken back.
+pub(crate) fn past_saving(player: &Player, name: &str) -> Result<bool, BridgeError> {
+    for (who, past, saved) in PAST_SAVING {
+        if who == name {
+            return Ok(player.bridge.flag(past, super::NULL_GUID)? && !player.bridge.flag(saved, super::NULL_GUID)?);
+        }
+    }
+    Ok(false)
+}
+
 /// The companions who may join the party besides those of the company above.
-const COMPANIONS: [(&str, &str); 3] = [("Astarion", walkthrough::ASTARION), ("Wyll", walkthrough::WYLL), ("Karlach", walkthrough::KARLACH)];
+/// (Those of the first three out of the party, waiting in camp, too: one killed there was never looked at.)
+const COMPANIONS: [(&str, &str); 6] = [
+    ("Astarion", walkthrough::ASTARION),
+    ("Wyll", walkthrough::WYLL),
+    ("Karlach", walkthrough::KARLACH),
+    ("Gale", walkthrough::GALE),
+    ("Shadowheart", walkthrough::SHADOWHEART),
+    ("Lae'zel", walkthrough::LAEZEL),
+];
 
 /// The origin companions, each with the story flag set while it is of the party's company: in the party, waiting in its
 /// camp, or journeying on separately.
-const TEAM: [(&str, &str); 6] = [
+const TEAM: [(&str, &str); 10] = [
     ("Shadowheart", "GLO_Origin_PartOfTheTeam_Shadowheart_7f9ac9e8-1e8d-4bf8-8716-68215f0f066e"),
     ("Lae'zel", "GLO_Origin_PartOfTheTeam_Laezel_57d93a1d-4400-4307-845f-25d9a250d332"),
     ("Gale", "GLO_Origin_PartOfTheTeam_Gale_4f1acb3b-17e8-4036-a43c-fc6ee2828061"),
     ("Astarion", "GLO_Origin_PartOfTheTeam_Astarion_24ae9cee-0516-47c6-8291-cb143256264d"),
     ("Wyll", "GLO_Origin_PartOfTheTeam_Wyll_24e24ca7-3446-440b-b645-19404845e108"),
     ("Karlach", "GLO_Origin_PartOfTheTeam_Karlach_b1e6f12a-600a-4e2e-9871-b08a9fe3a617"),
+    // (And those who join later: Halsin leaves at the second act's end unless the shadow curse is lifted.)
+    ("Halsin", "GLO_Origin_PartOfTheTeam_Halsin_77382f4f-8302-4642-b6ba-6f0bc8acf5c3"),
+    ("Jaheira", "GLO_Origin_PartOfTheTeam_Jaheira_d7d29efe-70bb-47c2-9db3-bc8a10347bc6"),
+    ("Minthara", "GLO_Origin_PartOfTheTeam_Minthara_fa0e4e0b-08f9-4094-bfed-5205481c683c"),
+    ("Minsc", "GLO_Origin_PartOfTheTeam_Minsc_3510cd49-7ff6-475c-829b-d4d68a07b085"),
 ];
 
 /// Which of the origin companions are of the company now (None where the game does not answer for all of them).

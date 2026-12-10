@@ -233,6 +233,25 @@ pub(super) fn too_far_short(name: &str, target: &str, short: f64) -> bool {
     far
 }
 
+/// The first climb of `legs`, walked from `from`, when `reach` metres of walking (and no jump) get to it.
+pub(super) fn next_climb(legs: &[Leg], from: Pos, reach: f64) -> Option<(String, Pos)> {
+    let (mut walked, mut last) = (0.0, from);
+    for leg in legs {
+        match leg {
+            Leg::Walk(p) => {
+                walked += flat_distance(last, *p);
+                last = *p;
+                if walked > reach {
+                    return None;
+                }
+            }
+            Leg::Use(ladder, far) => return Some((ladder.clone(), *far)),
+            Leg::Jump(_) => return None,
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,5 +299,13 @@ mod tests {
         let spots: Vec<Pos> = around([10.0, 2.0, 10.0]).collect();
         assert!(spots.contains(&[10.0, 2.0, 10.0]) && spots.contains(&[15.0, 2.0, 10.0]) && spots.contains(&[10.0, 2.0, 5.0]));
         assert!(!spots.contains(&[14.0, 2.0, 14.0]), "a disc, not a square");
+    }
+
+    #[test]
+    fn a_climb_within_reach_is_the_next_to_take() {
+        let legs = [Leg::Walk([3.0, 0.0, 0.0]), Leg::Use("ladder".into(), [3.0, 8.0, 0.0]), Leg::Walk([5.0, 8.0, 0.0])];
+        assert_eq!(next_climb(&legs, [0.0, 0.0, 0.0], 4.0), Some(("ladder".to_string(), [3.0, 8.0, 0.0])));
+        assert_eq!(next_climb(&legs, [0.0, 0.0, 0.0], 2.0), None, "the walk to it is more than is left");
+        assert_eq!(next_climb(&[Leg::Walk([1.0, 0.0, 0.0]), Leg::Jump([6.0, 0.0, 0.0])], [0.0, 0.0, 0.0], 9.0), None);
     }
 }
