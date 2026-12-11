@@ -30,6 +30,10 @@ use std::time::{Duration, Instant};
 mod cut_off;
 mod felt;
 mod flood;
+mod group;
+pub(in crate::play::story) use group::gather;
+use group::linked;
+pub use group::{keep_chained, part};
 mod ladder;
 mod leaps;
 pub(crate) use leaps::MOST as LEAP_MOST;
@@ -123,6 +127,8 @@ const STRAY: f64 = 25.0;
 /// How far behind the host a member may be before the host stops for it (the party sticks together, close: the user asked for
 /// it twice; a door and a journey by the map are gone through only with everybody within [`STRAY`]).
 const TRAILING: f64 = 12.0;
+/// How near the host one led across a spotted trap is across it (the trap lies between the two no more).
+const ACROSS_NEAR: f64 = 4.0;
 /// How often at most whether anybody trails is asked while the host walks.
 const TRAIL_LOOK: Duration = Duration::from_millis(700);
 /// How long one linked to the party is left to follow by itself before it is called (a call unlinks it).
@@ -501,7 +507,8 @@ pub(crate) fn dangers(player: &Player, from: Pos) -> Result<Vec<Pos>, BridgeErro
     }
     // (And where it fell, until it is stronger.)
     if let Some(level) = player.story.host().map(|host| player.bridge.level(host)).transpose()?.flatten() {
-        out.extend(player.story.hunt.deathly(level).filter(|at| flat_distance(*at, from) < DANGER_FAR));
+        let region = player.state.level.as_deref().unwrap_or_default();
+        out.extend(player.story.hunt.deathly(level, region).filter(|at| flat_distance(*at, from) < DANGER_FAR));
     }
     Ok(out)
 }
@@ -689,74 +696,6 @@ pub fn stuck(player: &Player) -> bool {
     player.travel.nearest.is_some_and(|(_, t)| t.elapsed() > STUCK)
 }
 
-/// Whether `member` is linked to `host`'s group (linked members follow the host by themselves).
-fn linked(player: &Player, member: &str, host: &str) -> Result<bool, BridgeError> {
-    Ok(player.bridge.query("InSamePartyGroup", &[serde_json::json!(member), serde_json::json!(host), serde_json::Value::Null])?.and_then(|a| a.get(2).and_then(serde_json::Value::as_i64)) == Some(1))
-}
-
-/// How often the companions near the host are looked at to be chained to its group.
-const CHAIN_EVERY: Duration = Duration::from_secs(2);
-
-/// Keeps the party chained together (the user: all four, always; they follow the host by themselves then): every companion
-/// within `STRAY` of the host that is not in its group is attached to it, now and then, out of fights, and not while a long
-/// jump down is made (those are linked one by one as they land).
-pub fn keep_chained(player: &mut Player, host: &str) -> Result<(), BridgeError> {
-    if player.travel.chain_looked.is_some_and(|t| t.elapsed() < CHAIN_EVERY) || player.travel.falling.is_some_and(|t| t.elapsed() < FALLING_FOR) {
-        return Ok(());
-    }
-    player.travel.chain_looked = Some(Instant::now());
-    for member in super::party(player)? {
-        if same(&member, host) || player.bridge.is("IsInCombat", &member)? || linked(player, &member, host)? {
-            continue;
-        }
-        if player.bridge.distance(&member, host)?.is_some_and(|d| d <= STRAY) && !super::chart::across_a_drop(player, &member, host)? {
-            player.bridge.call("AttachToPartyGroup", &[serde_json::json!(member), serde_json::json!(host)])?;
-            log_info!(LOG, "{member} is chained to the party again");
-        }
-    }
-    Ok(())
-}
-
-/// Parts the host from the others, as a player parts a portrait from the others': the companions linked to the host's group
-/// are unlinked from it, and stay where they stand while the host goes on alone, but they stay chained to one another (the
-/// first leads, the rest follow it): two groups at most, never everybody alone. (The user asked so: all four apart is for a
-/// puzzle or an event that needs it, and none of the walkthrough's does.)
-pub fn part(player: &mut Player, host: &str) -> Result<(), BridgeError> {
-    let mut parted: Vec<String> = Vec::new();
-    for member in super::party(player)? {
-        if same(&member, host) {
-            continue;
-        }
-        // (In the Soft-Step trial Shadowheart is split off from the party: the others go on as one group, and she is neither
-        // called back nor waited for, whether or not she is still linked.)
-        let stalker = if player.story.current().is_some_and(|o| o.name.contains("Soft-Step")) { Some(crate::play::story::stalker(player, host)?) } else { None };
-        if stalker.as_ref().is_some_and(|w| !same(w, &member) && !same(&member, host)) {
-            let now = Instant::now();
-            let fresh = player.travel.recalls.get(&member).is_none_or(|r| r.left.is_none());
-            player.travel.recalls.insert(member.clone(), Recall { called: now, since: now, walked: ([0.0; 3], now, 0.0), left: Some(now), fetched: None });
-            if fresh {
-                log_info!(LOG, "{member} is split off from the party for the Soft-Step trial: the others go on");
-            }
-            if linked(player, &member, host)? {
-                player.bridge.call("DetachFromPartyGroup", &[serde_json::json!(member)])?;
-            }
-            continue;
-        }
-        if linked(player, &member, host)? {
-            log_info!(LOG, "{member} is parted from the group: the host goes on alone");
-            player.bridge.call("DetachFromPartyGroup", &[serde_json::json!(member)])?;
-            parted.push(member);
-        }
-    }
-    if let Some((first, rest)) = parted.split_first() {
-        for member in rest {
-            log_info!(LOG, "{member} stays chained to {first}: the others are two groups, not four");
-            player.bridge.call("AttachToPartyGroup", &[serde_json::json!(member), serde_json::json!(first)])?;
-        }
-    }
-    Ok(())
-}
-
 /// Whether one at `p` stands on the ledge of the host at `at`: about as high, or on ground a walk joins to it (a floating
 /// rock slopes by more than a ledge's height: followers 3 m up the host's own rock were waited for for good).
 fn on_the_ledge(player: &mut Player, host: &str, p: Pos, at: Pos) -> Result<bool, BridgeError> {
@@ -805,12 +744,15 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
                 log_info!(LOG, "{member} is linked to the party again");
             }
         }
-        if d <= TRAILING && (together || d <= LINK_NEAR) {
+        let Some(stands) = player.bridge.position(&member)? else { continue };
+        // (One beyond a trap the party has spotted follows no farther by itself: it is led right across, not left to the
+        // following once it is near, which walked it back from the trap's edge each time.)
+        let held_back = d > ACROSS_NEAR && player.story.loot.traps.between(stands, at);
+        if d <= TRAILING && (together || d <= LINK_NEAR) && !held_back {
             player.travel.recalls.remove(&member);
             continue;
         }
         let now = Instant::now();
-        let Some(stands) = player.bridge.position(&member)? else { continue };
         let recall = player.travel.recalls.entry(member.clone()).or_insert(Recall { called: now - RECALL, since: now, walked: (stands, now, d), left: None, fetched: None });
         if recall.left.is_some_and(|t| t.elapsed() < LEFT_BEHIND) {
             continue;

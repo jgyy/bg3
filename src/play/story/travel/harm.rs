@@ -25,7 +25,7 @@ pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str)
     let Some(at) = player.bridge.position(host)? else { return Ok(None) };
     log_warning!(LOG, "the party is harmed out of a fight about [{:.0}, {:.0}, {:.0}]: the place is kept clear of, and left", at[0], at[1], at[2]);
     let strength = player.bridge.level(host)?.unwrap_or(1);
-    player.story.hunt.fell_at(at, strength);
+    player.story.hunt.fell_at(at, strength, level);
     player.story.explore.skip_current(level);
     player.state.forget_hurts();
     player.travel.walk = None;

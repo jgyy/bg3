@@ -47,6 +47,9 @@ pub struct Memory {
     /// where the party fell, and its level then: kept clear of until it is stronger
     #[serde(default)]
     pub fell_at: Vec<([f64; 3], i64)>,
+    /// the land (the game's level) each of those falls was in, in step with them ("" or missing: any land)
+    #[serde(default)]
+    pub fell_in: Vec<String>,
     /// stretches the engine walked nobody through (it moved the walker across at once)
     #[serde(default)]
     pub walls: Vec<[[f64; 3]; 2]>,
@@ -134,6 +137,7 @@ impl Player {
         self.story.loot.books.read = kept.read.clone();
         self.story.hunt.too_strong = kept.too_strong.clone();
         self.story.hunt.fell_at = kept.fell_at.clone();
+        self.story.hunt.fell_in = kept.fell_in.clone();
         self.story.hunt.short_reloads = kept.short_reloads.clone();
         self.combat.ledger = kept.spent.clone();
         // (Blows struck just before the bot started are told to it as it starts: they are none to flee from.)
@@ -148,6 +152,7 @@ impl Player {
             chasms: self.travel.chasms.clone(),
             too_strong: self.story.hunt.too_strong.clone(),
             fell_at: self.story.hunt.fell_at.clone(),
+            fell_in: self.story.hunt.fell_in.clone(),
             spent: self.combat.ledger.clone(),
             saved_spent: self.saved_ledger.clone(),
             earlier_spent: self.saved_history.clone(),

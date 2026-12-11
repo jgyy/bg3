@@ -85,8 +85,9 @@ const TRIP: f64 = 140.0;
 const WORTH_A_JOURNEY: usize = 3;
 /// How near one another places count as one group, in metres.
 const GROUP: f64 = 40.0;
-/// The longest walk made for a group, in metres.
-const FAR_TRIP: f64 = 450.0;
+/// The longest walk made for a group, in metres (a land's width: left at 450 m, a party come back to the first act's lands
+/// by the map found 375 unseen places a walk led to and called them all scattered, the Underdark among them).
+const FAR_TRIP: f64 = 1500.0;
 /// The unseen ground the nearest-first walk takes up: none more than this far off by any way (the rest is left for a later pass,
 /// so the party does not cross the map for one tile and back for the next).
 const NEAREST_CAP: f64 = 350.0;
@@ -156,6 +157,12 @@ fn closed_off(player: &Player, level: &str) -> Vec<[f64; 6]> {
 
 /// Whether the party has not come yet to the objective `until` in `level` (its furthest there is short of it).
 pub(crate) fn not_yet(player: &Player, level: &str, until: &str) -> bool {
+    // (A party come back to the first act's lands from the second is beyond all they held it off for: the goblins' leaders
+    // are long dead, and the crèche's warriors, once above its level, are prey now and their halls ground to see. Held to
+    // the first pass's bars, it saw 39 parts of the Mountain Pass and none of the crèche.)
+    if matches!(level, "WLD_Main_A" | "CRE_Main_A") && player.story.given_up.contains_key(super::walkthrough::TRIP) {
+        return false;
+    }
     let reached = player.story.furthest.get(level).copied();
     super::walkthrough::MAIN_LINE.iter().position(|o| o.name == until).is_some_and(|at| reached.is_none_or(|reached| reached < at))
 }
@@ -619,7 +626,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         dangers.extend(super::hunt::beyond(player, who, from)?);
         dangers.extend(player.story.explore.turned_back.iter().copied());
         let strength = player.bridge.level(who)?.unwrap_or(1);
-        let fell: Vec<Pos> = player.story.hunt.deathly(strength).collect();
+        let fell: Vec<Pos> = player.story.hunt.deathly(strength, &level).collect();
         let closed = closed_off(player, &level);
         let open = player.story.explore.unseen(&level, &dangers, &fell, &closed);
         if open.is_empty() {

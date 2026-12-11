@@ -145,6 +145,19 @@ const INN_OVER: Done =
     Done::Either(&Done::Flag("GLO_Desire_State_FreedInAct1_1c35d0f4-4a04-4153-9310-19b5e87f3c92"), &Done::Flag("PLA_TavernInvestigation_State_BurntDown_ad34c392-4499-402c-ae51-8c3d40985f8b"));
 /// The gnome of the windmill, Barcus Wroot.
 const BARCUS: &str = "S_FOR_UnfortunateGnome_6e45a00b-bad2-40bb-9403-147b9e92d976";
+/// The raft on the Underdark's dark lake, where it lies at the cave's shore (Act1_UND_EbonLake.txt): boarded, it is sailed
+/// out ("Sail into the darkness."), met on the water by the duergar's patrol, and sailed on to their camp at Grymforge.
+const RAFT_AT_CAVE: &str = "S_UND_EbonLake_RaftInvisibleHelperAtCave_dc1b4e53-bd15-43d7-8a19-0fc32e875e7d";
+/// The same raft out on the lake.
+const RAFT_ON_LAKE: &str = "S_UND_EbonLake_RaftInvisibleHelperAtLake_7a06c836-c692-4682-afcb-a67421b43c5a";
+/// The same raft at the duergar's camp.
+const RAFT_AT_CAMP: &str = "S_UND_EbonLake_RaftInvisibleHelperAtCamp_98ee3fd4-031b-4d3a-b305-34b4889c2040";
+/// The raft is out on the lake.
+const RAFT_SAILED: &str = "UND_EbonLake_State_RaftAtLake_8ff8fe26-4546-40e0-94a5-03dba9001650";
+/// The raft lies at the duergar's camp: the party has crossed (or stands by where it lands).
+const CROSSED_THE_LAKE: Done = Done::Either(&Done::Flag("UND_EbonLake_State_RaftAtCamp_526b966d-e826-4290-8331-e4747c1df3a5"), &Done::Near(RAFT_AT_CAMP, 40.0));
+/// The raft's answers that sail it on towards the duergar's camp, and those that do not.
+const SAIL_ON: (&[&str], &[&str]) = (&["sail into the darkness", "set out for the duergar camp", "continue your journey"], &["leave", "cave shore"]);
 /// Set while he works among the duergar of the Underdark.
 const BARCUS_AMONG_DUERGAR: &str = "UND_UnfortunateGnome_State_Present_3bfdff8e-c1fc-4031-9910-c9cfca2135ef";
 /// Set once he is told to go to the party's camp.
@@ -571,6 +584,27 @@ pub(super) const LINE: &[Objective] = &[
     // The way down under the temple is open by now, and others with it: the Underdark, and what was shut before, are
     // seen the guide's way before anything there is sought. (Most of the land's places left unseen lie below.)
     plain("explore the Underdark and what was shut before", "WLD_Main_A", Goal::Explore, Done::GivenUp("explore the Underdark and what was shut before")),
+    // (And hunted: every enemy down there the party can take on, and in the other dens the hunts above leave alone. Some
+    // hundred stand in the Underdark, of levels 4 and 5: left, a party came to the second act's end a level and more short.)
+    Objective { ground: Ground::Dens, ..plain("hunt down what the Underdark and the dens hold", "WLD_Main_A", Goal::Hunt, Done::GivenUp("hunt down what the Underdark and the dens hold")) },
+    // The dark lake's raft (Act1_UND_EbonLake.txt, UND_DarkLake_Boat): the far shore, the duergar's camp and Grymforge behind
+    // it, is come to by no walk. The raft is boarded at the cave's shore and sailed out; the duergar's patrol meets it on
+    // the water (talked round or fought: both end the meeting), and it is sailed on. Whatever lies over there is then the
+    // exploring's and the hunt's, and the gnome Barcus's errand below; the way out is by the map.
+    Objective {
+        optional: true,
+        prefer: SAIL_ON.0,
+        avoid: SAIL_ON.1,
+        ..plain("sail out on the Underdark's dark lake", "WLD_Main_A", Goal::Use(RAFT_AT_CAVE), Done::Either(&Done::Flag(RAFT_SAILED), &CROSSED_THE_LAKE))
+    },
+    Objective {
+        optional: true,
+        prefer: SAIL_ON.0,
+        avoid: SAIL_ON.1,
+        ..plain("sail on to the duergar's shore", "WLD_Main_A", Goal::Use(RAFT_ON_LAKE), Done::Either(&CROSSED_THE_LAKE, &Done::Unset(RAFT_SAILED)))
+    },
+    plain("explore Grymforge and the far shore", "WLD_Main_A", Goal::Explore, Done::GivenUp("explore Grymforge and the far shore")),
+    Objective { ground: Ground::Dens, ..plain("hunt down what the far shore holds", "WLD_Main_A", Goal::Hunt, Done::GivenUp("hunt down what the far shore holds")) },
     // Act1_UND_UnfortunateGnome.txt: freed at the windmill, Barcus Wroot turns up among the duergar of the Underdark,
     // working for them; spoken to there, he runs for the party's camp (and is found in the later acts' camps).
     Objective {

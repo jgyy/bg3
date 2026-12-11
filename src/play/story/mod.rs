@@ -652,7 +652,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     }
     // (Nobody is walked away from: one trailing is waited for, or gone back for, before the next stretch.)
     if !player.state.in_combat() && travel::trailing(player, &host)? {
-        if let Some(step) = gather(player, &host, o)? {
+        if let Some(step) = travel::gather(player, &host, o)? {
             return Ok(step);
         }
     }
@@ -887,7 +887,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // (In camp everybody stands where they like: nobody is called.)
     // (Nor does a host that must not be seen stand and wait for one who was: it goes on.)
     upkeep::camp_by_the_map(player, screen, &host)?;
-    if let Some(step) = gather(player, &host, o)? {
+    if let Some(step) = travel::gather(player, &host, o)? {
         return Ok(step);
     }
     crate::log_debug!(
@@ -903,57 +903,6 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         return Ok(Step::Waited(format!("{}: walking", o.name)));
     }
     order(player, &host, o)
-}
-
-/// Keeps the party together: where one lags or has been left behind the host waits for it, calls it or goes back for
-/// it ([`travel::regroup`]); None when everybody is with it.
-fn gather(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
-    // (In camp everybody stands where they like: nobody is called. Nor does a host that must not be seen stand and
-    // wait for one who was: it goes on.)
-    if o.alone || !o.unseen.is_empty() || player.state.in_camp(host) || player.story.gather_held.is_some_and(|t| t.elapsed() < GATHER_HOLD) {
-        return Ok(None);
-    }
-    if !travel::regroup(player, host)? {
-        player.story.gather_since = None;
-        return Ok(None);
-    }
-    player.story.last_order = Some(Instant::now());
-    if let Some(stray) = player.travel.fetch.clone() {
-        // (The party stays together: the host walks back to whoever did not come. Where no walk leads back to it (it
-        // stayed below when a platform left), the party travels by the map to a waypoint of the region: a journey
-        // takes everybody of the host's group along, from wherever each stands, and sets them down together. A way
-        // to camp and back does not: each comes back to where it stood.)
-        if travel::hop(player, host, &stray, "going back for a companion")? {
-            return Ok(Some(Step::Acted("going back for a companion".into())));
-        }
-        if waypoint::start(player, GATHERING) {
-            log_info!(LOG, "no walk leads back to {stray}: by the map to a waypoint, where the party is set down together");
-            return Ok(Some(Step::Acted("fast travel to gather the party".into())));
-        }
-        // (Nor does the wait go on for ever where there is neither: the host goes on for a while without it, as below.)
-        let since = *player.story.gather_since.get_or_insert_with(Instant::now);
-        if since.elapsed() > NO_WAY_PATIENCE {
-            log_info!(LOG, "no walk leads back to {stray}, and no travel is to be had: the party goes on for a while without waiting");
-            player.story.gather_since = None;
-            player.story.gather_held = Some(Instant::now());
-            return Ok(None);
-        }
-        return Ok(Some(Step::Waited(format!("no walk leads back to {stray}, and no travel is to be had yet"))));
-    }
-    // (A host that has waited this long for companions who do not come nearer, nor can be gone back for, goes on: a wait
-    // that does not end is a party that stands still for ever.)
-    let since = *player.story.gather_since.get_or_insert_with(Instant::now);
-    if since.elapsed() > GATHER_PATIENCE {
-        log_info!(LOG, "the party has waited {} s to be together: it goes on for a while without waiting", since.elapsed().as_secs());
-        player.story.gather_since = None;
-        player.story.gather_held = Some(Instant::now());
-        return Ok(None);
-    }
-    if player.story.last_gathering.is_none_or(|t| t.elapsed() >= Duration::from_secs(20)) {
-        player.story.last_gathering = Some(Instant::now());
-        log_info!(LOG, "the party waits to be together (in camp: {}, in a fight: {}, in a dialog: {})", player.state.in_camp(host), player.state.in_combat(), player.state.in_dialog());
-    }
-    Ok(Some(Step::Acted("the party waits to be together".into())))
 }
 
 /// Whether a party member lies at no hit points and is not dead (a rest is what mends it).

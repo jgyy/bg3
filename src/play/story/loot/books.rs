@@ -20,7 +20,7 @@ const LOOK_AGAIN: Duration = Duration::from_secs(60);
 /// What the names of things to be read hold.
 const READABLE: [&str; 8] = ["BOOK_", "Book", "Letter", "Note", "Journal", "Diary", "Pamphlet", "Shanty"];
 /// What the names of things that look it and are not to be used hold (a scroll used is a spell cast).
-const NOT_READABLE: [&str; 6] = ["SCROLL", "Scroll", "SCR_", "DangerousBook", "Tharchiate", "CursedTome"];
+const NOT_READABLE: [&str; 7] = ["SCROLL", "Scroll", "SCR_", "DangerousBook", "Tharchiate", "CursedTome", "Posthouse_MissingLetter"];
 
 /// What the party read.
 #[derive(Debug, Clone, Default)]

@@ -413,6 +413,11 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
                 }
                 return order(player, who, &Objective { goal: Goal::Use(ROAD_TELEPORTER), ..*o });
             }
+            // (Barred where the party stands, the journey is begun a walk away: the party stood at the towers' gate, barred,
+            // until the journey was given up.)
+            if let Some(step) = waypoint::walk_clear(player, who, o.name)? {
+                return Ok(step);
+            }
             return Ok(match waypoint::travel(player, place) {
                 true => Step::Acted(format!("{}: travelling to {place} by the map", o.name)),
                 false => Step::Waited(format!("{}: the travel to {place} is under way or was refused", o.name)),

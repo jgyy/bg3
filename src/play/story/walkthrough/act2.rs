@@ -340,26 +340,26 @@ const ASKED_ALONG_AVOID: &[&str] = &["leave", "not yet", "no thanks", "attack", 
 /// The road out of the cursed lands, to Baldur's Gate.
 const ACT_EXIT: &str = "S_TWN_ActExit_4df293a7-c9b7-4be4-b4a9-42400ddbe209";
 
-/// The one-time journey back to the first act's lands.
-pub(super) const TRIP: &str = "go back to the first act's wilderness for Karlach";
-/// The flag set once Karlach is of the party's company.
-const KARLACH_JOINED: &str = "GLO_Origin_PartOfTheTeam_Karlach_b1e6f12a-600a-4e2e-9871-b08a9fe3a617";
-/// The flag set once Karlach was first asked along: with her not of the company now, she has left it for good (no
-/// journey back brings her: GLO_Origin_Karlach_PostEA.txt, _GLO_Shared_Origins.txt's leaving for good).
-const KARLACH_ONCE_JOINED: &str = "ORI_Karlach_State_Recruited_ed56dd05-9a92-4729-88bc-f4e6c6fb5be8";
+/// Gerringothe Thorm, the toll collector in Reithwin's tollhouse.
+const TOLL_COLLECTOR: &str = "S_TWN_Tollhouse_TollhouseMaster_3b460226-8ca2-4bbc-9bd7-8bb947aa2c06";
+/// The tollhouse is done with: she let go of her toll, or she and her faces fell.
+const TOLLHOUSE_OVER: Done = Done::Either(
+    &Done::Flag("TWN_Tollhouse_State_Safe_35ef29da-a7d1-435f-9fd9-7a03f828a903"),
+    &Done::Either(&Done::Flag("TWN_Tollhouse_State_PeacefulResolution_2eb42178-c700-4742-9325-8fef38ed46ca"), &Done::Dead(TOLL_COLLECTOR)),
+);
+/// The one-time journey back to the first act's lands, made before the Shadowfell: stepping into its pool sets
+/// `Act2_PointOfNoReturnReached` (a compound of `SHA_NightsongPrison_State_PlayerEnteredPrison`, Act2_SHA_NightsongPrison.txt),
+/// and with it the wilderness and the Mountain Pass are gone from the map for good (`_Gustavs_Little_Helpers.txt`:
+/// `PROC_LevelBecameUnreachable`). Found on 2026-12-11: a party at Moonrise's gate was shown no waypoint of them. Once
+/// the journey is made, or given up, a gate of the cursed lands that finds the party short is gone on short, not taken
+/// back by older saves (see `progress`): what both acts' lands hold has then been had.
+pub(crate) const TRIP: &str = "go back to the first act's lands for all they still hold";
 
-/// The flag the party's first steps in the cursed lands set: the hunts of the first act's lands for the end of the second
-/// are for after it (`held` in the wilderness, they would otherwise hold a first act's party there).
-const IN_ACT2: &str = "VISITEDREGION_SCL_Main_A_f6e72539-9bc6-42e1-a20f-390f3a17ad8d";
-/// The hunt of the cursed lands for the eighth level, before the first act's lands are gone back to for it.
-const HUNT_HERE: &str = "hunt the shadow-cursed lands down for level 8";
-/// The journey back to the first act's wilderness for the eighth level (given up where the map lists no waypoint of it).
-pub(super) const TO_WILDS: &str = "go back to the first act's wilderness to hunt for level 8";
-/// The hunt of the first act's wilderness for the eighth level (once it is made, the end of the second act's gate is
-/// gone on short rather than taken back by older saves: see `progress`).
-pub(super) const HUNT_WILDS: &str = "hunt the first act's wilderness down for level 8";
-/// The way back to the cursed lands after the wilderness's hunt.
-const FROM_WILDS: &str = "come back to the cursed lands from the wilderness's hunt";
+/// The journey on from the wilderness to the Mountain Pass, for what the pass and its crèche still hold, before the way
+/// back (a party of level 7 had seen 39 parts of the pass).
+pub(super) const ON_TO_THE_PASS: &str = "go on to the Mountain Pass for all it still holds";
+/// A waypoint of the Mountain Pass.
+const PASS_WAYPOINT: &str = "Trielta Crags";
 /// The names of the ways back from the wilderness and from the Mountain Pass.
 pub(super) const WILDERNESS_BACK: &str = "go back to the cursed lands from the wilderness";
 /// The waypoint the ways back travel to.
@@ -371,6 +371,9 @@ pub(super) const PASS_BACK: &str = "go back to the cursed lands from the Mountai
 /// road on (taken up by [`super::progress::objective_now`], and last in the line, so that the walkthrough as it stands
 /// is not changed by it).
 const BACK_FROM_WILDERNESS: Objective = plain(WILDERNESS_BACK, "WLD_Main_A", Goal::Travel(BACK_TO), Done::LeftLevel("WLD_Main_A"));
+/// The journey on to the Mountain Pass from the wilderness, by the map (where the map shows no waypoint of the pass, by
+/// the road's own teleporter: see `orders`), once.
+const TO_THE_PASS: Objective = Objective { once: true, ..plain(ON_TO_THE_PASS, "WLD_Main_A", Goal::Travel(PASS_WAYPOINT), Done::LeftLevel("WLD_Main_A")) };
 /// The same from the Mountain Pass: by the map, whatever the pass asks of a party that came by.
 const BACK_FROM_PASS: Objective = plain(PASS_BACK, "CRE_Main_A", Goal::Travel(BACK_TO), Done::LeftLevel("CRE_Main_A"));
 
@@ -729,17 +732,24 @@ pub(super) const LINE: &[Objective] = &[
     plain("take the Spear of Night from the Silent Library", "SCL_Main_A", Goal::Take(NIGHT_SPEAR), Done::Either(&NO_LIBRARY, &HAS_SPEAR)),
     // The pool lies behind the Nightsong's door at the shaft's foot: back from Isobel at the inn, the disc takes the
     // party down again.
-    // Karlach left behind in the first act's lands: gone back for by the map while the way is open (there is none from
-    // the third act), and what is unfinished there gives experience for the stages ahead. Back by the map once only the
-    // road on is left there (see `progress::way_back`).
+    // The first act's lands, gone back to by the map while the way is open (the Shadowfell's pool closes it): what was
+    // left unseen and unfought there, the Underdark first of all, is the experience the stages ahead ask for (the user's
+    // word of 2026-12-11: the party is under-levelled, older saves if need be; a party of level 7 stood at this act's end
+    // with nothing left to hunt, 930 places of the first act's lands unseen behind it). The first act's own line is taken
+    // up there as far as it is not done, and the way back once only its road on is left (`progress::way_back`).
+    Objective { once: true, ..plain(TRIP, "SCL_Main_A", Goal::Travel("Blighted Village"), Done::Either(&Done::LeftLevel("SCL_Main_A"), &Done::Flag(IN_THE_SHADOWFELL))) },
+    // Act2_TWN_Tollhouse.txt: Gerringothe Thorm, the toll collector of Reithwin (level 8), whom no hunt takes on (she stands
+    // peaceably until spoken to) and whose fall is a good part of a level: talked out of her toll where the dice allow (told
+    // she is free of it, or replaced), fought where they do not, her six faces first (each felled strips her of a plate of her
+    // gold: `combat::plans`). The surgeon and the brewer, her brother and sister, fall to the town's hunts.
     Objective {
-        once: true,
-        ..plain(
-            TRIP,
-            "SCL_Main_A",
-            Goal::Travel("Blighted Village"),
-            Done::Either(&Done::LeftLevel("SCL_Main_A"), &Done::Either(&Done::Either(&Done::Flag(KARLACH_JOINED), &Done::Flag(KARLACH_ONCE_JOINED)), &Done::Dead(KARLACH))),
-        )
+        optional: true,
+        rested: true,
+        guided: true,
+        prefer: &["be free", "replace you", "you're corrupt", "stand down", "not anymore"],
+        avoid: &["no more money", "this ends now", "take it all"],
+        focus: &["S_TWN_Tollhouse_Face_"],
+        ..plain("face the toll collector of Reithwin", "SCL_Main_A", Goal::Talk(TOLL_COLLECTOR), TOLLHOUSE_OVER)
     },
     // (The party is of level 7 before the Shadowfell: hunted for here, before the ride back down, since the ride is done by
     // standing below and a hunt that walks the party up again would send it down and up for ever.)
@@ -921,30 +931,19 @@ pub(super) const LINE: &[Objective] = &[
 
 /// The act's end, after the shadow curse's chain (`super::curse`): what is left to grow, and the road on.
 pub(super) const EXIT: &[Objective] = &[
-    // (The party of level 8 before the third act, hunted for over the two first acts' lands, the user's word of
-    // 2026-12-10, "go dig entire act 1 and 2 and find all mobs hunt them all down and hit level 8": the cursed lands
-    // first, then the first act's wilderness by the map, every enemy the party can take on there, and back.)
-    plain(HUNT_HERE, "SCL_Main_A", Goal::Hunt, Done::PartyLevel(8)),
-    Objective {
-        once: true,
-        // (No level asked here: a level asked is a gate the strict reloads hold to, see `progress`; at level 8 the
-        // journey is done all the same.)
-        needs: Some(&Done::GivenUp(HUNT_HERE)),
-        ..plain(TO_WILDS, "SCL_Main_A", Goal::Travel("Blighted Village"), Done::Either(&Done::PartyLevel(8), &Done::LeftLevel("SCL_Main_A")))
-    },
-    Objective { held: true, ..plain(HUNT_WILDS, "WLD_Main_A", Goal::Hunt, Done::Either(&Done::PartyLevel(8), &Done::Either(&Done::GivenUp(HUNT_WILDS), &Done::Unset(IN_ACT2)))) },
-    Objective { held: true, ..plain(FROM_WILDS, "WLD_Main_A", Goal::Travel(BACK_TO), Done::Either(&Done::Unset(IN_ACT2), &Done::LeftLevel("WLD_Main_A"))) },
     // GLO_LevelSwap_PostEA.txt, Act2_TWN_LiftingTheCurse_Finale.txt: the road west out of the cursed lands, to
     // Baldur's Gate. It asks whether the party is ready (there is no way back), and companions with business left
-    // in these lands have their say.
-    grow!("grow strong enough to leave the shadow-cursed lands", "SCL_Main_A", 8),
+    // in these lands have their say. (Level 9 for the third act: the user's table, and what the guides read on
+    // 2026-12-11 say of it, "at least level eight or nine", ten for a party that left nothing behind.)
+    grow!("grow strong enough to leave the shadow-cursed lands", "SCL_Main_A", 9),
     Objective {
-        needs: Some(&grown!("grow strong enough to leave the shadow-cursed lands", 8)),
+        needs: Some(&grown!("grow strong enough to leave the shadow-cursed lands", 9)),
         prefer: &["leave", "ready", "let's go", "go on", "baldur's gate", "onward"],
         avoid: &["not yet", "wait", "stay", "turn back"],
         ..plain("take the road to Baldur's Gate", "SCL_Main_A", Goal::Use(ACT_EXIT), Done::LeftLevel("SCL_Main_A"))
     },
     // (The ways back from the first act's lands: taken up by `progress::objective_now` once the journey to them is made.)
+    TO_THE_PASS,
     BACK_FROM_WILDERNESS,
     BACK_FROM_PASS,
 ];

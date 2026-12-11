@@ -26,7 +26,8 @@ impl Player {
         // (Where it fell is kept clear of until it is stronger: noted as the fight began, since the story is not
         // to be asked once it is over.)
         if let Some((at, level)) = self.fight_began.take() {
-            self.story.hunt.fell_at(at, level);
+            let region = self.state.level.clone().unwrap_or_default();
+            self.story.hunt.fell_at(at, level, &region);
         }
         // Whoever the party fought is too strong for it: kept clear of from now on.
         for foe in std::mem::take(&mut self.combat.foes) {

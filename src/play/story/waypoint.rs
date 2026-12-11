@@ -9,7 +9,7 @@
 //! member would be left behind. A travel the game refuses (enemies about) leaves the party where it was: that
 //! waypoint is tried again a minute later.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -112,6 +112,8 @@ pub struct Waypoints {
     over: Option<(String, Instant)>,
     /// where the map said no fast travel is to be had (the Shadowfell)
     nowhere: Option<Pos>,
+    /// the waypoints no walk out from under such a bar leads to (those of other lands, most of them)
+    no_walk_out: BTreeSet<String>,
     /// which round of re-clicks the waypoint last had (counted in [`RECLICK`]s since the first click), or of the
     /// map's key (in [`REPRESS`]es since the first press)
     reclicked: u64,
@@ -335,6 +337,7 @@ impl Waypoints {
         self.tried.clear();
         self.refused = None;
         self.nowhere = None;
+        self.no_walk_out.clear();
         // (A save has its doors as they were: searched afresh.)
         self.walks.clear();
     }
@@ -388,6 +391,38 @@ fn barred_here(player: &mut Player) -> bool {
     }
     player.story.waypoints.nowhere = None;
     false
+}
+
+/// How far from where the map barred fast travel the journey is asked for again, on a walk out from under the bar (a
+/// place of danger is some scores of metres wide: the towers' gate and bridge).
+const CLEAR_AT: f64 = 120.0;
+/// How far beyond that a waypoint lies to be walked towards, in metres.
+const CLEAR_OF_IT: f64 = 40.0;
+
+/// Where the game bars fast travel about the host (a place of danger: the towers' gate once the Harpers gather before it),
+/// the next stretch of a walk out from under the bar, towards the nearest waypoint a walk leads to that lies well away
+/// from where the map said so; once the host is [`CLEAR_AT`] from there the journey is asked for again (barred still, the
+/// walk goes on from where it stands then). None where no bar holds, or no such walk is to be had.
+pub(super) fn walk_clear(player: &mut Player, host: &str, name: &str) -> Result<Option<Step>, BridgeError> {
+    let Some(barred) = player.story.waypoints.nowhere else { return Ok(None) };
+    let Some(from) = player.bridge.position(host)? else { return Ok(None) };
+    if flat_distance(from, barred) >= CLEAR_AT {
+        player.story.waypoints.nowhere = None;
+        return Ok(None);
+    }
+    let mut places: Vec<(String, Pos)> =
+        elsewhere(player, host)?.into_iter().filter(|(place, at)| flat_distance(*at, barred) >= CLEAR_AT + CLEAR_OF_IT && !player.story.waypoints.no_walk_out.contains(place)).collect();
+    places.sort_by(|a, b| flat_distance(a.1, from).total_cmp(&flat_distance(b.1, from)));
+    for (place, at) in places {
+        let towards = format!("clear of the bar on travel, towards {place}");
+        player.travel.heading(&towards, name);
+        if super::chart::hop(player, host, from, at, &towards, name)? == Some(true) && player.travel.chart.short().is_none_or(|short| short <= FAR_SHORT) {
+            return Ok(Some(Step::Acted(format!("{name}: walking out from under the bar on fast travel, towards {place}"))));
+        }
+        // (A waypoint of another land, or one behind a door: not asked about again while this bar holds.)
+        player.story.waypoints.no_walk_out.insert(place);
+    }
+    Ok(None)
 }
 
 /// Begins a tour (see [`start_few`]).

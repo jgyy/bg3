@@ -99,18 +99,20 @@ fn asked_level(need: &Done) -> Option<i64> {
 
 /// How many saves further back each time a stage's gate finds the party short of its level loads.
 const SHORT_BACK: u32 = 3;
-/// How many times a stage's gate loads an older save for its level before the party goes on short.
-const SHORT_TRIES: u32 = 10;
+/// How many times a stage's gate loads an older save for its level before the party goes on short. (Two: a replay gives
+/// back what was given up or lost to the dice, once from a little way back and once from farther; ten of them, each
+/// with nothing new to find, cost the run of 2026-12-10 an afternoon and not one level. What a level asks for is
+/// experience the walkthrough has not gone after yet: the first act's lands before the Shadowfell, the side matters.)
+const SHORT_TRIES: u32 = 2;
 
 /// The user's rule (2026-12-10): each stage is entered at its level, and where the party comes to it short with nothing
 /// left to hunt, an older save is loaded, one further back each time (the hunts and the exploring of the level taken up
 /// again, and the enemies the party fell to tried again: what was given up is what the replay is to find). How many
 /// saves back to load, or None once [`SHORT_TRIES`] were made for this gate.
 fn short_reload(player: &mut Player, o: &Objective, level_asked: i64) -> Option<i64> {
-    // (Not in the cursed lands once the first act's wilderness was hunted down as well: older saves give back no
-    // experience the hunts of both acts did not find, the user's word of 2026-12-10.)
-    // (Nor where the journey there was given up: after Ketheric falls the map lists the first act's lands no more.)
-    if o.level == "SCL_Main_A" && [act2::HUNT_WILDS, act2::TO_WILDS].iter().any(|n| player.story.given_up.contains_key(n)) {
+    // (Not in the cursed lands once the journey back to the first act's lands was made, or given up, the map listing them
+    // no more after Ketheric's fall: older saves give back no experience the hunts of both acts did not find.)
+    if o.level == "SCL_Main_A" && player.story.given_up.contains_key(act2::TRIP) {
         return None;
     }
     let tries = player.story.hunt.short_reloads.entry(o.name.to_string()).or_insert(0);
@@ -172,9 +174,13 @@ pub(crate) fn done(player: &mut Player, host: &str, level: &str, o: &Objective) 
     holds(player, host, level, &o.done)
 }
 
-/// The objective that takes the party back to the cursed lands, where it stands in one of the first act's lands after the
-/// journey to them (`first` is the first objective of the level not done): in the pass at once, in the wilderness once
-/// nothing is left but the road on.
+/// The objectives of the Mountain Pass that only lead out of it, down to the cursed lands.
+const OUT_OF_THE_PASS: [&str; 2] = ["grow strong enough to leave the Mountain Pass", "go down to the Shadow-Cursed Lands"];
+
+/// The objective that takes the party on, where it stands in one of the first act's lands after the journey back to them
+/// (`first` is the first objective of the level not done): from the wilderness, once nothing is left there but the road
+/// on, to the Mountain Pass by the map (once), then back to the cursed lands; from the pass back to them once nothing is
+/// left there but the way down. What either land still holds is its own line's, taken up as far as it is not done.
 fn way_back(player: &Player, level: &str, first: &Objective) -> Option<&'static Objective> {
     if !player.story.given_up.contains_key(act2::TRIP) {
         return None;
@@ -185,7 +191,8 @@ fn way_back(player: &Player, level: &str, first: &Objective) -> Option<&'static 
         return None;
     }
     let name = match level {
-        "CRE_Main_A" => act2::PASS_BACK,
+        "CRE_Main_A" if OUT_OF_THE_PASS.contains(&first.name) => act2::PASS_BACK,
+        "WLD_Main_A" if first.name == "take the road to the Mountain Pass" && !player.story.given_up.contains_key(act2::ON_TO_THE_PASS) => act2::ON_TO_THE_PASS,
         "WLD_Main_A" if first.name == "take the road to the Mountain Pass" => act2::WILDERNESS_BACK,
         _ => return None,
     };

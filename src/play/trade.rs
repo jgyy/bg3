@@ -90,8 +90,10 @@ const LEAST_SALE: usize = 4;
 const MOST_SALE: usize = 12;
 /// How long after a sale the next is not begun (what it brought is spent first).
 const SALE_AGAIN: Duration = Duration::from_secs(20 * 60);
-/// The most a ware may cost for what it is worth (a trader who dislikes the party asks about twice the worth).
-const DEAREST: i64 = 3;
+/// The most a ware may cost for what it is worth (a trader who dislikes the party asks about twice the worth; one in the
+/// Emerald Grove asked 40 gold for a healing potion worth 10, and at a ceiling of three times the party went there by the
+/// map from the Risen Road, bought nothing, and walked half a kilometre back).
+const DEAREST: i64 = 5;
 /// How many healing potions the party keeps for each of its members (a barbarian at death's door, its last potion drunk,
 /// was kept standing by healing words of ten hit points a round, the party's gold unspent).
 const POTIONS_EACH: i64 = 2;
@@ -233,16 +235,15 @@ fn choose_for(want: Want, wares: &[Ware]) -> Option<(usize, i64)> {
     }
 }
 
-/// The healing potions in the party's packs: each member's stacks of each kind, counted.
+/// The healing potions in the party's packs: how many of each kind each member carries, by the game's own count (a pack
+/// may hold several stacks of a kind, and counted by the first of them a potion bought never seemed to come).
 fn potions(player: &mut Player) -> Result<i64, BridgeError> {
     let members = story::party(player)?;
-    let asked: Vec<(&str, &str)> = members.iter().flat_map(|m| crate::play::combat::tactics::POTIONS.iter().map(move |p| (*p, m.as_str()))).collect();
-    let items: Vec<String> = player.bridge.items_in_inventories(&asked)?.into_iter().flatten().collect();
-    if items.is_empty() {
+    let asks: Vec<Value> = members.iter().flat_map(|m| crate::play::combat::tactics::POTIONS.iter().map(move |p| json!({ "query": "TemplateIsInInventory", "args": [p, m, null] }))).collect();
+    if asks.is_empty() {
         return Ok(0);
     }
-    let asks: Vec<Value> = items.iter().map(|i| json!({ "query": "GetStackAmount", "args": [i, null, null] })).collect();
-    Ok(player.bridge.batch(&asks)?.iter().map(|a| a.pointer("/args/1").and_then(Value::as_i64).unwrap_or(1).max(1)).sum())
+    Ok(player.bridge.batch(&asks)?.iter().map(|a| a.pointer("/args/2").and_then(Value::as_i64).unwrap_or(0).max(0)).sum())
 }
 
 /// Whether a price is one a ware of this worth may cost.
@@ -593,6 +594,11 @@ fn potion_errand(player: &mut Player, host: &str, region: &str, purse: i64, free
             waypoint::Reach::Walk => None,
         },
     };
+    // (No journey by the map for potions while the party has some left: a land away and back, in the middle of whatever
+    // it was at. A trader come by on the way sells them as well.)
+    if place.is_some() && have > 0 && !passing {
+        return Ok(None);
+    }
     log_info!(LOG, "the party carries {have} healing potions (it keeps {want}) and has {purse} gold: to {trader} for more");
     player.trade.with = Some(trader.clone());
     player.trade.place = place;
@@ -857,7 +863,7 @@ mod tests {
     fn a_price_is_checked_against_the_worth() {
         assert!(fair(83, 40), "what the quartermaster asks for a pack");
         assert!(!fair(33, 40), "the bomb next to it");
-        assert!(fair(40, 40) && fair(120, 40) && !fair(121, 40));
+        assert!(fair(40, 40) && fair(200, 40) && !fair(201, 40));
     }
 
     #[test]

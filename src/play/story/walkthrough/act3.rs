@@ -126,6 +126,39 @@ const DESTROYED: Done = Done::Either(
 /// Withers, who sees the epilogue off.
 const WITHERS: &str = "S_GLO_JergalAvatar_0133f2ad-e121-4590-b5f0-a79413919805";
 
+/// The circus's clown: a doppelganger in the dead Dribbles's paint, who calls the host on stage and stabs (Act3_WYR_Circus.txt).
+const CLOWN: &str = "S_WYR_Circus_Clown_21f541c1-e1bc-49a8-888f-d8a330c47336";
+/// The clown and his own in the crowd are beaten.
+const CLOWN_BEATEN: Done = Done::Either(&Done::Flag("WYR_Circus_Clown_State_Defeated_11c7036f-a818-eff0-b405-53fe0d58bbce"), &Done::Dead(CLOWN));
+/// The circus's ringmaster, Lucretious.
+const RINGMASTER: &str = "S_WYR_Circus_Ringmaster_c95af77b-6fc3-4c73-ac7c-087124f4b1e4";
+/// She was spoken to after the fight, or the search for the real Dribbles taken on.
+const RINGMASTER_TOLD: Done = Done::Either(
+    &Done::Flag("WYR_Circus_Ringmaster_State_TalkedPostCombat_9534cdaf-4085-4562-b333-4081f1adef00"),
+    &Done::Flag("WYR_Circus_State_GotDribblesQuest_780f6847-84a7-ff3e-f8bb-670d625c1a87"),
+);
+/// Ulma, who leads the Gur camped outside Rivington.
+const ULMA: &str = "S_WYR_GurCamp_GurLeader_5e52cf9c-b673-45b7-888c-2c105eb4d890";
+/// She asked for her people's children to be brought back from Cazador's palace.
+const GUR_ASKED: &str = "WYR_GurCamp_State_GaveQuestToKillCazador_109ed582-3803-4e0d-9e4a-7440e4fe02d0";
+/// The strange ox of the grove and of Last Light, in Rivington's barn.
+const OX: &str = "S_GLO_DevilishOx_49eb5b4b-c6ed-4d37-8f68-97b1128b7d56";
+/// The apple it turns into to be carried past the city's gate (kept in a pack until the city: never sold, sent or eaten).
+const OX_APPLE: &str = "S_GLO_DevilishOx_AppleForm_2fb8359f-7fa7-4dab-8e0f-c1edef958a73";
+/// It was carried in.
+const OX_IN_CITY: &str = "LOW_DevilishOx_State_HelpedPhasmToCity_d1498063-a466-4f43-8cb5-103baa46c753";
+/// The postmaster of Wyrm's Crossing, whose pigeons went missing with a letter each.
+const POSTMASTER: &str = "S_WYR_Posthouse_Postmaster_2217e349-33c9-4450-ada8-2bd04e2604a6";
+/// The search for his letters was taken on (or refused, or done with).
+const LETTERS_SOUGHT: Done = Done::Either(
+    &Done::Flag("WYR_Posthouse_State_PromisePostmasterToFindLetters_0a76dd26-b8c8-3cb7-994a-99de5d3df658"),
+    &Done::Either(&Done::Flag("WYR_Posthouse_State_RefusedToFindLetters_7ffc055e-7720-9eb5-bcc0-4a447aeb4c15"), &Done::Flag(LETTERS_RETURNED)),
+);
+/// The missing letters, in the tunnels under the Open Hand temple (never opened: an opened one loses its reward).
+const LETTERS: [&str; 2] = ["S_WYR_Posthouse_MissingLetter1_86a5df5c-9863-4daf-be5a-a994e12c5030", "S_WYR_Posthouse_MissingLetter2_0565dd58-484d-4a34-8835-8493af38ef49"];
+/// They were handed back.
+const LETTERS_RETURNED: &str = "WYR_Posthouse_State_ReturnedMissingLettersToPostmaster_ff73207a-473a-4e13-b057-275cb717eda6";
+
 /// The stretch, in order.
 pub(super) const LINE: &[Objective] = &[
     // Act3_WYR_South.txt: the checkpoint on the way into Wyrm's Crossing. Its guard speaks to whoever comes, once; after a
@@ -142,6 +175,55 @@ pub(super) const LINE: &[Objective] = &[
     plain("explore Rivington", "BGO_Main_A", Goal::Explore, Done::GivenUp("explore Rivington")),
     // (Every enemy left in it, for its experience.)
     plain("hunt down what is left in Rivington", "BGO_Main_A", Goal::Hunt, Done::GivenUp("hunt down what is left in Rivington")),
+    // Rivington's and the Crossing's side matters, south to north as the road goes, before the fortress (the level's
+    // experience is what the Lower City's gate asks for, and most of these lapse once the party has gone on).
+    // Act3_WYR_DevilishOx.txt: the ox asks to be carried into the city; agreed with, it turns into an apple in the pack.
+    Objective {
+        optional: true,
+        prefer: &["fine. i'll help you", "fine. i'll go", "i suppose so"],
+        avoid: &["tear the creature", "show you incapable", "is that a threat", "you're on your own", "attack", "homicidal"],
+        ..plain("agree to carry the strange ox into the city", "BGO_Main_A", Goal::Talk(OX), Done::Either(&Done::Held(OX_APPLE), &Done::Flag(OX_IN_CITY)))
+    },
+    // Act3_WYR_GurCamp.txt: the Gur's leader asks that their children be brought back from Cazador's palace (with Astarion
+    // of the party she hears him out first). Never the answers that hand him over or walk off.
+    Objective {
+        optional: true,
+        prefer: &["cazador's lair", "isn't responsible", "see what can be done", "enlighten me"],
+        avoid: &["not interested", "take him now", "annoying", "attack", "what are you going to do about it", "some rescue"],
+        ..plain("hear the Gur's leader out", "BGO_Main_A", Goal::Talk(ULMA), Done::Flag(GUR_ASKED))
+    },
+    // Act3_WYR_Circus.txt: the clown asks the host on stage; what the host answers of itself brings his knife out, and the
+    // fight with him and his own in the crowd (never a companion sent up in the host's stead, never the show only watched).
+    Objective {
+        optional: true,
+        rested: true,
+        prefer: &["my courage", "unique about my", "blood-blessing", "attack."],
+        avoid: &["simply watch", "get on with it", "i'm good", "go on,", "care to make", "tell the one", "job for the blade"],
+        focus: &[CLOWN],
+        ..plain("go on stage for the circus's clown", "BGO_Main_A", Goal::Talk(CLOWN), CLOWN_BEATEN)
+    },
+    Objective {
+        optional: true,
+        prefer: &["impersonator", "should have been here", "look for dribbles", "you should be worried"],
+        avoid: &["rare treat", "expensive", "leave"],
+        ..plain("tell the ringmaster of her clown", "BGO_Main_A", Goal::Talk(RINGMASTER), RINGMASTER_TOLD)
+    },
+    // Act3_WYR_Posthouse.txt: the postmaster's missing letters lie in the tunnels under the Open Hand temple (the exploring
+    // and the hunt go there); taken unopened, they are handed back for his reward.
+    Objective {
+        optional: true,
+        prefer: &["happy to take a look", "track down your letter", "delivery not guaranteed"],
+        avoid: &["bigger problems", "expenses paid", "leave"],
+        ..plain("take on the search for the postmaster's letters", "BGO_Main_A", Goal::Talk(POSTMASTER), LETTERS_SOUGHT)
+    },
+    Objective { optional: true, ..plain("take the first of the missing letters", "BGO_Main_A", Goal::Take(LETTERS[0]), Done::Either(&Done::Held(LETTERS[0]), &Done::Flag(LETTERS_RETURNED))) },
+    Objective { optional: true, ..plain("take the second of the missing letters", "BGO_Main_A", Goal::Take(LETTERS[1]), Done::Either(&Done::Held(LETTERS[1]), &Done::Flag(LETTERS_RETURNED))) },
+    Objective {
+        optional: true,
+        prefer: &["fair enough. here you go", "graciously accept", "is this the letter", "didn't read it"],
+        avoid: &["interesting reading", "be a shame", "fees have gone up", "hang on to them", "keeping the letter", "give me everything", "meddling"],
+        ..plain("hand the postmaster his letters", "BGO_Main_A", Goal::Talk(POSTMASTER), Done::Either(&Done::Flag(LETTERS_RETURNED), &Done::Both(&Done::Lacks(LETTERS[0]), &Done::Lacks(LETTERS[1]))))
+    },
     // Act3_WYR_WyrmRock.txt: the drawbridge is lowered after the Steel Watcher's invitation, or by its guard.
     plain("come to Wyrm's Rock's drawbridge", "BGO_Main_A", Goal::Reach(BRIDGE_GUARD, 4.0), Done::Either(&Done::Flag(BRIDGE_PASSED), &Done::Near(BRIDGE_GUARD, 5.0))),
     Objective {

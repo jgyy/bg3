@@ -91,6 +91,10 @@ const LEVELS_ABOVE: i64 = 3;
 /// How many levels below the host a whole group is to be worth no walk (a level 1 gremishka in the rafters is worth
 /// a hundredth of what a party of level 4 needs for its next level, and took minutes to be found out of reach).
 const LEVELS_BELOW: i64 = 3;
+/// The level from which an enemy is worth a walk however far above it the party stands (40 experience and more a head
+/// by the game's table: a party of level 7 come back to the first act's lands for what it left there passed by every
+/// group of level 4, the Underdark's among them, as beneath it).
+const ALWAYS_WORTH: i64 = 4;
 /// Cantrips that strike from afar, best first.
 const RANGED: [&str; 3] = ["Projectile_FireBolt", "Projectile_RayOfFrost", "Target_SacredFlame"];
 /// Names of enemies never hunted: in dens no walk leads to and full of stronger ones (the Underdark, the Zhentarim's
@@ -109,6 +113,9 @@ const OUT_OF_REACH: [&str; 9] = ["S_UND_", "S_PLA_ZhentDungeon_", "S_FOR_Bottoml
 /// strong, or remembered so), and the colony's necromancy room, its raised dead no part of Ketheric's last stand (the
 /// party, down in the colony with no way back up before him, grows on them first).
 const IN_REACH: [&str; 5] = ["S_SHA_SilentLibrary_", "S_SHA_TadpoledSkeletons_", "S_GOB_", "S_TWN_", "S_COL_NecromancerRoom_"];
+/// The dens among the places out of reach: prey for the hunt the walkthrough sends among them ([`Ground::Dens`]), which
+/// weighs each group as any other (the party fell to none it was not expected to beat, and what it falls to is remembered).
+const DENS: [&str; 3] = ["S_UND_", "S_PLA_ZhentDungeon_", "S_FOR_Bottomless_"];
 
 /// The hunt's knowledge.
 #[derive(Debug, Clone, Default)]
@@ -118,6 +125,8 @@ pub struct Hunt {
     pub(crate) short_reloads: std::collections::BTreeMap<String, u32>,
     /// prey in a row that no walk led to (the hunt is given up after [`UNREACHABLE_GIVE_UP`])
     unreachable_streak: u32,
+    /// whether the hunt under way goes among the dens too ([`Ground::Dens`])
+    dens: bool,
     /// the enemies around, as last looked at
     sightings: Vec<Sighting>,
     /// when they were looked at
@@ -134,6 +143,8 @@ pub struct Hunt {
     pub too_strong: BTreeSet<String>,
     /// where the party fell, and its level then (kept across loads and runs)
     pub fell_at: Vec<(Pos, i64)>,
+    /// the land each of those falls was in, in step with them (kept across loads and runs)
+    pub fell_in: Vec<String>,
     /// enemies the party could not get nearer to (for this run: another way may reach them later)
     unreachable: BTreeSet<String>,
     /// prey a journey by the map was made for already (one that still has no walk to it is not worth another: the
@@ -164,16 +175,26 @@ impl Hunt {
         self.prey.as_deref()
     }
 
-    /// Notes that the party, of `level`, fell at `at`.
-    pub fn fell_at(&mut self, at: Pos, level: i64) {
-        if !self.fell_at.iter().any(|(p, l)| *l >= level && flat_distance(*p, at) < GROUP) {
+    /// The land the fall at `i` of [`Hunt::fell_at`] was in ("" where it was not kept: a fall of before lands were).
+    fn fell_in(&self, i: usize) -> &str {
+        self.fell_in.get(i).map_or("", String::as_str)
+    }
+
+    /// Notes that the party, of `level`, fell at `at` in the land `region`.
+    pub fn fell_at(&mut self, at: Pos, level: i64, region: &str) {
+        let known = (0..self.fell_at.len()).any(|i| self.fell_at[i].1 >= level && flat_distance(self.fell_at[i].0, at) < GROUP && [region, ""].contains(&self.fell_in(i)));
+        if !known {
+            // (One land for each fall, in step: the falls of before lands were kept count as of any.)
+            self.fell_in.resize(self.fell_at.len(), String::new());
             self.fell_at.push((at, level));
+            self.fell_in.push(region.to_string());
         }
     }
 
-    /// Where the party, of `level` now, fell no stronger than it is.
-    pub fn deathly(&self, level: i64) -> impl Iterator<Item = Pos> + '_ {
-        self.fell_at.iter().filter(move |(_, l)| level <= *l).map(|(p, _)| *p)
+    /// Where in the land `region` the party, of `level` now, fell no stronger than it is. (By the land: every land has its
+    /// own ground under the same numbers, and a fall at Moonrise's gate kept a party clear of a spot by the goblins' camp.)
+    pub fn deathly<'a>(&'a self, level: i64, region: &'a str) -> impl Iterator<Item = Pos> + 'a {
+        self.fell_at.iter().enumerate().filter(move |(i, (_, l))| level <= *l && [region, ""].contains(&self.fell_in(*i))).map(|(_, (p, _))| *p)
     }
 
     /// Notes that the party fell: the prey hunted, and those with it, are too strong.
@@ -197,7 +218,8 @@ impl Hunt {
 
     /// The enemies seen alive that the hunt may go after at all.
     fn alive(&self, dead: &BTreeSet<String>) -> Vec<&Sighting> {
-        let out_of_reach = |name: &str| OUT_OF_REACH.iter().any(|p| name.starts_with(p)) && !IN_REACH.iter().any(|p| name.starts_with(p));
+        let in_reach = |name: &str| IN_REACH.iter().any(|p| name.starts_with(p)) || (self.dens && DENS.iter().any(|p| name.starts_with(p)));
+        let out_of_reach = |name: &str| OUT_OF_REACH.iter().any(|p| name.starts_with(p)) && !in_reach(name);
         self.foes(dead).into_iter().filter(|s| !out_of_reach(&s.name)).collect()
     }
 
@@ -219,7 +241,7 @@ impl Hunt {
             return false;
         }
         // (And one whose every member is far beneath the party teaches it nothing.)
-        if group.iter().all(|o| o.level <= host_level - LEVELS_BELOW) {
+        if group.iter().all(|o| o.level <= host_level - LEVELS_BELOW && o.level < ALWAYS_WORTH) {
             return false;
         }
         let foes: Vec<(i64, i64)> = group.iter().map(|o| (o.level, o.hp)).collect();
@@ -285,8 +307,9 @@ fn survey(player: &mut Player, who: &str, from: Pos, name: &str, ground: Ground)
         let around: Vec<String> = player.bridge.characters_around(who, SURVEY_RADIUS)?.into_iter().filter(|c| !crate::play::party::teammate(player, c)).collect();
         player.story.hunt.sightings = player.bridge.survey(who, &around)?;
         // (Only what stands on the hunt's own ground, where the walkthrough keeps it to one.)
+        player.story.hunt.dens = ground == Ground::Dens;
         match ground {
-            Ground::Anywhere => {}
+            Ground::Anywhere | Ground::Dens => {}
             Ground::Below(height) => player.story.hunt.sightings.retain(|s| s.at.is_some_and(|at| at[1] < height)),
             Ground::Around(centre, reach) => {
                 let centre = player.bridge.position(centre)?;
@@ -367,7 +390,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             // (From another waypoint a walk may lead there: the party stands where the map has no way out, down a
             // ledge it jumped. It goes by that waypoint, once; where none leads there, the prey is left at once.)
             let group = player.story.hunt.group(&prey);
-            let once = ground == Ground::Anywhere && !player.story.hunt.travelled_for.contains(&prey.name);
+            let once = matches!(ground, Ground::Anywhere | Ground::Dens) && !player.story.hunt.travelled_for.contains(&prey.name);
             if once && player.story.hunt.travels < TRAVELS && travel::together(player, who) {
                 let place = match prey.at {
                     Some(at) => super::waypoint::leading_to(player, who, at, WALK_SHORT)?,
@@ -383,8 +406,9 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             log_info!(LOG, "{name}: no walk leads to {} (the map's way ends {:.0} m short): leaving it and those with it", prey.name, short.unwrap_or_default());
             player.story.hunt.unreachable.extend(group);
             player.story.hunt.unreachable_streak += 1;
-            // (A hunt that grows the party to a stage's level goes through all the prey there is before it is given up.)
-            let growing = player.story.current().is_some_and(|o| matches!(o.done, super::walkthrough::Done::PartyLevel(_)));
+            // (A hunt that grows the party to a stage's level goes through all the prey there is before it is given up, and so
+            // does one sent among the dens.)
+            let growing = ground == Ground::Dens || player.story.current().is_some_and(|o| matches!(o.done, super::walkthrough::Done::PartyLevel(_)));
             if player.story.hunt.unreachable_streak >= UNREACHABLE_GIVE_UP && !growing {
                 player.story.hunt.unreachable_streak = 0;
                 if let Some(objective) = player.story.current().map(|o| o.name) {
@@ -402,7 +426,8 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         // (Nor prey a walk of many times the crow's flight away: the way round a ravine led 1.4 km for a goblin 230 m off.)
         if let Some(at) = prey.at {
             let straight = flat_distance(from, at);
-            if let Some(walk) = super::chart::walk_length(player, who, from, at)?.filter(|walk| *walk > DETOUR_TIMES * straight + DETOUR_ADD) {
+            // (A den is come to by its own long way down: its prey is walked to however far.)
+            if let Some(walk) = super::chart::walk_length(player, who, from, at)?.filter(|walk| ground != Ground::Dens && *walk > DETOUR_TIMES * straight + DETOUR_ADD) {
                 log_info!(LOG, "{name}: the walk to {} is {walk:.0} m for {straight:.0} m as the crow flies: leaving it and those with it", prey.name);
                 let group = player.story.hunt.group(&prey);
                 player.story.hunt.unreachable.extend(group);
@@ -575,12 +600,15 @@ mod tests {
     #[test]
     fn where_the_party_fell_is_kept_clear_of_until_it_is_stronger() {
         let mut h = Hunt::default();
-        h.fell_at([10.0, 0.0, 10.0], 3);
-        h.fell_at([12.0, 0.0, 10.0], 3);
-        assert_eq!(h.deathly(3).count(), 1, "one place, once");
-        assert_eq!(h.deathly(4).count(), 0, "stronger now");
-        h.fell_at([200.0, 0.0, 10.0], 4);
-        assert_eq!(h.deathly(4).collect::<Vec<_>>(), vec![[200.0, 0.0, 10.0]]);
+        h.fell_at([10.0, 0.0, 10.0], 3, "WLD_Main_A");
+        h.fell_at([12.0, 0.0, 10.0], 3, "WLD_Main_A");
+        assert_eq!(h.deathly(3, "WLD_Main_A").count(), 1, "one place, once");
+        assert_eq!(h.deathly(4, "WLD_Main_A").count(), 0, "stronger now");
+        h.fell_at([200.0, 0.0, 10.0], 4, "WLD_Main_A");
+        assert_eq!(h.deathly(4, "WLD_Main_A").collect::<Vec<_>>(), vec![[200.0, 0.0, 10.0]]);
+        assert_eq!(h.deathly(4, "SCL_Main_A").count(), 0, "another land's ground under the same numbers");
+        h.fell_at([200.0, 0.0, 10.0], 4, "SCL_Main_A");
+        assert_eq!(h.deathly(4, "SCL_Main_A").count(), 1, "and its own fall there");
     }
 
     #[test]
@@ -610,6 +638,13 @@ mod tests {
         assert_eq!(h.choose([0.0; 3], 1, (1, 6), &dead), None, "one of that little life takes on no pair");
         // A party of level 4 walks to no pair of level 1; with one of its own level among them it does.
         assert_eq!(h.choose([300.0, 0.0, 0.0], 4, (16, 280), &dead).map(|s| s.name), Some("S_Gnoll_2".into()), "not the devourers it stands by");
+        // (A hunt sent among the dens takes the Underdark's boar too, where it is worth the walk: not this one of level 1.)
+        h.dens = true;
+        assert!(h.alive(&dead).iter().any(|s| s.name == "S_UND_Boar"));
+        h.dens = false;
+        assert!(!h.alive(&dead).iter().any(|s| s.name == "S_UND_Boar"));
+        // (Nor does one of level 7 to the bugbear of level 3; the gnolls of level 4 are worth its walk.)
+        assert_eq!(h.choose([120.0, 0.0, 0.0], 7, (28, 400), &dead).map(|s| s.name), Some("S_Gnoll_2".into()), "level 4 is always worth a walk");
         // The prey chosen is kept while it stands, though another is nearer now; not once it is dead or found out
         // of reach.
         h.prey = Some("S_Devourer_1".into());

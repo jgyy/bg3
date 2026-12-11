@@ -33,6 +33,10 @@ const SAME_FLOOR: f64 = 4.0;
 const STAND_OFF: (f64, f64) = (3.5, 5.0);
 /// How wide of a trap the walks keep, in metres (beside the walks' own berth).
 const BERTH: f64 = 1.0;
+/// How near the straight way between two a trap lies to lie across it, in metres (a gas vent fills a corridor's width).
+const ACROSS: f64 = 3.0;
+/// How near the host a trap is made safe while the party waits to be together, in metres.
+pub(crate) const WAITED_AT: f64 = 20.0;
 /// How often the traps are looked at (spotted, armed).
 const LOOK_EVERY: Duration = Duration::from_secs(3);
 /// How many objects are asked about in one request.
@@ -72,6 +76,20 @@ impl Traps {
     /// opened once it is safe).
     pub(crate) fn spots(&self) -> impl Iterator<Item = Pos> + '_ {
         self.armed.iter().filter(|(name, _)| !name.contains("Chest")).flat_map(|(_, at)| about(*at))
+    }
+
+    /// Whether a spotted, armed trap lies on the straight way between `a` and `b`, on their floor: those who follow the
+    /// host walk through no trap they have seen, and come no nearer than its far side by themselves.
+    pub(crate) fn between(&self, a: Pos, b: Pos) -> bool {
+        let (along, length) = ([b[0] - a[0], b[2] - a[2]], flat_distance(a, b));
+        if length < 0.5 {
+            return false;
+        }
+        self.armed.iter().filter(|(name, _)| !name.contains("Chest")).any(|(_, at)| {
+            let t = (((at[0] - a[0]) * along[0] + (at[2] - a[2]) * along[1]) / (length * length)).clamp(0.0, 1.0);
+            let nearest = [a[0] + t * along[0], at[1], a[2] + t * along[1]];
+            flat_distance(*at, nearest) <= ACROSS && (at[1] - a[1]).abs().min((at[1] - b[1]).abs()) <= SAME_FLOOR
+        })
     }
 }
 
@@ -181,12 +199,26 @@ fn answered(player: &mut Player, who: &str) -> Result<Option<Step>, BridgeError>
 }
 
 /// Disarms the spotted traps within `reach` metres of the host, the nearest first: the step, or None when there is none.
-pub(super) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Option<Step>, BridgeError> {
+pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Option<Step>, BridgeError> {
     look(player)?;
     if let Some(step) = answered(player, host)? {
         return Ok(Some(step));
     }
     let Some(here) = player.bridge.position(host)? else { return Ok(None) };
+    // (One left because no walk got to it is taken up again from where the host stands in reach of it: come to from its
+    // other side, the morgue's gas vent stood armed between the host and the three who would not cross it.)
+    let in_hand: Vec<String> = player
+        .story
+        .loot
+        .traps
+        .armed
+        .iter()
+        .filter(|(name, at)| flat_distance(*at, here) <= STAND_OFF.1 && (at[1] - here[1]).abs() <= SAME_FLOOR && player.story.loot.traps.tries.get(name).is_none_or(|lost| *lost < TRIES))
+        .map(|(name, _)| name.clone())
+        .collect();
+    for name in in_hand {
+        player.story.loot.traps.left.remove(&name);
+    }
     let traps = &player.story.loot.traps;
     let open = |(name, at): &&(String, Pos)| !traps.left.contains(name) && flat_distance(*at, here) <= reach && (reach == f64::MAX || (at[1] - here[1]).abs() <= SAME_FLOOR);
     // (The one walked to stays the one: the nearest changes as the walk goes.)
@@ -250,6 +282,15 @@ mod tests {
         let answers: Vec<Value> = [(1, 1, 1), (1, 0, 1), (0, 1, 1), (1, 1, 0)].iter().flat_map(|&(armed, seen, there)| [is(armed), is(seen), is(there), at.clone()]).collect();
         assert_eq!(spotted(&all, &answers), vec![("mine".to_string(), [1.0, 2.0, 3.0])]);
         assert!(spotted(&all, &[]).is_empty(), "no answers, no traps");
+    }
+
+    #[test]
+    fn a_trap_across_the_way_between_two_is_told() {
+        let traps = Traps { armed: vec![("S_GasPit".into(), [37.7, 24.0, -986.3]), ("S_TrappedChest".into(), [0.0, 24.0, 0.0])], ..Traps::default() };
+        assert!(traps.between([32.8, 24.3, -985.2], [41.75, 24.25, -984.25]), "the vent lies between the host and the one behind it");
+        assert!(!traps.between([32.8, 24.3, -985.2], [28.0, 24.3, -985.0]), "both on one side of it");
+        assert!(!traps.between([32.8, 34.3, -985.2], [41.75, 34.25, -984.25]), "a floor above it");
+        assert!(!traps.between([-3.0, 24.0, 0.0], [3.0, 24.0, 0.0]), "a trapped chest holds nobody back");
     }
 
     #[test]

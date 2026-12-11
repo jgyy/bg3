@@ -1,6 +1,11 @@
 //! The camera. The game's follows whoever is selected, and has no call of its own that moves it: so one of the party
 //! walking while the selected one stands is selected, for as long as it walks, and the host again once nobody does
 //! (outside a fight: in one the game selects whose turn it is). The party is looked at a few times a second.
+//!
+//! Out of a fight only one who walks apart from the host's group is selected: the group follows whoever is selected, so
+//! with a follower selected (it stepped into its place behind the host) nobody followed the host's next walk, and the
+//! host, called a follower's follower, walked back to each one that was called (seen live: ten metres there and back,
+//! over and over, in every narrow room).
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -75,12 +80,15 @@ impl Camera {
         let Some(host) = party.first() else { return Ok(()) };
         let mut asks: Vec<Value> = party.iter().map(|m| json!({ "query": "GetPosition", "args": [m, null, null, null] })).collect();
         asks.push(json!({ "query": "GetHostCharacter", "args": [null] }));
+        asks.extend(party.iter().map(|m| json!({ "query": "InSamePartyGroup", "args": [m, host, null] })));
         let answers = bridge.batch(&asks)?;
         let Some(selected) = answers.get(party.len()).and_then(|a| a.pointer("/args/0")).and_then(Value::as_str) else { return Ok(()) };
-        for (member, answer) in party.iter().zip(&answers) {
+        for (i, (member, answer)) in party.iter().zip(&answers).enumerate() {
             let coordinate = |k: usize| answer.pointer(&format!("/args/{k}")).and_then(Value::as_f64);
             let (Some(x), Some(y), Some(z)) = (coordinate(1), coordinate(2), coordinate(3)) else { continue };
-            self.look(guid(member), [x, y, z], again, now);
+            // (One of the host's group follows it, or is called to it: its walk is the group's, and the host keeps the camera.)
+            let follows = i > 0 && !fight && answers.get(party.len() + 1 + i).and_then(|a| a.pointer("/args/2")).and_then(Value::as_i64) == Some(1);
+            self.note(guid(member), [x, y, z], again, follows, now);
         }
         if let Some(who) = self.turn(guid(selected), guid(host), fight, now) {
             if let Some(member) = party.iter().find(|m| guid(m) == who) {
@@ -89,6 +97,15 @@ impl Camera {
             }
         }
         Ok(())
+    }
+
+    /// Notes where `who` stands now (`again`: the last look a moment ago); one that follows the host's group
+    /// (`follows`) is never taken to walk.
+    fn note(&mut self, who: &str, at: Pos, again: bool, follows: bool, now: Instant) {
+        self.look(who, at, again && !follows, now);
+        if follows {
+            self.walks.remove(who);
+        }
     }
 
     /// Notes where `who` stands now (`again`: the last look a moment ago).
@@ -164,6 +181,23 @@ mod tests {
         assert_eq!(camera.turn("b", "a", true, now), None, "in a fight the game selects");
         assert_eq!(camera.turn("b", "a", false, now), Some("a".to_string()), "back to the host");
         assert!(!camera.following());
+    }
+
+    #[test]
+    fn a_follower_stepping_into_its_place_does_not_take_the_camera() {
+        let (mut camera, start) = (Camera::default(), Instant::now());
+        for (ms, b) in [(0, 0.0), (400, 2.0), (800, 4.0), (1200, 6.0)] {
+            let now = start + Duration::from_millis(ms);
+            camera.note("a", [0.0, 0.0, 0.0], true, false, now);
+            camera.note("b", [b, 0.0, 0.0], true, true, now);
+            assert_eq!(camera.turn("a", "a", false, now), None, "one of the host's group walks: the host keeps the camera");
+            assert!(!camera.following());
+        }
+        // (Parted from the group, its walk is its own.)
+        for (ms, b) in [(1600, 8.0), (2000, 10.0)] {
+            camera.note("b", [b, 0.0, 0.0], true, false, start + Duration::from_millis(ms));
+        }
+        assert_eq!(camera.turn("a", "a", false, start + Duration::from_millis(2000)), Some("b".to_string()));
     }
 
     #[test]

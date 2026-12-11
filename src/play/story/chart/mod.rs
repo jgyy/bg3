@@ -347,7 +347,10 @@ pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name
     if mine.last().is_some_and(|at| at.elapsed() < CLIMB_TIME) {
         return Ok(true);
     }
-    if !mine.is_empty() && passages::did_nothing(player, who, ladder)? {
+    // (Only where it was the last thing the walker took: back by another door at the foot of one it went through a minute
+    // before, the host took the way out of the grove's inner room for one that led nowhere, and stood shut in.)
+    let last_taken = climbs.iter().filter(|(w, _, _)| same(w, who)).max_by_key(|(_, _, at)| *at).is_some_and(|(_, l, _)| l == ladder);
+    if !mine.is_empty() && last_taken && passages::did_nothing(player, who, ladder)? {
         log_info!(LOG, "{name}: {ladder} leads {who} nowhere (too small for it, perhaps): not taken again");
         return Ok(false);
     }

@@ -100,6 +100,9 @@ pub enum Ground {
     Around(&'static str, f64),
     /// lower than a height, on foot from where the party stands
     Below(f64),
+    /// anywhere in the level, the dens too that the other hunts leave alone (the Underdark, the Zhentarim's hideout, the
+    /// spiders' depths): for a party come to dig a land out, every enemy of theirs it can take on, however long the walk
+    Dens,
 }
 
 /// A hunt that grows the party to `$level` before the stage ahead (the stages are listed in the tests below).
@@ -232,7 +235,7 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
 mod act1;
 mod act2;
 mod curse;
-pub(crate) use act2::MOONRISE_VISIT;
+pub(crate) use act2::{MOONRISE_VISIT, TRIP};
 mod act3;
 pub(crate) mod interlude;
 pub mod progress;
@@ -333,7 +336,7 @@ mod tests {
         (7, "step into the pool to the Shadowfell"),
         (8, "storm Moonrise Towers up to the door of its roof"), // Moonrise Towers and Ketheric Thorm
         (8, "jump down after Ketheric into the colony"),
-        (8, "take the road to Baldur's Gate"), // the start of the third act (8: the user's word of 2026-12-10)
+        (9, "take the road to Baldur's Gate"), // the start of the third act
         (10, "go on into the Lower City"),     // the middle of the third act
         (11, "get past the death knight"),     // late third act
         (12, "go to Orin in her temple"),      // the last stretch
