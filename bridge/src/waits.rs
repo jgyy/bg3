@@ -8,30 +8,39 @@
 //! show the deadline ([`crate::speed::real_deadline`]), and calls the C library's.
 //!
 //! Waits *for* a span of time (`nanosleep`, `usleep`, a poll's timeout) are left alone: they take as long as they say.
+//!
+//! macOS has one such wait the game makes, `pthread_cond_timedwait` (on the wall clock), and the bridge stands in
+//! front of the game's own import of it ([`crate::mac`]); the others are Linux's.
 
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use libc::{clockid_t, itimerspec, timespec};
+use libc::{clockid_t, timespec};
 
 use crate::speed::real_deadline;
 
 /// The clocks a deadline may be counted on when its wait does not say (a condition variable's is the wall clock unless
 /// it was made for the steady one).
+#[cfg(target_os = "linux")]
 const UNSAID: [clockid_t; 2] = [libc::CLOCK_REALTIME, libc::CLOCK_MONOTONIC];
+/// The clock a condition variable's deadline is counted on: the wall clock (macOS has no other for one).
+#[cfg(target_os = "macos")]
+const UNSAID: [clockid_t; 1] = [libc::CLOCK_REALTIME];
 /// The clocks a timer's deadline may be counted on.
+#[cfg(target_os = "linux")]
 const TIMERS: [clockid_t; 3] = [libc::CLOCK_REALTIME, libc::CLOCK_MONOTONIC, libc::CLOCK_BOOTTIME];
 /// The wall clock, which waits without a clock of their own count on.
+#[cfg(any(target_os = "linux", test))]
 const WALL: [clockid_t; 1] = [libc::CLOCK_REALTIME];
 /// `TFD_TIMER_ABSTIME`: the timer's first expiry is a time, not a span.
+#[cfg(target_os = "linux")]
 const TIMER_ABSOLUTE: c_int = 1;
 
-/// The C library's function `name` (a C string), found once and kept in `cache` (0 when it has none).
-fn next(name: &'static [u8], cache: &AtomicUsize) -> usize {
+/// The C library's function `name`, found once and kept in `cache` (0 when it has none).
+fn next(name: &str, cache: &AtomicUsize) -> usize {
     let mut p = cache.load(Ordering::Relaxed);
     if p == 0 {
-        // SAFETY: dlsym only looks the name up, and `name` ends in a NUL.
-        p = unsafe { libc::dlsym(libc::RTLD_NEXT, name.as_ptr() as *const c_char) } as usize;
+        p = crate::behind(name);
         cache.store(p, Ordering::Relaxed);
     }
     p
@@ -42,7 +51,7 @@ fn next(name: &'static [u8], cache: &AtomicUsize) -> usize {
 ///
 /// # Safety
 /// `deadline` must be null or point at a `timespec`.
-unsafe fn real_time(clocks: &[clockid_t], deadline: *const timespec) -> Option<timespec> {
+pub(crate) unsafe fn real_time(clocks: &[clockid_t], deadline: *const timespec) -> Option<timespec> {
     let ts = deadline.as_ref()?;
     if ts.tv_sec < 0 || !(0..1_000_000_000).contains(&ts.tv_nsec) {
         return None;
@@ -60,11 +69,11 @@ macro_rules! until {
         ///
         /// # Safety
         /// Called by the game with the C library function's own arguments.
-        #[no_mangle]
+        #[cfg_attr(target_os = "linux", no_mangle)]
         pub unsafe extern "C" fn $name($($arg: $ty,)* deadline: *const timespec) -> c_int {
             /// The C library's function.
             static REAL: AtomicUsize = AtomicUsize::new(0);
-            let real = next(concat!(stringify!($name), "\0").as_bytes(), &REAL);
+            let real = next(stringify!($name), &REAL);
             if real == 0 {
                 return libc::ENOSYS;
             }
@@ -81,38 +90,47 @@ until! {
     /// Hook: `pthread_cond_timedwait` (the condition variable's clock is the wall clock or the steady one).
     pthread_cond_timedwait(cond: *mut c_void, mutex: *mut c_void) on UNSAID
 }
+#[cfg(target_os = "linux")]
 until! {
     /// Hook: `pthread_cond_clockwait`.
     pthread_cond_clockwait(cond: *mut c_void, mutex: *mut c_void, clock: clockid_t) on [clock]
 }
+#[cfg(target_os = "linux")]
 until! {
     /// Hook: `sem_timedwait` (on the wall clock).
     sem_timedwait(sem: *mut c_void) on WALL
 }
+#[cfg(target_os = "linux")]
 until! {
     /// Hook: `sem_clockwait`.
     sem_clockwait(sem: *mut c_void, clock: clockid_t) on [clock]
 }
+#[cfg(target_os = "linux")]
 until! {
     /// Hook: `pthread_mutex_timedlock` (on the wall clock).
     pthread_mutex_timedlock(mutex: *mut c_void) on WALL
 }
+#[cfg(target_os = "linux")]
 until! {
     /// Hook: `pthread_mutex_clocklock`.
     pthread_mutex_clocklock(mutex: *mut c_void, clock: clockid_t) on [clock]
 }
+#[cfg(target_os = "linux")]
 until! {
     /// Hook: `pthread_rwlock_timedrdlock` (on the wall clock).
     pthread_rwlock_timedrdlock(lock: *mut c_void) on WALL
 }
+#[cfg(target_os = "linux")]
 until! {
     /// Hook: `pthread_rwlock_timedwrlock` (on the wall clock).
     pthread_rwlock_timedwrlock(lock: *mut c_void) on WALL
 }
+#[cfg(target_os = "linux")]
 until! {
     /// Hook: `pthread_rwlock_clockrdlock`.
     pthread_rwlock_clockrdlock(lock: *mut c_void, clock: clockid_t) on [clock]
 }
+#[cfg(target_os = "linux")]
 until! {
     /// Hook: `pthread_rwlock_clockwrlock`.
     pthread_rwlock_clockwrlock(lock: *mut c_void, clock: clockid_t) on [clock]
@@ -122,11 +140,12 @@ until! {
 ///
 /// # Safety
 /// Called by the game with the C library function's own arguments.
+#[cfg(target_os = "linux")]
 #[no_mangle]
 pub unsafe extern "C" fn clock_nanosleep(clock: clockid_t, flags: c_int, request: *const timespec, remain: *mut timespec) -> c_int {
     /// The C library's function.
     static REAL: AtomicUsize = AtomicUsize::new(0);
-    let real = next(b"clock_nanosleep\0", &REAL);
+    let real = next("clock_nanosleep", &REAL);
     if real == 0 {
         return libc::ENOSYS;
     }
@@ -143,21 +162,22 @@ pub unsafe extern "C" fn clock_nanosleep(clock: clockid_t, flags: c_int, request
 ///
 /// # Safety
 /// Called by the game with the C library function's own arguments.
+#[cfg(target_os = "linux")]
 #[no_mangle]
-pub unsafe extern "C" fn timerfd_settime(fd: c_int, flags: c_int, new: *const itimerspec, old: *mut itimerspec) -> c_int {
+pub unsafe extern "C" fn timerfd_settime(fd: c_int, flags: c_int, new: *const libc::itimerspec, old: *mut libc::itimerspec) -> c_int {
     /// The C library's function.
     static REAL: AtomicUsize = AtomicUsize::new(0);
-    let real = next(b"timerfd_settime\0", &REAL);
+    let real = next("timerfd_settime", &REAL);
     if real == 0 {
         *libc::__errno_location() = libc::ENOSYS;
         return -1;
     }
-    let f: unsafe extern "C" fn(c_int, c_int, *const itimerspec, *mut itimerspec) -> c_int = std::mem::transmute(real);
+    let f: unsafe extern "C" fn(c_int, c_int, *const libc::itimerspec, *mut libc::itimerspec) -> c_int = std::mem::transmute(real);
     if let Some(spec) = new.as_ref().filter(|_| flags & TIMER_ABSOLUTE != 0) {
         // (A first expiry of zero disarms the timer: it stays zero.)
         let armed = spec.it_value.tv_sec != 0 || spec.it_value.tv_nsec != 0;
         if let Some(value) = real_time(&TIMERS, &spec.it_value).filter(|_| armed) {
-            return f(fd, flags, &itimerspec { it_interval: spec.it_interval, it_value: value }, old);
+            return f(fd, flags, &libc::itimerspec { it_interval: spec.it_interval, it_value: value }, old);
         }
     }
     f(fd, flags, new, old)
@@ -177,10 +197,10 @@ mod tests {
     }
 
     #[test]
-    fn waits_until_a_fast_clock_s_time_end_when_the_game_s_clock_shows_it() {
+    fn a_wait_on_a_condition_ends_when_the_game_s_clock_shows_its_time() {
         let _one_at_a_time = speed::TEST_SPEED.lock().unwrap_or_else(|e| e.into_inner());
         speed::set(4.0);
-        // The game's clock gets a lead (three times a real 150 ms): handed on as given, each wait below would take that
+        // The game's clock gets a lead (three times a real 150 ms): handed on as given, the wait below would take that
         // lead longer.
         std::thread::sleep(std::time::Duration::from_millis(150));
         // SAFETY: the C library's own objects, initialised and used as it documents.
@@ -193,6 +213,23 @@ mod tests {
             assert_eq!(pthread_cond_timedwait(cond, mutex, &game_time_in(libc::CLOCK_REALTIME, 400)), libc::ETIMEDOUT);
             let took = speed::real_ms() - started;
             assert!((80..300).contains(&took), "400 ms of game time at 4x took {took} ms");
+            assert_eq!(libc::pthread_mutex_unlock(mutex as *mut libc::pthread_mutex_t), 0);
+        }
+        speed::set(1.0);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn waits_until_a_fast_clock_s_time_end_when_the_game_s_clock_shows_it() {
+        let _one_at_a_time = speed::TEST_SPEED.lock().unwrap_or_else(|e| e.into_inner());
+        speed::set(4.0);
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        // SAFETY: the C library's own objects, initialised and used as it documents.
+        unsafe {
+            let mut mutex: libc::pthread_mutex_t = libc::PTHREAD_MUTEX_INITIALIZER;
+            let mut cond: libc::pthread_cond_t = libc::PTHREAD_COND_INITIALIZER;
+            let (mutex, cond) = (&mut mutex as *mut _ as *mut c_void, &mut cond as *mut _ as *mut c_void);
+            assert_eq!(libc::pthread_mutex_lock(mutex as *mut libc::pthread_mutex_t), 0);
             let started = speed::real_ms();
             assert_eq!(pthread_cond_clockwait(cond, mutex, libc::CLOCK_MONOTONIC, &game_time_in(libc::CLOCK_MONOTONIC, 400)), libc::ETIMEDOUT);
             let took = speed::real_ms() - started;
@@ -222,6 +259,7 @@ mod tests {
         speed::set(1.0);
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_timer_set_to_a_fast_clock_s_time_expires_when_the_game_s_clock_shows_it() {
         let _one_at_a_time = speed::TEST_SPEED.lock().unwrap_or_else(|e| e.into_inner());
@@ -231,7 +269,7 @@ mod tests {
         unsafe {
             let fd = libc::timerfd_create(libc::CLOCK_MONOTONIC, 0);
             assert!(fd >= 0);
-            let spec = itimerspec { it_interval: timespec { tv_sec: 0, tv_nsec: 0 }, it_value: game_time_in(libc::CLOCK_MONOTONIC, 400) };
+            let spec = libc::itimerspec { it_interval: timespec { tv_sec: 0, tv_nsec: 0 }, it_value: game_time_in(libc::CLOCK_MONOTONIC, 400) };
             let started = speed::real_ms();
             assert_eq!(timerfd_settime(fd, TIMER_ABSOLUTE, &spec, std::ptr::null_mut()), 0);
             let mut expiries = 0u64;

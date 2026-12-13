@@ -1,7 +1,6 @@
 //! The laptop's battery: the bot stops the game when the battery falls below 40% and plays again once it has charged
-//! back to 90% (the charger is slower than the game drains it).
-
-use std::path::Path;
+//! back to 90% (the charger is slower than the game drains it). Linux tells of the battery in `/sys`, macOS through
+//! `pmset -g batt`.
 
 /// Below this charge (percent) the game is stopped.
 pub const LOW: u8 = 40;
@@ -18,7 +17,8 @@ pub struct Battery {
 }
 
 /// The first battery under `root` (normally `/sys/class/power_supply`), if the machine has one.
-pub fn read(root: &Path) -> Option<Battery> {
+#[cfg(any(target_os = "linux", test))]
+pub fn read(root: &std::path::Path) -> Option<Battery> {
     let mut dirs: Vec<_> = std::fs::read_dir(root).ok()?.flatten().map(|e| e.path()).collect();
     dirs.sort();
     for dir in dirs {
@@ -35,8 +35,41 @@ pub fn read(root: &Path) -> Option<Battery> {
 }
 
 /// The machine's battery.
+#[cfg(target_os = "linux")]
 pub fn battery() -> Option<Battery> {
-    read(Path::new("/sys/class/power_supply"))
+    read(std::path::Path::new("/sys/class/power_supply"))
+}
+
+/// The battery in what `pmset -g batt` writes, if the machine has one: a line such as
+/// ` -InternalBattery-0 (id=1234)	57%; discharging; 3:10 remaining present: true`.
+#[cfg(any(target_os = "macos", test))]
+pub fn read_pmset(listing: &str) -> Option<Battery> {
+    let line = listing.lines().find(|l| l.contains("InternalBattery"))?;
+    let mut fields = line.split('\t').nth(1)?.split(';').map(str::trim);
+    let percent = fields.next()?.strip_suffix('%')?.parse::<u8>().ok()?;
+    // ("charging", "charged", "finishing charge" and "AC attached; not charging" are on mains; "discharging" is not.)
+    let charging = fields.next().is_some_and(|state| state != "discharging");
+    Some(Battery { percent, charging })
+}
+
+/// The machine's battery, asked of `pmset` at most every half minute (a program is started for it, and the bot asks
+/// at every step).
+#[cfg(target_os = "macos")]
+pub fn battery() -> Option<Battery> {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    /// How long an answer is kept.
+    const KEPT: Duration = Duration::from_secs(30);
+    /// The last answer and when it was given.
+    static LAST: Mutex<Option<(Instant, Option<Battery>)>> = Mutex::new(None);
+    let mut last = LAST.lock().ok()?;
+    if let Some((_, battery)) = last.filter(|(at, _)| at.elapsed() < KEPT) {
+        return battery;
+    }
+    let listing = std::process::Command::new("/usr/bin/pmset").args(["-g", "batt"]).output().ok().filter(|o| o.status.success());
+    let battery = listing.and_then(|o| read_pmset(&String::from_utf8_lossy(&o.stdout)));
+    *last = Some((Instant::now(), battery));
+    battery
 }
 
 /// Whether to play, with a gap between stopping and starting again so the game is not toggled at the threshold.
@@ -98,5 +131,16 @@ mod tests {
         std::fs::write(bat.join("status"), "Discharging\n").unwrap();
         assert_eq!(read(dir.path()), Some(Battery { percent: 57, charging: false }));
         assert_eq!(read(&dir.path().join("none")), None);
+    }
+
+    #[test]
+    fn reads_a_battery_from_pmset() {
+        let on_battery = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=23855203)\t57%; discharging; 3:10 remaining present: true\n";
+        assert_eq!(read_pmset(on_battery), Some(Battery { percent: 57, charging: false }));
+        let on_mains = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=23855203)\t100%; charged; 0:00 remaining present: true\n";
+        assert_eq!(read_pmset(on_mains), Some(Battery { percent: 100, charging: true }));
+        let held = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=23855203)\t80%; AC attached; not charging present: true\n";
+        assert_eq!(read_pmset(held), Some(Battery { percent: 80, charging: true }));
+        assert_eq!(read_pmset("Now drawing from 'AC Power'\n"), None, "a desktop Mac has none");
     }
 }

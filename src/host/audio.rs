@@ -4,6 +4,9 @@
 //! "mute when inactive" never triggers. Instead the bot mutes the game's stream in the sound server (PipeWire or
 //! PulseAudio, through `pactl`) whenever the bridge says the window really lost the focus, and unmutes it at 100%
 //! when the player looks at the game again.
+//!
+//! macOS has no sound server to ask: it mixes every program's sound itself and gives none a volume of its own. There
+//! the game's sound is left as it is (the Mac's own volume keys, or the game's audio settings, turn it down).
 
 use std::process::Command;
 
@@ -53,6 +56,9 @@ impl Muter {
     /// Mutes the game when it is not `shown`, unmutes it at full volume when it is. Answers whether a stream was
     /// changed. Streams the game opens later are caught on the next call.
     pub fn follow(&mut self, shown: bool) -> bool {
+        if !cfg!(target_os = "linux") {
+            return false;
+        }
         // The sound server is asked (a program started each time) when the game comes on or goes off the screen,
         // and now and then besides, for the streams the game opened since: not at every step of the bot.
         if self.muted == Some(!shown) && self.asked.is_some_and(|t| t.elapsed() < RECHECK) {

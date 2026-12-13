@@ -55,7 +55,7 @@ pub struct LevelMap {
 
 /// Reads the map of `level` from the packages of the game in `game_dir`.
 pub fn load(game_dir: &Path, level: &str) -> Result<LevelMap, MapError> {
-    let data = game_dir.join("Data");
+    let data = pak::data_dir(game_dir);
     let paks = pak::packages(&data);
     // The grid: of the package of the highest priority that has one, and there of the mod that counts first.
     let mut ground: Option<((u8, usize), &pak::Pak, &pak::Entry)> = None;

@@ -8,7 +8,7 @@
 //! | `GET /events?since=N&max=M` | `{events: [{seq, name, args, ms}], last}` |
 //! | `POST /osi` `{call\|query\|event: NAME, args: [...]}` | `{ok, args}` (a query's out-parameters filled in; an event is sent to the story as the engine sends it) |
 //! | `POST /osi/batch` `[{call\|query: ...}, ...]` | `[{ok, args} \| {error}]`, all run in one pass of the story's thread |
-//! | `POST /input` `[INPUT, ...]` | `{due}`: the frame the last input is due on (see [`crate::sdl::Input`]) |
+//! | `POST /input` `[INPUT, ...]` | `{due}`: the frame the last input is due on (see [`crate::input::Input`]) |
 //! | `GET /sdl` | the window, the frame, the bot's mouse, whether the window really has the focus |
 //! | `GET /ui` | whether the UI hooks are in place, how many views are alive |
 //! | `POST /ui/tree` `{hidden?, all?, max_depth?}` | every live view's visual tree (see [`crate::ui::dump`]) |
@@ -27,7 +27,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::jobs::{STORY, UI};
-use crate::{osiris, sdl, speed, ui};
+use crate::{osiris, speed, ui, window};
 
 /// The port when `BG3BOT_PORT` does not say.
 pub const DEFAULT_PORT: u16 = 15541;
@@ -149,7 +149,7 @@ fn route(req: &Request) -> Result<Value, Failure> {
             "bridge": "bg3bridge",
             "version": env!("CARGO_PKG_VERSION"),
             "pid": std::process::id(),
-            "frame": sdl::frame(),
+            "frame": window::frame(),
             "stories": osiris::stories(),
             "functions": osiris::functions().len(),
             "tick_ms": osiris::since_tick().map(|d| d.as_millis() as u64),
@@ -174,11 +174,11 @@ fn route(req: &Request) -> Result<Value, Failure> {
             answers.map(Value::from).ok_or((503, "the story's thread did not run the request (no story loaded?)".to_string()))
         }
         ("POST", "/input") => {
-            let inputs: Vec<sdl::Input> = body(req)?;
-            let due = sdl::send(&inputs).map_err(|e| (400, e))?;
-            Ok(json!({ "due": due, "frame": sdl::frame() }))
+            let inputs: Vec<crate::input::Input> = body(req)?;
+            let due = window::send(&inputs).map_err(|e| (400, e))?;
+            Ok(json!({ "due": due, "frame": window::frame() }))
         }
-        ("GET", "/sdl") => Ok(sdl::status()),
+        ("GET", "/sdl") => Ok(window::status()),
         ("GET", "/ui") => Ok(ui::status()),
         ("POST", "/ui/tree") => {
             let opts: ui::DumpOptions = if req.body.is_empty() { ui::DumpOptions { hidden: false, all: false, max_depth: None } } else { body(req)? };
@@ -201,7 +201,7 @@ fn route(req: &Request) -> Result<Value, Failure> {
         }
         ("POST", "/configure") => {
             let c: Configure = body(req)?;
-            sdl::configure(c.keep_focus, c.exclusive);
+            window::configure(c.keep_focus, c.exclusive);
             if let Some(ids) = c.clocks {
                 speed::set_clocks(&ids);
             }

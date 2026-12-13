@@ -1,7 +1,9 @@
-//! The story engine, Osiris (`libOsiris.so`).
+//! The story engine, Osiris (`libOsiris.so`, `libOsiris.dylib` on macOS).
 //!
-//! The game calls `libOsiris.so` through the dynamic linker, so defining one of its exported functions here puts
-//! the bridge in front of it: the bridge does its part and calls the real one (found with `dlsym(RTLD_NEXT)`).
+//! The game calls the Osiris library through the dynamic linker, so the bridge can stand in front of its exported
+//! functions: on Linux by defining them here under their own names (a preloaded library's definition is the one the
+//! game binds to), on macOS by pointing the game's imports of them at these hooks ([`crate::mac`]). Each hook does
+//! its part and calls the real function ([`crate::behind`]).
 //!
 //! - `COsiris::RegisterDIVFunctions` hands Osiris the engine's callbacks; the bridge keeps the two it needs: `Call`
 //!   and `Query`, through which the story runs the engine's built-in calls and queries (`TeleportToPosition`,
@@ -99,14 +101,28 @@ fn now_ms() -> u64 {
     crate::speed::real_ms().max(1)
 }
 
-/// The real function behind one of the hooks, found once with `dlsym(RTLD_NEXT)` (0 when missing).
+/// The names Osiris exports the hooked functions under. (Each hook's `export_name` on Linux spells its own out
+/// again: an attribute takes no constant.)
+pub mod names {
+    /// `COsiris::RegisterDIVFunctions(TOsirisInitFunction*)`
+    pub const REGISTER_DIV_FUNCTIONS: &str = "_ZN7COsiris20RegisterDIVFunctionsEP19TOsirisInitFunction";
+    /// `COsiris::GetFunctionMappings(MappingInfo**, unsigned*)`
+    pub const GET_FUNCTION_MAPPINGS: &str = "_ZN7COsiris19GetFunctionMappingsEPP11MappingInfoPj";
+    /// `COsiris::Load(COsiSmartBuf&)`
+    pub const LOAD: &str = "_ZN7COsiris4LoadER12COsiSmartBuf";
+    /// `COsiris::InitGame()`
+    pub const INIT_GAME: &str = "_ZN7COsiris8InitGameEv";
+    /// `COsiris::Event(unsigned, COsiArgumentDesc*)`
+    pub const EVENT: &str = "_ZN7COsiris5EventEjP16COsiArgumentDesc";
+}
+
+/// The real function behind one of the hooks, found once (0 when missing).
 macro_rules! real {
-    ($name:literal) => {{
+    ($name:expr) => {{
         static REAL: AtomicUsize = AtomicUsize::new(0);
         let mut p = REAL.load(Ordering::Relaxed);
         if p == 0 {
-            // SAFETY: dlsym with RTLD_NEXT and a valid C string only looks the name up.
-            p = unsafe { libc::dlsym(libc::RTLD_NEXT, concat!($name, "\0").as_ptr() as *const c_char) } as usize;
+            p = crate::behind($name);
             REAL.store(p, Ordering::Relaxed);
         }
         p
@@ -117,7 +133,7 @@ macro_rules! real {
 ///
 /// # Safety
 /// Called by the game with its Osiris object and a valid table of five function pointers.
-#[export_name = "_ZN7COsiris20RegisterDIVFunctionsEP19TOsirisInitFunction"]
+#[cfg_attr(target_os = "linux", export_name = "_ZN7COsiris20RegisterDIVFunctionsEP19TOsirisInitFunction")]
 pub unsafe extern "C" fn hook_register_div_functions(this: *mut c_void, fns: *const usize) -> u64 {
     crate::start();
     if !fns.is_null() {
@@ -125,7 +141,7 @@ pub unsafe extern "C" fn hook_register_div_functions(this: *mut c_void, fns: *co
         DIV_QUERY.store(*fns.add(2), Ordering::Release);
         crate::log!("osiris: engine callbacks registered (call {:#x}, query {:#x})", *fns.add(1), *fns.add(2));
     }
-    let real = real!("_ZN7COsiris20RegisterDIVFunctionsEP19TOsirisInitFunction");
+    let real = real!(names::REGISTER_DIV_FUNCTIONS);
     if real == 0 {
         return 0;
     }
@@ -137,9 +153,9 @@ pub unsafe extern "C" fn hook_register_div_functions(this: *mut c_void, fns: *co
 ///
 /// # Safety
 /// Called by the game with valid out-pointers.
-#[export_name = "_ZN7COsiris19GetFunctionMappingsEPP11MappingInfoPj"]
+#[cfg_attr(target_os = "linux", export_name = "_ZN7COsiris19GetFunctionMappingsEPP11MappingInfoPj")]
 pub unsafe extern "C" fn hook_get_function_mappings(this: *mut c_void, out: *mut *mut MappingInfo, count: *mut u32) -> u64 {
-    let real = real!("_ZN7COsiris19GetFunctionMappingsEPP11MappingInfoPj");
+    let real = real!(names::GET_FUNCTION_MAPPINGS);
     if real == 0 {
         return 0;
     }
@@ -182,10 +198,10 @@ unsafe fn learn(list: *const MappingInfo, n: usize) {
 ///
 /// # Safety
 /// Called by the game with its Osiris object and buffer.
-#[export_name = "_ZN7COsiris4LoadER12COsiSmartBuf"]
+#[cfg_attr(target_os = "linux", export_name = "_ZN7COsiris4LoadER12COsiSmartBuf")]
 pub unsafe extern "C" fn hook_load(this: *mut c_void, buf: *mut c_void) -> u64 {
     crate::start();
-    let real = real!("_ZN7COsiris4LoadER12COsiSmartBuf");
+    let real = real!(names::LOAD);
     if real == 0 {
         return 0;
     }
@@ -199,10 +215,10 @@ pub unsafe extern "C" fn hook_load(this: *mut c_void, buf: *mut c_void) -> u64 {
 ///
 /// # Safety
 /// Called by the game with its Osiris object.
-#[export_name = "_ZN7COsiris8InitGameEv"]
+#[cfg_attr(target_os = "linux", export_name = "_ZN7COsiris8InitGameEv")]
 pub unsafe extern "C" fn hook_init_game(this: *mut c_void) -> u64 {
     crate::start();
-    let real = real!("_ZN7COsiris8InitGameEv");
+    let real = real!(names::INIT_GAME);
     if real == 0 {
         return 0;
     }
@@ -224,11 +240,11 @@ fn story_loaded(how: &str, ok: bool) {
 ///
 /// # Safety
 /// Called by the game, on the story's thread, with a valid argument list.
-#[export_name = "_ZN7COsiris5EventEjP16COsiArgumentDesc"]
+#[cfg_attr(target_os = "linux", export_name = "_ZN7COsiris5EventEjP16COsiArgumentDesc")]
 pub unsafe extern "C" fn hook_event(this: *mut c_void, id: u32, args: *mut ArgDesc) -> u64 {
     crate::start();
     OSIRIS.store(this as usize, Ordering::Relaxed);
-    let real = real!("_ZN7COsiris5EventEjP16COsiArgumentDesc");
+    let real = real!(names::EVENT);
     let is_tick = crate::guard("event", false, || on_event(id, args));
     let r = if real == 0 {
         0
@@ -350,7 +366,7 @@ pub fn raise(name: &str, values: &[Value]) -> Result<bool, String> {
         return Err(format!("{name} is not an event"));
     }
     let this = OSIRIS.load(Ordering::Relaxed);
-    let real = real!("_ZN7COsiris5EventEjP16COsiArgumentDesc");
+    let real = real!(names::EVENT);
     if this == 0 || real == 0 {
         return Err("the story has not received an event yet".into());
     }

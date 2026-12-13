@@ -82,12 +82,12 @@ const COPIES: usize = 80;
 /// Keeps a copy of the newest save aside, now and then: the game keeps only its last fifty, and the way back to before
 /// a companion was lost unnoticed was once only in Steam's cloud copy, an act and more further back.
 pub(super) fn keep_a_save(chores: &mut Chores) {
-    let (Some(into), Some(home)) = (chores.saves.clone(), std::env::var_os("HOME")) else { return };
+    let Some(into) = chores.saves.clone() else { return };
     if chores.kept_save.is_some_and(|t| t.elapsed() < KEEP_EVERY) {
         return;
     }
     chores.kept_save = Some(Instant::now());
-    let from = PathBuf::from(home).join(".local/share/Larian Studios/Baldur's Gate 3/PlayerProfiles/Public/Savegames/Story");
+    let from = crate::base::game_home().join("PlayerProfiles/Public/Savegames/Story");
     if let Err(e) = copy_newest(&from, &into, COPIES) {
         log_warning!(LOG, "no copy of a save is kept: {e}");
     }

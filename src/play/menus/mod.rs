@@ -269,6 +269,20 @@ pub fn decide(screen: &Screen, context: &Context) -> Option<Act> {
         }
         return click(screen.button("DoNotReactButton"), "declining a reaction").or(Some(Act::Wait { why: "a reaction is asked" }));
     }
+    if screen.has_widget("Eula") {
+        // (The licence agreement the game shows the first time it runs on a machine: nothing can be played before it
+        // is accepted. The user had the bot accept it for them: 2026-12-13.)
+        return click(screen.button("AcceptBtn"), "accepting the licence agreement of a first start").or(Some(Act::Wait { why: "the licence agreement is shown" }));
+    }
+    if screen.has_widget("SensitiveSettings") {
+        // (Asked after the licence agreement, on a first start: whether explicit scenes are shown. The game's own
+        // answer is left as it stands.)
+        return click(screen.button("NextButton"), "going on from the explicit content question of a first start").or(Some(Act::Wait { why: "the explicit content question is shown" }));
+    }
+    if screen.has_widget("GammaCalibration") {
+        // (The last question of a first start: how bright the picture is. The slider is left where the game put it.)
+        return click(screen.button("AcceptButton"), "accepting the gamma of a first start as it is").or(Some(Act::Wait { why: "the gamma question is shown" }));
+    }
     if screen.has_widget("SplashScreen") {
         return Some(Act::Key { key: "space", why: "passing the splash screen (press any key)" });
     }
@@ -443,6 +457,17 @@ mod tests {
     /// A button.
     fn button(id: i64, name: &str, text: &str, enabled: bool) -> Value {
         json!({"id": id, "type": "ls.LSButton", "name": name, "enabled": enabled, "children": [{"id": id + 1000, "type": "TextBlock", "text": text}]})
+    }
+
+    #[test]
+    fn a_first_start_s_licence_agreement_is_accepted() {
+        let eula = screen("Eula", json!([button(3, "ToSButton", "Terms of Service", true), button(4, "PrivacyButton", "Privacy Policy", true), button(5, "AcceptBtn", "Accept", true)]));
+        assert_eq!(decide(&eula, &Context::default()), Some(Act::Click { id: 5, why: "accepting the licence agreement of a first start" }));
+        assert!(matches!(decide(&screen("Eula", json!([])), &Context::default()), Some(Act::Wait { .. })), "not before its button is there");
+        let explicit = screen("SensitiveSettings", json!([{"id": 6, "type": "ls.LSComboBox", "name": "comboBox", "selected": 1, "count": 2}, button(7, "NextButton", "Continue", true)]));
+        assert_eq!(decide(&explicit, &Context::default()), Some(Act::Click { id: 7, why: "going on from the explicit content question of a first start" }), "the game's own answer is left");
+        let gamma = screen("GammaCalibration", json!([button(8, "AcceptButton", "Accept", true), button(9, "ResetButtonFirstTimeSetup", "Reset Gamma", true)]));
+        assert_eq!(decide(&gamma, &Context::default()), Some(Act::Click { id: 8, why: "accepting the gamma of a first start as it is" }));
     }
 
     #[test]

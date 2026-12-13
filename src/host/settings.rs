@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::base::home;
+use crate::base::game_home;
 
 /// One setting's value.
 #[derive(Debug, Clone, PartialEq)]
@@ -47,7 +47,7 @@ impl Setting {
 
 /// The settings file.
 pub fn path() -> PathBuf {
-    home().join(".local/share/Larian Studios/Baldur's Gate 3/graphicSettings.lsx")
+    game_home().join("graphicSettings.lsx")
 }
 
 /// The baseline: FSR 2.2 at Ultra Performance (a third of the resolution), low models, shadows, clouds, fog and

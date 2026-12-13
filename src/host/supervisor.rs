@@ -57,6 +57,12 @@ const SPEED_WINDOW: Duration = Duration::from_secs(3);
 const UNMEASURED: f64 = 2.0;
 /// The steps the speed is set in.
 const SPEED_STEP: f64 = 0.25;
+/// The clocks of the game that run fast (the system's ids: all that tell the time of day or the time passed).
+#[cfg(target_os = "linux")]
+const FAST_CLOCKS: [u32; 6] = [0, 1, 4, 5, 6, 7];
+/// The clocks of the game that run fast (the system's ids: all that tell the time of day or the time passed).
+#[cfg(target_os = "macos")]
+const FAST_CLOCKS: [u32; 6] = [0, 4, 5, 6, 8, 9];
 /// How long after a cutscene's end the game goes back to its speed.
 const AFTER_CUTSCENE: Duration = Duration::from_millis(800);
 
@@ -264,7 +270,7 @@ impl Supervisor {
         if self.speed_now == Some(speed) {
             return;
         }
-        match self.player.bridge.configure(&serde_json::json!({ "clocks": [0, 1, 4, 5, 6, 7], "speed": speed })) {
+        match self.player.bridge.configure(&serde_json::json!({ "clocks": FAST_CLOCKS, "speed": speed })) {
             Ok(()) => {
                 match self.speed_now {
                     None => log_info!(LOG, "the game runs at up to {}x as its frame rate allows (cutscenes and conversations at 1x)", self.opts.launcher.speed),
@@ -290,7 +296,7 @@ impl Supervisor {
         self.speed_now = None;
         // (The process whose bridge answered last is gone: the game died, whatever of it is left behind. A GPU
         // reset kills it so, with its launcher still standing.)
-        let gone = |pid: Option<i64>| pid.is_some_and(|pid| !std::path::Path::new(&format!("/proc/{pid}")).exists());
+        let gone = |pid: Option<i64>| pid.is_some_and(|pid| !launch::alive(pid as i32));
         let answered = self.answered.take();
         if gone(answered) && !launch::game_pids().is_empty() {
             log_warning!(LOG, "the game's process is gone (it crashed): stopping what is left of it and starting it again");

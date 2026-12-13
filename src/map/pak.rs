@@ -153,6 +153,17 @@ impl Pak {
     }
 }
 
+/// Where the game in `game_dir` keeps its packages: its `Data` folder, which the macOS build has inside its
+/// application bundle.
+pub fn data_dir(game_dir: &Path) -> PathBuf {
+    let bundled = game_dir.join("Baldur's Gate 3.app/Contents/Data");
+    if bundled.is_dir() {
+        bundled
+    } else {
+        game_dir.join("Data")
+    }
+}
+
 /// The packages in the game's `Data` folder that open (their continuations and what is no package are passed over).
 pub fn packages(data_dir: &Path) -> Vec<Pak> {
     let Ok(dir) = std::fs::read_dir(data_dir) else { return Vec::new() };

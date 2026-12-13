@@ -58,7 +58,7 @@ struct Helpers {
     destroy: Option<unsafe extern "C" fn(*mut ArgDesc)>,
 }
 
-/// Looks a symbol up in the process (where `libOsiris.so` is loaded); null when it is not there.
+/// Looks a symbol up in the process (where the Osiris library is loaded); null when it is not there.
 pub(crate) fn symbol(name: &CStr) -> *mut c_void {
     // SAFETY: dlsym with RTLD_DEFAULT and a valid C string only looks the name up.
     unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) }

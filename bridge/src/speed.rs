@@ -1,5 +1,5 @@
-//! Game speed: the bridge defines `clock_gettime` and `gettimeofday`, so the game's clocks can run faster than real
-//! time.
+//! Game speed: the bridge stands in front of `clock_gettime` and `gettimeofday` (and, on macOS, of the other clocks
+//! the game reads there: `crate::mac::clocks`), so the game's clocks can run faster than real time.
 //!
 //! At speed 1 (the default) every call goes straight to the C library. At speed `s`, each clock chosen to run fast
 //! reads `v0 + (r - r0) * s`, where `(r0, v0)` is the real and the game's time on that clock when the speed (or the
@@ -45,9 +45,14 @@ pub fn real_unix_ms() -> u64 {
 
 /// The clocks that may run fast (by id): `CLOCK_REALTIME`, `CLOCK_MONOTONIC`, `CLOCK_MONOTONIC_RAW`,
 /// `CLOCK_REALTIME_COARSE`, `CLOCK_MONOTONIC_COARSE`, `CLOCK_BOOTTIME` (not the CPU-time clocks).
-const CLOCKS: [libc::clockid_t; 6] = [0, 1, 4, 5, 6, 7];
+#[cfg(target_os = "linux")]
+pub(crate) const CLOCKS: [libc::clockid_t; 6] = [0, 1, 4, 5, 6, 7];
+/// The clocks that may run fast (by id): `CLOCK_REALTIME`, `CLOCK_MONOTONIC_RAW`, `CLOCK_MONOTONIC_RAW_APPROX`,
+/// `CLOCK_MONOTONIC`, `CLOCK_UPTIME_RAW` (Mach's clock) and `CLOCK_UPTIME_RAW_APPROX` (not the CPU-time clocks).
+#[cfg(target_os = "macos")]
+pub(crate) const CLOCKS: [libc::clockid_t; 6] = [0, 4, 5, 6, 8, 9];
 /// The clocks that run fast by default (bit = clock id): all that may.
-const ALL: u64 = 1 << 0 | 1 << 1 | 1 << 4 | 1 << 5 | 1 << 6 | 1 << 7;
+const ALL: u64 = 1 << CLOCKS[0] | 1 << CLOCKS[1] | 1 << CLOCKS[2] | 1 << CLOCKS[3] | 1 << CLOCKS[4] | 1 << CLOCKS[5];
 /// The speed in thousandths (1000: real time).
 static SPEED_MILLI: AtomicU64 = AtomicU64::new(1000);
 /// Which clocks run fast (bit = clock id).
@@ -66,31 +71,45 @@ type ClockFn = unsafe extern "C" fn(libc::clockid_t, *mut libc::timespec) -> lib
 /// The type of `gettimeofday`.
 type TimeOfDayFn = unsafe extern "C" fn(*mut libc::timeval, *mut libc::c_void) -> libc::c_int;
 
-/// The address of the C library's function `name`, cached in `cache` (None while not found).
-fn next(name: &std::ffi::CStr, cache: &AtomicU64) -> Option<usize> {
+/// The C library's function `name`, found once and kept in `cache` (None while not found).
+#[cfg(target_os = "linux")]
+fn next(name: &str, cache: &AtomicU64) -> Option<usize> {
     let mut p = cache.load(Ordering::Relaxed);
     if p == 0 {
-        // SAFETY: dlsym only looks the name up.
-        p = unsafe { libc::dlsym(libc::RTLD_NEXT, name.as_ptr()) } as u64;
+        p = crate::behind(name) as u64;
         cache.store(p, Ordering::Relaxed);
     }
     (p != 0).then_some(p as usize)
 }
 
-/// The C library's `clock_gettime`.
+/// The C library's `clock_gettime` (the bridge's own name for it is the hook, there).
+#[cfg(target_os = "linux")]
 fn real() -> Option<ClockFn> {
     /// The function, once found.
     static REAL: AtomicU64 = AtomicU64::new(0);
     // SAFETY: a non-null result is the C library's clock_gettime.
-    next(c"clock_gettime", &REAL).map(|p| unsafe { std::mem::transmute::<usize, ClockFn>(p) })
+    next("clock_gettime", &REAL).map(|p| unsafe { std::mem::transmute::<usize, ClockFn>(p) })
 }
 
 /// The C library's `gettimeofday`.
+#[cfg(target_os = "linux")]
 fn real_time_of_day() -> Option<TimeOfDayFn> {
     /// The function, once found.
     static REAL: AtomicU64 = AtomicU64::new(0);
     // SAFETY: a non-null result is the C library's gettimeofday.
-    next(c"gettimeofday", &REAL).map(|p| unsafe { std::mem::transmute::<usize, TimeOfDayFn>(p) })
+    next("gettimeofday", &REAL).map(|p| unsafe { std::mem::transmute::<usize, TimeOfDayFn>(p) })
+}
+
+/// The C library's `clock_gettime`: what the bridge itself links to (only the game's own imports lead to the hook).
+#[cfg(target_os = "macos")]
+fn real() -> Option<ClockFn> {
+    Some(libc::clock_gettime)
+}
+
+/// The C library's `gettimeofday`.
+#[cfg(target_os = "macos")]
+fn real_time_of_day() -> Option<TimeOfDayFn> {
+    Some(libc::gettimeofday)
 }
 
 /// Real time on `clock`, in nanoseconds.
@@ -125,6 +144,15 @@ fn game_ns(i: usize, r: u64) -> u64 {
             }
             return gb + ((r.saturating_sub(rb) as u128 * rate as u128) / 1000) as u64;
         }
+    }
+}
+
+/// What `clock` shows the game when its real time is `real` nanoseconds: its own faster time once the speed was
+/// ever changed, real time on a clock that never runs fast and on the bridge's own threads.
+pub fn shown(clock: libc::clockid_t, real: u64) -> u64 {
+    match index(clock) {
+        Some(i) if REAL_BASE[i].load(Ordering::Relaxed) != 0 && !own_thread() => game_ns(i, real),
+        _ => real,
     }
 }
 
@@ -234,7 +262,7 @@ pub fn clocks_used() -> Vec<u32> {
 ///
 /// # Safety
 /// Called with a clock id and a valid out-pointer, like the C library's.
-#[no_mangle]
+#[cfg_attr(target_os = "linux", no_mangle)]
 pub unsafe extern "C" fn clock_gettime(clock: libc::clockid_t, tp: *mut libc::timespec) -> libc::c_int {
     let bit = 1u64 << (clock as u32 & 63);
     if USED.load(Ordering::Relaxed) & bit == 0 {
@@ -242,12 +270,14 @@ pub unsafe extern "C" fn clock_gettime(clock: libc::clockid_t, tp: *mut libc::ti
     }
     let Some(f) = real() else { return -1 };
     let r = f(clock, tp);
-    let Some(i) = index(clock) else { return r };
-    if r == 0 && REAL_BASE[i].load(Ordering::Relaxed) != 0 && !own_thread() {
+    if r == 0 && index(clock).is_some() {
         if let Some(ts) = tp.as_mut() {
-            let g = game_ns(i, ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64);
-            ts.tv_sec = (g / 1_000_000_000) as libc::time_t;
-            ts.tv_nsec = (g % 1_000_000_000) as libc::c_long;
+            let real = ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64;
+            let g = shown(clock, real);
+            if g != real {
+                ts.tv_sec = (g / 1_000_000_000) as libc::time_t;
+                ts.tv_nsec = (g % 1_000_000_000) as libc::c_long;
+            }
         }
     }
     r
@@ -257,7 +287,7 @@ pub unsafe extern "C" fn clock_gettime(clock: libc::clockid_t, tp: *mut libc::ti
 ///
 /// # Safety
 /// Called with out-pointers that are valid or null, like the C library's.
-#[no_mangle]
+#[cfg_attr(target_os = "linux", no_mangle)]
 pub unsafe extern "C" fn gettimeofday(tv: *mut libc::timeval, tz: *mut libc::c_void) -> libc::c_int {
     if tv.is_null() || REAL_BASE[0].load(Ordering::Relaxed) == 0 {
         return match real_time_of_day() {
@@ -266,7 +296,7 @@ pub unsafe extern "C" fn gettimeofday(tv: *mut libc::timeval, tz: *mut libc::c_v
         };
     }
     let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    let r = clock_gettime(0, &mut ts);
+    let r = clock_gettime(libc::CLOCK_REALTIME, &mut ts);
     if let Some(out) = tv.as_mut() {
         out.tv_sec = ts.tv_sec;
         out.tv_usec = (ts.tv_nsec / 1000) as libc::suseconds_t;
@@ -356,7 +386,8 @@ mod tests {
         let g2 = game_ns(raw, r2);
         assert!(g2 >= g0, "slowing down keeps the time gained");
         assert_eq!(game_ns(raw, r2 + 1_000_000) - g2, 1_000_000);
-        set_clocks(&[0, 1, 4, 5, 6, 7]);
+        set_clocks(&CLOCKS.map(|c| c as u32));
+        assert_eq!(fast_clocks().len(), CLOCKS.len(), "all of them again");
         assert_eq!(get(), 1.0);
     }
 }

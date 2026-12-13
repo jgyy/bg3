@@ -27,7 +27,7 @@ pub struct Cli {
     /// the bridge's port
     #[arg(long, default_value_t = DEFAULT_PORT, global = true)]
     pub port: u16,
-    /// where logs and state go (default: ~/.local/state/bg3bot)
+    /// where logs and state go (default: ~/.local/state/bg3bot, on macOS ~/Library/Application Support/bg3bot)
     #[arg(long, global = true)]
     pub log_dir: Option<PathBuf>,
     /// log every step
@@ -40,7 +40,7 @@ pub struct Cli {
 pub enum Command {
     /// Play: start the game (or attach to it) and play until the credits
     Run(PlayArgs),
-    /// Start the game (on the integrated GPU, with the bridge) and return
+    /// Start the game (with the bridge; on Linux on the integrated GPU) and return
     Launch(RunArgs),
     /// Stop playing: the bot (its service, or one in a terminal) and the game
     Stop,
@@ -80,7 +80,7 @@ pub enum Command {
         #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
         step: i64,
     },
-    /// Control the bot playing in the background (the systemd user service `run --detach` starts)
+    /// Control the bot playing in the background (the systemd user service, or launchd agent, `run --detach` starts)
     #[command(subcommand)]
     Service(ServiceAction),
 }
@@ -91,7 +91,7 @@ pub struct PlayArgs {
     /// how the game is started and played
     #[command(flatten)]
     pub run: RunArgs,
-    /// play in the background, as a systemd user service that outlives this terminal (see `bg3bot service`)
+    /// play in the background, as a service of the login session that outlives this terminal (see `bg3bot service`)
     #[arg(long)]
     pub detach: bool,
 }
@@ -111,10 +111,10 @@ pub struct RunArgs {
     /// the bridge library to preload (default: beside this program)
     #[arg(long)]
     pub bridge: Option<PathBuf>,
-    /// run on the discrete GPU instead of the integrated one
+    /// run on the discrete GPU instead of the integrated one (Linux)
     #[arg(long)]
     pub dgpu: bool,
-    /// do not show the frame-rate counter over the game (MangoHud's, in its top left corner, where installed)
+    /// do not show the frame-rate counter over the game (MangoHud's on Linux, where installed; Metal's on macOS)
     #[arg(long)]
     pub no_fps_counter: bool,
     /// how many times faster than normal the game runs outside cutscenes (its clocks run faster; 1 is normal)
@@ -428,7 +428,7 @@ pub fn main(args: Vec<String>) -> i32 {
                 1
             }
         },
-        Command::Service(action) => service::main(action),
+        Command::Service(action) => service::main(action, &state_dir),
     }
 }
 

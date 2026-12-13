@@ -1,6 +1,6 @@
 //! The game's UI, through Noesis (the XAML UI library linked into the game).
 //!
-//! The bridge finds Noesis's functions by name in the executable's symbol table ([`crate::elf`]) and puts itself in
+//! The bridge finds Noesis's functions by name in the executable's symbol table ([`crate::symbols`]) and puts itself in
 //! front of `Noesis::View::Update` by replacing it in `Noesis::View`'s vtable (both its own slot and the one behind
 //! the `IView` interface the game calls through). Each view update tells the bridge which views are alive, and runs
 //! the bot's UI jobs ([`crate::jobs::UI`]) on the thread that owns the UI, right after the view's layout is fresh.
@@ -15,14 +15,14 @@ pub mod reflect;
 pub mod text;
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::{c_char, c_void, CStr, CString};
+use std::ffi::{c_char, CStr, CString};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use crate::elf;
+use crate::symbols;
 
 /// The mangled names the bridge looks up.
 mod names {
@@ -331,8 +331,8 @@ pub fn install() {
 }
 
 /// Looks every function up; answers them with the View vtable, `Update` and its thunk.
-fn lookup_all() -> Result<(Fns, elf::Symbol, usize, usize), String> {
-    let syms = elf::lookup(&names::ALL).map_err(|e| format!("cannot read the executable's symbols: {e}"))?;
+fn lookup_all() -> Result<(Fns, symbols::Symbol, usize, usize), String> {
+    let syms = symbols::lookup(&names::ALL).map_err(|e| format!("cannot read the executable's symbols: {e}"))?;
     let missing: Vec<&str> = names::ALL.iter().copied().filter(|n| !syms.contains_key(*n)).collect();
     if !missing.is_empty() {
         return Err(format!("missing symbols: {missing:?}"));
@@ -406,10 +406,14 @@ unsafe fn fp<F: Copy>(addr: usize) -> F {
     std::mem::transmute_copy::<usize, F>(&addr)
 }
 
+/// The most of a vtable that is looked through, in bytes (a Mach-O symbol's size is the distance to the next
+/// symbol, which for the last of a section is none).
+const VTABLE_MOST: usize = 4096;
+
 /// Replaces `Update` and its thunk in the View vtable with the bridge's hooks.
-fn hook_vtable(vtable: elf::Symbol, update: usize, thunk: usize) {
+fn hook_vtable(vtable: symbols::Symbol, update: usize, thunk: usize) {
     let mut hooked = 0;
-    for slot in (vtable.addr..vtable.addr + vtable.size).step_by(8) {
+    for slot in (vtable.addr..vtable.addr + vtable.size.min(VTABLE_MOST)).step_by(8) {
         // SAFETY: the slot lies inside the vtable the symbol table describes.
         let current = unsafe { *(slot as *const usize) };
         let (replacement, orig) = if current == update {
@@ -428,20 +432,27 @@ fn hook_vtable(vtable: elf::Symbol, update: usize, thunk: usize) {
 }
 
 /// Writes `value` into the read-only word at `addr` (made writable for the moment).
+#[cfg(target_os = "linux")]
 fn write_protected(addr: usize, value: usize) -> bool {
     // SAFETY: sysconf has no preconditions.
     let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
     let start = addr & !(page - 1);
     // SAFETY: the page holds the vtable; it is made writable, one aligned word written, and made read-only again.
     unsafe {
-        if libc::mprotect(start as *mut c_void, page, libc::PROT_READ | libc::PROT_WRITE) != 0 {
+        if libc::mprotect(start as *mut std::ffi::c_void, page, libc::PROT_READ | libc::PROT_WRITE) != 0 {
             crate::log!("ui: mprotect failed at {addr:#x}");
             return false;
         }
         std::ptr::write_volatile(addr as *mut usize, value);
-        libc::mprotect(start as *mut c_void, page, libc::PROT_READ);
+        libc::mprotect(start as *mut std::ffi::c_void, page, libc::PROT_READ);
     }
     true
+}
+
+/// Writes `value` into the read-only word at `addr` (its page made the process's own and writable).
+#[cfg(target_os = "macos")]
+fn write_protected(addr: usize, value: usize) -> bool {
+    symbols::write_word(addr, value)
 }
 
 /// Hook: `View::Update(double)` (called on a `View*`).

@@ -101,7 +101,7 @@ impl Stats {
 
 /// The entries of `files` (names such as `Armor.txt`) of the game in `game_dir`, read from its packages.
 pub fn read(game_dir: &Path, files: &[&str]) -> Stats {
-    let paks = pak::packages(&game_dir.join("Data"));
+    let paks = pak::packages(&pak::data_dir(game_dir));
     let mut stats = Stats::default();
     for name in MODS {
         for file in files {

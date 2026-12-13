@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The launchd agent that keeps the bot (and through it, Baldur's Gate 3) playing in the background on macOS.
+
+  The bot holds this file and installs it itself, with its own path and options for the command below:
+
+    bg3bot run -detach (two dashes)   install the agent and play in the background (run's other options are kept in it)
+    bg3bot service status             also: stop, restart, logs, enable (start at every login), disable, uninstall
+
+  It is kept in the bot's state folder and handed to launchd for this login alone; `service enable` also puts it in
+  ~/Library/LaunchAgents, from where launchd starts it at every login.
+
+  The bot starts the game itself (the native build, with the bridge inserted) in a session of its own, so stopping or
+  restarting the bot leaves the game running; it restarts a game that crashed or froze. While it runs it keeps the Mac
+  awake and its screen on. Steam must be running and logged in.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>@LABEL@</string>
+    <key>ProgramArguments</key>
+    <array>
+@ARGUMENTS@
+    </array>
+    <!-- Started as it is handed to launchd, and again when it dies ... -->
+    <key>RunAtLoad</key>
+    <true/>
+    <!-- ... but not after exit code 0: the playthrough is complete (or the steps asked for ran out). -->
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>ThrottleInterval</key>
+    <integer>15</integer>
+    <!-- A stop (SIGTERM) only sets the stop flag: the bot finishes the request it is in first, and a step can take
+         half a minute (the bridge answers slowly when the game is busy). Killed sooner, the game is left half-way
+         through a save. -->
+    <key>ExitTimeOut</key>
+    <integer>120</integer>
+    <!-- The game is the bot's child: neither is to be slowed down as a background job would be ... -->
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <!-- ... and the game is left running when the bot goes. -->
+    <key>AbandonProcessGroup</key>
+    <true/>
+    <!-- Only in a session with a screen: the game needs one. -->
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+    <!-- What the bot writes besides its own log (bot.log, in the same folder): launchd keeps no journal. -->
+    <key>StandardOutPath</key>
+    <string>@OUTPUT@</string>
+    <key>StandardErrorPath</key>
+    <string>@OUTPUT@</string>
+</dict>
+</plist>

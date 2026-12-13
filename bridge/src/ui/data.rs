@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 use serde_json::{json, Map, Value};
 
 use super::{reflect, walk_all};
-use crate::elf;
+use crate::symbols;
 
 /// The symbols reading data needs, beyond the UI's own.
 const NAMES: [&str; 5] = [
@@ -76,7 +76,7 @@ static FNS: OnceLock<Option<Fns>> = OnceLock::new();
 /// Looks the functions up, once.
 fn fns() -> Result<&'static Fns, String> {
     FNS.get_or_init(|| {
-        let syms: HashMap<String, elf::Symbol> = elf::lookup(&NAMES).ok()?;
+        let syms: HashMap<String, symbols::Symbol> = symbols::lookup(&NAMES).ok()?;
         let at = |i: usize| syms.get(NAMES[i]).map(|s| s.addr);
         // SAFETY: each address is the named function, whose signature each field's type spells out.
         unsafe { Some(Fns { data_context: super::fp(at(0)?), count: super::fp(at(1)?), property: super::fp(at(2)?), string: super::fp(at(3)?), enum_class: at(4)? }) }
@@ -130,11 +130,31 @@ unsafe fn properties(f: &Fns, base: unsafe extern "C" fn(usize) -> usize, class:
 /// Both must be live: a property of the object's class and the object.
 unsafe fn component(property: usize, object: usize) -> usize {
     let table = *(property as *const usize);
-    // (A `Ptr<BaseComponent>` is returned in a place the caller names, passed first.)
-    let get: unsafe extern "C" fn(*mut usize, usize, usize) = std::mem::transmute::<usize, unsafe extern "C" fn(*mut usize, usize, usize)>(*((table + 8 * GET_COMPONENT) as *const usize));
     let mut out = 0usize;
-    get(&mut out, property, object);
+    into(*((table + 8 * GET_COMPONENT) as *const usize), &mut out, property, object);
     out
+}
+
+/// Calls the C++ function at `function` with `a` and `b`, whose answer is an object written where the caller says
+/// (a `Ptr<BaseComponent>`): `out`. On x86-64 that place is passed as the first argument.
+///
+/// # Safety
+/// `function` must be such a function of two pointer-sized arguments, `out` a place for what it answers.
+#[cfg(target_arch = "x86_64")]
+unsafe fn into(function: usize, out: *mut usize, a: usize, b: usize) {
+    let f = std::mem::transmute::<usize, unsafe extern "C" fn(*mut usize, usize, usize)>(function);
+    f(out, a, b);
+}
+
+/// Calls the C++ function at `function` with `a` and `b`, whose answer is an object written where the caller says
+/// (a `Ptr<BaseComponent>`): `out`. On ARM64 that place is passed in a register of its own (`x8`), which no
+/// function type of Rust's names for an object of eight bytes.
+///
+/// # Safety
+/// `function` must be such a function of two pointer-sized arguments, `out` a place for what it answers.
+#[cfg(target_arch = "aarch64")]
+unsafe fn into(function: usize, out: *mut usize, a: usize, b: usize) {
+    std::arch::asm!("blr {f}", f = in(reg) function, in("x8") out, in("x0") a, in("x1") b, clobber_abi("C"));
 }
 
 /// Gives back a reference [`component`] took (an object whose last reference this was is left for the game's own
