@@ -77,6 +77,8 @@ pub const GUARDED: &str = "SPIRIT_GUARDIANS_RADIANT_AURA";
 pub const GUARDIANS_REACH: f64 = 3.0;
 /// How many enemies a fight has for the spirit guardians to be worth their slot.
 const GUARDIANS_CROWD: usize = 2;
+/// How many enemies make a melee in which the guardians are called before the fight's leader is seen to.
+const GUARDIANS_MELEE: usize = 5;
 /// How many enemies make a fight long enough for a bless to be worth its slot and the action.
 const BLESS_CROWD: usize = 4;
 /// How far a downed ally may be to be helped up this turn or the next.
@@ -525,6 +527,16 @@ pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], focus: &[
             return Ok(Some(("Shout_TurnUndead", who.to_string(), cost)));
         }
     }
+    // In a melee of many the cleric's spirit guardians come before everything (see below): a halt stops one enemy for a
+    // turn, they wear down all who close in, every turn. (Moonrise's hall was lost twice with a halt cast each turn on
+    // its two leaders and the guardians called in the fourth round, or never.)
+    let guarded = (guid(who).to_string(), GUARDIANS.to_string());
+    if !sparing && foes.len() >= GUARDIANS_MELEE && !player.combat.used.contains(&guarded) {
+        if let Some(cost) = can_cast(player, who, t, GUARDIANS, 0.0)? {
+            player.combat.used.insert(guarded.clone());
+            return Ok(Some((GUARDIANS, who.to_string(), cost)));
+        }
+    }
     // The one the walkthrough names as the fight's leader is kept from striking before anything else is cast (the
     // fight turns on what he does: Marcus fells Isobel in three rounds): commanded to halt turn after turn while
     // the slots last, each turn his will fails him a turn he loses.
@@ -544,7 +556,6 @@ pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], focus: &[
     // A cleric of the fifth level calls its spirit guardians against more than one enemy (once a fight): they wear
     // down every enemy within three metres of it, turn after turn, and the cleric then keeps among the enemies
     // (see `super`). They take its whole mind: no blessing beside them.
-    let guarded = (guid(who).to_string(), GUARDIANS.to_string());
     if !sparing && foes.len() >= GUARDIANS_CROWD && !player.combat.used.contains(&guarded) {
         if let Some(cost) = can_cast(player, who, t, GUARDIANS, 0.0)? {
             player.combat.used.insert(guarded.clone());

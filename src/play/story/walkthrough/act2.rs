@@ -849,7 +849,7 @@ pub(super) const LINE: &[Objective] = &[
     // Act2_MOO_Assault_BossFight.txt: on the roof Ketheric fights with the Nightsong at the party's side until he
     // has lost more than half his life; then he takes her down into the colony under the towers, and a hole opens
     // where he stood.
-    Objective { focus: &[KETHERIC], guard: &[JAHEIRA], ..plain("fight Ketheric on the roof of Moonrise", "SCL_Main_A", Goal::Attack(KETHERIC), KETHERIC_GONE_BELOW) },
+    Objective { focus: &[KETHERIC], guard: &[JAHEIRA], rested: true, ..plain("fight Ketheric on the roof of Moonrise", "SCL_Main_A", Goal::Attack(KETHERIC), KETHERIC_GONE_BELOW) },
     // (Ketheric and his god's avatar below are the act's hardest fight: the party grows to the level Moonrise asked for
     // first, on the smaller fights left in these lands (the user's wish, 2026-12-10: a level-7 party lost Moonrise's
     // hall), the roof being walked down from as long as nobody has jumped.)

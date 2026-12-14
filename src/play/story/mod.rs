@@ -83,6 +83,9 @@ const STOOD_NEAR: f64 = 3.0;
 const STOOD_FOR: Duration = Duration::from_secs(40);
 /// How long a needed step may see the host stand so (an order under way), before it is given up.
 const STOOD_LONG: Duration = Duration::from_secs(300);
+/// How long the host's standing may go unlooked at and still be one stand (the storming of Moonrise was given up as its
+/// lost fight's save was loaded: the host stood where it had when the fight began, five minutes before).
+const STOOD_GAP: Duration = Duration::from_secs(20);
 /// How long the host waits for the party to be together before it goes on without waiting (long: the party stays together,
 /// and this is for a companion who cannot be got back, never for one who is slow).
 const GATHER_PATIENCE: Duration = Duration::from_secs(4 * 60);
@@ -268,9 +271,9 @@ pub struct Story {
     pub(crate) short: std::collections::BTreeSet<&'static str>,
     /// since when the host has waited for the party to be together (None: it does not wait)
     gather_since: Option<Instant>,
-    /// the objective whose order is under way, where the host stood, and since when (it standing there for long is an order
-    /// that moves nobody)
-    stood: Option<(&'static str, crate::bridge::osi::Pos, Instant)>,
+    /// the objective whose order is under way, where the host stood, since when, and when it was last seen to stand so (a
+    /// long stand is an order that moves nobody; one not looked at for a while, a fight in between, is counted anew)
+    stood: Option<(&'static str, crate::bridge::osi::Pos, Instant, Instant)>,
     /// when the host last went on without waiting for the party, its patience being out
     gather_held: Option<Instant>,
     /// the check whose dice the bot is clicking, and how often it has
@@ -821,7 +824,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         // given up, not waited on for the two minutes after which a walk is taken to be stuck, and again after them.)
         if let Some(at) = player.bridge.position(&host)? {
             match player.story.stood {
-                Some((name, was, since)) if name == o.name && crate::bridge::osi::flat_distance(was, at) < STOOD_NEAR => {
+                Some((name, was, since, seen)) if name == o.name && crate::bridge::osi::flat_distance(was, at) < STOOD_NEAR && seen.elapsed() < STOOD_GAP => {
+                    player.story.stood = Some((name, was, since, Instant::now()));
                     // (Not for what the story cannot go on without, for long: felt out, and the host may stand while scenes play.)
                     let minor = o.optional || (matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Take(_)) && o.unseen.is_empty());
                     if (minor && since.elapsed() > STOOD_FOR || since.elapsed() > STOOD_LONG) && !player.state.in_combat() && !player.state.in_dialog() && !player.state.in_camp(&host) {
@@ -839,7 +843,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                         return Ok(Step::Acted(format!("gave up on {}", o.name)));
                     }
                 }
-                _ => player.story.stood = Some((o.name, at, Instant::now())),
+                _ => player.story.stood = Some((o.name, at, Instant::now(), Instant::now())),
             }
         }
         return Ok(Step::Waited(format!("{} under way", o.name)));

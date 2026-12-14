@@ -27,8 +27,7 @@ static LOG: Logger = Logger::new("bg3bot.upkeep");
 
 /// How often the party's levels are looked at.
 const LEVEL_EVERY: Duration = Duration::from_secs(20);
-/// Below this share of their hit points, a party member calls for a rest (at half, the party walked on at just
-/// over half and into its next fight so).
+/// Below this share of their hit points, a party member calls for a rest (at half, the party walked on at just over half).
 const HURT: f64 = 0.65;
 /// How long after leaving camp the party stands in the world again.
 const SETTLED: Duration = Duration::from_secs(5);
@@ -78,8 +77,7 @@ const WALK_PACE: Duration = Duration::from_millis(1200);
 const WALKS_UP: u32 = 25;
 /// How long a helper is given to reach a downed party member and help them up before being asked again.
 const HELP_EVERY: Duration = Duration::from_secs(6);
-/// How many times a fallen member is gone to before it is left to other means (a rest) for a while: a helper no walk
-/// leads to them from was sent for five minutes.
+/// How many times a fallen member is gone to before it is left to other means (a rest) for a while (a helper with no walk to them).
 const HELP_TRIES: u32 = 8;
 /// How long it is left then.
 const HELP_LEFT: Duration = Duration::from_secs(5 * 60);
@@ -95,11 +93,9 @@ const CAMP_ASKS: u32 = 3;
 pub struct Upkeep {
     /// when the camp's company was last counted (see [`super::company`])
     pub(super) company_at: Option<Instant>,
-    /// how many times the way to camp was asked for since a companion fell for good (told by the party standing in camp, or nobody
-    /// lying dead)
+    /// how many times the way to camp was asked for since a companion fell for good (told by the party in camp, or nobody lying dead)
     camp_asks: u32,
-    /// when the camp's supplies last fell short of a whole night's rest (another long rest mends no more until
-    /// there is more to eat)
+    /// when the camp's supplies last fell short of a whole night's rest (another long rest mends no more until there is more to eat)
     pub short_of_supplies: Option<Instant>,
     /// when the party was last offered its levels
     last_level_up: Option<Instant>,
@@ -873,7 +869,10 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     if let Some(step) = raise_the_fallen(player, screen, host, in_camp)? {
         return Ok(Some(step));
     }
-    let rest = if player.story.upkeep.last_rest.is_some_and(|t| t.elapsed() < REST_EVERY) { None } else { rest_needed(player, host, screen)? };
+    // (A hard fight ahead is rested for though a breather was taken a moment ago: the party went up to Moonrise's roof on a short rest.)
+    let soon = player.story.upkeep.last_rest.is_some_and(|t| t.elapsed() < REST_EVERY);
+    let ahead = !player.story.upkeep.long && player.story.current().is_some_and(|o| o.rested && player.story.upkeep.rested_for != Some(o.name));
+    let rest = if soon && !ahead { None } else { rest_needed(player, host, screen)? };
     if rest.is_some() && player.saved_at.is_some_and(|t| t.elapsed() < super::waypoint::AFTER_SAVE) {
         // (The game is being saved: a rest asked for in the middle of it is one thing too many at once.)
         return Ok(Some(Step::Waited("the game is being saved".into())));

@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
-use crate::map::grid::{Grid, Node, STEP};
+use crate::map::grid::{Grid, Node, CELL, STEP};
 use crate::map::route::Link;
 use crate::play::Player;
 
@@ -62,8 +62,8 @@ pub(super) const FOLLOW_HOP: f64 = 4.0;
 
 /// The narrowest a gap is, in metres (nearer than that is the grid's own seam).
 const MIN_GAP: f64 = 1.5;
-/// The widest a gap is that a bridge may span, in metres.
-const MAX_GAP: f64 = 12.0;
+/// The widest a gap is that a bridge may span, in metres (Wyrm's Rock's southern drawbridge spans 13.5 m).
+const MAX_GAP: f64 = 16.0;
 /// How far apart in height the two ends of a gap are at most, in metres.
 const MAX_RISE: f64 = 1.5;
 /// How much a crossing rises at most for each metre it spans, beside a step of [`LEVEL`]: what is walked over (a
@@ -74,6 +74,10 @@ const MAX_SLOPE: f64 = 0.35;
 const LEVEL: f64 = 0.25;
 /// How many cells wide the squares are that the cells at a piece's rim are sorted into.
 const SQUARE: i32 = 16;
+/// How many squares off the two ends of a gap may lie: as many as the widest gap spans. (With the neighbouring squares
+/// alone, a gap wider than one square, 8 m, was found only where its ends happened to lie in squares side by side: the
+/// northern drawbridge of Wyrm's Rock, 9.5 m, was none.)
+const SQUARES_OFF: i32 = (MAX_GAP / (SQUARE as f64 * CELL)).ceil() as i32;
 /// How many gaps a level has at most (the narrowest first).
 const MOST: usize = 2500;
 /// How many gaps are asked about for each pair of pieces in a square of rim: the narrowest is not always the one with
@@ -143,7 +147,7 @@ pub(super) fn gaps(grid: &Grid) -> Vec<Link> {
     let mut best: HashMap<Spot, Vec<Span>> = HashMap::new();
     for ((east, north), list) in &squares {
         for (p, a) in list {
-            for (de, dn) in (-1..=1).flat_map(|de| (-1..=1).map(move |dn| (de, dn))) {
+            for (de, dn) in (-SQUARES_OFF..=SQUARES_OFF).flat_map(|de| (-SQUARES_OFF..=SQUARES_OFF).map(move |dn| (de, dn))) {
                 for (q, b) in squares.get(&(east + de, north + dn)).into_iter().flatten() {
                     let d = flat_distance(*p, *q);
                     if a >= b || (p[1] - q[1]).abs() > MAX_RISE || !(MIN_GAP..=MAX_GAP).contains(&d) {
@@ -195,9 +199,23 @@ fn samples(link: &Link) -> Vec<Pos> {
 }
 
 /// Which of the links the game lets `who` stand along all the way, at about the height of the line: a bridge is there
-/// now; a gap with water, a chasm or a wall in it is not (the game names no spot, or one off the line).
+/// now; a gap with water, a chasm or a wall in it is not (the game names no spot, or one off the line). The middle of
+/// each is asked about first, and only those with ground there all along: nearly every gap is air in the middle, and the
+/// wide ones (a drawbridge's) are many spots each.
 pub(super) fn walkable(player: &Player, who: &str, links: &[Link]) -> Result<Vec<bool>, BridgeError> {
-    let spots: Vec<Vec<Pos>> = links.iter().map(samples).collect();
+    let middles: Vec<Vec<Pos>> = links.iter().map(|l| vec![[0, 1, 2].map(|k| (l.low[k] + l.high[k]) / 2.0)]).collect();
+    let likely: Vec<usize> = stood_on(player, who, &middles)?.iter().enumerate().filter(|(_, open)| **open).map(|(i, _)| i).collect();
+    let along: Vec<Vec<Pos>> = likely.iter().map(|&i| samples(&links[i])).collect();
+    let mut open = vec![false; links.len()];
+    for (i, stood) in likely.iter().zip(stood_on(player, who, &along)?) {
+        open[*i] = stood;
+    }
+    Ok(open)
+}
+
+/// For each list of spots, whether the game lets `who` stand on every one of them (the spot it names is the spot asked
+/// about, to within [`ACCEPT`]).
+fn stood_on(player: &Player, who: &str, spots: &[Vec<Pos>]) -> Result<Vec<bool>, BridgeError> {
     let asks: Vec<Value> = spots.iter().flatten().map(|p| json!({ "query": "FindValidPosition", "args": [p[0], p[1], p[2], 0.5, who, 0, null, null, null] })).collect();
     let mut answers: Vec<Value> = Vec::new();
     for chunk in asks.chunks(ASKS) {
@@ -244,8 +262,13 @@ mod tests {
     #[test]
     fn a_gap_too_wide_or_a_piece_too_small_is_none() {
         let mut far = piece(0, 0, 12, 0.0);
-        far.extend(piece(40, 0, 12, 0.0));
-        assert!(gaps(&Grid::of(far)).is_empty(), "a gap of 14 m is no bridge");
+        far.extend(piece(50, 0, 12, 0.0));
+        assert!(gaps(&Grid::of(far)).is_empty(), "a gap of 19 m is no bridge");
+        // (A drawbridge's 14 m, its ends two squares of rim apart.)
+        let mut drawbridge = piece(0, 0, 12, 0.0);
+        drawbridge.extend(piece(40, 0, 12, 0.0));
+        let found = gaps(&Grid::of(drawbridge));
+        assert!(found.iter().any(|l| (13.5..=15.0).contains(&flat_distance(l.low, l.high))), "a gap of 14 m is one: {found:?}");
         let mut small = piece(0, 0, 12, 0.0);
         small.extend(piece(20, 0, 5, 0.0));
         assert!(gaps(&Grid::of(small)).is_empty(), "a rock of 25 cells is no place to build a bridge to");
