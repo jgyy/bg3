@@ -38,6 +38,11 @@ pub fn real_ms() -> u64 {
     real_ns(libc::CLOCK_MONOTONIC) / 1_000_000
 }
 
+/// Real time on the steady clock, in microseconds (0 where the C library's clock is not to be had).
+pub fn real_us() -> u64 {
+    real_ns(libc::CLOCK_MONOTONIC) / 1_000
+}
+
 /// Real time since the Unix epoch, in milliseconds (for what the bridge stamps itself).
 pub fn real_unix_ms() -> u64 {
     real_ns(libc::CLOCK_REALTIME) / 1_000_000
@@ -264,6 +269,8 @@ pub fn clocks_used() -> Vec<u32> {
 /// Called with a clock id and a valid out-pointer, like the C library's.
 #[cfg_attr(target_os = "linux", no_mangle)]
 pub unsafe extern "C" fn clock_gettime(clock: libc::clockid_t, tp: *mut libc::timespec) -> libc::c_int {
+    // (The clock's number is signed on Linux and not on macOS.)
+    #[allow(clippy::unnecessary_cast)]
     let bit = 1u64 << (clock as u32 & 63);
     if USED.load(Ordering::Relaxed) & bit == 0 {
         USED.fetch_or(bit, Ordering::Relaxed);
@@ -386,6 +393,7 @@ mod tests {
         let g2 = game_ns(raw, r2);
         assert!(g2 >= g0, "slowing down keeps the time gained");
         assert_eq!(game_ns(raw, r2 + 1_000_000) - g2, 1_000_000);
+        #[allow(clippy::unnecessary_cast)]
         set_clocks(&CLOCKS.map(|c| c as u32));
         assert_eq!(fast_clocks().len(), CLOCKS.len(), "all of them again");
         assert_eq!(get(), 1.0);

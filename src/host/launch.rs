@@ -170,7 +170,8 @@ mod tests {
     #[test]
     fn a_missing_game_is_reported() {
         let dir = tempfile::tempdir().unwrap();
-        let launcher = Launcher { game_dir: dir.path().join("game"), bridge: dir.path().join(game::BRIDGE), state_dir: dir.path().join("state"), port: 15541, igpu: true, speed: 1.0, fps_counter: true };
+        let launcher =
+            Launcher { game_dir: dir.path().join("game"), bridge: dir.path().join(game::BRIDGE), state_dir: dir.path().join("state"), port: 15541, igpu: true, speed: 1.0, fps_counter: true };
         assert!(launcher.executable().starts_with(dir.path().join("game")));
         if game_pids().is_empty() {
             assert!(matches!(launcher.start(), Err(LaunchError::NoGame(_))));

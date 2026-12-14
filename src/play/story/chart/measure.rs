@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{kept_off, leap, ready, usable, way_to};
+use super::{kept_off, leap, ready, usable, way_to, Chart};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::map::grid::{Cells, Node};
@@ -34,6 +34,19 @@ pub(super) fn around(at: Pos) -> impl Iterator<Item = Pos> {
     (-TURNED_BERTH..=TURNED_BERTH).flat_map(move |east| {
         (-TURNED_BERTH..=TURNED_BERTH).filter(move |north| east * east + north * north <= TURNED_BERTH * TURNED_BERTH).map(move |north| [at[0] + f64::from(east), at[1], at[2] + f64::from(north)])
     })
+}
+
+/// How long a place that harmed the party out of a fight is kept clear of (the party comes back stronger, or not at all).
+pub(super) const HARMED_AGE: Duration = Duration::from_secs(45 * 60);
+/// How wide about it, in metres: what harms from a turret's height or a statue's eyes reaches farther than a blast.
+const HARMED_BERTH: i32 = 14;
+
+/// The spots about `at`, two metres apart, kept off to keep every walk clear of a place that harms (a way that passed it
+/// was walked, and fled from, three times within a quarter of an hour).
+pub(super) fn wide(at: Pos) -> impl Iterator<Item = Pos> {
+    let steps = HARMED_BERTH / 2;
+    (-steps..=steps)
+        .flat_map(move |east| (-steps..=steps).filter(move |north| east * east + north * north <= steps * steps).map(move |north| [at[0] + f64::from(2 * east), at[1], at[2] + f64::from(2 * north)]))
 }
 
 /// The map's way from `from` to `to` for `who` (None when the level has no map or the walker stands off it).
@@ -252,6 +265,35 @@ pub(super) fn next_climb(legs: &[Leg], from: Pos, reach: f64) -> Option<(String,
     None
 }
 
+/// How many searches in a row for a way to one target may find only a way ending far short of it before the target is
+/// taken to be out of reach (a way dropped for a jump that did not land is searched for afresh, and not held against it
+/// at the first of them).
+const FRUITLESS_SEARCHES: u32 = 3;
+
+impl Chart {
+    /// Whether the way just followed was dropped to be found afresh (a door that stays shut, a lock not picked, a jump not
+    /// to be made): no hop on it then is no sign that nothing leads to its end.
+    ///
+    /// Only for the first few searches: a way dropped for a jump that did not land is found again, and where that search
+    /// finds nothing but a way ending far short of the target, the third time is the last (the walker stood at the edge
+    /// for forty seconds, searching again every three).
+    pub(crate) fn finding_afresh(&self) -> bool {
+        self.way.is_none() && self.fruitless.1 < FRUITLESS_SEARCHES
+    }
+
+    /// Notes that a search for a way to `target` found only one that ends too far short of it.
+    pub(super) fn searched_in_vain(&mut self, target: &str) {
+        self.fruitless = if self.fruitless.0 == target { (self.fruitless.0.clone(), self.fruitless.1 + 1) } else { (target.to_string(), 1) };
+    }
+
+    /// Notes that a search for a way to `target` found one worth walking.
+    pub(super) fn searched_with_luck(&mut self, target: &str) {
+        if self.fruitless.0 == target {
+            self.fruitless.1 = 0;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,6 +306,25 @@ mod tests {
         assert!(!passes(&way, from, [0.0, 0.0, 6.0], 8.0), "behind the walker: no turning back for it");
         assert!(!passes(&way, from, [22.0, 7.0, 0.0], 8.0), "on another storey");
         assert!(!passes(&[], from, [11.0, 0.0, 0.0], 8.0));
+    }
+
+    #[test]
+    fn a_search_that_finds_nothing_worth_walking_is_made_afresh_only_a_few_times() {
+        let mut chart = Chart::default();
+        assert!(chart.finding_afresh(), "no way and nothing searched yet: a way dropped, to be found again");
+        for _ in 0..FRUITLESS_SEARCHES - 1 {
+            chart.searched_in_vain("explore [1, 2, 0]");
+            assert!(chart.finding_afresh());
+        }
+        chart.searched_in_vain("explore [1, 2, 0]");
+        assert!(!chart.finding_afresh(), "the last search came to nothing too: the target is out of reach");
+        chart.searched_with_luck("another target");
+        assert!(!chart.finding_afresh(), "a way found to another target says nothing of this one");
+        chart.searched_in_vain("another target");
+        assert!(chart.finding_afresh(), "a target of its own starts its own count");
+        chart.searched_with_luck("another target");
+        chart.searched_in_vain("explore [1, 2, 0]");
+        assert!(chart.finding_afresh(), "and a way found worth walking starts the count again");
     }
 
     #[test]
@@ -299,6 +360,15 @@ mod tests {
         let spots: Vec<Pos> = around([10.0, 2.0, 10.0]).collect();
         assert!(spots.contains(&[10.0, 2.0, 10.0]) && spots.contains(&[15.0, 2.0, 10.0]) && spots.contains(&[10.0, 2.0, 5.0]));
         assert!(!spots.contains(&[14.0, 2.0, 14.0]), "a disc, not a square");
+    }
+
+    #[test]
+    fn a_place_that_harms_is_kept_clear_of_far_and_wide() {
+        let spots: Vec<Pos> = wide([10.0, 2.0, 10.0]).collect();
+        assert!(spots.contains(&[10.0, 2.0, 10.0]) && spots.contains(&[24.0, 2.0, 10.0]) && spots.contains(&[10.0, 2.0, -4.0]));
+        assert!(!spots.contains(&[22.0, 2.0, 22.0]), "a disc, not a square");
+        // Two metres apart, each keeping off a metre and a half round it: no gap a walk could go through.
+        assert!(spots.iter().all(|s| (s[0] - 10.0).rem_euclid(2.0) == 0.0 && (s[2] - 10.0).rem_euclid(2.0) == 0.0));
     }
 
     #[test]

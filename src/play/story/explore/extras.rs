@@ -103,7 +103,11 @@ fn shrines(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -
         player.story.explore.shrines = Some((level.to_string(), found));
     }
     let Some((_, all)) = player.story.explore.shrines.clone() else { return Ok(None) };
+    // (A waypoint the map lists is one the party has found: nobody walks to it to find it again.)
+    let found: Vec<String> =
+        all.iter().filter(|(id, _)| crate::play::story::shrines::name_of(id).is_some_and(|shrine| player.story.waypoints.places.contains_key(shrine))).map(|(id, _)| id.clone()).collect();
     let stood = player.story.explore.stood_by.entry(level.to_string()).or_default();
+    stood.extend(found);
     for (id, at) in &all {
         if flat_distance(*at, from) <= BY_THE_SHRINE && (at[1] - from[1]).abs() <= SEEN_HEIGHT {
             stood.insert(id.clone());

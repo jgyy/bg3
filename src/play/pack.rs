@@ -25,11 +25,11 @@ use super::combat::tactics::POTIONS;
 use super::story::upkeep::REVIVIFY_SCROLL;
 use super::story::{self, gear};
 use super::{Player, Step};
-use crate::bridge::osi::same;
+use crate::bridge::osi::{guid, same};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
 use crate::map::stats::{self, Stats};
-use crate::{log_info, log_warning};
+use crate::{log_debug, log_info, log_warning};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.pack");
@@ -56,6 +56,38 @@ const NEVER_SELL: [&str; 19] =
 /// Nor what a story, a companion or a forge is still to ask for, though its name passes for loot: Karlach's iron and
 /// soul coins, the forge's metals and moulds, the hammer against the elder brain, the netherstones and the like.
 const WANTED_LATER: [&str; 11] = ["Infernal", "SoulCoin", "StargazerCoin", "Adamantine", "Mithral", "Forge_Mold", "Orphic", "PetCollar", "MerregonMask", "Netherstone", "Crown_Karsus"];
+/// What is dead weight by its name, whatever it weighs: decoration of the camps and cellars, a candle, a rotten meal, a jug
+/// or an empty bottle, the tongs, a broken lute, bones and skulls, the ship's lab notes (as for any vendor's junk: a
+/// guide's "sell books, rope, cutlery and vases").
+const TRASH: [&str; 15] = [
+    "DEC_",
+    "LTS_",
+    "_Rotten",
+    "Drink_DemiJohn",
+    "Drink_Bottle",
+    "Drink_Canteen",
+    "Drink_Water",
+    "TOOL_GEN_Tong",
+    "TOOL_GEN_Music",
+    "S_TUT_Lab_Book",
+    "Skeleton_Skull",
+    "DryBone",
+    "Cutlery",
+    "Kitchen",
+    "Candle",
+];
+/// What a character may carry, in kilograms, before the game's first weight status, as a share of its capacity (40 kg and
+/// 10 kg for each point of Strength; the guides put the first status at 70% of it and the second at 90%: a barbarian was
+/// laden at 153 kg with Strength 17, whose 70% is 147). Spare things go to the camp's chest from this share on, before the
+/// status comes and the walk turns into a stroll.
+const SOFT_SHARE: f64 = 0.5;
+/// The Strength counted at most: a potion of giant strength lifts it for a day, and what was loaded under it is still
+/// carried when it ends.
+const STRENGTH_COUNTED: i64 = 17;
+/// How often the party's loads are weighed (their things are asked about one by one).
+const WEIGH_EVERY: Duration = Duration::from_secs(30);
+/// How long a member over its soft limit with nothing to send is left be.
+const CROWDED_LEFT: Duration = Duration::from_secs(90);
 /// How many looks in a row a member may stay laden with nothing left to send before it is left so for a while.
 const TRIES: u32 = 4;
 /// How long a member that stays laden whatever is sent is left so.
@@ -76,6 +108,10 @@ pub struct Pack {
     stuck: u32,
     /// since when the laden are left laden (nothing more could be sent)
     left: Option<Instant>,
+    /// when the loads of the party were last weighed
+    weighed: Option<Instant>,
+    /// who was found over their soft limit at that weighing and has not been seen to yet
+    crowd: Vec<String>,
 }
 
 /// One thing in a pack.
@@ -101,6 +137,10 @@ struct Thing {
     supply: i64,
     /// whether it holds things itself (a pouch, a sack)
     bag: bool,
+    /// whether the bot opened it and read it (a book, a note, a letter): what it says is in the journal, the page is weight
+    read: bool,
+    /// its rarity in the game's data ("Common" when the data names none): the magic things are Uncommon and over
+    rarity: String,
 }
 
 impl Thing {
@@ -109,27 +149,42 @@ impl Thing {
         self.weight * self.amount.max(1) as f64
     }
 
+    /// Whether the game calls it magical: of a rarity over Common. Such a thing may be worn by somebody, and is not sold
+    /// as a spare plain one is.
+    fn magic(&self) -> bool {
+        !matches!(self.rarity.as_str(), "" | "Common")
+    }
+
+    /// Whether it is what no party needs, by its name (see [`TRASH`]): decoration, a rotten meal, an empty bottle, the
+    /// Mind Flayer ship's lab notes. Never the story's own.
+    fn trash(&self) -> bool {
+        !self.story && TRASH.iter().any(|w| self.item.contains(w))
+    }
+
     /// Whether it is never sent to the camp: worn, the story's, one the walkthrough takes or looks for (the Spear of
     /// Night, a weapon nobody wore, was sent off and the pool waited on it), or one of [`NEVER`].
     fn kept(&self) -> bool {
         self.worn || self.story || story::walkthrough::needed(&self.item) || NEVER.iter().any(|w| self.item.contains(w))
     }
 
-    /// Whether it is sent off as soon as its holder is laden: arms and armour nobody wears, junk, and whatever
-    /// else weighs much and is neither eaten nor drunk.
+    /// Whether it is sent off as soon as its holder is laden: arms and armour nobody wears, junk, trash, what was read, and
+    /// whatever else weighs much and is neither eaten nor drunk.
     fn spare(&self) -> bool {
-        !self.kept() && !self.bag && (self.wearable || self.junk || (self.weight >= HEAVY && !self.used_up && self.supply == 0))
+        !self.kept() && !self.bag && (self.wearable || self.junk || self.read || self.trash() || (self.weight >= HEAVY && !self.used_up && self.supply == 0))
     }
 
-    /// Whether a trader may have it: what is spare (junk, arms and armour nobody wears) and trinkets, never what the
-    /// story, the camp or the party's work needs (see [`NEVER_SELL`]).
+    /// Whether a trader may have it: what is spare and plain (junk, trash, arms and armour nobody wears, trinkets, a book
+    /// read), never what the story, the camp or the party's work needs (see [`NEVER_SELL`]), nor a magic thing: it may suit
+    /// somebody, and the trade window would not take it up either.
     fn sellable(&self) -> bool {
-        !self.kept()
-            && !self.bag
-            && !self.used_up
-            && self.supply == 0
-            && !NEVER_SELL.iter().chain(&WANTED_LATER).any(|w| self.item.contains(w))
-            && (self.junk || self.wearable || self.item.contains("LOOT_"))
+        if self.kept() || self.bag || self.story || self.magic() || self.supply > 0 || WANTED_LATER.iter().any(|w| self.item.contains(w)) {
+            return false;
+        }
+        // (A book read says nothing more: the guides' "sell the books". A note or a letter may be the quest's: it goes to the camp.)
+        if self.trash() || (self.read && self.item.starts_with("BOOK_")) {
+            return true;
+        }
+        !self.used_up && !NEVER_SELL.iter().any(|w| self.item.contains(w)) && (self.junk || self.wearable || self.item.contains("LOOT_"))
     }
 
     /// Whether it may be sent off when its holder is laden still with nothing spare left (potions stay: they are
@@ -183,16 +238,111 @@ fn things(player: &Player, weights: &Stats, holder: &str) -> Result<Vec<Thing>, 
                 used_up: yes(4),
                 supply: arg(5).and_then(Value::as_i64).unwrap_or(0),
                 bag: yes(6),
+                read: player.story.loot.books.read.contains(guid(item)),
+                rarity: arg(8).and_then(Value::as_str).and_then(|stat| weights.field(stat, "Rarity")).unwrap_or("Common").to_string(),
             });
         }
     }
     Ok(out)
 }
 
-/// The things in `holder`'s pack a trader may have (see [`Thing::sellable`]).
-pub(crate) fn for_sale(player: &mut Player, holder: &str) -> Result<Vec<String>, BridgeError> {
+/// The things in `holder`'s pack a trader may have (see [`Thing::sellable`]), and what they are worth together in gold.
+pub(crate) fn for_sale(player: &mut Player, holder: &str) -> Result<(Vec<String>, i64), BridgeError> {
     let weights = weights(player);
-    Ok(things(player, &weights, holder)?.into_iter().filter(Thing::sellable).map(|t| t.item).collect())
+    let sellable: Vec<Thing> = things(player, &weights, holder)?.into_iter().filter(Thing::sellable).collect();
+    let mut worth = 0;
+    for chunk in sellable.chunks(CHUNK) {
+        let asks: Vec<Value> = chunk.iter().map(|t| json!({ "query": "ItemGetGoldValue", "args": [t.item, null] })).collect();
+        let answers = player.bridge.batch(&asks)?;
+        worth += chunk.iter().zip(&answers).map(|(t, a)| a.pointer("/args/1").and_then(Value::as_i64).unwrap_or(0) * t.amount.max(1)).sum::<i64>();
+    }
+    Ok((sellable.into_iter().map(|t| t.item).collect(), worth))
+}
+
+/// A line for each thing the party carries, its holder's name first, for `bg3bot inventory`: what it is, how many, what it
+/// weighs and is worth, and what the bot makes of it (kept, spare to send to the camp, sold to a trader). Each holder's
+/// total comes last.
+pub fn audit(player: &mut Player) -> Result<Vec<String>, BridgeError> {
+    let weights = weights(player);
+    let mut out = Vec::new();
+    for member in story::party(player)? {
+        let carried = things(player, &weights, &member)?;
+        let asks: Vec<Value> = carried.iter().map(|t| json!({ "query": "ItemGetGoldValue", "args": [t.item, null] })).collect();
+        let mut worth: Vec<i64> = Vec::with_capacity(carried.len());
+        for chunk in asks.chunks(CHUNK) {
+            worth.extend(player.bridge.batch(chunk)?.iter().map(|a| a.pointer("/args/1").and_then(Value::as_i64).unwrap_or(0)));
+        }
+        let mut rows: Vec<(f64, String)> = Vec::new();
+        for (thing, gold) in carried.iter().zip(&worth) {
+            let mut flags = Vec::new();
+            for (on, mark) in [
+                (thing.worn, "worn"),
+                (thing.wearable, "wearable"),
+                (thing.story, "story"),
+                (thing.junk, "junk"),
+                (thing.used_up, "used up"),
+                (thing.bag, "bag"),
+                (thing.magic(), "MAGIC"),
+                (thing.read, "read"),
+                (thing.trash(), "TRASH"),
+                (thing.kept(), "KEPT"),
+                (thing.spare(), "SPARE"),
+                (thing.sellable(), "SELL"),
+            ] {
+                if on {
+                    flags.push(mark);
+                }
+            }
+            let name = thing.item.rsplit_once('_').filter(|(_, tail)| tail.len() >= 32).map_or(thing.item.as_str(), |(head, _)| head);
+            rows.push((thing.load(), format!("{name} x{} ({:.1} kg each, {} gold each, {}; {})", thing.amount, thing.weight, gold, thing.rarity, flags.join(" "))));
+        }
+        rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let total: f64 = carried.iter().map(Thing::load).sum();
+        let sellable: i64 = carried.iter().zip(&worth).filter(|(t, _)| t.sellable()).map(|(t, g)| g * t.amount.max(1)).sum();
+        out.push(format!("== {member}: {} things, {total:.1} kg; what a trader may have is worth about {sellable} gold", carried.len()));
+        out.extend(rows.into_iter().map(|(load, row)| format!("{load:7.1} kg  {row}")));
+    }
+    Ok(out)
+}
+
+/// What `holder` carries in all, in kilograms: the weight of each thing in its pack and the size of each stack.
+fn carried(player: &Player, weights: &Stats, holder: &str) -> Result<f64, BridgeError> {
+    let mut total = 0.0;
+    for chunk in player.bridge.inventory(holder)?.chunks(CHUNK) {
+        let asks: Vec<Value> = chunk.iter().flat_map(|i| [json!({ "query": "GetStatString", "args": [i, null] }), json!({ "query": "GetStackAmount", "args": [i, null, null] })]).collect();
+        let answers = player.bridge.batch(&asks)?;
+        for pair in answers.chunks(2) {
+            let stat = pair.first().and_then(|a| a.pointer("/args/1")).and_then(Value::as_str);
+            let weight = stat.and_then(|stat| weights.field(stat, "Weight")).and_then(|w| w.parse::<f64>().ok()).unwrap_or(UNKNOWN);
+            total += weight * pair.get(1).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64).unwrap_or(1).max(1) as f64;
+        }
+    }
+    Ok(total)
+}
+
+/// How much `who` may carry before spare things are sent to the camp: [`SOFT_SHARE`] of its capacity.
+fn soft_limit(player: &Player, who: &str) -> Result<f64, BridgeError> {
+    let strength = player.bridge.query("GetAbility", &[json!(who), json!("Strength"), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)).unwrap_or(10);
+    Ok(SOFT_SHARE * (40.0 + 10.0 * strength.clamp(6, STRENGTH_COUNTED) as f64))
+}
+
+/// Who of `members` carries more than [`soft_limit`] (not yet laden, as the game counts it): weighed afresh once in
+/// [`WEIGH_EVERY`]; the same ones in between, until they are seen to.
+fn crowded(player: &mut Player, weights: &Stats, members: &[String]) -> Result<Vec<String>, BridgeError> {
+    if player.pack.weighed.is_some_and(|t| t.elapsed() < WEIGH_EVERY) {
+        return Ok(player.pack.crowd.clone());
+    }
+    player.pack.weighed = Some(Instant::now());
+    let mut out = Vec::new();
+    for member in members {
+        let (load, limit) = (carried(player, weights, member)?, soft_limit(player, member)?);
+        if load > limit {
+            log_debug!(LOG, "{member} carries {load:.0} kg, over the {limit:.0} kg it is to keep under");
+            out.push(member.clone());
+        }
+    }
+    player.pack.crowd.clone_from(&out);
+    Ok(out)
 }
 
 /// Who of `members` is laden, asked of the game in one go.
@@ -313,53 +463,74 @@ pub fn tidy(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         player.pack.looked = Some(Instant::now() - LOOK_EVERY + Duration::from_secs(3));
         return Ok(Some(Step::Acted("saw to an elixir".into())));
     }
-    let heavy = laden(player, &members)?;
-    if heavy.is_empty() {
+    let weights = weights(player);
+    let laden_now = laden(player, &members)?;
+    // (Before the game's weight status: spare things go once a pack passes half what it may carry.)
+    let crowd: Vec<String> = crowded(player, &weights, &members)?.into_iter().filter(|m| !laden_now.contains(m)).collect();
+    if laden_now.is_empty() && crowd.is_empty() {
         player.pack.stuck = 0;
         player.pack.left = None;
         return Ok(None);
     }
-    if player.pack.left.is_some_and(|t| t.elapsed() < LEFT_LADEN) {
+    if crowd.is_empty() && player.pack.left.is_some_and(|t| t.elapsed() < LEFT_LADEN) {
         return Ok(None);
     }
-    let weights = weights(player);
+    // What each of them sends: all that is spare where it is laden; before that what a trader would not give much for, and
+    // not the plain arms and armour that wait to be sold.
+    let mut plans: Vec<(String, f64, Vec<Thing>)> = Vec::new();
+    for member in laden_now.iter().chain(&crowd) {
+        let laden = laden_now.contains(member);
+        let carried = things(player, &weights, member)?;
+        let total: f64 = carried.iter().map(Thing::load).sum();
+        let mut spare: Vec<Thing> = carried.iter().filter(|t| t.spare() && (laden || !(t.sellable() && !t.trash() && !t.read))).cloned().collect();
+        if spare.is_empty() && laden {
+            // Nothing spare, and laden still: the heaviest of what is left, one thing a look.
+            let mut rest: Vec<&Thing> = carried.iter().filter(|t| t.ballast()).collect();
+            rest.sort_by(|a, b| b.load().total_cmp(&a.load()));
+            spare = rest.into_iter().take(1).cloned().collect();
+        }
+        if spare.is_empty() {
+            if laden {
+                log_warning!(LOG, "{member} is laden ({total:.0} kg in {} things) and carries nothing that can be sent to the camp", carried.len());
+            }
+            continue;
+        }
+        plans.push((member.clone(), total, spare));
+    }
+    if plans.is_empty() {
+        // (Over the soft limit with nothing to spare: not weighed again for a while.)
+        if !crowd.is_empty() {
+            player.pack.crowd.clear();
+            player.pack.weighed = Some(Instant::now() + CROWDED_LEFT);
+        }
+        if !laden_now.is_empty() {
+            player.pack.stuck += 1;
+            if player.pack.stuck >= TRIES {
+                log_warning!(LOG, "{laden_now:?} stay laden whatever is sent off: left so for a while");
+                player.pack.left = Some(Instant::now());
+                player.pack.stuck = 0;
+            }
+        }
+        return Ok(None);
+    }
     if !gear::shown(player)? {
         // (Sent off in the party's panel, as a player sends it: once that is up.)
         player.pack.looked = None;
         return Ok(Some(Step::Acted("opening the party's panel".into())));
     }
     let mut sent = 0;
-    for member in &heavy {
-        let carried = things(player, &weights, member)?;
-        let total: f64 = carried.iter().map(Thing::load).sum();
-        let mut spare: Vec<&Thing> = carried.iter().filter(|t| t.spare()).collect();
-        if spare.is_empty() {
-            // Nothing spare, and laden still: the heaviest of what is left, one thing a look.
-            let mut rest: Vec<&Thing> = carried.iter().filter(|t| t.ballast()).collect();
-            rest.sort_by(|a, b| b.load().total_cmp(&a.load()));
-            spare = rest.into_iter().take(1).collect();
-        }
-        if spare.is_empty() {
-            log_warning!(LOG, "{member} is laden ({total:.0} kg in {} things) and carries nothing that can be sent to the camp", carried.len());
-            continue;
-        }
-        let shed: f64 = spare.iter().map(|t| t.load()).sum();
-        log_info!(LOG, "{member} is laden ({total:.0} kg in {} things): {} of them ({shed:.0} kg) go to the camp's chest", carried.len(), spare.len());
-        for thing in spare {
-            send(player, member, thing)?;
+    for (member, total, spare) in plans {
+        let shed: f64 = spare.iter().map(Thing::load).sum();
+        let how = if laden_now.contains(&member) { "laden" } else { "heavy" };
+        log_info!(LOG, "{member} is {how} ({total:.0} kg): {} things ({shed:.0} kg) go to the camp's chest", spare.len());
+        for thing in &spare {
+            send(player, &member, thing)?;
             sent += 1;
         }
     }
-    if sent == 0 {
-        player.pack.stuck += 1;
-        if player.pack.stuck >= TRIES {
-            log_warning!(LOG, "{heavy:?} stay laden whatever is sent off: left so for a while");
-            player.pack.left = Some(Instant::now());
-            player.pack.stuck = 0;
-        }
-        return Ok(None);
-    }
     player.pack.stuck = 0;
+    player.pack.crowd.clear();
+    player.pack.weighed = None;
     // (What the packs hold changed: the counts made of them are made afresh, and the laden are looked at again soon.)
     player.trade.recount();
     player.pack.looked = Some(Instant::now() - LOOK_EVERY + Duration::from_secs(2));
@@ -403,5 +574,25 @@ mod tests {
             assert!(!held.sellable(), "{} is not sold", held.item);
         }
         assert_eq!((hammer.load(), cheese.load()), (4.0, 6.0));
+    }
+
+    #[test]
+    fn what_was_read_and_what_is_decoration_is_dead_weight_and_what_is_magic_is_not_sold() {
+        let unread = thing("BOOK_GEN_History_WondersofPhandalin_6e1c17ff-3399-4193-bf2f-a7c1ec524dd5", 0.5);
+        let read = Thing { read: true, ..unread.clone() };
+        let letter = Thing { read: true, ..thing("S_FOR_Courier_Letter1_6e1c17ff-3399-4193-bf2f-a7c1ec524dd5", 0.1) };
+        let towels = thing("DEC_GEN_Towels_Stacked_A_converted_6e1c17ff-3399-4193-bf2f-a7c1ec524dd5", 0.2);
+        let rotten = Thing { used_up: true, ..thing("CONS_FOOD_Vegetable_Tomato_A_Rotten_6e1c17ff-3399-4193-bf2f-a7c1ec524dd5", 0.1) };
+        let note = Thing { story: true, ..thing("DEC_Story_Note_6e1c17ff-3399-4193-bf2f-a7c1ec524dd5", 0.1) };
+        let warhammer = Thing { wearable: true, rarity: "Uncommon".into(), ..thing("GOB_GoblinKing_Warhammer_6e1c17ff-3399-4193-bf2f-a7c1ec524dd5", 2.7) };
+        let spare_sword = Thing { wearable: true, rarity: "Common".into(), ..thing("WPN_HUM_Greatsword_A_0_6e1c17ff-3399-4193-bf2f-a7c1ec524dd5", 2.7) };
+        assert!(!unread.spare() && !unread.sellable(), "a book unread is read first");
+        assert!(read.spare() && read.sellable(), "a book read goes to a trader");
+        assert!(letter.spare() && !letter.sellable(), "a letter read may be the quest's: to the camp, not to a trader");
+        assert!(towels.spare() && towels.sellable(), "decoration is dead weight whatever it weighs");
+        assert!(rotten.spare() && rotten.sellable(), "a rotten meal is none to eat or keep");
+        assert!(!note.spare() && !note.sellable(), "the story's own is never trash");
+        assert!(warhammer.magic() && warhammer.spare() && !warhammer.sellable(), "a magic thing nobody wears is sent off but never sold");
+        assert!(!spare_sword.magic() && spare_sword.sellable(), "a plain one is sold");
     }
 }

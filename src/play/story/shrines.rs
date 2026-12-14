@@ -4,7 +4,7 @@
 
 use serde_json::{json, Value};
 
-use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
@@ -63,8 +63,20 @@ pub struct Shrines {
     found: Option<(String, Vec<(&'static str, Pos)>)>,
 }
 
-/// Notes the waypoint the host stands by, if any, as one the map can take the party back to.
-pub(crate) fn learn(player: &mut Player, host: &str) -> Result<(), BridgeError> {
+impl Shrines {
+    /// Where the shrine of the waypoint the map calls `name` stands in `level`, as far as the level's shrines were asked.
+    pub(crate) fn place(&self, level: &str, name: &str) -> Option<Pos> {
+        self.found.as_ref().filter(|(of, _)| of == level).and_then(|(_, here)| here.iter().find(|(shrine, _)| *shrine == name).map(|(_, at)| *at))
+    }
+}
+
+/// The map's name of the waypoint whose shrine is `item`, where it is one of the game's.
+pub(crate) fn name_of(item: &str) -> Option<&'static str> {
+    SHRINES.iter().find(|(shrine, _)| same(shrine, item)).map(|(_, name)| *name)
+}
+
+/// Asks where the shrines of the level the party is in stand, once for each level.
+pub(crate) fn ask(player: &mut Player) -> Result<(), BridgeError> {
     let Some(level) = player.state.level.clone() else { return Ok(()) };
     if player.story.shrines.found.as_ref().is_none_or(|(of, _)| *of != level) {
         let asks: Vec<Value> =
@@ -79,6 +91,12 @@ pub(crate) fn learn(player: &mut Player, host: &str) -> Result<(), BridgeError> 
             .collect();
         player.story.shrines.found = Some((level, here));
     }
+    Ok(())
+}
+
+/// Notes the waypoint the host stands by, if any, as one the map can take the party back to.
+pub(crate) fn learn(player: &mut Player, host: &str) -> Result<(), BridgeError> {
+    ask(player)?;
     let Some(at) = player.bridge.position(host)? else { return Ok(()) };
     let Some((_, here)) = &player.story.shrines.found else { return Ok(()) };
     for (name, place) in here {

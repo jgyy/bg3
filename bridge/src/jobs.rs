@@ -49,6 +49,33 @@ impl Queue {
         n
     }
 
+    /// Runs every job waiting now and, when some did run, stays for those that follow: each job that comes in within
+    /// `linger_us` microseconds of the last one run is run as well, for `most_us` microseconds in all; answers how many
+    /// ran. A thread that passes by once a frame answers one question a frame otherwise, and whoever asks, asks the next
+    /// as soon as it has the answer: a bot's step of a few hundred questions took ten seconds and more that way, a frame
+    /// each (67 ms a question at the game's own pace). Nothing is waited for where nothing was waiting.
+    pub fn run_lingering(&self, linger_us: u64, most_us: u64) -> usize {
+        let mut ran = self.run_all();
+        let began = crate::speed::real_us();
+        if ran == 0 || began == 0 {
+            return ran;
+        }
+        let mut last = began;
+        loop {
+            let waiting = self.jobs.lock().map(|q| !q.is_empty()).unwrap_or(false);
+            if waiting {
+                ran += self.run_all();
+                last = crate::speed::real_us();
+            } else {
+                std::hint::spin_loop();
+            }
+            let now = crate::speed::real_us();
+            if now.saturating_sub(last) >= linger_us || now.saturating_sub(began) >= most_us {
+                return ran;
+            }
+        }
+    }
+
     /// How many times the thread has run the queue.
     pub fn runs(&self) -> u64 {
         self.runs.load(Ordering::Relaxed)
@@ -95,6 +122,28 @@ mod tests {
         assert_eq!(Q.ask(Duration::from_secs(2), || 6 * 7), Some(42));
         runner.join().unwrap();
         assert!(Q.runs() > 0);
+    }
+
+    #[test]
+    fn a_thread_that_answered_stays_for_the_next_question() {
+        static Q: Queue = Queue::new();
+        static RUNS: AtomicU64 = AtomicU64::new(0);
+        // One pass of the thread, as soon as the first question waits: the second, asked on its answer, is answered in the same pass.
+        let runner = std::thread::spawn(|| {
+            while Q.jobs.lock().unwrap().is_empty() {
+                std::thread::yield_now();
+            }
+            RUNS.store(Q.run_lingering(200_000, 2_000_000) as u64, Ordering::Relaxed);
+        });
+        assert_eq!(Q.ask(Duration::from_secs(2), || 1), Some(1));
+        assert_eq!(Q.ask(Duration::from_secs(2), || 2), Some(2));
+        runner.join().unwrap();
+        assert_eq!(RUNS.load(Ordering::Relaxed), 2);
+        // With nothing waiting, nothing is waited for.
+        let idle = Queue::new();
+        let began = std::time::Instant::now();
+        assert_eq!(idle.run_lingering(5_000_000, 5_000_000), 0);
+        assert!(began.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

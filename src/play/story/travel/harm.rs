@@ -3,6 +3,7 @@
 //! and the party leaves by the map (it once stood picking a lock in the beams of the Selûnite outpost's statues until all
 //! four were dead, and saved the game in them).
 
+use crate::bridge::osi::flat_distance;
 use crate::bridge::BridgeError;
 use crate::log_warning;
 use crate::logging::Logger;
@@ -26,6 +27,9 @@ pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str)
     log_warning!(LOG, "the party is harmed out of a fight about [{:.0}, {:.0}, {:.0}]: the place is kept clear of, and left", at[0], at[1], at[2]);
     let strength = player.bridge.level(host)?.unwrap_or(1);
     player.story.hunt.fell_at(at, strength, level);
+    // (No way goes through the place for a while: a way that led past it was walked, and fled from, three times in a quarter of an hour.)
+    player.story.harmed.retain(|(spot, _)| flat_distance(*spot, at) > 6.0);
+    player.story.harmed.push((at, std::time::Instant::now()));
     player.story.explore.skip_current(level);
     player.state.forget_hurts();
     player.travel.walk = None;

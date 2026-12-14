@@ -89,6 +89,25 @@ pub fn window_size() -> (i32, i32) {
     (WIDTH.load(Ordering::Relaxed), HEIGHT.load(Ordering::Relaxed))
 }
 
+/// Whether the game is told it has the focus whatever window is in front.
+pub fn keeps_focus() -> bool {
+    KEEP_FOCUS.load(Ordering::Relaxed)
+}
+
+/// Whether the game really is the application in front: asked of AppKit itself on the main thread, else as it said at
+/// the last look.
+pub fn really_in_front() -> bool {
+    let original = ORIG_IS_ACTIVE.load(Ordering::Acquire);
+    // SAFETY: the original `isActive` takes the application and its selector alone, and AppKit is asked on its own thread.
+    unsafe {
+        if original != 0 && libc::pthread_main_np() != 0 {
+            let app = objc::send(objc::class(c"NSApplication"), c"sharedApplication") as Id;
+            return std::mem::transmute::<usize, IsActive>(original)(app, objc::sel(c"isActive"));
+        }
+    }
+    REAL_FOCUS.load(Ordering::Relaxed)
+}
+
 /// Whether the bot's mouse stands in for the real one: the bot drives it, or the game is not really in front.
 pub fn mouse_is_the_bots() -> bool {
     MOUSE_OVERRIDE.load(Ordering::Relaxed) || !REAL_FOCUS.load(Ordering::Relaxed)
@@ -111,6 +130,7 @@ pub fn install() {
         ORIG_IS_ACTIVE.store(active as usize, Ordering::Release);
         crate::log!("window: event polling {}hooked", if polled.is_null() { "not " } else { "" });
     }
+    super::front::install();
 }
 
 /// Hook: the game polls AppKit for an event: the bot's due events are handed to the view first.

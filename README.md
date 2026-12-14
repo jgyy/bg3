@@ -230,6 +230,11 @@ off the body.
 **Selling.** Below 400 gold the party sells at a trader it passes (or, free to go, one about) what it has no use for:
 the game's junk, spare common arms and armour and trinkets, never tools, light, scrolls, potions, food, books, keys,
 magic or story things, alchemy's ingredients and extracts, or grenades. Each is double-clicked into the offer (the cells tell which item they hold), balanced, bartered.
+The game's `CanTrade` is true of nearly everybody and `ActivateTrade` opens a window with a guard, a goblin or an apprentice
+just the same, so a character with fewer than ten things in its pack is no merchant and is not gone to (a sale was tried on
+three such, a thousand metres of way each, ending in the game's "Donate these items?"), and the window's own `TraderGold` is
+read: a trader with under 40 gold is left at once, and no more is put in the offer than the trader can pay (`PlayerOfferGold`
+against `TraderGold`); the question that comes of a little more than that is answered yes, any other of the kind no.
 
 **Foraging.** The chests, crates and packs a level is furnished with that nobody owns, that stand unlocked with
 something in them, are walked up to and emptied as a fallen enemy is: those near the host's way as it goes, and all
@@ -327,6 +332,20 @@ played again; the game is never saved in that state. The party stays together: t
 before a door or a fast travel that would part them, and walks back for whoever does not come; where no walk leads
 back to it (it stayed below when a platform left), the party travels by the map to a waypoint of the region, which
 sets everybody down together.
+
+**Puzzles.** The story line's puzzles are in the walkthrough from the game's own story scripts (`Goals/*.txt`: the temple's moon
+disks, the Thorm mausoleum's three buttons in their order, the Gauntlet's rings, trials, disc and altars, the tombstone shop's
+painting, button and word of passage "Sicarius", the death knight's "victim's hand", the amulet at the temple's doors, the colony's
+lift ...), and a web research of 2026-12-14 (bg3.wiki, Fextralife and others, per act) found nothing on the main path that is
+not there. What the research and the scripts add that the line does not do: the Sharran fort in the Underdark (`Act1_UND_SharFort.txt`)
+shoots a beam from the eyes of two statues at whoever comes near; the beams stop for good when the gem `S_UND_Gem` (up inside the fort)
+is destroyed, or by a lever `S_UND_SharFort_Lever_Trap` that is off the stage, or while it is under the Sussur tree's anti-magic, and an eye
+hit goes blind for eleven seconds. The party took the beams, fled from them by the map ([`travel::harm`]) and came back to them again and
+again; a place that harmed it out of a fight is now kept off every way of an exploring or hunting party, or of a side matter, for
+three quarters of an hour (a wide disc of spots, `harmed`: a story objective that goes to one place is let pass it if there is no other
+way), and what lies only beyond it is left for the time being. Other optional ones the research lists and the line does not do: the
+Zhentarim hideout's password ("Little serpent, long shadow"), the Arcane Tower's generator (a Sussur bloom), the Dank Crypt's hidden buttons,
+the Underground Passage's three rune statues, the Brain Mapping puzzle of the colony.
 
 **Doors and ladders.** No walk is ever ordered through a closed door (the engine would set the walker down behind
 it); a door on the way (a walk's or a jump's) is opened first, one a fire or a blow has jammed is struck down, and a
@@ -478,6 +497,18 @@ Sleep button and a closed lid do not suspend the machine) and the desktop's own 
 dimming, no screen-off, no screen lock; `gnome-session-inhibit` on GNOME). The locks are released the moment the bot
 ends, whichever way it ends (stopped, crashed or killed), and the desktop's usual power saving applies again. Locking
 the screen by hand still works, and the bot plays on behind the lock screen.
+
+On macOS the launchd agent never runs the bot where it was built: a program that stands in the Documents folder makes the
+system ask the user, at every start of a rebuilt one, whether it may read that folder, and the bot and the game wait on the
+answer. So `run --detach`, `service start` and `service restart` keep a copy of the program and of the bridge library in
+`bin/` of the state folder (made again where the bytes differ, put in place by a rename) and the agent's definition names
+that copy: a rebuild and `service restart` need no answer from anybody. The game's own folder is in Documents
+(`~/Documents/Larian Studios/Baldur's Gate 3`: the graphics settings the bot writes, the saves it copies aside), and the system asks,
+for a program it does not know, whether it may read that folder: a program signed only by the linker is known by the hash of its
+code, so each rebuild asked again. So the copy is signed (`host/mac/signing.rs`) with a certificate made for the bot alone, kept in
+a keychain of its own in the state folder (`signing.keychain-db`, made on first use with the system's `openssl` and `security`; the
+user's keychains are left alone): the program is then known by that certificate, whatever its code, and the question is answered
+once, ever (the first run after the signing was added asks once more). Where signing fails the program runs as it is, and says so.
 
 The game runs in a systemd scope of its own (`bg3bot-game-*.scope`), not in the service: stopping or restarting the
 bot never takes the game with it, and a bot started again attaches to the game that is running.

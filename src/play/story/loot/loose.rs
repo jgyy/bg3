@@ -35,7 +35,7 @@ const CHUNK: usize = 200;
 /// How long a step asks the level's names about before it goes on with the rest on a later step.
 const SWEEP_SLICE: Duration = Duration::from_millis(1500);
 /// What names of things say they are kept whatever they are worth.
-const KEPT: [&str; 6] = ["Key", "BOOK_", "Scroll", "SCR_", "Gold", "Rune"];
+const KEPT: [&str; 7] = ["Key", "BOOK_", "Scroll", "SCR_", "Gold", "Rune", "TadpolePowerJar"];
 /// What names of things say they are no thing to carry off: furniture, ornaments, a puzzle's pieces, barrels and
 /// crates.
 const SCENERY: [&str; 6] = ["FUR_", "DEC_", "PUZ_", "CONT_", "Barrel", "Crate"];

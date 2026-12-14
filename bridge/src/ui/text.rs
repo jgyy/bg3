@@ -40,7 +40,7 @@ pub fn mov_rax_rsi_disp8(code: &[u8]) -> Option<usize> {
 /// `x` registers, the offset counted in eights) or a 32-bit one (`w`, in fours).
 pub fn ldr_offset(code: &[u8], wide: bool, from: u32, to: u32) -> Option<usize> {
     let (load, scale) = if wide { (0xf940_0000u32, 8) } else { (0xb940_0000u32, 4) };
-    let words = code.chunks_exact(4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]));
+    let words = code.as_chunks::<4>().0.iter().map(|w| u32::from_le_bytes(*w));
     words.into_iter().find(|w| w & 0xffc0_03ff == load | from << 5 | to).map(|w| ((w >> 10) & 0xfff) as usize * scale)
 }
 

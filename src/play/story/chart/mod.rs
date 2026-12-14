@@ -36,6 +36,7 @@ use crate::map::falls;
 use crate::map::grid::{place_of, Grid};
 use crate::map::route::{route_for, Avoid, Leg, Link, Route, FALL, LEAP};
 use crate::map::LevelMap;
+use crate::play::story::walkthrough::Goal;
 use crate::play::Player;
 use crate::{log_debug, log_info, log_warning};
 pub(crate) use doors::{barred, closed_door, doors_along, opening};
@@ -183,6 +184,9 @@ pub struct Chart {
     fixtures: Fixtures,
     /// the way being followed
     way: Option<Way>,
+    /// the target a way was searched for afresh in vain, and how many times in a row: each search found only a way that
+    /// ends too far short of it (see [`Chart::finding_afresh`])
+    fruitless: (String, u32),
     /// the climbs and gaps without an item that the party was ordered over again and again and got nowhere by, by the place
     /// they lead to (to a metre), and when: no way leads over them for hours (kept across runs)
     pub(crate) tired: BTreeMap<String, Instant>,
@@ -261,12 +265,6 @@ impl Chart {
     pub(crate) fn left(&self, target: &str, from: Pos) -> Option<f64> {
         let way = self.way.as_ref().filter(|w| w.target == target)?;
         Some(measure::left_of(from, &way.legs) + way.short)
-    }
-
-    /// Whether the way just followed was dropped to be found afresh (a door that stays shut, a lock not picked, a jump not
-    /// to be made): no hop on it then is no sign that nothing leads to its end.
-    pub(crate) fn finding_afresh(&self) -> bool {
-        self.way.is_none()
     }
 
     /// How far short of its target the way being followed ends, if one is.
@@ -540,6 +538,11 @@ fn kept_off(player: &Player, grid: &Grid) -> Vec<Pos> {
     off.extend(chart.fixtures.traps.iter().copied().chain(player.story.loot.traps.spots()));
     off.extend(player.travel.walls.iter().flat_map(|stretch| barrier::along(*stretch)));
     off.extend(player.story.turned.iter().filter(|(_, at)| at.elapsed() < measure::TURNED_AGE).flat_map(|(spot, _)| measure::around(*spot)));
+    // (Not for an objective of the story's line that goes to one place: its way leads through the harm, if there is no other.)
+    let line = player.story.current().is_some_and(|o| !o.optional && !matches!(o.goal, Goal::Explore | Goal::Hunt));
+    if !line {
+        off.extend(player.story.harmed.iter().filter(|(_, at)| at.elapsed() < measure::HARMED_AGE).flat_map(|(spot, _)| measure::wide(*spot)));
+    }
     off
 }
 
@@ -740,8 +743,10 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
         };
         let Some(found) = found else { return Ok(None) };
         if measure::too_far_short(name, target, found.short) {
+            player.travel.chart.searched_in_vain(target);
             return Ok(Some(false));
         }
+        player.travel.chart.searched_with_luck(target);
         let length: f64 = std::iter::once(from).chain(found.legs.iter().map(end)).collect::<Vec<Pos>>().windows(2).map(|w| flat_distance(w[0], w[1])).sum();
         log_info!(LOG, "{name}: a way of {length:.0} m on the map, ending {:.0} m from {target}", found.short);
         log_debug!(LOG, "{name}: that way ends at {:?}; its first legs: {:?}", found.legs.last().map(end), found.legs.iter().take(4).collect::<Vec<_>>());

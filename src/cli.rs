@@ -52,6 +52,12 @@ pub enum Command {
     },
     /// What the running game shows: the bridge, the level, the party, the quests
     Status,
+    /// What each party member carries, with weights, values and what the bot would do with each thing
+    Inventory {
+        /// the game's folder (default: $BG3_GAME_DIR, else Steam's library): the weights come from its data
+        #[arg(long)]
+        game_dir: Option<PathBuf>,
+    },
     /// Print the game's UI tree
     Ui {
         /// the raw JSON
@@ -370,6 +376,7 @@ pub fn main(args: Vec<String>) -> i32 {
             }
         },
         Command::Status => status(&bridge),
+        Command::Inventory { game_dir } => inventory(&bridge, game_dir),
         Command::Ui { json } => match bridge.ui() {
             Ok(views) => {
                 if json {
@@ -483,6 +490,25 @@ fn stop(state_dir: &Path) -> i32 {
     } else {
         eprintln!("the game is still running");
         1
+    }
+}
+
+/// `bg3bot inventory`.
+fn inventory(bridge: &Bridge, game_dir: Option<PathBuf>) -> i32 {
+    let mut player = crate::play::Player::new(bridge.clone(), None);
+    player.travel.chart.maps.game_dir = Some(game_dir.unwrap_or_else(launch::default_game_dir));
+    if let Err(e) = player.read_events() {
+        eprintln!("events: {e}");
+    }
+    match crate::play::pack::audit(&mut player) {
+        Ok(lines) => {
+            lines.iter().for_each(|l| println!("{l}"));
+            0
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
     }
 }
 

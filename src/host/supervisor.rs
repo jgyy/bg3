@@ -47,6 +47,8 @@ pub const HIGH_FPS: f64 = 60.0;
 const SAVE_TIME: Duration = Duration::from_secs(8);
 /// How long a step may take before the log tells what it asked of the game.
 const SLOW_STEP: Duration = Duration::from_millis(400);
+/// How often the log sums up how the steps went (how many, how long, how much each asked).
+const CADENCE_EVERY: Duration = Duration::from_secs(60);
 /// The most of the game's time a frame may cover, in seconds: with more, the game's client falls behind the walk of
 /// the character under control, and puts it back where it was a moment before once it arrives (a small teleport,
 /// measured: none at 53 milliseconds a frame, some at 77 and more). The game runs no faster than its frames allow.
@@ -108,6 +110,55 @@ pub struct Supervisor {
     regrade: bool,
     /// the process whose bridge last answered
     answered: Option<i64>,
+    /// how the steps of the minute went
+    cadence: Cadence,
+}
+
+/// How the steps of a stretch of play went: the log's minute-by-minute answer to "is the bot keeping up with the game?".
+#[derive(Debug, Default)]
+struct Cadence {
+    /// when the stretch began (None before the first step)
+    since: Option<Instant>,
+    /// the length of each step, in milliseconds
+    steps: Vec<u64>,
+    /// the questions asked of the game in all
+    questions: u64,
+    /// the requests the story's thread answered (calls, queries, batches), and the time they took in all
+    story_requests: (u64, Duration),
+}
+
+impl Cadence {
+    /// Notes a step that took `took` and asked `questions`; the sum-up when the stretch is over (the next begins).
+    fn note(&mut self, took: Duration, questions: u32, story: (u32, Duration)) -> Option<String> {
+        let since = *self.since.get_or_insert_with(Instant::now);
+        self.steps.push(took.as_millis() as u64);
+        self.questions += u64::from(questions);
+        self.story_requests = (self.story_requests.0 + u64::from(story.0), self.story_requests.1 + story.1);
+        if since.elapsed() < CADENCE_EVERY {
+            return None;
+        }
+        let wall = since.elapsed().as_millis().max(1) as u64;
+        let mut sorted = std::mem::take(&mut self.steps);
+        sorted.sort_unstable();
+        let (n, busy) = (sorted.len().max(1) as u64, sorted.iter().sum::<u64>());
+        let nth = |per_cent: usize| sorted.get((sorted.len() * per_cent / 100).min(sorted.len().saturating_sub(1))).copied().unwrap_or(0);
+        let line = format!(
+            "{} steps in {} s: mean {} ms, median {} ms, 95th {} ms, longest {} ms; {} questions ({:.1} a step), {} requests to the story ({:.1} ms each); {}% of the time in steps, the rest in the pause",
+            sorted.len(),
+            wall / 1000,
+            busy / n,
+            nth(50),
+            nth(95),
+            sorted.last().copied().unwrap_or(0),
+            self.questions,
+            self.questions as f64 / n as f64,
+            self.story_requests.0,
+            self.story_requests.1.as_secs_f64() * 1000.0 / self.story_requests.0.max(1) as f64,
+            busy * 100 / wall
+        );
+        *self = Cadence::default();
+        Some(line)
+    }
 }
 
 /// The file holding the graphics ladder's step.
@@ -237,6 +288,7 @@ impl Supervisor {
             fps_now: None,
             regrade: false,
             answered: None,
+            cadence: Cadence::default(),
         }
     }
 
@@ -471,17 +523,25 @@ impl Supervisor {
             if let Some(back) = take_load(&self.opts.launcher.state_dir) {
                 self.player.load_back(back);
             }
-            let (began, _) = (Instant::now(), self.player.bridge.take_tally());
+            let (began, _, _) = (Instant::now(), self.player.bridge.take_tally(), self.player.bridge.take_spent());
             let step = self.player.step();
             if std::mem::take(&mut self.player.restart_game) && !self.opts.no_launch {
                 launch::stop_game(Duration::from_secs(20));
                 self.frames = None;
             }
             let took = began.elapsed();
+            let tally = self.player.bridge.take_tally();
+            let questions = tally.iter().map(|(_, n)| n).sum::<u32>();
+            let spent = self.player.bridge.take_spent();
+            // (The story's thread answers the calls and queries, one request or a batch of them at a time.)
+            let story = spent.iter().filter(|(what, ..)| what.starts_with("POST /osi")).fold((0, Duration::ZERO), |(n, time), (_, more, took)| (n + more, time + *took));
             if took >= SLOW_STEP {
-                let tally = self.player.bridge.take_tally();
                 let asked: Vec<String> = tally.iter().take(24).map(|(what, n)| format!("{what} x{n}")).collect();
-                log_debug!(LOG, "a step of {} ms: {} questions ({})", took.as_millis(), tally.iter().map(|(_, n)| n).sum::<u32>(), asked.join(", "));
+                let spent: Vec<String> = spent.iter().map(|(what, n, time)| format!("{what} x{n} {} ms", time.as_millis())).collect();
+                log_debug!(LOG, "a step of {} ms: {} questions ({}); in the requests: {}", took.as_millis(), questions, asked.join(", "), spent.join(", "));
+            }
+            if let Some(sum_up) = self.cadence.note(took, questions, story) {
+                log_info!(LOG, "cadence: {sum_up}");
             }
             self.set_speed();
             if self.opts.new_game && !self.player.new_game {
@@ -521,6 +581,18 @@ mod tests {
         assert_eq!(speed_for(0.5, Some(60.0)), 0.5, "slower than normal where asked for");
         assert_eq!((steadied(Some(3.5), 3.75), steadied(Some(3.5), 4.0)), (3.5, 4.0), "up only with room to spare");
         assert_eq!((steadied(Some(3.5), 3.25), steadied(Some(1.0), 3.0), steadied(None, 2.0)), (3.25, 3.0, 2.0), "down at once");
+    }
+
+    #[test]
+    fn the_cadence_sums_up_a_minute_of_steps() {
+        let mut cadence = Cadence::default();
+        assert_eq!(cadence.note(Duration::from_millis(100), 4, (2, Duration::from_millis(30))), None, "a minute has not gone by");
+        // (The minute is over: the stretch began a minute and a second ago.)
+        cadence.since = Some(Instant::now() - CADENCE_EVERY - Duration::from_secs(1));
+        let line = cadence.note(Duration::from_millis(300), 6, (2, Duration::from_millis(10))).expect("the minute is over");
+        assert!(line.starts_with("2 steps in 61 s: mean 200 ms, median 300 ms"), "{line}");
+        assert!(line.contains("10 questions (5.0 a step), 4 requests to the story (10.0 ms each)"), "{line}");
+        assert!(cadence.steps.is_empty() && cadence.since.is_none(), "the next stretch begins afresh");
     }
 
     #[test]

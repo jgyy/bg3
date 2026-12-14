@@ -107,11 +107,9 @@ const PAST_UNSEEN: f64 = 45.0;
 /// Where a guide tells what a level holds, how far at most the walk is to a lone patch of bare ground: it is swept in
 /// passing. Rafters, pit floors and ledges walked to one by one, up to 190 m off, was roaming about doing nothing.
 const GROUND_TRIP: f64 = 40.0;
-/// How near the walk to a place of the guide's route is for it to be taken before an earlier one farther off.
-const AT_HAND_ON_ROUTE: f64 = 60.0;
-/// With none at hand, how many of the route's next places the nearest is taken of: strictly the next, the party walked
-/// 370 m for one watch post past others half as far.
-const AHEAD_ON_ROUTE: usize = 6;
+/// How much farther, in metres, the walks to two of the guide's places may differ and still be as near as one another (the
+/// guide's order then says which is first).
+const TIE: f64 = 10.0;
 /// How many places of bare ground are worth a journey what one of a guide's places is.
 const GROUND_PER_PLACE: usize = 4;
 /// The fewest places of a guide a stretch must bring (they stand farther apart than tiles of ground): under one a minute,
@@ -418,10 +416,11 @@ impl Explorer {
     /// The spot of `open` (their walks in `walks`) to go to next: the nearest by the walk of the area toured, else of the
     /// guide's places; but unseen ground much nearer than that is swept on the way, not left to be come back for.
     fn next_of_tour(&self, open: &[Tile], walks: &[Option<f64>], whole: &[Option<f64>]) -> Option<(Tile, f64)> {
-        // (The guide's route first: of its places not yet seen that a walk leads to, the earliest a short walk off, else
-        // the nearest of the next few in its order. What is nearest of all that is left, picked afresh each time, was to
-        // and fro over the same ground.)
-        let mut on_route: Vec<(usize, Tile, f64)> = open
+        // (The guide's places first, the nearest by the walk and not the next of the guide's own order: that order wanders
+        // from one part of a land to another and back, and followed to the letter it walked the party 200 and 300 metres
+        // between places of the same two or three areas, over and over. The area toured is finished before the next is
+        // begun unless a place elsewhere is much nearer; the guide's order only settles between places about as far.)
+        let on_route: Vec<(usize, Tile, f64)> = open
             .iter()
             .zip(whole)
             .filter_map(|(t, walk)| {
@@ -430,9 +429,14 @@ impl Explorer {
                 Some((*at, *t, walk))
             })
             .collect();
-        on_route.sort_by_key(|(at, ..)| *at);
-        let at_hand = on_route.iter().find(|(.., walk)| *walk <= AT_HAND_ON_ROUTE);
-        if let Some(&(_, tile, walk)) = at_hand.or_else(|| on_route.iter().take(AHEAD_ON_ROUTE).min_by(|a, b| a.2.total_cmp(&b.2))) {
+        let nearest_place = |keep: &dyn Fn(&Tile) -> bool| on_route.iter().filter(|(_, t, _)| keep(t)).min_by_key(|(at, _, walk)| ((walk / TIE).floor() as i64, *at)).copied();
+        let here = nearest_place(&|t| self.area.is_some() && self.area_of(t.key) == self.area.as_deref());
+        let any = nearest_place(&|_| true);
+        let pick = match (here, any) {
+            (Some(here), Some(any)) if here.2 - any.2 > ELSEWHERE => Some(any),
+            (here, any) => here.or(any),
+        };
+        if let Some((_, tile, walk)) = pick {
             return Some((tile, walk));
         }
         let swept = |t: &Tile, walk: f64| self.route.is_empty() || guide::guided(t.key) || walk <= GROUND_TRIP;
@@ -931,17 +935,31 @@ mod tests {
     }
 
     #[test]
-    fn the_guide_s_route_is_followed_in_its_order() {
+    fn the_guide_s_places_are_walked_to_nearest_first_and_its_order_settles_ties() {
         let place = |n: i32| Tile { key: [100_001 + n, 100_001, 0], spot: [500.0 + f64::from(n), 0.0, 10.0] };
         let explorer = Explorer { route: (0..8).map(|n| ((100_001 + n, 100_001), n as usize)).collect(), ..Explorer::default() };
         let open: Vec<Tile> = (0..8).rev().map(place).collect();
         // (The walks in the order of `open`: the last of the route first.)
         let walks = |far: [f64; 8]| far.iter().rev().map(|w| Some(*w)).collect::<Vec<_>>();
         let pick = |far: [f64; 8]| explorer.next_of_tour(&open, &walks(far), &walks(far)).map(|(t, _)| t.key[0] - 100_001);
-        assert_eq!(pick([200.0, 90.0, 300.0, 300.0, 300.0, 300.0, 70.0, 65.0]), Some(1), "the nearest of the next six, not the last two though nearer");
-        assert_eq!(pick([200.0, 90.0, 50.0, 300.0, 30.0, 300.0, 70.0, 65.0]), Some(2), "of those at hand the earliest");
+        assert_eq!(pick([200.0, 90.0, 300.0, 300.0, 300.0, 300.0, 70.0, 65.0]), Some(7), "the nearest, whatever its place in the guide's order");
+        assert_eq!(pick([200.0, 90.0, 50.0, 300.0, 30.0, 300.0, 70.0, 65.0]), Some(4));
+        assert_eq!(pick([200.0, 55.0, 52.0, 300.0, 300.0, 300.0, 300.0, 300.0]), Some(1), "about as near: the guide's order");
+        assert_eq!(pick([200.0, 66.0, 52.0, 300.0, 300.0, 300.0, 300.0, 300.0]), Some(2), "a step nearer than that: the nearer");
         let gone = [None, Some(10.0)];
         assert_eq!(explorer.next_of_tour(&[place(0), place(1)], &gone, &gone).map(|(t, _)| t.key), Some(place(1).key), "what no walk leads to is passed over");
+    }
+
+    #[test]
+    fn the_area_toured_is_finished_before_the_next_unless_a_place_elsewhere_is_much_nearer() {
+        let place = |n: i32| Tile { key: [100_001 + n, 100_001, 0], spot: [500.0 + f64::from(n), 0.0, 10.0] };
+        let mut explorer = Explorer { route: (0..2).map(|n| ((100_001 + n, 100_001), n as usize)).collect(), area: Some("village".into()), ..Explorer::default() };
+        explorer.areas = [((100_001, 100_001), "village".to_string()), ((100_002, 100_001), "forest".to_string())].into();
+        let open = [place(0), place(1)];
+        let pick = |village: f64, forest: f64| explorer.next_of_tour(&open, &[Some(village), Some(forest)], &[Some(village), Some(forest)]).map(|(t, _)| t.key[0] - 100_001);
+        assert_eq!(pick(60.0, 20.0), Some(0), "forty metres nearer elsewhere: the area first");
+        assert_eq!(pick(80.0, 20.0), Some(1), "sixty metres nearer elsewhere: the area is left for it");
+        assert_eq!(pick(300.0, 290.0), Some(0), "about as near: the area toured");
     }
 
     #[test]

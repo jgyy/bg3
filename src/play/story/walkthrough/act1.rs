@@ -629,14 +629,6 @@ pub(super) const LINE: &[Objective] = &[
     plain("explore what is left of the wild country", "WLD_Main_A", Goal::Explore, Done::GivenUp("explore what is left of the wild country")),
     // (Every enemy left in it, for its experience.)
     plain("hunt down the last of the wild country", "WLD_Main_A", Goal::Hunt, Done::GivenUp("hunt down the last of the wild country")),
-    // Gale cannot cross the gap on the road to the Mountain Pass: his reach is 3.5 m (Strength 8) against the gap's 4.0 m,
-    // and no way round it exists. Once that road has been given up, he is asked to journey on separately (a companion may:
-    // the one parting answer an objective is allowed to prefer) and is left at the goblin camp; the party then takes the road.
-    Objective {
-        needs: Some(&Done::GivenUp("take the road to the Mountain Pass")),
-        prefer: crate::play::dialog::PARTING,
-        ..plain("part ways with Gale for the road to the Mountain Pass", "WLD_Main_A", Goal::Talk(GALE), Done::Apart(GALE))
-    },
     // GLO_LevelSwap_PostEA.txt: the plains' teleporter to the Mountain Pass (CRE_Main_A). The road passes the bridge
     // where a githyanki patrol questions the party (Lae'zel answers for it): told the truth, the patrol's captain has
     // the party killed; played along with, the patrol flies off.
@@ -658,6 +650,16 @@ pub(super) const LINE: &[Objective] = &[
         needs: Some(&grown!("grow strong enough to leave the wild country", 5)),
         prefer: &["play along"],
         ..plain("take the road to the Mountain Pass", "WLD_Main_A", Goal::Use("S_PLA_TeleporterToCrecheFromPlains_016525f4-0ddd-4cf1-85ab-3feaa6f6292a"), Done::LeftLevel("WLD_Main_A"))
+    },
+    // (After the road, not before it: it waits on the road's being given up, and a line that stops at it never gets to the road
+    // to give it up: the party stood in the wild country going from one given-up side matter to the next for an hour, 2026-12-14.)
+    // Gale cannot cross the gap on the road to the Mountain Pass: his reach is 3.5 m (Strength 8) against the gap's 4.0 m,
+    // and no way round it exists. Once that road has been given up, he is asked to journey on separately (a companion may:
+    // the one parting answer an objective is allowed to prefer) and is left at the goblin camp; the party then takes the road.
+    Objective {
+        needs: Some(&Done::GivenUp("take the road to the Mountain Pass")),
+        prefer: crate::play::dialog::PARTING,
+        ..plain("part ways with Gale for the road to the Mountain Pass", "WLD_Main_A", Goal::Talk(GALE), Done::Apart(GALE))
     },
     // The Mountain Pass. Its trail ends at a cable car down to Rosymorn Monastery, where what the pass has for a
     // party short of experience is (kobolds drunk in the cellar, weak and each worth what a githyanki is; the

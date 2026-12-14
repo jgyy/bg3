@@ -15,7 +15,7 @@
 //!   and calls the built-ins the way the story does.
 //! - `window`: the window and input. On Linux the game reads input through `libSDL2.so` (`linux::sdl`), on macOS
 //!   through its own Cocoa view (`mac::window`); either way the bridge adds the bot's key presses and mouse clicks
-//!   ([`input`]) to the events the game polls, and keeps the game believing it has the focus.
+//!   (`input`) to the events the game polls, and keeps the game believing it has the focus.
 //! - `ui`: the game's menus and windows, drawn with Noesis (linked into the game, its symbols readable through
 //!   `symbols`: the executable's own symbol table, ELF or Mach-O): the bridge reads every view's visual tree and
 //!   clicks, picks, slides and types the way the UI's own controls do.

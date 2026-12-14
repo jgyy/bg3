@@ -7,6 +7,13 @@
 //! starts it at every login. The game runs in a session of its own (see [`super::game`]), so stopping or restarting
 //! the bot leaves the game running.
 //!
+//! **Where the bot runs from.** macOS asks the user, at every start of a program that is new to it, whether it may read
+//! the Documents folder (and Desktop, Downloads ...) when the program stands in one: a rebuilt `target/release/bg3bot` is
+//! new each time, and the question waits on screen, the bot and the game not started, for as long as nobody answers.
+//! So the agent never runs the bot where it was built: a copy of the program and of the bridge library beside it is
+//! kept in `bin/` of the state folder ([`stage`], made again at every install and restart, where the bytes differ), and
+//! the agent's definition names that copy. The state folder is in `~/Library/Application Support`, which asks nothing.
+//!
 //! launchd keeps no journal: what the bot writes besides its own log goes to `service.log` in its state folder
 //! (begun afresh each time the agent is started), and `service logs` follows the bot's own `bot.log`.
 
@@ -14,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use super::signing;
 use crate::host::launch;
 use crate::host::service::{ServiceAction, ServiceError};
 
@@ -100,10 +108,90 @@ pub fn active() -> bool {
     state().is_some_and(|(running, _)| running)
 }
 
+/// Copies `from` to `to` where `to` is not the same bytes: by a file of its own put in place (a program overwritten while it
+/// runs is killed by the system, as its signature no longer fits what is mapped); whether it was copied.
+fn copy_if_changed(from: &Path, to: &Path) -> std::io::Result<bool> {
+    let bytes = std::fs::read(from)?;
+    if std::fs::read(to).ok().as_deref() == Some(bytes.as_slice()) {
+        return Ok(false);
+    }
+    let tmp = to.with_extension("new");
+    std::fs::write(&tmp, &bytes)?;
+    std::fs::set_permissions(&tmp, std::fs::metadata(from)?.permissions())?;
+    std::fs::rename(&tmp, to)?;
+    Ok(true)
+}
+
+/// The copy of this program the agent runs, and of the bridge library beside it, kept in `bin/` of `state_dir` (see the
+/// module's note: no question of the system waits on a program that stands in the Documents folder); made again where
+/// the bytes differ. This program's own place where it already stands there.
+pub fn stage(state_dir: &Path) -> Result<PathBuf, ServiceError> {
+    let exe = std::env::current_exe().map_err(ServiceError::NoExe)?;
+    let bin = state_dir.join("bin");
+    if exe.parent() == Some(bin.as_path()) {
+        return Ok(exe);
+    }
+    let dest = bin.join(exe.file_name().unwrap_or_default());
+    stage_program(&exe, &dest, state_dir).map_err(|e| ServiceError::Write(dest.clone(), e))?;
+    let bridge = launch::default_bridge();
+    if bridge.exists() {
+        let to = bin.join(bridge.file_name().unwrap_or_default());
+        copy_if_changed(&bridge, &to).map_err(|e| ServiceError::Write(to.clone(), e))?;
+    }
+    Ok(dest)
+}
+
+/// Makes the copy of the program at `to` from the one at `from` where it is not a copy of it already (known by a stamp
+/// of the bytes beside it: the copy is signed, and so is no longer the same bytes), signed with the certificate of the
+/// state folder ([`signing`]) before it is put in place; whether it was made. A program that could not be signed is put
+/// in place as it is, with what went wrong told.
+fn stage_program(from: &Path, to: &Path, state_dir: &Path) -> std::io::Result<bool> {
+    use std::hash::{Hash, Hasher};
+    std::fs::create_dir_all(state_dir.join("bin"))?;
+    let bytes = std::fs::read(from)?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    let (stamp, want) = (to.with_extension("stamp"), format!("{:016x}", hasher.finish()));
+    if to.exists() && std::fs::read_to_string(&stamp).ok().as_deref() == Some(want.as_str()) {
+        return Ok(false);
+    }
+    let tmp = to.with_extension("new");
+    std::fs::write(&tmp, &bytes)?;
+    std::fs::set_permissions(&tmp, std::fs::metadata(from)?.permissions())?;
+    if let Err(why) = signing::sign(state_dir, &tmp) {
+        eprintln!("bg3bot: the program is run unsigned ({why}): the system asks again, after a rebuild, whether it may read the Documents folder");
+    }
+    std::fs::rename(&tmp, to)?;
+    std::fs::write(&stamp, want)?;
+    Ok(true)
+}
+
+/// Makes the definition at `path` run the program at `exe` (it ran another where it was written by an earlier bot).
+fn point_at(path: &Path, exe: &Path) -> Result<(), ServiceError> {
+    let Ok(text) = std::fs::read_to_string(path) else { return Ok(()) };
+    let Some(array) = text.find("<key>ProgramArguments</key>") else { return Ok(()) };
+    let Some(open) = text[array..].find("<string>").map(|i| array + i + "<string>".len()) else { return Ok(()) };
+    let Some(close) = text[open..].find("</string>").map(|i| open + i) else { return Ok(()) };
+    let new = xml(&exe.to_string_lossy());
+    if text[open..close] == new {
+        return Ok(());
+    }
+    std::fs::write(path, format!("{}{new}{}", &text[..open], &text[close..])).map_err(|e| ServiceError::Write(path.to_path_buf(), e))
+}
+
+/// Has the program the agent runs be this one's copy in the state folder, made now: for every definition kept.
+fn refresh(state_dir: &Path) -> Result<(), ServiceError> {
+    let exe = stage(state_dir)?;
+    for path in [login_path(), agent_path(state_dir)].iter().filter(|p| p.exists()) {
+        point_at(path, &exe)?;
+    }
+    Ok(())
+}
+
 /// Writes the definition of the agent that runs this program with `args` (the words after `bg3bot`), for the bot
 /// that keeps its state in `state_dir`. A copy kept for every login follows it.
 pub fn install(args: &[String], state_dir: &Path) -> Result<PathBuf, ServiceError> {
-    let exe = std::env::current_exe().map_err(ServiceError::NoExe)?;
+    let exe = stage(state_dir)?;
     let text = agent_text(&exe, args, &state_dir.join("service.log"));
     let write = |path: &Path| -> Result<(), ServiceError> {
         if std::fs::read_to_string(path).ok().as_deref() == Some(text.as_str()) {
@@ -159,6 +247,7 @@ fn output_of(text: &str) -> Option<PathBuf> {
 /// Starts the service, or stops it and starts it again: with the definition as it is installed now for the bot that
 /// keeps its state in `state_dir`.
 pub fn restart(state_dir: &Path) -> Result<(), ServiceError> {
+    refresh(state_dir)?;
     unload()?;
     let path = installed(state_dir).ok_or_else(|| ServiceError::Write(agent_path(state_dir), std::io::ErrorKind::NotFound.into()))?;
     load(&path)
@@ -171,8 +260,9 @@ pub fn stop() -> Result<(), ServiceError> {
 
 /// Does what `bg3bot service <action>` asks, for the bot that keeps its state in `state_dir`.
 pub fn act(action: ServiceAction, state_dir: &Path) -> Result<i32, ServiceError> {
-    // (A definition there is, or the bot with its default options.)
+    // (A definition there is, or the bot with its default options; running the program staged in the state folder, as it is now.)
     let definition = |state_dir: &Path| -> Result<PathBuf, ServiceError> {
+        refresh(state_dir)?;
         match installed(state_dir) {
             Some(path) => Ok(path),
             None => {
@@ -280,7 +370,8 @@ mod tests {
 
     #[test]
     fn the_agent_runs_this_program_with_its_options() {
-        let text = agent_text(Path::new("/opt/bg3/target/release/bg3bot"), &["--verbose".into(), "run".into(), "--game-dir".into(), "/Games & More/Baldurs Gate 3".into()], Path::new("/state/service.log"));
+        let text =
+            agent_text(Path::new("/opt/bg3/target/release/bg3bot"), &["--verbose".into(), "run".into(), "--game-dir".into(), "/Games & More/Baldurs Gate 3".into()], Path::new("/state/service.log"));
         for word in ["/opt/bg3/target/release/bg3bot", "--verbose", "run", "--game-dir", "/Games &amp; More/Baldurs Gate 3"] {
             assert!(text.contains(&format!("        <string>{word}</string>\n")), "{word} in {text}");
         }
@@ -299,6 +390,30 @@ mod tests {
         let printed = "gui/501/bg3bot = {\n\tactive count = 1\n\tpath = /Users/x/bg3bot.plist\n\tstate = running\n\n\tprogram = /opt/bg3bot\n\tpid = 4242\n}\n";
         assert_eq!(parse_state(printed), (true, Some(4242)));
         assert_eq!(parse_state("gui/501/bg3bot = {\n\tstate = not running\n}\n"), (false, None));
+    }
+
+    #[test]
+    fn the_program_run_is_the_one_staged_in_the_state_folder() {
+        let dir = std::env::temp_dir().join(format!("bg3bot-stage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // A copy is made, left alone when the bytes are the same, and made again by a file put in place when they differ.
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        std::fs::write(&from, b"one").unwrap();
+        assert!(copy_if_changed(&from, &to).unwrap());
+        assert!(!copy_if_changed(&from, &to).unwrap());
+        std::fs::write(&from, b"two").unwrap();
+        assert!(copy_if_changed(&from, &to).unwrap());
+        assert_eq!(std::fs::read(&to).unwrap(), b"two");
+        assert!(!dir.join("to.new").exists());
+        // A definition kept by an earlier bot is made to run the copy, its options as they were.
+        let plist = dir.join("bg3bot.plist");
+        std::fs::write(&plist, agent_text(Path::new("/Users/x/Documents/bg3/target/release/bg3bot"), &["--verbose".into(), "run".into()], Path::new("/s/service.log"))).unwrap();
+        point_at(&plist, Path::new("/Users/x/Library/Application Support/bg3bot/bin/bg3bot")).unwrap();
+        let text = std::fs::read_to_string(&plist).unwrap();
+        assert!(text.contains("        <string>/Users/x/Library/Application Support/bg3bot/bin/bg3bot</string>\n        <string>--verbose</string>\n        <string>run</string>"), "{text}");
+        assert!(!text.contains("Documents"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

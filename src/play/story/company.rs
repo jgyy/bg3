@@ -121,6 +121,10 @@ pub(crate) struct Kept {
     pub(crate) team: BTreeSet<&'static str>,
     /// one that left the company, being had back
     pub(crate) departed: Option<&'static str>,
+    /// one seen out of the company at the last look and not yet taken for gone: a scene clears the flag for a moment (the
+    /// githyanki's talk at the pass chokepoint did, and the save loaded for it met the same talk again), so it takes a second
+    /// look, [`crate::play::LASTING_EVERY`] later, to see the same one gone
+    pub(crate) leaving: Option<&'static str>,
     /// one found dead, and how many saves have been loaded to have them back
     pub(crate) lost: Option<(&'static str, i64)>,
     /// those no save loaded brought back: let be
@@ -244,6 +248,15 @@ mod tests {
         assert_eq!(departed(&kept, &now, None), Some("Astarion"));
         assert_eq!(departed(&kept, &["Astarion"].into(), Some(walkthrough::GALE)), None, "Gale is asked to journey on");
         assert_eq!(departed(&Kept { let_be: ["Astarion"].into(), ..kept }, &now, None), None, "given up on");
+    }
+
+    #[test]
+    fn a_member_of_the_company_gone_for_a_moment_is_not_one_who_left() {
+        let kept = Kept { team: ["Lae'zel"].into(), ..Kept::default() };
+        let gone: BTreeSet<&'static str> = BTreeSet::new();
+        // (The first look finds her gone and the player notes it; only a second look with her gone still loads a save.)
+        assert_eq!(departed(&kept, &gone, None), Some("Lae'zel"));
+        assert_eq!(Kept { leaving: Some("Lae'zel"), ..kept.clone() }.leaving, departed(&kept, &gone, None), "the same one at the second look");
     }
 
     #[test]

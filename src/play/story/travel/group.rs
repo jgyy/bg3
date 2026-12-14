@@ -20,6 +20,8 @@ pub(super) fn linked(player: &Player, member: &str, host: &str) -> Result<bool, 
 
 /// How often the companions near the host are looked at to be chained to its group.
 const CHAIN_EVERY: Duration = Duration::from_secs(2);
+/// How long the host goes back for a companion on foot before the party is gathered by the map's journey instead.
+const FETCH_BY_MAP: Duration = Duration::from_secs(40);
 
 /// Keeps the party chained together (the user: all four, always; they follow the host by themselves then): every companion
 /// within `STRAY` of the host that is not in its group is attached to it, now and then, out of fights, and not while a long
@@ -107,6 +109,14 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
         // stayed below when a platform left), the party travels by the map to a waypoint of the region: a journey
         // takes everybody of the host's group along, from wherever each stands, and sets them down together. A way
         // to camp and back does not: each comes back to where it stood.)
+        // (Gone back for a good while and the companion still stands where it did: the journey by the map sets the whole party down
+        // together, each from wherever it stands. One on a ledge the host's jumps did not land on was gone back for five minutes, jump
+        // after jump, with the lever the party came for in sight.)
+        let long = player.travel.recalls.get(&stray).and_then(|r| r.fetched).is_some_and(|t| t.elapsed() > FETCH_BY_MAP);
+        if long && waypoint::start(player, GATHERING) {
+            log_info!(LOG, "{stray} is not come at by going back for it: by the map to a waypoint, where the party is set down together");
+            return Ok(Some(Step::Acted("fast travel to gather the party".into())));
+        }
         if hop(player, host, &stray, "going back for a companion")? {
             return Ok(Some(Step::Acted("going back for a companion".into())));
         }

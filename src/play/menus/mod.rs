@@ -9,6 +9,7 @@
 use crate::bridge::ui::{Node, Screen};
 
 pub(crate) mod creation;
+pub(crate) mod tadpoles;
 
 /// One thing to do on a screen.
 #[derive(Debug, Clone, PartialEq)]
@@ -117,7 +118,7 @@ fn click(node: Option<&Node>, why: &'static str) -> Option<Act> {
 /// (kind)"): blows, what wards blows off and what adds to them, a counterspell (an enemy's spell is not cast at all).
 /// Declined are the rest, among them those that bend luck, spend luck, may strike a friend or carry the character off
 /// elsewhere.
-const REACTIONS: [&str; 65] = [
+const REACTIONS: [&str; 66] = [
     "Reckless Attack",
     "Opportunity Attack",
     "Counterspell",
@@ -129,8 +130,7 @@ const REACTIONS: [&str; 65] = [
     "Warding Flare",
     "Cutting Words",
     "Protection",
-    "Projected
-    Ward",
+    "Projected Ward",
     "Divine Smite",
     "Sneak Attack",
     "Divine Strike",
@@ -151,8 +151,7 @@ const REACTIONS: [&str; 65] = [
     "Supreme Githyanki Parry",
     "Improved Warding Flare",
     "Defensive Duellist",
-    "Dampen
-    Elements",
+    "Dampen Elements",
     "Absorb Elements",
     "Divine Smite on Critical",
     "Divine Strike on Critical",
@@ -170,8 +169,9 @@ const REACTIONS: [&str; 65] = [
     "Curving Shot",
     "Psionic Backlash",
     "Psionic Dominance",
-    "Luck of the Far
-    Realms",
+    "Luck of the Far Realms",
+    // (The tadpole's charm: whoever strikes at the one who has it is charmed, and does not strike.)
+    "Charm",
     "Second Chance",
     "Ring of Evasion",
     "Unflinching Protection",
@@ -499,6 +499,9 @@ mod tests {
         assert!(["Shield", "Divine Strike: Radiant", "Opportunity Attack", "Infernal Legacy: Hellish Rebuke"].iter().all(|r| worth_taking(r)));
         assert!(["Sneak Attack (Critical Hit)", "Divine Strike on Critical: Radiant", "Improved Warding Flare", "Riposte"].iter().all(|r| worth_taking(r)));
         assert!(!["Shield of Faith", "Bend Luck", "Lucky", "Misty Escape", "Protection from Evil and Good"].iter().any(|r| worth_taking(r)));
+        // (The tadpoles' powers that ask: three of the names stood broken over two lines, and were declined for it.)
+        assert!(["Luck of the Far Realms", "Psionic Backlash", "Charm", "Projected Ward", "Dampen Elements"].iter().all(|r| worth_taking(r)));
+        assert!(REACTIONS.iter().all(|name| !name.contains('\n') && !name.contains("  ")), "a name is one line");
     }
 
     #[test]

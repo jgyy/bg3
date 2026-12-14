@@ -64,12 +64,16 @@ const REPRESS: Duration = Duration::from_secs(4);
 const TOUR_OVER: Duration = Duration::from_secs(20 * 60);
 /// How long a waypoint the map did not show is taken to be one the party has not found.
 const MISSING_FOR: Duration = Duration::from_secs(20 * 60);
+/// How far from the nearest waypoint found, in metres, ground is no pocket of the land they are in but a place of its own.
+const APART: f64 = 500.0;
 /// How many times the party travels out of a pocket within [`ESCAPES_WITHIN`] before the pocket is let be.
 const ESCAPES: u32 = 3;
 /// The time the escapes from pockets are counted over.
 const ESCAPES_WITHIN: Duration = Duration::from_secs(10 * 60);
 /// What the travels out of a pocket are for, in the log.
 const POCKET: &str = "a way out of a pocket";
+/// How long after a look at the map that showed no waypoint of the land (or a map that did not open) the next look is taken.
+const SURVEY_AGAIN: Duration = Duration::from_secs(30 * 60);
 
 /// The name the map gives each level's waypoints (their group's heading).
 const REGIONS: [(&str, &str); 6] = [
@@ -130,6 +134,11 @@ pub struct Waypoints {
     escapes: Option<(u32, Instant)>,
     /// the walks searched from each waypoint (by level and name), and when
     walks: BTreeMap<String, (Instant, super::chart::Walks)>,
+    /// the lands whose waypoints were read off the map in this run (None), or whose map showed none of theirs (when: looked
+    /// at again later)
+    surveyed: BTreeMap<String, Option<Instant>>,
+    /// whether the map is opened only to be read: no travel follows
+    reading: bool,
 }
 
 /// The waypoints no travel is made to before the ground about them is the party's to walk: the waypoint's name, the level, and the
@@ -236,6 +245,13 @@ fn walks_of(player: &mut Player, host: &str) -> Result<Vec<(String, super::chart
 pub(crate) fn round_trip(player: &mut Player, host: &str, spot: Pos, back: &super::chart::Walks) -> Result<Option<bool>, BridgeError> {
     let walks = walks_of(player, host)?;
     if walks.is_empty() {
+        return Ok(None);
+    }
+    // (Ground a land away from every waypoint found is a place of its own, come into by a door that sets one down there (the githyanki
+    // crèche, 1,500 m off the pass's waypoints on the map): none of those leads to it, nor was meant to, and the party was taken
+    // out of it by the map a second after it had come in, again and again.)
+    let near = walks.iter().filter_map(|(name, _)| player.story.waypoints.places.get(name)).any(|at| flat_distance(*at, spot) <= APART);
+    if !near {
         return Ok(None);
     }
     let there = |name: &str, from: &super::chart::Walks| from.to(&[spot])[0].is_some() && player.story.waypoints.places.get(name).is_some_and(|at| back.to(&[*at])[0].is_some());
@@ -470,6 +486,51 @@ pub fn escape(player: &mut Player, host: &str, name: &str) -> Result<Option<Step
     Ok(Some(Step::Acted(format!("{name}: fast travel out of a pocket"))))
 }
 
+/// Looks at the map for the waypoints the party has found, once a run for each land; whether the look is begun. What an
+/// earlier run learnt of them may be gone (the bot's memory did not come along to another machine: knowing no waypoint, it
+/// took every objective a long way off to be out of reach, from inside the goblins' temple, and left seventeen of them in a
+/// minute), and the map shows every one found, as it does to a player.
+pub fn survey(player: &mut Player) -> bool {
+    let Some(level) = player.state.level.clone() else { return false };
+    if !REGIONS.iter().any(|(of, _)| *of == level) || barred_here(player) {
+        return false;
+    }
+    let w = &mut player.story.waypoints;
+    if w.stage != Stage::Idle || w.surveyed.get(&level).is_some_and(|again| again.is_none_or(|at| at.elapsed() < SURVEY_AGAIN)) {
+        return false;
+    }
+    log_info!(LOG, "a look at the map for the waypoints the party has found on {level}");
+    w.reading = true;
+    w.wanted = None;
+    w.stage = Stage::Opening(None);
+    true
+}
+
+/// Reads the waypoints the open map lists: each one of the land the party is in is known by its shrine's place from now on
+/// (a travel to it can be weighed and made), and how many of the land's it lists.
+fn read_the_map(player: &mut Player, screen: &Screen) -> Result<usize, BridgeError> {
+    let Some(level) = player.state.level.clone() else { return Ok(0) };
+    let Some(map) = screen.widget("JournalMap") else { return Ok(0) };
+    let shown: Vec<String> = map.walk().into_iter().filter(|n| n.name == "WaypointEntryButton").filter_map(|n| n.first_text().map(str::to_string)).collect();
+    super::shrines::ask(player)?;
+    let (mut here, mut learnt) = (0, Vec::new());
+    for name in &shown {
+        let Some(at) = player.story.shrines.place(&level, name) else { continue };
+        here += 1;
+        player.story.waypoints.missing.remove(name);
+        if !player.story.waypoints.places.contains_key(name) {
+            player.story.waypoints.places.insert(name.clone(), at);
+            learnt.push(name.as_str());
+        }
+    }
+    if !learnt.is_empty() {
+        log_info!(LOG, "the map shows {} waypoints, {here} of them on {level}: learnt {}", shown.len(), learnt.join(", "));
+        player.story.waypoints.forget_walks();
+    }
+    player.story.waypoints.surveyed.insert(level, (here == 0).then(Instant::now));
+    Ok(here)
+}
+
 /// Starts a fast travel to the waypoint named `place` on the map (in whatever region: a journey the walkthrough asks
 /// for); whether one is started (not while one is under way, nor right after the game refused one).
 pub fn travel(player: &mut Player, place: &str) -> bool {
@@ -502,6 +563,12 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                 if since.is_some_and(|t| t.elapsed() > PATIENCE) {
                     log_info!(LOG, "the map did not open: no fast travel");
                     player.story.waypoints.stage = Stage::Idle;
+                    if std::mem::take(&mut player.story.waypoints.reading) {
+                        // (A look that did not come off is not begun again at once: the map's key would be pressed for ever.)
+                        if let Some(level) = player.state.level.clone() {
+                            player.story.waypoints.surveyed.insert(level, Some(Instant::now()));
+                        }
+                    }
                     return Ok(None);
                 }
                 if since.is_none() && player.saved_at.is_some_and(|t| t.elapsed() < AFTER_SAVE) {
@@ -521,6 +588,14 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             }
             if since.is_none_or(|t| t.elapsed() < SETTLE) {
                 return Ok(Some(Step::Waited("the map opens".into())));
+            }
+            // (Whatever the map was opened for, the waypoints it lists are learnt.)
+            let listed = read_the_map(player, screen)?;
+            if std::mem::take(&mut player.story.waypoints.reading) && player.story.waypoints.wanted.is_none() {
+                log_info!(LOG, "the map lists {listed} waypoints of this land ({} known in all)", player.story.waypoints.places.len());
+                player.story.waypoints.stage = Stage::Idle;
+                player.bridge.input(&json!([{ "key": "escape" }]))?;
+                return Ok(Some(Step::Acted("read the map's waypoints".into())));
             }
             if screen.widget("JournalMap").is_some_and(|m| m.walk().iter().any(|n| n.texts().iter().any(|t| t.contains(NOWHERE)))) {
                 // (The game's own bar: none is tried again while the party stays about here.)

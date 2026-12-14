@@ -1,5 +1,5 @@
 //! What the bot asks of the keyboard and the mouse (`POST /input`), whichever way the game reads them: through SDL
-//! on Linux ([`crate::linux::sdl`]), through its own Cocoa view on macOS ([`crate::mac::window`]). Each platform's
+//! on Linux (`crate::linux::sdl`), through its own Cocoa view on macOS (`crate::mac::window`). Each platform's
 //! window module turns these into the events its game polls, a few frames apart so the game sees a hover before a
 //! press.
 

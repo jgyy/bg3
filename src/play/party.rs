@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::story::{company, host, walkthrough};
+use super::story::{self, company, host, walkthrough};
 use super::{Player, Step};
 use crate::bridge::osi::same;
 use crate::bridge::ui::Screen;
@@ -419,6 +419,117 @@ pub fn feed(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     Ok(Some(Step::Waited("the gift is being picked".into())))
 }
 
+/// The statuses of Gale's hunger for magic (the game calls it Arcane Hunger), the mildest first. The story counts the
+/// artefacts he is owed (`ORI_Gale_MagicItemNeed` in `GLO_Origin_Gale_Death_PostEA.txt`) and lays the status of that number
+/// on him: his constitution saves rolled twice for the worse, then every attack and save, then half his walk gone as well.
+const HUNGER: [&str; 3] = ["ORI_GALE_BOMB1", "ORI_GALE_BOMB2", "ORI_GALE_BOMB3"];
+/// What is said to a hungry Gale: the answer that brings up the gift, and the gift itself.
+const FEEDING: &[&str] = &["magical artefact you'll be interested in", "give gale a magic artefact"];
+/// What is said to a Gale nothing can be given: he waits in camp, and the camp is asked for another to walk in his place.
+const BENCHING: &[&str] = &["remain in the camp"];
+/// How often Gale is looked at for his hunger.
+const HUNGER_LOOK: Duration = Duration::from_secs(40);
+/// How many talks in a row are asked of him for it before he is let be for a while (nothing came of them).
+const HUNGER_TALKS: u32 = 3;
+/// How long he is let be then.
+const HUNGER_REST: Duration = Duration::from_secs(30 * 60);
+/// The stage of his hunger from which, with nothing to give him, he is left in camp (the first costs him little).
+const BENCH_FROM: usize = 2;
+/// How far from him the host may ask him to talk where no walk leads nearer, in metres.
+const HUNGER_REACH: f64 = 4.5;
+
+/// What is kept of Gale's hunger.
+#[derive(Debug, Clone, Default)]
+pub struct Hunger {
+    /// when he was last looked at
+    looked: Option<Instant>,
+    /// how many talks in a row were asked of him for it, and when the last was
+    talks: (u32, Option<Instant>),
+    /// the answers the talk asked of him looks for (taken back from the story's errand at the next look)
+    wishes: Option<&'static [&'static str]>,
+    /// when it was last told that he hungers with nothing to give him
+    told: Option<Instant>,
+}
+
+/// The stage of the hunger, given which of its statuses are on him: the worst (None: he does not hunger).
+fn hunger_stage(active: [bool; 3]) -> Option<usize> {
+    active.iter().rposition(|on| *on).map(|at| at + 1)
+}
+
+/// Sees to Gale's hunger without waiting for him to ask: while one of its statuses is on him, the host walks up to him and
+/// speaks to him, and gives him a spare artefact through the talk's window for the gift ([`feed`]); with nothing spare to
+/// give and the hunger grown past its first stage, he is told to wait in camp, where the party asks another along. (He
+/// asks by himself only now and then, and walked about hungry for hours with artefacts to spare in the host's pack.) The
+/// step, or None when there is nothing to do about it now.
+pub fn feed_the_hungry(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    if player.state.in_combat() || player.state.in_dialog() || player.story.hunger.looked.is_some_and(|t| t.elapsed() < HUNGER_LOOK) {
+        return Ok(None);
+    }
+    player.story.hunger.looked = Some(Instant::now());
+    // (The talk asked at the last look is over by now, whatever came of it: its wishes are no other talk's.)
+    if let Some(wished) = player.story.hunger.wishes.take() {
+        if player.story.errand == Some(wished) {
+            player.story.errand = None;
+        }
+    }
+    let gale = walkthrough::GALE;
+    if same(gale, host) || !player.bridge.in_party(gale)? || player.bridge.is("IsDead", gale)? {
+        return Ok(None);
+    }
+    let asks: Vec<Value> = HUNGER.iter().map(|status| json!({ "query": "HasActiveStatus", "args": [gale, status, null] })).collect();
+    let answers = player.bridge.batch(&asks)?;
+    let on = |at: usize| answers.get(at).and_then(|a| a.pointer("/args/2")).and_then(Value::as_i64) == Some(1);
+    let Some(stage) = hunger_stage([on(0), on(1), on(2)]) else {
+        player.story.hunger.talks = (0, None);
+        return Ok(None);
+    };
+    let (talks, last) = player.story.hunger.talks;
+    if talks >= HUNGER_TALKS {
+        if last.is_some_and(|t| t.elapsed() < HUNGER_REST) {
+            return Ok(None);
+        }
+        player.story.hunger.talks = (0, None);
+    }
+    let mut spare = false;
+    for member in party(player)? {
+        let carried = player.bridge.inventory(&member)?;
+        if meals(player, &carried)?.0.iter().any(|meal| !meal.held) {
+            spare = true;
+            break;
+        }
+    }
+    let wishes = match (spare, stage >= BENCH_FROM) {
+        (true, _) => FEEDING,
+        (false, true) => BENCHING,
+        (false, false) => {
+            if player.story.hunger.told.is_none_or(|t| t.elapsed() >= HUNGER_REST) {
+                player.story.hunger.told = Some(Instant::now());
+                log_info!(LOG, "Gale hungers for magic (stage {stage}) and the party carries nothing he may be given: he walks on as he is for now");
+            }
+            return Ok(None);
+        }
+    };
+    // (Another errand's talk is not talked over.)
+    if player.story.errand.is_some() {
+        return Ok(None);
+    }
+    if !super::story::travel::walk_up(player, host, gale, super::story::TALK_NEAR, HUNGER_REACH, "Gale's hunger")? {
+        // (Looked at again at once: the walk up is ordered a stretch at a time.)
+        player.story.hunger.looked = None;
+        return Ok(Some(Step::Acted("walking up to Gale".into())));
+    }
+    if spare {
+        log_info!(LOG, "Gale hungers for magic (stage {stage}): the host speaks to him and gives him an artefact the party can spare");
+    } else {
+        log_warning!(LOG, "Gale hungers for magic (stage {stage}) and the party carries nothing he may be given: he is told to wait in camp, and another is asked along there");
+    }
+    player.story.errand = Some(wishes);
+    player.story.hunger.wishes = Some(wishes);
+    player.story.hunger.talks = (talks + 1, Some(Instant::now()));
+    player.bridge.talk(gale, host)?;
+    Ok(Some(Step::Acted("spoke to Gale about his hunger".into())))
+}
+
 impl Player {
     /// The party's company never fights itself: when the game has turned one of it against the others (a quarrel a
     /// failed roll brought to blows), nothing of that is fought out; the last save is loaded, and an older one when
@@ -497,12 +608,54 @@ impl Player {
             return Ok(Some(self.load_for(name, 0)));
         }
         if let Some(name) = company::departed(&self.kept, &team, self.parting()) {
+            // (Seen gone at two looks in a row, not once: nobody leaves the company for a moment.)
+            if self.kept.leaving != Some(name) {
+                log_info!(LOG, "{name} is out of the company at this look: seen again before a save is loaded");
+                self.kept.leaving = Some(name);
+                return Ok(None);
+            }
+            self.kept.leaving = None;
             self.kept.departed = Some(name);
             return Ok(Some(self.load_for(name, 0)));
         }
+        self.kept.leaving = None;
         self.kept.alive = living;
         self.kept.team = team;
         Ok(None)
+    }
+
+    /// What has gone wrong that keeps a save from being made (it is to be taken back, not kept), if anything: what the objective
+    /// was after, one who may join the camp just dead or out of the company, or one of the party's own turned against it.
+    pub(super) fn gone_wrong(&self, host: &str) -> Result<Option<String>, BridgeError> {
+        for flag in self.story.current().map_or(&[][..], |o| o.undo) {
+            if self.state.flags.contains(*flag) || self.bridge.flag(flag, story::NULL_GUID)? {
+                return Ok(Some(format!("the flag {flag} of the objective is set")));
+            }
+        }
+        if let Some((gone, _)) = company::dead_and_living(self)? {
+            if let Some(name) = gone.iter().find(|name| self.kept.alive.contains(*name) && !self.kept.let_be.contains(*name)) {
+                return Ok(Some(format!("{name} of the company is dead")));
+            }
+        }
+        if let Some(name) = company::of_the_team(self)?.and_then(|team| company::departed(&self.kept, &team, self.parting())) {
+            return Ok(Some(format!("{name} is out of the company")));
+        }
+        if let Some(mate) = turned(self, host)? {
+            return Ok(Some(format!("{mate} is turned against the party")));
+        }
+        Ok((self.state.hurts() > 0).then(|| format!("the party is hurt by its own ({})", self.state.hurts())))
+    }
+
+    /// Whether a living party member is down (no hit points, not dead).
+    pub(super) fn downed(&self) -> Result<bool, BridgeError> {
+        let mut members: Vec<String> = self.story.host().map(str::to_string).into_iter().collect();
+        members.extend(self.story.companions());
+        for m in members {
+            if self.bridge.in_party(&m)? && self.bridge.hitpoints(&m)? == Some(0) && !self.bridge.is("IsDead", &m)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Who the objective under way asks to journey on without the party, if it asks anyone.
@@ -565,6 +718,37 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hunger_is_as_bad_as_its_worst_status() {
+        assert_eq!(hunger_stage([false, false, false]), None);
+        assert_eq!(hunger_stage([true, false, false]), Some(1));
+        assert_eq!(hunger_stage([false, false, true]), Some(3));
+        assert_eq!(hunger_stage([true, true, false]), Some(2));
+    }
+
+    #[test]
+    fn a_hungry_gale_is_given_an_artefact_or_told_to_wait_in_camp() {
+        use crate::play::dialog::{choose, Answer};
+        let offered = |texts: &[&str]| texts.iter().enumerate().map(|(i, t)| Answer { id: i as i64, text: t.to_string() }).collect::<Vec<_>>();
+        // (His talk on the road, as the game offered it on 2026-12-13.)
+        let talk = offered(&[
+            "1. I think I have a magical artefact you'll be interested in.",
+            "2. I was wondering, that condition of yours, why does it require magic?",
+            "3. What do you make of having a vampire in our camp?",
+            "4. I need you to remain in the camp for a while, rather than on the road with me.",
+        ]);
+        let gift = offered(&[
+            "1. Give Gale a magic artefact.",
+            "2. What will happen to this item should I give it to you?",
+            "3. The items you want are more use to me unconsumed. You can't have anything yet.",
+            "4. [PERSUASION] I can't help just now. Bear with me, please.",
+        ]);
+        assert_eq!(choose(&talk, FEEDING, &[]), Some(0));
+        assert_eq!(choose(&gift, FEEDING, &[]), Some(0));
+        assert_eq!(choose(&talk, BENCHING, &[]), Some(3), "left in camp only where that is wished for");
+        assert_ne!(choose(&talk, &[], &[]), Some(3), "never sent away otherwise");
+    }
 
     #[test]
     fn gale_is_given_only_what_is_safe_to_lose() {

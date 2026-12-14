@@ -91,6 +91,25 @@ pub const TICK_TIMER: &str = "bg3bot_tick";
 /// some 60 ms, which a step of dozens of requests felt as seconds; the story's own tick is finer than this).
 const TICK_MS: i32 = 10;
 
+/// How long after a request of the bot's is answered the story's thread stays for the next, in microseconds (the bot asks
+/// it as soon as it has the answer, a fraction of a millisecond later). Set by `POST /configure` (`linger_us`).
+static LINGER_US: AtomicU64 = AtomicU64::new(1_500);
+/// How long the story's thread stays for the bot's requests at most after one event, in microseconds: the story's own
+/// work waits meanwhile, a part of a frame. Set by `POST /configure` (`linger_most_us`).
+static LINGER_MOST_US: AtomicU64 = AtomicU64::new(8_000);
+
+/// Sets how long the story's thread stays for the bot's next request after answering one, and for how long at most
+/// (microseconds; None leaves one as it is); what they are now.
+pub fn set_linger(linger_us: Option<u64>, most_us: Option<u64>) -> (u64, u64) {
+    if let Some(us) = linger_us {
+        LINGER_US.store(us.min(50_000), Ordering::Relaxed);
+    }
+    if let Some(us) = most_us {
+        LINGER_MOST_US.store(us.min(100_000), Ordering::Relaxed);
+    }
+    (LINGER_US.load(Ordering::Relaxed), LINGER_MOST_US.load(Ordering::Relaxed))
+}
+
 thread_local! {
     /// Set while this thread runs the bot's jobs (so that events they cause do not run jobs again).
     static IN_JOBS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -298,7 +317,7 @@ fn after_event(is_tick: bool) {
             crate::log!("osiris: no tick: {e}");
         }
     }
-    crate::jobs::STORY.run_all();
+    crate::jobs::STORY.run_lingering(LINGER_US.load(Ordering::Relaxed), LINGER_MOST_US.load(Ordering::Relaxed));
     IN_JOBS.with(|f| f.set(false));
 }
 

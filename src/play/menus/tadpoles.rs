@@ -1,0 +1,359 @@
+//! The illithid tadpoles the party finds, put to use in the game's own Illithid Powers screen, as a player does it.
+//!
+//! A specimen picked up (a jar off a True Soul's body, out of a chest, off a shelf) is consumed as it comes into a pack,
+//! once the dream's visitor has had her say, and is a tadpole to spend from then on (`GLO_Tadpole_PostEA.txt`). None was
+//! ever spent: a host walked about for days with three of them. So now and then, out of fights and talks, and as soon as a
+//! specimen has been picked up, the screen is opened (its key), each party member's portrait in it is clicked in turn, and
+//! while that member has tadpoles and a power on offer, the best of those is unlocked: a click on the power sends a tadpole
+//! swimming to it, and a second click, once it is there, lets it in (found out on the screen itself, 2026-12-13: one click
+//! alone leaves the tadpole waiting by the power for ever).
+//!
+//! The powers that work by themselves come first ([`WISHED`]): the fights are played without knowing of them, and they
+//! tell all the same (a first blow or check against anybody helped by the proficiency bonus, the weak culled, an ability
+//! drained with every hit). Those to be cast come after: each opens the way to the next ring, and each power had makes the
+//! culling reach further.
+
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use crate::bridge::ui::{Node, Screen};
+use crate::bridge::BridgeError;
+use crate::logging::Logger;
+use crate::play::{Player, Step};
+use crate::{log_info, log_warning};
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.tadpoles");
+
+/// How often the screen is gone through with no specimen picked up since (a companion comes round to the tadpoles in a
+/// talk, and has one to spend from then on).
+const EVERY: Duration = Duration::from_secs(30 * 60);
+/// How long after the bot starts the screen is first gone through.
+const FIRST: Duration = Duration::from_secs(90);
+/// The key that opens the screen (the game's `UIToggleTadpoleTree`).
+const KEY: &str = "b";
+/// The screen's widget.
+const WIDGET: &str = "TadpolePowersTree";
+/// How long the screen is given to open or to close.
+const PATIENCE: Duration = Duration::from_secs(6);
+/// How long a portrait clicked is given to bring its member's powers up.
+const TURN: Duration = Duration::from_millis(1500);
+/// How long a tadpole is given to swim to the power clicked before the second click.
+const SWIM: Duration = Duration::from_millis(2500);
+/// How long the second click is given to let it in.
+const SINK: Duration = Duration::from_millis(1500);
+/// How many times the second click is given again where the power is still not had.
+const SECONDS: u32 = 2;
+/// How long the whole screen may take before it is closed whatever is left.
+const AT_MOST: Duration = Duration::from_secs(120);
+/// Set once the dream's visitor has opened the powers to the party (`DB_GLO_TadpoleTreeEnabled`).
+const TREE_UNLOCKED: &str = "GLO_Tadpole_State_TreeUnlocked_f7691d3d-345b-4984-8eed-6f238a9f84be";
+/// Other windows the screen is never opened over.
+const BUSY: [&str; 9] = ["Dialogue", "Dialog_box", "Trade", "ContainerInventory", "LevelUp", "Book", "Reward", "JournalMap", "CharacterPanel"];
+
+/// The powers in the order they are wished for, by the game's names for them (a passive's `PassiveName`, a spell's
+/// `PrototypeID`): Favourable Beginnings, Cull the Weak, Luck of the Far Realms, Ability Drain, Psionic Backlash, Charm and
+/// Displace work by themselves; then Psionic Overload, Concentrated Blast, Transfuse Health, Force Tunnel, Shield of
+/// Thralls, Repulsor, Stage Fright and Perilous Stakes; then those the Astral tadpole opens.
+const WISHED: [&str; 25] = [
+    "TAD_PeaceBreaker",
+    "TAD_CullTheWeak",
+    "TAD_LuckOfTheFarRealms",
+    "TAD_DrainAbility",
+    "TAD_PsionicBacklash",
+    "TAD_Charm",
+    "TAD_Displace",
+    "Shout_TAD_PsionicOverload",
+    "Target_TAD_ConcentratedBlast",
+    "Target_TAD_TransfuseHealth",
+    "Rush_ForceTunnel",
+    "Target_TAD_ShieldOfThralls",
+    "Shout_Repulsor",
+    "Target_StageFright",
+    "Target_TAD_PerilousStakes",
+    "TAD_Expertise",
+    "TAD_PsionicDominance",
+    "TAD_Freecast",
+    "Projectile_TAD_Levitate",
+    "Target_TAD_BlackHole",
+    "Zone_TAD_MindBlast",
+    "Target_TAD_MindSanctuary",
+    "Target_TAD_AbsorbIntellect",
+    "Shout_TAD_DisplacerBeast",
+    "Target_TAD_Imperil",
+];
+
+/// A power being unlocked: which, when its tadpole was sent, and when and how many times it was let in.
+#[derive(Debug, Clone, PartialEq)]
+struct Sent {
+    /// the power's name
+    power: String,
+    /// when the first click sent a tadpole to it
+    sent: Instant,
+    /// when the second click was last given, and how many times
+    let_in: Option<(Instant, u32)>,
+}
+
+/// How far the going through the screen has come.
+#[derive(Debug, Clone, PartialEq, Default)]
+enum Stage {
+    /// nothing under way
+    #[default]
+    Idle,
+    /// the screen's key was pressed then
+    Opening(Instant),
+    /// the screen is up: the member whose portrait is clicked next (their place in the screen's list), or was clicked then
+    Turning(usize, Option<Instant>),
+    /// that member's powers are up: the power being unlocked, if any
+    Spending(usize, Option<Sent>),
+    /// the screen was asked to close then
+    Closing(Instant),
+}
+
+/// What is kept of the tadpoles.
+#[derive(Debug, Clone, Default)]
+pub struct Tadpoles {
+    /// how far the going through the screen has come
+    stage: Stage,
+    /// when the bot first looked (the first going through comes a while after)
+    began: Option<Instant>,
+    /// when the screen was last gone through, or found not to be had yet
+    gone_through: Option<Instant>,
+    /// when it was opened this time
+    opened: Option<Instant>,
+    /// the powers' names in the order of the screen's buttons, read once an opening
+    names: Vec<String>,
+    /// how many powers were unlocked in this opening
+    unlocked: u32,
+}
+
+/// The game's name for the power a button of the screen shows.
+fn power_of(player: &Player, button: &Node) -> Result<String, BridgeError> {
+    let data = player.bridge.ui_data_at(button.id, &["Power"])?;
+    let text = |name: &str| data.value(name).and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string);
+    Ok(text("PassiveName").or_else(|| text("PrototypeID")).unwrap_or_default())
+}
+
+/// How many tadpoles the screen says are to spend ("x3"; nothing shown: none).
+fn to_spend(screen: &Node) -> u32 {
+    screen.named("TadpoleCountTxt").and_then(|n| n.text.as_deref()).and_then(|t| t.trim().trim_start_matches('x').parse().ok()).unwrap_or(0)
+}
+
+/// Of the powers on offer (their places among the screen's buttons), the one most wished for: by [`WISHED`], then any other.
+fn choose(names: &[String], offered: &[usize]) -> Option<usize> {
+    let rank = |at: &usize| names.get(*at).and_then(|name| WISHED.iter().position(|w| w == name)).unwrap_or(WISHED.len());
+    offered.iter().copied().min_by_key(|at| (rank(at), *at))
+}
+
+/// Whether the tadpoles are to be seen to now: a specimen was picked up, or the screen has not been gone through for long.
+fn due(player: &mut Player) -> bool {
+    let began = *player.story.tadpoles.began.get_or_insert_with(Instant::now);
+    if std::mem::take(&mut player.state.tadpole_found) {
+        log_info!(LOG, "a tadpole specimen was picked up: to the Illithid Powers screen at the next quiet moment");
+        player.story.tadpoles.gone_through = None;
+        return began.elapsed() >= FIRST;
+    }
+    began.elapsed() >= FIRST && player.story.tadpoles.gone_through.is_none_or(|t| t.elapsed() >= EVERY)
+}
+
+/// The step of the tadpoles' spending, if one is under way or due; None otherwise.
+pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, BridgeError> {
+    let up = screen.widget(WIDGET).cloned();
+    let stage = player.story.tadpoles.stage.clone();
+    match stage {
+        Stage::Idle => {
+            if let Some(tree) = up {
+                // (Up with nobody having asked for it: a key of the player's, or a bot started again over it.)
+                return close(player, &tree, "it was up unasked");
+            }
+            let free = !player.state.in_combat() && !player.state.in_dialog() && !BUSY.iter().any(|w| screen.has_widget(w)) && screen.has_widget("HotBar");
+            if !free || !due(player) {
+                return Ok(None);
+            }
+            let host = player.story.host.clone().unwrap_or_default();
+            if host.is_empty() || player.bridge.is("IsInCombat", &host)? {
+                return Ok(None);
+            }
+            player.story.tadpoles.gone_through = Some(Instant::now());
+            if !player.bridge.flag(TREE_UNLOCKED, crate::play::story::NULL_GUID)? {
+                // (Before the dream's visitor has spoken, a specimen is carried and nothing is to be had of it.)
+                return Ok(None);
+            }
+            log_info!(LOG, "opening the Illithid Powers screen to spend the party's tadpoles");
+            player.story.tadpoles = Tadpoles { stage: Stage::Opening(Instant::now()), opened: Some(Instant::now()), ..player.story.tadpoles.clone() };
+            player.story.tadpoles.names.clear();
+            player.story.tadpoles.unlocked = 0;
+            player.bridge.input(&json!([{ "key": KEY }]))?;
+            Ok(Some(Step::Acted("opened the Illithid Powers screen".into())))
+        }
+        Stage::Opening(since) => match up {
+            Some(_) => {
+                player.story.tadpoles.stage = Stage::Turning(0, None);
+                Ok(Some(Step::Waited("the Illithid Powers screen is up".into())))
+            }
+            None if since.elapsed() < PATIENCE => Ok(Some(Step::Waited("the Illithid Powers screen opens".into()))),
+            None => {
+                log_info!(LOG, "the Illithid Powers screen did not open: left for later");
+                player.story.tadpoles.stage = Stage::Idle;
+                Ok(None)
+            }
+        },
+        Stage::Turning(member, clicked) => {
+            let Some(tree) = up else { return gone(player) };
+            if player.state.in_combat() || player.story.tadpoles.opened.is_some_and(|t| t.elapsed() >= AT_MOST) {
+                return close(player, &tree, "a fight broke out, or it took too long");
+            }
+            let mut portraits: Vec<&Node> = tree.all_named("ParentControl");
+            portraits.sort_by(|a, b| a.rect.map_or(0.0, |r| r[1]).total_cmp(&b.rect.map_or(0.0, |r| r[1])));
+            let Some(portrait) = portraits.get(member).and_then(|p| p.centre()) else {
+                let unlocked = player.story.tadpoles.unlocked;
+                return close(player, &tree, &format!("everybody seen to, {unlocked} powers unlocked"));
+            };
+            match clicked {
+                None => {
+                    player.bridge.input(&json!([{ "click": [portrait[0].round() as i64, portrait[1].round() as i64] }]))?;
+                    player.story.tadpoles.stage = Stage::Turning(member, Some(Instant::now()));
+                    Ok(Some(Step::Acted("turned to a party member's powers".into())))
+                }
+                Some(at) if at.elapsed() < TURN => Ok(Some(Step::Waited("a party member's powers come up".into()))),
+                Some(_) => {
+                    player.story.tadpoles.stage = Stage::Spending(member, None);
+                    Ok(Some(Step::Waited("a party member's powers are up".into())))
+                }
+            }
+        }
+        Stage::Spending(member, sent) => {
+            let Some(tree) = up else { return gone(player) };
+            if player.state.in_combat() || player.story.tadpoles.opened.is_some_and(|t| t.elapsed() >= AT_MOST) {
+                return close(player, &tree, "a fight broke out, or it took too long");
+            }
+            spend(player, &tree, member, sent)
+        }
+        Stage::Closing(since) => {
+            let Some(tree) = up else {
+                player.story.tadpoles.stage = Stage::Idle;
+                return Ok(None);
+            };
+            if since.elapsed() >= PATIENCE {
+                return close(player, &tree, "it is still up");
+            }
+            Ok(Some(Step::Waited("the Illithid Powers screen closes".into())))
+        }
+    }
+}
+
+/// The next thing done for the member whose powers are up: a tadpole sent to the power most wished for, let in once it is
+/// there; with none to spend or nothing on offer, on to the next member.
+fn spend(player: &mut Player, tree: &Node, member: usize, sent: Option<Sent>) -> Result<Option<Step>, BridgeError> {
+    let who = tree.named("NamePlate").map(|plate| plate.texts()).and_then(|texts| texts.get(1).map(|name| name.to_string())).unwrap_or_else(|| format!("member {}", member + 1));
+    let buttons: Vec<&Node> = tree.named("Powers").map(|powers| powers.all_named("Button")).unwrap_or_default();
+    if player.story.tadpoles.names.len() != buttons.len() {
+        // (The same powers in the same places for everybody: read once an opening.)
+        let mut names = Vec::new();
+        for button in &buttons {
+            names.push(power_of(player, button)?);
+        }
+        player.story.tadpoles.names = names;
+    }
+    let names = player.story.tadpoles.names.clone();
+    // (A power on offer is a button that can be pressed: one had, one not yet reached and one hidden cannot.)
+    let offered: Vec<usize> = buttons.iter().enumerate().filter(|(_, b)| b.is_button()).map(|(at, _)| at).collect();
+    let next = |player: &mut Player| {
+        player.story.tadpoles.stage = Stage::Turning(member + 1, None);
+        Ok(Some(Step::Waited(format!("{who}'s tadpoles are seen to"))))
+    };
+    let Some(mut under_way) = sent else {
+        let left = to_spend(tree);
+        let Some(pick) = choose(&names, &offered).filter(|_| left > 0) else { return next(player) };
+        let power = names.get(pick).cloned().unwrap_or_default();
+        log_info!(LOG, "{who} has {left} tadpoles to spend: one is sent to {power}");
+        player.bridge.ui_act(&json!({ "click": { "id": buttons[pick].id } }))?;
+        player.story.tadpoles.stage = Stage::Spending(member, Some(Sent { power, sent: Instant::now(), let_in: None }));
+        return Ok(Some(Step::Acted("sent a tadpole to a power".into())));
+    };
+    let at = names.iter().position(|name| *name == under_way.power);
+    let still_offered = at.is_some_and(|at| offered.contains(&at));
+    match under_way.let_in {
+        None if under_way.sent.elapsed() < SWIM => Ok(Some(Step::Waited("a tadpole swims to its power".into()))),
+        Some((when, _)) if when.elapsed() < SINK => Ok(Some(Step::Waited("a tadpole sinks into its power".into()))),
+        Some(_) if !still_offered => {
+            player.story.tadpoles.unlocked += 1;
+            log_info!(LOG, "{who} has unlocked {} ({} tadpoles left)", under_way.power, to_spend(tree));
+            player.story.tadpoles.stage = Stage::Spending(member, None);
+            Ok(Some(Step::Acted(format!("unlocked {}", under_way.power))))
+        }
+        Some((_, times)) if times > SECONDS => {
+            log_warning!(LOG, "{who}'s {} did not unlock after {times} tries: left", under_way.power);
+            next(player)
+        }
+        let_in => {
+            let Some(at) = at.filter(|_| still_offered) else { return next(player) };
+            player.bridge.ui_act(&json!({ "click": { "id": buttons[at].id } }))?;
+            under_way.let_in = Some((Instant::now(), let_in.map_or(1, |(_, times)| times + 1)));
+            player.story.tadpoles.stage = Stage::Spending(member, Some(under_way));
+            Ok(Some(Step::Acted("let a tadpole into its power".into())))
+        }
+    }
+}
+
+/// The screen went by itself (a scene, a fight): nothing more is done in it.
+fn gone(player: &mut Player) -> Result<Option<Step>, BridgeError> {
+    player.story.tadpoles.stage = Stage::Idle;
+    Ok(None)
+}
+
+/// Closes the screen (its own button; its key where it has none to press).
+fn close(player: &mut Player, tree: &Node, why: &str) -> Result<Option<Step>, BridgeError> {
+    log_info!(LOG, "closing the Illithid Powers screen ({why})");
+    player.story.tadpoles.stage = Stage::Closing(Instant::now());
+    match tree.named("CloseBtn").filter(|b| b.is_button()) {
+        Some(button) => {
+            player.bridge.ui_act(&json!({ "click": { "id": button.id } }))?;
+        }
+        None => {
+            player.bridge.input(&json!([{ "key": KEY }]))?;
+        }
+    }
+    Ok(Some(Step::Acted("closed the Illithid Powers screen".into())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A screen with these powers' buttons (each on offer or not) and this count shown.
+    fn tree(count: Option<&str>) -> Node {
+        let text = Node { name: "TadpoleCountTxt".into(), kind: "TextBlock".into(), text: count.map(str::to_string), ..Node::default() };
+        Node { name: WIDGET.into(), kind: "ls.UIWidget".into(), children: vec![text], ..Node::default() }
+    }
+
+    #[test]
+    fn the_screen_tells_how_many_tadpoles_are_to_spend() {
+        assert_eq!(to_spend(&tree(Some("x3"))), 3);
+        assert_eq!(to_spend(&tree(Some("x12"))), 12);
+        assert_eq!(to_spend(&tree(None)), 0, "nothing shown: none");
+    }
+
+    #[test]
+    fn the_powers_that_work_by_themselves_come_first() {
+        let names: Vec<String> =
+            ["TAD_IllithidPersuasion", "Shout_TAD_PsionicOverload", "TAD_PeaceBreaker", "Rush_ForceTunnel", "Target_TAD_ConcentratedBlast", "TAD_LuckOfTheFarRealms", "TAD_Charm", "Some_New_Power"]
+                .iter()
+                .map(|n| n.to_string())
+                .collect();
+        assert_eq!(choose(&names, &[1, 2, 3, 4]), Some(2), "Favourable Beginnings before anything cast");
+        assert_eq!(choose(&names, &[1, 3, 4, 5, 6]), Some(5), "then the luck, before the charm");
+        assert_eq!(choose(&names, &[1, 3, 4]), Some(1), "then what is cast, in its order");
+        assert_eq!(choose(&names, &[7]), Some(7), "a power not known of is unlocked all the same");
+        assert_eq!(choose(&names, &[]), None);
+    }
+
+    #[test]
+    fn every_wished_power_is_named_once() {
+        let mut names = WISHED.to_vec();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), WISHED.len());
+    }
+}

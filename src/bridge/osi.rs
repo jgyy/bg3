@@ -19,8 +19,10 @@ static LOG: Logger = Logger::new("bg3bot.bridge");
 const LISTING_WAIT: Duration = Duration::from_secs(8);
 /// How long a step waits for a listing to end before it goes on with the listing read again on a later step.
 const IN_STEP: Duration = Duration::from_secs(2);
-/// How often a listing is read while a step waits for it.
-const POLL: Duration = Duration::from_millis(20);
+/// How often a listing is read while a step waits for it. The bridge answers a read of the events from its own
+/// ring buffer, without the story's thread, so a short pause costs the game nothing (a step of several dozen
+/// listings stood for seconds at 20 ms a read).
+const POLL: Duration = Duration::from_millis(2);
 
 /// A position in the world: x, height, z.
 pub type Pos = [f64; 3];

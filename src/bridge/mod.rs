@@ -156,6 +156,8 @@ pub struct Bridge {
     ahead: Ahead,
     /// what was asked of the game since last told (see [`Bridge::take_tally`])
     tally: Tally,
+    /// how long each kind of request took since last told (see [`Bridge::take_spent`])
+    spent: Spent,
     /// what the packs held when last listed (see [`Bridge::inventory`])
     packs: Packs,
     /// listings the game is still making, by their query (see `iterate` in `osi`)
@@ -170,6 +172,9 @@ const PACK_AGE: Duration = Duration::from_secs(5);
 
 /// How often each thing was asked of the game: a query or call by its name, a batch, a screen read.
 type Tally = std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, u32>>>;
+
+/// How long the requests of each kind took since last told: how many, and the time they took in all (see [`Bridge::take_spent`]).
+type Spent = std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, (u32, Duration)>>>;
 
 /// Listings the game is still making, each by the query that asked for it (see `iterate` in `osi`).
 type Listings = std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, Listing>>>;
@@ -197,6 +202,7 @@ impl Bridge {
             timeout: Duration::from_secs(15),
             ahead: Ahead::default(),
             tally: Tally::default(),
+            spent: Spent::default(),
             packs: Packs::default(),
             listings: Listings::default(),
         }
@@ -216,8 +222,28 @@ impl Bridge {
         out
     }
 
+    /// How long the requests took since last told, by kind (the path without its query), the longest total first: for the
+    /// log of a step that took long.
+    pub fn take_spent(&self) -> Vec<(String, u32, Duration)> {
+        let mut out: Vec<(String, u32, Duration)> = self.spent.lock().map(|mut s| std::mem::take(&mut *s).into_iter().map(|(k, (n, d))| (k, n, d)).collect()).unwrap_or_default();
+        out.sort_by_key(|e| std::cmp::Reverse(e.2));
+        out
+    }
+
     /// One request; the answer's status and body.
     fn exchange(&self, method: &str, path: &str, body: Option<&[u8]>) -> Result<(u16, Vec<u8>), BridgeError> {
+        let began = std::time::Instant::now();
+        let answer = self.exchange_timed(method, path, body);
+        if let Ok(mut spent) = self.spent.lock() {
+            let entry = spent.entry(format!("{method} {}", path.split('?').next().unwrap_or(path))).or_insert((0, Duration::ZERO));
+            entry.0 += 1;
+            entry.1 += began.elapsed();
+        }
+        answer
+    }
+
+    /// One request, as it is made (see [`Bridge::exchange`], which times it).
+    fn exchange_timed(&self, method: &str, path: &str, body: Option<&[u8]>) -> Result<(u16, Vec<u8>), BridgeError> {
         let unavailable = |e: std::io::Error| BridgeError::Unavailable(e.to_string());
         let mut stream = TcpStream::connect_timeout(&self.addr, Duration::from_secs(2)).map_err(unavailable)?;
         stream.set_read_timeout(Some(self.timeout)).map_err(unavailable)?;

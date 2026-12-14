@@ -381,18 +381,6 @@ impl Player {
         Ok(gold < 200 * fallen)
     }
 
-    /// Whether a living party member is down (no hit points, not dead).
-    fn downed(&self) -> Result<bool, BridgeError> {
-        let mut members: Vec<String> = self.story.host().map(str::to_string).into_iter().collect();
-        members.extend(self.story.companions());
-        for m in members {
-            if self.bridge.in_party(&m)? && self.bridge.hitpoints(&m)? == Some(0) && !self.bridge.is("IsDead", &m)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     /// Keeps the camera on whoever of the party walks (not while a turn is being ended: that goes by who is
     /// selected, nor in a conversation).
     fn watch_with_camera(&mut self) -> Result<(), BridgeError> {
@@ -431,18 +419,9 @@ impl Player {
             for c in self.story.companions() {
                 dead = dead || (self.bridge.in_party(&c)? && self.bridge.is("IsDead", &c)?);
             }
-            // (Nor once what the objective was after has gone wrong: that is to be taken back, not kept.)
-            let mut wrong = false;
-            for flag in self.story.current().map_or(&[][..], |o| o.undo) {
-                wrong = wrong || self.state.flags.contains(*flag) || self.bridge.flag(flag, story::NULL_GUID)?;
-            }
-            // (Nor with one who may join the camp just dead: that is taken back.)
-            wrong = wrong || story::company::dead_and_living(self)?.is_some_and(|(gone, _)| gone.iter().any(|name| self.kept.alive.contains(name) && !self.kept.let_be.contains(name)));
-            wrong = wrong || story::company::of_the_team(self)?.is_some_and(|team| story::company::departed(&self.kept, &team, self.parting()).is_some());
-            // (Nor with one of the party's own turned against it: that is never kept.)
-            wrong = wrong || party::turned(self, &host)?.is_some() || self.state.hurts() > 0;
-            if carried || dead || wrong {
-                log_debug!(LOG, "no save now (in the middle of an objective: {carried}; one of the party dead: {dead}; the objective gone wrong: {wrong})");
+            let wrong = self.gone_wrong(&host)?;
+            if carried || dead || wrong.is_some() {
+                log_debug!(LOG, "no save now (in the middle of an objective: {carried}; one of the party dead: {dead}; the objective gone wrong: {wrong:?})");
                 return Ok(());
             }
         }
@@ -705,7 +684,7 @@ impl Player {
         if let Some(step) = story::loot::reward(self, &screen)? {
             return Ok(step);
         }
-        if let Some(step) = alchemy::step(self, &screen)? {
+        if let Some(step) = chores::panels(self, &screen)? {
             return Ok(step);
         }
         if let Some(step) = story::gear::panel(self, &screen)? {
@@ -725,6 +704,12 @@ impl Player {
                 return Ok(Step::Waited(format!("the {name} is on show")));
             }
             self.no_hud_since = None;
+            // (What the game asks is written down once, as it is answered: a question whose text nobody has read is one
+            // the bot answers blind.)
+            let repeated = self.last_act.as_ref().is_some_and(|(a, t)| *a == act && t.elapsed() < SAME_ACT);
+            if let (false, Some(w)) = (repeated, screen.widget("Dialog_box")) {
+                log_info!(LOG, "the game asks: {:?}", w.texts());
+            }
             return self.perform(act);
         }
         if let Some(step) = dialog::roll(self, &screen)? {
@@ -788,6 +773,7 @@ impl Player {
             // (What the loaded save holds is looked at afresh: nobody left it since the last look.)
             if load {
                 self.kept.team.clear();
+                self.kept.leaving = None;
             }
             self.trade.loaded();
             self.travel.loaded();

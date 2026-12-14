@@ -4,7 +4,9 @@
 //!   hardened runtime) as long as the game is started by the bot itself: handed through one of the system's own
 //!   programs (`nohup`, `env`, a shell), the variable is taken out of the environment on the way.
 //! - The game's own launcher window is skipped (`-NoLauncher 1`: the preference the game looks up before showing it).
-//! - A frame-rate counter in a corner of the game: Metal's own (`MTL_HUD_ENABLED`).
+//! - A frame-rate counter in the top left corner of the game: Metal's own (`MTL_HUD_ENABLED`), cut down to its frame rate
+//!   alone and to its smallest size (`MTL_HUD_ELEMENTS`, `MTL_HUD_SCALE`, `MTL_HUD_ALIGNMENT`: as it comes it is a panel of
+//!   a dozen readouts and a graph, a fifth of the screen wide, over the game's minimap in the top right corner).
 //! - The GPU is the Mac's to choose.
 //! - The game's processes are told by their executable: the game, and the same program started again with `-crash`
 //!   to show its crash reporter.
@@ -28,6 +30,9 @@ pub const BRIDGE: &str = "libbg3bridge.dylib";
 const ARGUMENTS: [&str; 2] = ["-NoLauncher", "1"];
 /// The argument the game starts itself again with to show its crash reporter.
 const CRASH: &str = "-crash";
+/// How Metal's counter is shown: in the top left corner, the frame rate alone, as small as it gets (its width as a share
+/// of the game's: it is never narrower than 300 pixels). Each is left as the user set it, where they did.
+const COUNTER: [(&str, &str); 3] = [("MTL_HUD_ALIGNMENT", "topleft"), ("MTL_HUD_ELEMENTS", "fps"), ("MTL_HUD_SCALE", "0.1")];
 
 /// The game's processes: each one's pid, and whether it is the crash reporter.
 fn processes() -> Vec<(i32, bool)> {
@@ -78,6 +83,7 @@ pub fn environment(launcher: &Launcher) -> Vec<(String, String)> {
     // (The user's own setting of Metal's counter is kept.)
     if launcher.fps_counter && std::env::var_os("MTL_HUD_ENABLED").is_none() {
         env.push(("MTL_HUD_ENABLED".to_string(), "1".to_string()));
+        env.extend(COUNTER.iter().filter(|(name, _)| std::env::var_os(name).is_none()).map(|(name, value)| (name.to_string(), value.to_string())));
     }
     env
 }
@@ -119,8 +125,14 @@ mod tests {
         assert_eq!(get("BG3BOT_SPEED").as_deref(), Some("2"));
         if std::env::var_os("MTL_HUD_ENABLED").is_none() {
             assert_eq!(get("MTL_HUD_ENABLED").as_deref(), Some("1"), "the frame-rate counter");
+            if std::env::var_os("MTL_HUD_ALIGNMENT").is_none() {
+                assert_eq!(get("MTL_HUD_ALIGNMENT").as_deref(), Some("topleft"), "in the top left corner");
+            }
+            if std::env::var_os("MTL_HUD_ELEMENTS").is_none() {
+                assert_eq!(get("MTL_HUD_ELEMENTS").as_deref(), Some("fps"), "the frame rate alone");
+            }
         }
-        assert!(environment(&launcher(dir.path(), false)).iter().all(|(k, _)| k != "MTL_HUD_ENABLED"), "no counter where not asked for");
+        assert!(environment(&launcher(dir.path(), false)).iter().all(|(k, _)| !k.starts_with("MTL_HUD_")), "no counter where not asked for");
     }
 
     #[test]

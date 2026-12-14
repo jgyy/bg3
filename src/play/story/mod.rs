@@ -167,6 +167,8 @@ const ALWAYS_PREFER: &[&str] = &[
     "sorry, i should have listened to you",
     // (The githyanki patrol at the bridge: talked past, without a fight the party would lose.)
     "'play along'",
+    // (The tadpoles' powers are used, as the player asked on 2026-12-13: whoever asks is told so.)
+    "use every means at our disposal",
     // (A companion to be recruited, asked: Halsin, Jaheira, Minthara, Minsc.)
     "join us",
     "join me",
@@ -220,7 +222,13 @@ pub struct Story {
     pub left: Option<(String, u32, Instant)>,
     /// where conversations turned the party back again and again, and when: kept clear of for a while
     pub turned: Vec<(crate::bridge::osi::Pos, Instant)>,
+    /// where the place itself harmed the party out of a fight (turrets, beams, gas), and when: no way goes through there for a long while
+    pub harmed: Vec<(crate::bridge::osi::Pos, Instant)>,
 
+    /// Gale's hunger for magic, and what was done about it
+    pub(crate) hunger: crate::play::party::Hunger,
+    /// the tadpoles found, and their spending in the Illithid Powers screen
+    pub(crate) tadpoles: crate::play::menus::tadpoles::Tadpoles,
     /// the hunt for experience
     pub hunt: hunt::Hunt,
     /// the exploring of levels
@@ -698,6 +706,10 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     travel::watch_for_leaps(player)?;
     ask_ahead(player, &host)?;
     shrines::learn(player, &host)?;
+    // (The waypoints found are read off the map once a run for each land, before any way is weighed by them.)
+    if !player.state.in_combat() && !player.state.in_dialog() && !player.state.in_camp(&host) && o.unseen.is_empty() && !o.stays {
+        waypoint::survey(player);
+    }
     if let Some(step) = waypoint::step(player, screen)? {
         return Ok(step);
     }
@@ -822,6 +834,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         player.bridge.control(&host)?;
     }
     let before_upkeep = began.elapsed();
+    if let Some(step) = crate::play::party::feed_the_hungry(player, &host)? {
+        return Ok(step);
+    }
     if let Some(step) = upkeep::step(player, screen, &host)? {
         return Ok(step);
     }

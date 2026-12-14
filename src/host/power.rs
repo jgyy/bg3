@@ -41,7 +41,7 @@ pub fn battery() -> Option<Battery> {
 }
 
 /// The battery in what `pmset -g batt` writes, if the machine has one: a line such as
-/// ` -InternalBattery-0 (id=1234)	57%; discharging; 3:10 remaining present: true`.
+/// ` -InternalBattery-0 (id=1234)    57%; discharging; 3:10 remaining present: true`.
 #[cfg(any(target_os = "macos", test))]
 pub fn read_pmset(listing: &str) -> Option<Battery> {
     let line = listing.lines().find(|l| l.contains("InternalBattery"))?;

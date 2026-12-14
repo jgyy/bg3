@@ -7,6 +7,8 @@
 //! would close the menus it opens).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::json;
@@ -19,6 +21,15 @@ use crate::{log_info, log_warning};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.chores");
+
+/// What is done in the game's own panels now and then, out of fights and talks: brewing, and the spending of the tadpoles
+/// the party has found. The step, or None when neither is under way or due.
+pub(super) fn panels(player: &mut Player, screen: &Screen) -> Result<Option<Step>, BridgeError> {
+    if let Some(step) = super::alchemy::step(player, screen)? {
+        return Ok(Some(step));
+    }
+    super::menus::tadpoles::step(player, screen)
+}
 
 /// How long a stage may take before the chore is dropped (and tried again later).
 const STAGE_TIME: Duration = Duration::from_secs(15);
@@ -56,6 +67,9 @@ pub struct Chores {
     saves: Option<PathBuf>,
     /// when a save was last copied
     kept_save: Option<Instant>,
+    /// whether a copy is under way (on a thread of its own: the game's folder is in Documents, and the system may be asking
+    /// the user whether the bot may read it, which is a wait of any length that the playing is not to share)
+    copying: Arc<AtomicBool>,
 }
 
 impl Chores {
@@ -64,7 +78,7 @@ impl Chores {
         let marker = state_dir.as_ref().map(|d| d.join("tutorials_off"));
         let stage = if marker.as_ref().is_some_and(|m| m.exists()) { Stage::Done } else { Stage::Idle };
         let saves = state_dir.map(|d| d.join("saves-aside").join("milestones"));
-        Chores { stage, since: None, dropped: None, marker, saves, kept_save: None }
+        Chores { stage, since: None, dropped: None, marker, saves, kept_save: None, copying: Arc::default() }
     }
 
     /// Moves to `stage`.
@@ -86,11 +100,19 @@ pub(super) fn keep_a_save(chores: &mut Chores) {
     if chores.kept_save.is_some_and(|t| t.elapsed() < KEEP_EVERY) {
         return;
     }
-    chores.kept_save = Some(Instant::now());
-    let from = crate::base::game_home().join("PlayerProfiles/Public/Savegames/Story");
-    if let Err(e) = copy_newest(&from, &into, COPIES) {
-        log_warning!(LOG, "no copy of a save is kept: {e}");
+    // (A copy still under way is not begun again: on macOS it waits on the system's question about the Documents folder, the
+    // first time, and the bot once stood a quarter of an hour at "saving the game" for the answer.)
+    if chores.copying.swap(true, Ordering::SeqCst) {
+        return;
     }
+    chores.kept_save = Some(Instant::now());
+    let (from, busy) = (crate::base::game_home().join("PlayerProfiles/Public/Savegames/Story"), chores.copying.clone());
+    std::thread::spawn(move || {
+        if let Err(e) = copy_newest(&from, &into, COPIES) {
+            log_warning!(LOG, "no copy of a save is kept: {e}");
+        }
+        busy.store(false, Ordering::SeqCst);
+    });
 }
 
 /// The folders in `dir`, oldest first by when each was last written.
