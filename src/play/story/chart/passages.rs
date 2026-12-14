@@ -67,8 +67,15 @@ pub(super) fn party_at(player: &mut Player, who: &str, door: &str) -> Result<boo
 /// their own spot ten metres below any ground) and where it takes the party: the defiled temple's stairs down to the
 /// Underdark and back up, and the Zhentarim's lift once it is mended. Without them the whole Underdark was a land no way
 /// led to.
-const STORY_WAYS: [(&str, &str, &str); 8] = [
+const STORY_WAYS: [(&str, &str, &str); 9] = [
     (TEMPLE_STAIRS_DOWN, TEMPLE_TOP, TEMPLE_FOOT),
+    // (Moonrise's stairs down to its prison lie under the antechamber's floor, on no ground of the map: stood at where the
+    // stairs up set a comer down, they are used from there. Taken for unreachable, Minthara was never come to.)
+    (
+        "S_MOO_StairsToPrison_78b1cd2c-0edb-441d-a389-6163ba7dba48",
+        "S_MOO_GroundFloorArrivalPos_4d07d42c-4701-4c7e-ad7a-847540281d37",
+        "S_MOO_PrisonFloorArrivalPos_b75ef493-e0ef-41c9-944e-e2ddcfd80384",
+    ),
     // (The shadow-cursed lands' cellars, whose doors carry no way in the level's file (their templates' own): the Last
     // Light Inn's cellar (the meenlocks' lair beyond its breakable wall: not by the vine ladder, whose landing no walk
     // leaves, the game's own walk then taking the party up it and back), the Mason's Guild's basement and the House of
@@ -220,8 +227,9 @@ fn open_gaps(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
     Ok(looked.iter().flat_map(|(_, open)| links.iter().zip(open)).filter(|(_, open)| **open).map(|(link, _)| link.clone()).collect())
 }
 
-/// Links never taken (by their name): they lead into ground the party keeps out of.
-const KEPT_OUT: [&str; 1] = ["S_SCL_OliverPortal"];
+/// Links never taken (by their name): they lead into ground the party keeps out of. (The pool to the Shadowfell is the
+/// walkthrough's to step into: it closes the first act's lands for good.)
+const KEPT_OUT: [&str; 2] = ["S_SCL_OliverPortal", "S_SHA_NightsongPrison_ShadowfellEntranceHelper"];
 
 /// Whether `door` (one that leads elsewhere), used by `who` a while ago, left it where it was: it leads nowhere for
 /// the party, and is taken no more.

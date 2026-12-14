@@ -96,6 +96,31 @@ screen, and do one thing:
   who walks out of the company (their team flag cleared, as over a broken bargain) is had back the same way. Karlach,
   left behind in the first act's lands, is gone back for by the map from the second.
 
+**Every area, each at its level** (the user's rule, 2026-12-14). The game gives 99 areas a level of their own
+(`Public/*/Levelmaps/AreaLevelOverrides.lsx`; bg3.wiki's "Area level": the crash site 1, the Underdark 4, Grymforge 5, the
+Lower City 10, Bhaal's temple 12): what a creature felled or a quest's step done there is worth is that level's. The table
+is in the code with the places each holds (`story/explore/areas/table.rs`, checked against the game's own files by a test),
+and each area's bounds are read from the levels' triggers (`Stats_...` in `Triggers/_merged.lsf`: boxes, flat shapes and
+balls, 112 of them, each naming its entry of the table; `map::areas`). Where the host stands is looked at every second, and
+each area stood in for the first time is kept with the party's level then (`memory.json`: `areas`; what was walked before
+this was kept is told by the ground the explorer had seen). **The party sets foot in every one of them**: while a land is
+explored, the nearest area not stood in yet is walked into first, by the map's way to a tile of its ground, from a waypoint
+where no walk leads there from where the party stands (`areas::order`); one no way leads into is told in the log (`no way
+into ...`: a key, a lever, a boat or a word of passage is then to be taught to the walkthrough) and tried again later.
+**None is entered below its level**: ground in an area above the party's level is no ground to explore, hunt, loot, trade
+or talk on (`areas::beyond`); the story's own steps keep their gates (`STAGES`). **No point of no return is passed with an
+area behind it owed** (`areas/gate.rs`): the pool to the Shadowfell locks the first act's lands (`Act2_General.txt`), the
+road to Baldur's Gate the second act's, the boat to the Morphic Pool the city; before each, what is owed in a land still
+open sends the party back (everything given up there taken up again, the journey to the first act's lands with it), what
+is owed in a land closed since loads the save kept from before it closed (`memory.json`: `saves_before`; twice at most),
+and where every way was tried of late the gate holds and says so, until a way is taught. A save is loaded by its number
+through the Load list (`bg3bot load --quicksave 445`), wherever it stands in it. The campsites are had by camping where
+each is the camp (kept as they are come to; they hold no gate yet). So the run of 2026-12-14 went back from the second
+act's end to the last save before the pool (the owlbear's cave, the hag's swamp and lair, the Festering Cove, the rafts
+and Grymforge had never been stood in), and the Selûnite outpost's moonstone, whose statues' beams drove the party off the
+Underdark's waypoint by the map every time, is shot out first by whoever knows a cantrip (`break the moonstone of the
+Selûnite outpost`: the harm of the place is stood while that is done).
+
 **Walking is a player's walking.** The engine walks a character up to about 56 m; a farther order, or one to a spot
 it has no path to, moves the character there at once, so no order goes farther than a 20 m hop along ground known to
 be walkable. The bot never teleports anyone, and whatever is done at arm's length (a talk, in camp too, a lever, a chest, a
@@ -467,6 +492,7 @@ target/release/bg3bot run -v          # or play in this terminal (Ctrl-C stops t
 target/release/bg3bot run --new-game  # start a new playthrough instead of continuing the latest save
 target/release/bg3bot status          # the level, the party, the quests
 target/release/bg3bot load 1          # have the bot load the save before the newest (autosaves counted)
+target/release/bg3bot load --quicksave 445   # or a save by its number, wherever it stands in the Load list
 target/release/bg3bot ui              # the game's UI tree
 target/release/bg3bot osi query GetPosition S_Player_Gale_ad9af97d-75da-406a-ae13-7071c563f604 _ _ _
 target/release/bg3bot stop            # stop playing: the bot (its service, or one in a terminal) and the game

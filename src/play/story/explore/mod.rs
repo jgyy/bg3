@@ -15,6 +15,7 @@ use crate::map::tiles::{tiles, Tile};
 use crate::play::{Player, Step};
 use crate::{log_info, log_warning};
 
+pub(crate) mod areas;
 mod extras;
 mod report;
 mod tinker;
@@ -178,7 +179,7 @@ fn within_flat(boxes: &[[f64; 6]], at: Pos) -> bool {
 
 /// Whether `at` in `level` is ground the party keeps out of now.
 pub(crate) fn off_limits(player: &Player, level: &str, at: Pos) -> bool {
-    within(&closed_off(player, level), at)
+    within(&closed_off(player, level), at) || areas::beyond(player, level, at)
 }
 
 /// The side of a tile, in metres (see `crate::map::tiles`).
@@ -225,6 +226,8 @@ pub struct Explorer {
     area: Option<String>,
     /// the tiles seen, by level (kept across runs)
     pub seen: BTreeMap<String, BTreeSet<[i32; 3]>>,
+    /// the game's areas the party has set foot in (kept across runs: see [`areas`])
+    pub(crate) visits: areas::Visits,
     /// the tiles no walk led to in this pass, and the objective of the pass
     unreached: (String, BTreeSet<[i32; 3]>),
     /// how many times no walk led to each tile, by level (kept across runs: a tile that was left [`FAILED_TIMES`] times is
@@ -361,6 +364,9 @@ impl Explorer {
     /// Leaves what is walked to now (a tile, a waypoint, a lever, a quest marker) for this pass, the party having stood in one
     /// place for long; whether there was something.
     pub(crate) fn skip_current(&mut self, level: &str) -> bool {
+        if self.visits.skip_current() {
+            return true;
+        }
         if let Some((tile, ..)) = self.going {
             self.leave(level, tile.key);
             return true;
@@ -632,7 +638,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         let strength = player.bridge.level(who)?.unwrap_or(1);
         let fell: Vec<Pos> = player.story.hunt.deathly(strength, &level).collect();
         let closed = closed_off(player, &level);
-        let open = player.story.explore.unseen(&level, &dangers, &fell, &closed);
+        let open: Vec<Tile> = player.story.explore.unseen(&level, &dangers, &fell, &closed).into_iter().filter(|t| !areas::beyond(player, &level, t.spot)).collect();
         if open.is_empty() {
             let step = extras(player, who, &level, from, name)?;
             return Ok(step.or_else(|| look_again(player, &level, name)));

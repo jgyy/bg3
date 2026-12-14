@@ -78,10 +78,10 @@ impl Player {
 
     /// Loads the last quicksave by its key, where the newest save is the one wanted: the game then loads at once,
     /// where its Load screen first reads every save there is (some eight seconds with thirty of them). The step, or
-    /// None when the key is no way now (an older save is wanted, or the key was pressed and nothing came of it: the
+    /// None when the key is no way now (an older save is wanted, or one by its number, or the key was pressed and nothing came of it: the
     /// menus load the save).
     pub(crate) fn quickload(&mut self) -> Result<Option<Step>, BridgeError> {
-        if self.bad_saves > 0 {
+        if self.bad_saves > 0 || self.exact_save.is_some() {
             return Ok(None);
         }
         match self.quickload {

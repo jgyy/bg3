@@ -746,6 +746,10 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                 note_screen(player);
             }
             if since.elapsed() > Duration::from_secs(1) && button("BarterBtn").is_some_and(|b| b.enabled != Some(false)) {
+                if let Some(stray) = super::pack::stray_in_offer(player, window, &player.trade.selling)? {
+                    leave(player, &format!("{stray} lies in the offer and was not put up for sale"));
+                    return Ok(Some(Step::Acted("an offer taken back".into())));
+                }
                 // (A trader with gold to pay with, offered a little more than that, asks "Donate these items?": the little
                 // over is junk the party sent away for, and is given. One with nothing to pay with is never sold to: no
                 // offer is made to it.)

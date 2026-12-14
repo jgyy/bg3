@@ -37,8 +37,11 @@ const KEY: &str = "b";
 const WIDGET: &str = "TadpolePowersTree";
 /// How long the screen is given to open or to close.
 const PATIENCE: Duration = Duration::from_secs(6);
-/// How long a portrait clicked is given to bring its member's powers up.
-const TURN: Duration = Duration::from_millis(1500);
+/// How long a portrait clicked is given to bring its member's powers up, where the screen's name plate does not tell
+/// (the member clicked is the one shown already: nothing changes).
+const TURN: Duration = Duration::from_millis(900);
+/// The least a portrait clicked is given: the name plate changes with the member, and the powers with it a frame later.
+const TURNING: Duration = Duration::from_millis(250);
 /// How long a tadpole is given to swim to the power clicked before the second click.
 const SWIM: Duration = Duration::from_millis(2500);
 /// How long the second click is given to let it in.
@@ -126,6 +129,8 @@ pub struct Tadpoles {
     names: Vec<String>,
     /// how many powers were unlocked in this opening
     unlocked: u32,
+    /// whose powers the screen showed as the last portrait was clicked (its name plate)
+    shown: Option<String>,
 }
 
 /// The game's name for the power a button of the screen shows.
@@ -133,6 +138,18 @@ fn power_of(player: &Player, button: &Node) -> Result<String, BridgeError> {
     let data = player.bridge.ui_data_at(button.id, &["Power"])?;
     let text = |name: &str| data.value(name).and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string);
     Ok(text("PassiveName").or_else(|| text("PrototypeID")).unwrap_or_default())
+}
+
+/// Whose powers the screen shows, by its name plate.
+fn shown(tree: &Node) -> Option<String> {
+    tree.named("NamePlate").map(|plate| plate.texts()).and_then(|texts| texts.get(1).map(|name| name.to_string()))
+}
+
+/// Whether the powers of the member whose portrait was clicked `since` ago are up: the name plate, which showed `before`,
+/// shows another name `now` (the screen has turned: its powers are that member's a frame later), or [`TURN`] has gone by.
+/// The fixed second and a half this was stood the party six seconds at every look into the screen, forty times a day.
+fn turned(before: Option<&str>, now: Option<&str>, since: Duration) -> bool {
+    since >= TURN || (since >= TURNING && now.is_some() && before != now)
 }
 
 /// How many tadpoles the screen says are to spend ("x3"; nothing shown: none).
@@ -168,7 +185,11 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                 return close(player, &tree, "it was up unasked");
             }
             let free = !player.state.in_combat() && !player.state.in_dialog() && !BUSY.iter().any(|w| screen.has_widget(w)) && screen.has_widget("HotBar");
-            if !free || !due(player) {
+            // (A key pressed while the screen fades in after a scene or a load, while the map opens or while the game saves is
+            // lost: pressed as the fade lifted, the screen did not open three times in an evening, each waited on for six
+            // seconds, and the tadpoles were left half an hour more.)
+            let deaf = super::faded(screen) || player.story.waypoints.busy() || player.saved_at.is_some_and(|t| t.elapsed() < crate::play::story::waypoint::AFTER_SAVE);
+            if !free || deaf || !due(player) {
                 return Ok(None);
             }
             let host = player.story.host.clone().unwrap_or_default();
@@ -212,11 +233,12 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             };
             match clicked {
                 None => {
+                    player.story.tadpoles.shown = shown(&tree);
                     player.bridge.input(&json!([{ "click": [portrait[0].round() as i64, portrait[1].round() as i64] }]))?;
                     player.story.tadpoles.stage = Stage::Turning(member, Some(Instant::now()));
                     Ok(Some(Step::Acted("turned to a party member's powers".into())))
                 }
-                Some(at) if at.elapsed() < TURN => Ok(Some(Step::Waited("a party member's powers come up".into()))),
+                Some(at) if !turned(player.story.tadpoles.shown.as_deref(), shown(&tree).as_deref(), at.elapsed()) => Ok(Some(Step::Waited("a party member's powers come up".into()))),
                 Some(_) => {
                     player.story.tadpoles.stage = Stage::Spending(member, None);
                     Ok(Some(Step::Waited("a party member's powers are up".into())))
@@ -246,7 +268,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
 /// The next thing done for the member whose powers are up: a tadpole sent to the power most wished for, let in once it is
 /// there; with none to spend or nothing on offer, on to the next member.
 fn spend(player: &mut Player, tree: &Node, member: usize, sent: Option<Sent>) -> Result<Option<Step>, BridgeError> {
-    let who = tree.named("NamePlate").map(|plate| plate.texts()).and_then(|texts| texts.get(1).map(|name| name.to_string())).unwrap_or_else(|| format!("member {}", member + 1));
+    let who = shown(tree).unwrap_or_else(|| format!("member {}", member + 1));
     let buttons: Vec<&Node> = tree.named("Powers").map(|powers| powers.all_named("Button")).unwrap_or_default();
     if player.story.tadpoles.names.len() != buttons.len() {
         // (The same powers in the same places for everybody: read once an opening.)
@@ -347,6 +369,17 @@ mod tests {
         assert_eq!(choose(&names, &[1, 3, 4]), Some(1), "then what is cast, in its order");
         assert_eq!(choose(&names, &[7]), Some(7), "a power not known of is unlocked all the same");
         assert_eq!(choose(&names, &[]), None);
+    }
+
+    #[test]
+    fn a_member_s_powers_are_up_once_the_name_plate_has_turned() {
+        let ms = Duration::from_millis;
+        assert!(!turned(Some("Tav"), Some("Gale"), ms(100)), "a frame or two for the powers to follow the plate");
+        assert!(turned(Some("Tav"), Some("Gale"), ms(300)), "the plate shows the member clicked");
+        assert!(!turned(Some("Tav"), Some("Tav"), ms(600)), "the plate has not turned yet");
+        assert!(turned(Some("Tav"), Some("Tav"), TURN), "the member clicked was the one shown: nothing to turn");
+        assert!(!turned(Some("Tav"), None, ms(600)) && turned(None, None, TURN), "a plate that cannot be read tells nothing");
+        assert!(TURN < Duration::from_secs(1), "no standing of a second and more before a portrait");
     }
 
     #[test]

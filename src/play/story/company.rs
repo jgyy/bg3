@@ -119,6 +119,10 @@ pub(crate) struct Kept {
     pub(crate) alive: BTreeSet<&'static str>,
     /// the origin companions of the company at the last look (forgotten when a save is loaded)
     pub(crate) team: BTreeSet<&'static str>,
+    /// the land the company was last looked at in: who is of it is taken afresh in another (Halsin, a guest of the camp in the
+    /// cursed lands, is not of the company in the first act's: the journey back to them was taken back after seventeen seconds
+    /// for him, 2026-12-14, and never made again)
+    pub(crate) land: Option<String>,
     /// one that left the company, being had back
     pub(crate) departed: Option<&'static str>,
     /// one seen out of the company at the last look and not yet taken for gone: a scene clears the flag for a moment (the

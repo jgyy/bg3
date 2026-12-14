@@ -51,8 +51,13 @@ const RETRY: Duration = Duration::from_secs(60);
 const FORGET: Duration = Duration::from_secs(300);
 /// How long after a save the game hears keys again.
 pub(crate) const AFTER_SAVE: Duration = Duration::from_millis(2500);
-/// How long the map is given, once asked for, before its list is clicked (a click while it opens goes unheard).
+/// How long the map is given, once asked for, before its list is clicked (a click while it opens goes unheard), in the
+/// game's time: the map opens by the game's clock, and is open the sooner the faster that runs. (Two seconds of the bot's
+/// own time whatever the speed stood the party before every journey, a hundred and fifty times in a day's play, with the
+/// map up within a quarter of a second nearly every time.) A map that lists no waypoint yet is given the whole of it.
 const SETTLE: Duration = Duration::from_secs(2);
+/// The least of that in the bot's own time.
+const LEAST_SETTLE: Duration = Duration::from_millis(600);
 /// How long after a click on a waypoint the map may stay open before the click is given again.
 const RECLICK: Duration = Duration::from_secs(3);
 /// How near its target a waypoint known to be there is taken before one not known yet is tried.
@@ -337,6 +342,12 @@ impl Waypoints {
         self.walks.clear();
     }
 
+    /// Whether a journey by the map, or a look at it, is under way: the keys pressed meanwhile are the map's, and no
+    /// other screen is asked for.
+    pub(crate) fn busy(&self) -> bool {
+        self.stage != Stage::Idle
+    }
+
     /// Whether the map showed no waypoint named `place` when a travel to it was wanted (the party has not found it yet).
     pub fn missing(&self, place: &str) -> bool {
         self.missing.get(place).is_some_and(|at| at.elapsed() < MISSING_FOR)
@@ -474,6 +485,11 @@ fn begin(player: &mut Player, target: &str, most: usize) -> bool {
 /// host on a ledge, and the whole level was taken to be explored and hunted out). The step, or None when the host is in
 /// no pocket, or no travel gets it out.
 pub fn escape(player: &mut Player, host: &str, name: &str) -> Result<Option<Step>, BridgeError> {
+    // (Not while what is pursued keeps the party to one part of the land: the journey out undid the ride that had brought it
+    // there, the cable car of the Mountain Pass, and the ride was made again, four times over.)
+    if player.story.current().is_some_and(|o| matches!(o.ground, super::walkthrough::Ground::Around(..) | super::walkthrough::Ground::Below(_))) {
+        return Ok(None);
+    }
     let Some(from) = player.bridge.position(host)? else { return Ok(None) };
     if player.state.in_combat() || !super::chart::cramped(player, host, from)? {
         return Ok(None);
@@ -559,6 +575,12 @@ pub fn travel(player: &mut Player, place: &str) -> bool {
     true
 }
 
+/// Whether the map, asked for `since` ago with the game running at `speed` times its pace, is open to be read and clicked
+/// ([`SETTLE`] of the game's time, where it lists its waypoints already: `listed`).
+fn settled(since: Duration, speed: f64, listed: bool) -> bool {
+    since >= if listed { SETTLE.div_f64(speed.max(1.0)).max(LEAST_SETTLE) } else { SETTLE }
+}
+
 /// Goes on with a fast travel under way; the step, or None when none is.
 pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, BridgeError> {
     let stage = player.story.waypoints.stage.clone();
@@ -592,7 +614,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                 }
                 return Ok(Some(Step::Acted("opening the map".into())));
             }
-            if since.is_none_or(|t| t.elapsed() < SETTLE) {
+            let listed = screen.widget("JournalMap").is_some_and(|m| m.walk().iter().any(|n| n.name == "WaypointEntryButton"));
+            if since.is_none_or(|t| !settled(t.elapsed(), player.speed, listed)) {
                 return Ok(Some(Step::Waited("the map opens".into())));
             }
             // (Whatever the map was opened for, the waypoints it lists are learnt.)
@@ -798,6 +821,16 @@ mod tests {
     use crate::base::lenient;
     use crate::bridge::ui::View;
     use serde_json::{json, Value};
+
+    #[test]
+    fn the_map_is_open_the_sooner_the_faster_the_game_runs() {
+        let ms = Duration::from_millis;
+        assert!(!settled(ms(1900), 1.0, true) && settled(SETTLE, 1.0, true), "the whole of it at the game's own pace");
+        assert!(!settled(ms(600), 2.0, true) && settled(ms(1000), 2.0, true), "half of it at twice the pace");
+        assert!(!settled(ms(550), 4.0, true) && settled(LEAST_SETTLE, 4.0, true), "never less than the least");
+        assert!(!settled(ms(1900), 4.0, false) && settled(SETTLE, 4.0, false), "a map that lists nothing yet is not read early");
+        assert!(LEAST_SETTLE < Duration::from_secs(1));
+    }
 
     /// A waypoint entry button.
     fn entry(id: i64, name: &str) -> Value {

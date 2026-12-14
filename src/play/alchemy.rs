@@ -86,7 +86,11 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         Stage::Idle => {
             let due = player.alchemy.opened.is_none_or(|t| t.elapsed() >= EVERY);
             let free = !player.state.in_combat() && !player.state.in_dialog() && !BUSY.iter().any(|w| screen.has_widget(w)) && screen.has_widget("HotBar");
-            if !due || !free || panel.is_some() {
+            // (Nor while the map opens, the screen fades in or the game saves: a key pressed then is lost, or another's. The
+            // panel's key, pressed a step after the map's, opened nothing: the panel was waited on for five seconds, and left
+            // for a quarter of an hour.)
+            let deaf = player.story.waypoints.busy() || super::menus::faded(screen) || player.saved_at.is_some_and(|t| t.elapsed() < super::story::waypoint::AFTER_SAVE);
+            if !due || !free || deaf || panel.is_some() {
                 return Ok(None);
             }
             // (Asked of the game too: a bot started again in a fight knows of it only once a turn comes.)

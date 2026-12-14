@@ -63,8 +63,8 @@ const UNDO_FRESH: Duration = Duration::from_secs(20);
 const UNDO_EVERY: Duration = Duration::from_secs(5);
 /// How many times a save is loaded to take one objective back.
 const MAX_UNDO: u32 = 10;
-/// A dialog not on screen for this long may be shown to another party member (see `Player::shown_elsewhere`).
-const DIALOG_ELSEWHERE: Duration = Duration::from_millis(1500);
+/// A dialog not on screen for this long may be shown to another party member (`Player::shown_elsewhere` asks the game who speaks: a second and a half of it was standing).
+const DIALOG_ELSEWHERE: Duration = Duration::from_millis(700);
 /// How often the party is asked who of it is in a conversation.
 const DIALOG_SEEK_EVERY: Duration = Duration::from_secs(3);
 /// How long the quickload key is given to start loading before the save is loaded by the menus instead.
@@ -83,9 +83,9 @@ const IDLE: Duration = Duration::from_secs(90);
 /// The HUD widgets that are up while the game is being played.
 const HUD: [&str; 3] = ["HotBar", "PlayerPortraits", "Minimap"];
 
-/// How long a window the bot opens or comes upon is on show before it acts in it, answers it or closes it: long
-/// enough to be seen, as a player takes in what a window holds before the next click.
-pub(crate) const SHOW_FOR: Duration = Duration::from_millis(1500);
+/// How long a window the bot opens or comes upon is on show before it acts in it, answers it or closes it: long enough to be seen,
+/// and well under the second the party may stand for no reason (the user's rule, 2026-12-14: a second and a half stood it 4.5 minutes of six hours).
+pub(crate) const SHOW_FOR: Duration = Duration::from_millis(600);
 /// The windows that are on show first (by their widgets' names).
 const SHOWN: [&str; 8] = ["Book", "RewardPanel", "MessageBox", "GenericMessageBox", "Dialog_box", "ContainerWidget", "PartyPanel", "Trade"];
 /// Those of them that are pop-ups: answered or closed by the menus once they have been on show.
@@ -189,6 +189,8 @@ pub struct Player {
     /// how many of the newest saves are no place to go on from (party members dead in them, no gold to raise them):
     /// a load skips them
     pub bad_saves: i64,
+    /// the save a load picks by its kind (a quicksave or not) and number, whatever stands before it (see `party::load_numbered`)
+    exact_save: Option<(bool, u64)>,
     /// whether a game was loaded and not looked at yet (party members dead right after a load: the save is bad)
     just_loaded: bool,
     /// when the quickload key was last pressed
@@ -279,6 +281,7 @@ impl Player {
             memory: None,
             keep_fallen: false,
             bad_saves: 0,
+            exact_save: None,
             just_loaded: false,
             quickload: None,
             saved_ledger: combat::budget::Ledger::default(),
@@ -495,13 +498,6 @@ impl Player {
         }
     }
 
-    /// Loads the save `back` before the newest, as asked from the command line.
-    pub(crate) fn load_back(&mut self, back: i64) {
-        log_info!(LOG, "asked to load a save ({back} before the newest)");
-        self.bad_saves = back;
-        self.reload = true;
-    }
-
     /// Does one thing.
     pub fn step(&mut self) -> Result<Step, BridgeError> {
         let step = self.decide()?;
@@ -661,6 +657,7 @@ impl Player {
         }
         let context = menus::Context {
             saves_back: self.bad_saves,
+            exact: self.exact_save,
             floor: self.save_floor,
             skip: self.skipped_saves,
             confirm: self.asked.is_some_and(|t| t.elapsed() < Duration::from_secs(30)),
@@ -759,6 +756,7 @@ impl Player {
             self.fighting = false;
             // (A load asked for before the bot's first look (from the command line) is still to be made.)
             self.reload &= first_look;
+            self.exact_save = self.exact_save.filter(|_| self.reload);
             self.keep_fallen = false;
             self.just_loaded = true;
             self.loaded_at = Some(Instant::now());
@@ -781,6 +779,7 @@ impl Player {
             if load {
                 let saved = if self.bad_saves > 0 { self.saved_epochs.1.iter().rev().nth(usize::try_from(self.bad_saves).unwrap_or(1) - 1).copied().unwrap_or(0) } else { self.saved_epochs.0 };
                 self.story.rewind_once_used(saved);
+                self.story.explore.visits.rewind(saved);
             }
             // (What the loaded save holds is looked at afresh: nobody left it since the last look.)
             if load {
@@ -992,6 +991,6 @@ mod tests {
         assert!(!up_long_enough(&windows, "Book"), "just opened: on show");
         windows.insert("Book", Instant::now().checked_sub(SHOW_FOR + Duration::from_millis(10)).unwrap());
         assert!(up_long_enough(&windows, "Book"), "up long enough to be seen");
-        assert!(POPUPS.iter().all(|w| SHOWN.contains(w)), "every pop-up is tracked");
+        assert!(POPUPS.iter().all(|w| SHOWN.contains(w)) && SHOW_FOR < Duration::from_secs(1), "every pop-up is tracked, and a show is a moment");
     }
 }

@@ -253,7 +253,7 @@ mod tests {
 
     /// A launcher with everything in a temporary folder.
     fn launcher(dir: &Path, igpu: bool) -> Launcher {
-        Launcher { game_dir: dir.join("game"), bridge: dir.join("libbg3bridge.so"), state_dir: dir.join("state"), port: 15541, igpu, speed: 1.0, fps_counter: igpu }
+        Launcher { game_dir: dir.join("game"), bridge: dir.join("libbg3bridge.so"), state_dir: dir.join("state"), port: 15541, igpu, speed: 1.0, frame_time: 0.055, fps_counter: igpu }
     }
 
     #[test]

@@ -23,6 +23,10 @@ pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str)
     if player.state.in_combat() || player.state.in_dialog() || player.state.hurts() < HITS {
         return Ok(None);
     }
+    // (Stood, where what the party is about ends the harm: fled from, the outpost's beams were never put out.)
+    if player.story.current().is_some_and(|o| o.braves) {
+        return Ok(None);
+    }
     let Some(at) = player.bridge.position(host)? else { return Ok(None) };
     log_warning!(LOG, "the party is harmed out of a fight about [{:.0}, {:.0}, {:.0}]: the place is kept clear of, and left", at[0], at[1], at[2]);
     let strength = player.bridge.level(host)?.unwrap_or(1);

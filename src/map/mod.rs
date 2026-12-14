@@ -1,6 +1,6 @@
 //! What the bot knows of a level before walking it, read from the game's own files as a player reads the map: the
 //! ground a character can walk on ([`grid`]), the level's objects ([`objects`]: its doors and ladders are among
-//! them), the spaces its story kills in ([`zones`]) and the way across it ([`route`]); and its rules' data ([`stats`]: armours, spells). The files are in the game's
+//! them), the spaces its story kills in and the areas it gives a level of their own ([`zones`]) and the way across it ([`route`]); and its rules' data ([`stats`]: armours, spells). The files are in the game's
 //! packages ([`pak`]).
 
 pub mod barrier;
@@ -118,6 +118,73 @@ pub fn load(game_dir: &Path, level: &str) -> Result<LevelMap, MapError> {
     Ok(LevelMap { grid, objects: items, story_doors: story_doors.into_iter().collect(), spots })
 }
 
+/// A part of a land with a level of its own (see [`zones::Bounds`]), with what the game's table says of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Area {
+    /// the game's level (the land) it lies in
+    pub land: String,
+    /// its trigger's name (`WYR_Farm`)
+    pub name: String,
+    /// the name of its entry in the game's table (`WYR_WyrmsCrossing`)
+    pub listed: String,
+    /// the level the table gives it
+    pub level: i64,
+    /// the space it takes up
+    pub zone: zones::Zone,
+}
+
+impl Area {
+    /// Whether the spot `at` lies inside.
+    pub fn holds(&self, at: crate::bridge::osi::Pos) -> bool {
+        at[1] >= self.zone.low && at[1] <= self.zone.high && self.zone.over(at[0], at[2])
+    }
+}
+
+/// Reads every area with a level of its own, of every land, from the packages of the game in `game_dir`: the game's
+/// table of area levels (each mod's, the mod that counts first last) and the triggers that name its entries (each land's,
+/// of the package and the mod that count).
+pub fn areas(game_dir: &Path) -> Vec<Area> {
+    let paks = pak::packages(&pak::data_dir(game_dir));
+    let rank = |name: &str| MODS.iter().rev().position(|m| *m == name);
+    let mut tables: Vec<((u8, usize), Vec<zones::Entry>)> = Vec::new();
+    let mut bounds: HashMap<(String, String), ((u8, usize), zones::Bounds)> = HashMap::new();
+    for pak in &paks {
+        for entry in &pak.entries {
+            let parts: Vec<&str> = entry.name.split('/').collect();
+            match parts[..] {
+                ["Public", name, "Levelmaps", "AreaLevelOverrides.lsx"] => {
+                    let Some(rank) = rank(name) else { continue };
+                    match pak.read(entry) {
+                        Ok(bytes) => tables.push(((pak.priority, rank), zones::levels(&String::from_utf8_lossy(&bytes)))),
+                        Err(e) => log_warning!(LOG, "the table of area levels in {}: {e}", entry.name),
+                    }
+                }
+                ["Mods", name, "Levels", land, "Triggers", "_merged.lsf"] => {
+                    let Some(rank) = rank(name) else { continue };
+                    match pak.read(entry).map_err(|e| e.to_string()).and_then(|bytes| zones::areas(&bytes)) {
+                        Ok(found) => {
+                            for area in found {
+                                let key = (land.to_string(), area.name.clone());
+                                if bounds.get(&key).is_none_or(|(best, _)| (pak.priority, rank) > *best) {
+                                    bounds.insert(key, ((pak.priority, rank), area));
+                                }
+                            }
+                        }
+                        Err(e) => log_warning!(LOG, "the areas of {land} in {}: {e}", entry.name),
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    tables.sort_by_key(|(order, _)| *order);
+    let table: HashMap<String, zones::Entry> = tables.into_iter().flat_map(|(_, entries)| entries).map(|e| (e.uuid.clone(), e)).collect();
+    let mut found: Vec<Area> =
+        bounds.into_iter().filter_map(|((land, name), (_, area))| table.get(&area.of).map(|entry| Area { land, name, listed: entry.name.clone(), level: entry.level, zone: area.zone })).collect();
+    found.sort_by(|a, b| (&a.land, &a.name).cmp(&(&b.land, &b.name)));
+    found
+}
+
 /// The maps read so far, by level: each is read once, when the party first walks the level.
 #[derive(Debug, Clone, Default)]
 pub struct Maps {
@@ -125,6 +192,8 @@ pub struct Maps {
     pub game_dir: Option<PathBuf>,
     /// the levels read (None for one that could not be)
     read: HashMap<String, Option<Arc<LevelMap>>>,
+    /// the areas with a level of their own, of every land (read once, when first asked for)
+    areas: Option<Arc<Vec<Area>>>,
 }
 
 impl Maps {
@@ -150,6 +219,24 @@ impl Maps {
     /// The map of `level` if it was read already.
     pub fn peek(&self, level: &str) -> Option<Arc<LevelMap>> {
         self.read.get(level).cloned().flatten()
+    }
+
+    /// The areas with a level of their own if they were read already.
+    pub fn areas_read(&self) -> Option<Arc<Vec<Area>>> {
+        self.areas.clone()
+    }
+
+    /// The areas with a level of their own, of every land (none without the game's folder).
+    pub fn areas(&mut self) -> Arc<Vec<Area>> {
+        if let Some(known) = &self.areas {
+            return known.clone();
+        }
+        let found = Arc::new(self.game_dir.as_deref().map(areas).unwrap_or_default());
+        if !found.is_empty() {
+            log_info!(LOG, "{} areas with a level of their own in the game's files", found.len());
+        }
+        self.areas = Some(found.clone());
+        found
     }
 }
 

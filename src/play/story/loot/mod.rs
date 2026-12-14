@@ -72,8 +72,11 @@ const OPEN_REACH: f64 = 5.0;
 const OPEN_TIME: Duration = Duration::from_secs(6);
 /// How long a body's window is given to come up: asked for from beside it, it opens at once when it opens at all.
 const BODY_OPEN_TIME: Duration = Duration::from_secs(3);
-/// How long after the window's Take All a container counts as emptied (what cannot be taken stays in it).
-const TAKEN_TIME: Duration = Duration::from_millis(1200);
+/// How long after the window's Take All a container counts as emptied (what cannot be taken stays in it, and its window
+/// is closed then). A window that closes of itself is gone within half a second of the click (a hundred and thirty-four
+/// of a hundred and seventy-nine in six hours' play; none took longer): before each of the forty-five that stayed open
+/// the party stood for the rest of what was a second and more.
+const TAKEN_TIME: Duration = Duration::from_millis(800);
 /// The game's window of a container or a body opened, its button that takes all and the one that closes it.
 const WINDOW: (&str, &str, &str) = ("ContainerWidget", "ButtonTakeAll", "CloseBtn");
 
@@ -174,6 +177,8 @@ pub struct Loot {
     opened: Option<(String, Instant)>,
     /// when the open window's Take All was last pressed
     took: Option<Instant>,
+    /// whether it was pressed once more since, the window having stayed open
+    took_again: bool,
     /// the bodies whose window did not come up when first opened: opened once more before they are left
     unopened: Vec<String>,
     /// when the game was last asked for the party's belongings in a prison's chest
@@ -377,8 +382,8 @@ fn take_all(player: &mut Player, host: &str, what: &str, body: bool) -> Result<T
     Ok(how)
 }
 
-/// Works the game's window of a container or a body opened: its Take All is pressed, once (the window closes of
-/// itself; one that stays open with nothing more to take is closed). The step, or None when no such window is up.
+/// Works the game's window of a container or a body opened: its Take All is pressed (the window closes of itself);
+/// one that stays open has it pressed once more and is closed. The step, or None when no such window is up.
 pub fn window(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result<Option<Step>, BridgeError> {
     let Some(shown) = screen.widget(WINDOW.0) else { return Ok(None) };
     // (What it holds is on show before it is taken: a player looks at it.)
@@ -390,10 +395,20 @@ pub fn window(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result
         if let Some(take) = button(WINDOW.1) {
             player.bridge.ui_act(&json!({ "click": { "id": take.id } }))?;
             player.story.loot.took = Some(Instant::now());
+            player.story.loot.took_again = false;
             return Ok(Some(Step::Acted("took all from the open container".into())));
         }
     }
     if player.story.loot.took.is_none_or(|t| t.elapsed() > TAKEN_TIME) {
+        // (Still open: its Take All once more, then it is closed. The window is on show for a moment only before the first
+        // press: one that went unheard while the window opened would leave behind all it holds, and nothing would tell. What
+        // cannot be taken stays as it is: of the dead's windows forty-two of ninety-six stayed open so in six hours' play.)
+        if player.story.loot.took.is_some() && !std::mem::replace(&mut player.story.loot.took_again, true) {
+            if let Some(take) = button(WINDOW.1) {
+                player.bridge.ui_act(&json!({ "click": { "id": take.id } }))?;
+                return Ok(Some(Step::Acted("took all once more from the container still open".into())));
+            }
+        }
         if let Some(close) = button(WINDOW.2) {
             player.bridge.ui_act(&json!({ "click": { "id": close.id } }))?;
             return Ok(Some(Step::Acted("closed the container's window".into())));

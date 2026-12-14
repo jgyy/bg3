@@ -1,0 +1,319 @@
+//! The gates before the story's points of no return: none is passed while an area behind it has not been set foot in.
+//!
+//! Three steps of the story close lands behind the party for good ([`CLOSES`]). Before each, the areas of the lands it
+//! closes are counted: for those still to be had from where the party stands the exploring is taken up again (the journey
+//! back to the first act's lands with it); for those in a land closed already, the save kept from before it closed is
+//! loaded (the user's rule, 2026-12-14: "for any area not visited and unable to visit load back old saves"), the areas
+//! then walked into first of all; and where every way into what is left was tried of late, the gate holds (a way is to be
+//! found: a key, a lever, a word of passage; the log tells which area, and the walkthrough is taught it).
+//!
+//! The same gates ask for whoever can join the camp only before them ([`FOLLOWERS`]: the user's rule of 2026-12-14, "if any
+//! camp followers can no longer be recruited just go back saves"): the owlbear's cub and the gnome Barcus are had in the
+//! first act's lands, Minthara in Moonrise's prison while the Nightsong is held.
+
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use super::{camp, missing, ASIDE, LOG};
+use crate::bridge::BridgeError;
+use crate::play::story::walkthrough::Objective;
+use crate::play::story::NULL_GUID;
+use crate::play::Player;
+use crate::{log_info, log_warning};
+
+/// The objectives that close lands behind the party for good, in the story's order, each with the lands it closes: the
+/// pool to the Shadowfell locks every waypoint of the first act (`Act2_General.txt`: `PROC_SCL_General_BlockReturnToAct1`),
+/// the road to Baldur's Gate those of the second (`Act3_WYR_General.txt`), the boat to the Morphic Pool the city.
+pub(crate) const CLOSES: [(&str, &[&str]); 3] = [
+    ("step into the pool to the Shadowfell", &["WLD_Main_A", "CRE_Main_A"]),
+    ("take the road to Baldur's Gate", &["WLD_Main_A", "CRE_Main_A", "SCL_Main_A"]),
+    ("take the boat to the Morphic Pool", &["BGO_Main_A", "CTY_Main_A", "IRN_Main_A"]),
+];
+
+/// Somebody who must be of the camp before a step takes the chance away.
+struct Follower {
+    /// the step that takes the chance away (its place in [`CLOSES`])
+    deadline: usize,
+    /// what they are called in the log
+    what: &'static str,
+    /// the land they are had in
+    land: &'static str,
+    /// the story's flags either of which tells they are had
+    had: &'static [&'static str],
+    /// the walkthrough's objectives that bring them (all of them given up: every way was tried)
+    brought_by: &'static [&'static str],
+}
+
+/// Who the gates ask for. The cub and the gnome live in the first act's lands (`_Gustav_CampFollowers.txt`,
+/// `Act1_UND_UnfortunateGnome.txt`); Minthara's prison is cleared out as the Nightsong is freed (`Act2_MOO_Assault.txt`),
+/// which the pool leads to.
+const FOLLOWERS: [Follower; 3] = [
+    Follower {
+        deadline: 0,
+        what: "the owlbear's cub",
+        land: "WLD_Main_A",
+        had: &["CAMP_OwlbearCub_State_BecameCampFollower_a9742288-21b5-428a-9efa-a2e73981c02f"],
+        brought_by: &["slay the owlbear in its cave", "rest a night for the owlbear's cub to leave its cave", "rest the nights the owlbear's cub comes to the camp"],
+    },
+    Follower { deadline: 0, what: "the gnome Barcus", land: "WLD_Main_A", had: &["UND_UnfortunateGnome_State_Freed_ce63b2ca-4692-551f-db78-0bff8dd0da6d"], brought_by: &["break the cave-in over Nere", "stand against Nere for the gnomes", "have the gnomes set free", "send Barcus to the camp"] },
+    Follower {
+        deadline: 0,
+        what: "Minthara",
+        land: "SCL_Main_A",
+        had: &["MOO_MintharaFate_State_ToCamp_4e0701b1-c16d-4017-8be6-5781c3c682f4", "GLO_Origin_PartOfTheTeam_Minthara_fa0e4e0b-08f9-4094-bfed-5205481c683c"],
+        brought_by: &["go down to Moonrise's prison", "free Minthara from the mind's torturer", "walk Minthara out of Moonrise"],
+    },
+];
+/// How long a follower found not to be had yet is taken to stay so.
+const NOT_HAD_HOLDS: Duration = Duration::from_secs(20);
+
+/// How many times the save from before a land closed is loaded for the areas left in it, before they are let go.
+const RELOADS: u32 = 2;
+/// How many times in a row a gate sends the party back for the same areas before it holds.
+const BACKS: u32 = 2;
+/// How long after it last sent the party back a gate that holds for that sends it back anew.
+const BACK_AGAIN: Duration = Duration::from_secs(60 * 60);
+/// How often a gate that holds says so.
+const TELL_EVERY: Duration = Duration::from_secs(5 * 60);
+/// How long the newest save's name is waited for (the game's folder is in Documents: the system may be asking about it).
+const SAVE_WAIT: Duration = Duration::from_millis(500);
+
+/// A save: whether it is a quicksave, its number, and when it was made (seconds of the calendar).
+pub(crate) type Save = (bool, u64, u64);
+
+/// What a gate answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Gate {
+    /// nothing is owed: on
+    Pass,
+    /// areas of these lands are still to be had from here: their exploring is taken up again
+    Back(Vec<&'static str>),
+    /// areas lie in a land closed since: this save, from before it closed, is loaded
+    Load(Save),
+    /// every way into what is left was tried of late: held until one is found
+    Hold,
+}
+
+/// The kind and number of a save by its folder's name (`Tav-1314126101123__QuickSave_444`).
+fn save_of(folder: &str) -> Option<(bool, u64)> {
+    let (_, tail) = folder.rsplit_once("__")?;
+    let (kind, number) = tail.rsplit_once('_')?;
+    let quick = match kind {
+        "QuickSave" => true,
+        "AutoSave" => false,
+        _ => return None,
+    };
+    number.parse().ok().map(|number| (quick, number))
+}
+
+/// The newest save in the game's folder, read on a thread of its own and waited for a moment only.
+fn newest_save() -> Option<Save> {
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let dir = crate::base::game_home().join("PlayerProfiles/Public/Savegames/Story");
+        let newest = std::fs::read_dir(dir).ok().and_then(|entries| {
+            entries.flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.file_name().to_string_lossy().into_owned()))).filter(|(_, name)| save_of(name).is_some()).max()
+        });
+        let _ = tell.send(newest.and_then(|(at, name)| save_of(&name).map(|(quick, number)| (quick, number, at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())))));
+    });
+    told.recv_timeout(SAVE_WAIT).ok().flatten()
+}
+
+/// Something a gate asks for: an area to set foot in, or somebody to have in the camp.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Owed {
+    /// what it is called in the log
+    what: String,
+    /// the land it is had in
+    land: &'static str,
+    /// the step that takes the chance away (its place in [`CLOSES`])
+    deadline: usize,
+    /// whether every way to it was tried of late
+    tried_out: bool,
+}
+
+/// What is decided at the step `at` (its place in [`CLOSES`]) of what is `owed`, the party standing in the land `here`:
+/// `before` tells the save kept from before a step, `reloads` how many times it was loaded for this.
+fn decide(owed: &[Owed], at: usize, here: &str, before: &dyn Fn(usize) -> Option<Save>, reloads: &dyn Fn(usize) -> u32) -> Gate {
+    // (What an earlier step took away: by the save from before it, while one is kept and was not loaded in vain; else it is
+    // beyond having, and what is still to be had is all that counts.)
+    for lost in owed.iter().filter(|o| o.deadline < at) {
+        if let Some(save) = before(lost.deadline).filter(|_| reloads(lost.deadline) < RELOADS) {
+            return Gate::Load(save);
+        }
+    }
+    let open: Vec<&Owed> = owed.iter().filter(|o| o.deadline >= at).collect();
+    let mut lands: Vec<&'static str> = open.iter().filter(|o| !o.tried_out).map(|o| o.land).collect();
+    lands.sort_unstable();
+    lands.dedup();
+    // (What lies a journey off first: the land the party stands in is the last, since the step itself is taken there.)
+    if lands.iter().any(|land| *land != here) {
+        lands.retain(|land| *land != here);
+    }
+    match (open.is_empty(), lands.is_empty()) {
+        (true, _) => Gate::Pass,
+        (false, true) => Gate::Hold,
+        (false, false) => Gate::Back(lands),
+    }
+}
+
+/// Who of [`FOLLOWERS`] is not had yet, of those the steps up to `at` ask for (looked at now and then: one had stays had).
+fn followers_owed(player: &mut Player, at: usize) -> Result<Vec<Owed>, BridgeError> {
+    if player.story.explore.visits.followers.as_ref().is_none_or(|(looked, _)| looked.elapsed() > NOT_HAD_HOLDS) {
+        let mut missing = Vec::new();
+        for (i, follower) in FOLLOWERS.iter().enumerate() {
+            if player.story.explore.visits.had.contains(follower.what) {
+                continue;
+            }
+            let mut had = false;
+            for flag in follower.had {
+                had = had || player.bridge.flag(flag, NULL_GUID)?;
+            }
+            if had {
+                log_info!(LOG, "{} is of the camp", follower.what);
+                player.story.explore.visits.had.insert(follower.what);
+            } else {
+                missing.push(i);
+            }
+        }
+        player.story.explore.visits.followers = Some((Instant::now(), missing));
+    }
+    let missing = player.story.explore.visits.followers.as_ref().map(|(_, missing)| missing.clone()).unwrap_or_default();
+    Ok(missing
+        .into_iter()
+        .map(|i| &FOLLOWERS[i])
+        .filter(|follower| follower.deadline <= at)
+        .map(|f| Owed { what: f.what.to_string(), land: f.land, deadline: f.deadline, tried_out: f.brought_by.iter().all(|name| player.story.given_up.contains_key(name)) })
+        .collect())
+}
+
+/// The gate before the objective `o`, as the party comes to it in the land `here` (`newly`: it is only now taken up).
+pub(crate) fn check(player: &mut Player, here: &str, o: &Objective, newly: bool) -> Result<Gate, BridgeError> {
+    let Some(at) = CLOSES.iter().position(|(name, _)| *name == o.name) else { return Ok(Gate::Pass) };
+    let all = player.travel.chart.maps.areas();
+    if all.is_empty() {
+        return Ok(Gate::Pass);
+    }
+    let mut owed = followers_owed(player, at)?;
+    let visits = &player.story.explore.visits;
+    // (The campsites are had by camping, not by a walk: they hold no gate.)
+    for l in missing(&all, &visits.stood, CLOSES[at].1).into_iter().filter(|l| !visits.let_go.contains(l.name)) {
+        let bounds: Vec<_> = all.iter().filter(|a| a.listed == l.name).collect();
+        if bounds.iter().all(|a| camp(a)) {
+            continue;
+        }
+        owed.push(Owed {
+            what: format!("{} (level {})", l.name, l.level),
+            land: l.land,
+            deadline: CLOSES.iter().position(|(_, lands)| lands.contains(&l.land)).unwrap_or(at),
+            tried_out: bounds.iter().all(|a| visits.aside.get(&a.name).is_some_and(|t| t.elapsed() < ASIDE)),
+        });
+    }
+    let before = |step: usize| visits.before.get(CLOSES[step].0).copied();
+    let reloads = |step: usize| visits.reloads.get(CLOSES[step].0).copied().unwrap_or(0);
+    let mut gate = decide(&owed, at, here, &before, &reloads);
+    let names = |of: &dyn Fn(&Owed) -> bool| owed.iter().filter(|o| of(o)).map(|o| o.what.clone()).collect::<Vec<_>>().join(", ");
+    // (Sent back for the same again and again, the party is held: a journey to another land and back, each time for nothing
+    // new, is no way to it.)
+    if matches!(gate, Gate::Back(_)) {
+        let asked = names(&|_| true);
+        let sent = match player.story.explore.visits.backs.take() {
+            Some((same, times, at)) if same == asked && at.elapsed() < BACK_AGAIN => times + 1,
+            _ => 1,
+        };
+        player.story.explore.visits.backs = Some((asked, sent, Instant::now()));
+        if sent > BACKS {
+            gate = Gate::Hold;
+        }
+    }
+    match &gate {
+        Gate::Pass => {
+            let lost = names(&|o| o.deadline < at);
+            if !lost.is_empty() && player.story.explore.visits.told_gate.replace(Instant::now()).is_none_or(|t| t.elapsed() > TELL_EVERY) {
+                log_warning!(LOG, "{}: beyond having now, with no save left from before to load for them: {lost}", o.name);
+            }
+            // (The save to come back to, should what this step closes turn out to be owed: the newest as it is taken up.)
+            if newly {
+                if let Some(save) = newest_save() {
+                    log_info!(LOG, "{}: closes {:?} for good: {} {} is kept as the save from before it", o.name, CLOSES[at].1, if save.0 { "quicksave" } else { "autosave" }, save.1);
+                    player.story.explore.visits.before.insert(o.name.to_string(), save);
+                }
+            }
+        }
+        Gate::Load(save) => {
+            let by = owed.iter().filter(|o| o.deadline < at).map(|o| CLOSES[o.deadline].0).next().unwrap_or_default();
+            let tries = player.story.explore.visits.reloads.entry(by.to_string()).or_insert(0);
+            *tries += 1;
+            let (kind, tries) = (if save.0 { "quicksave" } else { "autosave" }, *tries);
+            log_warning!(LOG, "{}: {} owed, and {by} took the chance away: loading {kind} {} from before it (try {tries} of {RELOADS})", o.name, names(&|o| o.deadline < at), save.1);
+        }
+        Gate::Back(lands) => {
+            log_info!(LOG, "{}: not before {} are had: back to {lands:?}", o.name, names(&|_| true));
+        }
+        Gate::Hold => {
+            if player.story.explore.visits.told_gate.replace(Instant::now()).is_none_or(|t| t.elapsed() > TELL_EVERY) {
+                log_warning!(LOG, "{}: held: no way to {} was found (each is tried again in a while; a way is to be taught)", o.name, names(&|_| true));
+            }
+        }
+    }
+    Ok(gate)
+}
+
+/// The time now, in seconds of the calendar.
+pub(crate) fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::table::AREAS;
+    use super::*;
+
+    #[test]
+    fn a_save_is_known_by_its_folder_s_name() {
+        assert_eq!(save_of("Tav-1314126101123__QuickSave_444"), Some((true, 444)));
+        assert_eq!(save_of("Tav-1314126101158__AutoSave_124"), Some((false, 124)));
+        assert_eq!(save_of("Tav-1314126101158__Manual_Before_the_fight"), None);
+        assert_eq!(save_of("notes"), None);
+    }
+
+    #[test]
+    fn the_closing_steps_are_of_the_line_in_its_order() {
+        use crate::play::story::walkthrough::MAIN_LINE;
+        let places: Vec<usize> = CLOSES.iter().map(|(name, _)| MAIN_LINE.iter().position(|o| o.name == *name).unwrap_or_else(|| panic!("{name}: in the line"))).collect();
+        assert!(places.windows(2).all(|w| w[0] < w[1]), "{places:?}");
+        // (Every land of the table but the last is closed by one of them: the end's areas are the story's own.)
+        for l in AREAS.iter().filter(|l| !matches!(l.land, "END_Main" | "INT_Main_A")) {
+            assert!(CLOSES.iter().any(|(_, lands)| lands.contains(&l.land)), "{}", l.name);
+        }
+    }
+
+    #[test]
+    fn a_gate_sends_back_loads_or_holds() {
+        let owed = |what: &str, land: &'static str, deadline: usize, tried_out: bool| Owed { what: what.to_string(), land, deadline, tried_out };
+        let saved = |_: usize| Some((true, 445, 1_797_238_765));
+        let (never, twice) = (|_: usize| 0, |_: usize| RELOADS);
+        assert_eq!(decide(&[], 0, "SCL_Main_A", &saved, &never), Gate::Pass);
+        // Before the pool: Grymforge is still to be had, by the journey back; Minthara, in the land the party stands in, after it.
+        let (grymforge, minthara) = (owed("UND_KethericCity", "WLD_Main_A", 0, false), owed("Minthara", "SCL_Main_A", 0, false));
+        assert_eq!(decide(&[grymforge.clone(), minthara.clone()], 0, "SCL_Main_A", &saved, &never), Gate::Back(vec!["WLD_Main_A"]), "what lies a journey off first");
+        assert_eq!(decide(std::slice::from_ref(&minthara), 0, "SCL_Main_A", &saved, &never), Gate::Back(vec!["SCL_Main_A"]));
+        assert_eq!(decide(&[owed("UND_KethericCity", "WLD_Main_A", 0, true)], 0, "SCL_Main_A", &saved, &never), Gate::Hold, "every way tried of late");
+        // Before the road: what the pool took away loads the save from before the pool, twice at most; then what is left counts.
+        let colony = owed("COL_MindflayerColony", "SCL_Main_A", 1, false);
+        assert_eq!(decide(&[grymforge.clone(), colony.clone()], 1, "SCL_Main_A", &saved, &never), Gate::Load((true, 445, 1_797_238_765)));
+        assert_eq!(decide(std::slice::from_ref(&grymforge), 1, "SCL_Main_A", &saved, &twice), Gate::Pass, "loaded in vain: let go");
+        assert_eq!(decide(&[grymforge.clone(), colony], 1, "SCL_Main_A", &|_| None, &never), Gate::Back(vec!["SCL_Main_A"]), "no save from before it: what is still to be had");
+        assert_eq!(decide(&[minthara], 1, "SCL_Main_A", &saved, &never), Gate::Load((true, 445, 1_797_238_765)), "a follower lost is a save loaded");
+    }
+
+    #[test]
+    fn the_followers_are_brought_by_objectives_of_the_line() {
+        use crate::play::story::walkthrough::MAIN_LINE;
+        for f in &FOLLOWERS {
+            assert!(f.deadline < CLOSES.len() && !f.had.is_empty() && !f.brought_by.is_empty(), "{}", f.what);
+            for name in f.brought_by {
+                assert!(MAIN_LINE.iter().any(|o| o.name == *name && o.level == f.land), "{}: {name} is of the line, in {}", f.what, f.land);
+            }
+        }
+    }
+}

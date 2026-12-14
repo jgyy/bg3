@@ -87,6 +87,18 @@ pub struct Memory {
     /// how many times each stage's gate found the party short of its level and an older save was loaded for it
     #[serde(default)]
     pub short_reloads: BTreeMap<String, u32>,
+    /// the game's areas the party has set foot in, each with its level then and when (see `story::explore::areas`)
+    #[serde(default)]
+    pub areas: BTreeMap<String, (i64, u64)>,
+    /// the save kept from before each step that closes lands for good: a quicksave or not, its number, when it was made
+    #[serde(default)]
+    pub saves_before: BTreeMap<String, (bool, u64, u64)>,
+    /// how many times each of those saves was loaded for areas left behind
+    #[serde(default)]
+    pub area_reloads: BTreeMap<String, u32>,
+    /// the areas no gate asks for any more (set by hand)
+    #[serde(default)]
+    pub areas_let_go: BTreeSet<String>,
 }
 
 impl Memory {
@@ -130,6 +142,10 @@ impl Player {
         self.travel.walls = kept.walls.iter().filter(|w| long(w) <= crate::play::story::travel::LEAP_MOST).copied().collect();
         self.story.explore.seen = kept.explored.clone();
         self.story.explore.stood_by = kept.shrines.clone();
+        self.story.explore.visits.stood = kept.areas.clone();
+        self.story.explore.visits.before = kept.saves_before.clone();
+        self.story.explore.visits.reloads = kept.area_reloads.clone();
+        self.story.explore.visits.let_go = kept.areas_let_go.clone();
         self.story.explore.restore(&kept.failed, &kept.unreached);
         self.story.talkers.restore(&kept.chatted);
         self.travel.chart.restore_jumps(&kept.failed_jumps, &kept.refused_jumps);
@@ -171,6 +187,10 @@ impl Player {
             shrines: self.story.explore.stood_by.clone(),
             chatted: self.story.talkers.chatted().clone(),
             short_reloads: self.story.hunt.short_reloads.clone(),
+            areas: self.story.explore.visits.stood.clone(),
+            saves_before: self.story.explore.visits.before.clone(),
+            area_reloads: self.story.explore.visits.reloads.clone(),
+            areas_let_go: self.story.explore.visits.let_go.clone(),
         };
         if now != *kept {
             now.save(path);

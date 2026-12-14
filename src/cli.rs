@@ -44,11 +44,17 @@ pub enum Command {
     Launch(RunArgs),
     /// Stop playing: the bot (its service, or one in a terminal) and the game
     Stop,
-    /// Have the bot load a save: the newest, or the one so many before it (autosaves counted)
+    /// Have the bot load a save: the newest, the one so many before it (autosaves counted), or one by its number
     Load {
         /// how many saves before the newest
         #[arg(default_value_t = 0)]
         back: u32,
+        /// the quicksave of this number, wherever it stands in the list
+        #[arg(long, conflicts_with = "autosave")]
+        quicksave: Option<u64>,
+        /// the autosave of this number, wherever it stands in the list
+        #[arg(long)]
+        autosave: Option<u64>,
     },
     /// What the running game shows: the bridge, the level, the party, the quests
     Status,
@@ -126,6 +132,10 @@ pub struct RunArgs {
     /// how many times faster than normal the game runs outside cutscenes (its clocks run faster; 1 is normal)
     #[arg(long, default_value_t = SPEED)]
     pub speed: f64,
+    /// the most of the game's time (seconds) a frame may cover while the party walks: past some 0.055 the game sets a walker
+    /// back a little as it arrives; a larger value lets the speed asked for hold while walking too
+    #[arg(long, default_value_t = supervisor::FRAME_TIME)]
+    pub frame_time: f64,
     /// stop after this many steps
     #[arg(long)]
     pub steps: Option<u64>,
@@ -164,6 +174,7 @@ impl Default for RunArgs {
             dgpu: false,
             no_fps_counter: false,
             speed: SPEED,
+            frame_time: supervisor::FRAME_TIME,
             steps: None,
             new_game: false,
             origin: None,
@@ -201,6 +212,7 @@ impl RunArgs {
             port,
             igpu: !self.dgpu,
             speed: self.speed,
+            frame_time: self.frame_time,
             fps_counter: !self.no_fps_counter,
         }
     }
@@ -242,6 +254,9 @@ fn service_words(port: u16, state_dir: &Path, verbose: bool, run: &RunArgs) -> V
     }
     if (run.speed - SPEED).abs() > f64::EPSILON {
         words.extend(["--speed".to_string(), run.speed.to_string()]);
+    }
+    if (run.frame_time - supervisor::FRAME_TIME).abs() > f64::EPSILON {
+        words.extend(["--frame-time".to_string(), run.frame_time.to_string()]);
     }
     if let Some(steps) = run.steps {
         words.extend(["--steps".to_string(), steps.to_string()]);
@@ -365,16 +380,14 @@ pub fn main(args: Vec<String>) -> i32 {
             }
         }
         Command::Stop => stop(&state_dir),
-        Command::Load { back } => match supervisor::ask_load(&state_dir, back) {
-            Ok(()) => {
-                println!("the bot is asked to load the save {back} before the newest");
-                0
-            }
-            Err(e) => {
-                eprintln!("could not ask for a load in {}: {e}", state_dir.display());
-                1
-            }
-        },
+        Command::Load { back, quicksave, autosave } => {
+            let asked = match (quicksave, autosave) {
+                (Some(number), _) => supervisor::Asked::Numbered(true, number),
+                (_, Some(number)) => supervisor::Asked::Numbered(false, number),
+                _ => supervisor::Asked::Back(i64::from(back)),
+            };
+            load(&state_dir, asked)
+        }
         Command::Status => status(&bridge),
         Command::Inventory { game_dir } => inventory(&bridge, game_dir),
         Command::Ui { json } => match bridge.ui() {
@@ -455,6 +468,23 @@ fn detach(port: u16, state_dir: &Path, verbose: bool, run: &RunArgs) -> i32 {
                 supervisor::forget_new_game(state_dir);
             }
             eprintln!("{e}");
+            1
+        }
+    }
+}
+
+/// Asks the bot of `state_dir` to load a save; the exit code.
+fn load(state_dir: &std::path::Path, asked: supervisor::Asked) -> i32 {
+    match supervisor::ask_load(state_dir, asked) {
+        Ok(()) => {
+            match asked {
+                supervisor::Asked::Back(back) => println!("the bot is asked to load the save {back} before the newest"),
+                supervisor::Asked::Numbered(quick, number) => println!("the bot is asked to load {} {number}", if quick { "quicksave" } else { "autosave" }),
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("could not ask for a load in {}: {e}", state_dir.display());
             1
         }
     }
@@ -562,7 +592,7 @@ mod tests {
         let c = Cli::try_parse_from(["bg3bot", "service", "restart"]).unwrap();
         assert!(matches!(c.command, Some(Command::Service(ServiceAction::Restart))));
         let c = Cli::try_parse_from(["bg3bot", "load", "1"]).unwrap();
-        assert!(matches!(c.command, Some(Command::Load { back: 1 })));
+        assert!(matches!(c.command, Some(Command::Load { back: 1, quicksave: None, autosave: None })));
         let c = Cli::try_parse_from(["bg3bot", "osi", "query", "GetPosition", "S_x", "_", "_", "_"]).unwrap();
         assert!(matches!(c.command, Some(Command::Osi { .. })));
     }
@@ -579,6 +609,7 @@ mod tests {
             dgpu: true,
             no_fps_counter: true,
             speed: 3.5,
+            frame_time: supervisor::FRAME_TIME,
             steps: Some(9),
             new_game: true,
             ..RunArgs::default()

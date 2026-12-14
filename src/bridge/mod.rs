@@ -164,6 +164,8 @@ pub struct Bridge {
     listings: Listings,
     /// when the game's story last answered a request (see [`Bridge::story_silence`])
     story_answered: std::sync::Arc<std::sync::Mutex<std::time::Instant>>,
+    /// when the bot last did something to the game (see [`Bridge::take_deeds`])
+    deeds: Deeds,
 }
 
 /// Each holder's pack as last listed, and when.
@@ -177,6 +179,10 @@ type Tally = std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, 
 
 /// How long the requests of each kind took since last told: how many, and the time they took in all (see [`Bridge::take_spent`]).
 type Spent = std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, (u32, Duration)>>>;
+
+/// When the bot first and last did something to the game (an order, a call that changes it, a key, a click) since last
+/// told (see [`Bridge::take_deeds`]).
+type Deeds = std::sync::Arc<std::sync::Mutex<Option<(std::time::Instant, std::time::Instant)>>>;
 
 /// Listings the game is still making, each by the query that asked for it (see `iterate` in `osi`).
 type Listings = std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, Listing>>>;
@@ -208,7 +214,28 @@ impl Bridge {
             packs: Packs::default(),
             listings: Listings::default(),
             story_answered: std::sync::Arc::new(std::sync::Mutex::new(std::time::Instant::now())),
+            deeds: Deeds::default(),
         }
+    }
+
+    /// Notes that the bot has just done something to the game.
+    fn did(&self) {
+        if let Ok(mut deeds) = self.deeds.lock() {
+            let now = std::time::Instant::now();
+            *deeds = Some((deeds.map_or(now, |(first, _)| first), now));
+        }
+    }
+
+    /// When the bot last did something to the game in this step, if it did (see [`Bridge::take_deeds`], which this leaves be).
+    pub fn last_deed(&self) -> Option<std::time::Instant> {
+        self.deeds.lock().ok().and_then(|deeds| deeds.map(|(_, last)| last))
+    }
+
+    /// When the bot first and last did something to the game since this was last asked (None: it did nothing): the
+    /// orders and calls the game took, the events raised, the keys and the clicks (questions change nothing, and are
+    /// not counted). What the idle watch tells acting from standing by.
+    pub fn take_deeds(&self) -> Option<(std::time::Instant, std::time::Instant)> {
+        self.deeds.lock().ok().and_then(|mut deeds| deeds.take())
     }
 
     /// How long the game's story has not answered a request: a game that draws frames still, with its story's thread
@@ -328,11 +355,13 @@ impl Bridge {
     }
 
     /// A new step begins: no query answered before is taken as so any more (what the packs hold is kept a moment
-    /// longer: a listing is asked for through the story's events, and nothing the game does on its own fills one).
+    /// longer: a listing is asked for through the story's events, and nothing the game does on its own fills one). Nor
+    /// is what was done to the game between two steps (a save before a restart) any of this step's doing.
     pub fn new_step(&self) {
         if let Ok(mut ahead) = self.ahead.lock() {
             ahead.clear();
         }
+        self.take_deeds();
     }
 
     /// Forgets the answers asked for ahead (something was done that may change them).
@@ -391,7 +420,11 @@ impl Bridge {
         } else {
             self.forget_ahead();
         }
-        self.call_unchanging(name, args)
+        let taken = self.call_unchanging(name, args)?;
+        if taken {
+            self.did();
+        }
+        Ok(taken)
     }
 
     /// Runs a built-in call that changes nothing in the game (an iteration's listing): what was asked ahead and what
@@ -430,6 +463,7 @@ impl Bridge {
         self.forget_ahead();
         self.count(name);
         let v = self.post("/osi", &json!({ "event": name, "args": args }))?;
+        self.did();
         Ok(v.get("ok").and_then(Value::as_bool).unwrap_or(false))
     }
 
@@ -466,6 +500,7 @@ impl Bridge {
         // (A key or a click may change anything at once: a selection, a window, a turn.)
         self.forget_ahead();
         let v = self.post("/input", inputs)?;
+        self.did();
         Ok(v.get("due").and_then(Value::as_i64).unwrap_or(0))
     }
 
@@ -498,7 +533,9 @@ impl Bridge {
     /// Acts on the UI (`{"click": {"id": ...}}`, `{"select": {"id": ..., "index": ...}}` ...); the element acted on.
     pub fn ui_act(&self, action: &Value) -> Result<ui::Node, BridgeError> {
         self.forget_ahead();
-        Ok(lenient::model(&self.post("/ui/act", action)?))
+        let acted = self.post("/ui/act", action)?;
+        self.did();
+        Ok(lenient::model(&acted))
     }
 
     /// Sets the bridge's options (`keep_focus`, `exclusive`, `speed`).
@@ -573,6 +610,23 @@ mod tests {
         std::thread::sleep(wait);
         ui.post("/ui/tree", &json!({})).unwrap();
         assert!(ui.story_silence() >= wait, "the UI's answers say nothing of the story");
+    }
+
+    #[test]
+    fn what_the_bot_does_to_the_game_is_noted_and_what_it_asks_is_not() {
+        let asking = Bridge::new(serve("200 OK"));
+        asking.post("/osi/batch", &json!([])).unwrap();
+        assert_eq!(asking.take_deeds(), None, "a question is no deed");
+        let pressing = Bridge::new(serve("200 OK"));
+        let before = std::time::Instant::now();
+        pressing.input(&json!([{ "key": "space" }])).unwrap();
+        let (first, last) = pressing.take_deeds().expect("a key pressed is a deed");
+        assert!(before <= first && first <= last && last <= std::time::Instant::now());
+        assert_eq!(pressing.take_deeds(), None, "told once");
+        // (The one-answer server says `{}`: no `ok`, as the game answers a call it does not take.)
+        let refused = Bridge::new(serve("200 OK"));
+        assert!(!refused.call("Use", &[]).unwrap());
+        assert_eq!(refused.take_deeds(), None, "a call the game did not take did nothing");
     }
 
     #[test]

@@ -44,10 +44,6 @@ pub use walkthrough::progress::{fought_for, objective_now, recall};
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.story");
 
-/// How long an order other than a walk (a use, a talk, an attack) is given before it is given again.
-const REORDER: Duration = Duration::from_secs(3);
-/// How long after the game told a use was over the next order waits (what the use opens, a talk or a window, begins).
-const AFTER_USE: Duration = Duration::from_millis(900);
 /// The action by which a character hides, and the status of one who is hidden.
 const HIDE: &str = "Shout_Hide";
 /// The status of a character who is hidden.
@@ -446,7 +442,7 @@ fn target(goal: &Goal) -> Option<&'static str> {
     match *goal {
         Goal::Use(t) | Goal::UseOnce(t) | Goal::Talk(t) | Goal::Reach(t, _) | Goal::Attack(t) | Goal::Take(t) | Goal::TryEach(t) | Goal::Ride(t, _) | Goal::Socket(t, ..) => Some(t),
         Goal::UseEach(items) => items.first().copied(),
-        Goal::Hunt | Goal::Explore | Goal::Travel(_) => None,
+        Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights => None,
     }
 }
 
@@ -818,8 +814,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         }
     }
     // (A use the game has told is over is not waited out: the ship's sixty things stood the party for three seconds each.)
-    let over = player.state.used_at.zip(player.story.last_order).is_some_and(|(done, ordered)| done >= ordered && done.elapsed() >= AFTER_USE);
-    if !on_its_way && !over && player.story.last_order.is_some_and(|t| t.elapsed() < REORDER) {
+    let over = player.state.used_at.zip(player.story.last_order).is_some_and(|(done, ordered)| done >= ordered && done.elapsed() >= orders::after_use(player));
+    if !on_its_way && !over && player.story.last_order.is_some_and(|t| t.elapsed() < orders::reorder(player)) {
         // (An order under way that moves nobody: the host stands where it stood for this long, and the objective is
         // given up, not waited on for the two minutes after which a walk is taken to be stuck, and again after them.)
         if let Some(at) = player.bridge.position(&host)? {

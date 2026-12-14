@@ -872,7 +872,8 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     // (A hard fight ahead is rested for though a breather was taken a moment ago: the party went up to Moonrise's roof on a short rest.)
     let soon = player.story.upkeep.last_rest.is_some_and(|t| t.elapsed() < REST_EVERY);
     let ahead = !player.story.upkeep.long && player.story.current().is_some_and(|o| o.rested && player.story.upkeep.rested_for != Some(o.name));
-    let rest = if soon && !ahead { None } else { rest_needed(player, host, screen)? };
+    let nights = player.story.current().is_some_and(|o| o.goal == Goal::Nights && !player.state.in_combat());
+    let rest = if soon && !ahead { None } else { rest_needed(player, host, screen)?.or(nights.then_some(Rest::Long)) };
     if rest.is_some() && player.saved_at.is_some_and(|t| t.elapsed() < super::waypoint::AFTER_SAVE) {
         // (The game is being saved: a rest asked for in the middle of it is one thing too many at once.)
         return Ok(Some(Step::Waited("the game is being saved".into())));

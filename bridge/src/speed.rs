@@ -225,9 +225,9 @@ fn change(speed_milli: u64, fast: u64) {
     GEN.fetch_add(1, Ordering::AcqRel);
 }
 
-/// Sets the speed (1.0 is real time; clamped to 0.25 to 8).
+/// Sets the speed (1.0 is real time; clamped to 0.25 to 16: ten times was asked for, 2026-12-14).
 pub fn set(speed: f64) {
-    let milli = (speed.clamp(0.25, 8.0) * 1000.0).round() as u64;
+    let milli = (speed.clamp(0.25, 16.0) * 1000.0).round() as u64;
     change(milli, FAST.load(Ordering::Relaxed));
     crate::log!("speed: {:.2}x", milli as f64 / 1000.0);
 }

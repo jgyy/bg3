@@ -419,7 +419,7 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     }
     let die = w.named("d20").or_else(|| w.named("DiceImg")).and_then(|d| d.centre());
     let Some([x, y]) = die else { return Ok(Some(Step::Waited("the dice are not shown yet".into()))) };
-    if player.story.last_skip.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
+    if player.story.last_skip.is_some_and(|t| t.elapsed() < Duration::from_millis(1800)) {
         return Ok(Some(Step::Waited("the dice are rolling".into())));
     }
     player.story.last_skip = Some(Instant::now());
@@ -456,7 +456,9 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     let (x, y) = ((x * scale).round() as i64, (y * scale).round() as i64);
     // (The pointer rests on the die before the click: clicked at once, as it came, the die did not roll, five and six
     // times over, with the party standing before the dice.)
-    player.bridge.input(&json!([{ "move": [x - 8, y - 8] }, { "wait": HOVER }, { "move": [x, y] }, { "wait": HOVER }, { "click": [x, y] }]))?;
+    // (And clicked once more a moment after: a click on dice that roll ends their show at once, as a player's does. The user,
+    // 2026-12-14: "roll dice, disarm trap pick locks dont pause in between".)
+    player.bridge.input(&json!([{ "move": [x - 8, y - 8] }, { "wait": HOVER }, { "move": [x, y] }, { "wait": HOVER }, { "click": [x, y] }, { "wait": SHOW_SKIP }, { "click": [x, y] }]))?;
     Ok(Some(Step::Acted("rolled the dice".into())))
 }
 
@@ -541,7 +543,9 @@ fn turned_away(player: &mut Player) -> Result<(), BridgeError> {
 /// ladder (`host::settings`: 2560 wide drawn 2560, 1920, 1680 or 1280 wide).
 const CLICK_SCALES: [f64; 4] = [1.0, 2560.0 / 1920.0, 2560.0 / 1680.0, 2.0];
 /// How many frames the pointer rests on the die before it is clicked.
-const HOVER: u32 = 20;
+const HOVER: u32 = 12;
+/// How many frames after the click that rolls the dice the click that ends their show comes.
+const SHOW_SKIP: u32 = 18;
 /// How often the dice are clicked in vain before the click is tried in another measure of the screen.
 const SCALE_AFTER: u32 = 4;
 /// How often the dice are clicked before the bot looks at who is selected.

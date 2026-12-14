@@ -145,6 +145,8 @@ const INN_OVER: Done =
     Done::Either(&Done::Flag("GLO_Desire_State_FreedInAct1_1c35d0f4-4a04-4153-9310-19b5e87f3c92"), &Done::Flag("PLA_TavernInvestigation_State_BurntDown_ad34c392-4499-402c-ae51-8c3d40985f8b"));
 /// The gnome of the windmill, Barcus Wroot.
 const BARCUS: &str = "S_FOR_UnfortunateGnome_6e45a00b-bad2-40bb-9403-147b9e92d976";
+/// The moonstone over the gate of the Selûnite outpost in the Underdark, whose light the outpost's statues shoot.
+const MOONSTONE: &str = "S_UND_Gem_42fed6e4-c2b9-415f-be94-0e4a0d873c7f";
 /// The raft on the Underdark's dark lake, where it lies at the cave's shore (Act1_UND_EbonLake.txt): boarded, it is sailed
 /// out ("Sail into the darkness."), met on the water by the duergar's patrol, and sailed on to their camp at Grymforge.
 const RAFT_AT_CAVE: &str = "S_UND_EbonLake_RaftInvisibleHelperAtCave_dc1b4e53-bd15-43d7-8a19-0fc32e875e7d";
@@ -158,6 +160,28 @@ const RAFT_SAILED: &str = "UND_EbonLake_State_RaftAtLake_8ff8fe26-4546-40e0-94a5
 const CROSSED_THE_LAKE: Done = Done::Either(&Done::Flag("UND_EbonLake_State_RaftAtCamp_526b966d-e826-4290-8331-e4747c1df3a5"), &Done::Near(RAFT_AT_CAMP, 40.0));
 /// The raft's answers that sail it on towards the duergar's camp, and those that do not.
 const SAIL_ON: (&[&str], &[&str]) = (&["sail into the darkness", "set out for the duergar camp", "continue your journey"], &["leave", "cave shore"]);
+/// The cave-in Nere is trapped behind at Grymforge: struck down, never used.
+const CAVE_IN: &str = "S_UND_DuergarCamp_CaveIn_0c5b70d8-112a-4380-99c6-68e299d720b0";
+/// Set once the cave-in is gone.
+const CAVE_IN_CLEARED: &str = "UND_DuergarCamp_State_CaveInCleared_e0d8a48b-e0cf-4cc8-96bc-b637b79ce9bd";
+/// Nere, the true soul behind it.
+const NERE: &str = "S_UND_TheDrowNere_06bf05c5-216b-4eaf-91f5-8f1dd3d57f30";
+/// Elder Brithvar, who leads the duergar that would be rid of Nere.
+const BRITHVAR: &str = "S_UND_DuergarRebelGreedy_379fd131-79ab-4588-a8f0-28cdb51546e3";
+/// Set once the party has taken up Brithvar's offer.
+const MUTINY_AGREED: &str = "UND_Mutineers_Quest_Accepted_d37a860e-a0ea-9d9a-7dc0-d73a66f8663e";
+/// Set once the fight at the cave-in is over.
+const NERE_FIGHT_OVER: &str = "UND_DuergarCamp_State_BattleEnded_beb0173e-61e5-4a4e-a13f-6a5bf74f1582";
+/// Set once the gnomes are free (their masters dead, or talked into it).
+const GNOMES_FREED: &str = "UND_State_LeaderFreedGnomes_49acb531-d0c4-d3d1-6af4-c79e246e4327";
+/// Set once Nere had the gnomes killed (the save before is loaded).
+const GNOMES_EXECUTED: &str = "UND_TheDrowNere_State_GnomesExecuted_7f3f882c-40fb-430e-8df6-c1d6e450aebd";
+/// Set once Nere's mind was met at the rubble: his poison's clock runs (the save before is loaded).
+const NERE_CLOCK: &str = "UND_TheDrowNere_Event_HadMindMeld_698b418b-a9be-b13a-6af7-a1628fedf1a3";
+/// Nothing more to do for the gnomes: freed, or Barcus gone to the camp, or never among them.
+const GNOMES_SETTLED: Done = Done::Either(&Done::Flag(GNOMES_FREED), &Done::Either(&Done::Flag(BARCUS_TO_CAMP), &Done::Unset(BARCUS_AMONG_DUERGAR)));
+/// What takes the gnomes' side before Nere, and what has them killed or sides with him.
+const NERE_ANSWERS: (&[&str], &[&str]) = (&["no more killing", "innocent", "spare", "brithvar", "and the slaves", "set them free", "let them go"], &["finish the slaves", "for the absolute", "kill the gnomes", "with you, true soul"]);
 /// Set while he works among the duergar of the Underdark.
 const BARCUS_AMONG_DUERGAR: &str = "UND_UnfortunateGnome_State_Present_3bfdff8e-c1fc-4031-9910-c9cfca2135ef";
 /// Set once he is told to go to the party's camp.
@@ -177,6 +201,23 @@ const HALSIN_LEAVES: &str = "GOB_WolfPens_Event_HalsinLeavesGoblinCamp_a247e755-
 const HALSIN_BACK: &str = "GLO_Halsin_State_Returned_5af86099-47f9-ba69-199a-fe91292a41bd";
 /// The owlbear in its cave (its cub is never struck).
 const OWLBEAR: &str = "S_FOR_OwlBear_e903a41f-8ef7-46dc-a847-7d0ec2804d08";
+/// The mouth of the owlbear's cave in the forest, used like a door (Act1_FOR_DeathOfATrueSoul.txt), and the way out inside.
+const OWLBEAR_CAVE: (&str, &str) = ("S_FOR_Owlbear_CaveEntrance_70429e74-b08b-4190-9104-c7cd4053aedb", "S_FOR_Owlbear_CaveExit_a68560bd-ab8e-4b32-88c7-344656e65ac4");
+/// How near its way out the party is in the cave (the cave lies a long way off on the level's map).
+const CAVE_WIDE: f64 = 120.0;
+/// Set on the cub once the story has sent it out of its cave (a night's rest after the party saw its mother and left).
+const CUB_SENT: Done = Done::On("FOR_OwlBear_LastCubResolution_ToGoblinCamp_f804d502-80bb-ce09-3e34-735573a5ffa1", OWLBEAR_CUB);
+/// Set once the cub may come to the party's camp at night (at once where the goblins who would claim it are dead).
+const CUB_ACQUIRED: &str = "GOB_ChickenChase_State_OwlbearAcquired_da704027-02ea-717c-4390-f538e5e5cd7a";
+/// Set once the cub is a follower of the camp.
+const CUB_FOLLOWER: &str = "CAMP_OwlbearCub_State_BecameCampFollower_a9742288-21b5-428a-9efa-a2e73981c02f";
+/// The cub lost for good: fought in camp, or downed anywhere (the save before is loaded).
+const CUB_LOST: [&str; 2] = ["CAMP_OwlbearCub_Event_Fight_036f6f5f-b2a2-52b1-8229-e5ce6da0c676", "GLO_OwlbearCub_State_PermaDefeated_e407829a-d8ff-4759-9dbc-89f2b2f33151"];
+/// What keeps the cub at its mother's body and in its two nights at the camp, and what drives it off (bg3.wiki's lines).
+const CUB_KEPT: (&[&str], &[&str]) = (
+    &["let the creature live", "keep your distance", "toss the food", "fetch a piece of food", "wait for him to approach", "hoot softly", "inspect his wound", "attempt to heal", "try cleaning the wound", "whisper to calm"],
+    &["attack", "move closer", "eat the food", "brace yourself", "wave your arms", "scare"],
+);
 /// The courier's dog has gone to the camp. (Calmed or at play it is not yet a follower: the invitation comes after.)
 const DOG_BEFRIENDED: Done = Done::Flag("CAMP_Courier_Dog_Moved2Camp_7dcb7732-1c76-463a-bec9-251f30860e6c");
 /// The grove's inner court where the druid Kagha holds a tiefling child (walking in starts the talk), the child
@@ -431,6 +472,11 @@ pub(super) const LINE: &[Objective] = &[
     // and long before another land is gone to (he dies as the level is left with him still on it): he comes to the camp.
     plain("stop the windmill", "WLD_Main_A", Goal::Use(WINDMILL_BRAKE), Done::Either(&Done::Flag(WINDMILL_STILL), &GNOME_SEEN_TO)),
     Objective { prefer: &["help", "free", "yes"], ..plain("free the gnome from the windmill", "WLD_Main_A", Goal::Use(GNOME_CHAINS), GNOME_SEEN_TO) },
+    // Act1_UND_SharFort.txt: the Selûnite outpost's statues shoot beams at whoever comes near, until the moonstone over its gate
+    // (`S_UND_Gem`, nine metres up) is destroyed: by a cantrip of whoever knows one. The outpost holds the Underdark's waypoint,
+    // and the beams drove the party off by the map each time a way led it there (2026-12-14: Grymforge and the hag's lair were
+    // never come to). Before any exploring, once the party is of the Underdark's level (a side matter waits for its area's).
+    Objective { optional: true, braves: true, ..plain("break the moonstone of the Selûnite outpost", "WLD_Main_A", Goal::Attack(MOONSTONE), Done::Destroyed(MOONSTONE)) },
     // Every part of the wild country that a walk leads to, before the story goes on: the experience and the gear the
     // hard fights ahead are won with.
     plain("explore the wild country", "WLD_Main_A", Goal::Explore, Done::GivenUp("explore the wild country")),
@@ -580,7 +626,24 @@ pub(super) const LINE: &[Objective] = &[
     Objective { optional: true, prefer: &["reward", "thank", "accept"], ..plain("take Zevlor's reward for the goblin hunt", "WLD_Main_A", Goal::Talk(ZEVLOR), Done::Flag(HUNT_REWARD_OFFERED)) },
     // The owlbear in its cave (Act1_FOR_Owlbear.txt): after its fall and a long rest away from the cave, its cub
     // finds its way to the goblins' camp, and with no goblins left to claim it, to the party's.
-    Objective { optional: true, rested: true, ..plain("slay the owlbear in its cave", "WLD_Main_A", Goal::Attack(OWLBEAR), Done::Dead(OWLBEAR)) },
+    // (The cave's mouth is used like a door, and is no walk: before it was, "no walk comes near" the owlbear.)
+    Objective { optional: true, ..plain("enter the owlbear's cave", "WLD_Main_A", Goal::Use(OWLBEAR_CAVE.0), Done::Either(&Done::Near(OWLBEAR_CAVE.1, CAVE_WIDE), &Done::Either(&Done::Dead(OWLBEAR), &CUB_SENT))) },
+    Objective {
+        optional: true,
+        rested: true,
+        prefer: CUB_KEPT.0,
+        avoid: CUB_KEPT.1,
+        undo: &CUB_LOST,
+        ..plain("slay the owlbear in its cave", "WLD_Main_A", Goal::Attack(OWLBEAR), Done::Either(&Done::Dead(OWLBEAR), &CUB_SENT))
+    },
+    Objective { optional: true, passage: true, ..plain("leave the owlbear's cave", "WLD_Main_A", Goal::Use(OWLBEAR_CAVE.1), Done::Far(OWLBEAR_CAVE.1, CAVE_WIDE)) },
+    // Act1_FOR_Owlbear.txt, Act1_GOB_ChickenChase.txt, GLO_CAMP_OwlbearCub.txt: the mother seen and the cave left, a night's
+    // rest in these lands sends the cub out (to the goblins' camp; with those who would claim it dead, it is the party's
+    // at once), and it comes to the party's camp on two later nights, behind whatever other scene the camp has waiting:
+    // kept at a distance or fed the first night, its wound seen to the second. A fight with it, or the cub downed, loses
+    // it for good. (The user, 2026-12-14: whoever may join the camp is had while they can be.)
+    Objective { optional: true, undo: &CUB_LOST, ..plain("rest a night for the owlbear's cub to leave its cave", "WLD_Main_A", Goal::Nights, Done::Either(&CUB_SENT, &Done::Either(&Done::Flag(CUB_ACQUIRED), &Done::Flag(CUB_FOLLOWER)))) },
+    Objective { optional: true, prefer: CUB_KEPT.0, avoid: CUB_KEPT.1, undo: &CUB_LOST, ..plain("rest the nights the owlbear's cub comes to the camp", "WLD_Main_A", Goal::Nights, Done::Flag(CUB_FOLLOWER)) },
     // The way down under the temple is open by now, and others with it: the Underdark, and what was shut before, are
     // seen the guide's way before anything there is sought. (Most of the land's places left unseen lie below.)
     plain("explore the Underdark and what was shut before", "WLD_Main_A", Goal::Explore, Done::GivenUp("explore the Underdark and what was shut before")),
@@ -605,6 +668,39 @@ pub(super) const LINE: &[Objective] = &[
     },
     plain("explore Grymforge and the far shore", "WLD_Main_A", Goal::Explore, Done::GivenUp("explore Grymforge and the far shore")),
     Objective { ground: Ground::Dens, ..plain("hunt down what the far shore holds", "WLD_Main_A", Goal::Hunt, Done::GivenUp("hunt down what the far shore holds")) },
+    // Act1_UND_DuergarCamp_Excavation.txt (research of 2026-12-14, `probes/access/followers.md`): Barcus is one of the gnomes
+    // the duergar work at Grymforge's cave-in, and he comes to the camp only once they are free. The elder Brithvar's offer
+    // is taken up first (it is what lets the party stand with his rebels); the cave-in is struck down, never used (a use
+    // starts the mind's talk with Nere behind it, and the second rest or leaving after that empties Grymforge of its
+    // gnomes for good); Nere comes out and the talk picks the side: the gnomes', with Brithvar's rebels, against Nere and
+    // his guards; then Brithvar is asked for the gnomes' freedom. Barcus is spoken to before any rest. (The answers are the
+    // wiki's where it has them, guesses where it does not.)
+    Objective {
+        optional: true,
+        prefer: &["i'm in", "deal", "agree", "help you", "kill nere"],
+        avoid: &["attack", "tell nere", "not interested"],
+        ..plain("take up the duergar elder's offer", "WLD_Main_A", Goal::Talk(BRITHVAR), Done::Either(&Done::Flag(MUTINY_AGREED), &GNOMES_SETTLED))
+    },
+    Objective {
+        optional: true,
+        rested: true,
+        prefer: NERE_ANSWERS.0,
+        avoid: NERE_ANSWERS.1,
+        undo: &[NERE_CLOCK, GNOMES_EXECUTED],
+        ..plain("break the cave-in over Nere", "WLD_Main_A", Goal::Attack(CAVE_IN), Done::Either(&Done::Flag(CAVE_IN_CLEARED), &GNOMES_SETTLED))
+    },
+    // (No blow before the talk has chosen the side: one struck in the scene sets everybody on the party.)
+    Objective {
+        optional: true,
+        unsaved: true,
+        prefer: NERE_ANSWERS.0,
+        avoid: NERE_ANSWERS.1,
+        focus: &[NERE],
+        guard: &[BARCUS],
+        undo: &[GNOMES_EXECUTED],
+        ..plain("stand against Nere for the gnomes", "WLD_Main_A", Goal::Talk(NERE), Done::Either(&Done::Flag(NERE_FIGHT_OVER), &GNOMES_SETTLED))
+    },
+    Objective { optional: true, prefer: &["and the slaves", "set them free", "let them go"], avoid: &["keep them", "yours"], ..plain("have the gnomes set free", "WLD_Main_A", Goal::Talk(BRITHVAR), GNOMES_SETTLED) },
     // Act1_UND_UnfortunateGnome.txt: freed at the windmill, Barcus Wroot turns up among the duergar of the Underdark,
     // working for them; spoken to there, he runs for the party's camp (and is found in the later acts' camps).
     Objective {

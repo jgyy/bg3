@@ -58,6 +58,8 @@ pub enum Act {
 pub struct Context {
     /// which save a load picks: 0 the newest, 1 the one before ... (the party fell on the newer ones)
     pub saves_back: i64,
+    /// the save a load picks whatever stands before it: its kind (a quicksave or not) and number
+    pub exact: Option<(bool, u64)>,
     /// the quicksave and autosave numbers below which saves are of a timeline gone back from, and never loaded
     pub floor: (u64, u64),
     /// the quicksaves never loaded, first to last ((0, 0): none): those made behind a fade that never lifted bring it back
@@ -235,7 +237,14 @@ pub fn decide(screen: &Screen, context: &Context) -> Option<Act> {
     if screen.has_widget("LoadGame") {
         // The newest save is the one picked when the list opens.
         if let Some(list) = screen.named("PlaythroughSavegames") {
-            let wanted = pick_save(list, context.saves_back, context.floor, context.skip);
+            let wanted = match context.exact {
+                // (The save asked for by its number, or none: never another in its stead.)
+                Some(exact) => match list.texts().into_iter().filter_map(save_number).zip(0..).find(|(save, _)| *save == exact) {
+                    Some((_, index)) => index,
+                    None => return Some(Act::Wait { why: "the save asked for by its number is not in the list" }),
+                },
+                None => pick_save(list, context.saves_back, context.floor, context.skip),
+            };
             if list.selected != Some(wanted) {
                 return Some(Act::Select { id: list.id, index: wanted, why: "picking an older save (the party fell on the newer ones)" });
             }

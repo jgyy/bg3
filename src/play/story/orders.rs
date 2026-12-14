@@ -2,6 +2,7 @@
 //! exploring, hunting and travelling, one order at a time.
 
 use super::*;
+use crate::bridge::osi::Pos;
 
 /// How many steps in a row a walk to the teleporter may find no way on before its objective is given up.
 const NO_WAY_GIVE_UP: u32 = 12;
@@ -149,8 +150,45 @@ pub(super) fn camp_talk(player: &mut Player, host: &str) -> Result<Option<Step>,
     Ok(Some(Step::Acted(format!("{}: talked to {target} in camp", o.name))))
 }
 
-/// Orders `who` towards the objective's goal (one order; the engine carries it out over the next moments).
+/// How long an order other than a walk is given before it is given again, in the game's time (a use, a talk, a blow: four
+/// seconds of it: a lever's pull, a blow's swing), and the least and the most of that in the bot's own time.
+const REORDER_GAME: (f64, f64, f64) = (4.0, 0.4, 3.0);
+/// How long after the game told a use was over the next order waits, in the game's time, and the least and the most of it.
+const AFTER_USE_GAME: (f64, f64, f64) = (2.0, 0.15, 0.9);
+/// How soon the story looks again after an order that told the game nothing (a way not found, a wait for a companion).
+const NOTHING_ORDERED: Duration = Duration::from_millis(400);
+
+/// A wait of `game` seconds of the game's time (its least and most in the bot's own), at the speed the game runs at now.
+fn at_speed(player: &Player, (game, least, most): (f64, f64, f64)) -> Duration {
+    Duration::from_secs_f64((game / player.speed.max(1.0)).clamp(least, most))
+}
+
+/// How long an order under way is given before it is given again: at ten times the game's pace a use is over in a tenth of
+/// the time, and the three seconds that suited three times stood the party after every lever (the user, 2026-12-14: "further
+/// reduce delay between movements and actions").
+pub(super) fn reorder(player: &Player) -> Duration {
+    at_speed(player, REORDER_GAME)
+}
+
+/// How long after a use the game told over the next order waits.
+pub(super) fn after_use(player: &Player) -> Duration {
+    at_speed(player, AFTER_USE_GAME)
+}
+
+/// Orders `who` towards the objective's goal (one order; the engine carries it out over the next moments). An order that
+/// told the game nothing (no way found, somebody waited for) is none under way: the story looks again in a moment, not
+/// after the time an order is given (a thousand seconds of six hours' play were stood so, by the idle watch's count).
 pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, BridgeError> {
+    let began = Instant::now();
+    let step = ordered(player, who, o)?;
+    if player.bridge.last_deed().is_none_or(|last| last < began) && player.story.last_order.is_some_and(|t| t >= began) {
+        player.story.last_order = Instant::now().checked_sub(reorder(player).saturating_sub(NOTHING_ORDERED));
+    }
+    Ok(step)
+}
+
+/// The order itself (see [`order`]).
+fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, BridgeError> {
     player.story.last_order = Some(Instant::now());
     if o.rested && player.story.saved_for != Some(o.name) && !player.state.in_combat() {
         // A hard fight ahead: the game is kept at its door (some way off: what waits there may come out to meet
@@ -197,6 +235,8 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
                     // (A door or a device may lead elsewhere: used with the party gathered, not ahead of it. In a
                     // fight it is used by whoever's turn finds them at it, and where the walker was parted from the
                     // others on purpose nobody is waited for.)
+                    // (Looked at again in a moment: used as soon as the last one is there, not three seconds after.)
+                    travel::look_again(player);
                     return Ok(Step::Waited(format!("{}: waiting for the party to gather", o.name)));
                 }
                 // (What was used a moment ago is given time to answer: a button pressed again each second slid a
@@ -399,6 +439,7 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
         }
         Goal::Travel(place) => {
             if !o.alone && !travel::together(player, who) {
+                travel::look_again(player);
                 return Ok(Step::Waited(format!("{}: waiting for the party to gather", o.name)));
             }
             if player.story.waypoints.missing(place) {
@@ -414,7 +455,7 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
                     player.story.give_up(o.name);
                     return Ok(Step::Acted(format!("gave up on {}", o.name)));
                 }
-                return order(player, who, &Objective { goal: Goal::Use(ROAD_TELEPORTER), ..*o });
+                return ordered(player, who, &Objective { goal: Goal::Use(ROAD_TELEPORTER), ..*o });
             }
             // (Barred where the party stands, the journey is begun a walk away: the party stood at the towers' gate, barred,
             // until the journey was given up.)
@@ -426,7 +467,23 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
                 false => Step::Waited(format!("{}: the travel to {place} is under way or was refused", o.name)),
             });
         }
+        // (The nights are the upkeep's to rest: nothing is ordered meanwhile. No more than a few: what they do not bring, more
+        // do not either, and each is forty of the camp's supplies.)
+        Goal::Nights => {
+            let rested = u32::try_from(player.state.rests_ended).unwrap_or(0);
+            if player.story.uses.0 != o.name {
+                player.story.uses = (o.name, rested);
+            } else if rested.saturating_sub(player.story.uses.1) >= NIGHTS_MOST {
+                log_info!(LOG, "{}: {NIGHTS_MOST} nights rested and it has not come: given up", o.name);
+                player.story.give_up(o.name);
+            }
+            return Ok(Step::Waited(format!("{}: a night's rest is asked for", o.name)));
+        }
         Goal::Explore => {
+            // (The game's areas not set foot in first, the nearest first: the user's rule of 2026-12-14. Then the ground.)
+            if let Some(step) = explore::areas::order(player, who, o.name)? {
+                return Ok(step);
+            }
             if let Some(step) = explore::order(player, who, o.name)? {
                 return Ok(step);
             }
@@ -439,6 +496,25 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
             }
             log_info!(LOG, "{}: no prey left that the party can take on: moving on", o.name);
             player.story.give_up(o.name);
+        }
+        // (What is struck from one spot only: the journey to it as to anything, then the spot, then the shot.)
+        Goal::Attack(obj) if stand(obj).is_some() && player.bridge.distance(who, obj)?.unwrap_or(f64::MAX) > STAND_NEAR => {
+            travel::hop(player, who, obj, o.name)?;
+        }
+        Goal::Attack(obj) if stand(obj).is_some() => {
+            let (Some(from), Some(spot)) = (player.bridge.position(who)?, stand(obj)) else { return Ok(Step::Waited(format!("{}: nowhere yet", o.name))) };
+            if flat_distance(from, spot) > ON_THE_SPOT || (from[1] - spot[1]).abs() > 2.0 {
+                let towards = format!("the spot to strike {obj} from");
+                player.travel.heading(&towards, o.name);
+                if super::chart::hop(player, who, from, spot, &towards, o.name)? != Some(true) {
+                    travel::walk_to(player, who, spot, "bg3bot_stand")?;
+                }
+            } else if !player.bridge.use_spell_here(who, WEAPON_SHOT, obj)? {
+                log_info!(LOG, "{}: {who} shoots at {obj} from its spot", o.name);
+                player.bridge.attack(who, obj)?;
+            } else {
+                log_info!(LOG, "{}: {who} shoots at {obj} from its spot", o.name);
+            }
         }
         Goal::Attack(obj) if player.bridge.distance(who, obj)?.unwrap_or(f64::MAX) > ATTACK_RANGE => {
             // (What the objective wants cast before the fight is cast as the party comes near, short of where the
@@ -457,24 +533,33 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
                 (Some(a), Some(b)) => flat_distance(a, b) < 2.0 && (a[1] - b[1]).abs() < 2.0,
                 _ => false,
             };
-            let struck = obj.contains("Door") || obj.contains("_Obstruction_");
+            let struck = obj.contains("Door") || obj.contains("_Obstruction_") || obj.contains("_CaveIn_");
             // (A big thing's middle is never nearer than its sides let: the blow's own order steps in the rest.)
             if struck && !reach && !travel::walk_up(player, who, obj, 1.5, 3.5, o.name)? {
                 return Ok(Step::Acted(format!("{}: walking up", o.name)));
             }
             let mut ranged = None;
             if !reach && !struck {
-                for spell in RANGED_CANTRIPS {
-                    if player.bridge.has_spell(who, spell)? {
-                        ranged = Some(spell);
-                        break;
+                // (Whoever of the party knows one, the host first: a barbarian has none, and struck at the outpost's moonstone
+                // nine metres overhead with an axe.)
+                let casters: Vec<String> = std::iter::once(who.to_string()).chain(player.story.companions().into_iter().filter(|c| !crate::bridge::osi::same(c, who))).collect();
+                'found: for spell in RANGED_CANTRIPS {
+                    for caster in &casters {
+                        if (caster == who || player.bridge.in_party(caster)?) && player.bridge.has_spell(caster, spell)? {
+                            ranged = Some((caster.clone(), spell));
+                            break 'found;
+                        }
                     }
                 }
             }
             match ranged {
-                Some(spell) => {
-                    log_info!(LOG, "{}: {who} casts {spell} at {obj}", o.name);
-                    player.bridge.use_spell(who, spell, obj)?;
+                Some((caster, spell)) => {
+                    log_info!(LOG, "{}: {caster} casts {spell} at {obj}", o.name);
+                    // (From where the caster stands: with a walk up allowed the engine plans one to what no walk leads to, a stone
+                    // nine metres overhead, and casts nothing. The walk up only where the cast from here is not taken.)
+                    if !player.bridge.use_spell_here(&caster, spell, obj)? {
+                        player.bridge.use_spell(&caster, spell, obj)?;
+                    }
                 }
                 None => {
                     log_info!(LOG, "{}: {who} attacks {obj}", o.name);
@@ -486,11 +571,32 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
     Ok(Step::Acted(o.name.to_string()))
 }
 
+/// What is struck from one spot only, with the spot: the Selûnite outpost's moonstone hangs on its statue's staff over the
+/// gate and is hit from before the gate, on the bridge's side (tried 2026-12-14: from inside the fort fire bolts, magic
+/// missiles and crossbow bolts were all loosed at it and none landed, the statue standing between; one bolt from here broke it).
+const STANDS: [(&str, Pos); 1] = [("S_UND_Gem_42fed6e4-c2b9-415f-be94-0e4a0d873c7f", [154.0, 58.8, -219.3])];
+/// How far from such a thing the walk to its spot begins (farther off, the thing itself is journeyed to).
+const STAND_NEAR: f64 = 40.0;
+/// How near its spot the striker stands to strike from it.
+const ON_THE_SPOT: f64 = 1.5;
+/// The shot with the bow or crossbow in hand.
+const WEAPON_SHOT: &str = "Projectile_MainHandAttack";
+
+/// The spot `obj` is struck from, where it is struck from one only.
+fn stand(obj: &str) -> Option<Pos> {
+    STANDS.iter().find(|(thing, _)| crate::bridge::osi::same(thing, obj)).map(|(_, spot)| *spot)
+}
+
 /// How long a side matter is pursued before it is given up.
 const OPTIONAL_TIME: Duration = Duration::from_secs(5 * 60);
 /// How long a level is explored before the rest of it is left (the first act's lands hold some four hundred places of
 /// a guide; a pass that brings little ends of itself long before this).
 const EXPLORE_TIME: Duration = Duration::from_secs(3 * 3600);
+/// How many nights are rested for what they are to bring before it is given up.
+const NIGHTS_MOST: u32 = 6;
+/// How long nights are rested for what they are to bring before it is given up (a night is half a minute; the cub's three come
+/// behind every other scene the camp has waiting).
+const NIGHTS_TIME: Duration = Duration::from_secs(20 * 60);
 /// How long an objective may be pursued before it is given up.
 const GIVE_UP: Duration = Duration::from_secs(1800);
 /// How long a hunt is given its experience before the story goes on (a level of some thousands of experience is not
@@ -507,6 +613,7 @@ pub(super) fn patience(o: &Objective) -> Duration {
         Goal::Hunt if matches!(o.done, Done::PartyLevel(_)) => GROW_TIME,
         Goal::Hunt => HUNT_TIME,
         Goal::Explore => EXPLORE_TIME,
+        Goal::Nights => NIGHTS_TIME,
         _ if o.optional => OPTIONAL_TIME,
         _ => GIVE_UP,
     }

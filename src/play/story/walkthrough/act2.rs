@@ -145,9 +145,9 @@ const SCROLL_BUTTON: &str = "S_SHA_SilentLibrary_ScrollRoomDoorButton_7b0d1404-7
 /// The secret door stands open, or the spear is past needing it.
 const LIBRARY_IN: Done = Done::Either(&Done::Flag("SHA_SilentLibrary_State_SecretDoorOpened_2c300a57-0b71-4dc5-9a4f-7290cad0c9bc"), &HAS_SPEAR);
 /// The Spear of Night, in the Silent Library.
-const NIGHT_SPEAR: &str = "S_SHA_NightSpear_b2454f89-dc53-48a6-a8cd-92c7a380a6a8";
-/// The spear is with the party (or the Nightsong's fate is past caring for it).
-const HAS_SPEAR: Done = Done::Either(&Done::Held(NIGHT_SPEAR), &Done::Either(&Done::Flag(IN_THE_SHADOWFELL), &Done::Flag(NIGHTSONG_FATE)));
+pub(super) const NIGHT_SPEAR: &str = "S_SHA_NightSpear_b2454f89-dc53-48a6-a8cd-92c7a380a6a8";
+/// The spear is with the party (or the Nightsong's fate is past caring for it, or it is not there to take: the pool's gate asks for it).
+const HAS_SPEAR: Done = Done::Either(&Done::Held(NIGHT_SPEAR), &Done::Either(&Done::Flag(IN_THE_SHADOWFELL), &Done::Either(&Done::Flag(NIGHTSONG_FATE), &Done::GivenUp("take the Spear of Night"))));
 /// Down the shaft again, or gone on into the Shadowfell since.
 const BACK_DOWN: Done = Done::Either(&Done::Below(SHAFT_MIDWAY), &Done::Either(&Done::Flag(IN_THE_SHADOWFELL), &Done::Flag(NIGHTSONG_FATE)));
 /// The portal out of the Shadowfell, there once the Nightsong's fate is decided.
@@ -324,8 +324,8 @@ const MOONRISE_ADMITTED: &str = "MOO_EntranceCheckpoint_AllowedIn_eaac9acc-ec76-
 const JUDGEMENT_HALL: &str = "S_MOO_ExecutionArea_12abecc1-49d4-4253-a435-01d82d00abda";
 /// Set once the judgement is over.
 const JUDGEMENT_OVER: &str = "MOO_GroundFloor_State_ExecutionOver_1560c0ae-5fec-4e7c-a6e7-35e9c33bbbeb";
-/// The door by the water that leads into the prison.
-const PRISON_DOOR: &str = "S_MOO_DockDoor_ada141ae-e0a8-4915-a9c7-355093370992";
+/// The stairs down to the prison, in the antechamber west of the judgement hall (not the docks' door: no walk joins the docks to the hall, and Minthara was lost for it).
+const PRISON_DOOR: &str = "S_MOO_StairsToPrison_78b1cd2c-0edb-441d-a389-6163ba7dba48";
 /// The mind flayer's servant at work on Minthara.
 const MIND_TORTURER: &str = "S_MOO_MindTorturer_001_480b89b1-ae6c-46e7-ad79-1b3babe3655e";
 /// Where Minthara, following, takes their leave of the towers.
@@ -508,7 +508,7 @@ pub(super) const LINE: &[Objective] = &[
     },
     Objective { prefer: PIXIE_ANSWERS, avoid: &["keep you", "stay in"], ..plain("take the drider's moonlantern and free its pixie", "SCL_Main_A", Goal::Take(MOONLANTERN), Done::Flag(PIXIE_WARD)) },
     // The visit to Moonrise, while the Nightsong is yet held: in by the front, the judgement watched, down to the prison
-    // by the water door, Minthara freed from their torturer and walked out. Nothing is struck, taken or opened that the
+    // by its stairs, Minthara freed from their torturer and walked out. Nothing is struck, taken or opened that the
     // towers' own would see; if they turn on the party the save is loaded.
     Objective {
         optional: true,
@@ -736,7 +736,7 @@ pub(super) const LINE: &[Objective] = &[
     plain("take the library's marked book", "SCL_Main_A", Goal::Take(LIBRARY_BOOK), Done::Either(&Done::Held(LIBRARY_BOOK), &LIBRARY_IN)),
     plain("open the library's scroll room", "SCL_Main_A", Goal::Use(SCROLL_BUTTON), Done::Either(&NO_LIBRARY, &Done::Either(&Done::Opened(SCROLL_DOOR), &LIBRARY_IN))),
     plain("set the book on the library's plaque", "SCL_Main_A", Goal::Socket(PLAQUE, &[LIBRARY_BOOK], 1), Done::Either(&NO_LIBRARY, &LIBRARY_IN)),
-    plain("take the Spear of Night from the Silent Library", "SCL_Main_A", Goal::Take(NIGHT_SPEAR), Done::Either(&NO_LIBRARY, &HAS_SPEAR)),
+    plain("take the Spear of Night", "SCL_Main_A", Goal::Take(NIGHT_SPEAR), Done::Either(&NO_LIBRARY, &HAS_SPEAR)),
     // The pool lies behind the Nightsong's door at the shaft's foot: back from Isobel at the inn, the disc takes the
     // party down again.
     // The first act's lands, gone back to by the map while the way is open (the Shadowfell's pool closes it): what was
@@ -799,13 +799,13 @@ pub(super) const LINE: &[Objective] = &[
         ..plain("kill the necromancer", "SCL_Main_A", Goal::Reach(SHADOWFELL_EXIT, 8.0), Done::Either(&NO_DISC, &Done::Either(&Done::Dead(NECROMANCER), &Done::Flag(NIGHTSONG_FATE))))
     },
     // With him dead her fate is Shadowheart's to decide (she was sent to kill her): left to choose for herself,
-    // told twice that the choice is hers, she spares her. Forbidding her turns on a hard check and may lose her.
+    // told twice that the choice is hers, she spares her. Forbidding her turns on a hard check and may lose her. (Held only inside: a save from before the pool was held by it.)
     Objective {
         prefer: &["your choice", "trust you", "up to you", "your decision", "you decide", "free her", "release"],
         avoid: &["kill", "do it", "shar", "persuasion", "stop", "don't", "forbid"],
         undo: &[NIGHTSONG_KILLED],
         held: true,
-        ..plain("see the Nightsong freed", "SCL_Main_A", Goal::Talk(NIGHTSONG), Done::Either(&NO_DISC, &Done::Flag(NIGHTSONG_FATE)))
+        ..plain("see the Nightsong freed", "SCL_Main_A", Goal::Talk(NIGHTSONG), Done::Either(&Done::Unset(IN_THE_SHADOWFELL), &Done::Either(&NO_DISC, &Done::Flag(NIGHTSONG_FATE))))
     },
     // (Held: given up from inside, the exploring and hunting after it were judged there, where nothing is reached, and
     // dropped. Out is told by the height too: the story keeps its flag of having entered.)

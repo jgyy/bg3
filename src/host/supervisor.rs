@@ -8,6 +8,8 @@
 //! - **Frame rate**: measured at 1x speed now and then while playing (see [`super::framerate`]); under 30 frames a
 //!   second on average the next start uses the next step down of the graphics ladder, over 60 the next step up (see
 //!   [`super::settings`]).
+//! - **Idleness**: every stretch of more than a second in which the party stood and the bot did nothing, outside the
+//!   game's own time, is told in the log with what the steps said meanwhile (see [`super::idle`]).
 //!
 //! Only one game ever runs: the bot starts one only when no `bg3` process exists, and a stop waits until none is left.
 
@@ -37,7 +39,7 @@ pub const HANG: Duration = Duration::from_secs(180);
 pub const STORY_HANG: Duration = Duration::from_secs(6 * 60);
 /// How long a start may take before the bridge answers.
 pub const START_TIMEOUT: Duration = Duration::from_secs(240);
-/// The speed the game runs at while a level-up screen is up (the most the bridge allows).
+/// The least speed the game runs at while a level-up screen is up (faster where a faster one is asked for).
 const LEVEL_UP_SPEED: f64 = 8.0;
 /// How long a game that runs already, but whose bridge does not answer, is waited for before it is restarted.
 const GONE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -54,7 +56,7 @@ const CADENCE_EVERY: Duration = Duration::from_secs(60);
 /// The most of the game's time a frame may cover, in seconds: with more, the game's client falls behind the walk of
 /// the character under control, and puts it back where it was a moment before once it arrives (a small teleport,
 /// measured: none at 53 milliseconds a frame, some at 77 and more). The game runs no faster than its frames allow.
-const FRAME_TIME: f64 = 0.055;
+pub const FRAME_TIME: f64 = 0.055;
 /// The span over which the frame rate the speed follows is measured.
 const SPEED_WINDOW: Duration = Duration::from_secs(3);
 /// The speed while the frame rate is not measured yet.
@@ -114,6 +116,8 @@ pub struct Supervisor {
     answered: Option<i64>,
     /// how the steps of the minute went
     cadence: Cadence,
+    /// the watch for the party standing with nothing done
+    idle: super::idle::Watch,
 }
 
 /// How the steps of a stretch of play went: the log's minute-by-minute answer to "is the bot keeping up with the game?".
@@ -207,17 +211,39 @@ fn load_file(state_dir: &std::path::Path) -> PathBuf {
     state_dir.join("load")
 }
 
-/// Asks the bot of `state_dir` to load the save `back` before the newest (the running one at once, else the next).
-pub(crate) fn ask_load(state_dir: &std::path::Path, back: u32) -> std::io::Result<()> {
+/// Which save a load asked for from the command line picks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Asked {
+    /// the one so many before the newest
+    Back(i64),
+    /// the one of this kind (a quicksave or not) and number
+    Numbered(bool, u64),
+}
+
+/// Asks the bot of `state_dir` to load a save (the running one at once, else the next).
+pub(crate) fn ask_load(state_dir: &std::path::Path, asked: Asked) -> std::io::Result<()> {
     std::fs::create_dir_all(state_dir)?;
-    std::fs::write(load_file(state_dir), format!("{back}\n"))
+    let line = match asked {
+        Asked::Back(back) => format!("{back}\n"),
+        Asked::Numbered(quick, number) => format!("{} {number}\n", if quick { "quicksave" } else { "autosave" }),
+    };
+    std::fs::write(load_file(state_dir), line)
+}
+
+/// What a load request's line asks for.
+fn asked(line: &str) -> Option<Asked> {
+    match line.split_whitespace().collect::<Vec<_>>()[..] {
+        [back] => back.parse().ok().map(Asked::Back),
+        [kind @ ("quicksave" | "autosave"), number] => number.parse().ok().map(|number| Asked::Numbered(kind == "quicksave", number)),
+        _ => None,
+    }
 }
 
 /// The load asked for in `state_dir`, taken (once).
-fn take_load(state_dir: &std::path::Path) -> Option<i64> {
-    let asked = std::fs::read_to_string(load_file(state_dir)).ok()?;
+fn take_load(state_dir: &std::path::Path) -> Option<Asked> {
+    let line = std::fs::read_to_string(load_file(state_dir)).ok()?;
     let _ = std::fs::remove_file(load_file(state_dir));
-    asked.trim().parse().ok()
+    asked(&line)
 }
 
 /// The graphics ladder's step kept in the state folder (0 when none).
@@ -236,12 +262,12 @@ fn ladder_ceiling(state_dir: &std::path::Path) -> i64 {
     std::fs::read_to_string(ceiling_file(state_dir)).ok().and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(-settings::BOOSTS).clamp(-settings::BOOSTS, settings::STEPS)
 }
 
-/// The speed to play at: `wanted`, as far as `fps` frames a second keep each frame's game time within
-/// [`FRAME_TIME`], in steps of [`SPEED_STEP`], never under normal speed. (Unknown frame rate, not measured yet: twice
-/// normal speed, as far as `wanted`.)
-fn speed_for(wanted: f64, fps: Option<f64>) -> f64 {
+/// The speed to play at: `wanted`, as far as `fps` frames a second keep each frame's game time within `frame_time`
+/// ([`FRAME_TIME`] unless another was asked for), in steps of [`SPEED_STEP`], never under normal speed. (Unknown frame
+/// rate, not measured yet: twice normal speed, as far as `wanted`.)
+fn speed_for(wanted: f64, fps: Option<f64>, frame_time: f64) -> f64 {
     let Some(fps) = fps else { return wanted.min(UNMEASURED) };
-    let most = (fps * FRAME_TIME / SPEED_STEP).floor() * SPEED_STEP;
+    let most = (fps * frame_time / SPEED_STEP).floor() * SPEED_STEP;
     wanted.min(most).max(1.0_f64.min(wanted))
 }
 
@@ -291,6 +317,7 @@ impl Supervisor {
             regrade: false,
             answered: None,
             cadence: Cadence::default(),
+            idle: Default::default(),
         }
     }
 
@@ -311,13 +338,13 @@ impl Supervisor {
         // them to snap back: the speed asked for, whatever the frame rate.)
         // (Nor while the party's own blows and spells play out, where nobody of it walks.)
         let theirs = self.player.state.in_combat() && (self.player.combat.enemies_move || !self.player.combat.walking());
-        let played = if theirs { self.opts.launcher.speed } else { steadied(self.speed_now, speed_for(self.opts.launcher.speed, self.fps_now)) };
+        let played = if theirs { self.opts.launcher.speed } else { steadied(self.speed_now, speed_for(self.opts.launcher.speed, self.fps_now, self.opts.launcher.frame_time)) };
         let slow = self.player.cutscene || self.player.careful || self.meter.probing();
         // (A level-up screen is the interface's alone, its show included: nobody walks, so the frame rate limits nothing.)
         let speed = if slow || !calm && self.speed_now == Some(1.0) {
             1.0
         } else if self.player.story.levels.up() {
-            LEVEL_UP_SPEED
+            LEVEL_UP_SPEED.max(self.opts.launcher.speed)
         } else {
             played
         };
@@ -531,8 +558,10 @@ impl Supervisor {
             if self.regrade && self.restart_for_graphics()? {
                 continue;
             }
-            if let Some(back) = take_load(&self.opts.launcher.state_dir) {
-                self.player.load_back(back);
+            match take_load(&self.opts.launcher.state_dir) {
+                Some(Asked::Back(back)) => self.player.load_back(back),
+                Some(Asked::Numbered(quick, number)) => self.player.load_numbered(quick, number),
+                None => {}
             }
             let (began, _, _) = (Instant::now(), self.player.bridge.take_tally(), self.player.bridge.take_spent());
             let step = self.player.step();
@@ -554,6 +583,7 @@ impl Supervisor {
             if let Some(sum_up) = self.cadence.note(took, questions, story) {
                 log_info!(LOG, "cadence: {sum_up}");
             }
+            self.idle.follow(&self.player, began, &step);
             self.set_speed();
             if self.opts.new_game && !self.player.new_game {
                 // The new playthrough has started: a bot started again goes on with it instead of starting another.
@@ -584,12 +614,13 @@ mod tests {
 
     #[test]
     fn the_speed_follows_the_frame_rate() {
-        assert_eq!(speed_for(4.0, Some(56.0)), 3.0, "three times at 56 frames a second");
-        assert_eq!(speed_for(4.0, Some(90.0)), 4.0, "never past the speed asked for");
-        assert_eq!(speed_for(4.0, Some(34.0)), 1.75);
-        assert_eq!(speed_for(4.0, Some(5.0)), 1.0, "never under normal speed");
-        assert_eq!(speed_for(4.0, None), 2.0, "twice normal speed until the frame rate is known");
-        assert_eq!(speed_for(0.5, Some(60.0)), 0.5, "slower than normal where asked for");
+        assert_eq!(speed_for(4.0, Some(56.0), FRAME_TIME), 3.0, "three times at 56 frames a second");
+        assert_eq!(speed_for(4.0, Some(90.0), FRAME_TIME), 4.0, "never past the speed asked for");
+        assert_eq!(speed_for(4.0, Some(34.0), FRAME_TIME), 1.75);
+        assert_eq!(speed_for(4.0, Some(5.0), FRAME_TIME), 1.0, "never under normal speed");
+        assert_eq!(speed_for(4.0, None, FRAME_TIME), 2.0, "twice normal speed until the frame rate is known");
+        assert_eq!(speed_for(0.5, Some(60.0), FRAME_TIME), 0.5, "slower than normal where asked for");
+        assert_eq!(speed_for(10.0, Some(40.0), 0.25), 10.0, "ten times at forty frames a second, where a quarter of a second a frame is let pass");
         assert_eq!((steadied(Some(3.5), 3.75), steadied(Some(3.5), 4.0)), (3.5, 4.0), "up only with room to spare");
         assert_eq!((steadied(Some(3.5), 3.25), steadied(Some(1.0), 3.0), steadied(None, 2.0)), (3.25, 3.0, 2.0), "down at once");
     }

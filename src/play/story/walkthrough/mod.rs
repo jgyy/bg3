@@ -38,6 +38,9 @@ pub enum Goal {
     Socket(&'static str, &'static [&'static str], usize),
     /// walk every part of the level the party can get to (see [`super::explore`])
     Explore,
+    /// rest a night in camp, and another, until the objective is done (what the story brings only as the party sleeps: the
+    /// owlbear's cub comes to the camp over three nights and more)
+    Nights,
 }
 
 /// When an objective is done.
@@ -198,6 +201,9 @@ pub struct Objective {
     /// whether nothing after it can be taken up until it is done (it leads out of a place that only it is the way out of):
     /// it is not skipped though given up
     pub held: bool,
+    /// whether the party stands the harm of the place while it is pursued, not leaving by the map (it is what ends the harm:
+    /// the Selûnite outpost's moonstone, whose statues' beams stop when it breaks)
+    pub braves: bool,
 }
 
 /// An objective with nothing wished for in dialogs or fights.
@@ -231,6 +237,7 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
         passage: false,
         ground: Ground::Anywhere,
         held: false,
+        braves: false,
     }
 }
 
@@ -391,7 +398,7 @@ mod tests {
                     assert!(!items.is_empty() && items.iter().all(|t| t.len() > 36 && t.as_bytes()[t.len() - 37] == b'_'), "{}", o.name);
                     continue;
                 }
-                Goal::Hunt | Goal::Explore | Goal::Travel(_) => continue,
+                Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights => continue,
             };
             assert!(target.len() > 36 && target.as_bytes()[target.len() - 37] == b'_', "{}: {target}", o.name);
         }

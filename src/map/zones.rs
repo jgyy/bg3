@@ -6,14 +6,21 @@
 //! floor: nobody jumps there). A trigger is a box (its half `Extents` about its place) or a flat shape (its `Points`
 //! about its place, and its `Height` upwards from it), turned as its `RotationQuat` says. The ground inside one is
 //! no ground to the map ([`super::grid::Grid::doom`]), and no jump passes through one.
+//!
+//! The triggers named `Stats_...` bound the areas the game gives a level of their own ([`areas`], [`levels`]): the
+//! crash site is of level 1, the Underdark of 4, the Lower City of 10; a few are balls (a `Radius` about their place).
 
-use super::objects::nodes;
+use super::objects::{nodes, Raw};
 
 /// What the story's deadly triggers have in their names.
 const DEADLY: &str = "DeathTrigger";
 /// What the deadly triggers that kill somebody else have in their names (the priests of the Conquering God die in the
 /// owlbear's cave by one: a corridor of it is no place the party dies in).
 const NOT_OURS: [&str; 1] = ["PriestsConqueringGod"];
+/// What the triggers that bound an area with a level of its own have at the start of their names.
+const AREA: &str = "Stats_";
+/// How many corners the outline of a ball has.
+const ROUND: u32 = 16;
 
 /// A deadly space of a level.
 #[derive(Debug, Clone, PartialEq)]
@@ -78,37 +85,121 @@ pub fn spots(bytes: &[u8]) -> Result<Vec<(String, [f64; 3])>, String> {
         .collect())
 }
 
+/// The space a trigger takes up: the node `i` of `all`, a box, a flat shape or a ball.
+fn shape(all: &[Raw], i: usize) -> Option<Zone> {
+    let trigger = all.get(i)?;
+    let inside = || all.iter().filter(move |n| n.parent == i as i32);
+    let placed = inside().find(|n| n.kind == "Transform")?;
+    let at: Vec<f64> = placed.numbers("Position").iter().map(|v| f64::from(*v)).collect();
+    if at.len() != 3 {
+        return None;
+    }
+    let quat: Vec<f64> = placed.numbers("RotationQuat").iter().map(|v| f64::from(*v)).collect();
+    let quat = if quat.len() == 4 { [quat[0], quat[1], quat[2], quat[3]] } else { [0.0, 0.0, 0.0, 1.0] };
+    let spot = |x: f64, z: f64| {
+        let t = turned(quat, [x, 0.0, z]);
+        [at[0] + t[0], at[2] + t[2]]
+    };
+    let extents = trigger.numbers("Extents");
+    let points: Vec<[f64; 2]> = inside().filter(|n| n.kind == "Points").map(|n| n.numbers("Object")).filter(|p| p.len() == 2).map(|p| spot(f64::from(p[0]), f64::from(p[1]))).collect();
+    if extents.len() == 3 {
+        let (wide, tall, deep) = (f64::from(extents[0]), f64::from(extents[1]), f64::from(extents[2]));
+        Some(Zone { ground: vec![spot(-wide, -deep), spot(wide, -deep), spot(wide, deep), spot(-wide, deep)], low: at[1] - tall, high: at[1] + tall })
+    } else if points.len() >= 3 {
+        let height = trigger.numbers("Height").first().map_or(0.0, |h| f64::from(*h));
+        Some(Zone { ground: points, low: at[1], high: at[1] + height })
+    } else {
+        // (A ball: its outline a ring of sixteen corners.)
+        let radius = trigger.numbers("Radius").first().map(|r| f64::from(*r)).filter(|r| *r > 0.0)?;
+        let ring = (0..ROUND).map(|k| std::f64::consts::TAU * f64::from(k) / f64::from(ROUND)).map(|a| [at[0] + radius * a.cos(), at[2] + radius * a.sin()]).collect();
+        Some(Zone { ground: ring, low: at[1] - radius, high: at[1] + radius })
+    }
+}
+
 /// The deadly spaces of a level's `Triggers/_merged.lsf` file.
 pub fn parse(bytes: &[u8]) -> Result<Vec<Zone>, String> {
     let all = nodes(bytes, &["Name", "Position", "RotationQuat", "Object", "Height", "Extents"])?;
-    let mut zones = Vec::new();
-    for (i, trigger) in all.iter().enumerate() {
-        if trigger.kind != "GameObjects" || !trigger.text("Name").is_some_and(|n| n.contains(DEADLY) && !NOT_OURS.iter().any(|w| n.contains(w))) {
-            continue;
-        }
-        let inside = || all.iter().filter(move |n| n.parent == i as i32);
-        let Some(placed) = inside().find(|n| n.kind == "Transform") else { continue };
-        let at: Vec<f64> = placed.numbers("Position").iter().map(|v| f64::from(*v)).collect();
-        if at.len() != 3 {
-            continue;
-        }
-        let quat: Vec<f64> = placed.numbers("RotationQuat").iter().map(|v| f64::from(*v)).collect();
-        let quat = if quat.len() == 4 { [quat[0], quat[1], quat[2], quat[3]] } else { [0.0, 0.0, 0.0, 1.0] };
-        let spot = |x: f64, z: f64| {
-            let t = turned(quat, [x, 0.0, z]);
-            [at[0] + t[0], at[2] + t[2]]
-        };
-        let extents = trigger.numbers("Extents");
-        let points: Vec<[f64; 2]> = inside().filter(|n| n.kind == "Points").map(|n| n.numbers("Object")).filter(|p| p.len() == 2).map(|p| spot(f64::from(p[0]), f64::from(p[1]))).collect();
-        if extents.len() == 3 {
-            let (wide, tall, deep) = (f64::from(extents[0]), f64::from(extents[1]), f64::from(extents[2]));
-            zones.push(Zone { ground: vec![spot(-wide, -deep), spot(wide, -deep), spot(wide, deep), spot(-wide, deep)], low: at[1] - tall, high: at[1] + tall });
-        } else if points.len() >= 3 {
-            let height = trigger.numbers("Height").first().map_or(0.0, |h| f64::from(*h));
-            zones.push(Zone { ground: points, low: at[1], high: at[1] + height });
+    Ok(all
+        .iter()
+        .enumerate()
+        .filter(|(_, trigger)| trigger.kind == "GameObjects" && trigger.text("Name").is_some_and(|n| n.contains(DEADLY) && !NOT_OURS.iter().any(|w| n.contains(w))))
+        .filter_map(|(i, _)| shape(&all, i))
+        .collect())
+}
+
+/// A part of a level the game gives a level of its own, as the trigger that bounds it (`Stats_...`): what its creatures
+/// and its quests' steps are worth is that level's (`Public/*/Levelmaps/AreaLevelOverrides.lsx`, which the trigger names
+/// an entry of).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bounds {
+    /// the trigger's name without its `Stats_` (`WYR_Farm`)
+    pub name: String,
+    /// the UUID of the entry of the game's table it belongs to (several triggers may share one: Wyrm's Crossing's farm,
+    /// cellars and tunnels)
+    pub of: String,
+    /// the space it takes up
+    pub zone: Zone,
+}
+
+/// A UUID as its text, from the sixteen bytes a file keeps it in (the first three groups little-endian, the rest in
+/// pairs turned round).
+fn uuid(bytes: &[u8]) -> Option<String> {
+    let b: &[u8; 16] = bytes.first_chunk()?;
+    let order = [3, 2, 1, 0, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14];
+    let hex: Vec<String> = order.iter().map(|&i| format!("{:02x}", b[i])).collect();
+    Some(format!("{}-{}-{}-{}-{}", hex[..4].concat(), hex[4..6].concat(), hex[6..8].concat(), hex[8..10].concat(), hex[10..].concat()))
+}
+
+/// The areas with a level of their own that a level's `Triggers/_merged.lsf` file bounds.
+pub fn areas(bytes: &[u8]) -> Result<Vec<Bounds>, String> {
+    let all = nodes(bytes, &["Name", "Position", "RotationQuat", "Object", "Height", "Extents", "Radius", "AreaLevelOverrideGuid"])?;
+    Ok(all
+        .iter()
+        .enumerate()
+        .filter(|(_, trigger)| trigger.kind == "GameObjects")
+        .filter_map(|(i, trigger)| {
+            let name = trigger.text("Name")?.strip_prefix(AREA)?.to_string();
+            let mut zone = shape(&all, i)?;
+            // (A flat shape's height counts both ways for an area: the Sunlit Wetlands' ground lies under its shape's place,
+            // the Risen Road's above its own; read upwards only, the wetlands held no ground at all.)
+            if trigger.numbers("Extents").len() != 3 {
+                zone.low -= trigger.numbers("Height").first().map_or(0.0, |h| f64::from(*h));
+            }
+            Some(Bounds { name, of: trigger.value("AreaLevelOverrideGuid").and_then(uuid)?, zone })
+        })
+        .collect())
+}
+
+/// An entry of the game's table of area levels (`AreaLevelOverrides.lsx`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    /// its name without its `Stats_` (`UND_KethericCity`)
+    pub name: String,
+    /// its UUID
+    pub uuid: String,
+    /// the level it gives its creatures and its quests' steps
+    pub level: i64,
+    /// the UUID of the entry it is a part of (all zeros for none)
+    pub parent: String,
+}
+
+/// The entries of an `AreaLevelOverrides.lsx` file (plain XML: one attribute a line, an entry's UUID its last).
+pub fn levels(lsx: &str) -> Vec<Entry> {
+    let value = |line: &str, id: &str| line.contains(&format!("id=\"{id}\"")).then(|| line.split("value=\"").nth(1).and_then(|v| v.split('"').next()).unwrap_or("").to_string());
+    let (mut name, mut level, mut parent) = (String::new(), 0, String::new());
+    let mut found = Vec::new();
+    for line in lsx.lines() {
+        if let Some(v) = value(line, "EntityLevel") {
+            level = v.parse().unwrap_or(0);
+        } else if let Some(v) = value(line, "Name") {
+            name = v.replace("&apos;", "'").strip_prefix(AREA).unwrap_or(&v).to_string();
+        } else if let Some(v) = value(line, "ParentUUID") {
+            parent = v;
+        } else if let Some(uuid) = value(line, "UUID") {
+            found.push(Entry { name: std::mem::take(&mut name), uuid, level, parent: std::mem::take(&mut parent) });
         }
     }
-    Ok(zones)
+    found
 }
 
 #[cfg(test)]

@@ -590,6 +590,12 @@ impl Player {
         self.kept.looked = Some(Instant::now());
         let Some((dead, living)) = company::dead_and_living(self)? else { return Ok(None) };
         let Some(team) = company::of_the_team(self)? else { return Ok(None) };
+        // (Another land than at the last look: nobody has left the company by the party's journey.)
+        if self.kept.land != self.state.level {
+            self.kept.land.clone_from(&self.state.level);
+            self.kept.team.clear();
+            self.kept.leaving = None;
+        }
         if let Some((name, loads)) = self.kept.lost.take() {
             if dead.contains(&name) || (self.kept.departed == Some(name) && !team.contains(name)) {
                 if loads < BACK_TRIES {
@@ -640,7 +646,7 @@ impl Player {
                 return Ok(Some(format!("{name} of the company is dead")));
             }
         }
-        if let Some(name) = company::of_the_team(self)?.and_then(|team| company::departed(&self.kept, &team, self.parting())) {
+        if let Some(name) = company::of_the_team(self)?.filter(|_| self.kept.land == self.state.level).and_then(|team| company::departed(&self.kept, &team, self.parting())) {
             return Ok(Some(format!("{name} is out of the company")));
         }
         if let Some(mate) = turned(self, host)? {
@@ -677,6 +683,22 @@ impl Player {
             Some(walkthrough::Done::Apart(who)) => Some(who),
             _ => None,
         }
+    }
+
+    /// Loads the save `back` before the newest, as asked from the command line.
+    pub(crate) fn load_back(&mut self, back: i64) {
+        log_info!(LOG, "asked to load a save ({back} before the newest)");
+        self.bad_saves = back;
+        self.reload = true;
+    }
+
+    /// Loads the save of this number (a quicksave's when `quick`, else an autosave's), wherever it stands in the list: the way
+    /// back to before a land closed behind the party (the first act's, as the Shadowfell is entered) is one save, a
+    /// hundred down the list.
+    pub(crate) fn load_numbered(&mut self, quick: bool, number: u64) {
+        log_info!(LOG, "asked to load {} {number}", if quick { "quicksave" } else { "autosave" });
+        self.exact_save = Some((quick, number));
+        self.reload = true;
     }
 
     /// Loads the save `back` before the newest to have `name` back.

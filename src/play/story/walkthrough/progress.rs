@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use super::{act2, Done, Goal, Objective, MAIN_LINE};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
+use crate::play::story::explore::areas::gate::{self, Gate};
 use crate::play::story::{host, NULL_GUID};
 use crate::play::Player;
 use crate::{log_debug, log_info, log_warning};
@@ -209,6 +210,32 @@ fn way_back(player: &Player, level: &str, first: &Objective) -> Option<&'static 
     MAIN_LINE.iter().find(|o| o.name == name)
 }
 
+/// Takes up again what brings the party into the areas of `lands` it has not set foot in, from where it stands (`here`):
+/// everything given up there (their exploring, and what was beyond the party when it gave it up: a boat, a cave), and from
+/// the cursed lands the journey back to the first act's.
+fn back_for(player: &mut Player, here: &str, lands: &[&'static str]) {
+    for m in MAIN_LINE.iter().filter(|m| lands.contains(&m.level) && !m.once) {
+        player.story.given_up.remove(m.name);
+    }
+    if here == "SCL_Main_A" && lands.iter().any(|land| matches!(*land, "WLD_Main_A" | "CRE_Main_A")) {
+        player.story.given_up.remove(act2::TRIP);
+        // (On to the pass only where the pass is owed an area: else straight back from the wilderness.)
+        if lands.contains(&"CRE_Main_A") {
+            player.story.given_up.remove(act2::ON_TO_THE_PASS);
+        }
+    }
+}
+
+/// Loads the save kept from before a land closed, for the areas left in it: what was given up or stood in since it was
+/// made is neither in that game.
+fn load_for(player: &mut Player, (quick, number, made): gate::Save) {
+    if made > 0 {
+        player.story.given_up.retain(|_, (_, at)| *at <= made);
+    }
+    player.story.explore.visits.rewind(made);
+    player.load_numbered(quick, number);
+}
+
 /// Whether an objective of `level` after the one at `i` of the line was given up: the party has been that far.
 fn given_up_beyond(player: &Player, level: &str, i: usize) -> bool {
     MAIN_LINE.iter().skip(i + 1).any(|o| o.level == level && player.story.given_up.contains_key(o.name))
@@ -219,6 +246,7 @@ fn given_up_beyond(player: &Player, level: &str, i: usize) -> bool {
 pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>, BridgeError> {
     let Some(host) = host(player)? else { return Ok(None) };
     let Some(level) = level(player, &host)? else { return Ok(None) };
+    crate::play::story::explore::areas::note(player, &host, &level)?;
     foresee(player, &host, &level)?;
     // (What holds the party where it is comes before all else, given up or not.)
     for o in MAIN_LINE.iter().filter(|o| o.level == level && o.held) {
@@ -232,6 +260,12 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
         // it went on, and straight back in.)
         let past = o.passage && (player.story.furthest.get(o.level).is_some_and(|&reached| reached > i) || given_up_beyond(player, o.level, i));
         if !past && !player.story.given_up.contains_key(o.name) && !done(player, &host, &level, o)? {
+            // (A side matter whose place lies in an area above the party's level waits: none is entered below its level.)
+            if let Some(target) = crate::play::story::target(&o.goal).filter(|_| o.optional) {
+                if crate::play::story::explore::areas::waits(player, &level, o.name, target)? {
+                    continue;
+                }
+            }
             // (A gate: nothing from here on is taken up before what it needs holds.)
             if let Some(need) = o.needs {
                 if !holds(player, &host, &level, need)? {
@@ -252,6 +286,28 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
                 } else {
                     player.story.hunt.short_reloads.remove(o.name);
                 }
+            }
+            // (A point of no return: not before every area behind it was set foot in.)
+            let newly = player.story.current().is_none_or(|current| current.name != o.name);
+            match gate::check(player, &level, o, newly)? {
+                Gate::Pass => {}
+                Gate::Back(lands) => {
+                    back_for(player, &level, &lands);
+                    return Ok(None);
+                }
+                Gate::Load(save) => {
+                    load_for(player, save);
+                    return Ok(None);
+                }
+                // (Held: what was given up here is taken up again meanwhile, below.)
+                Gate::Hold => break,
+            }
+            // (Never into the pool without the Spear of Night: Shadowheart turns on a party that insists, for good.)
+            if o.name == gate::CLOSES[0].0 && !held(player, act2::NIGHT_SPEAR)? {
+                if player.story.short.insert("the Spear of Night") {
+                    log_warning!(LOG, "{}: held: the Spear of Night is not with the party (it is to be found again: a trader's, the camp's chest)", o.name);
+                }
+                break;
             }
             // (The journey back to the first act's lands is made: what is left of them is not walked again on the way
             // back, the walkthrough of the pass is not played over; the party goes back by the map.)

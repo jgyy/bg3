@@ -20,6 +20,19 @@ pub(super) fn linked(player: &Player, member: &str, host: &str) -> Result<bool, 
 
 /// How often the companions near the host are looked at to be chained to its group.
 const CHAIN_EVERY: Duration = Duration::from_secs(2);
+/// How soon the story looks again where it waits on something and nothing was ordered: a wait is over within a
+/// moment of what it waits for, not at the next of the looks an order under way is given.
+const LOOK_AGAIN: Duration = Duration::from_millis(800);
+
+/// Notes that the story waits for the party and no order is under way: it looks again after [`LOOK_AGAIN`], not after
+/// the time an order is given to be carried out (`orders::reorder`). The host used to stand three seconds more after every
+/// such wait: at a door after the last of the party had come up to it, on the road after the one it waited for had
+/// caught up, some sixty times in six hours' play (the user's rule, 2026-12-14: no standing of more than a second for
+/// no reason). The waits that give the game its time (what was used to answer, a talk to begin, everybody to settle
+/// on a platform) keep the looks they had.
+pub(in crate::play::story) fn look_again(player: &mut Player) {
+    player.story.last_order = Instant::now().checked_sub(crate::play::story::orders::reorder(player).saturating_sub(LOOK_AGAIN));
+}
 /// How long the host goes back for a companion on foot before the party is gathered by the map's journey instead.
 const FETCH_BY_MAP: Duration = Duration::from_secs(40);
 
@@ -103,7 +116,8 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
         player.story.gather_since = None;
         return Ok(None);
     }
-    player.story.last_order = Some(Instant::now());
+    // (The host stands and waits: looked at again in a moment, to walk on as soon as the party is together.)
+    look_again(player);
     if let Some(stray) = player.travel.fetch.clone() {
         // (The party stays together: the host walks back to whoever did not come. Where no walk leads back to it (it
         // stayed below when a platform left), the party travels by the map to a waypoint of the region: a journey

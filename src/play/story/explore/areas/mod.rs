@@ -1,0 +1,422 @@
+//! Setting foot in every area the game gives a level of its own, and in none below its level (the user's rule,
+//! 2026-12-14; the areas are in [`table`], their bounds in the game's files: [`crate::map::areas`]).
+//!
+//! Where the party stands is looked at as it plays, and each area it stands in for the first time is kept with the
+//! party's level then (`memory.json`: `areas`). What it had been in before that was kept is told by the ground the
+//! explorer had seen there.
+
+pub(crate) mod gate;
+pub(crate) mod table;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
+
+use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::BridgeError;
+use crate::logging::Logger;
+use crate::map::tiles::tiles;
+use crate::map::Area;
+use crate::play::story::walkthrough::{progress, MAIN_LINE};
+use crate::play::story::{chart, travel, waypoint};
+use crate::play::{Player, Step};
+use crate::{log_info, log_warning};
+use table::{Listed, AREAS};
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.areas");
+
+/// How often the party's place is looked at for the areas it stands in.
+const LOOK_EVERY: Duration = Duration::from_secs(1);
+/// How often the count of the areas is told in the log.
+const TELL_EVERY: Duration = Duration::from_secs(30 * 60);
+/// The side of a tile of seen ground and the height of a storey of it, in metres (see [`crate::map::tiles`]).
+const TILE: (f64, f64) = (20.0, 6.0);
+/// How far short of a spot the map's way may end for the spot to be walked to.
+const SHORT: f64 = 10.0;
+/// How long a walk into an area may get no nearer before its spot is left for another.
+const PATIENCE: Duration = Duration::from_secs(90);
+/// How long an area no walk led into is let be before it is tried again (ways open: a level gained, a door, a lever).
+const ASIDE: Duration = Duration::from_secs(40 * 60);
+/// How many of an area's spots are asked of the map's way, the nearest first, before the area is let be.
+const SPOTS: usize = 4;
+/// How near a spot tried in vain another is taken for the same.
+const SAME_SPOT: f64 = 12.0;
+/// How long after a journey by the map for an area another is not begun for it.
+const BROUGHT: Duration = Duration::from_secs(10 * 60);
+
+/// What is kept of the areas.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Visits {
+    /// the areas (by their triggers' names) the party has stood in, each with the party's level when it first did (0: told
+    /// by the ground it had seen before visits were kept) and when that was (seconds of the calendar)
+    pub(crate) stood: BTreeMap<String, (i64, u64)>,
+    /// the save kept from before each step that closes lands for good (by the step's name: see [`gate`])
+    pub(crate) before: BTreeMap<String, gate::Save>,
+    /// how many times that save was loaded for areas left behind the step
+    pub(crate) reloads: BTreeMap<String, u32>,
+    /// the areas (by their names in the game's table) no gate asks for any more (set by hand, where one is beyond having)
+    pub(crate) let_go: BTreeSet<String>,
+    /// the party's level at the last look (0 before the first)
+    pub(crate) strength: i64,
+    /// when a gate last told what it holds for
+    told_gate: Option<Instant>,
+    /// what a gate last sent the party back for (as told), how many times in a row, and when
+    backs: Option<(String, u32, Instant)>,
+    /// the side matters asked about of late, each with when and whether it waits for its area's level (see [`waits`])
+    waiting: BTreeMap<&'static str, (Instant, bool)>,
+    /// who of the gates' followers is of the camp (see [`gate`])
+    had: BTreeSet<&'static str>,
+    /// when the others were last looked for, and which were not had then (their places in the gates' list)
+    followers: Option<(Instant, Vec<usize>)>,
+    /// when the party's place was last looked at
+    looked: Option<Instant>,
+    /// when the count was last told
+    told: Option<Instant>,
+    /// the area walked into now: its name, the spot of its ground walked to, the least of the way left so far and when
+    /// that was
+    going: Option<(String, Pos, f64, Instant)>,
+    /// the spots tried in vain
+    tried: Vec<Pos>,
+    /// the areas no walk led into of late, and when they were let be
+    aside: BTreeMap<String, Instant>,
+    /// the ground of the land under way: the land, and a spot of each of its tiles
+    ground: Option<(String, Vec<Pos>)>,
+    /// the area the party last journeyed by the map for, and when
+    brought: Option<(String, Instant)>,
+}
+
+impl Visits {
+    /// A game saved at `saved` (seconds of the calendar, 0 where not known) was loaded: the areas first stood in since are
+    /// not stood in in that game.
+    pub(crate) fn rewind(&mut self, saved: u64) {
+        if saved > 0 {
+            self.stood.retain(|_, (_, at)| *at <= saved);
+        }
+    }
+
+    /// Leaves the spot walked to now, when one is (it held the party where it stood); whether one was.
+    pub(crate) fn skip_current(&mut self) -> bool {
+        match self.going.take() {
+            Some((_, spot, ..)) => {
+                self.tried.push(spot);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+/// Areas walked into only once an objective of the walkthrough is done, or given up (by the start of their names): the
+/// Underdark's after the Selûnite outpost's moonstone, whose statues' beams drive off whoever arrives by its waypoint.
+const AFTER: [(&str, &str); 1] = [("UND_", "break the moonstone of the Selûnite outpost")];
+
+/// The starts of the names of the areas not to be walked into yet: those whose objective of [`AFTER`] is neither done nor
+/// given up.
+fn not_yet(player: &mut Player, host: &str, land: &str) -> Result<Vec<&'static str>, BridgeError> {
+    let mut waiting = Vec::new();
+    for (start, name) in AFTER {
+        let Some(o) = MAIN_LINE.iter().find(|o| o.name == name && o.level == land) else { continue };
+        if !player.story.given_up().contains_key(name) && !progress::done(player, host, land, o)? {
+            waiting.push(start);
+        }
+    }
+    Ok(waiting)
+}
+
+/// Whether an area is a campsite: stood in by going to camp from the right place, not by a walk.
+fn camp(area: &Area) -> bool {
+    area.name.starts_with("CAMP") || area.name.starts_with("CMP_") || area.name.ends_with("_Camp")
+}
+
+/// The areas of `land` to walk into now: those not stood in yet that a party of `strength` is of the level of, the
+/// campsites and those let be of late aside.
+fn open<'a>(all: &'a [Area], visits: &Visits, land: &str, strength: i64, waiting: &[&str]) -> Vec<&'a Area> {
+    all.iter()
+        .filter(|a| a.land == land && !camp(a) && a.level <= strength && !visits.stood.contains_key(&a.name) && !visits.aside.get(&a.name).is_some_and(|t| t.elapsed() < ASIDE))
+        .filter(|a| !waiting.iter().any(|start| a.name.starts_with(start)))
+        .collect()
+}
+
+/// Sends `who` (the host) into the nearest area of its land it has not set foot in, where the party is of the area's level:
+/// by the map's way to a spot of the area's ground, from a waypoint where no walk leads there from here. The step, or None
+/// when no such area is left that a way leads into (each is let be for a while, and told in the log).
+pub(crate) fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>, BridgeError> {
+    let (Some(from), Some(land)) = (player.bridge.position(who)?, player.state.level.clone()) else { return Ok(None) };
+    let all = player.travel.chart.maps.areas();
+    let strength = player.bridge.level(who)?.unwrap_or(1);
+    let waiting = not_yet(player, who, &land)?;
+    if open(&all, &player.story.explore.visits, &land, strength, &waiting).is_empty() {
+        player.story.explore.visits.going = None;
+        return Ok(None);
+    }
+    // The walk under way: on with it while it gets nearer.
+    if let Some((area, spot, best, since)) = player.story.explore.visits.going.clone() {
+        let towards = format!("area {area}");
+        if player.story.explore.visits.stood.contains_key(&area) {
+            player.story.explore.visits.going = None;
+        } else {
+            let left = player.travel.chart.left(&towards, from);
+            if let Some(left) = left.filter(|left| *left < best - 2.0) {
+                player.story.explore.visits.going = Some((area.clone(), spot, left, Instant::now()));
+            } else if since.elapsed() > PATIENCE {
+                log_info!(LOG, "{name}: no nearer {area} by the spot at [{:.0}, {:.0}, {:.0}]: another", spot[0], spot[1], spot[2]);
+                player.story.explore.visits.skip_current();
+                return Ok(Some(Step::Acted(format!("{name}: looking for another way into {area}"))));
+            }
+            player.travel.heading(&towards, name);
+            let hopped = chart::hop(player, who, from, spot, &towards, name)?;
+            if hopped == Some(false) && !player.travel.chart.finding_afresh() || player.travel.chart.short().is_some_and(|short| short > SHORT) {
+                log_info!(LOG, "{name}: the map's way into {area} by [{:.0}, {:.0}, {:.0}] ends short: another", spot[0], spot[1], spot[2]);
+                player.story.explore.visits.skip_current();
+            }
+            return Ok(Some(Step::Acted(format!("{name}: walking into {area}"))));
+        }
+    }
+    // The ground of each area still to walk into, and the walk to each spot of it.
+    if player.story.explore.visits.ground.as_ref().is_none_or(|(of, _)| *of != land) {
+        let Some(map) = player.travel.chart.maps.of(&land) else { return Ok(None) };
+        player.story.explore.visits.ground = Some((land.clone(), tiles(&map.grid).iter().map(|t| t.spot).collect()));
+        player.story.explore.visits.tried.clear();
+    }
+    let wanted = open(&all, &player.story.explore.visits, &land, strength, &waiting);
+    // (Each area's tiles of ground, and of them those not tried in vain.)
+    let (spots, tiles_of) = {
+        let visits = &player.story.explore.visits;
+        let fresh = |spot: &Pos| !visits.tried.iter().any(|t| flat_distance(*t, *spot) < SAME_SPOT && (t[1] - spot[1]).abs() < TILE.1);
+        let ground = visits.ground.as_ref().map(|(_, spots)| spots.as_slice()).unwrap_or_default();
+        let of_each: Vec<Vec<Pos>> = wanted.iter().map(|area| ground.iter().filter(|spot| area.holds(**spot)).copied().collect()).collect();
+        let spots: Vec<(usize, Pos)> = of_each.iter().enumerate().flat_map(|(i, found)| found.iter().filter(|spot| fresh(spot)).map(move |spot| (i, *spot))).collect();
+        (spots, of_each.iter().map(Vec::len).collect::<Vec<usize>>())
+    };
+    let places: Vec<Pos> = spots.iter().map(|(_, spot)| *spot).collect();
+    let Some(walks) = chart::walks_to(player, who, from, &places)? else { return Ok(Some(Step::Waited(format!("{name}: standing off the map")))) };
+    let mut nearest: Vec<(f64, usize, Pos)> = spots.iter().zip(&walks).filter_map(|((i, spot), walk)| walk.map(|walk| (walk, *i, *spot))).collect();
+    nearest.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (walk, i, spot) in nearest.into_iter().take(SPOTS) {
+        let area = wanted[i].name.clone();
+        if chart::short_of(player, who, from, spot)?.is_some_and(|short| short > SHORT) {
+            player.story.explore.visits.tried.push(spot);
+            continue;
+        }
+        log_info!(LOG, "{name}: on into {} (an area of level {}; {walk:.0} m walk to its ground at [{:.0}, {:.0}, {:.0}])", called(wanted[i]), wanted[i].level, spot[0], spot[1], spot[2]);
+        player.story.explore.visits.going = Some((area.clone(), spot, f64::MAX, Instant::now()));
+        return Ok(Some(Step::Acted(format!("{name}: on into {area}"))));
+    }
+    // No walk from here: by the map to the waypoint nearest one of them, once in a while for each.
+    let by_map = waypoint::nearest_to_each(player, who, &places)?;
+    let mut journeys: Vec<(f64, usize, String)> = spots.iter().zip(by_map).filter_map(|((i, _), found)| found.map(|(place, walk)| (walk, *i, place))).collect();
+    journeys.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (walk, i, place) in journeys {
+        let area = wanted[i].name.clone();
+        if player.story.explore.visits.brought.as_ref().is_some_and(|(of, at)| *of == area && at.elapsed() < BROUGHT) {
+            continue;
+        }
+        if travel::together(player, who) && waypoint::travel(player, &place) {
+            log_info!(LOG, "{name}: by the map to {place}, {walk:.0} m from the ground of {}", called(wanted[i]));
+            player.story.explore.visits.brought = Some((area, Instant::now()));
+            player.story.waypoints.forget_walks();
+            return Ok(Some(Step::Acted(format!("{name}: fast travel on to {place}"))));
+        }
+    }
+    // Nothing leads into what is left: let be for a while, and told (each is a way to be found: a key, a lever, a boat).
+    for (area, of_it) in wanted.iter().zip(&tiles_of) {
+        log_warning!(
+            LOG,
+            "{name}: no way into {} (an area of level {}): {of_it} tiles of its ground on the map, none a walk or a waypoint leads to from [{:.0}, {:.0}, {:.0}]",
+            called(area),
+            area.level,
+            from[0],
+            from[1],
+            from[2]
+        );
+    }
+    let let_be: Vec<String> = wanted.iter().map(|a| a.name.clone()).collect();
+    player.story.explore.visits.aside.extend(let_be.into_iter().map(|name| (name, Instant::now())));
+    player.story.explore.visits.going = None;
+    Ok(None)
+}
+
+/// The entry of the game's table an area belongs to.
+fn listed(area: &Area) -> Option<&'static Listed> {
+    AREAS.iter().find(|l| l.name == area.listed)
+}
+
+/// What an area is called in the log: its name, and the places the map shows in it.
+fn called(area: &Area) -> String {
+    match listed(area).map(|l| l.places).filter(|p| !p.is_empty()) {
+        Some(places) => format!("{} ({})", area.name, places.join(", ")),
+        None => area.name.clone(),
+    }
+}
+
+/// The middle of a tile of seen ground.
+fn middle(key: [i32; 3]) -> Pos {
+    [(f64::from(key[0]) + 0.5) * TILE.0, (f64::from(key[2]) + 0.5) * TILE.1, (f64::from(key[1]) + 0.5) * TILE.0]
+}
+
+/// The areas of `all` that hold ground the party had seen (`seen`: its tiles, by land) and are not among `stood`.
+fn seen_before<'a>(all: &'a [Area], seen: &BTreeMap<String, BTreeSet<[i32; 3]>>, stood: &BTreeMap<String, (i64, u64)>) -> Vec<&'a Area> {
+    all.iter().filter(|a| !stood.contains_key(&a.name) && seen.get(&a.land).is_some_and(|tiles| tiles.iter().any(|key| a.holds(middle(*key))))).collect()
+}
+
+/// The entries of the game's table lying in `lands` that the party has set foot in no area of (those the game's files
+/// bound no area for are none it can stand in, and are left out).
+pub(crate) fn missing(all: &[Area], stood: &BTreeMap<String, (i64, u64)>, lands: &[&str]) -> Vec<&'static Listed> {
+    AREAS
+        .iter()
+        .filter(|l| lands.contains(&l.land))
+        .filter(|l| {
+            let mut bounded = all.iter().filter(|a| a.listed == l.name).peekable();
+            bounded.peek().is_some() && !bounded.any(|a| stood.contains_key(&a.name))
+        })
+        .collect()
+}
+
+/// Whether `at` in `land` lies in an area above the party's level (as of the last look): no ground to explore, hunt, loot or
+/// trade on yet (the user's rule: no area is entered below its level; the story's own steps have their gates, `STAGES`).
+pub(crate) fn beyond(player: &Player, land: &str, at: Pos) -> bool {
+    let strength = player.story.explore.visits.strength;
+    strength > 0 && player.travel.chart.maps.areas_read().is_some_and(|all| all.iter().any(|a| a.land == land && a.level > strength && a.holds(at)))
+}
+
+/// How long a side matter found to wait for its area's level, or not to, is taken to stay so.
+const WAITS_HOLDS: Duration = Duration::from_secs(20);
+
+/// Whether the side matter `name`, which goes to `target`, waits for the party to be of the level of the area its target
+/// lies in (in `land`): asked of the game now and then.
+pub(crate) fn waits(player: &mut Player, land: &str, name: &'static str, target: &str) -> Result<bool, BridgeError> {
+    if let Some((_, waits)) = player.story.explore.visits.waiting.get(name).filter(|(asked, _)| asked.elapsed() < WAITS_HOLDS) {
+        return Ok(*waits);
+    }
+    let waits = player.bridge.position(target)?.is_some_and(|at| beyond(player, land, at));
+    player.story.explore.visits.waiting.insert(name, (Instant::now(), waits));
+    Ok(waits)
+}
+
+/// Looks at where the party stands (`host`, in `land`), now and then, and keeps the areas it stands in for the first time.
+pub(crate) fn note(player: &mut Player, host: &str, land: &str) -> Result<(), BridgeError> {
+    if player.story.explore.visits.looked.is_some_and(|t| t.elapsed() < LOOK_EVERY) {
+        return Ok(());
+    }
+    player.story.explore.visits.looked = Some(Instant::now());
+    let all = player.travel.chart.maps.areas();
+    if all.is_empty() {
+        return Ok(());
+    }
+    if player.story.explore.visits.stood.is_empty() {
+        // (The first look ever: what the party had seen of each land tells where it has been.)
+        let before: Vec<String> = seen_before(&all, &player.story.explore.seen, &player.story.explore.visits.stood).iter().map(|a| a.name.clone()).collect();
+        log_info!(LOG, "the ground seen so far lies in {} areas: taken as set foot in ({})", before.len(), before.join(", "));
+        player.story.explore.visits.stood.extend(before.into_iter().map(|name| (name, (0, 0))));
+    }
+    let Some(at) = player.bridge.position(host)? else { return Ok(()) };
+    let level = player.bridge.level(host)?.unwrap_or(0);
+    player.story.explore.visits.strength = level;
+    for area in all.iter().filter(|a| a.land == land && a.holds(at)) {
+        if !player.story.explore.visits.stood.contains_key(&area.name) {
+            log_info!(LOG, "the party sets foot in {}: an area of level {}, the party of level {level}", called(area), area.level);
+            player.story.explore.visits.stood.insert(area.name.clone(), (level, gate::now()));
+        }
+    }
+    if player.story.explore.visits.told.is_none_or(|t| t.elapsed() > TELL_EVERY) {
+        player.story.explore.visits.told = Some(Instant::now());
+        let lands: Vec<&str> = AREAS.iter().map(|l| l.land).collect();
+        let left = missing(&all, &player.story.explore.visits.stood, &lands);
+        let names: Vec<String> = left.iter().map(|l| format!("{} (level {}, {})", l.name, l.level, l.land)).collect();
+        log_info!(LOG, "areas: {} of the game's {} set foot in; not yet: {}", AREAS.len() - left.len(), AREAS.len(), if names.is_empty() { "none".to_string() } else { names.join(", ") });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::map::zones::Zone;
+
+    /// An area for a test: a square of `half` metres about (`x`, `z`), twenty metres high from the ground up.
+    fn area(land: &str, name: &str, listed: &str, level: i64, (x, z, half): (f64, f64, f64)) -> Area {
+        let ground = vec![[x - half, z - half], [x + half, z - half], [x + half, z + half], [x - half, z + half]];
+        Area { land: land.into(), name: name.into(), listed: listed.into(), level, zone: Zone { ground, low: 0.0, high: 20.0 } }
+    }
+
+    #[test]
+    fn the_table_is_the_game_s_ninety_nine_areas() {
+        let mut names: Vec<&str> = AREAS.iter().map(|l| l.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), 99, "each once");
+        let mut uuids: Vec<&str> = AREAS.iter().map(|l| l.uuid).collect();
+        uuids.sort_unstable();
+        uuids.dedup();
+        assert_eq!(uuids.len(), 99);
+        for l in &AREAS {
+            assert!((1..=12).contains(&l.level) && l.uuid.len() == 36, "{}", l.name);
+            assert!(l.parent.is_empty() || AREAS.iter().any(|p| p.name == l.parent), "{}: a part of an area listed", l.name);
+        }
+        // (The user's table: the crash site of level 1, the Underdark of 4, Grymforge of 5, the Lower City of 10, the brain of 12.)
+        let level = |name: &str| AREAS.iter().find(|l| l.name == name).map(|l| l.level);
+        assert_eq!((level("CRA_CrashSite"), level("UND_Underdark"), level("UND_KethericCity"), level("CTY_LowerCity"), level("END_BrainBattle")), (Some(1), Some(4), Some(5), Some(10), Some(12)));
+    }
+
+    #[test]
+    fn the_table_is_what_the_game_s_files_hold() {
+        // (Only where the game is installed: its own table, and the triggers that bound the areas.)
+        let dir = crate::host::launch::default_game_dir();
+        let found = crate::map::areas(&dir);
+        if found.is_empty() {
+            return;
+        }
+        for area in &found {
+            let entry = listed(area).unwrap_or_else(|| panic!("{}: its entry {} is in the table", area.name, area.listed));
+            assert_eq!(entry.level, area.level, "{}", area.name);
+        }
+        let unbounded: Vec<&str> = AREAS.iter().filter(|l| !found.iter().any(|a| a.listed == l.name)).map(|l| l.name).collect();
+        println!("{} areas bounded in the game's files; entries with none: {unbounded:?}", found.len());
+        for l in AREAS.iter().filter(|l| !unbounded.contains(&l.name)) {
+            assert!(found.iter().any(|a| a.listed == l.name && a.land == l.land), "{}: bounded in {}", l.name, l.land);
+        }
+    }
+
+    #[test]
+    fn an_area_is_missing_until_the_party_stood_in_one_of_its_parts() {
+        let all = [
+            area("BGO_Main_A", "WYR_WyrmsCrossing", "WYR_WyrmsCrossing", 9, (0.0, 0.0, 100.0)),
+            area("BGO_Main_A", "WYR_Farm", "WYR_WyrmsCrossing", 9, (500.0, 0.0, 50.0)),
+            area("CTY_Main_A", "CTY_Sewers", "CTY_Sewers", 11, (0.0, 800.0, 100.0)),
+        ];
+        let mut stood = BTreeMap::new();
+        let names = |stood: &BTreeMap<String, (i64, u64)>, lands: &[&str]| missing(&all, stood, lands).iter().map(|l| l.name).collect::<Vec<_>>();
+        assert_eq!(names(&stood, &["BGO_Main_A", "CTY_Main_A"]), ["WYR_WyrmsCrossing", "CTY_Sewers"], "what the files bound, and no more");
+        stood.insert("WYR_Farm".to_string(), (9, 0));
+        assert_eq!(names(&stood, &["BGO_Main_A", "CTY_Main_A"]), ["CTY_Sewers"], "the farm is of Wyrm's Crossing");
+        assert_eq!(names(&stood, &["BGO_Main_A"]), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn the_ground_seen_tells_where_the_party_has_been() {
+        let all = [area("WLD_Main_A", "FOR_Forest", "FOR_Forest", 3, (10.0, 10.0, 30.0)), area("WLD_Main_A", "UND_Underdark", "UND_Underdark", 4, (500.0, 500.0, 30.0))];
+        // (A tile's key: twenty metres east and north, six up.)
+        let seen: BTreeMap<String, BTreeSet<[i32; 3]>> = [("WLD_Main_A".to_string(), [[0, 0, 1], [99554, 99622, 0]].into())].into();
+        let before: Vec<&str> = seen_before(&all, &seen, &BTreeMap::new()).iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(before, ["FOR_Forest"]);
+        assert_eq!(middle([0, 0, 1]), [10.0, 9.0, 10.0]);
+    }
+
+    #[test]
+    fn a_save_loaded_takes_back_the_areas_stood_in_since() {
+        let mut visits = Visits::default();
+        visits.stood.insert("FOR_Forest".to_string(), (3, 100));
+        visits.stood.insert("UND_Underdark".to_string(), (7, 300));
+        visits.rewind(0);
+        assert_eq!(visits.stood.len(), 2, "a save of no known time takes nothing back");
+        visits.rewind(200);
+        assert_eq!(visits.stood.keys().collect::<Vec<_>>(), ["FOR_Forest"]);
+    }
+
+    #[test]
+    fn the_campsites_are_no_walk() {
+        let is = |name: &str| camp(&area("WLD_Main_A", name, name, 1, (0.0, 0.0, 10.0)));
+        assert!(is("CAMP") && is("CAMP_Underdark") && is("SHA_Camp") && is("CMP_CTY_Elfsong") && is("CMP_Slums"));
+        assert!(!is("GOB_GoblinCamp") && !is("FOR_Forest"));
+    }
+}

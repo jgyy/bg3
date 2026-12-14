@@ -33,6 +33,7 @@ mod flood;
 mod group;
 pub(in crate::play::story) use group::gather;
 use group::linked;
+pub(in crate::play::story) use group::look_again;
 pub use group::{keep_chained, part};
 mod ladder;
 mod leaps;

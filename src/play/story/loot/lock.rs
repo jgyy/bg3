@@ -45,10 +45,10 @@ const WITNESS_ASKS: usize = 5;
 const BEAST: &str = "BEAST_890b5a2a-e773-48df-b191-c887d87bec16";
 /// How many times a lock is tried before it is left (a roll may fail).
 const TRIES: u32 = 6;
-/// How long between two tries, in the game's time.
-const BETWEEN: Duration = Duration::from_secs(2);
+/// How long between two tries, in the game's time (the roll's window is gone by then).
+const BETWEEN: Duration = Duration::from_secs(1);
 /// The least of that in the bot's own time.
-const LEAST_BETWEEN: Duration = Duration::from_millis(700);
+const LEAST_BETWEEN: Duration = Duration::from_millis(250);
 /// How long a roll asked for is waited on before it counts as lost.
 const ANSWER: Duration = Duration::from_secs(20);
 
