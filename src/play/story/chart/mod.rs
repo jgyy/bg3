@@ -535,7 +535,7 @@ fn kept_off(player: &Player, grid: &Grid) -> Vec<Pos> {
             off.push(floor_under(grid, *at));
         }
     }
-    off.extend(chart.fixtures.traps.iter().copied().chain(player.story.loot.traps.spots()));
+    off.extend(measure::trap_spots(player));
     off.extend(player.travel.walls.iter().flat_map(|stretch| barrier::along(*stretch)));
     off.extend(player.story.turned.iter().filter(|(_, at)| at.elapsed() < measure::TURNED_AGE).flat_map(|(spot, _)| measure::around(*spot)));
     // (Not for an objective of the story's line that goes to one place: its way leads through the harm, if there is no other.)
@@ -589,7 +589,8 @@ pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, Bri
     }
     let off = in_the_dark(player, &map.grid, from, to, who, "a walk past watchers")?;
     let reach = leap(player, who)?;
-    let Some(mut found) = way_to(player, who, &map, from, to, &off, &[], reach)? else { return Ok(None) };
+    let Some(found) = way_to(player, who, &map, from, to, &off, &[], reach)? else { return Ok(None) };
+    let mut found = measure::past_traps(player, who, &map, (from, to), who, found, &[], reach)?;
     // (Where no way in the dark leads there, the light is crossed: a short step at a time, while no watcher looks. One
     // led stood for good in the dark, a locked door's key in its pack and the door across a lit floor.)
     let watchers = player.travel.chart.watchers.clone();
@@ -742,7 +743,9 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
             _ => way_to(player, who, &map, from, to, &kept_off(player, &map.grid), &danger, reach)?,
         };
         let Some(found) = found else { return Ok(None) };
+        let found = measure::past_traps(player, who, &map, (from, to), name, found, &danger, reach)?;
         if measure::too_far_short(name, target, found.short) {
+            measure::note_kept_off(player, name, from);
             player.travel.chart.searched_in_vain(target);
             return Ok(Some(false));
         }

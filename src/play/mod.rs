@@ -197,6 +197,8 @@ pub struct Player {
     saved_ledger: combat::budget::Ledger,
     /// the same of the saves before it, the newest last (an older save loaded takes the party back to its own)
     saved_history: Vec<combat::budget::Ledger>,
+    /// when the game was last saved by the bot, and the saves before it (seconds of the calendar, 0 where not known)
+    saved_epochs: (u64, Vec<u64>),
     /// the quicksave and autosave numbers below which saves are of a timeline gone back from
     save_floor: (u64, u64),
     /// the quicksaves never loaded, first to last (see `menus::Context::skip`)
@@ -281,6 +283,7 @@ impl Player {
             quickload: None,
             saved_ledger: combat::budget::Ledger::default(),
             saved_history: Vec::new(),
+            saved_epochs: (0, Vec::new()),
             save_floor: (0, 0),
             skipped_saves: (0, 0),
             saved_before: None,
@@ -434,6 +437,9 @@ impl Player {
         chores::keep_a_save(&mut self.chores);
         self.saved_history.push(self.saved_ledger.clone());
         self.saved_history.drain(..self.saved_history.len().saturating_sub(SAVES_KEPT));
+        self.saved_epochs.1.push(self.saved_epochs.0);
+        self.saved_epochs.1.drain(..self.saved_epochs.1.len().saturating_sub(SAVES_KEPT));
+        self.saved_epochs.0 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         self.saved_before = Some((Instant::now(), std::mem::replace(&mut self.saved_ledger, self.combat.ledger.clone())));
         self.bridge.input(&json!([{ "key": "f5" }]))?;
         Ok(())
@@ -648,6 +654,7 @@ impl Player {
             self.combat = combat::Combat::default();
             self.saved_ledger = combat::budget::Ledger::default();
             self.saved_history.clear();
+            self.saved_epochs = (0, Vec::new());
             self.save_floor = (0, 0);
             self.falls = 0;
             self.bad_saves = 0;
@@ -770,6 +777,11 @@ impl Player {
                 self.combat.ledger = held;
             }
             self.story.loaded();
+            // (What was used once since that save was made is not used in it: its marks are taken back, the use made again.)
+            if load {
+                let saved = if self.bad_saves > 0 { self.saved_epochs.1.iter().rev().nth(usize::try_from(self.bad_saves).unwrap_or(1) - 1).copied().unwrap_or(0) } else { self.saved_epochs.0 };
+                self.story.rewind_once_used(saved);
+            }
             // (What the loaded save holds is looked at afresh: nobody left it since the last look.)
             if load {
                 self.kept.team.clear();

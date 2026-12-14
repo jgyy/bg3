@@ -14,6 +14,9 @@ use super::LOG;
 
 /// A walked way that ends this far short of its target (or none) is diagnosed.
 const DIAG_SHORT: f64 = 30.0;
+/// A walked way that ends this far short of its target (and not as far as [`DIAG_SHORT`]) is only told of in the log: which
+/// constraint cuts it shows there, and the way itself is kept.
+const DIAG_NOTE: f64 = 8.0;
 /// How often a diagnosis (or a note on a way taken anyway) is logged at most.
 const DIAG_EVERY: Duration = Duration::from_secs(20);
 /// How near a spot the unconstrained way passes for the spot to be told as one that cuts the way, in metres.
@@ -29,6 +32,11 @@ fn near(a: Pos, b: Pos, reach: f64) -> bool {
 /// other way on exists it is the only one); otherwise the way is diagnosed in the log and `walked` is kept.
 pub(super) fn retry(grid: &Grid, from: Pos, to: Pos, usable: &[Link], avoid: Avoid, reach: f64, walked: Option<Route>) -> Option<Route> {
     if walked.as_ref().is_some_and(|way| way.short <= DIAG_SHORT) {
+        // (A way that ends well short, though not far, is diagnosed in the log, and kept: a corridor cut off by a lock 13 m
+        // from a trial's door stood the party for a quarter of an hour with nothing in the log to say what shut it.)
+        if let Some(way) = walked.as_ref().filter(|way| way.short > DIAG_NOTE) {
+            diagnose(grid, from, to, usable, avoid, reach, Some(way.short));
+        }
         return walked;
     }
     if let Some(limit) = avoid.drop_leap {

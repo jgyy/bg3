@@ -530,6 +530,9 @@ pub fn feed_the_hungry(player: &mut Player, host: &str) -> Result<Option<Step>, 
     Ok(Some(Step::Acted("spoke to Gale about his hunger".into())))
 }
 
+/// How far from the host a member of the party may be, in metres, before the party counts as split (no save is made while it is).
+const SPLIT_FAR: f64 = 200.0;
+
 impl Player {
     /// The party's company never fights itself: when the game has turned one of it against the others (a quarrel a
     /// failed roll brought to blows), nothing of that is fought out; the last save is loaded, and an older one when
@@ -642,6 +645,16 @@ impl Player {
         }
         if let Some(mate) = turned(self, host)? {
             return Ok(Some(format!("{mate} is turned against the party")));
+        }
+        // (A party scattered (the pool took three of the four, the fourth stayed at the shaft's foot, the others in camp) is no place to
+        // come back to: the save made then was the one loaded into again and again, the host alone and the rest elsewhere.)
+        for member in self.story.companions() {
+            if !crate::bridge::osi::same(&member, host)
+                && self.bridge.in_party(&member)?
+                && (self.bridge.distance(&member, host)?.is_some_and(|d| d > SPLIT_FAR) || self.state.in_camp(&member) != self.state.in_camp(host))
+            {
+                return Ok(Some(format!("{member} is far from the host: the party is split")));
+            }
         }
         Ok((self.state.hurts() > 0).then(|| format!("the party is hurt by its own ({})", self.state.hurts())))
     }

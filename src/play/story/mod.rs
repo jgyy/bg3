@@ -350,6 +350,22 @@ impl Story {
         }
     }
 
+    /// A game saved at `saved` (seconds of the calendar, 0 where not known) was loaded: an objective done by being used once
+    /// since then ([`Goal::UseOnce`]: done with whatever came of it) is not done in that game, and is taken up again. (A walls'
+    /// button pressed before the load was never pressed again in the replay, and the trial could not be solved from it.)
+    pub fn rewind_once_used(&mut self, saved: u64) {
+        let undone: Vec<&'static str> = self
+            .given_up
+            .iter()
+            .filter(|(name, (_, at))| saved > 0 && *at > saved && MAIN_LINE.iter().any(|o| o.name == **name && !o.once && matches!(o.goal, Goal::UseOnce(_))))
+            .map(|(name, _)| *name)
+            .collect();
+        for name in undone {
+            log_info!(LOG, "{name}: used since the save loaded was made: to be used again");
+            self.given_up.remove(name);
+        }
+    }
+
     /// The objectives given up, each with when (seconds of the calendar), to be kept across runs.
     pub fn given_up(&self) -> BTreeMap<String, u64> {
         self.given_up.iter().map(|(name, (_, at))| (name.to_string(), *at)).collect()
@@ -363,7 +379,9 @@ impl Story {
             let age = Duration::from_secs(now.saturating_sub(*at));
             let Some(o) = MAIN_LINE.iter().find(|o| o.name == name) else { continue };
             // (A journey made, a one-time objective, stays done for good: a bot started again must not set out on it afresh.)
-            if age < if o.optional { GIVEN_UP_KEPT.1 } else { GIVEN_UP_KEPT.0 } || o.once {
+            // (An exploring or a hunt given up is one done with, not one that failed: it is not taken up again for the hours gone by,
+            // which sent the bot back over lands it had seen.)
+            if age < if o.optional { GIVEN_UP_KEPT.1 } else { GIVEN_UP_KEPT.0 } || o.once || matches!(o.goal, Goal::Explore | Goal::Hunt) {
                 self.given_up.insert(o.name, (Instant::now().checked_sub(age).unwrap_or_else(Instant::now), *at));
             }
         }
@@ -944,6 +962,22 @@ pub(super) fn downed_near(player: &mut Player, host: &str) -> Result<bool, Bridg
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_button_pressed_after_the_save_loaded_is_pressed_again() {
+        let mut s = Story::default();
+        s.give_up("swap the moving walls of the Soft-Step trial");
+        s.give_up("take the key of the Soft-Step trial");
+        let at = s.given_up()["swap the moving walls of the Soft-Step trial"];
+        s.rewind_once_used(0);
+        assert_eq!(s.given_up().len(), 2, "no save time known: nothing is taken back");
+        s.rewind_once_used(at + 100);
+        assert_eq!(s.given_up().len(), 2, "a save made after the use: it holds the use");
+        s.rewind_once_used(at - 100);
+        let kept = s.given_up();
+        assert!(!kept.contains_key("swap the moving walls of the Soft-Step trial"), "the button is pressed again");
+        assert!(kept.contains_key("take the key of the Soft-Step trial"), "a give-up that is no use is kept: it keeps a trap loop from going on");
+    }
 
     #[test]
     fn the_current_objective_s_wishes_apply_to_dialogs() {

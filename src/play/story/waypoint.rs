@@ -397,6 +397,12 @@ fn already_there(player: &mut Player, place: &str) -> bool {
     here.is_some_and(|here| flat_distance(here, set_down) < ALREADY_THERE)
 }
 
+/// Whether the host is in camp: no journey by the map is begun from there (the host alone went, the party left in camp, which
+/// a reload in the Shadowfell's pit came to: three of the four sat in camp while the host wandered the inn).
+fn in_camp(player: &Player) -> bool {
+    player.story.host.as_deref().is_some_and(|host| player.state.in_camp(host))
+}
+
 /// Whether the game barred fast travel about where the host stands (the map said so lately): none is tried while the party
 /// stays about here (the githyanki crèche allows none, and a try every few seconds crowded out every other way out).
 fn barred_here(player: &mut Player) -> bool {
@@ -443,7 +449,7 @@ pub(super) fn walk_clear(player: &mut Player, host: &str, name: &str) -> Result<
 
 /// Begins a tour (see [`start_few`]).
 fn begin(player: &mut Player, target: &str, most: usize) -> bool {
-    if tour_over(player, target) {
+    if tour_over(player, target) || in_camp(player) {
         return false;
     }
     if barred_here(player) {
@@ -534,7 +540,7 @@ fn read_the_map(player: &mut Player, screen: &Screen) -> Result<usize, BridgeErr
 /// Starts a fast travel to the waypoint named `place` on the map (in whatever region: a journey the walkthrough asks
 /// for); whether one is started (not while one is under way, nor right after the game refused one).
 pub fn travel(player: &mut Player, place: &str) -> bool {
-    if kept_from(player, place) || player.story.waypoints.missing(place) || barred_here(player) || already_there(player, place) {
+    if in_camp(player) || kept_from(player, place) || player.story.waypoints.missing(place) || barred_here(player) || already_there(player, place) {
         return false;
     }
     let w = &mut player.story.waypoints;

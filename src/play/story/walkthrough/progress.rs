@@ -71,7 +71,7 @@ fn asks(player: &Player, host: &str, done: &Done, out: &mut Vec<(&'static str, V
         Done::On(flag, obj) => out.push(("GetFlag", vec![json!(flag), json!(obj), Value::Null])),
         Done::Status(status, who) => out.push(("HasActiveStatus", vec![json!(who), json!(status), Value::Null])),
         Done::Below(_) | Done::Above(_) => out.push(("GetPosition", vec![json!(host), Value::Null, Value::Null, Value::Null])),
-        Done::LeftLevel(_) | Done::GivenUp(_) | Done::Held(_) | Done::Lacks(_) => {}
+        Done::LeftLevel(_) | Done::GivenUp(_) | Done::Held(_) | Done::Lacks(_) | Done::AllNear(..) => {}
     }
 }
 
@@ -137,6 +137,16 @@ fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bo
         Done::InParty(c) => player.bridge.in_party(c)?,
         Done::Apart(c) => !player.bridge.in_party(c)?,
         Done::Near(obj, r) => player.bridge.distance(host, obj)?.is_some_and(|d| d <= r),
+        Done::AllNear(obj, r) => {
+            let mut all = true;
+            for member in std::iter::once(host.to_string()).chain(player.story.companions()) {
+                if (crate::bridge::osi::same(&member, host) || player.bridge.in_party(&member)?) && !player.bridge.distance(&member, obj)?.is_some_and(|d| d <= r) {
+                    all = false;
+                    break;
+                }
+            }
+            all
+        }
         Done::Destroyed(obj) => player.bridge.is("IsDestroyed", obj)?,
         Done::Dead(who) => player.bridge.is("IsDead", who)?,
         Done::Either(a, b) => holds(player, host, level, a)? || holds(player, host, level, b)?,

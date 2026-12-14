@@ -3,12 +3,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{kept_off, leap, ready, usable, way_to, Chart};
+use super::{kept_off, leap, ready, usable, way_to, Chart, DARK_SHORT};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::map::grid::{Cells, Node};
 use crate::map::route::{Avoid, Leg, Route};
 use crate::map::LevelMap;
+use crate::play::story::walkthrough::Goal;
 use crate::play::Player;
 
 /// How far short of its target a way on the map may end and still be walked (beyond it the map leads nowhere near).
@@ -246,6 +247,80 @@ pub(super) fn too_far_short(name: &str, target: &str, short: f64) -> bool {
     far
 }
 
+/// How much nearer its target a way past the traps must end than the way that keeps off them, in metres, to be the one taken.
+const TRAP_GAIN: f64 = 6.0;
+
+/// How near the end of a way that falls short a trap's spot is for the trap to be what cut it, in metres.
+const TRAP_NEAR_END: f64 = 6.0;
+
+/// The spots of the traps the ways keep off: those of the level's files (the plates and pits that set traps off) and each armed
+/// trap the party has spotted, with a step about it.
+pub(super) fn trap_spots(player: &Player) -> Vec<Pos> {
+    player.travel.chart.fixtures.traps.iter().copied().chain(player.story.loot.traps.spots()).collect()
+}
+
+/// Whether a way that ends `past` m short of its target, past the traps, is taken for one that ends `kept` m short while
+/// keeping off them: only where the one that keeps off them falls short of the target, and the other gets well nearer.
+fn worth_the_traps(kept: f64, past: f64) -> bool {
+    kept > DARK_SHORT && past + TRAP_GAIN <= kept
+}
+
+/// The way for a step of the story's line (one that has to be done: no side matter, no exploring or hunting): where the way
+/// that keeps off every trap ends short and another past them gets well nearer, the latter. A plate in a corridor two metres
+/// wide is no wall for a party that has to go through, and the bot's own disarming walks were kept off it too: the party
+/// stood at the end of a trial, shut in by the plate at its door, until the game was restarted and again.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn past_traps(player: &mut Player, who: &str, map: &LevelMap, (from, to): (Pos, Pos), name: &str, found: Route, danger: &[Pos], reach: f64) -> Result<Route, BridgeError> {
+    let line = player.story.current().is_some_and(|o| !o.optional && !matches!(o.goal, Goal::Explore | Goal::Hunt));
+    if !line || found.short <= DARK_SHORT {
+        return Ok(found);
+    }
+    // (A way cut by a trap ends beside it: no trap by where this one ends, and the cut is something else's.)
+    let end = found.legs.last().map_or(from, |leg| match leg {
+        Leg::Walk(p) | Leg::Use(_, p) | Leg::Jump(p) => *p,
+    });
+    let traps = trap_spots(player);
+    if !traps.iter().any(|spot| flat_distance(*spot, end) <= TRAP_NEAR_END) {
+        return Ok(found);
+    }
+    let off: Vec<Pos> = kept_off(player, &map.grid).into_iter().filter(|spot| !traps.contains(spot)).collect();
+    Ok(match way_to(player, who, map, from, to, &off, danger, reach)? {
+        Some(past) if worth_the_traps(found.short, past.short) => {
+            crate::log_info!(LOG, "{name}: no way keeps off the traps: the way past them ends {:.0} m short, not {:.0}", past.short, found.short);
+            past
+        }
+        _ => found,
+    })
+}
+
+/// How often what the ways keep off is told of in the log at most.
+const KEPT_NOTE_EVERY: Duration = Duration::from_secs(30);
+/// How far from the walker what the ways keep off is told of, in metres.
+const KEPT_NOTE_RANGE: f64 = 40.0;
+
+/// Tells, once in a while, what the ways keep off near `from`, by what keeps it off: where a way ends far short, this is what
+/// shows which of them shut it (a corridor cut at a trial's door stood the party for a quarter of an hour, and the log held
+/// nothing to say what by).
+pub(super) fn note_kept_off(player: &Player, name: &str, from: Pos) {
+    thread_local! {
+        static LAST: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    }
+    if !LAST.with(|last| last.get().is_none_or(|at| at.elapsed() >= KEPT_NOTE_EVERY)) {
+        return;
+    }
+    LAST.with(|last| last.set(Some(std::time::Instant::now())));
+    let near = |at: &Pos| flat_distance(*at, from) <= KEPT_NOTE_RANGE;
+    let round = |at: &Pos| format!("[{:.0}, {:.0}, {:.0}]", at[0], at[1], at[2]);
+    let chart = &player.travel.chart;
+    let shut: Vec<String> = chart.shut.iter().filter(|(_, (at, _))| near(at)).map(|(id, (at, _))| format!("{} {}", id.split('_').take(3).collect::<Vec<_>>().join("_"), round(at))).collect();
+    let level: Vec<String> = chart.fixtures.traps.iter().filter(|at| near(at)).map(round).collect();
+    let armed: Vec<String> =
+        player.story.loot.traps.armed_list().iter().filter(|(_, at)| near(at)).map(|(id, at)| format!("{} {}", id.split('_').take(3).collect::<Vec<_>>().join("_"), round(at))).collect();
+    let turned: Vec<String> = player.story.turned.iter().filter(|(at, since)| near(at) && since.elapsed() < TURNED_AGE).map(|(at, _)| round(at)).collect();
+    let harmed: Vec<String> = player.story.harmed.iter().filter(|(at, since)| near(at) && since.elapsed() < HARMED_AGE).map(|(at, _)| round(at)).collect();
+    crate::log_info!(LOG, "{name}: kept off within {KEPT_NOTE_RANGE:.0} m: shut doors {shut:?}; level traps {level:?}; armed traps seen {armed:?}; turned-away spots {turned:?}; harmed spots {harmed:?}; {} walls learnt", player.travel.walls.len());
+}
+
 /// The first climb of `legs`, walked from `from`, when `reach` metres of walking (and no jump) get to it.
 pub(super) fn next_climb(legs: &[Leg], from: Pos, reach: f64) -> Option<(String, Pos)> {
     let (mut walked, mut last) = (0.0, from);
@@ -297,6 +372,14 @@ impl Chart {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_way_past_the_traps_is_taken_only_where_it_gets_well_nearer() {
+        assert!(worth_the_traps(13.0, 0.2), "a corridor shut by a plate, the way past it reaches the door");
+        assert!(!worth_the_traps(2.0, 0.0), "the way that keeps off them gets there");
+        assert!(!worth_the_traps(13.0, 9.0), "hardly nearer: not worth the risk");
+        assert!(worth_the_traps(104.0, 1.5));
+    }
 
     #[test]
     fn what_the_way_ahead_passes_is_on_the_way_and_what_lies_behind_is_not() {

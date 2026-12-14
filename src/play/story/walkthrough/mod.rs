@@ -51,6 +51,8 @@ pub enum Done {
     Apart(&'static str),
     /// the host is within some metres of an object
     Near(&'static str, f64),
+    /// every member of the party is within some metres of an object (one left behind keeps it from being done)
+    AllNear(&'static str, f64),
     /// an object is destroyed
     Destroyed(&'static str),
     /// a character is dead

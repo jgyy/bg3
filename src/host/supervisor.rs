@@ -33,6 +33,8 @@ static LOG: Logger = Logger::new("bg3bot.supervisor");
 
 /// A game drawing no frame for this long is restarted.
 pub const HANG: Duration = Duration::from_secs(180);
+/// A game whose story answers nothing for this long, frames drawn or not, is restarted (a load takes a minute or two).
+pub const STORY_HANG: Duration = Duration::from_secs(6 * 60);
 /// How long a start may take before the bridge answers.
 pub const START_TIMEOUT: Duration = Duration::from_secs(240);
 /// The speed the game runs at while a level-up screen is up (the most the bridge allows).
@@ -386,6 +388,7 @@ impl Supervisor {
             if let Ok(ping) = self.player.bridge.ping() {
                 log_info!(LOG, "the bridge answers");
                 self.answered = Some(ping.pid);
+                self.player.bridge.story_heard();
                 return Ok(true);
             }
             if launch::game_pids().is_empty() {
@@ -516,6 +519,14 @@ impl Supervisor {
             }
             if let Err(e) = self.watch_frames() {
                 log_debug!(LOG, "{e}");
+            }
+            // (Frames drawn, and the story's thread dead: nothing the bot asks is ever answered, and no frame count shows it.)
+            if !self.opts.no_launch && self.player.bridge.story_silence() > STORY_HANG {
+                log_warning!(LOG, "the game's story has answered nothing for {} s: restarting the game", STORY_HANG.as_secs());
+                launch::stop_game(Duration::from_secs(20));
+                self.frames = None;
+                self.player.bridge.story_heard();
+                continue;
             }
             if self.regrade && self.restart_for_graphics()? {
                 continue;

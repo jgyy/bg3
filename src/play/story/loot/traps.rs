@@ -78,6 +78,11 @@ impl Traps {
         self.armed.iter().filter(|(name, _)| !name.contains("Chest")).flat_map(|(_, at)| about(*at))
     }
 
+    /// The armed traps seen, each with where it stands.
+    pub(crate) fn armed_list(&self) -> &[(String, Pos)] {
+        &self.armed
+    }
+
     /// Whether a spotted, armed trap lies on the straight way between `a` and `b`, on their floor: those who follow the
     /// host walk through no trap they have seen, and come no nearer than its far side by themselves.
     pub(crate) fn between(&self, a: Pos, b: Pos) -> bool {

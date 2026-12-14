@@ -42,12 +42,15 @@ const STRANDED: f64 = 100.0;
 const STRANDED_SHORT: f64 = 30.0;
 /// How long after a visit to camp the next one for a stranded member is made at the earliest.
 const GATHER_EVERY: Duration = Duration::from_secs(120);
+/// The steps played in the Nightsong's prison: no camp gathers the party there (the host came out of it at the pool alone, and the
+/// three it had gathered stayed in the Shadowfell: the party was split for good, and the fight went on without its strongest).
+const NOT_FROM_CAMP: [&str; 4] = ["refuse the necromancer the Nightsong", "kill the necromancer", "see the Nightsong freed", "leave the Shadowfell"];
 
 /// Takes the party to camp where a member of it is stranded far off with no way to them (one stood on a rock of the
 /// Shadowfell while the others travelled to Moonrise): the game brings all of the party to camp, and it leaves together.
 pub(super) fn gather_at_camp(player: &mut Player, screen: &Screen, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
     let busy = player.state.in_combat() || player.state.in_dialog() || player.state.in_camp(host);
-    if busy || o.alone || o.apart || o.stays || player.story.camp_visit.is_some_and(|t| t.elapsed() < GATHER_EVERY) {
+    if busy || o.alone || o.apart || o.stays || NOT_FROM_CAMP.contains(&o.name) || player.story.camp_visit.is_some_and(|t| t.elapsed() < GATHER_EVERY) {
         return Ok(None);
     }
     for member in party(player)? {

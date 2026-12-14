@@ -106,8 +106,10 @@ const SOFT_STEP_BUTTON: &str = "S_SHA_LightTrial_SecretSlidingWallButton_815b344
 const SOFT_STEP_WALLS_BUTTON: &str = "S_SHA_LightTrial_SecretDoorsButton_1802df6c-3f14-4fac-9655-9d50e3b1601e";
 /// The moving wall that stands across the way to the key, shut until the walls' button swaps it.
 const SOFT_STEP_MOVING_WALL: &str = "S_SHA_LightTrial_SecretDoor_001_df4c4827-5127-43cb-9f15-87631279441b";
-/// The other moving wall: shut while the key's wall stands open, and the one the gem's door lies behind.
-const SOFT_STEP_OTHER_WALL: &str = "S_SHA_LightTrial_SecretDoor_000_80e08f57-9619-4c30-9c52-e75020262ad4";
+/// The lever, in the key's room, that opens the door across the passage to the Soft-Step trial's gem door.
+const SOFT_STEP_LEVER: &str = "S_SHA_LightTrial_LockedDoorLever_fffcdfa4-4e99-496f-af72-1de7d43b5ca2";
+/// The door across that passage: locked, and opened by the lever alone.
+const SOFT_STEP_PASSAGE: &str = "S_SHA_LightTrial_LockedDoor_95be693d-5cdd-4c07-809c-f166a649c331";
 /// The wall across the dark way through the Soft-Step trial's hall.
 const SOFT_STEP_WALL: &str = "S_SHA_LightTrial_SecretSlidingWall_8b379499-f6c5-479a-9e2b-2e2b51868dde";
 /// The locked door before the Soft-Step trial's gem.
@@ -175,6 +177,12 @@ const DISC_CALL_BELOW: &str = "S_SHA_Disc_SummonStone_Nightsong_0a57dca7-ae54-49
 /// Done when the disc ride was given up: what lies at the shaft's foot (the Nightsong's door, the pool, the Nightsong) is out of
 /// the party's reach then, and no step there is tried (each trapped the party three times over).
 const NO_DISC: Done = Done::GivenUp("ride the disc down the Gauntlet's shaft");
+/// Done when the party is up out of the shaft again for Isobel, she is saved or given up, or the door is not open.
+const UP_FOR_ISOBEL: Done =
+    Done::Either(&Done::Above(SHAFT_MIDWAY), &Done::Either(&ISOBEL_SAVED, &Done::Either(&Done::Unset(NIGHTSONG_OPEN), &Done::Either(&NO_DISC, &Done::GivenUp("save Isobel before the Shadowfell")))));
+/// Done when every one of the party is in the Shadowfell (the pool sends the others at its first use, and the one who used it has
+/// to step in again himself: left behind, he stood outside while the three fought without him).
+const ALL_IN_THE_SHADOWFELL: Done = Done::Either(&NO_DISC, &Done::Either(&Done::AllNear(SHADOWFELL_EXIT, 450.0), &Done::Flag(NIGHTSONG_FATE)));
 /// Done when the library's marked book was given up (no way led to it): the steps after it need it, or the room it opens.
 const NO_LIBRARY: Done = Done::GivenUp("take the library's marked book");
 /// The Nightsong's fate decided (freed, or killed): the towers' storm may begin.
@@ -564,6 +572,9 @@ pub(super) const LINE: &[Objective] = &[
     // Act2_SHA_Crypt.txt: the entrance hall's rings throw back whoever crosses them until the device at their heart
     // is used; then the doors onward open.
     plain("still the rings of the Gauntlet's entrance", "SCL_Main_A", Goal::Use(DEFUSER), Done::Opened(WEST_CRYPT_DOOR)),
+    // (The Nightsong's door open, the party stands at the shaft's foot, where no map or waypoint leads up to Isobel at the inn: it stood
+    // there for good. The disc takes it up first, and the step is done once she is saved or given up, or it rode up and down for ever.)
+    plain("ride the disc up to go to Isobel", "SCL_Main_A", Goal::Ride(DISC_UP, &[DISC_CALL, DISC_CALL_BELOW]), UP_FOR_ISOBEL),
     // Isobel, before the Shadowfell: she dies when the party enters it with her unsaved, and the inn's Harpers with
     // her, who would storm the towers beside the party. A party of level 5 that strikes twice a turn stands where
     // one of level 4 fell: it goes back for her now. Marcus comes down on her as her talk ends (or as the party
@@ -658,17 +669,13 @@ pub(super) const LINE: &[Objective] = &[
         unseen: &SOFT_STEP_SHADOWS,
         ..plain("take the key of the Soft-Step trial", "SCL_Main_A", Goal::Take(SOFT_STEP_KEY), Done::Either(&Done::Held(SOFT_STEP_KEY), &SOFT_STEP_OVER))
     },
-    // (The walls swap once more, with the key had: the gem's door lies behind the other wall. Without it the way to the
-    // door runs out of the hall and round the level. A wall struck down is as good as swapped.)
+    // (A locked door across the passage to the gem's door is opened by a lever in the key's room: without it the way ran round the
+    // level to a dead end 13 m short, and the party stood there until older saves were loaded. Found by pulling it by hand,
+    // 2026-12-14. The walls need no second swap.)
     Objective {
         unsaved: true,
         unseen: &SOFT_STEP_SHADOWS,
-        ..plain(
-            "swap the moving walls back for the Soft-Step trial's gem",
-            "SCL_Main_A",
-            Goal::UseOnce(SOFT_STEP_WALLS_BUTTON),
-            Done::Either(&Done::Opened(SOFT_STEP_OTHER_WALL), &Done::Either(&Done::Destroyed(SOFT_STEP_MOVING_WALL), &SOFT_STEP_OVER)),
-        )
+        ..plain("open the Soft-Step trial's passage door by its lever", "SCL_Main_A", Goal::Use(SOFT_STEP_LEVER), Done::Either(&Done::Opened(SOFT_STEP_PASSAGE), &SOFT_STEP_OVER))
     },
     Objective {
         unsaved: true,
@@ -766,10 +773,11 @@ pub(super) const LINE: &[Objective] = &[
         prefer: &["enter", "step into", "ready", "go on", "let's go", "go look", "back to the library"],
         avoid: &["not yet", "wait", "turn back", "leave", "forget", "don't care"],
         rested: true,
+        alone: true,
         // (Not before the Spear of Night is held: at the pool without it Shadowheart has her say, and insisting loses her for good.
         // The line stops here until it is, and what was given up (the library) is tried again.)
         needs: Some(&Done::Both(&HAS_SPEAR, &grown!("grow to level 7 for the Shadowfell", 7))),
-        ..plain("step into the pool to the Shadowfell", "SCL_Main_A", Goal::Use(SHADOWFELL_POOL), Done::Either(&NO_DISC, &Done::Either(&Done::Flag(IN_THE_SHADOWFELL), &Done::Flag(NIGHTSONG_FATE))))
+        ..plain("step into the pool to the Shadowfell", "SCL_Main_A", Goal::Use(SHADOWFELL_POOL), ALL_IN_THE_SHADOWFELL)
     },
     // The necromancer Balthazar stands by her, come to take her to Moonrise for his master (who cannot die while
     // she is held): the party refuses him, and he raises his dead against it.
@@ -788,7 +796,7 @@ pub(super) const LINE: &[Objective] = &[
     // sooner, but nothing in that fight strikes as he does.)
     Objective {
         focus: &[NECROMANCER],
-        ..plain("kill the necromancer", "SCL_Main_A", Goal::Attack(NECROMANCER), Done::Either(&NO_DISC, &Done::Either(&Done::Dead(NECROMANCER), &Done::Flag(NIGHTSONG_FATE))))
+        ..plain("kill the necromancer", "SCL_Main_A", Goal::Reach(SHADOWFELL_EXIT, 8.0), Done::Either(&NO_DISC, &Done::Either(&Done::Dead(NECROMANCER), &Done::Flag(NIGHTSONG_FATE))))
     },
     // With him dead her fate is Shadowheart's to decide (she was sent to kill her): left to choose for herself,
     // told twice that the choice is hers, she spares her. Forbidding her turns on a hard check and may lose her.
@@ -796,6 +804,7 @@ pub(super) const LINE: &[Objective] = &[
         prefer: &["your choice", "trust you", "up to you", "your decision", "you decide", "free her", "release"],
         avoid: &["kill", "do it", "shar", "persuasion", "stop", "don't", "forbid"],
         undo: &[NIGHTSONG_KILLED],
+        held: true,
         ..plain("see the Nightsong freed", "SCL_Main_A", Goal::Talk(NIGHTSONG), Done::Either(&NO_DISC, &Done::Flag(NIGHTSONG_FATE)))
     },
     // (Held: given up from inside, the exploring and hunting after it were judged there, where nothing is reached, and

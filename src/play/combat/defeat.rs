@@ -64,9 +64,16 @@ impl Player {
         if members.is_empty() {
             return Ok(false);
         }
-        let asks: Vec<Value> = members.iter().map(|m| json!({ "query": "GetHitpoints", "args": [m, null] })).collect();
+        // (Those in the fight: one of the party away from it, at the shaft's foot with all its hit points while the other three fell in
+        // the Shadowfell, kept the fight from ever being lost, and the bot waited for enemy turns that nobody was left to take.)
+        let asks: Vec<Value> = members.iter().flat_map(|m| [json!({ "query": "GetHitpoints", "args": [m, null] }), json!({ "query": "IsInCombat", "args": [m, null] })]).collect();
         let answers = self.bridge.batch(&asks)?;
-        Ok(all_down(&answers))
+        let (hit_points, fighting): (Vec<Value>, Vec<bool>) = answers
+            .chunks(2)
+            .filter(|pair| pair.len() == 2)
+            .map(|pair| (pair[0].clone(), pair[1].get("ok").and_then(Value::as_bool) == Some(true) && pair[1].pointer("/args/1").and_then(Value::as_i64) == Some(1)))
+            .unzip();
+        Ok(lost(&hit_points, &fighting))
     }
 
     /// Loads the last quicksave by its key, where the newest save is the one wanted: the game then loads at once,
@@ -90,6 +97,17 @@ impl Player {
     }
 }
 
+/// Whether a fight is lost: everybody of the party in it is down (`fighting`: who of those asked about is in a fight), or, where
+/// none of them is shown to be, everybody of the party.
+fn lost(hit_points: &[Value], fighting: &[bool]) -> bool {
+    let in_it: Vec<Value> = hit_points.iter().zip(fighting).filter(|(_, fights)| **fights).map(|(hp, _)| hp.clone()).collect();
+    if in_it.is_empty() {
+        all_down(hit_points)
+    } else {
+        all_down(&in_it)
+    }
+}
+
 /// Whether every answer to a party's `GetHitpoints` says none is left.
 fn all_down(answers: &[Value]) -> bool {
     !answers.is_empty() && answers.iter().all(|a| a.get("ok").and_then(Value::as_bool) == Some(true) && a.pointer("/args/1").and_then(Value::as_i64) == Some(0))
@@ -98,6 +116,15 @@ fn all_down(answers: &[Value]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fight_is_lost_when_all_in_it_are_down_whoever_stands_elsewhere() {
+        let hp = |n: i64| json!({ "ok": true, "args": ["m", n] });
+        assert!(lost(&[hp(0), hp(0), hp(0), hp(141)], &[true, true, true, false]), "the fourth stands at the shaft's foot, out of the fight");
+        assert!(!lost(&[hp(0), hp(5), hp(0), hp(141)], &[true, true, true, false]), "one in the fight still stands");
+        assert!(!lost(&[hp(0), hp(3)], &[false, false]), "nobody shown in a fight: one still stands");
+        assert!(lost(&[hp(0), hp(0)], &[false, false]), "nobody shown in a fight, and everybody is down");
+    }
 
     #[test]
     fn the_fight_is_lost_only_with_everybody_down() {

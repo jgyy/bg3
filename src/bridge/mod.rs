@@ -162,6 +162,8 @@ pub struct Bridge {
     packs: Packs,
     /// listings the game is still making, by their query (see `iterate` in `osi`)
     listings: Listings,
+    /// when the game's story last answered a request (see [`Bridge::story_silence`])
+    story_answered: std::sync::Arc<std::sync::Mutex<std::time::Instant>>,
 }
 
 /// Each holder's pack as last listed, and when.
@@ -205,6 +207,20 @@ impl Bridge {
             spent: Spent::default(),
             packs: Packs::default(),
             listings: Listings::default(),
+            story_answered: std::sync::Arc::new(std::sync::Mutex::new(std::time::Instant::now())),
+        }
+    }
+
+    /// How long the game's story has not answered a request: a game that draws frames still, with its story's thread
+    /// dead, leaves the bot asking and nothing done. (A load or a start is a few minutes at the most.)
+    pub fn story_silence(&self) -> Duration {
+        self.story_answered.lock().map(|at| at.elapsed()).unwrap_or_default()
+    }
+
+    /// Starts the count of [`Bridge::story_silence`] afresh (the game was started again, or its story just answered).
+    pub fn story_heard(&self) {
+        if let Ok(mut at) = self.story_answered.lock() {
+            *at = std::time::Instant::now();
         }
     }
 
@@ -265,6 +281,9 @@ impl Bridge {
         if status != 200 {
             let error = v.get("error").and_then(Value::as_str).unwrap_or("no message").to_string();
             return Err(BridgeError::Refused { status, error });
+        }
+        if path.starts_with("/osi") {
+            self.story_heard();
         }
         Ok(v)
     }
@@ -505,6 +524,55 @@ mod tests {
         let (s, b) = parse_response(b"HTTP/1.1 409 Conflict\r\nContent-Length: 2\r\n\r\n{}").unwrap();
         assert_eq!((s, b.as_slice()), (409, b"{}".as_slice()));
         assert!(parse_response(b"HTTP/1.1 200").is_err());
+    }
+
+    /// A one-answer server on a free port: its status line and the port.
+    fn serve(status: &'static str) -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                // (The whole request is read first: an answer over unread bytes is a reset connection.)
+                let mut asked = Vec::new();
+                let mut chunk = [0u8; 1024];
+                while !asked.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => asked.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let text = String::from_utf8_lossy(&asked).to_string();
+                let length: usize = text.lines().find_map(|l| l.strip_prefix("Content-Length: ")).and_then(|n| n.trim().parse().ok()).unwrap_or(0);
+                let head = text.find("\r\n\r\n").map_or(asked.len(), |at| at + 4);
+                let mut left = length.saturating_sub(asked.len() - head);
+                while left > 0 {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => left = left.saturating_sub(n),
+                    }
+                }
+                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn the_story_is_silent_until_it_answers() {
+        let wait = Duration::from_millis(40);
+        let heard = Bridge::new(serve("200 OK"));
+        std::thread::sleep(wait);
+        assert!(heard.story_silence() >= wait, "nothing was asked yet");
+        heard.post("/osi/batch", &json!([])).unwrap();
+        assert!(heard.story_silence() < wait, "an answer from the story ends the silence");
+        let busy = Bridge::new(serve("503 Service Unavailable"));
+        std::thread::sleep(wait);
+        assert!(busy.post("/osi/batch", &json!([])).is_err());
+        assert!(busy.story_silence() >= wait, "a refusal is no answer");
+        let ui = Bridge::new(serve("200 OK"));
+        std::thread::sleep(wait);
+        ui.post("/ui/tree", &json!({})).unwrap();
+        assert!(ui.story_silence() >= wait, "the UI's answers say nothing of the story");
     }
 
     #[test]
