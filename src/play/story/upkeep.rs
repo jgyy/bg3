@@ -168,6 +168,10 @@ impl Upkeep {
     pub fn loaded(&mut self) {
         *self = Upkeep { last_level_up: self.last_level_up, day_refused: std::mem::take(&mut self.day_refused), ..Upkeep::default() };
     }
+    /// Lets the party rest once more for the objective `name` (what it rested for is spent again); whether it had rested.
+    pub(super) fn rest_again(&mut self, name: &str) -> bool {
+        self.rested_for.take_if(|was| *was == name).is_some()
+    }
 }
 
 /// A kind of rest.
@@ -777,18 +781,6 @@ pub(super) fn click(player: &mut Player, screen: &Screen, name: &str) -> Result<
 /// and takes the game with it).
 const SAVE_EVERY: Duration = Duration::from_secs(5 * 60);
 
-/// Whether everybody in the party has half their life or more.
-fn hale(player: &mut Player) -> Result<bool, BridgeError> {
-    for member in super::party(player)? {
-        if let (Some(hp), Some(max)) = (player.bridge.hitpoints(&member)?, player.bridge.max_hitpoints(&member)?) {
-            if 2 * hp < max {
-                return Ok(false);
-            }
-        }
-    }
-    Ok(true)
-}
-
 /// How far from anything too strong for the party, or from where it fell, a save along the way is made: one made by
 /// such a place leads straight back into it.
 const SAVE_CLEAR: f64 = 60.0;
@@ -873,7 +865,11 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     let soon = player.story.upkeep.last_rest.is_some_and(|t| t.elapsed() < REST_EVERY);
     let ahead = !player.story.upkeep.long && player.story.current().is_some_and(|o| o.rested && player.story.upkeep.rested_for != Some(o.name));
     let nights = player.story.current().is_some_and(|o| o.goal == Goal::Nights && !player.state.in_combat());
-    let rest = if soon && !ahead { None } else { rest_needed(player, host, screen)?.or(nights.then_some(Rest::Long)) };
+    // (The next of the nights an objective rests is asked for as soon as the last has ended and the party stands in the world
+    // again: held to a rest every minute and a half like any other, the party stood that long after each of six nights.)
+    let u = &player.story.upkeep;
+    let next_night = nights && !in_camp && player.state.rests_ended != u.rests_ended && u.left_camp.is_none_or(|t| t.elapsed() > SETTLED);
+    let rest = if soon && !ahead && !next_night { None } else { rest_needed(player, host, screen)?.or(nights.then_some(Rest::Long)) };
     if rest.is_some() && player.saved_at.is_some_and(|t| t.elapsed() < super::waypoint::AFTER_SAVE) {
         // (The game is being saved: a rest asked for in the middle of it is one thing too many at once.)
         return Ok(Some(Step::Waited("the game is being saved".into())));
@@ -940,7 +936,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     // (Now and then on the way, out of fights and talks: a crash of the game, or a fall, then costs little. Not in the
     // middle of what is not to be taken up halfway.)
     let careful = player.story.current().is_some_and(|o| o.alone || o.stays || !o.unseen.is_empty());
-    if !in_camp && !careful && player.saved_at.get_or_insert_with(Instant::now).elapsed() >= SAVE_EVERY && hale(player)? && out_of_harm(player, host)? {
+    if !in_camp && !careful && player.saved_at.get_or_insert_with(Instant::now).elapsed() >= SAVE_EVERY && crate::play::party::hale(player)? && out_of_harm(player, host)? {
         log_info!(LOG, "a good way on since the last save: saving the game (quicksave)");
         player.save()?;
         player.saved_at = Some(Instant::now());
@@ -985,7 +981,8 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         if let Some(step) = crate::play::talkers::step(player, host, true)?.map_or_else(|| super::orders::camp_talk(player, host), |s| Ok(Some(s)))? {
             return Ok(Some(step));
         }
-        if player.story.upkeep.last_leave.is_some_and(|t| t.elapsed() < LEAVE_EVERY) {
+        // (A conversation since the asking took the click: asked again at once, not twenty seconds later.)
+        if player.story.upkeep.last_leave.is_some_and(|t| t.elapsed() < LEAVE_EVERY && player.story.dialog_seen.is_none_or(|d| d < t)) {
             return Ok(Some(Step::Waited("leaving camp".into())));
         }
         player.story.upkeep.last_leave = Some(Instant::now());

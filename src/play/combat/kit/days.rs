@@ -1,0 +1,206 @@
+//! What the packs' potions and scrolls are for out of a fight, one thing at a look:
+//! - a cure: one poisoned drinks an antidote or a remedial potion, one blinded or diseased a remedial potion (its own,
+//!   or handed to it); one turned to stone is rubbed with the oil of the basilisk by whoever carries it; one cursed has
+//!   the scroll of remove curse read over it;
+//! - the potion of everlasting vigour (its strength stays for good) drunk by one who fights with weapons;
+//! - a scroll whose spell lasts until the next long rest read by one who lacks it: false life, aid;
+//! - a potion of angelic slumber or reprieve drunk by a caster most of whose spell slots are spent (two turns asleep,
+//!   then a long rest's or a short rest's worth is back: a night in camp saved);
+//! - before a hard fight, a scroll that calls a helper to fight beside the party until the next long rest read by
+//!   whoever carries it: an elemental, an azer, a quasit (one of each a day).
+
+use serde_json::json;
+
+use super::super::budget;
+use super::super::tactics;
+use super::wards::{afflicted, AILING, ANTITOXIN, POISONED, REMEDY};
+use super::{short, spend};
+use crate::bridge::osi::{flat_distance, guid, same};
+use crate::bridge::BridgeError;
+use crate::play::Player;
+
+/// The oil of the basilisk and the spell it is rubbed on with (it turns stone back to flesh).
+const BASILISK: (&str, &str) = ("CONS_Oil_Of_The_Basilisk_212ca846-4766-4370-8847-454e59751598", "Target_Oil_Of_The_Basilisk");
+/// The scroll of remove curse and its spell.
+const UNCURSE: (&str, &str) = ("LOOT_SCROLL_RemoveCurse_dea31400-25e5-4e69-bb76-14430fe46673", "Target_RemoveCurse");
+/// The groups of the statuses of one turned to stone, and of one cursed.
+const STONE_AND_CURSE: [&str; 2] = ["SG_Petrified", "SG_Cursed"];
+/// The potion of everlasting vigour, and the status that tells it was drunk.
+const VIGOUR: (&str, &str) = ("CONS_Potion_Blood_Astarion_cc426fc4-a82e-4375-8a77-31f2344b71b4", "MOO_POTION_BLOODOPTION_ASTARION");
+/// The scrolls whose spell lasts until the next long rest, read on oneself: template, spell, status.
+const DAY_SCROLLS: [(&str, &str, &str); 2] =
+    [("LOOT_SCROLL_FalseLife_7d76665a-3b9e-4495-a3c6-a05340704194", "Shout_FalseLife", "FALSE_LIFE"), ("LOOT_SCROLL_Aid_3e85f140-2284-430b-b11f-2126cd85b567", "Shout_Aid", "AID")];
+/// The potion of angelic slumber (a long rest's worth) and the potion of angelic reprieve (a short rest's, with the
+/// spell slots of the first two levels).
+const ANGELIC: [&str; 2] = ["ALCH_Solution_Potion_Rest_Greater_4d801c1a-691e-47c8-88e7-78367b4e2c8e", "ALCH_Solution_Potion_Rest_Lesser_b0ff8d30-5825-49d4-8cd4-ebf3a3d0a024"];
+/// How much of its spell slots a caster has left at most to drink an angelic potion.
+const SPENT: f64 = 0.4;
+/// The scrolls that call a helper: template, the spell (of the choice a scroll gives, the one that stands longest in a
+/// fight), and what it is written down under until the next long rest.
+const HELPERS: [(&str, &str, &str); 3] = [
+    ("LOOT_SCROLL_ConjureElemental_c0e92dfa-29cf-46e8-8b35-8bded679df64", "Target_ConjureElemental_Elemental_Earth", "kit:elemental"),
+    ("LOOT_SCROLL_ConjureMinorElemental_a30864e5-06f0-4d14-9ea4-cb6870c0ddfe", "Target_ConjureElementals_Minor_Azer", "kit:azer"),
+    ("LOOT_SCROLL_SummonQuasit_f912ea9b-0e2f-45b4-b12d-fa6ec89dc758", "Target_Summon_Quasit", "kit:quasit"),
+];
+/// How far from its caller a helper is called to stand, in metres, and how many spots about it are tried.
+const CALLED: (f64, u32) = (2.5, 8);
+
+/// The templates of what is used out of a fight by whoever needs it.
+#[cfg(test)]
+fn templates() -> Vec<&'static str> {
+    let scrolls = DAY_SCROLLS.iter().map(|(t, _, _)| *t).chain(HELPERS.iter().map(|(t, _, _)| *t));
+    [ANTITOXIN, REMEDY, BASILISK.0, UNCURSE.0, VIGOUR.0].into_iter().chain(scrolls).chain(ANGELIC).collect()
+}
+
+/// Who of `members` holds one of `template`, and the item: `first` before the others.
+fn holder<'a>(player: &Player, members: &'a [String], template: &str, first: &str) -> Result<Option<(&'a String, String)>, BridgeError> {
+    let held = player.bridge.items_in_inventories(&members.iter().map(|m| (template, m.as_str())).collect::<Vec<_>>())?;
+    let mut found: Vec<(&String, String)> = members.iter().zip(held).filter_map(|(m, item)| item.map(|i| (m, i))).collect();
+    found.sort_by_key(|(m, _)| !same(m, first));
+    Ok(found.into_iter().next())
+}
+
+/// Has `member` drink one of `template` from its own pack, or handed it from another's (drunk at the next look); what
+/// was done, if any of the party holds one.
+fn drunk(player: &Player, members: &[String], member: &str, template: &str, why: &str) -> Result<Option<String>, BridgeError> {
+    let Some((owner, item)) = holder(player, members, template, member)? else { return Ok(None) };
+    if same(owner, member) {
+        player.bridge.use_item(member, &item, "bg3bot_drink")?;
+        return Ok(Some(format!("{member} drinks {} ({why})", short(template))));
+    }
+    player.bridge.call("ToInventory", &[json!(item), json!(member), json!(1), json!(0), json!(0)])?;
+    Ok(Some(format!("{owner} hands {member} {} ({why})", short(template))))
+}
+
+/// Lifts what ails one of `members` with what the packs hold; what was done, if anything.
+fn cures(player: &Player, members: &[String]) -> Result<Option<String>, BridgeError> {
+    let wanted = [ANTITOXIN, REMEDY, BASILISK.0, UNCURSE.0];
+    let held = player.bridge.items_in_inventories(&members.iter().flat_map(|m| wanted.iter().map(move |t| (*t, m.as_str()))).collect::<Vec<_>>())?;
+    let any = |k: usize| held.iter().skip(k).step_by(wanted.len()).any(Option::is_some);
+    if !(0..wanted.len()).any(any) {
+        return Ok(None);
+    }
+    for member in members {
+        let ails = afflicted(player, member, &[POISONED, AILING[0], AILING[1], STONE_AND_CURSE[0], STONE_AND_CURSE[1]])?;
+        let ill = |k: usize| ails.get(k) == Some(&true);
+        if ill(0) && any(0) {
+            return drunk(player, members, member, ANTITOXIN, "it is poisoned");
+        }
+        if (ill(0) || ill(1) || ill(2)) && any(1) {
+            return drunk(player, members, member, REMEDY, "it is poisoned, blinded or diseased");
+        }
+        for (k, (template, spell), what) in [(3, BASILISK, "turned to stone"), (4, UNCURSE, "cursed")] {
+            // (By another where another holds it: one of stone rubs nothing on itself.)
+            let healers: Vec<String> = members.iter().filter(|m| k == 4 || !same(m, member)).cloned().collect();
+            if !ill(k) || !any(k - 1) {
+                continue;
+            }
+            let Some((healer, _)) = holder(player, &healers, template, member)? else { continue };
+            player.bridge.use_spell(healer, spell, member)?;
+            spend(player, healer, template)?;
+            return Ok(Some(format!("{healer} uses {} on {member}, who is {what}", short(template))));
+        }
+    }
+    Ok(None)
+}
+
+/// Has one of `members` read a scroll whose spell lasts the day, or drink the potion of everlasting vigour; what was
+/// done, if anything.
+fn lasting(player: &Player, members: &[String]) -> Result<Option<String>, BridgeError> {
+    for (template, spell, status) in DAY_SCROLLS {
+        let held = player.bridge.items_in_inventories(&members.iter().map(|m| (template, m.as_str())).collect::<Vec<_>>())?;
+        for (member, _) in members.iter().zip(held).filter(|(_, item)| item.is_some()) {
+            if player.bridge.has_status(member, status)? {
+                continue;
+            }
+            player.bridge.use_spell(member, spell, member)?;
+            spend(player, member, template)?;
+            return Ok(Some(format!("{member} reads a scroll of {spell} for the day")));
+        }
+    }
+    let strikers: Vec<&String> = members.iter().filter(|m| !tactics::caster(m)).collect();
+    for striker in strikers {
+        if !player.bridge.has_status(striker, VIGOUR.1)? {
+            return drunk(player, members, striker, VIGOUR.0, "its strength stays");
+        }
+    }
+    Ok(None)
+}
+
+/// Has a caster of `members` most of whose spell slots are spent drink an angelic potion; what was done, if anything.
+fn restored(player: &mut Player, members: &[String]) -> Result<Option<String>, BridgeError> {
+    let held = player.bridge.items_in_inventories(&members.iter().flat_map(|m| ANGELIC.iter().map(move |t| (*t, m.as_str()))).collect::<Vec<_>>())?;
+    if !held.iter().any(Option::is_some) {
+        return Ok(None);
+    }
+    for (i, member) in members.iter().enumerate() {
+        let (left, full) = budget::slots(player, member)?;
+        if full < 1.0 || left / full > SPENT {
+            continue;
+        }
+        for (k, template) in ANGELIC.iter().enumerate() {
+            let Some(item) = &held[i * ANGELIC.len() + k] else { continue };
+            player.bridge.use_item(member, item, "bg3bot_drink")?;
+            player.combat.ledger.restored(member, k == 0);
+            return Ok(Some(format!("{member} drinks {} ({left:.0} of its {full:.0} spell slots left): it sleeps two turns and wakes rested", short(template))));
+        }
+    }
+    Ok(None)
+}
+
+/// Has one of `members` read a scroll that calls a helper, where it has called none of the kind since the last long
+/// rest; what was done, if anything.
+fn helpers(player: &mut Player, members: &[String]) -> Result<Option<String>, BridgeError> {
+    for (template, spell, key) in HELPERS {
+        if members.iter().any(|m| player.combat.ledger.spent(m, key) > 0) {
+            continue;
+        }
+        let Some((reader, _)) = holder(player, members, template, "")? else { continue };
+        let Some(here) = player.bridge.position(reader)? else { continue };
+        for way in 0..CALLED.1 {
+            let angle = f64::from(way) * std::f64::consts::TAU / f64::from(CALLED.1);
+            let toward = [here[0] + CALLED.0 * angle.cos(), here[1], here[2] + CALLED.0 * angle.sin()];
+            let Some(spot) = player.bridge.valid_position(toward, 1.0, reader)?.filter(|p| (p[1] - here[1]).abs() < 1.5 && flat_distance(*p, here) > 1.0) else { continue };
+            player.bridge.call("UseSpellAtPosition", &[json!(reader), json!(spell), json!(spot[0]), json!(spot[1]), json!(spot[2]), json!(0)])?;
+            spend(player, reader, template)?;
+            player.combat.ledger.spent.entry(guid(reader).to_string()).or_default().insert(key.to_string(), 1);
+            return Ok(Some(format!("{reader} reads a scroll of {spell}: a helper for the hard fight ahead")));
+        }
+    }
+    Ok(None)
+}
+
+/// Out of a fight: the next thing the packs' potions and scrolls are good for (see the module's notes); `hard` where
+/// a hard fight is ahead. What was done, if anything.
+pub(crate) fn days(player: &mut Player, members: &[String], hard: bool) -> Result<Option<String>, BridgeError> {
+    if let Some(done) = cures(player, members)? {
+        return Ok(Some(done));
+    }
+    if let Some(done) = lasting(player, members)? {
+        return Ok(Some(done));
+    }
+    if let Some(done) = restored(player, members)? {
+        return Ok(Some(done));
+    }
+    if hard {
+        return helpers(player, members);
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_used_out_of_a_fight_is_named_whole() {
+        let all = templates();
+        for t in &all {
+            assert_eq!(short(t).len() + 37, t.len(), "{t}");
+        }
+        let set: std::collections::BTreeSet<&&str> = all.iter().collect();
+        assert_eq!(set.len(), all.len(), "nothing twice");
+        assert_eq!(short(ANGELIC[0]), "ALCH_Solution_Potion_Rest_Greater", "the slumber, a long rest's worth, first");
+        assert!(HELPERS.iter().all(|(t, spell, key)| t.starts_with("LOOT_SCROLL_") && spell.starts_with("Target_") && key.starts_with("kit:")));
+    }
+}

@@ -29,9 +29,9 @@ use serde_json::{json, Value};
 use super::travel;
 use super::walkthrough::{Goal, Objective};
 use crate::bridge::BridgeError;
-use crate::log_info;
 use crate::logging::Logger;
 use crate::play::{Player, Step};
+use crate::{log_debug, log_info};
 
 impl Loot {
     /// Forgets which loose things and containers were done with, for a second look about: what was taken is gone and is passed over,
@@ -361,6 +361,7 @@ fn take_all(player: &mut Player, host: &str, what: &str, body: bool) -> Result<T
         _ => {
             player.story.loot.opened = Some((what.to_string(), Instant::now()));
             player.story.loot.took = None;
+            log_debug!(LOG, "opening {what}");
             if body {
                 player.bridge.call("OpenCharacterLootUI", &[json!(host), json!(what), json!(1)])?;
             } else {
@@ -621,7 +622,11 @@ fn forage(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<O
     // (The container walked to already is walked to on: the nearest changes with every ladder taken, and a host
     // that turns for it each time goes nowhere.)
     let underway = player.story.loot.foraging.as_ref().map(|(c, _)| c.clone()).filter(|c| !player.story.loot.emptied.contains(c) && all.iter().any(|(n, _)| n == c));
-    let Some(cache) = underway.or(nearest.map(|(cache, _)| cache)) else {
+    // (The one being opened is opened on: of two that stand side by side each was the nearer from where the host stood to
+    // open the other, and it turned from one to the other for eight minutes, the window of neither up long enough to empty it.)
+    let fresh = |(c, since): &(String, Instant)| (since.elapsed() < OPEN_TIME * 2 && !player.story.loot.emptied.contains(c) && all.iter().any(|(n, _)| n == c)).then(|| c.clone());
+    let opening = player.story.loot.opened.as_ref().and_then(fresh);
+    let Some(cache) = opening.or(underway).or(nearest.map(|(cache, _)| cache)) else {
         return Ok(None);
     };
     let Some(d) = player.bridge.distance(host, &cache)? else {

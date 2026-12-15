@@ -246,23 +246,6 @@ fn things(player: &Player, weights: &Stats, holder: &str) -> Result<Vec<Thing>, 
     Ok(out)
 }
 
-/// The first thing in the party's offer of a trade's `window` that was not chosen for sale (`chosen`: the GUIDs of what
-/// was), or is no common thing, if there is one: such an offer is taken back, never bartered on. (A double-click lands on
-/// whatever lies under it when it lands, and the pack's cells move as each thing leaves them: the Spear of Night, which
-/// Shadowheart cannot enter the Shadowfell without, was sold to a servant of the grove so, 2026-12-14.)
-pub(crate) fn stray_in_offer(player: &Player, window: &crate::bridge::ui::Node, chosen: &std::collections::BTreeSet<String>) -> Result<Option<String>, BridgeError> {
-    let Some(offer) = window.named("PlayerBarterOffer") else { return Ok(None) };
-    for cell in offer.walk().into_iter().filter(|n| n.name == "CellRoot") {
-        let data = player.bridge.ui_data(cell.id)?;
-        let text = |name: &str| data.value(name).and_then(Value::as_str).unwrap_or_default().to_string();
-        let item = text("EntityUUID");
-        if !item.is_empty() && (!chosen.contains(guid(&item)) || text("Rarity") != "Common") {
-            return Ok(Some(item));
-        }
-    }
-    Ok(None)
-}
-
 /// The things in `holder`'s pack a trader may have (see [`Thing::sellable`]), and what they are worth together in gold.
 pub(crate) fn for_sale(player: &mut Player, holder: &str) -> Result<(Vec<String>, i64), BridgeError> {
     let weights = weights(player);
@@ -479,6 +462,13 @@ pub fn tidy(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         log_info!(LOG, "{done}");
         player.pack.looked = Some(Instant::now() - LOOK_EVERY + Duration::from_secs(3));
         return Ok(Some(Step::Acted("saw to an elixir".into())));
+    }
+    // (A cure, a spell that lasts the day, a potion that gives a rest's worth back, a helper before a hard fight.)
+    let hard = player.story.current().is_some_and(|o| o.rested);
+    if let Some(done) = crate::play::combat::kit::days(player, &members, hard)? {
+        log_info!(LOG, "{done}");
+        player.pack.looked = Some(Instant::now() - LOOK_EVERY + Duration::from_secs(3));
+        return Ok(Some(Step::Acted("used a potion or a scroll of the packs".into())));
     }
     let weights = weights(player);
     let laden_now = laden(player, &members)?;

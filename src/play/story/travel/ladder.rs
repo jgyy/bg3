@@ -1,15 +1,24 @@
-//! Climbing: a ladder under way is left to end before anything else is ordered, and one the engine goes on with, up
-//! and down for ever, is cut off.
+//! Climbing: a ladder under way is left to end before anything else is ordered, one somebody else of the party is on is
+//! waited for, and one the engine goes on with, up and down for ever, is cut off.
+//!
+//! What is under way is what the game says: it gives a climber the status `CLIMBING` from the first rung to the last
+//! (`UseStarted` to `UseFinished`, a second and a half for eight metres at the bot's speed), and those who follow the host
+//! take a ladder one after another, by themselves, once the host has walked on from its end. The bot used to guess a
+//! climb from where the climber stood, and gave any ladder twelve seconds: an order the game dropped (the ladder was
+//! taken, a companion coming down it) stood the host at its foot for all twelve, a climb in its last half metre was cut
+//! off for a stalled walk, and a host that stopped at a ladder's head to wait for the others waited for good, then
+//! went back down for them (the user, 2026-12-15: the ladder trouble happens over and over).
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
-use crate::log_warning;
 use crate::logging::Logger;
+use crate::play::story::party;
 use crate::play::Player;
+use crate::{log_info, log_warning};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.travel");
@@ -20,20 +29,139 @@ const LADDER_BUSY: Duration = Duration::from_secs(12);
 const OFF_LADDER: f64 = 0.4;
 /// How far a climber has stepped from where it took the ladder up once it is off it, in metres.
 const STEPPED_OFF: f64 = 0.8;
+/// How far from where it took the ladder up a climber is off it whatever its height, in metres (a ladder goes up, not
+/// across; a stair that leads elsewhere sets its user down far off).
+const WALKED_OFF: f64 = 8.0;
 /// The status the engine gives a character while it climbs.
 const CLIMBING: &str = "CLIMBING";
+/// How long a climb ordered is given to begin, at the game's own speed (its climber walks up to the first rung): one not
+/// begun by then the game did not take up.
+const BEGINS_IN: Duration = Duration::from_secs(3);
+/// The least of that, however fast the game runs.
+const BEGINS_LEAST: Duration = Duration::from_millis(1200);
+/// How many times in a row a climb the game did not take up is ordered again at once, without counting as a climb.
+const AGAIN_MOST: u32 = 2;
+/// How near the end of a ladder it has just climbed the host does not stop for those who follow, in metres across: they
+/// come after it once it walks on, and stand at the other end while it stands at this one.
+const ROOM: f64 = 4.0;
+/// How far from that end's height the host stands at it still, in metres.
+const ROOM_HEIGHT: f64 = 1.5;
+/// How long after a climb its end is kept clear so.
+const ROOM_FOR: Duration = Duration::from_secs(20);
+/// How long a ladder just taken is not taken back for an errand by the way.
+const TURN_BACK: Duration = Duration::from_secs(40);
+/// The errands by the way: what the host does between two steps of what it is out for.
+const ERRANDS: [&str; 4] = ["loot", "forage", "pick up", "somebody has something to say"];
 
-/// Whether a climber standing at `at`, `since` after taking up at `foot` a ladder that leads to the height `far`, is on it
-/// still: not at that height, or at it and not yet stepped off (the last half metre of a climb is climbing yet).
-pub(super) fn on_the_ladder(at: Pos, foot: Pos, far: f64, since: Duration) -> bool {
-    since < LADDER_BUSY && ((at[1] - far).abs() > OFF_LADDER || flat_distance(at, foot) < STEPPED_OFF)
+/// A climb ordered.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Climb {
+    /// where the climber stood as it was ordered
+    pub(crate) foot: Pos,
+    /// the height the ladder leads to
+    pub(crate) far: f64,
+    /// when it was ordered
+    pub(crate) since: Instant,
+    /// the ladder (or the door that leads elsewhere)
+    pub(crate) ladder: String,
+    /// what it was climbed for (a walk's name)
+    pub(crate) name: String,
+    /// how many times in a row before it the game took the order up for nothing
+    pub(crate) again: u32,
+}
+
+/// How long a climb ordered is given to begin with the game running `speed` times as fast as its own clock.
+fn begins(speed: f64) -> Duration {
+    BEGINS_IN.div_f64(speed.max(1.0)).max(BEGINS_LEAST)
+}
+
+/// Whether a climber standing at `at`, `since` after it was ordered up at `foot` a ladder that leads to the height `far`,
+/// is on it still: the game says it `climbs`, or the climb is yet to begin (within `begins` of the order, and not at the
+/// ladder's end already). One that has walked [`WALKED_OFF`] from it is off it, as is one ordered longer ago than any
+/// climb takes ([`LADDER_BUSY`]: the engine may go on with a ladder for ever).
+pub(super) fn on_the_ladder(at: Pos, foot: Pos, far: f64, since: Duration, climbs: bool, begins: Duration) -> bool {
+    let across = flat_distance(at, foot);
+    let at_its_end = (at[1] - far).abs() <= OFF_LADDER && across >= STEPPED_OFF;
+    since < LADDER_BUSY && across < WALKED_OFF && (climbs || (since < begins && !at_its_end))
+}
+
+/// Whether `who`, standing at `at`, is on a ladder it was ordered up and has not finished climbing: nothing else is
+/// ordered of it meanwhile (an order takes a climber off its ladder half way).
+pub(crate) fn climbing(player: &Player, who: &str, at: Pos) -> Result<bool, BridgeError> {
+    let Some(climb) = player.travel.ladders.get(guid(who)).filter(|c| c.since.elapsed() < LADDER_BUSY) else { return Ok(false) };
+    let climbs = player.bridge.has_status(who, CLIMBING)?;
+    Ok(on_the_ladder(at, climb.foot, climb.far, climb.since.elapsed(), climbs, begins(player.speed)))
+}
+
+/// Whether the climb last ordered of `who`, up `ladder`, came to nothing: the game took the order and dropped it (the
+/// ladder was taken by one coming the other way, or its climber was held up), and `who` stands where it stood. Such an
+/// order is given again at once, [`AGAIN_MOST`] times, and is no climb counted against going up and down.
+pub(crate) fn came_to_nothing(player: &Player, who: &str, ladder: &str) -> Result<bool, BridgeError> {
+    let Some(climb) = player.travel.ladders.get(guid(who)).filter(|c| c.ladder == ladder && c.again < AGAIN_MOST) else { return Ok(false) };
+    if climb.since.elapsed() < begins(player.speed) || player.bridge.has_status(who, CLIMBING)? {
+        return Ok(false);
+    }
+    Ok(player.bridge.position(who)?.is_some_and(|at| (at[1] - climb.far).abs() > OFF_LADDER && (at[1] - climb.foot[1]).abs() <= OFF_LADDER))
+}
+
+/// Whether `name` is an errand by the way that would take `who` straight back over the `ladder` it has just taken for
+/// something else: left for now. (Down a ladder for what it was out for, the host was sent back up it at once to hear out
+/// somebody at its head, into the three who came down after it, and down again: three climbs, and the ladder shut to it.)
+pub(crate) fn turned_back(player: &Player, who: &str, ladder: &str, name: &str) -> bool {
+    ERRANDS.contains(&name) && player.travel.ladders.get(guid(who)).is_some_and(|c| c.ladder == ladder && c.name != name && c.since.elapsed() < TURN_BACK)
+}
+
+/// Who of the party climbs now, by the game's word. One who has climbed for longer than any climb takes is on a ladder
+/// the engine goes on with, up and down for ever: cut off (its story queue flushed, the climb under way ends where it
+/// leads), and not counted.
+pub(crate) fn climbers(player: &mut Player) -> Result<Vec<String>, BridgeError> {
+    let members = party(player)?;
+    if members.is_empty() {
+        return Ok(Vec::new());
+    }
+    let asks: Vec<serde_json::Value> = members.iter().map(|m| json!({ "query": "HasActiveStatus", "args": [m, CLIMBING, null] })).collect();
+    let answers = player.bridge.batch(&asks)?;
+    let on = |i: usize| answers.get(i).is_some_and(|a| a.get("ok").and_then(serde_json::Value::as_bool) == Some(true) && a.pointer("/args/2").and_then(serde_json::Value::as_i64) == Some(1));
+    let climbing: Vec<String> = members.into_iter().enumerate().filter(|(i, _)| on(*i)).map(|(_, m)| m).collect();
+    player.travel.climbers.retain(|who, _| climbing.iter().any(|m| guid(m) == who));
+    let mut still = Vec::new();
+    for member in climbing {
+        let since = *player.travel.climbers.entry(guid(&member).to_string()).or_insert_with(Instant::now);
+        if since.elapsed() > LADDER_BUSY {
+            log_warning!(LOG, "{member} has climbed for {} s: the climb goes on of itself, and is cut off", since.elapsed().as_secs());
+            player.bridge.call("FlushOsirisQueue", &[json!(member)])?;
+            player.travel.climbers.remove(guid(&member));
+        } else {
+            still.push(member);
+        }
+    }
+    Ok(still)
+}
+
+/// Whether another of the party than `who` is on a ladder now: none is ordered up one meanwhile (the game drops the
+/// order where the ladder is taken, and those who follow the host take one in turn, a second or two each).
+pub(crate) fn taken(player: &mut Player, who: &str) -> Result<bool, BridgeError> {
+    Ok(climbers(player)?.iter().any(|m| !same(m, who)))
+}
+
+/// Whether the host is on a ladder, or stands at the end of one it has just climbed: it does not stop there for those
+/// who follow. They take the ladder after it by themselves once it walks on (seen in the game's events, the three of
+/// them a second and a half apart), and stood at its foot while the host stood at its head and waited for them.
+pub(super) fn in_the_way(player: &Player, host: &str) -> Result<bool, BridgeError> {
+    let Some(climb) = player.travel.ladders.get(guid(host)).filter(|c| c.since.elapsed() < ROOM_FOR) else { return Ok(false) };
+    let Some(at) = player.bridge.position(host)? else { return Ok(false) };
+    if climbing(player, host, at)? {
+        return Ok(true);
+    }
+    Ok((at[1] - climb.far).abs() <= ROOM_HEIGHT && (climb.foot[1] - climb.far).abs() > ROOM_HEIGHT && flat_distance(at, climb.foot) < ROOM)
 }
 
 /// For a walker whose walk stalled: one that is climbing still is on a ladder the engine goes on with, up and down
 /// again (a use the bridge's purge of its queue did not end). No walk ordered meanwhile stops it; flushing its story
-/// queue does, and the climb under way ends where it leads. Whether it was so.
+/// queue does, and the climb under way ends where it leads. Whether it was so. (Not a climb ordered a moment ago: that
+/// one is under way, and ends by itself.)
 pub(crate) fn cut_a_looping_climb(player: &Player, who: &str) -> Result<bool, BridgeError> {
-    if !player.bridge.has_status(who, CLIMBING)? {
+    if player.travel.ladders.get(guid(who)).is_some_and(|c| c.since.elapsed() < LADDER_BUSY) || !player.bridge.has_status(who, CLIMBING)? {
         return Ok(false);
     }
     // (A rock face the map knows is climbed by the game's own path: it is left to end, not cut off half way.)
@@ -45,6 +173,20 @@ pub(crate) fn cut_a_looping_climb(player: &Player, who: &str) -> Result<bool, Br
     Ok(true)
 }
 
+/// Notes a climb ordered of `who`, standing at `foot`, up `ladder` to the height `far`, for the walk `name`.
+pub(crate) fn note(player: &mut Player, who: &str, ladder: &str, foot: Pos, far: f64, name: &str) {
+    let again = player.travel.ladders.get(guid(who)).filter(|c| c.ladder == ladder && c.since.elapsed() < LADDER_BUSY).map_or(0, |c| c.again);
+    log_info!(LOG, "{name}: {who} takes the {ladder} (from a height of {:.1} to one of {far:.1})", foot[1]);
+    player.travel.ladders.insert(guid(who).to_string(), Climb { foot, far, since: Instant::now(), ladder: ladder.to_string(), name: name.to_string(), again });
+}
+
+/// Notes that the climb last ordered of `who` came to nothing and is ordered again.
+pub(crate) fn again(player: &mut Player, who: &str) {
+    if let Some(climb) = player.travel.ladders.get_mut(guid(who)) {
+        climb.again += 1;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -52,11 +194,23 @@ mod tests {
     #[test]
     fn a_climb_is_not_broken_off_half_way() {
         let (foot, top) = ([-41.0, 8.0, -356.5], 18.0);
-        let soon = Duration::from_secs(2);
-        assert!(on_the_ladder([-41.0, 14.4, -356.5], foot, top, soon), "two seconds up a ten metre ladder");
-        assert!(on_the_ladder([-41.0, 17.3, -356.5], foot, top, soon), "short of its end");
-        assert!(on_the_ladder([-41.0, 18.0, -356.5], foot, top, soon), "at its height, not yet stepped off");
-        assert!(!on_the_ladder([-39.8, 18.1, -355.6], foot, top, soon), "stepped off at the top");
-        assert!(!on_the_ladder([-41.0, 14.4, -356.5], foot, top, Duration::from_secs(13)), "a climb that did not end is given up on");
+        let (soon, begins) = (Duration::from_secs(2), Duration::from_millis(1200));
+        assert!(on_the_ladder([-41.0, 14.4, -356.5], foot, top, soon, true, begins), "two seconds up a ten metre ladder");
+        assert!(on_the_ladder([-41.0, 17.3, -356.5], foot, top, soon, true, begins), "short of its end");
+        assert!(on_the_ladder([-39.8, 18.1, -355.6], foot, top, soon, true, begins), "at its end, and the game has it climbing yet: its last step");
+        assert!(!on_the_ladder([-39.8, 18.1, -355.6], foot, top, soon, false, begins), "stepped off at the top");
+        assert!(!on_the_ladder([-41.0, 14.4, -356.5], foot, top, Duration::from_secs(13), true, begins), "a climb that did not end is given up on");
+        assert!(!on_the_ladder([-41.0, 16.9, -340.0], foot, top, soon, false, begins), "walked on down a slope from its top: off it");
+    }
+
+    #[test]
+    fn a_climb_the_game_dropped_is_not_waited_for() {
+        let (foot, top) = ([-638.75, 14.2, 318.75], 22.0);
+        let begins = begins(2.5);
+        assert_eq!(begins, Duration::from_millis(1200));
+        assert!(on_the_ladder(foot, foot, top, Duration::from_millis(600), false, begins), "ordered a moment ago: its climber walks up to it");
+        assert!(!on_the_ladder(foot, foot, top, Duration::from_secs(2), false, begins), "not begun in time: the order came to nothing, and is given again");
+        assert!(on_the_ladder([-639.0, 16.0, 318.75], foot, top, Duration::from_secs(2), true, begins), "begun: under way");
+        assert_eq!(super::begins(1.0), Duration::from_secs(3), "at the game's own speed its climber takes longer to the first rung");
     }
 }

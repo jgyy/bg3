@@ -282,13 +282,19 @@ pub(crate) fn beyond(player: &Player, land: &str, at: Pos) -> bool {
 /// How long a side matter found to wait for its area's level, or not to, is taken to stay so.
 const WAITS_HOLDS: Duration = Duration::from_secs(20);
 
-/// Whether the side matter `name`, which goes to `target`, waits for the party to be of the level of the area its target
-/// lies in (in `land`): asked of the game now and then.
-pub(crate) fn waits(player: &mut Player, land: &str, name: &'static str, target: &str) -> Result<bool, BridgeError> {
+/// Whether the side matter `name`, which goes to `targets` or is done by standing near them, waits for the party to be of
+/// the level of the area any of them lies in (in `land`): asked of the game now and then.
+pub(crate) fn waits(player: &mut Player, land: &str, name: &'static str, targets: &[&str]) -> Result<bool, BridgeError> {
     if let Some((_, waits)) = player.story.explore.visits.waiting.get(name).filter(|(asked, _)| asked.elapsed() < WAITS_HOLDS) {
         return Ok(*waits);
     }
-    let waits = player.bridge.position(target)?.is_some_and(|at| beyond(player, land, at));
+    let mut waits = false;
+    for target in targets {
+        if player.bridge.position(target)?.is_some_and(|at| beyond(player, land, at)) {
+            waits = true;
+            break;
+        }
+    }
     player.story.explore.visits.waiting.insert(name, (Instant::now(), waits));
     Ok(waits)
 }

@@ -19,7 +19,9 @@ use serde_json::{json, Value};
 use super::travel::{Walk, HOP};
 mod bridges;
 pub(super) use bridges::shadow_near;
+mod climbing;
 use bridges::{open_hop, FOLLOW_HOP, OPEN_WALL_REACH, SOFT_STEP_WALL_ID};
+pub(crate) use climbing::climb;
 mod diag;
 mod doors;
 mod jumps;
@@ -28,7 +30,7 @@ mod measure;
 mod passages;
 mod watch;
 
-use crate::bridge::osi::{flat_distance, same, Pos};
+use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
 use crate::map::barrier::{self, Line};
@@ -60,14 +62,6 @@ const DOOR_REACH: f64 = 3.0;
 const DOOR_CLICK: f64 = 5.0;
 /// How close to a ladder's end the host is to use it.
 const LADDER_USE: f64 = 2.0;
-/// How long a climb ordered is left to end before its ladder is used again.
-const CLIMB_TIME: Duration = Duration::from_secs(5);
-/// How many times one walker is ordered over one climb or gap without an item within [`CLIMBS_WITHIN`].
-const GAP_ORDERS: usize = 2;
-/// How many times one walker takes one ladder within [`CLIMBS_WITHIN`].
-const CLIMBS_MOST: usize = 3;
-/// How long a ladder taken counts against [`CLIMBS_MOST`].
-const CLIMBS_WITHIN: Duration = Duration::from_secs(150);
 /// How long a way found is followed before it is found again.
 const WAY_AGE: Duration = Duration::from_secs(30);
 /// How far off its way the host may be before the way is found again.
@@ -289,7 +283,7 @@ fn end(leg: &Leg) -> Pos {
 /// its other end (the game's own path between the two takes the climb), through a gate by walking on likewise,
 /// while it stands open (through a shut one the engine has no path, and would put the walker there at once), and
 /// through a door that leads elsewhere by using it.
-fn take(player: &Player, who: &str, ladder: &str, far: Pos) -> Result<bool, BridgeError> {
+pub(super) fn take(player: &Player, who: &str, ladder: &str, far: Pos) -> Result<bool, BridgeError> {
     if ladder.is_empty() {
         return super::travel::walk_to(player, who, far, "bg3bot_walk");
     }
@@ -298,69 +292,6 @@ fn take(player: &Player, who: &str, ladder: &str, far: Pos) -> Result<bool, Brid
         return Ok(open && super::travel::walk_to(player, who, far, "bg3bot_walk")?);
     }
     player.bridge.climb(who, ladder, "bg3bot_climb")
-}
-
-/// Takes `who` over a link as [`take`] does, but a ladder (or a door that leads elsewhere) only once a climb: used again while
-/// the climber is still on it, the game takes it straight back the way it came, up and down for as long as the
-/// order is repeated. So a climb ordered is left [`CLIMB_TIME`] to end (true: under way), and a walker that has
-/// taken one ladder [`CLIMBS_MOST`] times within [`CLIMBS_WITHIN`] is going back and forth between two things on
-/// two floors: the ladder is not taken again for now (false: no way on, and what was walked to is left).
-pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name: &str) -> Result<bool, BridgeError> {
-    // (A door the grid has no ground under is opened, or struck where jammed, before it is walked through.)
-    if GATES.iter().any(|g| g.1 == ladder) {
-        if let Some(at) = player.travel.chart.fixtures.doors.iter().find(|(door, _)| door == ladder).map(|(_, at)| *at) {
-            if closed(player, ladder)? {
-                return try_door(player, who, ladder, at, name);
-            }
-        }
-        return take(player, who, ladder, far);
-    }
-    if let Some(waiting) = passages::unlock(player, who, ladder, name)? {
-        return Ok(waiting);
-    }
-    if ladder.is_empty() {
-        // (A climb or a gap crossed on the game's own path: an order the engine does not carry out (no path over it after all) was
-        // repeated every step for a minute, the party stood by it. Ordered once in a while, and only so often.)
-        let key = format!("{:.0},{:.0}", far[0], far[2]);
-        let climbs = &mut player.travel.chart.climbs;
-        climbs.retain(|(_, _, at)| at.elapsed() < CLIMBS_WITHIN);
-        let mine: Vec<Instant> = climbs.iter().filter(|(w, l, _)| same(w, who) && *l == key).map(|(_, _, at)| *at).collect();
-        if mine.last().is_some_and(|at| at.elapsed() < CLIMB_TIME) {
-            return Ok(true);
-        }
-        if mine.len() >= GAP_ORDERS {
-            log_info!(LOG, "{name}: {who} was ordered over to [{key}] {} times of late and is no further: not again for now", mine.len());
-            player.travel.chart.tired.insert(key, Instant::now());
-            // (The way found is dropped, with the climb in it: the next is found without.)
-            player.travel.chart.way = None;
-            return Ok(false);
-        }
-        log_info!(LOG, "{name}: {who} takes the climb to [{key}]");
-        player.travel.chart.climbs.push((who.to_string(), key, Instant::now()));
-        return take(player, who, ladder, far);
-    }
-    let climbs = &mut player.travel.chart.climbs;
-    climbs.retain(|(_, _, at)| at.elapsed() < CLIMBS_WITHIN);
-    let mine: Vec<Instant> = climbs.iter().filter(|(w, l, _)| same(w, who) && l == ladder).map(|(_, _, at)| *at).collect();
-    if mine.last().is_some_and(|at| at.elapsed() < CLIMB_TIME) {
-        return Ok(true);
-    }
-    // (Only where it was the last thing the walker took: back by another door at the foot of one it went through a minute
-    // before, the host took the way out of the grove's inner room for one that led nowhere, and stood shut in.)
-    let last_taken = climbs.iter().filter(|(w, _, _)| same(w, who)).max_by_key(|(_, _, at)| *at).is_some_and(|(_, l, _)| l == ladder);
-    if !mine.is_empty() && last_taken && passages::did_nothing(player, who, ladder)? {
-        log_info!(LOG, "{name}: {ladder} leads {who} nowhere (too small for it, perhaps): not taken again");
-        return Ok(false);
-    }
-    if mine.len() >= CLIMBS_MOST {
-        log_info!(LOG, "{name}: {who} has taken the {ladder} {} times of late: not again for now (no going up and down it)", mine.len());
-        return Ok(false);
-    }
-    player.travel.chart.climbs.push((who.to_string(), ladder.to_string(), Instant::now()));
-    let foot = player.bridge.position(who)?.unwrap_or_default();
-    log_info!(LOG, "{name}: {who} takes the {ladder} (from a height of {:.1} to one of {:.1})", foot[1], far[1]);
-    player.travel.ladders.insert(crate::bridge::osi::guid(who).to_string(), (foot, far[1], Instant::now()));
-    take(player, who, ladder, far)
 }
 
 /// How near a passage's far end a move ends to be taken as through it, and how near its near end it begins (the party is
@@ -556,12 +487,12 @@ fn floor_under(grid: &Grid, p: Pos) -> Pos {
 /// The way on the map from `from` to `to` for `who`: walked, climbed and jumped; where that ends well short and no
 /// fall hurts `who`, by jumps down too ([`falls::falls`]).
 #[allow(clippy::too_many_arguments)]
-fn way_to(player: &mut Player, who: &str, map: &LevelMap, from: Pos, to: Pos, off: &[Pos], danger: &[Pos], reach: f64) -> Result<Option<Route>, BridgeError> {
+fn way_to(player: &mut Player, who: &str, map: &Arc<LevelMap>, from: Pos, to: Pos, off: &[Pos], danger: &[Pos], reach: f64) -> Result<Option<Route>, BridgeError> {
     let usable = usable(player)?;
     let no_jump = player.travel.chart.no_jumps();
     let avoid = Avoid { shut: off, no_jump: &no_jump, danger, drop_leap: jumps::drop_leap(player, who)?, bars: &shut_bars(player, &map.grid) };
     let walked = route_for(&map.grid, from, to, &usable, avoid, reach);
-    let walked = diag::retry(&map.grid, from, to, &usable, avoid, reach, walked);
+    let walked = diag::retry(map, from, to, &usable, avoid, reach, walked);
     if walked.as_ref().is_some_and(|way| way.short <= FALL_SHORT) || !floats(player, who)? {
         return Ok(walked.map(|way| jumps::without_drops(way, from, to)));
     }

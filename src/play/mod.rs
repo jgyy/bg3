@@ -387,15 +387,15 @@ impl Player {
         Ok(gold < 200 * fallen)
     }
 
-    /// Keeps the camera on whoever of the party walks (not while a turn is being ended: that goes by who is
-    /// selected, nor in a conversation).
+    /// Keeps the camera on the host (not while a turn is being ended: that goes by who is selected, nor in a
+    /// conversation, which may be a companion's to answer).
     fn watch_with_camera(&mut self) -> Result<(), BridgeError> {
         if self.state.level.is_none() || self.state.in_dialog() || self.combat.ending_turn() {
             return Ok(());
         }
-        let party = story::party(self)?;
+        let Some(host) = self.story.host().map(str::to_string) else { return Ok(()) };
         let fight = self.state.in_combat();
-        self.camera.follow(&self.bridge, &party, fight)
+        self.camera.follow(&self.bridge, &host, fight)
     }
 
     /// Whether the game is being played: a level loaded and its HUD up, no scene or conversation (what the frame
@@ -837,8 +837,10 @@ impl Player {
             let foes = std::mem::take(&mut self.combat.foes);
             self.story.loot.fallen(foes);
             self.combat.fight_over();
-            // (The time the fight took was no walking: the walk is not stuck for it.)
+            // (The time the fight took was no walking: the walk is not stuck for it. Nor is the walk from before it gone on with:
+            // sent on by it, the host left the fallen behind, came back up a ladder for them, and stood twenty seconds.)
             self.travel.forget_ways();
+            self.travel.walk = None;
             let host = self.story.host().map(str::to_string);
             if let Some(host) = host {
                 let alive = self.bridge.hitpoints(&host)?.is_some_and(|hp| hp > 0);

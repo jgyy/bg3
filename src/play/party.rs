@@ -750,6 +750,18 @@ impl Player {
     }
 }
 
+/// Whether everybody in the party has half their life or more.
+pub(crate) fn hale(player: &mut Player) -> Result<bool, BridgeError> {
+    for member in crate::play::story::party(player)? {
+        if let (Some(hp), Some(max)) = (player.bridge.hitpoints(&member)?, player.bridge.max_hitpoints(&member)?) {
+            if 2 * hp < max {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

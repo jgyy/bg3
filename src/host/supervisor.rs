@@ -1,7 +1,7 @@
 //! Keeps the game and the bot going: starts the game (or attaches to the one running), plays step by step, and deals
 //! with what goes wrong around it.
 //!
-//! - **Battery**: below 40% the game is saved (F5, quicksave) and stopped; play resumes at 90% (see [`super::power`]).
+//! - **Battery**: below 30% the game is saved (F5, quicksave) and stopped; play resumes at 90% (see [`super::power`]).
 //! - **Crash**: the game's crash reporter is closed and the game started again; it goes on from the latest save.
 //! - **Hang**: a game that draws no frame for [`HANG`] is stopped and started again.
 //! - **Sound**: muted while the game is not on screen, full volume when it is (see [`super::audio`]).

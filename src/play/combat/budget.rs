@@ -78,6 +78,8 @@ pub struct Cost {
     pub range: Option<f64>,
     /// whether it lasts only while its caster keeps its mind on it (another such ends it)
     pub concentration: bool,
+    /// whether it is cast with words (none is, by one silenced)
+    pub verbal: bool,
 }
 
 impl Cost {
@@ -113,7 +115,9 @@ impl Cost {
             _ => Cooldown::None,
         };
         cost.range = stats.field(spell, "TargetRadius").and_then(|r| r.parse().ok());
-        cost.concentration = stats.field(spell, "SpellFlags").is_some_and(|flags| flags.split(';').any(|f| f.trim() == "IsConcentration"));
+        let flagged = |flag: &str| stats.field(spell, "SpellFlags").is_some_and(|flags| flags.split(';').any(|f| f.trim() == flag));
+        cost.concentration = flagged("IsConcentration");
+        cost.verbal = flagged("HasVerbalComponent");
         cost
     }
 
@@ -212,6 +216,17 @@ impl Ledger {
     pub fn short_rest(&mut self) {
         for spent in self.spent.values_mut() {
             spent.retain(|key, _| !key.starts_with(ONCE_SHORT) && !key.starts_with(PACT_SLOTS) && !SHORT_REST.contains(&key.as_str()));
+        }
+    }
+
+    /// What a potion gave back to `who` alone: a long rest's worth (`whole`: nothing of its own is spent any more), else a
+    /// short rest's and the spell slots of the first two levels.
+    pub fn restored(&mut self, who: &str, whole: bool) {
+        if whole {
+            self.spent.remove(guid(who));
+        } else if let Some(spent) = self.spent.get_mut(guid(who)) {
+            let low = [format!("{SLOTS}1"), format!("{SLOTS}2")];
+            spent.retain(|key, _| !key.starts_with(ONCE_SHORT) && !key.starts_with(PACT_SLOTS) && !SHORT_REST.contains(&key.as_str()) && !low.contains(key));
         }
     }
 
@@ -427,5 +442,16 @@ data "UseCosts" "ActionPoint:1	"
         stats.parse("new entry \"Target_Bless\"\ndata \"UseCosts\" \"ActionPoint:1\"\ndata \"SpellFlags\" \"HasVerbalComponent;IsConcentration\"\n");
         assert!(Cost::read(&stats, "Target_Bless").concentration);
         assert!(!Cost::read(&stats, "Target_MainHandAttack").concentration);
+    }
+
+    #[test]
+    fn a_spell_cast_with_words_is_told_from_one_cast_without() {
+        let mut stats = Stats::default();
+        stats.parse("new entry \"Target_SacredFlame\"\ndata \"SpellFlags\" \"HasVerbalComponent;HasSomaticComponent;IsSpell;IsHarmful\"\n");
+        stats.parse("new entry \"Projectile_MainHandAttack\"\ndata \"SpellFlags\" \"IsAttack;IsHarmful\"\n");
+        stats.parse("new entry \"Shout_Dash\"\ndata \"SpellFlags\" \"IgnoreSilence;Stealth\"\n");
+        assert!(Cost::read(&stats, "Target_SacredFlame").verbal, "no sacred flame in a silence");
+        assert!(!Cost::read(&stats, "Projectile_MainHandAttack").verbal, "a shot takes no words");
+        assert!(!Cost::read(&stats, "Shout_Dash").verbal);
     }
 }

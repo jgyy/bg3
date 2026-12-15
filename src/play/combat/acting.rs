@@ -49,6 +49,18 @@ const DRAW_STEPS: u32 = 4;
 /// The hotbar's toggle for the melee weapons.
 const MELEE_SET: &str = "MeleeToggle";
 
+/// Reads a scroll `who`'s pack holds at an enemy worth it (see [`kit::pick`]; `cantrips`: a cantrip's too), and spends
+/// it; the step, or None when it holds none to read now.
+fn read_scroll(player: &mut Player, who: &str, t: &mut Turn, afar: &[Foe], focus: &[&str], cantrips: bool) -> Result<Option<Step>, BridgeError> {
+    let Some((scroll, spell, cost, enemy)) = kit::pick(player, who, afar, focus, cantrips)? else { return Ok(None) };
+    log_info!(LOG, "{who} reads a scroll of {spell} at {enemy}");
+    player.combat.foes.insert(enemy.clone());
+    player.combat.strikes(player.state.round);
+    cast(player, who, t, spell, &cost, &enemy)?;
+    kit::spend(player, who, scroll)?;
+    Ok(Some(Step::Acted(format!("read a scroll at {enemy}"))))
+}
+
 /// Draws the melee weapons of those yet to (the plain attack uses whichever weapons are out, and an arrow kills), one
 /// step at a time, as a player does: the member selected, then the hotbar's toggle clicked; whether a step was taken.
 fn draw_melee(player: &mut Player) -> Result<bool, BridgeError> {
@@ -268,6 +280,15 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     } else {
         movement + MELEE_REACH
     };
+    if whole && caster && !only_spared && !t.silenced && objective.is_none_or(|o| o.knock_out.is_empty()) {
+        // A caster whose slots are spent reads a scroll its pack holds sooner than it casts a cantrip (and its mind,
+        // which a scroll's spell goes by, is the party's best).
+        if tactics::ranged(player, who, t, false)?.is_none_or(|(_, cost)| cost.slot.is_none()) {
+            if let Some(step) = read_scroll(player, who, t, &afar, focus, false)? {
+                return Ok(Some(step));
+            }
+        }
+    }
     if whole && caster && !only_spared {
         // From afar: where the enemy is in sight and in range, else from nearer, else at another that is.
         if let Some((spell, cost)) = tactics::ranged(player, who, t, false)? {
@@ -410,6 +431,20 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             }
         }
     }
+    // No enemy the weapon gets to this turn: at a hard fight, a scroll the pack holds read on itself (haste, a mirror
+    // image, a stoneskin ...), once a fight; the round the party closes in is the round to ready oneself in.
+    if whole && !caster && !t.silenced && !only_spared && !tactics::raging(player, who)? {
+        if let Some((scroll, spell, cost, hasted)) = kit::ward(player, who, foes)? {
+            log_info!(LOG, "{who} reads a scroll of {spell} on itself");
+            cast(player, who, t, spell, &cost, who)?;
+            kit::spend(player, who, scroll)?;
+            if hasted {
+                // (Haste's second action is there the turn it is read.)
+                t.actions += 1;
+            }
+            return Ok(Some(Step::Acted(format!("read a scroll of {spell} on itself"))));
+        }
+    }
     // No enemy the weapon gets to this turn: a grenade the pack holds thrown where two enemies or more stand in its
     // burst and none of the party (a rage stops no throw), where nobody is to be knocked out.
     if whole && !caster && objective.is_none_or(|o| o.knock_out.is_empty()) {
@@ -424,14 +459,11 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     }
     // No enemy the weapon gets to this turn: a scroll the pack holds read at one worth it (a fighter's twenty scrolls
     // went unread through a lost fight), where nobody is to be knocked out and its reader is in no rage.
-    if whole && !caster && objective.is_none_or(|o| o.knock_out.is_empty()) && !tactics::raging(player, who)? {
-        if let Some((scroll, spell, cost, enemy)) = kit::pick(player, who, &afar, focus)? {
-            log_info!(LOG, "{who} reads a scroll of {spell} at {enemy}");
-            player.combat.foes.insert(enemy.clone());
-            player.combat.strikes(player.state.round);
-            cast(player, who, t, spell, &cost, &enemy)?;
-            kit::spend(player, who, scroll)?;
-            return Ok(Some(Step::Acted(format!("read a scroll at {enemy}"))));
+    if whole && !caster && !t.silenced && objective.is_none_or(|o| o.knock_out.is_empty()) && !tactics::raging(player, who)? {
+        // (A cantrip's scroll only by one with no shot of its own.)
+        let cantrips = tactics::ranged(player, who, t, true)?.is_none();
+        if let Some(step) = read_scroll(player, who, t, &afar, focus, cantrips)? {
+            return Ok(Some(step));
         }
     }
     // A shot at one in sight with the bow or crossbow carried (the extra attack's second blow may be one too), else a

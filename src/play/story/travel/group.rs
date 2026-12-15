@@ -104,6 +104,10 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
     if o.alone || !o.unseen.is_empty() || player.state.in_camp(host) || player.story.gather_held.is_some_and(|t| t.elapsed() < GATHER_HOLD) {
         return Ok(None);
     }
+    // (Nor on a ladder, nor at the end of one just climbed: those who follow take it after the host once it walks on.)
+    if super::ladder::in_the_way(player, host)? {
+        return Ok(None);
+    }
     // (A trap the party has spotted holds back those who follow: they walk through none they have seen. The host, across it
     // by its own order, waited four minutes for three who stood beyond the morgue's gas vent, five metres from it: a trap
     // near by is made safe first, as a player does who sees the others stop at it.)

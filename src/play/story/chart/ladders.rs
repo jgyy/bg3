@@ -79,11 +79,18 @@ pub(in crate::play::story) fn near_a_climb(at: Pos) -> bool {
     CLIMBS.iter().any(|(_, foot, head)| flat_distance(at, *foot) <= CLIMB_NEAR || flat_distance(at, *head) <= CLIMB_NEAR)
 }
 
-/// The ledges a character jumps up or down that stand higher than the router's own jumps go: the level and the two
-/// spots, both seen jumped between in the game.
-pub(super) const LEAPS: [(&str, Pos, Pos); 1] = [
+/// The jumps the router does not plan of itself (a ledge higher than its own jumps go, a gap over what the map takes for
+/// deep water): the level and the two spots, seen jumped between in the game where nothing else is said.
+pub(super) const LEAPS: [(&str, Pos, Pos); 3] = [
     // (The platform in the colony under Moonrise where the portal out of it opens.)
     ("SCL_Main_A", [869.25, -52.65, -36.25], [869.25, -49.3, -32.25]),
+    // (The rift by the waterfall south-east of the Underdark's beach, crossed to the cragged rock that leads down into the
+    // kuo-toa's cove: from its rim onto a mushroom's cap a metre and a half off and as much lower, and from that cap up
+    // onto the next, a metre off and a good metre higher. The map has deep water under both, and the router jumps over
+    // none; but whoever falls in here the story sets down in the cove itself, unharmed (Act1_UND_KuoToaGod.txt, "Fall
+    // into Lair"). Read off the game's ground and the wiki's telling of 2026-12-15: the party found no way in before.)
+    ("WLD_Main_A", [71.25, 17.7, -238.25], [73.75, 15.9, -238.25]),
+    ("WLD_Main_A", [75.75, 15.9, -238.25], [77.75, 17.0, -238.25]),
 ];
 
 /// The jumps down over deep water, which the router will not plan of itself (one who comes up short drowns), each well

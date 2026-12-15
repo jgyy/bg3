@@ -180,6 +180,18 @@ fn party_at_least(player: &mut Player, n: i64) -> Result<bool, BridgeError> {
     Ok(player.bridge.batch(&asks)?.iter().all(|a| a.pointer("/args/1").and_then(Value::as_i64).is_some_and(|level| level >= n)))
 }
 
+/// Adds to `places` what `done` is told by standing near.
+fn stood_near(done: &Done, places: &mut Vec<&'static str>) {
+    match done {
+        Done::Near(obj, _) | Done::AllNear(obj, _) => places.push(obj),
+        Done::Either(a, b) | Done::Both(a, b) => {
+            stood_near(a, places);
+            stood_near(b, places);
+        }
+        _ => {}
+    }
+}
+
 /// Whether an objective is done.
 pub(crate) fn done(player: &mut Player, host: &str, level: &str, o: &Objective) -> Result<bool, BridgeError> {
     holds(player, host, level, &o.done)
@@ -260,9 +272,14 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
         // it went on, and straight back in.)
         let past = o.passage && (player.story.furthest.get(o.level).is_some_and(|&reached| reached > i) || given_up_beyond(player, o.level, i));
         if !past && !player.story.given_up.contains_key(o.name) && !done(player, &host, &level, o)? {
-            // (A side matter whose place lies in an area above the party's level waits: none is entered below its level.)
-            if let Some(target) = crate::play::story::target(&o.goal).filter(|_| o.optional) {
-                if crate::play::story::explore::areas::waits(player, &level, o.name, target)? {
+            // (A side matter whose place lies in an area above the party's level waits: none is entered below its level. So does
+            // one that only leads there, done by standing near something of that area: the stairs down to Moonrise's prison
+            // were taken at level 7 for a prison of level 8 whose own step waited, the party sent on to the Gauntlet at once,
+            // and back to the stairs from there, to and fro by the map for a quarter of an hour, 2026-12-15.)
+            if o.optional {
+                let mut places: Vec<&'static str> = crate::play::story::target(&o.goal).into_iter().collect();
+                stood_near(&o.done, &mut places);
+                if crate::play::story::explore::areas::waits(player, &level, o.name, &places)? {
                     continue;
                 }
             }

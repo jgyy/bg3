@@ -1,0 +1,105 @@
+//! Taking a ladder, a climb or a door that leads elsewhere, once: used again while its climber is still on it, the game
+//! takes it straight back the way it came, and a walker sent to and fro between two floors is stopped.
+
+use std::time::{Duration, Instant};
+
+use super::doors::{closed, try_door};
+use super::ladders::GATES;
+use super::{passages, take, LOG};
+use crate::bridge::osi::{same, Pos};
+use crate::bridge::BridgeError;
+use crate::log_info;
+use crate::play::story::travel::ladder;
+use crate::play::Player;
+
+/// How long a climb ordered is left to end before its ladder is used again.
+const CLIMB_TIME: Duration = Duration::from_secs(5);
+/// How many times one walker is ordered over one climb or gap without an item within [`CLIMBS_WITHIN`].
+const GAP_ORDERS: usize = 2;
+/// How many times one walker takes one ladder within [`CLIMBS_WITHIN`].
+const CLIMBS_MOST: usize = 3;
+/// How long a ladder taken counts against [`CLIMBS_MOST`].
+const CLIMBS_WITHIN: Duration = Duration::from_secs(150);
+
+/// Takes `who` over a link as [`take`] does, but a ladder (or a door that leads elsewhere) only once a climb: used again while
+/// the climber is still on it, the game takes it straight back the way it came, up and down for as long as the
+/// order is repeated. So a climb ordered is left [`CLIMB_TIME`] to end (true: under way), and a walker that has
+/// taken one ladder [`CLIMBS_MOST`] times within [`CLIMBS_WITHIN`] is going back and forth between two things on
+/// two floors: the ladder is not taken again for now (false: no way on, and what was walked to is left).
+pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name: &str) -> Result<bool, BridgeError> {
+    // (A door the grid has no ground under is opened, or struck where jammed, before it is walked through.)
+    if GATES.iter().any(|g| g.1 == ladder) {
+        if let Some(at) = player.travel.chart.fixtures.doors.iter().find(|(door, _)| door == ladder).map(|(_, at)| *at) {
+            if closed(player, ladder)? {
+                return try_door(player, who, ladder, at, name);
+            }
+        }
+        return take(player, who, ladder, far);
+    }
+    if let Some(waiting) = passages::unlock(player, who, ladder, name)? {
+        return Ok(waiting);
+    }
+    if ladder.is_empty() {
+        // (A climb or a gap crossed on the game's own path: an order the engine does not carry out (no path over it after all) was
+        // repeated every step for a minute, the party stood by it. Ordered once in a while, and only so often.)
+        let key = format!("{:.0},{:.0}", far[0], far[2]);
+        let climbs = &mut player.travel.chart.climbs;
+        climbs.retain(|(_, _, at)| at.elapsed() < CLIMBS_WITHIN);
+        let mine: Vec<Instant> = climbs.iter().filter(|(w, l, _)| same(w, who) && *l == key).map(|(_, _, at)| *at).collect();
+        if mine.last().is_some_and(|at| at.elapsed() < CLIMB_TIME) {
+            return Ok(true);
+        }
+        if mine.len() >= GAP_ORDERS {
+            log_info!(LOG, "{name}: {who} was ordered over to [{key}] {} times of late and is no further: not again for now", mine.len());
+            player.travel.chart.tired.insert(key, Instant::now());
+            // (The way found is dropped, with the climb in it: the next is found without.)
+            player.travel.chart.way = None;
+            return Ok(false);
+        }
+        log_info!(LOG, "{name}: {who} takes the climb to [{key}]");
+        player.travel.chart.climbs.push((who.to_string(), key, Instant::now()));
+        return take(player, who, ladder, far);
+    }
+    // (An errand by the way takes nobody straight back over the ladder it has just taken.)
+    if ladder::turned_back(player, who, ladder, name) {
+        log_info!(LOG, "{name}: not back over the {ladder} {who} has just taken: left for now");
+        return Ok(false);
+    }
+    // (A climb the game took up for nothing is ordered again, and was none.)
+    if ladder::came_to_nothing(player, who, ladder)? {
+        log_info!(LOG, "{name}: the game took up no climb of the {ladder} for {who}: ordered again");
+        ladder::again(player, who);
+        let climbs = &mut player.travel.chart.climbs;
+        if let Some(last) = climbs.iter().rposition(|(w, l, _)| same(w, who) && l == ladder) {
+            climbs.remove(last);
+        }
+    }
+    let climbs = &mut player.travel.chart.climbs;
+    climbs.retain(|(_, _, at)| at.elapsed() < CLIMBS_WITHIN);
+    let mine: Vec<Instant> = climbs.iter().filter(|(w, l, _)| same(w, who) && l == ladder).map(|(_, _, at)| *at).collect();
+    if mine.last().is_some_and(|at| at.elapsed() < CLIMB_TIME) {
+        return Ok(true);
+    }
+    // (Only where it was the last thing the walker took: back by another door at the foot of one it went through a minute
+    // before, the host took the way out of the grove's inner room for one that led nowhere, and stood shut in.)
+    let last_taken = climbs.iter().filter(|(w, _, _)| same(w, who)).max_by_key(|(_, _, at)| *at).is_some_and(|(_, l, _)| l == ladder);
+    if !mine.is_empty() && last_taken && passages::did_nothing(player, who, ladder)? {
+        log_info!(LOG, "{name}: {ladder} leads {who} nowhere (too small for it, perhaps): not taken again");
+        return Ok(false);
+    }
+    if mine.len() >= CLIMBS_MOST {
+        log_info!(LOG, "{name}: {who} has taken the {ladder} {} times of late: not again for now (no going up and down it)", mine.len());
+        // (One sent up and down so climbs on of itself, by the orders the game still holds: cut off. A companion led stood
+        // at a ladder's head for seven minutes, climbing, and the party waited for it.)
+        ladder::cut_a_looping_climb(player, who)?;
+        return Ok(false);
+    }
+    // (Nor is one taken while another of the party is on a ladder: the game drops the order, and the rest follow in turn.)
+    if ladder::taken(player, who)? {
+        return Ok(true);
+    }
+    player.travel.chart.climbs.push((who.to_string(), ladder.to_string(), Instant::now()));
+    let foot = player.bridge.position(who)?.unwrap_or_default();
+    ladder::note(player, who, ladder, foot, far[1], name);
+    take(player, who, ladder, far)
+}

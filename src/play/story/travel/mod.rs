@@ -35,7 +35,7 @@ pub(in crate::play::story) use group::gather;
 use group::linked;
 pub(in crate::play::story) use group::look_again;
 pub use group::{keep_chained, part};
-mod ladder;
+pub(crate) mod ladder;
 mod leaps;
 pub(crate) use leaps::MOST as LEAP_MOST;
 pub(crate) use leaps::{leave_behind, scatter};
@@ -240,8 +240,10 @@ pub struct Travel {
     pub walls: Vec<crate::map::barrier::Line>,
     /// the jump spell last cast, on whom, when and how often
     pub(crate) boosted: Option<(String, Instant, u8)>,
-    /// who is on a ladder now: where it was taken up from, the height it leads to, and when
-    pub(crate) ladders: std::collections::BTreeMap<String, (Pos, f64, Instant)>,
+    /// the climb last ordered of each walker (see [`ladder`])
+    pub(crate) ladders: std::collections::BTreeMap<String, ladder::Climb>,
+    /// who of the party the game has climbing, and since when it was seen so
+    pub(crate) climbers: std::collections::BTreeMap<String, Instant>,
     /// where the party's members were last seen (see [`leaps`])
     pub(crate) seen: leaps::Seen,
     /// the host's walk under way
@@ -297,11 +299,6 @@ pub struct Travel {
 }
 
 impl Travel {
-    /// Whether `who`, standing at `at`, is on a ladder it took up and has not finished climbing.
-    pub(crate) fn climbing(&self, who: &str, at: Pos) -> bool {
-        self.ladders.get(crate::bridge::osi::guid(who)).is_some_and(|(foot, far, since)| ladder::on_the_ladder(at, *foot, *far, since.elapsed()))
-    }
-
     /// Notes a chasm a character fell into at `at`.
     pub fn fell(&mut self, at: Pos) {
         if !self.chasms.iter().any(|c| flat_distance(*c, at) < 2.0) {
@@ -446,7 +443,7 @@ pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
     // goes up, not across: taken for stalled half a second up a ladder, its climb was cut off half way, and up and down
     // the same ladder the host went three times; only one on it longer than a climb takes is one the engine loops.)
     let landing = player.travel.landed.is_some_and(|t| t.elapsed() < LANDING);
-    let climbing = player.travel.climbing(who, at);
+    let climbing = ladder::climbing(player, who, at)?;
     if w.moved.elapsed() < STALL.div_f64(player.speed.max(1.0)).max(LEAST_STALL) || landing || climbing || super::chart::jumping(player) || super::chart::opening(player) {
         return Ok(Walking::Underway);
     }
@@ -469,7 +466,7 @@ pub(crate) fn walk_to(player: &Player, who: &str, to: Pos, event: &str) -> Resul
     if let Some(from) = player.bridge.position(who)? {
         // (On a ladder: an order now takes the climber off it half way, down it falls, and up it climbs again, for ever. The climb
         // is left to end.)
-        if player.travel.climbing(who, from) {
+        if ladder::climbing(player, who, from)? {
             return Ok(true);
         }
         if let Some(door) = super::chart::barred(player, from, to)? {
@@ -611,7 +608,7 @@ pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<b
 fn hop_towards(player: &mut Player, who: &str, target: &str, name: &str) -> Result<bool, BridgeError> {
     let (Some(from), Some(to)) = (player.bridge.position(who)?, player.bridge.position(target)?) else { return Ok(false) };
     // (Nor is a way planned from a ladder: a climber half way up stands off the map, and the way planned from there leads down.)
-    if player.travel.climbing(who, from) {
+    if ladder::climbing(player, who, from)? {
         return Ok(true);
     }
     if player.travel.towards != target || player.travel.purpose != name {
@@ -727,6 +724,10 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
     let mut called = false;
     let mut fetch = None;
     let falling = player.travel.falling.is_some_and(|t| t.elapsed() < FALLING_FOR);
+    // (Those who follow take a ladder one after another, a second or two each: while one of the party is on one the rest
+    // are on their way, and none is called. A call takes one out of the following, and the bot's own orders, a ladder
+    // each, got in one another's way: two came up, the third walked off from the ladder's foot and was gone back for.)
+    let queueing = !ladder::climbers(player)?.is_empty();
     for member in super::party(player)? {
         // (Nor is one down called or gone back for: it is helped up where a walk gets to it.)
         if same(&member, host) || player.bridge.is("IsInCombat", &member)? || player.bridge.hitpoints(&member)? == Some(0) {
@@ -759,6 +760,9 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
             continue;
         }
         // (One following comes by itself: the host waits for it a while before it is called.)
+        if together && queueing && recall.left.is_none() {
+            recall.since = now;
+        }
         if together && recall.since.elapsed() < FOLLOW_FOR && recall.left.is_none() {
             called = true;
             continue;

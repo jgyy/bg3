@@ -478,6 +478,28 @@ fn blast(player: &Player, who: &str, foes: &[Foe]) -> Result<Option<String>, Bri
     blast_at(player, who, foes, BLAST, SPELL_RANGE, Some(BLAST_WORTH))
 }
 
+/// Where everybody stands whom a blast must not catch: the party's own, whoever stands by that is none of the `foes`,
+/// `who` itself, and whatever the walkthrough wants kept whole; the dead left out.
+pub(super) fn friends(player: &Player, who: &str, foes: &[Foe]) -> Result<Vec<Pos>, BridgeError> {
+    // (Everybody else around: the party's, and whoever stands by that is no enemy.)
+    let around = player.combat.around.as_ref().map(|(_, found)| found.clone()).unwrap_or_default();
+    let others: Vec<&String> = around.iter().filter(|c| !foes.iter().any(|f| same(&f.name, c))).collect();
+    let party: Vec<String> = player.story.party.as_ref().map(|(_, p)| p.clone()).unwrap_or_default();
+    // (And whatever the walkthrough wants kept whole: a fire flask thrown at the shades beside Halsin's portal burnt a
+    // third of the portal away.)
+    let guarded = player.combat.guarded.clone();
+    let names: Vec<&str> = party.iter().map(String::as_str).chain(others.iter().map(|c| c.as_str())).chain(std::iter::once(who)).chain(guarded).collect();
+    let asks: Vec<Value> = names.iter().flat_map(|n| [json!({ "query": "GetPosition", "args": [n, null, null, null] }), json!({ "query": "IsDead", "args": [n, null] })]).collect();
+    let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
+    Ok((0..names.len())
+        .filter(|i| answers.get(2 * i + 1).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64) != Some(1))
+        .filter_map(|i| {
+            let at = answers.get(2 * i)?;
+            Some([at.pointer("/args/1")?.as_f64()?, at.pointer("/args/2")?.as_f64()?, at.pointer("/args/3")?.as_f64()?])
+        })
+        .collect())
+}
+
 /// Whom a blast of `radius` metres is aimed at from within `range`: the enemy in sight whose blast catches the most
 /// enemies (two or more, or one with `alone` life or more) and none of the party's own nor of those standing by who are
 /// not enemies; None when there is none.
@@ -497,23 +519,7 @@ pub(super) fn blast_at(player: &Player, who: &str, foes: &[Foe], radius: f64, ra
         return Ok(None);
     }
     caught.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
-    // (Everybody else around: the party's, and whoever stands by that is no enemy.)
-    let around = player.combat.around.as_ref().map(|(_, found)| found.clone()).unwrap_or_default();
-    let others: Vec<&String> = around.iter().filter(|c| !foes.iter().any(|f| same(&f.name, c))).collect();
-    let party: Vec<String> = player.story.party.as_ref().map(|(_, p)| p.clone()).unwrap_or_default();
-    // (And whatever the walkthrough wants kept whole: a fire flask thrown at the shades beside Halsin's portal burnt a
-    // third of the portal away.)
-    let guarded = player.combat.guarded.clone();
-    let names: Vec<&str> = party.iter().map(String::as_str).chain(others.iter().map(|c| c.as_str())).chain(std::iter::once(who)).chain(guarded).collect();
-    let asks: Vec<Value> = names.iter().flat_map(|n| [json!({ "query": "GetPosition", "args": [n, null, null, null] }), json!({ "query": "IsDead", "args": [n, null] })]).collect();
-    let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
-    let friends: Vec<Pos> = (0..names.len())
-        .filter(|i| answers.get(2 * i + 1).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64) != Some(1))
-        .filter_map(|i| {
-            let at = answers.get(2 * i)?;
-            Some([at.pointer("/args/1")?.as_f64()?, at.pointer("/args/2")?.as_f64()?, at.pointer("/args/3")?.as_f64()?])
-        })
-        .collect();
+    let friends = friends(player, who, foes)?;
     Ok(caught.into_iter().find(|(_, _, e)| friends.iter().all(|f| flat(*f, e.at) > radius + CLEAR_OF_BLAST)).map(|(_, _, e)| e.name.clone()))
 }
 

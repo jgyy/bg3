@@ -210,6 +210,47 @@ pub(super) fn withdraw(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe
     Ok(true)
 }
 
+/// How far a sphere of silence reaches from its middle, in metres (the game's `SILENCED_AURA`), and how far beyond its
+/// edge one who leaves it walks.
+const SILENCE: (f64, f64) = (6.0, 1.0);
+/// How many spots round a sphere of silence are tried to step out to.
+const WAYS_OUT: u32 = 12;
+
+/// Walks `who`, silenced, out of the sphere of silence it stands in, to the nearest spot beyond its edge that its
+/// turn's walk gets to: its spells take words, and none is spoken in there (a duergar's silence over the Underdark's
+/// beach held three of the party a whole fight: sacred flame, fireball and the turning of the undead ordered turn after
+/// turn, and none cast). Whether a walk was ordered.
+pub(super) fn out_of_silence(player: &mut Player, who: &str, t: &mut Turn, movement: f64) -> Result<bool, BridgeError> {
+    let walk = movement - 0.2;
+    let Some(sphere) = player.state.silences.get(guid(who)).cloned() else { return Ok(false) };
+    if walk < LEAST_WALK || t.walks >= MAX_WALKS {
+        return Ok(false);
+    }
+    let (Some(from), Some(middle)) = (player.bridge.position(who)?, player.bridge.position(&sphere)?) else { return Ok(false) };
+    let mut best: Option<(f64, Pos)> = None;
+    for way in 0..WAYS_OUT {
+        let angle = f64::from(way) * std::f64::consts::TAU / f64::from(WAYS_OUT);
+        let edge = SILENCE.0 + SILENCE.1;
+        let toward = [middle[0] + edge * angle.cos(), from[1], middle[2] + edge * angle.sin()];
+        let Some(spot) = player.bridge.valid_position(toward, 1.5, who)?.filter(|p| (p[1] - from[1]).abs() < 4.0 && flat_distance(*p, middle) > SILENCE.0 + 0.3) else { continue };
+        let far = flat_distance(from, spot);
+        if far <= walk && best.is_none_or(|(d, _)| far < d) && story::travel::walkable(player, who, from, spot)? {
+            best = Some((far, spot));
+        }
+    }
+    let Some((far, at)) = best else {
+        log_info!(LOG, "{who} is silenced and its walk ({walk:.0} m) leads out of the silence nowhere: it fights without words this turn");
+        return Ok(false);
+    };
+    if !story::travel::walk_to(player, who, at, "bg3bot_close_in")? {
+        return Ok(false);
+    }
+    log_info!(LOG, "{who} is silenced: it steps out of the silence ({far:.0} m) before it casts");
+    t.walks += 1;
+    t.closing = Some(Closing { since: Instant::now(), from, last: from, moved: Instant::now(), towards: String::new() });
+    Ok(true)
+}
+
 /// How near an enemy stands to strike whoever walks away from it.
 const ITS_REACH: f64 = 2.0;
 /// Below this share of its hit points a character walks up to no enemy.
@@ -298,7 +339,7 @@ pub(super) fn rescue(player: &mut Player, who: &str, t: &mut Turn, movement: f64
             continue;
         }
         if player.bridge.is("IsDead", &ally)? {
-            let (true, Some(at), Some(d)) = (carries, player.bridge.position(&ally)?, player.bridge.distance(who, &ally)?) else { continue };
+            let (true, Some(at), Some(d)) = (carries && !t.silenced, player.bridge.position(&ally)?, player.bridge.distance(who, &ally)?) else { continue };
             if d <= REVIVE_REACH {
                 player.combat.helped.insert(guid(&ally).to_string(), Instant::now());
                 log_info!(LOG, "{who} reads a scroll of revivify over {ally}");

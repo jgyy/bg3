@@ -1,9 +1,9 @@
-//! The laptop's battery: the bot stops the game when the battery falls below 40% and plays again once it has charged
+//! The laptop's battery: the bot stops the game when the battery falls below 30% and plays again once it has charged
 //! back to 90% (the charger is slower than the game drains it). Linux tells of the battery in `/sys`, macOS through
 //! `pmset -g batt`.
 
 /// Below this charge (percent) the game is stopped.
-pub const LOW: u8 = 40;
+pub const LOW: u8 = 30;
 /// At this charge (percent) and above, playing resumes.
 pub const HIGH: u8 = 90;
 
@@ -107,10 +107,11 @@ mod tests {
     }
 
     #[test]
-    fn pauses_below_40_and_resumes_at_90() {
+    fn pauses_below_30_and_resumes_at_90() {
         let mut g = Gate::default();
-        assert!(g.may_play(at(41)));
-        assert!(!g.may_play(at(39)));
+        assert!(g.may_play(at(31)));
+        assert!(g.may_play(at(30)));
+        assert!(!g.may_play(at(29)));
         assert!(!g.may_play(at(60)), "still charging");
         assert!(!g.may_play(at(89)));
         assert!(g.may_play(at(90)));

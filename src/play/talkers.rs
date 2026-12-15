@@ -405,7 +405,9 @@ pub fn step(player: &mut Player, host: &str, everyone: bool) -> Result<Option<St
         return Ok(None);
     }
     // (Asked, and the conversation not begun yet: nothing else is ordered, or the host walks off from it.)
-    if player.story.talkers.asked.is_some_and(|t| t.elapsed() < OPENING) && player.story.dialog_seen.is_none_or(|d| d.elapsed() > OPENING) {
+    // (Begun is a conversation seen since the asking: one seen a moment before it, the last one's, is not it. Taken for it,
+    // the camp was left as the next one opened, the click lost, and the party stood twenty seconds for the next.)
+    if player.story.talkers.asked.is_some_and(|t| t.elapsed() < OPENING && player.story.dialog_seen.is_none_or(|d| d < t)) {
         return Ok(Some(Step::Waited("a conversation asked for is to begin".into())));
     }
     if player.story.talkers.going.is_some() {

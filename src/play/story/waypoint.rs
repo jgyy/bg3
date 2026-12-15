@@ -161,6 +161,10 @@ const STUCK_TRIES: usize = 2;
 /// Travels towards `target`, stuck walking there, to a waypoint the map shows a walk from comes near it (none tried
 /// already, at most `STUCK_TRIES` for a target; a level without a map: any); whether a travel is started.
 pub fn start_towards(player: &mut Player, host: &str, target: &str) -> Result<bool, BridgeError> {
+    // (Under the game's bar none is begun, and none is held to have led nowhere.)
+    if barred_here(player) {
+        return Ok(false);
+    }
     let (Some(from), Some(to)) = (player.bridge.position(host)?, player.bridge.position(target)?) else { return Ok(false) };
     if super::chart::short_of(player, host, from, to)?.is_none() {
         return Ok(start(player, target));
@@ -458,6 +462,25 @@ pub(super) fn walk_clear(player: &mut Player, host: &str, name: &str) -> Result<
     Ok(None)
 }
 
+/// How far off what an objective pursues must be for the party to walk out from under a bar on fast travel for it (nearer,
+/// it is walked to: the bar holds over the ground it stands on as well).
+const BEYOND_THE_BAR: f64 = 150.0;
+
+/// [`walk_clear`] for an objective that pursues something far off, with fast travel barred where the party stands: the hunt
+/// took a mushroom ring down into the hag's lair, which bars it, the next objective lay across the Underdark's lake, and the
+/// party stood in the lair for minutes, no walk leading there and no journey to be had. None where no bar holds, the target is
+/// near, or no walk leads out.
+pub(super) fn out_from_under(player: &mut Player, host: &str, o: &super::walkthrough::Objective) -> Result<Option<Step>, BridgeError> {
+    if player.story.waypoints.nowhere.is_none() || player.state.in_combat() {
+        return Ok(None);
+    }
+    let Some(target) = super::target(&o.goal) else { return Ok(None) };
+    if player.bridge.distance(host, target)?.is_none_or(|d| d <= BEYOND_THE_BAR) {
+        return Ok(None);
+    }
+    walk_clear(player, host, o.name)
+}
+
 /// Begins a tour (see [`start_few`]).
 fn begin(player: &mut Player, target: &str, most: usize) -> bool {
     if tour_over(player, target) || in_camp(player) {
@@ -633,8 +656,11 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                     Some(host) => player.bridge.position(&host)?,
                     None => None,
                 };
-                player.story.waypoints.wanted = None;
-                player.story.waypoints.stage = Stage::Idle;
+                // (The journey asked for was not made: it is asked for again, at once, as soon as the party is clear of the
+                // bar. Held against its target, the one waypoint that led on was not tried again for five minutes.)
+                let w = &mut player.story.waypoints;
+                (w.wanted, w.last, w.fruitless) = (None, None, None);
+                w.stage = Stage::Idle;
                 player.bridge.input(&json!([{ "key": "escape" }]))?;
                 return Ok(Some(Step::Acted("closed the map".into())));
             }

@@ -54,7 +54,13 @@ const FOLLOWERS: [Follower; 3] = [
         had: &["CAMP_OwlbearCub_State_BecameCampFollower_a9742288-21b5-428a-9efa-a2e73981c02f"],
         brought_by: &["slay the owlbear in its cave", "rest a night for the owlbear's cub to leave its cave", "rest the nights the owlbear's cub comes to the camp"],
     },
-    Follower { deadline: 0, what: "the gnome Barcus", land: "WLD_Main_A", had: &["UND_UnfortunateGnome_State_Freed_ce63b2ca-4692-551f-db78-0bff8dd0da6d"], brought_by: &["break the cave-in over Nere", "stand against Nere for the gnomes", "have the gnomes set free", "send Barcus to the camp"] },
+    Follower {
+        deadline: 0,
+        what: "the gnome Barcus",
+        land: "WLD_Main_A",
+        had: &["UND_UnfortunateGnome_State_Freed_ce63b2ca-4692-551f-db78-0bff8dd0da6d"],
+        brought_by: &["break the cave-in over Nere", "stand against Nere for the gnomes", "have the gnomes set free", "send Barcus to the camp"],
+    },
     Follower {
         deadline: 0,
         what: "Minthara",

@@ -446,8 +446,9 @@ within 50 m out of the pass as well. A companion's challenge in the night ("Let'
 of your obsession.": the duel turns her hostile for its length, which "one company" answers by loading the save, to be
 asked the same again) is declined: the answer that declines is the one taken.
 
-**The camera goes with whoever walks**: the game's follows whoever is selected, so a companion walking while the
-selected one stands is selected for as long as it walks, and the host again once nobody does (`bridge/camera.rs`).
+**The camera stays with the host**: the game's follows whoever is selected, so out of a fight the host is selected
+again whenever the game or a click of the bot's own has left a companion selected (`bridge/camera.rs`). In a fight the
+game selects whose turn it is.
 
 **How fast the bot thinks.** Each question to the game waits for the story's next tick (the bridge asks for one every
 10 ms of game time, so a request costs 20-40 ms), whatever the number of questions in the request; so a step asks as
@@ -462,7 +463,7 @@ judged by the average frame rate at 1x speed (every few minutes the game is slow
 its frames counted; the last three such counts are averaged): a step lower below 30 fps, a step higher above 60, FSR's share of the resolution being the first dial
 (the game is saved and started again at a quiet moment, since it reads its settings as it starts; a step the frame rate
 fell under 30 on is not climbed back onto); restarts a crashed or hung game (a game whose own process is gone at once: the integrated GPU's
-driver resets itself now and then and takes the game with it); plays only while the battery allows it (stops below 40%, plays again
+driver resets itself now and then and takes the game with it); plays only while the battery allows it (stops below 30%, plays again
 from 90%); mutes the game while it is not on screen and plays it at full volume when it is; and, for as long as the
 bot runs, keeps the laptop awake and its screen unlocked (no automatic sleep, dimming, screen-off or lock, and no
 sleep from the Sleep button or a closed lid either).

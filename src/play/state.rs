@@ -11,6 +11,8 @@ use crate::bridge::Event;
 
 /// How many of a character's last spells and attacks are kept.
 const CASTS_KEPT: usize = 8;
+/// The status of one who stands in a sphere of silence (the spell's: no word is spoken in it, and no spell with words cast).
+const SILENCED: &str = "SILENCED";
 /// What the statuses that take a character out of a fight have in their names (it cannot act, or not as it would).
 const DISABLING: [&str; 12] = ["PARALY", "STUN", "HOLD_", "SLEEP", "HYPNO", "DOMINAT", "PETRIF", "BANISH", "INCAPACIT", "FRIGHTEN", "CONFUS", "COMMAND_"];
 
@@ -81,6 +83,9 @@ pub struct GameState {
     pub short_rests: i64,
     /// how many long rests finished
     pub long_rests: i64,
+    /// who stands in a sphere of silence, and the sphere it stands in (GUIDs: the one silenced, and what silences it,
+    /// which stands at the sphere's middle)
+    pub silences: BTreeMap<String, String>,
     /// who was taken out of the running fight by whom (GUIDs: the one paralysed, held, put to sleep ..., and the one
     /// who did it), each pair once
     pub disabled: Vec<(String, String)>,
@@ -89,8 +94,8 @@ pub struct GameState {
     pub rolls: BTreeMap<String, (i64, String, bool)>,
     /// when the game last told that a use of something tried once (the explorer's) was over
     pub used_at: Option<std::time::Instant>,
-    /// when the party was struck out of a fight by what is not of the party (a statue's beam, a trap), newest last
-    pub hurt: Vec<std::time::Instant>,
+    /// when the party was struck out of a fight by what is not of the party (a statue's beam, a trap), and by what, newest last
+    pub hurt: Vec<(std::time::Instant, String)>,
     /// until when blows are not counted: the party has just left what struck it
     pub unhurt_until: Option<std::time::Instant>,
 }
@@ -107,7 +112,12 @@ fn fresh(ms: i64) -> bool {
 impl GameState {
     /// How many blows out of a fight the party has taken of late (see [`Self::hurt`]).
     pub fn hurts(&self) -> usize {
-        self.hurt.iter().filter(|t| t.elapsed() < HURT_KEPT).count()
+        self.hurt.iter().filter(|(t, _)| t.elapsed() < HURT_KEPT).count()
+    }
+
+    /// What struck those blows, each once.
+    pub fn hurt_by(&self) -> std::collections::BTreeSet<String> {
+        self.hurt.iter().filter(|(t, _)| t.elapsed() < HURT_KEPT).map(|(_, by)| by.clone()).collect()
     }
 
     /// Forgets the blows taken, and counts none for a while: the party leaves what struck it, and the blows struck
@@ -166,10 +176,16 @@ impl GameState {
                 // (Who lays such a status on whom: a fight's strikers are told apart from those who take the
                 // party's own out of it, turn after turn.)
                 let (whom, status, by) = (guid(e.s(0)), e.s(1), guid(e.s(2)));
+                if status == SILENCED && !by.starts_with("00000000") {
+                    self.silences.insert(whom.to_string(), by.to_string());
+                }
                 let pair = (whom.to_string(), by.to_string());
                 if !self.combats.is_empty() && whom != by && !by.starts_with("00000000") && DISABLING.iter().any(|d| status.contains(d)) && !self.disabled.contains(&pair) {
                     self.disabled.push(pair);
                 }
+            }
+            "StatusRemoved" if e.s(1) == SILENCED => {
+                self.silences.remove(guid(e.s(0)));
             }
             "CombatRoundStarted" => self.round = e.i(1),
             "TurnStarted" => {
@@ -207,8 +223,8 @@ impl GameState {
                 // village for blows struck in another land.)
                 let blow = e.i(4) > 0 && e.s(5) == "Attack" && fresh(e.ms) && self.unhurt_until.is_none_or(|t| std::time::Instant::now() >= t);
                 if blow && !self.in_combat() && self.ours(struck) && !self.ours(by) && !by.is_empty() && !by.starts_with("NULL_") {
-                    self.hurt.retain(|t| t.elapsed() < HURT_KEPT);
-                    self.hurt.push(std::time::Instant::now());
+                    self.hurt.retain(|(t, _)| t.elapsed() < HURT_KEPT);
+                    self.hurt.push((std::time::Instant::now(), by.to_string()));
                 }
             }
             "Died" => {
@@ -417,6 +433,18 @@ mod tests {
         assert_eq!(s.rolls["bg3bot_pick"], (9, "S_Chest_1".to_string(), false), "the newest answer");
         s.apply(&ev(10, "RollResult", &[json!("LOW_SomeRoll"), json!("Tav"), json!("S_Door"), json!(1), json!(0), json!(0)]));
         assert_eq!(s.rolls.len(), 1, "the story's own rolls are none of the bot's");
+    }
+
+    #[test]
+    fn who_stands_in_a_silence_is_known_with_the_sphere_it_stands_in() {
+        let (gale, sphere) = ("S_Player_Gale_ad9af97d-75da-406a-ae13-7071c563f604", "5c2eac14-d66f-b9ee-5b65-0a85b2a5b8a2");
+        let mut s = GameState::default();
+        s.apply(&ev(1, "StatusApplied", &[json!(gale), json!("SILENCED"), json!(sphere), json!(58601)]));
+        assert_eq!(s.silences.get("ad9af97d-75da-406a-ae13-7071c563f604").map(String::as_str), Some(sphere));
+        s.apply(&ev(2, "StatusRemoved", &[json!(gale), json!("BLESS"), json!("00000000-0000-0000-0000-000000000000"), json!(0)]));
+        assert_eq!(s.silences.len(), 1, "another status gone is not the silence gone");
+        s.apply(&ev(3, "StatusRemoved", &[json!(gale), json!("SILENCED"), json!("00000000-0000-0000-0000-000000000000"), json!(58601)]));
+        assert!(s.silences.is_empty(), "out of the sphere");
     }
 
     #[test]

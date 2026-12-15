@@ -270,7 +270,7 @@ fn worth_the_traps(kept: f64, past: f64) -> bool {
 /// wide is no wall for a party that has to go through, and the bot's own disarming walks were kept off it too: the party
 /// stood at the end of a trial, shut in by the plate at its door, until the game was restarted and again.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn past_traps(player: &mut Player, who: &str, map: &LevelMap, (from, to): (Pos, Pos), name: &str, found: Route, danger: &[Pos], reach: f64) -> Result<Route, BridgeError> {
+pub(super) fn past_traps(player: &mut Player, who: &str, map: &Arc<LevelMap>, (from, to): (Pos, Pos), name: &str, found: Route, danger: &[Pos], reach: f64) -> Result<Route, BridgeError> {
     let line = player.story.current().is_some_and(|o| !o.optional && !matches!(o.goal, Goal::Explore | Goal::Hunt));
     if !line || found.short <= DARK_SHORT {
         return Ok(found);

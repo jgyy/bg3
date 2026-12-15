@@ -194,6 +194,8 @@ pub struct Turn {
     closing_in: bool,
     /// spells used this turn that may be used once a turn
     used: Vec<String>,
+    /// whether the member is silenced now (it casts nothing that takes words)
+    silenced: bool,
     /// how many orders the game refused
     refused: u32,
     /// which of the spells the choices may make the member knows, once asked
@@ -380,6 +382,10 @@ fn can_cast(player: &Player, who: &str, t: &Turn, spell: &'static str, keep: f64
         return Ok(None);
     }
     let cost = player.combat.costs.of(spell);
+    // (No words in a sphere of silence: the game refuses the spell, and the turn was spent on orders it did not take.)
+    if t.silenced && cost.verbal {
+        return Ok(None);
+    }
     let turn_has = (!cost.action || t.actions > 0) && (!cost.bonus || t.bonus > 0);
     let used = match cost.cooldown {
         Cooldown::Turn => t.used.iter().any(|u| u == spell),
@@ -577,6 +583,15 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     }
     if t.knows.is_none() {
         t.knows = Some(tactics::known(player, who)?);
+    }
+    // (Silenced: one whose spells take words steps out of the sphere first, as far as its turn's walk goes, and whoever
+    // stays in it fights with what takes none: its weapon, a throw, a potion.)
+    t.silenced = player.bridge.silenced(who)?;
+    if t.silenced && tactics::caster(who) {
+        let movement = player.bridge.resource(who, "Movement", 0)?.unwrap_or(0.0);
+        if closing::out_of_silence(player, who, t, movement)? {
+            return Ok(Some(Step::Acted("stepped out of a silence".into())));
+        }
     }
     let objective = match t.objective {
         Some(o) => o,

@@ -824,7 +824,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                     player.story.stood = Some((name, was, since, Instant::now()));
                     // (Not for what the story cannot go on without, for long: felt out, and the host may stand while scenes play.)
                     let minor = o.optional || (matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Take(_)) && o.unseen.is_empty());
-                    if (minor && since.elapsed() > STOOD_FOR || since.elapsed() > STOOD_LONG) && !player.state.in_combat() && !player.state.in_dialog() && !player.state.in_camp(&host) {
+                    // (Nor for the nights an objective rests: the host stands by design, until the upkeep asks for the next.)
+                    let waited = minor && since.elapsed() > STOOD_FOR || since.elapsed() > STOOD_LONG;
+                    if waited && o.goal != Goal::Nights && !player.state.in_combat() && !player.state.in_dialog() && !player.state.in_camp(&host) {
                         if let Some(step) = waypoint::escape(player, &host, o.name)? {
                             player.story.stood = None;
                             return Ok(step);
@@ -845,9 +847,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         return Ok(Step::Waited(format!("{} under way", o.name)));
     }
     // A fight hands control to each party member in turn: it goes back to the host (the party follows who is under
-    // control, and the game's menus act for them). Not while the camera is with one of the others for its walk. (Asked of
-    // the one selected: with the freed brain selected, the host walked back to it after every ladder, up and down for ever.)
-    if !player.camera.following() && !player.bridge.controlled(&host)? && player.bridge.hitpoints(&host)?.is_some_and(|hp| hp > 0) {
+    // control, and the game's menus act for them; the camera keeps to it too, see `bridge::camera`). (Asked of the
+    // one selected: with the freed brain selected, the host walked back to it after every ladder, up and down for ever.)
+    if !player.bridge.controlled(&host)? && player.bridge.hitpoints(&host)?.is_some_and(|hp| hp > 0) {
         log_info!(LOG, "taking the host back under control");
         player.bridge.control(&host)?;
     }

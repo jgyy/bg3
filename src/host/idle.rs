@@ -19,6 +19,10 @@
 //! one line in [`AGAIN`] at the most, which carries all that was not told yet (a stall made of short stretches, each
 //! ended by a click that changed nothing, is one line every ten seconds and not one a second). Every second of a
 //! stretch longer than [`LEAST`] is told once: the lines add up to the time lost.
+//!
+//! What the watch above cannot see is told too ([`Round`]): a bot that does the same thing to the game over and over on
+//! one spot is not idle, and gets nowhere. Eight minutes went so, on two baskets side by side that the host turned
+//! between, an order a step, and no line told of it.
 
 use std::time::{Duration, Instant};
 
@@ -49,6 +53,14 @@ const QUOTED: usize = 110;
 /// How long the watch may hear of no step before what it knew is of no use (the game was stopped for the battery, or
 /// started again: the steps come a few hundredths of a second apart while the bot plays).
 const UNWATCHED: Duration = Duration::from_secs(3);
+
+/// How long the bot may do the same thing on one spot before the log is told that it gets nowhere, and how often it is
+/// told again while it goes on.
+const ROUND_FOR: Duration = Duration::from_secs(20);
+/// How often it has done it by then, at the least (a thing done twice with a long wait between is no going round).
+const ROUND_TIMES: u32 = 20;
+/// How far the host gets from where it began to have got somewhere, in metres.
+const ROUND_SPOT: f64 = 4.0;
 
 /// How the waits whose time is the game's own begin: a fight's turns (the enemies', and the party's own blows and
 /// walks playing out, which the fight waits on by the game's events), a scene or a loading screen, a conversation's
@@ -180,6 +192,55 @@ impl Untold {
     }
 }
 
+/// The same thing done to the game again and again, on one spot.
+#[derive(Debug, Clone)]
+struct Round {
+    /// the step's words
+    what: String,
+    /// since when
+    since: Instant,
+    /// where the host stood then
+    at: Pos,
+    /// how many steps did it
+    times: u32,
+    /// when the log was last told (when it began, before the first telling)
+    told: Instant,
+}
+
+impl Round {
+    /// Notes at `now` a step that did `what` to the game, the host last seen at `host`; the line for the log where the
+    /// same has been done on one spot for [`ROUND_FOR`] since the log was last told. Another thing done, or a host
+    /// that got away, begins the count anew.
+    fn note(round: &mut Option<Round>, what: &str, host: Option<Pos>, now: Instant) -> Option<String> {
+        let Some(at) = host else {
+            *round = None;
+            return None;
+        };
+        match round.as_mut().filter(|r| r.what == what && apart(r.at, at) <= ROUND_SPOT) {
+            Some(r) => {
+                r.times += 1;
+                if now.saturating_duration_since(r.told) < ROUND_FOR || r.times < ROUND_TIMES {
+                    return None;
+                }
+                r.told = now;
+                let what: String = r.what.chars().take(QUOTED).collect();
+                Some(format!(
+                    "going nowhere {:.0} s: {what} x{}, the host within {ROUND_SPOT} m of [{:.0}, {:.0}, {:.0}]",
+                    now.saturating_duration_since(r.since).as_secs_f64(),
+                    r.times,
+                    r.at[0],
+                    r.at[1],
+                    r.at[2]
+                ))
+            }
+            None => {
+                *round = Some(Round { what: what.to_string(), since: now, at, times: 1, told: now });
+                None
+            }
+        }
+    }
+}
+
 /// The idle watch.
 #[derive(Debug, Default)]
 pub(crate) struct Watch {
@@ -195,6 +256,8 @@ pub(crate) struct Watch {
     told: Option<Instant>,
     /// when the last step noted ended
     noted: Option<Instant>,
+    /// the thing the bot does again and again on one spot, if it does
+    round: Option<Round>,
 }
 
 impl Watch {
@@ -220,6 +283,13 @@ impl Watch {
         };
         if let Some(line) = self.note(&Report { began, ended: Instant::now(), party, deeds, excused, what: &what }) {
             log_warning!(LOG, "{line}");
+        }
+        // (Only what was done to the game counts: the waits between are neither here nor there.)
+        if deeds.is_some() && matches!(step, Ok(play::Step::Acted(_))) {
+            let host = self.stood.as_ref().and_then(|spots| spots.first().copied());
+            if let Some(line) = Round::note(&mut self.round, &what, host, Instant::now()) {
+                log_warning!(LOG, "{line}");
+            }
         }
     }
 
@@ -370,6 +440,27 @@ fn line(untold: &Untold, going: Option<Duration>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_same_thing_done_on_one_spot_for_long_is_told_as_going_nowhere() {
+        let (mut round, began) = (None, Instant::now());
+        let at = |ms: u64| began + Duration::from_millis(ms);
+        let mut lines = Vec::new();
+        for i in 0..400_u32 {
+            lines.extend(Round::note(&mut round, "did: opening a container", Some([34.0, 8.0, -210.0 + f64::from(i % 2)]), at(u64::from(i) * 150)));
+        }
+        assert_eq!(lines.len(), 2, "a minute of it is told every twenty seconds: {lines:?}");
+        assert!(lines[0].starts_with("going nowhere 20 s: did: opening a container x1"), "{lines:?}");
+        // (A host that gets away has got somewhere, and so has a bot that does another thing.)
+        let mut round = None;
+        for i in 0..400_u32 {
+            assert_eq!(Round::note(&mut round, "did: walking", Some([f64::from(i), 0.0, 0.0]), at(u64::from(i) * 150)), None);
+        }
+        let mut round = None;
+        for i in 0..400_u64 {
+            assert_eq!(Round::note(&mut round, if i % 30 == 0 { "did: a" } else { "did: b" }, Some([0.0; 3]), at(i * 150)), None);
+        }
+    }
 
     /// A watch fed steps one after another: each step's result is the line it gave, if any.
     struct Feed {

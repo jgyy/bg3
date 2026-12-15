@@ -21,6 +21,10 @@ use crate::play::Player;
 /// goblins' crawl-holes between the floors of their camp and the children's into their hideout. Used by the party they
 /// set all of it down metres off at once, which to whoever watches is a teleport.
 const HOLES: [&str; 4] = ["SmallHole", "TinyHole", "GoblinHole", "ThieflingSmall"];
+/// What the names of the story's unseen helpers say: nothing a player can click. The dark lake's raft has one at either
+/// shore that sets its user down across the water, alone: taken for ways, the host went over by one and the others
+/// after it one at a time, a party in two halves on two shores. The raft is boarded, and carries the party as one.
+const UNSEEN: &str = "InvisibleHelper";
 /// How near where it was used a user is still found when a door that leads elsewhere did nothing.
 const STILL_THERE: f64 = 4.0;
 
@@ -67,8 +71,11 @@ pub(super) fn party_at(player: &mut Player, who: &str, door: &str) -> Result<boo
 /// their own spot ten metres below any ground) and where it takes the party: the defiled temple's stairs down to the
 /// Underdark and back up, and the Zhentarim's lift once it is mended. Without them the whole Underdark was a land no way
 /// led to.
-const STORY_WAYS: [(&str, &str, &str); 9] = [
+const STORY_WAYS: [(&str, &str, &str); 10] = [
     (TEMPLE_STAIRS_DOWN, TEMPLE_TOP, TEMPLE_FOOT),
+    // (The cliff ladder down into the Festering Cove hangs fifteen metres from the Underdark's beach, its own spot at its
+    // foot, under any ground: stood at where the cove's ladder out sets a comer down, at its head. No way led into the cove.)
+    ("S_UND_KuoToa_EntranceLadder_0f909361-5e0c-4ca7-b06d-d3216e63d073", "cdcdda54-b60d-4a40-9781-b7ea62ee55d9", "f90a7e5c-7d2c-464a-8752-844024f59eaf"),
     // (Moonrise's stairs down to its prison lie under the antechamber's floor, on no ground of the map: stood at where the
     // stairs up set a comer down, they are used from there. Taken for unreachable, Minthara was never come to.)
     (
@@ -117,9 +124,10 @@ pub(super) fn story_way(item: &str) -> bool {
     STORY_WAYS.iter().any(|(way, ..)| *way == item)
 }
 
-/// Whether the passage `door` is a hole the party is not to go through (see [`HOLES`]).
+/// Whether the passage `door` is a hole the party is not to go through (see [`HOLES`]), or a helper nobody sees
+/// ([`UNSEEN`]).
 fn a_hole(door: &str) -> bool {
-    HOLES.iter().any(|w| door.contains(w))
+    HOLES.iter().any(|w| door.contains(w)) || door.contains(UNSEEN)
 }
 
 /// The links of the doors that lead elsewhere (`leading`: each one and where it sets its user down), where both
