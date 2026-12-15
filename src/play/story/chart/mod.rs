@@ -48,6 +48,7 @@ pub(crate) use jumps::{across_a_drop, floats, jumping, leap, leap_to, off_a_perc
 use jumps::{jump, LONG_FALL};
 use ladders::{doorways, other_end, CLIMBS, GATES, LEAPS};
 pub use measure::{comes_back, cramped, deadly_at, on_foot, passes_by, short_of, walk_length, walks_from_each, walks_to, way_end, way_there, Walks};
+pub(crate) use passages::{locked_into, locks_anew};
 use passages::{party_at, passages, usable};
 use watch::{lit, watched};
 pub use watch::{watchers, Watcher};
@@ -149,6 +150,8 @@ struct Fixtures {
     gaps_asked: Option<Instant>,
     /// which doors that lead elsewhere are locked, and when that was looked at
     locked: Option<(Instant, std::collections::BTreeSet<String>)>,
+    /// those of them whose key one of the party holds
+    keyed: std::collections::BTreeSet<String>,
     /// the doors that lead elsewhere found to lead nowhere for the party
     nowhere: std::collections::BTreeSet<String>,
     /// its secret doors and walls (no hand opens them: a device somewhere does, and they may move): their names

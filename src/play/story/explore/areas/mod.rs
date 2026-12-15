@@ -6,6 +6,7 @@
 //! explorer had seen there.
 
 pub(crate) mod gate;
+mod keys;
 pub(crate) mod table;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,6 +38,8 @@ const SHORT: f64 = 10.0;
 const PATIENCE: Duration = Duration::from_secs(90);
 /// How long an area no walk led into is let be before it is tried again (ways open: a level gained, a door, a lever).
 const ASIDE: Duration = Duration::from_secs(40 * 60);
+/// How long one is whose only lock somebody could have seen picked: they walk on.
+const ASIDE_SEEN: Duration = Duration::from_secs(5 * 60);
 /// How many of an area's spots are asked of the map's way, the nearest first, before the area is let be.
 const SPOTS: usize = 4;
 /// How near a spot tried in vain another is taken for the same.
@@ -81,8 +84,12 @@ pub(crate) struct Visits {
     going: Option<(String, Pos, f64, Instant)>,
     /// the spots tried in vain
     tried: Vec<Pos>,
-    /// the areas no walk led into of late, and when they were let be
-    aside: BTreeMap<String, Instant>,
+    /// the areas no walk led into of late, when they were let be, and for how long
+    aside: BTreeMap<String, (Instant, Duration)>,
+    /// the areas no way into which was told of, and when
+    told_shut: BTreeMap<String, Instant>,
+    /// the keys fetched for the areas' locked doors
+    keys: keys::Keys,
     /// the ground of the land under way: the land, and a spot of each of its tiles
     ground: Option<(String, Vec<Pos>)>,
     /// the area the party last journeyed by the map for, and when
@@ -105,6 +112,12 @@ impl Visits {
         self.had.clear();
         self.tried.clear();
         self.aside.clear();
+        self.keys = keys::Keys::default();
+    }
+
+    /// Whether the area `name` is let be for now: no walk led into it of late.
+    fn let_be(&self, name: &str) -> bool {
+        self.aside.get(name).is_some_and(|(at, how_long)| at.elapsed() < *how_long)
     }
 
     /// Leaves the spot walked to now, when one is (it held the party where it stood); whether one was.
@@ -157,7 +170,7 @@ fn camp(area: &Area) -> bool {
 /// campsites and those let be of late aside.
 fn open<'a>(all: &'a [Area], visits: &Visits, land: &str, strength: i64, waiting: &[&str]) -> Vec<&'a Area> {
     all.iter()
-        .filter(|a| a.land == land && !camp(a) && a.level <= open_to(all, land, strength) && !visits.stood.contains_key(&a.name) && !visits.aside.get(&a.name).is_some_and(|t| t.elapsed() < ASIDE))
+        .filter(|a| a.land == land && !camp(a) && a.level <= open_to(all, land, strength) && !visits.stood.contains_key(&a.name) && !visits.let_be(&a.name))
         .filter(|a| !waiting.iter().any(|start| a.name.starts_with(start)))
         .collect()
 }
@@ -192,6 +205,9 @@ pub(crate) fn order(player: &mut Player, who: &str, name: &str) -> Result<Option
     let (Some(from), Some(land)) = (player.bridge.position(who)?, player.state.level.clone()) else { return Ok(None) };
     let all = player.travel.chart.maps.areas();
     let strength = player.bridge.level(who)?.unwrap_or(1);
+    if let Some(step) = keys::under_way(player, who, name)? {
+        return Ok(Some(step));
+    }
     let waiting = not_yet(player, who, &land)?;
     if open(&all, &player.story.explore.visits, &land, strength, &waiting).is_empty() {
         player.story.explore.visits.going = None;
@@ -261,8 +277,16 @@ pub(crate) fn order(player: &mut Player, who: &str, name: &str) -> Result<Option
     if let Some(step) = by_the_map(player, who, name, &wanted, &spots, None)? {
         return Ok(Some(step));
     }
+    // A locked hatch whose key lies about: the key first.
+    if let Some(step) = keys::fetch(player, who, name, from, &wanted)? {
+        return Ok(Some(step));
+    }
     // Nothing leads into what is left: let be for a while, and told (each is a way to be found: a key, a lever, a boat).
     for (area, of_it) in wanted.iter().zip(&tiles_of) {
+        if player.story.explore.visits.told_shut.get(&area.name).is_some_and(|t| t.elapsed() < ASIDE) {
+            continue;
+        }
+        player.story.explore.visits.told_shut.insert(area.name.clone(), Instant::now());
         log_warning!(
             LOG,
             "{name}: no way into {} (an area of level {}): {of_it} tiles of its ground on the map, none a walk or a waypoint leads to from [{:.0}, {:.0}, {:.0}]",
@@ -273,8 +297,9 @@ pub(crate) fn order(player: &mut Player, who: &str, name: &str) -> Result<Option
             from[2]
         );
     }
-    let let_be: Vec<String> = wanted.iter().map(|a| a.name.clone()).collect();
-    player.story.explore.visits.aside.extend(let_be.into_iter().map(|name| (name, Instant::now())));
+    let seen = |area: &Area| chart::locked_into(player, &|at| area.holds(at)).iter().any(|(.., seen)| *seen);
+    let let_be: Vec<(String, Duration)> = wanted.iter().map(|a| (a.name.clone(), if seen(a) { ASIDE_SEEN } else { ASIDE })).collect();
+    player.story.explore.visits.aside.extend(let_be.into_iter().map(|(name, how_long)| (name, (Instant::now(), how_long))));
     player.story.explore.visits.going = None;
     Ok(None)
 }

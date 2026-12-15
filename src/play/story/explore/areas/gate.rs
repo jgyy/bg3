@@ -13,7 +13,7 @@
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use super::{camp, missing, ASIDE, LOG};
+use super::{camp, missing, LOG};
 use crate::bridge::BridgeError;
 use crate::play::story::walkthrough::Objective;
 use crate::play::story::NULL_GUID;
@@ -230,7 +230,7 @@ pub(crate) fn check(player: &mut Player, here: &str, o: &Objective, newly: bool)
             what: format!("{} (level {})", l.name, l.level),
             land: l.land,
             deadline: CLOSES.iter().position(|(_, lands)| lands.contains(&l.land)).unwrap_or(at),
-            tried_out: !campsite && bounds.iter().all(|a| visits.aside.get(&a.name).is_some_and(|t| t.elapsed() < ASIDE)),
+            tried_out: !campsite && bounds.iter().all(|a| visits.let_be(&a.name)),
             brought_by,
         });
     }

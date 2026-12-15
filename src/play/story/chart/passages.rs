@@ -1,7 +1,7 @@
 //! The doors, hatches and holes that lead elsewhere: where each sets its user down (the level's files tell), which can
 //! be used now (not the locked, not those too small for anybody, not those found to lead nowhere).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -12,6 +12,7 @@ use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::map::route::{Link, FALL, LEAP};
+use crate::map::LevelMap;
 use crate::play::story::explore::barred;
 use crate::play::story::loot::lock::{self, Picked};
 use crate::play::story::walkthrough::Goal;
@@ -162,10 +163,12 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
     let bridges = open_gaps(player)?;
     if player.travel.chart.fixtures.locked.as_ref().is_none_or(|(at, _)| at.elapsed() > LOCKS_AGE) {
         let doors: Vec<String> = player.travel.chart.fixtures.links.iter().filter(|l| l.one_way).map(|l| l.item.clone()).collect();
-        let mut locked = std::collections::BTreeSet::new();
+        let mut locked = BTreeSet::new();
         let asks: Vec<Value> = doors.iter().map(|d| json!({ "query": "IsLocked", "args": [d, null] })).collect();
         let answers = player.bridge.batch(&asks)?;
         locked.extend(doors.iter().zip(&answers).filter(|(_, a)| a.pointer("/args/1").and_then(Value::as_i64) == Some(1)).map(|(d, _)| d.clone()));
+        player.travel.chart.fixtures.keyed = keyed(player, &locked)?;
+        look_from_afar(player, &locked)?;
         player.travel.chart.fixtures.locked = Some((Instant::now(), locked));
     }
     // (A locked passage is on the way for a host with thieves' tools, which picks it as it comes to it: the crypt under
@@ -184,8 +187,7 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
             Some(host) => player.bridge.position(host)?.is_some_and(|at| barred(player, &level, at)),
             None => false,
         };
-    let into: std::collections::BTreeSet<String> =
-        player.travel.chart.fixtures.links.iter().filter(|l| !inside && (barred(player, &level, l.low) || barred(player, &level, l.high))).map(|l| l.item.clone()).collect();
+    let into: BTreeSet<String> = player.travel.chart.fixtures.links.iter().filter(|l| !inside && (barred(player, &level, l.low) || barred(player, &level, l.high))).map(|l| l.item.clone()).collect();
     // (Ways down over deep water, one way: whoever takes one jumps it alone, see `jumps::jump`.)
     let drops = DROPS.iter().filter(|d| d.0 == level).map(|d| Link { item: FALL.to_string(), low: d.2, high: d.1, one_way: false });
     let drops = drops.chain(CROSSINGS.iter().filter(|c| c.0 == level).map(|c| Link { item: LEAP.to_string(), low: c.1, high: c.2, one_way: false }));
@@ -196,9 +198,58 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
     // (A climb or a gap the party was ordered over again and again to no avail: left out for a while, whichever way it is crossed.)
     let dropped = |l: &Link| player.travel.chart.tired.get(&l.item).is_some_and(|at| at.elapsed() < LADDER_TIRED);
     let worn = |l: &Link| dropped(l) || l.item.is_empty() && [l.low, l.high].iter().any(|p| player.travel.chart.tired.get(&format!("{:.0},{:.0}", p[0], p[2])).is_some_and(|at| at.elapsed() < TIRED));
-    let locked = |item: &str| fixtures.locked.as_ref().is_some_and(|(_, locked)| locked.contains(item)) && !(picks && locks.may_pick(item));
+    let locked = |item: &str| fixtures.locked.as_ref().is_some_and(|(_, locked)| locked.contains(item)) && !fixtures.keyed.contains(item) && !(picks && locks.may_pick(item));
     let shut = |l: &Link| locked(&l.item) || fixtures.nowhere.contains(&l.item) || worn(l) || into.contains(&l.item) || KEPT_OUT.iter().any(|k| l.item.contains(k));
     Ok(fixtures.links.iter().filter(|l| !shut(l)).cloned().chain(bridges.into_iter().filter(|l| !worn(l))).chain(drops).collect())
+}
+
+/// The keys of the locked `door`: the level's items that carry its lock's word and are no doors themselves.
+fn keys_of(map: &LevelMap, door: &str) -> Vec<String> {
+    let Some(word) = map.objects.iter().find(|o| same(&o.guid, door)).and_then(|o| o.key.as_ref()) else { return Vec::new() };
+    let a_door = |name: &str| ["DOOR_", "Door_", "Hatch_", "Teleport"].iter().any(|w| name.contains(w)) && !name.contains("Key");
+    map.objects.iter().filter(|o| o.key.as_ref() == Some(word) && o.teleport.is_none() && !same(&o.guid, door) && !a_door(&o.name)).map(|o| o.id()).collect()
+}
+
+/// Those of the `locked` doors that lead elsewhere whose key one of the party holds.
+fn keyed(player: &mut Player, locked: &BTreeSet<String>) -> Result<BTreeSet<String>, BridgeError> {
+    let Some(map) = player.travel.chart.maps.peek(&player.travel.chart.fixtures.level) else { return Ok(BTreeSet::new()) };
+    let keys: Vec<(&String, String)> = locked.iter().flat_map(|door| keys_of(&map, door).into_iter().map(move |key| (door, key))).collect();
+    if keys.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let asks: Vec<Value> = keys.iter().map(|(_, key)| json!({ "query": "GetFirstInventoryOwnerCharacter", "args": [key, null] })).collect();
+    let party = crate::play::story::party(player)?;
+    let answers = player.bridge.batch(&asks)?;
+    let held = |a: &Value| a.pointer("/args/1").and_then(Value::as_str).is_some_and(|holder| party.iter().any(|member| same(member, holder)));
+    Ok(keys.iter().zip(&answers).filter(|(_, a)| held(a)).map(|((door, _), _)| (*door).clone()).collect())
+}
+
+/// Looks, from wherever the party is, at the `locked` passages left because somebody could have seen them picked: whether
+/// anybody still can is asked of the game before the party walks there again.
+fn look_from_afar(player: &mut Player, locked: &BTreeSet<String>) -> Result<(), BridgeError> {
+    let locks = &player.story.loot.locks;
+    let due: Vec<String> = locked.iter().filter(|door| locks.was_seen(door) && locks.may_pick(door)).cloned().collect();
+    player.bridge.characters_around_ahead(&due, lock::WITNESS)?;
+    for door in due {
+        if lock::forbidden(player, &door, &door)?.is_some() {
+            player.story.loot.locks.still_seen(&door);
+        }
+    }
+    Ok(())
+}
+
+/// The locked doors that lead elsewhere into ground that `into` holds and whose key the party has not got: each with the
+/// items that are its keys, and whether it was left only because somebody could see it picked.
+pub(crate) fn locked_into(player: &Player, into: &dyn Fn(Pos) -> bool) -> Vec<(String, Vec<String>, bool)> {
+    let fixtures = &player.travel.chart.fixtures;
+    let (Some(map), Some((_, locked))) = (player.travel.chart.maps.peek(&fixtures.level), &fixtures.locked) else { return Vec::new() };
+    let shut = fixtures.links.iter().filter(|l| l.one_way && locked.contains(&l.item) && !fixtures.keyed.contains(&l.item) && into(l.high));
+    shut.map(|l| (l.item.clone(), keys_of(&map, &l.item), player.story.loot.locks.was_seen(&l.item))).collect()
+}
+
+/// Has the locks of the doors that lead elsewhere looked at again at the next way looked for (a key was just taken).
+pub(crate) fn locks_anew(player: &mut Player) {
+    player.travel.chart.fixtures.locked = None;
 }
 
 /// How long a climb or gap that led the party nowhere is left out of the ways (the engine does not carry out an order over it).
@@ -289,12 +340,18 @@ pub(super) fn unlock(player: &mut Player, who: &str, door: &str, name: &str) -> 
     if door.is_empty() || !player.bridge.is("IsLocked", door)? {
         return Ok(None);
     }
+    // (With its key in the party's hands it is simply opened, whoever looks on.)
+    if player.travel.chart.fixtures.keyed.contains(door) {
+        log_info!(LOG, "{name}: {who} unlocks {door} with its key");
+        player.bridge.call("Unlock", &[json!(door), json!(who)])?;
+        return Ok(Some(true));
+    }
     Ok(match lock::pick(player, who, door)? {
         Picked::Underway => Some(true),
         Picked::Open => None,
         Picked::No(why) => {
             log_info!(LOG, "{name}: the lock of {door} is not picked ({why}): the way round it");
-            player.story.loot.locks.refuse(door);
+            player.story.loot.locks.refuse(door, why == lock::SEEN);
             player.travel.chart.way = None;
             Some(false)
         }

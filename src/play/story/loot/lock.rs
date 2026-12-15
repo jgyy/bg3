@@ -79,22 +79,53 @@ struct Tries {
 pub struct Locks {
     /// the tries, by the lock's name
     tries: HashMap<String, Tries>,
-    /// the passages whose lock was not to be picked, and when (see [`Locks::may_pick`])
-    refused: HashMap<String, Instant>,
+    /// the passages whose lock was not to be picked (see [`Locks::may_pick`])
+    refused: HashMap<String, Refusal>,
+}
+
+/// A passage whose lock was not to be picked.
+#[derive(Debug, Clone, Copy)]
+struct Refusal {
+    /// when that was found
+    at: Instant,
+    /// whether it was only that somebody could see it done
+    seen: bool,
+    /// how many times the party stood before it and was seen so
+    stood: u32,
 }
 
 /// How long a passage whose lock was not to be picked is left out of the ways.
 const PASSAGE_LEFT: Duration = Duration::from_secs(45 * 60);
+/// How long one is that somebody could have seen picked: they walk on.
+const SEEN_LEFT: Duration = Duration::from_secs(4 * 60);
+/// How many times the party is seen before such a lock until it is left for as long as any other.
+const SEEN_TIMES: u32 = 4;
+/// What [`forbidden`] says where somebody could see a lock picked.
+pub(crate) const SEEN: &str = "somebody could see it done";
 
 impl Locks {
-    /// Notes that the lock of the passage `door` was not to be picked (rolls lost, somebody looking, somebody's).
-    pub(crate) fn refuse(&mut self, door: &str) {
-        self.refused.insert(door.to_string(), Instant::now());
+    /// Notes that the lock of the passage `door` was not to be picked, the party standing before it (rolls lost, somebody's,
+    /// or only somebody looking: `seen`).
+    pub(crate) fn refuse(&mut self, door: &str, seen: bool) {
+        let stood = self.refused.get(door).filter(|r| r.seen).map_or(0, |r| r.stood);
+        self.refused.insert(door.to_string(), Refusal { at: Instant::now(), seen, stood: stood + 1 });
+    }
+
+    /// Notes that somebody can still see the lock of the passage `door`, as looked at from afar.
+    pub(crate) fn still_seen(&mut self, door: &str) {
+        if let Some(refusal) = self.refused.get_mut(door) {
+            refusal.at = Instant::now();
+        }
     }
 
     /// Whether the lock of the passage `door` may be tried: not refused of late.
     pub(crate) fn may_pick(&self, door: &str) -> bool {
-        self.refused.get(door).is_none_or(|at| at.elapsed() >= PASSAGE_LEFT)
+        self.refused.get(door).is_none_or(|r| r.at.elapsed() >= if r.seen && r.stood < SEEN_TIMES { SEEN_LEFT } else { PASSAGE_LEFT })
+    }
+
+    /// Whether the lock of the passage `door` was left only because somebody could see it picked.
+    pub(crate) fn was_seen(&self, door: &str) -> bool {
+        self.refused.get(door).is_some_and(|r| r.seen)
     }
 
     /// How the picking of `what` stands, `gap` being how long between two tries: Some(true) while a try is waited for or
@@ -157,7 +188,7 @@ pub(crate) fn forbidden(player: &mut Player, what: &str, seen: &str) -> Result<O
         .collect();
     if let Some(i) = witnessed(&player.bridge.batch(&asks)?) {
         log_debug!(LOG, "{what}: {} could see it picked", around[i]);
-        return Ok(Some("somebody could see it done"));
+        return Ok(Some(SEEN));
     }
     Ok(None)
 }
@@ -261,6 +292,26 @@ mod tests {
         locks.tries.get_mut("chest").unwrap().asked = None;
         assert_eq!(locks.standing("chest", Duration::ZERO), Some(false), "the tries used up: left");
         assert_eq!(locks.standing("door", Duration::ZERO), None, "another lock has its own");
+    }
+
+    #[test]
+    fn a_lock_somebody_could_see_picked_is_tried_again_sooner_than_one_that_does_not_give() {
+        let mut locks = Locks::default();
+        let ago = |by: Duration| Instant::now().checked_sub(by).unwrap();
+        assert!(locks.may_pick("hatch") && !locks.was_seen("hatch"), "never tried");
+        locks.refuse("hatch", true);
+        assert!(!locks.may_pick("hatch") && locks.was_seen("hatch"));
+        locks.refused.get_mut("hatch").unwrap().at = ago(SEEN_LEFT);
+        assert!(locks.may_pick("hatch"), "they may have walked on");
+        locks.still_seen("hatch");
+        assert!(!locks.may_pick("hatch"), "they have not");
+        for _ in 1..SEEN_TIMES {
+            locks.refuse("hatch", true);
+        }
+        locks.refused.get_mut("hatch").unwrap().at = ago(SEEN_LEFT);
+        assert!(!locks.may_pick("hatch"), "seen there time after time: left for long");
+        locks.refuse("hatch", false);
+        assert!(!locks.was_seen("hatch") && locks.refused["hatch"].stood == 1, "a lock that does not give");
     }
 
     #[test]
