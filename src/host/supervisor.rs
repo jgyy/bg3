@@ -500,7 +500,8 @@ impl Supervisor {
             }
             _ => self.frames = Some((sdl.frame, Instant::now())),
         }
-        let playing = self.player.playing();
+        // (Nor in a fight: every turn of it would be waited for the longer.)
+        let playing = self.player.playing() && !self.player.state.in_combat();
         let was_probing = self.meter.probing();
         if let Some((fps, judged)) = self.meter.follow(sdl.frame, playing, Instant::now()) {
             log_debug!(LOG, "{fps:.1} frames a second at 1x");
@@ -575,10 +576,12 @@ impl Supervisor {
             let spent = self.player.bridge.take_spent();
             // (The story's thread answers the calls and queries, one request or a batch of them at a time.)
             let story = spent.iter().filter(|(what, ..)| what.starts_with("POST /osi")).fold((0, Duration::ZERO), |(n, time), (_, more, took)| (n + more, time + *took));
+            let slow = self.player.bridge.take_slow();
             if took >= SLOW_STEP {
                 let asked: Vec<String> = tally.iter().take(24).map(|(what, n)| format!("{what} x{n}")).collect();
                 let spent: Vec<String> = spent.iter().map(|(what, n, time)| format!("{what} x{n} {} ms", time.as_millis())).collect();
-                log_debug!(LOG, "a step of {} ms: {} questions ({}); in the requests: {}", took.as_millis(), questions, asked.join(", "), spent.join(", "));
+                let slow: Vec<String> = slow.iter().map(|(what, time)| format!("{what} {} ms", time.as_millis())).collect();
+                log_debug!(LOG, "a step of {} ms: {} questions ({}); in the requests: {}; the slow batches: {}", took.as_millis(), questions, asked.join(", "), spent.join(", "), slow.join(", "));
             }
             if let Some(sum_up) = self.cadence.note(took, questions, story) {
                 log_info!(LOG, "cadence: {sum_up}");

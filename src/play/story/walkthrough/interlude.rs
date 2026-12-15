@@ -40,6 +40,8 @@ const GUARDS: &[&str] = &[
 ];
 /// The Emperor, whose fall ends the game (healed when hurt).
 const EMPEROR: &[&str] = &["S_GLO_Emperor_73d49dc5-8b8b-45dc-a98c-927bb4e3169b"];
+/// The four have fallen, and the Emperor has his say: set as the last of them falls.
+const GUARD_FELL: &str = "INT_EmperorRevealed_Event_OrpheusNearlyDefeated_5c6065fb-0d96-44b4-9ffb-3e1bacc9e097";
 /// The portal back to camp.
 const WAY_BACK: &str = "S_INT_PortalFromAstralPlane_OrpheusChamber_d16098eb-cb90-4ef9-a66b-86eac687e547";
 
@@ -60,7 +62,16 @@ pub(super) const LINE: &[Objective] = &[
         ..plain("hear the Emperor out", INTERLUDE, Goal::Reach(REVEAL, 2.0), Done::Either(&Done::Flag(HELPED), &Done::Flag(SCENE_OVER)))
     },
     // (Gone into healed: the party fell to them straight from the fight before, half its life gone.)
-    Objective { avoid: &["consume", "tadpole", "attack"], focus: GUARDS, guard: EMPEROR, rested: true, ..plain("beat the royal guard", INTERLUDE, Goal::Reach(GUARD, 8.0), Done::Flag(SCENE_OVER)) },
+    Objective {
+        avoid: &["consume", "tadpole", "attack"],
+        focus: GUARDS,
+        guard: EMPEROR,
+        rested: true,
+        ..plain("beat the royal guard", INTERLUDE, Goal::Reach(GUARD, 8.0), Done::Either(&Done::Flag(GUARD_FELL), &Done::Flag(SCENE_OVER)))
+    },
+    // (His talk begins by itself as the last guard falls, but is cut short where the host lies down just then: he is spoken to
+    // once the host is up again. The party stood by for eight minutes, waiting for a scene that had come and gone.)
+    Objective { avoid: &["consume", "tadpole", "attack", "kill"], ..plain("hear what the Emperor has to tell", INTERLUDE, Goal::Talk(EMPEROR[0]), Done::Flag(SCENE_OVER)) },
     Objective { avoid: &["consume", "tadpole"], ..plain("go back from the astral plane", INTERLUDE, Goal::Use(WAY_BACK), Done::Near(CAMPFIRE, CAMP_WIDE)) },
     // The night goes on: the upkeep sleeps it through and leaves camp in the morning, for Rivington.
     plain("rest, then take the road to Rivington", INTERLUDE, Goal::Reach(CAMPFIRE, 5.0), Done::LeftLevel(INTERLUDE)),

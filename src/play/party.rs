@@ -107,6 +107,13 @@ const TRAPS_MOST: u32 = 3;
 /// at [568, 33, -654]) and the objective before which the party is kept out of it.
 const JAIL: (&str, [f64; 4], &str) = ("SCL_Main_A", [480.0, 720.0, -740.0, -540.0], "storm Moonrise Towers up to the door of its roof");
 
+/// What the story sets on each character it puts into a cell, in every act and whichever way it came there: for a crime owned up
+/// to, for an arrest consented to, by a scene (`PROC_CrimeTeleportCharacterToPrison`: the grove's cells, the goblins' worg pens,
+/// Last Light's cellar, Moonrise, Wyrm's Rock and the Lower City's barracks).
+const IMPRISONED: &str = "IsInPrison_c9b75b21-6eba-065e-7680-fc9a0c5838e4";
+/// How often the party is looked at for it.
+const JAIL_EVERY: Duration = Duration::from_secs(2);
+
 /// How near the host one of the company stands to be in the same place as it (the camp, a hall, a field).
 const SAME_PLACE: f64 = 150.0;
 
@@ -211,6 +218,7 @@ pub fn party(player: &mut Player) -> Result<Vec<String>, BridgeError> {
             out.push(c);
         }
     }
+    player.bridge.set_household(&out);
     player.story.party = Some((Instant::now(), out.clone()));
     Ok(out)
 }
@@ -710,15 +718,27 @@ impl Player {
         Step::Acted("a death is taken back".into())
     }
 
-    /// The party is never left in the prison pocket of Moonrise Towers before the assault (a scene of the towers' guards sets it down
-    /// there, its belongings taken, and the only way out is a portal that kills): the moment the host stands there, an older save is
-    /// loaded, further back each time (it was not the explorer's wish to go to the towers: the road to them is closed to it).
+    /// The party is never left in a prison, in any act: the moment one of it is put into a cell the save from before is loaded, one
+    /// further back each time that one held the cell too (on 2026-12-15 it consented to an arrest at the South Span checkpoint, and
+    /// looked for a way back to the guard from its cell under Wyrm's Rock for a quarter of an hour). Nor in the prison pocket of
+    /// Moonrise Towers before the assault (a scene of the towers' guards sets it down there, its belongings taken, and the only way
+    /// out is a portal that kills), wherever it came in by.
     pub(super) fn never_jailed(&mut self) -> Result<Option<Step>, BridgeError> {
-        if self.reload || self.jail_checked.is_some_and(|t| t.elapsed() < super::LASTING_EVERY) {
+        if self.reload || self.jail.0.is_some_and(|t| t.elapsed() < JAIL_EVERY) {
             return Ok(None);
         }
-        self.jail_checked = Some(Instant::now());
+        self.jail.0 = Some(Instant::now());
         let (Some(host), Some(level)) = (self.story.host().map(str::to_string), self.state.level.clone()) else { return Ok(None) };
+        let members = super::story::party(self)?;
+        let asks: Vec<Value> = members.iter().map(|m| json!({ "query": "GetFlag", "args": [IMPRISONED, m, null] })).collect();
+        let answers = self.bridge.batch(&asks)?;
+        if let Some(who) = members.iter().zip(&answers).find(|(_, a)| a.pointer("/args/2").and_then(Value::as_i64) == Some(1)).map(|(m, _)| m) {
+            self.jail.1 += 1;
+            self.bad_saves = (self.jail.1 - 1).min(super::MAX_FALLS);
+            log_warning!(LOG, "{who} is in a prison, where the party is never to be: loading the save from before ({} skipped)", self.bad_saves);
+            self.reload = true;
+            return Ok(Some(Step::Acted("an imprisonment is taken back".into())));
+        }
         // (The visit for Minthara goes into the prison on purpose: no trap while one of its steps is under way.)
         let visiting = self.story.current().is_some_and(|o| walkthrough::MOONRISE_VISIT.contains(&o.name));
         if visiting || level != JAIL.0 || !super::story::explore::not_yet(self, &level, JAIL.2) {

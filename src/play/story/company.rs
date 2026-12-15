@@ -95,14 +95,30 @@ const TEAM: [(&str, &str); 10] = [
     ("Minsc", "GLO_Origin_PartOfTheTeam_Minsc_3510cd49-7ff6-475c-829b-d4d68a07b085"),
 ];
 
-/// Which of the origin companions are of the company now (None where the game does not answer for all of them).
+/// Those Orin may take from the third act's camp, each with the story flag that tells she did (Act3_GEN_OrinsAbduction.txt). It is
+/// the story's own turn, at a night's rest once Gortash has spoken, and every save after it holds it again: whom she holds is had back
+/// in her temple, not by a load. (Halsin's taking was answered with one older save after another, 2026-12-15.)
+const TAKEN: [(&str, &str); 4] = [
+    ("Halsin", "LOW_BhaalTemple_State_WasAbductedHalsin_0265b4a7-cf01-4543-ac34-2a76da85d674"),
+    ("Minthara", "LOW_BhaalTemple_State_WasAbductedMinthara_d1e51161-8462-4333-8676-74b4d0384054"),
+    ("Lae'zel", "LOW_BhaalTemple_State_WasAbductedLaezel_2f0ad86d-e4c7-47f9-bb8b-bb7b8f3ebc40"),
+    ("Gale", "LOW_BhaalTemple_State_WasAbductedGale_74d236e1-eff9-4b73-a6e7-4e6402d5c84c"),
+];
+
+/// Which of the origin companions are of the company now, those Orin holds among them (None where the game does not answer for all of
+/// them).
 pub(crate) fn of_the_team(player: &Player) -> Result<Option<BTreeSet<&'static str>>, BridgeError> {
-    let asks: Vec<Value> = TEAM.iter().map(|(_, flag)| serde_json::json!({ "query": "GetFlag", "args": [flag, super::NULL_GUID, null] })).collect();
+    let asks: Vec<Value> = TEAM.iter().chain(&TAKEN).map(|(_, flag)| serde_json::json!({ "query": "GetFlag", "args": [flag, super::NULL_GUID, null] })).collect();
     let answers = player.bridge.batch(&asks)?;
-    if answers.len() != asks.len() || answers.iter().any(|a| a.get("ok").and_then(Value::as_bool) != Some(true)) {
-        return Ok(None);
+    Ok(named_by(&answers))
+}
+
+/// The names whose flag, of [`TEAM`]'s and then [`TAKEN`]'s in that order, is told as set (None where one was not answered).
+fn named_by(answers: &[Value]) -> Option<BTreeSet<&'static str>> {
+    if answers.len() != TEAM.len() + TAKEN.len() || answers.iter().any(|a| a.get("ok").and_then(Value::as_bool) != Some(true)) {
+        return None;
     }
-    Ok(Some(TEAM.iter().zip(&answers).filter(|(_, a)| a.pointer("/args/2").and_then(Value::as_i64) == Some(1)).map(|((name, _), _)| *name).collect()))
+    Some(TEAM.iter().chain(&TAKEN).zip(answers).filter(|(_, a)| a.pointer("/args/2").and_then(Value::as_i64) == Some(1)).map(|((name, _), _)| *name).collect())
 }
 
 /// Who of the company at the last look has left it since, neither let be nor sent on its own way (`parting`: the
@@ -252,6 +268,16 @@ mod tests {
         assert_eq!(departed(&kept, &now, None), Some("Astarion"));
         assert_eq!(departed(&kept, &["Astarion"].into(), Some(walkthrough::GALE)), None, "Gale is asked to journey on");
         assert_eq!(departed(&Kept { let_be: ["Astarion"].into(), ..kept }, &now, None), None, "given up on");
+    }
+
+    #[test]
+    fn one_whom_orin_holds_has_not_left_the_company() {
+        let told = |set: &[usize]| -> Vec<Value> { (0..TEAM.len() + TAKEN.len()).map(|i| serde_json::json!({ "ok": true, "args": ["flag", "who", i64::from(set.contains(&i))] })).collect() };
+        // (Gale is of the team; Halsin no more, and the flag of his taking is set.)
+        assert_eq!(named_by(&told(&[2, TEAM.len()])), Some(["Gale", "Halsin"].into()));
+        assert_eq!(named_by(&told(&[2])), Some(["Gale"].into()), "gone of his own accord, he has");
+        assert_eq!(named_by(&told(&[2])[1..]), None, "not all of it answered");
+        assert!(TAKEN.iter().all(|(name, _)| TEAM.iter().any(|(of_it, _)| of_it == name)));
     }
 
     #[test]

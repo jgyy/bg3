@@ -11,12 +11,12 @@ pub(crate) mod table;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
-use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::osi::{flat_distance, guid, Pos};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
 use crate::map::tiles::tiles;
 use crate::map::Area;
-use crate::play::story::walkthrough::{progress, MAIN_LINE};
+use crate::play::story::walkthrough::{progress, Goal, MAIN_LINE};
 use crate::play::story::{chart, travel, waypoint};
 use crate::play::{Player, Step};
 use crate::{log_info, log_warning};
@@ -58,6 +58,8 @@ pub(crate) struct Visits {
     pub(crate) let_go: BTreeSet<String>,
     /// the party's level at the last look (0 before the first)
     pub(crate) strength: i64,
+    /// up to which level the areas of each land were open to the party when it was last explored (see [`open_to`])
+    pub(crate) opened: BTreeMap<String, i64>,
     /// when a gate last told what it holds for
     told_gate: Option<Instant>,
     /// what the party was last sent back for: the lands an area is owed in, and the objectives that bring whoever is missed
@@ -155,7 +157,7 @@ fn camp(area: &Area) -> bool {
 /// campsites and those let be of late aside.
 fn open<'a>(all: &'a [Area], visits: &Visits, land: &str, strength: i64, waiting: &[&str]) -> Vec<&'a Area> {
     all.iter()
-        .filter(|a| a.land == land && !camp(a) && a.level <= strength && !visits.stood.contains_key(&a.name) && !visits.aside.get(&a.name).is_some_and(|t| t.elapsed() < ASIDE))
+        .filter(|a| a.land == land && !camp(a) && a.level <= open_to(all, land, strength) && !visits.stood.contains_key(&a.name) && !visits.aside.get(&a.name).is_some_and(|t| t.elapsed() < ASIDE))
         .filter(|a| !waiting.iter().any(|start| a.name.starts_with(start)))
         .collect()
 }
@@ -313,11 +315,19 @@ pub(crate) fn missing(all: &[Area], stood: &BTreeMap<String, (i64, u64)>, lands:
         .collect()
 }
 
+/// Up to which level the areas of `land` are open to a party of level `strength`: its own level, or the land's lowest. The story's
+/// gate (`STAGES`) lets a party into a land only once all that lies before it is used up; held to the rule there, a party of level 9
+/// saw 79 of the Lower City's 1796 places, all else in it being of level 10 and more, and had nothing left to come to level 10 by.
+fn open_to(all: &[Area], land: &str, strength: i64) -> i64 {
+    all.iter().filter(|a| a.land == land && a.level > 0).map(|a| a.level).min().unwrap_or(0).max(strength)
+}
+
 /// Whether `at` in `land` lies in an area above the party's level (as of the last look): no ground to explore, hunt, loot or
-/// trade on yet (the user's rule: no area is entered below its level; the story's own steps have their gates, `STAGES`).
+/// trade on yet (the user's rule: no area is entered below its level; the story's own steps have their gates, `STAGES`), but for
+/// those a land begins with (see [`open_to`]).
 pub(crate) fn beyond(player: &Player, land: &str, at: Pos) -> bool {
     let strength = player.story.explore.visits.strength;
-    strength > 0 && player.travel.chart.maps.areas_read().is_some_and(|all| all.iter().any(|a| a.land == land && a.level > strength && a.holds(at)))
+    strength > 0 && player.travel.chart.maps.areas_read().is_some_and(|all| all.iter().any(|a| a.land == land && a.level > open_to(&all, land, strength) && a.holds(at)))
 }
 
 /// Whether `at` in `land` lies in an area above the party's level that it has not set foot in either: what is sought in one it
@@ -325,8 +335,11 @@ pub(crate) fn beyond(player: &Player, land: &str, at: Pos) -> bool {
 /// for Minthara, and the party walked the cursed lands over meanwhile, 2026-12-15.)
 fn beyond_and_new(player: &Player, land: &str, at: Pos) -> bool {
     let visits = &player.story.explore.visits;
-    let new = |a: &Area| a.land == land && a.level > visits.strength && !visits.stood.contains_key(&a.name) && a.holds(at);
-    beyond(player, land, at) && player.travel.chart.maps.areas_read().is_some_and(|all| all.iter().any(new))
+    beyond(player, land, at)
+        && player.travel.chart.maps.areas_read().is_some_and(|all| {
+            let open = open_to(&all, land, visits.strength);
+            all.iter().any(|a| a.land == land && a.level > open && !visits.stood.contains_key(&a.name) && a.holds(at))
+        })
 }
 
 /// How long a side matter found to wait for its area's level, or not to, is taken to stay so.
@@ -349,9 +362,38 @@ pub(crate) fn waits(player: &mut Player, land: &str, name: &'static str, targets
     Ok(waits)
 }
 
+/// The areas of `land` not stood in that are open at level `now` and were not at level `last`.
+fn newly_open<'a>(all: &'a [Area], stood: &BTreeMap<String, (i64, u64)>, land: &str, last: i64, now: i64) -> Vec<&'a Area> {
+    all.iter().filter(|a| a.land == land && !camp(a) && a.level > last && a.level <= now && !stood.contains_key(&a.name)).collect()
+}
+
+/// Takes up the exploring and the hunting of `land` again where a level gained opened areas of it to the party: both are done
+/// with once, at the level it came with, and what lay above that level was left unseen for good.
+fn reopened(player: &mut Player, all: &[Area], land: &str, level: i64) {
+    let now = open_to(all, land, level);
+    let last = player.story.explore.visits.opened.insert(land.to_string(), now).unwrap_or(0);
+    let new = newly_open(all, &player.story.explore.visits.stood, land, last, now).len();
+    if now <= last || new == 0 {
+        return;
+    }
+    let mut again = Vec::new();
+    for o in MAIN_LINE.iter().filter(|o| o.level == land && matches!(o.goal, Goal::Explore | Goal::Hunt)) {
+        if player.story.given_up.remove(o.name).is_some() {
+            again.push(o.name);
+        }
+    }
+    if !again.is_empty() {
+        log_info!(LOG, "{new} areas of {land} are open to a party of level {level} now: taken up again: {}", again.join(", "));
+        player.story.explore.tiles = None;
+    }
+}
+
 /// Looks at where the party stands (`host`, in `land`), now and then, and keeps the areas it stands in for the first time.
 pub(crate) fn note(player: &mut Player, host: &str, land: &str) -> Result<(), BridgeError> {
-    if player.story.explore.visits.looked.is_some_and(|t| t.elapsed() < LOOK_EVERY) {
+    // (At once where a door or a hatch has just set it down elsewhere: the Elfsong's cellar was come down to four times over, and left
+    // before the next look, as a place never come to.)
+    let moved = player.state.moved_at.get(guid(host)).copied();
+    if player.story.explore.visits.looked.is_some_and(|t| t.elapsed() < LOOK_EVERY && moved.is_none_or(|m| m < t)) {
         return Ok(());
     }
     player.story.explore.visits.looked = Some(Instant::now());
@@ -368,6 +410,7 @@ pub(crate) fn note(player: &mut Player, host: &str, land: &str) -> Result<(), Br
     let Some(at) = player.bridge.position(host)? else { return Ok(()) };
     let level = player.bridge.level(host)?.unwrap_or(0);
     player.story.explore.visits.strength = level;
+    reopened(player, &all, land, level);
     for area in all.iter().filter(|a| a.land == land && a.holds(at)) {
         if !player.story.explore.visits.stood.contains_key(&area.name) {
             log_info!(LOG, "the party sets foot in {}: an area of level {}, the party of level {level}", called(area), area.level);
@@ -476,6 +519,20 @@ mod tests {
         assert_eq!(visits.stood.len(), 2, "a save of no known time takes nothing back");
         visits.rewind(200);
         assert_eq!(visits.stood.keys().collect::<Vec<_>>(), ["FOR_Forest"]);
+    }
+
+    #[test]
+    fn a_land_s_first_areas_are_open_to_whoever_the_story_let_in() {
+        let all =
+            [area("CTY", "CTY_LowerCity", "CTY_LowerCity", 10, (0.0, 0.0, 10.0)), area("CTY", "CTY_Sewers", "CTY_Sewers", 11, (100.0, 0.0, 10.0)), area("BGO", "BGO_X", "BGO_X", 8, (0.0, 0.0, 10.0))];
+        assert_eq!((open_to(&all, "CTY", 9), open_to(&all, "CTY", 11), open_to(&all, "BGO", 9), open_to(&all, "END", 9)), (10, 11, 9, 9));
+        let names = |found: Vec<&Area>| found.iter().map(|a| a.name.clone()).collect::<Vec<String>>();
+        assert_eq!(names(open(&all, &Visits::default(), "CTY", 9, &[])), ["CTY_LowerCity"], "the land's first level, no higher");
+        let mut stood = BTreeMap::new();
+        assert_eq!(names(newly_open(&all, &stood, "CTY", 0, 10)), ["CTY_LowerCity"]);
+        assert_eq!(names(newly_open(&all, &stood, "CTY", 10, 11)), ["CTY_Sewers"], "what a level gained opens");
+        stood.insert("CTY_Sewers".to_string(), (9, 1));
+        assert!(newly_open(&all, &stood, "CTY", 10, 11).is_empty(), "nothing new in what was stood in");
     }
 
     #[test]

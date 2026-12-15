@@ -99,8 +99,10 @@ const CLOSEST: f64 = 0.9;
 const MAX_WALKS: u32 = 4;
 /// How far a member must have got for its walk to count as one (less: nothing leads nearer).
 const WALKED: f64 = 0.3;
-/// How often party members out of the fight are looked for (and brought to it).
+/// How often party members out of the fight are looked for (and brought to it, a hop at a time), in the game's time.
 const GATHER_EVERY: Duration = Duration::from_secs(3);
+/// How long one told to strike its way into the fight is given before it is told again.
+const STRIKE_IN: Duration = Duration::from_secs(10);
 /// How many orders the game may refuse a member in one turn before the turn is ended (it is not its turn, or
 /// nothing it tries can be done).
 const MAX_REFUSED: u32 = 5;
@@ -187,6 +189,8 @@ pub struct Turn {
     walks: u32,
     /// enemies no walk leads nearer to this turn
     out_of_reach: Vec<String>,
+    /// whether a way over a gap was looked for this turn and none found
+    no_leap: bool,
     /// enemies within the weapon's reach that the member stepped right up to this turn, or tried to (struck from
     /// where it stands when the step led no nearer: they are in reach all the same)
     stepped: Vec<String>,
@@ -240,6 +244,8 @@ pub struct Combat {
     last_end: Option<Instant>,
     /// whether the fight waits on the others' turns (none of the party walks: the game may run at full speed)
     pub(crate) enemies_move: bool,
+    /// party members told to strike their way into the fight from afar, and when
+    called_in: BTreeMap<String, Instant>,
     /// party members sent to join the fight, and when
     pub joining: BTreeMap<String, Instant>,
     /// the count of fight events last seen, and since when it has not changed
@@ -257,9 +263,9 @@ pub struct Combat {
     pub foes: BTreeSet<String>,
     /// the round of the fight in which the party last struck at an enemy (see [`Combat::stalemate`])
     struck: i64,
-    /// who was found around the fight, and when (looked for afresh after a moment: each look costs the game's story a
-    /// pass or two, and every member's every decision asks)
-    around: Option<(Instant, Vec<String>)>,
+    /// who was found around the fight, when, and around where (looked for afresh after a moment: each look costs the game's story
+    /// a pass or two, and every member's every decision asks)
+    around: Option<(Instant, crate::bridge::osi::Pos, Vec<String>)>,
     /// downed party members someone went to help up, and when (by GUID: one helper is enough)
     helped: BTreeMap<String, Instant>,
     /// what was used in this fight that may be used once a fight (who, by GUID, and the spell; for a wizard's sleep,
@@ -620,6 +626,11 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     }
     let focus: Vec<&str> = focus.iter().map(String::as_str).collect();
     let focus = focus.as_slice();
+    // (Cut off from the fight, no enemy within reach and a gap between: over it first, before the bonus action the jump takes is
+    // spent on anything else.)
+    if t.blows == 0 && !t.no_leap && !foes.iter().any(|e| e.seen && e.distance <= reach) && closing::rejoin(player, who, t, &foes, movement)? {
+        return Ok(Some(Step::Acted("made for the fight over a gap".into())));
+    }
     if !t.surge_seen {
         t.surge_seen = true;
         if foes.iter().any(|e| e.seen && e.distance <= reach) {
@@ -725,10 +736,15 @@ fn join_fight(player: &mut Player) -> Result<bool, BridgeError> {
     let Some(ally) = fighting else { return Ok(false) };
     let mut sent = false;
     for m in idle {
-        if player.combat.joining.get(&m).is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
+        if player.combat.called_in.get(&m).is_some_and(|t| t.elapsed() < STRIKE_IN) || player.bridge.hitpoints(&m)? == Some(0) {
             continue;
         }
-        player.combat.joining.insert(m.clone(), Instant::now());
+        // (Told of now and then, led on at every look: a hop each ten seconds left the host to fight three rounds alone, the
+        // others thirty metres behind it.)
+        let told = player.combat.joining.get(&m).is_some_and(|t| t.elapsed() < STRIKE_IN);
+        if !told {
+            player.combat.joining.insert(m.clone(), Instant::now());
+        }
         // Near enough to strike: a blow brings the member into the fight (walking up to it may not).
         let foes = tactics::foes(player, &m)?;
         if let Some(enemy) = foes.iter().filter(|e| e.seen && e.distance <= SPELL_RANGE).min_by(|a, b| a.distance.total_cmp(&b.distance)) {
@@ -736,14 +752,20 @@ fn join_fight(player: &mut Player) -> Result<bool, BridgeError> {
             let outside = Turn { actions: 1, knows: Some(knows), ..Turn::default() };
             if let Some((spell, _)) = tactics::ranged(player, &m, &outside, true)? {
                 log_info!(LOG, "{m} joins the fight: {spell} at {}", enemy.name);
+                player.combat.called_in.insert(m.clone(), Instant::now());
                 player.bridge.use_spell(&m, spell, &enemy.name)?;
                 sent = true;
                 continue;
             }
         }
-        // (One stranded a land away walks to no fight: camp brings them back after it.)
-        if player.bridge.distance(&m, &ally)?.is_some_and(|d| d > 6.0 && d < 100.0) {
-            log_info!(LOG, "{m} joins the fight by {ally}");
+        // (One stranded a land away walks to no fight: camp brings them back after it. One a hatch or a door away goes through it:
+        // the host stood in the Elfsong's kitchen while the other three fought in the cellar under it.)
+        let (stands, fights) = (player.bridge.position(&m)?, player.bridge.position(&ally)?);
+        let next_door = stands.zip(fights).is_some_and(|(stands, fights)| story::chart::through_a_passage(player, stands, fights));
+        if player.bridge.distance(&m, &ally)?.is_some_and(|d| d > 6.0 && (d < 100.0 || next_door)) {
+            if !told {
+                log_info!(LOG, "{m} joins the fight by {ally}");
+            }
             story::travel::join(player, &m, &ally)?;
             sent = true;
         }
@@ -802,8 +824,12 @@ fn stalled(player: &mut Player) -> bool {
 pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, BridgeError> {
     player.combat.enemies_move = false;
     player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
-    if player.combat.gathered.is_none_or(|t| t.elapsed() >= GATHER_EVERY) {
+    if player.combat.gathered.is_none_or(|t| t.elapsed() >= paced(player, GATHER_EVERY)) {
         player.combat.gathered = Some(Instant::now());
+        // (Where a fight is fought has been come to as well.)
+        if let (Some(host), Some(land)) = (story::host(player)?, player.state.level.clone()) {
+            story::explore::areas::note(player, &host, &land)?;
+        }
         if join_fight(player)? {
             return Ok(Some(Step::Acted("brought the party to the fight".into())));
         }

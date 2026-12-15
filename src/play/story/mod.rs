@@ -202,6 +202,8 @@ pub struct Story {
     talks: (&'static str, u32),
     /// when the objective's talk was last asked for
     asked_to_talk: Option<Instant>,
+    /// the stand by the objective's target (see `orders::stalled`)
+    stand: orders::Stand,
     /// objectives given up, and when (as the bot's clock tells it, and as the calendar does: the second is kept
     /// across runs)
     given_up: BTreeMap<&'static str, (Instant, u64)>,

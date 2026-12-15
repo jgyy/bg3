@@ -143,23 +143,21 @@ pub(crate) fn forbidden(player: &mut Player, what: &str, seen: &str) -> Result<O
     let party = crate::play::story::party(player)?;
     let host = player.story.host().map_or_else(|| seen.to_string(), str::to_string);
     let around: Vec<String> = player.bridge.characters_around(what, WITNESS)?.into_iter().filter(|c| !party.iter().any(|m| same(m, c))).collect();
-    for chunk in around.chunks(40) {
-        let asks: Vec<Value> = chunk
-            .iter()
-            .flat_map(|c| {
-                [
-                    json!({ "query": "IsDead", "args": [c, null] }),
-                    json!({ "query": "IsTagged", "args": [c, BEAST, null] }),
-                    json!({ "query": "GetDistanceTo", "args": [c, what, null] }),
-                    json!({ "query": "HasLineOfSight", "args": [c, seen, null] }),
-                    json!({ "query": "IsEnemy", "args": [c, host, null] }),
-                ]
-            })
-            .collect();
-        if let Some(i) = witnessed(&player.bridge.batch(&asks)?) {
-            log_debug!(LOG, "{what}: {} could see it picked", chunk[i]);
-            return Ok(Some("somebody could see it done"));
-        }
+    let asks: Vec<Value> = around
+        .iter()
+        .flat_map(|c| {
+            [
+                json!({ "query": "IsDead", "args": [c, null] }),
+                json!({ "query": "IsTagged", "args": [c, BEAST, null] }),
+                json!({ "query": "GetDistanceTo", "args": [c, what, null] }),
+                json!({ "query": "HasLineOfSight", "args": [c, seen, null] }),
+                json!({ "query": "IsEnemy", "args": [c, host, null] }),
+            ]
+        })
+        .collect();
+    if let Some(i) = witnessed(&player.bridge.batch(&asks)?) {
+        log_debug!(LOG, "{what}: {} could see it picked", around[i]);
+        return Ok(Some("somebody could see it done"));
     }
     Ok(None)
 }

@@ -225,6 +225,27 @@ pub(super) fn unstall(player: &mut Player) -> Result<(), BridgeError> {
     Ok(())
 }
 
+/// How long a press of End Turn is given to be seen to take before anybody else is selected.
+const TAKES: Duration = Duration::from_millis(900);
+
+/// Whether the press of End Turn just made for `member` is seen to take: the game goes on to another, or the HUD offers that
+/// member no End Turn any more. (Nobody else is selected before: the next member was selected a hundredth of a second after
+/// the press, the game heard of that first, and the press was lost: look after look, a fight stood for 49 s, 2026-12-15.)
+fn took(player: &mut Player, member: &str) -> Result<bool, BridgeError> {
+    let pressed = Instant::now();
+    let mut again = false;
+    while pressed.elapsed() < TAKES {
+        std::thread::sleep(Duration::from_millis(40));
+        if !selected(player, member)? || !matches!(end_turn_offer(player)?, EndTurn::Open(_)) {
+            return Ok(true);
+        }
+        if !again && pressed.elapsed() > TAKES / 2 {
+            again = press_end_turn(player)?;
+        }
+    }
+    Ok(false)
+}
+
 /// Selects `member` and looks at what the HUD offers it: a turn the bot ended that had not ended is ended again, and
 /// one the events did not tell of is the bot's to play.
 fn look(player: &mut Player, member: &str) -> Result<(), BridgeError> {
@@ -239,7 +260,7 @@ fn look(player: &mut Player, member: &str) -> Result<(), BridgeError> {
     }
     if had_its_turn(player, member) {
         if press_end_turn(player)? {
-            log_info!(LOG, "{member}'s turn had not ended: ended again");
+            log_info!(LOG, "{member}'s turn had not ended: ended again{}", if took(player, member)? { "" } else { ", and the press did not take" });
         }
     } else if Screen::new(player.bridge.ui()?).named("EndTurnButton").is_some_and(|b| b.enabled == Some(true)) {
         log_info!(LOG, "the HUD shows {member}'s turn");

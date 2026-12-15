@@ -75,7 +75,9 @@ pub(super) fn look(player: &mut Player, level: &str, caches: &[(String, Pos)], h
     }
     let mut unseen: Vec<&(String, Pos)> = caches.iter().filter(|(cache, _)| !player.story.loot.food.held.contains_key(cache)).collect();
     unseen.sort_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here)));
-    for (cache, _) in unseen.into_iter().take(LOOKED_A_STEP) {
+    unseen.truncate(LOOKED_A_STEP);
+    player.bridge.inventories_ahead(&unseen.iter().map(|(cache, _)| cache.clone()).collect::<Vec<_>>())?;
+    for (cache, _) in unseen {
         let mut supplies = 0;
         for chunk in player.bridge.inventory(cache)?.chunks(40) {
             let asks: Vec<Value> = chunk.iter().flat_map(|i| [json!({ "query": "ItemGetSupplyValue", "args": [i, null] }), json!({ "query": "GetStackAmount", "args": [i, null, null] })]).collect();

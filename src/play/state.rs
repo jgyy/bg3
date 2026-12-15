@@ -71,6 +71,10 @@ pub struct GameState {
     pub rests_ended: i64,
     /// each character's last few spells and attacks, cast or refused (GUIDs), oldest first
     pub casts: BTreeMap<String, Vec<Cast>>,
+    /// the event at which the game last took up an order to cast of each character's (GUIDs): told at once, long before the cast
+    pub taken_up: BTreeMap<String, i64>,
+    /// when the events were last read
+    pub heard_at: Option<std::time::Instant>,
     /// the event at which each caster was last counterspelled (GUIDs)
     pub countered: BTreeMap<String, i64>,
     /// the round of the running fight, as the engine last started one
@@ -94,14 +98,27 @@ pub struct GameState {
     pub rolls: BTreeMap<String, (i64, String, bool)>,
     /// when the game last told that a use of something tried once (the explorer's) was over
     pub used_at: Option<std::time::Instant>,
+    /// when the game last told that an elixir was drunk
+    pub drunk: Option<std::time::Instant>,
+    /// when the game last told that a use an objective ordered was over
+    pub use_over: Option<std::time::Instant>,
     /// when the party was struck out of a fight by what is not of the party (a statue's beam, a trap), and by what, newest last
     pub hurt: Vec<(std::time::Instant, String)>,
+    /// when the game last moved each of the party elsewhere at once (a passage that leads elsewhere, the map's journey; GUIDs)
+    pub moved_at: BTreeMap<String, std::time::Instant>,
+    /// the ladder each of the party last took, how many times in a row, and when last (GUIDs)
+    pub climbs: BTreeMap<String, (String, u32, std::time::Instant)>,
     /// until when blows are not counted: the party has just left what struck it
     pub unhurt_until: Option<std::time::Instant>,
 }
 
 /// How long a blow out of a fight counts.
 const HURT_KEPT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How soon after a climb the next up or down the same ladder is one in a row with it.
+const CLIMBS_ON: std::time::Duration = std::time::Duration::from_secs(5);
+/// How many climbs of one ladder in a row are the engine going on with it by itself: up and down once may be somebody's errand.
+const CLIMBS_LOOP: u32 = 3;
 
 /// Whether an event told at `ms` (milliseconds of the calendar; 0 where none is told) is of late.
 fn fresh(ms: i64) -> bool {
@@ -125,6 +142,19 @@ impl GameState {
     pub fn forget_hurts(&mut self) {
         self.hurt.clear();
         self.unhurt_until = Some(std::time::Instant::now() + HURT_KEPT);
+    }
+
+    /// Whether `who` goes up and down one ladder over and over: the engine goes on with it of itself.
+    pub fn loops_on_a_ladder(&self, who: &str) -> bool {
+        self.climbs.get(guid(who)).is_some_and(|(_, times, last)| *times >= CLIMBS_LOOP && last.elapsed() < CLIMBS_ON)
+    }
+
+    /// Notes that `who` began to use `item`, where that is a ladder.
+    fn climbed(&mut self, who: &str, item: &str) {
+        if item.contains("Ladder") || item.contains("LADDER") {
+            let before = self.climbs.get(guid(who)).filter(|(ladder, _, last)| ladder == item && last.elapsed() < CLIMBS_ON).map_or(0, |(_, times, _)| *times);
+            self.climbs.insert(guid(who).to_string(), (item.to_string(), before + 1, std::time::Instant::now()));
+        }
     }
 
     /// Whether `name` is one of the party's.
@@ -233,6 +263,10 @@ impl GameState {
             "Resurrected" => {
                 self.dead.remove(guid(e.s(0)));
             }
+            "UseStarted" if self.ours(e.s(0)) => self.climbed(e.s(0), e.s(1)),
+            "Teleported" if self.ours(e.s(0)) => {
+                self.moved_at.insert(guid(e.s(0)).to_string(), std::time::Instant::now());
+            }
             "TeleportedToCamp" => {
                 self.camp.insert(guid(e.s(0)).to_string());
             }
@@ -253,6 +287,9 @@ impl GameState {
                     kept.remove(0);
                 }
             }
+            "OnStoryOverride" => {
+                self.taken_up.insert(guid(e.s(0)).to_string(), e.seq);
+            }
             // (A counterspell that takes: what was being cast is cast and spent all the same, though the game then says
             // it failed.)
             "UsingSpellOnTarget" if e.s(2).contains("Counterspell_Success") => {
@@ -267,6 +304,8 @@ impl GameState {
                     self.long_rests += 1;
                 }
             }
+            "EntityEvent" if e.s(1) == "bg3bot_elixir" => self.drunk = Some(std::time::Instant::now()),
+            "EntityEvent" if e.s(1) == "bg3bot_use" => self.use_over = Some(std::time::Instant::now()),
             "EntityEvent" if e.s(1) == "bg3bot_tinker" => self.used_at = Some(std::time::Instant::now()),
             "RollResult" if e.s(0).starts_with("bg3bot_") => {
                 self.rolls.insert(e.s(0).to_string(), (e.seq, e.s(2).to_string(), e.i(3) == 1));
@@ -286,6 +325,14 @@ impl GameState {
         for e in events.iter().filter(|e| e.seq > after) {
             self.apply(e);
         }
+        self.heard_at = Some(std::time::Instant::now());
+    }
+
+    /// Whether the game has left an order to cast unanswered: given to `who` at `since`, after event `seq`, and neither taken up
+    /// nor refused in what was read `within` that or later.
+    pub fn unanswered(&self, who: &str, seq: i64, since: std::time::Instant, within: std::time::Duration) -> bool {
+        let after = |seq_of: Option<&i64>| seq_of.is_some_and(|&at| at > seq);
+        self.heard_at.is_some_and(|at| at >= since + within) && !after(self.taken_up.get(guid(who))) && !after(self.casts.get(guid(who)).and_then(|casts| casts.last()).map(|c| &c.seq))
     }
 
     /// What became of a spell or an attack `who` was ordered after event `seq` (`ordered` tells whether a spell's name
@@ -366,6 +413,19 @@ mod tests {
     }
 
     #[test]
+    fn a_ladder_gone_up_and_down_for_ever_is_seen() {
+        let mut s = GameState::default();
+        let takes = |seq, who: &str, ladder: &str| ev(seq, "UseStarted", &[json!(who), json!(ladder)]);
+        s.apply_all(&[takes(1, "S_Player_ShadowHeart_x", "TOOL_Ladder_Cliff_1"), takes(2, "S_Player_ShadowHeart_x", "TOOL_Ladder_Cliff_1")]);
+        assert!(!s.loops_on_a_ladder("S_Player_ShadowHeart_x"), "up and down once");
+        s.apply(&takes(3, "S_Player_ShadowHeart_x", "TOOL_Ladder_Cliff_2"));
+        s.apply(&takes(4, "S_Player_ShadowHeart_x", "DOOR_Wood_3"));
+        assert!(!s.loops_on_a_ladder("S_Player_ShadowHeart_x"), "another ladder, and a door");
+        s.apply_all(&[takes(5, "S_Player_ShadowHeart_x", "TOOL_Ladder_Cliff_2"), takes(6, "S_Player_ShadowHeart_x", "TOOL_Ladder_Cliff_2")]);
+        assert!(s.loops_on_a_ladder("S_Player_ShadowHeart_x") && !s.loops_on_a_ladder("S_Player_Gale_y"));
+    }
+
+    #[test]
     fn events_build_the_state() {
         let mut s = GameState::default();
         s.apply_all(&[
@@ -422,6 +482,20 @@ mod tests {
             s.apply(&ev(seq, "CastedSpell", &[json!(gale), json!("Projectile_FireBolt")]));
         }
         assert_eq!(s.casts[guid(gale)].len(), CASTS_KEPT);
+    }
+
+    #[test]
+    fn an_order_to_cast_the_game_says_nothing_of_is_unanswered() {
+        let (mut s, since) = (GameState::default(), std::time::Instant::now());
+        let (gale, none) = ("S_Player_Gale_1", std::time::Duration::ZERO);
+        assert!(!s.unanswered(gale, 3, since, none), "nothing was read since");
+        s.apply_all(&[ev(3, "OnStoryOverride", &[json!(gale)]), ev(4, "OnStoryOverride", &[json!("S_Player_Laezel_1")])]);
+        assert!(s.unanswered(gale, 3, since, none), "taken up before the order, and another's after it");
+        assert!(!s.unanswered(gale, 3, since, std::time::Duration::from_secs(60)), "too soon to tell");
+        s.apply_all(&[ev(5, "OnStoryOverride", &[json!(gale)])]);
+        assert!(!s.unanswered(gale, 3, since, none));
+        s.apply_all(&[ev(7, "CastSpellFailed", &[json!(gale), json!("Projectile_Jump")])]);
+        assert!(!s.unanswered(gale, 6, since, none), "refused is an answer");
     }
 
     #[test]

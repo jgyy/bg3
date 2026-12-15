@@ -1,0 +1,159 @@
+//! Ground the party keeps out of: what the walkthrough holds it off from until an objective is reached, and what its guards
+//! warned it off.
+//!
+//! A level's guarded ground (a barn the Flaming Fist has seized, the barracks of their fortress, a counting house's vaults) lies
+//! in boxes the story watches for trespassers ([`crate::map::zones::guarded`]). Whoever is caught there is held up by a guard
+//! with a warning first; caught again, or at a trap's workings there (a crime of its own), only blows or a cell are left. So the
+//! first warning is heeded: nothing in that box is explored, looted or disarmed after it. In Baldur's Gate, whose guards jail
+//! whoever they catch, no such box is gone into for the sake of exploring at all (none of the game's areas lies wholly in
+//! one: each can be set foot in without); the walkthrough's own errands go in where the story lets them.
+
+use serde_json::{json, Value};
+
+use super::{areas, LOG};
+use crate::bridge::osi::Pos;
+use crate::bridge::BridgeError;
+use crate::log_info;
+use crate::play::Player;
+
+/// Ground kept out of until an objective is reached, by level: the level, the box (east and west, north and south, in
+/// metres), and the objective whose coming lifts it. Moonrise Towers is the Absolute's fortress: its guards turn on
+/// trespassers (a fight the party at the level it has then cannot win: the first run fell there again and again), and
+/// storming it is an objective of its own.
+pub(super) const OFF_LIMITS: [(&str, [f64; 6], &str); 7] = [
+    ("SCL_Main_A", [-260.0, -40.0, -310.0, -95.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
+    // (The road to the towers' gate, where an army's guards take the party and a scene sets it down in the prison pocket far to the
+    // east, its belongings taken and the only way out a portal that kills: the explorer went in at about [-282, -20] on 2026-12-07. Its east
+    // edge stops short of the House of Healing, whose way down into the morgue stands at [-260, 12]: five metres farther, it shut that way
+    // to every hunt, and the party stormed the towers a level short with the morgue's dead left for lack of a walk, 2026-12-15.)
+    ("SCL_Main_A", [-345.0, -265.0, -60.0, 60.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
+    // (The ground before the towers' gate to the south, where a bag of supplies lies by the road (the hunt for food went for it on 2026-12-07):
+    // the gate's watchers are the party's jailers, and no food is worth the prison pocket.)
+    ("SCL_Main_A", [-140.0, -40.0, -105.0, -40.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
+    // (The prison pocket of the towers: no walk of the explorer's is to lead there before the assault, by the gate or the portal.)
+    ("SCL_Main_A", [480.0, 720.0, -740.0, -540.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
+    // (The goblins' sanctum, its defiled temple and its worg pens, until the story deals with its leaders: walked into
+    // for the sake of seeing them, a guard of the inner checkpoint was spoken to, the talk went to blows, and the camp
+    // rose against a party of level 3. They are explored with what is left of the wild country, once the leaders fall.)
+    ("WLD_Main_A", [240.0, 450.0, -90.0, 80.0, -1.0e9, 1.0e9], "strike down the goblins' priestess"),
+    // (The githyanki crèche's halls lie a land away from the pass on the map: the pass is not explored from inside them, where its
+    // warriors are above the party's level and no walk leads back out to the trail.)
+    ("CRE_Main_A", [1000.0, 3000.0, -3000.0, 3000.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
+    // (The Gauntlet of Shar's trial halls and the library beneath them, below the surface of the lands (the box's last two numbers are the
+    // heights it holds): the Faith-Leap's path runs over a void, and the party that explored there fell to its death again and again; the
+    // trials are the walkthrough's, each begun at its statue, and no ground of theirs is walked for the sake of seeing it.)
+    ("SCL_Main_A", [-870.0, -660.0, -800.0, -690.0, -70.0, 8.0], "storm Moonrise Towers up to the door of its roof"),
+];
+
+/// The levels whose guards jail whoever they catch on guarded ground.
+const JAILING: [&str; 2] = ["BGO_Main_A", "CTY_Main_A"];
+
+/// The boxes of `level` the walkthrough holds the party off from now (those whose objective it has not come to).
+fn held_off(player: &Player, level: &str) -> Vec<[f64; 6]> {
+    let reached = player.story.furthest.get(level).copied();
+    OFF_LIMITS
+        .iter()
+        .filter(|(of, _, until)| *of == level && super::super::walkthrough::MAIN_LINE.iter().position(|o| o.name == *until).is_some_and(|at| reached.is_none_or(|reached| reached < at)))
+        .map(|(_, boxed, _)| *boxed)
+        .collect()
+}
+
+/// The boxes of `level` the party keeps out of now: those the walkthrough holds it off from, and the guarded ones (all of them
+/// where the guards jail whoever they catch, elsewhere those it was warned off).
+pub(super) fn closed_off(player: &Player, level: &str) -> Vec<[f64; 6]> {
+    let mut boxes = held_off(player, level);
+    match player.travel.chart.maps.peek(level).filter(|_| JAILING.contains(&level)) {
+        Some(map) => boxes.extend(map.guarded.iter().map(|(_, boxed)| *boxed)),
+        None => boxes.extend(player.story.explore.warned.boxes(level)),
+    }
+    boxes
+}
+
+/// Whether the party has not come yet to the objective `until` in `level` (its furthest there is short of it).
+pub(crate) fn not_yet(player: &Player, level: &str, until: &str) -> bool {
+    // (A party come back to the first act's lands from the second is beyond all they held it off for: the goblins' leaders
+    // are long dead, and the crèche's warriors, once above its level, are prey now and their halls ground to see. Held to
+    // the first pass's bars, it saw 39 parts of the Mountain Pass and none of the crèche.)
+    if matches!(level, "WLD_Main_A" | "CRE_Main_A") && player.story.given_up.contains_key(super::super::walkthrough::TRIP) {
+        return false;
+    }
+    let reached = player.story.furthest.get(level).copied();
+    super::super::walkthrough::MAIN_LINE.iter().position(|o| o.name == until).is_some_and(|at| reached.is_none_or(|reached| reached < at))
+}
+
+/// Whether `at` lies in one of `boxes` (east, north and height each between the box's two numbers for it).
+pub(super) fn within(boxes: &[[f64; 6]], at: Pos) -> bool {
+    boxes.iter().any(|b| at[0] >= b[0] && at[0] <= b[1] && at[2] >= b[2] && at[2] <= b[3] && at[1] >= b[4] && at[1] <= b[5])
+}
+
+/// Whether the east and north of `at` lie in one of the boxes that hold every height (a point whose height is not known is
+/// left out of the boxes that hold some: a marker's spot may lie above the cellar that is closed off).
+pub(super) fn within_flat(boxes: &[[f64; 6]], at: Pos) -> bool {
+    boxes.iter().filter(|b| b[4] <= -1.0e8 && b[5] >= 1.0e8).any(|b| at[0] >= b[0] && at[0] <= b[1] && at[2] >= b[2] && at[2] <= b[3])
+}
+
+/// Whether `at` in `level` is ground the walkthrough holds the party off from now, guarded or not: no door or ladder into it is
+/// used on the way elsewhere.
+pub(crate) fn barred(player: &Player, level: &str, at: Pos) -> bool {
+    within(&held_off(player, level), at) || areas::beyond(player, level, at)
+}
+
+/// Whether `at` in `level` is ground the party keeps out of now.
+pub(crate) fn off_limits(player: &Player, level: &str, at: Pos) -> bool {
+    within(&closed_off(player, level), at) || areas::beyond(player, level, at)
+}
+
+/// The guarded ground the party was warned off: the level, the box's name, and the box.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Warned(Vec<(String, String, [f64; 6])>);
+
+impl Warned {
+    /// The boxes of `level` the party was warned off.
+    fn boxes<'a>(&'a self, level: &'a str) -> impl Iterator<Item = [f64; 6]> + 'a {
+        self.0.iter().filter(move |(of, _, _)| of == level).map(|(_, _, boxed)| *boxed)
+    }
+
+    /// Notes the boxes among `all` of `level` that hold `at`; the names of those not noted before.
+    fn note(&mut self, level: &str, at: Pos, all: &[(String, [f64; 6])]) -> Vec<String> {
+        let new: Vec<_> = all.iter().filter(|(name, boxed)| within(&[*boxed], at) && !self.0.iter().any(|(of, n, _)| of == level && n == name)).cloned().collect();
+        self.0.extend(new.iter().map(|(name, boxed)| (level.to_string(), name.clone(), *boxed)));
+        new.into_iter().map(|(name, _)| name).collect()
+    }
+}
+
+/// Heeds a guard's warning: where the talk `talk` running now is one about a crime and the host stands on guarded ground, that
+/// ground is kept out of from now on.
+pub(crate) fn heed(player: &mut Player, talk: i64) -> Result<(), BridgeError> {
+    let (Some(host), Some(level)) = (player.story.host().map(str::to_string), player.state.level.clone()) else { return Ok(()) };
+    let Some(map) = player.travel.chart.maps.peek(&level).filter(|map| !map.guarded.is_empty()) else { return Ok(()) };
+    let crime = player.bridge.query("DialogIsCrimeDialog", &[json!(talk), Value::Null])?;
+    if crime.and_then(|a| a.get(1).and_then(Value::as_i64)) != Some(1) {
+        return Ok(());
+    }
+    // (Each of the party may be the one caught.)
+    for who in crate::play::story::party(player)?.into_iter().chain([host]) {
+        let Some(at) = player.bridge.position(&who)? else { continue };
+        for name in player.story.explore.warned.note(&level, at, &map.guarded) {
+            log_info!(LOG, "warned off {name}, guarded ground: kept out of from now on");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guarded_ground_is_kept_out_of_once_warned_off() {
+        let barn = ("barn".to_string(), [56.0, 104.0, -149.0, -101.0, 40.0, 48.0]);
+        let roof = ("roof".to_string(), [-33.0, 46.0, 177.0, 239.0, 73.0, 83.0]);
+        let all = [barn, roof];
+        let mut warned = Warned::default();
+        assert!(warned.note("A", [0.0, 44.0, 0.0], &all).is_empty(), "a warning in the open closes nothing");
+        assert_eq!(warned.note("A", [76.0, 44.0, -110.0], &all), ["barn"]);
+        assert!(warned.note("A", [76.0, 44.0, -110.0], &all).is_empty(), "noted once");
+        assert_eq!(warned.boxes("A").count(), 1);
+        assert_eq!(warned.boxes("B").count(), 0, "another level's ground is its own");
+    }
+}

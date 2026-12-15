@@ -38,14 +38,14 @@ static LOG: Logger = Logger::new("bg3bot.pack");
 pub(crate) const LADEN: [&str; 3] = ["ENCUMBERED_LIGHT", "ENCUMBERED_HEAVY", "ENCUMBERED_MAX"];
 /// How often the party is looked at for who is laden.
 const LOOK_EVERY: Duration = Duration::from_secs(8);
+/// How long the host is let stand at most to drink an elixir (about one second and a half, as a rule).
+const DRINKS: Duration = Duration::from_millis(2500);
 /// The files of the game's data that tell what a thing weighs.
 const FILES: [&str; 3] = ["Object.txt", "Weapon.txt", "Armor.txt"];
 /// What a thing nobody wears nor uses up weighs at least, in kilograms, to be sent off as soon as its holder is laden.
 const HEAVY: f64 = 1.0;
 /// What a thing the data tells no weight of is taken to weigh.
 const UNKNOWN: f64 = 0.5;
-/// How many things are asked about in one request.
-const CHUNK: usize = 150;
 /// What is never sent to the camp has in its name: the purse, a light against the dark, scrolls, keys, and what alchemy
 /// is brewed from (its herbs, mushrooms and extracts are taken from the party's own packs only).
 const NEVER: [&str; 7] = ["LOOT_Gold", "Torch", "SCROLL", "Key", "ALCH_", "CONS_Herbs", "CONS_Mushrooms"];
@@ -108,6 +108,8 @@ pub struct Pack {
     stuck: u32,
     /// since when the laden are left laden (nothing more could be sent)
     left: Option<Instant>,
+    /// when the party's host was last told to drink an elixir
+    drinks: Option<Instant>,
     /// when the loads of the party were last weighed
     weighed: Option<Instant>,
     /// who was found over their soft limit at that weighing and has not been seen to yet
@@ -208,40 +210,38 @@ pub(crate) fn weights(player: &mut Player) -> Stats {
 fn things(player: &Player, weights: &Stats, holder: &str) -> Result<Vec<Thing>, BridgeError> {
     let items = player.bridge.inventory(holder)?;
     let mut out = Vec::with_capacity(items.len());
-    for chunk in items.chunks(CHUNK) {
-        let mut asks = Vec::new();
-        for i in chunk {
-            asks.push(json!({ "query": "IsEquipped", "args": [i, null] }));
-            asks.push(json!({ "query": "IsEquipable", "args": [i, null] }));
-            asks.push(json!({ "query": "IsStoryItem", "args": [i, null] }));
-            asks.push(json!({ "query": "IsJunk", "args": [i, null] }));
-            asks.push(json!({ "query": "IsConsumable", "args": [i, null] }));
-            asks.push(json!({ "query": "ItemGetSupplyValue", "args": [i, null] }));
-            asks.push(json!({ "query": "IsContainer", "args": [i, null] }));
-            asks.push(json!({ "query": "GetStackAmount", "args": [i, null, null] }));
-            asks.push(json!({ "query": "GetStatString", "args": [i, null] }));
-        }
-        let per = asks.len() / chunk.len().max(1);
-        let answers = player.bridge.batch(&asks)?;
-        for (i, item) in chunk.iter().enumerate() {
-            let arg = |k: usize| answers.get(per * i + k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer("/args/1"));
-            let yes = |k: usize| arg(k).and_then(Value::as_i64) == Some(1);
-            let weight = arg(8).and_then(Value::as_str).and_then(|stat| weights.field(stat, "Weight")).and_then(|w| w.parse().ok()).unwrap_or(UNKNOWN);
-            out.push(Thing {
-                item: item.clone(),
-                amount: arg(7).and_then(Value::as_i64).unwrap_or(1),
-                weight,
-                worn: yes(0),
-                wearable: yes(1),
-                story: yes(2),
-                junk: yes(3),
-                used_up: yes(4),
-                supply: arg(5).and_then(Value::as_i64).unwrap_or(0),
-                bag: yes(6),
-                read: player.story.loot.books.read.contains(guid(item)),
-                rarity: arg(8).and_then(Value::as_str).and_then(|stat| weights.field(stat, "Rarity")).unwrap_or("Common").to_string(),
-            });
-        }
+    let mut asks = Vec::new();
+    for i in &items {
+        asks.push(json!({ "query": "IsEquipped", "args": [i, null] }));
+        asks.push(json!({ "query": "IsEquipable", "args": [i, null] }));
+        asks.push(json!({ "query": "IsStoryItem", "args": [i, null] }));
+        asks.push(json!({ "query": "IsJunk", "args": [i, null] }));
+        asks.push(json!({ "query": "IsConsumable", "args": [i, null] }));
+        asks.push(json!({ "query": "ItemGetSupplyValue", "args": [i, null] }));
+        asks.push(json!({ "query": "IsContainer", "args": [i, null] }));
+        asks.push(json!({ "query": "GetStackAmount", "args": [i, null, null] }));
+        asks.push(json!({ "query": "GetStatString", "args": [i, null] }));
+    }
+    let per = asks.len() / items.len().max(1);
+    let answers = player.bridge.batch(&asks)?;
+    for (i, item) in items.iter().enumerate() {
+        let arg = |k: usize| answers.get(per * i + k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer("/args/1"));
+        let yes = |k: usize| arg(k).and_then(Value::as_i64) == Some(1);
+        let weight = arg(8).and_then(Value::as_str).and_then(|stat| weights.field(stat, "Weight")).and_then(|w| w.parse().ok()).unwrap_or(UNKNOWN);
+        out.push(Thing {
+            item: item.clone(),
+            amount: arg(7).and_then(Value::as_i64).unwrap_or(1),
+            weight,
+            worn: yes(0),
+            wearable: yes(1),
+            story: yes(2),
+            junk: yes(3),
+            used_up: yes(4),
+            supply: arg(5).and_then(Value::as_i64).unwrap_or(0),
+            bag: yes(6),
+            read: player.story.loot.books.read.contains(guid(item)),
+            rarity: arg(8).and_then(Value::as_str).and_then(|stat| weights.field(stat, "Rarity")).unwrap_or("Common").to_string(),
+        });
     }
     Ok(out)
 }
@@ -251,11 +251,9 @@ pub(crate) fn for_sale(player: &mut Player, holder: &str) -> Result<(Vec<String>
     let weights = weights(player);
     let sellable: Vec<Thing> = things(player, &weights, holder)?.into_iter().filter(Thing::sellable).collect();
     let mut worth = 0;
-    for chunk in sellable.chunks(CHUNK) {
-        let asks: Vec<Value> = chunk.iter().map(|t| json!({ "query": "ItemGetGoldValue", "args": [t.item, null] })).collect();
-        let answers = player.bridge.batch(&asks)?;
-        worth += chunk.iter().zip(&answers).map(|(t, a)| a.pointer("/args/1").and_then(Value::as_i64).unwrap_or(0) * t.amount.max(1)).sum::<i64>();
-    }
+    let asks: Vec<Value> = sellable.iter().map(|t| json!({ "query": "ItemGetGoldValue", "args": [t.item, null] })).collect();
+    let answers = player.bridge.batch(&asks)?;
+    worth += sellable.iter().zip(&answers).map(|(t, a)| a.pointer("/args/1").and_then(Value::as_i64).unwrap_or(0) * t.amount.max(1)).sum::<i64>();
     Ok((sellable.into_iter().map(|t| t.item).collect(), worth))
 }
 
@@ -268,10 +266,7 @@ pub fn audit(player: &mut Player) -> Result<Vec<String>, BridgeError> {
     for member in story::party(player)? {
         let carried = things(player, &weights, &member)?;
         let asks: Vec<Value> = carried.iter().map(|t| json!({ "query": "ItemGetGoldValue", "args": [t.item, null] })).collect();
-        let mut worth: Vec<i64> = Vec::with_capacity(carried.len());
-        for chunk in asks.chunks(CHUNK) {
-            worth.extend(player.bridge.batch(chunk)?.iter().map(|a| a.pointer("/args/1").and_then(Value::as_i64).unwrap_or(0)));
-        }
+        let worth: Vec<i64> = player.bridge.batch(&asks)?.iter().map(|a| a.pointer("/args/1").and_then(Value::as_i64).unwrap_or(0)).collect();
         let mut rows: Vec<(f64, String)> = Vec::new();
         for (thing, gold) in carried.iter().zip(&worth) {
             let mut flags = Vec::new();
@@ -308,14 +303,13 @@ pub fn audit(player: &mut Player) -> Result<Vec<String>, BridgeError> {
 /// What `holder` carries in all, in kilograms: the weight of each thing in its pack and the size of each stack.
 fn carried(player: &Player, weights: &Stats, holder: &str) -> Result<f64, BridgeError> {
     let mut total = 0.0;
-    for chunk in player.bridge.inventory(holder)?.chunks(CHUNK) {
-        let asks: Vec<Value> = chunk.iter().flat_map(|i| [json!({ "query": "GetStatString", "args": [i, null] }), json!({ "query": "GetStackAmount", "args": [i, null, null] })]).collect();
-        let answers = player.bridge.batch(&asks)?;
-        for pair in answers.chunks(2) {
-            let stat = pair.first().and_then(|a| a.pointer("/args/1")).and_then(Value::as_str);
-            let weight = stat.and_then(|stat| weights.field(stat, "Weight")).and_then(|w| w.parse::<f64>().ok()).unwrap_or(UNKNOWN);
-            total += weight * pair.get(1).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64).unwrap_or(1).max(1) as f64;
-        }
+    let items = player.bridge.inventory(holder)?;
+    let asks: Vec<Value> = items.iter().flat_map(|i| [json!({ "query": "GetStatString", "args": [i, null] }), json!({ "query": "GetStackAmount", "args": [i, null, null] })]).collect();
+    let answers = player.bridge.batch(&asks)?;
+    for pair in answers.chunks(2) {
+        let stat = pair.first().and_then(|a| a.pointer("/args/1")).and_then(Value::as_str);
+        let weight = stat.and_then(|stat| weights.field(stat, "Weight")).and_then(|w| w.parse::<f64>().ok()).unwrap_or(UNKNOWN);
+        total += weight * pair.get(1).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64).unwrap_or(1).max(1) as f64;
     }
     Ok(total)
 }
@@ -432,6 +426,13 @@ fn send(player: &mut Player, holder: &str, thing: &Thing) -> Result<(), BridgeEr
 /// and talks only (the caller sees to that), and once the party's gear is seen to (what is worth wearing is worn
 /// before the rest is sent off).
 pub fn tidy(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    // (A drink is had before the next order: a walk ordered within the second cut it short, and the elixir was ordered four times over.)
+    if let Some(told) = player.pack.drinks {
+        if told.elapsed() < DRINKS && player.state.drunk.is_none_or(|drunk| drunk < told) {
+            return Ok(Some(Step::Waited("drinking an elixir".into())));
+        }
+        player.pack.drinks = None;
+    }
     if player.pack.looked.is_some_and(|t| t.elapsed() < LOOK_EVERY) || player.story.gear.check {
         return Ok(None);
     }
@@ -461,6 +462,7 @@ pub fn tidy(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     if let Some(done) = crate::play::combat::kit::elixirs(player, &members)? {
         log_info!(LOG, "{done}");
         player.pack.looked = Some(Instant::now() - LOOK_EVERY + Duration::from_secs(3));
+        player.pack.drinks = done.split_once(" drinks ").is_some_and(|(who, _)| crate::bridge::osi::same(who, host)).then(Instant::now);
         return Ok(Some(Step::Acted("saw to an elixir".into())));
     }
     // (A cure, a spell that lasts the day, a potion that gives a rest's worth back, a helper before a hard fight.)

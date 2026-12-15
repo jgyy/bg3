@@ -338,11 +338,9 @@ pub fn light(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeErro
 /// The stat names of `items`, asked of the game in one go (None for what has none).
 fn stat_names(player: &Player, items: &[String]) -> Result<Vec<Option<String>>, BridgeError> {
     let mut out = Vec::with_capacity(items.len());
-    for chunk in items.chunks(200) {
-        let asks: Vec<Value> = chunk.iter().map(|item| json!({ "query": "GetStatString", "args": [item, null] })).collect();
-        let answers = player.bridge.batch(&asks)?;
-        out.extend((0..chunk.len()).map(|i| answers.get(i).and_then(|a| a.pointer("/args/1")).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)));
-    }
+    let asks: Vec<Value> = items.iter().map(|item| json!({ "query": "GetStatString", "args": [item, null] })).collect();
+    let answers = player.bridge.batch(&asks)?;
+    out.extend((0..items.len()).map(|i| answers.get(i).and_then(|a| a.pointer("/args/1")).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)));
     Ok(out)
 }
 
@@ -351,11 +349,9 @@ fn stat_names(player: &Player, items: &[String]) -> Result<Vec<Option<String>>, 
 /// stood still for ten seconds after every looting).
 fn numbers(player: &Player, query: &str, items: &[String]) -> Result<Vec<Option<i64>>, BridgeError> {
     let mut out = Vec::with_capacity(items.len());
-    for chunk in items.chunks(200) {
-        let asks: Vec<Value> = chunk.iter().map(|item| json!({ "query": query, "args": [item, null] })).collect();
-        let answers = player.bridge.batch(&asks)?;
-        out.extend((0..chunk.len()).map(|i| answers.get(i).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64)));
-    }
+    let asks: Vec<Value> = items.iter().map(|item| json!({ "query": query, "args": [item, null] })).collect();
+    let answers = player.bridge.batch(&asks)?;
+    out.extend((0..items.len()).map(|i| answers.get(i).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64)));
     Ok(out)
 }
 

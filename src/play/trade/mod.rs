@@ -26,10 +26,11 @@ use super::story::{self, loot, travel, waypoint};
 use crate::bridge::osi::{flat_distance, guid, Pos};
 use crate::bridge::ui::{Node, Screen};
 use crate::bridge::BridgeError;
+use crate::log_info;
 use crate::logging::Logger;
 use crate::play::{Player, Step};
-use crate::{log_debug, log_info};
 
+mod gift;
 mod sale;
 
 /// The logger of this module.
@@ -72,6 +73,8 @@ const PURSE: i64 = 300;
 const REACH: f64 = 3.0;
 /// How near a trader the host is passing by it.
 const PASSING: f64 = 15.0;
+/// How far above or below the host a trader it is passing by may stand.
+const PASSING_HEIGHT: f64 = 5.0;
 /// How far off a trader is gone to by the map's waypoint first.
 const FAR: f64 = 150.0;
 /// How long a trader is left alone after a trade that did not come about.
@@ -84,29 +87,15 @@ const PATIENCE: Duration = Duration::from_secs(12);
 const WALK_PATIENCE: Duration = Duration::from_secs(240);
 /// How wide the screen is, in its own measure (the game reads the mouse in it, whatever width it draws itself at).
 const SCREEN_WIDTH: f64 = 2560.0;
-/// Below this much gold the party sells what it has no use for at any trader it comes to, whatever that is worth.
-const SELL_BELOW: i64 = 400;
-/// What the things the party has no use for must be worth together, in gold, for it to go to a trader for them (passing by
-/// one, it sells them whatever they are worth): a pack full of spare arms, armour and read books is dead weight, and a
-/// purse of a thousand gold is no reason to carry it about. (A merchant pays a fraction of what the game's data says a thing
-/// is worth: four things "worth 248 gold" were walked 500 m for, and brought 32.)
-const SELL_WORTH: i64 = 600;
-/// How many things a trader's pack holds at least for it to be a merchant, one to sell to (a guard or a goblin the game lets one
-/// trade with has hardly any, and no gold to pay with).
-const MERCHANT_STOCK: usize = 10;
 /// The least gold a merchant has in its purse for the party to sell to it (a trader with none takes what it is given and
 /// pays nothing: the game asks "Donate these items?").
 const LEAST_PURSE: i64 = 40;
 /// How long a thing put in the offer is given to show in what the offer is worth before the next is put in.
-const OFFER_LAG: Duration = Duration::from_millis(350);
-/// How many things it takes to make a sale worth the walk.
-const LEAST_SALE: usize = 4;
+const OFFER_LAG: Duration = Duration::from_millis(200);
+/// How long what was bought is given to come into the pack once the gold for it is gone.
+const COMES_WITHIN: Duration = Duration::from_millis(1500);
 /// The most things offered in one sale.
-const MOST_SALE: usize = 24;
-/// How long what the host holds to be sold is taken to be as it was looked at.
-const STOCK_AGE: Duration = Duration::from_secs(45);
-/// How long after a sale the next is not begun (what it brought is spent first).
-const SALE_AGAIN: Duration = Duration::from_secs(6 * 60);
+const MOST_SALE: usize = 48;
 /// The most a ware may cost for what it is worth (a trader who dislikes the party asks about twice the worth; one in the
 /// Emerald Grove asked 40 gold for a healing potion worth 10, and at a ceiling of three times the party went there by the
 /// map from the Risen Road, bought nothing, and walked half a kilometre back).
@@ -204,8 +193,10 @@ pub struct Trade {
     /// when something was last sold
     sold_at: Option<Instant>,
     /// what the host holds that a trader may have, what it is worth, and when that was looked at (it is looked at once in
-    /// [`STOCK_AGE`]: the packs are listed thing by thing)
+    /// `sale::STOCK_AGE`: the packs are listed thing by thing)
     to_sell: Option<(Instant, Vec<String>, i64)>,
+    /// whether the trade under way is a gift ([`gift`])
+    gift: bool,
     /// since when the window has been asked to close and stays up
     closing_since: Option<Instant>,
     /// when the window was last closed by the escape key
@@ -294,24 +285,22 @@ fn price(offer: &Node) -> Option<i64> {
 fn wares(player: &Player, trader: &str) -> Result<Vec<Ware>, BridgeError> {
     let items = player.bridge.inventory(trader)?;
     let mut out = Vec::new();
-    for chunk in items.chunks(40) {
-        let mut asks = Vec::new();
-        for i in chunk {
-            asks.push(json!({ "query": "IsEquipped", "args": [i, null] }));
-            asks.push(json!({ "query": "ItemGetSupplyValue", "args": [i, null] }));
-            asks.push(json!({ "query": "ItemGetGoldValue", "args": [i, null] }));
-            asks.push(json!({ "query": "GetStackAmount", "args": [i, null, null] }));
-            asks.push(json!({ "query": "GetTemplate", "args": [i, null] }));
-        }
-        let answers = player.bridge.batch(&asks)?;
-        for i in 0..chunk.len() {
-            let int = |k: usize| answers.get(5 * i + k).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64).unwrap_or(0);
-            let template = answers.get(5 * i + 4).and_then(|a| a.pointer("/args/1")).and_then(Value::as_str).unwrap_or_default();
-            let potion = crate::play::combat::tactics::POTIONS.iter().any(|p| template.ends_with(guid(p)));
-            if int(0) != 1 {
-                // (A stack's worth is the whole stack's; its supplies are one's.)
-                out.push(Ware { supply: int(1), worth: int(2) / int(3).max(1), potion });
-            }
+    let mut asks = Vec::new();
+    for i in &items {
+        asks.push(json!({ "query": "IsEquipped", "args": [i, null] }));
+        asks.push(json!({ "query": "ItemGetSupplyValue", "args": [i, null] }));
+        asks.push(json!({ "query": "ItemGetGoldValue", "args": [i, null] }));
+        asks.push(json!({ "query": "GetStackAmount", "args": [i, null, null] }));
+        asks.push(json!({ "query": "GetTemplate", "args": [i, null] }));
+    }
+    let answers = player.bridge.batch(&asks)?;
+    for i in 0..items.len() {
+        let int = |k: usize| answers.get(5 * i + k).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64).unwrap_or(0);
+        let template = answers.get(5 * i + 4).and_then(|a| a.pointer("/args/1")).and_then(Value::as_str).unwrap_or_default();
+        let potion = crate::play::combat::tactics::POTIONS.iter().any(|p| template.ends_with(guid(p)));
+        if int(0) != 1 {
+            // (A stack's worth is the whole stack's; its supplies are one's.)
+            out.push(Ware { supply: int(1), worth: int(2) / int(3).max(1), potion });
         }
     }
     Ok(out)
@@ -338,27 +327,24 @@ pub fn supplies(player: &mut Player) -> Result<i64, BridgeError> {
     holders.extend(player.pack.chest.clone());
     for _ in 0..3 {
         let mut bags = Vec::new();
+        player.bridge.inventories_ahead(&holders)?;
         for holder in &holders {
             let items = player.bridge.inventory(holder)?;
             // (Only how many there are of what feeds is asked again: the camp's chest, asked whole at every count, took two
             // seconds of the party's time each.)
             let new: Vec<&String> = items.iter().filter(|i| !player.trade.fare.contains_key(*i)).collect();
-            for chunk in new.chunks(90) {
-                let asks: Vec<Value> = chunk.iter().flat_map(|i| [json!({ "query": "ItemGetSupplyValue", "args": [i, null] }), json!({ "query": "IsContainer", "args": [i, null] })]).collect();
-                let answers = player.bridge.batch(&asks)?;
-                for (i, item) in chunk.iter().enumerate() {
-                    let int = |k: usize| answers.get(2 * i + k).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64).unwrap_or(0);
-                    player.trade.fare.insert((*item).clone(), (int(0), int(1) == 1));
-                }
+            let asks: Vec<Value> = new.iter().flat_map(|i| [json!({ "query": "ItemGetSupplyValue", "args": [i, null] }), json!({ "query": "IsContainer", "args": [i, null] })]).collect();
+            let answers = player.bridge.batch(&asks)?;
+            for (i, item) in new.iter().enumerate() {
+                let int = |k: usize| answers.get(2 * i + k).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64).unwrap_or(0);
+                player.trade.fare.insert((*item).clone(), (int(0), int(1) == 1));
             }
             let of = |item: &String| player.trade.fare.get(item).copied().unwrap_or_default();
             let food: Vec<&String> = items.iter().filter(|i| of(i).0 > 0).collect();
-            for chunk in food.chunks(180) {
-                let asks: Vec<Value> = chunk.iter().map(|i| json!({ "query": "GetStackAmount", "args": [i, null, null] })).collect();
-                let answers = player.bridge.batch(&asks)?;
-                let many = |k: usize| answers.get(k).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64).unwrap_or(0).max(1);
-                total += chunk.iter().enumerate().map(|(k, item)| of(item).0 * many(k)).sum::<i64>();
-            }
+            let asks: Vec<Value> = food.iter().map(|i| json!({ "query": "GetStackAmount", "args": [i, null, null] })).collect();
+            let answers = player.bridge.batch(&asks)?;
+            let many = |k: usize| answers.get(k).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64).unwrap_or(0).max(1);
+            total += food.iter().enumerate().map(|(k, item)| of(item).0 * many(k)).sum::<i64>();
             bags.extend(items.iter().filter(|i| of(i).1).cloned());
         }
         holders = bags;
@@ -373,6 +359,7 @@ pub fn supplies(player: &mut Player) -> Result<i64, BridgeError> {
 /// Leaves the trade under way, and the trader for a while (another is tried after a moment).
 fn leave(player: &mut Player, why: &str) {
     log_info!(LOG, "no trade: {why}");
+    player.trade.gift = false;
     if let Some(trader) = player.trade.with.take() {
         let want = player.trade.want;
         // (A trader that did not buy what the party brought is no trader for its food either way: each its own.)
@@ -425,20 +412,19 @@ fn found(player: &mut Player, host: &str, level: &str) -> Result<Vec<(String, Po
         }
     }
     let mut out = Vec::new();
-    for chunk in player.bridge.characters_around(host, SCAN_RADIUS)?.chunks(40) {
-        let mut asks = Vec::new();
-        for c in chunk {
-            asks.push(json!({ "query": "CanTrade", "args": [c, null] }));
-            asks.push(json!({ "query": "IsDead", "args": [c, null] }));
-            asks.push(json!({ "query": "IsEnemy", "args": [host, c, null] }));
-        }
-        let answers = player.bridge.batch(&asks)?;
-        let int = |i: usize, k: usize, at: &str| answers.get(3 * i + k).and_then(|a| a.pointer(at)).and_then(Value::as_i64);
-        let trading: Vec<&String> =
-            chunk.iter().enumerate().filter(|&(i, _)| int(i, 0, "/args/1") == Some(1) && int(i, 1, "/args/1") != Some(1) && int(i, 2, "/args/2") != Some(1)).map(|(_, c)| c).collect();
-        let at = player.bridge.positions(&trading.iter().map(|c| c.as_str()).collect::<Vec<_>>())?;
-        out.extend(trading.into_iter().zip(at).filter_map(|(c, at)| at.map(|at| (c.clone(), at))));
+    let around = player.bridge.characters_around(host, SCAN_RADIUS)?;
+    let mut asks = Vec::new();
+    for c in &around {
+        asks.push(json!({ "query": "CanTrade", "args": [c, null] }));
+        asks.push(json!({ "query": "IsDead", "args": [c, null] }));
+        asks.push(json!({ "query": "IsEnemy", "args": [host, c, null] }));
     }
+    let answers = player.bridge.batch(&asks)?;
+    let int = |i: usize, k: usize, at: &str| answers.get(3 * i + k).and_then(|a| a.pointer(at)).and_then(Value::as_i64);
+    let trading: Vec<&String> =
+        around.iter().enumerate().filter(|&(i, _)| int(i, 0, "/args/1") == Some(1) && int(i, 1, "/args/1") != Some(1) && int(i, 2, "/args/2") != Some(1)).map(|(_, c)| c).collect();
+    let at = player.bridge.positions(&trading.iter().map(|c| c.as_str()).collect::<Vec<_>>())?;
+    out.extend(trading.into_iter().zip(at).filter_map(|(c, at)| at.map(|at| (c.clone(), at))));
     log_info!(LOG, "{level}: {} traders about", out.len());
     player.trade.known = Some(Known { level: level.to_string(), traders: out.clone(), at: Instant::now() });
     Ok(out)
@@ -479,74 +465,15 @@ fn pick(player: &mut Player, host: &str, level: &str) -> Result<Option<Picked>, 
     Ok(None)
 }
 
-/// Goes to sell what the party has no use for when it is short of gold and a trader is at hand, or, free to go, at a
-/// trader about; the step, or None when there is nothing to do.
-fn sale(player: &mut Player, host: &str, region: &str, purse: i64, free: bool) -> Result<Option<(String, Option<String>)>, BridgeError> {
-    if player.trade.sold_at.is_some_and(|t| t.elapsed() < SALE_AGAIN) {
-        return Ok(None);
-    }
-    let Some(here) = player.bridge.position(host)? else { return Ok(None) };
-    let mut near = found(player, host, region)?;
-    near.sort_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here)));
-    // (A character the game lets one trade with is no merchant for that: a druid guard, a patrolling goblin and an apprentice
-    // were walked to across the land, a thousand metres of way each, to sit on a pack with nothing in it to buy a sale with:
-    // "Donate these items?". Only those with a stock worth the name are gone to, a few asked at a time.)
-    let mut asked = 0;
-    let mut chosen = None;
-    for (trader, at) in near {
-        if story::explore::off_limits(player, region, at) || player.trade.sale_verdicts.get(&trader).is_some_and(|(t, yes)| !*yes && t.elapsed() < AGAIN) {
-            continue;
-        }
-        let stock = player.bridge.inventory(&trader)?.len();
-        if stock < MERCHANT_STOCK {
-            log_debug!(LOG, "{trader} holds {stock} things: no merchant to sell to");
-            player.trade.sale_verdicts.insert(trader, (Instant::now(), false));
-            asked += 1;
-            if asked >= 3 {
-                return Ok(None);
-            }
-            continue;
-        }
-        chosen = Some((trader, at));
-        break;
-    }
-    let Some((trader, at)) = chosen else { return Ok(None) };
-    let passing = flat_distance(here, at) <= PASSING;
-    if !(passing || free) {
-        return Ok(None);
-    }
-    // (What the packs hold is listed thing by thing: once in a while, not at every step the trader is by.)
-    if player.trade.to_sell.as_ref().is_none_or(|(at, ..)| at.elapsed() >= STOCK_AGE) {
-        let (items, worth) = super::pack::for_sale(player, host)?;
-        log_debug!(LOG, "{} things of the host's are for sale, worth {worth} gold ({trader} is {:.0} m off)", items.len(), flat_distance(here, at));
-        player.trade.to_sell = Some((Instant::now(), items, worth));
-    }
-    let Some((_, junk, worth)) = player.trade.to_sell.clone() else { return Ok(None) };
-    if junk.len() < LEAST_SALE {
-        return Ok(None);
-    }
-    // (Short of gold anything is sold; with gold, what is worth the walk to a trader, or what a trader passed by takes.)
-    if !(passing || purse < SELL_BELOW || worth >= SELL_WORTH) {
-        return Ok(None);
-    }
-    let place = match waypoint::reach(player, host, &trader, true)? {
-        waypoint::Reach::Nowhere => {
-            player.trade.sale_verdicts.insert(trader, (Instant::now(), false));
-            return Ok(None);
-        }
-        // (No journey by the map to sell with gold in the purse: 38 m from the Underdark's far shore, 1,951 gold on it, the
-        // party travelled to the grove with its junk and had a kilometre and more to walk back.)
-        waypoint::Reach::Travel(_) if purse >= SELL_BELOW => {
-            player.trade.sale_verdicts.insert(trader, (Instant::now(), false));
-            return Ok(None);
-        }
-        waypoint::Reach::Travel(place) => Some(place),
-        waypoint::Reach::Walk => None,
-    };
-    log_info!(LOG, "the party has {purse} gold and {} things worth {worth} gold that it has no use for: to {trader} to sell them", junk.len());
-    player.trade.selling = junk.iter().map(|item| guid(item).to_string()).collect();
-    player.trade.offer = sale::Offer::default();
-    Ok(Some((trader, place)))
+/// Whether `at` is within `reach` metres of `here`, on its floor.
+fn beside(here: Pos, at: Pos, reach: f64) -> bool {
+    flat_distance(here, at) <= reach && (here[1] - at[1]).abs() <= PASSING_HEIGHT
+}
+
+/// Whether whoever stands at `here` is passing by a trader at `at`: near it, and on its floor. (A trader on the roof of Wyrm's
+/// Rock, 42 m straight above the street, was taken to stand by the way, and walked to, 290 m, with four nights' food in hand.)
+fn passing_by(here: Pos, at: Pos) -> bool {
+    beside(here, at, PASSING)
 }
 
 /// Goes for camp supplies when the party is short of them and a trader of this land sells them; the step, or None
@@ -562,7 +489,7 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
             // (Cheap things first: the purse, and the count of what the packs hold, taken now and then.)
             let purse = loot::gold(player, host)?;
             player.trade.selling.clear();
-            if let Some((trader, place)) = sale(player, host, &region, purse, free)? {
+            if let Some((trader, place)) = sale::begin(player, host, &region, purse, free)? {
                 player.trade.with = Some(trader.clone());
                 player.trade.place = place;
                 player.trade.stage = Stage::Going(Instant::now());
@@ -583,7 +510,7 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
             // party fresh into the cursed lands once left for the inn's trader, unwarded, past the convoy it was there
             // to meet). Short of two nights' worth the trader is gone to; passing by, the stock is filled up.)
             // (And nothing is bought out of the way while two nights and more are held.)
-            let passing = player.bridge.position(host)?.is_some_and(|here| flat_distance(here, at) <= PASSING);
+            let passing = player.bridge.position(host)?.is_some_and(|here| passing_by(here, at));
             if have >= if passing { FILL } else { SHORT } || !(free || passing) {
                 return Ok(None);
             }
@@ -656,7 +583,7 @@ fn potion_errand(player: &mut Player, host: &str, region: &str, purse: i64, free
     }
     player.trade.want = Want::Potions;
     let Some(Picked { trader, place, at }) = pick(player, host, region)? else { return Ok(None) };
-    let passing = player.bridge.position(host)?.is_some_and(|here| flat_distance(here, at) <= PASSING);
+    let passing = player.bridge.position(host)?.is_some_and(|here| passing_by(here, at));
     if !(free || passing) {
         return Ok(None);
     }
@@ -732,6 +659,10 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         player.trade.offer.split();
         return Ok(Some(Step::Acted("one of the stack".into())));
     }
+    let host = story::host(player)?.unwrap_or_default();
+    if player.trade.with.is_none() && gift::begin(player, &host)? {
+        return Ok(Some(Step::Waited("a gift is picked".into())));
+    }
     let Some(trader) = player.trade.with.clone().filter(|_| !matches!(stage, Stage::Idle | Stage::Going(_))) else {
         // (A window nobody of the bot's asked for, or one the bot forgot with a restart: closed, by the key where the button does not.)
         let since = *player.trade.closing_since.get_or_insert_with(Instant::now);
@@ -744,7 +675,6 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         }
         return Ok(Some(Step::Acted("closing a trade the bot did not ask for".into())));
     };
-    let host = story::host(player)?.unwrap_or_default();
     match stage {
         Stage::Idle | Stage::Going(_) => Ok(None),
         Stage::Opening(_) => {
@@ -760,13 +690,13 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             }
             if since.elapsed() > Duration::from_secs(1) && button("BarterBtn").is_some_and(|b| b.enabled != Some(false)) {
                 // (Never bartered on with a thing in the offer that was not put there: it is taken back out first.)
-                if let Some(step) = sale::take_back(player, screen, window, true)? {
+                if let Some(step) = sale::take_back(player, screen, window, &player.bridge.cells_held()?)? {
                     return Ok(Some(step));
                 }
                 // (A trader with gold to pay with, offered a little more than that, asks "Donate these items?": the little
                 // over is junk the party sent away for, and is given. One with nothing to pay with is never sold to: no
                 // offer is made to it.)
-                if shown_gold(window, "TraderGold").is_some_and(|p| p >= LEAST_PURSE) {
+                if player.trade.gift || shown_gold(window, "TraderGold").is_some_and(|p| p >= LEAST_PURSE) {
                     player.asked = Some(Instant::now());
                 }
                 click(player, button("BarterBtn"))?;
@@ -778,6 +708,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             }
             Ok(Some(Step::Waited("the offer is balanced".into())))
         }
+        Stage::Sold(_, since) if player.trade.gift && since.elapsed() <= PATIENCE => Ok(gift::given(player, window).or_else(|| Some(Step::Waited("the gift is taken".into())))),
         Stage::Sold(before, since) => {
             let purse = loot::gold(player, &host)?;
             if purse > before {
@@ -849,6 +780,16 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         }
         Stage::Bartered(before, had, since) => {
             let purse = loot::gold(player, &host)?;
+            // (The gold goes a moment before what it bought comes: a pack listed in between, and taken to hold that for the next
+            // seconds, read as a purchase that brought nothing, and the trader was left with the larder half empty.)
+            if purse < before && since.elapsed() < COMES_WITHIN {
+                player.bridge.forget_packs();
+                player.trade.counted = None;
+                let have = if player.trade.want == Want::Potions { potions(player)? } else { supplies(player)? };
+                if have <= had {
+                    return Ok(Some(Step::Waited("what was bought comes".into())));
+                }
+            }
             if purse < before && player.trade.want == Want::Potions {
                 let have = potions(player)?;
                 log_info!(LOG, "bought for {} gold: the party carries {have} healing potions and {purse} gold", before - purse);
@@ -904,6 +845,13 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trader_floors_above_is_not_passed_by() {
+        assert!(passing_by([0.0, 1.0, 0.0], [10.0, 2.0, 5.0]));
+        assert!(!passing_by([4.8, 0.4, 96.6], [-2.3, 42.9, 84.8]), "on the roof");
+        assert!(!passing_by([0.0, 1.0, 0.0], [16.0, 1.0, 0.0]), "too far off");
+    }
 
     #[test]
     fn the_ware_bought_is_the_one_with_the_most_supplies_for_its_worth() {

@@ -40,9 +40,9 @@ pub(crate) const WAITED_AT: f64 = 20.0;
 /// How often the traps are looked at (spotted, armed).
 const LOOK_EVERY: Duration = Duration::from_secs(3);
 /// How many objects are asked about in one request.
-const CHUNK: usize = 400;
+const CHUNK: usize = 2400;
 /// How long a step asks the level's objects about before it goes on with the rest on a later step.
-const SWEEP_SLICE: Duration = Duration::from_millis(1500);
+const SWEEP_SLICE: Duration = Duration::from_millis(300);
 /// How many rolls a trap is given before it is left (and kept off).
 const TRIES: u32 = 4;
 /// How long a roll asked for is waited on.
@@ -150,10 +150,7 @@ fn look(player: &mut Player) -> Result<(), BridgeError> {
             ]
         })
         .collect();
-    let mut answers = Vec::new();
-    for chunk in asks.chunks(CHUNK) {
-        answers.extend(player.bridge.batch(chunk)?);
-    }
+    let answers = player.bridge.batch(&asks)?;
     let armed = spotted(&all, &answers);
     // (A trap spotted just now may lie across the way being walked: it is found again, keeping off it.)
     if armed.iter().any(|(name, _)| !player.story.loot.traps.armed.iter().any(|(known, _)| known == name)) {
@@ -178,8 +175,10 @@ fn spotted(all: &[String], answers: &[Value]) -> Vec<(String, Pos)> {
 
 /// Traps of somebody's the party is the guest of (by the start of their names): kept off like any other, and never disarmed. The
 /// githyanki hatchery's, whose guards watch the ground they lie on: the host went from one to the next and into the guards'
-/// sight, twelve metres from the keeper it had come to talk to, and they drew on the party (2026-12-15).
-const LET_BE: [&str; 3] = ["S_Hatchery_", "S_Gaspit_GithPheomone", "S_CRE_Hatchery"];
+/// sight, twelve metres from the keeper it had come to talk to, and they drew on the party (2026-12-15). Gortash's in Wyrm's Rock:
+/// they fire in a fight with him alone, which the party does not seek, and a minute and more went by in his hall, at his
+/// coronation, over the first three of them.
+const LET_BE: [&str; 5] = ["S_Hatchery_", "S_Gaspit_GithPheomone", "S_CRE_Hatchery", "S_WYR_PUZ_Gortash", "PUZ_Trap_Gortash"];
 
 /// Whether the trap is one of [`LET_BE`].
 fn let_be(trap: &str) -> bool {
@@ -235,6 +234,11 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
         .collect();
     for name in in_hand {
         player.story.loot.traps.left.remove(&name);
+    }
+    // (Not on ground its guards warned the party off: to disarm a trap there is a crime of its own, and ended in an arrest.)
+    if let Some(level) = player.state.level.clone() {
+        let off: Vec<String> = player.story.loot.traps.armed.iter().filter(|(_, at)| super::super::explore::off_limits(player, &level, *at)).map(|(name, _)| name.clone()).collect();
+        player.story.loot.traps.left.extend(off);
     }
     let traps = &player.story.loot.traps;
     let open = |(name, at): &&(String, Pos)| !let_be(name) && !traps.left.contains(name) && flat_distance(*at, here) <= reach && (reach == f64::MAX || (at[1] - here[1]).abs() <= SAME_FLOOR);

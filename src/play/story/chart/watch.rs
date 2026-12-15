@@ -71,13 +71,11 @@ pub(super) fn lit(player: &Player, from: Pos, to: Pos) -> Result<Vec<Pos>, Bridg
     let (wide, deep) = (((east - west).ceil() as usize).min(LIT_SPAN), ((north - south).ceil() as usize).min(LIT_SPAN));
     let spots: Vec<Pos> = (0..wide).flat_map(|i| (0..deep).map(move |j| [west + i as f64 + 0.25, from[1], south + j as f64 + 0.25])).collect();
     let mut out = Vec::new();
-    for chunk in spots.chunks(200) {
-        let asks: Vec<Value> = chunk.iter().map(|p| json!({ "query": "GetObscuredStateAtPosition", "args": [p[0], p[1], p[2], null] })).collect();
-        let answers = player.bridge.batch(&asks)?;
-        for (spot, answer) in chunk.iter().zip(&answers) {
-            if answer.pointer("/args/3").and_then(Value::as_str) == Some(CLEAR) {
-                out.push(*spot);
-            }
+    let asks: Vec<Value> = spots.iter().map(|p| json!({ "query": "GetObscuredStateAtPosition", "args": [p[0], p[1], p[2], null] })).collect();
+    let answers = player.bridge.batch(&asks)?;
+    for (spot, answer) in spots.iter().zip(&answers) {
+        if answer.pointer("/args/3").and_then(Value::as_str) == Some(CLEAR) {
+            out.push(*spot);
         }
     }
     Ok(out)

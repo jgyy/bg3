@@ -1,53 +1,73 @@
-//! The sale's side of a trade's window: the party's things put into its offer one at a time, each seen to have left the
-//! pack before the next is clicked, and whatever landed in the offer unasked taken back out of it.
+//! The sale's side of a trade's window: the party's things put into its offer a handful at a time, each seen to have left the
+//! pack before the next are clicked, and whatever landed in the offer unasked taken back out of it.
 //!
 //! A double-click lands on whatever lies under it when the game comes to it, and the pack's cells move up as a thing
 //! leaves them. Clicked a fixed 350 ms apart, a click now and then came before the last thing had left and landed on its
 //! neighbour: a book, a key, once the Spear of Night. The offer was then taken back whole and the trader left: every sale
 //! of 2026-12-15 ended so ("no trade: ... lies in the offer and was not put up for sale"), half a minute at a trader's
-//! window for nothing, and again at the next trader. So the thing clicked is watched until its cell no longer holds it,
+//! window for nothing, and again at the next trader. So the things clicked are watched until no cell of the pack holds them,
 //! the cells are given a moment to settle, and a thing found in the offer that was not put there is double-clicked back
 //! out of it, where a player takes it back.
+//!
+//! One at a time, each took a second (two dozen of them, half a minute of every trade). But only the cells after the one a
+//! thing leaves move up: clicked from the last to the first, a handful of them are put into the offer in one go, every click
+//! on a cell that has not moved. A stack asks how many of it, over the whole window, and is clicked alone.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{click, leave, shown_gold, Stage, LEAST_PURSE, LOG, MOST_SALE, OFFER_LAG, SCREEN_WIDTH};
-use crate::bridge::osi::guid;
-use crate::bridge::ui::{Node, Screen};
+use super::{beside, click, found, leave, passing_by, shown_gold, Stage, AGAIN, LEAST_PURSE, LOG, MOST_SALE, OFFER_LAG, SCREEN_WIDTH};
+use crate::bridge::osi::{flat_distance, guid};
+use crate::bridge::ui::{Held, Node, Screen};
 use crate::bridge::BridgeError;
-use crate::log_info;
-use crate::play::{Player, Step};
+use crate::play::story::{self, waypoint};
+use crate::play::{pack, Player, Step};
+use crate::{log_debug, log_info};
 
 /// How long a thing clicked is given to leave its cell before the click is taken not to have landed.
 const LEAVES_WITHIN: Duration = Duration::from_secs(2);
 /// How many things that were not for sale are taken back out of one sale's offer before the sale is left.
 const TAKEN_BACK_MOST: u32 = 6;
 
-/// A thing of the pack double-clicked into the offer, until it is seen to have left its cell.
-#[derive(Debug, Clone)]
-struct Clicked {
-    /// the cell it lay in
-    cell: i64,
-    /// the thing (as the cell named it)
-    item: String,
-    /// when it was clicked
-    at: Instant,
-}
+/// Below this much gold the party sells what it has no use for at any trader it comes to, whatever that is worth.
+const SELL_BELOW: i64 = 400;
+/// What the things the party has no use for must be worth together, in gold, for it to go to a trader for them (passing by
+/// one, it sells them whatever they are worth): a pack full of spare arms, armour and read books is dead weight, and a
+/// purse of a thousand gold is no reason to carry it about. (A merchant pays a fraction of what the game's data says a thing
+/// is worth: four things "worth 248 gold" were walked 500 m for, and brought 32.)
+const SELL_WORTH: i64 = 600;
+/// From this much gold on nobody is gone out of the way to for a sale, however much there is to sell: only a trader about
+/// ([`ABOUT`]) is. (5,766 gold on it, the party climbed out of the cellar it was exploring and set off 919 m for the circus.)
+const RICH: i64 = 2000;
+/// How near a trader on the host's floor is one about, in metres.
+const ABOUT: f64 = 50.0;
+/// How many things a trader's pack holds at least for it to be a merchant, one to sell to (a guard or a goblin the game lets one
+/// trade with has hardly any, and no gold to pay with).
+const MERCHANT_STOCK: usize = 10;
+/// How many things it takes to make a sale worth the walk.
+const LEAST_SALE: usize = 4;
+/// How long after a sale the next is not begun (what it brought is spent first).
+const SALE_AGAIN: Duration = Duration::from_secs(6 * 60);
+/// How long what the host holds to be sold is taken to be as it was looked at.
+const STOCK_AGE: Duration = Duration::from_secs(45);
+/// How many things are double-clicked into the offer in one go.
+const HANDFUL: usize = 6;
+/// How long more each further thing of a handful is given to leave its cell (the clicks come one after another).
+const EACH_TAKES: Duration = Duration::from_millis(500);
 
 /// What a sale under way remembers of its offer.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Offer {
-    /// the cells of the party's pack already looked at
-    looked: BTreeSet<i64>,
-    /// the thing clicked last, until it is seen to have left its cell
-    clicked: Option<Clicked>,
+    /// the things put up already (by GUID): none is clicked twice
+    tried: BTreeSet<String>,
+    /// the things clicked last, until they are seen to have left their cells, and when they were
+    clicked: Option<(Vec<String>, Instant)>,
     /// when the cells last changed under a click: they are given a moment to settle
     settled: Option<Instant>,
-    /// the cells of the offer seen to hold what was put up for sale
-    vetted: BTreeSet<i64>,
+    /// the things seen in the offer that were put up for sale (or are one of a stack that was)
+    vetted: BTreeSet<String>,
     /// how many things not for sale were taken back out of the offer
     taken_back: u32,
     /// what the things put up for sale are made after (their templates), once asked
@@ -60,6 +80,103 @@ impl Offer {
         self.clicked = None;
         self.settled = Some(Instant::now());
     }
+}
+
+/// Which of the pack's cells on show (`cells`, in order, each with what it holds) are double-clicked next, in the order they
+/// are: as many single things as a handful, `room` and the trader's gold left (`gold`; None: no bound) allow, the last first; a
+/// stack alone, once no single thing is left.
+fn handful(cells: &[&Held], room: usize, gold: Option<i64>) -> Vec<usize> {
+    let mut left = gold;
+    let mut chosen: Vec<usize> = Vec::new();
+    for (i, held) in cells.iter().enumerate().filter(|(_, held)| held.count <= 1) {
+        if chosen.len() >= HANDFUL.min(room) || left.is_some_and(|left| left <= 0) {
+            break;
+        }
+        left = left.map(|left| left - held.price.max(0));
+        chosen.push(i);
+    }
+    chosen.reverse();
+    if chosen.is_empty() && room > 0 {
+        chosen.extend(cells.iter().position(|held| held.count > 1));
+    }
+    chosen
+}
+
+/// Goes to sell what the party has no use for when it is short of gold and a trader is at hand, or, free to go, at a
+/// trader about; the step, or None when there is nothing to do.
+pub(super) fn begin(player: &mut Player, host: &str, region: &str, purse: i64, free: bool) -> Result<Option<(String, Option<String>)>, BridgeError> {
+    if player.trade.sold_at.is_some_and(|t| t.elapsed() < SALE_AGAIN) {
+        return Ok(None);
+    }
+    let Some(here) = player.bridge.position(host)? else { return Ok(None) };
+    let mut near = found(player, host, region)?;
+    near.sort_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here)));
+    // (A character the game lets one trade with is no merchant for that: a druid guard, a patrolling goblin and an apprentice
+    // were walked to across the land, a thousand metres of way each, to sit on a pack with nothing in it to buy a sale with:
+    // "Donate these items?". Only those with a stock worth the name are gone to, a few asked at a time.)
+    let mut asked = 0;
+    let mut chosen = None;
+    for (trader, at) in near {
+        if story::explore::off_limits(player, region, at) || player.trade.sale_verdicts.get(&trader).is_some_and(|(t, yes)| !*yes && t.elapsed() < AGAIN) {
+            continue;
+        }
+        // (Nor one with an empty purse, which the game tells: the city's newspaper boys and the pickpocket at its gate were gone to, and
+        // their trade screen opened and shut, at every passing.)
+        if player.bridge.query("GetGold", &[json!(trader), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).is_some_and(|gold| gold < LEAST_PURSE) {
+            player.trade.sale_verdicts.insert(trader, (Instant::now(), false));
+            continue;
+        }
+        let stock = player.bridge.inventory(&trader)?.len();
+        if stock < MERCHANT_STOCK {
+            log_debug!(LOG, "{trader} holds {stock} things: no merchant to sell to");
+            player.trade.sale_verdicts.insert(trader, (Instant::now(), false));
+            asked += 1;
+            if asked >= 3 {
+                return Ok(None);
+            }
+            continue;
+        }
+        chosen = Some((trader, at));
+        break;
+    }
+    let Some((trader, at)) = chosen else { return Ok(None) };
+    let passing = passing_by(here, at);
+    if !(passing || free) {
+        return Ok(None);
+    }
+    // (What the packs hold is listed thing by thing: once in a while, not at every step the trader is by.)
+    if player.trade.to_sell.as_ref().is_none_or(|(at, ..)| at.elapsed() >= STOCK_AGE) {
+        let (items, worth) = pack::for_sale(player, host)?;
+        log_debug!(LOG, "{} things of the host's are for sale, worth {worth} gold ({trader} is {:.0} m off)", items.len(), flat_distance(here, at));
+        player.trade.to_sell = Some((Instant::now(), items, worth));
+    }
+    let Some((_, junk, worth)) = player.trade.to_sell.clone() else { return Ok(None) };
+    if junk.len() < LEAST_SALE {
+        return Ok(None);
+    }
+    // (Short of gold anything is sold; with gold, what is worth the walk to a trader, or what a trader passed by takes.)
+    let worth_it = worth >= SELL_WORTH && (purse < RICH || beside(here, at, ABOUT));
+    if !(passing || purse < SELL_BELOW || worth_it) {
+        return Ok(None);
+    }
+    let place = match waypoint::reach(player, host, &trader, true)? {
+        waypoint::Reach::Nowhere => {
+            player.trade.sale_verdicts.insert(trader, (Instant::now(), false));
+            return Ok(None);
+        }
+        // (No journey by the map to sell with gold in the purse: 38 m from the Underdark's far shore, 1,951 gold on it, the
+        // party travelled to the grove with its junk and had a kilometre and more to walk back.)
+        waypoint::Reach::Travel(_) if purse >= SELL_BELOW => {
+            player.trade.sale_verdicts.insert(trader, (Instant::now(), false));
+            return Ok(None);
+        }
+        waypoint::Reach::Travel(place) => Some(place),
+        waypoint::Reach::Walk => None,
+    };
+    log_info!(LOG, "the party has {purse} gold and {} things worth {worth} gold that it has no use for: to {trader} to sell them", junk.len());
+    player.trade.selling = junk.iter().map(|item| guid(item).to_string()).collect();
+    player.trade.offer = Offer::default();
+    Ok(Some((trader, place)))
 }
 
 /// What `item` is made after (its template), "" where the game does not say.
@@ -81,45 +198,35 @@ fn of_a_stack(player: &mut Player, item: &str) -> Result<bool, BridgeError> {
     Ok(!made_after.is_empty() && player.trade.offer.templates.as_ref().is_some_and(|known| known.contains(&made_after)))
 }
 
-/// The item a cell holds, as its data names it ("" where it holds none).
-fn item_in(player: &Player, cell: i64) -> Result<String, BridgeError> {
-    Ok(player.bridge.ui_data(cell)?.value("EntityUUID").and_then(Value::as_str).unwrap_or_default().to_string())
-}
-
-/// Double-clicks the spot `at` of the UI (the game reads the mouse in the screen's measure, whatever width it draws itself at).
-fn double_click(player: &Player, screen: &Screen, [x, y]: [f64; 2]) -> Result<(), BridgeError> {
+/// Double-clicks each of the `spots` of the UI, one after another (the game reads the mouse in the screen's measure, whatever
+/// width it draws itself at).
+fn double_click(player: &Player, screen: &Screen, spots: &[[f64; 2]]) -> Result<(), BridgeError> {
     let scale = screen.named("CanvasRoot").and_then(|c| c.rect).map_or(1.0, |r| SCREEN_WIDTH / r[2].max(1.0));
-    player.bridge.input(&json!([{ "double_click": [(x * scale).round() as i64, (y * scale).round() as i64] }])).map(|_| ())
+    let clicks: Vec<Value> = spots.iter().map(|[x, y]| json!({ "double_click": [(x * scale).round() as i64, (y * scale).round() as i64] })).collect();
+    player.bridge.input(&Value::from(clicks)).map(|_| ())
 }
 
 /// Takes the first thing in the party's offer that was not put up for sale (or is no common thing) back out of it, by a
-/// double-click on it there; with `all`, every cell of the offer is asked what it holds (before the barter), else only
-/// those not asked yet. The step, or None when the offer holds nothing but what was put up for sale. A sale that has had
-/// [`TAKEN_BACK_MOST`] things taken back is left, its offer with it.
-pub(super) fn take_back(player: &mut Player, screen: &Screen, window: &Node, all: bool) -> Result<Option<Step>, BridgeError> {
+/// double-click on it there (`held`: what the cells on show hold). The step, or None when the offer holds nothing but what was
+/// put up for sale. A sale that has had [`TAKEN_BACK_MOST`] things taken back is left, its offer with it.
+pub(super) fn take_back(player: &mut Player, screen: &Screen, window: &Node, held: &HashMap<i64, Held>) -> Result<Option<Step>, BridgeError> {
     let Some(offer) = window.named("PlayerBarterOffer") else { return Ok(None) };
     for cell in offer.walk().into_iter().filter(|n| n.name == "CellRoot") {
-        if !all && player.trade.offer.vetted.contains(&cell.id) {
+        let Some(Held { item, rarity, .. }) = held.get(&cell.id).filter(|held| !held.item.is_empty()) else { continue };
+        if player.trade.offer.vetted.contains(guid(item)) {
             continue;
         }
-        let data = player.bridge.ui_data(cell.id)?;
-        let text = |name: &str| data.value(name).and_then(Value::as_str).unwrap_or_default().to_string();
-        let item = text("EntityUUID");
-        if item.is_empty() {
+        if rarity == "Common" && (player.trade.selling.contains(guid(item)) || of_a_stack(player, item)?) {
+            player.trade.offer.vetted.insert(guid(item).to_string());
             continue;
         }
-        if text("Rarity") == "Common" && (player.trade.selling.contains(guid(&item)) || of_a_stack(player, &item)?) {
-            player.trade.offer.vetted.insert(cell.id);
-            continue;
-        }
-        player.trade.offer.vetted.remove(&cell.id);
         player.trade.offer.taken_back += 1;
         let Some(at) = cell.centre().filter(|_| player.trade.offer.taken_back <= TAKEN_BACK_MOST) else {
             leave(player, &format!("{item} lies in the offer and was not put up for sale"));
             return Ok(Some(Step::Acted("an offer taken back".into())));
         };
         log_info!(LOG, "{item} lies in the offer and was not put up for sale: taken back out of it");
-        double_click(player, screen, at)?;
+        double_click(player, screen, &[at])?;
         player.trade.offer.settled = Some(Instant::now());
         // (Offered no more after it: the offer is balanced again as it stands once the thing is out.)
         player.trade.stage = Stage::Offering(MOST_SALE);
@@ -128,72 +235,69 @@ pub(super) fn take_back(player: &mut Player, screen: &Screen, window: &Node, all
     Ok(None)
 }
 
-/// Double-clicks the next thing to be sold into the party's offer; with all in it (or enough), balances the offer.
+/// Double-clicks the next things to be sold into the party's offer; with all in it (or enough), balances the offer.
 pub(super) fn offer(player: &mut Player, screen: &Screen, window: &Node, offered: usize) -> Result<Option<Step>, BridgeError> {
     let Some(list) = window.named("PlayerInventory") else {
         leave(player, "no pack of the party's is shown");
         return Ok(Some(Step::Waited("nothing to sell from".into())));
     };
     // (What the trader can pay is on its window: the sale is no more than that. What goes over is given away, not paid.)
-    let purse = shown_gold(window, "TraderGold");
+    // (A gift is paid for with nothing, and goes to a worth of its own.)
+    let purse = if player.trade.gift { Some(super::gift::ENOUGH) } else { shown_gold(window, "TraderGold") };
     let on_offer = shown_gold(window, "PlayerOfferGold").unwrap_or(0);
-    if offered == 0 && on_offer == 0 {
+    if offered == 0 && on_offer == 0 && !player.trade.gift {
         if let Some(purse) = purse.filter(|p| *p < LEAST_PURSE) {
             leave(player, &format!("the trader has {purse} gold to pay with"));
             return Ok(Some(Step::Waited("no gold to sell for".into())));
         }
     }
     let cells: Vec<&Node> = list.walk().into_iter().filter(|n| n.name == "CellRoot").collect();
-    // (The thing clicked last is seen out of its cell before anything else is clicked.)
-    if let Some(clicked) = player.trade.offer.clicked.clone() {
-        let place = cells.iter().position(|c| c.id == clicked.cell);
-        let still = place.is_some() && item_in(player, clicked.cell)? == clicked.item;
-        if still && clicked.at.elapsed() < LEAVES_WITHIN {
+    let held = player.bridge.cells_held()?;
+    let holds = |cell: &Node| held.get(&cell.id).filter(|held| !held.item.is_empty());
+    // (The things clicked last are seen out of their cells before anything else is clicked.)
+    if let Some((clicked, at)) = player.trade.offer.clicked.clone() {
+        let still = clicked.iter().filter(|item| cells.iter().any(|c| holds(c).is_some_and(|held| held.item == **item))).count();
+        if still > 0 && at.elapsed() < LEAVES_WITHIN + EACH_TAKES * clicked.len().saturating_sub(1) as u32 {
             return Ok(Some(Step::Waited("the offer is counted".into())));
         }
         player.trade.offer.clicked = None;
         player.trade.offer.settled = Some(Instant::now());
-        match place {
-            // (The click did not land: the thing stays where it is, and is not counted as offered.)
-            Some(_) if still => player.trade.stage = Stage::Offering(offered.saturating_sub(1)),
-            // (The cell stays and holds another thing now: it and those after it have moved up, and are looked at again.)
-            Some(place) => cells[place..].iter().for_each(|c| {
-                player.trade.offer.looked.remove(&c.id);
-            }),
-            None => {}
-        }
+        // (A click that did not land: the thing stays where it is, and is not counted as offered.)
+        player.trade.stage = Stage::Offering(offered.saturating_sub(still));
         return Ok(Some(Step::Waited("the offer is counted".into())));
     }
     if player.trade.offer.settled.is_some_and(|t| t.elapsed() < OFFER_LAG) {
         return Ok(Some(Step::Waited("the offer is counted".into())));
     }
     // (Whatever landed in the offer that was not put there is taken back out before anything more goes in.)
-    if let Some(step) = take_back(player, screen, window, false)? {
+    if let Some(step) = take_back(player, screen, window, &held)? {
         return Ok(Some(step));
     }
     let full = purse.is_some_and(|p| on_offer >= p);
     let bounds = list.rect.unwrap_or([0.0, 0.0, f64::MAX, f64::MAX]);
-    let shown = |c: &&&Node| c.centre().is_some_and(|[x, y]| x >= bounds[0] && x <= bounds[0] + bounds[2] && y >= bounds[1] && y <= bounds[1] + bounds[3]);
+    let shown = |[x, y]: &[f64; 2]| *x >= bounds[0] && *x <= bounds[0] + bounds[2] && *y >= bounds[1] && *y <= bounds[1] + bounds[3];
     if offered < MOST_SALE && !full {
-        for cell in cells.iter().filter(shown) {
-            if !player.trade.offer.looked.insert(cell.id) {
-                continue;
-            }
-            let data = player.bridge.ui_data(cell.id)?;
-            let text = |name: &str| data.value(name).and_then(Value::as_str).unwrap_or_default().to_string();
-            let item = text("EntityUUID");
-            // (Only the common: a magic thing is worth more to the party than its price.)
-            if !player.trade.selling.contains(guid(&item)) || text("Rarity") != "Common" || text("Equipped") != "NotEquipped" {
-                continue;
-            }
-            let Some(at) = cell.centre() else { continue };
-            double_click(player, screen, at)?;
-            player.trade.stage = Stage::Offering(offered + 1);
-            player.trade.offer.clicked = Some(Clicked { cell: cell.id, item, at: Instant::now() });
-            return Ok(Some(Step::Acted("put a thing up for sale".into())));
+        // (Only the common: a magic thing is worth more to the party than its price.)
+        let trade = &player.trade;
+        let ours = |held: &&Held| trade.selling.contains(guid(&held.item)) && !trade.offer.tried.contains(guid(&held.item)) && held.rarity == "Common" && held.equipped == "NotEquipped";
+        let (spots, things): (Vec<[f64; 2]>, Vec<&Held>) = cells.iter().filter_map(|c| Some((c.centre().filter(&shown)?, holds(c).filter(ours)?))).unzip();
+        let chosen = handful(&things, MOST_SALE - offered, purse.map(|p| p - on_offer));
+        if !chosen.is_empty() {
+            let items: Vec<String> = chosen.iter().map(|&i| things[i].item.clone()).collect();
+            double_click(player, screen, &chosen.iter().map(|&i| spots[i]).collect::<Vec<_>>())?;
+            player.trade.stage = Stage::Offering(offered + items.len());
+            player.trade.offer.tried.extend(items.iter().map(|item| guid(item).to_string()));
+            let step = Step::Acted(format!("put {} things up for sale", items.len()));
+            player.trade.offer.clicked = Some((items, Instant::now()));
+            return Ok(Some(step));
         }
     }
     let button = |name: &str| window.walk().into_iter().find(|n| n.name == name && n.is_button());
+    if offered > 0 && player.trade.gift {
+        log_info!(LOG, "{} things offered as a gift, worth {on_offer} gold", offered.min(MOST_SALE));
+        player.trade.stage = Stage::SaleBalanced(Instant::now());
+        return Ok(Some(Step::Acted("offering a gift".into())));
+    }
     if offered > 0 && click(player, button("BalanceBtn"))? {
         log_info!(LOG, "{} things offered for sale, worth {on_offer} gold to a trader with {} gold: balancing the offer with the trader's gold", offered.min(MOST_SALE), purse.unwrap_or(-1));
         player.trade.stage = Stage::SaleBalanced(Instant::now());
@@ -201,4 +305,27 @@ pub(super) fn offer(player: &mut Player, screen: &Screen, window: &Node, offered
     }
     leave(player, "nothing of the party's could be offered");
     Ok(Some(Step::Waited("nothing to sell".into())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A cell's thing: how many of it, and what it is worth.
+    fn thing(count: i64, price: i64) -> Held {
+        Held { count, price, ..Held::default() }
+    }
+
+    #[test]
+    fn a_handful_is_clicked_from_the_last_to_the_first() {
+        let all: Vec<Held> = vec![thing(1, 10), thing(3, 90), thing(1, 20), thing(1, 30), thing(1, 5)];
+        let cells: Vec<&Held> = all.iter().collect();
+        assert_eq!(handful(&cells, 24, None), [4, 3, 2, 0], "the stack is left for later");
+        assert_eq!(handful(&cells, 2, None), [2, 0], "no more than there is room for");
+        assert_eq!(handful(&cells, 24, Some(25)), [2, 0], "no more than the trader pays for");
+        assert_eq!(handful(&cells[1..2], 24, Some(500)), [0], "a stack alone");
+        assert!(handful(&cells, 0, None).is_empty());
+        let many: Vec<Held> = (0..9).map(|_| thing(1, 1)).collect();
+        assert_eq!(handful(&many.iter().collect::<Vec<_>>(), 24, None).len(), HANDFUL);
+    }
 }

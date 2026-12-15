@@ -83,7 +83,7 @@ const BODY_OPENINGS: usize = 3;
 /// is closed then). A window that closes of itself is gone within half a second of the click (a hundred and thirty-four
 /// of a hundred and seventy-nine in six hours' play; none took longer): before each of the forty-five that stayed open
 /// the party stood for the rest of what was a second and more.
-const TAKEN_TIME: Duration = Duration::from_millis(800);
+const TAKEN_TIME: Duration = Duration::from_millis(500);
 /// The game's window of a container or a body opened, its button that takes all and the one that closes it.
 const WINDOW: (&str, &str, &str) = ("ContainerWidget", "ButtonTakeAll", "CloseBtn");
 
@@ -282,34 +282,33 @@ fn caches(player: &mut Player) -> Result<Vec<Cache>, BridgeError> {
     }
     let mut found = Vec::new();
     let mut locked = Vec::new();
-    for chunk in names.chunks(150) {
-        let mut asks = Vec::new();
-        for n in chunk {
-            asks.push(json!({ "query": "IsInventoryEmpty", "args": [n, null] }));
-            asks.push(json!({ "query": "GetOwner", "args": [n, null] }));
-            asks.push(json!({ "query": "IsLocked", "args": [n, null] }));
-            asks.push(json!({ "query": "GetPosition", "args": [n, null, null, null] }));
-            asks.push(json!({ "query": "IsContainer", "args": [n, null] }));
-        }
-        let answers = player.bridge.batch(&asks)?;
-        for (i, n) in chunk.iter().enumerate() {
-            let arg = |k: usize, at: usize| answers.get(5 * i + k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}")));
-            let full = arg(0, 1).and_then(Value::as_i64) == Some(0);
-            let free = arg(1, 1).and_then(Value::as_str).is_none_or(|o| o.is_empty() || o.starts_with("NULL_"));
-            let shut = arg(2, 1).and_then(Value::as_i64) == Some(1);
-            let at = (1..4).map(|k| arg(3, k).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>();
-            // (A crate that is scenery holds things and opens for nobody: the ship's two on its platforms were walked
-            // to again at every start, down a ladder and back up.)
-            let opens = arg(4, 1).and_then(Value::as_i64) == Some(1);
-            if let (true, true, Some(at)) = (full && opens, free, at) {
-                found.push((n.clone(), [at[0], at[1], at[2]]));
-                // (A locked one is picked, where nobody could see it done: see `lock`.)
-                if shut {
-                    locked.push(n.clone());
-                }
+    let mut asks = Vec::new();
+    for n in &names {
+        asks.push(json!({ "query": "IsInventoryEmpty", "args": [n, null] }));
+        asks.push(json!({ "query": "GetOwner", "args": [n, null] }));
+        asks.push(json!({ "query": "IsLocked", "args": [n, null] }));
+        asks.push(json!({ "query": "GetPosition", "args": [n, null, null, null] }));
+        asks.push(json!({ "query": "IsContainer", "args": [n, null] }));
+    }
+    let answers = player.bridge.batch(&asks)?;
+    for (i, n) in names.iter().enumerate() {
+        let arg = |k: usize, at: usize| answers.get(5 * i + k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}")));
+        let full = arg(0, 1).and_then(Value::as_i64) == Some(0);
+        let free = arg(1, 1).and_then(Value::as_str).is_none_or(|o| o.is_empty() || o.starts_with("NULL_"));
+        let shut = arg(2, 1).and_then(Value::as_i64) == Some(1);
+        let at = (1..4).map(|k| arg(3, k).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>();
+        // (A crate that is scenery holds things and opens for nobody: the ship's two on its platforms were walked
+        // to again at every start, down a ladder and back up.)
+        let opens = arg(4, 1).and_then(Value::as_i64) == Some(1);
+        if let (true, true, Some(at)) = (full && opens, free, at) {
+            found.push((n.clone(), [at[0], at[1], at[2]]));
+            // (A locked one is picked, where nobody could see it done: see `lock`.)
+            if shut {
+                locked.push(n.clone());
             }
         }
     }
+
     if !level.is_empty() {
         log_info!(LOG, "{level}: {} containers worth a walk (nobody's, not empty; {} of them locked)", found.len(), locked.len());
         player.story.loot.caches = Some((level, found.clone()));
@@ -330,19 +329,17 @@ fn guarded(player: &mut Player, host: &str, cache: &str) -> Result<bool, BridgeE
     let own = player.bridge.level(host)?.unwrap_or(1);
     let party = super::party(player)?;
     let around: Vec<String> = player.bridge.characters_around(cache, GUARD)?.into_iter().filter(|c| !party.iter().any(|m| crate::bridge::osi::same(m, c))).collect();
-    for chunk in around.chunks(40) {
-        let mut asks = Vec::new();
-        for c in chunk {
-            asks.push(json!({ "query": "IsDead", "args": [c, null] }));
-            asks.push(json!({ "query": "IsEnemy", "args": [host, c, null] }));
-            asks.push(json!({ "query": "GetLevel", "args": [c, null] }));
-        }
-        let answers = player.bridge.batch(&asks)?;
-        for i in 0..chunk.len() {
-            let int = |k: usize, at: usize| answers.get(3 * i + k).and_then(|a| a.pointer(&format!("/args/{at}"))).and_then(Value::as_i64);
-            if int(0, 1) != Some(1) && (int(1, 2) == Some(1) || int(2, 1).is_some_and(|level| level >= own + GUARD_LEVELS)) {
-                return Ok(true);
-            }
+    let mut asks = Vec::new();
+    for c in &around {
+        asks.push(json!({ "query": "IsDead", "args": [c, null] }));
+        asks.push(json!({ "query": "IsEnemy", "args": [host, c, null] }));
+        asks.push(json!({ "query": "GetLevel", "args": [c, null] }));
+    }
+    let answers = player.bridge.batch(&asks)?;
+    for i in 0..around.len() {
+        let int = |k: usize, at: usize| answers.get(3 * i + k).and_then(|a| a.pointer(&format!("/args/{at}"))).and_then(Value::as_i64);
+        if int(0, 1) != Some(1) && (int(1, 2) == Some(1) || int(2, 1).is_some_and(|level| level >= own + GUARD_LEVELS)) {
+            return Ok(true);
         }
     }
     Ok(false)
@@ -369,6 +366,9 @@ fn take_all(player: &mut Player, host: &str, what: &str, body: bool) -> Result<T
             player.story.loot.opened = Some((what.to_string(), Instant::now()));
             player.story.loot.took = None;
             log_debug!(LOG, "opening {what}");
+            // (The walk up to it is over here: opened on the run, the window was lost to the rest of the walk one time in three.)
+            player.bridge.stand_still(host)?;
+            player.travel.walk = None;
             if body {
                 player.bridge.call("OpenCharacterLootUI", &[json!(host), json!(what), json!(1)])?;
             } else {
@@ -753,6 +753,7 @@ fn search(player: &mut Player, host: &str) -> Result<(), BridgeError> {
     // (The dead the party did not fell may be somebody's to mourn: looted only where nobody can see it. The myconids took
     // the emptying of their dead for theft, and the whole colony turned on the party.)
     let mut found = Vec::new();
+    player.bridge.characters_around_ahead(&lying, lock::WITNESS)?;
     for body in lying {
         if lock::forbidden(player, &body, &body)?.is_none() {
             found.push(body);

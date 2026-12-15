@@ -74,10 +74,6 @@ const AT_STAKE: f64 = 0.6;
 const BOLD: f64 = 1.5;
 /// How near its prey the host waits for the party members behind it.
 const GATHER: f64 = 40.0;
-/// How near the host a party member is when the party is together.
-const TOGETHER: f64 = 14.0;
-/// How long the host waits for the party to gather before it goes on without whoever is not there.
-const GATHER_TIME: Duration = Duration::from_secs(20);
 /// How many waypoints of the region the hunt travels to, looking for a walk to its prey.
 const TRAVELS: u32 = 3;
 /// How many times the host casts at a prey no walk leads to before the prey is left.
@@ -103,7 +99,23 @@ const RANGED: [&str; 3] = ["Projectile_FireBolt", "Projectile_RayOfFrost", "Targ
 /// patrols, Raphael ...), or, in the shadow-cursed lands, those of the town under the curse's blight, of Moonrise
 /// Towers (the story's to fight, in its time), of the temple under the town and of the colony under the towers.
 /// (Whoever else the host sees as an enemy is one: the grove's druids are, once they have turned on the party.)
-const OUT_OF_REACH: [&str; 9] = ["S_UND_", "S_PLA_ZhentDungeon_", "S_FOR_Bottomless_", "S_GLO_", "S_GOB_", "S_TWN_", "S_MOO_", "S_SHA_", "S_COL_"];
+/// And Gortash's people in Wyrm's Rock: his bodyguards up by his office are enemies from the day he is crowned, and the first
+/// blow there brings him, his turrets and the Steel Watch on a party of level 9, which makes a pact with him later.
+const OUT_OF_REACH: [&str; 13] = [
+    "S_UND_",
+    "S_PLA_ZhentDungeon_",
+    "S_FOR_Bottomless_",
+    "S_GLO_",
+    "S_GOB_",
+    "S_TWN_",
+    "S_MOO_",
+    "S_SHA_",
+    "S_COL_",
+    "S_WYR_KillDirectorGortash_",
+    "S_WYR_WyrmRock_",
+    "S_WYR_Roof_",
+    "S_WYR_AudienceHall_",
+];
 
 /// Those of the places out of reach that are prey all the same: the temple's own dead, who stand in its halls and
 /// have no part in its story (the justiciars of the Gauntlet of Shar's library and of its first hall), and the cloaker
@@ -164,8 +176,6 @@ pub struct Hunt {
     last_step: Option<(Pos, String, f64, Instant)>,
     /// how many times the walk to the prey found no way on
     no_way: u32,
-    /// since when the host waits near its prey for the party members behind it
-    gathering: Option<Instant>,
     /// how many times the host cast at its prey from afar without a fight starting
     shots: u32,
 }
@@ -480,7 +490,6 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         player.story.hunt.prey = Some(prey.name.clone());
         player.story.hunt.nearest = None;
         player.story.hunt.no_way = 0;
-        player.story.hunt.gathering = None;
         player.story.hunt.shots = 0;
         break prey;
     };
@@ -523,14 +532,8 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
     if d <= GATHER && !player.state.in_combat() {
         // The party goes into a fight together: near the prey the host waits for whoever fell behind (a jump the
         // others took their time over), and brings them up, before it walks on into the enemy's sight.
-        let behind = travel::strays(player, who, TOGETHER, false)?;
-        if behind.is_empty() {
-            player.story.hunt.gathering = None;
-        } else if player.story.hunt.gathering.get_or_insert_with(Instant::now).elapsed() < GATHER_TIME {
-            for member in &behind {
-                travel::join(player, member, who)?;
-            }
-            return Ok(Some(Step::Waited(format!("the party gathers before the fight ({} behind)", behind.len()))));
+        if let Some(step) = travel::muster(player, who, &prey.name)? {
+            return Ok(Some(step));
         }
     }
     if d > STRIKE {
@@ -592,10 +595,13 @@ mod tests {
 
     #[test]
     fn the_dens_creatures_are_enemies_though_never_hunted() {
-        let h = Hunt { sightings: vec![enemy("S_FOR_Bottomless_SpiderQueen", 5, 90, 0.0), enemy("S_Gnoll", 2, 15, 50.0)], ..Default::default() };
+        let h = Hunt {
+            sightings: vec![enemy("S_FOR_Bottomless_SpiderQueen", 5, 90, 0.0), enemy("S_WYR_KillDirectorGortash_GortashsBodyguard_007", 5, 90, 5.0), enemy("S_Gnoll", 2, 15, 50.0)],
+            ..Default::default()
+        };
         let dead = BTreeSet::new();
-        assert_eq!(h.alive(&dead).len(), 1, "the queen is never hunted");
-        assert_eq!(h.foes(&dead).len(), 2, "but she is a danger to keep clear of");
+        assert_eq!(h.alive(&dead).len(), 1, "the queen is never hunted, nor Gortash's guard");
+        assert_eq!(h.foes(&dead).len(), 3, "but they are a danger to keep clear of");
     }
 
     #[test]

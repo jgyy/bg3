@@ -17,10 +17,13 @@ use crate::{log_info, log_warning};
 
 pub(crate) mod areas;
 mod extras;
+pub(crate) mod limits;
 mod report;
 mod tinker;
 
 use extras::{extras, quests};
+pub(crate) use limits::{barred, not_yet, off_limits};
+use limits::{closed_off, within, within_flat};
 use report::{clusters, picture};
 use tinker::{look_again, tinker, TOOL_NEAR};
 
@@ -117,73 +120,6 @@ const GROUND_PER_PLACE: usize = 4;
 /// what is left is mostly shut until the story opens it, and the story is the way on.
 const GUIDE_GAIN: usize = 10;
 
-/// Ground kept out of until an objective is reached, by level: the level, the box (east and west, north and south, in
-/// metres), and the objective whose coming lifts it. Moonrise Towers is the Absolute's fortress: its guards turn on
-/// trespassers (a fight the party at the level it has then cannot win: the first run fell there again and again), and
-/// storming it is an objective of its own.
-const OFF_LIMITS: [(&str, [f64; 6], &str); 7] = [
-    ("SCL_Main_A", [-260.0, -40.0, -310.0, -95.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
-    // (The road to the towers' gate, where an army's guards take the party and a scene sets it down in the prison pocket far to the
-    // east, its belongings taken and the only way out a portal that kills: the explorer went in at about [-282, -20] on 2026-12-07. Its east
-    // edge stops short of the House of Healing, whose way down into the morgue stands at [-260, 12]: five metres farther, it shut that way
-    // to every hunt, and the party stormed the towers a level short with the morgue's dead left for lack of a walk, 2026-12-15.)
-    ("SCL_Main_A", [-345.0, -265.0, -60.0, 60.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
-    // (The ground before the towers' gate to the south, where a bag of supplies lies by the road (the hunt for food went for it on 2026-12-07):
-    // the gate's watchers are the party's jailers, and no food is worth the prison pocket.)
-    ("SCL_Main_A", [-140.0, -40.0, -105.0, -40.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
-    // (The prison pocket of the towers: no walk of the explorer's is to lead there before the assault, by the gate or the portal.)
-    ("SCL_Main_A", [480.0, 720.0, -740.0, -540.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
-    // (The goblins' sanctum, its defiled temple and its worg pens, until the story deals with its leaders: walked into
-    // for the sake of seeing them, a guard of the inner checkpoint was spoken to, the talk went to blows, and the camp
-    // rose against a party of level 3. They are explored with what is left of the wild country, once the leaders fall.)
-    ("WLD_Main_A", [240.0, 450.0, -90.0, 80.0, -1.0e9, 1.0e9], "strike down the goblins' priestess"),
-    // (The githyanki crèche's halls lie a land away from the pass on the map: the pass is not explored from inside them, where its
-    // warriors are above the party's level and no walk leads back out to the trail.)
-    ("CRE_Main_A", [1000.0, 3000.0, -3000.0, 3000.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
-    // (The Gauntlet of Shar's trial halls and the library beneath them, below the surface of the lands (the box's last two numbers are the
-    // heights it holds): the Faith-Leap's path runs over a void, and the party that explored there fell to its death again and again; the
-    // trials are the walkthrough's, each begun at its statue, and no ground of theirs is walked for the sake of seeing it.)
-    ("SCL_Main_A", [-870.0, -660.0, -800.0, -690.0, -70.0, 8.0], "storm Moonrise Towers up to the door of its roof"),
-];
-
-/// The boxes of `level` the party keeps out of now (those whose objective it has not come to).
-fn closed_off(player: &Player, level: &str) -> Vec<[f64; 6]> {
-    let reached = player.story.furthest.get(level).copied();
-    OFF_LIMITS
-        .iter()
-        .filter(|(of, _, until)| *of == level && super::walkthrough::MAIN_LINE.iter().position(|o| o.name == *until).is_some_and(|at| reached.is_none_or(|reached| reached < at)))
-        .map(|(_, boxed, _)| *boxed)
-        .collect()
-}
-
-/// Whether the party has not come yet to the objective `until` in `level` (its furthest there is short of it).
-pub(crate) fn not_yet(player: &Player, level: &str, until: &str) -> bool {
-    // (A party come back to the first act's lands from the second is beyond all they held it off for: the goblins' leaders
-    // are long dead, and the crèche's warriors, once above its level, are prey now and their halls ground to see. Held to
-    // the first pass's bars, it saw 39 parts of the Mountain Pass and none of the crèche.)
-    if matches!(level, "WLD_Main_A" | "CRE_Main_A") && player.story.given_up.contains_key(super::walkthrough::TRIP) {
-        return false;
-    }
-    let reached = player.story.furthest.get(level).copied();
-    super::walkthrough::MAIN_LINE.iter().position(|o| o.name == until).is_some_and(|at| reached.is_none_or(|reached| reached < at))
-}
-
-/// Whether `at` lies in one of `boxes` (east, north and height each between the box's two numbers for it).
-fn within(boxes: &[[f64; 6]], at: Pos) -> bool {
-    boxes.iter().any(|b| at[0] >= b[0] && at[0] <= b[1] && at[2] >= b[2] && at[2] <= b[3] && at[1] >= b[4] && at[1] <= b[5])
-}
-
-/// Whether the east and north of `at` lie in one of the boxes that hold every height (a point whose height is not known is
-/// left out of the boxes that hold some: a marker's spot may lie above the cellar that is closed off).
-fn within_flat(boxes: &[[f64; 6]], at: Pos) -> bool {
-    boxes.iter().filter(|b| b[4] <= -1.0e8 && b[5] >= 1.0e8).any(|b| at[0] >= b[0] && at[0] <= b[1] && at[2] >= b[2] && at[2] <= b[3])
-}
-
-/// Whether `at` in `level` is ground the party keeps out of now.
-pub(crate) fn off_limits(player: &Player, level: &str, at: Pos) -> bool {
-    within(&closed_off(player, level), at) || areas::beyond(player, level, at)
-}
-
 /// The side of a tile, in metres (see `crate::map::tiles`).
 const TILE_SIDE: f64 = 20.0;
 /// How near a waypoint the party stands to have been to it (the game unlocks one as a party member comes by).
@@ -230,6 +166,8 @@ pub struct Explorer {
     pub seen: BTreeMap<String, BTreeSet<[i32; 3]>>,
     /// the game's areas the party has set foot in (kept across runs: see [`areas`])
     pub(crate) visits: areas::Visits,
+    /// the guarded ground the party was warned off (kept through a load)
+    pub(crate) warned: limits::Warned,
     /// the tiles no walk led to in this pass, and the objective of the pass
     unreached: (String, BTreeSet<[i32; 3]>),
     /// how many times no walk led to each tile, by level (kept across runs: a tile that was left [`FAILED_TIMES`] times is
@@ -844,7 +782,7 @@ mod tests {
 
     #[test]
     fn the_way_down_into_the_morgue_lies_in_no_closed_box() {
-        assert!(!OFF_LIMITS.iter().any(|(_, boxed, _)| within(&[*boxed], [-260.1, 21.2, 12.5])));
+        assert!(!limits::OFF_LIMITS.iter().any(|(_, boxed, _)| within(&[*boxed], [-260.1, 21.2, 12.5])));
     }
     #[test]
     fn walks_that_bring_nothing_new_end_the_pass() {
@@ -877,11 +815,11 @@ mod tests {
 
     #[test]
     fn ground_in_a_closed_off_box_is_no_ground_to_explore() {
-        let boxes = [OFF_LIMITS[0].1];
+        let boxes = [limits::OFF_LIMITS[0].1];
         assert!(within(&boxes, [-150.0, 22.0, -190.0]), "inside Moonrise Towers");
         assert!(!within(&boxes, [-150.0, 22.0, -60.0]), "on the road outside");
         assert!(!within(&[], [-150.0, 22.0, -190.0]), "no box, no ground closed off");
-        let gauntlet = [OFF_LIMITS[OFF_LIMITS.len() - 1].1];
+        let gauntlet = [limits::OFF_LIMITS[limits::OFF_LIMITS.len() - 1].1];
         assert!(within(&gauntlet, [-766.0, -26.0, -727.0]), "the Faith-Leap's dais");
         assert!(!within(&gauntlet, [-766.0, 25.0, -727.0]), "the lands' surface above the trials");
         assert!(!within_flat(&gauntlet, [-766.0, 0.0, -727.0]), "a marker whose height is not known is not shut out by a box of some heights");

@@ -38,6 +38,71 @@ pub(super) fn under_way(player: &Player, who: &str, t: &mut Turn, what: &str) ->
     Ok(())
 }
 
+/// The metres of its turn's movement a jump takes (the game's `Projectile_Jump`: a bonus action and three metres).
+const LEAP_TAKES: f64 = 3.0;
+/// How far from the nearest of the party in the fight one is that is cut off from it, where it sees no enemy.
+const CUT_OFF: f64 = 10.0;
+
+/// Brings `who`, cut off from the fight by a gap, nearer it: towards the nearest enemy, or where it knows of none the nearest of
+/// the party in the fight. Whether a walk to the gap's edge or the jump was ordered. (Two of the party stood through six rounds
+/// against Orpheus's royal guard on the rock behind, their turns ended one after another, while the host was cut down.)
+pub(super) fn rejoin(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64) -> Result<bool, BridgeError> {
+    let mut to = foes.iter().filter(|e| !e.asleep).min_by(|a, b| a.distance.total_cmp(&b.distance)).map(|e| (e.name.clone(), e.at));
+    if to.is_none() {
+        let mut nearest = f64::MAX;
+        for ally in story::party(player)? {
+            if same(&ally, who) || !player.bridge.is("IsInCombat", &ally)? {
+                continue;
+            }
+            let (Some(d), Some(at)) = (player.bridge.distance(who, &ally)?, player.bridge.position(&ally)?) else { continue };
+            if d < nearest {
+                (nearest, to) = (d, Some((ally, at)));
+            }
+        }
+        if nearest < CUT_OFF {
+            to = None;
+        }
+    }
+    let went = match to {
+        Some((towards, to)) => leap_nearer(player, who, t, &towards, to, movement)?,
+        None => false,
+    };
+    t.no_leap = !went;
+    Ok(went)
+}
+
+/// Brings `who` nearer `towards` at `to` where the way there leads over a gap: the jump, for one at its edge with a bonus action
+/// and the metres for it, else the walk to the edge. Whether one was ordered.
+fn leap_nearer(player: &mut Player, who: &str, t: &mut Turn, towards: &str, to: Pos, movement: f64) -> Result<bool, BridgeError> {
+    let Some(from) = player.bridge.position(who)? else { return Ok(false) };
+    let Some(stretch) = story::chart::over_a_gap(player, who, to, movement - 0.2)? else { return Ok(false) };
+    let (story::chart::Stretch::Walk(at) | story::chart::Stretch::Jump(at)) = stretch;
+    if let Some(why) = refused(player, who, t, towards, from, at)? {
+        log_info!(LOG, "{who} does not cross the gap towards {towards}: {why}");
+        return Ok(false);
+    }
+    if stretch == story::chart::Stretch::Walk(at) {
+        if t.walks >= MAX_WALKS || flat_distance(from, at) < LEAST_WALK || !story::travel::walk_to(player, who, at, "bg3bot_close_in")? {
+            return Ok(false);
+        }
+        log_info!(LOG, "{who} walks to the edge of a gap, towards {towards} ({:.0} m away)", flat_distance(from, to));
+        t.walks += 1;
+        t.closing = Some(Closing { since: Instant::now(), from, last: from, moved: Instant::now(), towards: towards.to_string() });
+        return Ok(true);
+    }
+    if t.bonus == 0 || movement < LEAP_TAKES {
+        return Ok(false);
+    }
+    let Some(landing) = story::chart::leap_to(player, who, at)? else { return Ok(false) };
+    log_info!(LOG, "{who} jumps the gap towards {towards} ({:.0} m across, {:.0} m down)", flat_distance(from, landing), from[1] - landing[1]);
+    t.bonus -= 1;
+    t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: ACTION_TIME, charged: None, deed: Deed::Spell(JUMP.to_string()), action: false, at: None });
+    Ok(true)
+}
+
+/// The jump every character has.
+const JUMP: &str = "Projectile_Jump";
+
 /// How far above or below it an enemy stands that no straight walk gets to.
 const LEDGE: f64 = 2.5;
 
@@ -93,6 +158,13 @@ pub(super) fn walk_nearer(player: &mut Player, who: &str, t: &mut Turn, towards:
         Some((_, far)) => Some(*far),
         None => story::chart::approach(player, who, to, walk)?,
     };
+    // (Over a gap, where the way there takes one next.)
+    if by_map.is_none() && !t.no_leap {
+        if leap_nearer(player, who, t, towards, to, movement)? {
+            return Ok(true);
+        }
+        t.no_leap = true;
+    }
     let straight = match by_map {
         Some(_) => None,
         // (An enemy well above or below is no straight walk: up a ledge nobody walks, and below it nothing is

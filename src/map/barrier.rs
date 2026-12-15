@@ -12,6 +12,8 @@ pub const HALF_DOOR: f64 = 2.5;
 pub const DOOR_BELOW: f64 = 2.5;
 /// How far above.
 pub const DOOR_ABOVE: f64 = 6.0;
+/// How far above a walk the floor a door stands on may lie for the door to stand in it (a step, a slope).
+pub const FLOOR_ABOVE: f64 = 1.5;
 /// How far a door must have moved from where it stood to stand there no more.
 const SLID: f64 = 1.5;
 /// How near a walk may pass a stretch nobody walks through.

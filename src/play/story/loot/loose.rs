@@ -31,11 +31,11 @@ const PATIENCE: Duration = Duration::from_secs(15);
 /// How long a walk to a thing may get no nearer it before the thing is left.
 const NO_NEARER: Duration = Duration::from_secs(6);
 /// How many things are asked about in one go.
-const CHUNK: usize = 200;
+const CHUNK: usize = 600;
 /// How long a step asks the level's names about before it goes on with the rest on a later step.
-const SWEEP_SLICE: Duration = Duration::from_millis(400);
+const SWEEP_SLICE: Duration = Duration::from_millis(120);
 /// How many things lying about are weighed in one go (eight questions each).
-const WEIGHED: usize = 50;
+const WEIGHED: usize = 300;
 
 /// A sweep of a level's names for what lies about worth picking up, a slice at a step.
 #[derive(Debug, Clone, Default)]
@@ -129,22 +129,21 @@ fn nobody(answer: Option<&Value>) -> bool {
 /// The names among `names` that lie about unowned, asked of the game (a chunk at a time).
 fn lying_among(player: &mut Player, names: &[String]) -> Result<Vec<String>, BridgeError> {
     let mut lying = Vec::new();
-    for chunk in names.chunks(CHUNK) {
-        let asks: Vec<Value> = chunk
-            .iter()
-            .flat_map(|n| {
-                [
-                    json!({ "query": "IsItem", "args": [n, null] }),
-                    json!({ "query": "IsOnStage", "args": [n, null] }),
-                    json!({ "query": "GetInventoryOwner", "args": [n, null] }),
-                    json!({ "query": "GetCanPickUp", "args": [n, null] }),
-                ]
-            })
-            .collect();
-        let answers = player.bridge.batch(&asks)?;
-        let yes = |k: usize| arg(answers.get(k), 1).and_then(Value::as_i64) == Some(1);
-        lying.extend(chunk.iter().enumerate().filter(|(i, _)| yes(4 * i) && yes(4 * i + 1) && nobody(answers.get(4 * i + 2)) && yes(4 * i + 3)).map(|(_, n)| n.clone()));
-    }
+    let asks: Vec<Value> = names
+        .iter()
+        .flat_map(|n| {
+            [
+                json!({ "query": "IsItem", "args": [n, null] }),
+                json!({ "query": "IsOnStage", "args": [n, null] }),
+                json!({ "query": "GetInventoryOwner", "args": [n, null] }),
+                json!({ "query": "GetCanPickUp", "args": [n, null] }),
+            ]
+        })
+        .collect();
+    let answers = player.bridge.batch(&asks)?;
+    let yes = |k: usize| arg(answers.get(k), 1).and_then(Value::as_i64) == Some(1);
+    lying.extend(names.iter().enumerate().filter(|(i, _)| yes(4 * i) && yes(4 * i + 1) && nobody(answers.get(4 * i + 2)) && yes(4 * i + 3)).map(|(_, n)| n.clone()));
+
     Ok(lying)
 }
 
@@ -152,38 +151,37 @@ fn lying_among(player: &mut Player, names: &[String]) -> Result<Vec<String>, Bri
 fn worth(player: &mut Player, lying: &[String], everything: bool) -> Result<Vec<Thing>, BridgeError> {
     let weights = crate::play::pack::weights(player);
     let mut found = Vec::new();
-    for chunk in lying.chunks(CHUNK) {
-        let asks: Vec<Value> = chunk
-            .iter()
-            .flat_map(|n| {
-                [
-                    json!({ "query": "GetOwner", "args": [n, null] }),
-                    json!({ "query": "ItemGetGoldValue", "args": [n, null] }),
-                    json!({ "query": "ItemGetSupplyValue", "args": [n, null] }),
-                    json!({ "query": "IsEquipable", "args": [n, null] }),
-                    json!({ "query": "IsContainer", "args": [n, null] }),
-                    json!({ "query": "IsStoryItem", "args": [n, null] }),
-                    json!({ "query": "GetPosition", "args": [n, null, null, null] }),
-                    json!({ "query": "GetStatString", "args": [n, null] }),
-                ]
-            })
-            .collect();
-        let answers = player.bridge.batch(&asks)?;
-        for (i, n) in chunk.iter().enumerate() {
-            let at = |k: usize| answers.get(8 * i + k);
-            let int = |k: usize| arg(at(k), 1).and_then(Value::as_i64).unwrap_or(0);
-            let weight = arg(at(7), 1).and_then(Value::as_str).and_then(|stat| weights.field(stat, "Weight")).and_then(|w| w.parse().ok()).unwrap_or(0.0);
-            // (A container is emptied where it stands, a story's thing is the story's to hand out.)
-            // (Where everything is touched, whatever can be carried is, junk and all.)
-            let kept = wanted(n, int(1), int(2), int(3) == 1, weight) || (everything && weight <= GEAR_WEIGHS && !n.to_lowercase().contains("explosive"));
-            if !nobody(at(0)) || int(4) == 1 || int(5) == 1 || !kept {
-                continue;
-            }
-            if let Some(p) = (1..4).map(|k| arg(at(6), k).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>() {
-                found.push((n.clone(), [p[0], p[1], p[2]], int(2)));
-            }
+    let asks: Vec<Value> = lying
+        .iter()
+        .flat_map(|n| {
+            [
+                json!({ "query": "GetOwner", "args": [n, null] }),
+                json!({ "query": "ItemGetGoldValue", "args": [n, null] }),
+                json!({ "query": "ItemGetSupplyValue", "args": [n, null] }),
+                json!({ "query": "IsEquipable", "args": [n, null] }),
+                json!({ "query": "IsContainer", "args": [n, null] }),
+                json!({ "query": "IsStoryItem", "args": [n, null] }),
+                json!({ "query": "GetPosition", "args": [n, null, null, null] }),
+                json!({ "query": "GetStatString", "args": [n, null] }),
+            ]
+        })
+        .collect();
+    let answers = player.bridge.batch(&asks)?;
+    for (i, n) in lying.iter().enumerate() {
+        let at = |k: usize| answers.get(8 * i + k);
+        let int = |k: usize| arg(at(k), 1).and_then(Value::as_i64).unwrap_or(0);
+        let weight = arg(at(7), 1).and_then(Value::as_str).and_then(|stat| weights.field(stat, "Weight")).and_then(|w| w.parse().ok()).unwrap_or(0.0);
+        // (A container is emptied where it stands, a story's thing is the story's to hand out.)
+        // (Where everything is touched, whatever can be carried is, junk and all.)
+        let kept = wanted(n, int(1), int(2), int(3) == 1, weight) || (everything && weight <= GEAR_WEIGHS && !n.to_lowercase().contains("explosive"));
+        if !nobody(at(0)) || int(4) == 1 || int(5) == 1 || !kept {
+            continue;
+        }
+        if let Some(p) = (1..4).map(|k| arg(at(6), k).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>() {
+            found.push((n.clone(), [p[0], p[1], p[2]], int(2)));
         }
     }
+
     Ok(found)
 }
 

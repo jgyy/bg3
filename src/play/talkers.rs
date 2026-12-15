@@ -1,7 +1,8 @@
 //! Whoever has something to say: the game puts a "!" over them, and over their marker on the map. Quests are given
 //! and handed in so, companions open their stories so. The map's data tells which characters want to talk (their
-//! markers' `WantsToTalk`), where each is and who it is: the host walks up to the nearest within reach and asks it to
-//! talk, as a player clicks it. The conversation is answered engaging ([`WISHES`]), and each is spoken to once in a
+//! markers' `WantsToTalk`), where each is and who it is; but only of those some twenty metres about, so the story's own tag for
+//! it ([`MARKED`]) is asked of the party, the camp's company and whoever else is in camp, however far off they stand. The host
+//! walks up to the nearest within reach and asks it to talk, as a player clicks it. The conversation is answered engaging ([`WISHES`]), and each is spoken to once in a
 //! while at most.
 //!
 //! Everybody else the party comes by is spoken to once as well: the story's own people, and anybody the game has a
@@ -43,9 +44,13 @@ const WALK_TIME: Duration = Duration::from_secs(25);
 const WANDERED: f64 = 7.0;
 /// How long after speaking to somebody (or failing to) they are left be.
 const AGAIN: Duration = Duration::from_secs(20 * 60);
-/// How long after a talk in camp somebody who still shows the "!" is heard again (they have another thing to say), and how
-/// many times in one stay (a "!" that no talk clears is not to hold the camp for ever).
-const CAMP_AGAIN: (Duration, u32) = (Duration::from_secs(20), 3);
+/// How long after being asked to talk in camp somebody who still shows the "!" is heard again (they have another thing to say),
+/// and how many times in one stay (a "!" that no talk clears is not to hold the camp for ever).
+const CAMP_AGAIN: (Duration, u32) = (Duration::from_secs(6), 4);
+/// The tag the story gives whoever it puts the "!" over, and takes away again once they were heard.
+const MARKED: &str = "HAS_EXCLAMATION_DIALOG_e45ea222-a86f-4e00-a1ca-98d8b258b1ce";
+/// How many questions [`marked`] asks about each character.
+const MARK_ASKS: usize = 4;
 /// How long after the party comes to camp the map is given to show who wants a word, before anything else is done there.
 const CAMP_SETTLES: Duration = Duration::from_secs(3);
 /// How long after asking somebody to talk the conversation is given to begin and end before the wishes are dropped.
@@ -116,8 +121,12 @@ pub struct Talkers {
     heard: BTreeMap<String, u32>,
     /// when the bot last asked somebody to talk (kept after the talk is over)
     spoke: Option<Instant>,
-    /// since when this stay in camp has lasted
+    /// since when this stay in camp has lasted (since the last rest, where the party slept in it)
     camped: Option<Instant>,
+    /// how many rests had ended when `camped` was set
+    rests: i64,
+    /// everybody about in this stay in camp, and when they were last looked for
+    about: Option<(Instant, Vec<String>)>,
 }
 
 impl Talkers {
@@ -145,6 +154,7 @@ impl Talkers {
     pub(crate) fn left_camp(&mut self) {
         self.heard.clear();
         self.camped = None;
+        self.about = None;
     }
 
     /// Who was spoken to once already.
@@ -368,7 +378,7 @@ fn approach(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         // (One that walks about is not followed round: a chicken was chased to and fro for half a minute.)
         if let Some(at) = player.bridge.position(&who)? {
             let stood = *player.story.talkers.stood.get_or_insert(at);
-            if flat_distance(stood, at) > WANDERED {
+            if flat_distance(stood, at) > WANDERED && !story::party(player)?.iter().any(|m| same(m, &who)) {
                 log_info!(LOG, "{who} walks off: not followed");
                 player.story.talkers.give_up_on(&who);
                 return Ok(None);
@@ -419,7 +429,7 @@ pub fn step(player: &mut Player, host: &str, everyone: bool) -> Result<Option<St
     player.story.talkers.looked = Some(Instant::now());
     let Some(here) = player.bridge.position(host)? else { return Ok(None) };
     let camp = player.state.in_camp(host);
-    for (d, who) in wanting(player, here)? {
+    for (d, who) in wanting(player, host, here)? {
         // (Only at hand or on the way: walking off to each as it was noticed, and back to the way after, had the party
         // pacing to and fro all over the grove.)
         let off_way = player.bridge.position(&who)?.is_some_and(|at| !camp && d > AT_HAND.1 && !story::chart::passes_by(player, here, at, IN_PASSING));
@@ -487,8 +497,10 @@ pub fn step(player: &mut Player, host: &str, everyone: bool) -> Result<Option<St
     Ok(None)
 }
 
-/// Who within reach shows the "!", with how far off from `here`, the nearest first.
-fn wanting(player: &Player, here: Pos) -> Result<Vec<(f64, String)>, BridgeError> {
+/// Who within reach shows the "!", with how far off from `here`, the nearest first: those the map shows with it, and those of
+/// the party, the camp's company and the people of the camp who wear the story's tag for it. (The map shows only who stands
+/// within some twenty metres: Minthara, waiting across the camp, was slept on night after night.)
+fn wanting(player: &mut Player, host: &str, here: Pos) -> Result<Vec<(f64, String)>, BridgeError> {
     let mut near: Vec<(f64, String)> = player
         .bridge
         .map_markers()?
@@ -497,8 +509,41 @@ fn wanting(player: &Player, here: Pos) -> Result<Vec<(f64, String)>, BridgeError
         .filter_map(|m| m.at.map(|[x, z]| (flat_distance(here, [x, here[1], z]), m.uuid)))
         .filter(|(d, _)| *d <= NEAR)
         .collect();
+    let mut asked = story::party(player)?;
+    asked.extend(story::company::COMPANY.iter().map(|(_, who)| who.to_string()));
+    if player.state.in_camp(host) {
+        let stale = player.story.talkers.about.as_ref().is_none_or(|(t, _)| t.elapsed() >= LOOK_EVERY);
+        if stale {
+            let about = player.bridge.characters_around(host, NEAR)?;
+            player.story.talkers.about = Some((Instant::now(), about));
+        }
+        asked.extend(player.story.talkers.about.iter().flat_map(|(_, who)| who.iter().cloned()));
+    }
+    let mut once = BTreeSet::new();
+    asked.retain(|who| !same(who, host) && once.insert(guid(who).to_string()) && !near.iter().any(|(_, n)| same(n, who)));
+    let asks: Vec<Value> = asked.iter().flat_map(|who| mark_asks(host, who)).collect();
+    near.extend(marked(&asked, &player.bridge.batch(&asks)?));
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
     Ok(near)
+}
+
+/// The questions that tell whether `who` waits with the "!", and how far from the host.
+fn mark_asks(host: &str, who: &str) -> [Value; MARK_ASKS] {
+    [
+        json!({ "query": "IsTagged", "args": [who, MARKED, null] }),
+        json!({ "query": "GetDistanceTo", "args": [host, who, null] }),
+        json!({ "query": "IsOnStage", "args": [who, null] }),
+        json!({ "query": "IsDead", "args": [who, null] }),
+    ]
+}
+
+/// Reads the answers to [`mark_asks`]: who of `asked` waits with the "!" within reach, alive and on the stage, and how far off.
+fn marked(asked: &[String], answers: &[Value]) -> Vec<(f64, String)> {
+    let arg = |k: usize, at: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.get("args")?.get(at));
+    let int = |k: usize, at: usize| arg(k, at).and_then(Value::as_i64);
+    let waits = |k: usize| int(k, 2) == Some(1) && int(k + 2, 1) == Some(1) && int(k + 3, 1) != Some(1);
+    let off = |k: usize| arg(k + 1, 2).and_then(Value::as_f64).filter(|d| *d <= NEAR);
+    asked.iter().enumerate().map(|(i, who)| (i * MARK_ASKS, who)).filter(|(k, _)| waits(*k)).filter_map(|(k, who)| Some((off(k)?, who.clone()))).collect()
 }
 
 /// In camp, whoever wants a word is heard before anything else is done there (the day ended, a rest, the way out): the
@@ -509,15 +554,34 @@ pub(crate) fn camp(player: &mut Player, host: &str) -> Result<Option<Step>, Brid
         return step(player, host, false);
     }
     let Some(here) = player.bridge.position(host)? else { return Ok(None) };
+    // (A night slept through in camp: the morning has its own words to say, before the party leaves.)
+    if player.story.talkers.rests != player.state.rests_ended {
+        player.story.talkers.rests = player.state.rests_ended;
+        player.story.talkers.left_camp();
+    }
     let camped = *player.story.talkers.camped.get_or_insert_with(Instant::now);
-    for (d, who) in wanting(player, here)? {
+    let mut again = None;
+    for (d, who) in wanting(player, host, here)? {
         let times = player.story.talkers.heard.get(guid(&who)).copied().unwrap_or_default();
-        if times >= CAMP_AGAIN.1 || !fair(player, host, &who, CAMP_AGAIN.0)? || way_up(player, host, here, &who)? == Way::Never {
+        if times >= CAMP_AGAIN.1 || !fair(player, host, &who, Duration::ZERO)? {
+            continue;
+        }
+        // (Just heard, and the "!" still over them: waited for, not slept on.)
+        if !fair(player, host, &who, CAMP_AGAIN.0)? {
+            again.get_or_insert(who);
+            continue;
+        }
+        if way_up(player, host, here, &who)? == Way::Never {
+            log_info!(LOG, "{who} wants a word in camp ({d:.0} m off), but no way leads there");
+            player.story.talkers.heard.insert(guid(&who).to_string(), CAMP_AGAIN.1);
             continue;
         }
         log_info!(LOG, "{who} wants a word in camp ({d:.0} m off): heard before anything else");
         player.story.talkers.heard.insert(guid(&who).to_string(), times + 1);
         return set_off(player, host, &who);
+    }
+    if let Some(who) = again {
+        return Ok(Some(Step::Waited(format!("{who} has more to say"))));
     }
     // (Just arrived: the "!" shows a moment after, and the day was ended on it.)
     Ok((camped.elapsed() < CAMP_SETTLES).then(|| Step::Waited("looking who wants a word in camp".into())))
@@ -545,8 +609,6 @@ pub(crate) fn remaining(player: &mut Player, host: &str) -> Result<Option<Step>,
 
 /// How many questions [`worth_a_word`] asks about each character.
 const WORD_ASKS: usize = 5;
-/// How many characters [`worth_a_word`] asks about in one request.
-const WORD_CHUNK: usize = 150;
 
 /// Which of `around` are worth a word, with where each stands (all asked of the game in one request): the story's own
 /// people (named `S_`: the story gives them their dialogs), and anybody else the game has a dialog for or that is an
@@ -555,21 +617,19 @@ const WORD_CHUNK: usize = 150;
 fn worth_a_word(player: &Player, around: &[String]) -> Result<Vec<(String, Pos)>, BridgeError> {
     let mut out = Vec::new();
     // (In batches: a crowded street holds many.)
-    for chunk in around.chunks(WORD_CHUNK) {
-        let asks: Vec<Value> = chunk
-            .iter()
-            .flat_map(|who| {
-                [
-                    json!({ "query": "GetPosition", "args": [who, null, null, null] }),
-                    json!({ "query": "IsTagged", "args": [who, BEAST, null] }),
-                    json!({ "query": "GetDefaultDialog", "args": [who, null] }),
-                    json!({ "query": "IsSummon", "args": [who, null] }),
-                    json!({ "query": "IsOnStage", "args": [who, null] }),
-                ]
-            })
-            .collect();
-        out.extend(worthy(chunk, &player.bridge.batch(&asks)?));
-    }
+    let asks: Vec<Value> = around
+        .iter()
+        .flat_map(|who| {
+            [
+                json!({ "query": "GetPosition", "args": [who, null, null, null] }),
+                json!({ "query": "IsTagged", "args": [who, BEAST, null] }),
+                json!({ "query": "GetDefaultDialog", "args": [who, null] }),
+                json!({ "query": "IsSummon", "args": [who, null] }),
+                json!({ "query": "IsOnStage", "args": [who, null] }),
+            ]
+        })
+        .collect();
+    out.extend(worthy(around, &player.bridge.batch(&asks)?));
     Ok(out)
 }
 
@@ -697,6 +757,16 @@ mod tests {
         assert_eq!(found.into_iter().map(|(n, _)| n).collect::<Vec<_>>(), expected);
         // (One with no place is nobody to walk up to.)
         assert!(worthy(&["S_x".to_string()], &[json!({ "ok": false })]).is_empty());
+    }
+
+    #[test]
+    fn whoever_waits_across_the_camp_is_heard() {
+        let asked: Vec<String> = ["minthara", "quiet", "elsewhere", "off_stage", "dead", "unknown"].map(String::from).to_vec();
+        let one = |tag: i64, d: f64, stage: i64, dead: i64| vec![ok(json!(["w", MARKED, tag])), ok(json!(["h", "w", d])), ok(json!(["w", stage])), ok(json!(["w", dead]))];
+        let mut answers = [one(1, 42.0, 1, 0), one(0, 3.0, 1, 0), one(1, 746.0, 1, 0), one(1, 5.0, 0, 0), one(1, 5.0, 1, 1)].concat();
+        answers.extend((0..MARK_ASKS).map(|_| json!({ "ok": false })));
+        assert_eq!(mark_asks("h", "w").len(), MARK_ASKS);
+        assert_eq!(marked(&asked, &answers), [(42.0, "minthara".to_string())]);
     }
 
     #[test]

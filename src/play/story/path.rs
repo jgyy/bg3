@@ -58,9 +58,6 @@ const SAME: f64 = 1.5;
 /// How near the walker a column without answers still counts as walkable (party members standing there block the
 /// questions; they make way).
 const CROWD: f64 = 2.5;
-/// How many questions go to the game at once (each request waits for a pass of the story's thread: the fewer the
-/// better).
-const BATCH: usize = 2500;
 /// How far below the band of heights each column is also asked (a column answering even there has no floor seen near
 /// the walk: a thin one over a deep one, or open air).
 const DEEP: [f64; 3] = [12.0, 8.0, 4.0];
@@ -218,10 +215,7 @@ pub fn survey(bridge: &Bridge, who: &str, grid: Grid, centre: Pos, from: Pos, to
             asks.push(json!({ "query": "FindValidPosition", "args": [p[0], h, p[2], OFF_CELL, who, 0, null, null, null] }));
         }
     }
-    let mut answers = Vec::with_capacity(asks.len());
-    for chunk in asks.chunks(BATCH) {
-        answers.extend(bridge.batch(chunk)?.iter().map(|a| a.get("ok").and_then(Value::as_bool) == Some(true)));
-    }
+    let answers: Vec<bool> = bridge.batch(&asks)?.iter().map(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).collect();
     let mut unseen = Vec::new();
     for (c, &(i, j)) in columns.iter().enumerate() {
         let column = answers.get(c * hs.len()..(c + 1) * hs.len()).unwrap_or(&[]);

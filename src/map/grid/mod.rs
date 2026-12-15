@@ -17,9 +17,12 @@
 //! (walked only where there is no other, and never in one straight stretch from afar), and no jump goes through
 //! such a space.
 
-use std::collections::{HashMap, HashSet};
+mod field;
+
+use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
+use self::field::{Field, Piles};
 use super::pak::{u16_at, u32_at, unlz4, unzlib};
 use super::zones::Zone;
 use crate::bridge::osi::Pos;
@@ -66,6 +69,25 @@ const MAX_PATCH: usize = 1 << 20;
 /// A floor of a place of the grid: east and north in cells, and which of the place's floors (lowest first).
 pub type Node = (i32, i32, u8);
 
+/// A floor found at a place, with what a search asks of it next (each a look-up of its own otherwise).
+#[derive(Debug, Clone, Copy)]
+pub struct Floor {
+    /// which floor it is
+    pub node: Node,
+    /// its height
+    pub height: f32,
+    /// its number (see [`Grid::number`])
+    pub number: usize,
+}
+
+impl Floor {
+    /// Where it is: the middle of its cell, at its height.
+    #[inline(always)]
+    pub fn position(&self) -> Pos {
+        [(f64::from(self.node.0) + 0.5) * CELL, f64::from(self.height), (f64::from(self.node.1) + 0.5) * CELL]
+    }
+}
+
 /// A quick hash for the cells' small keys. The standard one, made to withstand keys chosen against it, was most of a
 /// search's time: a search looks up some millions of cells, and the party stood while it did.
 #[derive(Debug, Default, Clone, Copy)]
@@ -100,28 +122,23 @@ impl Hasher for CellHasher {
 
 /// A table by cell or place.
 pub type Cells<K, V> = HashMap<K, V, BuildHasherDefault<CellHasher>>;
-/// A set of places.
-pub type Places = HashSet<(i32, i32), BuildHasherDefault<CellHasher>>;
-
 /// The walkable ground of a level.
 #[derive(Debug, Clone, Default)]
 pub struct Grid {
-    /// each place with ground: where its floors start in `heights`, and how many they are
-    places: Cells<(i32, i32), (u32, u8)>,
     /// the floors' heights, place after place, lowest first
-    heights: Vec<f32>,
-    /// each place with cells that are no ground (walls, lips, furniture): the heights of those cells
-    solid: Cells<(i32, i32), Vec<f32>>,
-    /// each place with cells under something low that a jump clears: the heights of those cells
-    hurdles: Cells<(i32, i32), Vec<f32>>,
-    /// each place with deep water, by its lowest surface
-    water: Cells<(i32, i32), f32>,
+    ground: Piles,
+    /// the heights of the cells that are no ground (walls, lips, furniture)
+    solid: Piles,
+    /// the heights of the cells under something low that a jump clears
+    hurdles: Piles,
+    /// the lowest surface of the deep water of each place that has any
+    water: Field<Option<f32>>,
     /// the level's deadly spaces
     zones: Vec<Zone>,
-    /// the places right beside ground that a deadly space took out of the grid
-    edges: Places,
-    /// the places with ground the game's own walking shuns (once the deadly spaces are known: those by one only)
-    shunned: Places,
+    /// whether a place lies right beside ground that a deadly space took out of the grid
+    edges: Field<bool>,
+    /// whether a place has ground the game's own walking shuns (once the deadly spaces are known: those by one only)
+    shunned: Field<bool>,
 }
 
 /// Whether a cell of these flags is no ground to walk on (a low thing lying across a floor among them).
@@ -142,12 +159,16 @@ impl Grid {
         let patches = u32_at(bytes, at) as usize;
         at += 4;
         let mut cells: Vec<(i32, i32, f32)> = Vec::new();
-        let mut solid: Cells<(i32, i32), Vec<f32>> = Cells::default();
-        let mut hurdles: Cells<(i32, i32), Vec<f32>> = Cells::default();
-        let mut water: Cells<(i32, i32), f32> = Cells::default();
-        let mut shunned: Places = Places::default();
+        let (mut solid, mut hurdles) = (Piles::default(), Piles::default());
+        let mut water: Field<Option<f32>> = Field::default();
+        let mut shunned: Field<bool> = Field::default();
         let mut fillers: Vec<((i32, i32), f32)> = Vec::new();
-        let mut real: Places = Places::default();
+        let mut real: Field<bool> = Field::default();
+        let mut wall = |(east, north): (i32, i32), y: f32| {
+            if !solid.of(east, north).iter().any(|h| (h - y).abs() < SAME_FLOOR) {
+                solid.push(east, north, y);
+            }
+        };
         for _ in 0..patches {
             let head = bytes.get(at..at + 106).ok_or("the file ends inside a patch")?;
             let (wide, deep) = (u32_at(head, 4) as usize, u32_at(head, 8) as usize);
@@ -172,33 +193,27 @@ impl Grid {
                     fillers.push((place, y));
                     continue;
                 }
-                real.insert(place);
+                *real.at(place.0, place.1) = true;
                 if u32_at(cell, 0) >> 24 == DEEP_WATER {
-                    let low = water.entry(place).or_insert(y);
-                    *low = low.min(y);
+                    let low = water.at(place.0, place.1);
+                    *low = Some(low.map_or(y, |low| low.min(y)));
                 }
                 if !blocked(u32_at(cell, 0)) {
                     cells.push((place.0, place.1, y));
                     if u32_at(cell, 0) & SHUNNED != 0 {
-                        shunned.insert(place);
+                        *shunned.at(place.0, place.1) = true;
                     }
                 } else {
-                    let at = solid.entry(place).or_default();
-                    if !at.iter().any(|h| (h - y).abs() < SAME_FLOOR) {
-                        at.push(y);
-                    }
+                    wall(place, y);
                     if u32_at(cell, 0) == HURDLE {
-                        hurdles.entry(place).or_default().push(y);
+                        hurdles.push(place.0, place.1, y);
                     }
                 }
             }
         }
         // (Where a place holds nothing but filler it is kept as no ground, not taken for a drop.)
-        for (place, y) in fillers.into_iter().filter(|(place, _)| !real.contains(place)) {
-            let at = solid.entry(place).or_default();
-            if !at.iter().any(|h| (h - y).abs() < SAME_FLOOR) {
-                at.push(y);
-            }
+        for (place, y) in fillers.into_iter().filter(|(place, _)| !real.get(place.0, place.1)) {
+            wall(place, y);
         }
         let mut grid = Grid::of(cells);
         grid.solid = solid;
@@ -213,18 +228,8 @@ impl Grid {
         cells.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)));
         let mut grid = Grid::default();
         for (east, north, y) in cells {
-            match grid.places.get_mut(&(east, north)) {
-                Some((start, count)) => {
-                    let last = grid.heights[*start as usize + usize::from(*count) - 1];
-                    if y - last >= SAME_FLOOR && *count < u8::MAX {
-                        grid.heights.push(y);
-                        *count += 1;
-                    }
-                }
-                None => {
-                    grid.places.insert((east, north), (grid.heights.len() as u32, 1));
-                    grid.heights.push(y);
-                }
+            if grid.ground.of(east, north).last().is_none_or(|last| y - last >= SAME_FLOOR) {
+                grid.ground.push(east, north, y);
             }
         }
         grid
@@ -232,20 +237,24 @@ impl Grid {
 
     /// How many walkable cells the grid has.
     pub fn len(&self) -> usize {
-        self.heights.len()
+        self.ground.len()
     }
 
     /// Every place with ground, and its floors' heights.
     pub fn places(&self) -> impl Iterator<Item = ((i32, i32), &[f32])> {
-        self.places.keys().map(move |&(east, north)| ((east, north), self.floors(east, north)))
+        self.ground.iter()
+    }
+
+    /// The number of a floor of the grid: no two have the same, and all lie under [`Grid::len`].
+    #[inline(always)]
+    pub fn number(&self, node: Node) -> usize {
+        self.ground.first(node.0, node.1) as usize + usize::from(node.2)
     }
 
     /// The heights of the floors of a place, lowest first.
+    #[inline(always)]
     pub fn floors(&self, east: i32, north: i32) -> &[f32] {
-        match self.places.get(&(east, north)) {
-            Some(&(start, count)) => &self.heights[start as usize..start as usize + usize::from(count)],
-            None => &[],
-        }
+        self.ground.of(east, north)
     }
 
     /// Where a floor is: the middle of its cell, at its height.
@@ -255,10 +264,28 @@ impl Grid {
     }
 
     /// The floor of a place nearest in height to `y`, when it is within `reach` of it.
+    #[inline(always)]
     pub fn floor_near(&self, east: i32, north: i32, y: f32, reach: f32) -> Option<Node> {
+        self.floor_by(east, north, y, reach).map(|floor| floor.node)
+    }
+
+    /// [`Grid::floor_near`], with the floor's height and number.
+    #[inline(always)]
+    pub fn floor_by(&self, east: i32, north: i32, y: f32, reach: f32) -> Option<Floor> {
         let floors = self.floors(east, north);
-        let (k, h) = floors.iter().enumerate().min_by(|a, b| (a.1 - y).abs().total_cmp(&(b.1 - y).abs()))?;
-        ((h - y).abs() <= reach).then_some((east, north, k as u8))
+        // (Nearly every place has one floor.)
+        let (k, h) = match floors {
+            [] => return None,
+            [h] => (0, *h),
+            _ => floors.iter().copied().enumerate().min_by(|a, b| (a.1 - y).abs().total_cmp(&(b.1 - y).abs()))?,
+        };
+        ((h - y).abs() <= reach).then(|| Floor { node: (east, north, k as u8), height: h, number: self.ground.first(east, north) as usize + k })
+    }
+
+    /// The floor `node`, with its height and number.
+    #[inline(always)]
+    pub fn floor(&self, node: Node) -> Floor {
+        Floor { node, height: self.floors(node.0, node.1).get(usize::from(node.2)).copied().unwrap_or(0.0), number: self.number(node) }
     }
 
     /// The walkable floor nearest a position (height counted), within `reach` metres of it.
@@ -283,29 +310,29 @@ impl Grid {
 
     /// Notes a cell that is no ground (a wall's foot, a lip) at a place and height.
     pub fn block(&mut self, east: i32, north: i32, y: f32) {
-        self.solid.entry((east, north)).or_default().push(y);
+        self.solid.push(east, north, y);
     }
 
     /// Whether a place is a void near a height: neither ground nor a cell that is no ground within `reach` of `y`
     /// (nothing there but a drop).
     pub fn void(&self, east: i32, north: i32, y: f32, reach: f32) -> bool {
-        self.floors(east, north).iter().all(|h| (h - y).abs() > reach) && self.solid.get(&(east, north)).is_none_or(|cells| cells.iter().all(|h| (h - y).abs() > reach))
+        self.floors(east, north).iter().chain(self.solid.of(east, north)).all(|h| (h - y).abs() > reach)
     }
 
     /// Whether a place holds something low that a jump clears, within `reach` of height `y`.
     pub fn hurdled(&self, east: i32, north: i32, y: f32, reach: f32) -> bool {
-        self.hurdles.get(&(east, north)).is_some_and(|cells| cells.iter().any(|h| (h - y).abs() <= reach))
+        self.hurdles.of(east, north).iter().any(|h| (h - y).abs() <= reach)
     }
 
     /// Whether deep water lies at a place below height `y` (or up to [`STEP`] above it): who comes down there drowns.
     pub fn drowns(&self, east: i32, north: i32, y: f32) -> bool {
-        self.water.get(&(east, north)).is_some_and(|surface| *surface <= y + STEP)
+        self.water.get(east, north).is_some_and(|surface| surface <= y + STEP)
     }
 
     /// Notes deep water at a place, its surface at `y`.
     #[cfg(test)]
     pub fn flood(&mut self, east: i32, north: i32, y: f32) {
-        self.water.insert((east, north), y);
+        *self.water.at(east, north) = Some(y);
     }
 
     /// Takes the ground inside the level's deadly spaces out of the grid (it is kept as cells that are no ground:
@@ -313,20 +340,22 @@ impl Grid {
     pub fn doom(&mut self, zones: Vec<Zone>) {
         let bounds: Vec<[f64; 4]> = zones.iter().map(Zone::bounds).collect();
         // (Ground the game's walking shuns matters by a deadly space only: there a walk led round it may kill.)
-        let mut shunned = std::mem::take(&mut self.shunned);
-        shunned.retain(|&(east, north)| {
+        let mut shunned: Field<bool> = Field::default();
+        for ((east, north), _) in std::mem::take(&mut self.shunned).iter().filter(|(_, shuns)| *shuns) {
             let (x, z) = ((f64::from(east) + 0.5) * CELL, (f64::from(north) + 0.5) * CELL);
-            bounds.iter().any(|b| x >= b[0] - PERIL && x <= b[1] + PERIL && z >= b[2] - PERIL && z <= b[3] + PERIL)
-        });
+            if bounds.iter().any(|b| x >= b[0] - PERIL && x <= b[1] + PERIL && z >= b[2] - PERIL && z <= b[3] + PERIL) {
+                *shunned.at(east, north) = true;
+            }
+        }
         if zones.is_empty() {
             return;
         }
-        let mut kept: Vec<(i32, i32, f32)> = Vec::with_capacity(self.heights.len());
+        let mut kept: Vec<(i32, i32, f32)> = Vec::with_capacity(self.len());
         let mut doomed: Vec<(i32, i32, f32)> = Vec::new();
-        for (&(east, north), &(start, count)) in &self.places {
+        for ((east, north), floors) in self.places() {
             let (x, z) = ((f64::from(east) + 0.5) * CELL, (f64::from(north) + 0.5) * CELL);
             let over: Vec<&Zone> = zones.iter().zip(&bounds).filter(|(_, b)| x >= b[0] && x <= b[1] && z >= b[2] && z <= b[3]).map(|(zone, _)| zone).filter(|zone| zone.over(x, z)).collect();
-            for &y in &self.heights[start as usize..start as usize + usize::from(count)] {
+            for &y in floors {
                 if over.iter().any(|zone| f64::from(y) >= zone.low && f64::from(y) <= zone.high) {
                     doomed.push((east, north, y));
                 } else {
@@ -340,7 +369,7 @@ impl Grid {
             self.block(east, north, y);
             for (de, dn) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
                 if self.floor_near(east + de, north + dn, y, STEP).is_some() {
-                    self.edges.insert((east + de, north + dn));
+                    *self.edges.at(east + de, north + dn) = true;
                 }
             }
         }
@@ -348,7 +377,7 @@ impl Grid {
 
     /// Whether a place lies right beside ground a deadly space took out of the grid.
     pub fn edgy(&self, east: i32, north: i32) -> bool {
-        self.edges.contains(&(east, north))
+        self.edges.get(east, north)
     }
 
     /// Whether a spot lies by a deadly space: within a dozen metres of its outline's bounds and of its heights.
@@ -388,7 +417,7 @@ impl Grid {
         for i in 1..=samples {
             let t = i as f64 / samples as f64;
             let (east, north) = place_of(a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t);
-            if (east, north) != (from.0, from.1) && (self.edgy(east, north) || self.shunned.contains(&(east, north))) {
+            if (east, north) != (from.0, from.1) && (self.edgy(east, north) || self.shunned.get(east, north)) {
                 return false;
             }
             match self.floor_near(east, north, height, STEP) {
@@ -404,23 +433,23 @@ impl Grid {
 impl Grid {
     /// Whether the grid has no walkable cell at all.
     fn is_empty(&self) -> bool {
-        self.heights.is_empty()
+        self.len() == 0
     }
 
     /// Notes a cell under something low that a jump clears, at a place and height (it is no ground either).
     pub(crate) fn hurdle(&mut self, east: i32, north: i32, y: f32) {
         self.block(east, north, y);
-        self.hurdles.entry((east, north)).or_default().push(y);
+        self.hurdles.push(east, north, y);
     }
 
     /// Notes ground the game's own walking shuns at a place.
     fn shun(&mut self, east: i32, north: i32) {
-        self.shunned.insert((east, north));
+        *self.shunned.at(east, north) = true;
     }
 
     /// How many places lie right beside ground a deadly space took out of the grid.
     fn edges(&self) -> usize {
-        self.edges.len()
+        self.edges.iter().filter(|(_, edgy)| *edgy).count()
     }
 }
 

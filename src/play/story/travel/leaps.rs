@@ -14,9 +14,9 @@ use serde_json::json;
 
 use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
-use crate::log_warning;
 use crate::logging::Logger;
 use crate::play::Player;
+use crate::{log_info, log_warning};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.travel");
@@ -115,9 +115,62 @@ pub(crate) fn watch(player: &mut Player) -> Result<(), BridgeError> {
     Ok(())
 }
 
+/// How much farther from the end of its walk than it has been a walker gets before it is taken to be led round, in metres.
+const LED_ROUND: f64 = 5.0;
+
+/// How near the end of its walk a walker has come.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Closing {
+    /// the walk's end
+    to: Pos,
+    /// the least distance to it yet
+    least: f64,
+    /// where the walker stood then
+    at: Pos,
+}
+
+/// Where a walker, now at `at`, was nearest the end of its walk, `to`, once it has gone [`LED_ROUND`] farther from it than that.
+/// A walk is ordered along clear ground, straight: one that turns away from its end is led another way by the engine, round
+/// something the map does not know of (a wall that slides, in the cellar of the Open Hand Temple: eight metres from a sack, the
+/// host was led up a ladder out of the cellar, and walked a thousand metres back to it, time after time).
+fn led_round(closing: &mut Option<Closing>, at: Pos, to: Pos) -> Option<Pos> {
+    let away = flat_distance(at, to);
+    match closing {
+        Some(c) if flat_distance(c.to, to) < 0.1 && away >= c.least => (away > c.least + LED_ROUND).then_some(c.at),
+        _ => {
+            *closing = Some(Closing { to, least: away, at });
+            None
+        }
+    }
+}
+
+/// Whether the host, `who`, now at `at`, was led away from the end of its walk, `to` (see [`led_round`]): it is stopped where it
+/// stands, and no way is found across there for a while.
+pub(super) fn turned_away(player: &mut Player, who: &str, at: Pos, to: Pos) -> Result<bool, BridgeError> {
+    let Some(nearest) = led_round(&mut player.travel.closing, at, to) else { return Ok(false) };
+    log_info!(LOG, "{who} was led away from the end of its walk, [{:.0}, {:.0}, {:.0}]: something bars the way there, and the walk is ended", to[0], to[1], to[2]);
+    super::walk_to(player, who, at, "bg3bot_walk")?;
+    let middle = [(nearest[0] + to[0]) / 2.0, (nearest[1] + to[1]) / 2.0, (nearest[2] + to[2]) / 2.0];
+    for spot in [to, middle] {
+        player.travel.chart.keep_off(spot);
+    }
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_walker_that_turns_away_from_its_end_is_led_round() {
+        // (The cellar of the Open Hand Temple: to a sack behind the wall, and off to the ladder.)
+        let (to, mut closing) = ([23.75, -7.6, -1006.75], None);
+        assert_eq!(led_round(&mut closing, [18.2, -7.3, -1003.2], to), None);
+        assert_eq!(led_round(&mut closing, [19.0, -7.3, -1003.6], to), None);
+        assert_eq!(led_round(&mut closing, [15.5, -7.3, -1003.0], to), None, "a step aside");
+        assert_eq!(led_round(&mut closing, [9.0, -7.3, -998.0], to), Some([19.0, -7.3, -1003.6]));
+        assert_eq!(led_round(&mut closing, [9.0, -7.3, -998.0], [2.0, -7.3, -990.0]), None, "another walk");
+    }
 
     #[test]
     fn a_run_is_no_leap_and_a_move_of_seventeen_metres_in_half_a_second_is() {

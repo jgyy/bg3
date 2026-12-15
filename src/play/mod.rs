@@ -86,6 +86,8 @@ const HUD: [&str; 3] = ["HotBar", "PlayerPortraits", "Minimap"];
 /// How long a window the bot opens or comes upon is on show before it acts in it, answers it or closes it: long enough to be seen,
 /// and well under the second the party may stand for no reason (the user's rule, 2026-12-14: a second and a half stood it 4.5 minutes of six hours).
 pub(crate) const SHOW_FOR: Duration = Duration::from_millis(600);
+/// The same of a container's window: one after another is opened after every fight.
+const SHOW_LOOT_FOR: Duration = Duration::from_millis(200);
 /// The windows that are on show first (by their widgets' names).
 const SHOWN: [&str; 8] = ["Book", "RewardPanel", "MessageBox", "GenericMessageBox", "Dialog_box", "ContainerWidget", "PartyPanel", "Trade"];
 /// Those of them that are pop-ups: answered or closed by the menus once they have been on show.
@@ -94,7 +96,7 @@ const POPUPS: [&str; 5] = ["Book", "RewardPanel", "MessageBox", "GenericMessageB
 /// Whether the window `name` has been up long enough to be seen, by when each window was first seen up ([`SHOW_FOR`]); a
 /// window that is not up is none to wait for.
 fn up_long_enough(windows: &std::collections::HashMap<&'static str, Instant>, name: &str) -> bool {
-    windows.get(name).is_none_or(|since| since.elapsed() >= SHOW_FOR)
+    windows.get(name).is_none_or(|since| since.elapsed() >= if name == "ContainerWidget" { SHOW_LOOT_FOR } else { SHOW_FOR })
 }
 
 /// The player.
@@ -216,8 +218,8 @@ pub struct Player {
     among_ourselves: Option<Instant>,
     /// when the party was last looked at for a debuff that lasts for good
     lasting_checked: Option<Instant>,
-    /// when the host was last looked at for standing in the prison pocket
-    jail_checked: Option<Instant>,
+    /// when the party was last looked at for being in a prison, and how many saves in a row were loaded to have it out
+    jail: (Option<Instant>, i64),
     /// who of those who may join the camp is alive, and who is being had back
     kept: story::company::Kept,
     /// how many saves were loaded in a row for such a debuff
@@ -294,7 +296,7 @@ impl Player {
             loaded_into_fight: false,
             among_ourselves: None,
             lasting_checked: None,
-            jail_checked: None,
+            jail: (None, 0),
             kept: story::company::Kept::default(),
             lasting_loads: 0,
             trapped_loads: 0,
@@ -431,9 +433,7 @@ impl Player {
                 return Ok(());
             }
         }
-        self.bad_saves = 0;
-        self.lasting_loads = 0;
-        self.trapped_loads = 0;
+        (self.bad_saves, self.lasting_loads, self.trapped_loads, self.jail.1) = (0, 0, 0, 0);
         self.story.loot.saved();
         self.story.talkers.saved();
         self.saved_at = Some(Instant::now());

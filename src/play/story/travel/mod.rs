@@ -32,10 +32,11 @@ mod cut_off;
 mod felt;
 mod flood;
 mod group;
-pub(in crate::play::story) use group::gather;
-use group::linked;
 pub(in crate::play::story) use group::look_again;
+pub(in crate::play::story) use group::{gather, muster};
+pub(crate) use group::{holds_for_others, make_room, to_follow, Across};
 pub use group::{keep_chained, part};
+use group::{left_behind, linked};
 pub(crate) mod ladder;
 mod leaps;
 pub(crate) use leaps::MOST as LEAP_MOST;
@@ -141,9 +142,13 @@ const LINK_NEAR: f64 = 8.0;
 const RECALL: Duration = Duration::from_secs(3);
 /// The least that lasts for the bot (a faster game has the companion at its hop's end sooner).
 const RECALL_LEAST: Duration = Duration::from_millis(900);
+/// How soon one called while another of the party is in the air is called again.
+const NEXT_JUMP: Duration = Duration::from_millis(250);
 /// How long a companion called back may stand where it is before it is left there (the way back may be long and
 /// lead away from the host at first: what counts is that it walks).
-const NO_NEARER: Duration = Duration::from_secs(20);
+const NO_NEARER: Duration = Duration::from_secs(9);
+/// How long it may stand there before it is seen whether it stands where no walk leads from.
+const PERCHED: Duration = Duration::from_secs(2);
 /// How much nearer the host a companion must come for that to count as coming, in metres.
 const NEARER_BY: f64 = 2.0;
 /// How far from where it was last noted a companion must have walked for that to count as coming, in metres (those in
@@ -230,8 +235,14 @@ const FAR_END: f64 = 15.0;
 /// What the walking remembers.
 #[derive(Debug, Clone, Default)]
 pub struct Travel {
+    /// how near the end of its walk the host has come
+    closing: Option<leaps::Closing>,
     /// when the host last landed a jump (it takes a moment to get going again)
     pub(crate) landed: Option<Instant>,
+    /// the gap the host jumped last, while others of the party have yet to come over it
+    pub(crate) across: Option<Across>,
+    /// what the party musters for, since when, and when those behind were last called
+    mustering: Option<(String, Instant, Instant)>,
     /// the way planned to the target, if any
     plan: Option<Plan>,
     /// where party members fell into a chasm (kept across loads: the chasms stay where they are)
@@ -241,8 +252,8 @@ pub struct Travel {
     /// stretches the engine walked nobody through: it moved the walker across at once (kept across runs; no walk is
     /// ordered across one again)
     pub walls: Vec<crate::map::barrier::Line>,
-    /// the jump spell last cast, on whom, when and how often
-    pub(crate) boosted: Option<(String, Instant, u8)>,
+    /// the jump spell last cast
+    pub(crate) boosted: Option<super::chart::Boost>,
     /// the climb last ordered of each walker (see [`ladder`])
     pub(crate) ladders: std::collections::BTreeMap<String, ladder::Climb>,
     /// who of the party the game has climbing, and since when it was seen so
@@ -433,6 +444,10 @@ pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
     if flat_distance(at, w.to) <= ARRIVED {
         player.travel.walk = None;
         return Ok(Walking::Arrived);
+    }
+    if (w.leap && super::chart::refused(player, who)) || (!w.leap && leaps::turned_away(player, who, at, w.to)?) {
+        player.travel.walk = None;
+        return Ok(Walking::Stalled);
     }
     if step > 0.3 {
         w.last = at;
@@ -742,7 +757,15 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
     let queueing = !ladder::climbers(player)?.is_empty();
     for member in super::party(player)? {
         // (Nor is one down called or gone back for: it is helped up where a walk gets to it.)
-        if same(&member, host) || player.bridge.is("IsInCombat", &member)? || player.bridge.hitpoints(&member)? == Some(0) {
+        if same(&member, host) || player.bridge.hitpoints(&member)? == Some(0) {
+            continue;
+        }
+        if player.bridge.is("IsInCombat", &member)? {
+            // (A fight is no time spent not coming: two who had stood cut off through one were given up on the moment it ended,
+            // and never called, with the host unable to get back up to them.)
+            if !left_behind(player, &member) {
+                player.travel.recalls.remove(&member);
+            }
             continue;
         }
         let d = player.bridge.distance(&member, host)?.unwrap_or(0.0);
@@ -761,7 +784,8 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
         let Some(stands) = player.bridge.position(&member)? else { continue };
         // (One beyond a trap the party has spotted follows no farther by itself: it is led right across, not left to the
         // following once it is near, which walked it back from the trap's edge each time.)
-        let held_back = d > ACROSS_NEAR && player.story.loot.traps.between(stands, at);
+        // (Nor one on the far side of the gap the host has just jumped, however near.)
+        let held_back = d > ACROSS_NEAR && player.story.loot.traps.between(stands, at) || group::beyond(player, stands);
         if d <= TRAILING && (together || d <= LINK_NEAR) && !held_back {
             player.travel.recalls.remove(&member);
             continue;
@@ -775,7 +799,7 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
         if together && queueing && recall.left.is_none() {
             recall.since = now;
         }
-        if together && recall.since.elapsed() < FOLLOW_FOR && recall.left.is_none() {
+        if together && recall.since.elapsed() < FOLLOW_FOR && recall.left.is_none() && !held_back {
             called = true;
             continue;
         }
@@ -805,8 +829,15 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
             continue;
         }
         recall.called = now;
+        // (One whose turn to jump has not come, another being in the air, is called again as soon as it has.)
+        if super::chart::in_the_air(player) {
+            if let Some(recall) = player.travel.recalls.get_mut(&member) {
+                recall.called = now.checked_sub(RECALL.div_f64(player.speed.max(1.0)).max(RECALL_LEAST).saturating_sub(NEXT_JUMP)).unwrap_or(now);
+            }
+        }
         log_info!(LOG, "calling {member} back to the party ({d:.0} m off)");
-        if super::chart::lead(player, &member, at)?.is_none() {
+        let perched = player.travel.recalls.get(&member).is_some_and(|r| r.walked.1.elapsed() > PERCHED);
+        if !(perched && super::chart::off_a_perch(player, &member, at)?) && super::chart::lead(player, &member, at)?.is_none() {
             step_towards(player, &member, at)?;
         }
     }
@@ -819,6 +850,9 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
 
 /// Whether a member of the party out of a fight trails behind the walking host (asked every so often).
 pub fn trailing(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
+    if group::yet_to_cross(player, host)? {
+        return Ok(true);
+    }
     if let Some((_, behind)) = player.travel.trail.filter(|(at, _)| at.elapsed() < TRAIL_LOOK) {
         return Ok(behind);
     }

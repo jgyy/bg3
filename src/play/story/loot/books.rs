@@ -18,7 +18,7 @@ const BETWEEN: Duration = Duration::from_secs(5);
 /// How long after all carried was read the packs are looked through again.
 const LOOK_AGAIN: Duration = Duration::from_secs(60);
 /// What the names of things to be read hold.
-const READABLE: [&str; 8] = ["BOOK_", "Book", "Letter", "Note", "Journal", "Diary", "Pamphlet", "Shanty"];
+const READABLE: [&str; 11] = ["BOOK_", "Book", "Letter", "Note", "Journal", "Diary", "Pamphlet", "Shanty", "TargetList", "AlexanderList", "FrancList"];
 /// What the names of things that look it and are not to be used hold (a scroll used is a spell cast).
 const NOT_READABLE: [&str; 7] = ["SCROLL", "Scroll", "SCR_", "DangerousBook", "Tharchiate", "CursedTome", "Posthouse_MissingLetter"];
 
@@ -63,7 +63,7 @@ mod tests {
 
     #[test]
     fn books_and_letters_are_read_scrolls_never() {
-        for item in ["BOOK_GEN_World_GatekeeperPamphlet", "S_FOR_Courier_Letter1_e599", "UNI_FOR_Bottomless_HermitBook3", "S_HAG_NoteAboutSnacks"] {
+        for item in ["BOOK_GEN_World_GatekeeperPamphlet", "S_FOR_Courier_Letter1_e599", "UNI_FOR_Bottomless_HermitBook3", "S_HAG_NoteAboutSnacks", "S_LOW_SerialKiller_AlexanderList_8a5c66a4"] {
             assert!(readable(item), "{item}");
         }
         for item in ["LOOT_SCROLL_Revivify_2f1", "UNI_GOB_Scroll_GoblinDrawingBook", "OBJ_Potion_Healing", "S_GOB_Key"] {

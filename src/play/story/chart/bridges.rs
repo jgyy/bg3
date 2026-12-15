@@ -89,8 +89,6 @@ const APART: f64 = 2.5;
 const SAMPLE: f64 = 0.5;
 /// How far from the sample the spot the game names may be, in metres (a bridge's deck is where the line runs).
 const ACCEPT: f64 = 0.45;
-/// How many questions are asked of the game in one go.
-const ASKS: usize = 1000;
 
 /// Which gap of a pair of pieces: their roots and the 16 m square of the rim it lies in.
 type Spot = (usize, usize, i32, i32);
@@ -217,10 +215,7 @@ pub(super) fn walkable(player: &Player, who: &str, links: &[Link]) -> Result<Vec
 /// about, to within [`ACCEPT`]).
 fn stood_on(player: &Player, who: &str, spots: &[Vec<Pos>]) -> Result<Vec<bool>, BridgeError> {
     let asks: Vec<Value> = spots.iter().flatten().map(|p| json!({ "query": "FindValidPosition", "args": [p[0], p[1], p[2], 0.5, who, 0, null, null, null] })).collect();
-    let mut answers: Vec<Value> = Vec::new();
-    for chunk in asks.chunks(ASKS) {
-        answers.extend(player.bridge.batch(chunk)?);
-    }
+    let answers = player.bridge.batch(&asks)?;
     let mut next = 0;
     Ok(spots
         .iter()

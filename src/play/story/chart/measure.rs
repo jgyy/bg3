@@ -1,19 +1,19 @@
 //! How far the map's way leads: whether it gets to a target, and how long a walk it is.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::{kept_off, leap, ready, usable, way_to, Chart, DARK_SHORT};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
-use crate::map::grid::{Cells, Node};
-use crate::map::route::{Avoid, Leg, Route};
+use crate::map::grid::Grid;
+use crate::map::route::{Avoid, Costs, Leg, Route};
 use crate::map::LevelMap;
 use crate::play::story::walkthrough::Goal;
 use crate::play::Player;
 
 /// How far short of its target a way on the map may end and still be walked (beyond it the map leads nowhere near).
-use crate::logging::Logger;
+use crate::{log_info, logging::Logger};
 
 /// The logger of the chart's measures.
 static LOG: Logger = Logger::new("bg3bot.chart");
@@ -34,6 +34,50 @@ const TURNED_BERTH: i32 = 5;
 pub(super) fn around(at: Pos) -> impl Iterator<Item = Pos> {
     (-TURNED_BERTH..=TURNED_BERTH).flat_map(move |east| {
         (-TURNED_BERTH..=TURNED_BERTH).filter(move |north| east * east + north * north <= TURNED_BERTH * TURNED_BERTH).map(move |north| [at[0] + f64::from(east), at[1], at[2] + f64::from(north)])
+    })
+}
+
+/// The ground guards watch who jail or fight whoever steps on it, until the story lets the party through: the level, the box
+/// (east and west, north and south, low and high, in metres: the triggers of the story's checkpoint), and the global flag that
+/// lifts it.
+const WATCHED: [(&str, [f64; 6], &str); 2] = [
+    // (The South Span checkpoint.)
+    ("BGO_Main_A", [-22.0, 27.0, 27.0, 62.0, 41.0, 66.0], crate::play::story::walkthrough::SOUTH_PASSED),
+    // (The yard behind the circus's gate.)
+    ("BGO_Main_A", [-32.0, -25.0, -81.0, -71.0, 46.0, 51.0], crate::play::story::walkthrough::CIRCUS_ENTERED),
+];
+/// How often the flags that lift it are asked for.
+const WATCHED_EVERY: Duration = Duration::from_secs(2);
+/// How far apart the spots that keep the ways off it lie, in metres (each keeps a metre and a half about it clear).
+const WATCHED_STEP: f64 = 2.0;
+
+/// Learns which of the grounds in [`WATCHED`] are watched still in `level`.
+pub(super) fn learn_watched(player: &mut Player, level: &str) -> Result<(), BridgeError> {
+    if player.travel.chart.watched.0.is_some_and(|t| t.elapsed() < WATCHED_EVERY) {
+        return Ok(());
+    }
+    let mut watched = Vec::new();
+    for (of, ground, until) in &WATCHED {
+        if *of == level && !player.bridge.flag(until, crate::play::story::NULL_GUID)? {
+            watched.push(*ground);
+        }
+    }
+    if player.travel.chart.watched.1 != watched {
+        log_info!(LOG, "{level}: {} grounds are watched by guards who would jail the party: every way keeps off them", watched.len());
+        player.travel.chart.way = None;
+    }
+    player.travel.chart.watched = (Some(Instant::now()), watched);
+    Ok(())
+}
+
+/// The spots that keep a way off the grounds guards watch, on every floor of theirs.
+pub(super) fn watched_spots<'a>(grounds: &'a [[f64; 6]], grid: &'a Grid) -> impl Iterator<Item = Pos> + 'a {
+    let steps = |from: f64, to: f64| (0..((to - from) / WATCHED_STEP).ceil() as i32).map(move |k| from + WATCHED_STEP * (f64::from(k) + 0.5));
+    grounds.iter().flat_map(move |&[west, east, south, north, low, high]| {
+        steps(west, east).flat_map(move |x| steps(south, north).map(move |z| (x, z))).flat_map(move |(x, z)| {
+            let (e, n) = crate::map::grid::place_of(x, z);
+            grid.floors(e, n).iter().map(move |&h| [x, f64::from(h), z]).filter(move |p| p[1] >= low && p[1] <= high)
+        })
     })
 }
 
@@ -157,13 +201,13 @@ pub struct Walks {
     /// the level's map
     map: Arc<LevelMap>,
     /// each cell reached, and how long the walk to it is
-    costs: Arc<Cells<Node, f32>>,
+    costs: Arc<Costs>,
 }
 
 impl Walks {
     /// How far the walk to each of `spots` is, where one gets there.
     pub fn to(&self, spots: &[Pos]) -> Vec<Option<f64>> {
-        spots.iter().map(|s| self.map.grid.nearest(*s, THERE).and_then(|n| self.costs.get(&n)).map(|c| f64::from(*c))).collect()
+        spots.iter().map(|s| self.map.grid.nearest(*s, THERE).and_then(|n| self.costs.get(&self.map.grid, n)).map(f64::from)).collect()
     }
 }
 
@@ -181,7 +225,7 @@ pub fn walks_from_each(player: &mut Player, who: &str, froms: &[Pos]) -> Result<
     let links = usable(player)?;
     let no_jump = player.travel.chart.no_jumps();
     let (shut, bars) = (kept_off(player, &map.grid), super::shut_bars(player, &map.grid));
-    let found: Vec<Option<Cells<Node, f32>>> = std::thread::scope(|scope| {
+    let found: Vec<Option<Costs>> = std::thread::scope(|scope| {
         let (grid, links, no_jump, shut, bars) = (&map.grid, &links, &no_jump, &shut, &bars);
         let searches: Vec<_> = froms.iter().map(|&from| scope.spawn(move || crate::map::route::costs(grid, from, links, Avoid { shut, no_jump, danger: &[], drop_leap, bars }, jumps))).collect();
         searches.into_iter().map(|search| search.join().ok().flatten()).collect()
@@ -205,7 +249,7 @@ const POCKET: usize = 2000;
 /// that failed left it on, the jumps off it banned a while). Nothing found out of reach from there is out of reach.
 pub fn cramped(player: &mut Player, who: &str, from: Pos) -> Result<bool, BridgeError> {
     let Some(walks) = walks_from(player, who, from)? else { return Ok(false) };
-    if walks.costs.len() < POCKET {
+    if walks.costs.reached() < POCKET {
         return Ok(true);
     }
     // (Ground of any size with no round trip to a waypoint the party has found is a pocket as well: a collapsed

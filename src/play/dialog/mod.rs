@@ -1,0 +1,454 @@
+//! Dialogs: lines play by themselves; when answers are offered, the bot picks one.
+//!
+//! The answers are buttons in the `Dialogue` widget. While the walkthrough wants something from a conversation (its
+//! objective prefers some answers), the bot prefers, in order: the wished answer, then the first answer offered (the
+//! game lists the plain way forward first), and it never picks an answer marked as ending the conversation early while
+//! another is offered. A conversation the walkthrough wants nothing from is left when a way out is offered.
+
+mod answers;
+
+use std::time::{Duration, Instant};
+
+use serde_json::json;
+
+use super::{Player, Step};
+use crate::bridge::osi::flat_distance;
+use crate::bridge::ui::{Node, Screen};
+use crate::bridge::BridgeError;
+use crate::logging::Logger;
+use crate::{log_debug, log_info};
+pub use answers::{choose, PARTING};
+use answers::{dead_end, idle_chat, not_again, priced, way_out, ARREST_TALK, BACK_OFF, BLOOD, CAMP_INVITES, KINDNESS, NEWS, PRESS_ON, PROMISES, SCENES, SPLITS, SURRENDERS};
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.dialog");
+
+/// One answer offered.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Answer {
+    /// the button to press
+    pub id: i64,
+    /// what it says
+    pub text: String,
+}
+
+/// The answers the `Dialogue` widget offers now, in order (each an `AnswerRoot` holding a button).
+pub fn answers(screen: &Screen) -> Vec<Answer> {
+    let Some(w) = screen.widget("Dialogue") else { return Vec::new() };
+    w.all_named("AnswerRoot")
+        .into_iter()
+        .flat_map(|root| root.walk())
+        .filter(|n| n.is_button())
+        .filter_map(|n: &Node| {
+            let text = n.texts().join(" ");
+            (!text.trim().is_empty()).then(|| Answer { id: n.id, text: text.trim().to_string() })
+        })
+        .collect()
+}
+
+/// How long the answers given to a set of answers offered are remembered.
+const SAME_MENU: Duration = Duration::from_secs(60);
+/// How long the answers are given to leave the screen after one is picked before the click is taken to have gone unheard.
+const TAKES: Duration = Duration::from_secs(3);
+/// How long the answers may be out of the bot's sight and still be the same showing of them.
+const AWAY: Duration = Duration::from_secs(5);
+/// How many times an unheard click is given again before another answer is tried.
+const CLICKS_AGAIN: u32 = 2;
+
+/// The answers offered last, which of them were picked each time they came up, and whether they have left the screen
+/// since.
+#[derive(Debug, Clone)]
+pub struct Menu {
+    /// what the answers said
+    texts: Vec<String>,
+    /// those picked, one for each time they came up
+    picked: Vec<usize>,
+    /// when an answer was last clicked
+    at: Instant,
+    /// when the answers were last seen on show
+    seen: Instant,
+    /// whether they have left the screen since that click
+    gone: bool,
+    /// how many times the last click went unheard
+    unheard: u32,
+}
+
+impl Menu {
+    /// Notes that the answers are off the screen: shown again, they have come back.
+    fn left(&mut self) {
+        self.gone = true;
+    }
+}
+
+/// What is to be done about the answers on show, given those remembered.
+#[derive(Debug, PartialEq)]
+enum Showing {
+    /// an answer was just picked and the answers are still leaving the screen (the list is drawn anew meanwhile, its
+    /// buttons with it: taken for the same answers come back, every other one of them was clicked in turn)
+    Leaving,
+    /// the click went unheard: given again
+    Unheard(usize),
+    /// to be answered, with the picks made the times they came up before
+    Fresh(Vec<usize>),
+}
+
+/// What is to be done about the answers `texts` on show at `now`, `menu` being those answered last.
+fn showing(menu: Option<&Menu>, texts: &[String], now: Instant) -> Showing {
+    let Some(m) = menu.filter(|m| m.texts == texts && now.duration_since(m.at) < SAME_MENU) else { return Showing::Fresh(Vec::new()) };
+    if m.gone || now.duration_since(m.seen) >= AWAY {
+        return Showing::Fresh(m.picked.clone());
+    }
+    if now.duration_since(m.at) < TAKES {
+        return Showing::Leaving;
+    }
+    match m.picked.last() {
+        Some(&i) if m.unheard < CLICKS_AGAIN => Showing::Unheard(i),
+        _ => Showing::Fresh(m.picked.clone()),
+    }
+}
+
+/// A skill check's dice (the `ActiveRoll` widget): the die is clicked to roll it, then the result's Continue pressed.
+/// None when no roll is shown.
+pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, BridgeError> {
+    let Some(w) = screen.widget("ActiveRoll") else { return Ok(None) };
+    if let Some(menu) = player.story.menu.as_mut() {
+        menu.left();
+    }
+    if let Some(b) = w.walk().into_iter().find(|n| n.is_button() && n.texts().contains(&"Continue")) {
+        let id = b.id;
+        log_info!(LOG, "the roll is done: continuing");
+        player.story.rolls = 0;
+        player.story.rolling = None;
+        player.bridge.ui_act(&json!({ "click": { "id": id } }))?;
+        return Ok(Some(Step::Acted("continued after a roll".into())));
+    }
+    let die = w.named("d20").or_else(|| w.named("DiceImg")).and_then(|d| d.centre());
+    let Some([x, y]) = die else { return Ok(Some(Step::Waited("the dice are not shown yet".into()))) };
+    if player.story.last_skip.is_some_and(|t| t.elapsed() < Duration::from_millis(1800)) {
+        return Ok(Some(Step::Waited("the dice are rolling".into())));
+    }
+    player.story.last_skip = Some(Instant::now());
+    let check = w.texts().into_iter().take(3).collect::<Vec<_>>().join(" / ");
+    if let Some(step) = bonus(player, w, &check)? {
+        return Ok(Some(step));
+    }
+    // Dice that do not roll for the clicking are another's to roll: the game shows a check to whoever of the party
+    // is selected, and only the one who speaks rolls it. The host is selected again (it is the one the bot talks
+    // with), as a player clicks its portrait.
+    player.story.rolls = if player.story.rolling.as_deref() == Some(check.as_str()) { player.story.rolls + 1 } else { 1 };
+    player.story.rolling = Some(check.clone());
+    if player.story.rolls > ROLL_TRIES {
+        if let Some(host) = player.story.host().map(str::to_string) {
+            if !player.bridge.controlled(&host)? {
+                log_info!(LOG, "the dice do not roll: taking the host back under control for its check");
+                player.bridge.control(&host)?;
+                player.story.rolls = 0;
+                return Ok(Some(Step::Acted("selected the host for its check".into())));
+            }
+        }
+    }
+    // (Nor do they roll for a click that lands elsewhere: with the game drawn smaller than the screen it fills, a
+    // lower step of the graphics ladder, the game reads the mouse in the screen's measure, not its own. The
+    // click is tried in each measure the ladder has, and the one that rolled is kept.)
+    if player.story.rolls > SCALE_AFTER {
+        player.story.click_scale = (player.story.click_scale + 1) % CLICK_SCALES.len();
+        player.story.rolls = 1;
+    }
+    let scale = CLICK_SCALES[player.story.click_scale % CLICK_SCALES.len()];
+    log_info!(LOG, "rolling the dice: {check}");
+    let offered: Vec<String> = w.walk().into_iter().filter(|n| n.is_button()).map(|n| format!("{}{:?}", n.name, n.texts())).collect();
+    log_debug!(LOG, "the roll's screen: {:?}; its buttons: {offered:?}", w.texts());
+    let (x, y) = ((x * scale).round() as i64, (y * scale).round() as i64);
+    // (The pointer rests on the die before the click: clicked at once, as it came, the die did not roll, five and six
+    // times over, with the party standing before the dice.)
+    // (And clicked once more a moment after: a click on dice that roll ends their show at once, as a player's does. The user,
+    // 2026-12-14: "roll dice, disarm trap pick locks dont pause in between".)
+    player.bridge.input(&json!([{ "move": [x - 8, y - 8] }, { "wait": HOVER }, { "move": [x, y] }, { "wait": HOVER }, { "click": [x, y] }, { "wait": SHOW_SKIP }, { "click": [x, y] }]))?;
+    Ok(Some(Step::Acted("rolled the dice".into())))
+}
+
+/// A bonus offered on a roll that costs the party nothing: the cleric's guidance.
+const FREE_BONUS: &str = "Guidance";
+/// The most steps that go into adding a bonus to one roll (the list opened, the bonus clicked, the list closed).
+const BONUS_STEPS: u8 = 4;
+
+/// Adds [`FREE_BONUS`] to the roll where the screen offers it, as a player does before rolling: the "Add Bonus" list is
+/// opened, the bonus clicked by the mouse (its list's own selection adds nothing) and the list closed. The step, or
+/// None once there is nothing more to add.
+fn bonus(player: &mut Player, w: &Node, check: &str) -> Result<Option<Step>, BridgeError> {
+    let steps = match &player.story.boost {
+        Some((of, steps)) if of == check => *steps,
+        _ => 0,
+    };
+    let has = |node: &Node| node.walk().iter().any(|n| n.text.as_deref() == Some(FREE_BONUS));
+    let added = w.named("selectedboostmodlist").is_some_and(has);
+    let close = w.walk().into_iter().find(|n| n.name == "CloseBoostListButton");
+    let (step, click) = if let Some(close) = close {
+        let offered = w.all_named("boostmodlist").into_iter().find(|l| has(l)).and_then(|l| l.centre());
+        match offered.filter(|_| !added && steps < BONUS_STEPS - 1) {
+            Some(at) => ("added a bonus to the roll", Err(at)),
+            None => ("closed the bonus list", Ok(close.id)),
+        }
+    } else if !added && steps == 0 {
+        match w.walk().into_iter().find(|n| n.name == "AddBonusButton" && n.is_button() && n.enabled != Some(false)) {
+            Some(add) => ("opened the roll's bonuses", Ok(add.id)),
+            None => return Ok(None),
+        }
+    } else {
+        return Ok(None);
+    };
+    player.story.boost = Some((check.to_string(), steps.saturating_add(1).min(BONUS_STEPS)));
+    match click {
+        Ok(id) => {
+            player.bridge.ui_act(&json!({ "click": { "id": id } }))?;
+        }
+        Err([x, y]) => {
+            let scale = CLICK_SCALES[player.story.click_scale % CLICK_SCALES.len()];
+            let (x, y) = ((x * scale).round() as i64, (y * scale).round() as i64);
+            log_info!(LOG, "{check}: {FREE_BONUS} is added to the roll");
+            player.bridge.input(&json!([{ "move": [x - 8, y - 8] }, { "wait": HOVER }, { "move": [x, y] }, { "wait": HOVER }, { "click": [x, y] }]))?;
+        }
+    }
+    Ok(Some(Step::Acted(step.into())))
+}
+
+/// How soon after a conversation was left, left again, it counts as turning the party back.
+const TURNED_WITHIN: Duration = Duration::from_secs(180);
+/// How many times in a row a conversation is left before the spot is kept clear of.
+const TURNS: u32 = 2;
+
+/// Notes that a conversation was left: the same one left again and again (a guard who lets nobody by, stopping the
+/// party each time it comes) turns every walk back from that spot for a while.
+fn turned_away(player: &mut Player) -> Result<(), BridgeError> {
+    // (The newest conversation that is no banter: those the events tell of may linger.)
+    let Some(talk) = player.state.dialogs.values().rev().find(|d| !idle_chat(d)).cloned() else { return Ok(()) };
+    log_debug!(LOG, "left {talk}");
+    let times = match &player.story.left {
+        Some((last, times, at)) if *last == talk && at.elapsed() < TURNED_WITHIN => times + 1,
+        _ => 1,
+    };
+    player.story.left = Some((talk.clone(), times, Instant::now()));
+    if times < TURNS {
+        return Ok(());
+    }
+    // (Every spot it is stopped from is kept clear of: the guard's watch is wider than one of them.)
+    let Some(host) = player.story.host().map(str::to_string) else { return Ok(()) };
+    if let Some(at) = player.bridge.position(&host)?.filter(|at| !player.story.turned.iter().any(|(t, _)| flat_distance(*t, *at) < 2.0)) {
+        log_info!(LOG, "{talk} turns the party back again and again: that spot is kept clear of for a while");
+        player.story.turned.push((at, Instant::now()));
+    }
+    // (Stopped yet again: the party is hemmed in, and goes off by a waypoint.)
+    if times >= 2 * TURNS && super::story::waypoint::start(player, &format!("{talk} turns the party back")) {
+        player.story.left = None;
+    }
+    Ok(())
+}
+
+/// What the game's own measure of the screen is multiplied by to give the screen's, on each step of the graphics
+/// ladder (`host::settings`: 2560 wide drawn 2560, 1920, 1680 or 1280 wide).
+const CLICK_SCALES: [f64; 4] = [1.0, 2560.0 / 1920.0, 2560.0 / 1680.0, 2.0];
+/// How many frames the pointer rests on the die before it is clicked.
+const HOVER: u32 = 12;
+/// How many frames after the click that rolls the dice the click that ends their show comes.
+const SHOW_SKIP: u32 = 18;
+/// How often the dice are clicked in vain before the click is tried in another measure of the screen.
+const SCALE_AFTER: u32 = 4;
+/// How often the dice are clicked before the bot looks at who is selected.
+const ROLL_TRIES: u32 = 2;
+/// How long a conversation may show one line and no answers before it is taken to be stuck (one stood on an empty line
+/// for minutes, deaf to every key: a save was the way out).
+const STUCK_LINE: Duration = Duration::from_secs(45);
+/// How long a line may be out of sight and still be the same showing of it: the same words seen again after longer are
+/// another talk's (the squirrel's one line, talk after talk, passed for a frozen conversation and had a save loaded
+/// every other minute).
+const SAME_SHOWING: Duration = Duration::from_secs(3);
+
+/// A line a conversation shows without answers.
+#[derive(Debug, Clone)]
+pub struct Line {
+    /// its words
+    words: String,
+    /// since when it has been shown
+    since: Instant,
+    /// when it was last seen
+    seen: Instant,
+}
+
+/// How long `words` have been on show, `known` being the line seen last and `now` the time: what is to be remembered,
+/// and for how long.
+fn shown(known: Option<Line>, words: String, now: Instant) -> (Line, Duration) {
+    let since = known.filter(|k| k.words == words && now.duration_since(k.seen) <= SAME_SHOWING).map_or(now, |k| k.since);
+    (Line { words, since, seen: now }, now.duration_since(since))
+}
+
+/// How often a playing line is skipped (Space).
+const SKIP_EVERY: Duration = Duration::from_millis(600);
+
+/// Answers the dialog on screen, or skips the line playing (Space).
+pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
+    let offered = answers(screen);
+    if offered.is_empty() {
+        if let Some(menu) = player.story.menu.as_mut() {
+            menu.left();
+        }
+        let line = screen.widget("Dialogue").and_then(|w| w.named("TextBodyContainer")).and_then(|n| n.first_text()).unwrap_or_default().to_string();
+        let (kept, lasted) = shown(player.story.line.take(), line, Instant::now());
+        if lasted >= STUCK_LINE && !player.reload {
+            log_info!(LOG, "the conversation has shown the same line for {} s and takes no key: loading the last save", lasted.as_secs());
+            // (What stood on the screen is told: an answer the bot does not know the look of reads as none.)
+            if let Some(w) = screen.widget("Dialogue") {
+                let buttons: Vec<String> = w.walk().into_iter().filter(|n| n.is_button()).map(|n| format!("{}{:?}", n.name, n.texts())).collect();
+                log_info!(LOG, "the frozen conversation showed {:?}; its buttons: {buttons:?}", w.texts());
+            }
+            player.story.talkers.never_again();
+            player.story.give_up_the_talk();
+            player.reload = true;
+            return Ok(Step::Acted("a stuck conversation is taken back".into()));
+        }
+        player.story.line = Some(kept);
+        let skippable = screen.widget("Dialogue").is_some_and(|w| w.named("SkipDialoguePrompt").is_some());
+        if skippable && player.story.last_skip.is_none_or(|t| t.elapsed() >= SKIP_EVERY) {
+            player.story.last_skip = Some(Instant::now());
+            player.bridge.input(&json!([{ "key": "space" }]))?;
+            return Ok(Step::Acted("skipped a dialog line".into()));
+        }
+        return Ok(Step::Waited("a dialog line is playing".into()));
+    }
+    player.story.line = None;
+    if offered.iter().all(|a| SPLITS.iter().any(|w| a.text.to_lowercase().contains(w))) {
+        // Every answer left sets the party's own against each other (a roll failed): none is given. The last save
+        // is loaded and the moment played again, as a player takes it back.
+        if !player.reload {
+            log_info!(LOG, "every answer offered turns the party on itself ({:?}): none is given, a save is loaded", offered.iter().map(|a| a.text.as_str()).collect::<Vec<_>>());
+            player.reload = true;
+        }
+        return Ok(Step::Acted("a quarrel among the party is taken back".into()));
+    }
+    let chatting = player.state.dialogs.values().any(|d| idle_chat(d));
+    super::story::recall(player)?;
+    let (mut prefer, mut avoid) = player.story.dialog_wishes(&player.state);
+    for (_, wished, never) in SCENES.iter().filter(|(mark, _, _)| player.state.dialogs.values().any(|d| d.contains(mark))) {
+        prefer.splice(0..0, wished.iter().copied());
+        avoid.extend_from_slice(never);
+    }
+    if player.state.dialogs.values().any(|d| d.contains(ARREST_TALK)) {
+        prefer.splice(0..0, BACK_OFF.iter().copied());
+        avoid.extend_from_slice(PRESS_ON);
+    }
+    prefer.extend(KINDNESS);
+    prefer.extend(BLOOD);
+    prefer.extend(PROMISES);
+    prefer.extend(CAMP_INVITES);
+    prefer.extend(NEWS);
+    let texts: Vec<String> = offered.iter().map(|a| a.text.clone()).collect();
+    let now = Instant::now();
+    let picked = match showing(player.story.menu.as_ref(), &texts, now) {
+        Showing::Leaving => {
+            if let Some(menu) = player.story.menu.as_mut() {
+                menu.seen = now;
+            }
+            return Ok(Step::Waited("the answer is being taken".into()));
+        }
+        Showing::Unheard(i) => {
+            if let (Some(menu), Some(answer)) = (player.story.menu.as_mut(), offered.get(i)) {
+                menu.at = now;
+                menu.seen = now;
+                menu.unheard += 1;
+                log_info!(LOG, "the answer {:?} was not taken: clicked again", answer.text);
+                player.bridge.ui_act(&json!({ "click": { "id": answer.id } }))?;
+                return Ok(Step::Acted(format!("answered {:?} again", answer.text)));
+            }
+            Vec::new()
+        }
+        Showing::Fresh(picked) => picked,
+    };
+    if let Some(step) = talk_gone_wrong(player, &offered, &prefer)? {
+        return Ok(step);
+    }
+    // A conversation the walkthrough wants nothing from (an idle chat, a stranger's door on the way) is left when it
+    // can be: the first answer may open a door on a fight the party is not ready for.
+    // An answer the walkthrough wishes for comes first, even in an idle chat (a companion left in camp asked along).
+    let wished = choose(&offered, &prefer, &avoid).filter(|&i| prefer.iter().any(|p| offered[i].text.to_lowercase().contains(&p.to_lowercase())));
+    // (Held up by guards a second time, the bribe is paid.)
+    let bribe = dead_end(&offered, &prefer).then(|| offered.iter().position(|a| priced(&a.text))).flatten();
+    let pick = wished.or(bribe).or_else(|| if chatting || !player.story.in_talks() { way_out(&offered) } else { None });
+    let Some(mut i) = pick.or_else(|| choose(&offered, &prefer, &avoid)) else { return Ok(Step::Waited("no answer to pick".into())) };
+    let mut picked = picked;
+    if let Some(other) = not_again(&offered, &picked, i, wished == Some(i)) {
+        i = other;
+    }
+    picked.push(i);
+    player.story.menu = Some(Menu { texts, picked, at: now, seen: now, gone: false, unheard: 0 });
+    let pick = &offered[i];
+    log_info!(LOG, "answering: {:?} (of {:?})", pick.text, offered.iter().map(|a| a.text.as_str()).collect::<Vec<_>>());
+    if let Some(talk) = player.state.dialogs.iter().rev().find(|(_, d)| !idle_chat(d)).map(|(id, _)| *id) {
+        super::story::explore::limits::heed(player, talk)?;
+    }
+    if way_out(&offered) == Some(i) {
+        turned_away(player)?;
+    }
+    player.bridge.ui_act(&json!({ "click": { "id": pick.id } }))?;
+    log_debug!(LOG, "clicked answer {}", pick.id);
+    Ok(Step::Acted(format!("answered {:?}", pick.text)))
+}
+
+/// A talk gone wrong beyond mending (see [`dead_end`]) is taken back the first time, as a player loads the save before
+/// it: the one met is not asked to talk again and the spot is kept clear of. The step, or None when the talk goes on.
+fn talk_gone_wrong(player: &mut Player, offered: &[Answer], prefer: &[&str]) -> Result<Option<Step>, BridgeError> {
+    if !dead_end(offered, prefer) || player.reload {
+        return Ok(None);
+    }
+    let talk = player.state.dialogs.values().rev().find(|d| !idle_chat(d)).cloned().unwrap_or_default();
+    // (Where jail is all that is left, it is taken back every time: there is no answer to give.)
+    let only_jail = offered.iter().all(|a| SURRENDERS.iter().any(|w| a.text.to_lowercase().contains(w)));
+    if !player.story.dead_ends.insert(talk.clone()) && !only_jail {
+        return Ok(None);
+    }
+    log_info!(LOG, "{talk}: nothing left but {:?}: taken back, the last save is loaded", offered.iter().map(|a| a.text.as_str()).collect::<Vec<_>>());
+    player.story.talkers.never_again();
+    if let Some(talk) = player.state.dialogs.iter().rev().find(|(_, d)| !idle_chat(d)).map(|(id, _)| *id) {
+        super::story::explore::limits::heed(player, talk)?;
+    }
+    if let Some(host) = player.story.host().map(str::to_string) {
+        if let Some(at) = player.bridge.position(&host)? {
+            player.story.turned.push((at, Instant::now()));
+        }
+    }
+    player.reload = true;
+    Ok(Some(Step::Acted("a talk gone wrong is taken back".into())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_same_words_in_another_talk_are_not_one_frozen_line() {
+        let start = Instant::now();
+        let at = |secs: u64| start + Duration::from_secs(secs);
+        let (line, lasted) = shown(None, "Chitter".into(), at(0));
+        assert_eq!(lasted, Duration::ZERO);
+        let (line, lasted) = shown(Some(line), "Chitter".into(), at(2));
+        assert_eq!(lasted, Duration::from_secs(2), "still on show");
+        let (line, lasted) = shown(Some(line), "Chitter".into(), at(12));
+        assert_eq!(lasted, Duration::ZERO, "gone for ten seconds: another talk");
+        assert_eq!(shown(Some(line), "Squeak".into(), at(13)).1, Duration::ZERO);
+    }
+
+    #[test]
+    fn answers_still_on_their_way_off_the_screen_are_not_answered_again() {
+        let texts: Vec<String> = vec!["1. A".into(), "2. B".into()];
+        let start = Instant::now();
+        let at = |secs: u64| start + Duration::from_secs(secs);
+        let mut menu = Menu { texts: texts.clone(), picked: vec![1], at: at(0), seen: at(0), gone: false, unheard: 0 };
+        assert_eq!(showing(Some(&menu), &texts, at(1)), Showing::Leaving, "the click is being taken");
+        assert_eq!(showing(Some(&menu), &["3. C".to_string()], at(1)), Showing::Fresh(Vec::new()), "other answers");
+        menu.seen = at(3);
+        assert_eq!(showing(Some(&menu), &texts, at(4)), Showing::Unheard(1), "still there: the same is clicked again");
+        menu.unheard = CLICKS_AGAIN;
+        assert_eq!(showing(Some(&menu), &texts, at(4)), Showing::Fresh(vec![1]), "but not for ever");
+        menu.left();
+        assert_eq!(showing(Some(&menu), &texts, at(1)), Showing::Fresh(vec![1]), "gone and back: they have come round again");
+        assert_eq!(showing(Some(&menu), &texts, at(100)), Showing::Fresh(Vec::new()), "long ago");
+    }
+}

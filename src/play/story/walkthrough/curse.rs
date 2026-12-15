@@ -85,9 +85,11 @@ pub(super) const LINE: &[Objective] = &[
         ..plain("open Halsin's portal at the shore", "SCL_Main_A", Goal::Talk(HALSIN), PORTAL_OPEN)
     },
     // (The waves are the fight's; the host keeps by the portal, inside the bounds where its end is seen, as are all within
-    // thirty metres.)
-    Objective { undo: &[HALSIN_DEAD], guard: &[PORTAL, HALSIN], ..plain("hold Halsin's portal against the shadows", "SCL_Main_A", Goal::Reach(TETHER, 2.0), PORTAL_HELD) },
-    Objective { undo: &[HALSIN_DEAD], guard: &[PORTAL, HALSIN], ..plain("see Halsin back through his portal", "SCL_Main_A", Goal::Reach(TETHER, 2.0), HALSIN_BACK) },
+    // thirty metres. Each wave after the first comes on the portal's own turn in the fight: where the game let the first
+    // wave in without it (`EnterCombatFailed` for every shadow against it), that one fell in three rounds, no other came,
+    // and the party stood there for good, 2026-12-15. The save from before the talk is loaded then, so none is made on the way.)
+    Objective { undo: &[HALSIN_DEAD], guard: &[PORTAL, HALSIN], stalls: true, unsaved: true, ..plain("hold Halsin's portal against the shadows", "SCL_Main_A", Goal::Reach(TETHER, 2.0), PORTAL_HELD) },
+    Objective { undo: &[HALSIN_DEAD], guard: &[PORTAL, HALSIN], stalls: true, unsaved: true, ..plain("see Halsin back through his portal", "SCL_Main_A", Goal::Reach(TETHER, 2.0), HALSIN_BACK) },
     Objective { prefer: &["tell me how i can help", "shadow child", "leave it to me"], ..plain("ask Halsin about Thaniel's other half", "SCL_Main_A", Goal::Talk(HALSIN), KNOWS_OLIVER) },
     // (Neither of the talks with Oliver before Halsin has told who he is: he has nothing to say to a party that does not know.)
     Objective { needs: Some(&KNOWS_OLIVER), avoid: OLIVER_AVOID, ..plain("let Oliver have his prize", "SCL_Main_A", Goal::Talk(OLIVER), LAID_TO_REST) },

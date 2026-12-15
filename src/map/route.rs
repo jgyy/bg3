@@ -12,7 +12,8 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-use super::grid::{Cells, Grid, Node, CELL, STEP};
+use super::barrier::{crossing, Line, HALF_DOOR};
+use super::grid::{Cells, Floor, Grid, Node, CELL, STEP};
 use crate::bridge::osi::Pos;
 
 /// How far from a target its ground may be (a device on a wall, a character on a perch).
@@ -71,8 +72,16 @@ const LEDGE_UP: f32 = 2.2;
 const LEDGE_COST: f32 = 14.0;
 /// How many cells that are no ground a void's edge may have at each end (a bridge's broken lip).
 const LIP: i32 = 3;
-/// The mark of a jump among the links a cell was reached by.
-const JUMPED: usize = usize::MAX;
+/// How a cell was reached: not at all, by a step, by a jump, or (from this number on) by a link.
+const UNREACHED: u32 = 0;
+/// See [`UNREACHED`].
+const WALKED: u32 = 1;
+/// See [`UNREACHED`].
+const JUMPED: u32 = 2;
+/// See [`UNREACHED`].
+const LINKED: u32 = 3;
+/// How many bits of a place's coordinates tell where it is within a block of [`barred`]'s.
+const BAR_BLOCK: i32 = 4;
 /// The item of a link that is no climb but a jump down ([`super::falls`]): taken one way, from its high end to its low.
 pub const FALL: &str = "fall";
 /// The item of a link that is a jump made by hand both ways (a ledge higher than the router's own jumps climb).
@@ -229,7 +238,7 @@ pub struct Avoid<'a> {
     /// the longest jump made over a drop, where it is shorter than the walker's own: its weakest follower's (None: any)
     pub drop_leap: Option<f64>,
     /// lines no step or jump crosses: the leaves of doors that stay shut (walking past one is another matter)
-    pub bars: &'a [crate::map::barrier::Line],
+    pub bars: &'a [Line],
 }
 
 /// How far above or below the floor stepped from a bar still bars, in metres.
@@ -246,11 +255,11 @@ pub fn route_for(grid: &Grid, from: Pos, to: Pos, links: &[Link], avoid: Avoid, 
     let mut legs = Vec::new();
     let mut at = best.0;
     while at != start {
-        let (_, before, link) = reached[&at];
-        legs.push(match link {
-            Some(JUMPED) => Leg::Jump(grid.position(at)),
-            Some(i) => Leg::Use(links[i].item.clone(), grid.position(at)),
-            None => Leg::Walk(grid.position(at)),
+        let (before, how) = reached.came[grid.number(at)];
+        legs.push(match how {
+            JUMPED => Leg::Jump(grid.position(at)),
+            UNREACHED | WALKED => Leg::Walk(grid.position(at)),
+            link => Leg::Use(links[(link - LINKED) as usize].item.clone(), grid.position(at)),
         });
         at = before;
     }
@@ -282,17 +291,34 @@ pub fn start_near(grid: &Grid, from: Pos) -> Option<Node> {
     })
 }
 
+/// How far the walk is to every cell of a grid that a search reached.
+#[derive(Debug)]
+pub struct Costs(Vec<u32>);
+
+impl Costs {
+    /// How far the walk to `node` of the same `grid` is, if one gets there.
+    pub fn get(&self, grid: &Grid, node: Node) -> Option<f32> {
+        self.0.get(grid.number(node)).map(|&cost| f32::from_bits(!cost)).filter(|cost| !cost.is_nan())
+    }
+
+    /// How many cells were reached.
+    pub fn reached(&self) -> usize {
+        self.0.iter().filter(|cost| **cost != 0).count()
+    }
+}
+
 /// How far the walk is from `from` to every cell it reaches (links and jumps with it), for a walker that jumps `leap`
 /// metres at most.
-pub fn costs(grid: &Grid, from: Pos, links: &[Link], avoid: Avoid, leap: f64) -> Option<Cells<Node, f32>> {
+pub fn costs(grid: &Grid, from: Pos, links: &[Link], avoid: Avoid, leap: f64) -> Option<Costs> {
     let (reached, ..) = search(grid, from, None, links, Avoid { danger: &[], ..avoid }, leap)?;
-    Some(reached.into_iter().map(|(node, (cost, ..))| (node, cost)).collect())
+    Some(Costs(reached.cost))
 }
 
 /// Whether the grid joins `a` and `b` by walking alone: no jump, no ladder, no door elsewhere.
 pub fn joined(grid: &Grid, a: Pos, b: Pos) -> bool {
     let (Some(start), Some(goal)) = (grid.nearest(a, START_REACH), grid.nearest(b, START_REACH)) else { return false };
-    let mut seen: std::collections::HashSet<Node, std::hash::BuildHasherDefault<super::grid::CellHasher>> = [start].into_iter().collect();
+    let mut seen = vec![false; grid.len()];
+    seen[grid.number(start)] = true;
     let mut open = vec![start];
     while let Some(node) = open.pop() {
         if node == goal {
@@ -301,7 +327,7 @@ pub fn joined(grid: &Grid, a: Pos, b: Pos) -> bool {
         let height = grid.position(node)[1] as f32;
         for (de, dn) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
             if let Some(next) = grid.floor_near(node.0 + de, node.1 + dn, height, STEP) {
-                if seen.insert(next) {
+                if !std::mem::replace(&mut seen[grid.number(next)], true) {
                     open.push(next);
                 }
             }
@@ -310,167 +336,231 @@ pub fn joined(grid: &Grid, a: Pos, b: Pos) -> bool {
     false
 }
 
-/// What each cell reached cost, where it was reached from, and by which link (if by one).
-type Reached = Cells<Node, (f32, Node, Option<usize>)>;
+/// What a search has reached, by the floors' numbers: all of it nothing at first, so that a table over half a million floors
+/// costs a short search no more than the pages it touches.
+struct Reached {
+    /// what each floor cost: the bits of the number turned over, so that a floor not reached (0) reads as no number at all, less
+    /// than nothing and more than nothing
+    cost: Vec<u32>,
+    /// where each was reached from, and how ([`UNREACHED`])
+    came: Vec<(Node, u32)>,
+}
 
-/// The search of the walks from `from`: towards `to` (and no farther than it takes to get there), or, with none,
-/// all of them. What was reached, where it started, and the cell nearest `to` with how near it is.
-fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid, leap: f64) -> Option<(Reached, Node, (Node, f64))> {
-    let (shut, danger) = (avoid.shut, avoid.danger);
-    let leap = leap.min(MAX_JUMP);
-    let over_drop = avoid.drop_leap.map_or(leap, |most| most.min(leap));
-    // (A danger the walker already stands within the berth of is kept no nearer to than the walker stands now: it
-    // has to get away, and may not go deeper in.)
-    let danger: Vec<(Pos, f64)> = danger.iter().map(|d| (*d, DANGER_BERTH.min(distance(*d, from) - 1.0))).collect();
-    let wary = |p: Pos| if danger.iter().any(|(d, berth)| distance(p, *d) <= *berth) { DANGER_COST } else { 0.0 };
-    let toward = |p: Pos| to.map_or(0.0, |to| distance(p, to));
-    let start = start_near(grid, from)?;
-    // (A walker that stands within a spot's keep-off already is kept no nearer to it than it stands: it has to get
-    // away from there.)
-    // (Kept by place: a way past many such spots asks of every cell it looks at whether it is one to keep off.)
-    let mut off: Cells<(i32, i32), Vec<(Pos, f64)>> = Cells::default();
+impl Reached {
+    /// Nothing reached yet of a grid of `floors` floors.
+    fn new(floors: usize) -> Reached {
+        Reached { cost: vec![0; floors], came: vec![((0, 0, 0), UNREACHED); floors] }
+    }
+
+    /// What floor `number` cost; not a number where it was not reached (no comparison with that holds).
+    #[inline(always)]
+    fn cost(&self, number: usize) -> f32 {
+        f32::from_bits(!self.cost[number])
+    }
+
+    /// Notes that floor `number` was reached from `before` for `cost`.
+    #[inline(always)]
+    fn set(&mut self, number: usize, cost: f32, before: Node, how: u32) {
+        self.cost[number] = !cost.to_bits();
+        self.came[number] = (before, how);
+    }
+}
+
+/// Which floors are to be kept off: those within a spot's berth. (Marked once on the floors themselves: every cell looked at
+/// used to be asked for among the spots.)
+fn kept_off(grid: &Grid, shut: &[Pos], start: Pos) -> Vec<bool> {
+    let mut off = vec![false; grid.len()];
     for s in shut {
-        let berth = KEEP_OFF.min(distance(*s, grid.position(start)) - 0.25);
+        // (A walker that stands within a spot's keep-off already is kept no nearer to it than it stands: it has to get
+        // away from there.)
+        let berth = KEEP_OFF.min(distance(*s, start) - 0.25);
         if berth <= 0.0 {
             continue;
         }
         let (east, north) = super::grid::place_of(s[0], s[2]);
         let span = (berth / CELL).ceil() as i32;
-        for de in -span..=span {
-            for dn in -span..=span {
-                off.entry((east + de, north + dn)).or_default().push((*s, berth));
+        for (e, n) in (-span..=span).flat_map(|de| (-span..=span).map(move |dn| (east + de, north + dn))) {
+            for k in 0..grid.floors(e, n).len() {
+                let node = (e, n, k as u8);
+                if distance(grid.position(node), *s) <= berth {
+                    off[grid.number(node)] = true;
+                }
             }
         }
     }
-    let kept_off = |n: Node| off.get(&(n.0, n.1)).is_some_and(|spots| spots.iter().any(|(s, berth)| distance(grid.position(n), *s) <= *berth));
+    off
+}
+
+/// The bars by the blocks of places a step or a jump from which may meet them. (Every cell looked at used to be measured
+/// against every shut door of the level.)
+fn barred(bars: &[Line]) -> Cells<(i32, i32), Vec<Line>> {
+    let mut out: Cells<(i32, i32), Vec<Line>> = Cells::default();
+    for bar in bars {
+        let (x, z, reach) = ((bar[0][0] + bar[1][0]) / 2.0, (bar[0][2] + bar[1][2]) / 2.0, MAX_JUMP + HALF_DOOR + CELL);
+        let (low, high) = (super::grid::place_of(x - reach, z - reach), super::grid::place_of(x + reach, z + reach));
+        for e in low.0 >> BAR_BLOCK..=high.0 >> BAR_BLOCK {
+            for n in low.1 >> BAR_BLOCK..=high.1 >> BAR_BLOCK {
+                out.entry((e, n)).or_default().push(*bar);
+            }
+        }
+    }
+    out
+}
+
+/// Whether a step or a jump from `here` to `there` goes through one of `bars` (those near enough for one to meet).
+fn through(bars: &[Line], here: Pos, there: Pos) -> bool {
+    bars.iter().any(|bar| {
+        (bar[0][1] - here[1]).abs() <= BAR_HEIGHT
+            && crate::bridge::osi::flat_distance(here, [(bar[0][0] + bar[1][0]) / 2.0, here[1], (bar[0][2] + bar[1][2]) / 2.0]) <= MAX_JUMP + HALF_DOOR
+            && crossing(here, there, *bar).is_some()
+    })
+}
+
+/// The neighbours of a place, those straight across first.
+const AROUND: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
+/// For each of the corners among [`AROUND`], which two of it lie beside the corner.
+const BESIDE: [(usize, usize); 8] = [(0, 0), (1, 1), (2, 2), (3, 3), (0, 2), (0, 3), (1, 2), (1, 3)];
+
+/// The search of the walks from `from`: towards `to` (and no farther than it takes to get there), or, with none,
+/// all of them. What was reached, where it started, and the cell nearest `to` with how near it is.
+fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid, leap: f64) -> Option<(Reached, Node, (Node, f64))> {
+    let leap = leap.min(MAX_JUMP);
+    let over_drop = avoid.drop_leap.map_or(leap, |most| most.min(leap));
+    // (A danger the walker already stands within the berth of is kept no nearer to than the walker stands now: it
+    // has to get away, and may not go deeper in.)
+    let danger: Vec<(Pos, f64)> = avoid.danger.iter().map(|d| (*d, DANGER_BERTH.min(distance(*d, from) - 1.0))).collect();
+    let wary = |p: Pos| if danger.iter().any(|(d, berth)| distance(p, *d) <= *berth) { DANGER_COST } else { 0.0 };
+    let toward = |p: Pos| to.map_or(0.0, |to| distance(p, to));
+    let start = start_near(grid, from)?;
+    let off = kept_off(grid, avoid.shut, grid.position(start));
+    let bars = barred(avoid.bars);
     // (No jump starts or lands about the spots where jumps did not: they are a wall, a rail or a door the map does not
     // know, taken for a gap, and the next spot along it is no better than the last.)
     let no_jump = |p: Pos| avoid.no_jump.iter().any(|z| distance(p, *z) <= NO_JUMP);
     // (Ground on another floor than the target's is no place to stop at: the whole way is looked for the better.)
     let goal = to.and_then(|to| grid.nearest(to, GOAL_REACH).filter(|g| (grid.position(*g)[1] - to[1]).abs() <= FLOOR_SPAN));
     let joins: Vec<(Node, Node, usize)> = links.iter().enumerate().filter_map(|(i, l)| ends(grid, l).map(|(a, b)| (a, b, i))).collect();
-    // What each cell reached cost, where it was reached from, and by which link (if by one).
-    let mut reached = Reached::default();
-    reached.insert(start, (0.0, start, None));
+    // (The floors a link has an end on: the links are gone through there alone.)
+    let mut linked = vec![false; if joins.is_empty() { 0 } else { grid.len() }];
+    for (a, b, _) in &joins {
+        linked[grid.number(*a)] = true;
+        linked[grid.number(*b)] = true;
+    }
+    let mut reached = Reached::new(grid.len());
+    reached.set(grid.number(start), 0.0, start, WALKED);
     let mut open = BinaryHeap::from([Open { estimate: toward(grid.position(start)) as f32, node: start }]);
     let near = |p: Pos| to.map_or(0.0, |to| nearness(p, to));
     let mut best = (start, toward(grid.position(start)));
     let mut best_near = near(grid.position(start));
     let mut looked = 0;
+    // What is come to from a cell: the floor, what it costs to, and how it is come to.
+    let mut next: Vec<(Floor, f32, u32)> = Vec::with_capacity(32);
     while let Some(Open { node, estimate }) = open.pop() {
-        let here = grid.position(node);
-        let cost = reached[&node].0;
-        if estimate > cost + toward(here) as f32 + 0.01 {
+        let this = grid.floor(node);
+        let (here, height) = (this.position(), this.height);
+        let (cost, left) = (reached.cost(this.number), toward(here));
+        if estimate > cost + left as f32 + 0.01 {
             continue; // reached more cheaply since it was queued
         }
-        if near(here) < best_near || Some(node) == goal {
-            best_near = near(here);
-            best = (node, toward(here));
+        let nearer = near(here);
+        if nearer < best_near || Some(node) == goal {
+            best_near = nearer;
+            best = (node, left);
         }
         looked += 1;
         if Some(node) == goal || looked > MAX_CELLS {
             break;
         }
-        let height = here[1] as f32;
-        let beside = |de: i32, dn: i32| grid.floor_near(node.0 + de, node.1 + dn, height, STEP);
-        let mut next: Vec<(Node, f32, Option<usize>)> = Vec::with_capacity(10);
-        for (de, dn) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
-            let Some(n) = beside(de, dn) else { continue };
-            if kept_off(n) {
-                continue;
-            }
-            if de != 0 && dn != 0 && (beside(de, 0).is_none() || beside(0, dn).is_none()) {
+        next.clear();
+        let beside = AROUND.map(|(de, dn)| grid.floor_by(node.0 + de, node.1 + dn, height, STEP));
+        for (k, n) in beside.iter().enumerate() {
+            let Some(n) = n.filter(|n| !off[n.number]) else { continue };
+            let corner = k >= 4;
+            if corner && (beside[BESIDE[k].0].is_none() || beside[BESIDE[k].1].is_none()) {
                 continue; // no cutting a wall's corner
             }
-            let rise = (grid.position(n)[1] as f32 - height).abs();
-            let length = if de != 0 && dn != 0 { std::f32::consts::SQRT_2 } else { 1.0 } * CELL as f32;
+            let rise = (n.height - height).abs();
+            let length = if corner { std::f32::consts::SQRT_2 } else { 1.0 } * CELL as f32;
             // (Reached as cheaply already as this step could be at best: its walls and edges are not looked up, which
             // only add to it.)
-            if reached.get(&n).is_some_and(|&(old, ..)| old <= cost + length + 0.3 * rise) {
+            if reached.cost(n.number) <= cost + length + 0.3 * rise {
                 continue;
             }
-            let walls = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter(|(e, d)| grid.floor_near(n.0 + e, n.1 + d, height, STEP).is_none()).count();
-            let edge = if grid.edgy(n.0, n.1) { EDGE_COST } else { 0.0 };
-            next.push((n, length + 0.3 * rise + if walls > 0 { WALL_COST } else { 0.0 } + edge + wary(grid.position(n)), None));
+            let walls = AROUND[..4].iter().any(|(e, d)| grid.floor_by(n.node.0 + e, n.node.1 + d, height, STEP).is_none());
+            let edge = if grid.edgy(n.node.0, n.node.1) { EDGE_COST } else { 0.0 };
+            next.push((n, length + 0.3 * rise + if walls { WALL_COST } else { 0.0 } + edge + wary(n.position()), WALKED));
         }
-        // Where the ground ends: a jump across the void, if ground lies within one.
-        for (de, dn) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
-            if beside(de, dn).is_some() {
-                continue;
-            }
-            let Some((n, cells)) = jump(grid, node, height, de, dn, leap, over_drop) else { continue };
-            if grid.deadly(here, grid.position(n)) {
-                continue; // no jump through a space the story kills in
-            }
-            if kept_off(n) || no_jump(here) || no_jump(grid.position(n)) {
-                continue;
-            }
-            let length = if de != 0 && dn != 0 { std::f32::consts::SQRT_2 } else { 1.0 } * CELL as f32 * cells as f32;
-            // (A drop off a ledge costs what a ledge costs: a walk round is taken where there is one.)
-            let drop = height - grid.position(n)[1] as f32 > STEP;
-            next.push((n, length + if drop { LEDGE_COST } else { JUMP_COST }, Some(JUMPED)));
-        }
-        // Where a ledge parts two floors: a jump up onto it, or down off it.
-        for (de, dn) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-            if beside(de, dn).is_some() || leap < LEDGE_JUMP {
-                continue;
-            }
-            let Some(n) = ledge(grid, node, height, de, dn) else { continue };
-            if grid.deadly(here, grid.position(n)) {
-                continue;
-            }
-            if kept_off(n) || no_jump(here) || no_jump(grid.position(n)) {
-                continue;
-            }
-            next.push((n, (grid.position(n)[1] as f32 - height).abs() + LEDGE_COST, Some(JUMPED)));
-        }
-        for &(a, b, i) in &joins {
-            if links[i].item == LEAP {
-                for (near, far) in [(a, b), (b, a)] {
-                    if near == node && !kept_off(far) && !no_jump(here) && !no_jump(grid.position(far)) {
-                        next.push((far, distance(here, grid.position(far)) as f32 + LEDGE_COST, Some(JUMPED)));
-                    }
+        if beside.iter().any(Option::is_none) {
+            // Where the ground ends: a jump across the void, if ground lies within one.
+            for (k, (de, dn)) in AROUND.into_iter().enumerate().filter(|(k, _)| beside[*k].is_none()) {
+                let Some((n, cells)) = jump(grid, node, height, de, dn, leap, over_drop) else { continue };
+                let n = grid.floor(n);
+                // (No jump through a space the story kills in.)
+                if off[n.number] || no_jump(here) || no_jump(n.position()) || grid.deadly(here, n.position()) {
+                    continue;
                 }
-                continue;
+                let length = if k >= 4 { std::f32::consts::SQRT_2 } else { 1.0 } * CELL as f32 * cells as f32;
+                // (A drop off a ledge costs what a ledge costs: a walk round is taken where there is one.)
+                let drop = height - n.height > STEP;
+                next.push((n, length + if drop { LEDGE_COST } else { JUMP_COST }, JUMPED));
             }
-            if links[i].item == FALL {
-                if b == node && !kept_off(a) && !no_jump(here) && !no_jump(grid.position(a)) {
-                    next.push((a, distance(here, grid.position(a)) as f32 + LEDGE_COST, Some(JUMPED)));
+            // Where a ledge parts two floors: a jump up onto it, or down off it.
+            for (_, (de, dn)) in AROUND[..4].iter().enumerate().filter(|(k, _)| leap >= LEDGE_JUMP && beside[*k].is_none()) {
+                let Some(n) = ledge(grid, node, height, *de, *dn).map(|n| grid.floor(n)) else { continue };
+                if off[n.number] || no_jump(here) || no_jump(n.position()) || grid.deadly(here, n.position()) {
+                    continue;
                 }
-                continue;
-            }
-            // (A door that leads elsewhere is used from its own side only, and costs its using wherever it leads.)
-            let one_way = links[i].one_way;
-            for (near, far) in [(a, b), (b, a)] {
-                if near == node && !(one_way && near != a) {
-                    let rise = if one_way { 0.0 } else { (grid.position(far)[1] as f32 - height).abs() };
-                    next.push((far, rise + CLIMB_COST, Some(i)));
-                }
+                next.push((n, (n.height - height).abs() + LEDGE_COST, JUMPED));
             }
         }
-        // (The bars near enough for a step or a jump from here to meet: few places have any.)
-        let about: Vec<crate::map::barrier::Line> = avoid
-            .bars
-            .iter()
-            .copied()
-            .filter(|bar| {
-                (bar[0][1] - here[1]).abs() <= BAR_HEIGHT
-                    && crate::bridge::osi::flat_distance(here, [(bar[0][0] + bar[1][0]) / 2.0, here[1], (bar[0][2] + bar[1][2]) / 2.0]) <= MAX_JUMP + crate::map::barrier::HALF_DOOR
-            })
-            .collect();
-        for (n, step, link) in next {
-            // (Nothing is stepped or jumped through a door that stays shut; a ladder or a door used is no such step.)
-            if link.is_none_or(|l| l == JUMPED) && about.iter().any(|bar| crate::map::barrier::crossing(here, grid.position(n), *bar).is_some()) {
-                continue;
-            }
+        if !linked.is_empty() && linked[this.number] {
+            along(grid, links, &joins, &this, |far, jumped| !jumped || !(off[far.number] || no_jump(here) || no_jump(far.position())), &mut next);
+        }
+        if next.is_empty() {
+            continue;
+        }
+        let about = if bars.is_empty() { &[][..] } else { bars.get(&(node.0 >> BAR_BLOCK, node.1 >> BAR_BLOCK)).map_or(&[][..], Vec::as_slice) };
+        for &(n, step, how) in &next {
             let c = cost + step;
-            if reached.get(&n).is_none_or(|&(old, _, _)| c < old) {
-                reached.insert(n, (c, node, link));
-                open.push(Open { estimate: c + toward(grid.position(n)) as f32, node: n });
+            if reached.cost(n.number) <= c {
+                continue;
             }
+            // (Nothing is stepped or jumped through a door that stays shut; a ladder or a door used is no such step.)
+            if how < LINKED && !about.is_empty() && through(about, here, n.position()) {
+                continue;
+            }
+            reached.set(n.number, c, node, how);
+            open.push(Open { estimate: c + toward(n.position()) as f32, node: n.node });
         }
     }
     Some((reached, start, best))
+}
+
+/// Adds to `next` what the links lead to from the floor `this`, an end of one or more of them; `may` tells whether the far end
+/// may be landed on (asked of a jump and, which it always may, of a climb).
+fn along(grid: &Grid, links: &[Link], joins: &[(Node, Node, usize)], this: &Floor, may: impl Fn(&Floor, bool) -> bool, next: &mut Vec<(Floor, f32, u32)>) {
+    for &(a, b, i) in joins.iter().filter(|(a, b, _)| *a == this.node || *b == this.node) {
+        let link = &links[i];
+        for (near, far) in [(a, b), (b, a)] {
+            if near != this.node {
+                continue;
+            }
+            let far = grid.floor(far);
+            if link.item == LEAP || link.item == FALL {
+                // (A fall is taken one way, from its high end.)
+                if may(&far, true) && (link.item == LEAP || near == b) {
+                    next.push((far, distance(this.position(), far.position()) as f32 + LEDGE_COST, JUMPED));
+                }
+                if link.item == FALL && a == b {
+                    break;
+                }
+            } else if !(link.one_way && near != a) && may(&far, false) {
+                // (A door that leads elsewhere is used from its own side only, and costs its using wherever it leads.)
+                let rise = if link.one_way { 0.0 } else { (far.height - this.height).abs() };
+                next.push((far, rise + CLIMB_COST, LINKED + i as u32));
+            }
+        }
+    }
 }
 
 #[cfg(test)]

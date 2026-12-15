@@ -5,16 +5,17 @@
 
 use std::time::{Duration, Instant};
 
-/// How long after the bot starts the first measurement is taken.
-pub const FIRST: Duration = Duration::from_secs(60);
+/// How long after the bot starts the first measurement is taken. (A minute after each start, and every five minutes, the game was
+/// slowed for eleven seconds: the party walked at a crawl, and once waited out a whole enemy's turn so.)
+pub const FIRST: Duration = Duration::from_secs(10 * 60);
 /// How long after a measurement the next is taken.
-pub const EVERY: Duration = Duration::from_secs(5 * 60);
+pub const EVERY: Duration = Duration::from_secs(20 * 60);
 /// How long after a measurement broken off (the play stopped) it is tried again.
 const AGAIN: Duration = Duration::from_secs(30);
 /// How long the game is given at 1x before its frames are counted.
-const SETTLE: Duration = Duration::from_secs(3);
+const SETTLE: Duration = Duration::from_secs(1);
 /// How long the frames are counted.
-const MEASURE: Duration = Duration::from_secs(8);
+const MEASURE: Duration = Duration::from_secs(3);
 /// How many of the latest measurements the average the graphics are judged by is taken over.
 const SAMPLES: usize = 3;
 

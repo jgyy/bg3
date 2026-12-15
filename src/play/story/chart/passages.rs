@@ -12,7 +12,7 @@ use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::map::route::{Link, FALL, LEAP};
-use crate::play::story::explore::off_limits;
+use crate::play::story::explore::barred;
 use crate::play::story::loot::lock::{self, Picked};
 use crate::play::story::walkthrough::Goal;
 use crate::play::Player;
@@ -135,17 +135,15 @@ fn a_hole(door: &str) -> bool {
 pub(super) fn passages(player: &Player, leading: &[(String, String)], spots: &HashMap<String, Pos>) -> Result<Vec<Link>, BridgeError> {
     let mut out = Vec::new();
     let leading: Vec<&(String, String)> = leading.iter().filter(|(door, _)| !a_hole(door)).collect();
-    for chunk in leading.chunks(200) {
-        let asks: Vec<Value> = chunk.iter().flat_map(|(door, to)| [door, to].map(|id| json!({ "query": "GetPosition", "args": [id, null, null, null] }))).collect();
-        let answers = player.bridge.batch(&asks)?;
-        let spot = |k: usize| {
-            let said = answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) != Some(false));
-            (1..4).map(|i| said.and_then(|a| a.pointer(&format!("/args/{i}"))).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>().map(|v| [v[0], v[1], v[2]])
-        };
-        for (i, (door, to)) in chunk.iter().enumerate() {
-            if let (Some(at), Some(to)) = (spot(2 * i), spot(2 * i + 1).or_else(|| spots.get(guid(to)).copied())) {
-                out.push(Link { item: door.clone(), low: at, high: to, one_way: true });
-            }
+    let asks: Vec<Value> = leading.iter().flat_map(|(door, to)| [door, to].map(|id| json!({ "query": "GetPosition", "args": [id, null, null, null] }))).collect();
+    let answers = player.bridge.batch(&asks)?;
+    let spot = |k: usize| {
+        let said = answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) != Some(false));
+        (1..4).map(|i| said.and_then(|a| a.pointer(&format!("/args/{i}"))).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>().map(|v| [v[0], v[1], v[2]])
+    };
+    for (i, (door, to)) in leading.iter().enumerate() {
+        if let (Some(at), Some(to)) = (spot(2 * i), spot(2 * i + 1).or_else(|| spots.get(guid(to)).copied())) {
+            out.push(Link { item: door.clone(), low: at, high: to, one_way: true });
         }
     }
     // (The story's own ways beside the files': those of another level have no spot now, and are left out.)
@@ -165,11 +163,9 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
     if player.travel.chart.fixtures.locked.as_ref().is_none_or(|(at, _)| at.elapsed() > LOCKS_AGE) {
         let doors: Vec<String> = player.travel.chart.fixtures.links.iter().filter(|l| l.one_way).map(|l| l.item.clone()).collect();
         let mut locked = std::collections::BTreeSet::new();
-        for chunk in doors.chunks(200) {
-            let asks: Vec<Value> = chunk.iter().map(|d| json!({ "query": "IsLocked", "args": [d, null] })).collect();
-            let answers = player.bridge.batch(&asks)?;
-            locked.extend(chunk.iter().zip(&answers).filter(|(_, a)| a.pointer("/args/1").and_then(Value::as_i64) == Some(1)).map(|(d, _)| d.clone()));
-        }
+        let asks: Vec<Value> = doors.iter().map(|d| json!({ "query": "IsLocked", "args": [d, null] })).collect();
+        let answers = player.bridge.batch(&asks)?;
+        locked.extend(doors.iter().zip(&answers).filter(|(_, a)| a.pointer("/args/1").and_then(Value::as_i64) == Some(1)).map(|(d, _)| d.clone()));
         player.travel.chart.fixtures.locked = Some((Instant::now(), locked));
     }
     // (A locked passage is on the way for a host with thieves' tools, which picks it as it comes to it: the crypt under
@@ -185,11 +181,11 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
     let roaming = player.story.current().is_none_or(|o| matches!(o.goal, Goal::Explore | Goal::Hunt));
     let inside = !roaming
         || match player.story.host() {
-            Some(host) => player.bridge.position(host)?.is_some_and(|at| off_limits(player, &level, at)),
+            Some(host) => player.bridge.position(host)?.is_some_and(|at| barred(player, &level, at)),
             None => false,
         };
     let into: std::collections::BTreeSet<String> =
-        player.travel.chart.fixtures.links.iter().filter(|l| !inside && (off_limits(player, &level, l.low) || off_limits(player, &level, l.high))).map(|l| l.item.clone()).collect();
+        player.travel.chart.fixtures.links.iter().filter(|l| !inside && (barred(player, &level, l.low) || barred(player, &level, l.high))).map(|l| l.item.clone()).collect();
     // (Ways down over deep water, one way: whoever takes one jumps it alone, see `jumps::jump`.)
     let drops = DROPS.iter().filter(|d| d.0 == level).map(|d| Link { item: FALL.to_string(), low: d.2, high: d.1, one_way: false });
     let drops = drops.chain(CROSSINGS.iter().filter(|c| c.0 == level).map(|c| Link { item: LEAP.to_string(), low: c.1, high: c.2, one_way: false }));
@@ -217,6 +213,14 @@ const GAPS_AGE: Duration = Duration::from_secs(60);
 const GAPS_NEAR: f64 = 150.0;
 /// How long what the game said of the gaps farther off holds.
 const GAPS_FAR_AGE: Duration = Duration::from_secs(5 * 60);
+
+/// Has the gaps near the host asked about again at the next way looked for (a bridge the story lets down is there from one
+/// moment to the next).
+pub(crate) fn gaps_anew(player: &mut Player) {
+    if let Some((at, _)) = player.travel.chart.fixtures.gaps.1.as_mut() {
+        *at = Instant::now().checked_sub(GAPS_AGE * 2).unwrap_or(*at);
+    }
+}
 
 /// The gaps of the level the game lets a character stand along now (asked again every [`GAPS_AGE`]: the story puts a bridge
 /// up and takes it away).
@@ -264,7 +268,12 @@ const KEPT_OUT: [&str; 2] = ["S_SCL_OliverPortal", "S_SHA_NightsongPrison_Shadow
 
 /// Whether `door` (one that leads elsewhere), used by `who` a while ago, left it where it was: it leads nowhere for
 /// the party, and is taken no more.
-pub(super) fn did_nothing(player: &mut Player, who: &str, door: &str) -> Result<bool, BridgeError> {
+/// (One that took it elsewhere since `used`, when it last used it, did not: led back out by another way, the host stood again at
+/// the hatch of the Open Hand Temple's cellar, and the cellar was shut to the party for good.)
+pub(super) fn did_nothing(player: &mut Player, who: &str, door: &str, used: Instant) -> Result<bool, BridgeError> {
+    if player.state.moved_at.get(guid(who)).is_some_and(|at| *at > used) {
+        return Ok(false);
+    }
     let Some(link) = player.travel.chart.fixtures.links.iter().find(|l| l.one_way && l.item == door).cloned() else { return Ok(false) };
     if !player.bridge.position(who)?.is_some_and(|at| flat_distance(at, link.low) < STILL_THERE && (at[1] - link.low[1]).abs() < STILL_THERE) {
         return Ok(false);

@@ -9,7 +9,7 @@ use super::LOG;
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
-use crate::map::grid::Grid;
+use crate::map::grid::{place_of, Grid, CELL};
 use crate::map::{barrier, LevelMap};
 use crate::play::story::loot::lock::{self, Picked};
 use crate::play::Player;
@@ -60,12 +60,24 @@ const DOOR_BARS: f64 = 1.6;
 const PAST_DOOR: f64 = 0.8;
 
 /// The gates a lever beside them works, whose names say neither door nor gate (each: its level, itself, its levers, one
-/// on each side). The Dank Crypt's metal gate was walked into again and again: the map did not know it stood there.
-const LEVERED: [(&str, &str, [&str; 2]); 1] = [(
-    "WLD_Main_A",
-    "S_CHA_FL1_MetalGateReplacement_1c9609ee-fc96-4826-bac1-856a609564ac",
-    ["S_CHA_FL1_MetalLever_41140570-efdb-44d0-8943-8ea29584dd42", "S_CHA_FL1_MetalLever_2_7c41cd46-c233-438c-ad5b-03d79cac9a44"],
-)];
+/// on each side). The Dank Crypt's metal gate was walked into again and again: the map did not know it stood there. Nor did it
+/// of the wall that slides before the tunnels under the Open Hand Temple: a button outside (it opens with both buttons pressed,
+/// and once it was opened so, one of them let go and pressed again), a lever inside. Sent across it, the host was led by the engine
+/// up the tunnels' ladder instead, out of the cellar and into it again.
+const LEVERED: [(&str, &str, [&str; 2]); 2] = [
+    (
+        "WLD_Main_A",
+        "S_CHA_FL1_MetalGateReplacement_1c9609ee-fc96-4826-bac1-856a609564ac",
+        ["S_CHA_FL1_MetalLever_41140570-efdb-44d0-8943-8ea29584dd42", "S_CHA_FL1_MetalLever_2_7c41cd46-c233-438c-ad5b-03d79cac9a44"],
+    ),
+    (
+        "BGO_Main_A",
+        "S_WYR_OpenHand_CellarSlidingWall_ede4a888-0e7e-4bfc-97e2-3da1e38f08d4",
+        ["S_WYR_OpenHand_CellarButton_001_1fd64a84-c26c-4253-9655-945926ee2790", "S_WYR_OpenHand_SecretTunnelsLever_f5efd4db-0271-477a-b477-6f9afce9085b"],
+    ),
+];
+/// What a levered gate has in its name that slides open by its lever, never locked.
+const SLIDING: &str = "SlidingWall";
 
 /// How the level's doors were last found to stand.
 #[derive(Debug, Clone, Default)]
@@ -96,13 +108,20 @@ pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
             [json!({ "query": "GetPosition", "args": [d, null, null, null] }), ask("IsOpened"), ask("IsLocked"), ask("IsDestroyed"), ask("IsOnStage")]
         })
         .collect();
-    let mut answers = Vec::with_capacity(asks.len());
-    for chunk in asks.chunks(100 * SURVEY_ASKS) {
-        answers.extend(player.bridge.batch(chunk)?);
-    }
+    let answers = player.bridge.batch(&asks)?;
     let said = |k: usize, at: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}"))).and_then(Value::as_f64);
     let mut barred = BTreeSet::new();
     let (began, mut unjudged) = (Instant::now(), false);
+    // (Who stands about each locked door that is to be judged is asked at once, not door by door.)
+    let judged_anew = |door: &String| player.travel.chart.survey.openable.get(door).is_none_or(|(at, _)| at.elapsed() >= WATCHED_FOR);
+    let locked: Vec<String> = doors
+        .iter()
+        .enumerate()
+        .filter(|(i, door)| said(SURVEY_ASKS * i + 2, 1) == Some(1.0) && said(SURVEY_ASKS * i + 1, 1) != Some(1.0) && judged_anew(door))
+        .map(|(_, door)| door.clone())
+        .collect();
+    player.bridge.characters_around_ahead(&locked, lock::WITNESS)?;
+    player.bridge.characters_around_ahead(&locked, ONLOOKERS)?;
     for (i, door) in doors.iter().enumerate() {
         let first = SURVEY_ASKS * i;
         let (Some(x), Some(y), Some(z)) = (said(first, 1), said(first, 2), said(first, 3)) else { continue };
@@ -165,13 +184,11 @@ fn openable(player: &mut Player, door: &str, judge: bool) -> Result<Option<bool>
 pub(super) fn unlisted(player: &Player, map: &LevelMap, level: &str) -> Result<Vec<String>, BridgeError> {
     let listed: HashSet<&str> = map.objects.iter().map(|o| o.guid.as_str()).collect();
     let named: Vec<&String> = map.story_doors.iter().filter(|d| !listed.contains(guid(d))).collect();
-    let mut out = Vec::new();
-    for chunk in named.chunks(200) {
-        let asks: Vec<Value> = chunk.iter().flat_map(|d| [json!({ "query": "IsItem", "args": [d, null] }), json!({ "query": "GetRegion", "args": [d, null] })]).collect();
-        let answers = player.bridge.batch(&asks)?;
-        let arg = |k: usize| answers.get(k).and_then(|a| a.pointer("/args/1"));
-        out.extend(chunk.iter().enumerate().filter(|(i, _)| arg(2 * i).and_then(Value::as_i64) == Some(1) && arg(2 * i + 1).and_then(Value::as_str) == Some(level)).map(|(_, d)| (*d).clone()));
-    }
+    let asks: Vec<Value> = named.iter().flat_map(|d| [json!({ "query": "IsItem", "args": [d, null] }), json!({ "query": "GetRegion", "args": [d, null] })]).collect();
+    let answers = player.bridge.batch(&asks)?;
+    let arg = |k: usize| answers.get(k).and_then(|a| a.pointer("/args/1"));
+    let mut out: Vec<String> =
+        named.iter().enumerate().filter(|(i, _)| arg(2 * i).and_then(Value::as_i64) == Some(1) && arg(2 * i + 1).and_then(Value::as_str) == Some(level)).map(|(_, d)| (*d).clone()).collect();
     out.extend(LEVERED.iter().filter(|g| g.0 == level).map(|g| g.1.to_string()));
     Ok(out)
 }
@@ -196,7 +213,8 @@ fn lever_of(player: &Player, who: &str, door: &str) -> Result<Option<&'static st
     let Some(leaf) = player.travel.chart.fixtures.leaves.get(door).copied() else { return Ok(None) };
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
     for lever in levers {
-        if player.bridge.position(lever)?.is_some_and(|at| same_side(leaf, from, at)) {
+        // (A button yet hidden, behind a shield on the wall, is none to press.)
+        if player.bridge.is("IsOnStage", lever)? && player.bridge.position(lever)?.is_some_and(|at| same_side(leaf, from, at)) {
             return Ok(Some(lever));
         }
     }
@@ -238,8 +256,9 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
         }
         return Ok(true);
     }
-    // (A levered gate is opened by its lever, pulled only while the gate is locked: another pull would shut it again.)
-    if tries < DOOR_TRIES && player.bridge.is("IsLocked", door)? {
+    // (A levered gate is opened by its lever, pulled only while the gate is locked: another pull would shut it again. One that
+    // slides is never locked: it stands open or shut.)
+    if tries < DOOR_TRIES && (door.contains(SLIDING) || player.bridge.is("IsLocked", door)?) {
         if let Some(lever) = lever_of(player, who, door)? {
             player.travel.chart.tries.insert(door.to_string(), (tries + 1, Instant::now()));
             log_info!(LOG, "{name}: {who} pulls {lever} to open {door}");
@@ -255,13 +274,17 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
         return Ok(true);
     }
     // (A locked door is picked first, where nobody could see it done: a try is waited for like a door's swing.)
+    let mut picked = false;
     if !door.contains(SECRET_DOOR) && player.bridge.is("IsLocked", door)? {
         match lock::pick(player, who, door)? {
             Picked::Underway => {
                 player.travel.chart.tries.insert(door.to_string(), (tries, Instant::now()));
                 return Ok(true);
             }
-            Picked::Open => log_info!(LOG, "{name}: the lock of {door} is open"),
+            Picked::Open => {
+                log_info!(LOG, "{name}: the lock of {door} is open");
+                picked = true;
+            }
             Picked::No(why) => log_info!(LOG, "{name}: the lock of {door} is not picked: {why}"),
         }
     }
@@ -276,7 +299,9 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
     }
     // (A plain door that stays locked is broken down, where nobody could see it done: none of the story's, which may
     // be wanted whole. One that two blows left whole is not to be broken.)
+    // (Nor one whose lock has just given way: the game says "locked" a moment longer, and a door picked was broken all the same.)
     if tries <= DOOR_BLOWS
+        && !picked
         && plain(door)
         && player.bridge.is("IsLocked", door)?
         && hit_points(player, door)?.1 > 0
@@ -288,7 +313,7 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
         return Ok(true);
     }
     // (A secret door is no door to a hand: a device somewhere opens it, or nothing does.)
-    if tries > DOOR_TRIES || door.contains(SECRET_DOOR) || player.bridge.is("IsLocked", door)? {
+    if tries > DOOR_TRIES || door.contains(SECRET_DOOR) || (!picked && player.bridge.is("IsLocked", door)?) {
         // Locked, or the story's to open.
         log_info!(LOG, "{name}: the door {door} stays shut: going another way");
         player.travel.chart.tries.remove(door);
@@ -405,7 +430,7 @@ pub(crate) fn closed_door(player: &Player, from: Pos, to: Pos) -> Result<Option<
         return Ok(None);
     }
     for (door, at) in &player.travel.chart.fixtures.doors {
-        if !in_height(*at, from, to) || door.starts_with(MOVING_WALL) {
+        if !in_height(*at, player.travel.chart.fixtures.floors.get(door).copied(), from, to) || door.starts_with(MOVING_WALL) {
             continue;
         }
         // (A walk that ends at the door, to open it, does not go through it.)
@@ -426,7 +451,7 @@ pub(crate) fn closed_door(player: &Player, from: Pos, to: Pos) -> Result<Option<
 pub(crate) fn doors_along(player: &Player, from: Pos, to: Pos, wide: f64) -> Result<Vec<String>, BridgeError> {
     let mut out = Vec::new();
     for (door, at) in &player.travel.chart.fixtures.doors {
-        if in_height(*at, from, to) && flat_from(*at, &[from, to]) <= wide {
+        if in_height(*at, player.travel.chart.fixtures.floors.get(door).copied(), from, to) && flat_from(*at, &[from, to]) <= wide {
             let (opened, locked) = (player.bridge.is("IsOpened", door)?, player.bridge.is("IsLocked", door)?);
             out.push(format!("{door} (opened: {opened}, locked: {locked})"));
         }
@@ -445,10 +470,27 @@ pub(super) fn slid_from(player: &Player, door: &str, now: Pos) -> bool {
     player.travel.chart.fixtures.doors.iter().any(|(d, at)| d == door && barrier::moved(*at, now))
 }
 
-/// Whether a door anchored at `at` stands at the height of a walk from `from` to `to` (one that slides up is anchored
-/// well above its floor).
-pub(super) fn in_height(at: Pos, from: Pos, to: Pos) -> bool {
-    at[1] >= from[1].min(to[1]) - barrier::DOOR_BELOW && at[1] <= from[1].max(to[1]) + barrier::DOOR_ABOVE
+/// Whether a door anchored at `at`, on a floor at the height `floor` (where the map has one by it), stands at the height of a walk
+/// from `from` to `to`.
+pub(super) fn in_height(at: Pos, floor: Option<f64>, from: Pos, to: Pos) -> bool {
+    let (low, high) = (from[1].min(to[1]) - barrier::DOOR_BELOW, from[1].max(to[1]));
+    floor.map_or_else(|| (low..=high + barrier::DOOR_ABOVE).contains(&at[1]), |floor| (low..=high + barrier::FLOOR_ABOVE).contains(&floor))
+}
+
+/// How far around a door the floor it stands on is looked for, in metres (the ground under a closed leaf is often cut out).
+const FLOOR_BY: f64 = 1.5;
+/// How far apart in height a door's anchor and the floor it stands on are.
+const ON_FLOOR: f64 = 0.7;
+
+/// The height of the floor the door anchored at `at` stands on: the one at its anchor, else (a door that slides up is anchored well
+/// above its floor) the next below. (Without it the shutters of an upper storey stood in the way of every walk on the one below: of
+/// a festival's house 90 places were left unseen in six seconds, each for the same door four metres over the party's heads.)
+pub(super) fn floor_of(grid: &Grid, at: Pos) -> Option<f64> {
+    let span = (FLOOR_BY / CELL) as i32;
+    let (east, north) = place_of(at[0], at[2]);
+    let around = (-span..=span).flat_map(|de| (-span..=span).map(move |dn| (east + de, north + dn)));
+    let rises = around.flat_map(|(e, n)| grid.floors(e, n)).map(|h| at[1] - f64::from(*h)).filter(|rise| (-ON_FLOOR..=barrier::DOOR_ABOVE).contains(rise));
+    rises.min_by(|a, b| a.abs().total_cmp(&b.abs())).map(|rise| at[1] - rise)
 }
 
 /// Whether a door was told to open a moment ago (it swings open over a second or two: a walker that stands before it
@@ -477,13 +519,29 @@ pub(super) fn closed(player: &mut Player, door: &str) -> Result<bool, BridgeErro
 /// round as spots are, one locked house's door cut the path past its porch, and with it half the land.)
 pub(super) fn shut_bars(player: &Player, grid: &Grid) -> Vec<barrier::Line> {
     let chart = &player.travel.chart;
-    let leaves = chart.shut.keys().filter_map(|id| chart.fixtures.leaves.get(id));
+    let leaves = chart.shut.keys().filter_map(|id| Some((id, chart.fixtures.leaves.get(id)?)));
     leaves
-        .map(|[a, b]| {
-            let floor = super::floor_under(grid, [(a[0] + b[0]) / 2.0, a[1], (a[2] + b[2]) / 2.0])[1];
+        .map(|(id, [a, b])| {
+            let under = || super::floor_under(grid, [(a[0] + b[0]) / 2.0, a[1], (a[2] + b[2]) / 2.0])[1];
+            let floor = chart.fixtures.floors.get(id).copied().unwrap_or_else(under);
             [[a[0], floor, a[2]], [b[0], floor, b[2]]]
         })
         .collect()
+}
+
+/// What works a door, or is only named for one, wherever the name has the word.
+const WORKS_ONE: [&str; 5] = ["button", "lever", "mechanism", "book_", "key"];
+
+/// What stands by a door and is named for it, the word coming after the door's.
+const STANDS_BY_ONE: [&str; 8] = ["blackboard", "sign", "guard", "note", "plaque", "painting", "helper", "trigger"];
+
+/// Whether what is called `name` is a door or a gate, by that name. (Not the blackboard by the door of Danthelon's Dancing Axe: the
+/// host went to open it three times over, six seconds, and looked for another way to where no door stood in its way. Nor all that
+/// is named for Baldur's Gate.)
+pub(super) fn is_called_one(name: &str) -> bool {
+    let name = name.to_ascii_lowercase().replace("baldursgate", "").replace("baldurs_gate", "");
+    let Some(at) = ["door", "gate"].iter().filter_map(|word| name.rfind(word)).max() else { return false };
+    !WORKS_ONE.iter().any(|word| name.contains(word)) && !STANDS_BY_ONE.iter().any(|word| name[at..].contains(word))
 }
 
 #[cfg(test)]
@@ -496,6 +554,36 @@ mod tests {
         assert!(flat_from([5.0, 0.0, 1.0], &stretch) < AT_WALL, "a walker beside the stretch");
         assert!((flat_from([5.0, 0.0, 6.0], &stretch) - 6.0).abs() < 1e-9, "and one far from it");
         assert!((flat_from([13.0, 0.0, 4.0], &stretch) - 5.0).abs() < 1e-9, "past its end the end counts");
+    }
+
+    #[test]
+    fn a_door_of_the_storey_above_stands_in_no_walk_below_it() {
+        // (Highberry's house: shutters anchored at 42, on a floor of their own; the party at 38.)
+        let storey = |h: f32| (-8..8).flat_map(move |e| (-8..8).map(move |n| (e, n, h)));
+        let (from, to) = ([-2.0, 38.0, 0.0], [2.0, 38.0, 0.0]);
+        let house = Grid::of(storey(38.0).chain(storey(42.0)).collect());
+        let shutters = [0.0, 41.995, 0.0];
+        let floor = floor_of(&house, shutters);
+        assert_eq!(floor, Some(42.0));
+        assert!(!in_height(shutters, floor, from, to));
+        assert!(in_height(shutters, floor, [-2.0, 42.0, 0.0], [2.0, 42.0, 0.0]), "but in one on its own storey");
+        // (A door that slides up, anchored 5.8 m over the only floor there is.)
+        let temple = Grid::of(storey(38.0).collect());
+        let round = [0.0, 43.8, 0.0];
+        assert!(in_height(round, floor_of(&temple, round), from, to));
+        assert!(in_height(round, None, from, to), "nor is one let through with no floor known by it");
+    }
+
+    #[test]
+    fn what_stands_by_a_door_is_none() {
+        for door in ["S_DOOR_WyrmRock_GroundPassage_D", "DOOR_Double_Medium_Village_Gate_A_000", "S_DEN_Gate", "S_HAG_HagLair_VictimSign_Door", "S_LOW_BaldursGate_CryptDoor"] {
+            assert!(is_called_one(door), "{door}");
+        }
+        for other in
+            ["S_WYR_DanthelonDancingAxeDoorBlackboard", "S_LOW_AtelierDoorNote", "S_LOW_FoundryGate_WarningPlaque01", "S_LOW_BaldursGateEmptyStallSign", "S_MOO_DoorButton", "BOOK_Door", "S_Wall"]
+        {
+            assert!(!is_called_one(other), "{other}");
+        }
     }
 
     #[test]

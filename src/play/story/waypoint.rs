@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::bridge::osi::{flat_distance, same, Pos};
-use crate::bridge::ui::Screen;
+use crate::bridge::ui::{Node, Screen};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
@@ -80,14 +80,15 @@ const POCKET: &str = "a way out of a pocket";
 /// How long after a look at the map that showed no waypoint of the land (or a map that did not open) the next look is taken.
 const SURVEY_AGAIN: Duration = Duration::from_secs(30 * 60);
 
-/// The name the map gives each level's waypoints (their group's heading).
+/// The name the map gives each level's waypoints (their group's heading: Rivington's stand under the crossing's, the Lower
+/// City's under the city's; looked for under names of their own, none was found, and a party shut in there was never taken out).
 const REGIONS: [(&str, &str); 6] = [
     ("WLD_Main_A", "Wilderness"),
     ("CRE_Main_A", "Githyanki Crèche"),
     ("SCL_Main_A", "Shadow-Cursed Lands"),
     ("INT_Main_A", "Wyrm's Crossing"),
-    ("BGO_Main_A", "Rivington"),
-    ("CTY_Main_A", "Lower City"),
+    ("BGO_Main_A", "Wyrm's Crossing"),
+    ("CTY_Main_A", "Baldur's Gate"),
 ];
 
 /// Where a fast travel is.
@@ -351,6 +352,7 @@ impl Waypoints {
     /// Forgets the walks searched from the waypoints: they are searched afresh when next asked for.
     pub(crate) fn forget_walks(&mut self) {
         self.walks.clear();
+        self.fruitless = None;
     }
 
     /// Whether a journey by the map, or a look at it, is under way: the keys pressed meanwhile are the map's, and no
@@ -601,7 +603,7 @@ pub fn survey(player: &mut Player) -> bool {
 fn read_the_map(player: &mut Player, screen: &Screen) -> Result<usize, BridgeError> {
     let Some(level) = player.state.level.clone() else { return Ok(0) };
     let Some(map) = screen.widget("JournalMap") else { return Ok(0) };
-    let shown: Vec<String> = map.walk().into_iter().filter(|n| n.name == "WaypointEntryButton").filter_map(|n| n.first_text().map(str::to_string)).collect();
+    let shown: Vec<String> = map.walk().into_iter().filter(|n| n.name == "WaypointEntryButton").filter_map(|n| title(n).map(str::to_string)).collect();
     super::shrines::ask(player)?;
     let (mut here, mut learnt) = (0, Vec::new());
     for name in &shown {
@@ -770,7 +772,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                 let last = player.story.waypoints.reclicked;
                 if last != tick {
                     player.story.waypoints.reclicked = tick;
-                    let button = screen.widget("JournalMap").and_then(|m| m.walk().into_iter().find(|n| n.name == "WaypointEntryButton" && n.first_text() == Some(name.as_str())).map(|n| n.id));
+                    let button = screen.widget("JournalMap").and_then(|m| m.walk().into_iter().find(|n| n.name == "WaypointEntryButton" && title(n) == Some(name.as_str())).map(|n| n.id));
                     if let Some(id) = button {
                         log_info!(LOG, "the map is still open: clicking {name} again");
                         player.bridge.ui_act(&json!({ "click": { "id": id } }))?;
@@ -840,10 +842,15 @@ fn chain(player: &mut Player) -> Result<(), BridgeError> {
     Ok(())
 }
 
+/// The name on a waypoint's button, as the waypoint is known by (the map writes one of them with a space at its end).
+fn title(button: &Node) -> Option<&str> {
+    button.first_text().map(str::trim)
+}
+
 /// The button of the waypoint named `place` on the map (its id and name), in whatever region.
 fn named(screen: &Screen, place: &str) -> Option<(i64, String)> {
     let map = screen.widget("JournalMap")?;
-    map.walk().into_iter().find(|n| n.name == "WaypointEntryButton" && n.first_text() == Some(place)).map(|n| (n.id, place.to_string()))
+    map.walk().into_iter().find(|n| n.name == "WaypointEntryButton" && title(n) == Some(place.trim())).map(|n| (n.id, place.to_string()))
 }
 
 /// Where a travel is wanted to lead near: its target, else the objective's.
@@ -873,22 +880,23 @@ fn choose(screen: &Screen, region: Option<&str>, tried: &[String], places: &BTre
 
 /// The region's waypoints not tried yet, in the map's order.
 fn untried(screen: &Screen, region: Option<&str>, tried: &[String]) -> Vec<(i64, String)> {
-    let Some(map) = screen.widget("JournalMap") else { return Vec::new() };
-    // The list of waypoints (the map's own labels name the same places) reads: a region's heading, its waypoints,
-    // the next region's heading ...
+    let (Some(map), Some(region)) = (screen.widget("JournalMap"), region) else { return Vec::new() };
+    // The list of waypoints (the map's own labels name the same places) reads: a region's heading, its waypoints, the next
+    // region's heading ... Only the region's own are meant (another region's is a journey the bot did not mean), and a heading
+    // is a text on no button: one of the city's waypoints has the city's own name.
     let list = map.named("Waypoints").unwrap_or(map);
-    let texts: Vec<&str> = list.texts();
-    // Only the region's own waypoints (another region's is a journey the bot did not mean).
-    let Some(start) = region.and_then(|r| texts.iter().position(|t| *t == r)) else { return Vec::new() };
-    let next_heading = REGIONS.iter().filter_map(|(_, r)| texts.iter().position(|t| t == r)).filter(|&p| p > start).min().unwrap_or(usize::MAX);
-    list.walk()
-        .into_iter()
-        .filter(|n| n.name == "WaypointEntryButton")
-        .filter_map(|b| b.first_text().map(|name| (b.id, name.to_string())))
-        .filter(|(_, name)| !tried.contains(name))
-        // Within the region's part of the list: after its heading, before the next heading.
-        .filter(|(_, name)| texts.iter().position(|t| t == name).is_none_or(|pos| pos >= start && pos <= next_heading))
-        .collect()
+    let (mut under, mut buttons, mut found) = (None, std::collections::HashSet::new(), Vec::new());
+    for n in list.walk() {
+        if n.name == "WaypointEntryButton" {
+            buttons.extend(n.walk().into_iter().map(|part| part.id));
+            if let Some(name) = title(n).filter(|name| under == Some(region) && !tried.iter().any(|t| t == name)) {
+                found.push((n.id, name.to_string()));
+            }
+        } else if !buttons.contains(&n.id) {
+            under = n.text.as_deref().map(str::trim).and_then(|text| REGIONS.iter().map(|(_, heading)| *heading).find(|heading| *heading == text)).or(under);
+        }
+    }
+    found
 }
 
 #[cfg(test)]
@@ -936,5 +944,23 @@ mod tests {
         assert_eq!(choose(&screen, Some("Githyanki Crèche"), &[], &known, Some([900.0, 0.0, 0.0])).map(|c| c.1), Some("Trielta Crags".to_string()));
         assert_eq!(named(&screen, "Roadside Cliffs"), Some((11, "Roadside Cliffs".to_string())), "a named one, whatever the region");
         assert_eq!(named(&screen, "Blighted Village"), None);
+    }
+
+    #[test]
+    fn the_city_s_waypoints_are_found_under_its_heading() {
+        let map = json!([{"id": 91, "type": "ItemsControl", "name": "Waypoints", "children": [
+            {"id": 1, "type": "TextBlock", "text": "Wyrm's Crossing"},
+            {"id": 2, "type": "ItemsControl", "name": "RegionWaypoints", "children": [entry(10, "Rivington"), entry(11, "South Span of Wyrm's Crossing ")]},
+            {"id": 3, "type": "TextBlock", "text": "Baldur's Gate"},
+            {"id": 4, "type": "ItemsControl", "name": "RegionWaypoints", "children": [entry(12, "Basilisk Gate"), entry(13, "Baldur's Gate")]},
+        ]}]);
+        let view: View = lenient::model(&json!({"view": 1, "tree": {"id": 0, "type": "ls.UICanvas", "children": [{"id": 5, "type": "ls.UIWidget", "name": "JournalMap", "children": map}]}}));
+        let screen = Screen::new(vec![view]);
+        let heading = |level: &str| REGIONS.iter().find(|(of, _)| *of == level).map(|(_, name)| *name);
+        let names = |level: &str| untried(&screen, heading(level), &[]).into_iter().map(|(_, name)| name).collect::<Vec<_>>();
+        assert_eq!(names("CTY_Main_A"), ["Basilisk Gate", "Baldur's Gate"]);
+        assert_eq!(names("BGO_Main_A"), ["Rivington", "South Span of Wyrm's Crossing"], "the name without the space at its end");
+        assert_eq!(named(&screen, "South Span of Wyrm's Crossing").map(|n| n.0), Some(11));
+        assert_eq!(named(&screen, "Baldur's Gate").map(|n| n.0), Some(13), "the waypoint, not the heading");
     }
 }

@@ -166,9 +166,25 @@ impl Bridge {
     }
 
     /// Sends a character walking (or running: `speed` is `Walk`, `Run` or `Sprint`) to a position; the engine fires
-    /// `EntityEvent(character, event)` on arrival.
+    /// `EntityEvent(character, event)` on arrival. A walk under way that leads elsewhere is ended first (see `walks`).
     pub fn move_to(&self, character: &str, to: Pos, speed: &str, event: &str) -> Result<bool, BridgeError> {
+        if let Some(from) = self.position(character)? {
+            if self.walks.order(character, from, to) {
+                self.call_unchanging("PurgeOsirisQueue", &[json!(character), json!(1)])?;
+            }
+        }
         self.call("CharacterMoveToPosition", &[json!(character), json!(to[0]), json!(to[1]), json!(to[2]), json!(speed), json!(event), json!(0)])
+    }
+
+    /// Ends the walk `character` is on, if any: what it is to do next it does from where it stands, at once (an order after
+    /// a walk waits in the character's queue until the walk is done, or goes unheard).
+    pub fn stand_still(&self, character: &str) -> Result<(), BridgeError> {
+        if let Some(at) = self.position(character)? {
+            if self.walks.end(character, at) {
+                self.call_unchanging("PurgeOsirisQueue", &[json!(character), json!(1)])?;
+            }
+        }
+        Ok(())
     }
 
     /// Whether a story flag is set (`obj` is the flag's owner; NULL GUID for global flags).
@@ -182,7 +198,10 @@ impl Bridge {
     /// meanwhile the step is told it is [`BridgeError::Pending`] (a step that waited here stood for many seconds, the
     /// host standing with it).
     fn iterate(&self, call: &str, args: &[Value], what: &str) -> Result<Vec<String>, BridgeError> {
-        let key = format!("{call} {}", Value::from(args.to_vec()));
+        let key = super::listings::key(call, args);
+        if let Some(found) = self.made_ahead(&key) {
+            return Ok(found);
+        }
         let mut listing = match self.take_listing(&key) {
             Some(listing) => listing,
             None => {
@@ -258,6 +277,13 @@ impl Bridge {
         if let Some(items) = self.listed(obj) {
             return Ok(items);
         }
+        let mates = self.housemates(obj);
+        if mates.len() > 1 {
+            self.inventories_ahead(&mates)?;
+            if let Some(items) = self.listed(obj) {
+                return Ok(items);
+            }
+        }
         let items = self.iterate("IterateInventory", &[json!(obj)], "inventory")?;
         self.keep_listing(obj, &items);
         Ok(items)
@@ -271,29 +297,26 @@ impl Bridge {
     /// Looks at many characters at once (in batches): how `looker` sees them.
     pub fn survey(&self, looker: &str, names: &[String]) -> Result<Vec<Sighting>, BridgeError> {
         let mut out = Vec::new();
-        // (Large chunks: a batch of hundreds costs one tick of the game, as one question does.)
-        for chunk in names.chunks(160) {
-            let mut asks = Vec::new();
-            for n in chunk {
-                asks.push(json!({ "query": "IsEnemy", "args": [looker, n, null] }));
-                asks.push(json!({ "query": "IsDead", "args": [n, null] }));
-                asks.push(json!({ "query": "GetLevel", "args": [n, null] }));
-                asks.push(json!({ "query": "GetPosition", "args": [n, null, null, null] }));
-                asks.push(json!({ "query": "GetHitpoints", "args": [n, null] }));
-            }
-            let answers = self.batch(&asks)?;
-            let args = |k: usize| answers.get(k).filter(|v| v.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|v| v.get("args")).and_then(Value::as_array);
-            for (i, n) in chunk.iter().enumerate() {
-                let int = |k: usize, at: usize| args(5 * i + k).and_then(|a| a.get(at)).and_then(Value::as_i64);
-                out.push(Sighting {
-                    name: n.clone(),
-                    enemy: int(0, 2) == Some(1),
-                    dead: int(1, 1) == Some(1),
-                    level: int(2, 1).unwrap_or(0),
-                    hp: int(4, 1).unwrap_or(0),
-                    at: args(5 * i + 3).map(|a| [f(a, 1), f(a, 2), f(a, 3)]),
-                });
-            }
+        let mut asks = Vec::new();
+        for n in names {
+            asks.push(json!({ "query": "IsEnemy", "args": [looker, n, null] }));
+            asks.push(json!({ "query": "IsDead", "args": [n, null] }));
+            asks.push(json!({ "query": "GetLevel", "args": [n, null] }));
+            asks.push(json!({ "query": "GetPosition", "args": [n, null, null, null] }));
+            asks.push(json!({ "query": "GetHitpoints", "args": [n, null] }));
+        }
+        let answers = self.batch(&asks)?;
+        let args = |k: usize| answers.get(k).filter(|v| v.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|v| v.get("args")).and_then(Value::as_array);
+        for (i, n) in names.iter().enumerate() {
+            let int = |k: usize, at: usize| args(5 * i + k).and_then(|a| a.get(at)).and_then(Value::as_i64);
+            out.push(Sighting {
+                name: n.clone(),
+                enemy: int(0, 2) == Some(1),
+                dead: int(1, 1) == Some(1),
+                level: int(2, 1).unwrap_or(0),
+                hp: int(4, 1).unwrap_or(0),
+                at: args(5 * i + 3).map(|a| [f(a, 1), f(a, 2), f(a, 3)]),
+            });
         }
         Ok(out)
     }

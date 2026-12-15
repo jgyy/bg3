@@ -157,6 +157,9 @@ const CAMP_TALKS: usize = 2;
 /// its map, hundreds of metres from any ground of it), in metres.
 const IN_CAMP_FAR: f64 = 300.0;
 
+/// How long a way to what the main line asks for next is looked for again before it is left.
+const WAY_OPENS: Duration = Duration::from_secs(15);
+
 /// No walk comes near `bound`, the objective's target: where it is a companion out of the party waiting in camp (Halsin
 /// there with Thaniel after his portal), the party goes to camp, where whoever has something to say is heard (see
 /// `upkeep`), at most [`CAMP_TALKS`] times; else the objective is left.
@@ -170,6 +173,15 @@ pub(super) fn no_walk(player: &mut Player, screen: &Screen, host: &str, o: &Obje
         player.story.camp_visit = Some(Instant::now());
         player.travel.walk = None;
         return Ok(Step::Acted(format!("{}: to camp", o.name)));
+    }
+    // (A way the story has just opened is not there at once: Wyrm's Rock's drawbridge was still on its way down when the way
+    // over it was asked for, and the coronation was given up two seconds after the party had been let in to it.)
+    if !o.optional && player.story.current.is_some_and(|(name, since)| name == o.name && since.elapsed() < WAY_OPENS) {
+        chart::passages::gaps_anew(player);
+        player.travel.forget_ways();
+        player.story.waypoints.forget_walks();
+        player.story.reach_asked = None;
+        return Ok(Step::Waited(format!("{}: no way there yet: looking again", o.name)));
     }
     log_warning!(LOG, "{}: no walk comes near {bound}, from here or from any waypoint found: left", o.name);
     player.story.give_up(o.name);
@@ -253,6 +265,16 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             player.save()?;
         }
     }
+    // (And gone into together: the host met Orpheus's royal guard alone, two of the party 43 m behind it on another rock.)
+    if o.rested && !o.alone && !o.apart && o.unseen.is_empty() && !player.state.in_combat() && !player.state.in_dialog() {
+        if let Some(at) = target(&o.goal) {
+            if player.bridge.distance(who, at)?.is_some_and(|d| d <= DOOR) {
+                if let Some(step) = travel::muster(player, who, o.name)? {
+                    return Ok(step);
+                }
+            }
+        }
+    }
     match o.goal {
         Goal::Use(_) if matches!(o.done, Done::InParty(c) if player.bridge.distance(who, c)?.is_some_and(|d| d < REJOIN) && !player.bridge.is("IsInvisible", c)?) => {
             // A companion met before and left behind (in camp): asked to come along again. (One not met yet may
@@ -281,6 +303,12 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                     used(player, o);
                     return Ok(Step::Acted(o.name.to_string()));
                 }
+            }
+            // (Sent to use it, the character is on its way by the engine's own path still, round a stair to the hatch behind it:
+            // no walk is ordered over that. One was, two seconds on: the hatch took all four down into the Elfsong's cellar, and
+            // the walk, carried out from there, led the host back up its stairs, out of the fight the other three were in.)
+            if player.story.uses.0 == o.name && player.story.used_at.is_some_and(|t| t.elapsed() < USE_ANSWERS && player.state.use_over.is_none_or(|over| over < t)) {
+                return Ok(Step::Waited(format!("{}: on the way to use it", o.name)));
             }
             // The character walks right up to the item first, as a player's does (the engine's use reaches it from
             // where the character stands).
@@ -387,7 +415,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
         Goal::Reach(obj, near) => {
             // (Already by them: waited with them (one led out of a burning house), not ordered to walk where one stands.)
             if player.bridge.distance(who, obj)?.is_some_and(|d| d <= near) {
-                return Ok(Step::Waited(format!("{}: by them", o.name)));
+                return Ok(stalled(player, o).unwrap_or_else(|| Step::Waited(format!("{}: by them", o.name))));
             }
             travel::hop(player, who, obj, o.name)?;
         }
@@ -715,6 +743,45 @@ pub(super) fn patience(o: &Objective) -> Duration {
     }
 }
 
+/// How long the party stands by the target of an objective the story may stall on ([`Objective::stalls`]) before it has.
+const STALLED: Duration = Duration::from_secs(12);
+/// How long apart two looks at such a stand may lie for it to be the same one (a fight or a talk in between ends it).
+const SAME_STAND: Duration = Duration::from_secs(3);
+/// How many times a save from before such an objective is loaded before the objective is given up.
+const STALL_LOADS: u32 = 4;
+
+/// A stand by an objective's target.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Stand {
+    /// when it began, and when it was last looked at
+    seen: Option<(Instant, Instant)>,
+    /// how many saves were loaded for stalls of one objective, and its name
+    loads: (&'static str, u32),
+}
+
+/// The party stands by the target of `o`: where the story may stall there and nothing has come of the stand for a while, a save
+/// from before it is loaded, one further back from the second time on. The step, or None where the stand goes on.
+fn stalled(player: &mut Player, o: &Objective) -> Option<Step> {
+    let now = Instant::now();
+    let since = player.story.stand.seen.filter(|(_, last)| last.elapsed() < SAME_STAND).map_or(now, |(since, _)| since);
+    player.story.stand.seen = Some((since, now));
+    if !o.stalls || since.elapsed() < STALLED {
+        return None;
+    }
+    player.story.stand.seen = None;
+    let loads = if player.story.stand.loads.0 == o.name { player.story.stand.loads.1 } else { 0 };
+    player.story.stand.loads = (o.name, loads + 1);
+    if loads >= STALL_LOADS {
+        log_warning!(LOG, "{}: the story stalled {loads} times: given up", o.name);
+        player.story.give_up(o.name);
+        return Some(Step::Acted(format!("gave up on {}", o.name)));
+    }
+    log_warning!(LOG, "{}: nothing has come of standing here for {} s: the story has stalled: loading a save from before it ({} skipped)", o.name, STALLED.as_secs(), loads.saturating_sub(1));
+    player.bad_saves = i64::from(loads.saturating_sub(1));
+    player.reload = true;
+    Some(Step::Acted(format!("{}: taken back", o.name)))
+}
+
 /// The objective's item was used: one used only once ([`Goal::UseOnce`]) is done with, whatever came of it.
 fn used(player: &mut Player, o: &Objective) {
     let times = if player.story.uses.0 == o.name { player.story.uses.1 + 1 } else { 1 };
@@ -884,8 +951,11 @@ fn ward(player: &mut Player, o: &Objective) -> Result<Option<Step>, BridgeError>
 }
 /// How long a take waits on what it cannot have (it is held by the party already, or is not there to be had) before it
 /// is given up: nothing the bot does brings it about, and the story's own has long been done (the pixie's lantern, freed
-/// and gone, stood a party in the cursed lands waiting two minutes at a time).
+/// and gone, stood a party in the cursed lands waiting two minutes at a time). What the story can do without is waited for no
+/// longer than the game takes to tell where a thing is.
 const TAKE_PATIENCE: Duration = Duration::from_secs(30);
+/// The same for an objective the story can do without.
+const SPARE_PATIENCE: Duration = Duration::from_secs(3);
 /// How long a socket waits for the gems it lacks before the objective is given up (a moment for a gem just taken to be
 /// told of: the one in a pocket not reached held the party five minutes at the altar, over and over).
 const SOCKET_SHORT_FOR: Duration = Duration::from_secs(30);
@@ -896,7 +966,7 @@ const SHADOW_PATIENCE: Duration = Duration::from_secs(25);
 fn waiting_for_it(player: &mut Player, o: &Objective, why: &str) -> Step {
     // (A shadow that watches the thing passes by in time, as a trial's guard does: the party waits, hidden, for it.)
     let watched = why == "a shadow watches it";
-    if !watched && player.story.current.is_some_and(|(name, since)| name == o.name && since.elapsed() > TAKE_PATIENCE) {
+    if !watched && player.story.current.is_some_and(|(name, since)| name == o.name && since.elapsed() > if o.optional { SPARE_PATIENCE } else { TAKE_PATIENCE }) {
         log_info!(LOG, "{}: {why}, and nothing the party does changes that: given up", o.name);
         player.story.give_up(o.name);
         return Step::Acted(format!("gave up on {}", o.name));

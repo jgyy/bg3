@@ -51,6 +51,8 @@ pub struct LevelMap {
     pub story_doors: Vec<String>,
     /// where its triggers stand, by GUID (the spots a door that leads elsewhere sets its user down at, many of them)
     pub spots: HashMap<String, crate::bridge::osi::Pos>,
+    /// its guarded ground (see [`zones::guarded`])
+    pub guarded: Vec<(String, [f64; 6])>,
 }
 
 /// Reads the map of `level` from the packages of the game in `game_dir`.
@@ -63,6 +65,7 @@ pub fn load(game_dir: &Path, level: &str) -> Result<LevelMap, MapError> {
     let mut deadly: Vec<zones::Zone> = Vec::new();
     let mut story_doors = std::collections::BTreeSet::new();
     let mut spots: HashMap<String, crate::bridge::osi::Pos> = HashMap::new();
+    let mut guarded: Vec<(String, [f64; 6])> = Vec::new();
     for pak in &paks {
         for entry in pak.entries.iter().filter(|e| e.name.contains("/Story/RawFiles/Goals/") && e.name.ends_with(".txt")) {
             match pak.read(entry) {
@@ -95,6 +98,10 @@ pub fn load(game_dir: &Path, level: &str) -> Result<LevelMap, MapError> {
                             Ok(found) => deadly.extend(found),
                             Err(e) => log_warning!(LOG, "the triggers of {level} in {}: {e}", entry.name),
                         }
+                        match zones::guarded(&bytes) {
+                            Ok(found) => guarded.extend(found),
+                            Err(e) => log_warning!(LOG, "the guarded ground of {level} in {}: {e}", entry.name),
+                        }
                         match zones::spots(&bytes) {
                             Ok(found) => spots.extend(found),
                             Err(e) => log_warning!(LOG, "the trigger spots of {level} in {}: {e}", entry.name),
@@ -115,7 +122,7 @@ pub fn load(game_dir: &Path, level: &str) -> Result<LevelMap, MapError> {
     }
     items.sort_by(|a, b| a.guid.cmp(&b.guid));
     items.dedup_by(|a, b| a.guid == b.guid);
-    Ok(LevelMap { grid, objects: items, story_doors: story_doors.into_iter().collect(), spots })
+    Ok(LevelMap { grid, objects: items, story_doors: story_doors.into_iter().collect(), spots, guarded })
 }
 
 /// A part of a land with a level of its own (see [`zones::Bounds`]), with what the game's table says of it.

@@ -1,6 +1,7 @@
 //! The jumps: how far a walker can jump, and the ordering of one (a long way down by one nobody is hurt by is jumped
 //! alone, onto a spot with room; a jump that did not happen is tried onto another spot).
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -12,6 +13,8 @@ use crate::bridge::BridgeError;
 use crate::map::falls;
 use crate::map::grid::{place_of, Grid, STEP};
 use crate::map::route::{joined, Leg, Route, MAX_JUMP};
+use crate::map::LevelMap;
+use crate::play::combat::budget::{payable, Cost};
 use crate::play::story::{party, travel};
 use crate::play::Player;
 use crate::{log_debug, log_info};
@@ -107,40 +110,167 @@ const TOUCH_NEAR: f64 = 6.0;
 const SPELL_TAKES: Duration = Duration::from_secs(8);
 /// How often a jump spell that did not take is cast on one before it is given up.
 const SPELL_TRIES: u8 = 3;
+/// How long the tries on one count: at a gap come to later it is helped anew.
+const TRIES_AGE: Duration = Duration::from_secs(60);
+/// How far from the host one who cannot make its jump alone may be for the host to wait for it at the edge, in metres.
+const COMES_FROM: f64 = 30.0;
+/// How long the host waits at a gap's edge for those who are to be helped over it, and for whoever helps them.
+const COMES_IN: Duration = Duration::from_secs(10);
+/// How long a way is kept to what the weakest of the party can jump, once it was taken for it.
+const TOGETHER_FOR: Duration = Duration::from_secs(180);
+/// How much farther from the target the way the whole party can take may end than the host's own, in metres.
+const AS_NEAR: f64 = 1.0;
 
-/// Casts on `weak` a spell that triples its jump, by a member standing near it: whether one is cast or still awaited.
-fn boost(player: &mut Player, weak: &str) -> Result<bool, BridgeError> {
-    let tries = match &player.travel.boosted {
-        Some((of, at, tries)) if same(of, weak) && at.elapsed() < SPELL_TAKES => return Ok(*tries <= SPELL_TRIES),
-        Some((of, _, tries)) if same(of, weak) => *tries,
-        _ => 0,
-    };
-    if tries >= SPELL_TRIES {
-        return Ok(false);
-    }
+/// A jump spell cast.
+#[derive(Debug, Clone)]
+pub(crate) struct Boost {
+    /// on whom
+    on: String,
+    /// by whom
+    by: String,
+    /// the spell
+    spell: &'static str,
+    /// what it took of its caster (None once given back: it did not take)
+    paid: Option<Cost>,
+    /// when
+    at: Instant,
+    /// how many were cast on the same one of late
+    tries: u8,
+}
+
+/// Who of the party can pay for a jump spell now (whatever a rest brings back once is cast once, as a player casts it): the
+/// caster, the spell and what it takes; the one nearest to `weak` first.
+fn caster(player: &mut Player, weak: &str) -> Result<Option<(String, &'static str, Cost)>, BridgeError> {
+    player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
+    let mut best: Option<(f64, String, &'static str, Cost)> = None;
     for member in party(player)? {
-        if !same(&member, weak) && !player.bridge.distance(&member, weak)?.is_some_and(|d| d <= TOUCH_NEAR) {
+        if player.bridge.hitpoints(&member)? == Some(0) {
+            continue;
+        }
+        let far = if same(&member, weak) { 0.0 } else { player.bridge.distance(&member, weak)?.unwrap_or(f64::MAX) };
+        if best.as_ref().is_some_and(|b| b.0 <= far) {
             continue;
         }
         for spell in JUMP_SPELLS {
-            if player.bridge.has_spell(&member, spell)? && player.bridge.hitpoints(&member)? != Some(0) {
-                log_info!(LOG, "{member} casts {spell} on {weak}, who cannot make the jump alone");
-                player.bridge.use_spell(&member, spell, weak)?;
-                player.travel.boosted = Some((weak.to_string(), Instant::now(), tries + 1));
-                player.travel.chart.leaps.remove(guid(weak));
-                return Ok(true);
+            if !player.bridge.has_spell(&member, spell)? {
+                continue;
+            }
+            if let Some(paid) = payable(player, &member, spell, &player.combat.costs.of(spell), 0.0)? {
+                best = Some((far, member, spell, paid));
+                break;
             }
         }
     }
-    Ok(false)
+    Ok(best.map(|(_, member, spell, paid)| (member, spell, paid)))
 }
 
-/// The member beside `who` (other than it and the host, which crosses first) that cannot jump `gap` metres without a
-/// jump spell, if any: it is helped over before `who`, the caster perhaps, leaves its side.
-fn left_short(player: &mut Player, who: &str, gap: f64) -> Result<Option<String>, BridgeError> {
+/// Casts on `weak` a spell that triples its jump, by a member standing near it: whether one is cast or still awaited.
+fn boost(player: &mut Player, weak: &str) -> Result<bool, BridgeError> {
+    let mut tries = 0;
+    if let Some(last) = player.travel.boosted.clone().filter(|b| same(&b.on, weak) && b.at.elapsed() < TRIES_AGE) {
+        if last.at.elapsed() < SPELL_TAKES {
+            // (Measured anew at the next look: the spell may have taken by then.)
+            player.travel.chart.leaps.remove(guid(weak));
+            return Ok(last.tries <= SPELL_TRIES);
+        }
+        // (One that did not take cost nothing.)
+        if let Some(paid) = last.paid.as_ref().filter(|_| last.at.elapsed() < SPELL_TAKES * 2) {
+            if !player.bridge.has_status(weak, LONG_JUMP.0)? {
+                player.combat.ledger.refund(&last.by, paid, last.spell);
+                if let Some(last) = &mut player.travel.boosted {
+                    last.paid = None;
+                }
+            }
+        }
+        tries = last.tries;
+    }
+    if tries >= SPELL_TRIES {
+        return Ok(false);
+    }
+    let Some((member, spell, paid)) = caster(player, weak)? else { return Ok(false) };
+    if !same(&member, weak) && !player.bridge.distance(&member, weak)?.is_some_and(|d| d <= TOUCH_NEAR) {
+        return Ok(false);
+    }
+    log_info!(LOG, "{member} casts {spell} on {weak}, who cannot make the jump alone");
+    player.bridge.use_spell(&member, spell, weak)?;
+    player.combat.ledger.charge(&member, &paid, spell);
+    player.travel.boosted = Some(Boost { on: weak.to_string(), by: member, spell, paid: Some(paid), at: Instant::now(), tries: tries + 1 });
+    player.travel.chart.leaps.remove(guid(weak));
+    Ok(true)
+}
+
+/// Whether the host is to hold before it leaps from `from` to `landing`, a gap one of the others cannot make alone and no walk
+/// leads round: those linked to the host jump after it at once, the caster of a jump spell among them, and then nobody is left
+/// to help the one who cannot (Gale, who jumps three metres and a half, stood behind a gap of five on the cliff below Wyrm's
+/// Crossing until the gate let it through). So the host waits at the edge for those still on their way to it (it leapt three
+/// seconds after the ladder, the others at its head yet, and Gale walked 125 m round), and the one who cannot is helped; where
+/// nobody can help it, the party takes the way to `to` that all of them can, if there is one.
+pub(super) fn helps_over(player: &mut Player, map: &Arc<LevelMap>, who: &str, (from, landing): (Pos, Pos), (target, to): (&str, Pos)) -> Result<bool, BridgeError> {
+    let leads = player.story.host.as_deref().is_some_and(|host| same(host, who));
+    let alone = player.story.current().is_none_or(|o| o.alone || o.apart || !o.unseen.is_empty());
+    if !leads || alone || player.state.in_combat() || from[1] - landing[1] > 1.0 || joined(&map.grid, from, landing) {
+        return Ok(false);
+    }
+    let Some(weak) = left_short(player, who, from, landing, COMES_FROM)? else {
+        player.travel.chart.waiting = None;
+        return Ok(false);
+    };
+    if boost(player, &weak)? {
+        return Ok(true);
+    }
+    if let Some((helper, _, _)) = caster(player, &weak)? {
+        let key = format!("gap {:.0} {:.0}", landing[0], landing[2]);
+        let since = match &player.travel.chart.waiting {
+            Some((at, since)) if *at == key && since.elapsed() < COMES_IN * 3 => *since,
+            _ => {
+                log_info!(LOG, "waiting at the edge of a gap of {:.1} m for {weak}, whom {helper} is to help over it", flat_distance(from, landing));
+                let now = Instant::now();
+                player.travel.chart.waiting = Some((key, now));
+                now
+            }
+        };
+        if since.elapsed() >= COMES_IN {
+            return Ok(false);
+        }
+        for member in [&weak, &helper] {
+            if !same(member, who) && player.bridge.distance(member, who)?.is_some_and(|d| d > TOUCH_NEAR / 2.0) {
+                super::lead(player, member, from)?;
+            }
+        }
+        return Ok(true);
+    }
+    let reach = leap(player, &weak)?;
+    let off = super::kept_off(player, &map.grid);
+    let round = super::way_to(player, who, map, from, to, &off, &[], reach)?;
+    let short = player.travel.chart.way.as_ref().map_or(0.0, |way| way.short);
+    if round.is_none_or(|way| way.short > short + AS_NEAR) {
+        return Ok(false);
+    }
+    log_info!(LOG, "{weak} jumps {reach:.1} m, and nobody can help it over the gap of {:.1} m: the party goes a way that all of it can", flat_distance(from, landing));
+    player.travel.chart.together = Some((target.to_string(), reach, Instant::now()));
+    player.travel.chart.way = None;
+    Ok(true)
+}
+
+/// How far the host jumps on its way to `target`: what it can ([`leap`]), or what the weakest of the party can where the way was
+/// taken for that one's sake.
+pub(super) fn planned(player: &mut Player, who: &str, target: &str) -> Result<f64, BridgeError> {
+    let reach = leap(player, who)?;
+    let kept = player.travel.chart.together.as_ref().filter(|(of, _, at)| of == target && at.elapsed() < TOGETHER_FOR).map(|(_, most, _)| *most);
+    Ok(kept.map_or(reach, |most| reach.min(most)))
+}
+
+/// The member within `within` metres of `who` (other than it and the host, which crosses first), on its side of the gap, that
+/// cannot jump from `from` to `landing` without a jump spell, if any: it is helped over before `who`, the caster perhaps, leaves
+/// its side.
+fn left_short(player: &mut Player, who: &str, from: Pos, landing: Pos, within: f64) -> Result<Option<String>, BridgeError> {
+    let gap = flat_distance(from, landing);
     let host = player.story.host.clone().unwrap_or_default();
     for member in party(player)? {
-        if same(&member, who) || same(&member, &host) || !player.bridge.distance(&member, who)?.is_some_and(|d| d <= TOUCH_NEAR) {
+        if same(&member, who) || same(&member, &host) || !player.bridge.distance(&member, who)?.is_some_and(|d| d <= within) {
+            continue;
+        }
+        if player.bridge.hitpoints(&member)? == Some(0) || player.bridge.position(&member)?.is_none_or(|p| super::apart(p, landing) < super::apart(p, from)) {
             continue;
         }
         let reach = leap(player, &member)?;
@@ -164,6 +294,24 @@ pub(super) struct Jumping {
     pub(super) seq: i64,
 }
 
+/// Whether the game has refused the jump ordered of the host, `who` (known at once: the jump's whole time was waited out for
+/// each of a dozen refused from one spot, half a minute on a roof in Rivington).
+pub(crate) fn refused(player: &Player, who: &str) -> bool {
+    player.travel.chart.jumping.is_some_and(|jump| player.state.outcome(who, jump.seq, |spell| spell == "Projectile_Jump") == Some(true) || unheard(player, who, &jump))
+}
+
+/// How soon the game takes up a jump it makes: 419 of 423 were within a twentieth of a second.
+const TAKEN_UP: Duration = Duration::from_millis(600);
+
+/// Whether the game has passed a jump over without a word (the same one ordered again after a refusal, above all: it was waited
+/// out for three seconds each time).
+fn unheard(player: &Player, who: &str, jump: &Jumping) -> bool {
+    player.state.unanswered(who, jump.seq, jump.since, TAKEN_UP)
+}
+
+/// How far the walker comes to stand from where a jump was ordered for it to have been under way still, in metres.
+const STILL_WALKING: f64 = 0.3;
+
 /// Whether a jump of the host's is under way (it stands still while it gathers itself for one).
 pub(crate) fn jumping(player: &Player) -> bool {
     player.travel.chart.jumping.is_some_and(|j| j.since.elapsed() < jump_time(player))
@@ -179,7 +327,10 @@ pub(super) fn made(from: Pos, landing: Pos) -> f64 {
 /// the jumper, or something the map does not know is in the way), is kept off: its landing and where it was made from.
 pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> bool {
     let Some(jump) = player.travel.chart.jumping else { return false };
-    let refused = player.state.outcome(who, jump.seq, |spell| spell == "Projectile_Jump") == Some(true);
+    let still_walking = super::apart(at, jump.from) > STILL_WALKING;
+    let unheard = !still_walking && unheard(player, who, &jump);
+    let told = player.state.outcome(who, jump.seq, |spell| spell == "Projectile_Jump") == Some(true);
+    let refused = told || unheard;
     log_debug!(
         LOG,
         "{name}: jump to {:?} from {:?}: now at [{:.2}, {:.2}, {:.2}], {:.1} m from the landing, {:.1} s ago{}",
@@ -190,12 +341,20 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
         at[2],
         super::apart(at, jump.landing),
         jump.since.elapsed().as_secs_f64(),
-        if refused { ", refused" } else { "" }
+        match (told, unheard) {
+            (true, _) => ", refused",
+            (_, true) => ", passed over",
+            _ => "",
+        }
     );
     // (Height counted: a jump up a ledge lands barely a step off, on another floor.)
     if !refused && super::apart(at, jump.landing) <= made(jump.from, jump.landing) {
         (player.travel.chart.jumping, player.travel.chart.refusal) = (None, None);
         player.travel.landed = Some(Instant::now());
+        // (Where no walk joins the two sides the others have yet to come over: the host holds at the landing for them.)
+        let together = player.story.current().is_some_and(|o| !o.alone && !o.apart && o.unseen.is_empty());
+        let parted = player.travel.chart.maps.peek(&player.travel.chart.fixtures.level).is_some_and(|map| !joined(&map.grid, jump.landing, jump.from));
+        player.travel.across = (together && parted).then(|| travel::Across { from: jump.from, landing: jump.landing, since: Instant::now(), cleared: false });
         return false;
     }
     if !refused && jump.since.elapsed() < jump_time(player) {
@@ -206,7 +365,8 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
         player.travel.chart.jumping = None;
         return false;
     }
-    if refused && player.travel.chart.once_more(jump.landing) {
+    // (Ordered again of a walker at rest, not one of 35 was made.)
+    if refused && still_walking && player.travel.chart.once_more(jump.from, jump.landing) {
         log_info!(LOG, "{name}: the game refused the jump to {:?}: ordered again from where {who} stands", jump.landing);
         player.travel.chart.jumping = None;
         return false;
@@ -219,7 +379,7 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
         player.travel.chart.shut.insert(key, (spot, Instant::now()));
     }
     // (And no jump about them: the next spot along the wall that was taken for a gap fares no better.)
-    player.travel.chart.missed_jump(&[jump.landing, jump.from], refused);
+    player.travel.chart.missed_jump(&[jump.landing, jump.from], told);
     player.travel.chart.way = None;
     false
 }
@@ -323,7 +483,8 @@ pub(super) fn drop_leap(player: &mut Player, who: &str) -> Result<Option<f64>, B
             continue;
         }
         let linked = player.bridge.query("InSamePartyGroup", &[json!(member), json!(who), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1);
-        if linked {
+        // (Those unlinked for a long jump down follow all the same: a gap the weakest cannot jump parts the party for good.)
+        if linked || travel::to_follow(player, &member) {
             let reach = (leap(player, &member)? - FOLLOWER_SPARE).max(0.0);
             most = Some(most.map_or(reach, |m| m.min(reach)));
         }
@@ -332,8 +493,88 @@ pub(super) fn drop_leap(player: &mut Player, who: &str) -> Result<Option<f64>, B
     Ok(most)
 }
 
+/// The next stretch of a way over a gap.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Stretch {
+    /// the walk to the edge, or as far towards it as the walker goes
+    Walk(Pos),
+    /// the jump from where the walker stands, and where it lands
+    Jump(Pos),
+}
+
+/// The next stretch of `legs` from `from` where the first thing on the way that is no walk is a jump: the jump itself for one
+/// who stands at its edge, else the walk there, `reach` metres of it at most.
+fn next_stretch(legs: &[Leg], from: Pos, reach: f64) -> Option<Stretch> {
+    if let Some(landing) = lip_of_a_jump(legs, from) {
+        return Some(Stretch::Jump(landing));
+    }
+    let walks = legs.iter().take_while(|leg| matches!(leg, Leg::Walk(_))).count();
+    if !matches!(legs.get(walks), Some(Leg::Jump(_))) {
+        return None;
+    }
+    let (mut walked, mut last, mut spot) = (0.0, from, None);
+    for p in legs[..walks].iter().map(super::end) {
+        walked += flat_distance(last, p);
+        if walked > reach {
+            break;
+        }
+        (last, spot) = (p, Some(p));
+    }
+    spot.map(Stretch::Walk)
+}
+
+/// How much nearer its end a way over a gap has to lead to be taken in a fight, in metres.
+const WORTH_A_LEAP: f64 = 4.0;
+
+/// The next stretch of the map's way over a gap from `who` to `to` (a drop no fall of which hurts among the gaps), `reach` metres
+/// of walking at most: how one cut off from a fight gets to it. None where the way takes no jump next, or leads hardly nearer.
+pub(crate) fn over_a_gap(player: &mut Player, who: &str, to: Pos, reach: f64) -> Result<Option<Stretch>, BridgeError> {
+    let Some(map) = super::ready(player, who)? else { return Ok(None) };
+    let Some(from) = player.bridge.position(who)? else { return Ok(None) };
+    let (off, jumps) = (super::kept_off(player, &map.grid), leap(player, who)?);
+    let Some(way) = super::way_to(player, who, &map, from, to, &off, &[], jumps)? else { return Ok(None) };
+    if way.short + WORTH_A_LEAP > super::apart(from, to) {
+        return Ok(None);
+    }
+    Ok(next_stretch(&way.legs, from, reach))
+}
+
+/// Has `who` jump to `landing` from where it stands (see [`jump`]); where it lands, when the jump was ordered.
+pub(crate) fn leap_to(player: &mut Player, who: &str, landing: Pos) -> Result<Option<Pos>, BridgeError> {
+    let Some(map) = super::ready(player, who)? else { return Ok(None) };
+    jump(player, &map.grid, who, landing)
+}
+
+/// The spot of `way` (a way that ends by one standing at `from`) to jump to from there: the last of it far enough for a jump, no
+/// farther than `reach` and not above the jumper.
+fn off_to(way: &[Pos], from: Pos, reach: f64) -> Option<Pos> {
+    way.iter().rev().copied().find(|p| (SHORT_JUMP..=reach).contains(&flat_distance(*p, from)) && p[1] <= from[1] + 0.5)
+}
+
+/// Has `who`, called and not moving from where it stands, jump to the way that leads there from `to`, the host's place; whether a
+/// jump is ordered, or under way. (Lae'zel came down from a jump after the host's onto a table, a metre up: no walk leads off
+/// one, she was called to it every second and a half, and the host went back for her five times over, 2026-12-15.)
+pub(crate) fn off_a_perch(player: &mut Player, who: &str, to: Pos) -> Result<bool, BridgeError> {
+    let Some(map) = super::ready(player, who)? else { return Ok(false) };
+    let Some(from) = player.bridge.position(who)? else { return Ok(false) };
+    let reach = leap(player, who)?;
+    let off = super::kept_off(player, &map.grid);
+    // (Only where its own way leads nowhere: one who has a way to walk is led by it.)
+    if super::way_to(player, who, &map, from, to, &off, &[], reach)?.is_some_and(|way| way.short <= super::LED_SHORT) {
+        return Ok(false);
+    }
+    let Some(way) = super::way_to(player, who, &map, to, from, &off, &[], reach)? else { return Ok(false) };
+    let spots: Vec<Pos> = way.legs.iter().map(super::end).collect();
+    let Some(landing) = off_to(&spots, from, reach) else { return Ok(false) };
+    let jumps = jump(player, &map.grid, who, landing)?.is_some();
+    if jumps {
+        log_info!(LOG, "{who} stands where no walk leads from, [{:.1}, {:.1}, {:.1}]: it jumps off to {landing:?}", from[0], from[1], from[2]);
+    }
+    Ok(jumps)
+}
+
 /// Whether a long jump was made a moment ago (the next waits: two in the air may knock one off).
-pub(super) fn in_the_air(player: &Player) -> bool {
+pub(in crate::play::story) fn in_the_air(player: &Player) -> bool {
     player.travel.falling.is_some_and(|t| t.elapsed() < FALL_PACE.div_f64(player.speed.max(1.0)))
 }
 
@@ -371,8 +612,10 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         return Ok(None);
     }
     let host_leads = player.story.host.as_deref().is_some_and(|h| same(h, who));
-    if over_water && !host_leads {
-        if let Some(weak) = left_short(player, who, flat_distance(from, landing))? {
+    // (And at any other gap, the jump down one is not hurt by aside: that reaches farther.)
+    let helped = !host_leads && (over_water || !down);
+    if helped {
+        if let Some(weak) = left_short(player, who, from, landing, TOUCH_NEAR)? {
             if boost(player, &weak)? {
                 return Ok(None);
             }
@@ -380,7 +623,8 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     }
     let long = (down && from[1] - landing[1] > LONG_FALL) || over_water;
     let mut spot = landing;
-    if long || !missed.is_empty() {
+    // (The others come after the host, who stands about the landing: the game refuses a jump onto somebody.)
+    if long || !missed.is_empty() || !host_leads {
         let mut taken = missed.clone();
         for member in party(player)? {
             if !same(&member, who) {
@@ -391,7 +635,8 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         spot = if over_water {
             free_near(grid, landing, &taken, from, reach)
         } else {
-            Some(falls::landing(grid, landing, &taken)).filter(|s| flat_distance(from, *s) <= reach + LEAP_SLACK).unwrap_or(landing)
+            let clear = |p: &Pos| taken.iter().all(|t| (t[1] - p[1]).abs() > 2.0 || flat_distance(*t, *p) > TAKEN);
+            Some(falls::landing(grid, landing, &taken)).filter(|s| flat_distance(from, *s) <= reach + LEAP_SLACK && clear(s)).unwrap_or_else(|| free_near(grid, landing, &taken, from, reach))
         };
         if !missed.is_empty() {
             log_info!(LOG, "{who} did not jump to {landing:?}: to {spot:?} instead");
@@ -401,10 +646,10 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         spot = farther(grid, from, spot);
     }
     if flat_distance(from, spot) > reach + LEAP_SLACK {
+        if helped && reach * LONG_JUMP.1 + LEAP_SLACK >= flat_distance(from, spot) && boost(player, who)? {
+            return Ok(None);
+        }
         if over_water && !host_leads {
-            if reach * LONG_JUMP.1 + LEAP_SLACK >= flat_distance(from, spot) && boost(player, who)? {
-                return Ok(None);
-            }
             // (Nobody can help it over: it waits where it is, neither called nor gone back for.)
             travel::leave_behind(player, who);
         }
@@ -440,17 +685,20 @@ fn farther(grid: &Grid, from: Pos, to: Pos) -> Pos {
 
 /// How many times the game refuses a jump before it is held to be none.
 const REFUSALS: u32 = 3;
-/// How near the landings of two jumps refused are one jump, in metres (it is ordered again onto a spot beside the first).
-const SAME_LANDING: f64 = 2.0;
+/// How near the landings of two jumps refused are one jump, in metres (it is ordered again onto a spot beside the first), or the
+/// spots they were ordered from.
+const SAME_JUMP: f64 = 2.0;
 /// How long a refusal is remembered.
 const REFUSAL_AGE: Duration = Duration::from_secs(60);
 
 impl Chart {
-    /// Notes that the game refused a jump to `landing`; whether it is to be ordered again. (It refuses one of a walker not yet
-    /// come to rest, too: the jump over the rift to the kuo-toa's cove, made twice before, was barred for half a day so.)
-    pub(super) fn once_more(&mut self, landing: Pos) -> bool {
-        let before = self.refusal.filter(|(at, _, when)| flat_distance(*at, landing) <= SAME_LANDING && when.elapsed() < REFUSAL_AGE).map_or(0, |(_, times, _)| times);
-        self.refusal = (before + 1 < REFUSALS).then(|| (landing, before + 1, Instant::now()));
+    /// Notes that the game refused a jump from `from` to `landing`; whether it is to be ordered again. (It refuses one of a walker
+    /// not yet come to rest, too: the jump over the rift to the kuo-toa's cove, made twice before, was barred for half a day so.)
+    /// Those from one spot count together, wherever they were to land: one after another was tried from a roof, each a first.
+    pub(super) fn once_more(&mut self, from: Pos, landing: Pos) -> bool {
+        let same = |(took_off, landed): (Pos, Pos)| flat_distance(took_off, from) <= SAME_JUMP || flat_distance(landed, landing) <= SAME_JUMP;
+        let before = self.refusal.filter(|(jump, _, when)| same(*jump) && when.elapsed() < REFUSAL_AGE).map_or(0, |(_, times, _)| times);
+        self.refusal = (before + 1 < REFUSALS).then(|| ((from, landing), before + 1, Instant::now()));
         self.refusal.is_some()
     }
 
@@ -515,6 +763,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn one_on_a_table_jumps_to_the_way_that_ends_by_it() {
+        let way = [[6.0, 38.0, 0.0], [3.0, 38.0, 0.0], [2.0, 38.0, 0.0], [1.0, 38.0, 0.0]];
+        assert_eq!(off_to(&way, [0.0, 39.0, 0.0], 4.5), Some([2.0, 38.0, 0.0]), "the nearest that is a jump");
+        assert_eq!(off_to(&way[..1], [0.0, 39.0, 0.0], 4.5), None, "too far");
+        assert_eq!(off_to(&way, [0.0, 36.0, 0.0], 4.5), None, "not up");
+    }
+
+    #[test]
     fn one_led_to_the_lip_of_a_jump_makes_it() {
         let (lip, below) = ([-569.75, -116.6, -1440.25], [-581.75, -133.5, -1433.25]);
         let legs = [Leg::Walk(lip), Leg::Jump(below), Leg::Walk([-585.0, -133.5, -1431.0])];
@@ -522,6 +778,18 @@ mod tests {
         assert_eq!(lip_of_a_jump(&legs, [-560.0, -116.6, -1440.2]), None, "the walk to the lip comes first");
         assert_eq!(lip_of_a_jump(&legs[1..], lip), Some(below), "the jump next of all");
         assert_eq!(lip_of_a_jump(&[Leg::Walk(lip)], lip), None, "no jump on the way");
+    }
+
+    #[test]
+    fn one_cut_off_from_a_fight_walks_to_the_edge_and_jumps() {
+        let (from, edge, below) = ([-104.0, -15.8, -1154.0], [-108.0, -15.8, -1154.0], [-120.0, -24.0, -1163.5]);
+        let legs = [Leg::Walk([-106.0, -15.8, -1154.0]), Leg::Walk(edge), Leg::Jump(below), Leg::Walk([-130.0, -24.0, -1163.5])];
+        assert_eq!(next_stretch(&legs, from, 9.0), Some(Stretch::Walk(edge)), "to the edge within the turn's metres");
+        assert_eq!(next_stretch(&legs, from, 3.0), Some(Stretch::Walk([-106.0, -15.8, -1154.0])), "as far as they go");
+        assert_eq!(next_stretch(&legs, from, 1.0), None, "no metres left for a step");
+        assert_eq!(next_stretch(&legs[1..], edge, 0.0), Some(Stretch::Jump(below)), "at the edge: the jump");
+        assert_eq!(next_stretch(&legs[3..], below, 9.0), None, "a plain walk is no way over a gap");
+        assert_eq!(next_stretch(&[Leg::Walk(edge), Leg::Use("ladder".into(), below)], from, 9.0), None, "nor is a ladder");
     }
 
     #[test]

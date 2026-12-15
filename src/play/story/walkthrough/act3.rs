@@ -6,14 +6,20 @@
 
 use super::*;
 
-/// The South Span checkpoint's guard, and its passing.
-const SOUTH_GUARD: &str = "S_WYR_South_Guard_004_e572c6d1-3330-46fd-9ecc-da318f499956";
-/// The checkpoint let the party through.
-const SOUTH_PASSED: &str = "WYR_South_State_AccessGranted_3339af4f-3214-4d10-aaab-3d3511b9ab74";
+/// The waypoint before Sharess' Caress, the first beyond the checkpoint.
+const CROSSING_WAYPOINT: &str = "S_WYR_SharessCaress_WaypointShrine_afe388e1-dc13-41ec-a5df-7bfdc8048637";
+/// The checkpoint let the party through, or the party has come round it.
+pub(crate) const SOUTH_PASSED: &str = "WYR_South_State_AccessGranted_3339af4f-3214-4d10-aaab-3d3511b9ab74";
 /// The guard at Wyrm's Rock's drawbridge.
 const BRIDGE_GUARD: &str = "S_WYR_WyrmRock_SouthBridgeGuard_001_44b0baf1-84e8-4a67-bf45-81ee304bc731";
 /// The drawbridge was lowered for the party.
 const BRIDGE_PASSED: &str = "WYR_WyrmRock_SouthBridge_State_GainedAccess_4002c43d-55f3-4d1c-b170-f0ffa1f6b5fd";
+/// The pass to the coronation that lies by the bath in the nymph's room of Sharess' Caress (nobody's: its guest is past owning it).
+const CORONATION_PASS: &str = "S_WYR_SharessCaress_CoronationAccessPass_50daa914-92be-49e3-974c-521c44121ffb";
+/// The drawbridge itself: it opens some seconds after the party was let in.
+const SOUTH_BRIDGE: &str = "S_WYR_WyrmRock_SouthBridge_9e8dab1b-b39e-4c73-8621-9bbeee61baab";
+/// The party was let in and the bridge is down to walk over (or what it was to lead to is past).
+const BRIDGE_DOWN: Done = Done::Either(&Done::Both(&Done::Flag(BRIDGE_PASSED), &Done::Opened(SOUTH_BRIDGE)), &Done::Either(&Done::Flag(CROWNED), &Done::Flag(GORTASH_MET)));
 /// Gortash.
 const GORTASH: &str = "S_GLO_Gortash_b878a854-f790-4999-95c4-3f20f00f65ac";
 /// His coronation is over (cleared again as the party leaves the level: the flag shares a group with his office's).
@@ -22,6 +28,14 @@ const CROWNED: &str = "WYR_KillDirectorGortash_State_AfterCeremony_a05a6945-21ad
 const GORTASH_MET: &str = "GLO_Gortash_HasMet_74cffb8f-fc93-4c67-a12e-aa2cc8890291";
 /// Cora Highberry, whose wine festival the Bhaalist Dolor means to end in murder.
 const CORA: &str = "S_LOW_CoraHighberry_8a520cf7-c5da-419f-bdd4-792b27c5c679";
+/// The Bhaalists' list of targets (UNI_LOW_TargetList) that lies by Alexander Rainforest's body, upstairs in his home.
+const RAINFOREST_LIST: &str = "S_LOW_SerialKiller_AlexanderList_8a5c66a4-846c-404c-b54e-c59dd96d0002";
+/// The one that lies in Franc Peartree's house.
+const PEARTREE_LIST: &str = "S_LOW_SerialKiller_FrancList_404b24c7-8857-4470-87a7-8af142c0a9f5";
+/// The list was read: only then does Dolor come to the wine festival (or once Valeria has sent the party after him).
+const KNOWS_TARGETS: &str = "LOW_SerialKiller_Knows_TargetList_262314d1-43bf-4ea5-ae23-4a77bfab2671";
+/// The murders are looked into, or past it.
+const ON_THE_MURDERS: Done = Done::Either(&Done::Flag(KNOWS_TARGETS), &Done::Either(&Done::Flag(DOLOR_DEAD), &Done::Either(&Done::Flag(KNOWS_WORD), &Done::Flag(CELLAR_OPEN))));
 /// Dolor, the Bhaalist serial killer.
 const DOLOR: &str = "S_LOW_Dolor_55837c0f-0171-4020-a4a3-dd6de7ffc134";
 /// He is dead.
@@ -126,6 +140,10 @@ const DESTROYED: Done = Done::Either(
 /// Withers, who sees the epilogue off.
 const WITHERS: &str = "S_GLO_JergalAvatar_0133f2ad-e121-4590-b5f0-a79413919805";
 
+/// The guard at the circus's gate, whose ghoul sniffs at each of the party, and that they let it in.
+const CIRCUS_GUARD: &str = "S_WYR_Circus_EntranceGuard_63ef213e-7a72-4126-9d5f-2f7d60ee9178";
+/// The circus's guard let the party in: until then its yard is trespassed on.
+pub(crate) const CIRCUS_ENTERED: &str = "WYR_Circus_State_CheckpointGainedAccess_6c332552-395f-6f80-a0e7-d2450ab0812d";
 /// The circus's clown: a doppelganger in the dead Dribbles's paint, who calls the host on stage and stabs (Act3_WYR_Circus.txt).
 const CLOWN: &str = "S_WYR_Circus_Clown_21f541c1-e1bc-49a8-888f-d8a330c47336";
 /// The clown and his own in the crowd are beaten.
@@ -205,16 +223,12 @@ const SEWER_UP: &str = "S_END_SewerGrateInside_29bf04f3-2f52-41d8-91fa-8aac0ad82
 
 /// The stretch, in order.
 pub(super) const LINE: &[Objective] = &[
-    // Act3_WYR_South.txt: the checkpoint on the way into Wyrm's Crossing. Its guard speaks to whoever comes, once; after a
-    // talk that did not pass the party, only on being spoken to (the party stood by him without a word for ten minutes).
-    // One taken for a refugee shows it can support itself, which costs 200 gold; custody means a cell, a fight means the
-    // Steel Watch for good.
-    Objective {
-        prefer: &["take care of myself", "baldurian", "not a refugee", "business", "adventurer", "pay"],
-        // ("Ready yourself" starts a fight, "stand still" marks the party at the inspection.)
-        avoid: &["custody", "arrest", "come quietly", "attack", "leave", "ready yourself", "stand still", "on my way", "come back later"],
-        ..plain("pass the South Span checkpoint", "BGO_Main_A", Goal::Talk(SOUTH_GUARD), Done::Flag(SOUTH_PASSED))
-    },
+    // Act3_WYR_South.txt: the checkpoint on the way into Wyrm's Crossing. Its Steel Watcher knows whoever fought the Absolute, and
+    // leaves them a cell or a fight, whatever the guard is told: so nobody speaks to either. The way goes round it, as a player
+    // finds it (bg3.wiki, South Span Checkpoint): down the roots east of the Sword Coast Couriers' yard, along the cliff under the
+    // bridge, a jump of four metres, and a ladder up beyond the gate, where the story counts the party let through the moment it
+    // sets foot (`S_WYR_South_PassTrigger`). The ground the guards watch is kept off until then (`chart::measure::WATCHED`).
+    plain("go round the South Span checkpoint by the cliff", "BGO_Main_A", Goal::Reach(CROSSING_WAYPOINT, 4.0), Done::Flag(SOUTH_PASSED)),
     // Rivington and its camps, before the bridge.
     plain("explore Rivington", "BGO_Main_A", Goal::Explore, Done::GivenUp("explore Rivington")),
     // (Every enemy left in it, for its experience.)
@@ -236,6 +250,9 @@ pub(super) const LINE: &[Objective] = &[
         avoid: &["not interested", "take him now", "annoying", "attack", "what are you going to do about it", "some rescue"],
         ..plain("hear the Gur's leader out", "BGO_Main_A", Goal::Talk(ULMA), Done::Flag(GUR_ASKED))
     },
+    // Act3_WYR_Circus.txt: the gate's guard lets the party in once their ghoul has sniffed at it. (The gate opened without a word
+    // leads into ground trespassed on, where every guard held the party up, and who talks badly there ends in a cell.)
+    Objective { optional: true, avoid: &["attack", "leave", "another time"], ..plain("be let into the circus", "BGO_Main_A", Goal::Talk(CIRCUS_GUARD), Done::Flag(CIRCUS_ENTERED)) },
     // Act3_WYR_Circus.txt: the clown asks the host on stage; what the host answers of itself brings his knife out, and the
     // fight with him and his own in the crowd (never a companion sent up in the host's stead, never the show only watched).
     Objective {
@@ -268,12 +285,21 @@ pub(super) const LINE: &[Objective] = &[
         avoid: &["interesting reading", "be a shame", "fees have gone up", "hang on to them", "keeping the letter", "give me everything", "meddling"],
         ..plain("hand the postmaster his letters", "BGO_Main_A", Goal::Talk(POSTMASTER), Done::Either(&Done::Flag(LETTERS_RETURNED), &Done::Both(&Done::Lacks(LETTERS[0]), &Done::Lacks(LETTERS[1]))))
     },
-    // Act3_WYR_WyrmRock.txt: the drawbridge is lowered after the Steel Watcher's invitation, or by its guard.
+    // Act3_WYR_WyrmRock.txt: the drawbridge is lowered after the Steel Watcher's invitation, or by its guard. She lets in who
+    // shows a pass, without a roll; talked to without one, her rolls are of 30, and once lost she only ever says no (the party
+    // stood before her for minutes, asking again and again). The nearest pass lies upstairs in Sharess' Caress, off the street
+    // to the bridge: the Flaming Fist in that room turns into a mind flayer before the party, and is fought.
+    Objective {
+        optional: true,
+        rested: true,
+        avoid: &["leave", "attack"],
+        ..plain("take the coronation pass from the bath in Sharess' Caress", "BGO_Main_A", Goal::Take(CORONATION_PASS), Done::Either(&Done::Held(CORONATION_PASS), &Done::Flag(BRIDGE_PASSED)))
+    },
     plain("come to Wyrm's Rock's drawbridge", "BGO_Main_A", Goal::Reach(BRIDGE_GUARD, 4.0), Done::Either(&Done::Flag(BRIDGE_PASSED), &Done::Near(BRIDGE_GUARD, 5.0))),
     Objective {
-        prefer: &["gortash", "invitation", "invited", "pass"],
+        prefer: &["invited", "invitation", "urgent dispatch", "needs me in the lower city", "pass", "gortash"],
         avoid: &["attack", "kill"],
-        ..plain("have the drawbridge lowered", "BGO_Main_A", Goal::Talk(BRIDGE_GUARD), Done::Flag(BRIDGE_PASSED))
+        ..plain("have the drawbridge lowered", "BGO_Main_A", Goal::Talk(BRIDGE_GUARD), BRIDGE_DOWN)
     },
     // Act3_WYR_KillDirectorGortash.txt: the ceremony starts as the audience hall's folk see the party. His alliance is
     // taken (nothing makes it binding); a blow there fights the whole hall.
@@ -314,7 +340,11 @@ pub(super) const LINE: &[Objective] = &[
     // Act3b_LOW_SerialKiller_*.txt, Act3b_LOW_MurderTribunal.txt: the cellar door under the tombstone shop is the story's
     // to lock (no pick opens it) and asks the word of passage, known only from Orin's note in the pack of her killer
     // Dolor: he is found out at Cora Highberry's wine festival (her drink is poisoned), struck down, and the note taken
-    // from his body and read.
+    // from his body and read. The festival is a plain one, and Cora asks for a gift to her orphans and no more, until the
+    // murderers' list of targets was read (Act3_GEN_SerialKiller.txt, Act3b_LOW_SerialKiller_HighberrysHouse.txt): the party that
+    // left the Open Hand's murders unsolved had none, and asked her the same eighteen times over (2026-12-15).
+    Objective { optional: true, ..plain("take the murderers' list from Rainforest's home", "CTY_Main_A", Goal::Take(RAINFOREST_LIST), ON_THE_MURDERS) },
+    Objective { optional: true, ..plain("take the murderers' list from Peartree's house", "CTY_Main_A", Goal::Take(PEARTREE_LIST), ON_THE_MURDERS) },
     Objective {
         prefer: &["wine is poisonous", "your life is in danger", "poison", "drink first", "attack the poisoner", "murderer"],
         avoid: &["love a glass", "bottoms up", "cheers", "drink up"],

@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use super::budget::Cost;
 use super::classes;
 use super::{can_cast, Turn};
-use crate::bridge::osi::{guid, same, Pos};
+use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::play::{story, Player};
 
@@ -201,14 +201,19 @@ pub struct Foe {
 const GUARDIAN_OF_FAITH: &str = "GuardianOfFaith";
 /// How long who was found around a fight is taken to be who is around it.
 const AROUND_AGE: Duration = Duration::from_millis(2500);
+/// How near the one it was looked up for another stands to whom the same are around, in metres.
+const AROUND_SAME: f64 = 30.0;
 
 /// The living enemies of `who` within sight: those in a fight only, when any of them is in one.
 pub fn foes(player: &mut Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
+    // (Around whom, too: with the host up in the Elfsong's kitchen and the other three in the cellar under it, those three were told
+    // of the host's surroundings, saw no enemy, and ended turn after turn among thirty-six biting rats.)
+    let here = player.bridge.position(who)?.unwrap_or_default();
     let found = match &player.combat.around {
-        Some((at, found)) if at.elapsed() < AROUND_AGE => found.clone(),
+        Some((at, centre, found)) if at.elapsed() < AROUND_AGE && flat_distance(*centre, here) < AROUND_SAME => found.clone(),
         _ => {
             let found = player.bridge.characters_around(who, SIGHT)?;
-            player.combat.around = Some((Instant::now(), found.clone()));
+            player.combat.around = Some((Instant::now(), here, found.clone()));
             found
         }
     };
@@ -218,42 +223,40 @@ pub fn foes(player: &mut Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
         found.into_iter().filter(|c| !same(c, who) && !c.contains(GUARDIAN_OF_FAITH) && !player.state.dead.contains(guid(c)) && !crate::play::party::teammate(player, c)).collect();
     let mut out = Vec::new();
     let mut fighting: Vec<String> = Vec::new();
-    for chunk in around.chunks(30) {
-        let mut asks = Vec::new();
-        for c in chunk {
-            asks.push(json!({ "query": "IsEnemy", "args": [who, c, null] }));
-            asks.push(json!({ "query": "IsDead", "args": [c, null] }));
-            asks.push(json!({ "query": "GetDistanceTo", "args": [who, c, null] }));
-            asks.push(json!({ "query": "CanSee", "args": [who, c, null] }));
-            asks.push(json!({ "query": "GetHitpoints", "args": [c, null] }));
-            asks.push(json!({ "query": "GetPosition", "args": [c, null, null, null] }));
-            asks.push(json!({ "query": "HasActiveStatus", "args": [c, "SLEEP", null] }));
-            asks.push(json!({ "query": "HasActiveStatus", "args": [c, TURNED, null] }));
-            asks.push(json!({ "query": "IsInCombat", "args": [c, null] }));
-            asks.push(json!({ "query": "HasActiveStatus", "args": [c, "KNOCKED_OUT", null] }));
+    let mut asks = Vec::new();
+    for c in &around {
+        asks.push(json!({ "query": "IsEnemy", "args": [who, c, null] }));
+        asks.push(json!({ "query": "IsDead", "args": [c, null] }));
+        asks.push(json!({ "query": "GetDistanceTo", "args": [who, c, null] }));
+        asks.push(json!({ "query": "CanSee", "args": [who, c, null] }));
+        asks.push(json!({ "query": "GetHitpoints", "args": [c, null] }));
+        asks.push(json!({ "query": "GetPosition", "args": [c, null, null, null] }));
+        asks.push(json!({ "query": "HasActiveStatus", "args": [c, "SLEEP", null] }));
+        asks.push(json!({ "query": "HasActiveStatus", "args": [c, TURNED, null] }));
+        asks.push(json!({ "query": "IsInCombat", "args": [c, null] }));
+        asks.push(json!({ "query": "HasActiveStatus", "args": [c, "KNOCKED_OUT", null] }));
+    }
+    let answers = player.bridge.batch(&asks)?;
+    let arg = |k: usize, at: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.get("args")).and_then(|a| a.get(at));
+    for (i, c) in around.iter().enumerate() {
+        let int = |k: usize, at: usize| arg(10 * i + k, at).and_then(Value::as_i64);
+        let num = |k: usize, at: usize| arg(10 * i + k, at).and_then(Value::as_f64);
+        // (One knocked out is out of the fight: struck again, it would die.)
+        if int(0, 2) != Some(1) || int(1, 1) == Some(1) || int(9, 2) == Some(1) {
+            continue;
         }
-        let answers = player.bridge.batch(&asks)?;
-        let arg = |k: usize, at: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.get("args")).and_then(|a| a.get(at));
-        for (i, c) in chunk.iter().enumerate() {
-            let int = |k: usize, at: usize| arg(10 * i + k, at).and_then(Value::as_i64);
-            let num = |k: usize, at: usize| arg(10 * i + k, at).and_then(Value::as_f64);
-            // (One knocked out is out of the fight: struck again, it would die.)
-            if int(0, 2) != Some(1) || int(1, 1) == Some(1) || int(9, 2) == Some(1) {
-                continue;
-            }
-            let (Some(x), Some(y), Some(z)) = (num(5, 1), num(5, 2), num(5, 3)) else { continue };
-            if int(8, 1) == Some(1) {
-                fighting.push(c.clone());
-            }
-            out.push(Foe {
-                name: c.clone(),
-                distance: num(2, 2).unwrap_or(f64::MAX),
-                hp: int(4, 1).unwrap_or(i64::MAX),
-                seen: int(3, 2) == Some(1),
-                at: [x, y, z],
-                asleep: int(6, 2) == Some(1) || int(7, 2) == Some(1),
-            });
+        let (Some(x), Some(y), Some(z)) = (num(5, 1), num(5, 2), num(5, 3)) else { continue };
+        if int(8, 1) == Some(1) {
+            fighting.push(c.clone());
         }
+        out.push(Foe {
+            name: c.clone(),
+            distance: num(2, 2).unwrap_or(f64::MAX),
+            hp: int(4, 1).unwrap_or(i64::MAX),
+            seen: int(3, 2) == Some(1),
+            at: [x, y, z],
+            asleep: int(6, 2) == Some(1) || int(7, 2) == Some(1),
+        });
     }
     // (While enemies are in the fight, those who are not, a hall away or a floor below, are left alone: a turn spent
     // running at them is a turn the fight's own enemies have free.)
@@ -274,6 +277,15 @@ pub fn known(player: &Player, who: &str) -> Result<Vec<&'static str>, BridgeErro
 /// Whether `who` fights from afar.
 pub fn caster(who: &str) -> bool {
     CASTERS.contains(&guid(who))
+}
+
+/// Parts of the names of those who throw off whatever was laid on them as their turn begins (Ptaris and his images: "Psionic
+/// Skin"): no sleep, blindness, hold or halt keeps them from anything.
+const SHEDS: &[&str] = &["S_LOW_GithKid", "GithyankiProdigy_MentalImage"];
+
+/// Whether `name` is one a spell that lasts is wasted on (see [`SHEDS`]).
+fn sheds(name: &str) -> bool {
+    SHEDS.iter().any(|s| name.contains(s))
 }
 
 /// Whether `name` is a humanoid's (one a hold person takes hold of).
@@ -341,7 +353,7 @@ fn healths(player: &Player, who: &str, names: &[&str]) -> Result<Vec<Option<(f64
 /// An ally fighting beside the party (not of it: the Harpers storming Moonrise) down or nearly, the one nearest death
 /// first, within a healing word's reach.
 fn ally_in_need(player: &Player, who: &str) -> Result<Option<String>, BridgeError> {
-    let Some((_, around)) = &player.combat.around else { return Ok(None) };
+    let Some((_, _, around)) = &player.combat.around else { return Ok(None) };
     let others: Vec<&String> = around.iter().filter(|c| !same(c, who) && !c.contains(GUARDIAN_OF_FAITH) && !crate::play::party::teammate(player, c)).collect();
     if others.is_empty() {
         return Ok(None);
@@ -482,7 +494,7 @@ fn blast(player: &Player, who: &str, foes: &[Foe]) -> Result<Option<String>, Bri
 /// `who` itself, and whatever the walkthrough wants kept whole; the dead left out.
 pub(super) fn friends(player: &Player, who: &str, foes: &[Foe]) -> Result<Vec<Pos>, BridgeError> {
     // (Everybody else around: the party's, and whoever stands by that is no enemy.)
-    let around = player.combat.around.as_ref().map(|(_, found)| found.clone()).unwrap_or_default();
+    let around = player.combat.around.as_ref().map(|(_, _, found)| found.clone()).unwrap_or_default();
     let others: Vec<&String> = around.iter().filter(|c| !foes.iter().any(|f| same(&f.name, c))).collect();
     let party: Vec<String> = player.story.party.as_ref().map(|(_, p)| p.clone()).unwrap_or_default();
     // (And whatever the walkthrough wants kept whole: a fire flask thrown at the shades beside Halsin's portal burnt a
@@ -546,7 +558,7 @@ pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], focus: &[
     // The one the walkthrough names as the fight's leader is kept from striking before anything else is cast (the
     // fight turns on what he does: Marcus fells Isobel in three rounds): commanded to halt turn after turn while
     // the slots last, each turn his will fails him a turn he loses.
-    if let Some(leader) = foes.iter().find(|e| e.seen && e.distance <= SPELL_RANGE && focus.iter().any(|f| same(&e.name, f))) {
+    if let Some(leader) = foes.iter().find(|e| e.seen && !sheds(&e.name) && e.distance <= SPELL_RANGE && focus.iter().any(|f| same(&e.name, f))) {
         if !undead(&leader.name) && !player.bridge.has_status(&leader.name, "COMMAND_HALT")? {
             if let Some(cost) = can_cast(player, who, t, HALT, 0.0)? {
                 return Ok(Some((HALT, leader.name.clone(), cost)));
@@ -579,7 +591,7 @@ pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], focus: &[
             }
         }
     }
-    let near: Vec<&Foe> = foes.iter().filter(|e| e.seen && e.distance <= SPELL_RANGE).collect();
+    let near: Vec<&Foe> = foes.iter().filter(|e| e.seen && !sheds(&e.name) && e.distance <= SPELL_RANGE).collect();
     if near.len() >= SLEEP_CROWD {
         // A wizard's sleep takes an enemy of little life out of the fight for two rounds: worth a slot against a
         // crowd, on the one with the most life that can sleep (the undead cannot; one nearly dead is struck down).

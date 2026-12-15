@@ -85,11 +85,13 @@ pub(super) fn on_the_ladder(at: Pos, foot: Pos, far: f64, since: Duration, climb
     since < LADDER_BUSY && across < WALKED_OFF && (climbs || (since < begins && !at_its_end))
 }
 
-/// Whether `who`, standing at `at`, is on a ladder it was ordered up and has not finished climbing: nothing else is
-/// ordered of it meanwhile (an order takes a climber off its ladder half way).
+/// Whether `who`, standing at `at`, is on a ladder and has not finished climbing: nothing else is ordered of it meanwhile (an
+/// order takes a climber off its ladder half way). One that follows the host up it of itself was ordered up by nobody, and the
+/// game's word alone tells: ordered up the ladder it was on, a follower came to its head, went down it and up again at each passing,
+/// and the party waited ten seconds for it.
 pub(crate) fn climbing(player: &Player, who: &str, at: Pos) -> Result<bool, BridgeError> {
-    let Some(climb) = player.travel.ladders.get(guid(who)).filter(|c| c.since.elapsed() < LADDER_BUSY) else { return Ok(false) };
     let climbs = player.bridge.has_status(who, CLIMBING)?;
+    let Some(climb) = player.travel.ladders.get(guid(who)).filter(|c| c.since.elapsed() < LADDER_BUSY) else { return Ok(climbs) };
     Ok(on_the_ladder(at, climb.foot, climb.far, climb.since.elapsed(), climbs, begins(player.speed)))
 }
 
@@ -129,10 +131,15 @@ pub(crate) fn climbers(player: &mut Player) -> Result<Vec<String>, BridgeError> 
     let mut still = Vec::new();
     for member in climbing {
         let since = *player.travel.climbers.entry(guid(&member).to_string()).or_insert_with(Instant::now);
-        if since.elapsed() > LADDER_BUSY {
-            log_warning!(LOG, "{member} has climbed for {} s: the climb goes on of itself, and is cut off", since.elapsed().as_secs());
+        // (Between two climbs of such a round it is off the ladder for a moment, and each look then began the count anew:
+        // Shadowheart went up and down one under Wyrm's Rock some forty times over, and the party stood waiting for a climb to end.)
+        let loops = player.state.loops_on_a_ladder(&member);
+        if since.elapsed() > LADDER_BUSY || loops {
+            let how = if loops { "goes up and down one ladder".to_string() } else { format!("has climbed for {} s", since.elapsed().as_secs()) };
+            log_warning!(LOG, "{member} {how}: the climb goes on of itself, and is cut off");
             player.bridge.call("FlushOsirisQueue", &[json!(member)])?;
             player.travel.climbers.remove(guid(&member));
+            player.state.climbs.remove(guid(&member));
         } else {
             still.push(member);
         }

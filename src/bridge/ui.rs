@@ -156,13 +156,37 @@ pub struct Property {
     pub value: serde_json::Value,
 }
 
+/// What a cell of a pack's panel holds, as the item's data tells of it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Held {
+    /// the item's GUID ("" for an empty cell)
+    #[serde(rename = "EntityUUID", deserialize_with = "lenient::string")]
+    pub item: String,
+    /// its rarity (`Common`, `Uncommon` ...)
+    #[serde(rename = "Rarity", deserialize_with = "lenient::string")]
+    pub rarity: String,
+    /// whether one of the party wears it (`NotEquipped` where none does)
+    #[serde(rename = "Equipped", deserialize_with = "lenient::string")]
+    pub equipped: String,
+    /// how many the stack holds
+    #[serde(rename = "Count", deserialize_with = "lenient::int")]
+    pub count: i64,
+    /// what the trader it is shown to pays for it, or asks
+    #[serde(rename = "TradePrice", deserialize_with = "lenient::int")]
+    pub price: i64,
+}
+
 /// One element of a bulk data read: the values selected, by their paths.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub(crate) struct Selected {
+#[serde(default, bound(deserialize = "V: Default + serde::de::DeserializeOwned"))]
+pub(crate) struct Selected<V> {
+    /// the element
+    #[serde(deserialize_with = "lenient::int")]
+    pub(crate) id: i64,
     /// the values
     #[serde(deserialize_with = "lenient::nested")]
-    pub(crate) values: Marker,
+    pub(crate) values: V,
 }
 
 /// A text the game shows before filling a binding in.

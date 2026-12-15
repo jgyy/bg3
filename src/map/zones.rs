@@ -19,6 +19,8 @@ const DEADLY: &str = "DeathTrigger";
 const NOT_OURS: [&str; 1] = ["PriestsConqueringGod"];
 /// What the triggers that bound an area with a level of its own have at the start of their names.
 const AREA: &str = "Stats_";
+/// What the triggers that bound guarded ground have in their names (`...TrespassArea`, `...TrespassingArea`, `...Trespass_Box`).
+const GUARDED: &str = "Trespass";
 /// How many corners the outline of a ball has.
 const ROUND: u32 = 16;
 
@@ -124,6 +126,23 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Zone>, String> {
         .enumerate()
         .filter(|(_, trigger)| trigger.kind == "GameObjects" && trigger.text("Name").is_some_and(|n| n.contains(DEADLY) && !NOT_OURS.iter().any(|w| n.contains(w))))
         .filter_map(|(i, _)| shape(&all, i))
+        .collect())
+}
+
+/// The guarded ground of a level's `Triggers/_merged.lsf` file, where the story watches for trespassers: each box's name, and
+/// its bounds (east, north and height, the least and the greatest of each).
+pub fn guarded(bytes: &[u8]) -> Result<Vec<(String, [f64; 6])>, String> {
+    let all = nodes(bytes, &["Name", "Position", "RotationQuat", "Object", "Height", "Extents"])?;
+    Ok(all
+        .iter()
+        .enumerate()
+        .filter(|(_, trigger)| trigger.kind == "GameObjects")
+        .filter_map(|(i, trigger)| {
+            let name = trigger.text("Name").filter(|n| n.contains(GUARDED))?;
+            let zone = shape(&all, i)?;
+            let [west, east, south, north] = zone.bounds();
+            (west.is_finite() && east.is_finite() && west < east).then(|| (name.to_string(), [west, east, south, north, zone.low, zone.high]))
+        })
         .collect())
 }
 

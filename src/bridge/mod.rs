@@ -4,8 +4,10 @@
 //! another shape reads as its default. The bridge itself is documented in `bridge/README.md`.
 
 pub(crate) mod camera;
+mod listings;
 pub mod osi;
 pub mod ui;
+mod walks;
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -134,11 +136,15 @@ pub struct EventPage {
 
 /// How long an answer asked for ahead holds.
 const AHEAD: Duration = Duration::from_millis(1200);
-/// The calls that are orders: what they bring about takes the game a while (a walk, a blow, a use), so what was
 /// The most requests of a batch sent at once.
 const BATCH_MOST: usize = 600;
+/// How many requests of one large batch are made side by side.
+const ABREAST: usize = 4;
+/// The calls that are orders: what they bring about takes the game a while (a walk, a blow, a use), so what was
 /// asked ahead a moment before stands. Any other call may change what a query answers at once.
 const ORDERS: [&str; 7] = ["CharacterMoveToPosition", "CharacterMoveTo", "UseSpell", "UseSpellAtPosition", "Use", "Attack", "MakePlayerActive"];
+/// Those of them that leave a walk under way be.
+const NO_DEED_OF_ITS_OWN: [&str; 2] = ["CharacterMoveToPosition", "MakePlayerActive"];
 /// The queries whose answers are never kept: who is under control changes with a click of the game's own.
 const VOLATILE: [&str; 1] = ["GetHostCharacter"];
 
@@ -158,6 +164,8 @@ pub struct Bridge {
     tally: Tally,
     /// how long each kind of request took since last told (see [`Bridge::take_spent`])
     spent: Spent,
+    /// the batches that took long (see [`Bridge::take_slow`])
+    slow: Slow,
     /// what the packs held when last listed (see [`Bridge::inventory`])
     packs: Packs,
     /// listings the game is still making, by their query (see `iterate` in `osi`)
@@ -166,7 +174,19 @@ pub struct Bridge {
     story_answered: std::sync::Arc<std::sync::Mutex<std::time::Instant>>,
     /// when the bot last did something to the game (see [`Bridge::take_deeds`])
     deeds: Deeds,
+    /// the listings made ahead, many at once
+    ready: listings::Ready,
+    /// the party's members: whoever asks for one's pack asks for the others' next (see [`Bridge::inventory`])
+    household: listings::Household,
+    /// the walks ordered of each character
+    walks: walks::Walks,
 }
+
+/// Batches that took long: what they asked and how long they took.
+type Slow = std::sync::Arc<std::sync::Mutex<Vec<(String, Duration)>>>;
+
+/// How long a batch takes at least to be told of: a few milliseconds more than one that has not to wait for the game's next frame.
+const SLOW_BATCH: Duration = Duration::from_millis(5);
 
 /// Each holder's pack as last listed, and when.
 type Packs = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Vec<String>)>>>;
@@ -211,10 +231,14 @@ impl Bridge {
             ahead: Ahead::default(),
             tally: Tally::default(),
             spent: Spent::default(),
+            slow: Slow::default(),
             packs: Packs::default(),
             listings: Listings::default(),
             story_answered: std::sync::Arc::new(std::sync::Mutex::new(std::time::Instant::now())),
             deeds: Deeds::default(),
+            ready: listings::Ready::default(),
+            household: listings::Household::default(),
+            walks: walks::Walks::default(),
         }
     }
 
@@ -271,6 +295,21 @@ impl Bridge {
         let mut out: Vec<(String, u32, Duration)> = self.spent.lock().map(|mut s| std::mem::take(&mut *s).into_iter().map(|(k, (n, d))| (k, n, d)).collect()).unwrap_or_default();
         out.sort_by_key(|e| std::cmp::Reverse(e.2));
         out
+    }
+
+    /// Notes how long one batch took, where it took long (see [`Bridge::take_slow`]).
+    fn took(&self, what: String, time: Duration) {
+        if time >= SLOW_BATCH {
+            if let Ok(mut slow) = self.slow.lock() {
+                slow.push((what, time));
+            }
+        }
+    }
+
+    /// The batches that took long since last told, as they came (the kind of their first question, how many they were, and the
+    /// time): for the log of a step that took long.
+    pub fn take_slow(&self) -> Vec<(String, Duration)> {
+        self.slow.lock().map(|mut slow| std::mem::take(&mut *slow)).unwrap_or_default()
     }
 
     /// One request; the answer's status and body.
@@ -335,7 +374,16 @@ impl Bridge {
         self.count("ui data");
         let select = ["Type", "WorldPos", "GameObject.WantsToTalk", "GameObject.EntityUUID"];
         let v = self.post("/ui/data", &json!({ "class": "LSWorldMapMarker", "select": select }))?;
-        Ok(v.as_array().map(|found| found.iter().map(|e| lenient::model::<ui::Selected>(e).values).collect()).unwrap_or_default())
+        Ok(v.as_array().map(|found| found.iter().map(|e| lenient::model::<ui::Selected<ui::Marker>>(e).values).collect()).unwrap_or_default())
+    }
+
+    /// What every cell of the packs on show holds, by the cell's element: all in one request. (Asked cell by cell, each took a
+    /// frame of the game: two seconds of a trade went by at the first look over a pack.)
+    pub fn cells_held(&self) -> Result<std::collections::HashMap<i64, ui::Held>, BridgeError> {
+        self.count("ui data");
+        let select = ["EntityUUID", "Rarity", "Equipped", "Count", "TradePrice"];
+        let v = self.post("/ui/data", &json!({ "class": "LSEntityObject", "select": select }))?;
+        Ok(v.as_array().map(|found| found.iter().map(lenient::model::<ui::Selected<ui::Held>>).map(|e| (e.id, e.values)).collect()).unwrap_or_default())
     }
 
     /// The window and the input.
@@ -373,7 +421,7 @@ impl Bridge {
     }
 
     /// Forgets what the packs were last seen to hold (something was done that may change them).
-    fn forget_packs(&self) {
+    pub(crate) fn forget_packs(&self) {
         if let Ok(mut packs) = self.packs.lock() {
             packs.clear();
         }
@@ -417,6 +465,9 @@ impl Bridge {
     pub fn call(&self, name: &str, args: &[Value]) -> Result<bool, BridgeError> {
         if ORDERS.contains(&name) {
             self.forget_packs();
+            if let Some(who) = args.first().and_then(Value::as_str).filter(|_| !NO_DEED_OF_ITS_OWN.contains(&name)) {
+                self.walks.other_order(who);
+            }
         } else {
             self.forget_ahead();
         }
@@ -471,17 +522,48 @@ impl Bridge {
     /// `{error}`).
     pub fn batch(&self, requests: &[Value]) -> Result<Vec<Value>, BridgeError> {
         // (Told apart in the log by what each begins with: which of them a step spends its time on.)
+        if requests.is_empty() {
+            return Ok(Vec::new());
+        }
         let first = requests.first().and_then(|r| r.get("query").or_else(|| r.get("call"))).and_then(Value::as_str).unwrap_or_default();
         self.count(&format!("batch of {first}"));
-        // (The game answers a batch within one frame: thousands at once, a level's every object asked about, would hold
-        // that frame for long. Asked a few hundred at a time, the answers in the order asked.)
+        let ask = |chunk: &[Value]| -> Result<Vec<Value>, BridgeError> {
+            let began = std::time::Instant::now();
+            let said = self.post("/osi/batch", &Value::from(chunk.to_vec()))?;
+            self.took(format!("{first} of {}", chunk.len()), began.elapsed());
+            Ok(match said {
+                Value::Array(said) => said,
+                _ => Vec::new(),
+            })
+        };
+        if requests.len() <= BATCH_MOST {
+            return ask(requests);
+        }
+        // (The game answers a request within one frame: thousands of questions at once, a level's every object asked about, would
+        // hold that frame for long. So they are asked a few hundred at a time, several requests side by side: asked one after
+        // another, each came a moment after the game had gone on, and waited a whole frame for it to come by again. A level's
+        // things stood the party for half a second so. Orders keep their order: one after another.)
+        let chunks: Vec<&[Value]> = requests.chunks(BATCH_MOST).collect();
+        let abreast = if requests.iter().all(|r| r.get("query").is_some()) { ABREAST.min(chunks.len()) } else { 1 };
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let mut said: Vec<(usize, Result<Vec<Value>, BridgeError>)> = std::thread::scope(|scope| {
+            let take = || {
+                let mut mine = Vec::new();
+                while let Some((i, chunk)) = Some(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)).and_then(|i| chunks.get(i).map(|chunk| (i, *chunk))) {
+                    mine.push((i, ask(chunk)));
+                }
+                mine
+            };
+            let workers: Vec<_> = (0..abreast).map(|_| scope.spawn(take)).collect();
+            workers.into_iter().flat_map(|worker| worker.join().unwrap_or_default()).collect()
+        });
+        said.sort_by_key(|(i, _)| *i);
         let mut answers = Vec::with_capacity(requests.len());
-        for chunk in requests.chunks(BATCH_MOST) {
-            let v = self.post("/osi/batch", &Value::from(chunk.to_vec()))?;
-            let said = v.as_array().cloned().unwrap_or_default();
-            let short = said.len() != chunk.len();
-            answers.extend(said);
-            // (A short answer would put every later one against the wrong question: nothing more is asked.)
+        for (i, some) in said {
+            let some = some?;
+            // (A short answer would put every later one against the wrong question: the rest is left out.)
+            let short = some.len() != chunks[i].len();
+            answers.extend(some);
             if short {
                 break;
             }

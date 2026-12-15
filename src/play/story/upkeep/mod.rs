@@ -9,9 +9,14 @@
 //! as any other); a rest asked for in camp goes by the camp's supplies screen and its night (whoever wishes to speak
 //! is talked to, then the day is ended); the party wakes in camp and leaves it by the same menu's camp item.
 
+mod raising;
+
 use std::time::{Duration, Instant};
 
 use serde_json::json;
+
+use raising::{help_up, revive, Reviving};
+pub(crate) use raising::{revivify_scrolls, REVIVIFY_SCROLL};
 
 use super::walkthrough::{Goal, GALE, SHADOWHEART};
 use crate::bridge::osi::same;
@@ -47,10 +52,12 @@ const STARVED: Duration = Duration::from_secs(20 * 60);
 const ASKS_ALONG: usize = 3;
 /// How often a companion waiting in camp is asked along.
 const ASK_ALONG_EVERY: Duration = Duration::from_secs(10);
-/// The status of a character that is down (and can be helped up).
-const DOWNED: &str = "DOWNED";
 /// How long after a long rest is asked for the party is in camp at the latest, if the asking took.
 const REST_START: Duration = Duration::from_secs(25);
+/// How long after a rest is asked for the game has put its question at the latest, if the click took (it comes within a second).
+const REST_QUESTION: Duration = Duration::from_millis(2500);
+/// How many askings in a row the game may not hear before the next is given the whole of [`REST_START`].
+const UNHEARD: u32 = 4;
 /// How long a long rest asked for may take before the bot stops waiting for it (camp, the night's scenes, the rest).
 const REST_TIMEOUT: Duration = Duration::from_secs(300);
 /// How long after asking to leave camp it is not asked again (the party is moved out over a few seconds).
@@ -75,14 +82,6 @@ const TALK_AT_MOST: f64 = 4.5;
 const WALK_PACE: Duration = Duration::from_millis(1200);
 /// How many looks the host's walk up to somebody in camp is given before they are left be.
 const WALKS_UP: u32 = 25;
-/// How long a helper is given to reach a downed party member and help them up before being asked again.
-const HELP_EVERY: Duration = Duration::from_secs(6);
-/// How many times a fallen member is gone to before it is left to other means (a rest) for a while (a helper with no walk to them).
-const HELP_TRIES: u32 = 8;
-/// How long it is left then.
-const HELP_LEFT: Duration = Duration::from_secs(5 * 60);
-/// How near a downed party member the helper walks before helping (Help is a touch).
-const HELP_REACH: f64 = 2.0;
 
 /// How many times the way to camp is asked for, for a companion fallen for good, before it is taken to lead nowhere from where the
 /// party stands (the Gauntlet of Shar lets nobody leave for camp) and the last save is loaded instead.
@@ -105,6 +104,8 @@ pub struct Upkeep {
     retried: Option<i64>,
     /// when a rest was last asked for
     last_rest: Option<Instant>,
+    /// how many rests asked for in a row the game has not heard
+    unheard: u32,
     /// when a long rest in camp was last asked for to fill a party short of four (the companions waiting there are asked along)
     pub(super) fill_camp: Option<Instant>,
     /// when a companion waiting in camp was last asked along
@@ -181,173 +182,6 @@ enum Rest {
     Short,
     /// a long rest (everything back; it ends the day, in camp)
     Long,
-}
-
-/// Helps a downed party member up, as a player does out of a fight (a living member walks over and uses Help); once
-/// nobody is down, the game is saved if a fight's save waited for it. The step, or None when nobody is down.
-fn help_up(player: &mut Player) -> Result<Option<Step>, BridgeError> {
-    let mut down = None;
-    let mut able = Vec::new();
-    for member in super::party(player)? {
-        // (The dead are not helped up: they are raised, by a scroll or by Withers.)
-        if player.bridge.is("IsDead", &member)? {
-            continue;
-        }
-        match player.bridge.hitpoints(&member)? {
-            // (Down, not merely at no hit points: the story's own damage can leave a character standing with
-            // none, whom no helping hand does anything for: a rest does.)
-            Some(0) if down.is_none() && player.bridge.has_status(&member, DOWNED)? => down = Some(member),
-            Some(hp) if hp > 0 => able.push(member),
-            _ => {}
-        }
-    }
-    let Some(down) = down else {
-        if std::mem::take(&mut player.story.upkeep.helped) {
-            log_info!(LOG, "everybody is up: saving the game (quicksave)");
-            player.save()?;
-        }
-        return Ok(None);
-    };
-    // (Whoever stands nearest helps: the host, a quarter of a kilometre off, was sent to help for five minutes while a
-    // companion stood a few steps from the fallen.)
-    let mut helper: Option<(f64, String)> = None;
-    for member in able {
-        let d = player.bridge.distance(&member, &down)?.unwrap_or(f64::MAX);
-        if helper.as_ref().is_none_or(|(best, _)| d < *best) {
-            helper = Some((d, member));
-        }
-    }
-    let Some((_, helper)) = helper else { return Ok(None) };
-    if player.story.upkeep.last_help.is_some_and(|t| t.elapsed() < HELP_EVERY) {
-        return Ok(Some(Step::Waited(format!("{helper} helps {down} up"))));
-    }
-    let fallen = &mut player.story.upkeep.fallen;
-    if fallen.0 != down {
-        *fallen = (down.clone(), 0, None);
-    }
-    if fallen.2.is_some_and(|since| since.elapsed() < HELP_LEFT) {
-        return Ok(None);
-    }
-    fallen.1 += 1;
-    if fallen.1 > HELP_TRIES {
-        log_info!(LOG, "{down} is not got up after {HELP_TRIES} tries: left to a rest for a while");
-        *fallen = (down, 0, Some(Instant::now()));
-        return Ok(None);
-    }
-    player.story.upkeep.last_help = Some(Instant::now());
-    player.story.upkeep.helped = true;
-    if player.bridge.distance(&helper, &down)?.is_some_and(|d| d > HELP_REACH) {
-        log_info!(LOG, "{helper} goes over to {down}, who is down");
-        super::travel::join(player, &helper, &down)?;
-        return Ok(Some(Step::Acted("went over to a downed ally".into())));
-    }
-    log_info!(LOG, "{helper} helps {down} up");
-    player.bridge.call("UseSpell", &[json!(helper), json!("Target_Help"), json!(down), json!(down), json!(0)])?;
-    Ok(Some(Step::Acted("helped a downed ally up".into())))
-}
-
-/// A scroll of revivify (its template): what a party carries against a member's death.
-pub(crate) const REVIVIFY_SCROLL: &str = "LOOT_SCROLL_Revivify_c1c3e4fb-d68c-4e10-afdc-d4550238d50e";
-/// The spell the scroll holds.
-const REVIVIFY: &str = "Teleportation_Revivify_Scroll";
-/// How near the dead the reader of the scroll walks, and from how far it reads at most where no walk leads nearer.
-const REVIVE_REACH: (f64, f64) = (3.0, 8.0);
-/// How long a reading of the scroll is given to raise the dead before it is read again.
-const REVIVE_TIME: Duration = Duration::from_secs(8);
-/// How many readings that raise nobody the bot makes before it leaves the dead to other means.
-const REVIVE_TRIES: u32 = 3;
-
-/// A scroll being read over a dead party member.
-#[derive(Debug, Clone)]
-struct Reviving {
-    /// who reads it
-    reader: String,
-    /// over whom
-    dead: String,
-    /// since when
-    since: Instant,
-}
-
-/// The party's dead (the host among them) and its living, each by name.
-fn dead_and_living(player: &Player, host: &str) -> Result<(Vec<String>, Vec<String>), BridgeError> {
-    let (mut dead, mut living) = (Vec::new(), Vec::new());
-    for member in std::iter::once(host.to_string()).chain(player.story.companions()) {
-        if !crate::bridge::osi::same(&member, host) && !player.bridge.in_party(&member)? {
-            continue;
-        }
-        if player.bridge.is("IsDead", &member)? {
-            dead.push(member);
-        } else if player.bridge.hitpoints(&member)?.is_some_and(|hp| hp > 0) {
-            living.push(member);
-        }
-    }
-    Ok((dead, living))
-}
-
-/// How many scrolls of revivify the party's living members carry between them (one each is all that is asked: a
-/// second in the same pack is found once the first is read).
-pub(crate) fn revivify_scrolls(player: &Player, host: &str) -> Result<usize, BridgeError> {
-    let (_, living) = dead_and_living(player, host)?;
-    let asked: Vec<(&str, &str)> = living.iter().map(|m| (REVIVIFY_SCROLL, m.as_str())).collect();
-    Ok(player.bridge.items_in_inventories(&asked)?.iter().flatten().count())
-}
-
-/// Raises a dead party member with a scroll of revivify, as a player does: a living member who carries one walks up
-/// to the dead and reads it (the scroll is spent once the dead stands again: the story's call that casts its spell
-/// does not take it). The step, or None when nobody is dead, no scroll is left, or the readings raised nobody.
-fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
-    if let Some(r) = player.story.upkeep.reviving.clone() {
-        if !player.bridge.is("IsDead", &r.dead)? {
-            log_info!(LOG, "{} stands again: {}'s scroll of revivify is spent", r.dead, r.reader);
-            player.bridge.call("TemplateRemoveFrom", &[json!(REVIVIFY_SCROLL), json!(r.reader), json!(1)])?;
-            player.story.upkeep.reviving = None;
-            player.story.upkeep.revive_tries = 0;
-            return Ok(Some(Step::Acted("raised a fallen party member".into())));
-        }
-        if r.since.elapsed() < REVIVE_TIME {
-            return Ok(Some(Step::Waited("a scroll of revivify is being read".into())));
-        }
-        player.story.upkeep.reviving = None;
-    }
-    if player.story.upkeep.revive_tries >= REVIVE_TRIES {
-        return Ok(None);
-    }
-    let (dead, living) = dead_and_living(player, host)?;
-    let Some(fallen) = dead.first() else {
-        player.story.upkeep.revive_tries = 0;
-        return Ok(None);
-    };
-    let mut reader = None;
-    for member in &living {
-        // (Not one who is silenced: a scroll's words cannot be spoken in the Silent Library, and the reading goes on for ever there.)
-        if player.bridge.item_in_inventory(REVIVIFY_SCROLL, member)?.is_some() && !player.bridge.silenced(member)? {
-            reader = Some(member.clone());
-            break;
-        }
-    }
-    let Some(reader) = reader else {
-        // (The scrolls may all lie with the fallen: one of the living walks up to the body and takes one, as a player
-        // loots it.)
-        for body in &dead {
-            let Some(scroll) = player.bridge.item_in_inventory(REVIVIFY_SCROLL, body)? else { continue };
-            let Some(taker) = living.first() else { break };
-            if !super::travel::walk_up(player, taker, body, REVIVE_REACH.0, REVIVE_REACH.1, "a scroll from the fallen")? {
-                return Ok(Some(Step::Acted(format!("{taker} walks up to {body}, who carries the scrolls"))));
-            }
-            log_info!(LOG, "{taker} takes a scroll of revivify from {body}");
-            player.bridge.call("ToInventory", &[json!(scroll), json!(taker), json!(1), json!(0), json!(0)])?;
-            return Ok(Some(Step::Acted("took a scroll of revivify".into())));
-        }
-        return Ok(None);
-    };
-    if !super::travel::walk_up(player, &reader, fallen, REVIVE_REACH.0, REVIVE_REACH.1, "raising the fallen")? {
-        return Ok(Some(Step::Acted(format!("{reader} walks up to {fallen}, who is dead"))));
-    }
-    log_info!(LOG, "{reader} reads a scroll of revivify over {fallen}");
-    player.story.upkeep.revive_tries += 1;
-    player.bridge.use_spell(&reader, REVIVIFY, fallen)?;
-    player.story.upkeep.reviving = Some(Reviving { reader, dead: fallen.clone(), since: Instant::now() });
-    Ok(Some(Step::Acted("read a scroll of revivify".into())))
 }
 
 /// Notes the levels the party has taken.
@@ -807,6 +641,13 @@ pub(super) fn camp_by_the_map(player: &mut Player, screen: &Screen, host: &str) 
     Ok(())
 }
 
+/// Whether a rest asked for at `asked` was not heard: the game put no question (it would be answered: `act`, the last answer given in a
+/// menu), nor has anybody talked since (`talk`). A click made as the HUD comes back after a talk is lost, and the party stood in camp
+/// for twenty-five seconds before it asked again.
+fn unheard(asked: Instant, act: Option<Instant>, talk: Option<Instant>) -> bool {
+    asked.elapsed() > REST_QUESTION && [act, talk].into_iter().flatten().all(|at| at < asked)
+}
+
 /// Keeps the party fit (levels, rests, the way out of camp); the step, or None when nothing is needed now.
 pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<Step>, BridgeError> {
     if player.state.resting {
@@ -828,12 +669,17 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     if u.long && u.last_rest.is_some_and(|t| t.elapsed() < REST_TIMEOUT) && player.state.rests_ended == u.rests_ended {
         // A long rest asked for takes the party to camp, then the night's scenes, then the rest itself: no other
         // order (and no leaving camp) until it ends, or it would be called off.
+        let unheard = u.last_rest.is_some_and(|asked| unheard(asked, player.last_act.as_ref().map(|(_, at)| *at), player.story.dialog_seen));
         let begun = player.state.in_camp(host) || player.state.in_dialog() || u.last_rest.is_some_and(|t| t.elapsed() < REST_START);
         // (In camp, a long rest not begun within a minute is given up, not waited on for five minutes.)
         let stuck_in_camp = !player.state.resting && u.last_rest.is_some_and(|t| t.elapsed() > REST_CAMP_WAIT) && player.state.in_camp(host);
-        if begun && !stuck_in_camp {
+        if !unheard {
+            player.story.upkeep.unheard = 0;
+        }
+        if begun && !stuck_in_camp && (!unheard || player.story.upkeep.unheard >= UNHEARD) {
             return Ok(Some(Step::Waited("the long rest is under way".into())));
         }
+        player.story.upkeep.unheard += u32::from(unheard);
         if stuck_in_camp {
             log_info!(LOG, "the long rest did not begin in camp within a minute: given up for now");
             player.story.upkeep.long = false;
@@ -997,4 +843,20 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rest_that_brought_up_no_question_was_not_heard() {
+        let Some(asked) = Instant::now().checked_sub(Duration::from_secs(3)) else { return };
+        let (before, after) = (asked.checked_sub(Duration::from_secs(1)), asked.checked_add(Duration::from_secs(1)));
+        assert!(unheard(asked, before, before), "nothing since the click");
+        assert!(unheard(asked, None, None));
+        assert!(!unheard(asked, after, before), "the question came and was answered");
+        assert!(!unheard(asked, before, after), "somebody speaks: the night has begun");
+        assert!(!unheard(Instant::now(), None, None), "a moment ago: it may yet come");
+    }
 }

@@ -17,7 +17,7 @@ static LOG: Logger = Logger::new("bg3bot.waypoint");
 const BY: (f64, f64) = (10.0, 4.0);
 
 /// Each shrine of the game and its waypoint's name on the map.
-const SHRINES: [(&str, &str); 36] = [
+const SHRINES: [(&str, &str); 40] = [
     ("S_CHA_WaypointShrine_5107e6b4-5725-43b2-b3c4-f4b05ccbc65d", "Overgrown Ruins"),
     ("S_CHA_WaypointShrine_Top_8ebd584c-97e3-42fd-b81f-80d7841ebdf3", "Roadside Cliffs"),
     ("S_DEN_WaypointShrine_ebf0904f-2664-45c9-8e9d-dcd8333097c8", "Emerald Grove Environs"),
@@ -48,6 +48,10 @@ const SHRINES: [(&str, &str); 36] = [
     ("S_WYR_Rivington_WaypointShrine_a6fc2763-0721-4509-ad5d-097266d50ee9", "Rivington"),
     ("S_WYR_SharessCaress_WaypointShrine_afe388e1-dc13-41ec-a5df-7bfdc8048637", "South Span of Wyrm's Crossing"),
     ("S_WYR_WyrmRock_WaypointShrine_14b3b68b-fcfb-4e12-9601-bc9784c96026", "Wyrm's Rock"),
+    ("S_LOW_Waypoint_HeapsideBarracks_1a563b67-61b2-42d0-b578-293947fdfab9", "Basilisk Gate"),
+    ("S_LOW_Waypoint_CentralWall_4a4128bf-43d2-4740-91ed-f73a539f026a", "Lower City Central Wall"),
+    ("S_LOW_Waypoint_BaldursGateArea_daabc785-6c47-4b5c-a3d8-d4bea24128b7", "Baldur's Gate"),
+    ("S_LOW_Waypoint_DocksArea_b212e754-993a-4cb1-87a4-6837637cb92d", "Grey Harbour Docks"),
     ("S_LOW_Waypoint_BhaalTemple_0a20cf3b-246e-428c-8bef-96f4dd14e0a9", "Temple of Bhaal"),
     ("S_LOW_CazadorsPalace_Dungeon_Waypoint_33e1d474-9343-41dd-b16e-be006160296d", "Cazador's Dungeon"),
     ("S_LOW_Waypoint_Cesspool_ee8328b3-fd43-4ccd-81fe-9f088e5d1c1e", "City Sewers"),

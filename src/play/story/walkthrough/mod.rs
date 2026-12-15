@@ -209,6 +209,9 @@ pub struct Objective {
     /// whether the party stands the harm of the place while it is pursued, not leaving by the map (it is what ends the harm:
     /// the Selûnite outpost's moonstone, whose statues' beams stop when it breaks)
     pub braves: bool,
+    /// whether the story may stall on it: standing by its target with nothing coming of it loads a save from before it (the
+    /// shadows' waves at Halsin's portal come on the portal's own turns, and now and then the portal never joins the fight)
+    pub stalls: bool,
 }
 
 /// An objective with nothing wished for in dialogs or fights.
@@ -243,6 +246,7 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
         ground: Ground::Anywhere,
         held: false,
         braves: false,
+        stalls: false,
     }
 }
 
@@ -251,6 +255,7 @@ mod act2;
 mod curse;
 pub(crate) use act2::{MOONRISE_VISIT, TRIP};
 mod act3;
+pub(crate) use act3::{CIRCUS_ENTERED, SOUTH_PASSED};
 pub(crate) mod interlude;
 pub mod progress;
 

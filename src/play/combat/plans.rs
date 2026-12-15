@@ -48,6 +48,9 @@ const PLANS: &[Plan] = &[
     Plan { marks: "S_TWN_Distillery_Brewer", focus: &["Brewer_Zombie", "S_TWN_Distillery_Brewer_4d9e"], spare: &[] },
     Plan { marks: "S_COL_TadpolingCentre", focus: &["TadpolingCentre_Mindflayer"], spare: &[] },
     Plan { marks: "OliverShadow", focus: &["MomShadow", "DadShadow", "Owlbear"], spare: &["S_SCL_OliversDiary_OliverShadow"] },
+    // Ptaris, grown from the egg, in the Lodge's docks: he makes an image of each of the party every round, and an image that strikes
+    // makes another; they shrug off most harm and he none (the party struck at the images, never at him, and fell; bg3.wiki).
+    Plan { marks: "S_LOW_GithKid", focus: &["S_LOW_GithKid"], spare: &[] },
 ];
 
 /// The plan of the fight these enemies are in, if it has one.

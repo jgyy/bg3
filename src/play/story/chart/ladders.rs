@@ -2,7 +2,8 @@
 //! whose ground the grid leaves out.
 
 use crate::bridge::osi::{flat_distance, Pos};
-use crate::map::grid::{Grid, CELL};
+use crate::map::grid::{place_of, Grid, Node, CELL};
+use crate::map::route::Link;
 
 /// How far from a ladder the floor it leads to is looked for.
 const LADDER_REACH: f64 = 3.0;
@@ -124,9 +125,64 @@ pub(super) const GATES: [(&str, &str, Pos, Pos); 5] = [
     ("SCL_Main_A", "S_HavenCellar_BreakableWall2_ac192e61-52e4-404f-a5b4-49fe0fb237cd", [22.75, -1.0, -757.75], [25.75, -1.0, -757.75]),
 ];
 
+/// How far from a door's middle the ground to each side of it begins at most, in metres.
+const BESIDE: f64 = 2.0;
+/// How far along a door's leaf, from its middle, the way through it is looked for.
+const ALONG: [f64; 5] = [0.0, 0.5, -0.5, 1.0, -1.0];
+/// How far apart in height a door and the ground beside it are at most.
+const SILL: f64 = 0.7;
+/// The least between the two sides, in metres: with them nearer, the game's word on the middle is its word on the one or the other.
+const LEAST: f64 = 1.0;
+
+/// The doorways whose ground the grid leaves out, told by the doors in them (each with where it stands and how it is turned): with
+/// ground to both sides and none that joins the two. Each is a gap like those of [`super::bridges`], and a way only while the game
+/// says a character can stand in it. (Open is not enough: the story keeps one of the two doors of Peartree's house away and the
+/// other open, the game has no path through all the same, and one ordered across is not walked but set down on the far side.)
+pub(super) fn doorways(grid: &Grid, doors: &[(String, Pos, f64)]) -> Vec<Link> {
+    let beside = |at: Pos, (east, north): (f64, f64)| -> Option<Node> {
+        (1..=(BESIDE / CELL * 2.0) as i32).map(|i| f64::from(i) * CELL / 2.0).find_map(|d| {
+            let (e, n) = place_of(at[0] + east * d, at[2] + north * d);
+            grid.floor_near(e, n, at[1] as f32, SILL as f32)
+        })
+    };
+    let way = |(_, at, yaw): &(String, Pos, f64)| -> Option<Link> {
+        let (sin, cos) = yaw.to_radians().sin_cos();
+        let mut narrowest: Option<(Pos, Pos)> = None;
+        for k in ALONG {
+            let middle = [at[0] + cos * k, at[1], at[2] - sin * k];
+            let (Some(a), Some(b)) = (beside(middle, (sin, cos)), beside(middle, (-sin, -cos))) else { continue };
+            if grid.clear(a, b) {
+                return None;
+            }
+            let (a, b) = (grid.position(a), grid.position(b));
+            if (a[1] - b[1]).abs() <= SILL && flat_distance(a, b) >= LEAST && narrowest.is_none_or(|(p, q)| flat_distance(a, b) < flat_distance(p, q)) {
+                narrowest = Some((a, b));
+            }
+        }
+        narrowest.map(|(low, high)| Link { item: String::new(), low, high, one_way: false })
+    };
+    doors.iter().filter_map(way).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_door_without_ground_under_it_is_a_way_between_its_two_sides() {
+        // A room and a street, a wall a metre thick between them, and ground in the gap of one of its two doors.
+        let wall = |e: i32| (8..10).contains(&e);
+        let cells = |plain: bool| (0..18).flat_map(|e| (0..18).map(move |n| (e, n, 1.0))).filter(|&(e, n, _)| !wall(e) || plain && (12..15).contains(&n)).collect::<Vec<_>>();
+        let doors = |north: f64, yaw: f64| vec![("S_Door_1".to_string(), [4.5, 1.0, north], yaw)];
+        let grid = Grid::of(cells(true));
+        let through = doorways(&grid, &doors(3.25, 90.0));
+        assert_eq!(through.len(), 1);
+        let (a, b) = (through[0].low[0], through[0].high[0]);
+        assert!(a.min(b) < 4.0 && a.max(b) > 5.0 && !through[0].one_way, "from one side to the other: {a} {b}");
+        assert!(doorways(&grid, &doors(6.75, 90.0)).is_empty(), "ground under it: no link is needed");
+        assert!(doorways(&grid, &doors(3.25, 0.0)).is_empty(), "turned along the wall: no ground to either side of it");
+        assert!(doorways(&grid, &[("S_Door_2".to_string(), [4.5, 4.0, 3.25], 90.0)]).is_empty(), "on another floor");
+    }
 
     /// Eight by eight cells with a floor at each of `heights`.
     fn decks(heights: &[f32]) -> Grid {

@@ -83,8 +83,6 @@ const LEFT_ALONE: [&str; 50] = [
     "infirmary",
     "device",
 ];
-/// How many things are asked about in one request.
-const CHUNK: usize = 150;
 /// How many steps in a row the travel finds no way on toward a lever before it is left.
 const LEVER_NO_WAY: u32 = 4;
 /// How long the walk up to one of them may take before it is left.
@@ -191,23 +189,22 @@ pub(super) fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, nam
 /// wanted too, only what is nobody's. All in a few requests: one for each thing and question was a ten-second stand.
 fn standing(player: &Player, ids: &[String], owned: bool) -> Result<Vec<(String, Pos)>, BridgeError> {
     let mut found = Vec::new();
-    for chunk in ids.chunks(CHUNK) {
-        let asks: Vec<Value> = chunk
-            .iter()
-            .flat_map(|id| {
-                [json!({ "query": "GetOwner", "args": [id, null] }), json!({ "query": "GetInventoryOwner", "args": [id, null] }), json!({ "query": "GetPosition", "args": [id, null, null, null] })]
-            })
-            .collect();
-        let answers = player.bridge.batch(&asks)?;
-        let args = |k: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.get("args")).and_then(Value::as_array);
-        let somebody = |k: usize| args(k).and_then(|a| a.get(1)).and_then(Value::as_str).is_some_and(|o| !o.is_empty() && !o.starts_with("NULL_"));
-        for (i, id) in chunk.iter().enumerate() {
-            let at = args(3 * i + 2).and_then(|a| Some([a.get(1)?.as_f64()?, a.get(2)?.as_f64()?, a.get(3)?.as_f64()?]));
-            if let (false, Some(at)) = (somebody(3 * i + 1) || !owned && somebody(3 * i), at) {
-                found.push((id.clone(), at));
-            }
+    let asks: Vec<Value> = ids
+        .iter()
+        .flat_map(|id| {
+            [json!({ "query": "GetOwner", "args": [id, null] }), json!({ "query": "GetInventoryOwner", "args": [id, null] }), json!({ "query": "GetPosition", "args": [id, null, null, null] })]
+        })
+        .collect();
+    let answers = player.bridge.batch(&asks)?;
+    let args = |k: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.get("args")).and_then(Value::as_array);
+    let somebody = |k: usize| args(k).and_then(|a| a.get(1)).and_then(Value::as_str).is_some_and(|o| !o.is_empty() && !o.starts_with("NULL_"));
+    for (i, id) in ids.iter().enumerate() {
+        let at = args(3 * i + 2).and_then(|a| Some([a.get(1)?.as_f64()?, a.get(2)?.as_f64()?, a.get(3)?.as_f64()?]));
+        if let (false, Some(at)) = (somebody(3 * i + 1) || !owned && somebody(3 * i), at) {
+            found.push((id.clone(), at));
         }
     }
+
     Ok(found)
 }
 

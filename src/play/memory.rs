@@ -99,6 +99,9 @@ pub struct Memory {
     /// the areas no gate asks for any more (set by hand)
     #[serde(default)]
     pub areas_let_go: BTreeSet<String>,
+    /// up to which level each land's areas were open to the party when it was last explored
+    #[serde(default)]
+    pub areas_opened: BTreeMap<String, i64>,
 }
 
 impl Memory {
@@ -146,6 +149,7 @@ impl Player {
         self.story.explore.visits.before = kept.saves_before.clone();
         self.story.explore.visits.reloads = kept.area_reloads.clone();
         self.story.explore.visits.let_go = kept.areas_let_go.clone();
+        self.story.explore.visits.opened = kept.areas_opened.clone();
         self.story.explore.restore(&kept.failed, &kept.unreached);
         self.story.talkers.restore(&kept.chatted);
         self.travel.chart.restore_jumps(&kept.failed_jumps, &kept.refused_jumps);
@@ -191,6 +195,7 @@ impl Player {
             saves_before: self.story.explore.visits.before.clone(),
             area_reloads: self.story.explore.visits.reloads.clone(),
             areas_let_go: self.story.explore.visits.let_go.clone(),
+            areas_opened: self.story.explore.visits.opened.clone(),
         };
         if now != *kept {
             now.save(path);

@@ -122,6 +122,29 @@ and Grymforge had never been stood in), and the Selûnite outpost's moonstone, w
 Underdark's waypoint by the map every time, is shot out first by whoever knows a cantrip (`break the moonstone of the
 Selûnite outpost`: the harm of the place is stood while that is done).
 
+**Never in a cell** (the user's rule, 2026-12-15). No answer that gives the party over is ever given (`dialog::SURRENDERS`: every
+wording the game's own text has, "Consent to arrest." to "Let him arrest you."); a talk with nothing else left but blows is
+taken back by the last save, and so is an imprisonment that came about all the same (the story's flag on each member,
+`Player::never_jailed`). What leads to one is kept out of: the level's triggers named `...Trespass...` are its guarded ground
+(`map::zones::guarded`). In Baldur's Gate, whose guards jail whoever they catch, nothing in such a box is explored, looted,
+picked or disarmed (disarming a trap there is a crime of its own); elsewhere a box is left once a guard there has warned the
+party (`story/explore/limits.rs`). None of the 99 areas lies wholly in one, and the walkthrough's own steps go in where the
+story lets them. The drawbridge of Wyrm's Rock is passed so without a roll: the coronation pass from the bath in Sharess'
+Caress is taken first and shown to the guard.
+
+**Whoever wants a word is heard**, in camp before the party sleeps or leaves: the story tags who wears a "!" over the head
+(`talkers::MARKED`), which is asked of everybody within 90 m of the camp, the map's markers telling only of those some 20 m
+off. Somebody who thinks so ill of the party that they only brush it off (an attitude of -45 or less) is first given what the
+party has no use for, through the trade's window (`trade/gift.rs`).
+
+**No waits of the bot's own making.** The game's story answers a question in a fraction of a millisecond, but only when it
+comes by, once a frame; after an answer it stays a moment for the next question. So what is to be known of many things is asked
+in one batch, and a batch of thousands goes out as several requests side by side (`Bridge::batch`): one after another, each
+missed the game by a moment and waited a frame. A step that takes long is told of in the log with what it asked and which
+batches were slow. The way across a level is searched over flat tables by the cells' numbers (`map/route.rs`: a tenth of a
+second for a land of 600,000 cells), and a sale puts a handful of things into the offer at a time. A walk ordered while another
+is under way is added behind it by the engine, so the old one is ended first (`bridge/walks.rs`).
+
 **Walking is a player's walking.** The engine walks a character up to about 56 m; a farther order, or one to a spot
 it has no path to, moves the character there at once, so no order goes farther than a 20 m hop along ground known to
 be walkable. The bot never teleports anyone, and whatever is done at arm's length (a talk, in camp too, a lever, a chest, a

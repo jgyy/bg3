@@ -107,8 +107,8 @@ const SHORT_BACK: u32 = 3;
 const SHORT_TRIES: u32 = 2;
 
 /// The user's rule (2026-12-10): each stage is entered at its level, and where the party comes to it short with nothing
-/// left to hunt, an older save is loaded, one further back each time (the hunts and the exploring of the level taken up
-/// again, and the enemies the party fell to tried again: what was given up is what the replay is to find). How many
+/// left to hunt, an older save is loaded, one further back each time (the hunts, the exploring and the side matters of the level
+/// taken up again, and the enemies the party fell to tried again: what was given up is what the replay is to find). How many
 /// saves back to load, or None once [`SHORT_TRIES`] were made for this gate.
 fn short_reload(player: &mut Player, o: &Objective, level_asked: i64) -> Option<i64> {
     // (Not in the cursed lands once the journey back to the first act's lands was made, or given up, the map listing them
@@ -123,9 +123,10 @@ fn short_reload(player: &mut Player, o: &Objective, level_asked: i64) -> Option<
     *tries += 1;
     let back = *tries * SHORT_BACK;
     log_warning!(LOG, "{}: the party is below level {level_asked} and nothing is left to hunt: loading the save {back} before the newest (try {} of {SHORT_TRIES})", o.name, *tries);
-    let again: Vec<&'static str> = MAIN_LINE.iter().filter(|m| m.level == o.level && matches!(m.goal, Goal::Hunt | Goal::Explore)).map(|m| m.name).collect();
-    for name in again {
-        player.story.given_up.remove(name);
+    // (Its side matters with them: given up from a house the party was shut up in, the murders of the city were not looked
+    // into again when the save from before was loaded. Not what is done once for all.)
+    for m in MAIN_LINE.iter().filter(|m| m.level == o.level && !m.once) {
+        player.story.given_up.remove(m.name);
     }
     player.story.hunt.too_strong.clear();
     Some(i64::from(back))

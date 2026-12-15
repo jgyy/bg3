@@ -27,7 +27,7 @@ mod doors;
 mod jumps;
 pub(in crate::play::story) mod ladders;
 mod measure;
-mod passages;
+pub(crate) mod passages;
 mod watch;
 
 use crate::bridge::osi::{flat_distance, Pos};
@@ -43,9 +43,10 @@ use crate::play::Player;
 use crate::{log_debug, log_info, log_warning};
 pub(crate) use doors::{barred, closed_door, doors_along, opening};
 use doors::{closed, farthest_clear, in_height, open_for, shut_bars, try_door};
-pub(crate) use jumps::{across_a_drop, floats, jumping, leap, one_ground};
-use jumps::{in_the_air, jump, LONG_FALL};
-use ladders::{other_end, CLIMBS, GATES, LEAPS};
+pub(super) use jumps::in_the_air;
+pub(crate) use jumps::{across_a_drop, floats, jumping, leap, leap_to, off_a_perch, one_ground, over_a_gap, refused, Boost, Stretch};
+use jumps::{jump, LONG_FALL};
+use ladders::{doorways, other_end, CLIMBS, GATES, LEAPS};
 pub use measure::{comes_back, cramped, deadly_at, on_foot, passes_by, short_of, walk_length, walks_from_each, walks_to, way_end, way_there, Walks};
 use passages::{party_at, passages, usable};
 use watch::{lit, watched};
@@ -139,6 +140,8 @@ struct Fixtures {
     doors: Vec<(String, Pos)>,
     /// each door's leaf, as it stands when closed
     leaves: BTreeMap<String, Line>,
+    /// the height of the floor each door stands on, where the map has one by it
+    floors: BTreeMap<String, f64>,
     /// the gaps between its pieces of ground a bridge may span ([`bridges`]), and which of them the game lets a character
     /// stand along (as of when it was looked at)
     gaps: (Vec<Link>, Option<(Instant, Vec<bool>)>),
@@ -187,6 +190,8 @@ pub struct Chart {
     /// they lead to (to a metre), and when: no way leads over them for hours (kept across runs). The ladders whose climb the
     /// game never took up too, by their names, for minutes
     pub(crate) tired: BTreeMap<String, Instant>,
+    /// the grounds guards watch who would jail the party (see [`measure::learn_watched`]), and when they were last asked for
+    watched: (Option<Instant>, Vec<[f64; 6]>),
     /// doors seen open, and when
     open: HashMap<String, Instant>,
     /// how often each closed door was tried, and when last
@@ -214,6 +219,8 @@ pub struct Chart {
     lit: Option<(String, Vec<Pos>)>,
     /// how far each walker asked about jumps now, and when it was asked
     leaps: HashMap<String, (Instant, f64)>,
+    /// the target the way goes to by jumps all of the party can make, how far those are, and since when
+    together: Option<(String, f64, Instant)>,
     /// the longest jump over a drop the host's followers can make, and when asked
     followers: Option<(Instant, Option<f64>)>,
     /// the jumps ordered of each walker from where it stands
@@ -225,7 +232,7 @@ pub struct Chart {
     /// where jumps did not land: the spot, when it last happened, and how many times about there
     missed_jumps: Vec<(Pos, Instant, usize)>,
     /// the jump the game refused last: where to, how many times in a row, and when
-    refusal: Option<(Pos, u32, Instant)>,
+    refusal: Option<((Pos, Pos), u32, Instant)>,
 }
 
 impl Chart {
@@ -337,7 +344,7 @@ fn fixtures(player: &Player, map: &LevelMap, level: &str) -> Result<Fixtures, Br
     let ladders: Vec<String> = named("ladder").into_iter().filter(|id| !leads(id)).collect();
     // (A button or a lever that works doors is none itself, nor is a gate's mechanism. A gate is a door: the
     // Emerald Grove's stands across the only way in.)
-    let mut doors: Vec<String> = named("door").into_iter().chain(named("gate")).filter(|id| !["Button", "Lever", "Mechanism", "BOOK_", "Key"].iter().any(|w| id.contains(w))).collect();
+    let mut doors: Vec<String> = map.objects.iter().filter(|o| doors::is_called_one(&o.name)).map(|o| o.id()).collect();
     doors.retain(|id| !leads(id) && !passages::story_way(id));
     // (And the doors the story alone names: nothing is walked through that the game stands in the way.)
     doors.extend(doors::unlisted(player, map, level)?);
@@ -373,14 +380,20 @@ fn fixtures(player: &Player, map: &LevelMap, level: &str) -> Result<Fixtures, Br
     out.gaps.0 = bridges::gaps(&map.grid);
     out.links.extend(GATES.iter().filter(|g| g.0 == level).map(|g| Link { item: g.1.to_string(), low: g.2, high: g.3, one_way: false }));
     out.links.extend(passages(player, &leading, &map.spots)?);
+    let mut turned = Vec::new();
     for (i, id) in doors.iter().enumerate() {
         if let Some(at) = position(ladders.len() + i).filter(|_| !is_ladder(ladders.len() + i)) {
             out.doors.push((id.clone(), at));
+            out.floors.extend(doors::floor_of(&map.grid, at).map(|floor| (id.clone(), floor)));
             if let Some(yaw) = yaw(ladders.len() + i) {
                 out.leaves.insert(id.clone(), barrier::leaf(at, yaw));
+                turned.push((id.clone(), at, yaw));
             }
         }
     }
+    // (Doorways without ground on the grid are gaps as the others are: a way while the game says a character can stand in them.)
+    turned.retain(|(id, _, _)| !GATES.iter().any(|g| g.1 == id));
+    out.gaps.0.extend(doorways(&map.grid, &turned));
     if !traps.is_empty() {
         let asks: Vec<Value> = traps.iter().map(|id| json!({ "query": "GetPosition", "args": [id, null, null, null] })).collect();
         for answer in player.bridge.batch(&asks)? {
@@ -457,6 +470,7 @@ fn ready(player: &mut Player, who: &str) -> Result<Option<Arc<LevelMap>>, Bridge
         since.elapsed() < age
     });
     doors::survey(player)?;
+    measure::learn_watched(player, &level)?;
     Ok(Some(map))
 }
 
@@ -491,6 +505,7 @@ fn kept_off(player: &Player, grid: &Grid) -> Vec<Pos> {
         }
     }
     off.extend(measure::trap_spots(player));
+    off.extend(measure::watched_spots(&chart.watched.1, grid));
     off.extend(player.travel.walls.iter().flat_map(|stretch| barrier::along(*stretch)));
     off.extend(player.story.turned.iter().filter(|(_, at)| at.elapsed() < measure::TURNED_AGE).flat_map(|(spot, _)| measure::around(*spot)));
     // (Not for an objective of the story's line that goes to one place: its way leads through the harm, if there is no other.)
@@ -520,7 +535,12 @@ fn way_to(player: &mut Player, who: &str, map: &Arc<LevelMap>, from: Pos, to: Po
     if walked.as_ref().is_some_and(|way| way.short <= FALL_SHORT) || !floats(player, who)? {
         return Ok(walked.map(|way| jumps::without_drops(way, from, to)));
     }
-    let jumps = falls::falls(&map.grid, from, to, reach);
+    // (Drops the weakest of those who follow can make too, where there are such: the host over one they cannot is alone beyond it.)
+    let follow = avoid.drop_leap.map_or(reach, |most| reach.min(most + jumps::FOLLOWER_SPARE));
+    let mut jumps = falls::falls(&map.grid, from, to, follow);
+    if jumps.is_empty() && follow < reach {
+        jumps = falls::falls(&map.grid, from, to, reach);
+    }
     if jumps.is_empty() {
         return Ok(walked);
     }
@@ -538,6 +558,9 @@ fn way_to(player: &mut Player, who: &str, map: &Arc<LevelMap>, from: Pos, to: Po
 pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, BridgeError> {
     let Some(map) = ready(player, who)? else { return Ok(None) };
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
+    if super::travel::ladder::climbing(player, who, from)? {
+        return Ok(Some(true));
+    }
     let Some(here) = crate::map::route::start_near(&map.grid, from) else { return Ok(None) };
     if shadow_near(player, to)? && !bridges::bold(player) {
         return Ok(Some(true));
@@ -689,7 +712,7 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
         // the plain one: it is the stepping that minds them.)
         let danger = if player.travel.chart.watchers.is_empty() { super::travel::dangers(player, from)? } else { Vec::new() };
         let off = in_the_dark(player, &map.grid, from, to, target, name)?;
-        let reach = leap(player, who)?;
+        let reach = jumps::planned(player, who, target)?;
         let dark = way_to(player, who, &map, from, to, &off, &danger, reach)?;
         // (Where no way leads there in the dark, the way through the light it is: crossed in one go, when no
         // watcher is near or looks.)
@@ -741,6 +764,17 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
         log_info!(LOG, "{name}: the map's way ends here, {:.0} m from {target}", way.short);
         return Ok(Some(false));
     };
+    // (Over a gap just jumped: nobody walks on, into whatever waits there, before the others have come over. The host walked on
+    // into the fight with Orpheus's royal guard with two of the party on the rock behind, who stood there all through it.)
+    if super::travel::holds_for_others(player, who)? {
+        player.travel.say(format!("{name}: holding at the landing until the others are across"));
+        // (A few steps on: on a small landing there is no room for those who jump after it, and the game refuses them.)
+        let on: Vec<Pos> = ahead.iter().map_while(|leg| if let Leg::Walk(p) = leg { Some(*p) } else { None }).collect();
+        if let Some(aside) = super::travel::make_room(player, from, &on) {
+            super::travel::walk_to(player, who, aside, "bg3bot_walk")?;
+        }
+        return Ok(Some(true));
+    }
     if let Leg::Use(ladder, top) = first {
         if !party_at(player, who, ladder)? {
             player.travel.walk = None;
@@ -774,6 +808,9 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
                 }
             }
         }
+        if jumps::helps_over(player, &map, who, (from, *landing), (target, to))? {
+            return Ok(Some(true));
+        }
         let Some(spot) = jump(player, &map.grid, who, *landing)? else {
             // (Planned when the walker could make it, and not to be made now: the way is found afresh, for what
             // the walker can do now.)
@@ -804,10 +841,10 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
     // A closed door on the walk ahead: opened from beside it, walked up to first when it is farther off.
     let mut limit = walk.len();
     for (door, at) in player.travel.chart.fixtures.doors.clone() {
-        let leaf = player.travel.chart.fixtures.leaves.get(&door).copied();
+        let (leaf, floor) = (player.travel.chart.fixtures.leaves.get(&door).copied(), player.travel.chart.fixtures.floors.get(&door).copied());
         let on_way = |k: usize| {
             let before = if k == 0 { from } else { walk[k - 1] };
-            in_height(at, before, walk[k]) && (flat_distance(walk[k], at) <= DOOR_ON_WAY || leaf.is_some_and(|leaf| barrier::crossing(before, walk[k], leaf).is_some()))
+            in_height(at, floor, before, walk[k]) && (flat_distance(walk[k], at) <= DOOR_ON_WAY || leaf.is_some_and(|leaf| barrier::crossing(before, walk[k], leaf).is_some()))
         };
         let Some(first_near) = (0..walk.len()).find(|&k| on_way(k)) else { continue };
         // (The door walked to is the walker's own business at its end: used, with a key or without.)
@@ -936,9 +973,10 @@ mod tests {
         refused.missed_jump(&[[50.0, -1.0, -700.0]], true);
         assert_eq!(refused.failing_jumps(), (vec![], vec![[50.0, -1.0, -700.0]]));
         let landing = [77.75, 17.0, -238.25];
-        assert!(refused.once_more(landing) && refused.once_more(landing), "refused once or twice: ordered again");
-        assert!(refused.once_more([0.0, 0.0, 0.0]) && refused.once_more(landing), "another jump in between: counted afresh");
-        assert!(refused.once_more(landing) && !refused.once_more(landing), "the third time in a row it is none");
+        let (here, there) = ([40.0, 0.0, 40.0], [90.0, 0.0, 90.0]);
+        assert!(refused.once_more(here, landing) && refused.once_more(here, landing), "refused once or twice: ordered again");
+        assert!(refused.once_more(there, [0.0, 0.0, 0.0]) && refused.once_more(here, landing), "another jump in between: counted afresh");
+        assert!(refused.once_more(here, [60.0, 0.0, 0.0]) && !refused.once_more(here, [0.0, 0.0, 60.0]), "the third time in a row from one spot it is none, wherever to");
         assert_eq!(refused.no_jumps().len(), 1);
         let mut again = Chart::default();
         again.restore_jumps(&[[1.0, 0.0, 1.0]], &[[50.0, -1.0, -700.0]]);
