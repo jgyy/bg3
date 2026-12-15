@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use super::{ours, paced, party_summons, Turn, LOG, STALL};
+use super::{ours, paced, party_summons, Turn, LOG};
 use crate::bridge::osi::{guid, same};
 use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
@@ -33,6 +33,15 @@ const SELECT_SETTLE: Duration = Duration::from_millis(400);
 const PRESS_AGAIN: Duration = Duration::from_millis(1500);
 /// How long the HUD may offer a selected member no End Turn before the member is taken to have no turn to end.
 const END_PATIENCE: Duration = Duration::from_secs(6);
+/// How long, on the clock, the HUD is given to show a summon's End Turn once the summon is selected. (The game goes on naming its
+/// owner, and the HUD shows the owner's turn, ended already, until the summon's is drawn: taken for the summon's, the floating
+/// weapon's turn was never ended, and the fight with the necromancer stood for four minutes, 2026-12-15.)
+const SUMMON_SHOWN: Duration = Duration::from_millis(1500);
+/// How long, on the clock, the HUD is given to show the member looked at (its summon may have been the one selected before).
+const LOOK_SETTLE: Duration = Duration::from_millis(400);
+/// How many looks at a fight that goes nowhere are in vain before the last save is loaded.
+const LOOKS: u32 = 12;
+
 /// Whether the game has `who` selected (under the player's control).
 pub(super) fn selected(player: &Player, who: &str) -> Result<bool, BridgeError> {
     Ok(player.bridge.host_character()?.is_some_and(|c| same(&c, who)))
@@ -150,6 +159,13 @@ fn finish(player: &mut Player, who: &str, t: &mut Turn, why: &'static str) -> Re
             Ok((Some(Step::Acted("pressed End Turn".into())), false))
         }
         EndTurn::Open(_) => Ok((Some(Step::Waited("the turn's end: End Turn is pressed".into())), false)),
+        EndTurn::Ended | EndTurn::Shut if summon && t.pressed.is_none() => {
+            if t.selected.is_some_and(|at| at.elapsed() < SUMMON_SHOWN) {
+                return Ok((Some(Step::Waited("the turn's end: the HUD still shows the summon's owner".into())), false));
+            }
+            player.bridge.call("EndTurn", &[json!(who)])?;
+            Ok((Some(ended(player, who, why, " (by the story's call: the HUD does not show it)")), true))
+        }
         EndTurn::Ended => Ok((Some(ended(player, who, why, "")), true)),
         // (Shut after a press: the turn went on to the next. Shut without one: busy, or no turn of its runs.)
         EndTurn::Shut if t.pressed.is_some() => Ok((Some(ended(player, who, why, "")), true)),
@@ -176,7 +192,27 @@ fn ended(player: &mut Player, who: &str, why: &str, how: &str) -> Step {
 /// who has not plays it. Nobody acts whose turn it is not (the story's calls would let it). The party's summons, which
 /// the player may not select, have their turns ended by the story's call (nothing happens when it is not their turn).
 pub(super) fn unstall(player: &mut Player) -> Result<(), BridgeError> {
-    log_info!(LOG, "no turn started or ended for {} s: looking at whose turn the HUD shows", paced(player, STALL).as_secs());
+    let looks = player.combat.looks;
+    if looks > LOOKS {
+        log_info!(LOG, "the fight goes nowhere, looked into {LOOKS} times: loading the last save");
+        player.combat.looks = 0;
+        player.reload = true;
+        return Ok(());
+    }
+    if looks > 1 && !player.combat.ended_at.is_empty() {
+        // (Pressed again and nothing came of it: every turn of the party's that is over is ended by the story's call, the summons'
+        // first, whose owners' ends wait on theirs.)
+        log_info!(LOG, "the fight still stands: ending the party's turns by the story's call (look {looks} of {LOOKS})");
+        let summons = party_summons(player)?;
+        let members: Vec<String> = story::party(player)?.iter().map(|m| guid(m).to_string()).filter(|m| had_its_turn(player, m)).collect();
+        for who in summons.iter().chain(&members) {
+            player.bridge.call("EndTurn", &[json!(who)])?;
+        }
+        if looks.is_multiple_of(2) {
+            return Ok(());
+        }
+    }
+    log_info!(LOG, "no turn started or ended for a while: looking at whose turn the HUD shows");
     for m in story::party(player)? {
         if !player.bridge.is("IsInCombat", &m)? {
             continue;
@@ -197,7 +233,7 @@ fn look(player: &mut Player, member: &str) -> Result<(), BridgeError> {
     while !selected(player, member)? && asked.elapsed() < SELECT_TIME {
         std::thread::sleep(Duration::from_millis(100));
     }
-    std::thread::sleep(paced(player, SELECT_SETTLE));
+    std::thread::sleep(paced(player, SELECT_SETTLE).max(LOOK_SETTLE));
     if !selected(player, member)? {
         return Ok(());
     }

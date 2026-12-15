@@ -308,6 +308,27 @@ pub fn slots(player: &Player, who: &str) -> Result<(f64, f64), BridgeError> {
     Ok((left, full))
 }
 
+/// The share of their spell slots under which a fight has drained the casters.
+const DRAINED: f64 = 0.5;
+
+/// After a fight that drained the casters, the party may take a long rest once more for the hard fight it is bound for: it
+/// rests once for each objective, and the one rested for before Moonrise's hall went on up to its roof, with one slot left
+/// to either caster, 2026-12-15.
+pub(crate) fn rest_once_drained(player: &mut Player) -> Result<(), BridgeError> {
+    let Some(name) = player.story.current().filter(|o| o.rested).map(|o| o.name) else { return Ok(()) };
+    let (mut left, mut full) = (0.0, 0.0);
+    for member in crate::play::story::party(player)? {
+        if crate::play::story::upkeep::CASTERS.iter().any(|c| crate::bridge::osi::same(c, &member)) {
+            let (has, rested) = slots(player, &member)?;
+            (left, full) = (left + has, full + rested);
+        }
+    }
+    if left < DRAINED * full && player.story.upkeep.rest_again(name) {
+        log_info!(LOG, "{name}: the fight left the casters {left:.0} of {full:.0} spell slots: another long rest, where the camp allows it");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

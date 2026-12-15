@@ -18,7 +18,7 @@ const ROAD_TELEPORTER: &str = "S_PLA_TeleporterToCrecheFromPlains_016525f4-0ddd-
 /// What the way to the objective is weighed by: what it is after, or the hunt's prey; for a platform ride, the call
 /// stone nearest `who` (the lever lies on the platform, which may stand at the other end of its shaft: the Gauntlet's
 /// disc, and every step below it, was given up so).
-pub(super) fn bound_of(player: &mut Player, who: &str, o: &Objective) -> Result<Option<String>, BridgeError> {
+fn bound_of(player: &mut Player, who: &str, o: &Objective) -> Result<Option<String>, BridgeError> {
     if let Goal::Ride(_, calls) = o.goal {
         let mut nearest: Option<(f64, &str)> = None;
         for &call in calls {
@@ -33,6 +33,24 @@ pub(super) fn bound_of(player: &mut Player, who: &str, o: &Objective) -> Result<
         }
     }
     Ok(target(&o.goal).map(str::to_string).or_else(|| player.story.hunt.prey().filter(|_| o.goal == Goal::Hunt && o.ground == Ground::Anywhere).map(str::to_string)))
+}
+
+/// How far what an objective walks to goes from where it stood for the way to it to be weighed anew, in metres.
+const GONE_ELSEWHERE: f64 = 150.0;
+
+/// What the objective walks to, where the way to it is to be weighed now (a walk, a journey first, or no way): once as the
+/// objective is taken up, and again when it has gone elsewhere since. (Halsin stood by the shore as his talk was taken up and
+/// went to camp with Thaniel a moment later: the party stood five minutes asking for a walk to a camp no walk leads to,
+/// 2026-12-15.)
+pub(super) fn bound_anew(player: &mut Player, who: &str, o: &Objective) -> Result<Option<String>, BridgeError> {
+    let Some(bound) = bound_of(player, who, o)? else { return Ok(None) };
+    let at = player.bridge.position(&bound)?;
+    let stays = |was: &Option<Pos>| was.zip(at).is_none_or(|(was, at)| crate::bridge::osi::flat_distance(was, at) < GONE_ELSEWHERE);
+    if player.story.reach_asked.as_ref().is_some_and(|(name, asked, was)| *name == o.name && *asked == bound && stays(was)) {
+        return Ok(None);
+    }
+    player.story.reach_asked = Some((o.name, bound.clone(), at));
+    Ok(Some(bound))
 }
 
 /// How long the way to camp, once asked, is given before it is asked again.
@@ -95,6 +113,38 @@ pub(super) fn from_the_camp(player: &mut Player, screen: &Screen, host: &str, o:
     player.story.camp_visit = Some(Instant::now());
     if upkeep::click(player, screen, "GoToCampItem")? {
         log_info!(LOG, "{}: to camp for {item}, which lies in its chest", o.name);
+        player.travel.walk = None;
+        return Ok(Some(Step::Acted(format!("{}: to camp", o.name))));
+    }
+    Ok(None)
+}
+
+/// How near the object of a [`Goal::Camp`] the party goes to camp from, in metres.
+const CAMP_FROM: f64 = 8.0;
+/// How often the party goes to camp for a [`Goal::Camp`] that does not come about before it is given up.
+const CAMPED: u32 = 2;
+
+/// Goes to camp from where the objective wants it gone to from ([`Goal::Camp`]), once the party stands there together: the
+/// camp is left again as after a night. The step, or None when it is not time for it.
+pub(super) fn camp_here(player: &mut Player, screen: &Screen, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
+    let Goal::Camp(spot) = o.goal else { return Ok(None) };
+    let busy = player.state.in_combat() || player.state.in_dialog() || player.state.in_camp(host);
+    if busy || player.story.camp_visit.is_some_and(|t| t.elapsed() < CAMP_VISIT_EVERY) || !player.bridge.distance(host, spot)?.is_some_and(|d| d <= CAMP_FROM) {
+        return Ok(None);
+    }
+    if !travel::together(player, host) {
+        return Ok(Some(Step::Waited(format!("{}: waiting for the party to gather", o.name))));
+    }
+    let times = if player.story.uses.0 == o.name { player.story.uses.1 + 1 } else { 1 };
+    if times > CAMPED {
+        log_info!(LOG, "{}: to camp {CAMPED} times from here and it was another camp: given up", o.name);
+        player.story.give_up(o.name);
+        return Ok(Some(Step::Acted(format!("gave up on {}", o.name))));
+    }
+    if upkeep::click(player, screen, "GoToCampItem")? {
+        log_info!(LOG, "{}: to camp from here", o.name);
+        player.story.uses = (o.name, times);
+        player.story.camp_visit = Some(Instant::now());
         player.travel.walk = None;
         return Ok(Some(Step::Acted(format!("{}: to camp", o.name))));
     }
@@ -276,6 +326,22 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 if let Some(step) = ward(player, o)? {
                     return Ok(step);
                 }
+                if o.wards.contains(&ASK_THE_DEAD) {
+                    return Ok(ask_the_dead(player, o));
+                }
+                // (A talk that turns on a roll is begun from a save made beside whoever it is with: a roll lost is taken back to
+                // there. See below.)
+                if rolled(o) {
+                    if player.story.saved_for != Some(o.name) {
+                        player.story.saved_for = Some(o.name);
+                        log_info!(LOG, "{}: a roll ahead: saving the game (quicksave)", o.name);
+                        player.save()?;
+                        return Ok(Step::Acted(format!("{}: saved before the roll", o.name)));
+                    }
+                    if player.saved_at.is_some_and(|t| t.elapsed() < waypoint::AFTER_SAVE) {
+                        return Ok(Step::Waited(format!("{}: the game is being saved", o.name)));
+                    }
+                }
                 // (An animal is spoken to with the tongue of animals where the host can come by it: a spell it knows, a
                 // potion it carries. The walkthrough's talks are the host's own.)
                 if crate::play::talkers::animal(player, npc)? {
@@ -288,6 +354,14 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 // (Asked a moment ago: the conversation is given time to begin.)
                 if player.story.asked_to_talk.is_some_and(|t| t.elapsed() < TALK_BEGINS) {
                     return Ok(Step::Waited(format!("{}: asked to talk", o.name)));
+                }
+                if rolled(o) && player.story.talks == (o.name, 1) && player.undone < ROLLED_AGAIN {
+                    // (The talk is over and the roll was lost: whoever it was with says no more.)
+                    player.undone += 1;
+                    player.story.talks = ("", 0);
+                    log_info!(LOG, "{}: the roll was lost: loading the last save to try again (try {})", o.name, player.undone + 1);
+                    player.reload = true;
+                    return Ok(Step::Acted(format!("{}: taken back", o.name)));
                 }
                 // (An optional talk that does not bring the objective about is not asked for ever: a squirrel only one who
                 // speaks with animals befriends was talked to for eight minutes.)
@@ -302,6 +376,13 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 player.story.asked_to_talk = Some(Instant::now());
                 player.bridge.talk(npc, who)?;
             }
+        }
+        // (Beside it already: the going to camp is [`camp_here`]'s, once the party is together.)
+        Goal::Camp(spot) => {
+            if player.bridge.distance(who, spot)?.is_some_and(|d| d <= CAMP_FROM) {
+                return Ok(Step::Waited(format!("{}: going to camp from here", o.name)));
+            }
+            travel::hop(player, who, spot, o.name)?;
         }
         Goal::Reach(obj, near) => {
             // (Already by them: waited with them (one led out of a burning house), not ordered to walk where one stands.)
@@ -488,15 +569,21 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             if let Some(step) = explore::areas::order(player, who, o.name)? {
                 return Ok(step);
             }
-            if let Some(step) = explore::order(player, who, o.name)? {
-                return Ok(step);
+            if super::walkthrough::progress::gone_over(player, o.level) {
+                log_info!(LOG, "{}: back here only for the areas not set foot in: none is left that a way leads into", o.name);
+            } else {
+                if let Some(step) = explore::order(player, who, o.name)? {
+                    return Ok(step);
+                }
+                log_info!(LOG, "{}: all of it seen that a walk leads to", o.name);
             }
-            log_info!(LOG, "{}: all of it seen that a walk leads to", o.name);
             player.story.give_up(o.name);
         }
         Goal::Hunt => {
-            if let Some(step) = hunt::order(player, who, o.name)? {
-                return Ok(step);
+            if !super::walkthrough::progress::revisiting(player, o.level) {
+                if let Some(step) = hunt::order(player, who, o.name)? {
+                    return Ok(step);
+                }
             }
             log_info!(LOG, "{}: no prey left that the party can take on: moving on", o.name);
             player.story.give_up(o.name);
@@ -725,6 +812,41 @@ const TALK_TRIES: u32 = 2;
 /// How long a conversation asked for is given to begin before it is asked for again.
 const TALK_BEGINS: Duration = Duration::from_secs(4);
 
+/// How many times a talk whose roll was lost is taken back before it is left (its checks together are won about two times in
+/// five).
+const ROLLED_AGAIN: u32 = 8;
+
+/// Whether the objective is a talk that turns on a roll of the host's, and is lost for good with it (the hatchery's keeper
+/// speaks no more of the egg to whoever failed to move him).
+fn rolled(o: &Objective) -> bool {
+    matches!(o.goal, Goal::Talk(_)) && o.guided && !o.undo.is_empty()
+}
+
+/// The spell that is itself the talk with a body: no body answers one who walks up and speaks to it.
+const ASK_THE_DEAD: &str = "Target_SpeakWithDead";
+/// How long a body asked by the spell is given to begin to answer before the spell is cast again.
+const DEAD_ANSWER: Duration = Duration::from_secs(8);
+/// How many times a body is asked by the spell for one objective before it is given up (it answers five questions ever).
+const DEAD_ASKED: u32 = 3;
+
+/// The body the objective asks was asked by the spell and the talk did not bring the objective about: the spell is cast
+/// again, in a while, a few times. (Art Cullagh's body, left after one question of its five, was then talked to every four
+/// seconds for a minute, as one talks to the living: nothing answered.)
+fn ask_the_dead(player: &mut Player, o: &Objective) -> Step {
+    if player.story.asked_to_talk.is_some_and(|t| t.elapsed() < DEAD_ANSWER) {
+        return Step::Waited(format!("{}: the body is asked", o.name));
+    }
+    let times = if player.story.talks.0 == o.name { player.story.talks.1 + 1 } else { 1 };
+    player.story.talks = (o.name, times);
+    if times >= DEAD_ASKED {
+        log_info!(LOG, "{}: the body was asked {times} times and nothing came of it: given up", o.name);
+        player.story.give_up(o.name);
+        return Step::Acted(format!("gave up on {}", o.name));
+    }
+    player.story.warded.retain(|(name, spell, _)| *name != o.name || *spell != ASK_THE_DEAD);
+    Step::Acted(format!("{}: the body is asked again", o.name))
+}
+
 /// Casts the next of the objective's wards on those it wants kept alive, before the talk that brings the fight on:
 /// each spell once on each, by a party member who knows it and has what it costs (written down as in a fight: the
 /// story's calls charge nothing). The step, or None when all are cast or beyond the party's means.
@@ -750,6 +872,9 @@ fn ward(player: &mut Player, o: &Objective) -> Result<Option<Step>, BridgeError>
                 log_info!(LOG, "{}: {member} casts {spell} on {on}", o.name);
                 player.combat.ledger.charge(&member, &paid, spell);
                 player.bridge.use_spell(&member, spell, &on)?;
+                if spell == ASK_THE_DEAD {
+                    player.story.asked_to_talk = Some(Instant::now());
+                }
                 return Ok(Some(Step::Acted(format!("cast {spell} on {on}"))));
             }
             log_info!(LOG, "{}: nobody in the party can cast {spell} now", o.name);

@@ -206,7 +206,7 @@ const CAMP_INVITES: &[&str] = &[
 /// Scenes with a way of their own to win or avoid a fight, by a part of the dialog's name: what to say, and what
 /// never to say. (The gnoll flind turned on its own pack; the ogres cowed by the Absolute's brand; the githyanki
 /// patrol played along with; the lich queen knelt to; no companion given to the fish god.)
-const SCENES: [(&str, &[&str], &[&str]); 10] = [
+const SCENES: [(&str, &[&str], &[&str]); 11] = [
     ("PLA_ConflictedFlind", &["feast on the other gnolls", "devour the other gnolls", "counter her rage"], &[]),
     ("GithChokepoint", &["play along"], &["the truth"]),
     ("FOR_SchoolOgres", &["brand", "chosen disciples", "roar"], &[]),
@@ -214,6 +214,8 @@ const SCENES: [(&str, &[&str], &[&str]); 10] = [
     // loses her at the story's end.)
     ("CRE_ChainOfCommand_Vlaakith", &["kneel"], &["shadowheart", "do it yourself", "[detect thoughts]"]),
     ("KuoToaGod", &[], &["sacrifice"]),
+    // (The hatchery's last egg, whatever is pursued.)
+    ("CRE_Hatchery_Egg", &["pick it up"], &["crush", "touch the egg", "leave the egg", "kick"]),
     // (A guard's warning off ground the party is going to: "I'll be on my way" sets the party back, and it walked straight
     // in again, over and over. Talking its way through is tried.)
     ("Warning_Trespassing", &["belong here"], &["on my way", "attack", "buy your way"]),

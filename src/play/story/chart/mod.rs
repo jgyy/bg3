@@ -142,6 +142,8 @@ struct Fixtures {
     /// the gaps between its pieces of ground a bridge may span ([`bridges`]), and which of them the game lets a character
     /// stand along (as of when it was looked at)
     gaps: (Vec<Link>, Option<(Instant, Vec<bool>)>),
+    /// when the game was last asked about every one of those gaps
+    gaps_asked: Option<Instant>,
     /// which doors that lead elsewhere are locked, and when that was looked at
     locked: Option<(Instant, std::collections::BTreeSet<String>)>,
     /// the doors that lead elsewhere found to lead nowhere for the party
@@ -182,7 +184,8 @@ pub struct Chart {
     /// ends too far short of it (see [`Chart::finding_afresh`])
     fruitless: (String, u32),
     /// the climbs and gaps without an item that the party was ordered over again and again and got nowhere by, by the place
-    /// they lead to (to a metre), and when: no way leads over them for hours (kept across runs)
+    /// they lead to (to a metre), and when: no way leads over them for hours (kept across runs). The ladders whose climb the
+    /// game never took up too, by their names, for minutes
     pub(crate) tired: BTreeMap<String, Instant>,
     /// doors seen open, and when
     open: HashMap<String, Instant>,
@@ -221,6 +224,8 @@ pub struct Chart {
     orders: std::collections::VecDeque<(Pos, Instant)>,
     /// where jumps did not land: the spot, when it last happened, and how many times about there
     missed_jumps: Vec<(Pos, Instant, usize)>,
+    /// the jump the game refused last: where to, how many times in a row, and when
+    refusal: Option<(Pos, u32, Instant)>,
 }
 
 impl Chart {
@@ -259,6 +264,25 @@ impl Chart {
     pub(crate) fn left(&self, target: &str, from: Pos) -> Option<f64> {
         let way = self.way.as_ref().filter(|w| w.target == target)?;
         Some(measure::left_of(from, &way.legs) + way.short)
+    }
+
+    /// The spots the way being followed goes by from `from`, for the next `within` metres of it (`from` first; a door that
+    /// leads elsewhere ends them).
+    pub(crate) fn ahead(&self, from: Pos, within: f64) -> Vec<Pos> {
+        let mut spots = vec![from];
+        let Some(way) = &self.way else { return spots };
+        let begin = (0..way.legs.len()).min_by(|&a, &b| apart(end(&way.legs[a]), from).total_cmp(&apart(end(&way.legs[b]), from))).unwrap_or(0);
+        let (mut last, mut length) = (from, 0.0);
+        for leg in &way.legs[begin..] {
+            let next = end(leg);
+            length += flat_distance(last, next);
+            if length > within && spots.len() > 1 || matches!(leg, Leg::Use(..)) && flat_distance(last, next) > within {
+                break;
+            }
+            spots.push(next);
+            last = next;
+        }
+        spots
     }
 
     /// How far short of its target the way being followed ends, if one is.
@@ -911,6 +935,10 @@ mod tests {
         let mut refused = Chart::default();
         refused.missed_jump(&[[50.0, -1.0, -700.0]], true);
         assert_eq!(refused.failing_jumps(), (vec![], vec![[50.0, -1.0, -700.0]]));
+        let landing = [77.75, 17.0, -238.25];
+        assert!(refused.once_more(landing) && refused.once_more(landing), "refused once or twice: ordered again");
+        assert!(refused.once_more([0.0, 0.0, 0.0]) && refused.once_more(landing), "another jump in between: counted afresh");
+        assert!(refused.once_more(landing) && !refused.once_more(landing), "the third time in a row it is none");
         assert_eq!(refused.no_jumps().len(), 1);
         let mut again = Chart::default();
         again.restore_jumps(&[[1.0, 0.0, 1.0]], &[[50.0, -1.0, -700.0]]);

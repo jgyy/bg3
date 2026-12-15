@@ -152,9 +152,9 @@ const HAS_SPEAR: Done = Done::Either(&Done::Held(NIGHT_SPEAR), &Done::Either(&Do
 const BACK_DOWN: Done = Done::Either(&Done::Below(SHAFT_MIDWAY), &Done::Either(&Done::Flag(IN_THE_SHADOWFELL), &Done::Flag(NIGHTSONG_FATE)));
 /// The portal out of the Shadowfell, there once the Nightsong's fate is decided.
 const SHADOWFELL_EXIT: &str = "S_SHA_NightsongPrison_ExitPortal_3e872c6c-95d1-47ef-85b5-bfa835ebb525";
-/// A height above all of the Shadowfell and below the halls the party goes back to from it.
-const SHADOWFELL_TOP: f64 = -70.0;
-/// The party is in the Shadowfell.
+/// The host is not in the Shadowfell (the flag is set once anyone of the party is: the host, left at the pool by its first use, called the three back for ever).
+const OUTSIDE: Done = Done::Either(&Done::Unset(IN_THE_SHADOWFELL), &Done::Far(SHADOWFELL_EXIT, 450.0));
+/// One of the party has been in the Shadowfell.
 const IN_THE_SHADOWFELL: &str = "SHA_NightsongPrison_State_PlayerEnteredPrison_f2cbe7cf-5223-4522-a649-879d08638282";
 /// The Nightsong's fate is decided.
 const NIGHTSONG_FATE: &str = "SHA_NightsongPrison_State_NightsongFateDecided_4a61bbda-83ef-2738-e366-d3d3a4fa75e3";
@@ -185,6 +185,8 @@ const UP_FOR_ISOBEL: Done =
 const ALL_IN_THE_SHADOWFELL: Done = Done::Either(&NO_DISC, &Done::Either(&Done::AllNear(SHADOWFELL_EXIT, 450.0), &Done::Flag(NIGHTSONG_FATE)));
 /// Done when the library's marked book was given up (no way led to it): the steps after it need it, or the room it opens.
 const NO_LIBRARY: Done = Done::GivenUp("take the library's marked book");
+/// The necromancer is no matter (any more): the host is not where he waits, he is dead, or the Nightsong's fate is decided.
+const NO_NECROMANCER: Done = Done::Either(&OUTSIDE, &Done::Either(&NO_DISC, &Done::Either(&Done::Dead(NECROMANCER), &Done::Flag(NIGHTSONG_FATE))));
 /// The Nightsong's fate decided (freed, or killed): the towers' storm may begin.
 const NIGHTSONG_SETTLED: Done = Done::Flag(NIGHTSONG_FATE);
 /// The mausoleum's temple teleporter: the way down into the Gauntlet of Shar.
@@ -311,7 +313,7 @@ const HALSIN_ON_TEAM: &str = "GLO_Origin_PartOfTheTeam_Halsin_77382f4f-8302-4642
 const JAHEIRA_ON_TEAM: &str = "GLO_Origin_PartOfTheTeam_Jaheira_d7d29efe-70bb-47c2-9db3-bc8a10347bc6";
 /// Minthara's.
 const MINTHARA_ON_TEAM: &str = "GLO_Origin_PartOfTheTeam_Minthara_fa0e4e0b-08f9-4094-bfed-5205481c683c";
-/// Minthara's.
+/// Set while she is in the party.
 const MINTHARA_IN_PARTY: &str = "ORI_Minthara_State_IsInParty_766b8981-eb17-3ec5-5d30-2626509c550f";
 
 // The visit to Moonrise before the assault, for Minthara, held in its prison (Act2_MOO_MintharaFate): freed and walked out
@@ -338,8 +340,8 @@ const DROW_PACIFIED: &str = "MOO_MintharaFate_State_Pacified_bddd4113-9486-84fe-
 const DROW_TO_CAMP: &str = "MOO_MintharaFate_State_ToCamp_4e0701b1-c16d-4017-8be6-5781c3c682f4";
 /// Set once the towers have turned on the party (the save before is loaded).
 const MOONRISE_OUTCAST: &str = "MOO_MoonriseTower_State_Outcast_93565546-9052-4776-8563-2a1aca8d899e";
-/// Nothing more to do for them there: in the camp or the party, dead, or too late.
-const DROW_SETTLED: Done = Done::Either(&Done::Flag(DROW_TO_CAMP), &Done::Either(&Done::Flag(MINTHARA_IN_PARTY), &Done::Either(&Done::Dead(MINTHARA), &Done::Flag(NIGHTSONG_FATE))));
+/// Nothing more to do for them there: in the camp (the first flag goes out after a night there) or the party, dead, or too late.
+const DROW_SETTLED: Done = Done::Either(&Done::Flag(DROW_TO_CAMP), &Done::Either(&Done::Flag(MINTHARA_ON_TEAM), &Done::Either(&Done::Dead(MINTHARA), &Done::Flag(NIGHTSONG_FATE))));
 /// The steps of that visit inside the towers, where the party is let be though it is kept out of them otherwise.
 pub(crate) const MOONRISE_VISIT: [&str; 5] =
     ["present the party at Moonrise's gate", "see the judgement in Moonrise's hall", "go down to Moonrise's prison", "free Minthara from the mind's torturer", "walk Minthara out of Moonrise"];
@@ -779,25 +781,23 @@ pub(super) const LINE: &[Objective] = &[
         needs: Some(&Done::Both(&HAS_SPEAR, &grown!("grow to level 7 for the Shadowfell", 7))),
         ..plain("step into the pool to the Shadowfell", "SCL_Main_A", Goal::Use(SHADOWFELL_POOL), ALL_IN_THE_SHADOWFELL)
     },
-    // The necromancer Balthazar stands by her, come to take her to Moonrise for his master (who cannot die while
-    // she is held): the party refuses him, and he raises his dead against it.
+    // The necromancer Balthazar stands by her, come to take her to Moonrise. Struck from afar before he speaks he has 63 hit points, nobody by him
+    // and one spell to raise his dead with, if he lives to his turn; his talk ends with twenty of them around the party (lost, 2026-12-15).
+    Objective {
+        focus: &[NECROMANCER],
+        held: true,
+        ..plain("strike the necromancer before he raises his dead", "SCL_Main_A", Goal::Attack(NECROMANCER), Done::Either(&Done::Flag(NECROMANCER_BETRAYED), &NO_NECROMANCER))
+    },
+    // (Where that comes to nothing.)
     Objective {
         prefer: &["won't let", "not let you", "stop you", "free her", "over my", "no."],
         avoid: &["take her", "help you", "agree", "as you wish", "she's yours"],
         focus: &[NECROMANCER],
-        ..plain(
-            "refuse the necromancer the Nightsong",
-            "SCL_Main_A",
-            Goal::Talk(NIGHTSONG),
-            Done::Either(&NO_DISC, &Done::Either(&Done::Flag(NECROMANCER_BETRAYED), &Done::Either(&Done::Dead(NECROMANCER), &Done::Flag(NIGHTSONG_FATE)))),
-        )
+        held: true,
+        ..plain("refuse the necromancer the Nightsong", "SCL_Main_A", Goal::Talk(NIGHTSONG), Done::Either(&Done::Flag(NECROMANCER_BETRAYED), &NO_NECROMANCER))
     },
-    // (He is struck first, and kept from casting where his will fails him: the dead he raises fall with him no
-    // sooner, but nothing in that fight strikes as he does.)
-    Objective {
-        focus: &[NECROMANCER],
-        ..plain("kill the necromancer", "SCL_Main_A", Goal::Reach(SHADOWFELL_EXIT, 8.0), Done::Either(&NO_DISC, &Done::Either(&Done::Dead(NECROMANCER), &Done::Flag(NIGHTSONG_FATE))))
-    },
+    // (He is struck first, and kept from casting where his will fails him: nothing in that fight strikes as he does.)
+    Objective { focus: &[NECROMANCER], held: true, ..plain("kill the necromancer", "SCL_Main_A", Goal::Reach(SHADOWFELL_EXIT, 8.0), NO_NECROMANCER) },
     // With him dead her fate is Shadowheart's to decide (she was sent to kill her): left to choose for herself,
     // told twice that the choice is hers, she spares her. Forbidding her turns on a hard check and may lose her. (Held only inside: a save from before the pool was held by it.)
     Objective {
@@ -805,11 +805,11 @@ pub(super) const LINE: &[Objective] = &[
         avoid: &["kill", "do it", "shar", "persuasion", "stop", "don't", "forbid"],
         undo: &[NIGHTSONG_KILLED],
         held: true,
-        ..plain("see the Nightsong freed", "SCL_Main_A", Goal::Talk(NIGHTSONG), Done::Either(&Done::Unset(IN_THE_SHADOWFELL), &Done::Either(&NO_DISC, &Done::Flag(NIGHTSONG_FATE))))
+        ..plain("see the Nightsong freed", "SCL_Main_A", Goal::Talk(NIGHTSONG), Done::Either(&OUTSIDE, &Done::Either(&NO_DISC, &Done::Flag(NIGHTSONG_FATE))))
     },
     // (Held: given up from inside, the exploring and hunting after it were judged there, where nothing is reached, and
-    // dropped. Out is told by the height too: the story keeps its flag of having entered.)
-    Objective { held: true, ..plain("leave the Shadowfell", "SCL_Main_A", Goal::Use(SHADOWFELL_EXIT), Done::Either(&Done::Unset(IN_THE_SHADOWFELL), &Done::Above(SHADOWFELL_TOP))) },
+    // dropped. Out is told by the distance too: the story keeps its flag of having entered.)
+    Objective { held: true, ..plain("leave the Shadowfell", "SCL_Main_A", Goal::Use(SHADOWFELL_EXIT), OUTSIDE) },
     // Before the towers are stormed (there is no going back from the roof): all the lands still hold.
     plain("explore what is left of the shadow-cursed lands", "SCL_Main_A", Goal::Explore, Done::GivenUp("explore what is left of the shadow-cursed lands")),
     // (Every enemy left in it, for its experience.)

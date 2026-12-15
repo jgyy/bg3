@@ -6,8 +6,8 @@
 //! every blow and every check of the body rolled twice for the worse). A party's leader played a whole land so: it
 //! lost fights it should have won, failed the checks it was the one to make, and took minutes over every walk.
 //!
-//! A player sends what it has no use for to the camp's chest (a pack's "Send to Camp"), and so does the bot, with
-//! the party's panel up as for any change of what is carried (`gear::shown`): whoever is laden sends off the
+//! A player sends what it has no use for to the camp's chest (a pack's "Send to Camp"), and so does the bot, with no
+//! panel opened for it: whoever is laden sends off the
 //! weapons and the armour nobody wears, the junk, and the tools and trinkets that weigh most; laden still, the
 //! heaviest of what is left goes, one thing a look (food too: the camp's chest feeds a night's rest as well as a
 //! pack does). Gold, potions, scrolls, torches and what the story marks as its own are never sent. Weights are the
@@ -22,8 +22,8 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::combat::tactics::POTIONS;
+use super::story;
 use super::story::upkeep::REVIVIFY_SCROLL;
-use super::story::{self, gear};
 use super::{Player, Step};
 use crate::bridge::osi::{guid, same};
 use crate::bridge::BridgeError;
@@ -519,11 +519,6 @@ pub fn tidy(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
             }
         }
         return Ok(None);
-    }
-    if !gear::shown(player)? {
-        // (Sent off in the party's panel, as a player sends it: once that is up.)
-        player.pack.looked = None;
-        return Ok(Some(Step::Acted("opening the party's panel".into())));
     }
     let mut sent = 0;
     for (member, total, spare) in plans {

@@ -27,6 +27,7 @@
 
 use std::time::{Duration, Instant};
 
+mod bursts;
 mod cut_off;
 mod felt;
 mod flood;
@@ -235,6 +236,8 @@ pub struct Travel {
     plan: Option<Plan>,
     /// where party members fell into a chasm (kept across loads: the chasms stay where they are)
     pub chasms: Vec<Pos>,
+    /// what goes off as somebody comes near (see [`bursts`])
+    bursts: bursts::Bursts,
     /// stretches the engine walked nobody through: it moved the walker across at once (kept across runs; no walk is
     /// ordered across one again)
     pub walls: Vec<crate::map::barrier::Line>,
@@ -596,6 +599,9 @@ fn follow_plan(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Opt
     Ok(None)
 }
 
+/// The errands whose thing is left where the map's way ends short of it.
+const TRIFLES: [&str; 2] = ["pick up", "forage"];
+
 /// Walks `who` (the host) one hop towards `target`, the companions along; whether a hop was found.
 pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<bool, BridgeError> {
     let went = hop_towards(player, who, target, name)?;
@@ -657,6 +663,12 @@ fn hop_towards(player: &mut Player, who: &str, target: &str, name: &str) -> Resu
                 return Ok(true);
             }
             log_info!(LOG, "{name}: the map leads no nearer {target} ({d:.0} m to go)");
+            return Ok(false);
+        }
+        // (Nothing is felt out for a trifle: of twenty-nine things and containers the map's way ended short of, two were come to, and
+        // the others took five seconds each, a bottle on a shelf ten: 2026-12-15.)
+        Some(false) if TRIFLES.contains(&name) => {
+            log_info!(LOG, "{name}: the map's way ends short of {target}: not worth feeling for ({d:.0} m to go)");
             return Ok(false);
         }
         // (The map's way ends a few steps short: ground the map does not know, a room behind a secret door. The

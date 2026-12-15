@@ -40,9 +40,7 @@ use crate::play::{Player, Step};
 
 /// The game's panel of the whole party's equipment and packs, and the key that opens and closes it.
 const PANEL: (&str, &str) = ("PartyPanel", "tab");
-/// How long the panel stays up after the last change made in it.
-const PANEL_TIME: Duration = Duration::from_millis(1800);
-/// How long a panel asked for is waited for before a change is made without it.
+/// How long the panel is given to close before its key is pressed again.
 const PANEL_WAIT: Duration = Duration::from_secs(3);
 /// How many times the panel's key is pressed to close it before it is left up.
 const CLOSES: u32 = 6;
@@ -216,10 +214,6 @@ pub struct Gear {
     pub(crate) panel_up: bool,
     /// how many times the panel was closed with its key while it stayed up
     closes: u32,
-    /// when that panel was last asked for (its key pressed to open it)
-    asked: Option<Instant>,
-    /// when a change of equipment was last about to be made
-    wanted: Option<Instant>,
     /// when the panel's key was last pressed to close it
     closing: Option<Instant>,
 }
@@ -365,50 +359,20 @@ fn numbers(player: &Player, query: &str, items: &[String]) -> Result<Vec<Option<
     Ok(out)
 }
 
-/// Whether the game's panel of the whole party's equipment is up, for a change of equipment to be made in it as a
-/// player makes one (who opens it, and sees what goes where). Not up, it is asked for with its key and the change
-/// waits a look or two (false); one that does not come up in [`PANEL_WAIT`] is done without.
-pub(crate) fn shown(player: &mut Player) -> Result<bool, BridgeError> {
-    player.story.gear.wanted = Some(Instant::now());
-    if player.story.gear.panel_up {
-        // (Up for a moment before anything is changed in it: it is on show.)
-        return Ok(player.seen(PANEL.0));
-    }
-    match player.story.gear.asked {
-        Some(asked) => Ok(asked.elapsed() > PANEL_WAIT),
-        None => {
-            player.story.gear.asked = Some(Instant::now());
-            player.bridge.input(&json!([{ "key": PANEL.1 }]))?;
-            Ok(false)
-        }
-    }
-}
-
-/// Keeps the game's panel of the party's equipment: noted as up or not, left up while changes are made in it, and
-/// closed with its key a moment after the last. The step, or None when there is nothing to do about it.
+/// Notes whether the game's panel of the party's equipment is up, and closes it with its key where it is. The bot never opens
+/// it: what is worn and carried is changed without it. (It was opened for show at every change, thirty times in a morning, and
+/// stood the party two seconds each time; the user asked for it to stay shut, 2026-12-15.) The step, or None when there is
+/// nothing to do about it.
 pub fn panel(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result<Option<Step>, BridgeError> {
     // (A window opened over it takes no key: it is closed first, by the menus' own handling of it.)
     if MODALS.iter().any(|w| screen.has_widget(w)) {
         return Ok(None);
     }
-    let up = screen.has_widget(PANEL.0);
-    let seen = player.seen(PANEL.0);
     let gear = &mut player.story.gear;
-    gear.panel_up = up;
-    if !up {
+    gear.panel_up = screen.has_widget(PANEL.0);
+    if !gear.panel_up {
         gear.closes = 0;
-        if gear.asked.is_some_and(|t| t.elapsed() > PANEL_WAIT * 2) {
-            gear.asked = None;
-        }
         return Ok(None);
-    }
-    gear.asked = None;
-    if gear.wanted.is_some_and(|t| t.elapsed() < PANEL_TIME) {
-        return Ok(None);
-    }
-    if !seen {
-        // (On show for a moment before it is closed.)
-        return Ok(Some(Step::Waited("the party's panel is on show".into())));
     }
     if gear.closing.is_none_or(|t| t.elapsed() > PANEL_WAIT) {
         // (A panel that stays up after a few tries is left: the game goes on under it, and what shuts it is another's.)
@@ -508,11 +472,6 @@ pub fn arms(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
                 }
             }
             let Some((blow, i)) = best else { continue };
-            if !shown(player)? {
-                // (Made in the party's panel, as a player makes it: once that is up.)
-                player.story.gear.armed = None;
-                return Ok(Some(Step::Acted("opening the party's panel".into())));
-            }
             let (item, _, owner) = spare.remove(i);
             log_info!(LOG, "{member} takes {item} in hand to {} with ({blow:.1} a blow, from {now:.1})", if ranged { "shoot" } else { "strike" });
             if !same(&member, &owner) {
@@ -631,11 +590,6 @@ pub fn wear(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
                 }
             }
             let Some(i) = pick else { continue };
-            if !shown(player)? {
-                // (Made in the party's panel, as a player makes it: once that is up.)
-                player.story.gear.worn = None;
-                return Ok(Some(Step::Acted("opening the party's panel".into())));
-            }
             let (_, worth, item) = spare.remove(i);
             log_info!(LOG, "{member} puts on {item} ({name}: it wore nothing there; worth {worth} gold)");
             if !same(&member, host) {
@@ -702,12 +656,6 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         }
         match best {
             Some((gain, i)) => {
-                if !shown(player)? {
-                    // (Made in the party's panel, as a player makes it: once that is up.)
-                    player.story.gear.check = true;
-                    player.story.gear.checked = None;
-                    return Ok(Some(Step::Acted("opening the party's panel".into())));
-                }
                 let member = wearers[i].0.clone();
                 log_info!(LOG, "{member} puts on {item} (armour class {} to {})", wearers[i].3, wearers[i].3 + gain);
                 if !same(&member, host) {

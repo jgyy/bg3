@@ -56,7 +56,7 @@ const REST_TIMEOUT: Duration = Duration::from_secs(300);
 /// How long after asking to leave camp it is not asked again (the party is moved out over a few seconds).
 const LEAVE_EVERY: Duration = Duration::from_secs(20);
 /// The companions whose spells the fights lean on.
-const CASTERS: [&str; 2] = [GALE, SHADOWHEART];
+pub(crate) const CASTERS: [&str; 2] = [GALE, SHADOWHEART];
 /// The flag the camp sets for its night (talks around the fire, then sleep).
 const NIGHT: &str = "GLO_CAMP_State_NightMode_fb53edc2-9a89-4ad2-af83-20b5fe425cdd";
 /// Withers, who comes to camp with words for the party.
@@ -169,7 +169,7 @@ impl Upkeep {
         *self = Upkeep { last_level_up: self.last_level_up, day_refused: std::mem::take(&mut self.day_refused), ..Upkeep::default() };
     }
     /// Lets the party rest once more for the objective `name` (what it rested for is spent again); whether it had rested.
-    pub(super) fn rest_again(&mut self, name: &str) -> bool {
+    pub(crate) fn rest_again(&mut self, name: &str) -> bool {
         self.rested_for.take_if(|was| *was == name).is_some()
     }
 }
@@ -399,7 +399,7 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
     }
     // (The camp's supplies fell short a while ago: a night there mends half, and the next no more. No long rest
     // is asked for until there may be more to eat.)
-    let starved = player.story.upkeep.short_of_supplies.is_some_and(|t| t.elapsed() < STARVED);
+    let starved = player.story.upkeep.short_of_supplies.is_some_and(|t| t.elapsed() < STARVED) && crate::play::trade::supplies(player)? < crate::play::trade::NIGHT;
     if let Some(why) = hurt {
         // (As the HUD's rest menu offers it: the events tell of a change only, nothing of how it stands in a game
         // just started or loaded.)
@@ -887,8 +887,11 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         let short_on_offer = screen.named("ShortRestItem").and_then(|n| n.enabled) == Some(true);
         let rest = if in_camp && !(rest == Rest::Short && short_on_offer) { Rest::Long } else { rest };
         if rest == Rest::Long && !in_camp && screen.named("GoToCampItem").is_some_and(|n| n.enabled == Some(false)) {
-            // (Where the game lets nobody leave for camp, a trial of the Gauntlet under way, no long rest begins:
-            // none is asked for, and the party goes on as it is.)
+            // (Before a hard fight the party goes out to where there is a camp, and comes back rested.)
+            if let Some(step) = super::waypoint::out_to_rest(player, host)? {
+                return Ok(Some(step));
+            }
+            // (Where the game lets nobody leave for camp, a trial under way, none is asked for: the party goes on as it is.)
             if player.story.upkeep.last_rest.is_none() {
                 log_info!(LOG, "no way to camp from here: no long rest for now");
             }

@@ -107,6 +107,33 @@ const IN_CRECHE: Done = Done::Near(CRECHE_WAYPOINT, CRECHE_WIDE);
 /// (every fight the party can win is fought, for all the experience there is).
 const MONASTERY_DONE: Done = Done::GivenUp("gain experience in the githyanki crèche");
 
+/// The crèche's last egg (Act1b_CRE_Hatchery.txt): picking it up opens a talk of its own.
+const GITH_EGG: &str = "S_CRE_GithyankiEgg_999b6dd7-2901-4604-8280-1931a5217a94";
+/// The hatchery's keeper, Varsh Ko'kuu, who watches the egg: taken unasked it is theft, and the hatchery fights for it.
+const EGG_KEEPER: &str = "S_CRE_Caretaker_c61ac08e-addf-4f0e-8a0a-2fc026ec0224";
+/// The keeper let the party have the egg.
+const EGG_GRANTED: &str = "CRE_Hatchery_State_HatcheryFriendly_38d0ed5f-0b92-4a44-8332-ae5736dab58c";
+/// The hatchery turned on the party (a threat that failed, a jest about an omelette).
+const HATCHERY_HOSTILE: &str = "CRE_Hatchery_State_HatcheryHostile_aa0390d1-0b30-400e-936d-7b5bc21ee03c";
+/// Lady Esther of the Society of Brilliance, at the top of the Mountain Pass, who wants a githyanki egg.
+const ESTHER: &str = "S_GLO_Expeditioner_5f4048ba-72ef-43c2-9528-1c9a12f3f82f";
+/// She has the egg: the Society raises what hatches, and the Lodge's docks of the third act are met with it only then
+/// (Act3b_LOW_TheLodge.txt).
+const EGG_DELIVERED: Done = Done::Flag("CRE_Expeditioner_State_GithyankiEggDelivered_10fc6465-656e-4f7a-a769-19bada4280d6");
+/// What takes the egg out of the hatchery.
+const TAKE_EGG: &str = "take the crèche's last egg";
+/// The egg was stowed away in its own talk. (Reached for, it is in the host's pack for a moment and then back where it lay, its talk
+/// beginning: counted as taken by that moment, it was talked over with Lady Esther's answers and crushed underfoot, 2026-12-15.)
+const EGG_TAKEN: Done = Done::Flag("CRE_Hatchery_State_EggTaken_4c9e4678-7e7f-4677-b7ff-164e00b16a1a");
+/// The egg is broken.
+const EGG_DESTROYED: &str = "CRE_Hatchery_State_EggDestroyed_b4b6244e-2c61-479b-95ef-8238dfee3e22";
+/// The egg is with the party or with Lady Esther, or was given up.
+const EGG_SETTLED: Done = Done::Either(&EGG_TAKEN, &Done::Either(&EGG_DELIVERED, &Done::GivenUp(TAKE_EGG)));
+/// The ladder out of the Risen Road toll house's cellar.
+const TOLLHOUSE_LADDER: &str = "S_PLA_ToTollhouseLadder_085cd6f4-5b6c-448d-9f5a-3e43a8d7ba1d";
+/// The Whispering Depths' waypoint.
+const DEPTHS_WAYPOINT: &str = "S_FOR_Bottomless_WaypointShrine_0ceff944-8055-4ed0-aff6-5b30571e92e7";
+
 /// The two death shepherds among the undead on the Mountain Pass's trail down to Act 2.
 const DEATH_SHEPHERDS: [&str; 2] = ["S_CRE_CultistsUndead_GiantSkeleton_000_09f52656-f262-48a2-bdbb-949264077dc4", "S_CRE_CultistsUndead_GiantSkeleton_001_d5aec90b-aa86-4c8a-b27d-53002d0f659e"];
 
@@ -772,6 +799,12 @@ pub(super) const LINE: &[Objective] = &[
         )
     },
     plain("explore what is left of the wild country", "WLD_Main_A", Goal::Explore, Done::GivenUp("explore what is left of the wild country")),
+    // The wild country's small campsites, each an area of its own: which one the party comes to is told by where it goes to
+    // camp from (Act1a_Camp.txt: `DB_MiniCampTrigger`; the Druid Grove's, the Underdark's and Grymforge's are had by the rests
+    // there).
+    Objective { optional: true, ..plain("camp in the Whispering Depths", "WLD_Main_A", Goal::Camp(DEPTHS_WAYPOINT), Done::SetFoot("CAMP_GraniteCave")) },
+    Objective { optional: true, ..plain("camp in the chapel's crypt", "WLD_Main_A", Goal::Camp(JERGAL_BUTTON), Done::SetFoot("CAMP_DungeonAbbey")) },
+    Objective { optional: true, ..plain("camp in the toll house's cellar", "WLD_Main_A", Goal::Camp(TOLLHOUSE_LADDER), Done::SetFoot("CAMP_Basement")) },
     // (Every enemy left in it, for its experience.)
     plain("hunt down the last of the wild country", "WLD_Main_A", Goal::Hunt, Done::GivenUp("hunt down the last of the wild country")),
     // GLO_LevelSwap_PostEA.txt: the plains' teleporter to the Mountain Pass (CRE_Main_A). The road passes the bridge
@@ -830,9 +863,40 @@ pub(super) const LINE: &[Objective] = &[
         ground: Ground::Around(CRECHE_WAYPOINT, CRECHE_WIDE),
         ..plain("gain experience in the githyanki crèche", "CRE_Main_A", Goal::Hunt, Done::GivenUp("gain experience in the githyanki crèche"))
     },
+    // The crèche's last egg, for Lady Esther (Act1b_CRE_Hatchery.txt, Act1b_CRE_Exterior.txt; bg3.wiki "Steal a Githyanki
+    // Egg"): its keeper is talked into parting with it (Persuasion 18, or the lie that his kith'rak sent for it, Deception 10),
+    // which ends his watch over it and the claim of theft. (The guards at the crèche's gate on the way let nobody past who says
+    // nothing: Lae'zel speaks for the party, or it is told that it has business with their commander.)
+    Objective { optional: true, ..plain("go into the githyanki crèche for its last egg", "CRE_Main_A", Goal::Use(CRECHE_WAY_IN), Done::Either(&IN_CRECHE, &EGG_SETTLED)) },
+    Objective {
+        optional: true,
+        guided: true,
+        prefer: &[
+            "sent me to bring it",
+            "help you save the egg",
+            "who were you expecting",
+            "why risk its life",
+            "give it to me",
+            "my own flesh and blood",
+            "somewhere safe",
+            "why do you care",
+            "lae'zel",
+            "highest authority",
+        ],
+        avoid: &["omelette", "how much do you think", "steal an egg", "you're the weakling", "attack", "leave."],
+        undo: &[HATCHERY_HOSTILE],
+        ..plain("talk the hatchery's keeper out of the egg", "CRE_Main_A", Goal::Talk(EGG_KEEPER), Done::Either(&Done::Flag(EGG_GRANTED), &EGG_SETTLED))
+    },
+    Objective { optional: true, undo: &[HATCHERY_HOSTILE, EGG_DESTROYED], ..plain(TAKE_EGG, "CRE_Main_A", Goal::Take(GITH_EGG), EGG_SETTLED) },
     Objective { passage: true, ..plain("leave the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_WAY_OUT), Done::Far(CRECHE_WAYPOINT, CRECHE_WIDE)) },
     // (Back up from the monastery: the trail down to Act 2 starts above.)
     Objective { passage: true, ..plain("ride the cable car back up to the trail", "CRE_Main_A", Goal::Ride(CAR_LEVER, &[CAR_UP_LEVER, CAR_DOWN_LEVER]), Done::Above(CAR_MIDWAY)) },
+    Objective {
+        optional: true,
+        prefer: &["here is the egg", "have the egg", "i have it", "githyanki egg", "egg"],
+        avoid: &["destroyed", "owlbear", "keep it", "not giving", "attack", "crush", "kick", "upfront", "up front"],
+        ..plain("hand Lady Esther the githyanki egg", "CRE_Main_A", Goal::Talk(ESTHER), Done::Either(&EGG_DELIVERED, &Done::Lacks(GITH_EGG)))
+    },
     // The pass, before it is left for good.
     plain("explore the Mountain Pass", "CRE_Main_A", Goal::Explore, Done::GivenUp("explore the Mountain Pass")),
     // (Every enemy left in it, for its experience.)

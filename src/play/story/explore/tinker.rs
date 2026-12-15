@@ -18,7 +18,15 @@ const PULLED: [&str; 12] = ["lever", "switch", "button", "crank", "wheel", "valv
 /// What is left alone whatever it is called: traps and bombs, the ship's helm (it starts the crash), a gate's or a platform's
 /// own (the walkthrough works those), what holds somebody's, the Silent Library's armed false buttons, the mind-drain machine's
 /// levers (one kills its captives) and the Morgue's cliff door lever (it opens only after a hidden one in the lab).
-const LEFT_ALONE: [&str; 44] = [
+const LEFT_ALONE: [&str; 50] = [
+    // (The third act's: the buttons of the Elfsong's wine cask, behind which githyanki wait; the Foundry's switch that drowns the
+    // Iron Throne, and its machines; the submersible's wheel and the Upper City sewers' lever, which are the walkthrough's.)
+    "elfsong_hiddenbutton",
+    "deadmansswitch",
+    "steelwatchfoundry",
+    "submersible",
+    "sewerdoorlever",
+    "basementlever",
     // (Of the places added to the guides: a house's orbs that bite, a hideout's valves and lever, painting buttons that arm
     // gas, a story's pressure valve and a button in a powder cellar.)
     "jaheirashouse_",

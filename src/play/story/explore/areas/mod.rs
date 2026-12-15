@@ -60,11 +60,13 @@ pub(crate) struct Visits {
     pub(crate) strength: i64,
     /// when a gate last told what it holds for
     told_gate: Option<Instant>,
+    /// what the party was last sent back for: the lands an area is owed in, and the objectives that bring whoever is missed
+    pub(crate) reopen: (BTreeSet<&'static str>, BTreeSet<&'static str>),
     /// what a gate last sent the party back for (as told), how many times in a row, and when
     backs: Option<(String, u32, Instant)>,
     /// the side matters asked about of late, each with when and whether it waits for its area's level (see [`waits`])
     waiting: BTreeMap<&'static str, (Instant, bool)>,
-    /// who of the gates' followers is of the camp (see [`gate`])
+    /// who of the gates' followers is of the camp (see [`gate`]; asked anew after a load: the older game may be without them)
     had: BTreeSet<&'static str>,
     /// when the others were last looked for, and which were not had then (their places in the gates' list)
     followers: Option<(Instant, Vec<usize>)>,
@@ -94,6 +96,15 @@ impl Visits {
         }
     }
 
+    /// Forgets what was tried of late (a game loaded: the party stands where the save has it, the journeys made since unmade. A
+    /// fall right after the journey to the Underdark's beach once left the cove there for no way in, for forty minutes).
+    pub(crate) fn loaded(&mut self) {
+        (self.going, self.brought, self.backs, self.followers) = (None, None, None, None);
+        self.had.clear();
+        self.tried.clear();
+        self.aside.clear();
+    }
+
     /// Leaves the spot walked to now, when one is (it held the party where it stood); whether one was.
     pub(crate) fn skip_current(&mut self) -> bool {
         match self.going.take() {
@@ -107,8 +118,20 @@ impl Visits {
 }
 
 /// Areas walked into only once an objective of the walkthrough is done, or given up (by the start of their names): the
-/// Underdark's after the Selûnite outpost's moonstone, whose statues' beams drive off whoever arrives by its waypoint.
-const AFTER: [(&str, &str); 1] = [("UND_", "break the moonstone of the Selûnite outpost")];
+/// Underdark's after the Selûnite outpost's moonstone, whose statues' beams drive off whoever arrives by its waypoint; what lies
+/// under Wyrm's Rock once Gortash is crowned and the fortress lets the party walk it; the cellars his people keep once the pact
+/// with him is made (a slip there before it is a fight with them), and the Foundry after the Iron Throne, which a switch in it takes
+/// away unvisited.
+const AFTER: [(&str, &str); 8] = [
+    ("UND_", "break the moonstone of the Selûnite outpost"),
+    ("WYR_WyrmsRock", "see Gortash crowned"),
+    ("WYR_AnsurDungeon", "see Gortash crowned"),
+    ("CTY_BaldursMouth", "go back to Wyrm's Rock for Gortash"),
+    ("BGH_BaldursMouth", "go back to Wyrm's Rock for Gortash"),
+    ("CTY_FireWorks", "go back to Wyrm's Rock for Gortash"),
+    ("CTY_SteelWatch", "go back to Wyrm's Rock for Gortash"),
+    ("CTY_SteelWatch", "take the submersible to the Iron Throne"),
+];
 
 /// The starts of the names of the areas not to be walked into yet: those whose objective of [`AFTER`] is neither done nor
 /// given up.
@@ -135,6 +158,29 @@ fn open<'a>(all: &'a [Area], visits: &Visits, land: &str, strength: i64, waiting
         .filter(|a| a.land == land && !camp(a) && a.level <= strength && !visits.stood.contains_key(&a.name) && !visits.aside.get(&a.name).is_some_and(|t| t.elapsed() < ASIDE))
         .filter(|a| !waiting.iter().any(|start| a.name.starts_with(start)))
         .collect()
+}
+
+/// Sets out by the map to the waypoint nearest one of `spots` (each with its area's place in `wanted`), once in a while for each
+/// area: the step, or None when no journey is begun. With `walk` (the walk from here) only where the journey saves much of it.
+fn by_the_map(player: &mut Player, who: &str, name: &str, wanted: &[&Area], spots: &[(usize, Pos)], walk: Option<f64>) -> Result<Option<Step>, BridgeError> {
+    let places: Vec<Pos> = spots.iter().map(|(_, spot)| *spot).collect();
+    let by_map = waypoint::nearest_to_each(player, who, &places)?;
+    let mut journeys: Vec<(f64, usize, String)> = spots.iter().zip(by_map).filter_map(|((i, _), found)| found.map(|(place, then)| (then, *i, place))).collect();
+    journeys.retain(|(then, ..)| walk.is_none_or(|now| waypoint::worth_it(now, *then)));
+    journeys.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (then, i, place) in journeys {
+        let area = wanted[i].name.clone();
+        if player.story.explore.visits.brought.as_ref().is_some_and(|(of, at)| *of == area && at.elapsed() < BROUGHT) {
+            continue;
+        }
+        if travel::together(player, who) && waypoint::travel(player, &place) {
+            log_info!(LOG, "{name}: by the map to {place}, {then:.0} m from the ground of {}", called(wanted[i]));
+            player.story.explore.visits.brought = Some((area, Instant::now()));
+            player.story.waypoints.forget_walks();
+            return Ok(Some(Step::Acted(format!("{name}: fast travel on to {place}"))));
+        }
+    }
+    Ok(None)
 }
 
 /// Sends `who` (the host) into the nearest area of its land it has not set foot in, where the party is of the area's level:
@@ -192,6 +238,13 @@ pub(crate) fn order(player: &mut Player, who: &str, name: &str) -> Result<Option
     let Some(walks) = chart::walks_to(player, who, from, &places)? else { return Ok(Some(Step::Waited(format!("{name}: standing off the map")))) };
     let mut nearest: Vec<(f64, usize, Pos)> = spots.iter().zip(&walks).filter_map(|((i, spot), walk)| walk.map(|walk| (walk, *i, *spot))).collect();
     nearest.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // (A long walk is begun from a waypoint that saves much of it: the cove a hundred and seventy metres from the beach's was set
+    // out for on foot from the crypt by the sea, over four kilometres of ways.)
+    if let Some(walk) = nearest.first().map(|(walk, ..)| *walk).filter(|walk| *walk > waypoint::LONG_WALK) {
+        if let Some(step) = by_the_map(player, who, name, &wanted, &spots, Some(walk))? {
+            return Ok(Some(step));
+        }
+    }
     for (walk, i, spot) in nearest.into_iter().take(SPOTS) {
         let area = wanted[i].name.clone();
         if chart::short_of(player, who, from, spot)?.is_some_and(|short| short > SHORT) {
@@ -203,20 +256,8 @@ pub(crate) fn order(player: &mut Player, who: &str, name: &str) -> Result<Option
         return Ok(Some(Step::Acted(format!("{name}: on into {area}"))));
     }
     // No walk from here: by the map to the waypoint nearest one of them, once in a while for each.
-    let by_map = waypoint::nearest_to_each(player, who, &places)?;
-    let mut journeys: Vec<(f64, usize, String)> = spots.iter().zip(by_map).filter_map(|((i, _), found)| found.map(|(place, walk)| (walk, *i, place))).collect();
-    journeys.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (walk, i, place) in journeys {
-        let area = wanted[i].name.clone();
-        if player.story.explore.visits.brought.as_ref().is_some_and(|(of, at)| *of == area && at.elapsed() < BROUGHT) {
-            continue;
-        }
-        if travel::together(player, who) && waypoint::travel(player, &place) {
-            log_info!(LOG, "{name}: by the map to {place}, {walk:.0} m from the ground of {}", called(wanted[i]));
-            player.story.explore.visits.brought = Some((area, Instant::now()));
-            player.story.waypoints.forget_walks();
-            return Ok(Some(Step::Acted(format!("{name}: fast travel on to {place}"))));
-        }
+    if let Some(step) = by_the_map(player, who, name, &wanted, &spots, None)? {
+        return Ok(Some(step));
     }
     // Nothing leads into what is left: let be for a while, and told (each is a way to be found: a key, a lever, a boat).
     for (area, of_it) in wanted.iter().zip(&tiles_of) {
@@ -279,6 +320,15 @@ pub(crate) fn beyond(player: &Player, land: &str, at: Pos) -> bool {
     strength > 0 && player.travel.chart.maps.areas_read().is_some_and(|all| all.iter().any(|a| a.land == land && a.level > strength && a.holds(at)))
 }
 
+/// Whether `at` in `land` lies in an area above the party's level that it has not set foot in either: what is sought in one it
+/// has been in is not waited with. (Minthara, in a prison of level 8 the party had stood in at 7, waited for level 8, the pool
+/// for Minthara, and the party walked the cursed lands over meanwhile, 2026-12-15.)
+fn beyond_and_new(player: &Player, land: &str, at: Pos) -> bool {
+    let visits = &player.story.explore.visits;
+    let new = |a: &Area| a.land == land && a.level > visits.strength && !visits.stood.contains_key(&a.name) && a.holds(at);
+    beyond(player, land, at) && player.travel.chart.maps.areas_read().is_some_and(|all| all.iter().any(new))
+}
+
 /// How long a side matter found to wait for its area's level, or not to, is taken to stay so.
 const WAITS_HOLDS: Duration = Duration::from_secs(20);
 
@@ -290,7 +340,7 @@ pub(crate) fn waits(player: &mut Player, land: &str, name: &'static str, targets
     }
     let mut waits = false;
     for target in targets {
-        if player.bridge.position(target)?.is_some_and(|at| beyond(player, land, at)) {
+        if player.bridge.position(target)?.is_some_and(|at| beyond_and_new(player, land, at)) {
             waits = true;
             break;
         }
@@ -343,6 +393,15 @@ mod tests {
     fn area(land: &str, name: &str, listed: &str, level: i64, (x, z, half): (f64, f64, f64)) -> Area {
         let ground = vec![[x - half, z - half], [x + half, z - half], [x + half, z + half], [x - half, z + half]];
         Area { land: land.into(), name: name.into(), listed: listed.into(), level, zone: Zone { ground, low: 0.0, high: 20.0 } }
+    }
+
+    #[test]
+    fn what_an_area_waits_for_is_in_the_line() {
+        for (start, name) in AFTER {
+            let o = MAIN_LINE.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("{name}: in the line"));
+            let lands: Vec<&str> = AREAS.iter().filter(|l| l.name.starts_with(start)).map(|l| l.land).collect();
+            assert!(lands.iter().all(|land| *land == o.level), "{start}: of the land of {name}");
+        }
     }
 
     #[test]

@@ -41,8 +41,9 @@ const INTRO: Duration = Duration::from_secs(22);
 const SHOW: &str = "LevelUpIntroPanel";
 /// How long into the show what the controls allow is done in the screen: the show takes nothing before it is up.
 const SKIP_AFTER: Duration = Duration::from_secs(3);
-/// How long the feat tab is left to build its list after a click.
-const TAB_BUILDS: Duration = Duration::from_secs(5);
+/// How long the feat tab is left to build its list after a click, before it is clicked again: it builds it in under a second when
+/// the click was taken, and the show takes none at first (a click lost to it cost each member five seconds, 2026-12-15).
+const TAB_BUILDS: Duration = Duration::from_millis(1200);
 /// How long the screen's texts must stand still, the show gone, before the first thing is done in it.
 const STILL: Duration = Duration::from_millis(1400);
 /// The least a screen is waited on, whatever it shows.

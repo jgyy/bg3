@@ -106,13 +106,14 @@ const RANGED: [&str; 3] = ["Projectile_FireBolt", "Projectile_RayOfFrost", "Targ
 const OUT_OF_REACH: [&str; 9] = ["S_UND_", "S_PLA_ZhentDungeon_", "S_FOR_Bottomless_", "S_GLO_", "S_GOB_", "S_TWN_", "S_MOO_", "S_SHA_", "S_COL_"];
 
 /// Those of the places out of reach that are prey all the same: the temple's own dead, who stand in its halls and
-/// have no part in its story (the justiciars of the Gauntlet of Shar's library and of its first hall), and the
+/// have no part in its story (the justiciars of the Gauntlet of Shar's library and of its first hall), and the cloaker
+/// that hangs alone in it (passed by, with the party 570 experience short of what Moonrise asks for: 2026-12-15), and the
 /// goblin camp, once the party is beyond what its story could change (it came back to the wilderness from the
 /// lands beyond for the experience it passed by: the hunt weighs the camp's groups as it does any), and the
 /// cursed town's shadows, which the pixie's ward lets the party walk among (the town's masters are weighed as too
 /// strong, or remembered so), and the colony's necromancy room, its raised dead no part of Ketheric's last stand (the
 /// party, down in the colony with no way back up before him, grows on them first).
-const IN_REACH: [&str; 5] = ["S_SHA_SilentLibrary_", "S_SHA_TadpoledSkeletons_", "S_GOB_", "S_TWN_", "S_COL_NecromancerRoom_"];
+const IN_REACH: [&str; 6] = ["S_SHA_SilentLibrary_", "S_SHA_TadpoledSkeletons_", "S_SHA_Cloaker_", "S_GOB_", "S_TWN_", "S_COL_NecromancerRoom_"];
 /// The dens among the places out of reach: prey for the hunt the walkthrough sends among them ([`Ground::Dens`]), which
 /// weighs each group as any other (the party fell to none it was not expected to beat, and what it falls to is remembered).
 const DENS: [&str; 3] = ["S_UND_", "S_PLA_ZhentDungeon_", "S_FOR_Bottomless_"];

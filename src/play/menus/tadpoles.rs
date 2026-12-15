@@ -28,9 +28,10 @@ static LOG: Logger = Logger::new("bg3bot.tadpoles");
 
 /// How often the screen is gone through with no specimen picked up since (a companion comes round to the tadpoles in a
 /// talk, and has one to spend from then on).
-const EVERY: Duration = Duration::from_secs(30 * 60);
-/// How long after the bot starts the screen is first gone through.
-const FIRST: Duration = Duration::from_secs(90);
+const EVERY: Duration = Duration::from_secs(2 * 60 * 60);
+/// How long after the last specimen was picked up the screen is opened for them all (body after body looted, each with one, it was
+/// opened four times in twenty seconds).
+const GATHERED: Duration = Duration::from_secs(45);
 /// The key that opens the screen (the game's `UIToggleTadpoleTree`).
 const KEY: &str = "b";
 /// The screen's widget.
@@ -106,7 +107,8 @@ enum Stage {
     Idle,
     /// the screen's key was pressed then
     Opening(Instant),
-    /// the screen is up: the member whose portrait is clicked next (their place in the screen's list), or was clicked then
+    /// the screen is up: the member whose portrait is clicked next (their place in the screen's list, from its foot: the host,
+    /// at its head, comes last and is left selected), or was clicked then
     Turning(usize, Option<Instant>),
     /// that member's powers are up: the power being unlocked, if any
     Spending(usize, Option<Sent>),
@@ -123,6 +125,8 @@ pub struct Tadpoles {
     began: Option<Instant>,
     /// when the screen was last gone through, or found not to be had yet
     gone_through: Option<Instant>,
+    /// when the last specimen was picked up, while the screen has not been gone through for it
+    found: Option<Instant>,
     /// when it was opened this time
     opened: Option<Instant>,
     /// the powers' names in the order of the screen's buttons, read once an opening
@@ -152,6 +156,13 @@ fn turned(before: Option<&str>, now: Option<&str>, since: Duration) -> bool {
     since >= TURN || (since >= TURNING && now.is_some() && before != now)
 }
 
+/// The place in a list of `len` portraits of the one gone through `nth`: from the foot of the list up to the host at its head. The
+/// game leaves the member clicked last selected, the camera on them: gone through from the head, the screen closed on Lae'zel
+/// every time (the user, 2026-12-15).
+fn from_the_foot(len: usize, nth: usize) -> Option<usize> {
+    len.checked_sub(nth + 1)
+}
+
 /// How many tadpoles the screen says are to spend ("x3"; nothing shown: none).
 fn to_spend(screen: &Node) -> u32 {
     screen.named("TadpoleCountTxt").and_then(|n| n.text.as_deref()).and_then(|t| t.trim().trim_start_matches('x').parse().ok()).unwrap_or(0)
@@ -165,13 +176,24 @@ fn choose(names: &[String], offered: &[usize]) -> Option<usize> {
 
 /// Whether the tadpoles are to be seen to now: a specimen was picked up, or the screen has not been gone through for long.
 fn due(player: &mut Player) -> bool {
+    // (What the game told of before the bot was started is told again at its start: a specimen of then was gone through for then.
+    // One old pick-up opened the screen after every start, with nothing to spend.)
+    if player.story.tadpoles.began.is_none() {
+        player.state.tadpole_found = false;
+    }
     let began = *player.story.tadpoles.began.get_or_insert_with(Instant::now);
     if std::mem::take(&mut player.state.tadpole_found) {
-        log_info!(LOG, "a tadpole specimen was picked up: to the Illithid Powers screen at the next quiet moment");
-        player.story.tadpoles.gone_through = None;
-        return began.elapsed() >= FIRST;
+        if player.story.tadpoles.found.replace(Instant::now()).is_none() {
+            log_info!(LOG, "a tadpole specimen was picked up: to the Illithid Powers screen once no more come");
+        }
+        return false;
     }
-    began.elapsed() >= FIRST && player.story.tadpoles.gone_through.is_none_or(|t| t.elapsed() >= EVERY)
+    if player.story.tadpoles.found.is_some_and(|t| t.elapsed() >= GATHERED) {
+        player.story.tadpoles.found = None;
+        return true;
+    }
+    // (Not for the bot's being started again: that opened the screen with nothing to spend four times in half an hour.)
+    player.story.tadpoles.gone_through.unwrap_or(began).elapsed() >= EVERY
 }
 
 /// The step of the tadpoles' spending, if one is under way or due; None otherwise.
@@ -227,7 +249,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             }
             let mut portraits: Vec<&Node> = tree.all_named("ParentControl");
             portraits.sort_by(|a, b| a.rect.map_or(0.0, |r| r[1]).total_cmp(&b.rect.map_or(0.0, |r| r[1])));
-            let Some(portrait) = portraits.get(member).and_then(|p| p.centre()) else {
+            let Some(portrait) = from_the_foot(portraits.len(), member).and_then(|at| portraits[at].centre()) else {
                 let unlocked = player.story.tadpoles.unlocked;
                 return close(player, &tree, &format!("everybody seen to, {unlocked} powers unlocked"));
             };
@@ -380,6 +402,13 @@ mod tests {
         assert!(turned(Some("Tav"), Some("Tav"), TURN), "the member clicked was the one shown: nothing to turn");
         assert!(!turned(Some("Tav"), None, ms(600)) && turned(None, None, TURN), "a plate that cannot be read tells nothing");
         assert!(TURN < Duration::from_secs(1), "no standing of a second and more before a portrait");
+    }
+
+    #[test]
+    fn the_host_is_seen_to_last() {
+        let order: Vec<usize> = (0..).map_while(|nth| from_the_foot(4, nth)).collect();
+        assert_eq!(order, vec![3, 2, 1, 0], "the host, at the list's head, is the one left selected");
+        assert_eq!(from_the_foot(0, 0), None);
     }
 
     #[test]

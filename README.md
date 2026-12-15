@@ -82,7 +82,8 @@ screen, and do one thing:
   groups three levels and more beneath the party alone, and where the walkthrough keeps it to one part of a level
   it goes nowhere by the map), levels
   and rests (`upkeep`: short rest, then long rest in camp, leave camp; a long rest first when an objective leads
-  into a hard fight and the party is worn; where the game allows no rest, potions and healing spells instead), and
+  into a hard fight and the party is worn, and once more when a fight on the way there leaves the casters under half
+  their spell slots; where the game allows no rest, potions and healing spells instead), and
   walking (`travel`). Where the walkthrough names an outcome as
   beyond mending (a failed roll that turns a talk into a fight the party cannot win), the bot loads the last save
   and tries again, as a player does, and gives the objective up after ten tries (the time an objective is given up
@@ -222,7 +223,8 @@ grenade where two enemies or more stand in its burst and none of the party, and 
 does not reach. Out of fights each member drinks an elixir that suits it (a giant's strength, bloodlust or
 viciousness for weapons, battlemage's power or peerless focus for casters), lasting until the next long rest.
 
-**Alchemy** (`play/alchemy.rs`). Every quarter of an hour out of fights and talks the Alchemy panel is opened: every
+**Alchemy** (`play/alchemy.rs`). Where the host's pouch holds three of an ingredient, enough for an extract (looked up every three
+minutes without a window, and at most every quarter of an hour), the Alchemy panel is opened out of fights and talks: every
 ingredient is extracted, the list is filtered to what can be brewed, and each recipe is brewed until its extracts run
 out, the healing potions first. What is brewed lands in the selected member's pack and is handed round from there.
 
@@ -240,8 +242,8 @@ bring quest steps, and a hundred read are an achievement.
 **Packs kept light.** All that the fallen and the chests hold goes to the host, and a host that keeps all of it is
 soon laden, then heavily laden: a stroll for a run, no jump, three times the metres for every step of a fight, and
 every blow and check rolled twice for the worse (a whole land was played so once: 196 kg in 187 things). So whoever
-is laden sends what it has no use for to the camp's chest, as a player's "Send to Camp" does, with the party's panel
-up (`play/pack.rs`): the arms and armour nobody wears, junk, heavy tools; laden still, the heaviest of what is left,
+is laden sends what it has no use for to the camp's chest, as a player's "Send to Camp" does, with no
+panel opened for it (`play/pack.rs`): the arms and armour nobody wears, junk, heavy tools; laden still, the heaviest of what is left,
 one thing a look (food too: the camp's chest feeds a night's rest like a pack). Gold, potions, scrolls, torches, the
 story's own things and whatever the walkthrough takes or looks for stay; one of those found in the camp's chest is
 fetched from camp. Before that, what is worth wearing is worn: helmets, cloaks, boots, gloves, amulets and
@@ -297,8 +299,8 @@ have fallen).
 a body or a container is opened by the host standing by it and emptied with its window's Take All (what brings up
 no window is nothing a player opens, and is left); the dead of earlier fights still lying about with something on
 them are found and looted the same way, but only where nobody could see it (the myconids take the emptying of their
-dead for theft). The Emerald Grove's idol is never taken or used. Weapons and armour change hands with the party's panel open (the Tab
-view of everyone's equipment and packs), closed again a moment after the last change. A level earned is taken by
+dead for theft). The Emerald Grove's idol is never taken or used. Weapons and armour change hands with no window
+opened (the Tab view of everyone's equipment and packs is never opened by the bot, and closed where it is up). A level earned is taken by
 the button on the member's portrait and the level-up screen's Accept (a fighter's manoeuvres ticked there). The screen's
 opening show runs about twenty seconds whatever the game's speed or a key pressed (tried: Space, Return, Space held,
 closing and opening the screen again, the clock at 8x), and takes no click of the mouse; what the controls' own methods do goes through it: the

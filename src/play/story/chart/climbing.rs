@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use super::doors::{closed, try_door};
 use super::ladders::GATES;
 use super::{passages, take, LOG};
-use crate::bridge::osi::{same, Pos};
+use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::story::travel::ladder;
@@ -65,8 +65,19 @@ pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name
         log_info!(LOG, "{name}: not back over the {ladder} {who} has just taken: left for now");
         return Ok(false);
     }
-    // (A climb the game took up for nothing is ordered again, and was none.)
-    if ladder::came_to_nothing(player, who, ladder)? {
+    // (A climb the game took up for nothing is ordered again, and was none. One it takes up never is no way for the host now:
+    // the party stood by the Selûnite outpost's fishnet for five seconds at a time, for each of the baskets above it.)
+    let nothing = ladder::came_to_nothing(player, who, ladder)?;
+    if nothing.is_some_and(|times| times >= ladder::AGAIN_MOST) && player.story.host.as_deref().is_some_and(|host| same(host, who)) {
+        let foot = player.travel.ladders.remove(guid(who)).map(|climb| climb.foot);
+        if foot.is_some_and(|foot| flat_distance(foot, far) < ladder::WALKED_OFF) {
+            log_info!(LOG, "{name}: the game took up no climb of the {ladder} for {who} however often it was ordered: left out of the ways for now");
+            player.travel.chart.tired.insert(ladder.to_string(), Instant::now());
+            player.travel.chart.way = None;
+            return Ok(false);
+        }
+    }
+    if nothing.is_some_and(|times| times < ladder::AGAIN_MOST) {
         log_info!(LOG, "{name}: the game took up no climb of the {ladder} for {who}: ordered again");
         ladder::again(player, who);
         let climbs = &mut player.travel.chart.climbs;

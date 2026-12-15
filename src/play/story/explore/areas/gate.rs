@@ -22,10 +22,12 @@ use crate::{log_info, log_warning};
 
 /// The objectives that close lands behind the party for good, in the story's order, each with the lands it closes: the
 /// pool to the Shadowfell locks every waypoint of the first act (`Act2_General.txt`: `PROC_SCL_General_BlockReturnToAct1`),
-/// the road to Baldur's Gate those of the second (`Act3_WYR_General.txt`), the boat to the Morphic Pool the city.
-pub(crate) const CLOSES: [(&str, &[&str]); 3] = [
+/// the road to Baldur's Gate those of the second (`Act3_WYR_General.txt`), the boat to the Morphic Pool the city. (Wyrm's Rock is not
+/// come back to once the pact is made: the Iron Throne and the Foundry are gone to then, and the fortress rises for either.)
+pub(crate) const CLOSES: [(&str, &[&str]); 4] = [
     ("step into the pool to the Shadowfell", &["WLD_Main_A", "CRE_Main_A"]),
     ("take the road to Baldur's Gate", &["WLD_Main_A", "CRE_Main_A", "SCL_Main_A"]),
+    ("return to the Lower City for the brain", &["BGO_Main_A"]),
     ("take the boat to the Morphic Pool", &["BGO_Main_A", "CTY_Main_A", "IRN_Main_A"]),
 ];
 
@@ -46,7 +48,7 @@ struct Follower {
 /// Who the gates ask for. The cub and the gnome live in the first act's lands (`_Gustav_CampFollowers.txt`,
 /// `Act1_UND_UnfortunateGnome.txt`); Minthara's prison is cleared out as the Nightsong is freed (`Act2_MOO_Assault.txt`),
 /// which the pool leads to.
-const FOLLOWERS: [Follower; 3] = [
+const FOLLOWERS: [Follower; 4] = [
     Follower {
         deadline: 0,
         what: "the owlbear's cub",
@@ -68,7 +70,19 @@ const FOLLOWERS: [Follower; 3] = [
         had: &["MOO_MintharaFate_State_ToCamp_4e0701b1-c16d-4017-8be6-5781c3c682f4", "GLO_Origin_PartOfTheTeam_Minthara_fa0e4e0b-08f9-4094-bfed-5205481c683c"],
         brought_by: &["go down to Moonrise's prison", "free Minthara from the mind's torturer", "walk Minthara out of Moonrise"],
     },
+    // (No follower, but had and lost the same way: what hatches from the egg is met in the third act at the Lodge's docks, an
+    // area the party can enter in no other playthrough.)
+    Follower {
+        deadline: 0,
+        what: "the githyanki egg for Lady Esther",
+        land: "CRE_Main_A",
+        had: &["CRE_Expeditioner_State_GithyankiEggDelivered_10fc6465-656e-4f7a-a769-19bada4280d6"],
+        brought_by: &["go into the githyanki crèche for its last egg", "talk the hatchery's keeper out of the egg", "take the crèche's last egg", "hand Lady Esther the githyanki egg"],
+    },
 ];
+/// The campsites a step of the line camps at, each with that step (the others are had by the rests taken about them).
+const CAMPSITES: [(&str, &[&str]); 3] =
+    [("CAMP_GraniteCave", &["camp in the Whispering Depths"]), ("CAMP_DungeonAbbey", &["camp in the chapel's crypt"]), ("CAMP_Basement", &["camp in the toll house's cellar"])];
 /// How long a follower found not to be had yet is taken to stay so.
 const NOT_HAD_HOLDS: Duration = Duration::from_secs(20);
 
@@ -135,6 +149,8 @@ struct Owed {
     deadline: usize,
     /// whether every way to it was tried of late
     tried_out: bool,
+    /// the objectives that bring it (none for an area: the land's exploring does)
+    brought_by: &'static [&'static str],
 }
 
 /// What is decided at the step `at` (its place in [`CLOSES`]) of what is `owed`, the party standing in the land `here`:
@@ -188,7 +204,7 @@ fn followers_owed(player: &mut Player, at: usize) -> Result<Vec<Owed>, BridgeErr
         .into_iter()
         .map(|i| &FOLLOWERS[i])
         .filter(|follower| follower.deadline <= at)
-        .map(|f| Owed { what: f.what.to_string(), land: f.land, deadline: f.deadline, tried_out: f.brought_by.iter().all(|name| player.story.given_up.contains_key(name)) })
+        .map(|f| Owed { what: f.what.to_string(), land: f.land, deadline: f.deadline, tried_out: f.brought_by.iter().all(|name| player.story.given_up.contains_key(name)), brought_by: f.brought_by })
         .collect())
 }
 
@@ -201,17 +217,21 @@ pub(crate) fn check(player: &mut Player, here: &str, o: &Objective, newly: bool)
     }
     let mut owed = followers_owed(player, at)?;
     let visits = &player.story.explore.visits;
-    // (The campsites are had by camping, not by a walk: they hold no gate.)
     for l in missing(&all, &visits.stood, CLOSES[at].1).into_iter().filter(|l| !visits.let_go.contains(l.name)) {
         let bounds: Vec<_> = all.iter().filter(|a| a.listed == l.name).collect();
-        if bounds.iter().all(|a| camp(a)) {
+        let campsite = bounds.iter().all(|a| camp(a));
+        let brought_by = CAMPSITES.iter().find(|(name, _)| *name == l.name).map(|(_, by)| *by).unwrap_or_default();
+        // (The campsites are had by camping, not by a walk: they are asked for only where a step of the line camps there, and not
+        // once that was given up.)
+        if campsite && (brought_by.is_empty() || brought_by.iter().all(|name| player.story.given_up.contains_key(name))) {
             continue;
         }
         owed.push(Owed {
             what: format!("{} (level {})", l.name, l.level),
             land: l.land,
             deadline: CLOSES.iter().position(|(_, lands)| lands.contains(&l.land)).unwrap_or(at),
-            tried_out: bounds.iter().all(|a| visits.aside.get(&a.name).is_some_and(|t| t.elapsed() < ASIDE)),
+            tried_out: !campsite && bounds.iter().all(|a| visits.aside.get(&a.name).is_some_and(|t| t.elapsed() < ASIDE)),
+            brought_by,
         });
     }
     let before = |step: usize| visits.before.get(CLOSES[step].0).copied();
@@ -254,6 +274,10 @@ pub(crate) fn check(player: &mut Player, here: &str, o: &Objective, newly: bool)
         }
         Gate::Back(lands) => {
             log_info!(LOG, "{}: not before {} are had: back to {lands:?}", o.name, names(&|_| true));
+            // (Only what brings what is owed is taken up again, not the whole land.)
+            let wanted = || owed.iter().filter(|o| !o.tried_out && lands.contains(&o.land));
+            let areas = wanted().filter(|o| o.brought_by.is_empty()).map(|o| o.land).collect();
+            player.story.explore.visits.reopen = (areas, wanted().flat_map(|o| o.brought_by.iter().copied()).collect());
         }
         Gate::Hold => {
             if player.story.explore.visits.told_gate.replace(Instant::now()).is_none_or(|t| t.elapsed() > TELL_EVERY) {
@@ -295,7 +319,7 @@ mod tests {
 
     #[test]
     fn a_gate_sends_back_loads_or_holds() {
-        let owed = |what: &str, land: &'static str, deadline: usize, tried_out: bool| Owed { what: what.to_string(), land, deadline, tried_out };
+        let owed = |what: &str, land: &'static str, deadline: usize, tried_out: bool| Owed { what: what.to_string(), land, deadline, tried_out, brought_by: &[] };
         let saved = |_: usize| Some((true, 445, 1_797_238_765));
         let (never, twice) = (|_: usize| 0, |_: usize| RELOADS);
         assert_eq!(decide(&[], 0, "SCL_Main_A", &saved, &never), Gate::Pass);
@@ -320,6 +344,15 @@ mod tests {
             for name in f.brought_by {
                 assert!(MAIN_LINE.iter().any(|o| o.name == *name && o.level == f.land), "{}: {name} is of the line, in {}", f.what, f.land);
             }
+        }
+    }
+
+    #[test]
+    fn the_campsites_asked_for_are_camped_at_by_steps_of_the_line() {
+        use crate::play::story::walkthrough::{Done, MAIN_LINE};
+        for (name, by) in CAMPSITES {
+            let land = AREAS.iter().find(|l| l.name == name).map(|l| l.land);
+            assert!(!by.is_empty() && by.iter().all(|step| MAIN_LINE.iter().any(|o| o.name == *step && o.done == Done::SetFoot(name) && Some(o.level) == land)), "{name}");
         }
     }
 }

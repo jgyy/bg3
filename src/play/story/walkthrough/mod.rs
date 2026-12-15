@@ -41,6 +41,9 @@ pub enum Goal {
     /// rest a night in camp, and another, until the objective is done (what the story brings only as the party sleeps: the
     /// owlbear's cub comes to the camp over three nights and more)
     Nights,
+    /// go to camp from beside an object (which of a land's campsites the party comes to is told by where it goes to camp from),
+    /// and come back
+    Camp(&'static str),
 }
 
 /// When an objective is done.
@@ -94,6 +97,8 @@ pub enum Done {
     Lacks(&'static str),
     /// somebody (or something) is not there to see any more (the story has taken it away)
     Gone(&'static str),
+    /// the party has set foot in one of the game's areas, by its name in the game's table (see [`super::explore::areas`])
+    SetFoot(&'static str),
 }
 
 /// Where a hunt seeks its prey.
@@ -393,7 +398,7 @@ mod tests {
     fn every_objective_names_a_guid() {
         for o in MAIN_LINE {
             let target = match o.goal {
-                Goal::Use(t) | Goal::UseOnce(t) | Goal::Talk(t) | Goal::Reach(t, _) | Goal::Attack(t) | Goal::Take(t) | Goal::TryEach(t) | Goal::Ride(t, _) | Goal::Socket(t, ..) => t,
+                Goal::Use(t) | Goal::UseOnce(t) | Goal::Talk(t) | Goal::Reach(t, _) | Goal::Attack(t) | Goal::Take(t) | Goal::TryEach(t) | Goal::Ride(t, _) | Goal::Socket(t, ..) | Goal::Camp(t) => t,
                 Goal::UseEach(items) => {
                     assert!(!items.is_empty() && items.iter().all(|t| t.len() > 36 && t.as_bytes()[t.len() - 37] == b'_'), "{}", o.name);
                     continue;

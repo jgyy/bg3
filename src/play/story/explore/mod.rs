@@ -124,8 +124,10 @@ const GUIDE_GAIN: usize = 10;
 const OFF_LIMITS: [(&str, [f64; 6], &str); 7] = [
     ("SCL_Main_A", [-260.0, -40.0, -310.0, -95.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
     // (The road to the towers' gate, where an army's guards take the party and a scene sets it down in the prison pocket far to the
-    // east, its belongings taken and the only way out a portal that kills: the explorer went in at about [-282, -20] on 2026-12-07.)
-    ("SCL_Main_A", [-345.0, -255.0, -60.0, 60.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
+    // east, its belongings taken and the only way out a portal that kills: the explorer went in at about [-282, -20] on 2026-12-07. Its east
+    // edge stops short of the House of Healing, whose way down into the morgue stands at [-260, 12]: five metres farther, it shut that way
+    // to every hunt, and the party stormed the towers a level short with the morgue's dead left for lack of a walk, 2026-12-15.)
+    ("SCL_Main_A", [-345.0, -265.0, -60.0, 60.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
     // (The ground before the towers' gate to the south, where a bag of supplies lies by the road (the hunt for food went for it on 2026-12-07):
     // the gate's watchers are the party's jailers, and no food is worth the prison pocket.)
     ("SCL_Main_A", [-140.0, -40.0, -105.0, -40.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
@@ -293,7 +295,9 @@ pub struct Explorer {
 impl Explorer {
     /// Forgets the walk under way (a game loaded).
     pub fn loaded(&mut self) {
-        self.going = None;
+        (self.going, self.held_up) = (None, None);
+        self.brought.clear();
+        self.visits.loaded();
     }
 
     /// Whether the exploring brought the party to `place` of late.
@@ -711,7 +715,8 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             }
             let left: Vec<usize> = (0..open.len()).filter(|&i| !player.story.explore.unreached.1.contains(&open[i].key)).collect();
             let spots: Vec<Pos> = left.iter().map(|&i| open[i].spot).collect();
-            let by_map = super::waypoint::nearest_to_each(player, who, &spots)?;
+            let mut by_map = super::waypoint::nearest_to_each(player, who, &spots)?;
+            by_map.iter_mut().for_each(|found| *found = found.take().filter(|(place, _)| !player.story.explore.brought_of_late(place)));
             let walked: Vec<Option<f64>> = left.iter().map(|&i| whole[i]).collect();
             let places: Vec<bool> = left.iter().map(|&i| guide::guided(open[i].key)).collect();
             let (on_foot, mapped) = (walked.iter().flatten().count(), by_map.iter().flatten().count());
@@ -723,7 +728,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
                 }
                 return Ok(None);
             };
-            if let Some(place) = place.filter(|place| !player.story.explore.brought_of_late(place)) {
+            if let Some(place) = place {
                 if bring(player, who, &place) {
                     log_info!(LOG, "{name}: by the map to {place}, for the unseen ground about [{:.0}, {:.0}, {:.0}]", spots[best][0], spots[best][1], spots[best][2]);
                     return Ok(Some(Step::Acted(format!("{name}: fast travel on to {place}"))));
@@ -837,6 +842,10 @@ mod tests {
         assert!((0..3).any(|m| explorer.barren(minute, 402 + m / 4)), "a handful in ten minutes: left");
     }
 
+    #[test]
+    fn the_way_down_into_the_morgue_lies_in_no_closed_box() {
+        assert!(!OFF_LIMITS.iter().any(|(_, boxed, _)| within(&[*boxed], [-260.1, 21.2, 12.5])));
+    }
     #[test]
     fn walks_that_bring_nothing_new_end_the_pass() {
         let mut explorer = Explorer::default();

@@ -193,6 +193,8 @@ pub struct Trade {
     want: Want,
     /// the camp supplies in the party's packs, and when they were counted
     counted: Option<(Instant, i64)>,
+    /// what each thing once counted feeds, and whether it is a bag: neither changes
+    fare: std::collections::HashMap<String, (i64, bool)>,
     /// when a trader was last left without a trade
     left: Option<Instant>,
     /// the things of the host's to be sold in the trade under way (item GUIDs), none while buying
@@ -338,22 +340,26 @@ pub fn supplies(player: &mut Player) -> Result<i64, BridgeError> {
         let mut bags = Vec::new();
         for holder in &holders {
             let items = player.bridge.inventory(holder)?;
-            for chunk in items.chunks(60) {
-                let mut asks = Vec::new();
-                for i in chunk {
-                    asks.push(json!({ "query": "ItemGetSupplyValue", "args": [i, null] }));
-                    asks.push(json!({ "query": "GetStackAmount", "args": [i, null, null] }));
-                    asks.push(json!({ "query": "IsContainer", "args": [i, null] }));
-                }
+            // (Only how many there are of what feeds is asked again: the camp's chest, asked whole at every count, took two
+            // seconds of the party's time each.)
+            let new: Vec<&String> = items.iter().filter(|i| !player.trade.fare.contains_key(*i)).collect();
+            for chunk in new.chunks(90) {
+                let asks: Vec<Value> = chunk.iter().flat_map(|i| [json!({ "query": "ItemGetSupplyValue", "args": [i, null] }), json!({ "query": "IsContainer", "args": [i, null] })]).collect();
                 let answers = player.bridge.batch(&asks)?;
                 for (i, item) in chunk.iter().enumerate() {
-                    let int = |k: usize| answers.get(3 * i + k).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64).unwrap_or(0);
-                    total += int(0) * int(1).max(1);
-                    if int(2) == 1 {
-                        bags.push(item.clone());
-                    }
+                    let int = |k: usize| answers.get(2 * i + k).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64).unwrap_or(0);
+                    player.trade.fare.insert((*item).clone(), (int(0), int(1) == 1));
                 }
             }
+            let of = |item: &String| player.trade.fare.get(item).copied().unwrap_or_default();
+            let food: Vec<&String> = items.iter().filter(|i| of(i).0 > 0).collect();
+            for chunk in food.chunks(180) {
+                let asks: Vec<Value> = chunk.iter().map(|i| json!({ "query": "GetStackAmount", "args": [i, null, null] })).collect();
+                let answers = player.bridge.batch(&asks)?;
+                let many = |k: usize| answers.get(k).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64).unwrap_or(0).max(1);
+                total += chunk.iter().enumerate().map(|(k, item)| of(item).0 * many(k)).sum::<i64>();
+            }
+            bags.extend(items.iter().filter(|i| of(i).1).cloned());
         }
         holders = bags;
     }

@@ -260,7 +260,7 @@ pub struct Story {
     /// how far into the walkthrough each level's steps have been under way (the index of the farthest)
     pub(crate) furthest: std::collections::BTreeMap<&'static str, usize>,
     /// the objective and what it walks to whose way was last weighed (a walk, a journey first, or no way)
-    reach_asked: Option<(&'static str, String)>,
+    reach_asked: Option<(&'static str, String, Option<crate::bridge::osi::Pos>)>,
     /// when the wait for the party to be together was last told in the log
     last_gathering: Option<Instant>,
     /// the gates already weighed for how far the party stands short of their level (told once)
@@ -331,6 +331,8 @@ impl Story {
         self.riding = None;
         self.warded.clear();
         self.reach_asked = None;
+        // (Nor is an answer given before the load one already given, or a stand before it one still going on.)
+        (self.menu, self.stood) = (None, None);
         self.furthest.clear();
         self.fought_next = None;
         self.explore.loaded();
@@ -440,7 +442,7 @@ pub fn host(player: &mut Player) -> Result<Option<String>, BridgeError> {
 /// The target of a goal (a hunt's changes as it goes).
 fn target(goal: &Goal) -> Option<&'static str> {
     match *goal {
-        Goal::Use(t) | Goal::UseOnce(t) | Goal::Talk(t) | Goal::Reach(t, _) | Goal::Attack(t) | Goal::Take(t) | Goal::TryEach(t) | Goal::Ride(t, _) | Goal::Socket(t, ..) => Some(t),
+        Goal::Use(t) | Goal::UseOnce(t) | Goal::Talk(t) | Goal::Reach(t, _) | Goal::Attack(t) | Goal::Take(t) | Goal::TryEach(t) | Goal::Ride(t, _) | Goal::Socket(t, ..) | Goal::Camp(t) => Some(t),
         Goal::UseEach(items) => items.first().copied(),
         Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights => None,
     }
@@ -571,7 +573,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     if let Some(step) = orders::from_the_camp(player, screen, &host, o)? {
         return Ok(step);
     }
-    if let Some(step) = orders::gather_at_camp(player, screen, &host, o)? {
+    if let Some(step) = orders::gather_at_camp(player, screen, &host, o)?.map_or_else(|| orders::camp_here(player, screen, &host, o), |s| Ok(Some(s)))? {
         return Ok(step);
     }
     if player.state.in_camp(&host) && !matches!(o.done, Done::InParty(_)) {
@@ -733,9 +735,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // (A long walk is begun from the waypoint nearest its end, a hunt's to its prey too, one kept to no part of the
     // level, and a side matter no walk comes near is left.)
     if !o.alone && !o.stays && o.unseen.is_empty() && o.level != interlude::INTERLUDE && !player.state.in_combat() {
-        let bound = orders::bound_of(player, &host, o)?;
-        if let Some(bound) = bound.filter(|bound| player.story.reach_asked.as_ref().is_none_or(|(name, asked)| *name != o.name || asked != bound)) {
-            player.story.reach_asked = Some((o.name, bound.clone()));
+        if let Some(bound) = orders::bound_anew(player, &host, o)? {
             match waypoint::reach(player, &host, &bound, o.optional)? {
                 waypoint::Reach::Walk => {}
                 waypoint::Reach::Travel(place) => {

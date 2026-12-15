@@ -61,10 +61,11 @@ const OLIVER_AVOID: &[&str] = &["changed my mind", "i'm finished", "we're done",
 
 /// The chain, in order.
 pub(super) const LINE: &[Objective] = &[
-    // (A corpse answers five questions ever, and the second here is open only after the first in the same casting: these
-    // two, and then the way out.)
+    // (A corpse answers five questions ever, and the one of Thaniel is open only after the first in the same casting: these
+    // two, and then the way out. It is worded by what the party knows: "I'm looking for Thaniel", or, where nobody told it
+    // of him, "Thaniel? Who is that?": left unasked, the body was spoken to for nothing, 2026-12-15.)
     Objective {
-        prefer: &["what happened to you", "looking for thaniel", "leave."],
+        prefer: &["thaniel", "what happened to you", "leave."],
         wards: &["Target_SpeakWithDead"],
         guard: &[ART],
         ..plain("ask Art Cullagh's body where Thaniel is", "SCL_Main_A", Goal::Talk(ART), KNOWS_BREATH)
@@ -88,8 +89,14 @@ pub(super) const LINE: &[Objective] = &[
     Objective { undo: &[HALSIN_DEAD], guard: &[PORTAL, HALSIN], ..plain("hold Halsin's portal against the shadows", "SCL_Main_A", Goal::Reach(TETHER, 2.0), PORTAL_HELD) },
     Objective { undo: &[HALSIN_DEAD], guard: &[PORTAL, HALSIN], ..plain("see Halsin back through his portal", "SCL_Main_A", Goal::Reach(TETHER, 2.0), HALSIN_BACK) },
     Objective { prefer: &["tell me how i can help", "shadow child", "leave it to me"], ..plain("ask Halsin about Thaniel's other half", "SCL_Main_A", Goal::Talk(HALSIN), KNOWS_OLIVER) },
-    Objective { avoid: OLIVER_AVOID, ..plain("let Oliver have his prize", "SCL_Main_A", Goal::Talk(OLIVER), LAID_TO_REST) },
-    Objective { prefer: &["i know who you really are", "you don't belong here"], avoid: OLIVER_AVOID, ..plain("tell Oliver who he really is", "SCL_Main_A", Goal::Talk(OLIVER), OLIVER_FLED) },
+    // (Neither of the talks with Oliver before Halsin has told who he is: he has nothing to say to a party that does not know.)
+    Objective { needs: Some(&KNOWS_OLIVER), avoid: OLIVER_AVOID, ..plain("let Oliver have his prize", "SCL_Main_A", Goal::Talk(OLIVER), LAID_TO_REST) },
+    Objective {
+        needs: Some(&KNOWS_OLIVER),
+        prefer: &["i know who you really are", "you don't belong here"],
+        avoid: OLIVER_AVOID,
+        ..plain("tell Oliver who he really is", "SCL_Main_A", Goal::Talk(OLIVER), OLIVER_FLED)
+    },
     // (Walked into: the fight at his night-dome begins. Oliver himself is never struck (`combat::plans`): his family's
     // shadows break the dome as they fall.)
     // (The dome and Oliver kept clear of every blast: the dome gives back what strikes it.)

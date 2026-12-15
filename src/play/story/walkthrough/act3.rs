@@ -159,6 +159,50 @@ const LETTERS: [&str; 2] = ["S_WYR_Posthouse_MissingLetter1_86a5df5c-9863-4daf-b
 /// They were handed back.
 const LETTERS_RETURNED: &str = "WYR_Posthouse_State_ReturnedMissingLettersToPostmaster_ff73207a-473a-4e13-b057-275cb717eda6";
 
+/// The waypoint by Basilisk Gate's barracks, where the Lower City is come into: the city's camps are gone to from beside it.
+const HEAPSIDE_WAYPOINT: &str = "S_LOW_Waypoint_HeapsideBarracks_1a563b67-61b2-42d0-b578-293947fdfab9";
+/// The Elfsong's innkeeper, Alan Alyth (Act3b_LOW_ElfsongTavern.txt).
+const ALAN: &str = "S_LOW_Elfsong_Inkeeper_81651113-d779-44e8-9d46-d49d5577453b";
+/// The Elfsong's upper floor is paid for: the city's camp is the tavern from then on, and the alley never again (Act3b_Camp.txt).
+const ELFSONG_RENTED: &str = "CAMP_Elfsong_PaymentDone_fd063151-f443-4b87-80bf-6a9441b2b4d7";
+/// The hatch in the Elfsong's kitchen, and the stairs back up from the cellar under it.
+const KITCHEN_HATCH: &str = "S_HatchtoElfsongbasement_5755d423-07b6-4dd1-845c-23eff0bdf854";
+/// Those stairs.
+const CELLAR_STAIRS: &str = "S_ToElfsongbasement_Stairs_b5623869-125e-446f-9c26-5acf8195986a";
+/// The clasped book in Tolna's office over Sorcerous Sundries (the script's "basement lever"): its use wakes the vault's portal.
+const CLASPED_BOOK: &str = "S_LOW_SorcerousSundries_BasementLever_8f45c625-cd2e-4de3-8b2b-e3e583209b9d";
+/// The portal it wakes, in the office.
+const TO_VAULT: &str = "S_SorcSundries_BasementTeleport_001_e3a08981-e43d-4a41-94dc-7af1aa378ece";
+/// The Sorcerous Vault's portal back up to the office.
+const FROM_VAULT: &str = "S_SorcSundries_BasementTeleport_002_3d37e42e-52de-4f0b-8f33-19c66df5cb17";
+/// The pale blue portal on the shop's first floor: the true one of the four (the others strike whoever steps in down).
+const TOWER_PORTAL: &str = "S_LOW_PortalToRamazith_74a258c4-774f-49d2-a673-1389bca439b5";
+/// Lorroakan, at the top of Ramazith's Tower.
+const LORROAKAN: &str = "S_LOW_Lorroakan_a9d4b71d-b0ef-429e-8210-6dc8be986ee9";
+/// The portal back from the tower to the shop.
+const TOWER_EXIT: &str = "S_LOW_PortalToShop_46d33205-1dc4-43a8-8153-3bb95bc1e3ec";
+/// Redhammer the Deviser, by the submersible under Flymm Cargo (Act3b_LOW_BellyOfTheBeast.txt).
+const REDHAMMER: &str = "S_GLO_Beastmaster_d999308c-8a20-4c31-b9e2-f89ff3ee1cd1";
+/// He will take the party down.
+const SUB_READY: &str = "LOW_BellyOfTheBeast_State_SubmersibleReadyToDepart_a2ae474a-de65-4fde-b019-b1fdb6306acb";
+/// The submersible at its dock.
+const SUBMERSIBLE: &str = "S_LOW_DockWarehouse_SubmersiblePlaceholder_d08e1090-58b7-4130-b292-339dcf9933d7";
+/// The Iron Throne is gone: the party was there and left, or the Foundry's switch took it.
+const THRONE_GONE: Done = Done::Flag("IRN_IronThrone_State_Destroyed_91795368-af06-4b56-9ac1-b78995aa9ea9");
+/// The wheel that takes the submersible back up.
+const SUB_WHEEL: &str = "S_IRN_SubmersibleWheel_a98df4a1-6ea9-4e56-9630-46931647f971";
+/// The ladder out of it, back at the dock.
+const SUB_LADDER: &str = "S_LOW_SubmersibleInteriorLadder_8b3d25e5-4fb6-4207-8f67-82b7f6de1db9";
+/// No pact with Gortash yet: what would break it is let be (the Iron Throne and the Foundry lost, Wyrm's Rock rises against the
+/// party and he fights instead: Act3_WYR_WyrmRock.txt, Act3_WYR_KillDirectorGortash.txt).
+const NO_PACT: Done = Done::Unset(PACT);
+/// The rusted bars across the stream south of the Upper City's citadel: broken, they open the way into its sewers.
+const SEWER_BARS: &str = "S_END_Debug_SewerGratesOutside_af613949-8da2-46e9-a3c4-3e157512ac9c";
+/// The way down behind them (it answers no hand until the bars are broken).
+const SEWER_DOWN: &str = "S_END_SewerGrateEntrance_dc1ee6b6-ecde-458f-a411-b8881426f7e7";
+/// The way back up, in the sewers' first room.
+const SEWER_UP: &str = "S_END_SewerGrateInside_29bf04f3-2f52-41d8-91fa-8aac0ad82b03";
+
 /// The stretch, in order.
 pub(super) const LINE: &[Objective] = &[
     // Act3_WYR_South.txt: the checkpoint on the way into Wyrm's Crossing. Its guard speaks to whoever comes, once; after a
@@ -239,11 +283,30 @@ pub(super) const LINE: &[Objective] = &[
         undo: &[ALERT],
         ..plain("see Gortash crowned", "BGO_Main_A", Goal::Reach(GORTASH, 5.0), Done::Either(&Done::Flag(CROWNED), &Done::Either(&Done::Flag(GORTASH_MET), &Done::Flag(ORIN_STONE))))
     },
+    // (The fortress at peace now, its prison and the wyrm's halls under it are walked into: `areas::AFTER`.)
+    plain("look into what is left of Wyrm's Crossing", "BGO_Main_A", Goal::Explore, Done::GivenUp("look into what is left of Wyrm's Crossing")),
     grow!("grow to level 10 for the Lower City", "BGO_Main_A", 10),
     Objective {
         needs: Some(&grown!("grow to level 10 for the Lower City", 10)),
         ..plain("go on into the Lower City", "BGO_Main_A", Goal::Use(TO_LOWER_CITY), Done::Either(&Done::LeftLevel("BGO_Main_A"), &Done::Flag(ORIN_STONE)))
     },
+    // Act3b_Camp.txt: the city's camp is the alley by the water until the Elfsong's upper floor is rented, and never again after:
+    // both are camped in, in that order. (The rent is 200 gold; each answer that haggles is a roll that makes it 300.)
+    Objective { optional: true, ..plain("camp in the Lower City's alley", "CTY_Main_A", Goal::Camp(HEAPSIDE_WAYPOINT), Done::Either(&Done::SetFoot("CMP_Slums"), &Done::Flag(ELFSONG_RENTED))) },
+    Objective {
+        optional: true,
+        prefer: &["here's the money", "fair point", "a room", "room for"],
+        avoid: &["really?", "murder scene", "protect it", "dirt", "grime", "for free", "guild", "cut the price", "rubble", "elminster", "attack"],
+        ..plain("rent the Elfsong's upper floor", "CTY_Main_A", Goal::Talk(ALAN), Done::Either(&Done::Flag(ELFSONG_RENTED), &Done::GivenUp("camp in the Lower City's alley")))
+    },
+    Objective {
+        optional: true,
+        ..plain("camp on the Elfsong's upper floor", "CTY_Main_A", Goal::Camp(HEAPSIDE_WAYPOINT), Done::Either(&Done::SetFoot("CMP_CTY_Elfsong"), &Done::Unset(ELFSONG_RENTED)))
+    },
+    // Act3b_LOW_ElfsongTavern.txt: the cellar under the kitchen, and its rats (the wine cask's buttons are let be: githyanki wait
+    // behind it).
+    Objective { optional: true, ..plain("go down into the Elfsong's cellar", "CTY_Main_A", Goal::Use(KITCHEN_HATCH), Done::SetFoot("CTY_ElfsongBasement")) },
+    Objective { optional: true, passage: true, ..plain("come back up from the Elfsong's cellar", "CTY_Main_A", Goal::Use(CELLAR_STAIRS), Done::Far(CELLAR_STAIRS, 150.0)) },
     // The Lower City, before the story goes under it.
     plain("explore the Lower City", "CTY_Main_A", Goal::Explore, Done::GivenUp("explore the Lower City")),
     // (Every enemy left in it, for its experience.)
@@ -272,6 +335,8 @@ pub(super) const LINE: &[Objective] = &[
     plain("press the button behind the painting", "CTY_Main_A", Goal::UseOnce(BOOKCASE_BUTTON), Done::Either(&Done::Near(CELLAR_DOOR, 3.0), &Done::Flag(CELLAR_OPEN))),
     Objective { prefer: &["sicarius"], ..plain("give the cellar door the word of passage", "CTY_Main_A", Goal::Use(CELLAR_DOOR), Done::Flag(CELLAR_OPEN)) },
     grow!("grow to level 11 for the Murder Tribunal", "CTY_Main_A", 11),
+    // (What lies at level 11 is walked into as the level is had: the sewers, the Mermaid's cellar, the cloister, the vaults.)
+    plain("look into the Lower City's depths", "CTY_Main_A", Goal::Explore, Done::GivenUp("look into the Lower City's depths")),
     Objective {
         needs: Some(&grown!("grow to level 11 for the Murder Tribunal", 11)),
         // (Only a victim's hand lets the party in; "Let me pass." starts the fight. Fought instead, the courtroom's door
@@ -294,6 +359,26 @@ pub(super) const LINE: &[Objective] = &[
     // Act3b_LOW_BhaalTemple.txt: Orin speaks as she sees the party; the fight follows. Her chanting reapers make her
     // unstoppable while they chant.
     grow!("grow to level 12 for Bhaal's temple", "CTY_Main_A", 12),
+    // (And at level 12: Cazador's palace, the undercity.)
+    plain("look into the Lower City's deepest places", "CTY_Main_A", Goal::Explore, Done::GivenUp("look into the Lower City's deepest places")),
+    // Act3b_LOW_SorcerousSundries.txt: the blue portal on the shop's first floor is the tower's own; its master is only talked to
+    // (nothing he is told binds the party, and only the Nightsong sent to him makes a fight of it).
+    Objective {
+        optional: true,
+        prefer: &["know where", "bring her", "find her", "leave"],
+        avoid: &["attack", "never", "dead", "shadowfell", "kill"],
+        ..plain("step into Ramazith's Tower", "CTY_Main_A", Goal::Use(TOWER_PORTAL), Done::Either(&Done::SetFoot("CTY_Ramazith"), &Done::Near(LORROAKAN, 60.0)))
+    },
+    Objective { optional: true, passage: true, ..plain("leave Ramazith's Tower", "CTY_Main_A", Goal::Use(TOWER_EXIT), Done::Far(LORROAKAN, 200.0)) },
+    // (Tolna's office is forbidden ground: the host goes in alone.)
+    Objective {
+        optional: true,
+        alone: true,
+        apart: true,
+        ..plain("wake the vault's portal in Tolna's office", "CTY_Main_A", Goal::UseOnce(CLASPED_BOOK), Done::Either(&Done::SetFoot("CTY_SorcerousSundriesBasement"), &Done::Near(FROM_VAULT, 150.0)))
+    },
+    Objective { optional: true, alone: true, apart: true, ..plain("go down into the Sorcerous Vault", "CTY_Main_A", Goal::Use(TO_VAULT), Done::SetFoot("CTY_SorcerousSundriesBasement")) },
+    Objective { optional: true, alone: true, passage: true, ..plain("leave the Sorcerous Vault", "CTY_Main_A", Goal::Use(FROM_VAULT), Done::Far(FROM_VAULT, 150.0)) },
     Objective {
         needs: Some(&grown!("grow to level 12 for Bhaal's temple", 12)),
         rested: true,
@@ -318,6 +403,36 @@ pub(super) const LINE: &[Objective] = &[
         ..plain("make a pact with Gortash", "BGO_Main_A", Goal::Reach(OFFICE, 4.0), Done::Either(&Done::Flag(PACT), &Done::Flag(POOL_OPEN)))
     },
     plain("return to the Lower City for the brain", "BGO_Main_A", Goal::Use(TO_LOWER_CITY), Done::LeftLevel("BGO_Main_A")),
+    // Act3b_LOW_BellyOfTheBeast.txt, Act3i_IRN_IronThrone.txt: the pact made, and never back to Wyrm's Rock, the Iron Throne is gone
+    // to by the submersible under Flymm Cargo (before the Foundry, a switch of which takes it away unvisited). Docked, the party
+    // stands in it; the countdown to its ruin starts only down the ladder, and the wheel takes the party straight back.
+    plain("look into the cellars by Gortash's people", "CTY_Main_A", Goal::Explore, Done::Either(&Done::GivenUp("look into the cellars by Gortash's people"), &NO_PACT)),
+    Objective {
+        optional: true,
+        prefer: &["gold", "pay", "take us", "iron throne", "submersible"],
+        avoid: &["murder", "killed", "gortash's lackey", "attack", "serve gortash"],
+        ..plain(
+            "have Redhammer ready the submersible",
+            "CTY_Main_A",
+            Goal::Talk(REDHAMMER),
+            Done::Either(&Done::Either(&Done::Flag(SUB_READY), &Done::Dead(REDHAMMER)), &Done::Either(&THRONE_GONE, &NO_PACT)),
+        )
+    },
+    Objective {
+        optional: true,
+        once: true,
+        prefer: &["dock", "continue", "press on", "go on"],
+        avoid: &["turn back", "return", "leave"],
+        ..plain("take the submersible to the Iron Throne", "CTY_Main_A", Goal::Use(SUBMERSIBLE), Done::Either(&Done::LeftLevel("CTY_Main_A"), &Done::Either(&THRONE_GONE, &NO_PACT)))
+    },
+    Objective {
+        held: true,
+        prefer: &["dock", "continue", "press on", "go on"],
+        avoid: &["turn back", "return", "leave"],
+        ..plain("take the submersible back up", "IRN_Main_A", Goal::Use(SUB_WHEEL), Done::LeftLevel("IRN_Main_A"))
+    },
+    Objective { optional: true, passage: true, ..plain("climb out of the submersible", "CTY_Main_A", Goal::Use(SUB_LADDER), Done::Either(&Done::Far(SUB_LADDER, 60.0), &NO_PACT)) },
+    plain("look into the Steel Watch's foundry", "CTY_Main_A", Goal::Explore, Done::Either(&Done::GivenUp("look into the Steel Watch's foundry"), &NO_PACT)),
     // Act3b_END_EmperorPreludeCave.txt: the boat from the dock takes the party to the pool, with no way back.
     grow!("grow strong enough for the brain", "CTY_Main_A", 12),
     Objective {
@@ -353,6 +468,11 @@ pub(super) const LINE: &[Objective] = &[
     },
     plain("leave the astral prism", "END_Main", Goal::Use(PRISM_EXIT), Done::Flag(LEFT_PRISM)),
     plain("walk out past the gathered allies", "END_Main", Goal::Reach(ALLIES_EXIT, 3.0), Done::Either(&Done::Near(ALLIES_EXIT, 4.0), &Done::Flag(NAUTILOID_LEFT))),
+    // Act3c_END_Courtyard.txt: the Upper City's sewers are stood in and left again (their gate's lever is let be: the goblin
+    // behind it calls every foe below to arms, and no rest follows before the brain).
+    Objective { optional: true, ..plain("break the rusted bars of the sewers", "END_Main", Goal::Attack(SEWER_BARS), Done::Either(&Done::Destroyed(SEWER_BARS), &Done::Flag(NAUTILOID_LEFT))) },
+    Objective { optional: true, ..plain("go down into the Upper City's sewers", "END_Main", Goal::Use(SEWER_DOWN), Done::Either(&Done::SetFoot("END_HighHallSewer"), &Done::Flag(NAUTILOID_LEFT))) },
+    Objective { held: true, ..plain("come back up from the sewers", "END_Main", Goal::Use(SEWER_UP), Done::Far(SEWER_UP, 100.0)) },
     plain("fight through to the High Hall", "END_Main", Goal::Reach(NAUTILOID_ROOM, 4.0), Done::Flag(NAUTILOID_LEFT)),
     Objective { rested: true, ..plain("climb the brain stem", "END_Main", Goal::Use(BRAIN_STEM), Done::Flag(ATOP)) },
     // Act3c_END_BrainBattle.txt: atop the brain the mind flayer dominates the crown (its own spell, cast in the

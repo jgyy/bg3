@@ -174,31 +174,68 @@ const BOARD_REACH: f64 = 2.5;
 /// stands by its edge: the game knows no ground under the gap, and the line over it came to nothing).
 const BOARD_STEP: f64 = 6.0;
 
-/// Walks `who` onto a platform, to a spot by `at` (the lever on it): a floor no map knows and that hangs over a void,
-/// so the line there is only asked for ground at the walk's height. Whether it walks.
+/// How far from a platform's lever its passengers stand, nearest first, in metres.
+const BOARD_RINGS: [f64; 3] = [1.5, 2.5, 3.5];
+/// How near another of the party a spot on a platform is taken.
+const BOARD_TAKEN: f64 = 1.0;
+
+/// The spots by a platform's lever at `at` to stand on, the nearest to the lever first and of those the nearest to `from`.
+fn berths(at: Pos, from: Pos) -> Vec<Pos> {
+    BOARD_RINGS
+        .iter()
+        .flat_map(|ring| {
+            let mut spots: Vec<Pos> = (0..8).map(|k| f64::from(k) * std::f64::consts::FRAC_PI_4).map(|turn| [at[0] + ring * turn.cos(), at[1], at[2] + ring * turn.sin()]).collect();
+            spots.sort_by(|a, b| flat_distance(*a, from).total_cmp(&flat_distance(*b, from)));
+            spots
+        })
+        .collect()
+}
+
+/// Walks `who` onto a platform, to a free spot by `at` (the lever on it): a floor no map knows and that hangs over a void,
+/// so the line there is only asked for ground at the walk's height. Whether it walks. (The game names one spot by the lever
+/// to everybody: with Lae'zel on it, the host was never ordered aboard the colony's lift, and stood by it for two minutes.)
 pub fn board(player: &mut Player, who: &str, at: Pos) -> Result<bool, BridgeError> {
     let Some(from) = player.bridge.position(who)? else { return Ok(false) };
-    let Some(spot) = player.bridge.valid_position(at, BOARD_REACH, who)?.filter(|p| (p[1] - at[1]).abs() <= BOARD_REACH) else { return Ok(false) };
-    let n = (flat_distance(from, spot) / SAMPLE).ceil().max(1.0) as usize;
-    let mut asks = Vec::new();
-    for i in 1..=n {
-        let t = i as f64 / n as f64;
-        let (x, y, z) = (from[0] + (spot[0] - from[0]) * t, from[1] + (spot[1] - from[1]) * t, from[2] + (spot[2] - from[2]) * t);
-        for dy in ON_GROUND {
-            asks.push(serde_json::json!({ "query": "FindValidPosition", "args": [x, y + dy, z, 1.0, who, 0, null, null, null] }));
+    let stand = |p: Pos, reach: f64| serde_json::json!({ "query": "FindValidPosition", "args": [p[0], p[1], p[2], reach, who, 0, null, null, null] });
+    let mut others = Vec::new();
+    for member in crate::play::story::party(player)?.iter().filter(|m| !crate::bridge::osi::same(m, who)) {
+        others.extend(player.bridge.position(member)?);
+    }
+    let answers = player.bridge.batch(&berths(at, from).iter().map(|p| stand(*p, 0.4)).collect::<Vec<_>>())?;
+    let named = |a: &serde_json::Value| (6..9).map(|k| a.pointer(&format!("/args/{k}")).and_then(serde_json::Value::as_f64)).collect::<Option<Vec<f64>>>().map(|p| [p[0], p[1], p[2]]);
+    let free = |p: &Pos| (p[1] - at[1]).abs() <= BOARD_REACH && others.iter().all(|o| flat_distance(*o, *p) > BOARD_TAKEN);
+    let spots: Vec<Pos> = answers.iter().filter(|a| a.get("ok").and_then(serde_json::Value::as_bool) == Some(true)).filter_map(named).filter(free).collect();
+    for spot in spots {
+        let n = (flat_distance(from, spot) / SAMPLE).ceil().max(1.0) as usize;
+        let asks: Vec<serde_json::Value> = (1..n)
+            .flat_map(|i| {
+                let t = i as f64 / n as f64;
+                let on = [from[0] + (spot[0] - from[0]) * t, from[1] + (spot[1] - from[1]) * t, from[2] + (spot[2] - from[2]) * t];
+                ON_GROUND.map(|dy| stand([on[0], on[1] + dy, on[2]], 1.0))
+            })
+            .collect();
+        let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
+        let answered = |k: usize| answers.get(k).and_then(|a| a.get("ok")).and_then(serde_json::Value::as_bool) == Some(true);
+        if flat_distance(from, spot) <= BOARD_STEP || (0..n - 1).all(|i| (0..ON_GROUND.len()).any(|h| answered(i * ON_GROUND.len() + h))) {
+            return walk_to(player, who, spot, "bg3bot_board");
         }
     }
-    let answers = player.bridge.batch(&asks)?;
-    let answered = |k: usize| answers.get(k).and_then(|a| a.get("ok")).and_then(serde_json::Value::as_bool) == Some(true);
-    if flat_distance(from, spot) > BOARD_STEP && !(0..n).all(|i| (0..ON_GROUND.len()).any(|h| answered(i * ON_GROUND.len() + h))) {
-        return Ok(false);
-    }
-    walk_to(player, who, spot, "bg3bot_board")
+    Ok(false)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_platform_has_a_berth_for_each_of_the_party() {
+        let (at, from) = ([751.9, 11.4, -22.5], [747.25, 11.4, -28.25]);
+        let spots = berths(at, from);
+        assert_eq!(spots.len(), 24);
+        assert!((flat_distance(spots[0], at) - BOARD_RINGS[0]).abs() < 0.01, "by the lever first");
+        assert!(flat_distance(spots[0], from) < flat_distance(spots[7], from), "and the near side of it");
+        assert!((0..8).all(|i| (0..i).all(|j| flat_distance(spots[i], spots[j]) > BOARD_TAKEN)), "room for one on each");
+    }
 
     #[test]
     fn no_walk_is_felt_out_far_above_or_below() {

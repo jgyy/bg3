@@ -244,6 +244,8 @@ pub struct Combat {
     pub joining: BTreeMap<String, Instant>,
     /// the count of fight events last seen, and since when it has not changed
     quiet: Option<(i64, Instant)>,
+    /// how often the quiet fight was looked into since a turn last started or ended
+    looks: u32,
     /// party members who cast hold person in this fight (by GUID)
     pub held: BTreeSet<String>,
     /// party members who turned the undead in this fight (by GUID: once a fight, the undead that resist it go on
@@ -774,19 +776,23 @@ fn party_summons(player: &mut Player) -> Result<Vec<String>, BridgeError> {
     Ok(out)
 }
 
-/// Whether the fight has gone without a turn starting or ending for [`STALL`] (then the quiet starts over).
+/// Whether the fight has gone without a turn starting or ending for [`STALL`] (then the quiet starts over; looked into in vain, it is
+/// looked into again sooner).
 fn stalled(player: &mut Player) -> bool {
     let count = player.state.fight_events;
     match player.combat.quiet {
         Some((c, since)) if c == count => {
-            if since.elapsed() > paced(player, STALL) {
+            let patience = if player.combat.looks > 0 { STALL / 2 } else { STALL };
+            if since.elapsed() > paced(player, patience) {
                 player.combat.quiet = Some((count, Instant::now()));
+                player.combat.looks += 1;
                 return true;
             }
             false
         }
         _ => {
             player.combat.quiet = Some((count, Instant::now()));
+            player.combat.looks = 0;
             false
         }
     }

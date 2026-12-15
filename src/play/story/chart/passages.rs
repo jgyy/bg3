@@ -198,7 +198,8 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
     // (A link that sets the party down in a fortress the party is to keep out of: Oliver's portal in Reithwin leads into
     // Moonrise's dungeon, where a walk for the belongings once led the party to its death within a minute.)
     // (A climb or a gap the party was ordered over again and again to no avail: left out for a while, whichever way it is crossed.)
-    let worn = |l: &Link| l.item.is_empty() && [l.low, l.high].iter().any(|p| player.travel.chart.tired.get(&format!("{:.0},{:.0}", p[0], p[2])).is_some_and(|at| at.elapsed() < TIRED));
+    let dropped = |l: &Link| player.travel.chart.tired.get(&l.item).is_some_and(|at| at.elapsed() < LADDER_TIRED);
+    let worn = |l: &Link| dropped(l) || l.item.is_empty() && [l.low, l.high].iter().any(|p| player.travel.chart.tired.get(&format!("{:.0},{:.0}", p[0], p[2])).is_some_and(|at| at.elapsed() < TIRED));
     let locked = |item: &str| fixtures.locked.as_ref().is_some_and(|(_, locked)| locked.contains(item)) && !(picks && locks.may_pick(item));
     let shut = |l: &Link| locked(&l.item) || fixtures.nowhere.contains(&l.item) || worn(l) || into.contains(&l.item) || KEPT_OUT.iter().any(|k| l.item.contains(k));
     Ok(fixtures.links.iter().filter(|l| !shut(l)).cloned().chain(bridges.into_iter().filter(|l| !worn(l))).chain(drops).collect())
@@ -206,9 +207,16 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
 
 /// How long a climb or gap that led the party nowhere is left out of the ways (the engine does not carry out an order over it).
 const TIRED: Duration = Duration::from_secs(12 * 3600);
+/// How long a ladder whose climb the game did not take up is (something stood on it, perhaps).
+const LADDER_TIRED: Duration = Duration::from_secs(300);
 
 /// How long what the game said of a gap (a bridge there, or none) holds, before it is asked again.
 const GAPS_AGE: Duration = Duration::from_secs(60);
+/// How near the host a gap is asked about again as often as that, in metres; the rest of the level's only now and then (all
+/// eleven hundred of the cursed lands' once a minute stood the party for up to four seconds each time).
+const GAPS_NEAR: f64 = 150.0;
+/// How long what the game said of the gaps farther off holds.
+const GAPS_FAR_AGE: Duration = Duration::from_secs(5 * 60);
 
 /// The gaps of the level the game lets a character stand along now (asked again every [`GAPS_AGE`]: the story puts a bridge
 /// up and takes it away).
@@ -220,15 +228,30 @@ fn open_gaps(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
     if fixtures.gaps.1.as_ref().is_none_or(|(at, _)| at.elapsed() > GAPS_AGE) {
         let Some(who) = player.story.host.clone() else { return Ok(Vec::new()) };
         let asked = Instant::now();
-        let open = super::bridges::walkable(player, &who, &player.travel.chart.fixtures.gaps.0)?;
+        let fixtures = &player.travel.chart.fixtures;
+        let (links, whole) = (&fixtures.gaps.0, fixtures.gaps_asked);
+        let known = fixtures.gaps.1.as_ref().map(|(_, open)| open.clone()).filter(|open| open.len() == links.len() && whole.is_some_and(|at| at.elapsed() < GAPS_FAR_AGE));
+        let here = player.bridge.position(&who)?;
+        let near = |l: &Link| here.is_none_or(|here| flat_distance(here, l.low) <= GAPS_NEAR);
+        let asked_of: Vec<usize> = (0..links.len()).filter(|&i| known.is_none() || near(&links[i])).collect();
+        let these: Vec<Link> = asked_of.iter().map(|&i| links[i].clone()).collect();
+        let all = known.is_none();
+        let mut open = known.unwrap_or_else(|| vec![false; links.len()]);
+        for (&i, stood) in asked_of.iter().zip(super::bridges::walkable(player, &who, &these)?) {
+            open[i] = stood;
+        }
         log_info!(
             LOG,
-            "{}: {} of {} gaps in the ground can be walked across now ({} ms)",
-            player.travel.chart.fixtures.level,
+            "{}: {} of {} gaps in the ground can be walked across now ({} asked about, {} ms)",
+            fixtures.level,
             open.iter().filter(|o| **o).count(),
             open.len(),
+            these.len(),
             asked.elapsed().as_millis()
         );
+        if all {
+            player.travel.chart.fixtures.gaps_asked = Some(Instant::now());
+        }
         player.travel.chart.fixtures.gaps.1 = Some((Instant::now(), open));
     }
     let (links, looked) = &player.travel.chart.fixtures.gaps;

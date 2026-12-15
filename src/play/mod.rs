@@ -837,6 +837,7 @@ impl Player {
             let foes = std::mem::take(&mut self.combat.foes);
             self.story.loot.fallen(foes);
             self.combat.fight_over();
+            combat::budget::rest_once_drained(self)?;
             // (The time the fight took was no walking: the walk is not stuck for it. Nor is the walk from before it gone on with:
             // sent on by it, the host left the fallen behind, came back up a ladder for them, and stood twenty seconds.)
             self.travel.forget_ways();

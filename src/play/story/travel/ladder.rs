@@ -31,7 +31,7 @@ const OFF_LADDER: f64 = 0.4;
 const STEPPED_OFF: f64 = 0.8;
 /// How far from where it took the ladder up a climber is off it whatever its height, in metres (a ladder goes up, not
 /// across; a stair that leads elsewhere sets its user down far off).
-const WALKED_OFF: f64 = 8.0;
+pub(crate) const WALKED_OFF: f64 = 8.0;
 /// The status the engine gives a character while it climbs.
 const CLIMBING: &str = "CLIMBING";
 /// How long a climb ordered is given to begin, at the game's own speed (its climber walks up to the first rung): one not
@@ -40,7 +40,7 @@ const BEGINS_IN: Duration = Duration::from_secs(3);
 /// The least of that, however fast the game runs.
 const BEGINS_LEAST: Duration = Duration::from_millis(1200);
 /// How many times in a row a climb the game did not take up is ordered again at once, without counting as a climb.
-const AGAIN_MOST: u32 = 2;
+pub(crate) const AGAIN_MOST: u32 = 2;
 /// How near the end of a ladder it has just climbed the host does not stop for those who follow, in metres across: they
 /// come after it once it walks on, and stand at the other end while it stands at this one.
 const ROOM: f64 = 4.0;
@@ -94,14 +94,16 @@ pub(crate) fn climbing(player: &Player, who: &str, at: Pos) -> Result<bool, Brid
 }
 
 /// Whether the climb last ordered of `who`, up `ladder`, came to nothing: the game took the order and dropped it (the
-/// ladder was taken by one coming the other way, or its climber was held up), and `who` stands where it stood. Such an
-/// order is given again at once, [`AGAIN_MOST`] times, and is no climb counted against going up and down.
-pub(crate) fn came_to_nothing(player: &Player, who: &str, ladder: &str) -> Result<bool, BridgeError> {
-    let Some(climb) = player.travel.ladders.get(guid(who)).filter(|c| c.ladder == ladder && c.again < AGAIN_MOST) else { return Ok(false) };
+/// ladder was taken by one coming the other way, or its climber was held up), and `who` stands where it stood: how many
+/// times in a row it had been ordered again before. Such an order is given again at once, [`AGAIN_MOST`] times, and is no
+/// climb counted against going up and down.
+pub(crate) fn came_to_nothing(player: &Player, who: &str, ladder: &str) -> Result<Option<u32>, BridgeError> {
+    let Some(climb) = player.travel.ladders.get(guid(who)).filter(|c| c.ladder == ladder && c.since.elapsed() < LADDER_BUSY) else { return Ok(None) };
     if climb.since.elapsed() < begins(player.speed) || player.bridge.has_status(who, CLIMBING)? {
-        return Ok(false);
+        return Ok(None);
     }
-    Ok(player.bridge.position(who)?.is_some_and(|at| (at[1] - climb.far).abs() > OFF_LADDER && (at[1] - climb.foot[1]).abs() <= OFF_LADDER))
+    let stands = player.bridge.position(who)?.is_some_and(|at| (at[1] - climb.far).abs() > OFF_LADDER && (at[1] - climb.foot[1]).abs() <= OFF_LADDER);
+    Ok(stands.then_some(climb.again))
 }
 
 /// Whether `name` is an errand by the way that would take `who` straight back over the `ladder` it has just taken for

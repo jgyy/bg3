@@ -123,6 +123,9 @@ pub struct Waypoints {
     nowhere: Option<Pos>,
     /// the waypoints no walk out from under such a bar leads to (those of other lands, most of them)
     no_walk_out: BTreeSet<String>,
+    /// the hard fight the party walks out to rest for, from where no camp is to be gone to: its objective, since when, and whether
+    /// the walk is over (no way out, or it took too long)
+    out_to_rest: Option<(&'static str, Instant, bool)>,
     /// which round of re-clicks the waypoint last had (counted in [`RECLICK`]s since the first click), or of the
     /// map's key (in [`REPRESS`]es since the first press)
     reclicked: u64,
@@ -281,10 +284,14 @@ pub fn shortest_from(player: &mut Player, host: &str, spots: &[Pos]) -> Result<O
     Ok(best)
 }
 
-/// For each of `spots`, the waypoint found from which the walk to it is the shortest, and that walk.
+/// For each of `spots`, the waypoint found from which the walk to it is the shortest, and that walk (none a journey could not be
+/// begun to now: one the party stands by or was brought to a moment ago was chosen, refused and waited for, for a minute and more).
 pub(crate) fn nearest_to_each(player: &mut Player, host: &str, spots: &[Pos]) -> Result<Vec<Option<(String, f64)>>, BridgeError> {
     let mut best: Vec<Option<(String, f64)>> = vec![None; spots.len()];
     for (name, walks) in walks_of(player, host)? {
+        if not_now(player, &name) {
+            continue;
+        }
         for (kept, walk) in best.iter_mut().zip(walks.to(spots)) {
             if let Some(walk) = walk.filter(|walk| kept.as_ref().is_none_or(|(_, b)| walk < b)) {
                 *kept = Some((name.clone(), walk));
@@ -369,6 +376,8 @@ impl Waypoints {
         self.refused = None;
         self.nowhere = None;
         self.no_walk_out.clear();
+        self.out_to_rest = None;
+        self.last = None;
         // (A save has its doors as they were: searched afresh.)
         self.walks.clear();
     }
@@ -459,6 +468,42 @@ pub(super) fn walk_clear(player: &mut Player, host: &str, name: &str) -> Result<
         // (A waypoint of another land, or one behind a door: not asked about again while this bar holds.)
         player.story.waypoints.no_walk_out.insert(place);
     }
+    Ok(None)
+}
+
+/// How long the party walks for a camp to be had before a hard fight, before it goes into the fight as it is.
+const OUT_TO_REST: Duration = Duration::from_secs(240);
+
+/// The walk out of a place the game lets nobody go to camp from (Moonrise Towers stormed), to rest before the hard fight of the
+/// objective under way: towards the nearest waypoint a walk leads to, until the camp is to be had on the way (the caller then rests,
+/// and the party comes back as it went). None where no walk leads out, or it took too long: the fight is then gone into as it is.
+/// (The party went up to Ketheric with two of twenty-four spell slots left, 2026-12-15; who storms the towers may step out of them,
+/// rest, and come back: the Harpers wait.)
+pub(super) fn out_to_rest(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    // (Not out of what is not to be taken up halfway: a trial the host goes through alone, a burning house.)
+    let Some(name) = player.story.current().filter(|o| o.rested && !o.alone && !o.apart && !o.stays).map(|o| o.name) else { return Ok(None) };
+    let (since, over) = match player.story.waypoints.out_to_rest {
+        Some((of, since, over)) if of == name => (since, over || since.elapsed() > OUT_TO_REST),
+        _ => {
+            player.story.waypoints.no_walk_out.clear();
+            log_info!(LOG, "{name}: no way to camp from here and a hard fight ahead: out to where there is one");
+            (Instant::now(), false)
+        }
+    };
+    player.story.waypoints.out_to_rest = Some((name, since, over));
+    let Some(from) = player.bridge.position(host)?.filter(|_| !over) else { return Ok(None) };
+    let mut places: Vec<(String, Pos)> = elsewhere(player, host)?.into_iter().filter(|(place, _)| !player.story.waypoints.no_walk_out.contains(place)).collect();
+    places.sort_by(|a, b| flat_distance(a.1, from).total_cmp(&flat_distance(b.1, from)));
+    for (place, at) in places {
+        let towards = format!("out to rest, towards {place}");
+        player.travel.heading(&towards, name);
+        if super::chart::hop(player, host, from, at, &towards, name)? == Some(true) && player.travel.chart.short().is_none_or(|short| short <= FAR_SHORT) {
+            return Ok(Some(Step::Acted(format!("{name}: walking out to where a camp is to be had, towards {place}"))));
+        }
+        player.story.waypoints.no_walk_out.insert(place);
+    }
+    log_info!(LOG, "{name}: no walk leads out to a camp: on as the party is");
+    player.story.waypoints.out_to_rest = Some((name, since, true));
     Ok(None)
 }
 
@@ -576,17 +621,22 @@ fn read_the_map(player: &mut Player, screen: &Screen) -> Result<usize, BridgeErr
     Ok(here)
 }
 
+/// Whether a journey to the waypoint named `place` would be refused for a reason that lasts a while.
+fn not_now(player: &mut Player, place: &str) -> bool {
+    kept_from(player, place)
+        || player.story.waypoints.missing(place)
+        || already_there(player, place)
+        || player.story.waypoints.last.as_ref().is_some_and(|(name, at)| name == place && at.elapsed() < REPEAT_AFTER)
+}
+
 /// Starts a fast travel to the waypoint named `place` on the map (in whatever region: a journey the walkthrough asks
 /// for); whether one is started (not while one is under way, nor right after the game refused one).
 pub fn travel(player: &mut Player, place: &str) -> bool {
-    if in_camp(player) || kept_from(player, place) || player.story.waypoints.missing(place) || barred_here(player) || already_there(player, place) {
+    if in_camp(player) || barred_here(player) || not_now(player, place) {
         return false;
     }
     let w = &mut player.story.waypoints;
     if w.stage != Stage::Idle || w.refused.is_some_and(|t| t.elapsed() < RETRY) {
-        return false;
-    }
-    if w.last.as_ref().is_some_and(|(name, at)| name == place && at.elapsed() < REPEAT_AFTER) {
         return false;
     }
     w.last = Some((place.to_string(), Instant::now()));

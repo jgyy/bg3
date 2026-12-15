@@ -176,6 +176,16 @@ fn spotted(all: &[String], answers: &[Value]) -> Vec<(String, Pos)> {
         .collect()
 }
 
+/// Traps of somebody's the party is the guest of (by the start of their names): kept off like any other, and never disarmed. The
+/// githyanki hatchery's, whose guards watch the ground they lie on: the host went from one to the next and into the guards'
+/// sight, twelve metres from the keeper it had come to talk to, and they drew on the party (2026-12-15).
+const LET_BE: [&str; 3] = ["S_Hatchery_", "S_Gaspit_GithPheomone", "S_CRE_Hatchery"];
+
+/// Whether the trap is one of [`LET_BE`].
+fn let_be(trap: &str) -> bool {
+    LET_BE.iter().any(|start| trap.starts_with(start))
+}
+
 /// Takes in the answer to the roll in the air: Some while it is waited for.
 fn answered(player: &mut Player, who: &str) -> Result<Option<Step>, BridgeError> {
     let Some((trap, since, at)) = player.story.loot.traps.asked.clone() else { return Ok(None) };
@@ -218,14 +228,16 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
         .traps
         .armed
         .iter()
-        .filter(|(name, at)| flat_distance(*at, here) <= STAND_OFF.1 && (at[1] - here[1]).abs() <= SAME_FLOOR && player.story.loot.traps.tries.get(name).is_none_or(|lost| *lost < TRIES))
+        .filter(|(name, at)| {
+            !let_be(name) && flat_distance(*at, here) <= STAND_OFF.1 && (at[1] - here[1]).abs() <= SAME_FLOOR && player.story.loot.traps.tries.get(name).is_none_or(|lost| *lost < TRIES)
+        })
         .map(|(name, _)| name.clone())
         .collect();
     for name in in_hand {
         player.story.loot.traps.left.remove(&name);
     }
     let traps = &player.story.loot.traps;
-    let open = |(name, at): &&(String, Pos)| !traps.left.contains(name) && flat_distance(*at, here) <= reach && (reach == f64::MAX || (at[1] - here[1]).abs() <= SAME_FLOOR);
+    let open = |(name, at): &&(String, Pos)| !let_be(name) && !traps.left.contains(name) && flat_distance(*at, here) <= reach && (reach == f64::MAX || (at[1] - here[1]).abs() <= SAME_FLOOR);
     // (The one walked to stays the one: the nearest changes as the walk goes.)
     let kept = traps.going.as_ref().and_then(|(going, _)| traps.armed.iter().find(|t| t.0 == *going && !traps.left.contains(going)));
     let nearest = kept.or_else(|| traps.armed.iter().filter(open).min_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here))));

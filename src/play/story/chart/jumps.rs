@@ -194,7 +194,7 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
     );
     // (Height counted: a jump up a ledge lands barely a step off, on another floor.)
     if !refused && super::apart(at, jump.landing) <= made(jump.from, jump.landing) {
-        player.travel.chart.jumping = None;
+        (player.travel.chart.jumping, player.travel.chart.refusal) = (None, None);
         player.travel.landed = Some(Instant::now());
         return false;
     }
@@ -203,6 +203,11 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
     }
     // (Moved elsewhere meanwhile, by the map or a scene: nothing against the spot.)
     if super::apart(at, jump.landing) > MOVED_ELSEWHERE && super::apart(at, jump.from) > MOVED_ELSEWHERE {
+        player.travel.chart.jumping = None;
+        return false;
+    }
+    if refused && player.travel.chart.once_more(jump.landing) {
+        log_info!(LOG, "{name}: the game refused the jump to {:?}: ordered again from where {who} stands", jump.landing);
         player.travel.chart.jumping = None;
         return false;
     }
@@ -433,7 +438,22 @@ fn farther(grid: &Grid, from: Pos, to: Pos) -> Pos {
     grid.floor_near(e, n, to[1] as f32, STEP / 2.0).map_or(to, |node| grid.position(node))
 }
 
+/// How many times the game refuses a jump before it is held to be none.
+const REFUSALS: u32 = 3;
+/// How near the landings of two jumps refused are one jump, in metres (it is ordered again onto a spot beside the first).
+const SAME_LANDING: f64 = 2.0;
+/// How long a refusal is remembered.
+const REFUSAL_AGE: Duration = Duration::from_secs(60);
+
 impl Chart {
+    /// Notes that the game refused a jump to `landing`; whether it is to be ordered again. (It refuses one of a walker not yet
+    /// come to rest, too: the jump over the rift to the kuo-toa's cove, made twice before, was barred for half a day so.)
+    pub(super) fn once_more(&mut self, landing: Pos) -> bool {
+        let before = self.refusal.filter(|(at, _, when)| flat_distance(*at, landing) <= SAME_LANDING && when.elapsed() < REFUSAL_AGE).map_or(0, |(_, times, _)| times);
+        self.refusal = (before + 1 < REFUSALS).then(|| (landing, before + 1, Instant::now()));
+        self.refusal.is_some()
+    }
+
     /// Notes that a jump between `spots` (where it was made from, where it was to land) did not land: no jump starts or
     /// lands about them for a while (for long where one did not land there before). A jump is one miss, however near
     /// its two ends are to one another.

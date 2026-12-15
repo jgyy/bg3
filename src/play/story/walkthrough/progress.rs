@@ -72,7 +72,7 @@ fn asks(player: &Player, host: &str, done: &Done, out: &mut Vec<(&'static str, V
         Done::On(flag, obj) => out.push(("GetFlag", vec![json!(flag), json!(obj), Value::Null])),
         Done::Status(status, who) => out.push(("HasActiveStatus", vec![json!(who), json!(status), Value::Null])),
         Done::Below(_) | Done::Above(_) => out.push(("GetPosition", vec![json!(host), Value::Null, Value::Null, Value::Null])),
-        Done::LeftLevel(_) | Done::GivenUp(_) | Done::Held(_) | Done::Lacks(_) | Done::AllNear(..) => {}
+        Done::LeftLevel(_) | Done::GivenUp(_) | Done::Held(_) | Done::Lacks(_) | Done::AllNear(..) | Done::SetFoot(_) => {}
     }
 }
 
@@ -167,6 +167,7 @@ fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bo
         Done::Gone(obj) => !player.bridge.is("IsOnStage", obj)?,
         Done::Held(item) => held(player, item)?,
         Done::Lacks(item) => !held(player, item)?,
+        Done::SetFoot(area) => player.story.explore.visits.stood.contains_key(area),
     })
 }
 
@@ -222,12 +223,33 @@ fn way_back(player: &Player, level: &str, first: &Objective) -> Option<&'static 
     MAIN_LINE.iter().find(|o| o.name == name)
 }
 
-/// Takes up again what brings the party into the areas of `lands` it has not set foot in, from where it stands (`here`):
-/// everything given up there (their exploring, and what was beyond the party when it gave it up: a boat, a cave), and from
-/// the cursed lands the journey back to the first act's.
+/// Whether the party is back in `level`, one of the first act's lands, from the cursed lands: for an area it has still to set
+/// foot in, and nothing else. It goes there and back; the ground is not explored, hunted over and foraged once more.
+/// (The user, 2026-12-15: "dont keep on roaming around wilderness doing nothing".)
+pub(crate) fn revisiting(player: &Player, level: &str) -> bool {
+    matches!(level, "WLD_Main_A" | "CRE_Main_A") && player.story.given_up.contains_key(act2::TRIP)
+}
+
+/// Whether the party has been over the ground of `level` already: it is back there (see [`revisiting`]), or it has come to the
+/// step that closes the first act's lands once, which the cursed lands lead up to. What it explores there is the areas it has
+/// not set foot in, and no more.
+pub(crate) fn gone_over(player: &Player, level: &str) -> bool {
+    revisiting(player, level) || level == "SCL_Main_A" && player.story.explore.visits.before.contains_key(gate::CLOSES[0].0)
+}
+
+/// Takes up again what brings the party what a gate sends it back to `lands` for, from where it stands (`here`): for an area,
+/// everything given up in its land but the hunts (the exploring, which goes into such areas alone, see [`gone_over`], and what
+/// was beyond the party when it gave it up: a boat, a cave); for somebody missed, the objectives that bring them; and from the
+/// cursed lands the journey back to the first act's.
 fn back_for(player: &mut Player, here: &str, lands: &[&'static str]) {
-    for m in MAIN_LINE.iter().filter(|m| lands.contains(&m.level) && !m.once) {
-        player.story.given_up.remove(m.name);
+    let (areas, names) = player.story.explore.visits.reopen.clone();
+    // (Whoever is held in Moonrise's prison is come to by the whole of the visit there.)
+    let visit = act2::MOONRISE_VISIT.iter().any(|name| names.contains(name));
+    let brings = |m: &Objective| names.contains(m.name) || visit && act2::MOONRISE_VISIT.contains(&m.name);
+    for m in MAIN_LINE.iter().filter(|m| lands.contains(&m.level)) {
+        if brings(m) || areas.contains(m.level) && !m.once && m.goal != Goal::Hunt {
+            player.story.given_up.remove(m.name);
+        }
     }
     if here == "SCL_Main_A" && lands.iter().any(|land| matches!(*land, "WLD_Main_A" | "CRE_Main_A")) {
         player.story.given_up.remove(act2::TRIP);
@@ -248,6 +270,9 @@ fn load_for(player: &mut Player, (quick, number, made): gate::Save) {
     player.load_numbered(quick, number);
 }
 
+/// How long after it was given up the objective that brings what a later one needs is taken up again before all others.
+const NEEDED_AGAIN: Duration = Duration::from_secs(60);
+
 /// Whether an objective of `level` after the one at `i` of the line was given up: the party has been that far.
 fn given_up_beyond(player: &Player, level: &str, i: usize) -> bool {
     MAIN_LINE.iter().skip(i + 1).any(|o| o.level == level && player.story.given_up.contains_key(o.name))
@@ -260,10 +285,12 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
     let Some(level) = level(player, &host)? else { return Ok(None) };
     crate::play::story::explore::areas::note(player, &host, &level)?;
     foresee(player, &host, &level)?;
-    // (What holds the party where it is comes before all else, given up or not.)
-    for o in MAIN_LINE.iter().filter(|o| o.level == level && o.held) {
-        if !done(player, &host, &level, o)? {
-            return Ok(Some((o, host)));
+    // (What holds the party where it is comes before all else, given up or not: the ones not given up first, in their order.)
+    for left in [false, true] {
+        for o in MAIN_LINE.iter().filter(|o| o.level == level && o.held) {
+            if player.story.given_up.contains_key(o.name) == left && !done(player, &host, &level, o)? {
+                return Ok(Some((o, host)));
+            }
         }
     }
     for (i, o) in MAIN_LINE.iter().enumerate().filter(|(_, o)| o.level == level) {
@@ -286,6 +313,14 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
             // (A gate: nothing from here on is taken up before what it needs holds.)
             if let Some(need) = o.needs {
                 if !holds(player, &host, &level, need)? {
+                    // (What brings it was given up a while ago: taken up again before anything else that was.)
+                    let brings = |m: &&Objective| m.level == level && m.done == *need && player.story.given_up.get(m.name).is_some_and(|(at, _)| at.elapsed() > NEEDED_AGAIN);
+                    if let Some(again) = MAIN_LINE.iter().find(brings) {
+                        log_info!(LOG, "{}: not before what {} brings: taken up again", o.name, again.name);
+                        player.story.given_up.remove(again.name);
+                        player.story.camp_talks.retain(|name| *name != again.name);
+                        return Ok(Some((again, host)));
+                    }
                     log_debug!(LOG, "{}: not before what it needs holds: the line stops here", o.name);
                     break;
                 }

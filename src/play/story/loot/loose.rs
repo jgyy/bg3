@@ -33,7 +33,24 @@ const NO_NEARER: Duration = Duration::from_secs(6);
 /// How many things are asked about in one go.
 const CHUNK: usize = 200;
 /// How long a step asks the level's names about before it goes on with the rest on a later step.
-const SWEEP_SLICE: Duration = Duration::from_millis(1500);
+const SWEEP_SLICE: Duration = Duration::from_millis(400);
+/// How many things lying about are weighed in one go (eight questions each).
+const WEIGHED: usize = 50;
+
+/// A sweep of a level's names for what lies about worth picking up, a slice at a step.
+#[derive(Debug, Clone, Default)]
+struct Sweep {
+    /// the level swept
+    level: String,
+    /// the next name to ask about
+    next: usize,
+    /// the names that lie about
+    lying: Vec<String>,
+    /// how many of those have been weighed
+    weighed: usize,
+    /// the things worth picking up among them
+    found: Vec<Thing>,
+}
 /// What names of things say they are kept whatever they are worth.
 const KEPT: [&str; 7] = ["Key", "BOOK_", "Scroll", "SCR_", "Gold", "Rune", "TadpolePowerJar"];
 /// What names of things say they are no thing to carry off: furniture, ornaments, a puzzle's pieces, barrels and
@@ -56,8 +73,8 @@ type Thing = (String, [f64; 3], i64);
 pub(super) struct Loose {
     /// the level's things worth picking up, and the level they lie in
     things: Option<(String, Vec<Thing>)>,
-    /// the sweep of the level's names under way: its level, the next name to ask about, and the names lying about so far
-    sweep: Option<(String, usize, Vec<String>)>,
+    /// the sweep of the level's names under way
+    sweep: Option<Sweep>,
     /// those picked up, or left
     done: Vec<String>,
     /// the one walked to now, and since when
@@ -182,25 +199,26 @@ fn things(player: &mut Player) -> Result<Vec<Thing>, BridgeError> {
         }
     }
     // (The names are asked about a slice at a step, the sweep kept from step to step: a whole level in one step held the
-    // party still for tens of seconds.)
-    let (mut next, mut lying) = match player.story.loot.loose.sweep.take() {
-        Some((of, next, lying)) if of == level => (next, lying),
-        _ => (0, Vec::new()),
-    };
+    // party still for tens of seconds. What lies about is weighed so too: in one go it took four and a half.)
+    let mut sweep = player.story.loot.loose.sweep.take().filter(|sweep| sweep.level == level).unwrap_or_else(|| Sweep { level: level.clone(), ..Sweep::default() });
     let started = Instant::now();
-    while next < names.len() {
-        let end = (next + CHUNK).min(names.len());
-        lying.extend(lying_among(player, &names[next..end])?);
-        next = end;
-        if started.elapsed() >= SWEEP_SLICE {
-            break;
+    let everything = super::touch::everything_on(&level);
+    while started.elapsed() < SWEEP_SLICE && (sweep.next < names.len() || sweep.weighed < sweep.lying.len()) {
+        if sweep.next < names.len() {
+            let end = (sweep.next + CHUNK).min(names.len());
+            sweep.lying.extend(lying_among(player, &names[sweep.next..end])?);
+            sweep.next = end;
+        } else {
+            let end = (sweep.weighed + WEIGHED).min(sweep.lying.len());
+            sweep.found.extend(worth(player, &sweep.lying[sweep.weighed..end], everything)?);
+            sweep.weighed = end;
         }
     }
-    if next < names.len() {
-        player.story.loot.loose.sweep = Some((level, next, lying));
+    if sweep.next < names.len() || sweep.weighed < sweep.lying.len() {
+        player.story.loot.loose.sweep = Some(sweep);
         return Ok(Vec::new());
     }
-    let found = worth(player, &lying, super::touch::everything_on(&level))?;
+    let found = sweep.found;
     log_info!(LOG, "{level}: {} things lying about worth picking up", found.len());
     player.story.loot.loose.things = Some((level, found.clone()));
     Ok(found)

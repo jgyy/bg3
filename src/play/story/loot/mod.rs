@@ -70,8 +70,15 @@ const SEARCH_NEAR: f64 = 18.0;
 const OPEN_REACH: f64 = 5.0;
 /// How long the window of a container or a body opened is waited for before it is left as nothing that opens.
 const OPEN_TIME: Duration = Duration::from_secs(6);
-/// How long a body's window is given to come up: asked for from beside it, it opens at once when it opens at all.
-const BODY_OPEN_TIME: Duration = Duration::from_secs(3);
+/// How long a container's window is given to come up, the last steps to it included: of two hundred and sixty-six windows that came
+/// up all but a few did within a second and a half, and before each chest that does not open the party stood for six.
+const CHEST_OPEN_TIME: Duration = Duration::from_secs(3);
+/// How long a body's window is given to come up before it is asked for once more: asked for from beside it, it opens in a third of
+/// a second when it opens at all, and one asking in three goes unheard (the last of a walk under way: two hundred and sixty-six
+/// opened against a hundred and forty-three not in two logs of 2026-12-15, each of those a stand of three seconds then).
+const BODY_OPEN_TIME: Duration = Duration::from_millis(1200);
+/// How often a body's window is asked for before the body is left.
+const BODY_OPENINGS: usize = 3;
 /// How long after the window's Take All a container counts as emptied (what cannot be taken stays in it, and its window
 /// is closed then). A window that closes of itself is gone within half a second of the click (a hundred and thirty-four
 /// of a hundred and seventy-nine in six hours' play; none took longer): before each of the forty-five that stayed open
@@ -179,7 +186,7 @@ pub struct Loot {
     took: Option<Instant>,
     /// whether it was pressed once more since, the window having stayed open
     took_again: bool,
-    /// the bodies whose window did not come up when first opened: opened once more before they are left
+    /// the bodies whose window did not come up when opened, each once for every time: opened again before they are left
     unopened: Vec<String>,
     /// when the game was last asked for the party's belongings in a prison's chest
     belongings_asked: Option<Instant>,
@@ -354,7 +361,7 @@ enum Taking {
 
 /// Takes all that `what` (a container, or a body when `body`) holds, as a player does: opened by the host standing
 /// by it, and emptied with its window's Take All ([`window`] presses it). Where no window comes up in
-/// [`OPEN_TIME`] ([`BODY_OPEN_TIME`] for a body) it is nothing a player opens, and is left.
+/// [`CHEST_OPEN_TIME`] ([`BODY_OPEN_TIME`] for a body) it is nothing a player opens, and is left.
 fn take_all(player: &mut Player, host: &str, what: &str, body: bool) -> Result<Taking, BridgeError> {
     let since = match &player.story.loot.opened {
         Some((opened, since)) if opened == what => *since,
@@ -373,7 +380,7 @@ fn take_all(player: &mut Player, host: &str, what: &str, body: bool) -> Result<T
     let taken = player.story.loot.took.is_some_and(|t| t.elapsed() >= TAKEN_TIME);
     let mut how = Taking::Done;
     if !taken && !player.bridge.is("IsInventoryEmpty", what)? {
-        if player.story.loot.took.is_some() || since.elapsed() < if body { BODY_OPEN_TIME } else { OPEN_TIME } {
+        if player.story.loot.took.is_some() || since.elapsed() < if body { BODY_OPEN_TIME } else { CHEST_OPEN_TIME } {
             return Ok(Taking::Underway);
         }
         how = Taking::Shut;
@@ -525,11 +532,16 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
     if !o.unseen.is_empty() || o.alone || super::chart::perilous(player, player.bridge.position(host)?.unwrap_or_default()) {
         return Ok(None);
     }
+    // (Back in the first act's lands for an area alone, the party goes there and back, and picks up nothing by the way.)
+    let passing_through = super::walkthrough::progress::revisiting(player, o.level);
     // (At a hunt or exploring, the party goes after what is to be had.)
-    let afield = matches!(o.goal, Goal::Hunt | Goal::Explore);
+    let afield = !passing_through && matches!(o.goal, Goal::Hunt | Goal::Explore);
     // (A trap spotted close by is made safe before anything else is gone after past it.)
     if let Some(step) = traps::disarm(player, host, if afield { traps::REACHES.1 } else { traps::REACHES.0 })? {
         return Ok(Some(step));
+    }
+    if passing_through {
+        return Ok(None);
     }
     if let Some(step) = crate::play::trade::errand(player, host, afield)? {
         return Ok(Some(step));
@@ -825,7 +837,7 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
             Taking::Underway => return Ok(Some(Step::Acted("opening a body".into()))),
             Taking::Done => log_info!(LOG, "looted {body} (the party has {} gold)", gold(player, host)?),
             // (A window that did not come up may not have been taken (a rest's animation under way): once more.)
-            Taking::Shut if !player.story.loot.unopened.contains(&body) => {
+            Taking::Shut if player.story.loot.unopened.iter().filter(|b| **b == body).count() + 1 < BODY_OPENINGS => {
                 player.story.loot.unopened.push(body.clone());
                 return Ok(Some(Step::Acted("opening a body once more".into())));
             }

@@ -1,5 +1,5 @@
-//! Alchemy, through the game's own Alchemy panel as a player brews: now and then, out of fights and talks, the panel is
-//! opened (its key), every ingredient the party carries is turned into extracts ("Extract All Ingredients"), and every
+//! Alchemy, through the game's own Alchemy panel as a player brews: now and then, out of fights and talks, where the host's
+//! pouch holds enough of an ingredient for an extract ([`EXTRACTS`]), the panel is opened (its key), every ingredient the party carries is turned into extracts ("Extract All Ingredients"), and every
 //! recipe the party knows is brewed for as long as the extracts last, the healing potions first, then the potions,
 //! elixirs, grenades and coatings in the panel's order (each recipe picked in its list, then "Craft Item" pressed until
 //! it can make no more). The panel fills a recipe's other extract itself ("Any Suspension"), and what is brewed goes to
@@ -8,9 +8,10 @@
 //! The recipes come with the books the party reads and the ingredients it picks up (`GLO_Alchemy.txt`); a party that
 //! carried forty-three ingredients and brewed nothing went into its fights with one healing potion.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::{Player, Step};
 use crate::bridge::ui::{Node, Screen};
@@ -23,6 +24,12 @@ static LOG: Logger = Logger::new("bg3bot.alchemy");
 
 /// How often the panel is opened to brew, at the most.
 const EVERY: Duration = Duration::from_secs(15 * 60);
+/// How often the pouch is looked into for something to brew from.
+const LOOK_EVERY: Duration = Duration::from_secs(3 * 60);
+/// How many of one ingredient the game makes an extract of.
+const EXTRACTS: i64 = 3;
+/// What the name of the pouch the ingredients go into holds, and what the stat names of the extracts in it start with.
+const POUCH: (&str, &str) = ("AlchemyPouch", "ALCH_Extract");
 /// The key that opens and closes the Alchemy panel (the game's `UIToggleAlchemy`).
 const KEY: &str = "h";
 /// The panel, inside the party's character panel.
@@ -63,6 +70,8 @@ pub struct Alchemy {
     stage: Stage,
     /// when the panel was last opened
     opened: Option<Instant>,
+    /// when the pouch was last looked into
+    looked: Option<Instant>,
     /// when something was last clicked in it
     clicked: Option<Instant>,
     /// the recipe being brewed (its name) and how many were pressed for
@@ -79,12 +88,38 @@ pub struct Alchemy {
     brewed: u32,
 }
 
+/// Whether of the things in a pouch (each by its stat name, with how many) one is an ingredient there are [`EXTRACTS`] of.
+fn enough(things: &[(String, i64)]) -> bool {
+    let mut held: BTreeMap<&str, i64> = BTreeMap::new();
+    for (stat, count) in things.iter().filter(|(stat, _)| !stat.is_empty() && !stat.starts_with(POUCH.1)) {
+        *held.entry(stat).or_default() += count;
+    }
+    held.values().any(|count| *count >= EXTRACTS)
+}
+
+/// Whether the host's pouch holds enough of an ingredient for an extract. (The panel opened at every start of the bot and every
+/// quarter of an hour brewed nothing ninety-seven times of a hundred and fourteen.)
+fn to_brew(player: &Player, host: &str) -> Result<bool, BridgeError> {
+    let mut things = Vec::new();
+    for pouch in player.bridge.inventory(host)?.iter().filter(|item| item.contains(POUCH.0)) {
+        let held = player.bridge.inventory(pouch)?;
+        let asks: Vec<Value> = held.iter().flat_map(|i| [json!({ "query": "GetStatString", "args": [i, null] }), json!({ "query": "GetStackAmount", "args": [i, null, null] })]).collect();
+        let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
+        for pair in answers.chunks(2) {
+            let stat = pair[0].pointer("/args/1").and_then(Value::as_str).unwrap_or_default().to_string();
+            let count = ["/args/1", "/args/2"].iter().filter_map(|at| pair.get(1)?.pointer(at)?.as_i64()).max().unwrap_or(1);
+            things.push((stat, count));
+        }
+    }
+    Ok(enough(&things))
+}
+
 /// The step of the alchemy, if one is under way or due; None otherwise.
 pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, BridgeError> {
     let panel = screen.widget(WIDGET).and_then(|w| w.named(PANEL)).cloned();
     match player.alchemy.stage {
         Stage::Idle => {
-            let due = player.alchemy.opened.is_none_or(|t| t.elapsed() >= EVERY);
+            let due = player.alchemy.opened.is_none_or(|t| t.elapsed() >= EVERY) && player.alchemy.looked.is_none_or(|t| t.elapsed() >= LOOK_EVERY);
             let free = !player.state.in_combat() && !player.state.in_dialog() && !BUSY.iter().any(|w| screen.has_widget(w)) && screen.has_widget("HotBar");
             // (Nor while the map opens, the screen fades in or the game saves: a key pressed then is lost, or another's. The
             // panel's key, pressed a step after the map's, opened nothing: the panel was waited on for five seconds, and left
@@ -96,6 +131,10 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             // (Asked of the game too: a bot started again in a fight knows of it only once a turn comes.)
             let host = player.story.host.clone().unwrap_or_default();
             if host.is_empty() || player.bridge.is("IsInCombat", &host)? {
+                return Ok(None);
+            }
+            player.alchemy.looked = Some(Instant::now());
+            if !to_brew(player, &host)? {
                 return Ok(None);
             }
             log_info!(LOG, "opening the Alchemy panel to brew");
@@ -243,6 +282,14 @@ fn counted(text: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_panel_is_opened_for_three_of_an_ingredient() {
+        let things = |list: &[(&str, i64)]| list.iter().map(|(stat, count)| (stat.to_string(), *count)).collect::<Vec<_>>();
+        assert!(!enough(&things(&[("CONS_Herbs_Balsam", 2), ("ALCH_Ingredient_Part_WorgFang", 1)])), "what was left over of the last brewing");
+        assert!(enough(&things(&[("CONS_Herbs_Balsam", 2), ("CONS_Herbs_Balsam", 1)])), "in two stacks");
+        assert!(!enough(&things(&[("ALCH_Extract_SwarmingToadstool", 4), ("", 9)])), "extracts are brewed from as they are made");
+    }
 
     #[test]
     fn a_button_tells_how_many_in_brackets() {

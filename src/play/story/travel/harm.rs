@@ -30,6 +30,10 @@ const AGAIN: (f64, Duration) = (20.0, Duration::from_secs(40));
 
 /// Leaves a place that harms the party: the step, or None while nothing does.
 pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str) -> Result<Option<Step>, BridgeError> {
+    // (What is about to harm it is put out of the way from afar first.)
+    if let Some(step) = super::bursts::clear(player, host, level)? {
+        return Ok(Some(step));
+    }
     if player.state.in_combat() || player.state.in_dialog() || player.state.hurts() < HITS {
         return Ok(None);
     }
