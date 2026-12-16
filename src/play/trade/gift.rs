@@ -20,8 +20,8 @@ use crate::play::{pack, Player, Step};
 /// What the talk of one who thinks ill of the party is called.
 const COLD: &str = "Default_Hostile";
 /// How much the gift is to be worth, in gold (the more levels the party has, the more a point of attitude costs: some ten gold
-/// each by now; one point is enough to be spoken to, a few more keep it so).
-pub(super) const ENOUGH: i64 = 150;
+/// each by now; one point is enough to be spoken to, a few more keep it so, and Minthara joins nobody she thinks little of).
+pub(super) const ENOUGH: i64 = 400;
 
 /// Begins a gift in the trade's window that has just come up, where it came of a talk with one of the camp, or one the story
 /// sends the party to, who thinks ill of the party: whether it was begun (there is something to give).
@@ -32,6 +32,10 @@ pub(super) fn begin(player: &mut Player, host: &str) -> Result<bool, BridgeError
         return Ok(false);
     }
     let (junk, worth) = pack::for_sale(player, host)?;
+    if junk.is_empty() && pack::from_the_chest(player, host, ENOUGH)? > 0 {
+        // (Offered when they are spoken to next: what was taken out comes into the pack with the story's next step.)
+        return Ok(false);
+    }
     if junk.is_empty() {
         log_info!(LOG, "somebody who thinks ill of the party would take a gift, and {host} has nothing to spare");
         return Ok(false);

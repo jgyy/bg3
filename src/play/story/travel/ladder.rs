@@ -132,6 +132,15 @@ pub(crate) fn led_back(player: &Player, who: &str, ladder: &str) -> Result<bool,
     Ok(at_the_foot(at, climb.foot, climb.far))
 }
 
+/// Notes that `who` is told to open something near by, which the game walks it to on a way of its own, over the ladder it has just taken too:
+/// found at its foot after that, it was not led back (see [`led_back`]).
+pub(crate) fn called_off(player: &mut Player, who: &str) {
+    if let Some(climb) = player.travel.ladders.get_mut(guid(who)) {
+        climb.reached = false;
+        climb.since = climb.since.checked_sub(LADDER_BUSY).unwrap_or(climb.since);
+    }
+}
+
 /// Whether one standing at `at` is at the foot, not the end, of the ladder it climbed from `foot` to the height `far`.
 fn at_the_foot(at: Pos, foot: Pos, far: f64) -> bool {
     (at[1] - foot[1]).abs() <= ROOM_HEIGHT && (at[1] - far).abs() > ROOM_HEIGHT && flat_distance(at, foot) < WALKED_OFF

@@ -1,0 +1,90 @@
+//! What the party can do in a fight beside its blows and its usual spells:
+//! - getting over to an enemy no walk gets to this turn: the flight of the tadpole's power, a githyanki's misty step
+//!   ([`reach`]);
+//! - silence over an enemy who speaks a chant that kills at its end ([`hush`]);
+//! - magic missiles at a shield that takes the harm out of so many blows ([`shield`]);
+//! - a cleric's plea to her god where the fight is being lost ([`plea`]);
+//! - the Iron Throne's captives let out, and everybody back aboard before it comes down ([`throne`]);
+//! - the other powers of the tadpoles ([`powers`]; those that strike a crowd are among the blasts, `super::blasts`).
+//!
+//! (The Farslayer's ambush before Bhaal's temple was lost at the twelfth level, 2026-12-16: the party stood at the edge of
+//! a chasm for seven rounds, with a flight of eighteen metres, a misty step and a silence among its spells, none of them
+//! ever cast, until his word of power fell.)
+
+mod hush;
+mod plea;
+mod powers;
+mod reach;
+mod shield;
+mod throne;
+
+use std::time::Instant;
+
+use serde_json::json;
+
+use super::budget::{Cooldown, Cost};
+use super::{book, Deed, Doing, Turn, ACTION_TIME};
+use crate::bridge::osi::{guid, Pos};
+use crate::bridge::BridgeError;
+use crate::play::Player;
+
+pub(super) use hush::hush;
+pub(super) use plea::plea;
+pub(super) use powers::{first, idle};
+pub(super) use reach::{metres, over};
+pub(super) use shield::{strip, DARTS_SCROLL};
+pub(super) use throne::{rescue, Rescue, LEVEL as THRONE};
+
+/// Every one of these spells and powers, to be asked about with the others once a turn.
+pub(super) const SPELLS: [&str; 13] = [
+    reach::FLIGHT,
+    "Target_MistyStep_Githyanki",
+    "Target_MistyStep",
+    hush::SILENCE,
+    plea::PLEA,
+    powers::TRANSFUSE,
+    powers::STAKES,
+    powers::IMPERIL,
+    powers::FRIGHT,
+    powers::REPULSOR,
+    powers::OVERLOAD,
+    powers::SHIELD,
+    powers::ABSORB,
+];
+
+/// The power that lets the next of the others be used at no cost, once a long rest: a passive of its owner's, and what it
+/// is written down under once used.
+const FREECAST: &str = "TAD_Freecast";
+
+/// Whether what `who` casts now at `cost` is the one a long rest that costs it nothing (a spell with a rest to wait for, not a
+/// slot: what that power is best spent on), which is then written down.
+pub(super) fn free_of_cost(player: &mut Player, who: &str, cost: &Cost) -> Result<bool, BridgeError> {
+    if !matches!(cost.cooldown, Cooldown::ShortRest | Cooldown::LongRest) || player.combat.ledger.spent(who, FREECAST) > 0 || !player.bridge.has_passive(who, FREECAST)? {
+        return Ok(false);
+    }
+    player.combat.ledger.spent.entry(guid(who).to_string()).or_default().insert(FREECAST.to_string(), 1);
+    Ok(true)
+}
+
+/// Orders `who` to cast `spell` at the spot `at`, and writes down what it costs (see `super::cast`).
+fn cast_at(player: &mut Player, who: &str, t: &mut Turn, spell: &str, cost: &Cost, at: Pos) -> Result<(), BridgeError> {
+    book(player, who, t, spell, cost)?;
+    let order = player.combat.costs.ordered(spell, cost.slot);
+    player.bridge.call("UseSpellAtPosition", &[json!(who), json!(order), json!(at[0]), json!(at[1]), json!(at[2]), json!(0)])?;
+    t.doing = Some(Doing {
+        since: Instant::now(),
+        seq: player.state.cursor,
+        done: None,
+        wait: ACTION_TIME,
+        charged: Some((spell.to_string(), cost.clone())),
+        deed: Deed::Spell(order),
+        action: cost.action,
+        at: None,
+    });
+    Ok(())
+}
+
+/// How far `a` is from `b`, height and all, in metres.
+fn apart(a: Pos, b: Pos) -> f64 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}

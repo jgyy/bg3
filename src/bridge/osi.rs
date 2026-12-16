@@ -421,6 +421,16 @@ impl Bridge {
         Ok(self.query("HasActiveStatus", &[json!(character), json!(status), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1))
     }
 
+    /// Whether a character has a passive (`SculptSpells` ...).
+    pub fn has_passive(&self, character: &str, passive: &str) -> Result<bool, BridgeError> {
+        Ok(self.query("HasPassive", &[json!(character), json!(passive), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1))
+    }
+
+    /// Whether a character (or a thing) bears a tag.
+    pub fn tagged(&self, who: &str, tag: &str) -> Result<bool, BridgeError> {
+        Ok(self.query("IsTagged", &[json!(who), json!(tag), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1))
+    }
+
     /// Whether `character` is silenced: no spell's words and no scroll's can be spoken (by the spell, by its aura, or by the
     /// Silent Library's librarian, whose silence holds while the party stands in the library).
     pub fn silenced(&self, character: &str) -> Result<bool, BridgeError> {

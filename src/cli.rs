@@ -9,6 +9,7 @@ use serde_json::Value;
 use crate::base::{default_state_dir, install_handlers};
 use crate::bridge::ui::{Node, Screen};
 use crate::bridge::{Bridge, DEFAULT_PORT};
+use crate::campaigns::{self, Difficulty};
 use crate::host::launch::{self, Launcher};
 use crate::host::service::{self, ServiceAction};
 use crate::host::supervisor::{self, Supervisor};
@@ -56,6 +57,9 @@ pub enum Command {
         #[arg(long)]
         autosave: Option<u64>,
     },
+    /// The campaigns of the game's Load list, by difficulty and main character (one is kept for each main character at each
+    /// difficulty: eight at each at most)
+    Campaigns,
     /// What the running game shows: the bridge, the level, the party, the quests
     Status,
     /// What each party member carries, with weights, values and what the bot would do with each thing
@@ -139,9 +143,17 @@ pub struct RunArgs {
     /// stop after this many steps
     #[arg(long)]
     pub steps: Option<u64>,
-    /// start a new playthrough (the main menu's New Game) instead of going on from the latest save
+    /// start a new playthrough (the main menu's New Game) instead of going on from the latest save; where there is a campaign of
+    /// that main character at that difficulty already, that one is gone on with
     #[arg(long)]
     pub new_game: bool,
+    /// how hard the new playthrough is to be
+    #[arg(long, requires = "new_game", value_enum, ignore_case = true, default_value_t)]
+    pub difficulty: Difficulty,
+    /// start it over where there is a campaign of that main character at that difficulty already: that one's saves are put aside, in
+    /// the bot's state folder
+    #[arg(long, requires = "new_game")]
+    pub start_over: bool,
     /// play an origin character: astarion, gale, karlach, laezel, shadowheart, wyll or durge (the Dark Urge)
     #[arg(long, requires = "new_game")]
     pub origin: Option<String>,
@@ -177,6 +189,8 @@ impl Default for RunArgs {
             frame_time: supervisor::FRAME_TIME,
             steps: None,
             new_game: false,
+            difficulty: Difficulty::default(),
+            start_over: false,
             origin: None,
             race: None,
             subrace: None,
@@ -342,18 +356,15 @@ pub fn main(args: Vec<String>) -> i32 {
                     return 1;
                 }
             };
-            if run.new_game {
-                let asked = run.character().and_then(|c| supervisor::ask_new_game(&state_dir, &c).map_err(|e| e.to_string()));
-                if let Err(e) = asked {
-                    eprintln!("could not ask for a new playthrough: {e}");
-                    return 1;
-                }
+            if let Err(e) = begin(&run, &state_dir) {
+                eprintln!("could not ask for a new playthrough: {e}");
+                return 1;
             }
             install_handlers();
             let _awake = awake::KeepAwake::start();
-            let new_game = run.new_game || supervisor::new_game_asked(&state_dir);
+            let new_game = supervisor::new_game_asked(&state_dir);
             let opts = supervisor::Options { launcher: run.launcher(cli.port, state_dir), no_launch: run.no_launch, max_steps: run.steps, pace: Duration::from_millis(30), new_game };
-            match Supervisor::new(opts).run() {
+            match Supervisor::new(opts).settle_campaigns().run() {
                 Ok(Step::Finished) => {
                     println!("The playthrough is complete: the credits rolled.");
                     0
@@ -387,6 +398,10 @@ pub fn main(args: Vec<String>) -> i32 {
                 _ => supervisor::Asked::Back(i64::from(back)),
             };
             load(&state_dir, asked)
+        }
+        Command::Campaigns => {
+            println!("{}", campaigns::overview(&campaigns::all(&campaigns::saves_dir())));
+            0
         }
         Command::Status => status(&bridge),
         Command::Inventory { game_dir } => inventory(&bridge, game_dir),
@@ -452,13 +467,38 @@ pub fn main(args: Vec<String>) -> i32 {
     }
 }
 
+/// Asks the bot of `state_dir` for the new playthrough `run` wishes for, if it does: one begins where there is no campaign of that main
+/// character at that difficulty, or the one there is to be started over; else that one is gone on with.
+fn begin(run: &RunArgs, state_dir: &Path) -> Result<(), String> {
+    if !run.new_game {
+        return Ok(());
+    }
+    let wish = supervisor::Wish { character: run.character()?, difficulty: run.difficulty };
+    let lead = wish.character.origin.as_deref().unwrap_or(campaigns::CUSTOM);
+    match campaigns::start(campaigns::all(&campaigns::saves_dir()), run.difficulty, lead, run.start_over) {
+        campaigns::Start::GoOn(campaign) => {
+            println!("There is a campaign of {} already ({} saves): the bot goes on with that one.", campaign.title(), campaign.saves.len());
+            println!("One is kept for each main character at each difficulty; --start-over puts it aside and begins anew.");
+            supervisor::forget_new_game(state_dir);
+            return campaigns::ask(state_dir, &campaign.id).map_err(|e| e.to_string());
+        }
+        campaigns::Start::Over(campaign) => {
+            let into = campaigns::put_aside(&campaign, state_dir).map_err(|e| format!("the campaign there is could not be put aside: {e}"))?;
+            println!("The campaign of {} ({} saves) is put aside, in {}.", campaign.title(), campaign.saves.len(), into.display());
+        }
+        campaigns::Start::New => {}
+    }
+    if run.difficulty == Difficulty::Honour {
+        println!("Honour mode keeps a single save: the bot cannot load back there after a lost fight or a death, as it does elsewhere.");
+    }
+    supervisor::ask_new_game(state_dir, &wish).map_err(|e| e.to_string())
+}
+
 /// `bg3bot run --detach`: hands the playing over to the service.
 fn detach(port: u16, state_dir: &Path, verbose: bool, run: &RunArgs) -> i32 {
-    if run.new_game {
-        if let Err(e) = run.character().and_then(|c| supervisor::ask_new_game(state_dir, &c).map_err(|e| e.to_string())) {
-            eprintln!("could not ask for a new playthrough in {}: {e}", state_dir.display());
-            return 1;
-        }
+    if let Err(e) = begin(run, state_dir) {
+        eprintln!("could not ask for a new playthrough in {}: {e}", state_dir.display());
+        return 1;
     }
     match service::detach(&service_words(port, state_dir, verbose, run), state_dir) {
         Ok(()) => 0,
@@ -588,6 +628,9 @@ mod tests {
         assert!(matches!(c.command, Some(Command::Run(PlayArgs { run: RunArgs { no_launch: true, steps: Some(3), .. }, detach: false }))));
         let c = Cli::try_parse_from(["bg3bot", "run", "--detach", "--new-game"]).unwrap();
         assert!(matches!(c.command, Some(Command::Run(PlayArgs { run: RunArgs { new_game: true, .. }, detach: true }))));
+        let c = Cli::try_parse_from(["bg3bot", "run", "--new-game", "--origin", "wyll", "--difficulty", "honor", "--start-over"]).unwrap();
+        assert!(matches!(c.command, Some(Command::Run(PlayArgs { run: RunArgs { difficulty: Difficulty::Honour, start_over: true, .. }, .. }))));
+        assert!(Cli::try_parse_from(["bg3bot", "run", "--difficulty", "balanced"]).is_err(), "only a new playthrough's difficulty is chosen");
         assert!(Cli::try_parse_from(["bg3bot", "launch", "--detach"]).is_err(), "only playing is done in the background");
         let c = Cli::try_parse_from(["bg3bot", "service", "restart"]).unwrap();
         assert!(matches!(c.command, Some(Command::Service(ServiceAction::Restart))));

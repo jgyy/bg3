@@ -141,6 +141,16 @@ const SCROLLS: [Scroll; 46] = [
     scroll("LOOT_SCROLL_ChillTouch_79faf049-d503-46eb-a018-69e1975777d7", "Target_ChillTouch", Shape::One, FAR).cantrip().living(),
 ];
 
+/// Those of one enemy bought for hard fights: the ones that take its turns or the most of its life.
+const BOUGHT: [&str; 6] = ["Projectile_ChainLightning", "Target_HoldMonster", "Projectile_Disintegrate", "Target_Banishment", "Target_HoldPerson", "Target_IrresistibleDance"];
+
+/// The scrolls bought for hard fights, and how many of each: the darts that strip a shield, the bursts that tell, then the best at one enemy.
+pub(super) fn shopping() -> Vec<(&'static str, i64)> {
+    let darts = std::iter::once((super::super::arts::DARTS_SCROLL, 6));
+    let bursts = SCROLLS[..8].iter().map(|s| (s.template, 2));
+    darts.chain(bursts).chain(SCROLLS.iter().filter(|s| BOUGHT.contains(&s.spell)).map(|s| (s.template, 2))).collect()
+}
+
 /// The templates of the scrolls read at enemies (handed round to those who read them: see `crate::play::pack`).
 pub(crate) fn templates() -> Vec<&'static str> {
     SCROLLS.iter().map(|s| s.template).collect()

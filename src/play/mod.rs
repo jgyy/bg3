@@ -156,6 +156,8 @@ pub struct Player {
     pub new_game: bool,
     /// the character asked for the next playthrough's creation
     pub(crate) character: menus::creation::Character,
+    /// the campaign played
+    campaign: crate::campaigns::Now,
     /// how many times faster than normal the game runs now
     pub speed: f64,
     /// when the game's speed last changed (a run at the quicker clock read at the slower one looks like a leap)
@@ -266,6 +268,7 @@ impl Player {
             reload: false,
             no_fight_since: None,
             new_game: false,
+            campaign: Default::default(),
             character: menus::creation::Character::default(),
             speed: 1.0,
             speed_changed: None,
@@ -355,38 +358,6 @@ impl Player {
             answers.get(k).filter(|a| a.get("ok").and_then(serde_json::Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}"))).and_then(serde_json::Value::as_i64) == Some(1)
         };
         Ok(members.iter().enumerate().filter(|(i, _)| yes(2 * i, 1) && (*i == 0 || yes(2 * i + 1, 2))).map(|(_, m)| m.clone()).collect())
-    }
-
-    /// Whether party members lie dead (the host among them) so that a save is to be loaded: more than one, or one the
-    /// party has neither the scroll of revivify nor the gold to raise (200, with Withers).
-    fn unraisable(&self, host: &str) -> Result<bool, BridgeError> {
-        let mut fallen = i64::from(self.bridge.is("IsDead", host)?);
-        if fallen > 0 && self.story.current().is_some_and(|o| o.alone) {
-            // (Fallen where only one may walk: nobody comes to raise it.)
-            return Ok(true);
-        }
-        for c in self.story.companions() {
-            if self.bridge.in_party(&c)? && self.bridge.is("IsDead", &c)? {
-                fallen += 1;
-            }
-        }
-        if fallen == 0 {
-            return Ok(false);
-        }
-        // (Two or more dead is a fight all but lost: taken back from the save before it, whatever could raise them.)
-        if fallen > 1 {
-            return Ok(true);
-        }
-        // (A scroll of revivify in a living member's pack raises one.)
-        let scrolls = story::upkeep::revivify_scrolls(self, host)? as i64;
-        if scrolls >= fallen {
-            return Ok(false);
-        }
-        let gold = self.bridge.query("PartyGetGold", &[json!(host), serde_json::Value::Null])?.and_then(|a| a.get(1).and_then(serde_json::Value::as_i64)).unwrap_or(0);
-        if gold < 200 * fallen {
-            log_debug!(LOG, "{fallen} of the party dead, {scrolls} scrolls of revivify among the living, {gold} gold");
-        }
-        Ok(gold < 200 * fallen)
     }
 
     /// Keeps the camera on the host (not while a turn is being ended: that goes by who is selected, nor in a
@@ -643,17 +614,7 @@ impl Player {
             return Ok(step);
         }
         if self.new_game && (screen.has_widget("DMSettings") || screen.has_widget("CharacterCreation")) {
-            log_info!(LOG, "a new playthrough is starting");
-            self.new_game = false;
-            // (What the bot learnt of the old one is not true of this one.)
-            self.story = story::Story::default();
-            self.combat = combat::Combat::default();
-            self.saved_ledger = combat::budget::Ledger::default();
-            self.saved_history.clear();
-            self.saved_epochs = (0, Vec::new());
-            self.save_floor = (0, 0);
-            self.falls = 0;
-            self.bad_saves = 0;
+            self.begin_anew();
         }
         let context = menus::Context {
             saves_back: self.bad_saves,
@@ -662,6 +623,7 @@ impl Player {
             skip: self.skipped_saves,
             confirm: self.asked.is_some_and(|t| t.elapsed() < Duration::from_secs(30)),
             new_game: self.new_game,
+            difficulty: self.campaign.difficulty,
             reload: self.reload,
             just_did: self.last_act.as_ref().filter(|(_, t)| t.elapsed() < Duration::from_secs(10)).map(|(a, _)| a.why()),
             larder_short: self.trade.larder_short(),
@@ -700,6 +662,9 @@ impl Player {
         // (Another character than the game's default was asked for: picked on the creation screen first.)
         if let Some(act) = Some(&self.character).filter(|c| !c.is_default()).and_then(|c| menus::creation::step(&screen, c)) {
             self.no_hud_since = None;
+            return self.perform(act);
+        }
+        if let Some(act) = self.find_campaign(&screen) {
             return self.perform(act);
         }
         if let Some(act) = menus::decide(&screen, &context) {
@@ -793,7 +758,7 @@ impl Player {
         }
         if !self.reload && !self.keep_fallen && !self.state.in_combat() && self.falls < MAX_FALLS && self.last_fall.is_none_or(|t| t.elapsed() > Duration::from_secs(20)) {
             if let Some(host) = self.story.host().map(str::to_string) {
-                if self.unraisable(&host)? {
+                if story::upkeep::unraisable(self, &host)? {
                     // Party members dead and no gold to raise them is no place to go on from: the last save before (a
                     // save that was loaded so is itself bad: the one before it).
                     if self.just_loaded {
@@ -845,7 +810,7 @@ impl Player {
             let host = self.story.host().map(str::to_string);
             if let Some(host) = host {
                 let alive = self.bridge.hitpoints(&host)?.is_some_and(|hp| hp > 0);
-                let unraisable = self.unraisable(&host)?;
+                let unraisable = story::upkeep::unraisable(self, &host)?;
                 let downed = self.downed()?;
                 if unraisable && (!alive || self.falls == 0) {
                     // Lost (the host fell), or won with companions dead for good: fought again from the last save

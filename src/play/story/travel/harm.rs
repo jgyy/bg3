@@ -20,6 +20,7 @@ use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
 use crate::map::route::Kept;
+
 use crate::play::story::loot::traps;
 use crate::play::story::waypoint;
 use crate::play::{Player, Step};
@@ -108,7 +109,12 @@ fn tread(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     if let Some((_, here)) = places.iter().find(|(who, _)| who == host).cloned() {
         places.extend(player.travel.chart.ahead(here, ASKED.1).into_iter().skip(1).take(ASKED.2).map(|at| (host.to_string(), at)));
     }
-    let hurts = dangerous(player, &places)?;
+    let mut hurts = dangerous(player, &places)?;
+    // (A host in the midst of it is not walled in by it: it goes on out of it by the way it has, and only then round what is left.)
+    if places.iter().zip(&hurts).take(standing).any(|((who, _), hurts)| who == host && *hurts) {
+        player.story.ground.spots.clear();
+        hurts[standing..].fill(false);
+    }
     let before = std::mem::take(&mut player.story.ground.stood);
     let mut news = false;
     let mut step = None;
@@ -116,10 +122,12 @@ fn tread(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
         if k < standing {
             player.story.ground.stood.insert(who.clone(), *at);
         }
-        if !hurts[k] {
+        if !hurts[k] || player.story.loot.locks.fog_about(*at, player.speed) {
             continue;
         }
-        news |= player.story.ground.keep_off(*at, KEPT.0);
+        if who != host || k >= standing {
+            news |= player.story.ground.keep_off(*at, KEPT.0);
+        }
         // (One on the walk walks on out of it. One that stands is sent off.)
         if k < standing && before.get(who).is_some_and(|was| flat_distance(*was, *at) < TREAD / 2.0) && player.story.ground.sends(who) {
             if let Some(to) = off_it(player, who, *at)? {
@@ -140,7 +148,10 @@ fn tread(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
 /// The nearest spot about `at` that `who` walks to straight and that does not hurt.
 fn off_it(player: &mut Player, who: &str, at: Pos) -> Result<Option<Pos>, BridgeError> {
     let about = OFF.0.iter().flat_map(|far| (0..12).map(move |k| (far, f64::from(k) * std::f64::consts::TAU / 12.0)));
-    let spots: Vec<Pos> = about.map(|(far, turn)| [at[0] + far * turn.cos(), at[1], at[2] + far * turn.sin()]).filter(|to| crate::play::story::chart::clear(player, at, *to) == Some(true)).collect();
+    let spots: Vec<Pos> = about
+        .filter_map(|(far, turn)| crate::play::story::chart::ground(player, [at[0] + far * turn.cos(), at[1], at[2] + far * turn.sin()]))
+        .filter(|to| crate::play::story::chart::clear(player, at, *to) == Some(true))
+        .collect();
     let places: Vec<(String, Pos)> = spots.iter().map(|to| (who.to_string(), *to)).collect();
     let hurts = dangerous(player, &places)?;
     Ok(spots.into_iter().zip(hurts).find(|(_, hurts)| !hurts).map(|(to, _)| to))
@@ -163,14 +174,18 @@ pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str)
     }
     // (The traps are known before they are walked into, on every walk, not only where the party stops to loot.)
     traps::look(player)?;
-    if let Some(step) = tread(player, host)? {
-        return Ok(Some(step));
+    // (Where what it is out for lies in such ground it goes in for it, and out again: the cursed guest room of Szarr Palace.)
+    let braves = player.story.current().is_some_and(|o| o.braves);
+    if !braves {
+        if let Some(step) = tread(player, host)? {
+            return Ok(Some(step));
+        }
     }
     if player.state.hurts() == 0 {
         return Ok(None);
     }
     // (Stood, where what the party is about ends the harm: fled from, the outpost's beams were never put out.)
-    if player.story.current().is_some_and(|o| o.braves) {
+    if braves {
         return Ok(None);
     }
     let Some(at) = player.bridge.position(host)? else { return Ok(None) };

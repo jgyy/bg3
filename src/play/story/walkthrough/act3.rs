@@ -112,6 +112,15 @@ const VICONIA: &str = "S_LOW_Viconia_b1ea974d-96fb-47ca-b6d9-9c85fcb69313";
 const SOLD: &str = "LOW_SharGrotto_Event_SurrenderShadowheart_bfc7f3b7-4e58-44e1-bb58-131ee77fc0ad";
 /// Viconia is done with: she was beaten, or no Shadowheart is there to be asked for.
 const VICONIA_DONE: Done = Done::Either(&Done::Flag("LOW_Grotto_State_ViconiaDefeated_8e27eb4e-8d52-4966-8aa4-e658ff595097"), &Done::Apart(SHADOWHEART));
+/// Shadowheart's father, chained in the Chamber of Loss behind Viconia's hall with her mother: spoken to with Shadowheart by, he is
+/// what brings on her last choice.
+const HER_FATHER: &str = "S_LOW_ShadowheartFather_c12d561f-beae-4ef6-917e-0bec2f829449";
+/// Shadowheart's business in the cloister is over, whichever way she chose.
+const PARENTS_DONE: &str = "ORI_Shadowheart_State_ConcludedGrotto_438098b7-3b50-48d6-ac53-6960b2849e10";
+/// She let her parents die to be rid of Shar's curse.
+const PARENTS_DEAD: &str = "ORI_Shadowheart_State_RejectShar_KilledParents_e9060caf-66b0-4701-8dfd-5ae1125f5afd";
+/// They were killed before her eyes (or behind her back: she leaves for it).
+const PARENTS_FELLED: &str = "LOW_SharGrotto_State_DefeatedParents_a97d7fe5-340d-4b78-b38a-1949627698bf";
 /// The party is down in the cloister, or done there. (Told by Viconia's hall, the steps that only lead to her wait for its level too.)
 const IN_CLOISTER: Done = Done::Either(&Done::Near(VICONIA, 130.0), &VICONIA_DONE);
 /// Cora Highberry, whose wine festival the Bhaalist Dolor means to end in murder.
@@ -136,10 +145,6 @@ const DOLOR_DONE_WITH: Done = Done::Either(&Done::Flag(DOLOR_DEAD), &Done::Eithe
 const ORIN_NOTE: &str = "S_LOW_SerialKiller_NoteFromOrin_9c029a99-2636-4c19-9ff3-c7564a91cd35";
 /// The word of passage is known (by the note taken or read: the cellar door offers no guess at it).
 const KNOWS_WORD: &str = "LOW_MurderTribunal_Knows_WordOfPassage_839150e6-d168-4c89-a980-68b9e9f60556";
-/// Ketheric's netherstone (the one of the party's who speaks with Gortash about a pact carries both stones).
-const KETHERIC_STONE: &str = "S_COL_CrownController_Ketheric_06b8891b-e71c-423b-8482-2680c3c16a4d";
-/// Orin's netherstone, once her dagger has turned into it.
-const ORIN_NETHERSTONE: &str = "S_LOW_CrownController_Orin_360b0dfd-8e0b-48d2-a079-fcf68c104d6b";
 /// Wyrm's Rock turned against the party (a blow at the coronation): the last save.
 const ALERT: &str = "WYR_WyrmRock_State_AlertState_3d238a15-bb39-411a-8023-23385c98f2b8";
 /// The way from Wyrm's Crossing into the Lower City.
@@ -148,10 +153,6 @@ const TO_LOWER_CITY: &str = "S_WYR_LevelSwapTeleporter_Heapside_e10905f8-7b12-49
 const TO_WYRMS_ROCK: &str = "S_CTY_LevelSwapTeleporter_WYR_a5d1397a-db63-4b9d-bbe3-4b1b056260e2";
 /// Orin's stone was taken.
 const ORIN_STONE: &str = "GLO_EmperorPrelude_State_OrinStoneCollected_3e629422-74fd-49d0-9e15-d078f6a9c02c";
-/// The pact with Gortash to meet in the undercity.
-const PACT: &str = "WYR_KillDirectorGortash_State_AgreedToMeetInUndercity_1375d542-cf0a-49fd-927b-5c6bbce13ce4";
-/// The way to the Morphic Pool stands open.
-const POOL_OPEN: &str = "END_MorphicPool_State_UnlockedAccess_b65fedb8-ed89-4ccf-b20f-3338474bda18";
 /// The tombstone shop's painting that bars the button behind it.
 const PAINTING: &str = "S_LOW_MurderTribunal_Bookcase_Painting_7eedb33f-b33e-477b-84e9-6159c3b15e86";
 /// The button behind it.
@@ -179,6 +180,26 @@ const TEMPLE_DOORS: &str = "S_LOW_BhaalTemple_MainDoors_a0774eb3-06c6-40ca-90c8-
 const TEMPLE_OPEN: &str = "LOW_BhaalTemple_Event_OpenedMainDoor_6f6497c1-6254-46ad-a3e9-46fcd0909b83";
 /// Set once Orin's captive is killed (whom she took from the party's camp).
 const ORIN_KILLED_THE_CAPTIVE: &str = "LOW_BhaalTemple_State_KilledVictim_ba91f332-45d5-483c-b460-dfec2e6d87e9";
+/// The altar her captive lies locked to.
+const ALTAR: &str = "S_LOW_BhaalTemple_TempleAltar_64b08f01-5e3f-4ca2-9603-4e8c85c80e8e";
+/// Its key, which she carries.
+const ALTAR_KEY: &str = "S_LOW_BhaalTemple_AltarKey_c817c1c6-fd0e-41d8-9750-93dfe0e85c92";
+/// The captive is off the altar, or past help (or there never was one).
+const CAPTIVE_FREE: Done = Done::Either(&Done::Flag("LOW_BhaalTemple_State_VictimUnlocked_6fd6bf7c-dee2-4987-8469-ba8dacd18231"), &Done::Flag(ORIN_KILLED_THE_CAPTIVE));
+/// The captive, freed, was spoken to (and goes to the camp).
+const CAPTIVE_THANKS: &str = "LOW_BhaalTemple_State_SpokenToAbducteePostCombat_8dca8ba2-f2ca-44ca-b966-75ff7d839075";
+/// The lever of a cell by the Iron Throne's hub, off the dock's ladder.
+const THRONE_LEVER: &str = "S_IRN_TortureRoom_Lever_43ca0f6b-e3ea-4c8b-ac68-479a7f6490c4";
+/// The party killed Duke Ravengard.
+const DUKE_KILLED: &str = "IRN_Ravengard_State_KilledByPlayer_289b160c-1225-4b86-9cc8-ddbd00fb1ef9";
+/// Gortash is dead.
+const GORTASH_DEAD: Done = Done::Flag("GLO_Gortash_State_PermaDefeated_74dd56ff-7e00-42a6-a0f3-0d122f364769");
+/// He fell without Karlach: her scene is lost.
+const KARLACH_AWAY: &str = "ORI_Karlach_Event_GortashPermadefeated_WasNotInParty_a2901fa7-f325-6d7b-19d1-82bd86eee69c";
+/// His gloves, which hold his stone (what they are made from: they are made as he falls).
+const GORTASH_GLOVES: &str = "MAG_Gortash_Gloves_f7d87a7a-e5aa-4bc9-ba51-4e2df3e0bae0";
+/// His stone is the party's.
+const GORTASH_STONE: &str = "GLO_EmperorPrelude_State_GortashStoneCollected_c608f192-c5ab-4be9-b13d-4c4ca3c6b971";
 /// Set once Gale climbs the brain's stem alone, to end it and himself.
 const GALE_GOES_ALONE: &str = "END_BrainBattle_Event_GaleAscendsTheStalkAlone_217731da-1297-09b6-52b0-e9ee8580e70c";
 /// Orin.
@@ -192,8 +213,6 @@ const ORIN_BEATEN: Done =
 const ORIN_DAGGER: &str = "S_GLO_Orin_Bhaalist_Dagger_Netherstone_7051fd5c-d777-457e-9aaf-e007b4cbbb55";
 /// The door to Wyrm's Rock's roof, and Gortash's office beyond it.
 const OFFICE_DOOR: &str = "S_WYR_WyrmRock_DoorToRoof_99cede9e-36e3-49cc-97c0-b6799d498e91";
-/// His office.
-const OFFICE: &str = "S_WYR_KillDirectorGortash_OfficeMainRoom_34997f3f-f6a9-4a86-bd6d-6867360539a4";
 /// The boat to the Morphic Pool: the point of no return.
 const BOAT: &str = "S_END_ToMorphicPoolBoat_82964763-8581-4980-86b1-1ceeb287f43f";
 /// Where the brain is confronted.
@@ -229,8 +248,6 @@ const DESTROYED: Done = Done::Either(
     &Done::Flag("END_FinalDecisions_Event_PlayerDestroyedBrain_86f3e51d-873b-204d-7328-0c982f83e623"),
     &Done::Flag("END_FinalDecisions_Event_EmperorDestroyedBrain_30d7e102-fff0-6988-70ce-9ef85112b7e9"),
 );
-/// Withers, who sees the epilogue off.
-const WITHERS: &str = "S_GLO_JergalAvatar_0133f2ad-e121-4590-b5f0-a79413919805";
 
 /// The guard at the circus's gate, whose ghoul sniffs at each of the party, and that they let it in.
 const CIRCUS_GUARD: &str = "S_WYR_Circus_EntranceGuard_63ef213e-7a72-4126-9d5f-2f7d60ee9178";
@@ -248,7 +265,7 @@ const RINGMASTER_TOLD: Done = Done::Either(
     &Done::Flag("WYR_Circus_State_GotDribblesQuest_780f6847-84a7-ff3e-f8bb-670d625c1a87"),
 );
 /// Ulma, who leads the Gur camped outside Rivington.
-const ULMA: &str = "S_WYR_GurCamp_GurLeader_5e52cf9c-b673-45b7-888c-2c105eb4d890";
+pub(super) const ULMA: &str = "S_WYR_GurCamp_GurLeader_5e52cf9c-b673-45b7-888c-2c105eb4d890";
 /// She asked for her people's children to be brought back from Cazador's palace.
 const GUR_ASKED: &str = "WYR_GurCamp_State_GaveQuestToKillCazador_109ed582-3803-4e0d-9e4a-7440e4fe02d0";
 /// The strange ox of the grove and of Last Light, in Rivington's barn.
@@ -307,9 +324,6 @@ const THRONE_GONE: Done = Done::Flag("IRN_IronThrone_State_Destroyed_91795368-af
 const SUB_WHEEL: &str = "S_IRN_SubmersibleWheel_a98df4a1-6ea9-4e56-9630-46931647f971";
 /// The ladder out of it, back at the dock.
 const SUB_LADDER: &str = "S_LOW_SubmersibleInteriorLadder_8b3d25e5-4fb6-4207-8f67-82b7f6de1db9";
-/// No pact with Gortash yet: what would break it is let be (the Iron Throne and the Foundry lost, Wyrm's Rock rises against the
-/// party and he fights instead: Act3_WYR_WyrmRock.txt, Act3_WYR_KillDirectorGortash.txt).
-const NO_PACT: Done = Done::Unset(PACT);
 /// The rusted bars across the stream south of the Upper City's citadel: broken, they open the way into its sewers.
 const SEWER_BARS: &str = "S_END_Debug_SewerGratesOutside_af613949-8da2-46e9-a3c4-3e157512ac9c";
 /// The way down behind them (it answers no hand until the bars are broken).
@@ -540,6 +554,10 @@ pub(super) const LINE: &[Objective] = &[
         needs: Some(&BANK_AT_WAR),
         ..plain("beat the guards of the Counting House's vaults", "CTY_Main_A", Goal::Attack(BANK_GUARDS[1]), Done::Either(&Done::Flag(BANK_VAULTS), &Done::Dead(BANK_GUARDS[1])))
     },
+];
+
+/// The rest of the story: the Lower City, what lies under it, and the brain.
+pub const LAST: &[Objective] = &[
     // The Lower City, before the story goes under it.
     plain("explore the Lower City", "CTY_Main_A", Goal::Explore, Done::GivenUp("explore the Lower City")),
     // (Every enemy left in it, for its experience.)
@@ -644,7 +662,21 @@ pub(super) const LINE: &[Objective] = &[
         avoid: &["all yours", "a mistake", "let her go", "vanish"],
         focus: &["S_LOW_GrottoCheckpointGuard", "S_LOW_ViconiaCultist_000", "S_LOW_OptionalCultist", "S_LOW_GrottoSentry"],
         undo: &[SOLD],
+        with: &[SHADOWHEART],
         ..plain("fight Viconia for Shadowheart", "CTY_Main_A", Goal::Reach(VICONIA, 8.0), VICONIA_DONE)
+    },
+    // Act3b_LOW_SharGrotto.txt, bg3.wiki "Daughter of Darkness": behind Viconia's hall lies the Threshold of Loss (locked, no blow
+    // breaks it) and behind that her parents, alive. Left to herself she sets them free by their deaths; a word for them (Religion or
+    // Persuasion, 20) has her save them, and both come to the camp. One roll: lost, it is taken back. (The party won the hall and
+    // left without opening the door, 2026-12-16.)
+    Objective {
+        optional: true,
+        guided: true,
+        with: &[SHADOWHEART],
+        prefer: &["do not lose your parents", "not again", "save them", "save your parents", "should save"],
+        avoid: &["do as your father", "as he asks", "let them go", "set them free", "free yourself", "your choice", "up to you", "attack", "kill"],
+        undo: &[PARENTS_DEAD, PARENTS_FELLED],
+        ..plain("free Shadowheart's parents from the Chamber of Loss", "CTY_Main_A", Goal::Talk(HER_FATHER), Done::Either(&Done::Flag(PARENTS_DONE), &Done::Dead(HER_FATHER)))
     },
     // Act3b_LOW_BhaalTemple.txt: Orin speaks as she sees the party; the fight follows. Her chanting reapers make her
     // unstoppable while they chant.
@@ -685,43 +717,50 @@ pub(super) const LINE: &[Objective] = &[
     },
     Objective { focus: &[ORIN], undo: &[ORIN_KILLED_THE_CAPTIVE], ..plain("kill Orin", "CTY_Main_A", Goal::Attack(ORIN), ORIN_BEATEN) },
     plain("take Orin's stone", "CTY_Main_A", Goal::Take(ORIN_DAGGER), Done::Flag(ORIN_STONE)),
-    plain("go back to Wyrm's Rock for Gortash", "CTY_Main_A", Goal::Use(TO_WYRMS_ROCK), Done::Either(&Done::LeftLevel("CTY_Main_A"), &Done::Either(&Done::Flag(PACT), &Done::Flag(POOL_OPEN)))),
-    // Act3_WYR_KillDirectorGortash.txt (the pact): in his office, with Orin's stone in hand, he agrees to meet at the
-    // pool: no fight, and the way to the pool opens.
-    // (His greeting with a pact in it is for one who carries both stones: they are gathered first.)
-    plain("carry Ketheric's netherstone to Gortash", "BGO_Main_A", Goal::Take(KETHERIC_STONE), Done::Either(&Done::Held(KETHERIC_STONE), &Done::Either(&Done::Flag(PACT), &Done::Flag(POOL_OPEN)))),
-    plain("carry Orin's netherstone to Gortash", "BGO_Main_A", Goal::Take(ORIN_NETHERSTONE), Done::Either(&Done::Held(ORIN_NETHERSTONE), &Done::Either(&Done::Flag(PACT), &Done::Flag(POOL_OPEN)))),
-    plain("go up to Gortash's office", "BGO_Main_A", Goal::Use(OFFICE_DOOR), Done::Either(&Done::Opened(OFFICE_DOOR), &Done::Flag(PACT))),
+    // Act3b_LOW_BhaalTemple.txt: the last of the party to walk out of the temple while the altar is still locked has the captive killed
+    // (the camp's one whom Orin took: Halsin here). So the altar is unlocked, and the captive spoken to, before anybody leaves.
+    Objective { stays: true, undo: &[ORIN_KILLED_THE_CAPTIVE], ..plain("take the altar's key from Orin", "CTY_Main_A", Goal::Take(ALTAR_KEY), Done::Either(&Done::Held(ALTAR_KEY), &CAPTIVE_FREE)) },
+    Objective { stays: true, undo: &[ORIN_KILLED_THE_CAPTIVE], ..plain("unlock the altar Orin's captive lies on", "CTY_Main_A", Goal::Use(ALTAR), CAPTIVE_FREE) },
     Objective {
-        // (His second menu offers the stones up first: "Take the Netherstones." No word that matches "alliance" or
-        // "pact": "An alliance? All I want is your head." holds one.)
-        prefer: &["stay with me", "split between us", "morphic pool", "together", "agreed"],
-        avoid: &["take the netherstones", "kill you", "all i want", "benefit from", "attack", "betray", "die", "kill", "destroy"],
-        undo: &[ALERT],
-        ..plain("make a pact with Gortash", "BGO_Main_A", Goal::Reach(OFFICE, 4.0), Done::Either(&Done::Flag(PACT), &Done::Flag(POOL_OPEN)))
+        optional: true,
+        stays: true,
+        prefer: &["camp", "safe", "glad"],
+        avoid: &["attack", "leave me", "go away"],
+        // (Another captive than Halsin goes to the camp by the next night's rest.)
+        ..plain("send Halsin home from Orin's altar", "CTY_Main_A", Goal::Talk(HALSIN), Done::Either(&Done::Flag(CAPTIVE_THANKS), &Done::Far(HALSIN, 150.0)))
     },
-    plain("return to the Lower City for the brain", "BGO_Main_A", Goal::Use(TO_LOWER_CITY), Done::LeftLevel("BGO_Main_A")),
-    // Act3b_LOW_BellyOfTheBeast.txt, Act3i_IRN_IronThrone.txt: the pact made, and never back to Wyrm's Rock, the Iron Throne is gone
+];
+
+/// What is left of the act once the company's own errands in the city are run, and the end: the Iron Throne, the Foundry, Gortash (in this
+/// order: with Gortash dead the brain shuts the Foundry on those who work in it, and the Foundry's end drowns the Throne), the brain.
+pub const END: &[Objective] = &[
+    // Act3b_LOW_BellyOfTheBeast.txt, Act3i_IRN_IronThrone.txt: the Iron Throne is gone
     // to by the submersible under Flymm Cargo (before the Foundry, a switch of which takes it away unvisited). Docked, the party
     // stands in it; the countdown to its ruin starts only down the ladder, and the wheel takes the party straight back.
-    plain("look into the cellars by Gortash's people", "CTY_Main_A", Goal::Explore, Done::Either(&Done::GivenUp("look into the cellars by Gortash's people"), &NO_PACT)),
+    plain("look into the cellars by Gortash's people", "CTY_Main_A", Goal::Explore, Done::GivenUp("look into the cellars by Gortash's people")),
     Objective {
         optional: true,
         prefer: &["gold", "pay", "take us", "iron throne", "submersible"],
         avoid: &["murder", "killed", "gortash's lackey", "attack", "serve gortash"],
-        ..plain(
-            "have Redhammer ready the submersible",
-            "CTY_Main_A",
-            Goal::Talk(REDHAMMER),
-            Done::Either(&Done::Either(&Done::Flag(SUB_READY), &Done::Dead(REDHAMMER)), &Done::Either(&THRONE_GONE, &NO_PACT)),
-        )
+        ..plain("have Redhammer ready the submersible", "CTY_Main_A", Goal::Talk(REDHAMMER), Done::Either(&Done::Either(&Done::Flag(SUB_READY), &Done::Dead(REDHAMMER)), &THRONE_GONE))
     },
     Objective {
         optional: true,
         once: true,
-        prefer: &["dock", "continue", "press on", "go on"],
-        avoid: &["turn back", "return", "leave"],
-        ..plain("take the submersible to the Iron Throne", "CTY_Main_A", Goal::Use(SUBMERSIBLE), Done::Either(&Done::LeftLevel("CTY_Main_A"), &Done::Either(&THRONE_GONE, &NO_PACT)))
+        rested: true,
+        with: &[WYLL],
+        prefer: &["dock", "we should hurry", "continue", "press on", "go on"],
+        avoid: &["turn back", "turn the submersible", "return", "retreat", "leave", "your father, not mine"],
+        ..plain("take the submersible to the Iron Throne", "CTY_Main_A", Goal::Use(SUBMERSIBLE), Done::Either(&Done::LeftLevel("CTY_Main_A"), &THRONE_GONE))
+    },
+    // (From the first step off the dock the Throne stands eight rounds: who lets whom out, and when they are back aboard, is
+    // `combat::arts::throne`'s to say. Once everybody is, the wheel is turned there.)
+    Objective {
+        with: &[WYLL],
+        undo: &[DUKE_KILLED],
+        prefer: &["hostages", "gondian", "get out", "free", "go"],
+        avoid: &["attack", "leave you", "not my problem"],
+        ..plain("let the Iron Throne's captives out", "IRN_Main_A", Goal::Reach(THRONE_LEVER, 3.0), Done::LeftLevel("IRN_Main_A"))
     },
     Objective {
         held: true,
@@ -729,8 +768,34 @@ pub(super) const LINE: &[Objective] = &[
         avoid: &["turn back", "return", "leave"],
         ..plain("take the submersible back up", "IRN_Main_A", Goal::Use(SUB_WHEEL), Done::LeftLevel("IRN_Main_A"))
     },
-    Objective { optional: true, passage: true, ..plain("climb out of the submersible", "CTY_Main_A", Goal::Use(SUB_LADDER), Done::Either(&Done::Far(SUB_LADDER, 60.0), &NO_PACT)) },
-    plain("look into the Steel Watch's foundry", "CTY_Main_A", Goal::Explore, Done::Either(&Done::GivenUp("look into the Steel Watch's foundry"), &NO_PACT)),
+    Objective {
+        optional: true,
+        passage: true,
+        prefer: &["your son is a hero", "go to our camp", "help the foundry workers", "i saved these hostages"],
+        avoid: &["he's all yours", "attack"],
+        ..plain("climb out of the submersible", "CTY_Main_A", Goal::Use(SUB_LADDER), Done::Far(SUB_LADDER, 60.0))
+    },
+    plain("look into the Steel Watch's foundry", "CTY_Main_A", Goal::Explore, Done::GivenUp("look into the Steel Watch's foundry")),
+    // Act3_WYR_KillDirectorGortash.txt: no pact. Every answer he takes leads to the fight once the Throne or the Foundry is gone, and what
+    // he did to Karlach is settled where she stands by: his body, looted with her there, has her say it (GLO_Origin_Karlach_PostEA.txt).
+    Objective { with: &[KARLACH], ..plain("go back to Wyrm's Rock for Gortash", "CTY_Main_A", Goal::Use(TO_WYRMS_ROCK), Done::Either(&Done::LeftLevel("CTY_Main_A"), &GORTASH_DEAD)) },
+    Objective { with: &[KARLACH], ..plain("go up to Gortash's office", "BGO_Main_A", Goal::Use(OFFICE_DOOR), Done::Either(&Done::Opened(OFFICE_DOOR), &GORTASH_DEAD)) },
+    Objective {
+        with: &[KARLACH],
+        rested: true,
+        prefer: &["heard enough", "say goodbye", "heard all we need", "attack"],
+        avoid: &["too hasty", "get out of here", "stop this", "easy, karlach", "take the netherstones", "together", "split between us", "morphic pool", "stay with me", "agreed"],
+        focus: &["S_WYR_KillDirectorGortash_GortashsBodyguard", "S_WYR_PUZ_Gortash_Office_Capacitor_01"],
+        undo: &[KARLACH_AWAY],
+        ..plain("kill Gortash in his office", "BGO_Main_A", Goal::Attack(GORTASH), GORTASH_DEAD)
+    },
+    Objective {
+        with: &[KARLACH],
+        prefer: &["you've won", "until the very end", "do it together", "fix your engine", "return to avernus"],
+        avoid: &["life isn't fair", "bit uglier", "it is what it is"],
+        ..plain("take Gortash's stone, Karlach by him", "BGO_Main_A", Goal::Take(GORTASH_GLOVES), Done::Flag(GORTASH_STONE))
+    },
+    plain("return to the Lower City for the brain", "BGO_Main_A", Goal::Use(TO_LOWER_CITY), Done::LeftLevel("BGO_Main_A")),
     // Act3b_END_EmperorPreludeCave.txt: the boat from the dock takes the party to the pool, with no way back.
     grow!("grow strong enough for the brain", "CTY_Main_A", 12),
     Objective {

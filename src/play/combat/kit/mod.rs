@@ -44,6 +44,22 @@ pub(crate) fn templates() -> Vec<&'static str> {
     all
 }
 
+/// What the party buys for its hard fights when it has the gold, the most telling first: each thing's template and how many of it the
+/// party keeps. (Nothing the fights do not use is on it: a trader's shelf is full of that.)
+pub(crate) fn shopping() -> &'static [(&'static str, i64)] {
+    static LIST: std::sync::OnceLock<Vec<(&'static str, i64)>> = std::sync::OnceLock::new();
+    LIST.get_or_init(|| {
+        let mut list = vec![(SPEED, 4)];
+        list.extend(wards::shopping());
+        list.extend(scrolls::shopping());
+        list.extend(elixirs::shopping());
+        list.extend(GRENADES.iter().filter(|g| !g.undead).map(|g| (g.template, 3)));
+        list.extend(days::shopping());
+        list.extend(COATINGS[..6].iter().map(|(t, _)| (*t, 1)));
+        list
+    })
+}
+
 /// Takes the scroll read out of `who`'s pack.
 pub(super) fn spend(player: &Player, who: &str, template: &str) -> Result<(), BridgeError> {
     player.bridge.call("TemplateRemoveFrom", &[json!(template), json!(who), json!(1)])?;

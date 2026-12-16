@@ -257,6 +257,30 @@ pub(crate) fn for_sale(player: &mut Player, holder: &str) -> Result<(Vec<String>
     Ok((sellable.into_iter().map(|t| t.item).collect(), worth))
 }
 
+/// In camp, takes plain things nobody wears worth `worth` gold together out of the camp's chest into `host`'s pack, the dearest
+/// first: how many (none out of camp, or where the chest is not known).
+pub(crate) fn from_the_chest(player: &mut Player, host: &str, worth: i64) -> Result<usize, BridgeError> {
+    let Some(chest) = player.pack.chest.clone().filter(|_| player.state.in_camp(host)) else { return Ok(0) };
+    let weights = weights(player);
+    let lying: Vec<Thing> = things(player, &weights, &chest)?.into_iter().filter(Thing::sellable).collect();
+    let asks: Vec<Value> = lying.iter().map(|t| json!({ "query": "ItemGetGoldValue", "args": [t.item, null] })).collect();
+    let answers = player.bridge.batch(&asks)?;
+    let mut priced: Vec<(i64, Thing)> = answers.iter().map(|a| a.pointer("/args/1").and_then(Value::as_i64).unwrap_or(0)).zip(lying).filter(|(gold, _)| *gold > 0).collect();
+    priced.sort_by_key(|(gold, _)| -gold);
+    let (mut taken, mut sum) = (0, 0);
+    for (gold, thing) in priced {
+        if sum >= worth {
+            break;
+        }
+        player.bridge.call("ToInventory", &[json!(thing.item), json!(host), json!(thing.amount.max(1)), json!(0), json!(0)])?;
+        (taken, sum) = (taken + 1, sum + gold * thing.amount.max(1));
+    }
+    if taken > 0 {
+        log_info!(LOG, "{taken} things nobody wears are taken out of the camp's chest, worth {sum} gold");
+    }
+    Ok(taken)
+}
+
 /// A line for each thing the party carries, its holder's name first, for `bg3bot inventory`: what it is, how many, what it
 /// weighs and is worth, and what the bot makes of it (kept, spare to send to the camp, sold to a trader). Each holder's
 /// total comes last.
@@ -422,6 +446,20 @@ fn send(player: &mut Player, holder: &str, thing: &Thing) -> Result<(), BridgeEr
     Ok(())
 }
 
+/// Notes which chest is the camp's: the one `sent`, sent there, lies in. (By its kind: the game names it by nothing but its number,
+/// and looked for by its name it was never found.)
+pub(crate) fn learn_chest(player: &mut Player, sent: &str) -> Result<(), BridgeError> {
+    let named = |player: &Player, query: &str, of: &str| -> Result<Option<String>, BridgeError> {
+        Ok(player.bridge.query(query, &[json!(of), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_str).map(str::to_string)))
+    };
+    let Some(holder) = named(player, "GetDirectInventoryOwner", sent)?.filter(|h| !h.is_empty()) else { return Ok(()) };
+    if named(player, "GetTemplate", &holder)?.is_some_and(|kind| kind.contains("CampChest")) {
+        log_info!(LOG, "the camp's chest is {holder}");
+        player.pack.chest = Some(holder);
+    }
+    Ok(())
+}
+
 /// Keeps the packs light and the potions shared out; the step, or None when there is nothing to do. Out of fights
 /// and talks only (the caller sees to that), and once the party's gear is seen to (what is worth wearing is worn
 /// before the rest is sent off).
@@ -439,11 +477,7 @@ pub fn tidy(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     player.pack.looked = Some(Instant::now());
     if let Some(sent) = player.pack.sent.take().filter(|_| player.pack.chest.is_none()) {
         // (Where the thing last sent went is the camp's chest: what it holds feeds the camp as a pack does.)
-        let owner = player.bridge.query("GetDirectInventoryOwner", &[json!(sent), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_str).map(str::to_string));
-        if let Some(chest) = owner.filter(|o| o.contains("CampChest")) {
-            log_info!(LOG, "the camp's chest is {chest}");
-            player.pack.chest = Some(chest);
-        }
+        learn_chest(player, &sent)?;
     }
     let members = story::party(player)?;
     // (Those who fight with weapons are handed a potion of speed, a weapon coating and a grenade each: see `combat::kit`.)

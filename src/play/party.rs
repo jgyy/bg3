@@ -154,6 +154,8 @@ pub(crate) const FILL_EVERY: Duration = Duration::from_secs(15 * 60);
 pub(crate) const REST_CAMP_WAIT: Duration = Duration::from_secs(60);
 /// How long the party's list is taken to hold.
 const PARTY_AGE: Duration = Duration::from_millis(1500);
+/// How far about the host its summons are looked for, in metres.
+const SUMMONS_ABOUT: f64 = 40.0;
 /// How often the game is asked who else has joined the party.
 const ROSTER_AGE: Duration = Duration::from_secs(20);
 
@@ -185,6 +187,32 @@ fn muster(player: &mut Player, host: &str) -> Result<(), BridgeError> {
             log_info!(LOG, "{c} is in the party");
             player.story.roster.push(c);
         }
+    }
+    Ok(())
+}
+
+/// Leaves the turn-based mode the game forces on the party (as the shadow curse first touches it, or the dead girl's in Szarr
+/// Palace), as a player leaves it: in it every walk ends after a few metres. The party's summons leave it too: one of them left in
+/// it holds all the others there, with no step of movement ever given back (Shadowheart's deva held the party in the palace's
+/// cursed room until it was sent out of the mode itself).
+pub(crate) fn leave_turns(player: &mut Player, host: &str) -> Result<(), BridgeError> {
+    let mut held = Vec::new();
+    for member in party(player)? {
+        if player.bridge.is("IsInForceTurnBasedMode", &member)? {
+            held.push(member);
+        }
+    }
+    if held.is_empty() {
+        return Ok(());
+    }
+    for c in player.bridge.characters_around(host, SUMMONS_ABOUT)? {
+        if !held.iter().any(|h| same(h, &c)) && player.bridge.is("IsInForceTurnBasedMode", &c)? && player.bridge.in_party(&c)? {
+            held.push(c);
+        }
+    }
+    for who in held {
+        log_info!(LOG, "{who} leaves the forced turn-based mode");
+        player.bridge.call("ForceTurnBasedMode", &[json!(who), json!(0)])?;
     }
     Ok(())
 }

@@ -79,6 +79,16 @@ const LEVERED: [(&str, &str, [&str; 2]); 2] = [
 /// What a levered gate has in its name that slides open by its lever, never locked.
 const SLIDING: &str = "SlidingWall";
 
+/// What a door that leads to the party's camp has in its name: used, it brings the whole party there at once, from wherever they
+/// stand. No walk goes through one: the Elfsong's lay on a way of seven kilometres, and the party was brought to its camp and back
+/// three times in a minute (2026-12-16).
+const TO_CAMP: [&str; 2] = ["DoorToCamp", "Door_ToCamp"];
+
+/// Whether `door` leads to the party's camp, and to nowhere a walk goes.
+pub(super) fn to_camp(door: &str) -> bool {
+    TO_CAMP.iter().any(|word| door.contains(word))
+}
+
 /// How the level's doors were last found to stand.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Survey {
@@ -135,7 +145,7 @@ pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
             // (Not judged yet: taken to stand shut until it is.)
             Ok(!judged.unwrap_or(false))
         };
-        if closed && !door.starts_with(MOVING_WALL) && (secret || (flag(2) && locked_to_us()?)) {
+        if to_camp(door) || closed && !door.starts_with(MOVING_WALL) && (secret || (flag(2) && locked_to_us()?)) {
             player.travel.chart.shut.insert(door.clone(), (at, Instant::now()));
             barred.insert(door.clone());
         }
@@ -174,7 +184,8 @@ fn openable(player: &mut Player, door: &str, judge: bool) -> Result<Option<bool>
     let Some(host) = player.story.host().map(str::to_string) else { return Ok(Some(true)) };
     // (The key's holder is asked about only as the door is judged: asked of every shut door at each survey, one request
     // each, a load stood the party half a minute.)
-    let open = key_held(player, door)? || ((lock::equipped(player, &host)? || plain(door)) && lock::forbidden_hidden(player, door, door)?.is_none() && !lock::watched_over(player, door, ONLOOKERS)?);
+    let open = key_held(player, door)?
+        || ((lock::equipped(player, &host)? || lock::breakable(player, door)?) && lock::forbidden_hidden(player, door, door)?.is_none() && !lock::watched_over(player, door, ONLOOKERS)?);
     player.travel.chart.survey.openable.insert(door.to_string(), (Instant::now(), open));
     Ok(Some(open))
 }
@@ -234,6 +245,11 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
     // stands is a walk stalled, its way found again and the door tried again, three times and it was a door that stays
     // shut.)
     player.travel.walk = None;
+    if to_camp(door) {
+        log_info!(LOG, "{name}: {door} leads to the camp, not on: going another way");
+        player.travel.chart.shut.insert(door.to_string(), (at, Instant::now()));
+        return Ok(false);
+    }
     // (Used by hand, as it was three times over, a kept gate does nothing: the party then took the long way round.)
     if KEPT_GATES.iter().any(|gate| same(gate, door)) {
         return Ok(wait_for_keeper(player, door, at, name));
@@ -273,7 +289,12 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
         player.travel.chart.tries.insert(door.to_string(), (tries, Instant::now()));
         return Ok(true);
     }
-    // (A locked door is picked first, where nobody could see it done: a try is waited for like a door's swing.)
+    // (A locked door that blows break is broken down by the whole party, where nobody could see it done.)
+    if !door.contains(SECRET_DOOR) && player.bridge.is("IsLocked", door)? && lock::batter(player, who, door, name)? {
+        player.travel.chart.tries.insert(door.to_string(), (tries, Instant::now()));
+        return Ok(true);
+    }
+    // (Any other is picked: a try is waited for like a door's swing.)
     let mut picked = false;
     if !door.contains(SECRET_DOOR) && player.bridge.is("IsLocked", door)? {
         match lock::pick(player, who, door)? {
@@ -294,21 +315,6 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
     // (the party went round the burning inn and back between tries, half a minute each).)
     if tries > 1 && tries <= DOOR_TRIES + DOOR_BLOWS && !player.bridge.is("IsLocked", door)? && damaged(player, door)? {
         log_info!(LOG, "{name}: the door {door} is jammed: {who} strikes it");
-        player.bridge.attack(who, door)?;
-        return Ok(true);
-    }
-    // (A plain door that stays locked is broken down, where nobody could see it done: none of the story's, which may
-    // be wanted whole. One that two blows left whole is not to be broken.)
-    // (Nor one whose lock has just given way: the game says "locked" a moment longer, and a door picked was broken all the same.)
-    if tries <= DOOR_BLOWS
-        && !picked
-        && plain(door)
-        && player.bridge.is("IsLocked", door)?
-        && hit_points(player, door)?.1 > 0
-        && (tries <= 2 || damaged(player, door)?)
-        && lock::forbidden(player, door, who)?.is_none()
-    {
-        log_info!(LOG, "{name}: the door {door} stays locked: {who} breaks it down");
         player.bridge.attack(who, door)?;
         return Ok(true);
     }
@@ -367,11 +373,6 @@ fn wait_for_keeper(player: &mut Player, door: &str, at: Pos, name: &str) -> bool
     player.travel.chart.shut.insert(door.to_string(), (at, Instant::now()));
     player.travel.chart.way = None;
     false
-}
-
-/// Whether `door` is none of the story's own, by its name: the story calls its own `S_...`.
-fn plain(door: &str) -> bool {
-    !door.starts_with("S_")
 }
 
 /// A door's hit points, and how many it was made with (none for what no blow touches).
@@ -607,6 +608,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_door_to_the_camp_is_on_no_way() {
+        assert!(to_camp("S_LOW_Elfsong_DoorToCamp_d6c943ae-ac6a-4f3b-9805-1f11a6d32b18"));
+        assert!(to_camp("S_GOB_Door_ToCamp_7cfeb44e-e17e-44ea-b42e-b2a4a4fca58c"));
+        assert!(!to_camp("S_LOW_Elfsong_DoorToCellar_0"));
+    }
+
+    #[test]
     fn a_walker_at_a_stretch_is_not_barred_by_it() {
         let stretch = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]];
         assert!(flat_from([5.0, 0.0, 1.0], &stretch) < AT_WALL, "a walker beside the stretch");
@@ -648,12 +656,6 @@ mod tests {
     fn a_lever_called_a_door_is_told_by_what_it_is_made_from() {
         assert!(is_made_a_lever("PUZ_GEN_Lever_Wall_Stone_A_02a42dd9-84b8-49f5-ae01-66a6716715fe"));
         assert!(!is_made_a_lever("DOOR_Double_Small_Dungeon_Abbey_A_5d6f9c0e-84b8-49f5-ae01-66a6716715fe"));
-    }
-
-    #[test]
-    fn only_a_door_that_is_none_of_the_story_s_is_broken_down() {
-        assert!(plain("REF_DOOR_A_Wood_001_0c1f1b9e-1234-4abc-9def-0123456789ab"));
-        assert!(!plain("S_DEN_StorageDoor_0c1f1b9e-1234-4abc-9def-0123456789ab"));
     }
 
     #[test]

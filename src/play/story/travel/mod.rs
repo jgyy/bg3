@@ -33,9 +33,9 @@ mod felt;
 mod flood;
 mod group;
 pub(in crate::play::story) use group::look_again;
-pub(in crate::play::story) use group::{gather, muster};
+pub(in crate::play::story) use group::{gather, goes_alone, muster};
 pub(crate) use group::{holds_for_others, make_room, to_follow, Across};
-pub use group::{keep_chained, part};
+pub use group::{keep_chained, part, walk_up_stalled};
 use group::{left_behind, linked};
 pub(crate) mod ladder;
 mod leaps;
@@ -243,6 +243,8 @@ pub struct Travel {
     closing: leaps::Closings,
     /// when the host last landed a jump (it takes a moment to get going again)
     pub(crate) landed: Option<Instant>,
+    /// whether the host goes on without the others now: the last steps of an errand only one may go on (see [`goes_alone`])
+    pub(crate) solo: bool,
     /// the gap the host jumped last, while others of the party have yet to come over it
     pub(crate) across: Option<Across>,
     /// what the party musters for, since when, and when those behind were last called
@@ -926,15 +928,6 @@ pub fn walk_up(player: &mut Player, who: &str, target: &str, near: f64, far: f64
     }
     // (No way on at all, and near enough to reach out: from here, then.)
     Ok(!walks && d <= far && !behind_a_door(player, who, target)?)
-}
-
-/// How many looks in a row the one walking up to something may be no nearer it before no way is taken to lead there.
-const NO_WAY_LOOKS: u32 = 6;
-
-/// Whether the walk up of `who` to `target` has got no nearer for `NO_WAY_LOOKS` looks in a row: no way leads there.
-pub fn walk_up_stalled(player: &Player, who: &str, target: &str) -> bool {
-    let key = format!("{who}>{target}");
-    matches!(&player.travel.nearing, Some((k, _, looks)) if *k == key && *looks >= NO_WAY_LOOKS)
 }
 
 /// Whether a closed door stands between `who` and `target` (other than the target itself): the engine, told to use

@@ -126,12 +126,44 @@ fn dead_and_living(player: &Player, host: &str) -> Result<(Vec<String>, Vec<Stri
     Ok((dead, living))
 }
 
-/// How many scrolls of revivify the party's living members carry between them (one each is all that is asked: a
-/// second in the same pack is found once the first is read).
-pub(crate) fn revivify_scrolls(player: &Player, host: &str) -> Result<usize, BridgeError> {
-    let (_, living) = dead_and_living(player, host)?;
-    let asked: Vec<(&str, &str)> = living.iter().map(|m| (REVIVIFY_SCROLL, m.as_str())).collect();
-    Ok(player.bridge.items_in_inventories(&asked)?.iter().flatten().count())
+/// How many scrolls of revivify the packs of `members` hold, the fallen's too (one of the living takes them from the body).
+fn revivify_scrolls(player: &Player, members: &[String]) -> Result<i64, BridgeError> {
+    let asks: Vec<serde_json::Value> = members.iter().map(|m| json!({ "query": "TemplateIsInInventory", "args": [REVIVIFY_SCROLL, m, null] })).collect();
+    Ok(player.bridge.batch(&asks)?.iter().map(|a| a.pointer("/args/2").and_then(serde_json::Value::as_i64).unwrap_or(0).max(0)).sum())
+}
+
+/// What Withers asks to raise one of the dead, in gold.
+const WITHERS_ASKS: i64 = 200;
+
+/// Whether the dead of a party cannot be raised: `dead` of them, the host among them or not (`host`), with so many `scrolls` of
+/// revivify in all the packs and so much `gold`. The scrolls raise the host first, and whoever is left Withers raises, whom the
+/// host asks.
+fn beyond_raising(dead: i64, host: bool, living: usize, scrolls: i64, gold: i64) -> bool {
+    dead > 0 && (living == 0 || (host && scrolls == 0) || gold < WITHERS_ASKS * (dead - scrolls).max(0))
+}
+
+/// Whether party members lie dead (the host among them) who cannot be raised, so that a save is to be loaded. (Two dead and more
+/// were once taken for a fight all but lost, whatever could raise them: Lae'zel had struck the Farslayer of Bhaal down alone,
+/// the other three lying with their scrolls about her and nine thousand gold in the purse, when the bot loaded the save before
+/// the fight, 2026-12-16.)
+pub(crate) fn unraisable(player: &Player, host: &str) -> Result<bool, BridgeError> {
+    let (dead, living) = dead_and_living(player, host)?;
+    if dead.is_empty() {
+        return Ok(false);
+    }
+    let host_dead = dead.iter().any(|d| crate::bridge::osi::same(d, host));
+    if host_dead && player.travel.solo {
+        // (Fallen where only one may walk: nobody comes to raise it.)
+        return Ok(true);
+    }
+    let packs: Vec<String> = dead.iter().chain(&living).cloned().collect();
+    let scrolls = revivify_scrolls(player, &packs)?;
+    let gold = crate::play::story::loot::gold(player, living.first().map_or(host, String::as_str))?;
+    let lost = beyond_raising(dead.len() as i64, host_dead, living.len(), scrolls, gold);
+    if lost {
+        log_info!(LOG, "{} of the party dead, {} living, {scrolls} scrolls of revivify among them, {gold} gold: not to be raised", dead.len(), living.len());
+    }
+    Ok(lost)
 }
 
 /// Raises a dead party member with a scroll of revivify, as a player does: a living member who carries one walks up
@@ -190,4 +222,19 @@ pub(super) fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, Br
     player.bridge.use_spell(&reader, REVIVIFY, fallen)?;
     player.story.upkeep.reviving = Some(Reviving { reader, dead: fallen.clone(), since: Instant::now() });
     Ok(Some(Step::Acted("read a scroll of revivify".into())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_dead_are_raised_by_scrolls_and_by_gold() {
+        assert!(!beyond_raising(0, false, 4, 0, 0), "nobody is dead");
+        assert!(!beyond_raising(3, true, 1, 3, 0), "a scroll for each of the three");
+        assert!(!beyond_raising(3, true, 1, 1, 400), "a scroll for the host, gold for the others");
+        assert!(beyond_raising(3, true, 1, 1, 300), "too little gold for two");
+        assert!(beyond_raising(1, true, 3, 0, 9000), "the host asks Withers: nobody asks for the host");
+        assert!(beyond_raising(4, true, 0, 4, 9000), "nobody is left to read a scroll");
+    }
 }

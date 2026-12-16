@@ -7,6 +7,7 @@
 //! saves goes on from the latest one.
 
 use crate::bridge::ui::{Node, Screen};
+use crate::campaigns::Difficulty;
 
 pub(crate) mod creation;
 pub(crate) mod tadpoles;
@@ -68,6 +69,8 @@ pub struct Context {
     pub confirm: bool,
     /// whether a new playthrough is wanted (to the main menu, then New Game)
     pub new_game: bool,
+    /// how hard that one is to be
+    pub difficulty: Difficulty,
     /// whether a save is to be loaded (by the pause menu's Load)
     pub reload: bool,
     /// why the last act on a screen was done, when it was done a moment ago
@@ -196,7 +199,7 @@ fn worth_taking(text: &str) -> bool {
 }
 
 /// The kind (a quicksave or not) and number of a save as the Load list names it ("Quicksave 242 - Wilderness").
-fn save_number(text: &str) -> Option<(bool, u64)> {
+pub(crate) fn save_number(text: &str) -> Option<(bool, u64)> {
     let (quick, rest) = text.strip_prefix("Quicksave ").map(|rest| (true, rest)).or_else(|| text.strip_prefix("Autosave ").map(|rest| (false, rest)))?;
     rest.split_whitespace().next()?.parse().ok().map(|number| (quick, number))
 }
@@ -314,7 +317,7 @@ pub fn decide(screen: &Screen, context: &Context) -> Option<Act> {
         return main_menu(screen);
     }
     if screen.has_widget("DMSettings") {
-        return difficulty(screen);
+        return difficulty(screen, context.difficulty);
     }
     if screen.has_widget("CharacterCreation") {
         return character_creation(screen);
@@ -382,11 +385,13 @@ fn main_menu(screen: &Screen) -> Option<Act> {
         .or(Some(Act::Wait { why: "the main menu is not ready" }))
 }
 
-/// The difficulty: Explorer, then start.
-fn difficulty(screen: &Screen) -> Option<Act> {
+/// The difficulty: the one `wanted`, then start. (The list has them in the order of [`Difficulty::ALL`], one of the player's own
+/// making last.)
+fn difficulty(screen: &Screen, wanted: Difficulty) -> Option<Act> {
     let list = screen.named("PresetList")?;
-    if list.selected != Some(0) {
-        return Some(Act::Select { id: list.id, index: 0, why: "choosing Explorer difficulty" });
+    let index = Difficulty::ALL.iter().position(|d| *d == wanted).map_or(0, |i| i as i64);
+    if list.selected != Some(index) {
+        return Some(Act::Select { id: list.id, index, why: "choosing the difficulty" });
     }
     click(screen.button("ConfirmBtn"), "starting the game")
 }
@@ -450,14 +455,14 @@ impl Presses {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::base::lenient;
     use crate::bridge::ui::View;
     use serde_json::{json, Value};
 
     /// A screen holding one widget with these children.
-    fn screen(widget: &str, children: Value) -> Screen {
+    pub(crate) fn screen(widget: &str, children: Value) -> Screen {
         let view: View = lenient::model(&json!({"view": 1, "tree": {"id": 1, "type": "ls.UICanvas", "children": [
             {"id": 2, "type": "ls.UIWidget", "name": widget, "children": children}]}}));
         Screen::new(vec![view])
@@ -536,7 +541,9 @@ mod tests {
     #[test]
     fn explorer_is_chosen_then_the_game_starts() {
         let balanced = screen("DMSettings", json!([{"id": 5, "type": "ListBox", "name": "PresetList", "selected": 1, "count": 5}, button(6, "ConfirmBtn", "Start Game", true)]));
-        assert_eq!(decide(&balanced, &Context::default()), Some(Act::Select { id: 5, index: 0, why: "choosing Explorer difficulty" }));
+        assert_eq!(decide(&balanced, &Context::default()), Some(Act::Select { id: 5, index: 0, why: "choosing the difficulty" }));
+        let tactician = Context { difficulty: Difficulty::Tactician, ..Context::default() };
+        assert_eq!(decide(&balanced, &tactician), Some(Act::Select { id: 5, index: 2, why: "choosing the difficulty" }));
         let explorer = screen("DMSettings", json!([{"id": 5, "type": "ListBox", "name": "PresetList", "selected": 0, "count": 5}, button(6, "ConfirmBtn", "Start Game", true)]));
         assert_eq!(decide(&explorer, &Context::default()), Some(Act::Click { id: 6, why: "starting the game" }));
     }

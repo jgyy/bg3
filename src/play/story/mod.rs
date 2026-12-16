@@ -20,8 +20,10 @@ pub mod levels;
 pub mod loot;
 mod orders;
 pub mod path;
+mod roster;
 pub mod shrines;
 mod sides;
+mod strikes;
 pub mod travel;
 pub mod upkeep;
 pub mod walkthrough;
@@ -290,6 +292,8 @@ pub struct Story {
     pub(crate) click_scale: usize,
     /// when the way to camp was last asked for to fetch something out of its chest
     camp_visit: Option<Instant>,
+    /// what the changes to who walks with the host remember
+    roster_of: roster::Roster,
     /// the objectives the party went to camp for, a talk with one waiting there, once each time
     camp_talks: Vec<&'static str>,
     /// the check whose bonus was gone for, and how many steps went into it
@@ -329,6 +333,7 @@ impl Story {
         }
         self.last_order = None;
         self.errand = None;
+        self.roster_of = roster::Roster::default();
         self.upkeep.loaded();
         self.levels.loaded();
         self.talkers.loaded();
@@ -453,7 +458,17 @@ pub fn host(player: &mut Player) -> Result<Option<String>, BridgeError> {
 /// The target of a goal (a hunt's changes as it goes).
 fn target(goal: &Goal) -> Option<&'static str> {
     match *goal {
-        Goal::Use(t) | Goal::UseOnce(t) | Goal::Talk(t) | Goal::Reach(t, _) | Goal::Attack(t) | Goal::Take(t) | Goal::TryEach(t) | Goal::Ride(t, _) | Goal::Socket(t, ..) | Goal::Camp(t) => Some(t),
+        Goal::Use(t)
+        | Goal::UseOnce(t)
+        | Goal::Talk(t)
+        | Goal::Reach(t, _)
+        | Goal::Attack(t)
+        | Goal::Take(t)
+        | Goal::Specimens(t)
+        | Goal::TryEach(t)
+        | Goal::Ride(t, _)
+        | Goal::Socket(t, ..)
+        | Goal::Camp(t) => Some(t),
         Goal::UseEach(items) => items.first().copied(),
         Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights => None,
     }
@@ -587,7 +602,12 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     if let Some(step) = orders::gather_at_camp(player, screen, &host, o)?.map_or_else(|| orders::camp_here(player, screen, &host, o), |s| Ok(Some(s)))? {
         return Ok(step);
     }
-    if player.state.in_camp(&host) && !matches!(o.done, Done::InParty(_)) {
+    if let Some(step) = roster::step(player, screen, &host, o)? {
+        return Ok(step);
+    }
+    if !player.state.in_camp(&host) {
+        player.story.gear.left_camp();
+    } else if !matches!(o.done, Done::InParty(_)) {
         // In camp nothing of the walkthrough is pursued but a companion asked along again: the camp is another
         // place (what an objective tells by where the host stands does not hold there), and it is only seen to: its
         // night, the rest, the way out.
@@ -595,6 +615,11 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
             // (But in the intermezzo's camp the fight that wakes the party is fought for the objective.)
             log_info!(LOG, "objective: {}", o.name);
             player.story.current = Some((o.name, Instant::now()));
+        }
+        if !player.state.resting && !upkeep::night_under_way(player) && !player.state.in_combat() {
+            if let Some(step) = gear::in_camp(player, &host)? {
+                return Ok(step);
+            }
         }
         return Ok(upkeep::step(player, screen, &host)?.unwrap_or_else(|| Step::Waited("in camp".into())));
     }
@@ -649,7 +674,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         }
     }
     let goer = if o.unseen.is_empty() { host.clone() } else { stalker(player, &host)? };
-    if !o.unseen.is_empty() || o.apart {
+    travel::goes_alone(player, &host, o, target(&o.goal))?;
+    if !o.unseen.is_empty() || (o.apart && player.travel.solo) {
         travel::part(player, &host)?;
     } else if !player.state.in_combat() && !player.state.in_camp(&host) {
         travel::keep_chained(player, &host)?;
@@ -745,7 +771,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     }
     // (A long walk is begun from the waypoint nearest its end, a hunt's to its prey too, one kept to no part of the
     // level, and a side matter no walk comes near is left.)
-    if !o.alone && !o.stays && o.unseen.is_empty() && o.level != interlude::INTERLUDE && !player.state.in_combat() {
+    if !player.travel.solo && !o.stays && o.unseen.is_empty() && o.level != interlude::INTERLUDE && !player.state.in_combat() {
         if let Some(bound) = orders::bound_anew(player, &host, o)? {
             match waypoint::reach(player, &host, &bound, o.optional)? {
                 waypoint::Reach::Walk => {}
@@ -785,10 +811,11 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         if travel::stuck(player) && o.unseen.is_empty() {
             log_warning!(LOG, "{}: no nearer the target for {} s", o.name, travel::STUCK.as_secs());
             player.travel.forget_ways();
-            if (o.alone || travel::together(player, &host)) && waypoint::start_towards(player, &host, goal_target)? {
+            if (player.travel.solo || travel::together(player, &host)) && waypoint::start_towards(player, &host, goal_target)? {
                 return Ok(Step::Acted("fast travel".into()));
             }
-        } else if o.level != interlude::INTERLUDE && travel::stranded(player, o.name) && (o.alone || travel::together(player, &host)) && waypoint::start_towards(player, &host, goal_target)? {
+        } else if o.level != interlude::INTERLUDE && travel::stranded(player, o.name) && (player.travel.solo || travel::together(player, &host)) && waypoint::start_towards(player, &host, goal_target)?
+        {
             player.travel.forget_ways();
             log_info!(LOG, "{}: no way on from here: by the map to another waypoint", o.name);
             return Ok(Step::Acted("fast travel".into()));
@@ -815,7 +842,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
             if let (Some(from), Some(to)) = (player.bridge.position(&host)?, player.bridge.position(goal_target)?) {
                 // (By the map only together: who is not with the host is left behind by the journey.)
                 if chart::short_of(player, &host, from, to)?.is_some_and(|short| short > CUT_OFF)
-                    && (o.alone || travel::together(player, &host))
+                    && (player.travel.solo || travel::together(player, &host))
                     && waypoint::start_towards(player, &host, goal_target)?
                 {
                     log_info!(LOG, "{}: no walk leads from here to {goal_target}: by the map to another waypoint", o.name);
@@ -872,15 +899,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         return Ok(step);
     }
     let after_upkeep = began.elapsed();
-    if !player.state.in_combat() && !player.state.in_dialog() && !o.alone {
-        // The turn-based mode the game forces on the party as the shadow curse first touches it is left, as a
-        // player leaves it (in it every walk ends after a few metres).
-        for member in party(player)? {
-            if player.bridge.is("IsInForceTurnBasedMode", &member)? {
-                log_info!(LOG, "{member} leaves the forced turn-based mode");
-                player.bridge.call("ForceTurnBasedMode", &[serde_json::json!(member), serde_json::json!(0)])?;
-            }
-        }
+    if !player.state.in_combat() && !player.state.in_dialog() && !player.travel.solo {
+        crate::play::party::leave_turns(player, &host)?;
         if let Some(step) = sides::step(player, &host, o, began)? {
             return Ok(step);
         }

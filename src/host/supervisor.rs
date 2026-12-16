@@ -16,6 +16,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::audio::Muter;
@@ -25,6 +26,7 @@ use super::power::{self, Gate};
 use super::settings;
 use crate::base::{sleep, stopped, Interrupted};
 use crate::bridge::{Bridge, BridgeError};
+use crate::campaigns::Difficulty;
 use crate::logging::Logger;
 use crate::play::menus::creation::Character;
 use crate::play::{Player, Step};
@@ -178,11 +180,22 @@ fn new_game_file(state_dir: &std::path::Path) -> PathBuf {
     state_dir.join("new_game")
 }
 
+/// What was asked for the next playthrough.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct Wish {
+    /// its main character
+    #[serde(flatten)]
+    pub(crate) character: Character,
+    /// how hard it is to be
+    #[serde(default)]
+    pub(crate) difficulty: Difficulty,
+}
+
 /// Asks the bot that runs next in `state_dir` for a new playthrough.
-pub(crate) fn ask_new_game(state_dir: &std::path::Path, character: &Character) -> std::io::Result<()> {
+pub(crate) fn ask_new_game(state_dir: &std::path::Path, wish: &Wish) -> std::io::Result<()> {
     std::fs::create_dir_all(state_dir)?;
-    // (Kept until another new game is asked for: it is read on the creation screen alone.)
-    std::fs::write(character_file(state_dir), serde_json::to_string(character).map_err(std::io::Error::other)?)?;
+    // (Kept until another new game is asked for: it is read on the creation screens alone.)
+    std::fs::write(character_file(state_dir), serde_json::to_string(wish).map_err(std::io::Error::other)?)?;
     std::fs::write(new_game_file(state_dir), "a new playthrough was asked for: the bot removes this file once it has started\n")
 }
 
@@ -191,8 +204,8 @@ fn character_file(state_dir: &std::path::Path) -> PathBuf {
     state_dir.join("character.json")
 }
 
-/// The character asked for in `state_dir` (the default where none was).
-fn asked_character(state_dir: &std::path::Path) -> Character {
+/// The playthrough asked for in `state_dir` (the default where none was).
+fn wished(state_dir: &std::path::Path) -> Wish {
     std::fs::read_to_string(character_file(state_dir)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
@@ -299,7 +312,7 @@ impl Supervisor {
         let bridge = Bridge::new(opts.launcher.port);
         let mut player = Player::new(bridge, Some(opts.launcher.state_dir.clone()));
         player.new_game = opts.new_game;
-        player.character = asked_character(&opts.launcher.state_dir);
+        player.character = wished(&opts.launcher.state_dir).character;
         player.speed = opts.launcher.speed;
         // The game's own files give the maps the walking goes by.
         player.travel.chart.maps.game_dir = Some(opts.launcher.game_dir.clone());
@@ -319,6 +332,14 @@ impl Supervisor {
             cadence: Cadence::default(),
             idle: Default::default(),
         }
+    }
+
+    /// Leaves one campaign for each main character at each difficulty in the game's list, and has the bot go on with the one asked for,
+    /// else with the one played last (see `crate::campaigns`).
+    pub fn settle_campaigns(mut self) -> Self {
+        let dir = self.opts.launcher.state_dir.clone();
+        self.player.play_campaign(crate::campaigns::settle(&dir, self.opts.new_game, wished(&dir).difficulty));
+        self
     }
 
     /// Keeps the game at its speed (all its clocks: the wall clock paces it): the speed asked for while it is played,

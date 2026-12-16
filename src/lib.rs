@@ -18,6 +18,7 @@ pub(crate) mod base;
 pub(crate) mod logging;
 
 pub(crate) mod bridge;
+pub(crate) mod campaigns;
 pub mod cli;
 pub(crate) mod host;
 pub(crate) mod map;

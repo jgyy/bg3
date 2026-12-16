@@ -62,8 +62,9 @@ pub struct GameState {
     pub dead: BTreeSet<String>,
     /// the credits rolled: the playthrough is complete
     pub credits: bool,
-    /// a tadpole specimen came into a pack since the Illithid Powers screen was last gone through
-    pub tadpole_found: bool,
+    /// who or what a tadpole specimen last came into the hold of (one of the party, or a body the story put it on), until the
+    /// Illithid Powers screen is thought of
+    pub tadpole_found: Option<String>,
     /// a movie (cutscene) started and has not finished
     pub movie: bool,
     /// characters in camp (GUIDs): sent there by a rest, back with the camp's way out
@@ -320,7 +321,7 @@ impl GameState {
                 self.rolls.insert(e.s(0).to_string(), (e.seq, e.s(2).to_string(), e.i(3) == 1));
             }
             // (A tadpole specimen come into a pack: it is one to spend from then on, see `menus::tadpoles`.)
-            "TemplateAddedTo" if e.s(0).contains("TadpolePowerJar") => self.tadpole_found = true,
+            "TemplateAddedTo" if e.s(0).contains("TadpolePowerJar") => self.tadpole_found = Some(e.s(2).to_string()),
             // (A deed of somebody's background: a point of inspiration for the whole party, four at most, spent on failed rolls by
             // `dialog`.)
             "BackgroundGoalRewarded" if fresh(e.ms) => log_info!(LOG, "{} earned the party a point of inspiration", e.s(0)),

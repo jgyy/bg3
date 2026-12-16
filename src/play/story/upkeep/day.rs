@@ -1,0 +1,163 @@
+//! The spells that last until the next long rest, cast out of a fight by whoever knows them once the party is rested, as a player
+//! casts them in the morning: an ally called from the planes (a deva who fights beside the party all day, for the one slot of the
+//! sixth level), an aid for all who stand near its caster, a ward against death on the first to fall (the wizard).
+//!
+//! (No mage armour: it is for those who wear no armour, and the party's wizard wears what it found. No heroes' feast: it takes the
+//! slot of the deva. Until 2026-12-16 the aid was cast from the lowest slot and nothing else at all: the party went into the
+//! Farslayer's ambush with twelve of its cleric's sixteen slots, came out of it dead, and had used three.)
+
+use std::time::{Duration, Instant};
+
+use serde_json::json;
+
+use super::super::walkthrough::GALE;
+use super::LOG;
+use crate::bridge::osi::{flat_distance, guid, Pos};
+use crate::bridge::BridgeError;
+use crate::log_info;
+use crate::play::combat::budget::{dearest, payable, Cost};
+use crate::play::{Player, Step};
+
+/// Whom, or where, a day's spell is cast at.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Aim {
+    /// its caster (it takes in all who stand near)
+    Oneself,
+    /// one of the party, by touch (its caster itself where that one is not of the party)
+    One(&'static str),
+    /// a spot beside its caster (what is called appears there)
+    Spot,
+}
+
+/// A spell that lasts the day.
+struct DaySpell {
+    /// the spell
+    spell: &'static str,
+    /// the statuses it leaves on whom it is cast at, one for each level of slot (none: what it calls is written down instead)
+    statuses: &'static [&'static str],
+    /// the highest slot it is cast from
+    slot: i64,
+    /// whom or where it is cast at
+    aim: Aim,
+}
+
+/// The day's spells, in the order they are cast in: the ally first, for the aid to take it in.
+const DAY_SPELLS: [DaySpell; 3] = [
+    DaySpell { spell: "Target_PlanarAlly_Deva", statuses: &[], slot: 6, aim: Aim::Spot },
+    DaySpell { spell: "Shout_Aid", statuses: &["AID_5", "AID_4", "AID_3", "AID"], slot: 4, aim: Aim::Oneself },
+    DaySpell { spell: "Target_DeathWard", statuses: &["DEATH_WARD"], slot: 4, aim: Aim::One(GALE) },
+];
+/// How often the party is looked at for the day's spells.
+const EVERY: Duration = Duration::from_secs(30);
+/// How long a day's spell is given to take hold before it is looked whether it did.
+const TAKES: Duration = Duration::from_secs(4);
+/// How far from its caller what is called appears, in metres, and how many spots about the caller are tried.
+const CALLED: (f64, u32) = (3.0, 8);
+/// Where no helper is called: a camp, a prison's cell and the like are no place for a deva.
+const NOT_THERE: [&str; 2] = ["Camp", "CAMP"];
+
+/// A day's spell just cast, until it is seen to have taken hold.
+#[derive(Debug, Clone)]
+pub(super) struct DayCast {
+    /// who cast it
+    caster: String,
+    /// the spell
+    spell: &'static str,
+    /// the statuses one of which it leaves, and on whom
+    left: (&'static [&'static str], String),
+    /// what was written down for it
+    paid: Cost,
+}
+
+/// Whether `who` bears one of `statuses`.
+fn bears(player: &Player, who: &str, statuses: &[&str]) -> Result<bool, BridgeError> {
+    for status in statuses {
+        if player.bridge.has_status(who, status)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// What a helper called for the day is written down under, until the next long rest.
+fn called(spell: &str) -> String {
+    format!("day:{spell}")
+}
+
+/// A spot beside `who`, standing at `here`, for what it calls to appear at.
+fn spot(player: &Player, who: &str, here: Pos) -> Result<Option<Pos>, BridgeError> {
+    for way in 0..CALLED.1 {
+        let angle = f64::from(way) * std::f64::consts::TAU / f64::from(CALLED.1);
+        let toward = [here[0] + CALLED.0 * angle.cos(), here[1], here[2] + CALLED.0 * angle.sin()];
+        if let Some(at) = player.bridge.valid_position(toward, 1.0, who)?.filter(|p| (p[1] - here[1]).abs() < 1.5 && flat_distance(*p, here) > 1.0) {
+            return Ok(Some(at));
+        }
+    }
+    Ok(None)
+}
+
+/// Casts the next of the day's spells that a party member knows, that is lacking, and that there is a slot for (written down as in
+/// a fight); the step, or None when there is none to cast now. A spell that did not take hold (its caster was walking, or the game
+/// refused it) costs nothing after all, and is left for this run.
+pub(super) fn day_spells(player: &mut Player) -> Result<Option<Step>, BridgeError> {
+    if player.story.upkeep.day_spells.is_some_and(|t| t.elapsed() < EVERY) {
+        return Ok(None);
+    }
+    player.story.upkeep.day_spells = Some(Instant::now());
+    if let Some(cast) = player.story.upkeep.day_cast.take() {
+        if !cast.left.0.is_empty() && !bears(player, &cast.left.1, cast.left.0)? {
+            log_info!(LOG, "{}'s {} did not take hold: its cost is given back, and it is left be", cast.caster, cast.spell);
+            player.combat.ledger.refund(&cast.caster, &cast.paid, cast.spell);
+            player.story.upkeep.day_refused.insert((cast.caster, cast.spell));
+        }
+    }
+    player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
+    let members = super::super::party(player)?;
+    let in_camp = player.state.level.as_ref().is_some_and(|l| NOT_THERE.iter().any(|w| l.contains(w)));
+    for day in &DAY_SPELLS {
+        let cost = player.combat.costs.of(day.spell);
+        for member in &members {
+            let refused = player.story.upkeep.day_refused.contains(&(member.clone(), day.spell));
+            if refused || (day.aim == Aim::Spot && in_camp) || player.combat.ledger.spent(member, &called(day.spell)) > 0 || !player.bridge.has_spell(member, day.spell)? {
+                continue;
+            }
+            let target = match day.aim {
+                Aim::One(one) => members.iter().find(|m| guid(m) == guid(one)).unwrap_or(member).clone(),
+                _ => member.clone(),
+            };
+            if bears(player, &target, day.statuses)? {
+                continue;
+            }
+            let Some(paid) = payable(player, member, day.spell, &cost, 0.0)?.filter(|paid| paid.slot.is_none_or(|slot| slot <= day.slot)) else { continue };
+            let paid = dearest(player, member, &paid, day.slot)?;
+            let order = player.combat.costs.ordered(day.spell, paid.slot);
+            if day.aim == Aim::Spot {
+                let Some(here) = player.bridge.position(member)? else { continue };
+                let Some(at) = spot(player, member, here)? else { continue };
+                player.bridge.call("UseSpellAtPosition", &[json!(member), json!(order), json!(at[0]), json!(at[1]), json!(at[2]), json!(0)])?;
+                player.combat.ledger.spent.entry(guid(member).to_string()).or_default().insert(called(day.spell), 1);
+            } else {
+                player.bridge.use_spell(member, &order, &target)?;
+            }
+            log_info!(LOG, "{member} casts {order} for the day{}", if target == *member { String::new() } else { format!(", on {target}") });
+            player.combat.ledger.charge(member, &paid, day.spell);
+            player.story.upkeep.day_cast = Some(DayCast { caster: member.clone(), spell: day.spell, left: (day.statuses, target), paid });
+            // (Looked at again soon: whether it took hold, and the next of the day's spells.)
+            player.story.upkeep.day_spells = Some(Instant::now() - EVERY + TAKES);
+            return Ok(Some(Step::Acted(format!("cast {} for the day", day.spell))));
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ally_is_called_before_the_aid_takes_everybody_in() {
+        let at = |spell: &str| DAY_SPELLS.iter().position(|d| d.spell == spell);
+        assert!(at("Target_PlanarAlly_Deva") < at("Shout_Aid"));
+        assert!(DAY_SPELLS.iter().all(|d| (d.aim == Aim::Spot) == d.statuses.is_empty()), "what is called leaves no status to look for");
+    }
+}

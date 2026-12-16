@@ -1,0 +1,204 @@
+//! Getting over to an enemy whom no walk gets to this turn: across a chasm, up on a ledge, over the heads of others.
+//!
+//! The tadpole's flight takes no action, only half as many of the turn's metres as it is long (eighteen at most, up and down
+//! included), and a rage does not forbid it; a githyanki's misty step takes the bonus action. The story's call that casts them
+//! takes none of the turn's metres by itself: what a flight takes is counted here.
+
+use super::{apart, cast_at};
+use crate::bridge::osi::{flat_distance, same, Pos};
+use crate::bridge::BridgeError;
+use crate::log_info;
+use crate::play::combat::tactics::{self, Foe, MELEE_REACH};
+use crate::play::combat::{can_cast, cast, closing, Turn, LOG};
+use crate::play::{story, Player};
+
+/// The tadpole's power of flight.
+pub(super) const FLIGHT: &str = "Projectile_TAD_Levitate";
+/// The action that gives the turn's metres once more.
+const DASH: &str = "Shout_Dash";
+
+/// A way over: the spell, how far it goes, and how many of the turn's metres each metre of it takes.
+struct Way {
+    /// the spell
+    spell: &'static str,
+    /// how far it goes, in metres
+    range: f64,
+    /// what a metre of it takes of the turn's metres
+    takes: f64,
+}
+
+/// The ways over, the one that costs least first.
+const WAYS: [Way; 3] =
+    [Way { spell: FLIGHT, range: 18.0, takes: 0.5 }, Way { spell: "Target_MistyStep_Githyanki", range: 18.0, takes: 0.0 }, Way { spell: "Target_MistyStep", range: 18.0, takes: 0.0 }];
+/// How many times one goes over in a turn at most.
+const MOST: u32 = 3;
+/// How much of its life one has left at least to go over into the enemies.
+const HALE: f64 = 0.35;
+/// How far from an enemy one lands to strike it, in metres, and the nearest and farthest that will do.
+const BESIDE: (f64, f64, f64) = (1.6, 0.7, 2.6);
+/// How far above or below the enemy one may land to strike it.
+const LEVEL: f64 = 1.5;
+/// On how many sides of the enemy a spot to land on is looked for.
+const SIDES: u32 = 8;
+/// How much nearer the enemy a landing short of it has to bring one to be worth it, in metres.
+const NEARER: f64 = 5.0;
+/// How far below the lower of the two one may land short of the enemy, in metres (a chasm's floor is no way over it).
+const DOWN: f64 = 5.0;
+/// How many footholds on the way are asked about at most.
+const STONES: usize = 6;
+
+/// What is left to `who` of its turn's metres: what the game says, less what its flights took and the game did not count.
+pub(in crate::play::combat) fn metres(player: &Player, who: &str, t: &mut Turn) -> Result<f64, BridgeError> {
+    let left = player.bridge.resource(who, "Movement", 0)?.unwrap_or(0.0);
+    if let Some((from, had, takes)) = t.flight.take() {
+        if player.bridge.position(who)?.is_some_and(|at| apart(from, at) > 1.0) {
+            t.flown += (takes - (had - left).max(0.0)).max(0.0);
+            log_info!(LOG, "{who} flew over ({takes:.1} of its metres; the game says {left:.1} are left, of {had:.1})");
+        }
+    }
+    Ok((left - t.flown).max(0.0))
+}
+
+/// Brings `who`, who fights with a weapon, over to the fight's leader (the first of `focus`), else to the nearest enemy where
+/// none is within a walk, when no walk gets it there this turn; whether an order was given. A leader too far off
+/// for the metres the turn has is dashed for first, and flown to by way of a foothold between.
+pub(in crate::play::combat) fn over(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], focus: &[&str], movement: f64) -> Result<bool, BridgeError> {
+    if t.flights >= MOST || (t.actions == 0 && !t.dashed) || tactics::caster(who) || closing::pressed(foes) {
+        return Ok(false);
+    }
+    let mut ways = Vec::new();
+    for way in &WAYS {
+        if let Some(cost) = can_cast(player, who, t, way.spell, 0.0)? {
+            ways.push((way, cost));
+        }
+    }
+    let Some(from) = player.bridge.position(who)?.filter(|_| !ways.is_empty()) else { return Ok(false) };
+    let near = |e: &Foe| e.distance <= movement + MELEE_REACH && (e.at[1] - from[1]).abs() <= tactics::MELEE_HEIGHT;
+    let leader = focus.iter().find_map(|f| foes.iter().find(|e| same(&e.name, f)));
+    let target = match leader {
+        Some(leader) => leader,
+        None if foes.iter().any(|e| e.seen && !e.asleep && near(e)) => return Ok(false),
+        None => match foes.iter().filter(|e| !e.asleep).min_by(|a, b| a.distance.total_cmp(&b.distance)) {
+            Some(nearest) => nearest,
+            None => return Ok(false),
+        },
+    };
+    // (On foot where the map's way gets it there this turn.)
+    if tactics::in_reach(from, target) || near(target) && story::chart::walk_length(player, who, from, target.at)?.is_some_and(|way| way <= movement + MELEE_REACH) {
+        return Ok(false);
+    }
+    if tactics::health(player, who)?.is_some_and(|share| share < HALE) {
+        return Ok(false);
+    }
+    let d = apart(from, target.at);
+    for (way, cost) in ways {
+        // (All the way to the fight's leader with a dash's metres added, where it is not without: the dash first.)
+        if leader.is_some() && way.takes > 0.0 && !t.dashed && t.actions > 0 {
+            let wants = whole_way(player, from, target.at, way.range).map(|metres| metres * way.takes);
+            if wants.is_some_and(|wants| wants > movement && wants <= 2.0 * movement) {
+                if let Some(dash) = can_cast(player, who, t, DASH, 0.0)? {
+                    (t.dashed, t.ran_on) = (true, true);
+                    log_info!(LOG, "{who} dashes, to fly over to {} ({d:.0} m away)", target.name);
+                    cast(player, who, t, DASH, &dash, who)?;
+                    return Ok(true);
+                }
+            }
+        }
+        // (What the turn has left for the flights after this one tells which foothold is the best of those on the way.)
+        let left = if way.takes > 0.0 { movement / way.takes } else { way.range };
+        let Some((at, beside)) = landing(player, who, from, target.at, (way.range.min(left), left))? else { continue };
+        // (Short of it only where there is a way on from there: a misty step onto a pillar in a chasm kept Lae'zel out of a fight.)
+        let flies_on = way.takes > 0.0 && apart(at, target.at) <= way.range + BESIDE.0;
+        if !beside && !flies_on && story::chart::walk_length(player, who, at, target.at)?.is_none() {
+            continue;
+        }
+        // (Short of it, and not for the fight's leader, only where the others are near enough to have its back.)
+        if !beside && leader.is_none() && closing::alone(player, who, foes, at)? {
+            continue;
+        }
+        log_info!(LOG, "{who} goes over to {} with {} ({d:.0} m away, landing {:.0} m from it)", target.name, way.spell, apart(at, target.at));
+        t.flights += 1;
+        if way.takes > 0.0 {
+            t.flight = Some((from, player.bridge.resource(who, "Movement", 0)?.unwrap_or(0.0), apart(from, at) * way.takes));
+        }
+        cast_at(player, who, t, way.spell, &cost, at)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// The footholds on the way from `from` to `to`, `far` metres off at most, the best first: one from which a flight of that length
+/// gets to the end within `left` metres in all, then whichever is nearest the end.
+fn stones(player: &Player, from: Pos, to: Pos, far: f64, left: f64) -> Vec<Pos> {
+    let d = apart(from, to);
+    let low = from[1].min(to[1]) - DOWN;
+    let mut stones: Vec<Pos> = story::chart::footholds(player, from, far).into_iter().filter(|s| s[1] >= low && apart(*s, to) <= d - NEARER).collect();
+    let key = |s: &Pos| {
+        let rest = apart(*s, to);
+        (rest > far + BESIDE.0 || apart(from, *s) + rest > left, rest)
+    };
+    stones.sort_by(|a, b| {
+        let (a, b) = (key(a), key(b));
+        a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+    });
+    stones
+}
+
+/// How many metres of flight, `far` at most in one, get from `from` to `to`: straight, or by one foothold on the way (None: more).
+fn whole_way(player: &Player, from: Pos, to: Pos, far: f64) -> Option<f64> {
+    let d = apart(from, to);
+    if d <= far + BESIDE.0 {
+        return Some(d - BESIDE.0);
+    }
+    stones(player, from, to, far, f64::MAX).first().filter(|s| apart(**s, to) <= far + BESIDE.0).map(|s| apart(from, *s) + apart(*s, to) - BESIDE.0)
+}
+
+/// Where one who goes over from `from` towards `to` lands, `far` metres off at most with `left` to fly in all, and whether that is
+/// beside it: beside it on the side it comes from where that is near enough, else the best foothold on the way.
+fn landing(player: &Player, who: &str, from: Pos, to: Pos, (far, left): (f64, f64)) -> Result<Option<(Pos, bool)>, BridgeError> {
+    if apart(from, to) <= far + BESIDE.0 {
+        let back = (from[2] - to[2]).atan2(from[0] - to[0]);
+        for spot in sides(to, back) {
+            let Some(at) = player.bridge.valid_position(spot, 1.0, who)? else { continue };
+            let off = flat_distance(at, to);
+            if (at[1] - to[1]).abs() <= LEVEL && (BESIDE.1..=BESIDE.2).contains(&off) && apart(from, at) <= far {
+                return Ok(Some((at, true)));
+            }
+        }
+    }
+    let d = apart(from, to);
+    for stone in stones(player, from, to, far, left).into_iter().take(STONES) {
+        let Some(at) = player.bridge.valid_position(stone, 1.0, who)? else { continue };
+        if apart(from, at) <= far && apart(at, to) <= d - NEARER && (at[1] - stone[1]).abs() <= LEVEL {
+            return Ok(Some((at, false)));
+        }
+    }
+    Ok(None)
+}
+
+/// The spots to land on about `to`, the one in the direction `back` first, then to either side of it in turn.
+fn sides(to: Pos, back: f64) -> Vec<Pos> {
+    (0..SIDES)
+        .map(|i| {
+            let turn = f64::from(i.div_ceil(2)) * std::f64::consts::TAU / f64::from(SIDES) * if i % 2 == 0 { 1.0 } else { -1.0 };
+            [to[0] + BESIDE.0 * (back + turn).cos(), to[1], to[2] + BESIDE.0 * (back + turn).sin()]
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_lands_on_the_side_it_comes_from_first() {
+        let to = [10.0, 5.0, 0.0];
+        // (Coming from the origin, the near side is towards smaller x.)
+        let spots = sides(to, std::f64::consts::PI);
+        assert_eq!(spots.len(), SIDES as usize);
+        assert!((spots[0][0] - (10.0 - BESIDE.0)).abs() < 1e-9 && spots[0][2].abs() < 1e-9, "{:?}", spots[0]);
+        assert!(spots.iter().all(|s| (flat_distance(*s, to) - BESIDE.0).abs() < 1e-9), "all as far from it");
+        let far = spots.last().copied().unwrap();
+        assert!(far[0] > 10.0, "the far side comes last: {far:?}");
+    }
+}

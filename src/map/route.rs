@@ -204,6 +204,11 @@ fn jump(grid: &Grid, node: Node, height: f32, de: i32, dn: i32, most: f64, over_
             let safe = !falls || f64::from(k) * length <= over_drop;
             return ((voids > 0 || drop) && k >= 2 && safe).then_some(((east, north, floor as u8), k));
         }
+        // (Ground higher than a leap comes up to is no gap: the leap would go through it. Under the sewers' broken arch, by the Stone
+        // Lord's sluice gate, one of five metres was planned straight through its top, and the game refused it each time, 2026-12-16.)
+        if grid.floors(east, north).iter().any(|h| *h - height > JUMP_UP && *h - height <= IN_THE_WAY) {
+            return None;
+        }
         falls |= grid.void(east, north, height - DEADLY_FALL / 2.0, DEADLY_FALL / 2.0);
         // (What lies low across a floor is cleared as a void is.)
         if grid.void(east, north, height, IN_THE_WAY) || grid.hurdled(east, north, height, STEP) {

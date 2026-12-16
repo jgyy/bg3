@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use super::combat::budget::Ledger;
 use super::Player;
 use crate::bridge::osi::flat_distance;
-use crate::log_warning;
 use crate::logging::Logger;
+use crate::{log_info, log_warning};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.memory");
@@ -96,6 +96,9 @@ pub struct Memory {
     /// the areas no gate asks for any more (set by hand)
     #[serde(default)]
     pub areas_let_go: BTreeSet<String>,
+    /// the id of the campaign all this is of (see `crate::campaigns`)
+    #[serde(default)]
+    pub campaign: Option<String>,
     /// up to which level each land's areas were open to the party when it was last explored
     #[serde(default)]
     pub areas_opened: BTreeMap<String, i64>,
@@ -160,11 +163,55 @@ impl Player {
         self.state.forget_hurts();
     }
 
+    /// A new playthrough begins: what the bot learnt of the one before is laid by, for that one to be gone on with, and is not
+    /// true of this one.
+    pub(super) fn begin_anew(&mut self) {
+        log_info!(LOG, "a new playthrough is starting");
+        self.new_game = false;
+        let before = self.campaign.id.take();
+        if let Some(Err(e)) = self.state_dir.as_deref().map(|dir| crate::campaigns::change_memory(dir, before.as_deref(), None)) {
+            log_warning!(LOG, "what was learnt of the playthrough before could not be laid by: {e}");
+        }
+        self.story = super::story::Story::default();
+        self.combat = super::combat::Combat::default();
+        self.saved_ledger = super::combat::budget::Ledger::default();
+        self.saved_history.clear();
+        self.saved_epochs = (0, Vec::new());
+        self.save_floor = (0, 0);
+        self.falls = 0;
+        self.bad_saves = 0;
+    }
+
+    /// Goes over to the campaign of `now`, where that is not the one the game continues: its newest save is loaded.
+    pub(crate) fn play_campaign(&mut self, now: crate::campaigns::Now) {
+        self.campaign = now;
+        if let Some((quick, number)) = self.campaign.pick.as_ref().and_then(|pick| pick.save()) {
+            self.load_numbered(quick, number);
+        }
+    }
+
+    /// What to do in the Load list for the saves of the campaign to go over to to be laid out; None once they are.
+    pub(super) fn find_campaign(&mut self, screen: &crate::bridge::ui::Screen) -> Option<super::menus::Act> {
+        if !self.reload {
+            self.campaign.pick = None;
+        }
+        match self.campaign.pick.as_mut()?.way(screen) {
+            crate::campaigns::Way::There => None,
+            crate::campaigns::Way::Act(act) => Some(act),
+            crate::campaigns::Way::Lost => {
+                log_warning!(LOG, "the campaign to go on with is not in the game's list: the bot goes on with the one played last");
+                (self.campaign.pick, self.exact_save) = (None, None);
+                None
+            }
+        }
+    }
+
     /// Keeps what the bot learned across runs, when it changed.
     pub(super) fn remember(&mut self) {
         let (failed_jumps, refused_jumps) = self.travel.chart.failing_jumps();
         let Some((path, kept)) = &mut self.memory else { return };
         let now = Memory {
+            campaign: self.campaign.id.clone(),
             chasms: self.travel.chasms.clone(),
             too_strong: self.story.hunt.too_strong.clone(),
             fell_at: self.story.hunt.fell_at.clone(),
@@ -183,7 +230,7 @@ impl Player {
             unreached: self.story.explore.left_for_pass(),
             failed_jumps,
             refused_jumps,
-            tired_climbs: self.travel.chart.tired.keys().cloned().collect(),
+            tired_climbs: self.travel.chart.tired_now(),
             shrines: self.story.explore.stood_by.clone(),
             chatted: self.story.talkers.chatted().clone(),
             areas: self.story.explore.visits.stood.clone(),

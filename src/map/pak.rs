@@ -148,6 +148,12 @@ impl Pak {
             _ if entry.size == 0 => Ok(stored),
             1 => unzlib(&stored).map_err(damaged),
             2 => unlz4(&stored, entry.size as usize).map_err(damaged),
+            3 => {
+                let mut whole = Vec::with_capacity(entry.size as usize);
+                let mut frame = ruzstd::decoding::StreamingDecoder::new(stored.as_slice()).map_err(|e| damaged(e.to_string()))?;
+                frame.read_to_end(&mut whole).map_err(|e| damaged(e.to_string()))?;
+                Ok(whole)
+            }
             other => Err(damaged(format!("packed by method {other}, which this does not read"))),
         }
     }

@@ -200,6 +200,19 @@ pub struct Foe {
     pub asleep: bool,
 }
 
+/// What a healing word gives, in hit points, at the levels the party plays most of the story at.
+const WORD: f64 = 8.0;
+/// The least share of one's hit points a healing word has to give to be worth its slot and its breath.
+const WORD_LEAST: f64 = 0.1;
+
+/// Whether a healing word does anything for one with this `share` of its `max` hit points: it gets up whoever is down, and
+/// tells for one of few hit points. (Seven hit points were given to a wizard of two hundred, turn after turn, at a slot each.)
+fn word_tells(share: f64, max: f64) -> bool {
+    share <= 0.0 || WORD >= WORD_LEAST * max
+}
+
+/// Parts of the names of what is called up to fight and has no life a healing word mends.
+const LIFELESS: [&str; 3] = [GUARDIAN_OF_FAITH, "SpiritualWeapon", "Spiritual_Weapon"];
 /// The name of the construct a cleric calls to guard a spot.
 const GUARDIAN_OF_FAITH: &str = "GuardianOfFaith";
 /// How long who was found around a fight is taken to be who is around it.
@@ -271,7 +284,7 @@ pub fn foes(player: &mut Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
 
 /// Which of the spells and actions the choices here may make `who` knows.
 pub fn known(player: &Player, who: &str) -> Result<Vec<&'static str>, BridgeError> {
-    let all = SPELLS.iter().chain(&classes::SPELLS).chain(&super::blasts::NAMES);
+    let all = SPELLS.iter().chain(&classes::SPELLS).chain(&super::blasts::NAMES).chain(&super::arts::SPELLS);
     let asks: Vec<Value> = all.clone().map(|spell| json!({ "query": "HasSpell", "args": [who, spell, null] })).collect();
     let answers = player.bridge.batch(&asks)?;
     Ok(all.zip(&answers).filter(|(_, a)| a.get("args").and_then(|a| a.get(2)).and_then(Value::as_i64) == Some(1)).map(|(spell, _)| *spell).collect())
@@ -331,9 +344,12 @@ pub(super) fn health(player: &Player, who: &str) -> Result<Option<f64>, BridgeEr
     }
 }
 
-/// The share of their hit points each of `names` has, and how far each is from `who` (None for the dead and the
-/// unknown), asked of the game in one go.
-fn healths(player: &Player, who: &str, names: &[&str]) -> Result<Vec<Option<(f64, f64)>>, BridgeError> {
+/// How one fares: the share of its hit points it has, how far off it is, and how many it has when whole.
+pub(super) type State = (f64, f64, f64);
+
+/// The share of their hit points each of `names` has, how far each is from `who`, and how many it has when whole (None for
+/// the dead and the unknown), asked of the game in one go.
+pub(super) fn healths(player: &Player, who: &str, names: &[&str]) -> Result<Vec<Option<State>>, BridgeError> {
     let mut asks = Vec::new();
     for n in names {
         asks.push(json!({ "query": "GetHitpoints", "args": [n, null] }));
@@ -348,7 +364,7 @@ fn healths(player: &Player, who: &str, names: &[&str]) -> Result<Vec<Option<(f64
             let (hp, max) = (arg(4 * i, 1).and_then(Value::as_i64)?, arg(4 * i + 1, 1).and_then(Value::as_i64)?);
             let dead = arg(4 * i + 2, 1).and_then(Value::as_i64) == Some(1);
             let d = arg(4 * i + 3, 2).and_then(Value::as_f64).unwrap_or(f64::MAX);
-            (max > 0 && !dead).then(|| (hp as f64 / max as f64, d))
+            (max > 0 && !dead).then(|| (hp as f64 / max as f64, d, max as f64))
         })
         .collect())
 }
@@ -357,7 +373,7 @@ fn healths(player: &Player, who: &str, names: &[&str]) -> Result<Vec<Option<(f64
 /// first, within a healing word's reach.
 fn ally_in_need(player: &Player, who: &str) -> Result<Option<String>, BridgeError> {
     let Some((_, _, around)) = &player.combat.around else { return Ok(None) };
-    let others: Vec<&String> = around.iter().filter(|c| !same(c, who) && !c.contains(GUARDIAN_OF_FAITH) && !crate::play::party::teammate(player, c)).collect();
+    let others: Vec<&String> = around.iter().filter(|c| !same(c, who) && !LIFELESS.iter().any(|l| c.contains(l)) && !crate::play::party::teammate(player, c)).collect();
     if others.is_empty() {
         return Ok(None);
     }
@@ -366,7 +382,7 @@ fn ally_in_need(player: &Player, who: &str) -> Result<Option<String>, BridgeErro
     let yes = |k: usize, at: &str| answers.get(k).and_then(|a| a.pointer(at)).and_then(Value::as_i64) == Some(1);
     let friends: Vec<&str> = others.iter().enumerate().filter(|(i, _)| yes(2 * i, "/args/2") && yes(2 * i + 1, "/args/1")).map(|(_, c)| c.as_str()).collect();
     let shares = healths(player, who, &friends)?;
-    let need = friends.iter().zip(shares).filter_map(|(c, state)| state.filter(|&(share, d)| share <= ALLY_LOW && d <= HEAL_RANGE).map(|(share, _)| (share, c)));
+    let need = friends.iter().zip(shares).filter_map(|(c, state)| state.filter(|&(share, d, max)| share <= ALLY_LOW && d <= HEAL_RANGE && word_tells(share, max)).map(|(share, ..)| (share, c)));
     Ok(need.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, c)| c.to_string()))
 }
 
@@ -416,8 +432,8 @@ pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reac
         let names: Vec<&str> = allies.iter().map(|(a, _)| a.as_str()).collect();
         let shares = healths(player, who, &names)?;
         for ((ally, low), state) in allies.into_iter().zip(shares) {
-            let Some((share, d)) = state else { continue };
-            let near = same(&ally, who) || d <= HEAL_RANGE;
+            let Some((share, d, max)) = state else { continue };
+            let near = (same(&ally, who) || d <= HEAL_RANGE) && word_tells(share, max);
             // (Measured against its own threshold: the nearer to it, the less urgent.)
             if share <= low && near && worst.as_ref().is_none_or(|(w, _)| share / low < *w) {
                 worst = Some((share / low, ally));

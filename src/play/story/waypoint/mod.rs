@@ -23,8 +23,8 @@ use crate::play::{Player, Step};
 
 mod walks;
 use walks::{elsewhere, ASKED, FAR_SHORT, NEAR_ENOUGH};
-pub(crate) use walks::{nearest_to_each, round_trip};
 pub use walks::{leading_to, reach, shortest_from, worth_it, Reach, LONG_WALK};
+pub(crate) use walks::{nearest_to_each, round_trip};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.waypoint");
@@ -348,7 +348,7 @@ const OUT_TO_REST: Duration = Duration::from_secs(240);
 /// rest, and come back: the Harpers wait.)
 pub(super) fn out_to_rest(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     // (Not out of what is not to be taken up halfway: a trial the host goes through alone, a burning house.)
-    let Some(name) = player.story.current().filter(|o| o.rested && !o.alone && !o.apart && !o.stays).map(|o| o.name) else { return Ok(None) };
+    let Some(name) = player.story.current().filter(|o| o.rested && !player.travel.solo && !o.stays).map(|o| o.name) else { return Ok(None) };
     let (since, over) = match player.story.waypoints.out_to_rest {
         Some((of, since, over)) if of == name => (since, over || since.elapsed() > OUT_TO_REST),
         _ => {

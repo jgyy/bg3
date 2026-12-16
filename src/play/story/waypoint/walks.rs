@@ -190,7 +190,6 @@ pub fn reach(player: &mut Player, host: &str, target: &str, side: bool) -> Resul
     Ok(leading_to(player, host, to, NEAR_ENOUGH)?.map_or(Reach::Nowhere, Reach::Travel))
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

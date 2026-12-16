@@ -61,6 +61,17 @@ fn read_scroll(player: &mut Player, who: &str, t: &mut Turn, afar: &[Foe], focus
     Ok(Some(Step::Acted(format!("read a scroll at {enemy}"))))
 }
 
+/// How many enemies beside the one it would strike a caster looks for a way nearer to.
+const OTHERS: usize = 3;
+
+/// Has `who`, with nothing in its reach this turn, use a power that helps all the same (see [`arts::idle`]); the step, if it has one.
+fn idle(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<Option<Step>, BridgeError> {
+    let Some((power, target, cost)) = arts::idle(player, who, t, foes)? else { return Ok(None) };
+    log_info!(LOG, "{who} uses {power} on {target} (nothing is within its reach)");
+    cast(player, who, t, power, &cost, &target)?;
+    Ok(Some(Step::Acted(format!("used {power}"))))
+}
+
 /// Draws the melee weapons of those yet to (the plain attack uses whichever weapons are out, and an arrow kills), one
 /// step at a time, as a player does: the member selected, then the hotbar's toggle clicked; whether a step was taken.
 fn draw_melee(player: &mut Player) -> Result<bool, BridgeError> {
@@ -275,8 +286,20 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
                 }
             }
         }
+        // (A fight going badly is turned by a god's answer, and a chant that kills at its end is silenced before anything else.)
+        if let Some(step) = arts::plea(player, who, t, foes)? {
+            return Ok(Some(step));
+        }
+        if let Some(step) = arts::hush(player, who, t, &afar, movement)? {
+            return Ok(Some(step));
+        }
         if let Some(step) = rescue(player, who, t, movement)? {
             return Ok(Some(step));
+        }
+        if let Some((power, target, cost)) = arts::first(player, who, t, &afar)? {
+            log_info!(LOG, "{who} uses {power} on {target}");
+            cast(player, who, t, power, &cost, &target)?;
+            return Ok(Some(Step::Acted(format!("used {power}"))));
         }
         if let Some(kept) = stand_by(player, who, t, foes, objective.map_or(&[], |o| o.guard), movement)? {
             return Ok(Some(Step::Acted(format!("walked over to stand by {kept}"))));
@@ -295,6 +318,9 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
         }
         if let Some((spell, kept)) = ward(player, who, t, objective)? {
             return Ok(Some(Step::Acted(format!("cast {spell} on {kept}"))));
+        }
+        if arts::strip(player, who, t, &afar)? {
+            return Ok(Some(Step::Acted("threw magic missiles at a shield".into())));
         }
         // (None of these is aimed at, or burns, one to be knocked out: a spell's hurt kills.)
         if let Some((spell, target, cost)) = tactics::control(player, who, t, &afar, focus, afar.len() < foes.len())? {
@@ -348,10 +374,25 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             }
             // (A caster hurt stays where it is: walked up to an ogre at one hit point, it went down again and again.)
             let hurt = tactics::health(player, who)?.is_some_and(|share| share < HURT_CASTER);
-            if !hurt && !(enemy.seen && enemy.distance <= range) && walk_nearer(player, who, t, &enemy.name, enemy.at, enemy.distance, want, movement)? {
+            // (One beyond what this turn's walk brings into range is not gone after while another is in range as it stands.)
+            let another = afar.iter().filter(|e| e.seen && !e.asleep && e.distance <= range).min_by_key(|e| e.hp);
+            let in_time = enemy.distance - range <= movement || another.is_none();
+            if !hurt && in_time && !(enemy.seen && enemy.distance <= range) && walk_nearer(player, who, t, &enemy.name, enemy.at, enemy.distance, want, movement)? {
                 return Ok(Some(Step::Acted(format!("walked towards {}", enemy.name))));
             }
-            let Some(enemy) = Some(enemy).filter(|e| e.seen && e.distance <= range).or_else(|| afar.iter().filter(|e| e.seen && e.distance <= range).min_by_key(|e| e.hp)) else { return Ok(None) };
+            let Some(enemy) = Some(enemy).filter(|e| e.seen && e.distance <= range).or(another) else {
+                // (Nobody in range, and no way nearer to that one: nearer to whichever of the others there is a way to. The wizard
+                // and the cleric passed six turns at a chasm's edge, the one enemy looked at being beyond it.)
+                let mut others: Vec<&Foe> = afar.iter().filter(|e| e.name != enemy.name && !e.asleep).collect();
+                others.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+                for other in others.into_iter().take(OTHERS).filter(|_| !hurt) {
+                    let want = if other.distance <= range { (other.distance / 2.0).max(OUT_OF_SIGHT_NEAR) } else { range - WELL_WITHIN };
+                    if walk_nearer(player, who, t, &other.name, other.at, other.distance, want, movement)? {
+                        return Ok(Some(Step::Acted(format!("walked towards {}", other.name))));
+                    }
+                }
+                return idle(player, who, t, foes);
+            };
             player.combat.foes.insert(enemy.name.clone());
             player.combat.last_target = Some(enemy.name.clone());
             player.combat.strikes(player.state.round);
@@ -465,6 +506,12 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
                 cast(player, who, t, "Shout_Dash", &cost, who)?;
                 return Ok(Some(Step::Acted("dashed".into())));
             }
+        }
+    }
+    // No enemy the weapon gets to this turn: a power that readies it, or shields one of the party, for the blows to come.
+    if whole && !caster && !only_spared {
+        if let Some(step) = idle(player, who, t, foes)? {
+            return Ok(Some(step));
         }
     }
     // No enemy the weapon gets to this turn: at a hard fight, a scroll the pack holds read on itself (haste, a mirror

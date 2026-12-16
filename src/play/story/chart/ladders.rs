@@ -2,7 +2,7 @@
 //! whose ground the grid leaves out.
 
 use crate::bridge::osi::{flat_distance, Pos};
-use crate::map::grid::{place_of, Grid, Node, CELL};
+use crate::map::grid::{place_of, Grid, Node, CELL, STEP};
 use crate::map::route::Link;
 
 /// How far from a ladder the floor it leads to is looked for.
@@ -151,17 +151,43 @@ pub(super) fn doorways(grid: &Grid, doors: &[(String, Pos, f64)]) -> Vec<Link> {
         for k in ALONG {
             let middle = [at[0] + cos * k, at[1], at[2] - sin * k];
             let (Some(a), Some(b)) = (beside(middle, (sin, cos)), beside(middle, (-sin, -cos))) else { continue };
-            if grid.clear(a, b) {
+            // (Both on one side of a door turned across the grid's cells: nothing is told of the way through it by them.)
+            if flat_distance(grid.position(a), grid.position(b)) < LEAST {
+                continue;
+            }
+            if stepped(grid, a, b, *at) {
                 return None;
             }
             let (a, b) = (grid.position(a), grid.position(b));
-            if (a[1] - b[1]).abs() <= SILL && flat_distance(a, b) >= LEAST && narrowest.is_none_or(|(p, q)| flat_distance(a, b) < flat_distance(p, q)) {
+            if (a[1] - b[1]).abs() <= SILL && narrowest.is_none_or(|(p, q)| flat_distance(a, b) < flat_distance(p, q)) {
                 narrowest = Some((a, b));
             }
         }
         narrowest.map(|(low, high)| Link { item: String::new(), low, high, one_way: false })
     };
     doors.iter().filter_map(way).collect()
+}
+
+/// Whether the steps a way takes ([`crate::map::route`]: from cell to cell, past no corner with a wall to either side) join `a` and
+/// `b` by the door at `at`, going no farther off it than [`BESIDE`] and a stride.
+fn stepped(grid: &Grid, a: Node, b: Node, at: Pos) -> bool {
+    let (mut seen, mut open) = (vec![a], vec![a]);
+    while let Some(node) = open.pop() {
+        if node == b {
+            return true;
+        }
+        let height = grid.position(node)[1] as f32;
+        let to = |east: i32, north: i32| grid.floor_near(node.0 + east, node.1 + north, height, STEP);
+        for (east, north) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+            let corner = east != 0 && north != 0;
+            let Some(next) = to(east, north).filter(|_| !corner || to(east, 0).is_some() && to(0, north).is_some()) else { continue };
+            if !seen.contains(&next) && flat_distance(grid.position(next), at) <= BESIDE + CELL {
+                seen.push(next);
+                open.push(next);
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -182,6 +208,20 @@ mod tests {
         assert!(doorways(&grid, &doors(6.75, 90.0)).is_empty(), "ground under it: no link is needed");
         assert!(doorways(&grid, &doors(3.25, 0.0)).is_empty(), "turned along the wall: no ground to either side of it");
         assert!(doorways(&grid, &[("S_Door_2".to_string(), [4.5, 4.0, 3.25], 90.0)]).is_empty(), "on another floor");
+    }
+
+    #[test]
+    fn a_door_turned_across_the_cells_is_a_way_where_its_two_sides_meet_at_a_corner_only() {
+        // The House of Grief's Mapping Room (2026-12-16): a hall and a room whose ground meets at one corner of the grid, the door
+        // turned by 35 degrees in the wall between them, the cells of its doorway on the room's side.
+        let mut cells: Vec<(i32, i32, f32)> = (0..12).flat_map(|e| (11..20).map(move |n| (e, n, 1.0))).collect();
+        cells.extend((7..11).map(|e| (e, 10, 1.0)));
+        cells.extend((11..20).flat_map(|e| (0..10).map(move |n| (e, n, 1.0))));
+        let grid = Grid::of(cells);
+        let through = doorways(&grid, &[("S_Door_1".to_string(), [4.6, 1.0, 5.0], -35.0)]);
+        assert_eq!(through.len(), 1, "{through:?}");
+        let (a, b) = (through[0].low, through[0].high);
+        assert!(a[2].max(b[2]) >= 5.0 && a[2].min(b[2]) < 5.0, "from the room to the hall: {a:?} {b:?}");
     }
 
     /// Eight by eight cells with a floor at each of `heights`.

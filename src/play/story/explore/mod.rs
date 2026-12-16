@@ -818,7 +818,8 @@ mod tests {
         assert!(within(&boxes, [-150.0, 22.0, -190.0]), "inside Moonrise Towers");
         assert!(!within(&boxes, [-150.0, 22.0, -60.0]), "on the road outside");
         assert!(!within(&[], [-150.0, 22.0, -190.0]), "no box, no ground closed off");
-        let gauntlet = [limits::OFF_LIMITS[limits::OFF_LIMITS.len() - 1].1];
+        let gauntlet: Vec<_> = limits::OFF_LIMITS.iter().filter(|(of, b, _)| *of == "SCL_Main_A" && b[5] < 1.0e8).map(|(_, b, _)| *b).collect();
+        assert_eq!(gauntlet.len(), 1, "the one box of the lands that holds some heights only");
         assert!(within(&gauntlet, [-766.0, -26.0, -727.0]), "the Faith-Leap's dais");
         assert!(!within(&gauntlet, [-766.0, 25.0, -727.0]), "the lands' surface above the trials");
         assert!(!within_flat(&gauntlet, [-766.0, 0.0, -727.0]), "a marker whose height is not known is not shut out by a box of some heights");

@@ -26,8 +26,6 @@ mod diag;
 mod doors;
 mod jumps;
 pub(in crate::play::story) mod ladders;
-#[cfg(test)]
-mod zprobe;
 mod measure;
 pub(crate) mod passages;
 mod watch;
@@ -45,13 +43,13 @@ use crate::play::Player;
 use crate::{log_debug, log_info, log_warning};
 pub(crate) use doors::{barred, closed_door, doors_along, opening};
 use doors::{closed, farthest_clear, in_height, open_for, shut_bars, try_door};
-pub(super) use jumps::{in_company, in_the_air};
 pub(crate) use jumps::{across_a_drop, floats, jumping, leap, leap_to, off_a_perch, one_ground, over_a_gap, refused, Boost, Stretch};
+pub(super) use jumps::{in_company, in_the_air};
 use jumps::{jump, LONG_FALL};
 use ladders::{doorways, other_end, CLIMBS, GATES, LEAPS};
-pub(crate) use measure::kept_about;
 pub use measure::{comes_back, cramped, deadly_at, on_foot, passes_by, short_of, walk_length, walks_from, walks_from_each, walks_to, way_end, way_there, Walks};
-pub(crate) use passages::{doors_into, locked_into, locks_anew};
+pub(crate) use measure::{footholds, ground, kept_about};
+pub(crate) use passages::{doors_into, locked_into, locks_anew, unlock_to_use};
 use passages::{party_at, passages, usable};
 use watch::{lit, watched};
 pub use watch::{watchers, Watcher};
@@ -153,6 +151,8 @@ struct Fixtures {
     locked: Option<(Instant, std::collections::BTreeSet<String>)>,
     /// those of them whose key one of the party holds
     keyed: std::collections::BTreeSet<String>,
+    /// its ladders that are no more (burnt or broken in a fight), as of the last look at the locks
+    gone: std::collections::BTreeSet<String>,
     /// the doors that lead elsewhere found to lead nowhere for the party
     nowhere: std::collections::BTreeSet<String>,
     /// its secret doors and walls (no hand opens them: a device somewhere does, and they may move): their names
@@ -728,7 +728,7 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
             return diag::cut_off(player, who, &map, (from, to), reach).map(Some);
         }
         player.travel.chart.searched_with_luck(target);
-        let length: f64 = std::iter::once(from).chain(found.legs.iter().map(end)).collect::<Vec<Pos>>().windows(2).map(|w| flat_distance(w[0], w[1])).sum();
+        let length = measure::on_the_ground(from, &found.legs);
         log_info!(LOG, "{name}: a way of {length:.0} m on the map, ending {:.0} m from {target}", found.short);
         log_debug!(LOG, "{name}: that way ends at {:?}; its first legs: {:?}", found.legs.last().map(end), found.legs.iter().take(4).collect::<Vec<_>>());
         player.travel.chart.way = Some(Way { target: target.to_string(), to, from, legs: found.legs, short: found.short, found: Instant::now() });

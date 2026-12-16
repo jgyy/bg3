@@ -17,7 +17,7 @@ use crate::bridge::ui::{Node, Screen};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
 use crate::{log_debug, log_info};
-pub use answers::{choose, PARTING};
+pub use answers::{choose, PARTING, STAYS};
 use answers::{dead_end, idle_chat, not_again, priced, way_out, ARREST_TALK, BACK_OFF, BLOOD, CAMP_INVITES, KINDNESS, NEWS, PRESS_ON, PROMISES, SCENES, SPLITS, SURRENDERS};
 
 /// The logger of this module.
@@ -71,9 +71,24 @@ pub struct Menu {
     gone: bool,
     /// how many times the last click went unheard
     unheard: u32,
+    /// the other answers offered of late: what they said, those picked of them, and when
+    earlier: Vec<(Vec<String>, Vec<usize>, Instant)>,
 }
 
+/// How many sets of answers offered before the last are remembered.
+const EARLIER: usize = 8;
+
 impl Menu {
+    /// The answers `texts`, of which those `picked` were picked, the last of them `now`, after `before`.
+    fn answered(texts: Vec<String>, picked: Vec<usize>, now: Instant, before: Option<Menu>) -> Menu {
+        // (Two sets of answers that lead to one another, "remain in the camp" and "never mind", were answered in turn for a minute and
+        // a half, each taken for new as the other came up between, 2026-12-16.)
+        let mut earlier = before.map_or_else(Vec::new, |b| b.earlier.into_iter().chain([(b.texts, b.picked, b.at)]).collect::<Vec<_>>());
+        earlier.retain(|(said, _, at)| *said != texts && now.duration_since(*at) < SAME_MENU);
+        earlier.drain(..earlier.len().saturating_sub(EARLIER));
+        Menu { texts, picked, at: now, seen: now, gone: false, unheard: 0, earlier }
+    }
+
     /// Notes that the answers are off the screen: shown again, they have come back.
     fn left(&mut self) {
         self.gone = true;
@@ -94,7 +109,13 @@ enum Showing {
 
 /// What is to be done about the answers `texts` on show at `now`, `menu` being those answered last.
 fn showing(menu: Option<&Menu>, texts: &[String], now: Instant) -> Showing {
-    let Some(m) = menu.filter(|m| m.texts == texts && now.duration_since(m.at) < SAME_MENU) else { return Showing::Fresh(Vec::new()) };
+    let Some(m) = menu else { return Showing::Fresh(Vec::new()) };
+    if m.texts != texts {
+        return Showing::Fresh(m.earlier.iter().find(|(said, _, at)| said == texts && now.duration_since(*at) < SAME_MENU).map(|(_, picked, _)| picked.clone()).unwrap_or_default());
+    }
+    if now.duration_since(m.at) >= SAME_MENU {
+        return Showing::Fresh(Vec::new());
+    }
     if m.gone || now.duration_since(m.seen) >= AWAY {
         return Showing::Fresh(m.picked.clone());
     }
@@ -282,6 +303,11 @@ fn turned_away(player: &mut Player) -> Result<(), BridgeError> {
     }
     // (Every spot it is stopped from is kept clear of: the guard's watch is wider than one of them.)
     let Some(host) = player.story.host().map(str::to_string) else { return Ok(()) };
+    // (Nobody turns the party back in its own camp: a companion asked to join who would not, time after time, shut the host in where it
+    // stood for a quarter of an hour, 2026-12-16.)
+    if player.state.in_camp(&host) {
+        return Ok(());
+    }
     if let Some(at) = player.bridge.position(&host)?.filter(|at| !player.story.turned.iter().any(|(t, _)| flat_distance(*t, *at) < 2.0)) {
         log_info!(LOG, "{talk} turns the party back again and again: that spot is kept clear of for a while");
         player.story.turned.push((at, Instant::now()));
@@ -427,7 +453,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         i = other;
     }
     picked.push(i);
-    player.story.menu = Some(Menu { texts, picked, at: now, seen: now, gone: false, unheard: 0 });
+    player.story.menu = Some(Menu::answered(texts, picked, now, player.story.menu.take()));
     let pick = &offered[i];
     log_info!(LOG, "answering: {:?} (of {:?})", pick.text, offered.iter().map(|a| a.text.as_str()).collect::<Vec<_>>());
     if let Some(talk) = player.state.dialogs.iter().rev().find(|(_, d)| !idle_chat(d)).map(|(id, _)| *id) {
@@ -498,7 +524,7 @@ mod tests {
         let texts: Vec<String> = vec!["1. A".into(), "2. B".into()];
         let start = Instant::now();
         let at = |secs: u64| start + Duration::from_secs(secs);
-        let mut menu = Menu { texts: texts.clone(), picked: vec![1], at: at(0), seen: at(0), gone: false, unheard: 0 };
+        let mut menu = Menu::answered(texts.clone(), vec![1], at(0), None);
         assert_eq!(showing(Some(&menu), &texts, at(1)), Showing::Leaving, "the click is being taken");
         assert_eq!(showing(Some(&menu), &["3. C".to_string()], at(1)), Showing::Fresh(Vec::new()), "other answers");
         menu.seen = at(3);
@@ -508,5 +534,18 @@ mod tests {
         menu.left();
         assert_eq!(showing(Some(&menu), &texts, at(1)), Showing::Fresh(vec![1]), "gone and back: they have come round again");
         assert_eq!(showing(Some(&menu), &texts, at(100)), Showing::Fresh(Vec::new()), "long ago");
+    }
+
+    #[test]
+    fn two_sets_of_answers_that_lead_to_one_another_are_both_remembered() {
+        let (hub, sure): (Vec<String>, Vec<String>) = (vec!["1. Stay in camp.".into(), "2. Leave.".into()], vec!["1. Never mind.".into()]);
+        let start = Instant::now();
+        let at = |secs: u64| start + Duration::from_secs(secs);
+        let menu = Menu::answered(hub.clone(), vec![0], at(0), None);
+        let menu = Menu::answered(sure.clone(), vec![0], at(1), Some(menu));
+        assert_eq!(showing(Some(&menu), &hub, at(2)), Showing::Fresh(vec![0]), "picked once before");
+        let menu = Menu::answered(hub, vec![0, 0], at(2), Some(menu));
+        assert_eq!((menu.earlier.len(), showing(Some(&menu), &sure, at(3))), (1, Showing::Fresh(vec![0])));
+        assert_eq!(showing(Some(&menu), &sure, at(70)), Showing::Fresh(Vec::new()), "long ago");
     }
 }

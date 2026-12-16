@@ -1,6 +1,7 @@
 //! The orders of an objective's goal: walking up and talking, using, taking or attacking, trying one after another,
 //! exploring, hunting and travelling, one order at a time.
 
+use super::strikes::{out_of_sight, stand, ON_THE_SPOT, STAND_NEAR, WEAPON_SHOT};
 use super::*;
 use crate::bridge::osi::Pos;
 
@@ -69,7 +70,7 @@ const NOT_FROM_CAMP: [&str; 4] = ["refuse the necromancer the Nightsong", "kill 
 /// Shadowfell while the others travelled to Moonrise): the game brings all of the party to camp, and it leaves together.
 pub(super) fn gather_at_camp(player: &mut Player, screen: &Screen, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
     let busy = player.state.in_combat() || player.state.in_dialog() || player.state.in_camp(host);
-    if busy || o.alone || o.apart || o.stays || NOT_FROM_CAMP.contains(&o.name) || player.story.camp_visit.is_some_and(|t| t.elapsed() < GATHER_EVERY) {
+    if busy || player.travel.solo || o.stays || NOT_FROM_CAMP.contains(&o.name) || player.story.camp_visit.is_some_and(|t| t.elapsed() < GATHER_EVERY) {
         return Ok(None);
     }
     for member in party(player)? {
@@ -269,7 +270,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
         }
     }
     // (And gone into together: the host met Orpheus's royal guard alone, two of the party 43 m behind it on another rock.)
-    if o.rested && !o.alone && !o.apart && o.unseen.is_empty() && !player.state.in_combat() && !player.state.in_dialog() {
+    if o.rested && !player.travel.solo && o.unseen.is_empty() && !player.state.in_combat() && !player.state.in_dialog() {
         if let Some(at) = target(&o.goal) {
             if player.bridge.distance(who, at)?.is_some_and(|d| d <= DOOR) {
                 if let Some(step) = travel::muster(player, who, o.name)? {
@@ -324,13 +325,16 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             // The character walks right up to the item first, as a player's does (the engine's use reaches it from
             // where the character stands).
             if travel::walk_up(player, who, item, USE_NEAR, USE_RANGE, o.name)? {
-                if !o.alone && !o.apart && o.unseen.is_empty() && o.in_combat.is_none() && !travel::together(player, who) {
+                if !player.travel.solo && o.unseen.is_empty() && o.in_combat.is_none() && !travel::together(player, who) {
                     // (A door or a device may lead elsewhere: used with the party gathered, not ahead of it. In a
                     // fight it is used by whoever's turn finds them at it, and where the walker was parted from the
                     // others on purpose nobody is waited for.)
                     // (Looked at again in a moment: used as soon as the last one is there, not three seconds after.)
                     travel::look_again(player);
                     return Ok(Step::Waited(format!("{}: waiting for the party to gather", o.name)));
+                }
+                if let Some(step) = super::chart::unlock_to_use(player, who, item, o.name)? {
+                    return Ok(step);
                 }
                 // (What was used a moment ago is given time to answer: a button pressed again each second slid a
                 // wall open and shut and open.)
@@ -515,6 +519,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 return Ok(Step::Acted(format!("gave up on {}", o.name)));
             }
         }
+        Goal::Specimens(holder) => return super::loot::jars::out_of(player, who, holder, o.name),
         Goal::Take(item) => {
             // Where it is: lying in the world, or in something (a body, a chest), which is walked up to instead.
             let holder = player.bridge.query("GetInventoryOwner", &[serde_json::json!(item), serde_json::Value::Null])?.and_then(|a| a.get(1).and_then(serde_json::Value::as_str).map(str::to_string));
@@ -555,15 +560,15 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                         travel::walk_to(player, who, at, "bg3bot_take")?;
                     }
                 }
-                None if !travel::walk_up(player, who, item, USE_NEAR, TAKE_RANGE, o.name)? => {}
                 None => {
-                    log_info!(LOG, "{}: {who} picks up {item}", o.name);
-                    player.bridge.call("Pickup", &[serde_json::json!(who), serde_json::json!(item), serde_json::json!("bg3bot_take"), serde_json::json!(1)])?;
+                    if let Some(step) = super::loot::jars::pick_up(player, who, item, o.name)? {
+                        return Ok(step);
+                    }
                 }
             }
         }
         Goal::Travel(place) => {
-            if !o.alone && !travel::together(player, who) {
+            if !player.travel.solo && !travel::together(player, who) {
                 travel::look_again(player);
                 return Ok(Step::Waited(format!("{}: waiting for the party to gather", o.name)));
             }
@@ -711,28 +716,6 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
     Ok(Step::Acted(o.name.to_string()))
 }
 
-/// Whether `obj` is somebody alive whom `who` does not see from where it stands: a wall or a shut door is between them, and the way
-/// leads on. (Eighteen fire bolts were cast at Dolor through the door whose opening starts his scene, 2026-12-16.)
-fn out_of_sight(player: &Player, who: &str, obj: &str) -> Result<bool, BridgeError> {
-    Ok(player.bridge.is("IsCharacter", obj)? && !player.bridge.is("IsDead", obj)? && !player.bridge.sees(who, obj)?)
-}
-
-/// What is struck from one spot only, with the spot: the Selûnite outpost's moonstone hangs on its statue's staff over the
-/// gate and is hit from before the gate, on the bridge's side (tried 2026-12-14: from inside the fort fire bolts, magic
-/// missiles and crossbow bolts were all loosed at it and none landed, the statue standing between; one bolt from here broke it).
-const STANDS: [(&str, Pos); 1] = [("S_UND_Gem_42fed6e4-c2b9-415f-be94-0e4a0d873c7f", [154.0, 58.8, -219.3])];
-/// How far from such a thing the walk to its spot begins (farther off, the thing itself is journeyed to).
-const STAND_NEAR: f64 = 40.0;
-/// How near its spot the striker stands to strike from it.
-const ON_THE_SPOT: f64 = 1.5;
-/// The shot with the bow or crossbow in hand.
-const WEAPON_SHOT: &str = "Projectile_MainHandAttack";
-
-/// The spot `obj` is struck from, where it is struck from one only.
-fn stand(obj: &str) -> Option<Pos> {
-    STANDS.iter().find(|(thing, _)| crate::bridge::osi::same(thing, obj)).map(|(_, spot)| *spot)
-}
-
 /// How long a side matter is pursued before it is given up.
 const OPTIONAL_TIME: Duration = Duration::from_secs(5 * 60);
 /// How long a level is explored before the rest of it is left (the first act's lands hold some four hundred places of
@@ -834,7 +817,7 @@ const BREAKER_SHORT: f64 = 4.5;
 const BREACH_EVERY: Duration = Duration::from_secs(6);
 
 /// The harm under which a blow does nothing to `obj`, where it is such rubble (see [`DEBRIS`]).
-fn threshold(player: &Player, obj: &str) -> Result<Option<f64>, BridgeError> {
+pub(super) fn threshold(player: &Player, obj: &str) -> Result<Option<f64>, BridgeError> {
     for (status, least) in DEBRIS {
         if player.bridge.has_status(obj, status)? {
             return Ok(Some(least));

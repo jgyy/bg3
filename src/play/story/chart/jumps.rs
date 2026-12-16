@@ -208,7 +208,7 @@ fn boost(player: &mut Player, weak: &str) -> Result<bool, BridgeError> {
 /// nobody can help it, the party takes the way to `to` that all of them can, if there is one.
 pub(super) fn helps_over(player: &mut Player, map: &Arc<LevelMap>, who: &str, (from, landing): (Pos, Pos), (target, to): (&str, Pos)) -> Result<bool, BridgeError> {
     let leads = player.story.host.as_deref().is_some_and(|host| same(host, who));
-    let alone = player.story.current().is_none_or(|o| o.alone || o.apart || !o.unseen.is_empty());
+    let alone = player.travel.solo || player.story.current().is_none_or(|o| !o.unseen.is_empty());
     if !leads || alone || player.state.in_combat() || from[1] - landing[1] > 1.0 || joined(&map.grid, from, landing) {
         return Ok(false);
     }
@@ -258,7 +258,7 @@ pub(super) fn helps_over(player: &mut Player, map: &Arc<LevelMap>, who: &str, (f
 /// waits for the next rest, which brings the spell back.
 pub(in crate::play::story) fn in_company(player: &mut Player, who: &str) -> Result<f64, BridgeError> {
     let reach = leap(player, who)?;
-    let roams = player.story.current().is_some_and(|o| matches!(o.goal, Goal::Explore | Goal::Hunt) && !o.alone && !o.apart && o.unseen.is_empty());
+    let roams = player.story.current().is_some_and(|o| matches!(o.goal, Goal::Explore | Goal::Hunt) && !o.alone && o.unseen.is_empty());
     if !roams || player.state.in_combat() {
         return Ok(reach);
     }
@@ -383,7 +383,7 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
         (player.travel.chart.jumping, player.travel.chart.refusal) = (None, None);
         player.travel.landed = Some(Instant::now());
         // (Where no walk joins the two sides the others have yet to come over: the host holds at the landing for them.)
-        let together = player.story.current().is_some_and(|o| !o.alone && !o.apart && o.unseen.is_empty());
+        let together = !player.travel.solo && player.story.current().is_some_and(|o| o.unseen.is_empty());
         let parted = player.travel.chart.maps.peek(&player.travel.chart.fixtures.level).is_some_and(|map| !joined(&map.grid, jump.landing, jump.from));
         player.travel.across = (together && parted).then(|| travel::Across { from: jump.from, landing: jump.landing, since: Instant::now(), cleared: false });
         return false;
@@ -685,6 +685,11 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
             travel::leave_behind(player, who);
         }
         log_info!(LOG, "{who} cannot jump to {spot:?} now (it jumps {reach:.1} m): no jump is ordered");
+        // (Planned again and again, and never made: the ways go without it for a while, as without one that did not land.)
+        if host_leads && !player.travel.chart.once_more(from, spot) {
+            player.travel.chart.missed_jump(&[from, spot], false);
+            player.travel.chart.way = None;
+        }
         return Ok(None);
     }
     if long {

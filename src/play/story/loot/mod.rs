@@ -16,6 +16,7 @@
 
 pub(crate) mod books;
 mod food;
+pub(crate) mod jars;
 pub(crate) mod lock;
 mod loose;
 pub(crate) mod touch;
@@ -374,6 +375,7 @@ fn take_all(player: &mut Player, host: &str, what: &str, body: bool) -> Result<T
             // (The walk up to it is over here: opened on the run, the window was lost to the rest of the walk one time in three.)
             player.bridge.stand_still(host)?;
             player.travel.walk = None;
+            travel::ladder::called_off(player, host);
             if body {
                 player.bridge.call("OpenCharacterLootUI", &[json!(host), json!(what), json!(1)])?;
             } else {
@@ -405,6 +407,12 @@ pub fn window(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result
     }
     let button = |name: &str| shown.named(name).filter(|b| b.enabled != Some(false));
     if player.story.loot.took.is_none_or(|t| t.elapsed() > OPEN_TIME) {
+        // (A parasite goes to whoever's pack the game puts it into, for good: the host takes those out first, see [`jars`].)
+        if let (Some((what, _)), Some(host)) = (player.story.loot.opened.clone(), player.story.host().map(str::to_string)) {
+            if jars::lift(player, &host, &what)? {
+                return Ok(Some(Step::Acted("took a parasite out of the open container".into())));
+            }
+        }
         if let Some(take) = button(WINDOW.1) {
             player.bridge.ui_act(&json!({ "click": { "id": take.id } }))?;
             player.story.loot.took = Some(Instant::now());
@@ -530,11 +538,21 @@ pub fn belongings(player: &mut Player, host: &str) -> Result<Option<Step>, Bridg
     Ok(Some(Step::Acted("walking to the party's belongings".into())))
 }
 
+/// Whether the host is on a ladder: nothing is picked up or opened from its rungs. (Up the Central Watch Tower the host was told half way to
+/// open a barrel at its foot, went back down for it, and the ladder was taken for one that leads nowhere, 2026-12-16.)
+fn climbs(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
+    let Some(at) = player.bridge.position(host)? else { return Ok(false) };
+    travel::ladder::climbing(player, host, at)
+}
+
 /// Sees to what the party lives on, where the objective leaves the host free to (not on a walk past watchers, not
 /// alone, not by a deadly space): camp supplies bought when they run short ([`crate::play::trade::errand`]), and
 /// what stands about for the taking, in passing and from far afield when the party is at a hunt.
 pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
-    if !o.unseen.is_empty() || o.alone || super::chart::perilous(player, player.bridge.position(host)?.unwrap_or_default()) {
+    if !o.unseen.is_empty() || player.travel.solo || super::chart::perilous(player, player.bridge.position(host)?.unwrap_or_default()) {
+        return Ok(None);
+    }
+    if climbs(player, host)? {
         return Ok(None);
     }
     // (Back in the first act's lands for an area alone, the party goes there and back, and picks up nothing by the way.)
@@ -800,6 +818,9 @@ fn nearest_by_walk(player: &mut Player, host: &str, mut found: Vec<(f64, String)
 
 /// Loots the nearest body left by the last fight; the step, or None when there is none worth the walk.
 pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    if climbs(player, host)? {
+        return Ok(None);
+    }
     player.story.loot.bodies.retain(|(_, since)| since.elapsed() < FRESH);
     if player.story.loot.bodies.is_empty() && player.story.loot.searched.is_none_or(|t| t.elapsed() > SEARCH_EVERY) {
         player.story.loot.searched = Some(Instant::now());

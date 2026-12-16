@@ -1,0 +1,115 @@
+//! The mind flayers' parasites in their jars: every one of them is the host's. A specimen is used up the moment it comes into the pack
+//! of anybody of the party, and the power it buys is theirs for good (`GLO_Tadpole_PostEA.txt`): a body's Take All put three of
+//! them into Gale's. So the host takes each with their own hands: those lying about ([`pick_up`]), and those in a chest or on a body
+//! before the rest of it is taken ([`lift`]). What belongs to somebody is only taken while nobody looks.
+
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use super::lock;
+use crate::bridge::osi::same;
+use crate::bridge::BridgeError;
+use crate::log_info;
+use crate::logging::Logger;
+use crate::play::story::travel;
+use crate::play::story::walkthrough::{Goal, MAIN_LINE};
+use crate::play::{Player, Step};
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.jars");
+
+/// What the game makes the specimens of: a True Soul's parasite, and the Absolute's gift to her own.
+const JARS: [&str; 2] = ["UNI_TadpolePowerJar_1ec327be-3b7f-4502-9586-860e057e09ae", "UNI_TadpolePowerJar_Absolute_d1f2b294-fdf8-43df-8d11-19743077cb68"];
+/// How soon after a specimen the next is taken out (it is out of the crate by then).
+const NEXT: Duration = Duration::from_millis(300);
+/// How near the host stands to what specimens are taken out of.
+const REACH: (f64, f64) = (1.5, 3.5);
+
+/// Whether the main line takes specimens out of `what`: a chest of somebody's is let be otherwise.
+pub(super) fn sought(what: &str) -> bool {
+    MAIN_LINE.iter().any(|o| matches!(o.goal, Goal::Specimens(holder) if same(holder, what)))
+}
+
+/// How many specimens `holder` holds.
+pub(crate) fn held(player: &Player, holder: &str) -> Result<i64, BridgeError> {
+    let mut all = 0;
+    for jar in JARS {
+        let answer = player.bridge.query("TemplateIsInInventory", &[json!(jar), json!(holder), Value::Null])?;
+        all += answer.and_then(|a| a.get(2).and_then(Value::as_i64)).unwrap_or(0);
+    }
+    Ok(all)
+}
+
+/// Has `who` take one specimen out of `holder`, opened before them; whether there was one.
+pub(super) fn lift(player: &mut Player, who: &str, holder: &str) -> Result<bool, BridgeError> {
+    for jar in JARS {
+        let found = player.bridge.query("GetItemByTemplateInInventory", &[json!(jar), json!(holder), Value::Null])?;
+        let Some(item) = found.and_then(|a| a.get(2).and_then(Value::as_str).map(str::to_string)).filter(|i| !i.is_empty() && !i.starts_with("NULL_")) else { continue };
+        log_info!(LOG, "{who} takes the parasite {item} out of {holder}");
+        // (One at a time: each that comes into the pack is one power, however many lay in a heap.)
+        player.bridge.call("ToInventory", &[json!(item), json!(who), json!(1), json!(1), json!(1)])?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Takes the specimens out of `holder` (a crate, a chest), one a step, its lock picked first: the step.
+pub(crate) fn out_of(player: &mut Player, who: &str, holder: &str, name: &str) -> Result<Step, BridgeError> {
+    if !travel::walk_up(player, who, holder, REACH.0, REACH.1, name)? {
+        return Ok(Step::Acted(format!("{name}: walking up")));
+    }
+    if lock::owned(player, holder)? {
+        if let Some(step) = lock::unseen(player, who, holder, name)? {
+            return Ok(step);
+        }
+    }
+    if player.bridge.is("IsLocked", holder)? {
+        return Ok(match lock::pick(player, who, holder)? {
+            lock::Picked::Open => Step::Acted(format!("{name}: its lock is open")),
+            lock::Picked::Underway => Step::Waited(format!("{name}: its lock is picked")),
+            lock::Picked::No(why) => {
+                log_info!(LOG, "{name}: {why}: given up");
+                player.story.give_up(MAIN_LINE.iter().find(|o| o.name == name).map_or("", |o| o.name));
+                Step::Acted(format!("gave up on {name}"))
+            }
+        });
+    }
+    let left = held(player, holder)?;
+    if !lift(player, who, holder)? {
+        return Ok(Step::Waited(format!("{name}: nothing more in it")));
+    }
+    // (The next at once, and the host stands here for a reason: with an order's time given to each, the docks' six were given up at
+    // the fifth for standing about, 2026-12-16.)
+    player.story.stood = None;
+    player.story.last_order = Instant::now().checked_sub(super::super::orders::reorder(player).saturating_sub(NEXT));
+    Ok(Step::Acted(format!("{name}: {left} to take")))
+}
+
+/// Has `who` walk up to `item` and pick it up: one of the parasites that belongs to somebody only while nobody looks (the step while
+/// that is waited for; None while it is walked to and once it is picked up). Everything else is picked up as it lies.
+pub(crate) fn pick_up(player: &mut Player, who: &str, item: &str, name: &str) -> Result<Option<Step>, BridgeError> {
+    if !travel::walk_up(player, who, item, super::super::USE_NEAR, super::super::TAKE_RANGE, name)? {
+        return Ok(None);
+    }
+    if item.contains("Tadpole") && lock::owned(player, item)? {
+        if let Some(step) = lock::unseen(player, who, item, name)? {
+            return Ok(Some(step));
+        }
+    }
+    log_info!(LOG, "{name}: {who} picks up {item}");
+    player.bridge.call("Pickup", &[json!(who), json!(item), json!("bg3bot_take"), json!(1)])?;
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_the_line_takes_them_out_of_is_sought() {
+        let holders: Vec<&str> = MAIN_LINE.iter().filter_map(|o| if let Goal::Specimens(holder) = o.goal { Some(holder) } else { None }).collect();
+        assert!(!holders.is_empty() && holders.iter().all(|h| sought(h)), "every one the line goes to");
+        assert!(!sought("CONT_GEN_Chest_Common_A_056_38e91728-1241-47e2-85e7-e3b19de65cf9"), "a chest of somebody's is let be");
+    }
+}

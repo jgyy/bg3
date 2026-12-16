@@ -23,6 +23,7 @@
 //! brings back in a ledger. The metres walked the engine does count, and is asked.
 
 mod acting;
+mod arts;
 mod blasts;
 pub mod budget;
 mod classes;
@@ -192,6 +193,12 @@ pub struct Turn {
     out_of_reach: Vec<String>,
     /// whether a way over a gap was looked for this turn and none found
     no_leap: bool,
+    /// how many times the member went over to an enemy by a flight or a step through the mists this turn (see [`arts`])
+    flights: u32,
+    /// the flight under way: from where, the metres the turn had left, and how many of them it takes
+    flight: Option<(crate::bridge::osi::Pos, f64, f64)>,
+    /// how many of the turn's metres its flights took that the game did not count
+    flown: f64,
     /// enemies within the weapon's reach that the member stepped right up to this turn, or tried to (struck from
     /// where it stands when the step led no nearer: they are in reach all the same)
     stepped: Vec<String>,
@@ -238,6 +245,8 @@ const STALEMATE: i64 = 3;
 pub struct Combat {
     /// the party members' running turns
     turn: BTreeMap<String, Turn>,
+    /// the rescue in the Iron Throne
+    rescue: arts::Rescue,
     /// turns the bot ended (so that one is not ended twice while the engine catches up)
     pub ended: BTreeMap<String, Instant>,
     /// how many turns had started in all when the bot ended each member's turn (until another starts, the member
@@ -415,23 +424,7 @@ fn can_cast(player: &Player, who: &str, t: &Turn, spell: &'static str, keep: f64
 /// Orders `who` to cast `spell` on `target`, and writes down what it costs: the turn's action or bonus action, what
 /// a rest brings back.
 fn cast(player: &mut Player, who: &str, t: &mut Turn, spell: &str, cost: &Cost, target: &str) -> Result<(), BridgeError> {
-    if cost.action {
-        t.actions = t.actions.saturating_sub(1);
-    }
-    if cost.bonus {
-        t.bonus = t.bonus.saturating_sub(1);
-    }
-    match cost.cooldown {
-        Cooldown::Turn => t.used.push(spell.to_string()),
-        Cooldown::Combat => {
-            player.combat.used.insert((guid(who).to_string(), spell.to_string()));
-        }
-        _ => {}
-    }
-    player.combat.ledger.charge(who, cost, spell);
-    if cost.concentration {
-        player.combat.concentrating.insert(guid(who).to_string());
-    }
+    book(player, who, t, spell, cost)?;
     // (A spell with a choice in it, or cast from a higher slot, goes by another name: the game's events name it so too.)
     let order = player.combat.costs.ordered(spell, cost.slot);
     if spell == tactics::BLESS && !same(story::walkthrough::LAEZEL, who) && !same(story::walkthrough::LAEZEL, target) && player.bridge.in_party(story::walkthrough::LAEZEL)? {
@@ -456,12 +449,35 @@ fn cast(player: &mut Player, who: &str, t: &mut Turn, spell: &str, cost: &Cost, 
     Ok(())
 }
 
+/// Writes down what `spell`, ordered of `who` at `cost`, takes of its turn and of what its rests gave it.
+fn book(player: &mut Player, who: &str, t: &mut Turn, spell: &str, cost: &Cost) -> Result<(), BridgeError> {
+    if cost.action {
+        t.actions = t.actions.saturating_sub(1);
+    }
+    if cost.bonus {
+        t.bonus = t.bonus.saturating_sub(1);
+    }
+    match cost.cooldown {
+        Cooldown::Turn => t.used.push(spell.to_string()),
+        Cooldown::Combat => {
+            player.combat.used.insert((guid(who).to_string(), spell.to_string()));
+        }
+        _ => {}
+    }
+    if !arts::free_of_cost(player, who, cost)? {
+        player.combat.ledger.charge(who, cost, spell);
+    }
+    if cost.concentration {
+        player.combat.concentrating.insert(guid(who).to_string());
+    }
+    Ok(())
+}
+
 /// The turn `who` has just begun: with what it has beyond one action and one bonus action (a thief's quick hands give a
 /// second bonus action, haste a second action).
 fn begun(player: &Player, who: &str) -> Result<Turn, BridgeError> {
     let mut t = Turn::fresh();
-    let quick = player.bridge.query("HasPassive", &[json!(who), json!("FastHands"), serde_json::Value::Null])?;
-    if quick.and_then(|a| a.get(2).and_then(serde_json::Value::as_i64)) == Some(1) {
+    if player.bridge.has_passive(who, "FastHands")? {
         t.bonus += 1;
     }
     if player.bridge.has_status(who, "HASTE")? || player.bridge.has_status(who, kit::SPEEDY)? {
@@ -620,7 +636,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     // (A known fight's plan holds whatever brought the fight on.)
     let foes = plans::without_bursting(plans::without_spared(tactics::foes(player, who)?), !tactics::caster(who));
     let mut focus = first_down(player, objective, &foes)?;
-    let movement = player.bridge.resource(who, "Movement", 0)?.unwrap_or(0.0);
+    let movement = arts::metres(player, who, t)?;
     let reach = if tactics::caster(who) { SPELL_RANGE } else { movement + MELEE_REACH };
     // (The one the party struck at last is struck at again where this one gets to it: seven goblins each struck once were
     // seven goblins standing, while one struck by all falls.)
@@ -629,6 +645,17 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     }
     let focus: Vec<&str> = focus.iter().map(String::as_str).collect();
     let focus = focus.as_slice();
+    if t.blows == 0 {
+        if let Some(step) = arts::rescue(player, who, t, movement)? {
+            return Ok(Some(step));
+        }
+        if t.ready.is_some() {
+            return Ok(None);
+        }
+    }
+    if t.blows == 0 && arts::over(player, who, t, &foes, focus, movement)? {
+        return Ok(Some(Step::Acted("went over to an enemy no walk gets to".into())));
+    }
     // (Cut off from the fight, no enemy within reach and a gap between: over it first, before the bonus action the jump takes is
     // spent on anything else.)
     if t.blows == 0 && !t.no_leap && !foes.iter().any(|e| e.seen && e.distance <= reach) && closing::rejoin(player, who, t, &foes, movement)? {
@@ -720,7 +747,7 @@ fn extra_blows(player: &Player, who: &str, t: &mut Turn) -> Result<u32, BridgeEr
     }
     let mut extra = 0;
     for (passive, blows) in EXTRA_ATTACKS {
-        if player.bridge.query("HasPassive", &[json!(who), json!(passive), serde_json::Value::Null])?.and_then(|a| a.get(2).and_then(serde_json::Value::as_i64)) == Some(1) {
+        if player.bridge.has_passive(who, passive)? {
             extra = blows;
             break;
         }

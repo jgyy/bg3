@@ -9,16 +9,18 @@
 //! as any other); a rest asked for in camp goes by the camp's supplies screen and its night (whoever wishes to speak
 //! is talked to, then the day is ended); the party wakes in camp and leaves it by the same menu's camp item.
 
+mod day;
 mod raising;
 
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 
+use day::{day_spells, DayCast};
 use raising::{help_up, revive, Reviving};
-pub(crate) use raising::{revivify_scrolls, REVIVIFY_SCROLL};
+pub(crate) use raising::{unraisable, REVIVIFY_SCROLL};
 
-use super::walkthrough::{Goal, GALE, SHADOWHEART};
+use super::walkthrough::{Goal, GALE, SHADOWHEART, WITHERS};
 use crate::bridge::osi::same;
 use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
@@ -70,8 +72,6 @@ const LEAVE_EVERY: Duration = Duration::from_secs(20);
 pub(crate) const CASTERS: [&str; 2] = [GALE, SHADOWHEART];
 /// The flag the camp sets for its night (talks around the fire, then sleep).
 const NIGHT: &str = "GLO_CAMP_State_NightMode_fb53edc2-9a89-4ad2-af83-20b5fe425cdd";
-/// Withers, who comes to camp with words for the party.
-const WITHERS: &str = "S_GLO_JergalAvatar_0133f2ad-e121-4590-b5f0-a79413919805";
 /// Answers that ask Withers to raise the fallen.
 const RAISE: &[&str] = &["resurrect", "raise", "revive", "bring back", "fallen"];
 
@@ -212,8 +212,10 @@ fn level_up(player: &mut Player) -> Result<(), BridgeError> {
 /// The rest the party needs now, if any.
 fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Option<Rest>, BridgeError> {
     // (A party short of four takes a long rest in camp now and then, where the companions waiting there are asked along.)
+    // (Not while somebody is being swapped for another in camp: between the two the party is short for a moment, and slept a whole night
+    // for it, 2026-12-16.)
     let size = super::party(player)?.len();
-    if size < FULL_PARTY && player.story.upkeep.fill_camp.is_none_or(|t| t.elapsed() > FILL_EVERY) {
+    if size < FULL_PARTY && !super::roster::sees_to_it(player, host) && player.story.upkeep.fill_camp.is_none_or(|t| t.elapsed() > FILL_EVERY) {
         player.story.upkeep.fill_camp = Some(Instant::now());
         log_info!(LOG, "the party is {size} strong: a long rest in camp to ask a companion along");
         return Ok(Some(Rest::Long));
@@ -505,63 +507,6 @@ fn raise_the_fallen(player: &mut Player, screen: &Screen, host: &str, in_camp: b
 
 /// What the minimap calls the camp.
 const CAMPSITE: &str = "Campsite";
-/// The spells that last the day, and the status each leaves: cast once the party is rested by whoever knows them (an
-/// aid for all who stand near its caster). (No mage armour: it is for those who wear no armour, and the party's
-/// wizard wears what it found.)
-const DAY_SPELLS: [(&str, &str); 1] = [("Shout_Aid", "AID")];
-/// How often the party is looked at for the day's spells.
-const DAY_SPELLS_EVERY: Duration = Duration::from_secs(30);
-/// How long a day's spell is given to take hold before its caster is looked at.
-const DAY_SPELL_TIME: Duration = Duration::from_secs(4);
-
-/// A day's spell just cast, until it is seen to have taken hold.
-#[derive(Debug, Clone)]
-struct DayCast {
-    /// who cast it
-    caster: String,
-    /// the spell
-    spell: &'static str,
-    /// the status it leaves on its caster
-    status: &'static str,
-    /// what was written down for it
-    paid: crate::play::combat::budget::Cost,
-}
-
-/// Casts the next of the day's spells that a party member knows, lacks, and has a slot for (written down as in a
-/// fight); the step, or None when there is none to cast now. A spell that did not take hold (its caster was walking,
-/// or the game refused it) costs nothing after all, and is left for this run.
-fn day_spells(player: &mut Player) -> Result<Option<Step>, BridgeError> {
-    if player.story.upkeep.day_spells.is_some_and(|t| t.elapsed() < DAY_SPELLS_EVERY) {
-        return Ok(None);
-    }
-    player.story.upkeep.day_spells = Some(Instant::now());
-    if let Some(cast) = player.story.upkeep.day_cast.take() {
-        if !player.bridge.has_status(&cast.caster, cast.status)? {
-            log_info!(LOG, "{}'s {} did not take hold: its cost is given back, and it is left be", cast.caster, cast.spell);
-            player.combat.ledger.refund(&cast.caster, &cast.paid, cast.spell);
-            player.story.upkeep.day_refused.insert((cast.caster, cast.spell));
-        }
-    }
-    player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
-    for (spell, status) in DAY_SPELLS {
-        let cost = player.combat.costs.of(spell);
-        for member in super::party(player)? {
-            if player.story.upkeep.day_refused.contains(&(member.clone(), spell)) || !player.bridge.has_spell(&member, spell)? || player.bridge.has_status(&member, status)? {
-                continue;
-            }
-            let Some(paid) = crate::play::combat::budget::payable(player, &member, spell, &cost, 0.0)? else { continue };
-            log_info!(LOG, "{member} casts {spell} for the day");
-            player.combat.ledger.charge(&member, &paid, spell);
-            player.bridge.use_spell(&member, spell, &member)?;
-            player.story.upkeep.day_cast = Some(DayCast { caster: member, spell, status, paid });
-            // (Looked at again soon: whether it took hold, and the next of the day's spells.)
-            player.story.upkeep.day_spells = Some(Instant::now() - DAY_SPELLS_EVERY + DAY_SPELL_TIME);
-            return Ok(Some(Step::Acted(format!("cast {spell} for the day"))));
-        }
-    }
-    Ok(None)
-}
-
 /// How much of its life a member goes into a hard fight with at least, where no rest gives it back.
 const PATCHED: f64 = 0.7;
 /// How long a potion drunk or a healing cast is given to take before the next.
@@ -662,6 +607,12 @@ fn unheard(asked: Instant, act: Option<Instant>, talk: Option<Instant>) -> bool 
     asked.elapsed() > REST_QUESTION && [act, talk].into_iter().flatten().all(|at| at < asked)
 }
 
+/// Whether a long rest asked for has yet to end (nobody is asked to come or to stay meanwhile).
+pub(super) fn night_under_way(player: &Player) -> bool {
+    let u = &player.story.upkeep;
+    u.long && u.last_rest.is_some_and(|t| t.elapsed() < REST_TIMEOUT) && player.state.rests_ended == u.rests_ended
+}
+
 /// Keeps the party fit (levels, rests, the way out of camp); the step, or None when nothing is needed now.
 pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<Step>, BridgeError> {
     if player.state.resting {
@@ -707,7 +658,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         return Ok(None);
     }
     // (Where the host goes alone, nobody walks after it, to help it up or to raise it either: who walks there dies.)
-    if !player.story.current().is_some_and(|o| o.alone) || super::downed_near(player, host)? {
+    if !player.travel.solo || super::downed_near(player, host)? {
         if let Some(step) = help_up(player)? {
             return Ok(Some(step));
         }
@@ -730,6 +681,8 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     let u = &player.story.upkeep;
     let next_night = nights && !in_camp && player.state.rests_ended != u.rests_ended && u.left_camp.is_none_or(|t| t.elapsed() > SETTLED);
     let rest = if soon && !ahead && !next_night { None } else { rest_needed(player, host, screen)?.or(nights.then_some(Rest::Long)) };
+    // (Cazador lies beaten in his coffin: after a night he would be whole again.)
+    let rest = rest.filter(|rest| *rest != Rest::Long || !player.story.current().is_some_and(|o| o.sleepless));
     if rest.is_some() && player.saved_at.is_some_and(|t| t.elapsed() < super::waypoint::AFTER_SAVE) {
         // (The game is being saved: a rest asked for in the middle of it is one thing too many at once.)
         return Ok(Some(Step::Waited("the game is being saved".into())));
@@ -798,7 +751,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     }
     // (Now and then on the way, out of fights and talks: a crash of the game, or a fall, then costs little. Not in the
     // middle of what is not to be taken up halfway.)
-    let careful = player.story.current().is_some_and(|o| o.alone || o.stays || !o.unseen.is_empty());
+    let careful = player.travel.solo || player.story.current().is_some_and(|o| o.stays || !o.unseen.is_empty());
     if !in_camp && !careful && player.saved_at.get_or_insert_with(Instant::now).elapsed() >= SAVE_EVERY && crate::play::party::hale(player)? && out_of_harm(player, host)? {
         log_info!(LOG, "a good way on since the last save: saving the game (quicksave)");
         player.save()?;
@@ -812,7 +765,8 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     if in_camp {
         // A companion waiting in camp (one Withers raised stands there, out of the party) is asked along again
         // before the camp is left: walked up to and talked to, the answers that bring it along looked for.
-        let full = super::party(player)?.len() >= FULL_PARTY;
+        // (Nor while the roster swaps one for another: Wyll was asked into the place Jaheira had just been given.)
+        let full = super::party(player)?.len() >= FULL_PARTY || super::roster::sees_to_it(player, host);
         for c in crate::play::party::camp_candidates(host) {
             // (Gale was parted at the Mountain Pass road's gap: he is not asked along again.)
             if player.bridge.in_party(c)? || !player.bridge.distance(host, c)?.is_some_and(|d| d < CAMP) || player.bridge.is("IsDead", c)? || same(c, GALE) || full {

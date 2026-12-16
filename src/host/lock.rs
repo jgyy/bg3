@@ -71,13 +71,13 @@ mod tests {
         drop(first);
         // (A test beside this one that starts a program holds a copy of every open file for the instant between
         // its fork and its exec, this lock among them: the lock is free a moment after the drop, not always at once.)
+        // (And may hold one again the next instant: it is the lock taken anew that is waited for.)
         let freed = (0..50).any(|_| {
-            holder(dir.path()).is_none() || {
+            holder(dir.path()).is_none() && BotLock::take(dir.path()).unwrap().is_some() || {
                 std::thread::sleep(std::time::Duration::from_millis(20));
                 false
             }
         });
-        assert!(freed, "released");
-        assert!(BotLock::take(dir.path()).unwrap().is_some(), "free again");
+        assert!(freed, "released, and free again");
     }
 }

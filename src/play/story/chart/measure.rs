@@ -295,6 +295,20 @@ fn length(from: Pos, legs: &[Leg]) -> f64 {
     sum
 }
 
+/// How far is walked and jumped on a way from `from`, for the log: where a door, a hatch or a ladder sets its user down is not
+/// counted (a cellar lies hundreds of metres off on the map: the way down one hatch was told as a walk of 1,205 m).
+pub(super) fn on_the_ground(from: Pos, legs: &[Leg]) -> f64 {
+    let (mut sum, mut last) = (0.0, from);
+    for leg in legs {
+        let (Leg::Walk(p) | Leg::Use(_, p) | Leg::Jump(p)) = leg;
+        if !matches!(leg, Leg::Use(..)) {
+            sum += flat_distance(last, *p);
+        }
+        last = *p;
+    }
+    sum
+}
+
 /// Whether a way on the map ends too far short of its target to be walked (walked, it would stop at the nearest ground
 /// there is: the teleporter 758 m off did so), with the reason logged.
 pub(super) fn too_far_short(name: &str, target: &str, short: f64) -> bool {
@@ -447,6 +461,43 @@ impl Chart {
     }
 }
 
+/// How near a spot the map's ground must lie to be the ground there, in metres.
+const SNAP: f64 = 0.75;
+
+/// The spot of the map's ground at `at`, on its floor and away from the deadly spaces: None where there is none (off a ship's side,
+/// through a hole in its deck). ([`super::clear`] looks for the ground farther about: of a spot over the water beside the docks' ship
+/// it told the deck's, and one sent there drowned, 2026-12-16.)
+pub(crate) fn ground(player: &Player, at: Pos) -> Option<Pos> {
+    let grid = &player.travel.chart.maps.peek(&player.travel.chart.fixtures.level)?.grid;
+    let spot = grid.position(grid.nearest(at, SNAP)?);
+    (flat_distance(spot, at) <= SNAP && (spot[1] - at[1]).abs() <= SNAP && !grid.perilous(spot)).then_some(spot)
+}
+
+/// The map's ground within `reach` metres of `from` (height and all), away from its deadly spaces, one spot of it every two metres or
+/// so: where one could set foot who does not walk there.
+pub(crate) fn footholds(player: &Player, from: Pos, reach: f64) -> Vec<Pos> {
+    let Some(map) = player.travel.chart.maps.peek(&player.travel.chart.fixtures.level) else { return Vec::new() };
+    let (east, north) = crate::map::grid::place_of(from[0], from[2]);
+    let span = (reach / crate::map::grid::CELL).ceil() as i32;
+    let step = (FOOTHOLDS / crate::map::grid::CELL).round().max(1.0) as usize;
+    let mut found = Vec::new();
+    for de in (-span..=span).step_by(step) {
+        for dn in (-span..=span).step_by(step) {
+            for k in 0..map.grid.floors(east + de, north + dn).len() {
+                let at = map.grid.position((east + de, north + dn, k as u8));
+                let off = ((at[0] - from[0]).powi(2) + (at[1] - from[1]).powi(2) + (at[2] - from[2]).powi(2)).sqrt();
+                if off <= reach && !map.grid.perilous(at) {
+                    found.push(at);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// How far apart the footholds told of lie, in metres.
+const FOOTHOLDS: f64 = 1.5;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -493,6 +544,7 @@ mod tests {
         let legs = [Leg::Walk([3.0, 0.0, 0.0]), Leg::Use("door".into(), [500.0, 0.0, 0.0]), Leg::Walk([504.0, 0.0, 0.0])];
         assert_eq!(length([0.0, 0.0, 0.0], &legs), 504.0);
         assert_eq!(length([0.0, 0.0, 0.0], &[]), 0.0);
+        assert!(on_the_ground([0.0, 0.0, 0.0], &legs) < 10.0, "the way through the ring is no walk");
     }
 
     #[test]

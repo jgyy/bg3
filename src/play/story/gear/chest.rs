@@ -1,0 +1,92 @@
+//! The camp's chest: the party's hoard, which it dresses and arms itself from while it is in its camp.
+
+use std::time::{Duration, Instant};
+
+use serde_json::json;
+
+use super::{arms, gifts_known, numbers, stat_names, step, wear, wearable_by_name, Gear, LOG};
+use crate::bridge::BridgeError;
+use crate::log_info;
+use crate::play::story::{party, walkthrough};
+use crate::play::{Player, Step};
+
+/// How long what the camp's chest was seen to hold is taken to lie in it.
+const HOARD_AGE: Duration = Duration::from_secs(180);
+
+/// What lies in the camp's chest to wear and to fight with, each with its name in the data: nothing out of camp, where nobody has a
+/// hand in it, or where the chest is not known yet.
+pub(super) fn hoard(player: &mut Player, host: &str) -> Result<Vec<(String, String)>, BridgeError> {
+    let Some(chest) = player.pack.chest.clone().filter(|_| player.state.in_camp(host)) else { return Ok(Vec::new()) };
+    if let Some((at, held)) = &player.story.gear.hoard {
+        if at.elapsed() < HOARD_AGE {
+            return Ok(held.clone());
+        }
+    }
+    let gifts = gifts_known(player);
+    let items = player.bridge.inventory(&chest)?;
+    let stats_of = stat_names(player, &items)?;
+    let total = items.len();
+    let held: Vec<(String, String)> = items
+        .into_iter()
+        .zip(stats_of)
+        .filter_map(|(item, stat)| stat.map(|stat| (item, stat)))
+        .filter(|(item, stat)| gifts.contains_key(stat) && wearable_by_name(item) && wearable_by_name(stat) && !walkthrough::needed(item))
+        .collect();
+    log_info!(LOG, "the camp's chest holds {total} things, {} of them to wear or to fight with", held.len());
+    player.story.gear.hoard = Some((Instant::now(), held.clone()));
+    Ok(held)
+}
+
+/// What was taken out of the camp's chest is no longer in it.
+pub(super) fn take_out(player: &mut Player, item: &str) {
+    if let Some((_, held)) = &mut player.story.gear.hoard {
+        held.retain(|(i, _)| i != item);
+    }
+}
+
+/// How often the party is looked over in one stay in camp at most.
+const DRESSINGS: u32 = 24;
+
+/// In camp, dresses and arms whoever is of the party from all the party has, the camp's chest too: once when it comes there, and again
+/// whenever another joined it. The step, or None when everybody has the best there is for them. (Which chest is the camp's is learnt
+/// by what is sent there: one thing nobody wears, as a player sends it.)
+pub(in crate::play::story) fn in_camp(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    if player.pack.chest.is_none() {
+        if let Some(sent) = player.story.gear.sent.take() {
+            crate::play::pack::learn_chest(player, &sent)?;
+        } else {
+            let carried = player.bridge.inventory(host)?;
+            let (in_use, wearable) = (numbers(player, "IsEquipped", &carried)?, numbers(player, "IsEquipable", &carried)?);
+            let spare = carried.into_iter().enumerate().find(|(i, item)| in_use[*i] != Some(1) && wearable[*i] == Some(1) && !walkthrough::needed(item) && !item.contains("UNI_"));
+            if let Some((_, item)) = spare {
+                player.bridge.call("SendToCampChest", &[json!(item), json!(host)])?;
+                player.story.gear.sent = Some(item);
+                return Ok(Some(Step::Acted("sent a thing to the camp's chest".into())));
+            }
+        }
+    }
+    let members = party(player)?;
+    if player.story.gear.dressed.0 != members {
+        if player.story.gear.dressed.1 >= DRESSINGS {
+            return Ok(None);
+        }
+        player.story.gear.anew();
+        player.story.gear.dressed = (members, player.story.gear.dressed.1 + 1);
+    }
+    for pass in [arms, wear, step] {
+        if let Some(step) = pass(player, host)? {
+            return Ok(Some(step));
+        }
+    }
+    Ok(None)
+}
+
+impl Gear {
+    /// The party is out of its camp: the next time it comes there everybody is looked over once more.
+    pub(in crate::play::story) fn left_camp(&mut self) {
+        if self.dressed.1 > 0 {
+            self.dressed = (Vec::new(), 0);
+            self.hoard = None;
+        }
+    }
+}

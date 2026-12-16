@@ -101,7 +101,9 @@ const RANGED: [&str; 3] = ["Projectile_FireBolt", "Projectile_RayOfFrost", "Targ
 /// (Whoever else the host sees as an enemy is one: the grove's druids are, once they have turned on the party.)
 /// And Gortash's people in Wyrm's Rock: his bodyguards up by his office are enemies from the day he is crowned, and the first
 /// blow there brings him, his turrets and the Steel Watch on a party of level 9, which makes a pact with him later.
-const OUT_OF_REACH: [&str; 13] = [
+const OUT_OF_REACH: [&str; 14] = [
+    // (Those who may yet be of the company: the Stone Lord is an enemy until he is knocked out.)
+    "S_Player_",
     "S_UND_",
     "S_PLA_ZhentDungeon_",
     "S_FOR_Bottomless_",

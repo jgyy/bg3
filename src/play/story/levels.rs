@@ -12,9 +12,9 @@ use serde_json::json;
 
 use crate::bridge::ui::{Node, Screen};
 use crate::bridge::BridgeError;
+use crate::log_info;
 use crate::logging::Logger;
 use crate::play::{Player, Step};
-use crate::{log_info, log_warning};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.levels");
@@ -33,21 +33,27 @@ const CHOICES: [&str; 3] = ["subTabsSpellsList", "subTabsPassivesList", "subTabs
 const TABS: &str = "gameplayTabs";
 /// How long between two things done in the screen (it takes a moment to follow).
 const PACE: Duration = Duration::from_millis(700);
-/// How long the screen's opening show ("Level Up!", then what the level brings) runs at the longest: nothing is done in
-/// the screen before it ends, since anything done meanwhile stops it from ending, and the screen takes no click from
-/// the mouse while it runs.
-const INTRO: Duration = Duration::from_secs(22);
-/// What the show is made of, in the screen's tree (there while it runs).
-const SHOW: &str = "LevelUpIntroPanel";
-/// How long into the show what the controls allow is done in the screen: the show takes nothing before it is up.
-const SKIP_AFTER: Duration = Duration::from_secs(3);
-/// How long the feat tab is left to build its list after a click, before it is clicked again: it builds it in under a second when
+/// How long the screen's opening show ("Level Up!", then its panel slid from the middle of the screen to the left) is given at the
+/// longest: two seconds and a half of it, left alone. A click of the mouse in the middle of it strands the panel half way, where it
+/// takes no click at all: such a screen is closed and opened anew. (A warlock's two invocations were clicked at for a minute and a half
+/// so, and every other level waited out the twenty seconds the stranded show was taken to last, 2026-12-16.)
+const SLIDES: Duration = Duration::from_secs(8);
+/// How many times a screen whose panel does not come to its place is opened anew before it is worked as it stands.
+const STRANDED: u32 = 2;
+/// How long after it came up a level that asks for nothing is accepted: that goes through the button's own method, whatever slides.
+const SKIP_AFTER: Duration = Duration::from_secs(2);
+/// How long the screen of a level accepted is given to make way for the next level's, at most.
+const MAKES_WAY: Duration = Duration::from_secs(4);
+/// How many times boxes are clicked to no effect before the screen is closed and opened anew.
+const DEAF: u32 = 3;
+/// The screen's title: the class and the level taken ("Warlock Lv 3").
+const TITLE: &str = "ClassText";
+/// What the panel tells first, and how far from the screen's left edge its middle is at most once it has come to its place, in shares
+/// of the screen's width.
+const PANEL_TELLS: (&str, f64) = ("Health Increased", 0.36);
+/// How long a tab (the feats', the spells') is left to build its list after a click, before it is clicked again: it builds it in under a second when
 /// the click was taken, and the show takes none at first (a click lost to it cost each member five seconds, 2026-12-15).
 const TAB_BUILDS: Duration = Duration::from_millis(1200);
-/// How long the screen's texts must stand still, the show gone, before the first thing is done in it.
-const STILL: Duration = Duration::from_millis(1400);
-/// The least a screen is waited on, whatever it shows.
-const AT_LEAST: Duration = Duration::from_secs(5);
 /// How long a level-up screen may stay up without its level taken before it is closed.
 const SCREEN_TIME: Duration = Duration::from_secs(90);
 /// How long a level whose screen asked for more than the bot could give is left before its screen is tried again.
@@ -61,7 +67,8 @@ const CHOSEN: Duration = Duration::from_millis(350);
 const SCHOOLS: [&str; 8] = ["Evocation", "Abjuration", "Transmutation", "Illusion", "Conjuration", "Enchantment", "Necromancy", "Divination"];
 /// What is ticked first in a choice made by ticking: a battle master's attacks (none asks a reaction of the player
 /// at each blow).
-const PICKS: [&str; 4] = ["Trip Attack", "Menacing Attack", "Disarming Attack", "Pushing Attack"];
+const PICKS: [&str; 10] =
+    ["Trip Attack", "Menacing Attack", "Disarming Attack", "Pushing Attack", "Agonising Blast", "Repelling Blast", "Devil's Sight", "Lifedrinker", "Fiendish Vigour", "Thirsting Blade"];
 /// The data class of a spell on offer.
 const SPELL: &str = "VMCharacterCreationSpell";
 /// What a level that offers a feat takes, best first: two points of the ability the class lives by (the list's first
@@ -91,15 +98,15 @@ pub struct Levels {
     failed: Option<Instant>,
     /// the texts of the screen as last written down
     noted: Vec<String>,
-    /// since when the show has been gone and the texts have not changed (None while either holds)
-    still_since: Option<Instant>,
-    /// whether the screen was acted on before its show could have run its course
-    early: bool,
-    /// whether the show was clicked through in this screen (a player's click on its panel, a few seconds in)
-    show_clicked: bool,
-    /// whether such a screen ever came to nothing (it is then never acted on before the show has run its course)
-    no_early: bool,
-    /// when the feat tab was last clicked (a click again before its list is built starts it over)
+    /// whether the screen's panel has slid to its place
+    settled: bool,
+    /// how many screens in a row were closed for a panel that did not
+    stranded: u32,
+    /// the level just accepted, as the screen's title tells it (the next one's screen comes up in its place)
+    taken: Option<String>,
+    /// how many times boxes were ticked without the screen's texts changing for it
+    ticked: u32,
+    /// when a tab was last clicked (a click again before its list is built starts it over)
     tab_clicked: Option<Instant>,
 }
 
@@ -111,7 +118,7 @@ impl Levels {
 
     /// Forgets what was under way (a game loaded: its screens are gone with it).
     pub fn loaded(&mut self) {
-        *self = Levels { no_early: self.no_early, ..Levels::default() };
+        *self = Levels::default();
     }
 }
 
@@ -142,10 +149,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     }
     let window = screen.widgets().into_iter().find(|w| w.contains(WIDGET)).and_then(|w| screen.widget(w));
     let Some(window) = window else {
-        player.story.levels.screen = None;
-        player.story.levels.still_since = None;
-        player.story.levels.early = false;
-        player.story.levels.show_clicked = false;
+        (player.story.levels.screen, player.story.levels.settled, player.story.levels.taken) = (None, false, None);
         return open(player, screen);
     };
     // (A fight that broke out with the screen up (or that the bot heard of only now) comes first: it is closed.)
@@ -160,47 +164,36 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         return Ok(Some(Step::Waited("the level-up screen is up".into())));
     }
     player.story.levels.acted = Some(Instant::now());
-    let changed = note(player, window);
-    // (The show runs while its panel is in the screen's tree; once it is gone and the texts stand still a moment, the
-    // screen takes what is done in it. Its skipping is tried once, a few seconds in.)
-    let showing = window.walk().iter().any(|n| n.name == SHOW);
-    if showing || changed {
-        player.story.levels.still_since = None;
-    } else {
-        player.story.levels.still_since.get_or_insert_with(Instant::now);
-    }
-    // (While the show runs the screen takes no click of the mouse, and one made freezes it: what is done meanwhile goes
-    // through the controls' own methods, which take no notice of the show lying over them: the feat and the ability
-    // points, and the level itself when the screen allows it.)
-    if showing && since.elapsed() >= SKIP_AFTER {
-        if let Some(step) = ability(player, window)? {
-            return Ok(Some(step));
+    // (Several levels due come one after the other in the same window, each with a show of its own.)
+    if player.story.levels.taken.is_some() {
+        if title(window) == player.story.levels.taken && since.elapsed() < MAKES_WAY {
+            return Ok(Some(Step::Waited("the next level's screen comes up".into())));
         }
-        if let Some(step) = feat(player, window)? {
-            return Ok(Some(step));
-        }
-        if let Some(accept) = accept(window) {
-            log_info!(LOG, "the level is taken in its screen, {:.1} s in, while its show runs ({:?})", since.elapsed().as_secs_f64(), accept.first_text());
-            player.bridge.ui_act(&json!({ "click": { "id": accept.id } }))?;
-            player.story.levels.screen = None;
-            return Ok(Some(Step::Acted("accepted a level in its screen".into())));
-        }
-    }
-    // (The show is a player's to click through: its panel is clicked once, a few seconds in, instead of waited out.)
-    let panel = window.walk().iter().find(|n| n.name == SHOW).map(|n| n.id);
-    if let Some(id) = panel.filter(|_| showing && since.elapsed() >= SKIP_AFTER && !player.story.levels.show_clicked) {
-        player.story.levels.show_clicked = true;
-        log_info!(LOG, "the level-up show is clicked through, {:.1} s in", since.elapsed().as_secs_f64());
-        player.bridge.ui_act(&json!({ "click": { "id": id } }))?;
-        return Ok(Some(Step::Acted("clicked through the level-up show".into())));
-    }
-    let over = !player.story.levels.no_early && since.elapsed() >= AT_LEAST && player.story.levels.still_since.is_some_and(|t| t.elapsed() >= STILL);
-    if since.elapsed() < INTRO && !over {
+        (player.story.levels.taken, player.story.levels.screen) = (None, Some(Instant::now()));
         return Ok(Some(Step::Waited("the level-up screen opens its show".into())));
     }
-    if !player.story.levels.early && since.elapsed() < INTRO {
-        log_info!(LOG, "the level-up screen's show is over after {:.1} s (game at {}x)", since.elapsed().as_secs_f64(), player.speed);
-        player.story.levels.early = true;
+    if note(player, window) {
+        player.story.levels.ticked = 0;
+    }
+    if player.story.levels.ticked >= DEAF {
+        log_info!(LOG, "the level-up screen takes no click: closed, to be opened anew");
+        (player.story.levels.screen, player.story.levels.settled, player.story.levels.ticked) = (None, false, 0);
+        player.bridge.input(&json!([{ "key": "escape" }]))?;
+        return Ok(Some(Step::Acted("closed a deaf level-up screen".into())));
+    }
+    if !player.story.levels.settled && slid(screen, window) {
+        (player.story.levels.settled, player.story.levels.stranded) = (true, 0);
+    }
+    if !player.story.levels.settled && player.story.levels.stranded < STRANDED {
+        if since.elapsed() < SKIP_AFTER || (since.elapsed() < SLIDES && accept(window).is_none()) {
+            return Ok(Some(Step::Waited("the level-up screen opens its show".into())));
+        }
+        if accept(window).is_none() {
+            log_info!(LOG, "the level-up screen's panel has not come to its place in {:.0} s: closed, to be opened anew", since.elapsed().as_secs_f64());
+            (player.story.levels.screen, player.story.levels.stranded) = (None, player.story.levels.stranded + 1);
+            player.bridge.input(&json!([{ "key": "escape" }]))?;
+            return Ok(Some(Step::Acted("closed a stranded level-up screen".into())));
+        }
     }
     if since.elapsed() <= SCREEN_TIME {
         if let Some(step) = choose(player, window)? {
@@ -214,22 +207,23 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         }
     }
     if let Some(accept) = accept(window) {
-        log_info!(LOG, "the level is taken in its screen ({:?})", accept.first_text());
+        log_info!(LOG, "the level is taken in its screen, {:.1} s in ({:?})", since.elapsed().as_secs_f64(), accept.first_text());
         player.bridge.ui_act(&json!({ "click": { "id": accept.id } }))?;
-        player.story.levels.screen = None;
+        (player.story.levels.screen, player.story.levels.settled, player.story.levels.taken) = (None, false, title(window));
         return Ok(Some(Step::Acted("accepted a level in its screen".into())));
     }
     if since.elapsed() <= SCREEN_TIME {
         return Ok(Some(Step::Waited("the level-up screen is up".into())));
     }
     log_info!(LOG, "the level-up screen asks for more than the bot can choose: closed, its level is left for later");
-    if player.story.levels.early {
-        log_warning!(LOG, "a screen acted on before its show had run its course came to nothing: its show is waited out from now on");
-        player.story.levels.no_early = true;
-    }
     player.story.levels.failed = Some(Instant::now());
     player.bridge.input(&json!([{ "key": "escape" }]))?;
     Ok(Some(Step::Acted("closed the level-up screen".into())))
+}
+
+/// The class and the level the screen is for, as its title tells.
+fn title(window: &Node) -> Option<String> {
+    window.named(TITLE).and_then(|t| t.text.clone())
 }
 
 /// The button that takes the level, once the screen allows it (it is greyed out while a choice is open).
@@ -284,12 +278,22 @@ fn open_choice(window: &Node) -> Option<(&Node, usize, u32)> {
     tabs.all_named("mainTab").iter().enumerate().find_map(|(i, tab)| short(tab.named("selection").and_then(|s| s.text.as_deref())).map(|m| (tabs, i, m)))
 }
 
+/// Whether the screen's panel stands in its place on the left, the opening show over.
+fn slid(screen: &Screen, window: &Node) -> bool {
+    let Some([_, _, width, _]) = screen.walk().first().and_then(|n| n.rect) else { return false };
+    let middle = window.walk().into_iter().find(|n| n.text.as_deref().is_some_and(|t| t.trim() == PANEL_TELLS.0)).and_then(|n| n.centre());
+    middle.is_some_and(|[x, _]| x < PANEL_TELLS.1 * width)
+}
+
 /// Makes the next of the screen's open choices: its tab opened, then the best of its icons clicked, by the level and
-/// school their data tells (the screen's tooltips come up only for a window that has the focus). The step, or None
-/// when the screen shows no choice the bot knows how to make.
+/// school their data tells (the screen's tooltips come up only for a window that has the focus). The tab is opened with the mouse,
+/// as the feat tab is. The step, or None when the screen shows no choice the bot knows how to make.
 fn choose(player: &mut Player, window: &Node) -> Result<Option<Step>, BridgeError> {
     let Some((list, tab, missing)) = open_choice(window) else { return Ok(None) };
     if list.selected != Some(tab as i64) {
+        if let Some(at) = items(list).get(tab).and_then(|item| item.centre()) {
+            return click_tab(player, at, "a choice of the level").map(Some);
+        }
         player.bridge.ui_act(&json!({ "select": { "id": list.id, "index": tab } }))?;
         return Ok(Some(Step::Acted("opened a choice of the level".into())));
     }
@@ -304,6 +308,9 @@ fn choose(player: &mut Player, window: &Node) -> Result<Option<Step>, BridgeErro
     offered.sort_unstable();
     let chosen: Vec<(i64, usize, i64)> = offered.into_iter().take(missing as usize).collect();
     if chosen.is_empty() {
+        if player.story.levels.tab_clicked.is_some_and(|t| t.elapsed() < TAB_BUILDS) {
+            return Ok(Some(Step::Waited("a tab of the level-up screen builds its list".into())));
+        }
         return tick(player, &all, drawn, missing);
     }
     for (level, school, id) in &chosen {
@@ -330,6 +337,7 @@ fn tick(player: &mut Player, screen: &Screen, window: &Node, missing: u32) -> Re
         player.bridge.input(&json!([{ "move": [x - 4, y - 4] }, { "wait": 2 }, { "move": [x, y] }, { "wait": 2 }, { "click": [x, y] }]))?;
         std::thread::sleep(CHOSEN);
     }
+    player.story.levels.ticked += 1;
     Ok(Some(Step::Acted("ticked what the level asks".into())))
 }
 
@@ -421,6 +429,20 @@ fn place(list: &Node, id: i64) -> Option<usize> {
     items(list).iter().position(|item| item.walk().iter().any(|n| n.id == id))
 }
 
+/// Opens the tab drawn about `at` (`what` it is, for the log) with the mouse, and waits for its list: clicked again only where the
+/// click was lost on the show.
+fn click_tab(player: &mut Player, at: [f64; 2], what: &str) -> Result<Step, BridgeError> {
+    if player.story.levels.tab_clicked.is_some_and(|t| t.elapsed() < TAB_BUILDS) {
+        return Ok(Step::Waited("a tab of the level-up screen builds its list".into()));
+    }
+    player.story.levels.tab_clicked = Some(Instant::now());
+    // (Whole numbers: the bridge takes no others for a place on the screen.)
+    let (x, y) = (at[0].round() as i32, at[1].round() as i32);
+    log_info!(LOG, "opening {what} in the level-up screen with a click at [{x}, {y}]");
+    player.bridge.input(&json!([{ "move": [x - 8, y - 8] }, { "wait": 4 }, { "click": [x, y] }]))?;
+    Ok(Step::Acted(format!("opened {what}")))
+}
+
 /// Takes a feat where the screen waits for one (its Accept stays greyed out until then): the feat tab is opened with
 /// the mouse (from a few seconds into the show on: where the show takes no click, it is tried again every few seconds
 /// until it ends) and the wanted feat chosen in the feats' list through the control's own method. The tab list's own
@@ -432,16 +454,8 @@ fn feat(player: &mut Player, window: &Node) -> Result<Option<Step>, BridgeError>
         return Ok(None);
     }
     let Some(list) = window.named(FEATS) else {
-        let Some([x, y]) = tab.centre() else { return Ok(None) };
-        if player.story.levels.tab_clicked.is_some_and(|t| t.elapsed() < TAB_BUILDS) {
-            return Ok(Some(Step::Waited("the feat tab builds its list".into())));
-        }
-        player.story.levels.tab_clicked = Some(Instant::now());
-        // (Whole numbers: the bridge takes no others for a place on the screen.)
-        let (x, y) = (x.round() as i32, y.round() as i32);
-        log_info!(LOG, "opening the feat tab of the level-up screen with a click at [{x}, {y}]");
-        player.bridge.input(&json!([{ "move": [x - 8, y - 8] }, { "wait": 4 }, { "click": [x, y] }]))?;
-        return Ok(Some(Step::Acted("opened the feat tab".into())));
+        let Some(at) = tab.centre() else { return Ok(None) };
+        return click_tab(player, at, "the feat tab").map(Some);
     };
     let class = window.named("classInfo").and_then(|n| n.text.as_deref()).unwrap_or_default();
     let wanted = if MARTIAL.iter().any(|c| class.contains(c)) { MARTIAL_FEATS } else { CASTER_FEATS };
@@ -480,6 +494,22 @@ mod tests {
         let screen = boxes(20.0);
         let found = ticks(screen.walk()[0]);
         assert_eq!(found, vec![("Rally".to_string(), [45.5, 29.5], false), ("Trip Attack".to_string(), [45.5, 39.5], false), ("Parry".to_string(), [45.5, 49.5], true)]);
+    }
+
+    /// A level-up screen whose panel tells of the health `left` from the screen's left edge.
+    fn sliding(left: f64) -> Screen {
+        Screen::new(vec![lenient::model(&json!({"tree": {"id": 1, "type": "Grid", "rect": [0.0, 0.0, 2560.0, 1600.0], "children": [
+            {"id": 2, "type": "TextBlock", "name": "ClassText", "text": "Warlock Lv 3"},
+            {"id": 3, "type": "TextBlock", "text": "Health Increased ", "rect": [left, 623.0, 190.0, 36.0]}]}}))])
+    }
+
+    #[test]
+    fn the_panel_is_in_its_place_only_once_it_has_slid_to_the_left() {
+        // (As measured: 1181 from the left while the show is on, 618 once it is over.)
+        let (middle, left) = (sliding(1181.0), sliding(618.0));
+        assert!(!slid(&middle, middle.walk()[0]));
+        assert!(slid(&left, left.walk()[0]));
+        assert_eq!(title(left.walk()[0]).as_deref(), Some("Warlock Lv 3"));
     }
 
     fn screen(spells: &str, prepared: &str) -> Screen {

@@ -16,11 +16,14 @@ use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::Player;
 
+/// The objective whose coming opens Cazador's palace to the party.
+const CAZADORS: &str = "look into the cellars by Gortash's people";
+
 /// Ground kept out of until an objective is reached, by level: the level, the box (east and west, north and south, in
 /// metres), and the objective whose coming lifts it. Moonrise Towers is the Absolute's fortress: its guards turn on
 /// trespassers (a fight the party at the level it has then cannot win: the first run fell there again and again), and
 /// storming it is an objective of its own.
-pub(super) const OFF_LIMITS: [(&str, [f64; 6], &str); 7] = [
+pub(super) const OFF_LIMITS: [(&str, [f64; 6], &str); 11] = [
     ("SCL_Main_A", [-260.0, -40.0, -310.0, -95.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
     // (The road to the towers' gate, where an army's guards take the party and a scene sets it down in the prison pocket far to the
     // east, its belongings taken and the only way out a portal that kills: the explorer went in at about [-282, -20] on 2026-12-07. Its east
@@ -43,6 +46,12 @@ pub(super) const OFF_LIMITS: [(&str, [f64; 6], &str); 7] = [
     // heights it holds): the Faith-Leap's path runs over a void, and the party that explored there fell to its death again and again; the
     // trials are the walkthrough's, each begun at its statue, and no ground of theirs is walked for the sake of seeing it.)
     ("SCL_Main_A", [-870.0, -660.0, -800.0, -690.0, -70.0, 8.0], "storm Moonrise Towers up to the door of its roof"),
+    // (Cazador Szarr's palace, its attic, the hall under it and his dungeon: gone into with Astarion or not at all. Their master dead
+    // without him, his quest is over with nothing settled. The bounds are the game's own areas'.)
+    ("CTY_Main_A", [-1333.0, -1225.0, 943.0, 1034.0, 15.0, 80.0], CAZADORS),
+    ("CTY_Main_A", [-786.0, -686.0, 1016.0, 1116.0, -10.0, 100.0], CAZADORS),
+    ("CTY_Main_A", [-914.0, -814.0, 966.0, 1137.0, -60.0, 105.0], CAZADORS),
+    ("CTY_Main_A", [-1996.0, -1836.0, 789.0, 1089.0, -60.0, 50.0], CAZADORS),
 ];
 
 /// The levels whose guards jail whoever they catch on guarded ground.

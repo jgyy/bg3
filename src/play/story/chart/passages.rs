@@ -17,7 +17,7 @@ use crate::map::LevelMap;
 use crate::play::story::explore::barred;
 use crate::play::story::loot::lock::{self, Picked};
 use crate::play::story::walkthrough::Goal;
-use crate::play::Player;
+use crate::play::{Player, Step};
 
 /// What the names of holes the party's characters are not to go through say: those made for the small and the tiny, the
 /// goblins' crawl-holes between the floors of their camp and the children's into their hideout. Used by the party they
@@ -192,6 +192,12 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
         let answers = player.bridge.batch(&asks)?;
         locked.extend(doors.iter().zip(&answers).filter(|(_, a)| a.pointer("/args/1").and_then(Value::as_i64) == Some(1)).map(|(d, _)| d.clone()));
         player.travel.chart.fixtures.keyed = keyed(player, &locked)?;
+        // (A ladder of wood burns: the one up to the Stone Lord's valves went with the first fireball thrown at their guards, and was
+        // walked to and ordered up again and again, 2026-12-16.)
+        let ladders: Vec<String> = player.travel.chart.fixtures.links.iter().filter(|l| !l.one_way && !l.item.is_empty()).map(|l| l.item.clone()).collect();
+        let asks: Vec<Value> = ladders.iter().map(|l| json!({ "query": "IsDestroyed", "args": [l, null] })).collect();
+        let answers = player.bridge.batch(&asks)?;
+        player.travel.chart.fixtures.gone = ladders.into_iter().zip(&answers).filter(|(_, a)| a.pointer("/args/1").and_then(Value::as_i64) == Some(1)).map(|(l, _)| l).collect();
         look_from_afar(player, &locked)?;
         player.travel.chart.fixtures.locked = Some((Instant::now(), locked));
     }
@@ -223,7 +229,7 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
     let dropped = |l: &Link| player.travel.chart.tired.get(&l.item).is_some_and(|at| at.elapsed() < LADDER_TIRED);
     let worn = |l: &Link| dropped(l) || l.item.is_empty() && [l.low, l.high].iter().any(|p| player.travel.chart.tired.get(&format!("{:.0},{:.0}", p[0], p[2])).is_some_and(|at| at.elapsed() < TIRED));
     let locked = |item: &str| fixtures.locked.as_ref().is_some_and(|(_, locked)| locked.contains(item)) && !fixtures.keyed.contains(item) && !(picks && locks.may_pick(item));
-    let shut = |l: &Link| locked(&l.item) || fixtures.nowhere.contains(&l.item) || worn(l) || into.contains(&l.item) || KEPT_OUT.iter().any(|k| l.item.contains(k));
+    let shut = |l: &Link| locked(&l.item) || fixtures.nowhere.contains(&l.item) || fixtures.gone.contains(&l.item) || worn(l) || into.contains(&l.item) || KEPT_OUT.iter().any(|k| l.item.contains(k));
     Ok(fixtures.links.iter().filter(|l| !shut(l)).cloned().chain(bridges.into_iter().filter(|l| !worn(l))).chain(drops).collect())
 }
 
@@ -300,6 +306,14 @@ const TIRED: Duration = Duration::from_secs(12 * 3600);
 /// How long a ladder whose climb the game did not take up is (something stood on it, perhaps).
 const LADDER_TIRED: Duration = Duration::from_secs(300);
 
+impl super::Chart {
+    /// The ladders and climbs left out of the ways still (those let in again since are not written down: every start of the bot shut them
+    /// anew, and nine stayed shut for good, the one up to Szarr Palace among them).
+    pub(crate) fn tired_now(&self) -> Vec<String> {
+        self.tired.iter().filter(|(_, at)| at.elapsed() < LADDER_TIRED).map(|(key, _)| key.clone()).collect()
+    }
+}
+
 /// How long what the game said of a gap (a bridge there, or none) holds, before it is asked again.
 const GAPS_AGE: Duration = Duration::from_secs(60);
 /// How near the host a gap is asked about again as often as that, in metres; the rest of the level's only now and then (all
@@ -375,6 +389,31 @@ pub(super) fn did_nothing(player: &mut Player, who: &str, door: &str, used: Inst
     player.travel.chart.fixtures.nowhere.insert(link.item);
     player.travel.chart.way = None;
     Ok(true)
+}
+
+/// Opens the lock of `thing`, which the party is about to use and which is no passage of the map's (an altar's fetters, a chest): with its
+/// key where somebody of the party holds it, with the thieves' tools where not, doors aside. None once it is open, or will not be opened so.
+/// (Orin's captive lies locked to her altar, and whoever leaves the temple without unlocking it has them killed.)
+pub(crate) fn unlock_to_use(player: &mut Player, who: &str, thing: &str, name: &str) -> Result<Option<Step>, BridgeError> {
+    if !player.bridge.is("IsLocked", thing).unwrap_or(false) {
+        return Ok(None);
+    }
+    if !keyed(player, &BTreeSet::from([thing.to_string()]))?.is_empty() {
+        log_info!(LOG, "{name}: {who} unlocks {thing} with its key");
+        player.bridge.call("Unlock", &[json!(thing), json!(who)])?;
+        return Ok(Some(Step::Acted(format!("{name}: unlocked"))));
+    }
+    if thing.to_ascii_lowercase().contains("door") {
+        return Ok(None);
+    }
+    Ok(match lock::pick(player, who, thing)? {
+        Picked::Underway => Some(Step::Waited(format!("{name}: its lock is being picked"))),
+        Picked::Open => None,
+        Picked::No(why) => {
+            log_info!(LOG, "{name}: the lock of {thing} is not picked ({why})");
+            None
+        }
+    })
 }
 
 /// Picks the lock of a passage the way takes, where it stands locked: Some(true) while the picking goes on, Some(false)

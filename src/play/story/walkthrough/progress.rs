@@ -66,13 +66,13 @@ fn asks(player: &Player, host: &str, done: &Done, out: &mut Vec<(&'static str, V
         Done::Near(obj, _) | Done::Far(obj, _) => out.push(("GetDistanceTo", vec![json!(host), json!(obj), Value::Null])),
         Done::Destroyed(obj) => out.push(about("IsDestroyed", obj)),
         Done::Dead(who) => out.push(about("IsDead", who)),
-        Done::Opened(door) => out.push(about("IsOpened", door)),
+        Done::Opened(door) => out.extend([about("IsOpened", door), about("IsDestroyed", door)]),
         Done::There(obj) | Done::Gone(obj) => out.push(about("IsOnStage", obj)),
         Done::Level(_) | Done::PartyLevel(_) => out.push(about("GetLevel", host)),
         Done::On(flag, obj) => out.push(("GetFlag", vec![json!(flag), json!(obj), Value::Null])),
         Done::Status(status, who) => out.push(("HasActiveStatus", vec![json!(who), json!(status), Value::Null])),
         Done::Below(_) | Done::Above(_) => out.push(("GetPosition", vec![json!(host), Value::Null, Value::Null, Value::Null])),
-        Done::LeftLevel(_) | Done::GivenUp(_) | Done::Held(_) | Done::Lacks(_) | Done::AllNear(..) | Done::SetFoot(_) => {}
+        Done::LeftLevel(_) | Done::GivenUp(_) | Done::Held(_) | Done::Lacks(_) | Done::AllNear(..) | Done::SetFoot(_) | Done::Emptied(_) => {}
     }
 }
 
@@ -168,7 +168,8 @@ fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bo
         Done::PartyLevel(n) => party_at_least(player, n)?,
         Done::GivenUp(name) => player.story.given_up.contains_key(name),
         Done::Unset(flag) => !flag_set(player, host, flag)?,
-        Done::Opened(door) => player.bridge.is("IsOpened", door)?,
+        // (A door the party broke down is open for good.)
+        Done::Opened(door) => player.bridge.is("IsOpened", door)? || player.bridge.is("IsDestroyed", door)?,
         Done::Below(height) => player.bridge.position(host)?.is_some_and(|at| at[1] < height),
         Done::Above(height) => player.bridge.position(host)?.is_some_and(|at| at[1] > height),
         Done::Far(obj, r) => player.bridge.distance(host, obj)?.is_some_and(|d| d > r),
@@ -178,6 +179,7 @@ fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bo
         Done::Gone(obj) => !player.bridge.is("IsOnStage", obj)?,
         Done::Held(item) => held(player, item)?,
         Done::Lacks(item) => !held(player, item)?,
+        Done::Emptied(holder) => crate::play::story::loot::jars::held(player, holder)? == 0,
         Done::SetFoot(area) => player.story.explore.visits.stood.contains_key(area),
     })
 }

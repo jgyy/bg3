@@ -35,15 +35,27 @@ pub(crate) struct Across {
 /// strays: called, gone back for, or left for a while).
 const ACROSS_FOR: Duration = Duration::from_secs(20);
 
+/// How near the spot the host jumped from one still has the gap before them, in metres. (Jumped over on the way to a hatch, a gap of the
+/// streets had all three companions count as left behind it in the cellar below, a kilometre off on the map, though they stood beside
+/// the host: it called them for twenty seconds, 2026-12-16.)
+const BY_THE_GAP: f64 = 40.0;
+
+/// A gap less than so many metres across leaves nobody behind: whoever stands before it stands by the host. (After a hop of a metre down
+/// the sewers' rubble the party called one another back and forth over it, two metres apart, for twenty seconds, 2026-12-16.)
+const STEP_OVER: f64 = 2.0;
+/// How near the host somebody is with it, whatever they are still said to have to come over, in metres.
+const BESIDE: f64 = 3.0;
+
 /// How far apart two spots are, height counted.
 fn apart(a: Pos, b: Pos) -> f64 {
     (flat_distance(a, b).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
 }
 
 impl Across {
-    /// Whether one at `p` is still on the side the host jumped from.
+    /// Whether one at `p` is still on the side the host jumped from, and by it.
     fn beyond(&self, p: Pos) -> bool {
-        apart(p, self.from) < apart(p, self.landing)
+        let back = apart(p, self.from);
+        apart(self.from, self.landing) >= STEP_OVER && back < BY_THE_GAP && back < apart(p, self.landing)
     }
 }
 
@@ -188,6 +200,34 @@ pub fn keep_chained(player: &mut Player, host: &str) -> Result<(), BridgeError> 
     Ok(())
 }
 
+/// How many looks in a row the one walking up to something may be no nearer it before no way is taken to lead there.
+const NO_WAY_LOOKS: u32 = 6;
+
+/// Whether the walk up of `who` to `target` has got no nearer for `NO_WAY_LOOKS` looks in a row: no way leads there.
+pub fn walk_up_stalled(player: &Player, who: &str, target: &str) -> bool {
+    let key = format!("{who}>{target}");
+    matches!(&player.travel.nearing, Some((k, _, looks)) if *k == key && *looks >= NO_WAY_LOOKS)
+}
+
+/// How near the end of an errand that only one may go on the host parts from the others, in metres, and how far from it they are together
+/// again.
+const PARTS_AT: (f64, f64) = (15.0, 30.0);
+
+/// Looks whether the host goes on without the others now. They all go together, as the user wants them: only the last steps of an errand
+/// for one (`alone`) are made alone, and one that carries on what such a one began (`unsaved`, or a `passage` back from it). (Parted in
+/// the undercity for an errand a kilometre off, the four were in three places of the city within two minutes, 2026-12-16.)
+pub(in crate::play::story) fn goes_alone(player: &mut Player, host: &str, o: &Objective, end: Option<&str>) -> Result<(), BridgeError> {
+    let was = player.travel.solo;
+    player.travel.solo = o.alone
+        && (o.unsaved
+            || o.passage
+            || match end {
+                Some(end) => player.bridge.distance(host, end)?.is_some_and(|d| d <= if was { PARTS_AT.1 } else { PARTS_AT.0 }),
+                None => true,
+            });
+    Ok(())
+}
+
 /// Parts the host from the others, as a player parts a portrait from the others': the companions linked to the host's group
 /// are unlinked from it, and stay where they stand while the host goes on alone, but they stay chained to one another (the
 /// first leads, the rest follow it): two groups at most, never everybody alone. (The user asked so: all four apart is for a
@@ -257,7 +297,7 @@ fn sent_round(player: &mut Player, host: &str) -> Result<Option<String>, BridgeE
 pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
     // (In camp everybody stands where they like: nobody is called. Nor does a host that must not be seen stand and
     // wait for one who was: it goes on.)
-    if o.alone || !o.unseen.is_empty() || player.state.in_camp(host) || player.story.gather_held.is_some_and(|t| t.elapsed() < GATHER_HOLD) {
+    if player.travel.solo || !o.unseen.is_empty() || player.state.in_camp(host) || player.story.gather_held.is_some_and(|t| t.elapsed() < GATHER_HOLD) {
         return Ok(None);
     }
     // (Nor on a ladder, nor at the end of one just climbed: those who follow take it after the host once it walks on.)
@@ -282,6 +322,14 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
         return Ok(Some(Step::Acted(format!("{far} travels to the party by the map"))));
     }
     if let Some(stray) = player.travel.fetch.clone() {
+        // (One who stands beside the host has come: neither gone back for nor waited for.)
+        if player.bridge.distance(host, &stray)?.is_some_and(|d| d <= BESIDE) {
+            player.travel.fetch = None;
+            player.travel.across = None;
+            player.travel.recalls.remove(&stray);
+            player.story.gather_since = None;
+            return Ok(None);
+        }
         // (The party stays together: the host walks back to whoever did not come. Where no walk leads back to it (it
         // stayed below when a platform left), the party travels by the map to a waypoint of the region: a journey
         // takes everybody of the host's group along, from wherever each stands, and sets them down together. A way
@@ -339,6 +387,18 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gap_is_behind_nobody_who_has_gone_far_from_it() {
+        // (A gap by the docks, then the hatch into the cellars by the submersible.)
+        let gap = Across { from: [-161.5, 4.0, -142.0], landing: [-160.25, 2.55, -143.25], since: Instant::now(), cleared: false };
+        assert!(gap.beyond([-163.0, 4.0, -140.0]), "on the near side");
+        assert!(!gap.beyond([-158.0, 2.5, -146.0]), "over it");
+        assert!(!gap.beyond([-1077.2, -0.9, 343.8]), "in the cellar, a kilometre off");
+        // (A hop down the rubble of the sewers.)
+        let hop = Across { from: [-186.75, 11.1, 862.75], landing: [-186.75, 11.6, 864.25], since: Instant::now(), cleared: false };
+        assert!(!hop.beyond([-186.2, 10.5, 862.8]), "a step over leaves nobody behind");
+    }
 
     #[test]
     fn the_host_steps_on_from_a_landing_but_not_out_of_sight_of_it() {

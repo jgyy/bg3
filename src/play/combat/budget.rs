@@ -295,7 +295,7 @@ pub fn payable(player: &Player, who: &str, spell: &str, cost: &Cost, keep: f64) 
 }
 
 /// `cost`, which `who` can pay, out of the highest slot it has left up to the level `most` (as it is where that is no higher).
-pub(super) fn dearest(player: &Player, who: &str, cost: &Cost, most: i64) -> Result<Cost, BridgeError> {
+pub(crate) fn dearest(player: &Player, who: &str, cost: &Cost, most: i64) -> Result<Cost, BridgeError> {
     let Some(level) = cost.slot.filter(|_| !cost.pact) else { return Ok(cost.clone()) };
     for slot in (level + 1..=most).rev() {
         let has = player.bridge.resource(who, SLOTS, slot)?.unwrap_or(0.0);

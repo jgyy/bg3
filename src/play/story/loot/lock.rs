@@ -8,6 +8,9 @@
 //! eyes. Those about who have their backs to the lock see nothing of one who hides, as a player knows: behind them it is picked
 //! crouched. A container that belongs to somebody is not picked at all.
 //!
+//! A door that gives way to blows is not picked at all where nobody sees it: the whole party breaks it down ([`batter`]). Blows seen are
+//! a crime against anybody's door, nobody's too, where a lock picked is none against nobody's: before eyes it is picked.
+//!
 //! (The game's own picking is a click on the lock that the story's calls cannot make: `Use` on a locked thing only
 //! tells the story it was used locked, `GLO_UsedLockedItem`. The roll and the unlocking are what it comes to.)
 
@@ -16,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::bridge::osi::{same, Pos};
+use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
 use crate::play::story::{travel, RANGED_CANTRIPS};
@@ -95,6 +98,21 @@ pub struct Locks {
     hid: Option<(String, Instant)>,
     /// the boards the party stands before while somebody looks that way, and since when
     watched: Option<(String, Instant)>,
+    /// the fog the party called up last
+    fogged: Option<Fog>,
+    /// the doors being broken down: how many volleys each has taken, and its hit points before the first
+    battered: HashMap<String, (u32, i64)>,
+}
+
+/// A fog of the party's own.
+#[derive(Debug, Clone)]
+struct Fog {
+    /// what it was called up over
+    over: String,
+    /// where that stands
+    at: Pos,
+    /// when it was called up
+    since: Instant,
 }
 
 /// A passage whose lock was not to be picked.
@@ -118,10 +136,17 @@ const SEEN_TIMES: u32 = 4;
 pub(crate) const SEEN: &str = "somebody could see it done";
 
 impl Locks {
+    /// Whether `at` lies in a fog of the party's own, the game running at `speed`: the game counts any fog for dangerous ground (it
+    /// blinds), and the party stepped out of its own, off the ship it was spread on: one of the four drowned, 2026-12-16.
+    pub(crate) fn fog_about(&self, at: Pos, speed: f64) -> bool {
+        self.fogged.as_ref().is_some_and(|fog| fog.since.elapsed() < FOG_CLOUD.1.div_f64(speed.max(1.0)) && flat_distance(fog.at, at) < FOG_CLOUD.0)
+    }
+
     /// Forgets every lock tried or left: each is to be looked at again.
     pub(crate) fn look_again(&mut self) {
         self.tries.clear();
         self.refused.clear();
+        self.battered.clear();
     }
 
     /// Notes that the lock of the passage `door` was not to be picked, the party standing before it (rolls lost, somebody's,
@@ -189,7 +214,7 @@ pub(crate) fn equipped(player: &Player, who: &str) -> Result<bool, BridgeError> 
 /// Whether `what` belongs to somebody. The lock of what belongs to nobody is picked before anybody's eyes: the game makes a
 /// crime only of what is done to another's (the catacombs' doors and the hatch of Crimson Draughts are nobody's, and were gone
 /// round for hours for the people in the street, 2026-12-15).
-fn owned(player: &mut Player, what: &str) -> Result<bool, BridgeError> {
+pub(super) fn owned(player: &mut Player, what: &str) -> Result<bool, BridgeError> {
     let owner = player.bridge.query("GetOwner", &[json!(what), Value::Null])?;
     Ok(belongs(owner.as_ref().and_then(|a| a.get(1)).and_then(Value::as_str)))
 }
@@ -241,18 +266,28 @@ fn why(eyes: Eyes, most: Eyes) -> Option<&'static str> {
     }
 }
 
+/// Whether the walkthrough holds `what` shut for now ([`HELD`]).
+fn held_shut(player: &Player, what: &str) -> bool {
+    player.state.level.as_deref().is_some_and(|level| HELD.iter().any(|(named, of, until)| *of == level && what.contains(named) && story::explore::not_yet(player, level, until)))
+}
+
 /// Who could tell of the lock of `what` being picked, seeing `seen` (see [`forbidden`]).
 fn eyes(player: &mut Player, what: &str, seen: &str) -> Result<Eyes, BridgeError> {
-    if player.state.level.as_deref().is_some_and(|level| HELD.iter().any(|(named, of, until)| *of == level && what.contains(named) && story::explore::not_yet(player, level, until))) {
+    if held_shut(player, what) {
         return Ok(Eyes::Held);
     }
     let owned = owned(player, what)?;
-    if owned && player.bridge.is("IsContainer", what)? {
+    if owned && !super::jars::sought(what) && player.bridge.is("IsContainer", what)? {
         return Ok(Eyes::Owned);
     }
     if !owned && player.bridge.is("IsItem", what)? && player.bridge.is("IsLocked", what)? {
         return Ok(Eyes::None);
     }
+    onlookers(player, what, seen)
+}
+
+/// Who about `what` could see `seen`, or hear what is done there, whoever it belongs to.
+fn onlookers(player: &mut Player, what: &str, seen: &str) -> Result<Eyes, BridgeError> {
     let party = crate::play::story::party(player)?;
     let host = player.story.host().map_or_else(|| seen.to_string(), str::to_string);
     let around: Vec<String> = player.bridge.characters_around(what, WITNESS)?.into_iter().filter(|c| !party.iter().any(|m| same(m, c))).collect();
@@ -282,6 +317,39 @@ fn eyes(player: &mut Player, what: &str, seen: &str) -> Result<Eyes, BridgeError
 
 /// How long the party stands before boards for whoever looks that way to pass by, and how near them the others strike along.
 const PASSERS_BY: (Duration, f64) = (Duration::from_secs(10), 15.0);
+/// The spell that hides a doorstep from a street: a cloud five metres about, that nobody sees into or through
+/// (bg3.wiki/wiki/Fog_Cloud), and how near the boards one stands to be in it for certain.
+const FOG: (&str, f64) = ("Target_FogCloud", 4.5);
+/// How long after somebody is seen to look on the fog is called up (one who walks by is past by then).
+const FOG_AFTER: Duration = Duration::from_secs(2);
+/// How long the fog is given to spread and how long it is counted on, in the game's time (it holds for ten turns).
+const FOG_HOLDS: (Duration, Duration) = (Duration::from_secs(3), Duration::from_secs(50));
+
+/// How far about its middle a fog lies, at the widest, and how long it does, in the game's time.
+const FOG_CLOUD: (f64, Duration) = (7.0, Duration::from_secs(66));
+
+/// Has whoever of the party knows it call up a fog over `what`, where they have a slot for it (written down as in a fight: the
+/// story's calls charge nothing). Whether it is on its way.
+fn call_up_fog(player: &mut Player, what: &str, name: &str) -> Result<bool, BridgeError> {
+    use crate::play::combat::budget;
+    let Some(at) = player.bridge.position(what)? else { return Ok(false) };
+    player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
+    let cost = player.combat.costs.of(FOG.0);
+    for member in story::party(player)? {
+        if !player.bridge.has_spell(&member, FOG.0)? || player.bridge.hitpoints(&member)? == Some(0) {
+            continue;
+        }
+        let Some(paid) = budget::payable(player, &member, FOG.0, &cost, 0.0)? else { continue };
+        let order = player.combat.costs.ordered(FOG.0, paid.slot);
+        if player.bridge.call("UseSpellAtPosition", &[json!(member), json!(order), json!(at[0]), json!(at[1]), json!(at[2]), json!(1)])? {
+            log_info!(LOG, "{name}: somebody stands looking on: {member} casts {order} over it, to work unseen");
+            player.combat.ledger.charge(&member, &paid, FOG.0);
+            player.story.loot.locks.fogged = Some(Fog { over: what.to_string(), at, since: Instant::now() });
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 
 /// Breaks `what` (boards nailed over a door) open, the host walked up to it: at a moment nobody looks, all of the party at once, so
 /// that it is done before the next passer-by. Where somebody looks on for long it is left for some minutes, and for longer the more
@@ -291,23 +359,87 @@ pub(crate) fn break_open(player: &mut Player, host: &str, what: &str, name: &str
     if !travel::walk_up(player, host, what, 1.5, 3.5, name)? {
         return Ok(Step::Acted(format!("{name}: walking up")));
     }
-    if eyes(player, what, host)? != Eyes::None {
+    if let Some(step) = unseen(player, host, what, name)? {
+        return Ok(step);
+    }
+    let hidden = player.story.loot.locks.fogged.as_ref().is_some_and(|fog| fog.over == what);
+    log_info!(LOG, "{name}: {}: the party strikes {what}", if hidden { "the fog hides it" } else { "nobody looks" });
+    volley(player, what, if hidden { FOG.1 } else { PASSERS_BY.1 })?;
+    Ok(Step::Acted(name.to_string()))
+}
+
+/// Waits for a moment nobody sees what `host` does at `what`, before it: None when it has come, or the step while it is waited for.
+/// Somebody who goes on looking has a fog called up before them; where nobody can, it is left for some minutes ([`Locks::refuse`]).
+pub(super) fn unseen(player: &mut Player, host: &str, what: &str, name: &str) -> Result<Option<Step>, BridgeError> {
+    // (In a fog of the party's own nobody sees what is done: one of two lost citizens stands for good before Peartree's door and
+    // looks at it, and the party stood there ten seconds a time, over and over, for her to walk on, 2026-12-16.)
+    let paced = |time: Duration| time.div_f64(player.speed.max(1.0));
+    let fog = player.story.loot.locks.fogged.as_ref().filter(|fog| fog.over == what).map(|fog| fog.since.elapsed());
+    if fog.is_some_and(|age| age < paced(FOG_HOLDS.0)) {
+        return Ok(Some(Step::Waited(format!("{name}: the fog spreads"))));
+    }
+    if fog.is_some_and(|age| age < paced(FOG_HOLDS.1)) {
+        return Ok(None);
+    }
+    player.story.loot.locks.fogged = None;
+    if onlookers(player, what, host)? != Eyes::None {
         let since = match &player.story.loot.locks.watched {
             Some((at, since)) if at == what && since.elapsed() < PASSERS_BY.0 * 3 => *since,
             _ => Instant::now(),
         };
         player.story.loot.locks.watched = Some((what.to_string(), since));
+        if since.elapsed() >= FOG_AFTER && call_up_fog(player, what, name)? {
+            return Ok(Some(Step::Acted(format!("{name}: calling up a fog"))));
+        }
         if since.elapsed() < PASSERS_BY.0 {
             travel::look_again(player);
-            return Ok(Step::Waited(format!("{name}: somebody looks this way: in a moment")));
+            return Ok(Some(Step::Waited(format!("{name}: somebody looks this way: in a moment"))));
         }
         log_info!(LOG, "{name}: somebody could see it done: later");
         player.story.loot.locks.refuse(what, true);
-        return Ok(Step::Acted(format!("{name}: left for later")));
+        return Ok(Some(Step::Acted(format!("{name}: left for later"))));
     }
-    log_info!(LOG, "{name}: nobody looks: the party strikes {what}");
+    Ok(None)
+}
+
+/// How many volleys of the party's a locked door is given to break under, and how many of them may leave it whole before its lock is
+/// picked instead.
+const VOLLEYS: (u32, u32) = (10, 2);
+
+/// Whether a door that has taken `volleys`, with `now` of the `first` hit points it had before them, is worth another.
+fn gives_way(volleys: u32, now: i64, first: i64) -> bool {
+    now > 0 && volleys < VOLLEYS.0 && (volleys < VOLLEYS.1 || now < first)
+}
+
+/// Has the whole party strike the locked `door` down, `who` standing before it: true while that goes on, false where it is no door
+/// to break (the game says which are), does not give way, or somebody looks on: its lock is then to be picked. (The user's wish,
+/// 2026-12-16: the cloister's door, twenty-four hit points and nobody's, cost six rolls of four seconds each and a night's rest.)
+pub(crate) fn batter(player: &mut Player, who: &str, door: &str, name: &str) -> Result<bool, BridgeError> {
+    if !breakable(player, door)? {
+        return Ok(false);
+    }
+    let now = player.bridge.hitpoints(door)?.unwrap_or_default();
+    let (volleys, first) = player.story.loot.locks.battered.get(door).copied().unwrap_or((0, now));
+    if !gives_way(volleys, now, first) || held_shut(player, door) || onlookers(player, door, who)? != Eyes::None {
+        return Ok(false);
+    }
+    player.story.loot.locks.battered.insert(door.to_string(), (volleys + 1, first));
+    // (Who breaks a door stands before it: no stall.)
+    player.story.stood = None;
+    log_info!(LOG, "{name}: the party breaks down the locked {door} ({now} hit points left, volley {})", volleys + 1);
+    volley(player, door, PASSERS_BY.1)?;
+    Ok(true)
+}
+
+/// Whether blows break `door`: the game has it so, and it is not rubble that takes no harm from a common blow.
+pub(crate) fn breakable(player: &Player, door: &str) -> Result<bool, BridgeError> {
+    Ok(player.bridge.is("IsDestructible", door)? && player.bridge.hitpoints(door)?.is_some_and(|hp| hp > 0) && story::orders::threshold(player, door)?.is_none())
+}
+
+/// Has each of the party within `near` metres of `what` strike it once, from where they stand where they know a cantrip for it.
+fn volley(player: &mut Player, what: &str, near: f64) -> Result<(), BridgeError> {
     for member in story::party(player)? {
-        if player.bridge.distance(&member, what)?.is_none_or(|d| d > PASSERS_BY.1) {
+        if player.bridge.distance(&member, what)?.is_none_or(|d| d > near) {
             continue;
         }
         let mut cast = false;
@@ -320,7 +452,7 @@ pub(crate) fn break_open(player: &mut Player, host: &str, what: &str, name: &str
             player.bridge.attack(&member, what)?;
         }
     }
-    Ok(Step::Acted(name.to_string()))
+    Ok(())
 }
 
 /// Whether somebody who would mind stands within `near` metres of `what`, seeing it or not: whoever picks it stands
@@ -485,6 +617,15 @@ mod tests {
         locks.tries.get_mut("chest").unwrap().asked = None;
         assert_eq!(locks.standing("chest", Duration::ZERO), Some(false), "the tries used up: left");
         assert_eq!(locks.standing("door", Duration::ZERO), None, "another lock has its own");
+    }
+
+    #[test]
+    fn a_door_that_gives_way_is_struck_until_it_breaks_and_one_that_does_not_is_picked() {
+        assert!(gives_way(0, 24, 24) && gives_way(1, 24, 24), "a volley may miss");
+        assert!(!gives_way(2, 24, 24), "two left it whole");
+        assert!(gives_way(2, 17, 24) && gives_way(9, 1, 24), "it gives way");
+        assert!(!gives_way(10, 1, 24), "not for ever");
+        assert!(!gives_way(1, 0, 24), "broken");
     }
 
     #[test]

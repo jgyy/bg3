@@ -45,6 +45,11 @@ const HELPERS: [(&str, &str, &str); 3] = [
 /// How far from its caller a helper is called to stand, in metres, and how many spots about it are tried.
 const CALLED: (f64, u32) = (2.5, 8);
 
+/// Those bought, and how many of each: a rest in a bottle, and the helper that stands longest.
+pub(super) fn shopping() -> Vec<(&'static str, i64)> {
+    vec![(ANGELIC[0], 2), (HELPERS[0].0, 1), (ANGELIC[1], 2)]
+}
+
 /// The templates of what is used out of a fight by whoever needs it.
 #[cfg(test)]
 fn templates() -> Vec<&'static str> {

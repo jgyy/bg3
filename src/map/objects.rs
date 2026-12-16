@@ -7,6 +7,8 @@
 //! `MapKey` its GUID. Where an object is, and whether a door is open, is asked of the running game: the file knows
 //! only how the level starts out.
 
+use std::io::Read;
+
 use super::pak::{u16_at, u32_at, unlz4};
 
 /// The header's size: the magic, the version, the engine's version, ten sizes, the packing and the layout.
@@ -209,16 +211,24 @@ impl Object {
     }
 }
 
-/// A section of the file: `size` bytes unpacked, stored as they are or as an LZ4 block of `packed` bytes.
+/// What an LZ4 frame begins with.
+const FRAME: [u8; 4] = [0x04, 0x22, 0x4d, 0x18];
+
+/// A section of the file: `size` bytes unpacked, stored as they are or as an LZ4 block of `packed` bytes (in a save's files as an
+/// LZ4 frame).
 fn section(bytes: &[u8], at: &mut usize, size: usize, packed: usize) -> Result<Vec<u8>, String> {
     let stored = if packed == 0 { size } else { packed };
     let raw = bytes.get(*at..*at + stored).ok_or("the file ends inside a section")?;
     *at += stored;
     if packed == 0 {
-        Ok(raw.to_vec())
-    } else {
-        unlz4(raw, size)
+        return Ok(raw.to_vec());
     }
+    if !raw.starts_with(&FRAME) {
+        return unlz4(raw, size);
+    }
+    let mut whole = Vec::with_capacity(size.min(raw.len() * 255));
+    lz4_flex::frame::FrameDecoder::new(raw).read_to_end(&mut whole).map_err(|e| format!("LZ4: {e}"))?;
+    Ok(whole)
 }
 
 /// The names of the file's table: a list of chains of strings; a name is found by its chain and its place in it.
@@ -248,7 +258,7 @@ fn text(value: &[u8]) -> String {
 
 /// A node of an LSF file: its kind, the node it lies in, and those of its attributes that were asked for.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Raw {
+pub(crate) struct Raw {
     /// what the node is (`GameObjects`, `Transform`, `Points`)
     pub kind: String,
     /// the node it lies in (its place among the file's nodes; negative for a root)
@@ -280,7 +290,7 @@ impl Raw {
 }
 
 /// The nodes of an `_merged.lsf` file, in the file's order, each with those of its attributes named in `wanted`.
-pub(super) fn nodes(bytes: &[u8], wanted: &[&str]) -> Result<Vec<Raw>, String> {
+pub(crate) fn nodes(bytes: &[u8], wanted: &[&str]) -> Result<Vec<Raw>, String> {
     if bytes.get(..4) != Some(b"LSOF") || u32_at(bytes, 4) < 6 {
         return Err("not an LSF file of version 6 or later".into());
     }

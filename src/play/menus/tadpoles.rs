@@ -8,15 +8,22 @@
 //! swimming to it, and a second click, once it is there, lets it in (found out on the screen itself, 2026-12-13: one click
 //! alone leaves the tadpole waiting by the power for ever).
 //!
+//! All of them are the host's (the user's wish of 2026-12-16): their page is gone through first, and nobody else's has a tadpole
+//! spent on it while the host has a power on offer. (Gone through from the foot of the list, the two that the host had just
+//! picked up showed on Gale's page and were spent on it, 2026-12-16: the count looks to be the whole party's.) The host takes each
+//! specimen up too, should it be theirs alone (see `story::loot::jars`, and the walkthrough's `tadpoles` for where they lie).
+//!
 //! The powers that work by themselves come first ([`WISHED`]): the fights are played without knowing of them, and they
 //! tell all the same (a first blow or check against anybody helped by the proficiency bonus, the weak culled, an ability
 //! drained with every hit). Those to be cast come after: each opens the way to the next ring, and each power had makes the
-//! culling reach further.
+//! culling reach further. A host who took in the Astral-touched tadpole has the outer ring open too: the expertise in what is
+//! said in talks, the spell undone, and the cast that costs nothing (which the shield of thralls leads to).
 
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::bridge::osi::same;
 use crate::bridge::ui::{Node, Screen};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
@@ -57,35 +64,36 @@ const TREE_UNLOCKED: &str = "GLO_Tadpole_State_TreeUnlocked_f7691d3d-345b-4984-8
 const BUSY: [&str; 9] = ["Dialogue", "Dialog_box", "Trade", "ContainerInventory", "LevelUp", "Book", "Reward", "JournalMap", "CharacterPanel"];
 
 /// The powers in the order they are wished for, by the game's names for them (a passive's `PassiveName`, a spell's
-/// `PrototypeID`): Favourable Beginnings, Cull the Weak, Luck of the Far Realms, Ability Drain, Psionic Backlash, Charm and
-/// Displace work by themselves; then Psionic Overload, Concentrated Blast, Transfuse Health, Force Tunnel, Shield of
-/// Thralls, Repulsor, Stage Fright and Perilous Stakes; then those the Astral tadpole opens.
+/// `PrototypeID`; bg3.wiki/wiki/Illithid_powers): Favourable Beginnings, Cull the Weak (which needs Concentrated Blast), Luck of
+/// the Far Realms, Illithid Expertise, Ability Drain, Psionic Dominance, Psionic Backlash and Charm work by themselves, and so does
+/// Freecast, which the Shield of Thralls leads to; then what is cast: Mind Blast, Black Hole and the rest, Displace (more harm from
+/// falls) among the last.
 const WISHED: [&str; 25] = [
     "TAD_PeaceBreaker",
     "TAD_CullTheWeak",
     "TAD_LuckOfTheFarRealms",
+    "TAD_Expertise",
     "TAD_DrainAbility",
+    "TAD_PsionicDominance",
     "TAD_PsionicBacklash",
     "TAD_Charm",
-    "TAD_Displace",
-    "Shout_TAD_PsionicOverload",
     "Target_TAD_ConcentratedBlast",
-    "Target_TAD_TransfuseHealth",
-    "Rush_ForceTunnel",
     "Target_TAD_ShieldOfThralls",
+    "TAD_Freecast",
+    "Zone_TAD_MindBlast",
+    "Target_TAD_BlackHole",
     "Shout_Repulsor",
     "Target_StageFright",
     "Target_TAD_PerilousStakes",
-    "TAD_Expertise",
-    "TAD_PsionicDominance",
-    "TAD_Freecast",
-    "Projectile_TAD_Levitate",
-    "Target_TAD_BlackHole",
-    "Zone_TAD_MindBlast",
-    "Target_TAD_MindSanctuary",
+    "Target_TAD_Imperil",
     "Target_TAD_AbsorbIntellect",
     "Shout_TAD_DisplacerBeast",
-    "Target_TAD_Imperil",
+    "Target_TAD_MindSanctuary",
+    "TAD_Displace",
+    "Shout_TAD_PsionicOverload",
+    "Target_TAD_TransfuseHealth",
+    "Rush_ForceTunnel",
+    "Projectile_TAD_Levitate",
 ];
 
 /// A power being unlocked: which, when its tadpole was sent, and when and how many times it was let in.
@@ -107,8 +115,7 @@ enum Stage {
     Idle,
     /// the screen's key was pressed then
     Opening(Instant),
-    /// the screen is up: the member whose portrait is clicked next (their place in the screen's list, from its foot: the host,
-    /// at its head, comes last and is left selected), or was clicked then
+    /// the screen is up: the member whose portrait is clicked next (their place in the order of [`in_turn`]), or was clicked then
     Turning(usize, Option<Instant>),
     /// that member's powers are up: the power being unlocked, if any
     Spending(usize, Option<Sent>),
@@ -131,6 +138,8 @@ pub struct Tadpoles {
     opened: Option<Instant>,
     /// the powers' names in the order of the screen's buttons, read once an opening
     names: Vec<String>,
+    /// whether the host was left with a power on offer in this opening: no tadpole is spent on anybody else then
+    hosts: bool,
     /// how many powers were unlocked in this opening
     unlocked: u32,
     /// whose powers the screen showed as the last portrait was clicked (its name plate)
@@ -156,11 +165,15 @@ fn turned(before: Option<&str>, now: Option<&str>, since: Duration) -> bool {
     since >= TURN || (since >= TURNING && now.is_some() && before != now)
 }
 
-/// The place in a list of `len` portraits of the one gone through `nth`: from the foot of the list up to the host at its head. The
-/// game leaves the member clicked last selected, the camera on them: gone through from the head, the screen closed on Lae'zel
-/// every time (the user, 2026-12-15).
-fn from_the_foot(len: usize, nth: usize) -> Option<usize> {
-    len.checked_sub(nth + 1)
+/// The place in a list of `len` portraits of the one gone through `nth`: the host at its head, then the others from its foot up, then
+/// the host once more. The game leaves the member clicked last selected, the camera on them: the screen closed on Lae'zel every
+/// time (the user, 2026-12-15).
+fn in_turn(len: usize, nth: usize) -> Option<usize> {
+    match nth {
+        0 if len > 0 => Some(0),
+        _ if nth == len && len > 1 => Some(0),
+        _ => len.checked_sub(nth).filter(|at| nth > 0 && *at > 0),
+    }
 }
 
 /// How many tadpoles the screen says are to spend ("x3"; nothing shown: none).
@@ -179,14 +192,18 @@ fn due(player: &mut Player) -> bool {
     // (What the game told of before the bot was started is told again at its start: a specimen of then was gone through for then.
     // One old pick-up opened the screen after every start, with nothing to spend.)
     if player.story.tadpoles.began.is_none() {
-        player.state.tadpole_found = false;
+        player.state.tadpole_found = None;
     }
     let began = *player.story.tadpoles.began.get_or_insert_with(Instant::now);
-    if std::mem::take(&mut player.state.tadpole_found) {
-        if player.story.tadpoles.found.replace(Instant::now()).is_none() {
-            log_info!(LOG, "a tadpole specimen was picked up: to the Illithid Powers screen once no more come");
+    if let Some(holder) = player.state.tadpole_found.take() {
+        // (The story puts them on the bodies of the True Souls too, with the same event: the screen was opened for those, with nothing
+        // to spend, six times in two days.)
+        let ours = player.story.host().is_some_and(|h| same(h, &holder)) || player.story.companions().iter().any(|c| same(c, &holder));
+        if ours {
+            log_info!(LOG, "{holder} has a tadpole more to spend: to the Illithid Powers screen once no more come");
+            player.story.tadpoles.found = Some(Instant::now());
+            return false;
         }
-        return false;
     }
     if player.story.tadpoles.found.is_some_and(|t| t.elapsed() >= GATHERED) {
         player.story.tadpoles.found = None;
@@ -227,6 +244,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             player.story.tadpoles = Tadpoles { stage: Stage::Opening(Instant::now()), opened: Some(Instant::now()), ..player.story.tadpoles.clone() };
             player.story.tadpoles.names.clear();
             player.story.tadpoles.unlocked = 0;
+            player.story.tadpoles.hosts = false;
             player.bridge.input(&json!([{ "key": KEY }]))?;
             Ok(Some(Step::Acted("opened the Illithid Powers screen".into())))
         }
@@ -249,7 +267,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             }
             let mut portraits: Vec<&Node> = tree.all_named("ParentControl");
             portraits.sort_by(|a, b| a.rect.map_or(0.0, |r| r[1]).total_cmp(&b.rect.map_or(0.0, |r| r[1])));
-            let Some(portrait) = from_the_foot(portraits.len(), member).and_then(|at| portraits[at].centre()) else {
+            let Some(portrait) = in_turn(portraits.len(), member).and_then(|at| portraits[at].centre()) else {
                 let unlocked = player.story.tadpoles.unlocked;
                 return close(player, &tree, &format!("everybody seen to, {unlocked} powers unlocked"));
             };
@@ -307,8 +325,15 @@ fn spend(player: &mut Player, tree: &Node, member: usize, sent: Option<Sent>) ->
         player.story.tadpoles.stage = Stage::Turning(member + 1, None);
         Ok(Some(Step::Waited(format!("{who}'s tadpoles are seen to"))))
     };
+    if member == 0 {
+        player.story.tadpoles.hosts = !offered.is_empty();
+    }
     let Some(mut under_way) = sent else {
         let left = to_spend(tree);
+        if left > 0 && member > 0 && player.story.tadpoles.hosts {
+            log_info!(LOG, "{who}'s page shows {left} tadpoles: kept for the host, who has powers to be had yet");
+            return next(player);
+        }
         let Some(pick) = choose(&names, &offered).filter(|_| left > 0) else { return next(player) };
         let power = names.get(pick).cloned().unwrap_or_default();
         log_info!(LOG, "{who} has {left} tadpoles to spend: one is sent to {power}");
@@ -388,9 +413,37 @@ mod tests {
                 .collect();
         assert_eq!(choose(&names, &[1, 2, 3, 4]), Some(2), "Favourable Beginnings before anything cast");
         assert_eq!(choose(&names, &[1, 3, 4, 5, 6]), Some(5), "then the luck, before the charm");
-        assert_eq!(choose(&names, &[1, 3, 4]), Some(1), "then what is cast, in its order");
+        assert_eq!(choose(&names, &[1, 3, 4]), Some(4), "then what is cast: the blast first, the way to the culling of the weak");
+        assert_eq!(choose(&names, &[1, 3]), Some(1), "and the rest in its order");
         assert_eq!(choose(&names, &[7]), Some(7), "a power not known of is unlocked all the same");
         assert_eq!(choose(&names, &[]), None);
+    }
+
+    #[test]
+    fn a_host_half_turned_has_the_weak_culled_and_the_words_found_first() {
+        // (What Tav was offered on 2026-12-16, the inner ring and three of the middle one had.)
+        let names: Vec<String> = [
+            "Target_StageFright",
+            "TAD_Displace",
+            "Shout_Repulsor",
+            "TAD_CullTheWeak",
+            "TAD_PsionicBacklash",
+            "Target_TAD_ShieldOfThralls",
+            "TAD_Expertise",
+            "TAD_PsionicDominance",
+            "Zone_TAD_MindBlast",
+        ]
+        .iter()
+        .map(|n| n.to_string())
+        .collect();
+        let mut offered: Vec<usize> = (0..names.len()).collect();
+        let mut order = Vec::new();
+        while let Some(at) = choose(&names, &offered) {
+            order.push(names[at].as_str());
+            offered.retain(|o| *o != at);
+        }
+        assert_eq!(order[..5], ["TAD_CullTheWeak", "TAD_Expertise", "TAD_PsionicDominance", "TAD_PsionicBacklash", "Target_TAD_ShieldOfThralls"]);
+        assert_eq!(order.last(), Some(&"TAD_Displace"));
     }
 
     #[test]
@@ -405,10 +458,11 @@ mod tests {
     }
 
     #[test]
-    fn the_host_is_seen_to_last() {
-        let order: Vec<usize> = (0..).map_while(|nth| from_the_foot(4, nth)).collect();
-        assert_eq!(order, vec![3, 2, 1, 0], "the host, at the list's head, is the one left selected");
-        assert_eq!(from_the_foot(0, 0), None);
+    fn the_host_comes_first_and_is_left_selected() {
+        let order = |len: usize| (0..8).map_while(|nth| in_turn(len, nth)).collect::<Vec<_>>();
+        assert_eq!(order(4), [0, 3, 2, 1, 0]);
+        assert_eq!(order(1), [0], "alone: once");
+        assert!(order(0).is_empty(), "no portraits");
     }
 
     #[test]

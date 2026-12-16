@@ -9,8 +9,6 @@
 //! he did 353 of the party's 792, most of it in two turns, with a chain lightning and a cone of cold never cast (2026-12-16;
 //! bg3.wiki/wiki/Chain_Lightning, /Cone_of_Cold, /Sculpt_Spells).
 
-use serde_json::{json, Value};
-
 use super::budget::Cost;
 use super::tactics::{self, Foe, MELEE_HEIGHT, SPELL_RANGE};
 use super::{can_cast, Turn};
@@ -48,20 +46,40 @@ struct Blast {
     sculpted: bool,
     /// whether its hurt is lightning (it does twice as much to what is made of steel)
     lightning: bool,
+    /// what else it does to each it catches, in hit points' worth: a turn lost, a step not taken
+    daze: f64,
+    /// whether it harms enemies alone, whoever throws it (a power of the tadpole's, no spell)
+    choosy: bool,
 }
 
+/// A spell of a wizard's or a cleric's: the usual one, which hurts whoever stands in it.
+const SPELL: Blast = Blast { spell: "", shape: Shape::Ball(0.0), level: 0, hurt: 0.0, more: 0.0, sculpted: true, lightning: false, daze: 0.0, choosy: false };
+
 /// The spells, with the game's data for each (`Spell_Projectile.txt`, `Spell_Target.txt`, `Spell_Zone.txt`).
-const BLASTS: [Blast; 7] = [
-    Blast { spell: "Projectile_ChainLightning", shape: Shape::Chain(3, 18.0), level: 6, hurt: 45.0, more: 0.0, sculpted: true, lightning: true },
-    Blast { spell: "Zone_ConeOfCold", shape: Shape::Cone(9.0, 60.0), level: 5, hurt: 36.0, more: 4.5, sculpted: true, lightning: false },
-    Blast { spell: "Target_FlameStrike", shape: Shape::Ball(3.0), level: 5, hurt: 35.0, more: 3.5, sculpted: true, lightning: false },
-    Blast { spell: "Target_IceStorm", shape: Shape::Ball(6.0), level: 4, hurt: 23.0, more: 4.5, sculpted: false, lightning: false },
-    Blast { spell: "Projectile_Fireball", shape: Shape::Ball(4.0), level: 3, hurt: 28.0, more: 3.5, sculpted: true, lightning: false },
-    Blast { spell: "Zone_LightningBolt", shape: Shape::Line(30.0, 2.0), level: 3, hurt: 28.0, more: 3.5, sculpted: true, lightning: true },
-    Blast { spell: "Target_Shatter", shape: Shape::Ball(3.0), level: 2, hurt: 13.5, more: 4.5, sculpted: true, lightning: false },
+const BLASTS: [Blast; 9] = [
+    Blast { spell: "Projectile_ChainLightning", shape: Shape::Chain(3, 18.0), level: 6, hurt: 45.0, lightning: true, ..SPELL },
+    Blast { spell: "Zone_ConeOfCold", shape: Shape::Cone(9.0, 60.0), level: 5, hurt: 36.0, more: 4.5, ..SPELL },
+    Blast { spell: "Target_FlameStrike", shape: Shape::Ball(3.0), level: 5, hurt: 35.0, more: 3.5, ..SPELL },
+    Blast { spell: "Target_IceStorm", shape: Shape::Ball(6.0), level: 4, hurt: 23.0, more: 4.5, sculpted: false, ..SPELL },
+    Blast { spell: "Projectile_Fireball", shape: Shape::Ball(4.0), level: 3, hurt: 28.0, more: 3.5, ..SPELL },
+    Blast { spell: "Zone_LightningBolt", shape: Shape::Line(30.0, 2.0), level: 3, hurt: 28.0, more: 3.5, lightning: true, ..SPELL },
+    Blast { spell: "Target_Shatter", shape: Shape::Ball(3.0), level: 2, hurt: 13.5, more: 4.5, ..SPELL },
+    // (The tadpole's: the mind blast stuns for a turn, the black hole draws them together and slows them, for the next blast.)
+    Blast { spell: "Zone_TAD_MindBlast", shape: Shape::Cone(14.0, 60.0), hurt: 20.0, daze: 12.0, choosy: true, ..SPELL },
+    Blast { spell: "Target_TAD_BlackHole", shape: Shape::Ball(9.0), daze: 9.0, choosy: true, ..SPELL },
 ];
 /// The spells' names, for what a turn asks the game about (see [`tactics::known`]).
-pub(super) const NAMES: [&str; 7] = ["Projectile_ChainLightning", "Zone_ConeOfCold", "Target_FlameStrike", "Target_IceStorm", "Projectile_Fireball", "Zone_LightningBolt", "Target_Shatter"];
+pub(super) const NAMES: [&str; 9] = [
+    "Projectile_ChainLightning",
+    "Zone_ConeOfCold",
+    "Target_FlameStrike",
+    "Target_IceStorm",
+    "Projectile_Fireball",
+    "Zone_LightningBolt",
+    "Target_Shatter",
+    "Zone_TAD_MindBlast",
+    "Target_TAD_BlackHole",
+];
 /// The passive of a wizard whose blasts leave his friends whole.
 const SCULPTED: &str = "SculptSpells";
 /// What share of a blast's hurt is done on the whole: half of those it catches save, for half.
@@ -72,6 +90,10 @@ const PRICE: f64 = 4.0;
 const DEAR: i64 = 5;
 /// How many enemies make a fight that a dear slot is spent on whatever it catches.
 const DEAR_FIGHT: usize = 5;
+/// How far one walks in a turn, about, in metres.
+const WALK: f64 = 9.0;
+/// What the blows of one who fights with a weapon are worth a turn, in hit points: a blast it throws in their place does more.
+const BLOWS: f64 = 45.0;
 /// How many caught at once are worth a dear slot in any fight.
 const DEAR_CATCH: usize = 3;
 /// How many hit points one enemy alone has at least to be worth a blast, and a dear one.
@@ -120,7 +142,7 @@ impl Blast {
     /// What it takes off `caught` cast from a slot of level `slot`.
     fn takes(&self, caught: &[&Foe], slot: i64) -> f64 {
         let each = DONE * (self.hurt + self.more * (slot - self.level).max(0) as f64);
-        caught.iter().map(|f| (each * if self.lightning && STEEL.iter().any(|s| f.name.contains(s)) { 2.0 } else { 1.0 }).min(f.hp as f64)).sum()
+        caught.iter().map(|f| (each * if self.lightning && STEEL.iter().any(|s| f.name.contains(s)) { 2.0 } else { 1.0 }).min(f.hp as f64) + self.daze).sum()
     }
 
     /// How far off it is aimed from at most.
@@ -149,6 +171,10 @@ fn aims<'a>(blast: &Blast, from: Pos, foes: &'a [Foe], slot: i64) -> Vec<(f64, &
 /// The blast `who` does the most with now, if one is worth its slot: the spell, whom it is aimed at, and what it costs. None is
 /// thrown where it would catch one of the party's own or somebody who stands by, but for what an evoker's art leaves whole.
 pub(super) fn best(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<(&'static str, String, Cost)>, BridgeError> {
+    // (In the Iron Throne a blast shuts the doors of the tunnel it is in, and its captives run about among the guards.)
+    if player.state.level.as_deref() == Some(super::arts::THRONE) {
+        return Ok(None);
+    }
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
     let mut found: Vec<(f64, &Foe, &Blast, Cost)> = Vec::new();
     for blast in &BLASTS {
@@ -156,14 +182,21 @@ pub(super) fn best(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result
         let slot = cost.slot.unwrap_or(blast.level);
         found.extend(aims(blast, from, foes, slot).into_iter().map(|(worth, aim)| (worth, aim, blast, cost.clone())));
     }
+    // (One with an enemy within its weapon's reach this turn strikes it, unless the blast does more than its blows.)
+    if !tactics::caster(who) && foes.iter().any(|e| e.seen && !e.asleep && e.distance <= WALK + tactics::MELEE_REACH) {
+        found.retain(|(worth, ..)| *worth > BLOWS);
+    }
     if found.is_empty() {
         return Ok(None);
     }
     found.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let art = player.bridge.query("HasPassive", &[json!(who), json!(SCULPTED), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1);
+    let art = player.bridge.has_passive(who, SCULPTED)?;
     let others = tactics::bystanders(player, who, foes, false)?;
     let everybody = tactics::bystanders(player, who, foes, true)?;
     let clear = |aim: &Foe, blast: &Blast| {
+        if blast.choosy {
+            return true;
+        }
         let kept = if art && blast.sculpted { &others } else { &everybody };
         !kept.iter().any(|at| blast.shape.covers(from, aim.at, *at, tactics::CLEAR_OF_BLAST))
     };

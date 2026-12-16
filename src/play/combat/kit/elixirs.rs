@@ -70,6 +70,11 @@ const ELIXIRS: [Elixir; 23] = [
     elixir("ALCH_Solution_Elixir_Darkvision_0f2ccca6-3ce8-4271-aec0-820f6581c551", "ALCH_ELIXIR_DARKVISION", true, true),
 ];
 
+/// The elixirs bought for the day, and how many of each: the first of the list, one for each of the party.
+pub(super) fn shopping() -> Vec<(&'static str, i64)> {
+    ELIXIRS[..9].iter().map(|e| (e.template, 1)).collect()
+}
+
 /// Out of a fight: one party member without an elixir drinks the best that suits it from its own pack, or is handed
 /// one from another's (drunk at the next look); what was done, if anything.
 pub(crate) fn elixirs(player: &Player, members: &[String]) -> Result<Option<String>, BridgeError> {

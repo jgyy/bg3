@@ -52,6 +52,11 @@ const WARDS: [Ward; 10] = [
     ward("LOOT_SCROLL_MagicWeapon_ccf1bd99-e807-44e6-9a0a-7645ad533a8f", "Target_MagicWeapon", "MAGIC_WEAPON", true),
 ];
 
+/// Those bought for hard fights, and how many of each: the potion that lets nothing hurt its drinker, then the first scrolls of the list.
+pub(super) fn shopping() -> Vec<(&'static str, i64)> {
+    std::iter::once((INVULNERABILITY.0, 1)).chain(WARDS[..5].iter().map(|w| (w.template, 2))).collect()
+}
+
 /// The templates of the scrolls read on oneself (handed round to those who read them: see `crate::play::pack`).
 pub(crate) fn templates() -> Vec<&'static str> {
     WARDS.iter().map(|w| w.template).collect()

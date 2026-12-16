@@ -293,7 +293,7 @@ fn blow(text: &str) -> bool {
 /// was after an answer would be given that answer for ever. A way out where one is offered, else the first not yet
 /// picked; None where the pick may stand (not yet repeated, or wished for and not repeated too often).
 pub(super) fn not_again(offered: &[Answer], picked: &[usize], pick: usize, wished: bool) -> Option<usize> {
-    let never = |t: &String| SURRENDERS.iter().chain(NEVER).any(|n| t.to_lowercase().contains(n));
+    let never = |t: &String| SURRENDERS.iter().chain(NEVER).chain(PARTING).any(|n| t.to_lowercase().contains(n));
     let times = picked.iter().filter(|i| **i == pick).count();
     if times == 0 || (wished && times < WISHED_AGAIN) || way_out(offered) == Some(pick) {
         return None;
@@ -302,7 +302,50 @@ pub(super) fn not_again(offered: &[Answer], picked: &[usize], pick: usize, wishe
 }
 
 /// The answers that part a companion from the party: never picked, save where an objective prefers one of them.
-pub const PARTING: &[&str] = &["journey separately", "part ways", "go alone", "leave the party", "rather than on the road", "remain in the camp", "travel together again"];
+pub const PARTING: &[&str] = &[
+    "journey separately",
+    "part ways",
+    "go alone",
+    "leave the party",
+    "rather than on the road",
+    "remain in the camp",
+    "stay at camp for now",
+    "wait at camp",
+    "stay in camp",
+    "travel together again",
+];
+
+/// What has a companion stay in camp, in the game's own words (the dialogues' lines that take one out of the party, and those that lead
+/// to them): what each is told first, then what they are told where they ask whether it is meant.
+pub const STAYS: &[&str] = &[
+    "remain in the camp",
+    "journey separately",
+    "wait for me in camp",
+    "stay behind in camp",
+    "stay here in camp for a while",
+    "stay at the camp for a while",
+    "wait in the camp for now",
+    "wait here in camp for now",
+    "go to camp and wait for me",
+    "part ways for the moment",
+    "stay at camp for now",
+    "remain at camp for now",
+    "meet you back at camp",
+    // (Asked back.)
+    "travel together again",
+    "you heard me",
+    "i'll fetch you when the time is right",
+    "i'm certain. i'll",
+    "i'm not arguing. remain here",
+    "don't question me",
+    "remain here. i'll come for you",
+    "i'm sure. i'll find you in camp",
+    "please just stay",
+    "i'll find you when i need you",
+    "i'll meet up with you later",
+    "i'm sure.",
+    "i am.",
+];
 
 /// Which answer to pick (an index into `offered`), given the walkthrough's wishes (texts to prefer, texts to avoid).
 pub fn choose(offered: &[Answer], prefer: &[&str], avoid: &[&str]) -> Option<usize> {
@@ -315,7 +358,7 @@ pub fn choose(offered: &[Answer], prefer: &[&str], avoid: &[&str]) -> Option<usi
     for p in prefer {
         let p = p.to_lowercase();
         // (A parting answer is picked only where an objective asks for it: a companion who cannot cross a gap goes on alone.)
-        let parting = PARTING.contains(&p.as_str());
+        let parting = PARTING.contains(&p.as_str()) || STAYS.contains(&p.as_str());
         if let Some(i) = lower.iter().position(|t| t.contains(&p) && (parting || !never(t))) {
             return Some(i);
         }

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use super::{budget, can_cast, cast, tactics, Deed, Doing, Turn, ACTION_TIME, BESIDE, HELP_REACH, LEAST_WALK, LOG, MAX_WALKS, QUIET_TIME, STOOD, WALKED, WALK_TIME};
+use super::{budget, can_cast, cast, plans, tactics, Deed, Doing, Turn, ACTION_TIME, BESIDE, HELP_REACH, LEAST_WALK, LOG, MAX_WALKS, QUIET_TIME, STOOD, WALKED, WALK_TIME};
 use super::{paced, tactics::Bonus, tactics::Foe};
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
@@ -73,7 +73,7 @@ pub(super) fn rejoin(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe],
 
 /// Brings `who` nearer `towards` at `to` where the way there leads over a gap: the jump, for one at its edge with a bonus action
 /// and the metres for it, else the walk to the edge. Whether one was ordered.
-fn leap_nearer(player: &mut Player, who: &str, t: &mut Turn, towards: &str, to: Pos, movement: f64) -> Result<bool, BridgeError> {
+pub(super) fn leap_nearer(player: &mut Player, who: &str, t: &mut Turn, towards: &str, to: Pos, movement: f64) -> Result<bool, BridgeError> {
     let Some(from) = player.bridge.position(who)? else { return Ok(false) };
     let Some(stretch) = story::chart::over_a_gap(player, who, to, movement - 0.2)? else { return Ok(false) };
     let (story::chart::Stretch::Walk(at) | story::chart::Stretch::Jump(at)) = stretch;
@@ -221,7 +221,11 @@ fn refused(player: &mut Player, who: &str, t: &Turn, towards: &str, from: Pos, a
     if spent {
         return Ok(Some("near death"));
     }
-    if !t.closing_in && foes.iter().any(|e| e.name == towards) && exposed(&foes, &standing(player, who)?, at) {
+    // (The fight's leader is worth it to one who is hale: Tav stood ten metres off the stunned Farslayer for a turn, with nobody near to
+    // have its back, 2026-12-16.)
+    let led = plans::first(&foes).iter().any(|leader| leader == towards) || t.objective.flatten().is_some_and(|o| o.focus.iter().any(|f| same(f, towards)));
+    let bold = led && tactics::health(player, who)?.is_some_and(|share| share >= HALE);
+    if !t.closing_in && !bold && foes.iter().any(|e| e.name == towards) && exposed(&foes, &standing(player, who)?, at) {
         return Ok(Some("alone into them"));
     }
     // (Nor far from whom it guards: the party chased the archers fifteen metres off Halsin's portal while the shades at
@@ -330,6 +334,8 @@ pub(super) fn out_of_silence(player: &mut Player, who: &str, t: &mut Turn, movem
 const ITS_REACH: f64 = 2.0;
 /// Below this share of its hit points a character walks up to no enemy.
 const NEAR_DEATH: f64 = 0.15;
+/// How much of its life one has left at least to walk alone among enemies to their leader.
+const HALE: f64 = 0.5;
 /// How near a spot walked to enemies count against it, and how near a companion counts for it.
 const AMONG: f64 = 4.0;
 /// How near a companion is to have the walker's back.
@@ -351,6 +357,11 @@ fn standing(player: &mut Player, who: &str) -> Result<Vec<Pos>, BridgeError> {
 fn exposed(foes: &[Foe], companions: &[Pos], at: Pos) -> bool {
     let among = foes.iter().filter(|e| !e.asleep && e.hp > 0 && flat_distance(e.at, at) <= AMONG).count();
     among >= 2 && !companions.iter().any(|c| flat_distance(*c, at) <= BACKED)
+}
+
+/// Whether `who` would stand alone among `foes` at the spot `at`.
+pub(super) fn alone(player: &mut Player, who: &str, foes: &[Foe], at: Pos) -> Result<bool, BridgeError> {
+    Ok(exposed(foes, &standing(player, who)?, at))
 }
 
 /// Whether one of `foes` able to strike stands in reach of the one they are listed for (its distance is theirs).

@@ -21,6 +21,8 @@ pub enum Goal {
     Attack(&'static str),
     /// take an item: picked up where it lies, or out of whatever holds it (a body, a chest)
     Take(&'static str),
+    /// take the mind flayers' parasites, all of them, out of what holds them (see [`super::loot`])
+    Specimens(&'static str),
     /// use these items one after another, in this order (the buttons of a puzzle); begun again when the objective is
     /// not done after the last
     UseEach(&'static [&'static str]),
@@ -97,6 +99,8 @@ pub enum Done {
     Lacks(&'static str),
     /// somebody (or something) is not there to see any more (the story has taken it away)
     Gone(&'static str),
+    /// what is there holds none of the mind flayers' parasites (any more)
+    Emptied(&'static str),
     /// the party has set foot in one of the game's areas, by its name in the game's table (see [`super::explore::areas`])
     SetFoot(&'static str),
 }
@@ -176,7 +180,8 @@ pub struct Objective {
     /// whether the game is left unsaved when this objective begins (it carries on what the one before began, and
     /// what goes wrong in it is taken back to before both)
     pub unsaved: bool,
-    /// whether the host pursues it alone: the party is not gathered for it (a walk only one may take)
+    /// whether the host makes the last steps of it alone: the party is not gathered there (a walk only one may take; see
+    /// `travel::goes_alone`)
     pub alone: bool,
     /// whether the others are parted from the host's group and stay where they stand while it goes on (a path only one may
     /// take: those who follow take their own way, and where every step off the way kills, they die; the Faith-Leap trial's
@@ -184,6 +189,9 @@ pub struct Objective {
     pub apart: bool,
     /// whether whoever of the party stands nearest to what is used goes and uses it (the host may be cut off from it)
     pub anyone: bool,
+    /// who of the company must be in the party while it is pursued (a companion's own quest): fetched from camp, another of the
+    /// four staying there meanwhile (see [`super::roster`])
+    pub with: &'static [&'static str],
     /// whether what is attacked is broken open only while nobody who would mind sees the host before it (boards nailed over a door in a
     /// patrolled street): with somebody looking it is left for some minutes, the rest of the line going on meanwhile
     pub unwatched: bool,
@@ -199,6 +207,8 @@ pub struct Objective {
     /// whether the map is never taken while it is pursued (what it is after is lost once the party leaves: a
     /// burning inn)
     pub stays: bool,
+    /// whether no long rest is taken while it is pursued (what the party has just beaten would be whole again by the morning)
+    pub sleepless: bool,
     /// whether it is done for good once it is done, though it holds only in another level than its own (a journey to
     /// another land: not taken up again when the party comes back)
     pub once: bool,
@@ -212,7 +222,8 @@ pub struct Objective {
     /// it is not skipped though given up
     pub held: bool,
     /// whether the party stands the harm of the place while it is pursued, not leaving by the map (it is what ends the harm:
-    /// the Selûnite outpost's moonstone, whose statues' beams stop when it breaks)
+    /// the Selûnite outpost's moonstone, whose statues' beams stop when it breaks), nor going round ground that hurts (what it is
+    /// out for lies in it)
     pub braves: bool,
     /// whether the story may stall on it: standing by its target with nothing coming of it loads a save from before it (the
     /// shadows' waves at Halsin's portal come on the portal's own turns, and now and then the portal never joins the fight)
@@ -243,11 +254,13 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
         alone: false,
         apart: false,
         anyone: false,
+        with: &[],
         unwatched: false,
         unseen: &[],
         guided: false,
         optional: false,
         stays: false,
+        sleepless: false,
         once: false,
         passage: false,
         ground: Ground::Anywhere,
@@ -265,10 +278,15 @@ mod act3;
 pub(crate) use act3::{BANK_GUARDS, BANK_STAIRS, BANK_VAULTS, CIRCUS_ENTERED, SOUTH_PASSED};
 pub(crate) mod interlude;
 pub mod progress;
+mod quests;
+mod tadpoles;
 
 /// Answers that bring a companion along.
-pub(crate) const RECRUIT: &[&str] = &["join", "come with", "travel with", "together", "with me", "come along", "we could use", "need all the help", "stay with me", "rejoin"];
+pub(crate) const RECRUIT: &[&str] =
+    &["heading out", "in my party", "by my side", "follow me", "join", "come with", "travel with", "together", "with me", "come along", "we could use", "need all the help", "stay with me", "rejoin"];
 
+/// Withers, who keeps the party's camp, and sees the epilogue off.
+pub const WITHERS: &str = "S_GLO_JergalAvatar_0133f2ad-e121-4590-b5f0-a79413919805";
 /// Shadowheart.
 pub const SHADOWHEART: &str = "S_Player_ShadowHeart_3ed74f06-3c60-42dc-83f6-f034cb47c679";
 /// Lae'zel.
@@ -291,15 +309,25 @@ pub const JAHEIRA: &str = "S_Player_Jaheira_91b6b200-7d00-4d62-8dc9-99e8339dfa1a
 pub const HALSIN: &str = "S_GLO_Halsin_7628bc0e-52b8-42a7-856a-13a6fd413323";
 /// Minthara, the drow commander of the goblins (knocked out in the first act, not killed).
 pub const MINTHARA: &str = "S_GOB_DrowCommander_25721313-0c15-4935-8176-9f134385451b";
+/// Minsc, the Stone Lord until Jaheira finds him.
+pub(crate) const MINSC: &str = "S_Player_Minsc_0de603c5-42e2-4811-9dad-f652de080eba";
 /// The courier's dog, Scratch: a pet of the camp.
 pub const SCRATCH: &str = "S_FOR_Courier_Dog_3059f69c-068d-4e28-8491-55953c027901";
 /// The owlbear's cub: a pet of the camp.
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 6] = [act1::LINE, act2::LINE, curse::LINE, act2::EXIT, interlude::LINE, act3::LINE];
+const PARTS: [&[Objective]; 12] =
+    [act1::LINE, act2::LINE, curse::LINE, act2::EXIT, interlude::LINE, act3::LINE, tadpoles::LINE, act3::LAST, quests::HEART, quests::PALE_ELF, quests::HIGH_HARPER, act3::END];
 /// How many objectives the main line has.
-const COUNT: usize = act1::LINE.len() + act2::LINE.len() + curse::LINE.len() + act2::EXIT.len() + interlude::LINE.len() + act3::LINE.len();
+const COUNT: usize = {
+    let (mut count, mut part) = (0, 0);
+    while part < PARTS.len() {
+        count += PARTS[part].len();
+        part += 1;
+    }
+    count
+};
 
 /// The stretches laid end to end.
 const fn joined() -> [Objective; COUNT] {
@@ -410,7 +438,17 @@ mod tests {
     fn every_objective_names_a_guid() {
         for o in MAIN_LINE {
             let target = match o.goal {
-                Goal::Use(t) | Goal::UseOnce(t) | Goal::Talk(t) | Goal::Reach(t, _) | Goal::Attack(t) | Goal::Take(t) | Goal::TryEach(t) | Goal::Ride(t, _) | Goal::Socket(t, ..) | Goal::Camp(t) => t,
+                Goal::Use(t)
+                | Goal::UseOnce(t)
+                | Goal::Talk(t)
+                | Goal::Reach(t, _)
+                | Goal::Attack(t)
+                | Goal::Take(t)
+                | Goal::Specimens(t)
+                | Goal::TryEach(t)
+                | Goal::Ride(t, _)
+                | Goal::Socket(t, ..)
+                | Goal::Camp(t) => t,
                 Goal::UseEach(items) => {
                     assert!(!items.is_empty() && items.iter().all(|t| t.len() > 36 && t.as_bytes()[t.len() - 37] == b'_'), "{}", o.name);
                     continue;
@@ -423,9 +461,9 @@ mod tests {
 
     #[test]
     fn the_main_line_is_its_stretches_in_order() {
-        assert_eq!(MAIN_LINE.len(), act1::LINE.len() + act2::LINE.len() + curse::LINE.len() + act2::EXIT.len() + interlude::LINE.len() + act3::LINE.len());
+        assert_eq!(MAIN_LINE.len(), PARTS.iter().map(|part| part.len()).sum::<usize>());
         assert_eq!(MAIN_LINE.first().map(|o| o.name), act1::LINE.first().map(|o| o.name));
-        assert_eq!(MAIN_LINE.last().map(|o| o.name), act3::LINE.last().map(|o| o.name));
+        assert_eq!(MAIN_LINE.last().map(|o| o.name), act3::END.last().map(|o| o.name));
         let mut names: Vec<&str> = MAIN_LINE.iter().map(|o| o.name).collect();
         names.sort_unstable();
         names.dedup();
