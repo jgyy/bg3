@@ -21,12 +21,15 @@ pub mod loot;
 mod orders;
 pub mod path;
 pub mod shrines;
+mod sides;
 pub mod travel;
 pub mod upkeep;
 pub mod walkthrough;
 pub mod waypoint;
 
 pub use super::party::party;
+pub(crate) use orders::at_speed;
+
 use super::state::GameState;
 use super::{Player, Step};
 use crate::bridge::osi::{flat_distance, same};
@@ -75,8 +78,9 @@ const CUT_OFF_EVERY: Duration = Duration::from_secs(20);
 const GIVEN_UP_KEPT: (Duration, Duration) = (Duration::from_secs(2 * 3600), Duration::from_secs(48 * 3600));
 /// How near a spot the host stands to be taken to stand there still (metres).
 const STOOD_NEAR: f64 = 3.0;
-/// How long the host may stand so, an order under way, before the objective is given up.
-const STOOD_FOR: Duration = Duration::from_secs(40);
+/// How long the host may stand so, an order under way, before the objective is given up (a side matter, or what the
+/// exploring goes to: that one thing is left).
+const STOOD_FOR: Duration = Duration::from_secs(15);
 /// How long a needed step may see the host stand so (an order under way), before it is given up.
 const STOOD_LONG: Duration = Duration::from_secs(300);
 /// How long the host's standing may go unlooked at and still be one stand (the storming of Moonrise was given up as its
@@ -225,6 +229,8 @@ pub struct Story {
     pub turned: Vec<(crate::bridge::osi::Pos, Instant)>,
     /// where the place itself harmed the party out of a fight (turrets, beams, gas), and when: no way goes through there for a long while
     pub harmed: Vec<(crate::bridge::osi::Pos, Instant)>,
+    /// the ground that hurts whoever treads on it now
+    pub(crate) ground: travel::harm::Ground,
 
     /// Gale's hunger for magic, and what was done about it
     pub(crate) hunger: crate::play::party::Hunger,
@@ -272,6 +278,8 @@ pub struct Story {
     /// the objective whose order is under way, where the host stood, since when, and when it was last seen to stand so (a
     /// long stand is an order that moves nobody; one not looked at for a while, a fight in between, is counted anew)
     stood: Option<(&'static str, crate::bridge::osi::Pos, Instant, Instant)>,
+    /// what is done by the way, and what of it sits out for having held the party
+    sides: sides::Sides,
     /// when the host last went on without waiting for the party, its patience being out
     gather_held: Option<Instant>,
     /// the check whose dice the bot is clicking, and how often it has
@@ -327,6 +335,7 @@ impl Story {
         self.waypoints.loaded();
         self.loot.loaded();
         self.gear.loaded();
+        self.sides.loaded();
         self.saved_for = None;
         self.party = None;
         self.sequence = None;
@@ -872,52 +881,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                 player.bridge.call("ForceTurnBasedMode", &[serde_json::json!(member), serde_json::json!(0)])?;
             }
         }
-        if let Some(step) = gear::light(player, &host)? {
+        if let Some(step) = sides::step(player, &host, o, began)? {
             return Ok(step);
-        }
-        // (A walk to a container under way is finished before a body is walked to: no going there, away and back.)
-        if player.story.loot.foraging() {
-            if let Some(step) = loot::keep(player, &host, o)? {
-                return Ok(step);
-            }
-        }
-        if let Some(step) = loot::step(player, &host)? {
-            return Ok(step);
-        }
-        if let Some(step) = loot::belongings(player, &host)? {
-            return Ok(step);
-        }
-        if let Some(step) = gear::arms(player, &host)? {
-            return Ok(step);
-        }
-        // (One of the three checks a pass: each lists the packs, and all three at once stood the party for five seconds
-        // after every looting.)
-        if !player.story.gear.seen_to_since(began) {
-            if let Some(step) = gear::wear(player, &host)? {
-                return Ok(step);
-            }
-        }
-        if !player.story.gear.seen_to_since(began) {
-            if let Some(step) = gear::step(player, &host)? {
-                return Ok(step);
-            }
-        }
-        if let Some(step) = crate::play::pack::tidy(player, &host)? {
-            return Ok(step);
-        }
-        if o.unseen.is_empty() && !o.unsaved {
-            if let Some(step) = loot::books::read(player)? {
-                return Ok(step);
-            }
-        }
-        if let Some(step) = loot::keep(player, &host, o)? {
-            return Ok(step);
-        }
-        // (Whoever has something to say is heard, where the objective under way is none that must not wait.)
-        if o.unseen.is_empty() && !o.unsaved && o.wards.is_empty() {
-            if let Some(step) = crate::play::talkers::step(player, &host, matches!(o.goal, Goal::Explore | Goal::Hunt))? {
-                return Ok(step);
-            }
         }
     }
     let after_gear = began.elapsed();

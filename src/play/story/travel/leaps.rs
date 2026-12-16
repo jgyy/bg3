@@ -147,13 +147,63 @@ fn led_round(closing: &mut Option<Closing>, at: Pos, to: Pos) -> Option<Pos> {
 /// Whether the host, `who`, now at `at`, was led away from the end of its walk, `to` (see [`led_round`]): it is stopped where it
 /// stands, and no way is found across there for a while.
 pub(super) fn turned_away(player: &mut Player, who: &str, at: Pos, to: Pos) -> Result<bool, BridgeError> {
-    let Some(nearest) = led_round(&mut player.travel.closing, at, to) else { return Ok(false) };
+    let Some(nearest) = led_round(&mut player.travel.closing.host, at, to) else { return Ok(false) };
     log_info!(LOG, "{who} was led away from the end of its walk, [{:.0}, {:.0}, {:.0}]: something bars the way there, and the walk is ended", to[0], to[1], to[2]);
     super::walk_to(player, who, at, "bg3bot_walk")?;
     let middle = [(nearest[0] + to[0]) / 2.0, (nearest[1] + to[1]) / 2.0, (nearest[2] + to[2]) / 2.0];
     for spot in [to, middle] {
         player.travel.chart.keep_off(spot);
     }
+    Ok(true)
+}
+
+/// How many orders to one spot, none of which brought one who is led any nearer it, show that no walk gets there.
+const LED_IN_VAIN: u32 = 3;
+/// How near one another two ends of such orders are taken for the same, and how much nearer one counts as, in metres.
+const SAME_END: (f64, f64) = (1.0, 0.3);
+/// How long such orders are remembered.
+const LED_AGE: Duration = Duration::from_secs(20);
+
+/// How near the ends of their walks the walkers have come.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Closings {
+    /// the host, to the end of the walk under way
+    host: Option<Closing>,
+    /// those who are led, to the ends of their orders of late: each with how many orders brought them no nearer, and when the last was
+    led: BTreeMap<String, Vec<(Closing, u32, Instant)>>,
+}
+
+impl Closings {
+    /// Notes that `who`, standing at `at`, is about to be ordered to `spot`; whether the orders there are in vain.
+    fn ordered(&mut self, who: &str, at: Pos, spot: Pos) -> bool {
+        let ends = self.led.entry(who.to_string()).or_default();
+        ends.retain(|(_, _, when)| when.elapsed() < LED_AGE);
+        let away = flat_distance(at, spot);
+        let Some((closing, times, when)) = ends.iter_mut().find(|(c, ..)| flat_distance(c.to, spot) < SAME_END.0) else {
+            ends.push((Closing { to: spot, least: away, at }, 1, Instant::now()));
+            return false;
+        };
+        *when = Instant::now();
+        if away < closing.least - SAME_END.1 {
+            (*closing, *times) = (Closing { to: spot, least: away, at }, 1);
+            return false;
+        }
+        *times += 1;
+        *times > LED_IN_VAIN
+    }
+}
+
+/// Orders `who`, a companion led along the map's way who stands at `at`, to the spot `spot` on it, or keeps the ways off that spot
+/// where no order there brings `who` nearer (the engine has another way there, and leads the walker round by it, away from the spot
+/// and back, for as long as it is ordered there anew: Shadowheart ran to and fro before a corner of the docks through a whole fight
+/// and half a minute after it, 2026-12-16). Whether `who` is under way.
+pub(in crate::play::story) fn led_to(player: &mut Player, who: &str, at: Pos, spot: Pos) -> Result<bool, BridgeError> {
+    if !player.travel.closing.ordered(who, at, spot) {
+        return super::walk_to(player, who, spot, "bg3bot_follow");
+    }
+    log_info!(LOG, "{who} gets no nearer [{:.0}, {:.0}, {:.0}] however often it is led there: the ways go round it for a while", spot[0], spot[1], spot[2]);
+    player.travel.closing.led.remove(who);
+    player.travel.chart.keep_off(spot);
     Ok(true)
 }
 
@@ -170,6 +220,20 @@ mod tests {
         assert_eq!(led_round(&mut closing, [15.5, -7.3, -1003.0], to), None, "a step aside");
         assert_eq!(led_round(&mut closing, [9.0, -7.3, -998.0], to), Some([19.0, -7.3, -1003.6]));
         assert_eq!(led_round(&mut closing, [9.0, -7.3, -998.0], [2.0, -7.3, -990.0]), None, "another walk");
+    }
+
+    #[test]
+    fn one_led_to_a_spot_again_and_again_and_no_nearer_is_led_there_in_vain() {
+        let (mut closings, corner) = (Closings::default(), [-168.75, 2.55, -147.75]);
+        assert!(!closings.ordered("shadowheart", [-171.1, 2.6, -145.8], corner));
+        assert!(!closings.ordered("shadowheart", [-171.1, 2.6, -145.1], corner), "farther");
+        assert!(!closings.ordered("gale", [-171.1, 2.6, -145.1], corner), "somebody else");
+        assert!(!closings.ordered("shadowheart", [-171.7, 2.6, -142.3], corner), "farther still");
+        assert!(closings.ordered("shadowheart", [-171.1, 2.6, -145.8], corner), "back where it was");
+        // (One walking there is ordered to the same corner at every look, each time from nearer.)
+        for z in [-141.0, -142.5, -144.0, -145.5, -147.0] {
+            assert!(!closings.ordered("laezel", [-168.75, 2.6, z], corner));
+        }
     }
 
     #[test]

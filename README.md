@@ -54,7 +54,8 @@ screen, and do one thing:
   own data, and the spell slots, rages and once-a-rest abilities spent are kept in `memory.json` until the rest that
   brings them back (a save loaded takes the books back to what they were when that save was made, older ones too).
   One whom the walkthrough keeps alive and who is held helpless (the caged Nightsong in the fight with Ketheric) is
-  freed with a helping hand by the member nearest, jumping up where no walk leads;
+  freed with a helping hand by the member nearest, at a dash, reaching up from below or jumping up where no walk leads; so is
+  a captive the fight's own plan names (Volo on his powder cart: `combat::plans::CAPTIVES`);
 - the story (`story/`): the walkthrough's objectives in order (`walkthrough`: use the Nautiloid's helm, recruit
   every origin companion (Shadowheart, Lae'zel, Gale and Astarion at the crash site, Wyll in the grove once the
   goblin raid is driven off, Karlach by the river once the false paladins who hunt her have fallen: with the party
@@ -64,9 +65,10 @@ screen, and do one thing:
   the party is level 2 inside the grove, 3 for the Risen Road, 4 at the goblin camp, 5 for the Mountain Pass, 6 for
   the second act, 7 for the Shadowfell, 8 for Moonrise, 9 for the third act, 10 for the Lower City, 11 for the Murder
   Tribunal and 12 for Bhaal's temple and the brain (`STAGES` in `walkthrough/mod.rs`'s tests; a hunt grows the party
-  first, and runs until no prey is left; where nothing is left to gain, an older save is loaded, three saves further back
-  each time the same gate finds the party short, the level's hunts and exploring taken up again and the foes it fell to
-  tried again: the user's rule, 2026-12-10; after ten such loads the stage is entered short, with a warning in the log),
+  first, and runs until no prey is left; where nothing is left to gain, all that was given up
+  on that level, let be or kept off is taken up again where the party stands, its side matters, hunts, locks and cellars, and
+  the foes it fell to; the user's rule of 2026-12-10, which loaded older saves for it until these had only undone what was won
+  since, 2026-12-16; after three times the stage is entered short, with a warning in the log),
   **exploring** each level before the story goes on (`explore`): where a guide's places are known (`story/guide/`:
   chests, people, quests, secrets, books, levers and ways in from bg3.wiki, by their in-game map coordinates), those are
   walked to first, then every part of the walkable ground not seen on the way. The nearest unseen by the walk first, one area of a guide
@@ -93,7 +95,8 @@ screen, and do one thing:
   loaded; a save that opens in a fight already lost is skipped for the one before it. **Everyone who may join the party
   or its camp is kept alive** (the six companions, Halsin, Jaheira, Minsc, Minthara, Withers, Volo, Scratch, the owlbear
   cub, the gnome Barcus, Arabella, Isobel, the Nightsong and the rest, `story/company.rs`): one found dead who was seen
-  alive loads the last save, one further back while they are dead in it too, and no save is made meanwhile. A companion
+  alive loads the last save, one further back while they are dead in it too (or die within a minute of it: it was made with their
+  death on its way), eight loads for the same one at the most, and no save is made meanwhile. A companion
   who walks out of the company (their team flag cleared, as over a broken bargain) is had back the same way. Karlach,
   left behind in the first act's lands, is gone back for by the map from the second.
 
@@ -106,8 +109,10 @@ balls, 112 of them, each naming its entry of the table; `map::areas`). Where the
 each area stood in for the first time is kept with the party's level then (`memory.json`: `areas`; what was walked before
 this was kept is told by the ground the explorer had seen). **The party sets foot in every one of them**: while a land is
 explored, the nearest area not stood in yet is walked into first, by the map's way to a tile of its ground, from a waypoint
-where no walk leads there from where the party stands (`areas::order`); one no way leads into is told in the log (`no way
-into ...`: a key, a lever, a boat or a word of passage is then to be taught to the walkthrough) and tried again later.
+where no walk leads there from where the party stands (`areas::order`), or, where the traps known of at the foot of its
+ladder cut all its ground off, by the map's way to that ladder's foot, for them to be made safe from there (`ways_in`); one
+no way leads into is told in the log (`no way into ...`, with each door into it, how that door stands, and what the ways are
+kept off about it: a key, a lever, a boat or a word of passage is then to be taught to the walkthrough) and tried again later.
 **None is entered below its level**: ground in an area above the party's level is no ground to explore, hunt, loot, trade
 or talk on (`areas::beyond`); the story's own steps keep their gates (`STAGES`). **No point of no return is passed with an
 area behind it owed** (`areas/gate.rs`): the pool to the Shadowfell locks the first act's lands (`Act2_General.txt`), the
@@ -181,6 +186,8 @@ for the unseen path, and whose air is deadly to whoever jumps. By such a space o
 the engine's own walking shuns (flag `0x40`: a platform's rim) is crossed cell by cell (a walk ordered straight
 across it was led round it, over the deadly floor), and the host goes alone: those who follow take the engine's way.
 Secret doors and walls that stand shut, and the plates and pits that set off traps, are kept off too.
+A door the story slides aside for good (the bookcase over the Murder Tribunal's cellar) is told by the spot it slides to
+(`chart::doors::SLIDES`): the game never calls it open, and a bot started after it had slid took it for a shut one.
 
 No jump is planned or ordered that the jumper could not make itself: the game lets a character jump 4.5 m and a
 metre for each point of its strength modifier, half of that under a heavy pack and not at all under a heavier one,
@@ -211,7 +218,8 @@ after the leader on its own, from wherever it stands, and may fall short: one di
 round that nobody stands on; the leader waits at every drop until everyone is down, and each is linked again as soon
 as it is on the leader's ledge: the party is parted only where there is no other way. A jump the game refuses (onto a
 spot something stands on) is tried onto another. Where the map says no fast travel is to be had (the Shadowfell too),
-none is tried.
+none is tried for five seconds, then three times as long each time it says so again, up to sixteen minutes (a fight bars it
+for a moment only).
 
 **Blows from where one stands.** The story's order to strike or cast lets the engine walk the character up
 first, and the engine refuses the order outright when it finds no walk to plan (allies crowding one enemy, a
@@ -239,6 +247,18 @@ revivify and gets to the body (each member carries one). Nobody walks out of an 
 and a Guardian of Faith is never walked up to. Where the walkthrough wants someone or something kept whole (Halsin and
 his portal), the enemies within five metres of it are struck first, nobody walks farther than nine metres from it,
 and no fireball or grenade bursts over it.
+
+**Area spells, and what a slot is spent on** (`combat/blasts.rs`, `combat/tactics.rs`). Every spell that hurts more than one at a
+throw is weighed by what it takes off those it catches, less a little for its slot: fireball, shatter, lightning bolt, ice
+storm, flame strike, cone of cold and chain lightning, each by its shape and its damage in the game's data. An evoker's leave his friends
+whole (Sculpt Spells), so he throws them into the thick of it; anybody else's catch none of the party. Dear slots (5 and up)
+go to big fights; spirit guardians are cast from the highest slot up to 5 against five foes or more; the small spells (blindness, bless,
+hold person, spiritual weapon, a guiding bolt) never take more than a slot near their own, and healing from afar is cast on
+whoever is at a quarter of their life. What bursts as it falls (a Steel Watcher: 241 points of damage to all beside it) is left to those who strike from afar,
+and to the blades only when nothing else stands. A party of which one caster has less than a quarter of its own slots left sleeps before
+it goes on, where there is food for three nights. (All of it since the fight with the Counting House's guards, lost on 2026-12-16 with 13 of 32 slots and
+Blindness cast from a sixth-level one, and won an hour later in five rounds with nobody down: bg3.wiki/wiki/Counting_House,
+/Steel_Watcher_(creature), /Chain_Lightning, /Cone_of_Cold, /Sculpt_Spells, /Spirit_Guardians.)
 
 **The kit** (`play/combat/kit.rs`). Those who fight with weapons coat their weapon once a fight (a poison, an oil
 against the undead), drink a potion of speed at a hard fight (haste's second action is a second attack), throw a
@@ -300,6 +320,10 @@ pack among the wares, Balance Offer, Barter. The wares' window names nothing, so
 (the wares lie in the order of the trader's pack) and checked by the price the offer comes to before the barter;
 whatever does not add up closes the window and leaves the trader for a while. With a night's supplies to spare,
 the party rests whole before a hunt.
+
+**Healing potions** are bought the same way: two a member, four with 3,000 gold and more in the purse. Only what may be sold is counted among a
+trader's wares (`IsTradable`): a key in the pack of the Stormshore Tabernacle's keeper put every ware one place off, and her potions were
+turned away from seven times. Nobody who is an enemy is gone to.
 
 **Climbs and sockets.** Scenery a character climbs (a rock face, the rubble of a fallen floor) is in none of the
 files the map reads: the few the walkthrough needs are listed in `chart::CLIMBS`, foot and head, and the route
@@ -364,7 +388,8 @@ pack; where nobody can, the host is given the Wildheart barbarian's ritual of it
 done because the player asked for the party to talk with animals); the one who has the tongue walks up and speaks (selected, as the game shows a conversation only to the one in it), and the
 walkthrough's own talks with animals (the courier's dog, the squirrel, the bear in the elevator) are had so too where the host
 can come by the tongue. Books are read, containers emptied and
-locks picked as before. Whatever is done in passing (a talk, a thing picked up, a chest, a trap) is walked to at once,
+locks picked as before. An activity by the way that holds the host within 3 m for eight seconds and eight steps with nothing got
+is left for a minute, twice as long each time after (`story::sides`). Whatever is done in passing (a talk, a thing picked up, a chest, a trap) is walked to at once,
 only where it is a few metres off or by the way, and never by a long way round or through a door that leads elsewhere;
 what is passed by is not gone back for (but on the ship). The map's quest markers (the places the active quests point to) within a short walk (15 m) are gone to before the ground is
 explored, so the short sidequests are done first (and whoever has a "!" within 90 m is spoken to); the rest are walked to one after another, nearest
@@ -405,7 +430,9 @@ grid leaves no ground under is listed (`chart::GATES`) and walked through once i
 goblins' temple to its worg pens) are used as a player uses them. A ladder is used once a climb: used again while the
 climber is on it the game takes it straight back, so a climb ordered is left to end (the bridge clears the climber's
 queued orders as the climb begins, `bridge/climbs.rs`: the engine goes on with a story's use of a ladder for ever
-otherwise), and a walker that has taken one ladder three times in a few minutes leaves what it was after. A jump that
+otherwise), and a walker that has taken one ladder three times in a few minutes leaves what it was after. One seen at a ladder's
+end and found at its foot again, unordered, was walked back down by the engine, which has no path on from that end: the ladder is
+left out of the ways for half an hour (`travel::ladder::led_back`). A jump that
 did not happen keeps its spots off the way for a minute, and no jump is planned from or to within six metres of it for
 three minutes (half an hour where two did not land: a wall, a rail or a door the map took for a gap is not tried again spot by
 spot along its length).
@@ -436,7 +463,7 @@ for a skill check; the die is clicked as in a conversation and the answer comes 
 same way), and the lock is opened (`Unlock`) on a success, tried again a moment later on a failure
 (six tries). The game's own picking is a click that no story call makes: `Use` on a locked thing only tells the story it
 was used locked (`GLO_UsedLockedItem`). Only where no crime could be: the game's `Lockpicking` crime is seen from 20 m
-and heard from 6, so nothing is picked while somebody alive who is not of the party (and no animal) sees it (`HasLineOfSight`,
+and heard from 6, so nothing that has an owner is picked while somebody alive who is not of the party (and no animal) sees it (`HasLineOfSight`,
 within 26 m) or stands within 6 m; a door is picked whoever's it is, a chest only when it is nobody's (what is taken from
 another is stolen) (`story::loot::lock`; such a container is left for three minutes, then asked about again).
 
@@ -445,6 +472,23 @@ swept on the way; an area is left for the while when a place elsewhere is less t
 it. Somebody who walks off while being walked up to for a word is not followed round. then every remaining part of the walkable ground, so no corner is left. Enemies too strong (the
 dens' creatures too, never hunted) are kept clear of until the party is stronger.
 
+**Traps** (`loot/traps.rs`, `chart/measure.rs`, `map/route.rs`). Whatever harms the party out of a fight is told in the log, with what did it and where. Each
+kind of trap is kept off by its own berth, from the game's data and bg3.wiki/wiki/Trap: a tripwire along its whole length, a plate by a metre, a mine by 1.2, a
+glyph by the reach of its burst, a vent by its mouth; the ways go wide of it where there is room and close by where there is not, so
+that no trap shuts a corridor a player walks through. Seen traps are disarmed (up to four rolls; a failed one does not set it off, which is kinder than the game's own), and a disarmed
+wire is taken off the stage, as it is when a player cuts it. What the level's files do not call a trap and bites all the same (the orbs in the cellar of
+Jaheira's house) is in a list of its own, and ground that burns, freezes or poisons is gone round, or left at once by whoever stands on it.
+
+**Guarded ground** (`chart::measure::WATCHED`). Ground whose guards strike at whoever steps on it is off the ways until the story opens it: the
+South Span checkpoint, the yard behind the circus's gate, the Counting House below its stairs. In the bank the line asks for a pass first, shows it at the stairs and before the vaults,
+and where the bank is at war with the party already, beats the guards rested. Gates that fall between the host and the others are
+opened by whoever stands nearest to what opens them (`travel::cut_off::by_nearest`).
+
+**Inspiration** (bg3.wiki/wiki/Inspiration). A deed that suits somebody's background earns the party a point, four at the most, and a point rolls
+failed dice again. The bot clicks the dice window's own button: for any failed check of a conversation, which is had but once, and for a lock or a trap
+only out of a full purse, where the next point would be lost. Deeds a short way off are in the walkthrough (the gremlin in the Baldur's Mouth's press for Gale the Sage, Nina
+Dortmell for the Acolytes), most others are on the story's way. The log tells each point earned and spent.
+
 **Not going in circles.** A walk is ordered a hop at a time, and each way the map finds is followed cell by cell, so
 three loops had to be caught that each lasted a minute or more before: the cell of the way right before a door's use or
 a jump's take-off, a step off, is no walk the engine starts (it is stood on: the next leg is taken), the same walk
@@ -452,7 +496,12 @@ ordered six times from the same spot is one nobody carries out (the spot is kept
 walker about one spot for nine seconds of walking, whatever it does there (to and fro between two cells of a ramp it
 stands above on a bit of scenery), has its walk dropped and the spots it was sent to kept off for three minutes
 (`travel::Travel::hemmed`, `chart::Chart::keep_off`; a spot that stops the party on a second visit is kept off for
-three quarters of an hour). The explorer asks the map's way about the nearest tile
+three quarters of an hour). Where such spots are all that ends the host's way, about it (`chart::diag::penned_in`) or
+anywhere along it (`cut_off`), they are let go of and it is walked again, after twice as long each time. One who is led
+after the host and ordered four times to a spot without coming any nearer has the ways go round that spot
+(`travel::leaps::Closings`). An enemy to be attacked that is out of sight is walked into sight of first (bolts were shot at
+a closed door), and a talk of the story's line that comes to nothing twelve times running is given up.
+The explorer asks the map's way about the nearest tile
 before walking to it (a tile the walk costs reach and the way does not, as the doors, locks and jumps stand now, was walked
 towards for minutes: a third of an hour's exploring in the run before), leaves one at once where the way ends more than ten
 metres short of it, and leaves for good a tile no walk got to twice (`memory.json`: `failed`, kept across runs and passes).

@@ -11,10 +11,11 @@ use super::{closed_door, Chart, LOG, NO_JUMP_AGE, SAME_MISS};
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::map::falls;
-use crate::map::grid::{place_of, Grid, STEP};
+use crate::map::grid::{place_of, Grid, CELL, STEP};
 use crate::map::route::{joined, Leg, Route, MAX_JUMP};
 use crate::map::LevelMap;
 use crate::play::combat::budget::{payable, Cost};
+use crate::play::story::walkthrough::Goal;
 use crate::play::story::{party, travel};
 use crate::play::Player;
 use crate::{log_debug, log_info};
@@ -252,19 +253,49 @@ pub(super) fn helps_over(player: &mut Player, map: &Arc<LevelMap>, who: &str, (f
     Ok(true)
 }
 
-/// How far the host jumps on its way to `target`: what it can ([`leap`]), or what the weakest of the party can where the way was
-/// taken for that one's sake.
-pub(super) fn planned(player: &mut Player, who: &str, target: &str) -> Result<f64, BridgeError> {
+/// How far `who` may plan its jumps: as far as it makes them ([`leap`]), but the host of a party that explores or hunts only as far
+/// as the weakest of those who follow it, while nobody can cast that one the spell for a longer one: what lies beyond such a gap
+/// waits for the next rest, which brings the spell back.
+pub(in crate::play::story) fn in_company(player: &mut Player, who: &str) -> Result<f64, BridgeError> {
     let reach = leap(player, who)?;
+    let roams = player.story.current().is_some_and(|o| matches!(o.goal, Goal::Explore | Goal::Hunt) && !o.alone && !o.apart && o.unseen.is_empty());
+    if !roams || player.state.in_combat() {
+        return Ok(reach);
+    }
+    let Some(weakest) = drop_leap(player, who)?.map(|most| most + FOLLOWER_SPARE).filter(|most| *most < reach) else { return Ok(reach) };
+    let helped = match player.travel.chart.helper {
+        Some((at, helped)) if at.elapsed() < FOLLOWERS_AGE => helped,
+        _ => {
+            let helped = caster(player, who)?.is_some();
+            player.travel.chart.helper = Some((Instant::now(), helped));
+            helped
+        }
+    };
+    Ok(if helped { reach } else { weakest })
+}
+
+/// How far the host jumps on its way to `target`: what it may plan ([`in_company`]), or what the weakest of the party can where the
+/// way was taken for that one's sake.
+pub(super) fn planned(player: &mut Player, who: &str, target: &str) -> Result<f64, BridgeError> {
+    let reach = in_company(player, who)?;
     let kept = player.travel.chart.together.as_ref().filter(|(of, _, at)| of == target && at.elapsed() < TOGETHER_FOR).map(|(_, most, _)| *most);
     Ok(kept.map_or(reach, |most| reach.min(most)))
+}
+
+/// How wide the gap between `from` and `landing` is to the map that plans the jumps: from the one's cell to the other's.
+/// (Measured where the host stood, with a step of slack, Gale's three metres and a half were held to be enough for a gap of four in the
+/// sewers; no way planned for him had that jump in it, nobody helped him over, and he walked round by the streets above, a
+/// kilometre, while the others stood and waited four minutes: 2026-12-16.)
+fn gap_planned(from: Pos, landing: Pos) -> f64 {
+    let ((east, north), (to_east, to_north)) = (place_of(from[0], from[2]), place_of(landing[0], landing[2]));
+    f64::from(to_east - east).hypot(f64::from(to_north - north)) * CELL
 }
 
 /// The member within `within` metres of `who` (other than it and the host, which crosses first), on its side of the gap, that
 /// cannot jump from `from` to `landing` without a jump spell, if any: it is helped over before `who`, the caster perhaps, leaves
 /// its side.
 fn left_short(player: &mut Player, who: &str, from: Pos, landing: Pos, within: f64) -> Result<Option<String>, BridgeError> {
-    let gap = flat_distance(from, landing);
+    let gap = gap_planned(from, landing);
     let host = player.story.host.clone().unwrap_or_default();
     for member in party(player)? {
         if same(&member, who) || same(&member, &host) || !player.bridge.distance(&member, who)?.is_some_and(|d| d <= within) {
@@ -274,7 +305,7 @@ fn left_short(player: &mut Player, who: &str, from: Pos, landing: Pos, within: f
             continue;
         }
         let reach = leap(player, &member)?;
-        if reach + LEAP_SLACK < gap && reach * LONG_JUMP.1 + LEAP_SLACK >= gap {
+        if reach < gap && reach * LONG_JUMP.1 >= gap {
             return Ok(Some(member));
         }
     }
@@ -768,6 +799,13 @@ mod tests {
         assert_eq!(off_to(&way, [0.0, 39.0, 0.0], 4.5), Some([2.0, 38.0, 0.0]), "the nearest that is a jump");
         assert_eq!(off_to(&way[..1], [0.0, 39.0, 0.0], 4.5), None, "too far");
         assert_eq!(off_to(&way, [0.0, 36.0, 0.0], 4.5), None, "not up");
+    }
+
+    #[test]
+    fn a_gap_is_as_wide_as_the_map_plans_it() {
+        let landing = [-17.75, 22.17, 806.25];
+        assert_eq!(gap_planned([-21.75, 22.14, 806.25], landing), 4.0);
+        assert_eq!(gap_planned([-21.55, 22.14, 806.4], landing), 4.0, "wherever in its cell the jumper stands");
     }
 
     #[test]

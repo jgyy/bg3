@@ -84,9 +84,6 @@ pub struct Memory {
     /// for hours), by the place they lead to
     #[serde(default)]
     pub tired_climbs: Vec<String>,
-    /// how many times each stage's gate found the party short of its level and an older save was loaded for it
-    #[serde(default)]
-    pub short_reloads: BTreeMap<String, u32>,
     /// the game's areas the party has set foot in, each with its level then and when (see `story::explore::areas`)
     #[serde(default)]
     pub areas: BTreeMap<String, (i64, u64)>,
@@ -158,7 +155,6 @@ impl Player {
         self.story.hunt.too_strong = kept.too_strong.clone();
         self.story.hunt.fell_at = kept.fell_at.clone();
         self.story.hunt.fell_in = kept.fell_in.clone();
-        self.story.hunt.short_reloads = kept.short_reloads.clone();
         self.combat.ledger = kept.spent.clone();
         // (Blows struck just before the bot started are told to it as it starts: they are none to flee from.)
         self.state.forget_hurts();
@@ -190,7 +186,6 @@ impl Player {
             tired_climbs: self.travel.chart.tired.keys().cloned().collect(),
             shrines: self.story.explore.stood_by.clone(),
             chatted: self.story.talkers.chatted().clone(),
-            short_reloads: self.story.hunt.short_reloads.clone(),
             areas: self.story.explore.visits.stood.clone(),
             saves_before: self.story.explore.visits.before.clone(),
             area_reloads: self.story.explore.visits.reloads.clone(),

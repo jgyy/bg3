@@ -161,6 +161,10 @@ const LOOK_AGAIN: Duration = Duration::from_millis(800);
 pub(in crate::play::story) fn look_again(player: &mut Player) {
     player.story.last_order = Instant::now().checked_sub(crate::play::story::orders::reorder(player).saturating_sub(LOOK_AGAIN));
 }
+/// How far off a companion that has been called for how long is sent for by the map, in metres: it goes a long way round (Gale, a
+/// gap of the sewers between him and the others, went a kilometre by the streets above, twice, the party standing four minutes
+/// each time, 2026-12-16). One just through a door that leads elsewhere is as far on the map, and there in a moment.
+const FAR_ROUND: (f64, Duration) = (150.0, Duration::from_secs(4));
 /// How long the host goes back for a companion on foot before the party is gathered by the map's journey instead.
 const FETCH_BY_MAP: Duration = Duration::from_secs(40);
 
@@ -224,6 +228,30 @@ pub fn part(player: &mut Player, host: &str) -> Result<(), BridgeError> {
     Ok(())
 }
 
+/// Sends a companion called back for a while now and still far off (see [`FAR_ROUND`]) to the waypoint nearest the host, by the map and
+/// by itself: who was sent, if any. (Linked to the host from afar by nobody, it stays where it is when the host travels: the host went
+/// from one waypoint to the next for Gale, and then the whole way back on foot, 2026-12-16.)
+fn sent_round(player: &mut Player, host: &str) -> Result<Option<String>, BridgeError> {
+    let Some(here) = player.bridge.position(host)? else { return Ok(None) };
+    // (Looked at as it is called, not at every look between: the way of a level's length is searched for it.)
+    let due = |r: &Recall| r.left.is_none() && r.since.elapsed() > FAR_ROUND.1 && (r.called.elapsed() < LOOK_AGAIN / 4 || r.fetched.is_some());
+    let called: Vec<String> = player.travel.recalls.iter().filter(|(_, r)| due(r)).map(|(who, _)| who.clone()).collect();
+    for who in called {
+        let Some(at) = player.bridge.position(&who)?.filter(|at| flat_distance(*at, here) > FAR_ROUND.0) else { continue };
+        let Some((place, _, then)) = waypoint::shortest_from(player, host, &[here])? else { continue };
+        let now = chart::walk_length(player, &who, at, here)?;
+        let there = player.story.waypoints.places.get(&place).is_some_and(|set_down| flat_distance(*set_down, at) < FAR_ROUND.0 / 2.0);
+        if there || now.is_some_and(|now| !waypoint::worth_it(player, now, then)) || !waypoint::send(player, &who, &place)? {
+            continue;
+        }
+        log_info!(LOG, "{who} has {} to walk to the party: it travels to {place} by the map, {then:.0} m from here", now.map_or("no way".to_string(), |now| format!("{now:.0} m")));
+        player.travel.recalls.remove(&who);
+        player.travel.fetch = None;
+        return Ok(Some(who));
+    }
+    Ok(None)
+}
+
 /// Keeps the party together: where one lags or has been left behind the host waits for it, calls it or goes back for
 /// it ([`regroup`]); None when everybody is with it.
 pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
@@ -250,6 +278,9 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
     }
     // (The host stands and waits: looked at again in a moment, to walk on as soon as the party is together.)
     look_again(player);
+    if let Some(far) = sent_round(player, host)? {
+        return Ok(Some(Step::Acted(format!("{far} travels to the party by the map"))));
+    }
     if let Some(stray) = player.travel.fetch.clone() {
         // (The party stays together: the host walks back to whoever did not come. Where no walk leads back to it (it
         // stayed below when a platform left), the party travels by the map to a waypoint of the region: a journey

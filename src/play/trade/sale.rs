@@ -57,6 +57,11 @@ const HANDFUL: usize = 6;
 /// How long more each further thing of a handful is given to leave its cell (the clicks come one after another).
 const EACH_TAKES: Duration = Duration::from_millis(500);
 
+/// How many lines the wheel is turned at once over the party's pack, for what is for sale beyond its edge to come into view.
+const TURN: i32 = 5;
+/// How many turns of the wheel a sale is given at the most.
+const TURNS_MOST: u32 = 16;
+
 /// What a sale under way remembers of its offer.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Offer {
@@ -70,6 +75,8 @@ pub(super) struct Offer {
     vetted: BTreeSet<String>,
     /// how many things not for sale were taken back out of the offer
     taken_back: u32,
+    /// how many times the wheel was turned over the pack
+    turns: u32,
     /// what the things put up for sale are made after (their templates), once asked
     templates: Option<BTreeSet<String>>,
 }
@@ -198,10 +205,21 @@ fn of_a_stack(player: &mut Player, item: &str) -> Result<bool, BridgeError> {
     Ok(!made_after.is_empty() && player.trade.offer.templates.as_ref().is_some_and(|known| known.contains(&made_after)))
 }
 
+/// Turns the wheel by `lines` over the point `at` of the UI, as a player scrolls a list.
+fn turn(player: &Player, screen: &Screen, [x, y]: [f64; 2], lines: i32) -> Result<(), BridgeError> {
+    let scale = scale(screen);
+    player.bridge.input(&json!([{ "move": [(x * scale).round() as i64, (y * scale).round() as i64] }, { "wait": 2 }, { "wheel": lines }])).map(|_| ())
+}
+
+/// How many of the screen's dots make one of the UI's, which the mouse is read in.
+fn scale(screen: &Screen) -> f64 {
+    screen.named("CanvasRoot").and_then(|c| c.rect).map_or(1.0, |r| SCREEN_WIDTH / r[2].max(1.0))
+}
+
 /// Double-clicks each of the `spots` of the UI, one after another (the game reads the mouse in the screen's measure, whatever
 /// width it draws itself at).
 fn double_click(player: &Player, screen: &Screen, spots: &[[f64; 2]]) -> Result<(), BridgeError> {
-    let scale = screen.named("CanvasRoot").and_then(|c| c.rect).map_or(1.0, |r| SCREEN_WIDTH / r[2].max(1.0));
+    let scale = scale(screen);
     let clicks: Vec<Value> = spots.iter().map(|[x, y]| json!({ "double_click": [(x * scale).round() as i64, (y * scale).round() as i64] })).collect();
     player.bridge.input(&Value::from(clicks)).map(|_| ())
 }
@@ -290,6 +308,17 @@ pub(super) fn offer(player: &mut Player, screen: &Screen, window: &Node, offered
             let step = Step::Acted(format!("put {} things up for sale", items.len()));
             player.trade.offer.clicked = Some((items, Instant::now()));
             return Ok(Some(step));
+        }
+        // (What was picked up last lies at the pack's end, below the window's edge once the pack holds more than a hundred things: of 31
+        // things worth 2,064 gold a trader was walked to for, the three in view were sold, for 21, 2026-12-16.)
+        if player.trade.offer.turns < TURNS_MOST {
+            let beyond = cells.iter().filter(|c| holds(c).is_some_and(|held| ours(&held))).find_map(|c| c.centre().filter(|at| !shown(at)));
+            if let Some([_, y]) = beyond {
+                player.trade.offer.turns += 1;
+                player.trade.offer.settled = Some(Instant::now());
+                turn(player, screen, [bounds[0] + bounds[2] / 2.0, bounds[1] + bounds[3] / 2.0], if y > bounds[1] { -TURN } else { TURN })?;
+                return Ok(Some(Step::Acted("scrolling the pack to what is for sale".into())));
+            }
         }
     }
     let button = |name: &str| window.walk().into_iter().find(|n| n.name == name && n.is_button());

@@ -11,8 +11,9 @@ use crate::play::{Player, Step};
 
 /// The status of a character that is down (and can be helped up).
 const DOWNED: &str = "DOWNED";
-/// How long a helper is given to reach a downed party member and help them up before being asked again.
-const HELP_EVERY: Duration = Duration::from_secs(6);
+/// How long a helper is given to reach a downed party member and help them up before being asked again, in the game's time,
+/// and the least and the most of it.
+const HELP_EVERY_GAME: (f64, f64, f64) = (8.0, 1.0, 6.0);
 /// How many times a fallen member is gone to before it is left to other means (a rest) for a while (a helper with no walk to them).
 const HELP_TRIES: u32 = 8;
 /// How long it is left then.
@@ -55,7 +56,7 @@ pub(super) fn help_up(player: &mut Player) -> Result<Option<Step>, BridgeError> 
         }
     }
     let Some((_, helper)) = helper else { return Ok(None) };
-    if player.story.upkeep.last_help.is_some_and(|t| t.elapsed() < HELP_EVERY) {
+    if player.story.upkeep.last_help.is_some_and(|t| t.elapsed() < crate::play::story::at_speed(player, HELP_EVERY_GAME)) {
         return Ok(Some(Step::Waited(format!("{helper} helps {down} up"))));
     }
     let fallen = &mut player.story.upkeep.fallen;
@@ -75,8 +76,12 @@ pub(super) fn help_up(player: &mut Player) -> Result<Option<Step>, BridgeError> 
     player.story.upkeep.helped = true;
     if player.bridge.distance(&helper, &down)?.is_some_and(|d| d > HELP_REACH) {
         log_info!(LOG, "{helper} goes over to {down}, who is down");
-        crate::play::story::travel::join(player, &helper, &down)?;
-        return Ok(Some(Step::Acted("went over to a downed ally".into())));
+        if crate::play::story::travel::join(player, &helper, &down)? {
+            return Ok(Some(Step::Acted("went over to a downed ally".into())));
+        }
+        // (No way of the map's to be had, the ground about them kept off since they were harmed on it: the game walks the
+        // helper up itself. Nothing was ordered, eight times over, and the party stood fifty seconds by its fallen.)
+        log_info!(LOG, "no walk of the map's to {down}: the help is asked for from where {helper} stands");
     }
     log_info!(LOG, "{helper} helps {down} up");
     player.bridge.call("UseSpell", &[json!(helper), json!("Target_Help"), json!(down), json!(down), json!(0)])?;

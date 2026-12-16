@@ -35,6 +35,9 @@ const NEVER: &[&str] = &[
     "relinquish memories",
     "my heart and soul",
     "have my body",
+    // (The Emperor's night in the Prism: the first answer each time led on into it.)
+    "lean in towards it",
+    "take its tentacle",
     "love a glass",
     "how to find your camp",
     "accept happiness",

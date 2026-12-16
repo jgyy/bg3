@@ -157,8 +157,10 @@ const CAMP_TALKS: usize = 2;
 /// its map, hundreds of metres from any ground of it), in metres.
 const IN_CAMP_FAR: f64 = 300.0;
 
-/// How long a way to what the main line asks for next is looked for again before it is left.
-const WAY_OPENS: Duration = Duration::from_secs(15);
+/// How long a way to what the main line asks for next is looked for again before it is left, in the game's time, and the
+/// least and the most of it (fifteen seconds of the bot's own at eight times the game's pace were two minutes of the game's:
+/// the party stood through them before each of the Lower City's targets behind a locked door, 2026-12-15).
+const WAY_OPENS_GAME: (f64, f64, f64) = (15.0, 1.5, 15.0);
 
 /// No walk comes near `bound`, the objective's target: where it is a companion out of the party waiting in camp (Halsin
 /// there with Thaniel after his portal), the party goes to camp, where whoever has something to say is heard (see
@@ -176,7 +178,8 @@ pub(super) fn no_walk(player: &mut Player, screen: &Screen, host: &str, o: &Obje
     }
     // (A way the story has just opened is not there at once: Wyrm's Rock's drawbridge was still on its way down when the way
     // over it was asked for, and the coronation was given up two seconds after the party had been let in to it.)
-    if !o.optional && player.story.current.is_some_and(|(name, since)| name == o.name && since.elapsed() < WAY_OPENS) {
+    let opens = at_speed(player, WAY_OPENS_GAME);
+    if !o.optional && player.story.current.is_some_and(|(name, since)| name == o.name && since.elapsed() < opens) {
         chart::passages::gaps_anew(player);
         player.travel.forget_ways();
         player.story.waypoints.forget_walks();
@@ -221,7 +224,7 @@ const AFTER_USE_GAME: (f64, f64, f64) = (2.0, 0.15, 0.9);
 const NOTHING_ORDERED: Duration = Duration::from_millis(400);
 
 /// A wait of `game` seconds of the game's time (its least and most in the bot's own), at the speed the game runs at now.
-fn at_speed(player: &Player, (game, least, most): (f64, f64, f64)) -> Duration {
+pub(crate) fn at_speed(player: &Player, (game, least, most): (f64, f64, f64)) -> Duration {
     Duration::from_secs_f64((game / player.speed.max(1.0)).clamp(least, most))
 }
 
@@ -302,6 +305,14 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                     player.story.last_order = Some(Instant::now());
                     used(player, o);
                     return Ok(Step::Acted(o.name.to_string()));
+                }
+            }
+            if o.anyone {
+                if let Some((step, now)) = travel::by_nearest(player, who, item, o.name)? {
+                    if now {
+                        used(player, o);
+                    }
+                    return Ok(step);
                 }
             }
             // (Sent to use it, the character is on its way by the engine's own path still, round a stair to the hatch behind it:
@@ -393,8 +404,9 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 }
                 // (An optional talk that does not bring the objective about is not asked for ever: a squirrel only one who
                 // speaks with animals befriends was talked to for eight minutes.)
-                if o.optional && player.story.talks.0 == o.name && player.story.talks.1 >= TALK_TRIES {
-                    log_info!(LOG, "{}: talked to {TALK_TRIES} times and nothing came of it: given up", o.name);
+                let tries = if o.optional { TALK_TRIES } else { MAIN_TALK_TRIES };
+                if player.story.talks.0 == o.name && player.story.talks.1 >= tries {
+                    log_info!(LOG, "{}: talked to {tries} times and nothing came of it: given up", o.name);
                     player.story.give_up(o.name);
                     return Ok(Step::Acted(format!("gave up on {}", o.name)));
                 }
@@ -645,12 +657,16 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             }
             travel::hop(player, who, obj, o.name)?;
         }
+        Goal::Attack(obj) if o.unwatched => return super::loot::lock::break_open(player, who, obj, o.name),
         Goal::Attack(obj) if threshold(player, obj)?.is_some() => {
             // (Rubble only a heavy blow harms: broken from afar by a spell that harms nothing beside it.)
             let least = threshold(player, obj)?.unwrap_or_default();
             return breach(player, o, obj, least);
         }
         Goal::Attack(obj) => {
+            if out_of_sight(player, who, obj)? && travel::hop(player, who, obj, o.name)? {
+                return Ok(Step::Acted(format!("{}: walking into sight", o.name)));
+            }
             // Out of reach (a hanging cage): a ranged cantrip the character knows, else a plain attack. A door, or
             // rubble in a way, is walked up to and struck (what burns cares nothing for a cantrip of fire).
             let reach = match (player.bridge.position(who)?, player.bridge.position(obj)?) {
@@ -693,6 +709,12 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
         }
     }
     Ok(Step::Acted(o.name.to_string()))
+}
+
+/// Whether `obj` is somebody alive whom `who` does not see from where it stands: a wall or a shut door is between them, and the way
+/// leads on. (Eighteen fire bolts were cast at Dolor through the door whose opening starts his scene, 2026-12-16.)
+fn out_of_sight(player: &Player, who: &str, obj: &str) -> Result<bool, BridgeError> {
+    Ok(player.bridge.is("IsCharacter", obj)? && !player.bridge.is("IsDead", obj)? && !player.bridge.sees(who, obj)?)
 }
 
 /// What is struck from one spot only, with the spot: the Selûnite outpost's moonstone hangs on its statue's staff over the
@@ -876,6 +898,8 @@ const WALL_ANSWERS: Duration = Duration::from_secs(12);
 /// How many talks an optional objective is given to come about (one that has nothing to say yet answers none: each
 /// try stands the party a while).
 const TALK_TRIES: u32 = 2;
+/// How many a main one is (Cora Highberry thanked the party for five minutes on end, what was wanted of her long done, 2026-12-16).
+const MAIN_TALK_TRIES: u32 = 12;
 /// How long a conversation asked for is given to begin before it is asked for again.
 const TALK_BEGINS: Duration = Duration::from_secs(4);
 

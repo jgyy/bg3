@@ -1,7 +1,7 @@
 //! The doors, hatches and holes that lead elsewhere: where each sets its user down (the level's files tell), which can
 //! be used now (not the locked, not those too small for anybody, not those found to lead nowhere).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -11,7 +11,8 @@ use super::{LOCKS_AGE, LOG};
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
-use crate::map::route::{Link, FALL, LEAP};
+use crate::map::grid::Grid;
+use crate::map::route::{Link, FALL, LEAP, LINK_REACH};
 use crate::map::LevelMap;
 use crate::play::story::explore::barred;
 use crate::play::story::loot::lock::{self, Picked};
@@ -132,8 +133,8 @@ fn a_hole(door: &str) -> bool {
 }
 
 /// The links of the doors that lead elsewhere (`leading`: each one and where it sets its user down), where both
-/// ends stand now (where the game does not say, a trigger's spot is the level's file's: `spots`).
-pub(super) fn passages(player: &Player, leading: &[(String, String)], spots: &HashMap<String, Pos>) -> Result<Vec<Link>, BridgeError> {
+/// ends stand now (where the game does not say, a trigger's spot is the level's file's: `map.spots`).
+pub(super) fn passages(player: &Player, leading: &[(String, String)], map: &LevelMap) -> Result<Vec<Link>, BridgeError> {
     let mut out = Vec::new();
     let leading: Vec<&(String, String)> = leading.iter().filter(|(door, _)| !a_hole(door)).collect();
     let asks: Vec<Value> = leading.iter().flat_map(|(door, to)| [door, to].map(|id| json!({ "query": "GetPosition", "args": [id, null, null, null] }))).collect();
@@ -143,7 +144,7 @@ pub(super) fn passages(player: &Player, leading: &[(String, String)], spots: &Ha
         (1..4).map(|i| said.and_then(|a| a.pointer(&format!("/args/{i}"))).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>().map(|v| [v[0], v[1], v[2]])
     };
     for (i, (door, to)) in leading.iter().enumerate() {
-        if let (Some(at), Some(to)) = (spot(2 * i), spot(2 * i + 1).or_else(|| spots.get(guid(to)).copied())) {
+        if let (Some(at), Some(to)) = (spot(2 * i), spot(2 * i + 1).or_else(|| map.spots.get(guid(to)).copied())) {
             out.push(Link { item: door.clone(), low: at, high: to, one_way: true });
         }
     }
@@ -154,7 +155,30 @@ pub(super) fn passages(player: &Player, leading: &[(String, String)], spots: &Ha
             out.push(Link { item: item.to_string(), low: at, high: to, one_way: true });
         }
     }
+    let sunk = used_from_landings(&map.grid, &out);
+    out.extend(sunk);
     Ok(out)
+}
+
+/// How far a door's own spot may lie above or below the floor it is used from before that floor is not taken for its own.
+const SUNK: f64 = 2.5;
+/// How near each other a door and where its way back sets one down lie.
+const PAIRED: f64 = 10.0;
+
+/// The doors among `links` whose own spot lies on no floor the way back comes out on, once more, as used from where that way back sets a
+/// comer down. (The hatch of the Elfsong's kitchen has its spot four and a half metres under the kitchen's floor, as Moonrise's
+/// prison stairs have theirs under the hall's: no way led through it, and the cellar's cask and the githyanki behind it were given
+/// up, 2026-12-16. The engine walks the few steps from there itself.)
+fn used_from_landings(grid: &Grid, links: &[Link]) -> Vec<Link> {
+    let near = |a: Pos, b: Pos| flat_distance(a, b) < PAIRED;
+    let mut out = Vec::new();
+    for link in links {
+        let own = grid.nearest(link.low, LINK_REACH).map(|node| grid.position(node)[1]);
+        let back = links.iter().filter(|back| back.item != link.item && near(back.low, link.high) && near(back.high, link.low));
+        let stood = back.map(|back| back.high).filter(|at| (at[1] - link.low[1]).abs() < 2.0 * SUNK && own.is_none_or(|y| (y - at[1]).abs() > SUNK));
+        out.extend(stood.min_by(|a, b| flat_distance(*a, link.low).total_cmp(&flat_distance(*b, link.low))).map(|low| Link { low, ..link.clone() }));
+    }
+    out
 }
 
 /// The level's links as they can be used now: without the doors that lead elsewhere and are locked (which doors
@@ -231,7 +255,7 @@ fn look_from_afar(player: &mut Player, locked: &BTreeSet<String>) -> Result<(), 
     let due: Vec<String> = locked.iter().filter(|door| locks.was_seen(door) && locks.may_pick(door)).cloned().collect();
     player.bridge.characters_around_ahead(&due, lock::WITNESS)?;
     for door in due {
-        if lock::forbidden(player, &door, &door)?.is_some() {
+        if lock::forbidden_hidden(player, &door, &door)?.is_some() {
             player.story.loot.locks.still_seen(&door);
         }
     }
@@ -245,6 +269,25 @@ pub(crate) fn locked_into(player: &Player, into: &dyn Fn(Pos) -> bool) -> Vec<(S
     let (Some(map), Some((_, locked))) = (player.travel.chart.maps.peek(&fixtures.level), &fixtures.locked) else { return Vec::new() };
     let shut = fixtures.links.iter().filter(|l| l.one_way && locked.contains(&l.item) && !fixtures.keyed.contains(&l.item) && into(l.high));
     shut.map(|l| (l.item.clone(), keys_of(&map, &l.item), player.story.loot.locks.was_seen(&l.item))).collect()
+}
+
+/// The doors that lead elsewhere into ground that `into` holds from outside it: each with where it is used, where it comes out, and
+/// what bars it ("open" where nothing does). For the log: an area no way leads into is shut by something, and it shows there by what.
+pub(crate) fn doors_into(player: &mut Player, into: &dyn Fn(Pos) -> bool) -> Result<Vec<(Link, &'static str)>, BridgeError> {
+    let ways = usable(player)?;
+    let (fixtures, locks) = (&player.travel.chart.fixtures, &player.story.loot.locks);
+    let locked = |item: &String| fixtures.locked.as_ref().is_some_and(|(_, locked)| locked.contains(item)) && !fixtures.keyed.contains(item);
+    let state = |l: &Link| match () {
+        () if fixtures.nowhere.contains(&l.item) => "led nowhere",
+        () if player.travel.chart.tired.contains_key(&l.item) => "taken in vain",
+        () if KEPT_OUT.iter().any(|k| l.item.contains(k)) => "kept out of",
+        () if !ways.contains(l) && !locked(&l.item) => "left out of the ways",
+        () if locked(&l.item) && locks.may_pick(&l.item) => "locked, to be picked",
+        () if locked(&l.item) && locks.was_seen(&l.item) => "locked, and watched",
+        () if locked(&l.item) => "locked, not to be picked",
+        () => "open",
+    };
+    Ok(fixtures.links.iter().filter(|l| into(l.high) && !into(l.low)).map(|l| (l.clone(), state(l))).collect())
 }
 
 /// Has the locks of the doors that lead elsewhere looked at again at the next way looked for (a key was just taken).
@@ -361,6 +404,16 @@ pub(super) fn unlock(player: &mut Player, who: &str, door: &str, name: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sunken_hatch_is_used_from_where_its_way_back_comes_out() {
+        let grid = Grid::of(vec![(0, 0, 42.0), (1, 0, 42.0), (200, 0, 1.0), (201, 0, 1.0)]);
+        let link = |item: &str, low: Pos, high: Pos| Link { item: item.into(), low, high, one_way: true };
+        let (hatch, stairs) = (link("hatch", [6.0, 38.0, 0.0], [100.2, 1.0, 0.2]), link("stairs", [100.2, 1.0, 0.2], [0.2, 42.0, 0.2]));
+        let sunk = used_from_landings(&grid, &[hatch.clone(), stairs.clone()]);
+        assert_eq!(sunk.iter().map(|l| (l.item.as_str(), l.low)).collect::<Vec<_>>(), [("hatch", stairs.high)], "the stairs stand on their own floor");
+        assert!(used_from_landings(&grid, &[hatch, link("stairs", [100.2, 1.0, 0.2], [60.0, 42.0, 0.2])]).is_empty(), "a way back that comes out elsewhere is none");
+    }
 
     #[test]
     fn the_party_crawls_through_no_hole() {

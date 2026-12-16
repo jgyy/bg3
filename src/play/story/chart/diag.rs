@@ -11,14 +11,83 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::bridge::osi::Pos;
+use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::map::grid::Grid;
-use crate::map::route::{route_for, Avoid, Leg, Link, Route};
+use crate::map::route::{route_for, Avoid, Kept, Leg, Link, Route};
 use crate::map::LevelMap;
 
 use super::jumps::FOLLOWER_SPARE;
 use super::LOG;
+use crate::play::Player;
+
+/// For a way that ends where the host stands, at `from`, `short` metres from its target: where walks that came to nothing had the
+/// spots about it kept off ([`super::Chart::keep_off`]), those are what ends it, and they are let go of, for the walk to be tried
+/// again. Whether they were. (Whatever stood in the way has walked on by then, as a guest of Cora Highberry's did: the host stood
+/// behind her wine table for half a minute with the way out free, and would have for three, 2026-12-16. One that stands there for
+/// good has them kept off again by the next walks, and let go of after twice as long each time.)
+pub(super) fn penned_in(player: &mut Player, from: Pos, short: f64) -> bool {
+    if short < PENNED_SHORT {
+        return false;
+    }
+    let chart = &mut player.travel.chart;
+    let times = chart.let_go.filter(|(at, _, when)| flat_distance(*at, from) <= PENNED && when.elapsed() < LET_GO_AGE).map_or(0, |(_, times, _)| times);
+    let about = |id: &str, spot: Pos| (id.starts_with("loop ") || id.starts_with("stuck ")) && flat_distance(spot, from) <= PENNED;
+    let ages: Vec<Duration> = chart.shut.iter().filter(|(id, (spot, _))| about(id, *spot)).map(|(_, (_, at))| at.elapsed()).collect();
+    if !ages.iter().min().is_some_and(|age| *age >= LET_GO.0 * 2u32.pow(times.min(LET_GO.1))) {
+        return false;
+    }
+    log_info!(LOG, "the way ends at [{:.0}, {:.0}, {:.0}] for {} spots kept off about it: they are let go of, and the walk is tried again", from[0], from[1], from[2], ages.len());
+    chart.shut.retain(|id, (spot, _)| !about(id, *spot));
+    chart.let_go = Some((from, times + 1, Instant::now()));
+    player.travel.forget_ways();
+    crate::play::story::travel::look_again(player);
+    true
+}
+
+/// For a way of `who`'s from `from` to `to` that ends too far short of its target, at whatever distance from the host it is cut: where
+/// the spots that walks in vain had kept off are all that cuts it, those by the way are let go of, for it to be walked again. Whether
+/// they were. (Led away once from a spot on the stairs by the tombstone shop, the host stood fourteen metres from it for over two minutes, with
+/// no other way to the death knight, until the bot was started again, 2026-12-16. Searched for, and let go of, after twice as long
+/// each time, as [`penned_in`] has it: while another way is had, they are not looked at.)
+pub(super) fn cut_off(player: &mut Player, who: &str, map: &LevelMap, (from, to): (Pos, Pos), reach: f64) -> Result<bool, BridgeError> {
+    let chart = &player.travel.chart;
+    let times = chart.let_go.filter(|(at, _, when)| flat_distance(*at, from) <= PENNED && when.elapsed() < LET_GO_AGE).map_or(0, |(_, times, _)| times);
+    let wait = LET_GO.0 * 2u32.pow(times.min(LET_GO.1));
+    let ours = |id: &str| id.starts_with("loop ") || id.starts_with("stuck ");
+    let kept: Vec<(String, Pos, Duration)> = chart.shut.iter().filter(|(id, _)| ours(id)).map(|(id, (spot, at))| (id.clone(), *spot, at.elapsed())).collect();
+    let rested = times == 0 || chart.let_go.is_some_and(|(_, _, when)| when.elapsed() >= wait);
+    if !rested || !kept.iter().map(|(_, _, age)| *age).min().is_some_and(|age| age >= wait) {
+        return Ok(false);
+    }
+    let links = super::usable(player)?;
+    let off: Vec<Kept> = super::kept_off(player, &map.grid).into_iter().filter(|(spot, _)| !kept.iter().any(|(_, own, _)| own == spot)).collect();
+    let (no_jump, bars) = (player.travel.chart.no_jumps(), super::shut_bars(player, &map.grid));
+    let avoid = Avoid { shut: &off, no_jump: &no_jump, danger: &[], drop_leap: super::jumps::drop_leap(player, who)?, bars: &bars };
+    let freed = route_for(&map.grid, from, to, &links, avoid, reach).filter(|way| way.short <= DIAG_NOTE);
+    player.travel.chart.let_go = Some((from, times + 1, Instant::now()));
+    let Some(way) = freed else { return Ok(false) };
+    let by_it = |spot: Pos| {
+        way.legs.iter().any(|leg| match leg {
+            Leg::Walk(p) | Leg::Use(_, p) | Leg::Jump(p) => near(*p, spot, 2.0 * CUTS),
+        })
+    };
+    let cutting: Vec<String> = kept.into_iter().filter(|(_, spot, _)| by_it(*spot)).map(|(id, ..)| id).collect();
+    log_info!(LOG, "only {} spots kept off after walks in vain cut the way ({cutting:?}): they are let go of, and it is walked again", cutting.len());
+    player.travel.chart.shut.retain(|id, _| !cutting.contains(id));
+    player.travel.forget_ways();
+    crate::play::story::travel::look_again(player);
+    Ok(!cutting.is_empty())
+}
+
+impl super::Chart {
+    /// Lets go of every spot kept off, for all the level's ways to be asked afresh.
+    pub(crate) fn let_all_go(&mut self) {
+        self.shut.clear();
+        self.let_go = None;
+    }
+}
 
 /// A walked way that ends this far short of its target (or none) is diagnosed.
 const DIAG_SHORT: f64 = 30.0;
@@ -27,6 +96,14 @@ const DIAG_SHORT: f64 = 30.0;
 const DIAG_NOTE: f64 = 8.0;
 /// How often a diagnosis (or a note on a way taken anyway) is logged at most.
 const DIAG_EVERY: Duration = Duration::from_secs(20);
+/// How near the host a spot kept off pens it in, in metres.
+const PENNED: f64 = 10.0;
+/// How far short of its target a way ends at the least for the host to be penned in, in metres.
+const PENNED_SHORT: f64 = 3.0;
+/// How long a spot is kept off at the least before it is let go of, twice as long each time in a row, and how often it is doubled.
+const LET_GO: (Duration, u32) = (Duration::from_millis(1500), 6);
+/// How long after they were let go of the count begins anew.
+const LET_GO_AGE: Duration = Duration::from_secs(600);
 /// How near a spot the unconstrained way passes for the spot to be told as one that cuts the way, in metres.
 const CUTS: f64 = 1.5;
 
@@ -118,7 +195,7 @@ fn told(grid: &Grid, from: Pos, to: Pos, usable: &[Link], avoid: Avoid, reach: f
             })
             .collect();
         let mut cut: Vec<Pos> = Vec::new();
-        for spot in avoid.shut {
+        for (spot, _) in avoid.shut {
             if across.iter().any(|p| near(*p, *spot, CUTS)) && !cut.iter().any(|c| near(*c, *spot, 2.0 * CUTS)) {
                 cut.push(*spot);
             }

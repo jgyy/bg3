@@ -46,6 +46,11 @@ impl Loot {
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.loot");
 
+/// Whether a roll the bot asked for itself, for a lock or against a trap, is in the air: the dice on the screen are no conversation's.
+pub(crate) fn rolls_under_way(player: &Player) -> bool {
+    player.story.loot.locks.rolling() || player.story.loot.traps.rolling()
+}
+
 /// How far from the host a body may lie to be looted.
 const NEAR: f64 = 25.0;
 /// How close the host stands to a body to take what it carried.
@@ -72,7 +77,7 @@ const OPEN_REACH: f64 = 5.0;
 const OPEN_TIME: Duration = Duration::from_secs(6);
 /// How long a container's window is given to come up, the last steps to it included: of two hundred and sixty-six windows that came
 /// up all but a few did within a second and a half, and before each chest that does not open the party stood for six.
-const CHEST_OPEN_TIME: Duration = Duration::from_secs(3);
+const CHEST_OPEN_TIME: Duration = Duration::from_millis(1800);
 /// How long a body's window is given to come up before it is asked for once more: asked for from beside it, it opens in a third of
 /// a second when it opens at all, and one asking in three goes unheard (the last of a walk under way: two hundred and sixty-six
 /// opened against a hundred and forty-three not in two logs of 2026-12-15, each of those a stand of three seconds then).
@@ -613,7 +618,9 @@ fn nearest_cache(player: &mut Player, host: &str, reach: f64, hungry: bool) -> R
         .into_iter()
         .filter(|(n, at)| {
             let food = hungry && loot.food.holds(n);
+            // (Nor a trapped one while its trap is armed: spotted, it is made safe first; not spotted, it would go off.)
             !loot.emptied.contains(n)
+                && !loot.traps.bites(n)
                 && (reach == f64::MAX || !loot.round.contains(n))
                 && (picks || !loot.locked.contains(n))
                 && !loot.deferred.iter().any(|(d, _)| d == n)
@@ -654,7 +661,7 @@ fn forage(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<O
     let locked = player.story.loot.locked.contains(&cache) && player.bridge.is("IsLocked", &cache)?;
     if locked && player.story.loot.foraging.as_ref().is_none_or(|(c, _)| *c != cache) {
         // (Not walked to for a lock that somebody could see picked, or that is somebody's: asked again in a while.)
-        if let Some(why) = lock::forbidden(player, &cache, &cache)? {
+        if let Some(why) = lock::forbidden_hidden(player, &cache, &cache)? {
             log_info!(LOG, "leaving {cache} ({d:.0} m off), locked: {why}");
             player.story.loot.deferred.push((cache, Instant::now()));
             return Ok(None);

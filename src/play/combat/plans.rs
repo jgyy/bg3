@@ -51,6 +51,10 @@ const PLANS: &[Plan] = &[
     // Ptaris, grown from the egg, in the Lodge's docks: he makes an image of each of the party every round, and an image that strikes
     // makes another; they shrug off most harm and he none (the party struck at the images, never at him, and fell; bg3.wiki).
     Plan { marks: "S_LOW_GithKid", focus: &["S_LOW_GithKid"], spare: &[] },
+    // The Farslayer of Bhaal at the chasm before the temple: after six rounds of his chant a Power Word Kill falls on whoever of the
+    // party is within 55 m, and his death sends the dozen and more who lie in wait about him away (Act3b_LOW_BhaalApproach.txt,
+    // bg3.wiki). (The party traded shots with his cultists over the chasm, never with him, and was cut down, 2026-12-16.)
+    Plan { marks: "S_LOW_UndercityRuins_Cultist_Sniper", focus: &["S_LOW_UndercityRuins_Cultist_Sniper"], spare: &[] },
 ];
 
 /// The plan of the fight these enemies are in, if it has one.
@@ -58,10 +62,35 @@ fn plan(foes: &[Foe]) -> Option<&'static Plan> {
     PLANS.iter().find(|p| foes.iter().any(|f| f.name.contains(p.marks)))
 }
 
+/// Captives a hand frees in the fights nothing of the walkthrough leads to: a part of the name of an enemy that tells the fight,
+/// and who is freed. (Volo at the Grey Harbour docks: Act3b_LOW_VoloFate.txt has the agitator drop his torch on the trail of spirits
+/// to the smokepowder cart Volo is tied to as soon as the talk ends, however it ends; help, or the chair's end, unties him.)
+const CAPTIVES: &[(&str, &str)] = &[("S_LOW_VoloFate_", "S_GLO_Volo_2af25a85-5b9a-4794-85d3-0bd4c4d262fa")];
+
+/// Who is to be freed in the fight against `foes`, if anybody is (see [`CAPTIVES`]).
+pub(super) fn captives(foes: &[Foe]) -> impl Iterator<Item = &'static str> + '_ {
+    CAPTIVES.iter().filter(|(marks, _)| foes.iter().any(|f| f.name.contains(marks))).map(|(_, who)| *who)
+}
+
 /// The names of `foes` the plan of their fight has struck first, in its order.
 pub(super) fn first(foes: &[Foe]) -> Vec<String> {
     let Some(plan) = plan(foes) else { return Vec::new() };
     plan.focus.iter().flat_map(|part| foes.iter().filter(move |f| f.name.contains(part)).map(|f| f.name.clone())).collect()
+}
+
+/// Names of those who burst where they fall, over five metres about them (a Steel Watcher: four twelve-sided dice and twenty-six,
+/// bg3.wiki/wiki/Steel_Watcher_(creature)).
+const BURSTS: [&str; 2] = ["SteelWatch", "DockWatchers"];
+
+/// `foes` without those whom one who fights hand to hand (`beside`) leaves to the others while anybody else stands: whoever bursts
+/// where it falls. (Struck down in the first round with the whole party about it, one at the Counting House took 241 hit points off
+/// the four, more than all its guards together, 2026-12-16.)
+pub(super) fn without_bursting(foes: Vec<Foe>, beside: bool) -> Vec<Foe> {
+    let bursts = |f: &Foe| BURSTS.iter().any(|part| f.name.contains(part));
+    if !beside || foes.iter().all(bursts) {
+        return foes;
+    }
+    foes.into_iter().filter(|f| !bursts(f)).collect()
 }
 
 /// `foes` without those the plan of their fight leaves alone while anybody else stands.
@@ -81,6 +110,21 @@ mod tests {
     /// A foe by its name.
     fn foe(name: &str) -> Foe {
         Foe { name: name.into(), distance: 1.0, hp: 10, seen: true, at: [0.0; 3], asleep: false }
+    }
+
+    #[test]
+    fn volo_is_freed_in_the_fight_at_his_cart_only() {
+        let mob = [foe("S_LOW_VoloFate_Agitator_e896"), foe("S_LOW_VoloFate_Thug_Melee_01_9f97")];
+        assert_eq!(captives(&mob).collect::<Vec<_>>(), vec!["S_GLO_Volo_2af25a85-5b9a-4794-85d3-0bd4c4d262fa"]);
+        assert_eq!(captives(&[foe("S_HAG_Hag_c457d064")]).count(), 0);
+    }
+
+    #[test]
+    fn a_steel_watcher_is_left_to_the_spells_while_its_guards_stand() {
+        let bank = vec![foe("S_LOW_CountingHouse_DockWatchers_000_63ec"), foe("S_LOW_CountingHouse_Guard_04_8e3c")];
+        assert_eq!(without_bursting(bank.clone(), true).len(), 1, "hand to hand: the guard first");
+        assert_eq!(without_bursting(bank.clone(), false).len(), 2, "from afar: either");
+        assert_eq!(without_bursting(bank[..1].to_vec(), true).len(), 1, "the last one standing");
     }
 
     #[test]

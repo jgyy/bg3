@@ -1,0 +1,204 @@
+//! The walks from the waypoints the party has found: which of them a spot is nearest to, and whether a journey by the map to it is worth
+//! making at all.
+
+use std::time::{Duration, Instant};
+
+use super::{kept_from, not_now, APART, TRAVELLED};
+use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::BridgeError;
+use crate::play::story::chart;
+use crate::play::Player;
+
+/// How far short of a matter of the main line the way may end and still be walked, in metres.
+pub(super) const FAR_SHORT: f64 = 40.0;
+/// How far short of a side matter's target a walk may end and still be taken.
+pub(super) const NEAR_ENOUGH: f64 = 25.0;
+/// How near its target a walk that does not get there must end for a waypoint to be judged by that end.
+const NEAR_WALK_END: f64 = 60.0;
+/// How long a walk must be before a waypoint nearer its end is looked for.
+pub const LONG_WALK: f64 = 200.0;
+/// How many metres of walking a journey to a waypoint must save to be worth it: ever, and so soon after the last one. (A journey is
+/// half a minute's walk at the speed the game runs at, and to who watches it is the party vanishing and standing elsewhere: saving
+/// 120 m was enough, twenty-nine were made in half an hour, one of them eight seconds after another, 2026-12-16.)
+const SAVES: (f64, f64) = (300.0, 900.0);
+/// How long after a journey the next has to save that much more.
+const SOON: Duration = Duration::from_secs(180);
+/// How many of the waypoints nearest a spot are asked whether a walk from them leads to it (each asking searches the
+/// map, a second or so when no walk does).
+pub(super) const ASKED: usize = 4;
+
+/// A waypoint found from which a walk ends within `within` metres of `to`, if there is one (of the nearest `ASKED`).
+pub fn leading_to(player: &mut Player, host: &str, to: Pos, within: f64) -> Result<Option<String>, BridgeError> {
+    let mut places: Vec<(String, Pos)> = elsewhere(player, host)?.into_iter().filter(|(name, _)| !kept_from(player, name)).collect();
+    places.sort_by(|a, b| flat_distance(a.1, to).total_cmp(&flat_distance(b.1, to)));
+    for (name, at) in places.into_iter().take(ASKED) {
+        if chart::short_of(player, host, at, to)?.is_some_and(|short| short <= within) {
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
+}
+
+/// How a target is come to.
+pub enum Reach {
+    /// by a walk from where the party stands (or the map cannot tell)
+    Walk,
+    /// by a walk from this waypoint, travelled to first
+    Travel(String),
+    /// by no walk, from here or from any waypoint found
+    Nowhere,
+}
+
+/// How long the walks searched from a waypoint hold (doors opened since change them).
+const WALKS_HOLD: Duration = Duration::from_secs(600);
+
+/// The walks searched from a waypoint.
+#[derive(Debug, Clone)]
+pub(super) struct Searched {
+    /// when
+    since: Instant,
+    /// how far the jumps on them go at most
+    jumps: f64,
+    /// the walks
+    walks: chart::Walks,
+}
+
+/// The waypoints known and shown that the party does not stand at already (a journey to the one under its feet only
+/// stands it a while: judged by a search's weighted cost, it once seemed shorter than the walk from the very same spot).
+pub(super) fn elsewhere(player: &mut Player, host: &str) -> Result<Vec<(String, Pos)>, BridgeError> {
+    let here = player.bridge.position(host)?;
+    Ok(player.story.waypoints.shown().filter(|(_, at)| here.is_none_or(|here| flat_distance(here, *at) > TRAVELLED)).collect())
+}
+
+/// The waypoints found elsewhere that may be travelled to, each with the walks from it (searched once, and held a
+/// while: each search takes a second or two).
+fn walks_of(player: &mut Player, host: &str) -> Result<Vec<(String, chart::Walks)>, BridgeError> {
+    let level = player.state.level.clone().unwrap_or_default();
+    let places: Vec<(String, Pos)> = elsewhere(player, host)?.into_iter().filter(|(name, _)| !kept_from(player, name)).collect();
+    // (Searched for jumps as far as are planned now: with those of a moment before, the spell for a longer one to be had, 179 m from a
+    // waypoint were 579 on arrival, and the party travelled on, 2026-12-16.)
+    let jumps = chart::in_company(player, host)?;
+    let holds = |walks: &Searched| walks.since.elapsed() < WALKS_HOLD && (walks.jumps - jumps).abs() < 0.1;
+    let stale: Vec<(String, Pos)> = places.iter().map(|(name, at)| (format!("{level}/{name}"), *at)).filter(|(key, _)| !player.story.waypoints.walks.get(key).is_some_and(holds)).collect();
+    let froms: Vec<Pos> = stale.iter().map(|(_, at)| *at).collect();
+    for ((key, _), walks) in stale.into_iter().zip(chart::walks_from_each(player, host, &froms)?) {
+        if let Some(walks) = walks {
+            player.story.waypoints.walks.insert(key, Searched { since: Instant::now(), jumps, walks });
+        }
+    }
+    Ok(places.into_iter().filter_map(|(name, _)| player.story.waypoints.walks.get(&format!("{level}/{name}")).map(|searched| (name.clone(), searched.walks.clone()))).collect())
+}
+
+/// Whether some waypoint the party has found walks to `spot` and `spot` back to it (`back`: the walks from the spot):
+/// None when none is known (nothing can then say the spot is shut off). Ground come into one way only, down a drop into
+/// the orthon's lair, is shut off though a walk leads into it.
+pub(crate) fn round_trip(player: &mut Player, host: &str, spot: Pos, back: &chart::Walks) -> Result<Option<bool>, BridgeError> {
+    let walks = walks_of(player, host)?;
+    if walks.is_empty() {
+        return Ok(None);
+    }
+    // (Ground a land away from every waypoint found is a place of its own, come into by a door that sets one down there (the githyanki
+    // crèche, 1,500 m off the pass's waypoints on the map): none of those leads to it, nor was meant to, and the party was taken
+    // out of it by the map a second after it had come in, again and again.)
+    let near = walks.iter().filter_map(|(name, _)| player.story.waypoints.places.get(name)).any(|at| flat_distance(*at, spot) <= APART);
+    if !near {
+        return Ok(None);
+    }
+    let there = |name: &str, from: &chart::Walks| from.to(&[spot])[0].is_some() && player.story.waypoints.places.get(name).is_some_and(|at| back.to(&[*at])[0].is_some());
+    Ok(Some(walks.iter().any(|(name, from)| there(name, from))))
+}
+
+/// Of the waypoints found, the one from which a walk to one of `spots` is the shortest, with the spot's index and the
+/// walk, asked of the level's map.
+pub fn shortest_from(player: &mut Player, host: &str, spots: &[Pos]) -> Result<Option<(String, usize, f64)>, BridgeError> {
+    let mut best: Option<(String, usize, f64)> = None;
+    for (name, walks) in walks_of(player, host)? {
+        for (i, walk) in walks.to(spots).iter().enumerate() {
+            if let Some(walk) = walk.filter(|walk| best.as_ref().is_none_or(|(_, _, b)| walk < b)) {
+                best = Some((name.clone(), i, walk));
+            }
+        }
+    }
+    Ok(best)
+}
+
+/// For each of `spots`, the waypoint found from which the walk to it is the shortest, and that walk (none a journey could not be
+/// begun to now: one the party stands by or was brought to a moment ago was chosen, refused and waited for, for a minute and more).
+pub(crate) fn nearest_to_each(player: &mut Player, host: &str, spots: &[Pos]) -> Result<Vec<Option<(String, f64)>>, BridgeError> {
+    let mut best: Vec<Option<(String, f64)>> = vec![None; spots.len()];
+    for (name, walks) in walks_of(player, host)? {
+        if not_now(player, &name) {
+            continue;
+        }
+        for (kept, walk) in best.iter_mut().zip(walks.to(spots)) {
+            if let Some(walk) = walk.filter(|walk| kept.as_ref().is_none_or(|(_, b)| walk < b)) {
+                *kept = Some((name.clone(), walk));
+            }
+        }
+    }
+    Ok(best)
+}
+
+/// Whether a journey to a waypoint that leaves a walk of `then` metres saves enough over a walk of `now` ([`SAVES`]).
+pub fn worth_it(player: &Player, now: f64, then: f64) -> bool {
+    saves_enough(now, then, player.story.waypoints.journeyed.is_some_and(|at| at.elapsed() < SOON))
+}
+
+/// [`worth_it`], the last journey made a moment ago (`soon`) or not.
+fn saves_enough(now: f64, then: f64, soon: bool) -> bool {
+    then + if soon { SAVES.1 } else { SAVES.0 } < now
+}
+
+/// How `target` is come to from where `host` stands, asked of the level's map: a long walk is begun from the waypoint
+/// nearest its end, and a side matter no walk comes near is left (walking to where a way ends short of it, then
+/// travelling to try the next waypoint, went to and fro for nothing).
+pub fn reach(player: &mut Player, host: &str, target: &str, side: bool) -> Result<Reach, BridgeError> {
+    let (Some(from), Some(to)) = (player.bridge.position(host)?, player.bridge.position(target)?) else { return Ok(Reach::Walk) };
+    // (A side matter whose target stands in another land (a companion left behind in the last one) is not walked to.)
+    if side && matches!((player.bridge.region(host)?, player.bridge.region(target)?), (Some(here), Some(there)) if here != there) {
+        return Ok(Reach::Nowhere);
+    }
+    let here = chart::walk_length(player, host, from, to)?;
+    if here.is_some_and(|walk| walk <= LONG_WALK) {
+        return Ok(Reach::Walk);
+    }
+    // (Weighed as the walks from the waypoints are, a door that leads elsewhere counted as its using: by its length on the
+    // ground, such a way from here seemed far longer, and the party went back to a waypoint to walk it all again.)
+    let weighed = |player: &mut Player, at: Pos| -> Result<Option<f64>, BridgeError> { Ok(chart::walks_to(player, host, from, &[at])?.and_then(|walks| walks.first().copied().flatten())) };
+    if let Some((name, _, walk)) = shortest_from(player, host, &[to])? {
+        if weighed(player, to)?.is_none_or(|now| worth_it(player, now, walk)) {
+            return Ok(Reach::Travel(name));
+        }
+    }
+    // (Nor does a walk get right to what stands off the ground, a mark on a tree: judged then by where the walk from
+    // here ends. A letter in the swamp was walked 360 m to, past a waypoint 90 m from it.)
+    if here.is_none() {
+        if let Some((end, _)) = chart::way_end(player, host, from, to)?.filter(|(end, _)| flat_distance(*end, to) <= NEAR_WALK_END) {
+            if let Some((name, _, walk)) = shortest_from(player, host, &[end])? {
+                if weighed(player, end)?.is_none_or(|now| worth_it(player, now, walk)) {
+                    return Ok(Reach::Travel(name));
+                }
+            }
+        }
+    }
+    // (A matter of the main line is walked towards though the way ends short of it, but not where it ends a long way
+    // off: one was walked 300, 180 and 120 metres towards, ending 73 short each time.)
+    let enough = if side { NEAR_ENOUGH } else { FAR_SHORT };
+    if here.is_some() || chart::short_of(player, host, from, to)?.is_none_or(|short| short <= enough) {
+        return Ok(Reach::Walk);
+    }
+    Ok(leading_to(player, host, to, NEAR_ENOUGH)?.map_or(Reach::Nowhere, Reach::Travel))
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_journey_right_after_another_has_to_save_far_more() {
+        assert!(saves_enough(506.0, 179.0, false), "a first one to ground that much nearer");
+        assert!(!saves_enough(579.0, 312.0, false) && !saves_enough(900.0, 179.0, true), "and not on from there for what is walked in half a minute");
+        assert!(saves_enough(1300.0, 40.0, true), "over the whole city and back it is");
+    }
+}

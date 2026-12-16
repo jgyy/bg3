@@ -25,7 +25,7 @@ pub const SPELL_RANGE: f64 = 18.0;
 /// How near an enemy must be to be struck with a weapon (the engine steps the striker the last of it).
 pub const MELEE_REACH: f64 = 3.5;
 /// How much higher or lower than the striker an enemy may stand to be struck with a weapon.
-const MELEE_HEIGHT: f64 = 3.0;
+pub(super) const MELEE_HEIGHT: f64 = 3.0;
 /// Below this share of their hit points, an ally is healed.
 const LOW: f64 = 0.4;
 /// Below this share of its hit points, an ally fighting beside the party (not of it) is healed while a slot is to
@@ -71,8 +71,17 @@ const BLIND_WORTH: i64 = 40;
 pub const BLESS: &str = "Target_Bless";
 /// A cleric's spirit guardians (radiant), and the status of a cleric they surround.
 pub const GUARDIANS: &str = "Shout_SpiritGuardians_Radiant";
-/// The status of a cleric its spirit guardians surround.
-pub const GUARDED: &str = "SPIRIT_GUARDIANS_RADIANT_AURA";
+/// The statuses of a cleric its spirit guardians surround, by the slot they were called from (the third level's, then the higher
+/// ones': called from a higher one, the cleric stood back from the enemies as if it had none).
+const GUARDED: [&str; 4] = ["SPIRIT_GUARDIANS_RADIANT_AURA", "SPIRIT_GUARDIANS_RADIANT_AURA_4", "SPIRIT_GUARDIANS_RADIANT_AURA_5", "SPIRIT_GUARDIANS_RADIANT_AURA_6"];
+/// The highest slot the guardians are called from (above it, the slot is kept for [`HEAL`]).
+const GUARDIANS_SLOT: i64 = 5;
+/// A cleric's great healing: seventy hit points at a word, from afar.
+pub(super) const HEAL: &str = "Target_Heal";
+/// The highest slot each of these is worth: what it does is the same, or little more, from any other, and the slots above are for
+/// what wins or saves a fight. (Shadowheart went into the Counting House's fight with three slots left, all of the highest levels,
+/// blinded one guard out of the sixth's and called her weapon out of a fifth's, and had none to heal with, 2026-12-16.)
+const WORTH: [(&str, i64); 7] = [(BLINDNESS, 3), (HALT, 2), (SLEEP, 3), (BLESS, 2), ("Target_HoldPerson", 4), ("Target_SpiritualWeapon", 4), ("Projectile_GuidingBolt", 4)];
 /// How far from the cleric its spirit guardians reach, in metres.
 pub const GUARDIANS_REACH: f64 = 3.0;
 /// How many enemies a fight has for the spirit guardians to be worth their slot.
@@ -86,14 +95,8 @@ const HELP_FAR: f64 = 18.0;
 /// How long a downed party member someone went to help is left to that helper (the help takes a moment to land).
 const HELP_TIME: Duration = Duration::from_secs(10);
 
-/// A wizard's fireball, and how far from where it lands it burns (the game's data: `AreaRadius` 4).
-const FIREBALL: &str = "Projectile_Fireball";
-/// How far from its landing a fireball burns, in metres.
-const BLAST: f64 = 4.0;
 /// How much clear of a blast the party and the bystanders stand.
-const CLEAR_OF_BLAST: f64 = 1.0;
-/// How many hit points a lone enemy has at least to be worth a fireball.
-const BLAST_WORTH: i64 = 40;
+pub(super) const CLEAR_OF_BLAST: f64 = 1.0;
 /// The companions who fight from afar (Gale the wizard, Shadowheart the cleric, Wyll the warlock).
 const CASTERS: [&str; 3] = ["ad9af97d-75da-406a-ae13-7071c563f604", "3ed74f06-3c60-42dc-83f6-f034cb47c679", "c774d764-4a17-48dc-b470-32ace9ce447d"];
 /// Ranged cantrips, best first: cast by casters, and by anyone whose enemy is out of reach.
@@ -138,7 +141,7 @@ const HUMANOIDS: [&str; 9] = ["Gith", "Bandit", "Cultist", "Drow", "Duergar", "Z
 pub const SHOT: &str = "Projectile_MainHandAttack";
 /// Every spell and action the choices below may make: which of them a party member knows is asked once a turn.
 const SPELLS: [&str; 40] = [
-    FIREBALL,
+    HEAL,
     SHOT,
     RECKLESS,
     BLESS,
@@ -268,7 +271,7 @@ pub fn foes(player: &mut Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
 
 /// Which of the spells and actions the choices here may make `who` knows.
 pub fn known(player: &Player, who: &str) -> Result<Vec<&'static str>, BridgeError> {
-    let all = SPELLS.iter().chain(&classes::SPELLS);
+    let all = SPELLS.iter().chain(&classes::SPELLS).chain(&super::blasts::NAMES);
     let asks: Vec<Value> = all.clone().map(|spell| json!({ "query": "HasSpell", "args": [who, spell, null] })).collect();
     let answers = player.bridge.batch(&asks)?;
     Ok(all.zip(&answers).filter(|(_, a)| a.get("args").and_then(|a| a.get(2)).and_then(Value::as_i64) == Some(1)).map(|(spell, _)| *spell).collect())
@@ -485,22 +488,39 @@ pub fn bonus_after(player: &Player, who: &str, t: &Turn, foes: &[Foe], focus: &[
     Ok(raging(player, who)?.then(|| Bonus::Spell("Target_FrenziedStrike", enemy.name.clone(), cost)))
 }
 
-/// Whom a fireball is thrown at (see [`blast_at`]).
-fn blast(player: &Player, who: &str, foes: &[Foe]) -> Result<Option<String>, BridgeError> {
-    blast_at(player, who, foes, BLAST, SPELL_RANGE, Some(BLAST_WORTH))
+/// Whether `spell` is worth a slot of this level (see [`WORTH`]).
+pub(super) fn worth(spell: &str, slot: Option<i64>) -> bool {
+    WORTH.iter().find(|(s, _)| *s == spell).is_none_or(|(_, most)| slot.is_none_or(|level| level <= *most))
 }
 
-/// Where everybody stands whom a blast must not catch: the party's own, whoever stands by that is none of the `foes`,
-/// `who` itself, and whatever the walkthrough wants kept whole; the dead left out.
+/// Whether spirit guardians surround `who`.
+pub(super) fn guarded(player: &Player, who: &str) -> Result<bool, BridgeError> {
+    for status in GUARDED {
+        if player.bridge.has_status(who, status)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Where everybody stands whom a blast must not catch (see [`bystanders`]), the party's own among them.
 pub(super) fn friends(player: &Player, who: &str, foes: &[Foe]) -> Result<Vec<Pos>, BridgeError> {
+    bystanders(player, who, foes, true)
+}
+
+/// Where everybody stands whom a blast must not catch: whoever stands by that is none of the `foes`, and whatever the walkthrough
+/// wants kept whole; and, with `own`, the party's own and `who` itself (an evoker's blasts leave those whole); the dead left out.
+pub(super) fn bystanders(player: &Player, who: &str, foes: &[Foe], own: bool) -> Result<Vec<Pos>, BridgeError> {
     // (Everybody else around: the party's, and whoever stands by that is no enemy.)
     let around = player.combat.around.as_ref().map(|(_, _, found)| found.clone()).unwrap_or_default();
-    let others: Vec<&String> = around.iter().filter(|c| !foes.iter().any(|f| same(&f.name, c))).collect();
     let party: Vec<String> = player.story.party.as_ref().map(|(_, p)| p.clone()).unwrap_or_default();
+    let ours = |c: &str| same(c, who) || party.iter().any(|p| same(p, c)) || crate::play::party::teammate(player, c);
+    let others: Vec<&String> = around.iter().filter(|c| !foes.iter().any(|f| same(&f.name, c)) && (own || !ours(c))).collect();
+    let party: Vec<String> = if own { party.iter().cloned().chain(std::iter::once(who.to_string())).collect() } else { Vec::new() };
     // (And whatever the walkthrough wants kept whole: a fire flask thrown at the shades beside Halsin's portal burnt a
     // third of the portal away.)
     let guarded = player.combat.guarded.clone();
-    let names: Vec<&str> = party.iter().map(String::as_str).chain(others.iter().map(|c| c.as_str())).chain(std::iter::once(who)).chain(guarded).collect();
+    let names: Vec<&str> = party.iter().map(String::as_str).chain(others.iter().map(|c| c.as_str())).chain(guarded).collect();
     let asks: Vec<Value> = names.iter().flat_map(|n| [json!({ "query": "GetPosition", "args": [n, null, null, null] }), json!({ "query": "IsDead", "args": [n, null] })]).collect();
     let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
     Ok((0..names.len())
@@ -551,6 +571,8 @@ pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], focus: &[
     let guarded = (guid(who).to_string(), GUARDIANS.to_string());
     if !sparing && foes.len() >= GUARDIANS_MELEE && !player.combat.used.contains(&guarded) {
         if let Some(cost) = can_cast(player, who, t, GUARDIANS, 0.0)? {
+            // (Against many from the highest slot it is worth: a die more for each level, on each enemy, every turn.)
+            let cost = if foes.len() >= GUARDIANS_MELEE { super::budget::dearest(player, who, &cost, GUARDIANS_SLOT)? } else { cost };
             player.combat.used.insert(guarded.clone());
             return Ok(Some((GUARDIANS, who.to_string(), cost)));
         }
@@ -565,17 +587,17 @@ pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], focus: &[
             }
         }
     }
-    // A wizard's fireball wherever it burns more than one enemy and nobody else: no other spell does as much.
-    if let Some(cost) = can_cast(player, who, t, FIREBALL, 0.0)? {
-        if let Some(target) = blast(player, who, foes)? {
-            return Ok(Some((FIREBALL, target, cost)));
-        }
+    // The spell that burns, freezes or shocks the most of them at once and nobody else: nothing else does as much.
+    if let Some(blast) = super::blasts::best(player, who, t, foes)? {
+        return Ok(Some(blast));
     }
     // A cleric of the fifth level calls its spirit guardians against more than one enemy (once a fight): they wear
     // down every enemy within three metres of it, turn after turn, and the cleric then keeps among the enemies
     // (see `super`). They take its whole mind: no blessing beside them.
     if !sparing && foes.len() >= GUARDIANS_CROWD && !player.combat.used.contains(&guarded) {
         if let Some(cost) = can_cast(player, who, t, GUARDIANS, 0.0)? {
+            // (Against many from the highest slot it is worth: a die more for each level, on each enemy, every turn.)
+            let cost = if foes.len() >= GUARDIANS_MELEE { super::budget::dearest(player, who, &cost, GUARDIANS_SLOT)? } else { cost };
             player.combat.used.insert(guarded.clone());
             return Ok(Some((GUARDIANS, who.to_string(), cost)));
         }

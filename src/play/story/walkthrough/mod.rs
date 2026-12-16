@@ -182,6 +182,11 @@ pub struct Objective {
     /// take: those who follow take their own way, and where every step off the way kills, they die; the Faith-Leap trial's
     /// three falls are the whole party's, and the fourth kills)
     pub apart: bool,
+    /// whether whoever of the party stands nearest to what is used goes and uses it (the host may be cut off from it)
+    pub anyone: bool,
+    /// whether what is attacked is broken open only while nobody who would mind sees the host before it (boards nailed over a door in a
+    /// patrolled street): with somebody looking it is left for some minutes, the rest of the line going on meanwhile
+    pub unwatched: bool,
     /// who must not see the host while it pursues it (they set back whom they see: the host goes hidden, and
     /// steps on only where none of them looks)
     pub unseen: &'static [&'static str],
@@ -237,6 +242,8 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
         unsaved: false,
         alone: false,
         apart: false,
+        anyone: false,
+        unwatched: false,
         unseen: &[],
         guided: false,
         optional: false,
@@ -255,7 +262,7 @@ mod act2;
 mod curse;
 pub(crate) use act2::{MOONRISE_VISIT, TRIP};
 mod act3;
-pub(crate) use act3::{CIRCUS_ENTERED, SOUTH_PASSED};
+pub(crate) use act3::{BANK_GUARDS, BANK_STAIRS, BANK_VAULTS, CIRCUS_ENTERED, SOUTH_PASSED};
 pub(crate) mod interlude;
 pub mod progress;
 
@@ -342,7 +349,7 @@ mod tests {
     use super::*;
 
     /// The level the whole party has reached at each stage of the story (the user's table, by the game's own experience table: 300,
-    /// 900, 2,700, 6,500, 14,000, 23,000, 34,000, 48,000, 64,000, 85,000 and 100,000 XP for levels 2 to 12), with the objective
+    /// 900, 2,700, 6,500, 14,000, 23,000, 34,000, 48,000, 64,000, 84,000 and 108,000 XP for levels 2 to 12), with the objective
     /// that begins the stage: a hunt grows the party before it, and it is not taken up until the level is had, or no experience
     /// is left to be had where the party stands (a gate no foe can open would hold the playthrough for good).
     const STAGES: [(i64, &str); 14] = [

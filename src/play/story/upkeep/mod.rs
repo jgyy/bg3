@@ -44,6 +44,10 @@ const SPARED: f64 = 0.8;
 const FRESH_SLOTS: f64 = 0.75;
 /// The share of the casters' spell slots below which the party takes a long rest.
 const SLOTS_LOW: f64 = 0.2;
+/// The share of its own spell slots below which one caster alone calls for the party's long rest, where the camp has food for more than
+/// this many nights. (Shadowheart had three of her sixteen left, Gale ten: together more than enough, and the party went on into the
+/// Counting House's guards with nobody to heal it, 2026-12-16.)
+const ONE_DRAINED: (f64, i64) = (0.26, 3);
 /// How long after asking for a rest it is not asked again (the rest takes a while to start).
 const REST_EVERY: Duration = Duration::from_secs(90);
 /// How long after the camp's supplies fell short no long rest is asked for.
@@ -216,6 +220,7 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
     }
     let mut hurt = None;
     let (mut left, mut full) = (0.0, 0.0);
+    let mut drained = None;
     for member in super::party(player)? {
         if let (Some(hp), Some(max)) = (player.bridge.hitpoints(&member)?, player.bridge.max_hitpoints(&member)?) {
             // (The dead need raising, not rest. One left standing at no hit points, as a fall off a platform can
@@ -229,6 +234,9 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
             let (has, rested) = crate::play::combat::budget::slots(player, &member)?;
             left += has;
             full += rested;
+            if rested > 0.0 && has < ONE_DRAINED.0 * rested {
+                drained = Some(format!("{member} has {has:.0} of its {rested:.0} spell slots left"));
+            }
         }
     }
     // (The camp's supplies fell short a while ago: a night there mends half, and the next no more. No long rest
@@ -295,6 +303,12 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
     if full > 0.0 && left <= SLOTS_LOW * full {
         log_info!(LOG, "the casters are nearly out of spell slots ({left:.0} of {full:.0} left): long rest");
         return Ok(Some(Rest::Long));
+    }
+    if let Some(why) = drained {
+        if crate::play::trade::supplies(player)? >= ONE_DRAINED.1 * crate::play::trade::NIGHT {
+            log_info!(LOG, "{why}: long rest");
+            return Ok(Some(Rest::Long));
+        }
     }
     Ok(None)
 }

@@ -174,7 +174,7 @@ fn openable(player: &mut Player, door: &str, judge: bool) -> Result<Option<bool>
     let Some(host) = player.story.host().map(str::to_string) else { return Ok(Some(true)) };
     // (The key's holder is asked about only as the door is judged: asked of every shut door at each survey, one request
     // each, a load stood the party half a minute.)
-    let open = key_held(player, door)? || ((lock::equipped(player, &host)? || plain(door)) && lock::forbidden(player, door, door)?.is_none() && !lock::watched_over(player, door, ONLOOKERS)?);
+    let open = key_held(player, door)? || ((lock::equipped(player, &host)? || plain(door)) && lock::forbidden_hidden(player, door, door)?.is_none() && !lock::watched_over(player, door, ONLOOKERS)?);
     player.travel.chart.survey.openable.insert(door.to_string(), (Instant::now(), open));
     Ok(Some(open))
 }
@@ -438,7 +438,10 @@ pub(crate) fn closed_door(player: &Player, from: Pos, to: Pos) -> Result<Option<
         // (Where the door stands along the walk, and how far to its side.)
         let along = ((at[0] - from[0]) * dx + (at[2] - from[2]) * dz) / length;
         let aside = ((at[0] - from[0]) * dz - (at[2] - from[2]) * dx).abs() / length;
-        let close = (-0.3..=length - PAST_DOOR).contains(&along) && aside <= DOOR_BARS;
+        // (Past one that was tried and stays shut the way is planned round its leaf, and to walk by it is no walk through it: refused as
+        // one, the same walk was ordered 130 times over two minutes beside the Undercity's blood door, 2026-12-16.)
+        let planned = player.travel.chart.shut.contains_key(door) && player.travel.chart.fixtures.leaves.contains_key(door);
+        let close = !planned && (-0.3..=length - PAST_DOOR).contains(&along) && aside <= DOOR_BARS;
         if (through || close) && player.bridge.is("IsOnStage", door)? && !player.bridge.is("IsOpened", door)? && !player.bridge.is("IsDestroyed", door)? && !slid(player, door)? {
             return Ok(Some(door.clone()));
         }
@@ -457,6 +460,61 @@ pub(crate) fn doors_along(player: &Player, from: Pos, to: Pos, wide: f64) -> Res
         }
     }
     Ok(out)
+}
+
+/// The doors the story slides aside for good (`ItemMoveTo` in its scripts), each with the spot it slides to: of the tombstone shop's cellar, a
+/// library, two puzzles of the creche and a pen of wolves.
+const SLIDES: [(&str, &str); 5] = [
+    ("S_LOW_MurderTribunal_Bookcase_Sliding_Door_3fc668e3-1797-4d9d-ac6f-0b047056a3ca", "S_LOW_MurderTribunal_Bookcase_Target_Point_e9cda5bc-3da8-4da3-9206-b785559eaa6b"),
+    ("S_SHA_SilentLibrary_SecretDoor_d2781367-8585-4428-96a2-63b2dd1820fc", "S_SHA_SilentLibrary_SecretDoorDestination_6953d539-573c-4151-97b8-bf777e1cb55a"),
+    ("S_CRE_WeaponsPuzzle_HiddenDoor_5e2d9891-0dfb-4d00-9691-6ed69a50c58a", "S_CRE_WeaponsPuzzle_HiddenDoor_MoveToPoint_ee34da09-14bb-426d-9417-2012f818ec1d"),
+    ("S_CRE_StatuePuzzle_HiddenDoor_8c79df99-d883-4e16-b23b-e25342496562", "S_CRE_StatuePuzzle_HiddenDoor_MoveToTrigger_079613bf-9d57-4caf-8fac-6a69dd1fa9ad"),
+    ("S_GOB_WolfPens_CageDoor_002_19b032a0-e027-4524-96f9-1c0cd48d726e", "S_GOB_WolfPens_DoorEndPosition_c4452482-6976-453e-9f97-08d2ffe9b686"),
+];
+/// How near the spot it slides to such a door stands once it has, in metres.
+const SLID_TO: f64 = 0.5;
+
+/// Takes out of `doors` what is made as a lever or a button and only called a door. (The lever beside the Undercity's blood door goes by
+/// the name of a second door: pulled three times over to open it, it shut the one that stood open and opened it again.)
+fn leave_levers(player: &Player, doors: &mut Vec<String>) -> Result<(), BridgeError> {
+    let asks: Vec<Value> = doors.iter().map(|d| json!({ "query": "GetTemplate", "args": [d, null] })).collect();
+    if asks.is_empty() {
+        return Ok(());
+    }
+    let answers = player.bridge.batch(&asks)?;
+    let mut made = answers.iter().map(|a| a.pointer("/args/1").and_then(Value::as_str));
+    doors.retain(|door| {
+        let lever = made.next().flatten().filter(|made| is_made_a_lever(made));
+        if let Some(made) = lever {
+            log_info!(LOG, "{door} is no door but a {made}");
+        }
+        lever.is_none()
+    });
+    Ok(())
+}
+
+/// Whether what is made from the template `made` is a lever or a button.
+fn is_made_a_lever(made: &str) -> bool {
+    let made = made.to_ascii_lowercase();
+    ["lever", "button"].iter().any(|word| made.contains(word))
+}
+
+/// Takes out of `doors` those that stand slid aside already as the level is first looked at: no doors any more. (Told by where it
+/// was first seen, a door slid before that shows as one that is shut and does not open: the bot, started anew, stood for minutes
+/// beside the open way to the Murder Tribunal, the bookcase before it taken for a shut door, 2026-12-16.)
+pub(super) fn leave_slid(player: &Player, doors: &mut Vec<String>) -> Result<(), BridgeError> {
+    leave_levers(player, doors)?;
+    for (door, aside) in SLIDES {
+        if !doors.iter().any(|d| same(d, door)) {
+            continue;
+        }
+        let (Some(now), Some(aside)) = (player.bridge.position(door)?, player.bridge.position(aside)?) else { continue };
+        if flat_distance(now, aside) <= SLID_TO && (now[1] - aside[1]).abs() <= SLID_TO {
+            log_info!(LOG, "{door} stands slid aside: no door any more");
+            doors.retain(|d| !same(d, door));
+        }
+    }
+    Ok(())
 }
 
 /// Whether `door` has moved from where it stood: one the story slides away (into the floor, into a wall) is never
@@ -584,6 +642,12 @@ mod tests {
         {
             assert!(!is_called_one(other), "{other}");
         }
+    }
+
+    #[test]
+    fn a_lever_called_a_door_is_told_by_what_it_is_made_from() {
+        assert!(is_made_a_lever("PUZ_GEN_Lever_Wall_Stone_A_02a42dd9-84b8-49f5-ae01-66a6716715fe"));
+        assert!(!is_made_a_lever("DOOR_Double_Small_Dungeon_Abbey_A_5d6f9c0e-84b8-49f5-ae01-66a6716715fe"));
     }
 
     #[test]

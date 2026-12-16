@@ -21,6 +21,9 @@ const CLIMBS_MOST: usize = 3;
 /// How long a ladder taken counts against [`CLIMBS_MOST`].
 const CLIMBS_WITHIN: Duration = Duration::from_secs(150);
 
+/// How long a ladder with no way on from its end is left out of the ways, beyond what one is left out for anyway.
+const NO_WAY_ON: Duration = Duration::from_secs(25 * 60);
+
 /// Takes `who` over a link as [`take`] does, but a ladder (or a door that leads elsewhere) only once a climb: used again while
 /// the climber is still on it, the game takes it straight back the way it came, up and down for as long as the
 /// order is repeated. So a climb ordered is left [`CLIMB_TIME`] to end (true: under way), and a walker that has
@@ -63,6 +66,15 @@ pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name
     // (An errand by the way takes nobody straight back over the ladder it has just taken.)
     if ladder::turned_back(player, who, ladder, name) {
         log_info!(LOG, "{name}: not back over the {ladder} {who} has just taken: left for now");
+        return Ok(false);
+    }
+    if ladder::led_back(player, who, ladder)? {
+        log_info!(LOG, "{name}: {who} was up the {ladder} and is at its foot again, led back by the game: no way on from its end, left out of the ways for half an hour");
+        player.travel.ladders.remove(guid(who));
+        let chart = &mut player.travel.chart;
+        // (Noted ahead of time: a ladder so noted is left out for `passages::LADDER_TIRED` after it.)
+        chart.tired.insert(ladder.to_string(), Instant::now() + NO_WAY_ON);
+        chart.way = None;
         return Ok(false);
     }
     // (A climb the game took up for nothing is ordered again, and was none. One it takes up never is no way for the host now:

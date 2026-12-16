@@ -37,9 +37,29 @@ pub enum Input {
     ReleaseMouse,
 }
 
+/// How many frames after the bot's last move or click the mouse is the player's again (about half a second: the bot's next click
+/// of a row comes sooner, and what its pointer rests on stays lit that long).
+const HANDED_BACK_AFTER: u64 = 30;
+
+/// Whether the mouse the bot took is to be handed back to the player by itself: the game is really `in_front` (behind another
+/// window the player's mouse is elsewhere), nothing of the bot's is `waiting`, it holds no `buttons`, and its last move or click
+/// was `since` frames ago. (Until 2026-12-16 nobody handed it back: one click of the bot's, and the player's mouse was dead in the
+/// game for as long as it ran, the bot stopped or not.)
+pub fn hands_back(in_front: bool, waiting: bool, buttons: u32, since: u64) -> bool {
+    in_front && !waiting && buttons == 0 && since >= HANDED_BACK_AFTER
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mouse_is_the_player_s_again_soon_after_the_bot_s_last_click() {
+        assert!(hands_back(true, false, 0, HANDED_BACK_AFTER));
+        assert!(!hands_back(true, false, 0, HANDED_BACK_AFTER - 1), "another click of the row may come");
+        assert!(!hands_back(true, true, 0, 1000) && !hands_back(true, false, 1, 1000), "a click or a drag is under way");
+        assert!(!hands_back(false, false, 0, 1000), "another window is in front: the player's mouse is there");
+    }
 
     #[test]
     fn inputs_read_from_json() {

@@ -165,6 +165,11 @@ impl Bridge {
         Ok(self.query(query, &[json!(obj), Value::Null])?.is_some_and(|a| n(&a, 1) != 0))
     }
 
+    /// Whether `who` has `what` in sight from where it stands.
+    pub fn sees(&self, who: &str, what: &str) -> Result<bool, BridgeError> {
+        Ok(self.query("HasLineOfSight", &[json!(who), json!(what), Value::Null])?.is_some_and(|a| n(&a, 2) != 0))
+    }
+
     /// Sends a character walking (or running: `speed` is `Walk`, `Run` or `Sprint`) to a position; the engine fires
     /// `EntityEvent(character, event)` on arrival. A walk under way that leads elsewhere is ended first (see `walks`).
     pub fn move_to(&self, character: &str, to: Pos, speed: &str, event: &str) -> Result<bool, BridgeError> {

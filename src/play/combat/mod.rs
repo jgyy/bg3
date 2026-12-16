@@ -23,6 +23,7 @@
 //! brings back in a ledger. The metres walked the engine does count, and is asked.
 
 mod acting;
+mod blasts;
 pub mod budget;
 mod classes;
 mod closing;
@@ -196,6 +197,8 @@ pub struct Turn {
     stepped: Vec<String>,
     /// whether the member walks up however far, there being nobody it may strike from afar
     closing_in: bool,
+    /// whether the walk ordered now is to free a captive (see `acting::free`): an enemy's free blow does not stop it
+    freeing: bool,
     /// spells used this turn that may be used once a turn
     used: Vec<String>,
     /// whether the member is silenced now (it casts nothing that takes words)
@@ -406,7 +409,7 @@ fn can_cast(player: &Player, who: &str, t: &Turn, spell: &'static str, keep: f64
     if !turn_has || used || second {
         return Ok(None);
     }
-    budget::payable(player, who, spell, &cost, keep)
+    Ok(budget::payable(player, who, spell, &cost, keep)?.filter(|paid| tactics::worth(spell, paid.slot)))
 }
 
 /// Orders `who` to cast `spell` on `target`, and writes down what it costs: the turn's action or bonus action, what
@@ -612,10 +615,10 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
             o
         }
     };
-    let guard: &[&str] = objective.map_or(&[], |o| o.guard);
+    let guard: &[&'static str] = objective.map_or(&[], |o| o.guard);
     player.combat.guarded = guard.iter().copied().filter(|g| *g != story::HOST).collect();
     // (A known fight's plan holds whatever brought the fight on.)
-    let foes = plans::without_spared(tactics::foes(player, who)?);
+    let foes = plans::without_bursting(plans::without_spared(tactics::foes(player, who)?), !tactics::caster(who));
     let mut focus = first_down(player, objective, &foes)?;
     let movement = player.bridge.resource(who, "Movement", 0)?.unwrap_or(0.0);
     let reach = if tactics::caster(who) { SPELL_RANGE } else { movement + MELEE_REACH };
@@ -641,6 +644,12 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
                 cast(player, who, t, SURGE, &cost, who)?;
                 return Ok(Some(Step::Acted("surged".into())));
             }
+        }
+    }
+    if t.blows == 0 {
+        let captives: Vec<&'static str> = guard.iter().copied().chain(plans::captives(&foes)).collect();
+        if let Some(step) = acting::free(player, who, t, &captives, movement)? {
+            return Ok(Some(step));
         }
     }
     if t.bonus > 0 && t.blows == 0 {

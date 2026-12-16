@@ -8,6 +8,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::bridge::osi::guid;
 use crate::bridge::Event;
+use crate::log_info;
+use crate::logging::Logger;
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.state");
 
 /// How many of a character's last spells and attacks are kept.
 const CASTS_KEPT: usize = 8;
@@ -247,6 +252,10 @@ impl GameState {
             }
             "AttackedBy" => {
                 let (struck, by) = (e.s(0), e.s(1));
+                // (Told in the log, whatever did it: what harmed the party out of a fight was nowhere to be read afterwards.)
+                if e.i(4) > 0 && !self.in_combat() && self.ours(struck) && fresh(e.ms) {
+                    log_info!(LOG, "{struck} is hurt out of a fight: {} points of {}, by {by} with {} ({})", e.i(4), e.s(3), e.s(2), e.s(5));
+                }
                 // (A blow that hurts, struck anew: not the ticks of a bleeding that goes along wherever the party goes,
                 // which sent it fleeing from three harmless places one after another.)
                 // (Nor one of long ago: a bot started again reads the game's events from before it, and fled from the
@@ -312,6 +321,9 @@ impl GameState {
             }
             // (A tadpole specimen come into a pack: it is one to spend from then on, see `menus::tadpoles`.)
             "TemplateAddedTo" if e.s(0).contains("TadpolePowerJar") => self.tadpole_found = true,
+            // (A deed of somebody's background: a point of inspiration for the whole party, four at most, spent on failed rolls by
+            // `dialog`.)
+            "BackgroundGoalRewarded" if fresh(e.ms) => log_info!(LOG, "{} earned the party a point of inspiration", e.s(0)),
             "CreditsEnded" => self.credits = true,
             "MovieStarted" => self.movie = true,
             "MovieFinished" | "MoviePlaylistFinished" => self.movie = false,

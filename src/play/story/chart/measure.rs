@@ -3,11 +3,13 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use serde_json::{json, Value};
+
 use super::{kept_off, leap, ready, usable, way_to, Chart, DARK_SHORT};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::map::grid::Grid;
-use crate::map::route::{Avoid, Costs, Leg, Route};
+use crate::map::route::{Avoid, Costs, Kept, Leg, Route};
 use crate::map::LevelMap;
 use crate::play::story::walkthrough::Goal;
 use crate::play::Player;
@@ -39,13 +41,18 @@ pub(super) fn around(at: Pos) -> impl Iterator<Item = Pos> {
 
 /// The ground guards watch who jail or fight whoever steps on it, until the story lets the party through: the level, the box
 /// (east and west, north and south, low and high, in metres: the triggers of the story's checkpoint), and the global flag that
-/// lifts it.
-const WATCHED: [(&str, [f64; 6], &str); 2] = [
+/// lifts it; and the guard whose death lifts it too, and whom an objective of the walkthrough's own goes in to fight.
+const WATCHED: [(&str, [f64; 6], &str, Option<&str>); 4] = [
     // (The South Span checkpoint.)
-    ("BGO_Main_A", [-22.0, 27.0, 27.0, 62.0, 41.0, 66.0], crate::play::story::walkthrough::SOUTH_PASSED),
+    ("BGO_Main_A", [-22.0, 27.0, 27.0, 62.0, 41.0, 66.0], crate::play::story::walkthrough::SOUTH_PASSED, None),
     // (The yard behind the circus's gate.)
-    ("BGO_Main_A", [-32.0, -25.0, -81.0, -71.0, 46.0, 51.0], crate::play::story::walkthrough::CIRCUS_ENTERED),
+    ("BGO_Main_A", [-32.0, -25.0, -81.0, -71.0, 46.0, 51.0], crate::play::story::walkthrough::CIRCUS_ENTERED, None),
+    // (Below the stairs of the Counting House, and before its vaults: its guards draw on who has no pass, 2026-12-16.)
+    ("CTY_Main_A", [-126.0, -78.0, -196.6, -160.0, -5.0, 10.5], crate::play::story::walkthrough::BANK_STAIRS, Some(BANK_GUARD)),
+    ("CTY_Main_A", [-111.7, -84.6, -180.8, -163.0, -5.0, 10.5], crate::play::story::walkthrough::BANK_VAULTS, Some(BANK_GUARD)),
 ];
+/// The guard before the Counting House's vaults.
+const BANK_GUARD: &str = crate::play::story::walkthrough::BANK_GUARDS[1];
 /// How often the flags that lift it are asked for.
 const WATCHED_EVERY: Duration = Duration::from_secs(2);
 /// How far apart the spots that keep the ways off it lie, in metres (each keeps a metre and a half about it clear).
@@ -57,8 +64,15 @@ pub(super) fn learn_watched(player: &mut Player, level: &str) -> Result<(), Brid
         return Ok(());
     }
     let mut watched = Vec::new();
-    for (of, ground, until) in &WATCHED {
-        if *of == level && !player.bridge.flag(until, crate::play::story::NULL_GUID)? {
+    for (of, ground, until, guard) in &WATCHED {
+        if *of != level || player.bridge.flag(until, crate::play::story::NULL_GUID)? {
+            continue;
+        }
+        let met = |guard: &str| player.story.current().is_some_and(|o| matches!(o.goal, Goal::Attack(foe) if foe == guard));
+        if match guard {
+            Some(guard) => !met(guard) && !player.bridge.is("IsDead", guard)?,
+            None => true,
+        } {
             watched.push(*ground);
         }
     }
@@ -97,7 +111,7 @@ pub(super) fn wide(at: Pos) -> impl Iterator<Item = Pos> {
 /// The map's way from `from` to `to` for `who` (None when the level has no map or the walker stands off it).
 fn way(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Option<Route>, BridgeError> {
     let Some(map) = ready(player, who)? else { return Ok(None) };
-    let jumps = leap(player, who)?;
+    let jumps = super::jumps::in_company(player, who)?;
     // (The secret doors and walls that stand shut across the map's way are kept off here as they are in the walk itself:
     // else a tile the walk's way cannot reach is one the measure says it can.)
     way_to(player, who, &map, from, to, &kept_off(player, &map.grid), &[], jumps)
@@ -220,7 +234,7 @@ pub fn walks_from(player: &mut Player, who: &str, from: Pos) -> Result<Option<Wa
 /// fast travel weighed from every waypoint one after another stood the party for nine.
 pub fn walks_from_each(player: &mut Player, who: &str, froms: &[Pos]) -> Result<Vec<Option<Walks>>, BridgeError> {
     let Some(map) = ready(player, who)? else { return Ok(vec![None; froms.len()]) };
-    let jumps = leap(player, who)?;
+    let jumps = super::jumps::in_company(player, who)?;
     let drop_leap = super::jumps::drop_leap(player, who)?;
     let links = usable(player)?;
     let no_jump = player.travel.chart.no_jumps();
@@ -297,10 +311,23 @@ const TRAP_GAIN: f64 = 6.0;
 /// How near the end of a way that falls short a trap's spot is for the trap to be what cut it, in metres.
 const TRAP_NEAR_END: f64 = 6.0;
 
-/// The spots of the traps the ways keep off: those of the level's files (the plates and pits that set traps off) and each armed
-/// trap the party has spotted, with a step about it.
-pub(super) fn trap_spots(player: &Player) -> Vec<Pos> {
-    player.travel.chart.fixtures.traps.iter().copied().chain(player.story.loot.traps.spots()).collect()
+/// The spots of the traps the ways keep off: those of the level's files (the plates and pits that set traps off), what sets off each
+/// armed trap, and the ground that hurts now.
+pub(super) fn trap_spots(player: &Player) -> Vec<Kept> {
+    player.travel.chart.fixtures.traps.iter().map(|at| (*at, crate::play::story::loot::traps::PLATE)).chain(player.story.loot.traps.spots()).chain(player.story.ground.spots()).collect()
+}
+
+/// What the names of the things that set off a level's traps hold (in small letters: the game spells them in half a dozen ways, and only
+/// "PressurePlate" and "GasPit" were known for what they are).
+const PLATES: [&str; 3] = ["pressureplate", "pressure_plate", "gaspit"];
+
+/// Where the level's traps are set off that the game does not call traps themselves (those it does are seen to by `loot::traps`, armed or not).
+pub(super) fn plates(player: &Player, map: &LevelMap) -> Result<Vec<Pos>, BridgeError> {
+    let ids = map.objects.iter().filter(|o| PLATES.iter().any(|w| o.name.to_ascii_lowercase().contains(w))).map(|o| o.id());
+    let asks: Vec<Value> = ids.flat_map(|id| [json!({ "query": "IsTrap", "args": [id, null] }), json!({ "query": "GetPosition", "args": [id, null, null, null] })]).collect();
+    let answers = player.bridge.batch(&asks)?;
+    let spot = |a: &Value| (1..4).map(|k| a.pointer(&format!("/args/{k}")).and_then(Value::as_f64)).collect::<Option<Vec<f64>>>().map(|at| [at[0], at[1], at[2]]);
+    Ok(answers.chunks(2).filter(|pair| pair[0].pointer("/args/1").and_then(Value::as_i64) != Some(1)).filter_map(|pair| spot(pair.get(1)?)).collect())
 }
 
 /// Whether a way that ends `past` m short of its target, past the traps, is taken for one that ends `kept` m short while
@@ -316,18 +343,19 @@ fn worth_the_traps(kept: f64, past: f64) -> bool {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn past_traps(player: &mut Player, who: &str, map: &Arc<LevelMap>, (from, to): (Pos, Pos), name: &str, found: Route, danger: &[Pos], reach: f64) -> Result<Route, BridgeError> {
     let line = player.story.current().is_some_and(|o| !o.optional && !matches!(o.goal, Goal::Explore | Goal::Hunt));
-    if !line || found.short <= DARK_SHORT {
+    if found.short <= DARK_SHORT {
         return Ok(found);
     }
     // (A way cut by a trap ends beside it: no trap by where this one ends, and the cut is something else's.)
     let end = found.legs.last().map_or(from, |leg| match leg {
         Leg::Walk(p) | Leg::Use(_, p) | Leg::Jump(p) => *p,
     });
-    let traps = trap_spots(player);
-    if !traps.iter().any(|spot| flat_distance(*spot, end) <= TRAP_NEAR_END) {
+    // (No side matter goes past a trap. Ground that burns is nothing it is given up for: it burns out.)
+    let traps = if line { trap_spots(player) } else { player.story.ground.spots().collect() };
+    if !traps.iter().any(|(spot, _)| flat_distance(*spot, end) <= TRAP_NEAR_END) {
         return Ok(found);
     }
-    let off: Vec<Pos> = kept_off(player, &map.grid).into_iter().filter(|spot| !traps.contains(spot)).collect();
+    let off: Vec<Kept> = kept_off(player, &map.grid).into_iter().filter(|spot| !traps.contains(spot)).collect();
     Ok(match way_to(player, who, map, from, to, &off, danger, reach)? {
         Some(past) if worth_the_traps(found.short, past.short) => {
             crate::log_info!(LOG, "{name}: no way keeps off the traps: the way past them ends {:.0} m short, not {:.0}", past.short, found.short);
@@ -353,6 +381,11 @@ pub(super) fn note_kept_off(player: &Player, name: &str, from: Pos) {
         return;
     }
     LAST.with(|last| last.set(Some(std::time::Instant::now())));
+    crate::log_info!(LOG, "{name}: kept off within {KEPT_NOTE_RANGE:.0} m: {}", kept_about(player, from));
+}
+
+/// What the ways are kept off about `from`, for the log.
+pub(crate) fn kept_about(player: &Player, from: Pos) -> String {
     let near = |at: &Pos| flat_distance(*at, from) <= KEPT_NOTE_RANGE;
     let round = |at: &Pos| format!("[{:.0}, {:.0}, {:.0}]", at[0], at[1], at[2]);
     let chart = &player.travel.chart;
@@ -362,7 +395,8 @@ pub(super) fn note_kept_off(player: &Player, name: &str, from: Pos) {
         player.story.loot.traps.armed_list().iter().filter(|(_, at)| near(at)).map(|(id, at)| format!("{} {}", id.split('_').take(3).collect::<Vec<_>>().join("_"), round(at))).collect();
     let turned: Vec<String> = player.story.turned.iter().filter(|(at, since)| near(at) && since.elapsed() < TURNED_AGE).map(|(at, _)| round(at)).collect();
     let harmed: Vec<String> = player.story.harmed.iter().filter(|(at, since)| near(at) && since.elapsed() < HARMED_AGE).map(|(at, _)| round(at)).collect();
-    crate::log_info!(LOG, "{name}: kept off within {KEPT_NOTE_RANGE:.0} m: shut doors {shut:?}; level traps {level:?}; armed traps seen {armed:?}; turned-away spots {turned:?}; harmed spots {harmed:?}; {} walls learnt", player.travel.walls.len());
+    let walls = player.travel.walls.len();
+    format!("shut doors {shut:?}; level traps {level:?}; armed traps seen {armed:?}; turned-away spots {turned:?}; harmed spots {harmed:?}; {walls} walls learnt")
 }
 
 /// The first climb of `legs`, walked from `from`, when `reach` metres of walking (and no jump) get to it.

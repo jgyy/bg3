@@ -98,38 +98,48 @@ fn asked_level(need: &Done) -> Option<i64> {
     }
 }
 
-/// How many saves further back each time a stage's gate finds the party short of its level loads.
-const SHORT_BACK: u32 = 3;
-/// How many times a stage's gate loads an older save for its level before the party goes on short. (Two: a replay gives
-/// back what was given up or lost to the dice, once from a little way back and once from farther; ten of them, each
-/// with nothing new to find, cost the run of 2026-12-10 an afternoon and not one level. What a level asks for is
-/// experience the walkthrough has not gone after yet: the first act's lands before the Shadowfell, the side matters.)
-const SHORT_TRIES: u32 = 2;
+/// How many times a stage's gate that finds the party short of its level has the level taken up again before the party goes on
+/// short.
+const SHORT_TRIES: u32 = 3;
 
-/// The user's rule (2026-12-10): each stage is entered at its level, and where the party comes to it short with nothing
-/// left to hunt, an older save is loaded, one further back each time (the hunts, the exploring and the side matters of the level
-/// taken up again, and the enemies the party fell to tried again: what was given up is what the replay is to find). How many
-/// saves back to load, or None once [`SHORT_TRIES`] were made for this gate.
-fn short_reload(player: &mut Player, o: &Objective, level_asked: i64) -> Option<i64> {
+/// The user's rule (2026-12-10): each stage is entered at its level. Where the party comes to it short with nothing left to hunt,
+/// all it gave up, let be or kept off on that level is taken up again, where it stands: the side matters, the hunts, the areas no
+/// way led into, the locks somebody looked at, the jumps that fell short, and, from the second time on, the enemies it fell to.
+/// Whether it was, or false once that was done [`SHORT_TRIES`] times for this gate and the party is but one level short. (An older save was loaded for it before, one
+/// further back each time. All of what it is to find again is the bot's own to take up, and a load only undid what was won
+/// since: ten of them cost the run of 2026-12-10 an afternoon and not one level, and two that of 2026-12-16 two cellars it had
+/// just come into, and the fight with Sarevok, fought over each time.)
+fn taken_up_again(player: &mut Player, o: &Objective, level_asked: i64) -> Result<bool, BridgeError> {
     // (Not in the cursed lands once the journey back to the first act's lands was made, or given up, the map listing them
-    // no more after Ketheric's fall: older saves give back no experience the hunts of both acts did not find.)
+    // no more after Ketheric's fall: there is no experience there the hunts of both acts did not find.)
     if o.level == "SCL_Main_A" && player.story.given_up.contains_key(act2::TRIP) {
-        return None;
+        return Ok(false);
     }
-    let tries = player.story.hunt.short_reloads.entry(o.name.to_string()).or_insert(0);
-    if *tries >= SHORT_TRIES {
-        return None;
+    // (Never two levels short or more: at level 10 the party went on into the undercity of level 12 so, 2026-12-16.)
+    let near = party_at_least(player, level_asked - 1)?;
+    let times = player.story.hunt.short.entry(o.name.to_string()).or_insert(0);
+    if *times >= SHORT_TRIES && near {
+        return Ok(false);
     }
-    *tries += 1;
-    let back = *tries * SHORT_BACK;
-    log_warning!(LOG, "{}: the party is below level {level_asked} and nothing is left to hunt: loading the save {back} before the newest (try {} of {SHORT_TRIES})", o.name, *tries);
+    *times += 1;
+    let times = *times;
+    log_warning!(
+        LOG,
+        "{}: the party is below level {level_asked} and nothing is left to hunt: all that was given up on {} is taken up again (time {times}, {SHORT_TRIES} at most once one level short)",
+        o.name,
+        o.level
+    );
     // (Its side matters with them: given up from a house the party was shut up in, the murders of the city were not looked
-    // into again when the save from before was loaded. Not what is done once for all.)
+    // into again. Not what is done once for all.)
     for m in MAIN_LINE.iter().filter(|m| m.level == o.level && !m.once) {
         player.story.given_up.remove(m.name);
     }
-    player.story.hunt.too_strong.clear();
-    Some(i64::from(back))
+    player.story.hunt.afresh(times > 1);
+    player.story.explore.loaded();
+    player.story.loot.locks.look_again();
+    player.travel.chart.let_all_go();
+    player.travel.forget_ways();
+    Ok(true)
 }
 
 /// Whether a done-test holds.
@@ -310,10 +320,18 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
                 if crate::play::story::explore::areas::waits(player, &level, o.name, &places)? {
                     continue;
                 }
+                if o.unwatched && crate::play::story::target(&o.goal).is_some_and(|what| !player.story.loot.locks.may_pick(what)) {
+                    continue;
+                }
             }
             // (A gate: nothing from here on is taken up before what it needs holds.)
             if let Some(need) = o.needs {
                 if !holds(player, &host, &level, need)? {
+                    // (A side matter waits for what it needs alone: the rest of the line goes on. The pass shown to the Counting House's
+                    // guards waited on a clerk who had fled the town, and he was taken up and given up again twice a second, 2026-12-16.)
+                    if o.optional {
+                        continue;
+                    }
                     // (What brings it was given up a while ago: taken up again before anything else that was.)
                     let brings = |m: &&Objective| m.level == level && m.done == *need && player.story.given_up.get(m.name).is_some_and(|(at, _)| at.elapsed() > NEEDED_AGAIN);
                     if let Some(again) = MAIN_LINE.iter().find(brings) {
@@ -328,16 +346,14 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
             }
             if let Some(level_asked) = o.needs.and_then(asked_level) {
                 if !party_at_least(player, level_asked)? {
-                    if let Some(back) = short_reload(player, o, level_asked) {
-                        player.bad_saves = back;
-                        player.reload = true;
+                    if taken_up_again(player, o, level_asked)? {
                         return Ok(None);
                     }
                     if player.story.short.insert(o.name) {
-                        log_warning!(LOG, "{}: the party is below level {level_asked} after {SHORT_TRIES} older saves were played again for it: going on short", o.name);
+                        log_warning!(LOG, "{}: the party is below level {level_asked} after all of it was taken up again {SHORT_TRIES} times: going on short", o.name);
                     }
                 } else {
-                    player.story.hunt.short_reloads.remove(o.name);
+                    player.story.hunt.short.remove(o.name);
                 }
             }
             // (A point of no return: not before every area behind it was set foot in.)

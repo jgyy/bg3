@@ -2,9 +2,11 @@
 //! on, is picked as a player picks it: whoever holds the party's thieves' tools rolls Sleight of Hand against the
 //! lock (the game's own dice, in their window on the screen as a player sees them: an active check, asked of the story as
 //! its own scripts ask for one), and the lock is open when
-//! the roll succeeds (a failed one is tried again, a few times). Only where nobody could see it done: lockpicking seen
-//! is a crime (the game's `Lockpicking` crime is noticed by whoever can see from within 20 m, or hear from within 6),
-//! and what a crime sets off is a town against the party. What belongs to somebody is not picked at all.
+//! the roll succeeds (a failed one is tried again, a few times). Only where nobody could see it done (lockpicking seen
+//! is a crime: the game's `Lockpicking` crime is noticed by whoever can see from within 20 m, or hear from within 6,
+//! and what a crime sets off is a town against the party), or where the lock is nobody's, which is no crime before any
+//! eyes. Those about who have their backs to the lock see nothing of one who hides, as a player knows: behind them it is picked
+//! crouched. A container that belongs to somebody is not picked at all.
 //!
 //! (The game's own picking is a click on the lock that the story's calls cannot make: `Use` on a locked thing only
 //! tells the story it was used locked, `GLO_UsedLockedItem`. The roll and the unlocking are what it comes to.)
@@ -14,10 +16,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::bridge::osi::same;
+use crate::bridge::osi::{same, Pos};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
-use crate::play::Player;
+use crate::play::story::{travel, RANGED_CANTRIPS};
+use crate::play::{story, Player, Step};
 use crate::{log_debug, log_info};
 
 /// The logger of this module.
@@ -40,7 +43,14 @@ pub(crate) const WITNESS: f64 = 26.0;
 /// How near somebody hears a lock picked whether or not they see it, in metres.
 const HEARD: f64 = 6.0;
 /// How many questions are asked about each character who may be a witness.
-const WITNESS_ASKS: usize = 5;
+const WITNESS_ASKS: usize = 7;
+/// How far to the side of the way they face somebody is taken to see one who hides, as the cosine of the angle: all before them, and
+/// a little behind the line of their shoulders (the game's own cone is the narrower).
+const ASIDE: f64 = -0.2;
+/// How soon one who is told to hide is seen hidden.
+const HIDES_WITHIN: Duration = Duration::from_secs(2);
+/// How long after that hiding is not tried again for the same lock.
+const HIDES_AGAIN: Duration = Duration::from_secs(60);
 /// The tag of the animals: they tell nobody.
 const BEAST: &str = "BEAST_890b5a2a-e773-48df-b191-c887d87bec16";
 /// How many times a lock is tried before it is left (a roll may fail).
@@ -81,6 +91,10 @@ pub struct Locks {
     tries: HashMap<String, Tries>,
     /// the passages whose lock was not to be picked (see [`Locks::may_pick`])
     refused: HashMap<String, Refusal>,
+    /// the lock the host was last told to hide for, and when
+    hid: Option<(String, Instant)>,
+    /// the boards the party stands before while somebody looks that way, and since when
+    watched: Option<(String, Instant)>,
 }
 
 /// A passage whose lock was not to be picked.
@@ -104,10 +118,16 @@ const SEEN_TIMES: u32 = 4;
 pub(crate) const SEEN: &str = "somebody could see it done";
 
 impl Locks {
+    /// Forgets every lock tried or left: each is to be looked at again.
+    pub(crate) fn look_again(&mut self) {
+        self.tries.clear();
+        self.refused.clear();
+    }
+
     /// Notes that the lock of the passage `door` was not to be picked, the party standing before it (rolls lost, somebody's,
     /// or only somebody looking: `seen`).
     pub(crate) fn refuse(&mut self, door: &str, seen: bool) {
-        let stood = self.refused.get(door).filter(|r| r.seen).map_or(0, |r| r.stood);
+        let stood = self.refused.get(door).filter(|r| r.seen && seen).map_or(0, |r| r.stood);
         self.refused.insert(door.to_string(), Refusal { at: Instant::now(), seen, stood: stood + 1 });
     }
 
@@ -138,6 +158,11 @@ impl Locks {
         }
     }
 
+    /// Whether a roll for a lock is in the air.
+    pub(super) fn rolling(&self) -> bool {
+        self.tries.values().any(|t| t.asked.is_some() && t.at.elapsed() < ANSWER)
+    }
+
     /// Notes a roll asked for at `what`, the newest event being `cursor`; how many there have been.
     fn asked_for(&mut self, what: &str, cursor: i64) -> u32 {
         let entry = self.tries.entry(what.to_string()).or_insert(Tries { n: 0, at: Instant::now(), asked: None });
@@ -161,15 +186,72 @@ pub(crate) fn equipped(player: &Player, who: &str) -> Result<bool, BridgeError> 
     Ok(player.bridge.query("GetItemByTemplateInInventory", &[json!(KIT), json!(who), Value::Null])?.is_some())
 }
 
+/// Whether `what` belongs to somebody. The lock of what belongs to nobody is picked before anybody's eyes: the game makes a
+/// crime only of what is done to another's (the catacombs' doors and the hatch of Crimson Draughts are nobody's, and were gone
+/// round for hours for the people in the street, 2026-12-15).
+fn owned(player: &mut Player, what: &str) -> Result<bool, BridgeError> {
+    let owner = player.bridge.query("GetOwner", &[json!(what), Value::Null])?;
+    Ok(belongs(owner.as_ref().and_then(|a| a.get(1)).and_then(Value::as_str)))
+}
+
+/// Whether the owner the game names is somebody.
+fn belongs(owner: Option<&str>) -> bool {
+    owner.is_some_and(|o| !o.is_empty() && !o.starts_with("NULL_"))
+}
+
+/// Who could tell of a lock picked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Eyes {
+    /// nobody, or it is nobody's lock
+    None,
+    /// only such as have their backs to it: they see nothing of one who hides
+    Behind,
+    /// somebody who sees it, or stands near enough to hear
+    Open,
+    /// it is a chest of somebody's: what is taken from it is stolen, seen or not
+    Owned,
+    /// the walkthrough holds it shut for now ([`HELD`])
+    Held,
+}
+
+/// Locks left shut, by what their names hold, until an objective is come to: the level, and the objective. (The Steel Watch's Foundry is gone
+/// into only once the pact with Gortash is made: with its guards' backs turned its fence was picked on the way to a chest by the
+/// water, and a Steel Watcher fought for it, 2026-12-16.)
+const HELD: [(&str, &str, &str); 1] = [("Foundry", "CTY_Main_A", "look into the Steel Watch's foundry")];
+
 /// Why `what` is not to be picked just now, if it is not: it is a chest of somebody's (what is taken from it is stolen),
 /// or somebody who is neither of the party nor its enemy could see `seen` (the picker, or the lock before anybody stands
-/// at it) or is near enough to hear. A door is picked whoever's it is: unseen, nobody knows of it.
+/// at it) or is near enough to hear. A door is picked whoever's it is: unseen, nobody knows of it, and nobody's is no crime.
 pub(crate) fn forbidden(player: &mut Player, what: &str, seen: &str) -> Result<Option<&'static str>, BridgeError> {
-    if player.bridge.is("IsContainer", what)? {
-        let owner = player.bridge.query("GetOwner", &[json!(what), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_str).map(str::to_string));
-        if owner.is_some_and(|o| !o.is_empty() && !o.starts_with("NULL_")) {
-            return Ok(Some("it is somebody's"));
-        }
+    Ok(why(eyes(player, what, seen)?, Eyes::None))
+}
+
+/// The same for one who hides ([`pick`] has the host hide): those with their backs to it do not count.
+pub(crate) fn forbidden_hidden(player: &mut Player, what: &str, seen: &str) -> Result<Option<&'static str>, BridgeError> {
+    Ok(why(eyes(player, what, seen)?, Eyes::Behind))
+}
+
+/// Why a lock under such `eyes` is not to be picked, `most` being what is borne with.
+fn why(eyes: Eyes, most: Eyes) -> Option<&'static str> {
+    match eyes {
+        Eyes::Owned => Some("it is somebody's"),
+        Eyes::Held => Some("it is not to be gone through yet"),
+        _ if eyes > most => Some(SEEN),
+        _ => None,
+    }
+}
+
+/// Who could tell of the lock of `what` being picked, seeing `seen` (see [`forbidden`]).
+fn eyes(player: &mut Player, what: &str, seen: &str) -> Result<Eyes, BridgeError> {
+    if player.state.level.as_deref().is_some_and(|level| HELD.iter().any(|(named, of, until)| *of == level && what.contains(named) && story::explore::not_yet(player, level, until))) {
+        return Ok(Eyes::Held);
+    }
+    let owned = owned(player, what)?;
+    if owned && player.bridge.is("IsContainer", what)? {
+        return Ok(Eyes::Owned);
+    }
+    if !owned && player.bridge.is("IsItem", what)? && player.bridge.is("IsLocked", what)? {
+        return Ok(Eyes::None);
     }
     let party = crate::play::story::party(player)?;
     let host = player.story.host().map_or_else(|| seen.to_string(), str::to_string);
@@ -183,19 +265,70 @@ pub(crate) fn forbidden(player: &mut Player, what: &str, seen: &str) -> Result<O
                 json!({ "query": "GetDistanceTo", "args": [c, what, null] }),
                 json!({ "query": "HasLineOfSight", "args": [c, seen, null] }),
                 json!({ "query": "IsEnemy", "args": [c, host, null] }),
+                json!({ "query": "GetPosition", "args": [c, null, null, null] }),
+                json!({ "query": "GetRotation", "args": [c, null, null, null] }),
             ]
         })
         .collect();
-    if let Some(i) = witnessed(&player.bridge.batch(&asks)?) {
-        log_debug!(LOG, "{what}: {} could see it picked", around[i]);
-        return Ok(Some(SEEN));
+    if around.is_empty() {
+        return Ok(Eyes::None);
     }
-    Ok(None)
+    let at = player.bridge.position(what)?;
+    let Some((i, eyes)) = witnessed(&player.bridge.batch(&asks)?, at) else { return Ok(Eyes::None) };
+    let how = if eyes == Eyes::Behind { "stands with its back to it" } else { "could see it picked" };
+    log_debug!(LOG, "{what}: {} {how}", around[i]);
+    Ok(eyes)
+}
+
+/// How long the party stands before boards for whoever looks that way to pass by, and how near them the others strike along.
+const PASSERS_BY: (Duration, f64) = (Duration::from_secs(10), 15.0);
+
+/// Breaks `what` (boards nailed over a door) open, the host walked up to it: at a moment nobody looks, all of the party at once, so
+/// that it is done before the next passer-by. Where somebody looks on for long it is left for some minutes, and for longer the more
+/// often the party came and was seen ([`Locks::refuse`]). (The host alone took three of their twenty-five hit points at a blow, and one
+/// glance sent the party off, a hundred metres to the next boards and back, 2026-12-16.)
+pub(crate) fn break_open(player: &mut Player, host: &str, what: &str, name: &str) -> Result<Step, BridgeError> {
+    if !travel::walk_up(player, host, what, 1.5, 3.5, name)? {
+        return Ok(Step::Acted(format!("{name}: walking up")));
+    }
+    if eyes(player, what, host)? != Eyes::None {
+        let since = match &player.story.loot.locks.watched {
+            Some((at, since)) if at == what && since.elapsed() < PASSERS_BY.0 * 3 => *since,
+            _ => Instant::now(),
+        };
+        player.story.loot.locks.watched = Some((what.to_string(), since));
+        if since.elapsed() < PASSERS_BY.0 {
+            travel::look_again(player);
+            return Ok(Step::Waited(format!("{name}: somebody looks this way: in a moment")));
+        }
+        log_info!(LOG, "{name}: somebody could see it done: later");
+        player.story.loot.locks.refuse(what, true);
+        return Ok(Step::Acted(format!("{name}: left for later")));
+    }
+    log_info!(LOG, "{name}: nobody looks: the party strikes {what}");
+    for member in story::party(player)? {
+        if player.bridge.distance(&member, what)?.is_none_or(|d| d > PASSERS_BY.1) {
+            continue;
+        }
+        let mut cast = false;
+        for spell in RANGED_CANTRIPS {
+            if !cast && player.bridge.has_spell(&member, spell)? {
+                cast = player.bridge.use_spell_here(&member, spell, what)?;
+            }
+        }
+        if !cast {
+            player.bridge.attack(&member, what)?;
+        }
+    }
+    Ok(Step::Acted(name.to_string()))
 }
 
 /// Whether somebody who would mind stands within `near` metres of `what`, seeing it or not: whoever picks it stands
 /// before it, in sight of those about. (For planning a way, before anybody is there to be seen.)
 pub(crate) fn watched_over(player: &mut Player, what: &str, near: f64) -> Result<bool, BridgeError> {
+    if !owned(player, what)? {
+        return Ok(false);
+    }
     let party = crate::play::story::party(player)?;
     let host = player.story.host().map(str::to_string).unwrap_or_default();
     let around: Vec<String> = player.bridge.characters_around(what, near)?.into_iter().filter(|c| !party.iter().any(|m| same(m, c))).collect();
@@ -211,24 +344,76 @@ pub(crate) fn watched_over(player: &mut Player, what: &str, near: f64) -> Result
     Ok((0..around.len()).any(|i| said(3 * i, 1) == Some(0) && said(3 * i + 1, 2) != Some(1) && said(3 * i + 2, 2) != Some(1)))
 }
 
-/// Reads the answers [`forbidden`] asks about each character: the first of them alive, no animal and no enemy, who sees
-/// it or is near enough to hear it.
-fn witnessed(answers: &[Value]) -> Option<usize> {
-    answers.chunks(WITNESS_ASKS).position(|a| {
+/// Reads the answers [`eyes`] asks about each character: of those alive, no animal and no enemy, the first who sees the lock (at
+/// `lock`) or is near enough to hear it, or else the first who has it in sight behind its back.
+fn witnessed(answers: &[Value], lock: Option<Pos>) -> Option<(usize, Eyes)> {
+    let all = answers.chunks(WITNESS_ASKS).enumerate().filter_map(|(i, a)| {
         let said = |k: usize, at: usize| a.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}"))).and_then(Value::as_f64);
         let alive = said(0, 1) == Some(0.0);
         let animal = said(1, 2) == Some(1.0);
         let heard = said(2, 2).is_some_and(|d| d <= HEARD);
         let seen = said(3, 2) == Some(1.0);
         let enemy = said(4, 2) == Some(1.0);
-        alive && !animal && !enemy && (heard || seen)
-    })
+        if !alive || animal || enemy || !(heard || seen) {
+            return None;
+        }
+        let behind = match (said(5, 1), said(5, 3), said(6, 2), lock) {
+            (Some(x), Some(z), Some(turned), Some(lock)) => !faces([x, 0.0, z], turned, lock),
+            _ => false,
+        };
+        Some((i, if behind && !heard { Eyes::Behind } else { Eyes::Open }))
+    });
+    all.max_by_key(|(i, eyes)| (*eyes, std::cmp::Reverse(*i)))
+}
+
+/// Whether somebody at `from`, turned by `turned` degrees (as the game's `GetRotation` gives it: one turned by none looks down the
+/// map), has `to` before it.
+fn faces(from: Pos, turned: f64, to: Pos) -> bool {
+    let (east, north) = (to[0] - from[0], to[2] - from[2]);
+    let far = east.hypot(north);
+    let turned = turned.to_radians();
+    far < 1.0 || -(east * turned.sin() + north * turned.cos()) / far >= ASIDE
+}
+
+/// Has `who` hide for the lock `what`, which some have behind their backs: None once it is hidden, Some(true) while it is on its
+/// way, Some(false) where it does not come to it.
+fn hide(player: &mut Player, who: &str, what: &str) -> Result<Option<bool>, BridgeError> {
+    if player.bridge.has_status(who, story::SNEAKING)? {
+        return Ok(None);
+    }
+    if let Some((_, at)) = player.story.loot.locks.hid.as_ref().filter(|(lock, at)| lock == what && at.elapsed() < HIDES_AGAIN) {
+        return Ok(Some(at.elapsed() < HIDES_WITHIN));
+    }
+    log_info!(LOG, "{who} hides to pick the lock of {what} behind the backs of those about");
+    player.story.loot.locks.hid = Some((what.to_string(), Instant::now()));
+    player.bridge.use_spell(who, story::HIDE, who)?;
+    Ok(Some(true))
+}
+
+/// Has `who` stand up again, if it hid for a lock.
+fn stand_up(player: &mut Player, who: &str) -> Result<(), BridgeError> {
+    if player.story.loot.locks.hid.take().is_some() && player.bridge.has_status(who, story::SNEAKING)? {
+        player.bridge.call("RemoveStatus", &[json!(who), json!(story::SNEAKING), json!(who)])?;
+    }
+    Ok(())
 }
 
 /// Picks the lock of `what` (a door or a container), asked again and again until it is open or left: `who` (the host,
 /// holding the party's thieves' tools) rolls Sleight of Hand against it, and the lock is open on a success, tried
 /// again a moment later on a failure.
 pub(crate) fn pick(player: &mut Player, who: &str, what: &str) -> Result<Picked, BridgeError> {
+    let picked = roll(player, who, what)?;
+    // (Who picks a lock stands still for it: counted as stalled, the party left the Tabernacle's hatch two seconds after its lock had
+    // given, 2026-12-16.)
+    player.story.stood = None;
+    if !matches!(picked, Picked::Underway) {
+        stand_up(player, who)?;
+    }
+    Ok(picked)
+}
+
+/// The next of the rolls for the lock of `what` (see [`pick`]).
+fn roll(player: &mut Player, who: &str, what: &str) -> Result<Picked, BridgeError> {
     if !player.bridge.is("IsLocked", what)? {
         player.story.loot.locks.tries.remove(what);
         return Ok(Picked::Open);
@@ -259,11 +444,19 @@ pub(crate) fn pick(player: &mut Player, who: &str, what: &str) -> Result<Picked,
         Some(false) => return Ok(Picked::No("the rolls did not open it")),
         None => {}
     }
-    if let Some(why) = forbidden(player, what, who)? {
-        return Ok(Picked::No(why));
-    }
     if !equipped(player, who)? {
         return Ok(Picked::No("the host holds no thieves' tools"));
+    }
+    let eyes = eyes(player, what, who)?;
+    if let Some(why) = why(eyes, Eyes::Behind) {
+        return Ok(Picked::No(why));
+    }
+    if eyes == Eyes::Behind {
+        match hide(player, who, what)? {
+            Some(true) => return Ok(Picked::Underway),
+            Some(false) => return Ok(Picked::No(SEEN)),
+            None => {}
+        }
     }
     let class = difficulty(player.state.level.as_deref());
     let n = player.story.loot.locks.asked_for(what, player.state.cursor);
@@ -317,17 +510,48 @@ mod tests {
     #[test]
     fn only_a_living_person_who_sees_or_hears_is_a_witness() {
         let ok = |v: Value| json!({ "ok": true, "args": v });
-        let one =
-            |dead: i64, beast: i64, far: f64, sees: i64| vec![ok(json!(["c", dead])), ok(json!(["c", "t", beast])), ok(json!(["c", "w", far])), ok(json!(["c", "p", sees])), ok(json!(["c", "h", 0]))];
-        assert_eq!(witnessed(&one(0, 0, 20.0, 1)), Some(0), "seen from afar");
-        assert_eq!(witnessed(&one(0, 0, 4.0, 0)), Some(0), "heard close by");
+        let one = |dead: i64, beast: i64, far: f64, sees: i64| {
+            vec![
+                ok(json!(["c", dead])),
+                ok(json!(["c", "t", beast])),
+                ok(json!(["c", "w", far])),
+                ok(json!(["c", "p", sees])),
+                ok(json!(["c", "h", 0])),
+                ok(json!(["c", 0.0, 0.0, far])),
+                ok(json!(["c", 0.0, 0.0, 0.0])),
+            ]
+        };
+        let lock = Some([0.0, 0.0, 0.0]);
+        let witnessed = |answers: &[Value]| super::witnessed(answers, lock).map(|(i, eyes)| (i, eyes == Eyes::Open));
+        assert_eq!(witnessed(&one(0, 0, 20.0, 1)), Some((0, true)), "seen from afar");
+        assert_eq!(witnessed(&one(0, 0, 4.0, 0)), Some((0, true)), "heard close by");
         assert_eq!(witnessed(&one(0, 0, 20.0, 0)), None, "behind a wall: no witness");
         assert!(witnessed(&one(1, 0, 4.0, 1)).is_none() && witnessed(&one(0, 1, 4.0, 1)).is_none(), "neither the dead nor an animal tells");
-        assert_eq!(witnessed(&[one(1, 0, 4.0, 1), one(0, 0, 10.0, 1)].concat()), Some(1), "one is enough");
+        assert_eq!(witnessed(&[one(1, 0, 4.0, 1), one(0, 0, 10.0, 1)].concat()), Some((1, true)), "one is enough");
         let mut foe = one(0, 0, 4.0, 1);
         foe[4] = ok(json!(["c", "h", 1]));
         assert_eq!(witnessed(&foe), None, "an enemy is no witness to a crime");
         assert_eq!(witnessed(&[]), None);
+        let mut turned = one(0, 0, 17.0, 1);
+        turned[6] = ok(json!(["c", 0.0, 180.0, 0.0]));
+        assert_eq!(witnessed(&turned), Some((0, false)), "its back is to the lock");
+        assert_eq!(witnessed(&[turned.clone(), one(0, 0, 20.0, 1)].concat()), Some((1, true)), "another looks on");
+        turned[2] = ok(json!(["c", "w", 5.0]));
+        assert_eq!(witnessed(&turned), Some((0, true)), "near enough to hear it");
+    }
+
+    #[test]
+    fn one_faces_what_lies_before_it() {
+        // (The Tabernacle's vicar, as the game had him: the hatch lies behind him; and Gale, who looked at the host.)
+        assert!(!faces([109.2, 45.1, -14.6], -179.1, [102.9, 44.4, -30.3]));
+        assert!(faces([109.2, 45.1, -14.6], -179.1, [109.0, 44.4, -2.0]));
+        assert!(faces([109.2, 45.1, -14.6], -179.1, [125.0, 44.4, -14.0]), "at its side it counts as seen");
+    }
+
+    #[test]
+    fn only_what_has_an_owner_belongs_to_somebody() {
+        assert!(belongs(Some("299a1c00-ff53-415e-ad8e-9bcbbae55597")));
+        assert!(!belongs(Some("NULL_00000000-0000-0000-0000-000000000000")) && !belongs(Some("")) && !belongs(None));
     }
 
     #[test]

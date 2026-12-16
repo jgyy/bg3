@@ -586,6 +586,12 @@ impl Bridge {
         Ok(v.get("due").and_then(Value::as_i64).unwrap_or(0))
     }
 
+    /// Whether keys or clicks sent are still waiting for the frames they are due on.
+    pub fn inputs_waiting(&self) -> Result<bool, BridgeError> {
+        self.count("inputs waiting");
+        Ok(self.get("/sdl")?.get("waiting").and_then(Value::as_i64).is_some_and(|waiting| waiting > 0))
+    }
+
     /// Every live view's UI tree.
     pub fn ui(&self) -> Result<Vec<ui::View>, BridgeError> {
         self.count("ui");

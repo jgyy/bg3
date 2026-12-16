@@ -68,6 +68,8 @@ pub(crate) struct Climb {
     pub(crate) name: String,
     /// how many times in a row before it the game took the order up for nothing
     pub(crate) again: u32,
+    /// whether its climber has been seen at the ladder's end
+    pub(crate) reached: bool,
 }
 
 /// How long a climb ordered is given to begin with the game running `speed` times as fast as its own clock.
@@ -89,23 +91,50 @@ pub(super) fn on_the_ladder(at: Pos, foot: Pos, far: f64, since: Duration, climb
 /// order takes a climber off its ladder half way). One that follows the host up it of itself was ordered up by nobody, and the
 /// game's word alone tells: ordered up the ladder it was on, a follower came to its head, went down it and up again at each passing,
 /// and the party waited ten seconds for it.
-pub(crate) fn climbing(player: &Player, who: &str, at: Pos) -> Result<bool, BridgeError> {
+pub(crate) fn on_one(player: &Player, who: &str, at: Pos) -> Result<bool, BridgeError> {
     let climbs = player.bridge.has_status(who, CLIMBING)?;
     let Some(climb) = player.travel.ladders.get(guid(who)).filter(|c| c.since.elapsed() < LADDER_BUSY) else { return Ok(climbs) };
     Ok(on_the_ladder(at, climb.foot, climb.far, climb.since.elapsed(), climbs, begins(player.speed)))
 }
 
+/// Whether `who`, standing at `at`, is on a ladder (see [`on_one`]); notes as well whether it has got to the end of the one it
+/// climbed last (see [`led_back`]).
+pub(crate) fn climbing(player: &mut Player, who: &str, at: Pos) -> Result<bool, BridgeError> {
+    if let Some(climb) = player.travel.ladders.get_mut(guid(who)).filter(|c| !c.reached) {
+        climb.reached = (at[1] - climb.far).abs() <= OFF_LADDER && (climb.foot[1] - climb.far).abs() > 2.0 * OFF_LADDER;
+    }
+    on_one(player, who, at)
+}
+
 /// Whether the climb last ordered of `who`, up `ladder`, came to nothing: the game took the order and dropped it (the
 /// ladder was taken by one coming the other way, or its climber was held up), and `who` stands where it stood: how many
 /// times in a row it had been ordered again before. Such an order is given again at once, [`AGAIN_MOST`] times, and is no
-/// climb counted against going up and down.
+/// climb counted against going up and down. (Not one whose climber was seen at the ladder's end: see [`led_back`].)
 pub(crate) fn came_to_nothing(player: &Player, who: &str, ladder: &str) -> Result<Option<u32>, BridgeError> {
-    let Some(climb) = player.travel.ladders.get(guid(who)).filter(|c| c.ladder == ladder && c.since.elapsed() < LADDER_BUSY) else { return Ok(None) };
+    let Some(climb) = player.travel.ladders.get(guid(who)).filter(|c| c.ladder == ladder && !c.reached && c.since.elapsed() < LADDER_BUSY) else { return Ok(None) };
     if climb.since.elapsed() < begins(player.speed) || player.bridge.has_status(who, CLIMBING)? {
         return Ok(None);
     }
     let stands = player.bridge.position(who)?.is_some_and(|at| (at[1] - climb.far).abs() > OFF_LADDER && (at[1] - climb.foot[1]).abs() <= OFF_LADDER);
     Ok(stands.then_some(climb.again))
+}
+
+/// How long after a climb its climber, back at the foot, was led back down it by the engine.
+const LED_BACK: Duration = Duration::from_secs(45);
+
+/// Whether `who` climbed `ladder`, was seen at its end, and stands at its foot again, which nobody ordered: the engine has no path
+/// from the ladder's end to what it was sent on to there, and walked it back down to look for another. The way over the ladder is
+/// none then. (The Elfsong's roof, 2026-12-16: five climbs in a minute for the mugs up there, each taken for an order the game had
+/// dropped and given again, uncounted.)
+pub(crate) fn led_back(player: &Player, who: &str, ladder: &str) -> Result<bool, BridgeError> {
+    let Some(climb) = player.travel.ladders.get(guid(who)).filter(|c| c.ladder == ladder && c.reached && c.since.elapsed() < LED_BACK) else { return Ok(false) };
+    let Some(at) = player.bridge.position(who)? else { return Ok(false) };
+    Ok(at_the_foot(at, climb.foot, climb.far))
+}
+
+/// Whether one standing at `at` is at the foot, not the end, of the ladder it climbed from `foot` to the height `far`.
+fn at_the_foot(at: Pos, foot: Pos, far: f64) -> bool {
+    (at[1] - foot[1]).abs() <= ROOM_HEIGHT && (at[1] - far).abs() > ROOM_HEIGHT && flat_distance(at, foot) < WALKED_OFF
 }
 
 /// Whether `name` is an errand by the way that would take `who` straight back over the `ladder` it has just taken for
@@ -156,8 +185,8 @@ pub(crate) fn taken(player: &mut Player, who: &str) -> Result<bool, BridgeError>
 /// Whether the host is on a ladder, or stands at the end of one it has just climbed: it does not stop there for those
 /// who follow. They take the ladder after it by themselves once it walks on (seen in the game's events, the three of
 /// them a second and a half apart), and stood at its foot while the host stood at its head and waited for them.
-pub(super) fn in_the_way(player: &Player, host: &str) -> Result<bool, BridgeError> {
-    let Some(climb) = player.travel.ladders.get(guid(host)).filter(|c| c.since.elapsed() < ROOM_FOR) else { return Ok(false) };
+pub(super) fn in_the_way(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
+    let Some(climb) = player.travel.ladders.get(guid(host)).filter(|c| c.since.elapsed() < ROOM_FOR).cloned() else { return Ok(false) };
     let Some(at) = player.bridge.position(host)? else { return Ok(false) };
     if climbing(player, host, at)? {
         return Ok(true);
@@ -186,7 +215,7 @@ pub(crate) fn cut_a_looping_climb(player: &Player, who: &str) -> Result<bool, Br
 pub(crate) fn note(player: &mut Player, who: &str, ladder: &str, foot: Pos, far: f64, name: &str) {
     let again = player.travel.ladders.get(guid(who)).filter(|c| c.ladder == ladder && c.since.elapsed() < LADDER_BUSY).map_or(0, |c| c.again);
     log_info!(LOG, "{name}: {who} takes the {ladder} (from a height of {:.1} to one of {far:.1})", foot[1]);
-    player.travel.ladders.insert(guid(who).to_string(), Climb { foot, far, since: Instant::now(), ladder: ladder.to_string(), name: name.to_string(), again });
+    player.travel.ladders.insert(guid(who).to_string(), Climb { foot, far, since: Instant::now(), ladder: ladder.to_string(), name: name.to_string(), again, reached: false });
 }
 
 /// Notes that the climb last ordered of `who` came to nothing and is ordered again.
@@ -210,6 +239,14 @@ mod tests {
         assert!(!on_the_ladder([-39.8, 18.1, -355.6], foot, top, soon, false, begins), "stepped off at the top");
         assert!(!on_the_ladder([-41.0, 14.4, -356.5], foot, top, Duration::from_secs(13), true, begins), "a climb that did not end is given up on");
         assert!(!on_the_ladder([-41.0, 16.9, -340.0], foot, top, soon, false, begins), "walked on down a slope from its top: off it");
+    }
+
+    #[test]
+    fn one_led_back_down_stands_at_the_ladder_s_foot() {
+        let (foot, top) = ([71.0, 45.9, -5.0], 52.8);
+        assert!(at_the_foot([72.25, 45.93, -5.3], foot, top), "back where it was");
+        assert!(!at_the_foot([67.9, 52.8, -5.3], foot, top), "up on the roof still");
+        assert!(!at_the_foot([84.0, 45.9, 6.0], foot, top), "gone on, down a stair elsewhere");
     }
 
     #[test]

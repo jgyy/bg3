@@ -34,6 +34,11 @@ pub const TEAM: [&str; 6] = [walkthrough::SHADOWHEART, walkthrough::LAEZEL, walk
 
 /// How many saves, one further back each time, are loaded to have back one who died.
 const BACK_TRIES: i64 = 3;
+/// How soon after a save was loaded for one of the company their death again has the save before it loaded, not the same.
+const DOOMED: Duration = Duration::from_secs(60);
+/// How often a save is loaded for the same one in all before they are let be: had back each time and lost again in the same fight,
+/// Volo was loaded back for four times in seven minutes, and nothing would have ended it.
+const LOST_TIMES: u32 = 8;
 
 /// Companions to be recruited later, never struck either: Halsin (met in a bear's shape) and Jaheira.
 const TO_JOIN: [&str; 2] = [walkthrough::HALSIN, walkthrough::JAHEIRA];
@@ -611,6 +616,8 @@ impl Player {
                 }
                 log_warning!(LOG, "{name} is lost in {BACK_TRIES} saves and more: let be");
                 self.kept.let_be.insert(name);
+            } else {
+                self.kept.back = Some((name, loads, Instant::now()));
             }
         }
         self.kept.departed = None;
@@ -622,7 +629,16 @@ impl Player {
             }
         }
         if let Some(name) = dead.iter().copied().find(|name| self.kept.alive.contains(name) && !self.kept.let_be.contains(name)) {
-            return Ok(Some(self.load_for(name, 0)));
+            let times = self.kept.times.entry(name).or_default();
+            *times += 1;
+            if *times <= LOST_TIMES {
+                // (Dead within moments of the load: the save was made with their death on its way. Volo burned as the fight for him
+                // was won, and the save made of it had him die two seconds in.)
+                let late = self.kept.back.take().filter(|(of, loads, at)| *of == name && at.elapsed() < DOOMED && *loads < BACK_TRIES).map_or(0, |(_, loads, _)| loads + 1);
+                return Ok(Some(self.load_for(name, late)));
+            }
+            log_warning!(LOG, "{name} was had back {LOST_TIMES} times and lost again each time: let be");
+            self.kept.let_be.insert(name);
         }
         if let Some(name) = company::departed(&self.kept, &team, self.parting()) {
             // (Seen gone at two looks in a row, not once: nobody leaves the company for a moment.)

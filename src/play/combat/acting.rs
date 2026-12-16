@@ -131,7 +131,7 @@ fn make_for(player: &mut Player, who: &str, t: &mut Turn, o: &Objective, movemen
 }
 
 /// The statuses that hold an ally helpless until a hand helps it out of them.
-const HELD: [&str; 2] = ["COL_NIGHTSONG_SOULCAGE", "LOW_CAZADORSPALACE_RITUAL_INCAPACITATED"];
+const HELD: [&str; 3] = ["COL_NIGHTSONG_SOULCAGE", "LOW_CAZADORSPALACE_RITUAL_INCAPACITATED", "TIED_TO_CHAIR"];
 
 /// How far off one held helpless is walked to, in metres (a few turns' walk).
 const FREE_REACH: f64 = 45.0;
@@ -139,6 +139,15 @@ const FREE_REACH: f64 = 45.0;
 const JUMP_UP: f64 = 4.5;
 /// How far short of it, across the ground, the foot of its raised spot is walked to.
 const FOOT: f64 = 2.5;
+
+/// How high above who stands at its foot one held helpless is reached from below, in metres (a cart's bed).
+const REACH_UP: f64 = 2.6;
+/// From how far across it is, in metres.
+const FROM_BELOW: f64 = 2.2;
+/// How far short of one reached from below its helper walks, in metres across.
+const FOOT_BELOW: f64 = 1.5;
+/// The mark, among what a turn has used, of a hand held up from below (once a turn: the game may refuse it).
+const HELD_UP: &str = "help from below";
 
 /// Whether no member of the party on its feet stands nearer `of` than `who` does.
 fn nearest_to(player: &mut Player, who: &str, d: f64, of: &str) -> Result<bool, BridgeError> {
@@ -150,9 +159,12 @@ fn nearest_to(player: &mut Player, who: &str, d: f64, of: &str) -> Result<bool, 
     Ok(true)
 }
 
-/// Frees one of those the walkthrough wants kept alive who is held helpless in a way a hand ends: helped by whoever
-/// stands near enough, else walked towards by the member nearest to it, turn by turn, while the others fight on.
-fn free(player: &mut Player, who: &str, t: &mut Turn, guard: &[&'static str], movement: f64) -> Result<Option<Step>, BridgeError> {
+/// Frees one of those the walkthrough or the fight's plan (see `plans::captives`) wants kept alive who is held helpless in a
+/// way a hand ends: helped by whoever stands near enough, else walked towards by the member nearest to it (or any who gets
+/// there this turn), at a dash where the walk is longer than the turn's, while the others fight on. Before the bonus action
+/// is spent on anything: the jump up to the captive takes it. (Volo sits on a cart of smokepowder at the end of a burning
+/// trail: he was blown up three times in the third round, 2026-12-16, with the fight as good as won.)
+pub(super) fn free(player: &mut Player, who: &str, t: &mut Turn, guard: &[&'static str], movement: f64) -> Result<Option<Step>, BridgeError> {
     for &kept in guard {
         let mut held = false;
         for status in HELD {
@@ -163,6 +175,9 @@ fn free(player: &mut Player, who: &str, t: &mut Turn, guard: &[&'static str], mo
         }
         let (Some(at), Some(d)) = (player.bridge.position(kept)?, player.bridge.distance(who, kept)?) else { continue };
         if d <= HELP_REACH {
+            if t.actions == 0 {
+                continue;
+            }
             log_info!(LOG, "{who} frees {kept}");
             let cost = player.combat.costs.of("Target_Help");
             cast(player, who, t, "Target_Help", &cost, kept)?;
@@ -172,9 +187,20 @@ fn free(player: &mut Player, who: &str, t: &mut Turn, guard: &[&'static str], mo
         let across = crate::bridge::osi::flat_distance(from, at);
         // (A spot `back` metres short of it, towards the walker, at the height given.)
         let short_of = |back: f64, height: f64| [at[0] + (from[0] - at[0]) * back / across.max(0.1), height, at[2] + (from[2] - at[2]) * back / across.max(0.1)];
-        if across <= JUMP_UP && at[1] - from[1] > 1.0 {
+        let up = at[1] - from[1];
+        // (On a cart's bed, not two metres up: a hand reaches there from the ground beside it. The jump up beside Volo was one to
+        // thin air over the cart's edge, which the game made nothing of, two turns in a row.)
+        let below = up > 1.0 && up <= REACH_UP;
+        if below && across <= FROM_BELOW && t.actions > 0 && !t.used.iter().any(|u| u == HELD_UP) {
+            t.used.push(HELD_UP.to_string());
+            log_info!(LOG, "{who} reaches up to {kept}, to free it ({across:.1} m across, {up:.1} m up)");
+            let cost = player.combat.costs.of("Target_Help");
+            cast(player, who, t, "Target_Help", &cost, kept)?;
+            return Ok(Some(Step::Acted(format!("freed {kept}"))));
+        }
+        if across <= JUMP_UP && up > 1.0 && (!below || t.used.iter().any(|u| u == HELD_UP)) {
             // (Up on a raised spot no walk leads to, as the Nightsong lies: jumped up to, beside it.)
-            if t.bonus > 0 {
+            if t.bonus > 0 && t.actions > 0 {
                 let landing = short_of(BESIDE, at[1]);
                 log_info!(LOG, "{who} jumps up beside {kept}, to free it");
                 t.bonus -= 1;
@@ -182,9 +208,22 @@ fn free(player: &mut Player, who: &str, t: &mut Turn, guard: &[&'static str], mo
                 t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
                 return Ok(Some(Step::Acted(format!("jumped up to {kept}"))));
             }
-        } else if d <= FREE_REACH && nearest_to(player, who, d, kept)? {
-            let foot = short_of(FOOT, from[1]);
-            if walk_nearer(player, who, t, kept, foot, crate::bridge::osi::flat_distance(from, foot), 0.5, movement)? {
+        } else if d <= FREE_REACH && (d <= movement + HELP_REACH || nearest_to(player, who, d, kept)?) {
+            if !t.dashed && d > movement + HELP_REACH {
+                if let Some(cost) = can_cast(player, who, t, "Shout_Dash", 0.0)? {
+                    // (The metres are walked here: no run at an enemy with them.)
+                    (t.dashed, t.ran_on) = (true, true);
+                    log_info!(LOG, "{who} dashes, to free {kept} ({d:.0} m away)");
+                    cast(player, who, t, "Shout_Dash", &cost, who)?;
+                    return Ok(Some(Step::Acted("dashed".into())));
+                }
+            }
+            let foot = short_of(if below { FOOT_BELOW } else { FOOT }, from[1]);
+            // (No blow an enemy strikes at the one who goes is worth the captive's life.)
+            t.freeing = true;
+            let walked = walk_nearer(player, who, t, kept, foot, crate::bridge::osi::flat_distance(from, foot), 0.5, movement);
+            t.freeing = false;
+            if walked? {
                 return Ok(Some(Step::Acted(format!("walked towards {kept}, to free it"))));
             }
         }
@@ -222,9 +261,6 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
         if let Some(step) = story_cast(player, who, t, objective, movement)? {
             return Ok(Some(step));
         }
-        if let Some(step) = free(player, who, t, objective.map_or(&[], |o| o.guard), movement)? {
-            return Ok(Some(step));
-        }
         if let Some((ally, d)) = tactics::downed_ally(player, who)? {
             if d <= HELP_REACH {
                 player.combat.helped.insert(guid(&ally).to_string(), Instant::now());
@@ -249,7 +285,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             return Ok(Some(Step::Acted(format!("walked up to {near} to turn the undead"))));
         }
         // A cleric its spirit guardians surround keeps among the enemies: they strike who is within their reach.
-        if player.bridge.has_status(who, tactics::GUARDED)? {
+        if tactics::guarded(player, who)? {
             // (Within their reach, not right beside the enemy: the spots there are for those who strike with a weapon.)
             if let Some(enemy) = foes.iter().filter(|e| !e.asleep).min_by(|a, b| a.distance.total_cmp(&b.distance)).filter(|e| e.distance > tactics::GUARDIANS_REACH - BESIDE / 2.0) {
                 if walk_nearer(player, who, t, &enemy.name, enemy.at, enemy.distance, tactics::GUARDIANS_REACH - BESIDE, movement)? {

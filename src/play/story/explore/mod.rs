@@ -99,8 +99,6 @@ const NEAREST_CAP: f64 = 350.0;
 const NO_ROUTE_SHORT: f64 = 200.0;
 /// What a walk is counted as at least when a group's worth is weighed against it, in metres.
 const NO_TRIP: f64 = 60.0;
-/// How much shorter the walk from a waypoint must be for the journey to be made by the map.
-const BY_MAP_SAVES: f64 = 60.0;
 /// How many times nearer than the next of a guide's places unseen ground must be to be walked to first.
 const SWEEP: f64 = 2.0;
 /// How much shorter, at least, the walk to a guide's place elsewhere must be for the area toured to be left for it.
@@ -659,7 +657,8 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             let places: Vec<bool> = left.iter().map(|&i| guide::guided(open[i].key)).collect();
             let (on_foot, mapped) = (walked.iter().flatten().count(), by_map.iter().flatten().count());
             log_info!(LOG, "{name}: of {} places left, {on_foot} have a walk from here and {mapped} one from a waypoint", spots.len());
-            let Some((best, place)) = group(&spots, &places, &walked, &by_map) else {
+            let worth = |now: f64, then: f64| super::waypoint::worth_it(player, now, then);
+            let Some((best, place)) = group(&spots, &places, &walked, &by_map, &worth) else {
                 if player.story.explore.reported.as_ref() != Some(&(level.clone(), open.len())) {
                     log_info!(LOG, "{name}: the {} places left are scattered or shut: left for later: {}", open.len(), clusters(&open));
                     player.story.explore.reported = Some((level.clone(), open.len()));
@@ -685,7 +684,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         // (A long way to the route's next place is begun at the waypoint much nearer it.)
         if walk > TRIP {
             if let Some((place, _, then)) = super::waypoint::shortest_from(player, who, &[tile.spot])? {
-                if then + BY_MAP_SAVES < walk && !player.story.explore.brought_of_late(&place) && bring(player, who, &place) {
+                if super::waypoint::worth_it(player, walk, then) && !player.story.explore.brought_of_late(&place) && bring(player, who, &place) {
                     log_info!(LOG, "{name}: by the map to {place}, {then:.0} m from the next place of the route ({walk:.0} m from here)");
                     return Ok(Some(Step::Acted(format!("{name}: fast travel on to {place}"))));
                 }
@@ -743,7 +742,7 @@ fn nearest(open: &[Tile], walks: &[Option<f64>]) -> Option<(Tile, f64)> {
 /// it, walked from here (`walked`) or from a waypoint (`by_map`: its name and the walk). With it the waypoint to go by,
 /// where that saves much. Only what a walk leads to counts, a guide's place (`places` says which are) for more than bare
 /// ground. None when no group of any size is left within reach.
-fn group(spots: &[Pos], places: &[bool], walked: &[Option<f64>], by_map: &[Option<(String, f64)>]) -> Option<(usize, Option<String>)> {
+fn group(spots: &[Pos], places: &[bool], walked: &[Option<f64>], by_map: &[Option<(String, f64)>], worth_it: &dyn Fn(f64, f64) -> bool) -> Option<(usize, Option<String>)> {
     let reached = |i: usize| walked[i].is_some() || by_map[i].is_some();
     let size = |i: usize| {
         let near = (0..spots.len()).filter(|&j| reached(j) && flat_distance(spots[j], spots[i]) <= GROUP);
@@ -756,7 +755,7 @@ fn group(spots: &[Pos], places: &[bool], walked: &[Option<f64>], by_map: &[Optio
     };
     let worth = |i: usize| trip(i).filter(|walk| *walk <= FAR_TRIP).map(|walk| (i, size(i) as f64 / walk.max(NO_TRIP), size(i)));
     let (best, _, _) = (0..spots.len()).filter_map(worth).filter(|(_, _, size)| *size >= WORTH_A_JOURNEY).max_by(|a, b| a.1.total_cmp(&b.1))?;
-    let place = by_map[best].as_ref().filter(|(_, walk)| walked[best].is_none_or(|here| walk + BY_MAP_SAVES < here)).map(|(place, _)| place.clone());
+    let place = by_map[best].as_ref().filter(|(_, walk)| walked[best].is_none_or(|here| worth_it(here, *walk))).map(|(place, _)| place.clone());
     Some((best, place))
 }
 
@@ -877,14 +876,15 @@ mod tests {
         let walked: Vec<Option<f64>> = spots.iter().map(|s| Some(s[0])).collect();
         let none: Vec<Option<(String, f64)>> = vec![None; spots.len()];
         let places = vec![true; spots.len()];
-        assert_eq!(group(&spots, &places, &walked, &none).map(|(i, place)| (i < 8, place)), Some((true, None)), "the group, not the lone spot nearer");
+        let worth = |now: f64, then: f64| then + 150.0 < now;
+        assert_eq!(group(&spots, &places, &walked, &none, &worth).map(|(i, place)| (i < 8, place)), Some((true, None)), "the group, not the lone spot nearer");
         let by_map: Vec<Option<(String, f64)>> = spots.iter().map(|_| Some(("Cliffs".to_string(), 90.0))).collect();
-        assert_eq!(group(&spots, &places, &walked, &by_map).and_then(|(_, place)| place), Some("Cliffs".to_string()), "by the map where that saves much");
-        assert_eq!(group(&spots[8..], &places[8..], &walked[8..], &none[8..]), None, "a lone spot is not journeyed for");
+        assert_eq!(group(&spots, &places, &walked, &by_map, &worth).and_then(|(_, place)| place), Some("Cliffs".to_string()), "by the map where that saves much");
+        assert_eq!(group(&spots[8..], &places[8..], &walked[8..], &none[8..], &worth), None, "a lone spot is not journeyed for");
         let bare = vec![false; spots.len()];
-        assert_eq!(group(&spots[..8], &bare[..8], &walked[..8], &none[..8]), None, "nor a few patches of bare ground");
+        assert_eq!(group(&spots[..8], &bare[..8], &walked[..8], &none[..8], &worth), None, "nor a few patches of bare ground");
         let cut_off: Vec<Option<f64>> = walked.iter().enumerate().map(|(i, w)| w.filter(|_| i == 0)).collect();
-        assert_eq!(group(&spots[..8], &places[..8], &cut_off[..8], &none[..8]), None, "what no walk leads to is not counted");
+        assert_eq!(group(&spots[..8], &places[..8], &cut_off[..8], &none[..8], &worth), None, "what no walk leads to is not counted");
     }
 
     #[test]

@@ -181,7 +181,7 @@ fn by_the_map(player: &mut Player, who: &str, name: &str, wanted: &[&Area], spot
     let places: Vec<Pos> = spots.iter().map(|(_, spot)| *spot).collect();
     let by_map = waypoint::nearest_to_each(player, who, &places)?;
     let mut journeys: Vec<(f64, usize, String)> = spots.iter().zip(by_map).filter_map(|((i, _), found)| found.map(|(place, then)| (then, *i, place))).collect();
-    journeys.retain(|(then, ..)| walk.is_none_or(|now| waypoint::worth_it(now, *then)));
+    journeys.retain(|(then, ..)| walk.is_none_or(|now| waypoint::worth_it(player, now, *then)));
     journeys.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (then, i, place) in journeys {
         let area = wanted[i].name.clone();
@@ -196,6 +196,26 @@ fn by_the_map(player: &mut Player, who: &str, name: &str, wanted: &[&Area], spot
         }
     }
     Ok(None)
+}
+
+/// What [`chart::doors_into`] says of a door the party gets through: open, or with a lock it picks.
+const PASSED: [&str; 2] = ["open", "locked, to be picked"];
+
+/// For the areas of `wanted` to none of whose ground a walk leads (`nearest` has the walks found): where the doors into them that a
+/// walk from `from` does lead to come out, as spots of the area's ground, each with its walk and its area's place in `wanted`. (What
+/// lies beyond is cut off there by what the party has to see to on the spot. Six cellars of the Lower City have gas pits, trip wires
+/// or plates across the room at the foot of their ladder: the ways keep off every trap known of, so no spot of theirs was ever come
+/// to, and not one was gone down into to make the traps safe, 2026-12-16.)
+fn ways_in(player: &mut Player, who: &str, from: Pos, wanted: &[&Area], nearest: &[(f64, usize, Pos)]) -> Result<Vec<(f64, usize, Pos)>, BridgeError> {
+    let mut ends: Vec<(usize, Pos)> = Vec::new();
+    for (i, area) in wanted.iter().enumerate().filter(|(i, _)| !nearest.iter().any(|(_, reached, _)| reached == i)) {
+        let doors = chart::doors_into(player, &|at| area.holds(at))?;
+        ends.extend(doors.into_iter().filter(|(_, state)| PASSED.contains(state)).map(|(door, _)| (i, door.high)));
+    }
+    ends.retain(|(_, end)| !player.story.explore.visits.tried.iter().any(|t| flat_distance(*t, *end) < SAME_SPOT && (t[1] - end[1]).abs() < TILE.1));
+    let places: Vec<Pos> = ends.iter().map(|(_, end)| *end).collect();
+    let walks = if places.is_empty() { None } else { chart::walks_to(player, who, from, &places)? };
+    Ok(ends.into_iter().zip(walks.unwrap_or_default()).filter_map(|((i, end), walk)| walk.map(|walk| (walk, i, end))).collect())
 }
 
 /// Sends `who` (the host) into the nearest area of its land it has not set foot in, where the party is of the area's level:
@@ -255,6 +275,7 @@ pub(crate) fn order(player: &mut Player, who: &str, name: &str) -> Result<Option
     let places: Vec<Pos> = spots.iter().map(|(_, spot)| *spot).collect();
     let Some(walks) = chart::walks_to(player, who, from, &places)? else { return Ok(Some(Step::Waited(format!("{name}: standing off the map")))) };
     let mut nearest: Vec<(f64, usize, Pos)> = spots.iter().zip(&walks).filter_map(|((i, spot), walk)| walk.map(|walk| (walk, *i, *spot))).collect();
+    nearest.extend(ways_in(player, who, from, &wanted, &nearest)?);
     nearest.sort_by(|a, b| a.0.total_cmp(&b.0));
     // (A long walk is begun from a waypoint that saves much of it: the cove a hundred and seventy metres from the beach's was set
     // out for on foot from the crypt by the sea, over four kilometres of ways.)
@@ -265,7 +286,15 @@ pub(crate) fn order(player: &mut Player, who: &str, name: &str) -> Result<Option
     }
     for (walk, i, spot) in nearest.into_iter().take(SPOTS) {
         let area = wanted[i].name.clone();
-        if chart::short_of(player, who, from, spot)?.is_some_and(|short| short > SHORT) {
+        if let Some(short) = chart::short_of(player, who, from, spot)?.filter(|short| *short > SHORT) {
+            log_info!(
+                LOG,
+                "{name}: the way to the ground of {} at [{:.0}, {:.0}, {:.0}] ends {short:.0} m short, a walk of {walk:.0} m though it was: another spot",
+                called(wanted[i]),
+                spot[0],
+                spot[1],
+                spot[2]
+            );
             player.story.explore.visits.tried.push(spot);
             continue;
         }
@@ -277,24 +306,41 @@ pub(crate) fn order(player: &mut Player, who: &str, name: &str) -> Result<Option
     if let Some(step) = by_the_map(player, who, name, &wanted, &spots, None)? {
         return Ok(Some(step));
     }
+    // (From a ledge nothing leads off, no way leads anywhere: off it first. A jump that fell short left the host on a roof of the
+    // Lower City, and ten cellars were let be for forty minutes for it, 2026-12-16.)
+    if let Some(step) = waypoint::escape(player, who, name)? {
+        return Ok(Some(step));
+    }
     // A locked hatch whose key lies about: the key first.
     if let Some(step) = keys::fetch(player, who, name, from, &wanted)? {
         return Ok(Some(step));
     }
     // Nothing leads into what is left: let be for a while, and told (each is a way to be found: a key, a lever, a boat).
-    for (area, of_it) in wanted.iter().zip(&tiles_of) {
+    let walks = chart::walks_from(player, who, from)?;
+    let walk = |at: Pos| walks.as_ref().and_then(|w| w.to(&[at]).into_iter().flatten().next()).map_or("no walk".to_string(), |walk| format!("{walk:.0} m walk"));
+    let mut doors: Vec<String> = Vec::new();
+    for area in &wanted {
+        let spot = |at: Pos| format!("[{:.0}, {:.0}, {:.0}], {}", at[0], at[1], at[2], walk(at));
+        let into = chart::doors_into(player, &|at| area.holds(at))?;
+        let grounds: Vec<String> = spots.iter().filter(|(i, _)| wanted[*i].name == area.name).map(|(_, at)| spot(*at)).collect();
+        let about: String = into.iter().take(1).map(|(door, _)| chart::kept_about(player, door.high)).collect();
+        let into: Vec<String> = into.iter().map(|(door, state)| format!("{} ({state}; {}) to {}", door.item, spot(door.low), spot(door.high))).collect();
+        doors.push(format!("{}; its ground: {}; about the way in: {about}", into.join("; "), grounds.join("; ")));
+    }
+    for ((area, of_it), doors) in wanted.iter().zip(&tiles_of).zip(&doors) {
         if player.story.explore.visits.told_shut.get(&area.name).is_some_and(|t| t.elapsed() < ASIDE) {
             continue;
         }
         player.story.explore.visits.told_shut.insert(area.name.clone(), Instant::now());
         log_warning!(
             LOG,
-            "{name}: no way into {} (an area of level {}): {of_it} tiles of its ground on the map, none a walk or a waypoint leads to from [{:.0}, {:.0}, {:.0}]",
+            "{name}: no way into {} (an area of level {}): {of_it} tiles of its ground on the map, none a walk or a waypoint leads to from [{:.0}, {:.0}, {:.0}]; its doors: {}",
             called(area),
             area.level,
             from[0],
             from[1],
-            from[2]
+            from[2],
+            if doors.is_empty() { "none known" } else { doors }
         );
     }
     let seen = |area: &Area| chart::locked_into(player, &|at| area.holds(at)).iter().any(|(.., seen)| *seen);

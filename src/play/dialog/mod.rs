@@ -116,6 +116,14 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     }
     if let Some(b) = w.walk().into_iter().find(|n| n.is_button() && n.texts().contains(&"Continue")) {
         let id = b.id;
+        // (Not while a click on the die is still to come: the dice gone from under it, it lands on the ground, and the host walks there. It
+        // was sent onto the mine it was disarming, and off the hatch whose lock it was picking, in one roll of five, 2026-12-16.)
+        if player.bridge.inputs_waiting()? {
+            return Ok(Some(Step::Waited("the last click on the dice is to land first".into())));
+        }
+        if let Some(again) = again(player, w)? {
+            return Ok(Some(again));
+        }
         log_info!(LOG, "the roll is done: continuing");
         player.story.rolls = 0;
         player.story.rolling = None;
@@ -165,6 +173,47 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     // 2026-12-14: "roll dice, disarm trap pick locks dont pause in between".)
     player.bridge.input(&json!([{ "move": [x - 8, y - 8] }, { "wait": HOVER }, { "move": [x, y] }, { "wait": HOVER }, { "click": [x, y] }, { "wait": SHOW_SKIP }, { "click": [x, y] }]))?;
     Ok(Some(Step::Acted("rolled the dice".into())))
+}
+
+/// The button that rolls failed dice again for a point of inspiration, and the pane that holds it (there after a failure alone, while
+/// the party has a point left), where the points are told too.
+const AGAIN: (&str, &str) = ("RollAgainButton", "RerollPaneContent");
+/// The most points of inspiration the party holds: one earned beyond them is lost.
+const FULL: u32 = 4;
+
+/// The number in brackets the last of these `texts` that has one ends with ("Inspiration Points (3)", or "(3)" by itself).
+fn points(texts: &[&str]) -> Option<u32> {
+    texts.iter().rev().find_map(|t| t.trim_end().strip_suffix(')')?.rsplit('(').next()?.trim().parse().ok())
+}
+
+/// Whether a point of inspiration is worth rolling a check again with so many `held`: any check of a conversation (`talk`), which is
+/// had but once; a lock's or a trap's only out of a full purse, where the next point earned would be lost.
+fn worth_a_point(talk: bool, held: u32) -> bool {
+    held >= FULL || held > 0 && talk
+}
+
+/// Rolls failed dice again for a point of inspiration where it is worth one (bg3.wiki/wiki/Inspiration: as often as there are points,
+/// with the same bonuses): the step, or None where the game offers none, or the check is worth none.
+fn again(player: &mut Player, w: &Node) -> Result<Option<Step>, BridgeError> {
+    let Some(button) = w.walk().into_iter().find(|n| n.name == AGAIN.0 && n.enabled != Some(false)) else { return Ok(None) };
+    // (Told nowhere, one is there at least: the game offers the button to nobody who has none.)
+    let held = w.named(AGAIN.1).and_then(|pane| points(&pane.texts())).unwrap_or(1);
+    let check = player.story.rolling.clone().unwrap_or_default();
+    // (Told by who asked for the roll, not by what the window says: for a moment it shows the bonus and no name of the skill, and the
+    // first two points ever spent went on a lock and on a safe, 2026-12-16.)
+    let talk = player.state.in_dialog() && !crate::play::story::loot::rolls_under_way(player) && !check.is_empty();
+    if !worth_a_point(talk, held) {
+        log_debug!(LOG, "{check}: failed; the {held} points of inspiration are kept for a conversation");
+        return Ok(None);
+    }
+    if player.story.last_skip.is_some_and(|t| t.elapsed() < Duration::from_millis(1800)) {
+        return Ok(Some(Step::Waited("the dice are rolling again".into())));
+    }
+    log_info!(LOG, "{check}: failed: rolled again for a point of inspiration ({held} held)");
+    player.story.last_skip = Some(Instant::now());
+    player.story.rolls = 0;
+    player.bridge.ui_act(&json!({ "click": { "id": button.id } }))?;
+    Ok(Some(Step::Acted("rolled again for inspiration".into())))
 }
 
 /// A bonus offered on a roll that costs the party nothing: the cleric's guidance.
@@ -421,6 +470,15 @@ fn talk_gone_wrong(player: &mut Player, offered: &[Answer], prefer: &[&str]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inspiration_is_spent_on_talk_and_on_locks_only_out_of_a_full_purse() {
+        assert_eq!(points(&["Reroll", "Inspiration", "(3)"]), Some(3));
+        assert_eq!(points(&["Use Inspiration", "Points: (2)"]), Some(2));
+        assert_eq!(points(&["Reroll"]), None);
+        assert!(worth_a_point(true, 1) && !worth_a_point(true, 0));
+        assert!(!worth_a_point(false, 3) && worth_a_point(false, 4), "a lock is tried again anyhow");
+    }
 
     #[test]
     fn the_same_words_in_another_talk_are_not_one_frozen_line() {

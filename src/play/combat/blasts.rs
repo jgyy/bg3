@@ -1,0 +1,231 @@
+//! The spells that hurt more than one enemy at a throw: which of them does the most against those who stand there, and whom it is
+//! aimed at.
+//!
+//! Each has its shape in the game's data (a ball about the one aimed at, a line or a cone from the caster, a bolt that leaps on from
+//! one to others), what it does, and the slot it takes; from a higher slot it does more. What one is worth is what it takes off all
+//! it catches (never more than they have left, three quarters of it on the whole: half the enemies save for half), less a little for
+//! its slot. The fireball was the only one the party ever threw, and the wizard threw it at nobody who stood within five metres of a
+//! friend, although an evoker's spells leave his friends whole (`SculptSpells`): against the eighteen guards of the Counting House
+//! he did 353 of the party's 792, most of it in two turns, with a chain lightning and a cone of cold never cast (2026-12-16;
+//! bg3.wiki/wiki/Chain_Lightning, /Cone_of_Cold, /Sculpt_Spells).
+
+use serde_json::{json, Value};
+
+use super::budget::Cost;
+use super::tactics::{self, Foe, MELEE_HEIGHT, SPELL_RANGE};
+use super::{can_cast, Turn};
+use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::BridgeError;
+use crate::play::Player;
+
+/// What a spell's hurt covers, in metres.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Shape {
+    /// everybody within so far of the one aimed at
+    Ball(f64),
+    /// everybody on a line from the caster towards the one aimed at: how long, how wide
+    Line(f64, f64),
+    /// everybody in a cone from the caster towards the one aimed at: how long, how many degrees across
+    Cone(f64, f64),
+    /// the one aimed at, then so many other enemies within so far of it (it leaps to enemies alone)
+    Chain(usize, f64),
+}
+
+/// A spell that hurts more than one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Blast {
+    /// the spell
+    spell: &'static str,
+    /// what it covers
+    shape: Shape,
+    /// the level of the slot it takes at least
+    level: i64,
+    /// what it does to each on the average, where the saving throw fails
+    hurt: f64,
+    /// how much more for each level its slot is higher
+    more: f64,
+    /// whether an evoker's friends are left whole by it
+    sculpted: bool,
+    /// whether its hurt is lightning (it does twice as much to what is made of steel)
+    lightning: bool,
+}
+
+/// The spells, with the game's data for each (`Spell_Projectile.txt`, `Spell_Target.txt`, `Spell_Zone.txt`).
+const BLASTS: [Blast; 7] = [
+    Blast { spell: "Projectile_ChainLightning", shape: Shape::Chain(3, 18.0), level: 6, hurt: 45.0, more: 0.0, sculpted: true, lightning: true },
+    Blast { spell: "Zone_ConeOfCold", shape: Shape::Cone(9.0, 60.0), level: 5, hurt: 36.0, more: 4.5, sculpted: true, lightning: false },
+    Blast { spell: "Target_FlameStrike", shape: Shape::Ball(3.0), level: 5, hurt: 35.0, more: 3.5, sculpted: true, lightning: false },
+    Blast { spell: "Target_IceStorm", shape: Shape::Ball(6.0), level: 4, hurt: 23.0, more: 4.5, sculpted: false, lightning: false },
+    Blast { spell: "Projectile_Fireball", shape: Shape::Ball(4.0), level: 3, hurt: 28.0, more: 3.5, sculpted: true, lightning: false },
+    Blast { spell: "Zone_LightningBolt", shape: Shape::Line(30.0, 2.0), level: 3, hurt: 28.0, more: 3.5, sculpted: true, lightning: true },
+    Blast { spell: "Target_Shatter", shape: Shape::Ball(3.0), level: 2, hurt: 13.5, more: 4.5, sculpted: true, lightning: false },
+];
+/// The spells' names, for what a turn asks the game about (see [`tactics::known`]).
+pub(super) const NAMES: [&str; 7] = ["Projectile_ChainLightning", "Zone_ConeOfCold", "Target_FlameStrike", "Target_IceStorm", "Projectile_Fireball", "Zone_LightningBolt", "Target_Shatter"];
+/// The passive of a wizard whose blasts leave his friends whole.
+const SCULPTED: &str = "SculptSpells";
+/// What share of a blast's hurt is done on the whole: half of those it catches save, for half.
+const DONE: f64 = 0.75;
+/// What a slot is worth for each of its levels, in hit points: the dearer of two blasts that do much the same is kept.
+const PRICE: f64 = 4.0;
+/// The level from which a slot is kept for a fight or a catch worth it.
+const DEAR: i64 = 5;
+/// How many enemies make a fight that a dear slot is spent on whatever it catches.
+const DEAR_FIGHT: usize = 5;
+/// How many caught at once are worth a dear slot in any fight.
+const DEAR_CATCH: usize = 3;
+/// How many hit points one enemy alone has at least to be worth a blast, and a dear one.
+const ALONE: (i64, i64) = (40, 100);
+/// How wide of a line's or a cone's edge one counts as caught still, in metres (a body is no point).
+const BODY: f64 = 0.3;
+/// Names of those made of steel: lightning does them twice the harm (the Steel Watch: bg3.wiki/wiki/Steel_Watcher_(creature)).
+const STEEL: [&str; 3] = ["SteelWatch", "DockWatchers", "SteelDefender"];
+
+impl Shape {
+    /// Whether `at` lies in what is covered when somebody at `from` aims at `aim` (a chain covers nobody but those it leaps to).
+    fn covers(self, from: Pos, aim: Pos, at: Pos, slack: f64) -> bool {
+        match self {
+            Shape::Ball(radius) => flat_distance(aim, at) <= radius + slack && (aim[1] - at[1]).abs() <= MELEE_HEIGHT,
+            Shape::Chain(..) => false,
+            Shape::Line(length, width) => ahead(from, aim, at).is_some_and(|(on, off)| on <= length + slack && off <= width / 2.0 + BODY + slack),
+            Shape::Cone(length, degrees) => ahead(from, aim, at).is_some_and(|(on, off)| on.hypot(off) <= length + slack && off <= on * (degrees / 2.0).to_radians().tan() + BODY + slack),
+        }
+    }
+}
+
+/// How far along the way from `from` towards `aim` `at` lies, and how far off it; None behind the one who casts, or on another floor.
+fn ahead(from: Pos, aim: Pos, at: Pos) -> Option<(f64, f64)> {
+    let (east, north) = (aim[0] - from[0], aim[2] - from[2]);
+    let long = east.hypot(north);
+    let (e, n) = (at[0] - from[0], at[2] - from[2]);
+    if long < 0.1 || (at[1] - from[1]).abs() > MELEE_HEIGHT {
+        return None;
+    }
+    let on = (e * east + n * north) / long;
+    (on > 0.0).then(|| (on, (e * north - n * east).abs() / long))
+}
+
+impl Blast {
+    /// Those of `foes` it catches thrown at `aim` from `from`.
+    fn catches<'a>(&self, from: Pos, aim: &'a Foe, foes: &'a [Foe]) -> Vec<&'a Foe> {
+        if let Shape::Chain(others, leap) = self.shape {
+            let mut near: Vec<&Foe> = foes.iter().filter(|f| f.name != aim.name && flat_distance(f.at, aim.at) <= leap).collect();
+            // (Whom it leaps to is the game's to choose: those who stand nearest are taken to be.)
+            near.sort_by(|a, b| flat_distance(a.at, aim.at).total_cmp(&flat_distance(b.at, aim.at)));
+            return std::iter::once(aim).chain(near.into_iter().take(others)).collect();
+        }
+        foes.iter().filter(|f| self.shape.covers(from, aim.at, f.at, 0.0)).collect()
+    }
+
+    /// What it takes off `caught` cast from a slot of level `slot`.
+    fn takes(&self, caught: &[&Foe], slot: i64) -> f64 {
+        let each = DONE * (self.hurt + self.more * (slot - self.level).max(0) as f64);
+        caught.iter().map(|f| (each * if self.lightning && STEEL.iter().any(|s| f.name.contains(s)) { 2.0 } else { 1.0 }).min(f.hp as f64)).sum()
+    }
+
+    /// How far off it is aimed from at most.
+    fn range(&self) -> f64 {
+        match self.shape {
+            Shape::Cone(length, _) => length,
+            _ => SPELL_RANGE,
+        }
+    }
+}
+
+/// Whom `blast` is worth throwing at from `from`, out of a slot of level `slot`, with what that comes to: each enemy in sight and in
+/// range where it catches two or more, or one with life enough; `clear` tells whether it harms nobody else there.
+fn aims<'a>(blast: &Blast, from: Pos, foes: &'a [Foe], slot: i64) -> Vec<(f64, &'a Foe)> {
+    let worth_a_dear_slot = |caught: &[&Foe]| slot < DEAR || foes.len() >= DEAR_FIGHT || caught.len() >= DEAR_CATCH || caught.iter().any(|f| f.hp >= ALONE.1);
+    foes.iter()
+        .filter(|f| f.seen && !f.asleep && f.distance <= blast.range())
+        .filter_map(|aim| {
+            let caught = blast.catches(from, aim, foes);
+            let enough = caught.len() >= 2 || caught.iter().any(|f| f.hp >= ALONE.0);
+            (enough && worth_a_dear_slot(&caught)).then(|| (blast.takes(&caught, slot) - PRICE * slot as f64, aim))
+        })
+        .collect()
+}
+
+/// The blast `who` does the most with now, if one is worth its slot: the spell, whom it is aimed at, and what it costs. None is
+/// thrown where it would catch one of the party's own or somebody who stands by, but for what an evoker's art leaves whole.
+pub(super) fn best(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<(&'static str, String, Cost)>, BridgeError> {
+    let Some(from) = player.bridge.position(who)? else { return Ok(None) };
+    let mut found: Vec<(f64, &Foe, &Blast, Cost)> = Vec::new();
+    for blast in &BLASTS {
+        let Some(cost) = can_cast(player, who, t, blast.spell, 0.0)? else { continue };
+        let slot = cost.slot.unwrap_or(blast.level);
+        found.extend(aims(blast, from, foes, slot).into_iter().map(|(worth, aim)| (worth, aim, blast, cost.clone())));
+    }
+    if found.is_empty() {
+        return Ok(None);
+    }
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let art = player.bridge.query("HasPassive", &[json!(who), json!(SCULPTED), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1);
+    let others = tactics::bystanders(player, who, foes, false)?;
+    let everybody = tactics::bystanders(player, who, foes, true)?;
+    let clear = |aim: &Foe, blast: &Blast| {
+        let kept = if art && blast.sculpted { &others } else { &everybody };
+        !kept.iter().any(|at| blast.shape.covers(from, aim.at, *at, tactics::CLEAR_OF_BLAST))
+    };
+    Ok(found.into_iter().find(|(_, aim, blast, _)| clear(aim, blast)).map(|(_, aim, blast, cost)| (blast.spell, aim.name.clone(), cost)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An enemy with these hit points standing at `at`, seen from the origin.
+    fn foe(name: &str, hp: i64, at: Pos) -> Foe {
+        Foe { name: name.into(), distance: flat_distance([0.0; 3], at), hp, seen: true, at, asleep: false }
+    }
+
+    /// The blast of this name.
+    fn blast(spell: &str) -> Blast {
+        BLASTS.into_iter().find(|b| b.spell == spell).unwrap()
+    }
+
+    #[test]
+    fn each_shape_covers_what_the_game_s_does() {
+        let (from, aim) = ([0.0; 3], [8.0, 0.0, 0.0]);
+        let ball = Shape::Ball(4.0);
+        assert!(ball.covers(from, aim, [11.0, 0.0, 2.0], 0.0) && !ball.covers(from, aim, [13.0, 0.0, 0.0], 0.0));
+        assert!(!ball.covers(from, aim, [8.0, 6.0, 0.0], 0.0), "on the floor above");
+        let line = Shape::Line(30.0, 2.0);
+        assert!(line.covers(from, aim, [25.0, 0.0, 1.0], 0.0), "beyond the one aimed at");
+        assert!(!line.covers(from, aim, [25.0, 0.0, 3.0], 0.0) && !line.covers(from, aim, [-2.0, 0.0, 0.0], 0.0), "beside it, and behind");
+        let cone = Shape::Cone(9.0, 60.0);
+        assert!(cone.covers(from, aim, [7.0, 0.0, 3.5], 0.0) && !cone.covers(from, aim, [3.0, 0.0, 4.0], 0.0) && !cone.covers(from, aim, [10.0, 0.0, 0.0], 0.0));
+    }
+
+    #[test]
+    fn lightning_leaps_to_three_more_and_hurts_steel_twice() {
+        let foes = vec![
+            foe("S_LOW_CountingHouse_DockWatchers_000", 206, [8.0, 0.0, 0.0]),
+            foe("S_LOW_CountingHouse_Guard_04", 85, [10.0, 0.0, 0.0]),
+            foe("S_LOW_CountingHouse_Guard_05", 85, [12.0, 0.0, 0.0]),
+            foe("S_LOW_CountingHouse_Guard_06", 10, [13.0, 0.0, 0.0]),
+            foe("S_LOW_CountingHouse_Guard_07", 85, [30.0, 0.0, 0.0]),
+        ];
+        let chain = blast("Projectile_ChainLightning");
+        let caught = chain.catches([0.0; 3], &foes[0], &foes);
+        assert_eq!(caught.len(), 4, "it and the three nearest to it");
+        assert_eq!(chain.takes(&caught, 6), 67.5 + 33.75 + 33.75 + 10.0, "no more than is left of one");
+    }
+
+    #[test]
+    fn a_dear_slot_is_kept_for_what_is_worth_it() {
+        let two = vec![foe("S_Guard_1", 60, [5.0, 0.0, 0.0]), foe("S_Guard_2", 60, [6.0, 0.0, 0.0])];
+        assert!(aims(&blast("Zone_ConeOfCold"), [0.0; 3], &two, 5).is_empty(), "two in a small fight");
+        assert_eq!(aims(&blast("Projectile_Fireball"), [0.0; 3], &two, 3).len(), 2);
+        let five: Vec<Foe> = (0..5).map(|k| foe(&format!("S_Guard_{k}"), 60, [5.0 + f64::from(k) / 2.0, 0.0, 0.0])).collect();
+        let cone = aims(&blast("Zone_ConeOfCold"), [0.0; 3], &five, 5);
+        assert!(cone.iter().any(|(worth, _)| *worth > aims(&blast("Projectile_Fireball"), [0.0; 3], &five, 3)[0].0), "five in the cone: the dearer does more");
+        let lone = vec![foe("S_Rat", 12, [5.0, 0.0, 0.0])];
+        assert!(aims(&blast("Projectile_Fireball"), [0.0; 3], &lone, 3).is_empty(), "a rat is worth none");
+    }
+
+    #[test]
+    fn every_blast_is_asked_about() {
+        assert!(BLASTS.iter().zip(NAMES).all(|(b, name)| b.spell == name));
+    }
+}

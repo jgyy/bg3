@@ -1,7 +1,9 @@
 //! Traps: every one the party has spotted (mines, tripwires, spikes, gas vents, trapped chests) is disarmed as a player
 //! disarms it: whoever holds the party's trap disarm toolkit walks up and rolls Sleight of Hand against it (the game's
-//! own dice), and the trap is safe when the roll succeeds. Until then the walks keep off it. A trap the party has not
-//! spotted is left alone: nothing is known of what is not seen.
+//! own dice), and the trap is safe when the roll succeeds. Until then the walks keep off it. One the party has not spotted is
+//! not disarmed (nobody sees it), and is kept off all the same, as by a player who has read up on the place: the walks go round what
+//! sets it off, and a trapped chest stays shut. What sets each kind off, and how far it reaches, is the game's own data (the tripwires'
+//! and plates' bounds, a glyph's burst) and the wiki's (bg3.wiki/wiki/Trap).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -14,6 +16,7 @@ use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
+use crate::map::route::Kept;
 use crate::play::story::chart;
 use crate::play::{Player, Step};
 
@@ -31,8 +34,25 @@ pub(super) const REACHES: (f64, f64) = (8.0, 12.0);
 const SAME_FLOOR: f64 = 4.0;
 /// How near the host walks up to a trap, and how near it may be to reach it: never onto it.
 const STAND_OFF: (f64, f64) = (3.5, 5.0);
-/// How wide of a trap the walks keep, in metres (beside the walks' own berth).
-const BERTH: f64 = 1.0;
+/// How near the walks come to what sets a trap off, in metres, by its kind: to a tripwire (from end to end), a plate, a mine (its weight's
+/// scale is a metre wide), a glyph (it goes off within 4 m: "GlyphRadius" in the game's scripts), to an explosive set off by who comes near, to
+/// what is no more than the mouth of a trap set off elsewhere (a vent, a turret's head), and to anything else.
+///
+/// (A berth of a metre and a half and more about each of them barred doors a player walks through beside the plate: one vent in the Counting
+/// House made three and a half kilometres of a way of four hundred metres, 2026-12-16.)
+const WIRE: f64 = 0.75;
+/// (See [`WIRE`].)
+pub(crate) const PLATE: f64 = 1.0;
+/// The berths of a mine, a glyph, an explosive set off by nearness, a trap's mouth and anything else (see [`WIRE`]).
+const BERTHS: (f64, f64, f64, f64, f64) = (1.2, 4.5, 3.5, 0.6, 1.0);
+/// How far each way from its middle a tripwire runs, by the letter its template ends in, and the large marble plate.
+const REACHES_OUT: [(&str, f64); 5] = [("tripwire_a", 1.1), ("tripwire_b", 2.1), ("tripwire_c", 3.1), ("tripwire", 2.1), ("marble_large", 1.8)];
+/// What no level's file calls a trap and bites all the same: the four orbs in the cellar of Jaheira's house, about which glyphs lie that
+/// burst and are laid anew every six seconds (Act3b_LOW_JaheirasHouse.txt). The host was sent in among them to see the puzzle, and
+/// took 46 points of damage in four seconds (2026-12-16).
+const BITING: [&str; 4] = ["S_LOW_JaheirasHouse_FireOrb", "S_LOW_JaheirasHouse_ThunderOrb", "S_LOW_JaheirasHouse_IceOrb", "S_LOW_JaheirasHouse_PoisonOrb"];
+/// What the names of trapped things hold that are opened, not walked on.
+const BOXES: [&str; 10] = ["chest", "cont_", "container", "bookcase", "keycase", "door", "barrel", "coffin", "sarcophagus", "tomb"];
 /// How near the straight way between two a trap lies to lie across it, in metres (a gas vent fills a corridor's width).
 const ACROSS: f64 = 3.0;
 /// How near the host a trap is made safe while the party waits to be together, in metres.
@@ -59,6 +79,12 @@ pub(crate) struct Traps {
     sweep: Option<(String, usize, Vec<String>)>,
     /// those spotted and armed still, with where each lies
     armed: Vec<(String, Pos)>,
+    /// those armed that the party has not spotted, with where each lies
+    hidden: Vec<(String, Pos)>,
+    /// those no walk got to: how often, and when last
+    unreached: BTreeMap<String, (u32, Instant)>,
+    /// each trap's template and how it is turned, in degrees
+    shapes: BTreeMap<String, (String, f64)>,
     /// when they were last looked at
     looked: Option<Instant>,
     /// the rolls lost against each
@@ -72,10 +98,36 @@ pub(crate) struct Traps {
 }
 
 impl Traps {
-    /// The spots the walks keep off: each armed trap and a step about it (not a trapped chest, which is walked up to and
+    /// Whether a roll against a trap is in the air.
+    pub(super) fn rolling(&self) -> bool {
+        self.asked.is_some()
+    }
+
+    /// The spots the walks keep off: what sets off each armed trap, spotted or not (not a trapped chest, which is walked up to and
     /// opened once it is safe).
-    pub(crate) fn spots(&self) -> impl Iterator<Item = Pos> + '_ {
-        self.armed.iter().filter(|(name, _)| !name.contains("Chest")).flat_map(|(_, at)| about(*at))
+    pub(crate) fn spots(&self) -> impl Iterator<Item = Kept> + '_ {
+        self.armed.iter().chain(&self.hidden).flat_map(|(name, at)| {
+            let (template, yaw) = self.shapes.get(name).map_or(("", 0.0), |(template, yaw)| (template.as_str(), *yaw));
+            sets_off(name, template, *at, yaw)
+        })
+    }
+
+    /// Whether `trap` is let be for now: no walk got to it a moment ago.
+    fn waits(&self, trap: &str) -> bool {
+        self.unreached.get(trap).is_some_and(|(_, since)| since.elapsed() < LATER.0)
+    }
+
+    /// Takes down that no walk got to `trap`. Whether it has been tried often enough.
+    fn unreached(&mut self, trap: &str) -> bool {
+        self.going = None;
+        let (times, since) = self.unreached.entry(trap.to_string()).or_insert((0, Instant::now()));
+        (*times, *since) = (*times + 1, Instant::now());
+        *times >= LATER.1
+    }
+
+    /// Whether `id` is a trap that goes off as it is opened: armed still, spotted or not.
+    pub(crate) fn bites(&self, id: &str) -> bool {
+        self.armed.iter().chain(&self.hidden).any(|(name, _)| same(name, id))
     }
 
     /// The armed traps seen, each with where it stands.
@@ -90,7 +142,7 @@ impl Traps {
         if length < 0.5 {
             return false;
         }
-        self.armed.iter().filter(|(name, _)| !name.contains("Chest")).any(|(_, at)| {
+        self.armed.iter().filter(|(name, _)| !is_box(name)).any(|(_, at)| {
             let t = (((at[0] - a[0]) * along[0] + (at[2] - a[2]) * along[1]) / (length * length)).clamp(0.0, 1.0);
             let nearest = [a[0] + t * along[0], at[1], a[2] + t * along[1]];
             flat_distance(*at, nearest) <= ACROSS && (at[1] - a[1]).abs().min((at[1] - b[1]).abs()) <= SAME_FLOOR
@@ -98,13 +150,43 @@ impl Traps {
     }
 }
 
-/// A trap's spot and those a step to each side of it.
-fn about(at: Pos) -> [Pos; 5] {
-    [[0.0, 0.0], [BERTH, 0.0], [-BERTH, 0.0], [0.0, BERTH], [0.0, -BERTH]].map(|[east, north]| [at[0] + east, at[1], at[2] + north])
+/// Whether a trap is something that is opened (by its name), and nothing that is walked on.
+fn is_box(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    !["wire", "plate", "glyph", "gaspit", "mine"].iter().any(|w| name.contains(w)) && BOXES.iter().any(|w| name.contains(w))
 }
 
-/// Looks at the level's traps: which are spotted, armed and there.
-fn look(player: &mut Player) -> Result<(), BridgeError> {
+/// What sets off the trap `name` made from `template`, at `at` and turned `yaw` degrees, and how near one comes to it. (Of a wire only the
+/// middle was kept off, and it is up to six metres long.)
+fn sets_off(name: &str, template: &str, at: Pos, yaw: f64) -> Vec<Kept> {
+    if is_box(name) {
+        return Vec::new();
+    }
+    let said = format!("{template} {name}").to_ascii_lowercase();
+    let told = |words: &[&str]| words.iter().any(|w| said.contains(w));
+    if let Some((_, half)) = REACHES_OUT.iter().find(|(kind, _)| said.contains(kind)) {
+        let ((sin, cos), steps) = (yaw.to_radians().sin_cos(), (2.0 * half).ceil() as i32);
+        return (-steps..=steps).map(|k| half * f64::from(k) / f64::from(steps)).map(|out| ([at[0] + cos * out, at[1], at[2] - sin * out], WIRE)).collect();
+    }
+    let (mine, glyph, near, mouth, other) = BERTHS;
+    let berth = match () {
+        () if bites_by_itself(name) || told(&["glyph"]) => glyph,
+        () if told(&["proximity"]) => near,
+        () if told(&["gaspit", "turret", "gargoyle"]) => mouth,
+        () if told(&["plate"]) => PLATE,
+        () if told(&["mine", "explosive"]) => mine,
+        () => other,
+    };
+    vec![(at, berth)]
+}
+
+/// Whether it is one of [`BITING`].
+fn bites_by_itself(name: &str) -> bool {
+    BITING.iter().any(|orb| name.starts_with(orb))
+}
+
+/// Looks at the level's traps: which are armed and there, spotted or not.
+pub(crate) fn look(player: &mut Player) -> Result<(), BridgeError> {
     let sweeping = player.story.loot.traps.sweep.is_some();
     if !sweeping && player.story.loot.traps.looked.is_some_and(|t| t.elapsed() < LOOK_EVERY) {
         return Ok(());
@@ -125,7 +207,7 @@ fn look(player: &mut Player) -> Result<(), BridgeError> {
             let chunk = &ids[next..(next + CHUNK).min(ids.len())];
             let asks: Vec<Value> = chunk.iter().map(|id| json!({ "query": "IsTrap", "args": [id, null] })).collect();
             let answers = player.bridge.batch(&asks)?;
-            found.extend(chunk.iter().zip(&answers).filter(|(_, a)| a.pointer("/args/1").and_then(Value::as_i64) == Some(1)).map(|(id, _)| id.clone()));
+            found.extend(chunk.iter().zip(&answers).filter(|(id, a)| bites_by_itself(id) || a.pointer("/args/1").and_then(Value::as_i64) == Some(1)).map(|(id, _)| id.clone()));
             next += chunk.len();
             if started.elapsed() >= SWEEP_SLICE {
                 break;
@@ -136,6 +218,7 @@ fn look(player: &mut Player) -> Result<(), BridgeError> {
             return Ok(());
         }
         log_info!(LOG, "{level}: {} traps", found.len());
+        player.story.loot.traps.shapes = shapes(player, &found)?;
         player.story.loot.traps.all = Some((level, found));
     }
     let Some((_, all)) = player.story.loot.traps.all.clone() else { return Ok(()) };
@@ -147,38 +230,68 @@ fn look(player: &mut Player) -> Result<(), BridgeError> {
                 json!({ "query": "IsTrapDiscovered", "args": [id, null] }),
                 json!({ "query": "IsOnStage", "args": [id, null] }),
                 json!({ "query": "GetPosition", "args": [id, null, null, null] }),
+                json!({ "query": "IsDestroyed", "args": [id, null] }),
             ]
         })
         .collect();
     let answers = player.bridge.batch(&asks)?;
-    let armed = spotted(&all, &answers);
-    // (A trap spotted just now may lie across the way being walked: it is found again, keeping off it.)
-    if armed.iter().any(|(name, _)| !player.story.loot.traps.armed.iter().any(|(known, _)| known == name)) {
+    let (armed, hidden) = sorted(&all, &answers);
+    let traps = &mut player.story.loot.traps;
+    // (A trap spotted just now, or learnt of, may lie across the way being walked: it is found again, keeping off it.)
+    let anew = armed.iter().chain(&hidden).any(|(name, _)| !traps.armed.iter().chain(&traps.hidden).any(|(known, _)| known == name));
+    if anew {
+        log_info!(LOG, "{} traps armed that the party has spotted, {} that it has not: the walks keep off them all", armed.len(), hidden.len());
+    }
+    (traps.armed, traps.hidden) = (armed, hidden);
+    if anew {
         player.travel.chart.forget_way();
     }
-    player.story.loot.traps.armed = armed;
     Ok(())
 }
 
-/// Of `all`, those the answers (armed, spotted, on stage, where) show to be armed, spotted and there.
-fn spotted(all: &[String], answers: &[Value]) -> Vec<(String, Pos)> {
-    let yes = |k: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64) == Some(1);
-    all.iter()
-        .enumerate()
-        .filter(|(i, _)| yes(4 * i) && yes(4 * i + 1) && yes(4 * i + 2))
-        .filter_map(|(i, name)| {
-            let at: Vec<f64> = (1..4).filter_map(|k| answers.get(4 * i + 3)?.pointer(&format!("/args/{k}")).and_then(Value::as_f64)).collect();
-            (at.len() == 3).then(|| (name.clone(), [at[0], at[1], at[2]]))
-        })
-        .collect()
+/// What each of `traps` is made from, and how it is turned: what sets it off goes by these.
+fn shapes(player: &Player, traps: &[String]) -> Result<BTreeMap<String, (String, f64)>, BridgeError> {
+    let asks: Vec<Value> = traps.iter().flat_map(|id| [json!({ "query": "GetTemplate", "args": [id, null] }), json!({ "query": "GetRotation", "args": [id, null, null, null] })]).collect();
+    let answers = player.bridge.batch(&asks)?;
+    let template = |i: usize| answers.get(2 * i).and_then(|a| a.pointer("/args/1")).and_then(Value::as_str).unwrap_or_default().to_string();
+    let yaw = |i: usize| answers.get(2 * i + 1).and_then(|a| a.pointer("/args/2")).and_then(Value::as_f64).unwrap_or_default();
+    Ok(traps.iter().enumerate().map(|(i, id)| (id.clone(), (template(i), yaw(i)))).collect())
+}
+
+/// Traps, each with where it lies.
+type Lying = Vec<(String, Pos)>;
+
+/// How long a trap no walk got to is let be before it is gone after again, and how often that is tried before it is left for good.
+const LATER: (Duration, u32) = (Duration::from_secs(20), 4);
+
+/// How many questions are asked of each trap.
+const ASKED: usize = 5;
+
+/// Of `all`, those the answers (armed, spotted, on stage, where, destroyed) show to be armed and there: the spotted, and the others. (Of a
+/// glyph and of what is no trap to the game it does not say whether it is armed: it is. A wire that went off is destroyed, and armed and
+/// there to the game for ever: the host went back to disarm one, 2026-12-16.)
+fn sorted(all: &[String], answers: &[Value]) -> (Lying, Lying) {
+    let said = |k: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64);
+    let (mut seen, mut unseen) = (Lying::new(), Lying::new());
+    for (i, name) in all.iter().enumerate() {
+        let armed = said(ASKED * i).map_or_else(|| name.contains("Glyph"), |armed| armed == 1) || bites_by_itself(name);
+        let at: Vec<f64> = (1..4).filter_map(|k| answers.get(ASKED * i + 3)?.pointer(&format!("/args/{k}")).and_then(Value::as_f64)).collect();
+        if !armed || said(ASKED * i + 2) != Some(1) || said(ASKED * i + 4) == Some(1) || at.len() != 3 {
+            continue;
+        }
+        let spotted = said(ASKED * i + 1) == Some(1) && !bites_by_itself(name);
+        if spotted { &mut seen } else { &mut unseen }.push((name.clone(), [at[0], at[1], at[2]]));
+    }
+    (seen, unseen)
 }
 
 /// Traps of somebody's the party is the guest of (by the start of their names): kept off like any other, and never disarmed. The
 /// githyanki hatchery's, whose guards watch the ground they lie on: the host went from one to the next and into the guards'
 /// sight, twelve metres from the keeper it had come to talk to, and they drew on the party (2026-12-15). Gortash's in Wyrm's Rock:
 /// they fire in a fight with him alone, which the party does not seek, and a minute and more went by in his hall, at his
-/// coronation, over the first three of them.
-const LET_BE: [&str; 5] = ["S_Hatchery_", "S_Gaspit_GithPheomone", "S_CRE_Hatchery", "S_WYR_PUZ_Gortash", "PUZ_Trap_Gortash"];
+/// coronation, over the first three of them. The scaffold Florrick is to hang from, before the barracks' guards: a trap to the game,
+/// and nothing that goes off under the party.
+const LET_BE: [&str; 6] = ["S_Hatchery_", "S_Gaspit_GithPheomone", "S_CRE_Hatchery", "S_WYR_PUZ_Gortash", "PUZ_Trap_Gortash", "S_LOW_BasiliskGate_FlorrickExecution"];
 
 /// Whether the trap is one of [`LET_BE`].
 fn let_be(trap: &str) -> bool {
@@ -194,6 +307,12 @@ fn answered(player: &mut Player, who: &str) -> Result<Option<Step>, BridgeError>
         Some(true) => {
             log_info!(LOG, "{who} disarmed {trap}");
             player.bridge.call("SetTrapArmed", &[json!(trap), json!(0)])?;
+            // (The game's own disarming breaks what is trodden on: a wire, a mine, a plate is taken apart without going off
+            // ("DestroyOnDisarm" in its scripts), and no call of the story's does that. Called unarmed alone it goes off all the same: three
+            // of the party walked through the wires the host had just disarmed, and burnt, 2026-12-16.)
+            if !is_box(&trap) {
+                player.bridge.call("SetOnStage", &[json!(trap), json!(0)])?;
+            }
             player.story.loot.traps.armed.retain(|(name, _)| *name != trap);
             player.story.loot.traps.going = None;
             player.travel.chart.forget_way();
@@ -228,12 +347,20 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
         .armed
         .iter()
         .filter(|(name, at)| {
-            !let_be(name) && flat_distance(*at, here) <= STAND_OFF.1 && (at[1] - here[1]).abs() <= SAME_FLOOR && player.story.loot.traps.tries.get(name).is_none_or(|lost| *lost < TRIES)
+            player.story.loot.traps.left.contains(name)
+                && !let_be(name)
+                && flat_distance(*at, here) <= STAND_OFF.1
+                && (at[1] - here[1]).abs() <= SAME_FLOOR
+                && player.story.loot.traps.tries.get(name).is_none_or(|lost| *lost < TRIES)
         })
         .map(|(name, _)| name.clone())
         .collect();
     for name in in_hand {
-        player.story.loot.traps.left.remove(&name);
+        // (Only where it can be disarmed from here: one in arm's reach behind a wall or a door was left for want of a walk and
+        // taken up again at every step, the party standing before it for minutes, 2026-12-16.)
+        if !travel::behind_a_door(player, host, &name)? {
+            player.story.loot.traps.left.remove(&name);
+        }
     }
     // (Not on ground its guards warned the party off: to disarm a trap there is a crime of its own, and ended in an arrest.)
     if let Some(level) = player.state.level.clone() {
@@ -241,7 +368,9 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
         player.story.loot.traps.left.extend(off);
     }
     let traps = &player.story.loot.traps;
-    let open = |(name, at): &&(String, Pos)| !let_be(name) && !traps.left.contains(name) && flat_distance(*at, here) <= reach && (reach == f64::MAX || (at[1] - here[1]).abs() <= SAME_FLOOR);
+    let open = |(name, at): &&(String, Pos)| {
+        !let_be(name) && !traps.left.contains(name) && !traps.waits(name) && flat_distance(*at, here) <= reach && (reach == f64::MAX || (at[1] - here[1]).abs() <= SAME_FLOOR)
+    };
     // (The one walked to stays the one: the nearest changes as the walk goes.)
     let kept = traps.going.as_ref().and_then(|(going, _)| traps.armed.iter().find(|t| t.0 == *going && !traps.left.contains(going)));
     let nearest = kept.or_else(|| traps.armed.iter().filter(open).min_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here))));
@@ -266,7 +395,11 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
     match &player.story.loot.traps.going {
         Some((going, since)) if *going == trap => {
             if since.elapsed() > WALK_TIME || travel::walk_up_stalled(player, host, &trap) {
-                leave(player, "no walk gets to it");
+                // (Tried again in a while: a wire behind a locked door was left for good after a second, and walked through once the
+                // door was open, 2026-12-16.)
+                if player.story.loot.traps.unreached(&trap) {
+                    leave(player, "no walk gets to it");
+                }
                 return Ok(None);
             }
         }
@@ -299,10 +432,15 @@ mod tests {
     #[test]
     fn only_a_trap_spotted_armed_and_there_is_gone_after() {
         let at = json!({ "ok": true, "args": ["x", 1.0, 2.0, 3.0] });
-        let all: Vec<String> = ["mine", "unspotted", "disarmed", "gone"].map(String::from).to_vec();
-        let answers: Vec<Value> = [(1, 1, 1), (1, 0, 1), (0, 1, 1), (1, 1, 0)].iter().flat_map(|&(armed, seen, there)| [is(armed), is(seen), is(there), at.clone()]).collect();
-        assert_eq!(spotted(&all, &answers), vec![("mine".to_string(), [1.0, 2.0, 3.0])]);
-        assert!(spotted(&all, &[]).is_empty(), "no answers, no traps");
+        let all: Vec<String> = ["mine", "unspotted", "disarmed", "gone", "gone off"].map(String::from).to_vec();
+        let answers: Vec<Value> =
+            [(1, 1, 1, 0), (1, 0, 1, 0), (0, 1, 1, 0), (1, 1, 0, 0), (1, 1, 1, 1)].iter().flat_map(|&(armed, seen, there, broken)| [is(armed), is(seen), is(there), at.clone(), is(broken)]).collect();
+        let there = |name: &str| vec![(name.to_string(), [1.0, 2.0, 3.0])];
+        assert_eq!(sorted(&all, &answers), (there("mine"), there("unspotted")), "the one not spotted is kept off, and not gone after");
+        assert_eq!(sorted(&all, &[]), (Vec::new(), Vec::new()), "no answers, no traps");
+        let refused = json!({ "ok": false });
+        let glyph = ["LOW_CountingHouse_Traps_TeleportGlyph01".to_string()];
+        assert_eq!(sorted(&glyph, &[refused.clone(), refused, is(1), at, is(0)]).1.len(), 1, "the game does not say of a glyph whether it is armed");
     }
 
     #[test]
@@ -317,9 +455,29 @@ mod tests {
     #[test]
     fn the_walks_keep_off_an_armed_trap_but_not_a_trapped_chest() {
         let traps = Traps { armed: vec![("S_Mine".into(), [0.0, 0.0, 0.0]), ("S_TrappedChest".into(), [10.0, 0.0, 0.0])], ..Traps::default() };
-        let spots: Vec<Pos> = traps.spots().collect();
-        assert_eq!(spots.len(), 5);
-        assert!(spots.contains(&[1.0, 0.0, 0.0]) && spots.contains(&[0.0, 0.0, -1.0]));
-        assert!(!spots.iter().any(|s| s[0] > 5.0));
+        let spots: Vec<Kept> = traps.spots().collect();
+        assert!(spots.contains(&([0.0; 3], BERTHS.0)), "a mine is gone round: {spots:?}");
+        assert!(!spots.iter().any(|(s, _)| s[0] > 5.0));
+        let unseen = Traps { hidden: vec![("PUZ_GEN_Trap_Mine_A_Hag_A_000_x".into(), [0.0; 3]), ("CONT_GEN_Chest_Heavy_A_000_y".into(), [9.0; 3])], ..Traps::default() };
+        assert_eq!(unseen.spots().count(), spots.len(), "kept off though nobody has spotted it");
+        assert!(unseen.bites("CONT_GEN_Chest_Heavy_A_000_y") && !unseen.bites("CONT_GEN_Chest_Heavy_A_000_z"), "and its chest is not opened");
+    }
+
+    #[test]
+    fn a_trap_no_walk_got_to_is_gone_after_again() {
+        let mut traps = Traps::default();
+        assert!(!traps.unreached("wire") && traps.waits("wire") && !traps.waits("mine"), "let be for a while");
+        assert!(!traps.unreached("wire") && !traps.unreached("wire") && traps.unreached("wire"), "and left for good after the fourth time");
+    }
+
+    #[test]
+    fn a_tripwire_is_kept_off_from_end_to_end() {
+        let wire = sets_off("S_LOW_HhuneMausoleum_Tripwire_002_x", "PUZ_GEN_CONST_Tripwire_C_f7fa4fd4", [10.0, 0.0, 10.0], 90.0);
+        let (first, last) = (wire[0].0, wire[wire.len() - 1].0);
+        assert!((first[2] - 13.1).abs() < 0.01 && (last[2] - 6.9).abs() < 0.01 && (first[0] - 10.0).abs() < 0.01, "turned a quarter, it runs along the map: {wire:?}");
+        assert_eq!(sets_off("S_LOW_MurderTribunal_Sewer_Barrels_Tripwire_x", "", [0.0; 3], 0.0).len(), 11, "a wire by barrels is no barrel");
+        assert!(sets_off("S_LOW_JaheirasHouse_FireOrb_x", "", [0.0; 3], 0.0).contains(&([0.0; 3], 4.5)), "an orb's glyphs burst wide");
+        assert_eq!(sets_off("S_LOW_CountingHouse_VaultGasPit_x", "", [0.0; 3], 0.0), [([0.0; 3], 0.6)], "one walks by a vent");
+        assert!(sets_off("S_LOW_SorcerousSundries_RamazithKeyCase_x", "", [0.0; 3], 0.0).is_empty());
     }
 }

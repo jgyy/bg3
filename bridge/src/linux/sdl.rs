@@ -14,7 +14,7 @@ use std::ffi::{c_char, c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use crate::input::Input;
+use crate::input::{hands_back, Input};
 
 /// `SDL_WINDOWEVENT`.
 const WINDOWEVENT: u32 = 0x200;
@@ -91,6 +91,8 @@ static REAL_FOCUS: AtomicBool = AtomicBool::new(true);
 static EXCLUSIVE: AtomicBool = AtomicBool::new(false);
 /// The bot drives the mouse.
 static MOUSE_OVERRIDE: AtomicBool = AtomicBool::new(false);
+/// The frame the bot's mouse last moved or had a button pressed or let go on.
+static MOUSE_USED: AtomicU64 = AtomicU64::new(0);
 /// The bot's mouse position in the window.
 static MOUSE_X: AtomicI32 = AtomicI32::new(0);
 /// The bot's mouse position in the window.
@@ -189,6 +191,11 @@ pub unsafe extern "C" fn SDL_PollEvent(event: *mut SdlEvent) -> c_int {
     if NEW_FRAME.swap(false, Ordering::AcqRel) {
         FRAME.fetch_add(1, Ordering::Relaxed);
         crate::jobs::MAIN.run_all();
+        let waiting = PENDING.lock().map_or(true, |q| !q.is_empty());
+        let since = frame().saturating_sub(MOUSE_USED.load(Ordering::Relaxed));
+        if MOUSE_OVERRIDE.load(Ordering::Relaxed) && hands_back(REAL_FOCUS.load(Ordering::Relaxed), waiting, MOUSE_BUTTONS.load(Ordering::Relaxed), since) {
+            MOUSE_OVERRIDE.store(false, Ordering::Relaxed);
+        }
     }
     if let Some(ev) = take_due(event.is_null()) {
         if let Some(out) = event.as_mut() {
@@ -255,6 +262,9 @@ fn take_due(peek: bool) -> Option<SdlEvent> {
 
 /// Follows the bot's mouse as its events are handed out.
 fn track(ev: &SdlEvent) {
+    if matches!(ev.kind(), MOUSEMOTION | MOUSEBUTTONDOWN | MOUSEBUTTONUP) {
+        MOUSE_USED.store(frame(), Ordering::Relaxed);
+    }
     match ev.kind() {
         MOUSEMOTION => {
             MOUSE_X.store(ev.u32_at(20) as i32, Ordering::Relaxed);

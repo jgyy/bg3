@@ -147,6 +147,10 @@ pub(crate) struct Kept {
     pub(crate) leaving: Option<&'static str>,
     /// one found dead, and how many saves have been loaded to have them back
     pub(crate) lost: Option<(&'static str, i64)>,
+    /// one had back alive, how many saves back, and when: lost again at once, the save is from too late
+    pub(crate) back: Option<(&'static str, i64, Instant)>,
+    /// how often a save was loaded for each, in all
+    pub(crate) times: std::collections::BTreeMap<&'static str, u32>,
     /// those no save loaded brought back: let be
     pub(crate) let_be: BTreeSet<&'static str>,
     /// when they were last looked at

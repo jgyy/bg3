@@ -12,7 +12,8 @@
 //! (`-[AppDelegate aWindowFocus:]` asks `-[NSApplication isActive]`, which the bridge answers for it), so it plays
 //! on while another window is in front. While the bot drives the mouse, the real mouse's moves are kept from the
 //! game, the game's own moves of the real cursor are not made ([`super::cursor`]), and the mouse's place the game
-//! asks the system for is the bot's.
+//! asks the system for is the bot's. With the game in front, the mouse is the player's again half a second after the
+//! bot's last click ([`crate::input::hands_back`]).
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -21,7 +22,7 @@ use std::sync::Mutex;
 
 use super::keys::{self, Event};
 use super::objc::{self, Id, Imp, Point, Rect, Sel};
-use crate::input::Input;
+use crate::input::{hands_back, Input};
 
 /// The type of `-[NSApplication nextEventMatchingMask:untilDate:inMode:dequeue:]`.
 type NextEvent = unsafe extern "C" fn(Id, Sel, usize, Id, Id, bool) -> Id;
@@ -50,6 +51,8 @@ static TOLD: AtomicU8 = AtomicU8::new(0);
 static EXCLUSIVE: AtomicBool = AtomicBool::new(false);
 /// The bot drives the mouse.
 static MOUSE_OVERRIDE: AtomicBool = AtomicBool::new(false);
+/// The frame the bot last moved the mouse or pressed or let go a button on.
+static MOUSE_USED: AtomicU64 = AtomicU64::new(0);
 /// The bot's mouse position, in the game's own measure.
 static MOUSE_X: AtomicI32 = AtomicI32::new(0);
 /// The bot's mouse position, in the game's own measure.
@@ -181,6 +184,11 @@ unsafe fn on_poll(app: Id) {
             Some(view) => deliver(view, &event),
             None => crate::log!("window: no view of the game's to hand {event:?}"),
         }
+    }
+    let waiting = PENDING.lock().map_or(true, |q| !q.is_empty());
+    let since = frame().saturating_sub(MOUSE_USED.load(Ordering::Relaxed));
+    if MOUSE_OVERRIDE.load(Ordering::Relaxed) && hands_back(REAL_FOCUS.load(Ordering::Relaxed), waiting, MOUSE_BUTTONS.load(Ordering::Relaxed), since) {
+        MOUSE_OVERRIDE.store(false, Ordering::Relaxed);
     }
 }
 
@@ -327,6 +335,9 @@ unsafe fn deliver(view: Id, event: &Event) {
     let time = objc::double(objc::send(objc::class(c"NSProcessInfo"), c"processInfo") as Id, c"systemUptime");
     let held = MODIFIERS.load(Ordering::Relaxed);
     let m = measure(view);
+    if matches!(event, Event::Move(_) | Event::Button { .. }) {
+        MOUSE_USED.store(frame(), Ordering::Relaxed);
+    }
     let mouse = m.in_window([MOUSE_X.load(Ordering::Relaxed), MOUSE_Y.load(Ordering::Relaxed)]);
     match event {
         Event::Move(to) => {

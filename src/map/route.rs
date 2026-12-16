@@ -26,7 +26,7 @@ const OFF_MAP_REACH: f64 = 12.0;
 /// How much higher or lower than such a walker that ground may lie.
 const OFF_MAP_HEIGHT: f64 = 2.5;
 /// How far from a link's end the ground it joins is looked for.
-const LINK_REACH: f64 = 3.0;
+pub const LINK_REACH: f64 = 3.0;
 /// The most cells one search looks at.
 const MAX_CELLS: usize = 1_500_000;
 /// What a cell beside a wall costs more than open ground, in metres (the way keeps off the walls where it can).
@@ -34,7 +34,18 @@ const WALL_COST: f32 = 0.6;
 /// What climbing costs besides its height, in metres.
 const CLIMB_COST: f32 = 4.0;
 /// How far around a spot to keep off (a door that stays shut, a jump that failed) no cell is walked or landed on.
-const KEEP_OFF: f64 = 1.5;
+pub const KEEP_OFF: f64 = 1.5;
+/// A spot no cell near is walked or landed on, and how near one comes to it at most, in metres.
+pub type Kept = (Pos, f64);
+/// How far beyond the berth of a spot that is passed closely ground costs more, in metres, and what it costs more there: the way
+/// goes by it wide where there is room (those who follow walk beside its line), and narrowly where there is not.
+const SHY: (f64, f32) = (1.0, 3.0);
+/// What a floor is marked as: ground like any other.
+const FREE: u8 = 0;
+/// Ground beside a spot that is passed closely.
+const BESIDE_IT: u8 = 1;
+/// Ground kept off.
+const OFF: u8 = 2;
 /// What a cell on a deadly space's edge costs more than open ground, in metres (the way keeps to the middle of what
 /// ground there is beside such a space).
 const EDGE_COST: f32 = 4.0;
@@ -230,7 +241,7 @@ fn ledge(grid: &Grid, node: Node, height: f32, de: i32, dn: i32) -> Option<Node>
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Avoid<'a> {
     /// spots no cell near is walked or landed on (doors that stay shut, jumps that failed, walks that led nowhere)
-    pub shut: &'a [Pos],
+    pub shut: &'a [Kept],
     /// spots no jump starts or lands near ([`NO_JUMP`] about them: where jumps did not land, a wall that is no gap)
     pub no_jump: &'a [Pos],
     /// where enemies too strong for the walker's party stand (kept clear of where another way is not much longer)
@@ -368,22 +379,25 @@ impl Reached {
 
 /// Which floors are to be kept off: those within a spot's berth. (Marked once on the floors themselves: every cell looked at
 /// used to be asked for among the spots.)
-fn kept_off(grid: &Grid, shut: &[Pos], start: Pos) -> Vec<bool> {
-    let mut off = vec![false; grid.len()];
-    for s in shut {
+fn kept_off(grid: &Grid, shut: &[Kept], start: Pos) -> Vec<u8> {
+    let mut off = vec![FREE; grid.len()];
+    for (s, own) in shut {
         // (A walker that stands within a spot's keep-off already is kept no nearer to it than it stands: it has to get
         // away from there.)
-        let berth = KEEP_OFF.min(distance(*s, start) - 0.25);
+        let berth = own.min(distance(*s, start) - 0.25);
         if berth <= 0.0 {
             continue;
         }
+        let shy = if *own < KEEP_OFF { berth + SHY.0 } else { berth };
         let (east, north) = super::grid::place_of(s[0], s[2]);
-        let span = (berth / CELL).ceil() as i32;
+        let span = (shy / CELL).ceil() as i32;
         for (e, n) in (-span..=span).flat_map(|de| (-span..=span).map(move |dn| (east + de, north + dn))) {
             for k in 0..grid.floors(e, n).len() {
                 let node = (e, n, k as u8);
-                if distance(grid.position(node), *s) <= berth {
-                    off[grid.number(node)] = true;
+                let d = distance(grid.position(node), *s);
+                if d <= shy {
+                    let mark = &mut off[grid.number(node)];
+                    *mark = (*mark).max(if d <= berth { OFF } else { BESIDE_IT });
                 }
             }
         }
@@ -474,7 +488,7 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid,
         next.clear();
         let beside = AROUND.map(|(de, dn)| grid.floor_by(node.0 + de, node.1 + dn, height, STEP));
         for (k, n) in beside.iter().enumerate() {
-            let Some(n) = n.filter(|n| !off[n.number]) else { continue };
+            let Some(n) = n.filter(|n| off[n.number] != OFF) else { continue };
             let corner = k >= 4;
             if corner && (beside[BESIDE[k].0].is_none() || beside[BESIDE[k].1].is_none()) {
                 continue; // no cutting a wall's corner
@@ -488,7 +502,8 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid,
             }
             let walls = AROUND[..4].iter().any(|(e, d)| grid.floor_by(n.node.0 + e, n.node.1 + d, height, STEP).is_none());
             let edge = if grid.edgy(n.node.0, n.node.1) { EDGE_COST } else { 0.0 };
-            next.push((n, length + 0.3 * rise + if walls { WALL_COST } else { 0.0 } + edge + wary(n.position()), WALKED));
+            let shy = if off[n.number] == BESIDE_IT { SHY.1 } else { 0.0 };
+            next.push((n, length + 0.3 * rise + if walls { WALL_COST } else { 0.0 } + edge + shy + wary(n.position()), WALKED));
         }
         if beside.iter().any(Option::is_none) {
             // Where the ground ends: a jump across the void, if ground lies within one.
@@ -496,7 +511,7 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid,
                 let Some((n, cells)) = jump(grid, node, height, de, dn, leap, over_drop) else { continue };
                 let n = grid.floor(n);
                 // (No jump through a space the story kills in.)
-                if off[n.number] || no_jump(here) || no_jump(n.position()) || grid.deadly(here, n.position()) {
+                if off[n.number] == OFF || no_jump(here) || no_jump(n.position()) || grid.deadly(here, n.position()) {
                     continue;
                 }
                 let length = if k >= 4 { std::f32::consts::SQRT_2 } else { 1.0 } * CELL as f32 * cells as f32;
@@ -507,14 +522,14 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid,
             // Where a ledge parts two floors: a jump up onto it, or down off it.
             for (_, (de, dn)) in AROUND[..4].iter().enumerate().filter(|(k, _)| leap >= LEDGE_JUMP && beside[*k].is_none()) {
                 let Some(n) = ledge(grid, node, height, *de, *dn).map(|n| grid.floor(n)) else { continue };
-                if off[n.number] || no_jump(here) || no_jump(n.position()) || grid.deadly(here, n.position()) {
+                if off[n.number] == OFF || no_jump(here) || no_jump(n.position()) || grid.deadly(here, n.position()) {
                     continue;
                 }
                 next.push((n, (n.height - height).abs() + LEDGE_COST, JUMPED));
             }
         }
         if !linked.is_empty() && linked[this.number] {
-            along(grid, links, &joins, &this, |far, jumped| !jumped || !(off[far.number] || no_jump(here) || no_jump(far.position())), &mut next);
+            along(grid, links, &joins, &this, |far, jumped| !jumped || !(off[far.number] == OFF || no_jump(here) || no_jump(far.position())), &mut next);
         }
         if next.is_empty() {
             continue;
@@ -573,7 +588,8 @@ pub fn route(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos]) -> O
 #[cfg(test)]
 /// [`route`], keeping clear of the spots in `danger` where another way is not much longer.
 pub fn route_wary(grid: &Grid, from: Pos, to: Pos, links: &[Link], shut: &[Pos], danger: &[Pos]) -> Option<Route> {
-    route_for(grid, from, to, links, Avoid { shut, danger, ..Avoid::default() }, MAX_JUMP)
+    let shut: Vec<Kept> = shut.iter().map(|spot| (*spot, KEEP_OFF)).collect();
+    route_for(grid, from, to, links, Avoid { shut: &shut, danger, ..Avoid::default() }, MAX_JUMP)
 }
 
 #[cfg(test)]
@@ -662,6 +678,20 @@ mod tests {
         let whole = [[5.0, 0.0, -1.0], [5.0, 0.0, 7.0]];
         let stopped = route_for(&grid, from, to, &[], Avoid { bars: &[whole], ..Avoid::default() }, 0.0).unwrap();
         assert!(stopped.short > 3.0, "and not through it: {}", stopped.short);
+    }
+
+    #[test]
+    fn a_trap_is_gone_by_wide_where_there_is_room_and_narrowly_where_there_is_not() {
+        let spot = |way: &Route| way.legs.iter().map(|leg| if let Leg::Walk(p) = leg { (p[2] - 1.5).abs().max((p[0] - 5.0).abs()) } else { 0.0 }).fold(f64::MAX, f64::min);
+        let trap = [([5.0, 0.0, 1.5], 0.75)];
+        let past = |cells: u32, berth: f64| {
+            let grid = Grid::of(room(0, 0, 20, cells as i32, 0.0));
+            route_for(&grid, [0.5, 0.0, 1.5], [9.5, 0.0, 1.5], &[], Avoid { shut: &[(trap[0].0, berth)], ..Avoid::default() }, 0.0).unwrap()
+        };
+        assert!(past(6, KEEP_OFF).short > 2.0, "a corridor of three metres is shut by a berth of a metre and a half");
+        let narrow = past(6, trap[0].1);
+        assert!(narrow.short < 0.6 && spot(&narrow) >= 0.5, "and one walks by what is trodden on: {narrow:?}");
+        assert!(spot(&past(20, trap[0].1)) > 1.2, "in a hall well clear of it");
     }
 
     #[test]

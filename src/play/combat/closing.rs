@@ -213,6 +213,9 @@ pub(super) fn walk_nearer(player: &mut Player, who: &str, t: &mut Turn, towards:
 /// it stands. Nor does one walk alone among enemies (where the fight stands still, or only those to be spared are
 /// left, nobody waits for company), nor farther than [`LEASH`] from whom the walkthrough wants kept alive.
 fn refused(player: &mut Player, who: &str, t: &Turn, towards: &str, from: Pos, at: Pos) -> Result<Option<&'static str>, BridgeError> {
+    if t.freeing {
+        return Ok(None);
+    }
     let foes = tactics::foes(player, who)?;
     let spent = foes.iter().any(|e| e.name == towards) && player.bridge.hitpoints(who)?.zip(player.bridge.max_hitpoints(who)?).is_some_and(|(hp, max)| (hp as f64) < max as f64 * NEAR_DEATH);
     if spent {
@@ -432,11 +435,21 @@ pub(super) fn rescue(player: &mut Player, who: &str, t: &mut Turn, movement: f64
             if d - REVIVE_REACH <= movement && walk_nearer(player, who, t, &ally, at, d, REVIVE_REACH - 1.0, movement)? {
                 return Ok(Some(Step::Acted(format!("walked over to raise {ally}"))));
             }
-        } else if let Some(cost) = can_cast(player, who, t, CURE, 0.0)? {
+        } else {
             let share = match (player.bridge.hitpoints(&ally)?, player.bridge.max_hitpoints(&ally)?) {
                 (Some(hp), Some(max)) if max > 0 => hp as f64 / max as f64,
                 _ => continue,
             };
+            if share <= GRAVE {
+                if let (Some(cost), Some(d)) = (can_cast(player, who, t, tactics::HEAL, 0.0)?, player.bridge.distance(who, &ally)?) {
+                    if d <= tactics::HEAL_RANGE {
+                        log_info!(LOG, "{who} heals {ally} from afar");
+                        cast(player, who, t, tactics::HEAL, &cost, &ally)?;
+                        return Ok(Some(Step::Acted(format!("healed {ally}"))));
+                    }
+                }
+            }
+            let Some(cost) = can_cast(player, who, t, CURE, 0.0)? else { continue };
             if share <= GRAVE && player.bridge.distance(who, &ally)?.is_some_and(|d| d <= HELP_REACH) {
                 log_info!(LOG, "{who} heals {ally} by touch");
                 cast(player, who, t, CURE, &cost, &ally)?;

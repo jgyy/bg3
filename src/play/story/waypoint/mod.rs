@@ -21,6 +21,11 @@ use crate::log_info;
 use crate::logging::Logger;
 use crate::play::{Player, Step};
 
+mod walks;
+use walks::{elsewhere, ASKED, FAR_SHORT, NEAR_ENOUGH};
+pub(crate) use walks::{nearest_to_each, round_trip};
+pub use walks::{leading_to, reach, shortest_from, worth_it, Reach, LONG_WALK};
+
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.waypoint");
 
@@ -34,16 +39,10 @@ const ARRIVAL: Duration = Duration::from_secs(12);
 const NOWHERE: &str = "cannot fast travel";
 /// How near where the map said so no travel is tried again.
 const NOWHERE_NEAR: f64 = 300.0;
-/// How far short of a matter of the main line the way may end and still be walked, in metres.
-const FAR_SHORT: f64 = 40.0;
-/// How far short of a side matter's target a walk may end and still be taken.
-const NEAR_ENOUGH: f64 = 25.0;
-/// How near its target a walk that does not get there must end for a waypoint to be judged by that end.
-const NEAR_WALK_END: f64 = 60.0;
-/// How long a walk must be before a waypoint nearer its end is looked for.
-pub const LONG_WALK: f64 = 200.0;
-/// How many metres of walking a journey to a waypoint must save to be worth it.
-const SAVES: f64 = 120.0;
+/// How long the map's word that no fast travel is to be had holds the first time (three times as long each time it says so
+/// again about there), and the longest. (The bar is as often a moment's, somebody down or a foe about, as the land's: held for as
+/// long as the party stayed within 300 m, it shut the party in a cellar that only the map led out of, 2026-12-16.)
+const BAR_HOLDS: (Duration, Duration) = (Duration::from_secs(5), Duration::from_secs(16 * 60));
 /// How long after a refused travel the next is tried.
 const RETRY: Duration = Duration::from_secs(60);
 /// How long the waypoints tried for a target are held against it: stuck again later, they are all tried afresh (the
@@ -122,6 +121,8 @@ pub struct Waypoints {
     over: Option<(String, Instant)>,
     /// where the map said no fast travel is to be had (the Shadowfell)
     nowhere: Option<Pos>,
+    /// where it last said so, how many times in a row about there, and when
+    bar: Option<(Pos, u32, Instant)>,
     /// the waypoints no walk out from under such a bar leads to (those of other lands, most of them)
     no_walk_out: BTreeSet<String>,
     /// the hard fight the party walks out to rest for, from where no camp is to be gone to: its objective, since when, and whether
@@ -136,18 +137,21 @@ pub struct Waypoints {
     last: Option<(String, Instant)>,
     /// where a travel to each waypoint set the party down, as far as seen (kept across runs)
     pub(crate) places: BTreeMap<String, Pos>,
-    /// the waypoints a travel was wanted to that the map did not show (not found yet: no travel to them is to be had),
-    /// and when
+    /// the waypoints a travel was wanted to that the map did not show (not found yet), and when
     missing: BTreeMap<String, Instant>,
     /// how many times the party travelled out of a pocket, and since when they are counted
     escapes: Option<(u32, Instant)>,
     /// the walks searched from each waypoint (by level and name), and when
-    walks: BTreeMap<String, (Instant, super::chart::Walks)>,
+    walks: BTreeMap<String, walks::Searched>,
+    /// when the party last made a journey
+    journeyed: Option<Instant>,
     /// the lands whose waypoints were read off the map in this run (None), or whose map showed none of theirs (when: looked
     /// at again later)
     surveyed: BTreeMap<String, Option<Instant>>,
     /// whether the map is opened only to be read: no travel follows
     reading: bool,
+    /// who travels alone, the others staying where they are (None: the party does)
+    alone: Option<String>,
 }
 
 /// The waypoints no travel is made to before the ground about them is the party's to walk: the waypoint's name, the level, and the
@@ -200,154 +204,6 @@ pub fn start_towards(player: &mut Player, host: &str, target: &str) -> Result<bo
     Ok(false)
 }
 
-/// How many of the waypoints nearest a spot are asked whether a walk from them leads to it (each asking searches the
-/// map, a second or so when no walk does).
-const ASKED: usize = 4;
-
-/// A waypoint found from which a walk ends within `within` metres of `to`, if there is one (of the nearest `ASKED`).
-pub fn leading_to(player: &mut Player, host: &str, to: Pos, within: f64) -> Result<Option<String>, BridgeError> {
-    let mut places: Vec<(String, Pos)> = elsewhere(player, host)?.into_iter().filter(|(name, _)| !kept_from(player, name)).collect();
-    places.sort_by(|a, b| flat_distance(a.1, to).total_cmp(&flat_distance(b.1, to)));
-    for (name, at) in places.into_iter().take(ASKED) {
-        if super::chart::short_of(player, host, at, to)?.is_some_and(|short| short <= within) {
-            return Ok(Some(name));
-        }
-    }
-    Ok(None)
-}
-
-/// How a target is come to.
-pub enum Reach {
-    /// by a walk from where the party stands (or the map cannot tell)
-    Walk,
-    /// by a walk from this waypoint, travelled to first
-    Travel(String),
-    /// by no walk, from here or from any waypoint found
-    Nowhere,
-}
-
-/// How long the walks searched from a waypoint hold (doors opened since change them).
-const WALKS_HOLD: Duration = Duration::from_secs(600);
-
-/// The waypoints known and shown that the party does not stand at already (a journey to the one under its feet only
-/// stands it a while: judged by a search's weighted cost, it once seemed shorter than the walk from the very same spot).
-fn elsewhere(player: &mut Player, host: &str) -> Result<Vec<(String, Pos)>, BridgeError> {
-    let here = player.bridge.position(host)?;
-    Ok(player.story.waypoints.shown().filter(|(_, at)| here.is_none_or(|here| flat_distance(here, *at) > TRAVELLED)).collect())
-}
-
-/// The waypoints found elsewhere that may be travelled to, each with the walks from it (searched once, and held a
-/// while: each search takes a second or two).
-fn walks_of(player: &mut Player, host: &str) -> Result<Vec<(String, super::chart::Walks)>, BridgeError> {
-    let level = player.state.level.clone().unwrap_or_default();
-    let places: Vec<(String, Pos)> = elsewhere(player, host)?.into_iter().filter(|(name, _)| !kept_from(player, name)).collect();
-    let stale: Vec<(String, Pos)> =
-        places.iter().map(|(name, at)| (format!("{level}/{name}"), *at)).filter(|(key, _)| player.story.waypoints.walks.get(key).is_none_or(|(since, _)| since.elapsed() >= WALKS_HOLD)).collect();
-    let froms: Vec<Pos> = stale.iter().map(|(_, at)| *at).collect();
-    for ((key, _), walks) in stale.into_iter().zip(super::chart::walks_from_each(player, host, &froms)?) {
-        if let Some(walks) = walks {
-            player.story.waypoints.walks.insert(key, (Instant::now(), walks));
-        }
-    }
-    Ok(places.into_iter().filter_map(|(name, _)| player.story.waypoints.walks.get(&format!("{level}/{name}")).map(|(_, walks)| (name.clone(), walks.clone()))).collect())
-}
-
-/// Whether some waypoint the party has found walks to `spot` and `spot` back to it (`back`: the walks from the spot):
-/// None when none is known (nothing can then say the spot is shut off). Ground come into one way only, down a drop into
-/// the orthon's lair, is shut off though a walk leads into it.
-pub(crate) fn round_trip(player: &mut Player, host: &str, spot: Pos, back: &super::chart::Walks) -> Result<Option<bool>, BridgeError> {
-    let walks = walks_of(player, host)?;
-    if walks.is_empty() {
-        return Ok(None);
-    }
-    // (Ground a land away from every waypoint found is a place of its own, come into by a door that sets one down there (the githyanki
-    // crèche, 1,500 m off the pass's waypoints on the map): none of those leads to it, nor was meant to, and the party was taken
-    // out of it by the map a second after it had come in, again and again.)
-    let near = walks.iter().filter_map(|(name, _)| player.story.waypoints.places.get(name)).any(|at| flat_distance(*at, spot) <= APART);
-    if !near {
-        return Ok(None);
-    }
-    let there = |name: &str, from: &super::chart::Walks| from.to(&[spot])[0].is_some() && player.story.waypoints.places.get(name).is_some_and(|at| back.to(&[*at])[0].is_some());
-    Ok(Some(walks.iter().any(|(name, from)| there(name, from))))
-}
-
-/// Of the waypoints found, the one from which a walk to one of `spots` is the shortest, with the spot's index and the
-/// walk, asked of the level's map.
-pub fn shortest_from(player: &mut Player, host: &str, spots: &[Pos]) -> Result<Option<(String, usize, f64)>, BridgeError> {
-    let mut best: Option<(String, usize, f64)> = None;
-    for (name, walks) in walks_of(player, host)? {
-        for (i, walk) in walks.to(spots).iter().enumerate() {
-            if let Some(walk) = walk.filter(|walk| best.as_ref().is_none_or(|(_, _, b)| walk < b)) {
-                best = Some((name.clone(), i, walk));
-            }
-        }
-    }
-    Ok(best)
-}
-
-/// For each of `spots`, the waypoint found from which the walk to it is the shortest, and that walk (none a journey could not be
-/// begun to now: one the party stands by or was brought to a moment ago was chosen, refused and waited for, for a minute and more).
-pub(crate) fn nearest_to_each(player: &mut Player, host: &str, spots: &[Pos]) -> Result<Vec<Option<(String, f64)>>, BridgeError> {
-    let mut best: Vec<Option<(String, f64)>> = vec![None; spots.len()];
-    for (name, walks) in walks_of(player, host)? {
-        if not_now(player, &name) {
-            continue;
-        }
-        for (kept, walk) in best.iter_mut().zip(walks.to(spots)) {
-            if let Some(walk) = walk.filter(|walk| kept.as_ref().is_none_or(|(_, b)| walk < b)) {
-                *kept = Some((name.clone(), walk));
-            }
-        }
-    }
-    Ok(best)
-}
-
-/// Whether a journey to a waypoint that leaves a walk of `then` metres saves enough over a walk of `now`.
-pub fn worth_it(now: f64, then: f64) -> bool {
-    then + SAVES < now
-}
-
-/// How `target` is come to from where `host` stands, asked of the level's map: a long walk is begun from the waypoint
-/// nearest its end, and a side matter no walk comes near is left (walking to where a way ends short of it, then
-/// travelling to try the next waypoint, went to and fro for nothing).
-pub fn reach(player: &mut Player, host: &str, target: &str, side: bool) -> Result<Reach, BridgeError> {
-    let (Some(from), Some(to)) = (player.bridge.position(host)?, player.bridge.position(target)?) else { return Ok(Reach::Walk) };
-    // (A side matter whose target stands in another land (a companion left behind in the last one) is not walked to.)
-    if side && matches!((player.bridge.region(host)?, player.bridge.region(target)?), (Some(here), Some(there)) if here != there) {
-        return Ok(Reach::Nowhere);
-    }
-    let here = super::chart::walk_length(player, host, from, to)?;
-    if here.is_some_and(|walk| walk <= LONG_WALK) {
-        return Ok(Reach::Walk);
-    }
-    // (Weighed as the walks from the waypoints are, a door that leads elsewhere counted as its using: by its length on the
-    // ground, such a way from here seemed far longer, and the party went back to a waypoint to walk it all again.)
-    let weighed = |player: &mut Player, at: Pos| -> Result<Option<f64>, BridgeError> { Ok(super::chart::walks_to(player, host, from, &[at])?.and_then(|walks| walks.first().copied().flatten())) };
-    if let Some((name, _, walk)) = shortest_from(player, host, &[to])? {
-        if weighed(player, to)?.is_none_or(|now| worth_it(now, walk)) {
-            return Ok(Reach::Travel(name));
-        }
-    }
-    // (Nor does a walk get right to what stands off the ground, a mark on a tree: judged then by where the walk from
-    // here ends. A letter in the swamp was walked 360 m to, past a waypoint 90 m from it.)
-    if here.is_none() {
-        if let Some((end, _)) = super::chart::way_end(player, host, from, to)?.filter(|(end, _)| flat_distance(*end, to) <= NEAR_WALK_END) {
-            if let Some((name, _, walk)) = shortest_from(player, host, &[end])? {
-                if weighed(player, end)?.is_none_or(|now| worth_it(now, walk)) {
-                    return Ok(Reach::Travel(name));
-                }
-            }
-        }
-    }
-    // (A matter of the main line is walked towards though the way ends short of it, but not where it ends a long way
-    // off: one was walked 300, 180 and 120 metres towards, ending 73 short each time.)
-    let enough = if side { NEAR_ENOUGH } else { FAR_SHORT };
-    if here.is_some() || super::chart::short_of(player, host, from, to)?.is_none_or(|short| short <= enough) {
-        return Ok(Reach::Walk);
-    }
-    Ok(leading_to(player, host, to, NEAR_ENOUGH)?.map_or(Reach::Nowhere, Reach::Travel))
-}
-
 impl Waypoints {
     /// Forgets the walks searched from the waypoints: they are searched afresh when next asked for.
     pub(crate) fn forget_walks(&mut self) {
@@ -376,7 +232,7 @@ impl Waypoints {
         self.stage = Stage::Idle;
         self.tried.clear();
         self.refused = None;
-        self.nowhere = None;
+        (self.nowhere, self.bar) = (None, None);
         self.no_walk_out.clear();
         self.out_to_rest = None;
         self.last = None;
@@ -433,12 +289,21 @@ fn in_camp(player: &Player) -> bool {
 /// stays about here (the githyanki crèche allows none, and a try every few seconds crowded out every other way out).
 fn barred_here(player: &mut Player) -> bool {
     let Some(at) = player.story.waypoints.nowhere else { return false };
+    if player.story.waypoints.bar.is_some_and(|(_, times, since)| since.elapsed() >= bar_holds(times)) {
+        player.story.waypoints.nowhere = None;
+        return false;
+    }
     let here = player.story.host.as_deref().and_then(|host| player.bridge.position(host).ok().flatten());
     if here.is_none_or(|here| flat_distance(here, at) < NOWHERE_NEAR) {
         return true;
     }
     player.story.waypoints.nowhere = None;
     false
+}
+
+/// How long the bar holds that the map has told of `times` in a row about one place (see [`BAR_HOLDS`]).
+fn bar_holds(times: u32) -> Duration {
+    (BAR_HOLDS.0 * 3u32.saturating_pow(times.saturating_sub(1).min(8))).min(BAR_HOLDS.1)
 }
 
 /// How far from where the map barred fast travel the journey is asked for again, on a walk out from under the bar (a
@@ -545,7 +410,7 @@ fn begin(player: &mut Player, target: &str, most: usize) -> bool {
         return false;
     }
     log_info!(LOG, "the walk to {target} is stuck: fast travel to another waypoint of the region");
-    w.stage = Stage::Opening(None);
+    (w.stage, w.alone) = (Stage::Opening(None), None);
     w.started = Some(Instant::now());
     true
 }
@@ -644,10 +509,28 @@ pub fn travel(player: &mut Player, place: &str) -> bool {
     w.last = Some((place.to_string(), Instant::now()));
     log_info!(LOG, "fast travel to {place}, by the map");
     w.wanted = Some(place.to_string());
-    w.stage = Stage::Opening(None);
+    (w.stage, w.alone) = (Stage::Opening(None), None);
     // (A journey to another region is asked about: the bot is the one asking.)
     player.asked = Some(Instant::now());
     true
+}
+
+/// Has `who`, far from the others, travel to the waypoint named `place` alone, as a player does who clicks its portrait and then the
+/// map (the host is taken back under control after); whether that is begun.
+pub(super) fn send(player: &mut Player, who: &str, place: &str) -> Result<bool, BridgeError> {
+    let w = &mut player.story.waypoints;
+    if w.stage != Stage::Idle || w.refused.is_some_and(|t| t.elapsed() < RETRY) || !player.bridge.control(who)? {
+        return Ok(false);
+    }
+    (w.stage, w.alone, w.wanted) = (Stage::Opening(None), Some(who.to_string()), Some(place.to_string()));
+    player.asked = Some(Instant::now());
+    Ok(true)
+}
+
+/// Where the one who travels stands: the one sent alone, else the host.
+fn stands(player: &mut Player) -> Result<Option<Pos>, BridgeError> {
+    let who = player.story.waypoints.alone.clone().map_or_else(|| super::host(player), |who| Ok(Some(who)))?;
+    who.map_or(Ok(None), |who| player.bridge.position(&who))
 }
 
 /// Whether the map, asked for `since` ago with the game running at `speed` times its pace, is open to be read and clicked
@@ -704,13 +587,12 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             if screen.widget("JournalMap").is_some_and(|m| m.walk().iter().any(|n| n.texts().iter().any(|t| t.contains(NOWHERE)))) {
                 // (The game's own bar: none is tried again while the party stays about here.)
                 log_info!(LOG, "the map allows no fast travel from here");
-                player.story.waypoints.nowhere = match super::host(player)? {
-                    Some(host) => player.bridge.position(&host)?,
-                    None => None,
-                };
+                player.story.waypoints.nowhere = stands(player)?;
                 // (The journey asked for was not made: it is asked for again, at once, as soon as the party is clear of the
                 // bar. Held against its target, the one waypoint that led on was not tried again for five minutes.)
                 let w = &mut player.story.waypoints;
+                let before = w.bar.filter(|(at, ..)| w.nowhere.is_some_and(|here| flat_distance(here, *at) < NOWHERE_NEAR)).map_or(0, |(_, times, _)| times);
+                w.bar = w.nowhere.map(|here| (here, before + 1, Instant::now()));
                 (w.wanted, w.last, w.fruitless) = (None, None, None);
                 w.stage = Stage::Idle;
                 player.bridge.input(&json!([{ "key": "escape" }]))?;
@@ -733,8 +615,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                     Some(place) => {
                         // (No refusal of the game's: other travels go on at once.)
                         log_info!(LOG, "the map shows no waypoint named {place}");
-                        // (Its place, learnt in another playthrough's walk, is forgotten: learnt again once the party
-                        // stands by its shrine, which finds it.)
+                        // (Its place, learnt in another playthrough's walk, is forgotten: learnt again by its shrine.)
                         player.story.waypoints.places.remove(&place);
                         player.story.waypoints.missing.insert(place, Instant::now());
                     }
@@ -751,13 +632,13 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                 return Ok(Some(Step::Acted("closed the map".into())));
             };
             player.asked = Some(Instant::now());
-            chain(player)?;
+            if player.story.waypoints.alone.is_none() {
+                player.story.waypoints.journeyed = Some(Instant::now());
+                chain(player)?;
+            }
             log_info!(LOG, "fast travel to {}", pick.1);
             player.story.waypoints.tried.push(pick.1.clone());
-            let at = match super::host(player)? {
-                Some(h) => player.bridge.position(&h)?,
-                None => None,
-            };
+            let at = stands(player)?;
             player.story.waypoints.stage = Stage::Travelling(pick.1, Instant::now(), at);
             // (The walk under way ends here: the journey moves the party at once, which is no fault of the walk.)
             player.travel.walk = None;
@@ -783,10 +664,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             if since.elapsed() < Duration::from_secs(6) || (screen.has_widget("JournalMap") && since.elapsed() < PATIENCE) {
                 return Ok(Some(Step::Waited("travelling".into())));
             }
-            let now = match super::host(player)? {
-                Some(h) => player.bridge.position(&h)?,
-                None => None,
-            };
+            let now = stands(player)?;
             let moved = match (was, now) {
                 (Some(a), Some(b)) => crate::bridge::osi::flat_distance(a, b) >= TRAVELLED,
                 _ => true,
@@ -905,6 +783,12 @@ mod tests {
     use crate::base::lenient;
     use crate::bridge::ui::View;
     use serde_json::{json, Value};
+
+    #[test]
+    fn the_map_s_bar_holds_longer_each_time_it_says_so() {
+        let held: Vec<u64> = (1..=7).map(|times| bar_holds(times).as_secs()).collect();
+        assert_eq!(held, [5, 15, 45, 135, 405, 960, 960]);
+    }
 
     #[test]
     fn the_map_is_open_the_sooner_the_faster_the_game_runs() {

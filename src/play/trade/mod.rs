@@ -103,6 +103,10 @@ const DEAREST: i64 = 5;
 /// How many healing potions the party keeps for each of its members (a barbarian at death's door, its last potion drunk,
 /// was kept standing by healing words of ten hit points a round, the party's gold unspent).
 const POTIONS_EACH: i64 = 2;
+/// The same with a full purse: a hard fight of the last act empties a belt of two in a round or two.
+const POTIONS_EACH_RICH: i64 = 4;
+/// The gold that is a full purse.
+const RICH: i64 = 3_000;
 /// The least gold the party goes for potions with (the camp's food comes first: it buys them with what is over).
 const POTION_PURSE: i64 = 500;
 /// The most one potion may be worth to be bought (the plain and the greater; the dearer ones are for the luck of the loot).
@@ -266,6 +270,11 @@ fn potions(player: &mut Player) -> Result<i64, BridgeError> {
     Ok(player.bridge.batch(&asks)?.iter().map(|a| a.pointer("/args/2").and_then(Value::as_i64).unwrap_or(0).max(0)).sum())
 }
 
+/// How many healing potions a party of so many with such a purse means to carry.
+fn potions_wanted(members: usize, purse: i64) -> i64 {
+    members as i64 * if purse >= RICH { POTIONS_EACH_RICH } else { POTIONS_EACH }
+}
+
 /// Whether a price is one a ware of this worth may cost.
 fn fair(price: i64, worth: i64) -> bool {
     price >= worth && price <= DEAREST * worth
@@ -281,7 +290,15 @@ fn price(offer: &Node) -> Option<i64> {
     offer.texts().iter().find_map(|t| t.trim().parse::<i64>().ok())
 }
 
-/// What a trader has for sale, in the order its pack lists it: all it does not wear.
+/// What one of a stack is worth: the story tells the whole stack's worth, and two counts of it (the things of this very
+/// kind, and all that lie in the stack). Six greater healing potions at 96 gold were one of 96 by the first count.
+fn a_piece(worth: i64, count: i64, total: i64) -> i64 {
+    worth / total.max(count).max(1)
+}
+
+/// What a trader has for sale, in the order its pack lists it: all it does not wear and may part with. (What is not for
+/// sale, a key of its house say, is not on show: with the Stormshore Tabernacle's hatch key counted among its keeper's
+/// wares the party turned away from its healing potions seven times on 2026-12-16, and went into a lost fight with none.)
 fn wares(player: &Player, trader: &str) -> Result<Vec<Ware>, BridgeError> {
     let items = player.bridge.inventory(trader)?;
     let mut out = Vec::new();
@@ -292,15 +309,17 @@ fn wares(player: &Player, trader: &str) -> Result<Vec<Ware>, BridgeError> {
         asks.push(json!({ "query": "ItemGetGoldValue", "args": [i, null] }));
         asks.push(json!({ "query": "GetStackAmount", "args": [i, null, null] }));
         asks.push(json!({ "query": "GetTemplate", "args": [i, null] }));
+        asks.push(json!({ "query": "IsTradable", "args": [i, null] }));
     }
     let answers = player.bridge.batch(&asks)?;
     for i in 0..items.len() {
-        let int = |k: usize| answers.get(5 * i + k).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64).unwrap_or(0);
-        let template = answers.get(5 * i + 4).and_then(|a| a.pointer("/args/1")).and_then(Value::as_str).unwrap_or_default();
+        let told = |k: usize, at: &str| answers.get(6 * i + k).and_then(|a| a.pointer(at)).and_then(Value::as_i64);
+        let int = |k: usize| told(k, "/args/1").unwrap_or(0);
+        let template = answers.get(6 * i + 4).and_then(|a| a.pointer("/args/1")).and_then(Value::as_str).unwrap_or_default();
         let potion = crate::play::combat::tactics::POTIONS.iter().any(|p| template.ends_with(guid(p)));
-        if int(0) != 1 {
+        if int(0) != 1 && told(5, "/args/1") != Some(0) {
             // (A stack's worth is the whole stack's; its supplies are one's.)
-            out.push(Ware { supply: int(1), worth: int(2) / int(3).max(1), potion });
+            out.push(Ware { supply: int(1), worth: a_piece(int(2), int(3), told(3, "/args/2").unwrap_or(0)), potion });
         }
     }
     Ok(out)
@@ -374,8 +393,8 @@ fn leave(player: &mut Player, why: &str) {
     player.trade.stage = if matches!(player.trade.stage, Stage::Idle | Stage::Going(_) | Stage::Opening(_)) { Stage::Idle } else { Stage::Closing(None) };
 }
 
-/// Whether `trader` sells what the party wants now (asked of its wares, and taken to hold for a while).
-fn sells(player: &mut Player, trader: &str) -> Result<bool, BridgeError> {
+/// Whether `trader` sells what the party wants now (asked of its wares, and taken to hold for a while), and is no enemy.
+fn sells(player: &mut Player, host: &str, trader: &str) -> Result<bool, BridgeError> {
     let want = player.trade.want;
     if let Some((at, yes)) = verdicts(&player.trade, want).get(trader) {
         if at.elapsed() < if *yes { STOCKED_FOR } else { AGAIN } {
@@ -383,7 +402,8 @@ fn sells(player: &mut Player, trader: &str) -> Result<bool, BridgeError> {
         }
     }
     let int = |name: &str| -> Result<Option<i64>, BridgeError> { Ok(player.bridge.query(name, &[json!(trader), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64))) };
-    let yes = int("IsDead")? != Some(1) && int("CanTrade")? == Some(1) && choose_for(want, &wares(player, trader)?).is_some();
+    let foe = player.bridge.query("IsEnemy", &[json!(host), json!(trader), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1);
+    let yes = !foe && int("IsDead")? != Some(1) && int("CanTrade")? == Some(1) && choose_for(want, &wares(player, trader)?).is_some();
     verdicts_mut(&mut player.trade, want).insert(trader.to_string(), (Instant::now(), yes));
     Ok(yes)
 }
@@ -435,7 +455,7 @@ fn found(player: &mut Player, host: &str, level: &str) -> Result<Vec<(String, Po
 /// map where it is far.
 fn pick(player: &mut Player, host: &str, level: &str) -> Result<Option<Picked>, BridgeError> {
     if let Some(&(_, trader, place)) = TRADERS.iter().find(|t| t.0 == level && player.trade.want == Want::Supplies) {
-        if sells(player, trader)? {
+        if sells(player, host, trader)? {
             if let Some(at) = player.bridge.position(trader)? {
                 return Ok(Some(Picked { trader: trader.to_string(), place: Some(place.to_string()), at }));
             }
@@ -450,7 +470,7 @@ fn pick(player: &mut Player, host: &str, level: &str) -> Result<Option<Picked>, 
             continue;
         }
         asked += 1;
-        if sells(player, &trader)? {
+        if sells(player, host, &trader)? {
             return Ok(Some(Picked { trader, place: None, at }));
         }
         // (A few at a time: a sweep of every trader of a level held the party still for sixteen seconds.)
@@ -576,7 +596,7 @@ fn potion_errand(player: &mut Player, host: &str, region: &str, purse: i64, free
     if purse < POTION_PURSE {
         return Ok(None);
     }
-    let want = POTIONS_EACH * story::party(player)?.len() as i64;
+    let want = potions_wanted(story::party(player)?.len(), purse);
     let have = potions(player)?;
     if have >= want {
         return Ok(None);
@@ -797,7 +817,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                     leave(player, &format!("the gold went and no healing potion came ({had} before, {have} after)"));
                     return Ok(Some(Step::Acted("a purchase brought nothing".into())));
                 }
-                let want = POTIONS_EACH * story::party(player)?.len() as i64;
+                let want = potions_wanted(story::party(player)?.len(), purse);
                 let more = have < want && purse >= POTION_PURSE && choose_potion(&wares(player, &trader)?).is_some();
                 player.trade.stage = if more { Stage::Picking } else { Stage::Closing(None) };
                 return Ok(Some(Step::Acted("bought a healing potion".into())));
@@ -845,6 +865,14 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stack_is_worth_its_pieces() {
+        assert_eq!(a_piece(96, 1, 6), 16, "six greater healing potions, the first count telling of one");
+        assert_eq!(a_piece(150, 6, 6), 25);
+        assert_eq!(a_piece(40, 1, 0), 40, "no second count told");
+        assert_eq!((potions_wanted(4, 900), potions_wanted(4, 7_979)), (8, 16));
+    }
 
     #[test]
     fn a_trader_floors_above_is_not_passed_by() {

@@ -133,9 +133,8 @@ const DENS: [&str; 3] = ["S_UND_", "S_PLA_ZhentDungeon_", "S_FOR_Bottomless_"];
 /// The hunt's knowledge.
 #[derive(Debug, Clone, Default)]
 pub struct Hunt {
-    /// how many times each stage's gate found the party short of its level and an older save was loaded for it (kept
-    /// across runs: each time one further back)
-    pub(crate) short_reloads: std::collections::BTreeMap<String, u32>,
+    /// how many times each stage's gate found the party short of its level and had the level taken up again (this run)
+    pub(crate) short: std::collections::BTreeMap<String, u32>,
     /// prey in a row that no walk led to (the hunt is given up after [`UNREACHABLE_GIVE_UP`])
     unreachable_streak: u32,
     /// whether the hunt under way goes among the dens too ([`Ground::Dens`])
@@ -181,6 +180,19 @@ pub struct Hunt {
 }
 
 impl Hunt {
+    /// Takes all the prey that was let be up again; with `fallen`, those the party fell to as well.
+    pub(crate) fn afresh(&mut self, fallen: bool) {
+        (self.prey, self.nearest, self.last_step, self.surveyed) = (None, None, None, None);
+        (self.unreachable_streak, self.travels, self.no_way, self.shots) = (0, 0, 0, 0);
+        self.unreachable.clear();
+        self.travelled_for.clear();
+        self.left_for_good.clear();
+        self.chosen.clear();
+        if fallen {
+            self.too_strong.clear();
+        }
+    }
+
     /// The enemy hunted now, if any.
     pub fn prey(&self) -> Option<&str> {
         self.prey.as_deref()

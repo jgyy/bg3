@@ -43,12 +43,12 @@ pub(crate) use leaps::MOST as LEAP_MOST;
 pub(crate) use leaps::{leave_behind, scatter};
 mod ride;
 
-pub use cut_off::{forget_when_cut_off, reset_trapped, still_cut_off, stranded, trapped};
+pub use cut_off::{by_nearest, forget_when_cut_off, reset_trapped, still_cut_off, stranded, trapped};
 use felt::{board, next_spot, step_towards};
 pub(crate) use felt::{reachable, walkable};
 pub(in crate::play::story) use flood::leads as flood_leads;
 pub(crate) use ladder::cut_a_looping_climb;
-pub(in crate::play::story) use leaps::watch as watch_for_leaps;
+pub(in crate::play::story) use leaps::{led_to, watch as watch_for_leaps};
 pub(in crate::play::story) mod harm;
 pub(in crate::play::story) use ride::{ride, riding};
 
@@ -136,6 +136,10 @@ const ACROSS_NEAR: f64 = 4.0;
 const TRAIL_LOOK: Duration = Duration::from_millis(700);
 /// How long one linked to the party is left to follow by itself before it is called (a call unlinks it).
 const FOLLOW_FOR: Duration = Duration::from_secs(6);
+/// How long one that stands still meanwhile is left to: the engine is not walking it (three stood 28 m off for six seconds).
+const FOLLOW_STILL: Duration = Duration::from_millis(1200);
+/// How far one has gone to be walking, in metres.
+const A_STEP: f64 = 0.5;
 /// How near the host a companion that is not linked to its group is called before it is linked.
 const LINK_NEAR: f64 = 8.0;
 /// How long a companion called back is given before it is called again.
@@ -236,7 +240,7 @@ const FAR_END: f64 = 15.0;
 #[derive(Debug, Clone, Default)]
 pub struct Travel {
     /// how near the end of its walk the host has come
-    closing: Option<leaps::Closing>,
+    closing: leaps::Closings,
     /// when the host last landed a jump (it takes a moment to get going again)
     pub(crate) landed: Option<Instant>,
     /// the gap the host jumped last, while others of the party have yet to come over it
@@ -484,7 +488,7 @@ pub(crate) fn walk_to(player: &Player, who: &str, to: Pos, event: &str) -> Resul
     if let Some(from) = player.bridge.position(who)? {
         // (On a ladder: an order now takes the climber off it half way, down it falls, and up it climbs again, for ever. The climb
         // is left to end.)
-        if ladder::climbing(player, who, from)? {
+        if ladder::on_one(player, who, from)? {
             return Ok(true);
         }
         if let Some(door) = super::chart::barred(player, from, to)? {
@@ -800,8 +804,13 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
             recall.since = now;
         }
         if together && recall.since.elapsed() < FOLLOW_FOR && recall.left.is_none() && !held_back {
-            called = true;
-            continue;
+            if distance3(stands, recall.walked.0) > A_STEP {
+                recall.walked = (stands, now, d.min(recall.walked.2));
+            }
+            if queueing || recall.walked.1.elapsed() < FOLLOW_STILL {
+                called = true;
+                continue;
+            }
         }
         if recall.left.take().is_some() {
             (recall.since, recall.walked) = (now, (stands, now, d));

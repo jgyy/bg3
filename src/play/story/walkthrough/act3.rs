@@ -26,6 +26,94 @@ const GORTASH: &str = "S_GLO_Gortash_b878a854-f790-4999-95c4-3f20f00f65ac";
 const CROWNED: &str = "WYR_KillDirectorGortash_State_AfterCeremony_a05a6945-21ad-400d-80bc-7b4934571c57";
 /// He was met (set at the coronation, and kept).
 const GORTASH_MET: &str = "GLO_Gortash_HasMet_74cffb8f-fc93-4c67-a12e-aa2cc8890291";
+/// Nina Dortmell, the child who means to raise her brother in the Lower City's graveyard (Act3b_LOW_KurwinCoffin.txt).
+const NINA: &str = "S_LOW_KurwinCoffin_KidNecromancer_2be44da8-cada-4e84-a788-fc9813fa651e";
+/// What she is at was heard of her.
+const NINA_MET: &str = "LOW_KurwinCoffin_HasMet_KidNecromancer_2035071a-7172-af46-9542-4b068c336668";
+/// Mortarch Scyre of Kelemvor, who keeps the graveyard.
+const MORTARCH: &str = "S_LOW_KurwinCoffin_KelemvorPriestess_74f08242-30d7-4ad5-a0d7-36aa75b213cc";
+/// She was told of Nina, and goes to her.
+const MORTARCH_TOLD: &str = "LOW_KurwinCoffin_State_PriestessSavingNina_17dd161f-0656-39b4-b5f0-c945fe5bc679";
+/// Nina's matter is settled: she lets her brother rest (every one of the dead she would have raised is paid for as if it were struck
+/// down), she ran away, or she raised him.
+const NINA_SETTLED: Done = Done::Either(
+    &Done::Flag("LOW_KurwinCoffin_State_PriestessAndNecromancer_WontRaiseBrother_278ab1a1-8117-79d6-26e2-1a85e4dbbc90"),
+    &Done::Either(
+        &Done::Flag("LOW_KurwinCoffin_State_PriestessAndNecromancer_NinaRanAway_99e9aa29-9d46-312f-dbc6-b40e528497fc"),
+        &Done::Flag("LOW_KurwinCoffin_State_KidNecromancer_RaisedBrotherFromDead_50f20126-fafe-f712-8e3d-08d521ea183d"),
+    ),
+);
+/// The great press in the cellar of the Baldur's Mouth's house (Act3b_LOW_BaldursMouthGazette.txt): a gremlin, Jelliwig, lives in it.
+const PRESS: &str = "S_LOW_BaldursMouth_BigMagicalPress_a6468d7c-2e5d-4cfb-a80d-fc5771c5795a";
+/// The gremlin was met: an inspiration of the Sage's (Gale is one; the party shares the points).
+const GREMLIN_MET: &str = "LOW_BaldursMouth_HasMet_PrinterGremlin_f89f6d6f-17dc-4089-acb9-e859beec6e75";
+/// The press runs at full tilt, and nobody is to be met in it.
+const PRESS_JAMMED: &str = "LOW_BaldursMouth_State_PrinterJammed_f1e28436-528e-4607-ac58-acbb73065b4e";
+/// The boards nailed over the two doors of Crimson Draughts, the house of the blood merchant Araj, who is not at home in this game
+/// (Act3b_LOW_BloodMerchantExplosive.txt): with one broken its door unlocks, and the key to the laboratory's hatch lies within.
+const DRAUGHTS_BOARDS: [&str; 2] = ["S_LOW_BloodMerchant_Barricade_000_f211d987-614c-4511-b88b-9a70e88741cd", "S_LOW_BloodMerchant_Barricade_001_0b35a759-2c9d-4540-a0df-2c10790bfb2b"];
+/// Either is broken.
+const DRAUGHTS_OPEN: Done = Done::Either(&Done::Destroyed(DRAUGHTS_BOARDS[0]), &Done::Destroyed(DRAUGHTS_BOARDS[1]));
+/// The boards over the door of Franc Peartree's house, which the Flaming Fist have nailed shut (Act3b_LOW_SerialKiller_General.txt).
+const PEARTREE_BOARDS: &str = "S_LOW_SerialKiller_PeartreeBarricade_021bcbd0-4d19-47c0-8b5e-38e2ec1bdb25";
+/// Clotilde, who leads the Bhaalists in wait in Bloomridge Park (Act3b_LOW_Park.txt).
+const CLOTILDE: &str = "S_LOW_Park_Bhaal_Leader_ecb818a4-d67d-4e7f-b917-552654a4cb61";
+/// The two strongest of them.
+const PARK_ASSASSINS: [&str; 2] = ["S_LOW_Park_BhaalAssassin03_f28f8cd6-dc57-434e-a3ac-ed13cd9ed952", "S_LOW_Park_BhaalAssassin05_3eef8b7b-f06e-4afb-b4c7-c21bb6dd0268"];
+/// The button by the wine racks of the Elfsong's cellar, and the cask it opens, the Knights of the Shield's hideout behind it.
+const CASK_BUTTON: &str = "S_LOW_Elfsong_HiddenButton_88609209-1e67-4792-8606-155cc039d1bc";
+/// The cask.
+const CASK: &str = "S_LOW_Elfsong_SecretDoor_0c7833f6-740c-47fb-b4a0-dec5eaa53cbd";
+/// Ch'r'ai Har'rak, who leads the githyanki that wait in the hideout's hall for the Astral Prism.
+const HARRAK: &str = "S_LOW_Elfsong_GithyankiShield_Paladin_54467aa9-33dd-41c4-bd77-87a71ed22c16";
+/// They are beaten, or were sent away.
+const GITH_BEATEN: &str = "LOW_Elfsong_State_GithDefeated_e71ce258-1948-4a32-8834-9e4a6d3e2446";
+/// Head Clerk Meadhoney, at the Counting House's counter (Act3b_LOW_CountingHouse.txt).
+const HEAD_CLERK: &str = "S_LOW_CountingHouse_HeadClerk_14f97819-1e07-4758-9ca8-d7802c610c43";
+/// He gave the party a pass to the vaults.
+const VAULT_PASS: &str = "LOW_CountingHouse_State_HeadClerkGavePass_bc3d6237-d027-479c-b965-d1b469552e61";
+/// The guard at the stairs down from its lobby, and the one before its vaults.
+pub(crate) const BANK_GUARDS: [&str; 2] = ["S_LOW_CountingHouse_LobbyMainGuard_812a2565-3c84-4c47-9255-5d66d840ede4", "S_LOW_CountingHouse_VaultMainGuard_936953b6-059b-4ed6-b03a-5d1b340f8889"];
+/// The bank is at war with the party: the guard at its stairs fell, or its clerks fled and are not coming back.
+const BANK_AT_WAR: Done = Done::Either(&Done::Dead(BANK_GUARDS[0]), &Done::Gone(HEAD_CLERK));
+/// The first lets the party down the stairs: its trespassing is over.
+pub(crate) const BANK_STAIRS: &str = "LOW_CountingHouse_State_PassedLobbyCheckpoint_085b0568-d4e7-72f4-9281-712589a0733c";
+/// The second lets it into the vaults.
+pub(crate) const BANK_VAULTS: &str = "LOW_CountingHouse_State_PassedVaultCheckpoint_b67acf0a-5a0e-f363-293e-d913b5bce599";
+/// The button that takes the trap off its vaults' checkpoint, and the flags of the trap sprung and off.
+const BANK_BUTTON: &str = "S_LOW_CountingHouse_VaultTrapDisarm_e38baa9a-44b3-4333-9943-0304b78825aa";
+/// The trap was sprung: the gates are shut.
+const BANK_TRAP_SPRUNG: &str = "LOW_CountingHouse_State_VaultCheckpointTrapTriggered_7a29cd4d-061a-4f7a-b362-a1db8cb26728";
+/// It is off: they are open.
+const BANK_TRAP_OFF: &str = "LOW_CountingHouse_State_VaultCheckpointTrapDisarmed_6f1f7cad-4ab8-48d2-8638-c5d1316f629f";
+/// Aelis Siryasius, the mad sorcerer of the sewers, and his grease (Act3b_LOW_SewerBoosters.txt).
+const AELIS: &str = "S_LOW_FireWizard_5a4f7f77-43c9-4f84-b3f4-4076d876ccde";
+/// He was talked down: he and his are paid for.
+const AELIS_CALM: &str = "LOW_Sewer_State_FireWizardPeace_dc00f52a-cbc2-c709-80a5-a291a97829da";
+/// Blythe, who leads the Bhaalists that shoot at refugees in the sewers.
+const BLYTHE: &str = "S_LOW_Bhaalist01_336fe388-afbe-4b9b-a86e-aec927658019";
+/// They are beaten.
+const SHOOTERS_BEATEN: &str = "LOW_Sewer_State_BaahlShootersDefeated_deb6b4eb-4b04-40c3-9749-e42003d77b88";
+/// Two of the three Bhaalists who guard the sluice gate of the Stone Lord's hideout (Act3b_LOW_MinscHideout.txt).
+const SLUICE_GUARDS: [&str; 2] = ["S_LOW_MinscHideout_SluiceGuard_000_344ca9a0-d7ac-4a22-b859-6e99b6c45a18", "S_LOW_MinscHideout_SluiceGuard_002_c24f4c4a-58ad-4c82-b968-5eb7c422993c"];
+/// Mirie, who keeps the desk of the House of Grief (Act3b_LOW_HouseOfGrief.txt).
+const MIRIE: &str = "S_LOW_GriefAttendant_2d74b412-6ed8-438a-b229-6cee7a48acca";
+/// She gave leave to go into the Mapping Room.
+const GRIEF_LEAVE: &str = "LOW_HouseOfGrief_State_GotPermissionToEnter_f9e76b17-2592-48aa-8546-e86e4c0efceb";
+/// The bench of the Mapping Room, where Viconia's likeness speaks to who sits down.
+const GRIEF_BENCH: &str = "S_LOW_GriefBench_a282c6af-9767-4022-8a20-7cd3f6ac4754";
+/// The wall behind the altar that opens once she has spoken to Shadowheart.
+const GRIEF_WALL: &str = "S_LOW_SecretDoor_309650e9-6013-449e-a487-6d6d348d82bd";
+/// The door behind it, down to the Cloister of Sombre Embrace.
+const TO_CLOISTER: &str = "S_DOOR_Invisible_A_ToGrotto_fb614206-fede-4849-969c-a2f71ab33c6a";
+/// Viconia DeVir, in her hall there (Act3b_LOW_SharGrotto.txt).
+const VICONIA: &str = "S_LOW_Viconia_b1ea974d-96fb-47ca-b6d9-9c85fcb69313";
+/// Shadowheart was given up to her: she is lost for good.
+const SOLD: &str = "LOW_SharGrotto_Event_SurrenderShadowheart_bfc7f3b7-4e58-44e1-bb58-131ee77fc0ad";
+/// Viconia is done with: she was beaten, or no Shadowheart is there to be asked for.
+const VICONIA_DONE: Done = Done::Either(&Done::Flag("LOW_Grotto_State_ViconiaDefeated_8e27eb4e-8d52-4966-8aa4-e658ff595097"), &Done::Apart(SHADOWHEART));
+/// The party is down in the cloister, or done there. (Told by Viconia's hall, the steps that only lead to her wait for its level too.)
+const IN_CLOISTER: Done = Done::Either(&Done::Near(VICONIA, 130.0), &VICONIA_DONE);
 /// Cora Highberry, whose wine festival the Bhaalist Dolor means to end in murder.
 const CORA: &str = "S_LOW_CoraHighberry_8a520cf7-c5da-419f-bdd4-792b27c5c679";
 /// The Bhaalists' list of targets (UNI_LOW_TargetList) that lies by Alexander Rainforest's body, upstairs in his home.
@@ -40,6 +128,10 @@ const ON_THE_MURDERS: Done = Done::Either(&Done::Flag(KNOWS_TARGETS), &Done::Eit
 const DOLOR: &str = "S_LOW_Dolor_55837c0f-0171-4020-a4a3-dd6de7ffc134";
 /// He is dead.
 const DOLOR_DEAD: &str = "LOW_SerialKiller_State_DolorIsDead_fa48e3fe-dc3c-b5c5-09f1-039a5b6974cf";
+/// He has moved on from Cora Highberry's festival to the next on his list, Figaro Pennygood at the Facemaker's Boutique.
+const DOLOR_AT_FIGARO: &str = "LOW_SerialKiller_State_DolorAtFigaro_0c0df309-ff40-f3ef-9df4-c37b86f6e666";
+/// Nothing more is wanted of him: he is dead, the word he knows is known, or its door stands open.
+const DOLOR_DONE_WITH: Done = Done::Either(&Done::Flag(DOLOR_DEAD), &Done::Either(&Done::Flag(KNOWS_WORD), &Done::Flag(CELLAR_OPEN)));
 /// Orin's note to him, in his pack: it holds the Murder Tribunal's word of passage.
 const ORIN_NOTE: &str = "S_LOW_SerialKiller_NoteFromOrin_9c029a99-2636-4c19-9ff3-c7564a91cd35";
 /// The word of passage is known (by the note taken or read: the cellar door offers no guess at it).
@@ -183,6 +275,10 @@ const HEAPSIDE_WAYPOINT: &str = "S_LOW_Waypoint_HeapsideBarracks_1a563b67-61b2-4
 const ALAN: &str = "S_LOW_Elfsong_Inkeeper_81651113-d779-44e8-9d46-d49d5577453b";
 /// The Elfsong's upper floor is paid for: the city's camp is the tavern from then on, and the alley never again (Act3b_Camp.txt).
 const ELFSONG_RENTED: &str = "CAMP_Elfsong_PaymentDone_fd063151-f443-4b87-80bf-6a9441b2b4d7";
+/// Volo, whom a mob has tied to a cart of smokepowder by the docks.
+const VOLO: &str = "S_GLO_Volo_2af25a85-5b9a-4794-85d3-0bd4c4d262fa";
+/// Set once Volo has come to the party's camp.
+const VOLO_AT_CAMP: &str = "GLO_Volo_State_AtCamp_de1cadca-2eca-4cee-a3dc-e262bbb92277";
 /// The hatch in the Elfsong's kitchen, and the stairs back up from the cellar under it.
 const KITCHEN_HATCH: &str = "S_HatchtoElfsongbasement_5755d423-07b6-4dd1-845c-23eff0bdf854";
 /// Those stairs.
@@ -329,10 +425,121 @@ pub(super) const LINE: &[Objective] = &[
         optional: true,
         ..plain("camp on the Elfsong's upper floor", "CTY_Main_A", Goal::Camp(HEAPSIDE_WAYPOINT), Done::Either(&Done::SetFoot("CMP_CTY_Elfsong"), &Done::Unset(ELFSONG_RENTED)))
     },
-    // Act3b_LOW_ElfsongTavern.txt: the cellar under the kitchen, and its rats (the wine cask's buttons are let be: githyanki wait
+    // Act3b_LOW_ElfsongTavern.txt: the cellar under the kitchen, and its rats (the wine cask is opened later: githyanki wait
     // behind it).
     Objective { optional: true, ..plain("go down into the Elfsong's cellar", "CTY_Main_A", Goal::Use(KITCHEN_HATCH), Done::SetFoot("CTY_ElfsongBasement")) },
     Objective { optional: true, passage: true, ..plain("come back up from the Elfsong's cellar", "CTY_Main_A", Goal::Use(CELLAR_STAIRS), Done::Far(CELLAR_STAIRS, 150.0)) },
+    // Act3b_LOW_VoloFate.txt: the mob about Volo's cart is talked to as it sees the party; however the talk ends, the agitator's torch
+    // sets the trail to the powder alight, and Volo is untied in the fight (`combat::plans::captives`), then spoken to.
+    Objective {
+        optional: true,
+        rested: true,
+        prefer: &["done no harm", "ready your weapon"],
+        avoid: &["go ahead", "burn him", "guilty", "leave"],
+        ..plain("free Volo from the mob at the docks", "CTY_Main_A", Goal::Talk(VOLO), Done::Either(&Done::Flag(VOLO_AT_CAMP), &Done::Dead(VOLO)))
+    },
+    // What pays at level 10 and no hunt comes to: each begins with a talk, or lies behind a hidden door. (The hunts had found nothing more
+    // the party could walk to, and it went on to the undercity two levels short, 2026-12-16. The answers are the dialogues' own.)
+    // Act3b_LOW_KurwinCoffin.txt: told of Nina, the Mortarch goes to her and talks her out of it: no roll, and no fight.
+    Objective {
+        optional: true,
+        prefer: &["magic isn't a game"],
+        avoid: &["scroll", "focus your power", "raise undead", "teach", "keep trying", "instinct"],
+        ..plain("hear what Nina Dortmell is at in the graveyard", "CTY_Main_A", Goal::Talk(NINA), Done::Either(&Done::On(NINA_MET, NINA), &NINA_SETTLED))
+    },
+    Objective {
+        optional: true,
+        prefer: &["trying to perform necromancy", "i'm good"],
+        ..plain("tell the Mortarch of Nina", "CTY_Main_A", Goal::Talk(MORTARCH), Done::Either(&Done::On(MORTARCH_TOLD, MORTARCH), &NINA_SETTLED))
+    },
+    Objective {
+        optional: true,
+        prefer: &["she's right", "simply listen", "i'm good"],
+        avoid: &["decade", "join him"],
+        ..plain("hear the Mortarch and Nina out", "CTY_Main_A", Goal::Talk(MORTARCH), NINA_SETTLED)
+    },
+    // bg3.wiki/wiki/Crimson_Draughts, /Peartree%27s_Home: two houses nailed shut, each over a cellar that is an area of its own. The street's
+    // patrols call it a crime where they see it done.
+    Objective { optional: true, unwatched: true, ..plain("break the boards of Crimson Draughts", "CTY_Main_A", Goal::Attack(DRAUGHTS_BOARDS[0]), DRAUGHTS_OPEN) },
+    Objective { optional: true, unwatched: true, ..plain("break the other boards of Crimson Draughts", "CTY_Main_A", Goal::Attack(DRAUGHTS_BOARDS[1]), DRAUGHTS_OPEN) },
+    Objective { optional: true, unwatched: true, ..plain("break the boards of Peartree's house", "CTY_Main_A", Goal::Attack(PEARTREE_BOARDS), Done::Destroyed(PEARTREE_BOARDS)) },
+    // bg3.wiki/wiki/Act_Three/Inspiration: a point for the Sage, a conversation away (the cellar's two Steel Watchers are dead).
+    Objective {
+        optional: true,
+        prefer: &["sounds good", "how do we do that", "get on with finding"],
+        avoid: &["force the", "reach inside", "wrench", "flick of the wrist", "meddle"],
+        ..plain("meet the gremlin in the Baldur's Mouth's press", "CTY_Main_A", Goal::Use(PRESS), Done::Either(&Done::Flag(GREMLIN_MET), &Done::Flag(PRESS_JAMMED)))
+    },
+    // Act3b_LOW_Park.txt: they show themselves as the party comes by the fountain, and turn on it whatever is said.
+    Objective {
+        optional: true,
+        rested: true,
+        prefer: &["protect them from you", "no one but myself"],
+        avoid: &["join", "go ahead"],
+        focus: &["Bhaal_Leader_ecb818a4", "S_LOW_Park_BhaalAssassin01", "S_LOW_Park_BhaalAssassin02", "S_LOW_Park_BhaalAssassin04"],
+        ..plain(
+            "walk into the Bhaalists' ambush in Bloomridge Park",
+            "CTY_Main_A",
+            Goal::Reach(CLOTILDE, 4.0),
+            Done::Both(&Done::Dead(CLOTILDE), &Done::Both(&Done::Dead(PARK_ASSASSINS[0]), &Done::Dead(PARK_ASSASSINS[1]))),
+        )
+    },
+    // Act3b_LOW_ElfsongTavern.txt: the gate masters on the raised ends call one ally a turn each, three at most, and do not fight
+    // themselves: the fighters fall first, and each who comes is paid for.
+    Objective { optional: true, rested: true, ..plain("open the Elfsong's wine cask", "CTY_Main_A", Goal::UseOnce(CASK_BUTTON), Done::Either(&Done::Opened(CASK), &Done::Flag(GITH_BEATEN))) },
+    Objective {
+        optional: true,
+        prefer: &["orpheus lives", "true prince", "die trying", "fought stronger", "how did you know", "attack"],
+        focus: &["GithyankiShield_Gish", "GithyankiShield_Ranger", "GithyankiShield_Paladin"],
+        ..plain("fight the githyanki behind the Elfsong's wine cask", "CTY_Main_A", Goal::Reach(HARRAK, 8.0), Done::Flag(GITH_BEATEN))
+    },
+    // Act3b_LOW_CountingHouse.txt: below its stairs the Counting House's guards draw on whoever comes without a pass, seventeen of them, and
+    // the explorer walked the party in among them on its way to the vaults (it fell, 2026-12-16). The clerk gives one who gets him
+    // to say what ails him, and offers to see to it, a pass; each of the two guards is shown it (bg3.wiki/wiki/Bloris_Meadhoney).
+    Objective {
+        optional: true,
+        prefer: &[
+            "remind me again where",
+            "let me down into your vault",
+            "shout your worries out",
+            "let me help",
+            "tell me what's going on",
+            "body language says otherwise",
+            "is everything all right",
+            "are you well",
+        ],
+        avoid: &["open an account", "robbery", "nine-fingers", "probe his thoughts", "leave"],
+        ..plain("win a pass to the Counting House's vaults", "CTY_Main_A", Goal::Talk(HEAD_CLERK), Done::Either(&Done::Either(&Done::Flag(VAULT_PASS), &Done::Flag(BANK_STAIRS)), &BANK_AT_WAR))
+    },
+    Objective {
+        optional: true,
+        needs: Some(&Done::Flag(VAULT_PASS)),
+        prefer: &["here it is"],
+        ..plain("show the pass at the Counting House's stairs", "CTY_Main_A", Goal::Talk(BANK_GUARDS[0]), Done::Either(&Done::Flag(BANK_STAIRS), &BANK_AT_WAR))
+    },
+    Objective {
+        optional: true,
+        needs: Some(&Done::Flag(BANK_STAIRS)),
+        prefer: &["here you are", "just before me", "just showed it to you"],
+        ..plain("show the pass before the Counting House's vaults", "CTY_Main_A", Goal::Talk(BANK_GUARDS[1]), Done::Either(&Done::Flag(BANK_VAULTS), &Done::Dead(BANK_GUARDS[1])))
+    },
+    // (A foot on one of the checkpoint's four plates shuts its gates and lets gas in between them, until the button in the guards' room
+    // behind it is pressed: whoever stands on that side of the gates presses it.)
+    Objective {
+        optional: true,
+        held: true,
+        alone: true,
+        anyone: true,
+        ..plain("open the gates of the Counting House's checkpoint", "CTY_Main_A", Goal::Use(BANK_BUTTON), Done::Either(&Done::Flag(BANK_TRAP_OFF), &Done::Unset(BANK_TRAP_SPRUNG)))
+    },
+    // (Where the bank has drawn on the party already, its guards strike at sight and no pass helps: they are met on purpose, rested, and
+    // not on the way to somewhere else: fifteen of the ninth level and two Steel Watchers, who burst where they fall.)
+    Objective {
+        optional: true,
+        rested: true,
+        needs: Some(&BANK_AT_WAR),
+        ..plain("beat the guards of the Counting House's vaults", "CTY_Main_A", Goal::Attack(BANK_GUARDS[1]), Done::Either(&Done::Flag(BANK_VAULTS), &Done::Dead(BANK_GUARDS[1])))
+    },
     // The Lower City, before the story goes under it.
     plain("explore the Lower City", "CTY_Main_A", Goal::Explore, Done::GivenUp("explore the Lower City")),
     // (Every enemy left in it, for its experience.)
@@ -349,12 +556,17 @@ pub(super) const LINE: &[Objective] = &[
         prefer: &["wine is poisonous", "your life is in danger", "poison", "drink first", "attack the poisoner", "murderer"],
         avoid: &["love a glass", "bottoms up", "cheers", "drink up"],
         focus: &[DOLOR],
-        ..plain(
-            "warn Cora Highberry of the poisoner at her festival",
-            "CTY_Main_A",
-            Goal::Talk(CORA),
-            Done::Either(&Done::Flag(DOLOR_DEAD), &Done::Either(&Done::Flag(KNOWS_WORD), &Done::Flag(CELLAR_OPEN))),
-        )
+        ..plain("warn Cora Highberry of the poisoner at her festival", "CTY_Main_A", Goal::Talk(CORA), Done::Either(&DOLOR_DONE_WITH, &Done::Flag(DOLOR_AT_FIGARO)))
+    },
+    // Act3b_LOW_SerialKiller_FigarosCosmeticShop.txt: the one who pours her wine may be a doppelganger, and Dolor himself gone
+    // on to the next of his list; the door to the back of the shop starts his scene, and the fight comes after it. (Cora had
+    // given her thanks, and was talked to every seven seconds all the same, for him to die, 2026-12-16.)
+    Objective {
+        prefer: &["attack", "stop", "step out"],
+        avoid: &["leave"],
+        focus: &[DOLOR],
+        rested: true,
+        ..plain("stop Dolor at the Facemaker's Boutique", "CTY_Main_A", Goal::Attack(DOLOR), Done::Either(&DOLOR_DONE_WITH, &Done::Unset(DOLOR_AT_FIGARO)))
     },
     // (Taken from his body only: while he lives, it is his.)
     plain("take Orin's note from Dolor", "CTY_Main_A", Goal::Take(ORIN_NOTE), Done::Either(&Done::Flag(KNOWS_WORD), &Done::Either(&Done::Flag(CELLAR_OPEN), &Done::Unset(DOLOR_DEAD)))),
@@ -385,12 +597,68 @@ pub(super) const LINE: &[Objective] = &[
         ..plain("kill Sarevok at the Murder Tribunal", "CTY_Main_A", Goal::Attack(SAREVOK), Done::Flag(SAREVOK_DEAD))
     },
     plain("take Sarevok's amulet", "CTY_Main_A", Goal::Take(AMULET), Done::Either(&Done::Held(AMULET), &Done::Flag(TEMPLE_OPEN))),
-    Objective { prefer: &["amulet"], ..plain("open Bhaal's temple with the amulet", "CTY_Main_A", Goal::Use(TEMPLE_DOORS), Done::Flag(TEMPLE_OPEN)) },
+    // What pays at level 11, in the sewers (each waits for the level its area has, `areas::waits`).
+    // Act3b_LOW_SewerBoosters.txt: one answer that he believes lets the party pass, and pays for him and all his grease.
+    Objective {
+        optional: true,
+        rested: true,
+        guided: true,
+        prefer: &["not with the absolute", "say a prayer", "i'm not a cultist", "no need for violence"],
+        avoid: &["attack", "flame is bigger", "real magic", "aboleth"],
+        focus: &["S_LOW_FireWizard", "S_LOW_GreaseElemental"],
+        ..plain("talk Aelis Siryasius down in the sewers", "CTY_Main_A", Goal::Reach(AELIS, 6.0), Done::Either(&Done::Flag(AELIS_CALM), &Done::Dead(AELIS)))
+    },
+    Objective {
+        optional: true,
+        rested: true,
+        prefer: &["free them from your tyranny"],
+        avoid: &["attack the refugees", "carry on without me"],
+        focus: &["S_LOW_Bhaalist02", "S_LOW_Bhaalist03", "S_LOW_Bhaalist04"],
+        ..plain("stop the Bhaalists who shoot at refugees", "CTY_Main_A", Goal::Reach(BLYTHE, 6.0), Done::Either(&Done::Flag(SHOOTERS_BEATEN), &Done::Dead(BLYTHE)))
+    },
+    Objective {
+        optional: true,
+        rested: true,
+        focus: &["S_LOW_MinscHideout_SluiceGuard"],
+        ..plain("fight the guards of the sluice gate", "CTY_Main_A", Goal::Reach(SLUICE_GUARDS[0], 6.0), Done::Both(&Done::Dead(SLUICE_GUARDS[0]), &Done::Dead(SLUICE_GUARDS[1])))
+    },
+    // Act3b_LOW_HouseOfGrief.txt: with Shadowheart along nothing is paid and nothing rolled for; her likeness speaks to Shadowheart on the
+    // bench, and the wall opens. Below all of the cloister fight for Viconia, twenty of them: the last of the level's deeds.
+    Objective {
+        optional: true,
+        rested: true,
+        prefer: &["let us pass", "remain silent", "say nothing"],
+        avoid: &["we should leave", "attack"],
+        ..plain("ask leave at the House of Grief", "CTY_Main_A", Goal::Talk(MIRIE), Done::Either(&Done::Flag(GRIEF_LEAVE), &Done::Either(&Done::Opened(GRIEF_WALL), &IN_CLOISTER)))
+    },
+    Objective {
+        optional: true,
+        prefer: &["go ahead", "remain silent"],
+        avoid: &["keep back", "attack"],
+        ..plain("sit down in the Mapping Room", "CTY_Main_A", Goal::Use(GRIEF_BENCH), Done::Either(&Done::Opened(GRIEF_WALL), &IN_CLOISTER))
+    },
+    Objective { optional: true, ..plain("go down into the Cloister of Sombre Embrace", "CTY_Main_A", Goal::Use(TO_CLOISTER), IN_CLOISTER) },
+    Objective {
+        optional: true,
+        prefer: &["nothing to prove", "never.", "kill viconia", "kill her", "heard enough"],
+        avoid: &["all yours", "a mistake", "let her go", "vanish"],
+        focus: &["S_LOW_GrottoCheckpointGuard", "S_LOW_ViconiaCultist_000", "S_LOW_OptionalCultist", "S_LOW_GrottoSentry"],
+        undo: &[SOLD],
+        ..plain("fight Viconia for Shadowheart", "CTY_Main_A", Goal::Reach(VICONIA, 8.0), VICONIA_DONE)
+    },
     // Act3b_LOW_BhaalTemple.txt: Orin speaks as she sees the party; the fight follows. Her chanting reapers make her
     // unstoppable while they chant.
     grow!("grow to level 12 for Bhaal's temple", "CTY_Main_A", 12),
     // (And at level 12: Cazador's palace, the undercity.)
     plain("look into the Lower City's deepest places", "CTY_Main_A", Goal::Explore, Done::GivenUp("look into the Lower City's deepest places")),
+    // (Not before: the undercity about its doors is held by patrols of seven and more, of level 12. Gone to straight from the
+    // tribunal at level 10, the party was cut down there, 2026-12-16.)
+    Objective {
+        needs: Some(&grown!("grow to level 12 for Bhaal's temple", 12)),
+        prefer: &["amulet", "slaughtered the murder tribunal"],
+        rested: true,
+        ..plain("open Bhaal's temple with the amulet", "CTY_Main_A", Goal::Use(TEMPLE_DOORS), Done::Flag(TEMPLE_OPEN))
+    },
     // Act3b_LOW_SorcerousSundries.txt: the blue portal on the shop's first floor is the tower's own; its master is only talked to
     // (nothing he is told binds the party, and only the Nightsong sent to him makes a fight of it).
     Objective {

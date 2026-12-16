@@ -1,11 +1,14 @@
 //! A walk cut off from its target: hop after hop found no way on, the map's way ending far short (a platform's lever on a
 //! floor no way here leads up to). Where no waypoint leads on, the ways tried (ledges that did not take the walker, spots
-//! kept clear of) are forgotten and the ground looked at afresh.
+//! kept clear of) are forgotten and the ground looked at afresh. And where a gate fell between the host and the others, what opens it
+//! may stand on their side: whoever is nearest goes to it.
 
 use std::time::{Duration, Instant};
 
-use crate::bridge::osi::flat_distance;
-use crate::play::Player;
+use crate::bridge::osi::{flat_distance, same};
+use crate::bridge::BridgeError;
+use crate::log_info;
+use crate::play::{story, Player, Step};
 
 /// How many hops in a row with no way on, far short of the target, make it cut off from here.
 const STRANDED: u32 = 3;
@@ -57,4 +60,32 @@ pub fn still_cut_off(player: &Player, name: &str) -> bool {
 /// afresh).
 pub fn reset_trapped(player: &mut Player) {
     player.travel.forgets = (0, None);
+}
+
+/// How near one of the party stands to something it uses, in metres.
+const AT_HAND: f64 = 2.5;
+
+/// Has whoever of the party stands nearest to `item` go up to it and use it, where that is another than the `host`: the step, and
+/// whether it was used now. None where the host stands nearest itself (or the item is nowhere). The Counting House's gates fell between
+/// the host and its three companions, the button that opens them in the guards' room on the three's side: it called them, they
+/// jumped about before the gate, and so for ever (2026-12-16).
+pub fn by_nearest(player: &mut Player, host: &str, item: &str, name: &str) -> Result<Option<(Step, bool)>, BridgeError> {
+    let Some(at) = player.bridge.position(item)? else { return Ok(None) };
+    let mut nearest: Option<(f64, String)> = None;
+    for member in story::party(player)? {
+        let Some(d) = player.bridge.position(&member)?.map(|p| super::distance3(p, at)) else { continue };
+        if player.bridge.hitpoints(&member)?.is_some_and(|hp| hp > 0) && nearest.as_ref().is_none_or(|(least, _)| d < *least) {
+            nearest = Some((d, member));
+        }
+    }
+    let Some((d, member)) = nearest.filter(|(_, member)| !same(member, host)) else { return Ok(None) };
+    if d <= AT_HAND {
+        log_info!(super::LOG, "{name}: {member} uses {item}, the host cut off from it");
+        player.bridge.use_item(&member, item, "bg3bot_use")?;
+        return Ok(Some((Step::Acted(format!("{name}: a companion used it")), true)));
+    }
+    let Some(spot) = player.bridge.valid_position(at, AT_HAND, &member)? else { return Ok(None) };
+    log_info!(super::LOG, "{name}: {member} goes to {item} ({d:.0} m), the host cut off from it");
+    super::walk_to(player, &member, spot, "bg3bot_walk")?;
+    Ok(Some((Step::Acted(format!("{name}: a companion goes to it")), false)))
 }
