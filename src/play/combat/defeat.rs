@@ -9,6 +9,7 @@ use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
 use crate::play::menus::Act;
+use crate::play::story::explore::areas::gate;
 use crate::play::{story, Player, Step, MAX_FALLS, QUICKLOAD_AGAIN, QUICKLOAD_TIME, SAME_SAVE_FALLS};
 
 /// The logger of this module.
@@ -88,7 +89,13 @@ impl Player {
             Some(pressed) if pressed.elapsed() < QUICKLOAD_TIME => Ok(Some(Step::Waited("the last quicksave is asked for".into()))),
             Some(pressed) if pressed.elapsed() < QUICKLOAD_AGAIN => Ok(None),
             _ => {
+                // (The key loads the newest there is, another timeline's too: that one is passed over in the menus.)
+                let newest = gate::newest_quicksave();
+                if newest.is_some_and(|number| self.laid_aside(number)) {
+                    return Ok(None);
+                }
                 self.quickload = Some(Instant::now());
+                self.pick_newest(newest);
                 // (The game asks whether to load: the bot is the one asking.)
                 self.asked = Some(Instant::now());
                 self.perform(Act::Key { key: "f8", why: "loading the last quicksave" }).map(Some)

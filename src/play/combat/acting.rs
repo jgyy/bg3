@@ -33,9 +33,14 @@ pub(super) fn mind_the_blows(player: &mut Player, objective: Option<&'static Obj
     Ok(true)
 }
 
-/// Whether the objective has `name` knocked out rather than killed.
-fn spared(objective: Option<&'static Objective>, name: &str) -> bool {
-    objective.is_some_and(|o| o.knock_out.iter().any(|k| crate::bridge::osi::same(k, name)))
+/// Whether the objective has `name` knocked out, or won over, rather than killed.
+pub(super) fn spared(objective: Option<&'static Objective>, name: &str) -> bool {
+    objective.is_some_and(|o| o.knock_out.iter().any(|k| crate::bridge::osi::same(k, name))) || won_over(objective, name)
+}
+
+/// Whether the objective has `name` won over by a spell: no blow at all is struck at them.
+pub(super) fn won_over(objective: Option<&'static Objective>, name: &str) -> bool {
+    objective.is_some_and(|o| o.won_over.iter().any(|k| crate::bridge::osi::same(k, name)))
 }
 
 /// The foes a spell or a shot may be aimed at: not those to be knocked out (only a blow spares them).
@@ -160,10 +165,25 @@ const FOOT_BELOW: f64 = 1.5;
 /// The mark, among what a turn has used, of a hand held up from below (once a turn: the game may refuse it).
 const HELD_UP: &str = "help from below";
 
-/// Whether no member of the party on its feet stands nearer `of` than `who` does.
+/// Whether `who` is held helpless in a way a hand ends (see [`HELD`]).
+pub(super) fn held(player: &Player, who: &str) -> Result<bool, BridgeError> {
+    for status in HELD {
+        if player.bridge.has_status(who, status)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether no member of the party on its feet stands nearer `of` than `who` does (`of` itself, where it is of the party, is no
+/// help to itself: Astarion, seized for Cazador's ritual, was the nearest to himself, and nobody else ever went to free him).
 fn nearest_to(player: &mut Player, who: &str, d: f64, of: &str) -> Result<bool, BridgeError> {
     for member in story::party(player)? {
-        if !crate::bridge::osi::same(&member, who) && player.bridge.hitpoints(&member)?.is_some_and(|hp| hp > 0) && player.bridge.distance(&member, of)?.is_some_and(|other| other < d - 0.5) {
+        if !crate::bridge::osi::same(&member, who)
+            && !crate::bridge::osi::same(&member, of)
+            && player.bridge.hitpoints(&member)?.is_some_and(|hp| hp > 0)
+            && player.bridge.distance(&member, of)?.is_some_and(|other| other < d - 0.5)
+        {
             return Ok(false);
         }
     }
@@ -173,19 +193,34 @@ fn nearest_to(player: &mut Player, who: &str, d: f64, of: &str) -> Result<bool, 
 /// Frees one of those the walkthrough or the fight's plan (see `plans::captives`) wants kept alive who is held helpless in a
 /// way a hand ends: helped by whoever stands near enough, else walked towards by the member nearest to it (or any who gets
 /// there this turn), at a dash where the walk is longer than the turn's, while the others fight on. Before the bonus action
-/// is spent on anything: the jump up to the captive takes it. (Volo sits on a cart of smokepowder at the end of a burning
+/// is spent on anything: the jump up to the captive takes it. And before anybody goes for an enemy. (Volo sits on a cart of smokepowder at the end of a burning
 /// trail: he was blown up three times in the third round, 2026-12-16, with the fight as good as won.)
 pub(super) fn free(player: &mut Player, who: &str, t: &mut Turn, guard: &[&'static str], movement: f64) -> Result<Option<Step>, BridgeError> {
     for &kept in guard {
-        let mut held = false;
-        for status in HELD {
-            held = held || player.bridge.has_status(kept, status)?;
-        }
-        if !held {
+        if crate::bridge::osi::same(kept, who) || !held(player, kept)? {
             continue;
         }
         let (Some(at), Some(d)) = (player.bridge.position(kept)?, player.bridge.distance(who, kept)?) else { continue };
-        if d <= HELP_REACH {
+        let Some(from) = player.bridge.position(who)? else { continue };
+        let across = crate::bridge::osi::flat_distance(from, at);
+        let up = at[1] - from[1];
+        if t.actions == 0 && across <= FROM_BELOW && up.abs() <= REACH_UP {
+            // (Beside it with the action gone on the way there: a fighter's surge frees it all the same.)
+            if let Some(cost) = can_cast(player, who, t, SURGE, 0.0)? {
+                log_info!(LOG, "{who} surges, to free {kept}");
+                (t.surge_seen, t.actions) = (true, t.actions + 1);
+                cast(player, who, t, SURGE, &cost, who)?;
+                return Ok(Some(Step::Acted("surged".into())));
+            }
+            // (And one with no surge waits there for its next turn: got to Astarion with the last of its turn, the host walked off
+            // again at the next enemy.)
+            t.ready = Some(" (beside whom it frees next)");
+            return Ok(None);
+        }
+        // (On ground a walk leads to, however it slopes: gone to right beside it. The rune Astarion is held in lies a metre and a
+        // half over the hall's floor, up a stair: taken for a ledge, it was walked to the foot of, and no farther.)
+        let level = story::chart::ground(player, at).is_some() && story::chart::walk_length(player, who, from, at)?.is_some();
+        if d <= HELP_REACH || (level && across <= FROM_BELOW && up.abs() <= 1.0) {
             if t.actions == 0 {
                 continue;
             }
@@ -194,14 +229,11 @@ pub(super) fn free(player: &mut Player, who: &str, t: &mut Turn, guard: &[&'stat
             cast(player, who, t, "Target_Help", &cost, kept)?;
             return Ok(Some(Step::Acted(format!("freed {kept}"))));
         }
-        let Some(from) = player.bridge.position(who)? else { continue };
-        let across = crate::bridge::osi::flat_distance(from, at);
         // (A spot `back` metres short of it, towards the walker, at the height given.)
         let short_of = |back: f64, height: f64| [at[0] + (from[0] - at[0]) * back / across.max(0.1), height, at[2] + (from[2] - at[2]) * back / across.max(0.1)];
-        let up = at[1] - from[1];
         // (On a cart's bed, not two metres up: a hand reaches there from the ground beside it. The jump up beside Volo was one to
         // thin air over the cart's edge, which the game made nothing of, two turns in a row.)
-        let below = up > 1.0 && up <= REACH_UP;
+        let below = !level && up > 1.0 && up <= REACH_UP;
         if below && across <= FROM_BELOW && t.actions > 0 && !t.used.iter().any(|u| u == HELD_UP) {
             t.used.push(HELD_UP.to_string());
             log_info!(LOG, "{who} reaches up to {kept}, to free it ({across:.1} m across, {up:.1} m up)");
@@ -209,7 +241,7 @@ pub(super) fn free(player: &mut Player, who: &str, t: &mut Turn, guard: &[&'stat
             cast(player, who, t, "Target_Help", &cost, kept)?;
             return Ok(Some(Step::Acted(format!("freed {kept}"))));
         }
-        if across <= JUMP_UP && up > 1.0 && (!below || t.used.iter().any(|u| u == HELD_UP)) {
+        if !level && across <= JUMP_UP && up > 1.0 && (!below || t.used.iter().any(|u| u == HELD_UP)) {
             // (Up on a raised spot no walk leads to, as the Nightsong lies: jumped up to, beside it.)
             if t.bonus > 0 && t.actions > 0 {
                 let landing = short_of(BESIDE, at[1]);
@@ -219,7 +251,11 @@ pub(super) fn free(player: &mut Player, who: &str, t: &mut Turn, guard: &[&'stat
                 t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
                 return Ok(Some(Step::Acted(format!("jumped up to {kept}"))));
             }
-        } else if d <= FREE_REACH && (d <= movement + HELP_REACH || nearest_to(player, who, d, kept)?) {
+        } else if d <= FREE_REACH && (d <= movement + HELP_REACH + arts::stride(player, who, t)? || nearest_to(player, who, d, kept)?) {
+            // (Over to it through the mists or the air first, which leaves the action to free it with.)
+            if d > movement + HELP_REACH && arts::over_to(player, who, t, kept, at, movement)? {
+                return Ok(Some(Step::Acted(format!("went over to {kept}, to free it"))));
+            }
             if !t.dashed && d > movement + HELP_REACH {
                 if let Some(cost) = can_cast(player, who, t, "Shout_Dash", 0.0)? {
                     // (The metres are walked here: no run at an enemy with them.)
@@ -229,7 +265,7 @@ pub(super) fn free(player: &mut Player, who: &str, t: &mut Turn, guard: &[&'stat
                     return Ok(Some(Step::Acted("dashed".into())));
                 }
             }
-            let foot = short_of(if below { FOOT_BELOW } else { FOOT }, from[1]);
+            let foot = if level { short_of(BESIDE, at[1]) } else { short_of(if below { FOOT_BELOW } else { FOOT }, from[1]) };
             // (No blow an enemy strikes at the one who goes is worth the captive's life.)
             t.freeing = true;
             let walked = walk_nearer(player, who, t, kept, foot, crate::bridge::osi::flat_distance(from, foot), 0.5, movement);
@@ -254,6 +290,12 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     t.closing_in = only_spared || stale;
     // (The extra attack's second blow is a blow: nothing else is done with it.)
     let whole = t.blows == 0;
+    // (Who is to be won over comes before anything: an enemy till then, nobody's blow spared them by more than luck.)
+    if whole && objective.is_some_and(|o| !o.won_over.is_empty()) {
+        if let Some(step) = story_cast(player, who, t, objective, movement)? {
+            return Ok(Some(step));
+        }
+    }
     if whole && withdraw(player, who, t, foes, movement)? {
         return Ok(Some(Step::Acted("walked off from a fight nothing can be struck in".into())));
     }
@@ -294,6 +336,10 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             return Ok(Some(step));
         }
         if let Some(step) = rescue(player, who, t, movement)? {
+            return Ok(Some(step));
+        }
+        // (The last battle's allies before one's own blows: each comes once a fight, and the sooner the more it does.)
+        if let Some(step) = arts::call(player, who, t, foes)? {
             return Ok(Some(step));
         }
         if let Some((power, target, cost)) = arts::first(player, who, t, &afar)? {
@@ -354,6 +400,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     if whole && caster && !only_spared {
         // From afar: where the enemy is in sight and in range, else from nearer, else at another that is.
         if let Some((spell, cost)) = tactics::ranged(player, who, t, false)? {
+            let afar = arts::harmed(spell, &afar, foes);
             let range = cost.range.unwrap_or(SPELL_RANGE).min(SPELL_RANGE);
             let Some(enemy) = tactics::target(&afar, focus, &t.out_of_reach, range) else { return Ok(None) };
             // (One in range but out of sight, round a corner or up a ledge, is walked nearer too: half the way, for
@@ -424,7 +471,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             if let Some((spell, cost)) = classes::blow(player, who, t, enemy)? {
                 player.combat.strikes(player.state.round);
                 log_info!(LOG, "{who} uses {spell} on {}", enemy.name);
-                let extra = extra_blows(player, who, t)?;
+                let extra = classes::extra_blows(player, who, t)?;
                 t.used.push(spell.to_string());
                 cast(player, who, t, spell, &cost, &enemy.name)?;
                 t.blows = extra;
@@ -434,7 +481,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
         if tactics::in_reach(here, enemy) && within {
             if whole {
                 t.actions -= 1;
-                t.blows = extra_blows(player, who, t)?;
+                t.blows = classes::extra_blows(player, who, t)?;
             } else {
                 t.blows -= 1;
             }
@@ -570,7 +617,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
                 player.combat.last_target = Some(enemy.name.clone());
                 player.combat.strikes(player.state.round);
                 log_info!(LOG, "{who} casts {spell} at {} (out of its weapon's reach)", enemy.name);
-                let extra = if whole && spell == tactics::SHOT { extra_blows(player, who, t)? } else { 0 };
+                let extra = if whole && spell == tactics::SHOT { classes::extra_blows(player, who, t)? } else { 0 };
                 cast(player, who, t, spell, &cost, &enemy.name)?;
                 t.blows = extra;
                 if let Some(doing) = t.doing.as_mut().filter(|_| again) {

@@ -55,7 +55,7 @@ pub enum Act {
 }
 
 /// What the screens' decisions depend on besides the screen.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Context {
     /// which save a load picks: 0 the newest, 1 the one before ... (the party fell on the newer ones)
     pub saves_back: i64,
@@ -65,6 +65,8 @@ pub struct Context {
     pub floor: (u64, u64),
     /// the quicksaves never loaded, first to last ((0, 0): none): those made behind a fade that never lifted bring it back
     pub skip: (u64, u64),
+    /// the saves of a timeline gone back from, never loaded either: a quicksave or not, and its number
+    pub aside: Vec<(bool, u64)>,
     /// whether the bot just asked for something the game asks to confirm (a journey, a rest)
     pub confirm: bool,
     /// whether a new playthrough is wanted (to the main menu, then New Game)
@@ -204,12 +206,15 @@ pub(crate) fn save_number(text: &str) -> Option<(bool, u64)> {
     rest.split_whitespace().next()?.parse().ok().map(|number| (quick, number))
 }
 
-/// Where in the Load list (newest first) the save `back` before the newest stands, counting only those at or past
-/// `floor`: after the playthrough was gone back to an earlier save, the later ones left in the list are another
+/// Why the Load screen's button is clicked.
+pub(crate) const LOADING: &str = "loading the save";
+
+/// Where in the Load list (newest first) the save `context.saves_back` before the newest stands, counting only those at or past its
+/// `floor` and none laid aside: after the playthrough was gone back to an earlier save, the later ones left in the list are another
 /// timeline's (a trap once skipped two saves back, into the act just gone back from).
-fn pick_save(list: &Node, back: i64, floor: (u64, u64), skip: (u64, u64)) -> i64 {
-    let back = back.max(0);
-    let spoilt = |quick: bool, number: u64| quick && skip != (0, 0) && (skip.0..=skip.1).contains(&number);
+fn pick_save(list: &Node, context: &Context) -> i64 {
+    let (back, floor, skip) = (context.saves_back.max(0), context.floor, context.skip);
+    let spoilt = |quick: bool, number: u64| (quick && skip != (0, 0) && (skip.0..=skip.1).contains(&number)) || context.aside.contains(&(quick, number));
     let ours: Vec<i64> = list
         .texts()
         .into_iter()
@@ -219,7 +224,7 @@ fn pick_save(list: &Node, back: i64, floor: (u64, u64), skip: (u64, u64)) -> i64
         .map(|(_, index)| index)
         .collect();
     let any = back.min(list.count.unwrap_or(1) - 1).max(0);
-    if floor == (0, 0) && skip == (0, 0) {
+    if floor == (0, 0) && skip == (0, 0) && context.aside.is_empty() {
         return any;
     }
     usize::try_from(back).ok().and_then(|back| ours.get(back)).or_else(|| ours.last()).copied().unwrap_or(0)
@@ -246,13 +251,13 @@ pub fn decide(screen: &Screen, context: &Context) -> Option<Act> {
                     Some((_, index)) => index,
                     None => return Some(Act::Wait { why: "the save asked for by its number is not in the list" }),
                 },
-                None => pick_save(list, context.saves_back, context.floor, context.skip),
+                None => pick_save(list, context),
             };
             if list.selected != Some(wanted) {
                 return Some(Act::Select { id: list.id, index: wanted, why: "picking an older save (the party fell on the newer ones)" });
             }
         }
-        return click(screen.button("LoadSaveBtn"), "loading the save").or(Some(Act::Wait { why: "the saves are listed" }));
+        return click(screen.button("LoadSaveBtn"), LOADING).or(Some(Act::Wait { why: "the saves are listed" }));
     }
     if let Some(w) = screen.widget("MakeCamp") {
         // The long rest's supplies: chosen by the game (Auto-Select), then the rest started (a partial one when the
@@ -635,6 +640,9 @@ pub(crate) mod tests {
         );
         let spoilt = Context { saves_back: 1, skip: (242, 242), ..Context::default() };
         assert_eq!(decide(&saves, &spoilt), Some(Act::Select { id: 45, index: 2, why: "picking an older save (the party fell on the newer ones)" }), "past the spoilt one");
+        let aside = Context { saves_back: 0, aside: vec![(true, 243), (true, 241)], ..Context::default() };
+        assert_eq!(decide(&saves, &aside), Some(Act::Select { id: 45, index: 1, why: "picking an older save (the party fell on the newer ones)" }), "not one laid aside");
+        assert_eq!(decide(&saves, &Context { saves_back: 1, ..aside }), Some(Act::Select { id: 45, index: 3, why: "picking an older save (the party fell on the newer ones)" }));
         let older = Context { saves_back: 3, floor: (242, 81), ..Context::default() };
         assert_eq!(decide(&saves, &older), Some(Act::Select { id: 45, index: 1, why: "picking an older save (the party fell on the newer ones)" }), "no further back than the floor");
         assert_eq!(

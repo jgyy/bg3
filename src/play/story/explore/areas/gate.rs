@@ -127,15 +127,41 @@ fn save_of(folder: &str) -> Option<(bool, u64)> {
 
 /// The newest save in the game's folder, read on a thread of its own and waited for a moment only.
 fn newest_save() -> Option<Save> {
+    newest(|_| true)
+}
+
+/// The number of the newest quicksave in the game's folder, the one its key loads.
+pub(crate) fn newest_quicksave() -> Option<u64> {
+    newest(|quick| quick).map(|(_, number, _)| number)
+}
+
+/// The newest save in the game's folder of a kind `wanted` (told whether it is a quicksave).
+fn newest(wanted: fn(bool) -> bool) -> Option<Save> {
     let (tell, told) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let dir = crate::base::game_home().join("PlayerProfiles/Public/Savegames/Story");
         let newest = std::fs::read_dir(dir).ok().and_then(|entries| {
-            entries.flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.file_name().to_string_lossy().into_owned()))).filter(|(_, name)| save_of(name).is_some()).max()
+            entries
+                .flatten()
+                .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.file_name().to_string_lossy().into_owned())))
+                .filter(|(_, name)| save_of(name).is_some_and(|(quick, _)| wanted(quick)))
+                .max()
         });
         let _ = tell.send(newest.and_then(|(at, name)| save_of(&name).map(|(quick, number)| (quick, number, at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())))));
     });
     told.recv_timeout(SAVE_WAIT).ok().flatten()
+}
+
+/// When the save of this kind and number was made (seconds of the calendar; 0 where the game's folder does not tell).
+pub(crate) fn made(quick: bool, number: u64) -> u64 {
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let dir = crate::base::game_home().join("PlayerProfiles/Public/Savegames/Story");
+        let entries = std::fs::read_dir(dir).ok().into_iter().flatten().flatten();
+        let found = entries.filter(|e| save_of(&e.file_name().to_string_lossy()) == Some((quick, number))).filter_map(|e| e.metadata().ok()?.modified().ok()).max();
+        let _ = tell.send(found.and_then(|at| at.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs()));
+    });
+    told.recv_timeout(SAVE_WAIT).unwrap_or(0)
 }
 
 /// Something a gate asks for: an area to set foot in, or somebody to have in the camp.

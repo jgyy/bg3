@@ -194,6 +194,7 @@ pub(crate) struct Wish {
 /// Asks the bot that runs next in `state_dir` for a new playthrough.
 pub(crate) fn ask_new_game(state_dir: &std::path::Path, wish: &Wish) -> std::io::Result<()> {
     std::fs::create_dir_all(state_dir)?;
+    forget_finished(state_dir);
     // (Kept until another new game is asked for: it is read on the creation screens alone.)
     std::fs::write(character_file(state_dir), serde_json::to_string(wish).map_err(std::io::Error::other)?)?;
     std::fs::write(new_game_file(state_dir), "a new playthrough was asked for: the bot removes this file once it has started\n")
@@ -212,6 +213,27 @@ fn wished(state_dir: &std::path::Path) -> Wish {
 /// Takes back a wish for a new playthrough in `state_dir`.
 pub fn forget_new_game(state_dir: &std::path::Path) {
     let _ = std::fs::remove_file(new_game_file(state_dir));
+}
+
+/// The file that tells the playthrough of `state_dir` is over: left once the credits have rolled, so that a bot started again (the service
+/// starts one at every login) does not play the last save over.
+fn finished_file(state_dir: &std::path::Path) -> PathBuf {
+    state_dir.join("finished")
+}
+
+/// Writes down that the playthrough of `state_dir` is over.
+fn note_finished(state_dir: &std::path::Path) -> std::io::Result<()> {
+    std::fs::write(finished_file(state_dir), "the credits rolled: the bot plays on only when a new game, a campaign or a save is asked for\n")
+}
+
+/// Takes back that the playthrough of `state_dir` is over: another is to be played, or a save of it.
+pub(crate) fn forget_finished(state_dir: &std::path::Path) {
+    let _ = std::fs::remove_file(finished_file(state_dir));
+}
+
+/// Whether the playthrough of `state_dir` is over.
+pub(crate) fn finished(state_dir: &std::path::Path) -> bool {
+    finished_file(state_dir).exists()
 }
 
 /// Whether a new playthrough was asked for in `state_dir` and has not started yet.
@@ -236,6 +258,7 @@ pub(crate) enum Asked {
 /// Asks the bot of `state_dir` to load a save (the running one at once, else the next).
 pub(crate) fn ask_load(state_dir: &std::path::Path, asked: Asked) -> std::io::Result<()> {
     std::fs::create_dir_all(state_dir)?;
+    forget_finished(state_dir);
     let line = match asked {
         Asked::Back(back) => format!("{back}\n"),
         Asked::Numbered(quick, number) => format!("{} {number}\n", if quick { "quicksave" } else { "autosave" }),
@@ -617,6 +640,9 @@ impl Supervisor {
             match step {
                 Ok(Step::Finished) => {
                     log_info!(LOG, "the credits rolled: the playthrough is complete");
+                    if let Err(e) = note_finished(&self.opts.launcher.state_dir) {
+                        log_info!(LOG, "that could not be written down: a bot started again plays on from the last save ({e})");
+                    }
                     return Ok(Step::Finished);
                 }
                 Ok(step) => log_debug!(LOG, "{step:?}"),
@@ -635,6 +661,19 @@ impl Supervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finished_playthrough_is_left_alone_until_something_is_asked_for() {
+        let dir = tempfile::tempdir().expect("a folder");
+        assert!(!finished(dir.path()));
+        note_finished(dir.path()).expect("written down");
+        assert!(finished(dir.path()));
+        ask_load(dir.path(), Asked::Back(0)).expect("asked");
+        assert!(!finished(dir.path()), "a save of it is asked for");
+        note_finished(dir.path()).expect("written down");
+        ask_new_game(dir.path(), &Wish::default()).expect("asked");
+        assert!(!finished(dir.path()), "a new game is asked for");
+    }
 
     #[test]
     fn the_speed_follows_the_frame_rate() {

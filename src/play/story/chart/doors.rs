@@ -574,6 +574,18 @@ pub(super) fn closed(player: &mut Player, door: &str) -> Result<bool, BridgeErro
     Ok(true)
 }
 
+/// Has every way go round `door` while it is `shut`, and through it again once it is not: one that only a lever opens, which no way
+/// planned through it gets past. (The torture room's in the Iron Throne: Wyll stood before it for four of the eight rounds, ordered to
+/// the lever beside it through the door itself.)
+pub(crate) fn round(player: &mut Player, door: &str, shut: bool) {
+    let chart = &mut player.travel.chart;
+    if !shut {
+        chart.shut.remove(door);
+    } else if let Some(at) = chart.fixtures.doors.iter().find(|(d, _)| d == door).map(|(_, at)| *at) {
+        chart.shut.insert(door.to_string(), (at, Instant::now()));
+    }
+}
+
 /// The leaves of the doors that stay shut, each at the height of the floor under it: no way crosses them. (Kept off all
 /// round as spots are, one locked house's door cut the path past its porch, and with it half the land.)
 pub(super) fn shut_bars(player: &Player, grid: &Grid) -> Vec<barrier::Line> {

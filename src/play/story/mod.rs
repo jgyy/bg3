@@ -44,7 +44,7 @@ use walkthrough::progress::done;
 use walkthrough::{Done, Goal, Ground, Objective, MAIN_LINE};
 
 pub use orders::order;
-pub use walkthrough::progress::{fought_for, objective_now, recall};
+pub use walkthrough::progress::{fought_for, match_the_fight, objective_now, recall};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.story");
@@ -67,6 +67,8 @@ const INVISIBILITY_POTION: &str = "CONS_Potion_Invisible_A_809d5026-4896-4b3a-98
 const DRINKS: u32 = 3;
 /// How often at most the host is told to hide.
 const HIDE_EVERY: Duration = Duration::from_secs(3);
+/// How long after one order the next of an objective there is no moment to lose over is given.
+const HURRIED: Duration = Duration::from_millis(1500);
 /// How long an objective past watchers is pursued, waiting for them to look away, before the light is crossed at once.
 const BOLD_AFTER: Duration = Duration::from_secs(3 * 60);
 /// How far short of its target the map's way ends when no walk leads there from where the host stands.
@@ -198,6 +200,10 @@ pub struct Story {
     previous: Option<&'static str>,
     /// what a fight goes on for once the objective pursued is done: of which one, which, and when found
     pub(crate) fought_next: Option<(&'static str, Option<&'static Objective>, Instant)>,
+    /// when the fight under way was last matched with the objective whose enemies are in it
+    pub(crate) matched: Option<Instant>,
+    /// which of the games loaded since the bot began the objective pursued was found in
+    pub(crate) known_in: i64,
     /// when the last order was given
     last_order: Option<Instant>,
     /// the objective whose item was used last, and how many times running (an optional one no use brings about is left)
@@ -351,6 +357,7 @@ impl Story {
         (self.menu, self.stood) = (None, None);
         self.furthest.clear();
         self.fought_next = None;
+        self.matched = None;
         self.explore.loaded();
     }
 
@@ -374,7 +381,7 @@ impl Story {
         let undone: Vec<&'static str> = self
             .given_up
             .iter()
-            .filter(|(name, (_, at))| saved > 0 && *at > saved && MAIN_LINE.iter().any(|o| o.name == **name && !o.once && matches!(o.goal, Goal::UseOnce(_))))
+            .filter(|(name, (_, at))| saved > 0 && *at > saved && MAIN_LINE.iter().any(|o| o.name == **name && !o.once && matches!(o.goal, Goal::UseOnce(_) | Goal::Shop)))
             .map(|(name, _)| *name)
             .collect();
         for name in undone {
@@ -398,7 +405,7 @@ impl Story {
             // (A journey made, a one-time objective, stays done for good: a bot started again must not set out on it afresh.)
             // (An exploring or a hunt given up is one done with, not one that failed: it is not taken up again for the hours gone by,
             // which sent the bot back over lands it had seen.)
-            if age < if o.optional { GIVEN_UP_KEPT.1 } else { GIVEN_UP_KEPT.0 } || o.once || matches!(o.goal, Goal::Explore | Goal::Hunt) {
+            if age < if o.optional { GIVEN_UP_KEPT.1 } else { GIVEN_UP_KEPT.0 } || o.once || matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop) {
                 self.given_up.insert(o.name, (Instant::now().checked_sub(age).unwrap_or_else(Instant::now), *at));
             }
         }
@@ -470,7 +477,7 @@ fn target(goal: &Goal) -> Option<&'static str> {
         | Goal::Socket(t, ..)
         | Goal::Camp(t) => Some(t),
         Goal::UseEach(items) => items.first().copied(),
-        Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights => None,
+        Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop => None,
     }
 }
 
@@ -623,6 +630,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         }
         return Ok(upkeep::step(player, screen, &host)?.unwrap_or_else(|| Step::Waited("in camp".into())));
     }
+    player.story.known_in = player.state.stories;
     if player.story.current.is_none_or(|(n, _)| n != o.name) {
         let before = player.story.current.replace((o.name, Instant::now()));
         // (Kept when the one before is done; not when it was only left, a hunt with no prey: nothing is won then,
@@ -660,7 +668,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // Where the host must not be seen, the game is played at its own pace (what watches moves faster than the bot
     // looks, otherwise), and the walking knows where each watcher stands and looks.
     // (The Soft-Step trial is played at 1x from its first step to its gem: the trial is not raced.)
-    player.careful = !o.unseen.is_empty() || o.name.contains("Soft-Step");
+    player.careful = !o.unseen.is_empty() || o.hurried || o.name.contains("Soft-Step");
     player.travel.chart.watchers = chart::watchers(player, o.unseen)?;
     // (Past watchers who only set the walker back (a point of damage, the walk begun again), the waiting for them to look away
     // is given up after a while: one trial's key cost twenty minutes of it.)
@@ -672,6 +680,10 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         if let Some(step) = upkeep::step(player, screen, &host)? {
             return Ok(step);
         }
+    }
+    // (No moment to lose: the order itself, and nothing of what is seen to in between.)
+    if o.hurried && !player.state.in_combat() && !player.state.in_dialog() && player.story.last_order.is_none_or(|t| t.elapsed() >= HURRIED) {
+        return order(player, &host, o);
     }
     let goer = if o.unseen.is_empty() { host.clone() } else { stalker(player, &host)? };
     travel::goes_alone(player, &host, o, target(&o.goal))?;

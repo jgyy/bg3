@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{kept_off, leap, ready, usable, way_to, Chart, DARK_SHORT};
+use super::{kept_off, leap, ready, usable, way_to, Chart, CELL_REACHED, DARK_SHORT, SAME_FLOOR};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::map::grid::Grid;
@@ -498,9 +498,26 @@ pub(crate) fn footholds(player: &Player, from: Pos, reach: f64) -> Vec<Pos> {
 /// How far apart the footholds told of lie, in metres.
 const FOOTHOLDS: f64 = 1.5;
 
+/// How many of the walk's cells at the head of `legs` the walker at `from` stands on already (each within
+/// [`CELL_REACHED`] of it, on its floor).
+pub(super) fn stood_on(legs: &[Leg], from: Pos) -> usize {
+    legs.iter().take_while(|leg| matches!(leg, Leg::Walk(p) if flat_distance(*p, from) < CELL_REACHED && (p[1] - from[1]).abs() <= SAME_FLOOR)).count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cells_a_walker_stands_on_are_done_with_so_the_door_after_them_is_next() {
+        // The last cell of the walk is a door's own, half a metre off: the door is what is taken, not a step to it.
+        let legs = [Leg::Walk([0.4, 0.0, 0.0]), Leg::Walk([0.9, 0.1, 0.0]), Leg::Walk([3.0, 0.0, 0.0]), Leg::Use("door".into(), [3.0, -20.0, 0.0])];
+        assert_eq!(stood_on(&legs, [0.0, 0.0, 0.0]), 2, "the two within a metre");
+        assert_eq!(stood_on(&legs[2..], [2.9, 0.0, 0.0]), 1);
+        assert!(matches!(legs[2 + stood_on(&legs[2..], [2.9, 0.0, 0.0])], Leg::Use(..)), "and the door is next");
+        assert_eq!(stood_on(&legs, [0.0, 4.0, 0.0]), 0, "nor those on another floor");
+        assert_eq!(stood_on(&[Leg::Jump([0.2, 0.0, 0.0])], [0.0, 0.0, 0.0]), 0, "a jump is made, not stood on");
+    }
 
     #[test]
     fn a_way_past_the_traps_is_taken_only_where_it_gets_well_nearer() {

@@ -298,6 +298,8 @@ const SAVED: &str = "ORI_Minsc_State_SavedFromAbsolute_62e1d5ec-7c7e-70c2-68de-c
 const BOO_CELL: &str = "S_LOW_MinscHideout_CorrectBooPrisonCell_b4674779-e4ee-4378-94c1-4013dc4e546b";
 /// It is down, and Boo is free.
 const BOO_SAVED: &str = "ORI_Minsc_State_BooSaved_86765e52-75f0-4b7a-a346-c55265ec4af9";
+/// Boo is dead.
+const BOO_DEAD: &str = "GLO_Boo_State_Dead_547e9b0b-f638-409a-889a-e4b35374a71b";
 /// Minsc is of the company.
 const MINSC_JOINED: &str = "GLO_Origin_PartOfTheTeam_Minsc_3510cd49-7ff6-475c-829b-d4d68a07b085";
 /// The Emperor would not shield him.
@@ -333,7 +335,7 @@ const MET_FAMILY: &str = "LOW_JaheirasHouse_State_JaheiraMetFamily_9486cabf-8113
 /// The party struck one of them.
 const FAMILY_STRUCK: &str = "LOW_JaheirasHouse_State_PlayerAttackedFamily_f505ff06-486a-4d8d-9986-95f4f91f9094";
 /// What takes the party back while Minsc is being won.
-const LOSES_MINSC: &[&str] = &[MINSC_DEAD, NOT_SAVED, NOT_RECRUITED, MINSC_LEFT, JAHEIRA_LEFT];
+const LOSES_MINSC: &[&str] = &[MINSC_DEAD, NOT_SAVED, NOT_RECRUITED, MINSC_LEFT, JAHEIRA_LEFT, BOO_DEAD];
 /// What takes the party back while the Guild is being stood by.
 const LOSES_GUILD: &[&str] = &[BETRAYED_HER, SIDED_WITH_ZHENT, ZHENT_HALL, OWN_HALL, MINSC_LEFT, JAHEIRA_LEFT];
 /// What is said for Minsc to the Emperor, who would rather let him die.

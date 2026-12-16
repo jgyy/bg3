@@ -2,6 +2,7 @@
 //! choice among the answers offered.
 
 use super::Answer;
+use crate::play::story::walkthrough::allies;
 
 /// How many times a wished-for answer is given to the same answers offered before it too is left.
 const WISHED_AGAIN: usize = 3;
@@ -109,6 +110,20 @@ const NEVER: &[&str] = &[
     "come to shadowheart's defence",
     "come to lae'zel's defence",
     "get out of my camp",
+    // (What ends the game at once, in the game's own words (bg3.wiki, "Game Over screens"): given over to the tadpole, the hag, the machine
+    // or the hunger, drunk dry by a vampire, the orb let off, the party's own turned mind flayer.)
+    "submit to the feeling",
+    "lean in, as for a kiss",
+    "go on, blow us up",
+    "keep drinking",
+    "let him continue",
+    "succumb to",
+    "to the hunger",
+    "detonate the orb",
+    "you must use the orb",
+    ". do it, gale",
+    "i'll become a mind flayer",
+    "i'll become illithid",
 ];
 /// What the answers that set the party's own against each other say.
 pub(super) const SPLITS: &[&str] = &["side with shadowheart", "side with lae'zel", "side with gale", "side with astarion", "side with wyll", "side with karlach", "'s defence"];
@@ -172,7 +187,10 @@ pub(super) const CAMP_INVITES: &[&str] = &[
 /// Scenes with a way of their own to win or avoid a fight, by a part of the dialog's name: what to say, and what
 /// never to say. (The gnoll flind turned on its own pack; the ogres cowed by the Absolute's brand; the githyanki
 /// patrol played along with; the lich queen knelt to; no companion given to the fish god.)
-pub(super) const SCENES: [(&str, &[&str], &[&str]); 11] = [
+pub(super) const SCENES: [(&str, &[&str], &[&str]); 16] = [
+    // (The strange ox, wherever it is met: told to come out of hiding it fought, and was killed, 2026-12-15. It stands by the party in the
+    // last battle if its secret is kept and it is carried into the city.)
+    ("DevilishOx", &["is safe with me", "fine. i'll help you", "yes. thank you"], &["coming out of hiding", "show you incapable", "is that a threat", "tear the creature", "homicidal", "attack"]),
     ("PLA_ConflictedFlind", &["feast on the other gnolls", "devour the other gnolls", "counter her rage"], &[]),
     ("GithChokepoint", &["play along"], &["the truth"]),
     ("FOR_SchoolOgres", &["brand", "chosen disciples", "roar"], &[]),
@@ -192,6 +210,12 @@ pub(super) const SCENES: [(&str, &[&str], &[&str]); 11] = [
     ("OliverShadow", &["you want to play? fine", "all right. let's begin", "know who you really are"], &["changed my mind", "don't have time", "we're done", "i'm finished", "lunge"]),
     // (The githyanki's ultimatum: the line that needs no roll; the one that rolls loses her when it fails.)
     ("ProgressInAct2WithoutCreche", &["forget the cr"], &["is a priority", "leave if you have to", "slit your throat", "[intimidation]", "staying with me"]),
+    // (The sea queen's priestesses on the dock, back from the Iron Throne: the submersible's pilot was handed to them and put to death,
+    // 2026-12-16. Standing by him pleases seven of the company, and they are fought.)
+    ("WaveservantsConfrontation", &["won't let you execute", "i saved these hostages"], &["he's all yours"]),
+    ("CAMP_Ravengard", allies::DUKE_YES, allies::DUKE_NO),
+    ("SorcerousSundries_NightsongCamp", allies::AYLIN_TOLD, allies::AYLIN_NOT),
+    ("SorcerousSundries_FinalConfrontation", allies::TOWER_YES, allies::TOWER_NO),
 ];
 
 /// The marching army's arrest on the west road (`TWN_MarchingArmy_Arrest`): backing off sets the party down clear of it; any other
@@ -421,6 +445,25 @@ mod tests {
         assert_eq!(choose(&asked, &prefer, &avoid), Some(1));
         let left = offered(&["1. You can stay at camp while we go on.", "2. Come along."]);
         assert_eq!(choose(&left, &prefer, &avoid), Some(1), "the companion left in camp is refused, whatever the invitation's words");
+    }
+
+    #[test]
+    fn what_ends_the_game_is_never_said() {
+        let orb = offered(&["1. Do it, Gale.", "2. Don't do it, Gale. There must be another way."]);
+        assert_eq!(choose(&orb, &["do it"], &[]), Some(1), "not even where the walkthrough's words are in it");
+        let tadpole = offered(&["1. Submit to the feeling.", "2. Pull back with all your might."]);
+        assert_eq!(choose(&tadpole, &[], &[]), Some(1));
+        let vampire = offered(&["1. Let him continue.", "2. Push him away."]);
+        assert_eq!(choose(&vampire, &[], &[]), Some(1), "drunk dry");
+        let brain = offered(&["1. It will be me. I'll become illithid.", "2. Take the stones. I trust you to wield them."]);
+        assert_eq!(choose(&brain, &[], &[]), Some(1));
+    }
+
+    #[test]
+    fn the_submersible_s_pilot_is_not_given_up() {
+        let dock = offered(&["1. He's all yours.", "2. I won't let you execute this man.", "3. You don't understand. He wasn't responsible for the destruction in the harbour."]);
+        let (_, wished, never) = SCENES.iter().find(|(mark, _, _)| *mark == "WaveservantsConfrontation").expect("the scene");
+        assert_eq!(choose(&dock, wished, never), Some(1));
     }
 
     #[test]

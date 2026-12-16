@@ -13,6 +13,26 @@ use crate::bridge::osi::{guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::play::{story, Player};
 
+/// The passives that add blows to an attack, with how many, the most first (a fighter's eleventh level takes the plain
+/// extra attack away for its second).
+const EXTRA_ATTACKS: [(&str, u32); 5] = [("ExtraAttack_2", 2), ("ExtraAttack", 1), ("WildStrike_2", 2), ("WildStrike", 1), ("ThirstingBlade_Blade", 1)];
+
+/// How many blows `who`'s extra attack adds to an attack (asked once a turn).
+pub(super) fn extra_blows(player: &Player, who: &str, t: &mut Turn) -> Result<u32, BridgeError> {
+    if let Some(extra) = t.extra {
+        return Ok(extra);
+    }
+    let mut extra = 0;
+    for (passive, blows) in EXTRA_ATTACKS {
+        if player.bridge.has_passive(who, passive)? {
+            extra = blows;
+            break;
+        }
+    }
+    t.extra = Some(extra);
+    Ok(extra)
+}
+
 /// The marks laid on one enemy for the rest of a fight, each with its moving on once that one has fallen, and the
 /// status its layer bears while it lasts.
 const MARKS: [(&str, &str, &str); 3] = [

@@ -240,7 +240,15 @@ fn refused(player: &mut Player, who: &str, t: &Turn, towards: &str, from: Pos, a
     if !kept_at.is_empty() && kept_at.iter().all(|k| flat_distance(*k, at) > LEASH && flat_distance(*k, at) > flat_distance(*k, from)) {
         return Ok(Some("it would leave whom it guards"));
     }
-    Ok(provokes(&foes, from, at).then_some("an enemy on the way would strike"))
+    // (One free blow is a fair price for the fight's leader, struck at by one who is hale: the whole party shot at Cazador from
+    // across his hall, turn after turn, for the bats between, 2026-12-16.)
+    if bold {
+        return Ok(None);
+    }
+    // (And one is less than a turn of blows is worth to whoever fights with a weapon and is hale: in Lorroakan's tower the host stood turn
+    // after turn between the elementals, none quite within its reach and each within theirs, 2026-12-16.)
+    let pays = usize::from(t.actions > 0 && !tactics::caster(who) && tactics::health(player, who)?.is_some_and(|share| share >= HALE));
+    Ok((free_blows(&foes, from, at) > pays).then_some("an enemy on the way would strike"))
 }
 
 /// Whether a dash towards `towards` at `to` would buy a walk the walker does not make: up to `want` metres of it, the
@@ -374,17 +382,22 @@ fn beside(e: &Foe) -> bool {
     !e.asleep && e.hp > 0 && e.distance <= ITS_REACH
 }
 
-/// Whether a walk from `from` to `at` comes within the reach of one of `foes` able to strike (its distance is the
-/// walker's) and leaves it again.
-fn provokes(foes: &[Foe], from: Pos, at: Pos) -> bool {
+/// The hit points of an enemy whose free blow is nothing to mind: one of a swarm (Cazador's bats, one hit point each, kept the whole
+/// party from walking up to him).
+const TRIFLING: i64 = 1;
+
+/// How many of `foes` able to strike (their distance is the walker's) a walk from `from` to `at` comes within the reach of, and leaves
+/// again.
+fn free_blows(foes: &[Foe], from: Pos, at: Pos) -> usize {
     let steps = (flat_distance(from, at) * 2.0).ceil().max(1.0) as usize;
     let on_way = |i: usize| {
         let k = i as f64 / steps as f64;
         [from[0] + (at[0] - from[0]) * k, from[1] + (at[1] - from[1]) * k, from[2] + (at[2] - from[2]) * k]
     };
     foes.iter()
-        .filter(|e| !e.asleep && e.hp > 0 && flat_distance(e.at, at) > ITS_REACH)
-        .any(|e| beside(e) || (0..=steps).map(on_way).any(|p| flat_distance(e.at, p) <= ITS_REACH && (e.at[1] - p[1]).abs() < 3.0))
+        .filter(|e| !e.asleep && e.hp > TRIFLING && flat_distance(e.at, at) > ITS_REACH)
+        .filter(|e| beside(e) || (0..=steps).map(on_way).any(|p| flat_distance(e.at, p) <= ITS_REACH && (e.at[1] - p[1]).abs() < 3.0))
+        .count()
 }
 
 /// The healer's word from afar, a bonus action.
@@ -503,7 +516,7 @@ pub(super) fn first_down(player: &mut Player, objective: Option<&'static Objecti
     // (Those at whatever the walkthrough wants kept alive, nearest it first: the shades that went for Halsin's portal
     // broke it, and Halsin with it, while the party shot at the archers behind them.)
     let mut pressing: Vec<(f64, String)> = Vec::new();
-    for &kept in objective.map_or(&[][..], |o| o.guard).iter().filter(|k| **k != story::HOST) {
+    for kept in player.combat.guarded.clone() {
         let Some(at) = player.bridge.position(kept)? else { continue };
         pressing.extend(foes.iter().map(|e| (flat_distance(e.at, at), e.name.clone())).filter(|(d, _)| *d <= PRESSING));
     }
@@ -550,6 +563,9 @@ pub(super) fn turn_the_pack(player: &mut Player, who: &str, t: &mut Turn, foes: 
     Ok(walk_nearer(player, who, t, &second.name, second.at, second.distance, tactics::TURN_RANGE - 2.0 * BESIDE, movement)?.then(|| second.name.clone()))
 }
 
+/// The spells an objective's fight needs that lay hold of somebody for many turns, each with the status it leaves on them.
+const LASTS: [(&str, &str); 1] = [("Target_DominatePerson", "DOMINATE_PERSON")];
+
 /// Casts the spell the objective's fight needs cast (see [`Objective::casts`]), by whoever of the party has it, walked
 /// up to within its range first; the step taken, if one was.
 pub(super) fn story_cast(player: &mut Player, who: &str, t: &mut Turn, objective: Option<&'static Objective>, movement: f64) -> Result<Option<Step>, BridgeError> {
@@ -557,13 +573,23 @@ pub(super) fn story_cast(player: &mut Player, who: &str, t: &mut Turn, objective
         if !player.bridge.has_spell(who, spell)? {
             continue;
         }
+        // (Who is won over stays so for ten turns: the spell again would be wasted on them.)
+        let holds = match LASTS.iter().find(|(lasting, _)| *lasting == spell) {
+            Some((_, status)) => player.bridge.has_status(on, status)? || player.bridge.is("IsDead", on)? || !player.bridge.is("IsInCombat", on)?,
+            None => false,
+        };
+        if holds {
+            continue;
+        }
         let cost = player.combat.costs.of(spell);
         let turn_has = (!cost.action || t.actions > 0) && (!cost.bonus || t.bonus > 0);
         let Some(paid) = budget::payable(player, who, spell, &cost, 0.0)?.filter(|_| turn_has) else { continue };
         let (Some(at), Some(d)) = (player.bridge.position(on)?, player.bridge.distance(who, on)?) else { continue };
         let range = paid.range.unwrap_or(tactics::SPELL_RANGE);
-        if d > range {
-            if walk_nearer(player, who, t, on, at, d, range - 1.0, movement)? {
+        // (A mind is laid hold of only where it is seen: round a corner, half the way there is walked first.)
+        let hidden = LASTS.iter().any(|(lasting, _)| *lasting == spell) && !player.bridge.sees(who, on)?;
+        if d > range || hidden {
+            if walk_nearer(player, who, t, on, at, d, if hidden { (d / 2.0).min(range - 1.0) } else { range - 1.0 }, movement)? {
                 return Ok(Some(Step::Acted(format!("walked towards {on}, to cast {spell}"))));
             }
             continue;
@@ -609,11 +635,11 @@ mod tests {
     fn nobody_walks_out_of_an_enemy_s_reach() {
         let foe = |distance: f64, asleep: bool| Foe { name: "ogre".into(), distance, hp: 20, seen: true, at: [distance, 0.0, 0.0], asleep };
         let here = [0.0, 0.0, 0.0];
-        assert!(provokes(&[foe(1.5, false)], here, [-8.0, 0.0, 0.0]), "away from one in reach");
-        assert!(!provokes(&[foe(1.5, false)], here, [1.5, 0.0, 1.5]), "still beside it");
-        assert!(!provokes(&[foe(1.5, true)], here, [-8.0, 0.0, 0.0]), "it sleeps");
-        assert!(!provokes(&[foe(6.0, false)], here, [-8.0, 0.0, 0.0]), "never in its reach");
-        assert!(provokes(&[foe(6.0, false)], here, [12.0, 0.0, 0.0]), "past one on the way");
+        assert_eq!(free_blows(&[foe(1.5, false)], here, [-8.0, 0.0, 0.0]), 1, "away from one in reach");
+        assert_eq!(free_blows(&[foe(1.5, false)], here, [1.5, 0.0, 1.5]), 0, "still beside it");
+        assert_eq!(free_blows(&[foe(1.5, true)], here, [-8.0, 0.0, 0.0]), 0, "it sleeps");
+        assert_eq!(free_blows(&[foe(6.0, false)], here, [-8.0, 0.0, 0.0]), 0, "never in its reach");
+        assert_eq!(free_blows(&[foe(6.0, false)], here, [12.0, 0.0, 0.0]), 1, "past one on the way");
         let pack = [foe(15.0, false), foe(17.0, false)];
         assert!(exposed(&pack, &[here], [14.0, 0.0, 0.0]), "alone into them");
         assert!(!exposed(&pack, &[[8.0, 0.0, 0.0]], [14.0, 0.0, 0.0]), "a companion has its back");

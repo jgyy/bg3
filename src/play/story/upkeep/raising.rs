@@ -135,6 +135,16 @@ fn revivify_scrolls(player: &Player, members: &[String]) -> Result<i64, BridgeEr
 /// What Withers asks to raise one of the dead, in gold.
 const WITHERS_ASKS: i64 = 200;
 
+/// How long nobody gets nearer the dead before they are taken for out of reach, and how much nearer counts, in metres.
+const BODY_FAR: (Duration, f64) = (Duration::from_secs(25), 2.0);
+
+/// Notes how far from the body `dead` the living have got, `far` metres now.
+fn note_body(body: &mut Option<(String, f64, Instant)>, dead: &str, far: f64) {
+    if body.as_ref().is_none_or(|(of, nearest, _)| of != dead || far < nearest - BODY_FAR.1) {
+        *body = Some((dead.to_string(), far, Instant::now()));
+    }
+}
+
 /// Whether the dead of a party cannot be raised: `dead` of them, the host among them or not (`host`), with so many `scrolls` of
 /// revivify in all the packs and so much `gold`. The scrolls raise the host first, and whoever is left Withers raises, whom the
 /// host asks.
@@ -155,6 +165,14 @@ pub(crate) fn unraisable(player: &Player, host: &str) -> Result<bool, BridgeErro
     if host_dead && player.travel.solo {
         // (Fallen where only one may walk: nobody comes to raise it.)
         return Ok(true);
+    }
+    // (Where no walk leads: the hero drowned in the Iron Throne, washed up a kilometre from the others, and they stood with their
+    // scrolls for minutes, 2026-12-16.)
+    if let Some((body, far, since)) = &player.story.upkeep.body {
+        if since.elapsed() > BODY_FAR.0 && dead.contains(body) {
+            log_info!(LOG, "{body} lies dead {far:.0} m off and nobody gets nearer: not to be raised");
+            return Ok(true);
+        }
     }
     let packs: Vec<String> = dead.iter().chain(&living).cloned().collect();
     let scrolls = revivify_scrolls(player, &packs)?;
@@ -189,6 +207,7 @@ pub(super) fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, Br
     let (dead, living) = dead_and_living(player, host)?;
     let Some(fallen) = dead.first() else {
         player.story.upkeep.revive_tries = 0;
+        player.story.upkeep.body = None;
         return Ok(None);
     };
     let mut reader = None;
@@ -206,6 +225,8 @@ pub(super) fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, Br
             let Some(scroll) = player.bridge.item_in_inventory(REVIVIFY_SCROLL, body)? else { continue };
             let Some(taker) = living.first() else { break };
             if !crate::play::story::travel::walk_up(player, taker, body, REVIVE_REACH.0, REVIVE_REACH.1, "a scroll from the fallen")? {
+                let far = player.bridge.distance(taker, body)?.unwrap_or(f64::MAX);
+                note_body(&mut player.story.upkeep.body, body, far);
                 return Ok(Some(Step::Acted(format!("{taker} walks up to {body}, who carries the scrolls"))));
             }
             log_info!(LOG, "{taker} takes a scroll of revivify from {body}");
@@ -215,6 +236,8 @@ pub(super) fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, Br
         return Ok(None);
     };
     if !crate::play::story::travel::walk_up(player, &reader, fallen, REVIVE_REACH.0, REVIVE_REACH.1, "raising the fallen")? {
+        let far = player.bridge.distance(&reader, fallen)?.unwrap_or(f64::MAX);
+        note_body(&mut player.story.upkeep.body, fallen, far);
         return Ok(Some(Step::Acted(format!("{reader} walks up to {fallen}, who is dead"))));
     }
     log_info!(LOG, "{reader} reads a scroll of revivify over {fallen}");
@@ -227,6 +250,19 @@ pub(super) fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, Br
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_body_nobody_gets_nearer_to_is_out_of_reach() {
+        let mut body = None;
+        note_body(&mut body, "Tav", 1036.0);
+        let first = body.clone().unwrap();
+        note_body(&mut body, "Tav", 1035.5);
+        assert_eq!(body.clone().unwrap(), first, "no nearer");
+        note_body(&mut body, "Tav", 900.0);
+        assert_eq!(body.clone().unwrap().1, 900.0, "on the way to it");
+        note_body(&mut body, "Wyll", 950.0);
+        assert_eq!(body.unwrap().0, "Wyll");
+    }
 
     #[test]
     fn the_dead_are_raised_by_scrolls_and_by_gold() {

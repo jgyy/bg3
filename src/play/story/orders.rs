@@ -163,11 +163,14 @@ const IN_CAMP_FAR: f64 = 300.0;
 /// the party stood through them before each of the Lower City's targets behind a locked door, 2026-12-15).
 const WAY_OPENS_GAME: (f64, f64, f64) = (15.0, 1.5, 15.0);
 
-/// No walk comes near `bound`, the objective's target: where it is a companion out of the party waiting in camp (Halsin
+/// Set on everybody who is in the party's camp (the duke, Dame Aylin, as well as the companions).
+const IN_CAMP: &str = "CAMP_GLO_State_InCamp_161b7223-039d-4ebe-986f-1dcd9a66733f";
+
+/// No walk comes near `bound`, the objective's target: where it is somebody waiting in camp (Halsin
 /// there with Thaniel after his portal), the party goes to camp, where whoever has something to say is heard (see
 /// `upkeep`), at most [`CAMP_TALKS`] times; else the objective is left.
 pub(super) fn no_walk(player: &mut Player, screen: &Screen, host: &str, o: &Objective, bound: &str) -> Result<Step, BridgeError> {
-    let companion = crate::play::party::camp_candidates(host).iter().any(|c| same(c, bound));
+    let companion = crate::play::party::camp_candidates(host).iter().any(|c| same(c, bound)) || player.bridge.flag(IN_CAMP, bound)?;
     let far = player.bridge.distance(host, bound)?.is_none_or(|d| d > IN_CAMP_FAR);
     let tries = player.story.camp_talks.iter().filter(|n| **n == o.name).count();
     if companion && far && tries < CAMP_TALKS && !player.bridge.in_party(bound)? && !player.state.in_camp(host) && upkeep::click(player, screen, "GoToCampItem")? {
@@ -343,7 +346,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                     return Ok(Step::Waited(format!("{}: used", o.name)));
                 }
                 log_info!(LOG, "{}: {who} uses {item}", o.name);
-                if matches!(o.done, Done::LeftLevel(_)) || item.contains("Teleporter") || item.contains("Portal") || item.contains("EntranceHelper") {
+                if o.done.leaves() || item.contains("Teleporter") || item.contains("Portal") || item.contains("EntranceHelper") {
                     // A level's exit asks whether the party is ready to go: the bot is.
                     player.asked = Some(Instant::now());
                 }
@@ -624,6 +627,12 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             }
             player.story.give_up(o.name);
         }
+        Goal::Shop => {
+            if let Some(step) = crate::play::trade::tour::order(player, who, o.name)? {
+                return Ok(step);
+            }
+            player.story.give_up(o.name);
+        }
         Goal::Hunt => {
             if !super::walkthrough::progress::revisiting(player, o.level) {
                 if let Some(step) = hunt::order(player, who, o.name)? {
@@ -740,7 +749,7 @@ const GROW_TIME: Duration = Duration::from_secs(2 * 3600);
 pub(super) fn patience(o: &Objective) -> Duration {
     match o.goal {
         Goal::Hunt if matches!(o.done, Done::PartyLevel(_)) => GROW_TIME,
-        Goal::Hunt => HUNT_TIME,
+        Goal::Hunt | Goal::Shop => HUNT_TIME,
         Goal::Explore => EXPLORE_TIME,
         Goal::Nights => NIGHTS_TIME,
         _ if o.optional => OPTIONAL_TIME,

@@ -92,13 +92,18 @@ screen, and do one thing:
   after counts no fight and no loading). Out of harm's way it saves every few minutes; where a fight went badly is
   remembered and kept clear of until the party is stronger. A party member who falls for good is raised with a scroll of revivify
   when a living member carries one (read from beside the body), else by Withers for gold, else an older save is
-  loaded; a save that opens in a fight already lost is skipped for the one before it. **Everyone who may join the party
-  or its camp is kept alive** (the six companions, Halsin, Jaheira, Minsc, Minthara, Withers, Volo, Scratch, the owlbear
-  cub, the gnome Barcus, Arabella, Isobel, the Nightsong and the rest, `story/company.rs`): one found dead who was seen
-  alive loads the last save, one further back while they are dead in it too (or die within a minute of it: it was made with their
-  death on its way), eight loads for the same one at the most, and no save is made meanwhile. A companion
-  who walks out of the company (their team flag cleared, as over a broken bargain) is had back the same way. Karlach,
-  left behind in the first act's lands, is gone back for by the map from the second.
+  loaded; a save that opens in a fight already lost is skipped for the one before it.
+
+**The whole company stays** (the user's rule, 2026-12-16). Astarion, Gale, Karlach, Lae'zel, Shadowheart, Wyll, Halsin,
+Jaheira, Minsc and Minthara are to be alive, loyal and with the party to the end, and Withers, Volo, Scratch, the owlbear
+cub, Boo, Arabella, Isobel, the Nightsong and the rest of the camp alive (`story/company.rs` looks, `play/rollback.rs`
+loads). One found dead who was seen alive, one whose team flag the story has cleared (every way a companion leaves for good
+goes through it), one who turned on the party, one whose fate is sealed (Karlach's engine burnt out, Gale blown up), or
+one whose approval has sunk to where they leave (-50) loads an older save: the newest first, then further and further back while
+they are lost in it too, up to thirty-three back, and no save is made meanwhile. Saves gone back past are laid aside and never
+loaded again. What is known of the company is kept in `memory.json`, so a bot started again misses nobody. Once the brain
+is beaten, the story's own partings are let be. Karlach, left behind in the
+first act's lands, is gone back for by the map from the second.
 
 **Every area, each at its level** (the user's rule, 2026-12-14). The game gives 99 areas a level of their own
 (`Public/*/Levelmaps/AreaLevelOverrides.lsx`; bg3.wiki's "Area level": the crash site 1, the Underdark 4, Grymforge 5, the
@@ -300,7 +305,7 @@ off the body.
 **Selling.** Below 400 gold the party sells at a trader it passes (or, free to go, one about) what it has no use for:
 the game's junk, spare common arms and armour and trinkets, never tools, light, scrolls, potions, food, books, keys,
 magic or story things, alchemy's ingredients and extracts, or grenades. Each is double-clicked into the offer (the cells tell which item they hold), balanced, bartered.
-The game's `CanTrade` is true of nearly everybody and `ActivateTrade` opens a window with a guard, a goblin or an apprentice
+Only whoever carries the game's tag for merchants (`TRADER`: 24 in the Lower City) is gone to. The game's `CanTrade` is true of nearly everybody and `ActivateTrade` opens a window with a guard, a goblin or an apprentice
 just the same, so a character with fewer than ten things in its pack is no merchant and is not gone to (a sale was tried on
 three such, a thousand metres of way each, ending in the game's "Donate these items?"), and the window's own `TraderGold` is
 read: a trader with under 40 gold is left at once, and no more is put in the offer than the trader can pay (`PlayerOfferGold`
@@ -316,14 +321,22 @@ the objective leaves it free (a hunt, exploring), or below five when a trader st
 Light in the shadow-cursed lands; on any other level the traders found about the host, nearest first, outside ground
 the party keeps out of, each asked of its wares and left alone for a while when it sells no supply pack), by the
 map's waypoint when that is far, walks right up, opens the trade and buys supply packs as a player does: a double-click on the
-pack among the wares, Balance Offer, Barter. The wares' window names nothing, so the pack is known by its place
-(the wares lie in the order of the trader's pack) and checked by the price the offer comes to before the barter;
+pack among the wares, Balance Offer, Barter. Each cell of the window tells which item it holds (it makes 112 cells at
+once: for a ware beyond them the list is scrolled), and the price the offer comes to is checked before the barter;
 whatever does not add up closes the window and leaves the trader for a while. With a night's supplies to spare,
 the party rests whole before a hunt.
 
 **Healing potions** are bought the same way: two a member, four with 3,000 gold and more in the purse. Only what may be sold is counted among a
 trader's wares (`IsTradable`): a key in the pack of the Stormshore Tabernacle's keeper put every ware one place off, and her potions were
 turned away from seven times. Nobody who is an enemy is gone to.
+
+**A round of the shops** (`Goal::Shop`, `trade/tour.rs`; the user's wish, 2026-12-16: better gear, potions and scrolls from
+the shops). Before the Iron Throne, and again before the brain, the party goes round eleven shops of the Lower City, the nearest
+first, and buys at each until it holds nothing more worth its gold: healing potions, gear, a fight's kit (scrolls, potions of
+speed, elixirs, coatings, arrows, grenades), food; 1,200 gold is kept back. Gear is bought where it does one of the four more good
+than what they wear, by the same measure they are dressed by (`story/gear/market.rs`), and put on as soon as the window is shut.
+A trade is asked for with the event the game's own button sends (`RequestTrade`): the story stocks a merchant then, once
+between two nights. Opened past it, with `ActivateTrade`, the shops stood empty (Dammon had five things instead of 57).
 
 **Climbs and sockets.** Scenery a character climbs (a rock face, the rubble of a fallen floor) is in none of the
 files the map reads: the few the walkthrough needs are listed in `chart::CLIMBS`, foot and head, and the route

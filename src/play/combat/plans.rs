@@ -57,6 +57,15 @@ const PLANS: &[Plan] = &[
     Plan { marks: "S_LOW_UndercityRuins_Cultist_Sniper", focus: &["S_LOW_UndercityRuins_Cultist_Sniper"], spare: &[] },
 ];
 
+/// Parts of the names of those the game calls enemies in a fight they have no part in, who are not struck even when nobody else is
+/// left: Cazador's other spawn, held in the runes of his ritual (the story keeps them from fighting, and they go free after it).
+const BYSTANDERS: [&str; 2] = ["S_WYR_VampireSpawns_", "S_LOW_CazadorsPalace_RitualRoom_Spawn_"];
+
+/// Whether `name` is one of the [`BYSTANDERS`].
+pub(super) fn bystander(name: &str) -> bool {
+    BYSTANDERS.iter().any(|part| name.contains(part))
+}
+
 /// The plan of the fight these enemies are in, if it has one.
 fn plan(foes: &[Foe]) -> Option<&'static Plan> {
     PLANS.iter().find(|p| foes.iter().any(|f| f.name.contains(p.marks)))
@@ -117,6 +126,12 @@ mod tests {
         let mob = [foe("S_LOW_VoloFate_Agitator_e896"), foe("S_LOW_VoloFate_Thug_Melee_01_9f97")];
         assert_eq!(captives(&mob).collect::<Vec<_>>(), vec!["S_GLO_Volo_2af25a85-5b9a-4794-85d3-0bd4c4d262fa"]);
         assert_eq!(captives(&[foe("S_HAG_Hag_c457d064")]).count(), 0);
+    }
+
+    #[test]
+    fn cazador_s_other_spawn_are_nobody_s_foes() {
+        assert!(bystander("S_WYR_VampireSpawns_Petra_6fb6e85e-ccd0-42ef-a37d-1e256a433f3b") && bystander("S_LOW_CazadorsPalace_RitualRoom_Spawn_003_52ed"));
+        assert!(!bystander("S_GLO_Cazador_2f1880e6") && !bystander("S_LOW_CazadorsPalace_RitualRoom_Ghast_01_0692"));
     }
 
     #[test]

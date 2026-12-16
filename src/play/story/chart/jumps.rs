@@ -460,6 +460,24 @@ pub(super) struct Ordered {
     spots: Vec<Pos>,
     /// when the last was ordered
     at: Instant,
+    /// how many were ordered about there, none of them made
+    tries: u32,
+}
+
+/// How many jumps a companion is told from about one place, none of them made, before no jump is made there.
+const LED_TRIES: u32 = 3;
+/// How near where the last was ordered a walker still stands at the same place (it walks about for a better spot to jump from).
+const SAME_PLACE: f64 = 2.5;
+
+impl Ordered {
+    /// How many jumps ordered of a walker came to nothing so far, where it stands at `from` now: none where it has got away.
+    fn vain(&self, from: Pos) -> u32 {
+        if flat_distance(self.from, from) <= SAME_PLACE && (self.from[1] - from[1]).abs() < 1.0 && self.at.elapsed() < MISSED_AGE {
+            self.tries
+        } else {
+            0
+        }
+    }
 }
 
 /// What anyone jumps, in metres, before its strength adds to it (the game's `Projectile_Jump`: a range of 4.5 m and
@@ -624,6 +642,16 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     let Some(from) = from else { return Ok(None) };
     let key = guid(who).to_string();
     let mut missed = Vec::new();
+    let tries = player.travel.chart.ordered.get(&key).map_or(0, |last| last.vain(from));
+    // (The host's jumps that come to nothing are kept off by `in_flight`; one led was told the same jump down from the Elfsong's
+    // lower roof thirty times over, refused each time, and the party stood waiting for it, 2026-12-16.)
+    if tries >= LED_TRIES && player.story.host.as_deref().is_none_or(|h| !same(h, who)) {
+        log_info!(LOG, "{who} was told to jump to {landing:?} and about it {tries} times and did not: no jump is made there for a while");
+        player.travel.chart.ordered.remove(&key);
+        player.travel.chart.missed_jump(&[landing, from], false);
+        player.travel.chart.way = None;
+        return Ok(None);
+    }
     if let Some(last) = player.travel.chart.ordered.get(&key).filter(|o| flat_distance(o.from, from) < 0.5 && (o.from[1] - from[1]).abs() < 0.5) {
         if last.at.elapsed() < JUMP_SETTLE.div_f64(player.speed.max(1.0)) {
             return Ok(last.spots.last().copied());
@@ -701,7 +729,7 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     let ordered = player.bridge.call("UseSpellAtPosition", &[json!(who), json!("Projectile_Jump"), json!(spot[0]), json!(spot[1]), json!(spot[2]), json!(0)])?;
     if ordered {
         missed.push(spot);
-        player.travel.chart.ordered.insert(key, Ordered { from, spots: missed, at: Instant::now() });
+        player.travel.chart.ordered.insert(key, Ordered { from, spots: missed, at: Instant::now(), tries: tries + 1 });
     }
     Ok(ordered.then_some(spot))
 }
@@ -804,6 +832,13 @@ mod tests {
         assert_eq!(off_to(&way, [0.0, 39.0, 0.0], 4.5), Some([2.0, 38.0, 0.0]), "the nearest that is a jump");
         assert_eq!(off_to(&way[..1], [0.0, 39.0, 0.0], 4.5), None, "too far");
         assert_eq!(off_to(&way, [0.0, 36.0, 0.0], 4.5), None, "not up");
+    }
+
+    #[test]
+    fn jumps_told_in_vain_are_counted_while_the_jumper_stands_about_there() {
+        let told = Ordered { from: [79.8, 47.8, 3.2], spots: vec![[77.75, 45.9, 4.25]], at: Instant::now(), tries: 3 };
+        assert_eq!(told.vain([80.8, 47.3, 3.8]), 3, "walked about for a better spot");
+        assert_eq!(told.vain([77.75, 45.9, 4.25]), 0, "down where it was told to jump to");
     }
 
     #[test]

@@ -126,7 +126,15 @@ pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name
         return Ok(true);
     }
     player.travel.chart.climbs.push((who.to_string(), ladder.to_string(), Instant::now()));
+    passages::by_itself(player, who, ladder, far)?;
     let foot = player.bridge.position(who)?.unwrap_or_default();
     ladder::note(player, who, ladder, foot, far[1], name);
     take(player, who, ladder, far)
+}
+
+impl super::Chart {
+    /// Forgets the ladders climbed of late (a fight won: its climbs up and down were no loop of an errand's).
+    pub(crate) fn forget_climbs(&mut self) {
+        self.climbs.clear();
+    }
 }

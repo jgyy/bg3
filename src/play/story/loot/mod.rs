@@ -35,6 +35,11 @@ use crate::play::{Player, Step};
 use crate::{log_debug, log_info};
 
 impl Loot {
+    /// Whether a container or a body was told to be opened a moment ago: its window is on the way, or on show.
+    pub(crate) fn opening(&self) -> bool {
+        self.opened.as_ref().is_some_and(|(_, since)| since.elapsed() < OPENING)
+    }
+
     /// Forgets which loose things and containers were done with, for a second look about: what was taken is gone and is passed over,
     /// what no walk got to is tried again.
     pub(crate) fn look_again(&mut self) {
@@ -76,6 +81,8 @@ const SEARCH_NEAR: f64 = 18.0;
 const OPEN_REACH: f64 = 5.0;
 /// How long the window of a container or a body opened is waited for before it is left as nothing that opens.
 const OPEN_TIME: Duration = Duration::from_secs(6);
+/// How long a window told to open is taken to be on its way or on show, where something else is to be asked of the game.
+const OPENING: Duration = Duration::from_secs(4);
 /// How long a container's window is given to come up, the last steps to it included: of two hundred and sixty-six windows that came
 /// up all but a few did within a second and a half, and before each chest that does not open the party stood for six.
 const CHEST_OPEN_TIME: Duration = Duration::from_millis(1800);
@@ -566,7 +573,9 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
     if passing_through {
         return Ok(None);
     }
-    if let Some(step) = crate::play::trade::errand(player, host, afield)? {
+    // (And with few nights in hand it goes for more whatever it is at, if that can wait.)
+    let can_wait = !(o.held || o.stays || o.sleepless || o.guided || o.alone);
+    if let Some(step) = crate::play::trade::errand(player, host, afield || o.goal == Goal::Shop || (can_wait && player.trade.larder_low()))? {
         return Ok(Some(step));
     }
     // (A container walked to already is walked on to first.)

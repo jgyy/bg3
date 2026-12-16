@@ -35,7 +35,7 @@ fn is_door(word: &str) -> bool {
 /// The sub-levels each region is built from (folders of their own under `Levels/`, with their own items): most of a
 /// region's ladders, many of its doors and levers are in these. Their platforms (`PLT_`), camps, systems and cinematics
 /// are left out. (From each region's `LevelTemplates`.)
-const PARTS: [(&str, &[&str]); 8] = [
+const PARTS: [(&str, &[&str]); 9] = [
     (
         "WLD_Main_A",
         &[
@@ -177,6 +177,7 @@ const PARTS: [(&str, &[&str]); 8] = [
         ],
     ),
     ("IRN_Main_A", &["IRN_IronThrone_C", "IRN_Submersible_A"]),
+    ("EPI_Main_A", &["EPI_Campfire_A"]),
     ("END_Main", &["BGO_MorphicPool_A", "CRE_AstralPlane_E_Art", "END_AstarionCave_A", "END_Beach_A", "END_HighHallSewers_A", "END_HighHall_C", "END_KarlachDock_A", "END_NetherBrainArenas_E"]),
 ];
 

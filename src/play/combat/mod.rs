@@ -118,6 +118,8 @@ const WAYS: u32 = 3;
 const HOVERS: f64 = 1.0;
 /// The groups of statuses under which a character cannot act (asked about when the game refuses an order).
 const INCAPACITATED: [&str; 4] = ["SG_Incapacitated", "SG_Paralyzed", "SG_Stunned", "SG_Prone"];
+/// Why the turn of one held helpless is ended (freed by another who shares it, it plays it all the same).
+const HELPLESS: &str = " (held helpless)";
 /// How long the HUD must show a member's turn that the events did not tell of before the bot plays it.
 const HUD_STEADY: Duration = Duration::from_millis(1500);
 
@@ -286,6 +288,8 @@ pub struct Combat {
     /// whom (or what) the walkthrough wants kept alive in this fight, as the last turn found it: no blast falls on them,
     /// and nobody walks off far from them
     guarded: Vec<&'static str>,
+    /// where those enemies stand who are to be knocked out, not killed: no blast is thrown where it would catch one
+    spared: Vec<crate::bridge::osi::Pos>,
     /// the enemy struck at last in this fight
     last_target: Option<String>,
     /// the marks and inspirations laid in this fight
@@ -592,6 +596,9 @@ fn settled(player: &mut Player, who: &str, t: &mut Turn) -> bool {
 /// Does the next thing in `who`'s turn: the step, or None while something is under way or nothing is left to do
 /// (then the turn is [ready](Turn::ready) to be ended with the others').
 fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, BridgeError> {
+    if t.ready == Some(HELPLESS) && !acting::held(player, who)? {
+        t.ready = None;
+    }
     if t.ready.is_some() || !settled(player, who, t) {
         return Ok(None);
     }
@@ -620,9 +627,11 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
             return Ok(Some(Step::Acted("stepped out of a silence".into())));
         }
     }
+    let foes = tactics::foes(player, who)?;
     let objective = match t.objective {
         Some(o) => o,
         None => {
+            story::match_the_fight(player, &named(&foes))?;
             // (The one pursued, while it is not done: finding it out afresh asks the game about every objective
             // before it, seconds of the fight each time.)
             let o = story::fought_for(player)?;
@@ -632,9 +641,17 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
         }
     };
     let guard: &[&'static str] = objective.map_or(&[], |o| o.guard);
-    player.combat.guarded = guard.iter().copied().filter(|g| *g != story::HOST).collect();
+    player.combat.guarded.clear();
+    for &kept in guard.iter().filter(|g| **g != story::HOST) {
+        // (One of the party fights beside the others and is healed as they are: nobody stays by it for its sake.)
+        if !player.bridge.in_party(kept)? {
+            player.combat.guarded.push(kept);
+        }
+    }
     // (A known fight's plan holds whatever brought the fight on.)
-    let foes = plans::without_bursting(plans::without_spared(tactics::foes(player, who)?), !tactics::caster(who));
+    let foes = plans::without_bursting(plans::without_spared(foes), !tactics::caster(who));
+    player.combat.spared = foes.iter().filter(|f| acting::spared(objective, &f.name)).map(|f| f.at).collect();
+    let foes: Vec<Foe> = foes.into_iter().filter(|f| !acting::won_over(objective, &f.name)).collect();
     let mut focus = first_down(player, objective, &foes)?;
     let movement = arts::metres(player, who, t)?;
     let reach = if tactics::caster(who) { SPELL_RANGE } else { movement + MELEE_REACH };
@@ -647,6 +664,19 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     let focus = focus.as_slice();
     if t.blows == 0 {
         if let Some(step) = arts::rescue(player, who, t, movement)? {
+            return Ok(Some(step));
+        }
+        if t.ready.is_some() {
+            return Ok(None);
+        }
+    }
+    let captives: Vec<&'static str> = guard.iter().copied().chain(plans::captives(&foes)).collect();
+    if captives.iter().any(|c| same(c, who)) && acting::held(player, who)? {
+        t.ready = Some(HELPLESS);
+        return Ok(None);
+    }
+    if t.blows == 0 {
+        if let Some(step) = acting::free(player, who, t, &captives, movement)? {
             return Ok(Some(step));
         }
         if t.ready.is_some() {
@@ -671,12 +701,6 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
                 cast(player, who, t, SURGE, &cost, who)?;
                 return Ok(Some(Step::Acted("surged".into())));
             }
-        }
-    }
-    if t.blows == 0 {
-        let captives: Vec<&'static str> = guard.iter().copied().chain(plans::captives(&foes)).collect();
-        if let Some(step) = acting::free(player, who, t, &captives, movement)? {
-            return Ok(Some(step));
         }
     }
     if t.bonus > 0 && t.blows == 0 {
@@ -711,6 +735,16 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     Ok(None)
 }
 
+/// The names of `foes`.
+fn named(foes: &[Foe]) -> Vec<String> {
+    foes.iter().map(|f| f.name.clone()).collect()
+}
+
+/// The names of those who fight against `who` and the party.
+pub(super) fn against(player: &mut Player, who: &str) -> Result<Vec<String>, BridgeError> {
+    tactics::foes(player, who).map(|foes| named(&foes))
+}
+
 /// Casts the next of the objective's wards on whoever it wants kept alive, in the fight itself (the talk that was
 /// to follow them never came: the fight began as the party walked in): each spell once on each, by whoever knows it
 /// and can pay for it, walking up where it is cast by touch. The spell and on whom, when one was cast.
@@ -734,26 +768,6 @@ fn ward(player: &mut Player, who: &str, t: &mut Turn, objective: Option<&'static
         }
     }
     Ok(None)
-}
-
-/// The passives that add blows to an attack, with how many, the most first (a fighter's eleventh level takes the plain
-/// extra attack away for its second).
-const EXTRA_ATTACKS: [(&str, u32); 5] = [("ExtraAttack_2", 2), ("ExtraAttack", 1), ("WildStrike_2", 2), ("WildStrike", 1), ("ThirstingBlade_Blade", 1)];
-
-/// How many blows `who`'s extra attack adds to an attack (asked once a turn).
-fn extra_blows(player: &Player, who: &str, t: &mut Turn) -> Result<u32, BridgeError> {
-    if let Some(extra) = t.extra {
-        return Ok(extra);
-    }
-    let mut extra = 0;
-    for (passive, blows) in EXTRA_ATTACKS {
-        if player.bridge.has_passive(who, passive)? {
-            extra = blows;
-            break;
-        }
-    }
-    t.extra = Some(extra);
-    Ok(extra)
 }
 
 /// Brings party members who are out of the fight to an ally who is in it (a fight split from the party stalls: the
@@ -782,7 +796,7 @@ fn join_fight(player: &mut Player) -> Result<bool, BridgeError> {
             player.combat.joining.insert(m.clone(), Instant::now());
         }
         // Near enough to strike: a blow brings the member into the fight (walking up to it may not).
-        let foes = tactics::foes(player, &m)?;
+        let foes = acting::to_shoot_at(&tactics::foes(player, &m)?, player.story.current());
         if let Some(enemy) = foes.iter().filter(|e| e.seen && e.distance <= SPELL_RANGE).min_by(|a, b| a.distance.total_cmp(&b.distance)) {
             let knows = tactics::known(player, &m)?;
             let outside = Turn { actions: 1, knows: Some(knows), ..Turn::default() };

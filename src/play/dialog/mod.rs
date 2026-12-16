@@ -6,6 +6,7 @@
 //! another is offered. A conversation the walkthrough wants nothing from is left when a way out is offered.
 
 mod answers;
+mod finale;
 
 use std::time::{Duration, Instant};
 
@@ -223,6 +224,10 @@ fn again(player: &mut Player, w: &Node) -> Result<Option<Step>, BridgeError> {
     // (Told by who asked for the roll, not by what the window says: for a moment it shows the bonus and no name of the skill, and the
     // first two points ever spent went on a lock and on a safe, 2026-12-16.)
     let talk = player.state.in_dialog() && !crate::play::story::loot::rolls_under_way(player) && !check.is_empty();
+    if finale::keeps_points(player.state.dialogs.values()) {
+        log_debug!(LOG, "{check}: failed; the {held} points of inspiration are kept for the docks");
+        return Ok(None);
+    }
     if !worth_a_point(talk, held) {
         log_debug!(LOG, "{check}: failed; the {held} points of inspiration are kept for a conversation");
         return Ok(None);
@@ -356,8 +361,8 @@ fn shown(known: Option<Line>, words: String, now: Instant) -> (Line, Duration) {
     (Line { words, since, seen: now }, now.duration_since(since))
 }
 
-/// How often a playing line is skipped (Space).
-const SKIP_EVERY: Duration = Duration::from_millis(600);
+/// How often a playing line is skipped (Space): one a second, as the player asked (2026-12-16), so that each can be seen.
+pub(super) const SKIP_EVERY: Duration = Duration::from_secs(1);
 
 /// Answers the dialog on screen, or skips the line playing (Space).
 pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
@@ -399,10 +404,16 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         }
         return Ok(Step::Acted("a quarrel among the party is taken back".into()));
     }
+    // (On the docks one talk follows another up to the party six months after: what costs somebody there is taken back out of the talk itself.)
+    if player.state.level.as_deref() == Some(finale::LEVEL) {
+        if let Some(step) = player.undo()? {
+            return Ok(step);
+        }
+    }
     let chatting = player.state.dialogs.values().any(|d| idle_chat(d));
     super::story::recall(player)?;
     let (mut prefer, mut avoid) = player.story.dialog_wishes(&player.state);
-    for (_, wished, never) in SCENES.iter().filter(|(mark, _, _)| player.state.dialogs.values().any(|d| d.contains(mark))) {
+    for (_, wished, never) in SCENES.iter().chain(finale::scenes()).filter(|(mark, _, _)| player.state.dialogs.values().any(|d| d.contains(mark))) {
         prefer.splice(0..0, wished.iter().copied());
         avoid.extend_from_slice(never);
     }

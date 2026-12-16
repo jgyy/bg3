@@ -34,6 +34,9 @@ pub struct Memory {
     /// the same of the saves before it, the newest last
     #[serde(default)]
     pub earlier_spent: Vec<Ledger>,
+    /// when the last save was asked for, and those before it, the newest last (seconds of the calendar)
+    #[serde(default)]
+    pub saved_epochs: (u64, Vec<u64>),
     /// the quicksave and autosave numbers below which saves are of a timeline the playthrough was gone back from (set by
     /// hand after loading an older save to play on from it): no older save is picked past them
     #[serde(default)]
@@ -41,6 +44,12 @@ pub struct Memory {
     /// the quicksaves never loaded, first to last ((0, 0): none)
     #[serde(default)]
     pub skipped_saves: (u64, u64),
+    /// the saves of a timeline gone back from, never loaded any more: a quicksave or not, and its number (see `play::rollback`)
+    #[serde(default)]
+    pub saves_aside: BTreeSet<(bool, u64)>,
+    /// how the party's company stood at the last look (see `story::company`)
+    #[serde(default)]
+    pub company: super::story::company::Record,
     /// the walkthrough's objectives given up, each with when (seconds of the calendar)
     #[serde(default)]
     pub given_up: BTreeMap<String, u64>,
@@ -135,8 +144,11 @@ impl Player {
     pub(super) fn take_up(&mut self, kept: &Memory) {
         self.saved_ledger = kept.saved_spent.clone();
         self.saved_history = kept.earlier_spent.clone();
+        self.saved_epochs = kept.saved_epochs.clone();
         self.save_floor = kept.save_floor;
         self.skipped_saves = kept.skipped_saves;
+        self.aside.saves = kept.saves_aside.clone();
+        self.kept.restore(&kept.company);
         self.story.restore_given_up(&kept.given_up);
         self.travel.chasms = kept.chasms.clone();
         self.story.waypoints.places = kept.waypoints.clone();
@@ -178,6 +190,7 @@ impl Player {
         self.saved_history.clear();
         self.saved_epochs = (0, Vec::new());
         self.save_floor = (0, 0);
+        (self.aside, self.kept) = (Default::default(), Default::default());
         self.falls = 0;
         self.bad_saves = 0;
     }
@@ -219,8 +232,11 @@ impl Player {
             spent: self.combat.ledger.clone(),
             saved_spent: self.saved_ledger.clone(),
             earlier_spent: self.saved_history.clone(),
+            saved_epochs: self.saved_epochs.clone(),
             save_floor: self.save_floor,
             skipped_saves: self.skipped_saves,
+            saves_aside: self.aside.saves.clone(),
+            company: self.kept.record(),
             given_up: self.story.given_up(),
             waypoints: self.story.waypoints.places.clone(),
             walls: self.travel.walls.clone(),

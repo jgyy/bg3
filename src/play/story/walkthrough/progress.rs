@@ -72,7 +72,7 @@ fn asks(player: &Player, host: &str, done: &Done, out: &mut Vec<(&'static str, V
         Done::On(flag, obj) => out.push(("GetFlag", vec![json!(flag), json!(obj), Value::Null])),
         Done::Status(status, who) => out.push(("HasActiveStatus", vec![json!(who), json!(status), Value::Null])),
         Done::Below(_) | Done::Above(_) => out.push(("GetPosition", vec![json!(host), Value::Null, Value::Null, Value::Null])),
-        Done::LeftLevel(_) | Done::GivenUp(_) | Done::Held(_) | Done::Lacks(_) | Done::AllNear(..) | Done::SetFoot(_) | Done::Emptied(_) => {}
+        Done::LeftLevel(_) | Done::GivenUp(_) | Done::Held(_) | Done::Lacks(_) | Done::AllNear(..) | Done::SetFoot(_) | Done::Waypoint(_) | Done::Emptied(_) => {}
     }
 }
 
@@ -181,6 +181,7 @@ fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bo
         Done::Lacks(item) => !held(player, item)?,
         Done::Emptied(holder) => crate::play::story::loot::jars::held(player, holder)? == 0,
         Done::SetFoot(area) => player.story.explore.visits.stood.contains_key(area),
+        Done::Waypoint(name) => player.story.waypoints.places.contains_key(name),
     })
 }
 
@@ -244,10 +245,19 @@ pub(crate) fn revisiting(player: &Player, level: &str) -> bool {
 }
 
 /// Whether the party has been over the ground of `level` already: it is back there (see [`revisiting`]), or it has come to the
-/// step that closes the first act's lands once, which the cursed lands lead up to. What it explores there is the areas it has
+/// step that closes the first act's lands once, which the cursed lands lead up to, or it is done with exploring that part of
+/// the city. What it explores there is the areas it has
 /// not set foot in, and no more.
 pub(crate) fn gone_over(player: &Player, level: &str) -> bool {
-    revisiting(player, level) || level == "SCL_Main_A" && player.story.explore.visits.before.contains_key(gate::CLOSES[0].0)
+    // (Four hundred places of a guide were left of the city the party had explored once, three hours of them, when all it looked in again
+    // for was the cellars it could not get into before: 2026-12-16.)
+    let explored = match level {
+        "CTY_Main_A" => player.story.given_up.contains_key("explore the Lower City"),
+        "BGO_Main_A" => player.story.given_up.contains_key("explore Rivington"),
+        "SCL_Main_A" => player.story.explore.visits.before.contains_key(gate::CLOSES[0].0),
+        _ => false,
+    };
+    explored || revisiting(player, level)
 }
 
 /// Takes up again what brings the party what a gate sends it back to `lands` for, from where it stands (`here`): for an area,
@@ -273,14 +283,17 @@ fn back_for(player: &mut Player, here: &str, lands: &[&'static str]) {
     }
 }
 
-/// Loads the save kept from before a land closed, for the areas left in it: what was given up or stood in since it was
-/// made is neither in that game.
-fn load_for(player: &mut Player, (quick, number, made): gate::Save) {
-    if made > 0 {
-        player.story.given_up.retain(|_, (_, at)| *at <= made);
+/// Takes back what was given up or stood in since the save to be loaded was `made` (0 where not known): it is neither in that game.
+/// (The Iron Throne's rescue was to be played again from a save before it: the way down to it, given up in the game gone back from,
+/// counted as done, and the party went on past it to Gortash, 2026-12-16.)
+pub(crate) fn rewind_to(player: &mut Player, made: u64) {
+    if made == 0 {
+        return;
     }
+    let before = player.story.given_up.len();
+    player.story.given_up.retain(|_, (_, at)| *at <= made);
+    log_info!(LOG, "{} objectives given up since that save was made are taken up again", before - player.story.given_up.len());
     player.story.explore.visits.rewind(made);
-    player.load_numbered(quick, number);
 }
 
 /// How long after it was given up the objective that brings what a later one needs is taken up again before all others.
@@ -310,7 +323,7 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
         // (Past a passage: the party came farther along, this run or, as a later one given up shows, an earlier one. Not
         // remembered across a restart, the exit of the goblins' temple marched the party out of it while its exploring of
         // it went on, and straight back in.)
-        let past = o.passage && (player.story.furthest.get(o.level).is_some_and(|&reached| reached > i) || given_up_beyond(player, o.level, i));
+        let past = o.passage && !o.hurried && (player.story.furthest.get(o.level).is_some_and(|&reached| reached > i) || given_up_beyond(player, o.level, i));
         if !past && !player.story.given_up.contains_key(o.name) && !done(player, &host, &level, o)? {
             // (A side matter whose place lies in an area above the party's level waits: none is entered below its level. So does
             // one that only leads there, done by standing near something of that area: the stairs down to Moonrise's prison
@@ -367,7 +380,7 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
                     return Ok(None);
                 }
                 Gate::Load(save) => {
-                    load_for(player, save);
+                    player.load_numbered(save.0, save.1);
                     return Ok(None);
                 }
                 // (Held: what was given up here is taken up again meanwhile, below.)
@@ -409,10 +422,16 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
 
 /// Finds out which objective the party is at when the bot does not know yet (it was started in the middle of a
 /// conversation: the answers the walkthrough wishes for are the objective's, and a bot that answered before it
-/// knew its objective gave the first answer offered, once, where a roll was wished for).
+/// knew its objective gave the first answer offered, once, where a roll was wished for). Nor does it once a save was loaded: what was
+/// pursued before is another place's (the wizard's fight in his tower was fought for the vault under the shop, and Rolan killed in it).
 pub fn recall(player: &mut Player) -> Result<(), BridgeError> {
-    if player.story.current.is_none() {
-        let found = match fought_now(player)? {
+    if player.story.current.is_none() || player.story.known_in != player.state.stories {
+        player.story.known_in = player.state.stories;
+        let foes = match host(player)? {
+            Some(host) if player.bridge.is("IsInCombat", &host)? => crate::play::combat::against(player, &host)?,
+            _ => Vec::new(),
+        };
+        let found = match fought_now(player, &foes)? {
             Some(o) => Some(o),
             None => objective_now(player)?.map(|(o, _)| o),
         };
@@ -424,26 +443,44 @@ pub fn recall(player: &mut Player) -> Result<(), BridgeError> {
     Ok(())
 }
 
-/// The objective of the level not done whose enemy is in the fight under way, if the party is in one: a bot started in
+/// The objective of the level not done whose enemy is among `foes`, the enemies of the fight under way, by their names: a bot started in
 /// the middle of a boss fight fought it by the rules of whatever came first in the list, none of its own.
-fn fought_now(player: &mut Player) -> Result<Option<&'static Objective>, BridgeError> {
-    let Some(host) = host(player)? else { return Ok(None) };
-    if !player.bridge.is("IsInCombat", &host)? {
-        return Ok(None);
-    }
+fn fought_now(player: &mut Player, foes: &[String]) -> Result<Option<&'static Objective>, BridgeError> {
+    let Some(host) = host(player)?.filter(|_| !foes.is_empty()) else { return Ok(None) };
     let Some(level) = level(player, &host)? else { return Ok(None) };
-    for o in MAIN_LINE.iter().filter(|o| o.level == level) {
-        let attacked = match o.goal {
-            Goal::Attack(foe) => Some(foe),
-            _ => None,
-        };
-        for foe in o.focus.iter().copied().chain(attacked) {
-            if player.bridge.is("IsInCombat", foe)? && !done(player, &host, &level, o)? {
-                return Ok(Some(o));
-            }
+    for o in MAIN_LINE.iter().filter(|o| o.level == level && names_one(o, foes)) {
+        if !done(player, &host, &level, o)? {
+            return Ok(Some(o));
         }
     }
     Ok(None)
+}
+
+/// Whether one of `foes` is an enemy the objective names: whom it attacks, or who leads the fights met while pursuing it.
+fn names_one(o: &Objective, foes: &[String]) -> bool {
+    let attacked = match o.goal {
+        Goal::Attack(foe) => Some(foe),
+        _ => None,
+    };
+    o.focus.iter().copied().chain(attacked).any(|named| foes.iter().any(|foe| foe.contains(named)))
+}
+
+/// Takes up the objective whose own enemy is among `foes`, those of the fight under way, where the one pursued has none there (looked up
+/// now and then).
+pub fn match_the_fight(player: &mut Player, foes: &[String]) -> Result<(), BridgeError> {
+    if player.story.matched.is_some_and(|at| at.elapsed() < NEXT_HOLDS) {
+        return Ok(());
+    }
+    player.story.matched = Some(Instant::now());
+    let spares = |o: &Objective| !(o.knock_out.is_empty() && o.won_over.is_empty());
+    if player.story.current().is_none_or(|o| spares(o) || names_one(o, foes)) {
+        return Ok(());
+    }
+    if let Some(o) = fought_now(player, foes)? {
+        log_info!(LOG, "this fight is another objective's: {}", o.name);
+        player.story.current = Some((o.name, Instant::now()));
+    }
+    Ok(())
 }
 
 /// The objective a fight is fought for: the one pursued, or, once that is done (the fight outlasts it, or is what
@@ -454,7 +491,10 @@ pub fn fought_for(player: &mut Player) -> Result<Option<&'static Objective>, Bri
     let Some(o) = player.story.current() else { return Ok(None) };
     let Some(host) = host(player)? else { return Ok(Some(o)) };
     let Some(level) = level(player, &host)? else { return Ok(Some(o)) };
-    if o.level == level && !done(player, &host, &level, o)? {
+    // (Whoever is to be knocked out is spared till the fight is over: Lorroakan fell before his elementals did, the next objective spared
+    // nobody, and the blow after that killed Rolan, 2026-12-16.)
+    let spares = !(o.knock_out.is_empty() && o.won_over.is_empty()) && player.state.in_combat();
+    if o.level == level && (spares || !done(player, &host, &level, o)?) {
         return Ok(Some(o));
     }
     // (Finding the next out asks about every objective before it, seconds of a slow fight: once is enough.)

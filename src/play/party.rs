@@ -32,21 +32,13 @@ static LOG: Logger = Logger::new("bg3bot.party");
 /// in the party: one met as an enemy first is fought until then.)
 pub const TEAM: [&str; 6] = [walkthrough::SHADOWHEART, walkthrough::LAEZEL, walkthrough::GALE, walkthrough::ASTARION, walkthrough::WYLL, walkthrough::KARLACH];
 
-/// How many saves, one further back each time, are loaded to have back one who died.
-const BACK_TRIES: i64 = 3;
-/// How soon after a save was loaded for one of the company their death again has the save before it loaded, not the same.
-const DOOMED: Duration = Duration::from_secs(60);
-/// How often a save is loaded for the same one in all before they are let be: had back each time and lost again in the same fight,
-/// Volo was loaded back for four times in seven minutes, and nothing would have ended it.
-const LOST_TIMES: u32 = 8;
-
 /// Companions to be recruited later, never struck either: Halsin (met in a bear's shape) and Jaheira.
 const TO_JOIN: [&str; 2] = [walkthrough::HALSIN, walkthrough::JAHEIRA];
 /// The camp's pets to be, never struck either (a cub may turn on the party in the fight for its mother: that is no
 /// quarrel of the company's).
-const PETS: [&str; 2] = [walkthrough::SCRATCH, walkthrough::OWLBEAR_CUB];
+const PETS: [&str; 3] = [walkthrough::SCRATCH, walkthrough::OWLBEAR_CUB, walkthrough::BOO];
 
-/// Whether `who` is one of the camp's pets (the courier's dog, the owlbear cub).
+/// Whether `who` is one of the camp's pets (the courier's dog, the owlbear cub, Minsc's hamster).
 pub fn pet(who: &str) -> bool {
     PETS.iter().any(|p| same(p, who))
 }
@@ -61,7 +53,8 @@ pub fn teammate(player: &Player, who: &str) -> bool {
 /// party fights out, see [`super::Player`]'s step). Asked of the game in one go.
 pub fn turned(player: &Player, host: &str) -> Result<Option<&'static str>, BridgeError> {
     // (Only one who stands in the host's own level, alive: the game calls whoever it has not placed yet an enemy.)
-    let company: Vec<&'static str> = TEAM.iter().chain(TO_JOIN.iter()).copied().collect();
+    // (Minthara and Minsc, met as enemies, from the day they are of the company.)
+    let company: Vec<&'static str> = TEAM.iter().chain(TO_JOIN.iter()).copied().chain(company::joined_late(&player.kept)).collect();
     let asks: Vec<Value> = company
         .iter()
         .flat_map(|t| [json!({ "query": "IsEnemy", "args": [host, t, null] }), json!({ "query": "GetDistanceTo", "args": [host, t, null] }), json!({ "query": "IsDead", "args": [t, null] })])
@@ -620,71 +613,6 @@ impl Player {
         Ok(Some(Step::Acted("a debuff that lasts for good is taken back".into())))
     }
 
-    /// Nobody who may join the party or its camp is let die, nor an origin companion walk out of the company: one found
-    /// dead (or gone) who was seen alive (and of it) is had back by loading the last save, one further back each time
-    /// they are lost in it too, and let be after [`BACK_TRIES`] (the player wants everyone in the camp: a lever once flung
-    /// the gnome off the windmill, Wyll and Minthara were lost unnoticed, and Astarion left over a broken bargain).
-    pub(super) fn never_lose_a_follower(&mut self) -> Result<Option<Step>, BridgeError> {
-        if self.reload || self.kept.looked.is_some_and(|t| t.elapsed() < super::LASTING_EVERY) {
-            return Ok(None);
-        }
-        self.kept.looked = Some(Instant::now());
-        let Some((dead, living)) = company::dead_and_living(self)? else { return Ok(None) };
-        let Some(team) = company::of_the_team(self)? else { return Ok(None) };
-        // (Another land than at the last look: nobody has left the company by the party's journey.)
-        if self.kept.land != self.state.level {
-            self.kept.land.clone_from(&self.state.level);
-            self.kept.team.clear();
-            self.kept.leaving = None;
-        }
-        if let Some((name, loads)) = self.kept.lost.take() {
-            if dead.contains(&name) || (self.kept.departed == Some(name) && !team.contains(name)) {
-                if loads < BACK_TRIES {
-                    return Ok(Some(self.load_for(name, loads + 1)));
-                }
-                log_warning!(LOG, "{name} is lost in {BACK_TRIES} saves and more: let be");
-                self.kept.let_be.insert(name);
-            } else {
-                self.kept.back = Some((name, loads, Instant::now()));
-            }
-        }
-        self.kept.departed = None;
-        let newly: Vec<&'static str> = dead.iter().copied().filter(|name| self.kept.alive.contains(name) && !self.kept.let_be.contains(name)).collect();
-        for name in newly {
-            if company::past_saving(self, name)? {
-                log_warning!(LOG, "{name} died as the story had it since a time long past (no later save would have them back): let be");
-                self.kept.let_be.insert(name);
-            }
-        }
-        if let Some(name) = dead.iter().copied().find(|name| self.kept.alive.contains(name) && !self.kept.let_be.contains(name)) {
-            let times = self.kept.times.entry(name).or_default();
-            *times += 1;
-            if *times <= LOST_TIMES {
-                // (Dead within moments of the load: the save was made with their death on its way. Volo burned as the fight for him
-                // was won, and the save made of it had him die two seconds in.)
-                let late = self.kept.back.take().filter(|(of, loads, at)| *of == name && at.elapsed() < DOOMED && *loads < BACK_TRIES).map_or(0, |(_, loads, _)| loads + 1);
-                return Ok(Some(self.load_for(name, late)));
-            }
-            log_warning!(LOG, "{name} was had back {LOST_TIMES} times and lost again each time: let be");
-            self.kept.let_be.insert(name);
-        }
-        if let Some(name) = company::departed(&self.kept, &team, self.parting()) {
-            // (Seen gone at two looks in a row, not once: nobody leaves the company for a moment.)
-            if self.kept.leaving != Some(name) {
-                log_info!(LOG, "{name} is out of the company at this look: seen again before a save is loaded");
-                self.kept.leaving = Some(name);
-                return Ok(None);
-            }
-            self.kept.leaving = None;
-            self.kept.departed = Some(name);
-            return Ok(Some(self.load_for(name, 0)));
-        }
-        self.kept.leaving = None;
-        self.kept.alive = living;
-        self.kept.team = team;
-        Ok(None)
-    }
-
     /// What has gone wrong that keeps a save from being made (it is to be taken back, not kept), if anything: what the objective
     /// was after, one who may join the camp just dead or out of the company, or one of the party's own turned against it.
     pub(super) fn gone_wrong(&self, host: &str) -> Result<Option<String>, BridgeError> {
@@ -693,13 +621,10 @@ impl Player {
                 return Ok(Some(format!("the flag {flag} of the objective is set")));
             }
         }
-        if let Some((gone, _)) = company::dead_and_living(self)? {
-            if let Some(name) = gone.iter().find(|name| self.kept.alive.contains(*name) && !self.kept.let_be.contains(*name)) {
-                return Ok(Some(format!("{name} of the company is dead")));
-            }
-        }
-        if let Some(name) = company::of_the_team(self)?.filter(|_| self.kept.land == self.state.level).and_then(|team| company::departed(&self.kept, &team, self.parting())) {
-            return Ok(Some(format!("{name} is out of the company")));
+        // (Who has left is told only in the land they were last looked at in: see `Kept::land`.)
+        let lost = company::look(self, host)?.and_then(|look| company::lost(&self.kept, &look, self.parting()));
+        if let Some((name, how)) = lost.filter(|(_, how)| *how != company::Loss::Left || self.kept.land == self.state.level) {
+            return Ok(Some(format!("{name} of the company is lost ({how:?})")));
         }
         if let Some(mate) = turned(self, host)? {
             return Ok(Some(format!("{mate} is turned against the party")));
@@ -749,17 +674,9 @@ impl Player {
     /// hundred down the list.
     pub(crate) fn load_numbered(&mut self, quick: bool, number: u64) {
         log_info!(LOG, "asked to load {} {number}", if quick { "quicksave" } else { "autosave" });
+        walkthrough::progress::rewind_to(self, super::story::explore::areas::gate::made(quick, number));
         self.exact_save = Some((quick, number));
         self.reload = true;
-    }
-
-    /// Loads the save `back` before the newest to have `name` back.
-    fn load_for(&mut self, name: &'static str, back: i64) -> Step {
-        log_warning!(LOG, "{name} is lost: loading a save to have them back ({back} skipped)");
-        self.kept.lost = Some((name, back));
-        self.bad_saves = back;
-        self.reload = true;
-        Step::Acted("a death is taken back".into())
     }
 
     /// The party is never left in a prison, in any act: the moment one of it is put into a cell the save from before is loaded, one

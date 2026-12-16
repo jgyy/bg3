@@ -325,7 +325,9 @@ impl GameState {
             // (A deed of somebody's background: a point of inspiration for the whole party, four at most, spent on failed rolls by
             // `dialog`.)
             "BackgroundGoalRewarded" if fresh(e.ms) => log_info!(LOG, "{} earned the party a point of inspiration", e.s(0)),
-            "CreditsEnded" => self.credits = true,
+            // (The second act's lost end, Gale let off at Moonrise, and the last battle's roll them too, over the party's graves: only
+            // those after the party six months on are the story's end.)
+            "CreditsEnded" => self.credits = self.credits || self.level.as_deref().is_none_or(|l| l.starts_with("EPI")),
             "MovieStarted" => self.movie = true,
             "MovieFinished" | "MoviePlaylistFinished" => self.movie = false,
             _ => {}
@@ -548,6 +550,18 @@ mod tests {
         assert_eq!(s.disabled, [("58a69333-40bf-8358-1d17-fff240d7fb12".to_string(), ghast.to_string())]);
         s.apply(&ev(7, "CombatEnded", &[json!("Combat_1")]));
         assert!(s.disabled.is_empty());
+    }
+
+    #[test]
+    fn only_the_credits_after_the_party_end_the_story() {
+        let rolled_in = |level: &str| {
+            let mut s = GameState::default();
+            s.apply(&ev(1, "LevelGameplayStarted", &[json!(level)]));
+            s.apply(&ev(2, "CreditsEnded", &[]));
+            s.credits
+        };
+        assert!(rolled_in("EPI_Main_A"));
+        assert!(!rolled_in("SCL_Main_A") && !rolled_in("END_Main"), "the party's end, not the story's: a save is loaded");
     }
 
     #[test]

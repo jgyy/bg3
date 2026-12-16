@@ -46,6 +46,8 @@ pub enum Goal {
     /// go to camp from beside an object (which of a land's campsites the party comes to is told by where it goes to camp from),
     /// and come back
     Camp(&'static str),
+    /// go round the shops of the land and buy what the party lacks (see `trade::tour`); given up when the round is over
+    Shop,
 }
 
 /// When an objective is done.
@@ -103,6 +105,21 @@ pub enum Done {
     Emptied(&'static str),
     /// the party has set foot in one of the game's areas, by its name in the game's table (see [`super::explore::areas`])
     SetFoot(&'static str),
+    /// the party has found the waypoint of this name on the map
+    Waypoint(&'static str),
+}
+
+impl Done {
+    /// Whether it may come about by the party leaving the level: the game asks before it lets the party go, and is told yes. (Asked
+    /// whether to dive to the Iron Throne, the bot said no four times and gave the rescue up: the dive was done with either by leaving
+    /// the level or by the Throne's end, and only the one alone was known, 2026-12-16.)
+    pub(crate) fn leaves(&self) -> bool {
+        match self {
+            Done::LeftLevel(_) => true,
+            Done::Either(a, b) | Done::Both(a, b) => a.leaves() || b.leaves(),
+            _ => false,
+        }
+    }
 }
 
 /// Where a hunt seeks its prey.
@@ -161,6 +178,9 @@ pub struct Objective {
     /// enemies knocked out rather than killed: the party strikes them with blows only, non-lethal ones (one to be
     /// recruited later)
     pub knock_out: &'static [&'static str],
+    /// enemies no blow of the party's is meant for, not even one that spares: won over by one of the spells under `casts` till the fight
+    /// ends (Rolan, knocked out in his master's tower, counts as dead for the story: he is the party's enemy for good there)
+    pub won_over: &'static [&'static str],
     /// who is kept alive in those fights beside the party (healed when hurt)
     pub guard: &'static [&'static str],
     /// spells cast on each of those kept alive before the talk that brings the fight on (by whoever in the party
@@ -225,6 +245,9 @@ pub struct Objective {
     /// the Selûnite outpost's moonstone, whose statues' beams stop when it breaks), nor going round ground that hurts (what it is
     /// out for lies in it)
     pub braves: bool,
+    /// whether it is gone about at once and at the game's own pace: no rest, no looting, no change of gear, no save before it (who was won
+    /// over by a spell is an enemy again when it wears off)
+    pub hurried: bool,
     /// whether the story may stall on it: standing by its target with nothing coming of it loads a save from before it (the
     /// shadows' waves at Halsin's portal come on the portal's own turns, and now and then the portal never joins the fight)
     pub stalls: bool,
@@ -244,6 +267,7 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
         spare: &[],
         focus: &[],
         knock_out: &[],
+        won_over: &[],
         guard: &[],
         wards: &[],
         casts: &[],
@@ -266,6 +290,7 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
         ground: Ground::Anywhere,
         held: false,
         braves: false,
+        hurried: false,
         stalls: false,
     }
 }
@@ -273,13 +298,16 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
 mod act1;
 mod act2;
 mod curse;
+mod ending;
 pub(crate) use act2::{MOONRISE_VISIT, TRIP};
 mod act3;
-pub(crate) use act3::{BANK_GUARDS, BANK_STAIRS, BANK_VAULTS, CIRCUS_ENTERED, SOUTH_PASSED};
+pub(crate) use act3::{BANK_GUARDS, BANK_STAIRS, BANK_VAULTS, CIRCUS_ENTERED, OX, SOUTH_PASSED, ULMA};
+pub(crate) mod allies;
 pub(crate) mod interlude;
 pub mod progress;
 mod quests;
 mod tadpoles;
+mod waypoints;
 
 /// Answers that bring a companion along.
 pub(crate) const RECRUIT: &[&str] =
@@ -313,12 +341,39 @@ pub const MINTHARA: &str = "S_GOB_DrowCommander_25721313-0c15-4935-8176-9f134385
 pub(crate) const MINSC: &str = "S_Player_Minsc_0de603c5-42e2-4811-9dad-f652de080eba";
 /// The courier's dog, Scratch: a pet of the camp.
 pub const SCRATCH: &str = "S_FOR_Courier_Dog_3059f69c-068d-4e28-8491-55953c027901";
+/// Boo, Minsc's miniature giant space hamster.
+pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 /// The owlbear's cub: a pet of the camp.
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 12] =
-    [act1::LINE, act2::LINE, curse::LINE, act2::EXIT, interlude::LINE, act3::LINE, tadpoles::LINE, act3::LAST, quests::HEART, quests::PALE_ELF, quests::HIGH_HARPER, act3::END];
+const PARTS: [&[Objective]; 25] = [
+    act1::LINE,
+    waypoints::WILD,
+    act1::EXIT,
+    act2::LINE,
+    curse::LINE,
+    waypoints::SHADOWS,
+    act2::EXIT,
+    interlude::LINE,
+    act3::LINE,
+    tadpoles::LINE,
+    act3::LAST,
+    quests::HEART,
+    quests::PALE_ELF,
+    quests::HIGH_HARPER,
+    waypoints::CITY,
+    act3::THRONE,
+    allies::DUKE,
+    allies::TOWER,
+    allies::florrick::LINE,
+    allies::foundry::LINE,
+    allies::gale::LINE,
+    act3::GORTASH_FALL,
+    act3::END,
+    ending::LINE,
+    ending::party::LINE,
+];
 /// How many objectives the main line has.
 const COUNT: usize = {
     let (mut count, mut part) = (0, 0);
@@ -453,17 +508,24 @@ mod tests {
                     assert!(!items.is_empty() && items.iter().all(|t| t.len() > 36 && t.as_bytes()[t.len() - 37] == b'_'), "{}", o.name);
                     continue;
                 }
-                Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights => continue,
+                Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop => continue,
             };
             assert!(target.len() > 36 && target.as_bytes()[target.len() - 37] == b'_', "{}: {target}", o.name);
         }
     }
 
     #[test]
+    fn a_journey_out_of_the_level_is_known_whatever_else_ends_it() {
+        let dive = MAIN_LINE.iter().find(|o| o.name == "take the submersible to the Iron Throne").expect("the objective");
+        assert!(dive.done.leaves());
+        assert!(!Done::Either(&Done::Level(3), &Done::Flag("X")).leaves());
+    }
+
+    #[test]
     fn the_main_line_is_its_stretches_in_order() {
         assert_eq!(MAIN_LINE.len(), PARTS.iter().map(|part| part.len()).sum::<usize>());
         assert_eq!(MAIN_LINE.first().map(|o| o.name), act1::LINE.first().map(|o| o.name));
-        assert_eq!(MAIN_LINE.last().map(|o| o.name), act3::END.last().map(|o| o.name));
+        assert_eq!(MAIN_LINE.last().map(|o| o.name), ending::party::LINE.last().map(|o| o.name));
         let mut names: Vec<&str> = MAIN_LINE.iter().map(|o| o.name).collect();
         names.sort_unstable();
         names.dedup();

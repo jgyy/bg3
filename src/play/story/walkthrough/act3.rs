@@ -21,7 +21,7 @@ const SOUTH_BRIDGE: &str = "S_WYR_WyrmRock_SouthBridge_9e8dab1b-b39e-4c73-8621-9
 /// The party was let in and the bridge is down to walk over (or what it was to lead to is past).
 const BRIDGE_DOWN: Done = Done::Either(&Done::Both(&Done::Flag(BRIDGE_PASSED), &Done::Opened(SOUTH_BRIDGE)), &Done::Either(&Done::Flag(CROWNED), &Done::Flag(GORTASH_MET)));
 /// Gortash.
-const GORTASH: &str = "S_GLO_Gortash_b878a854-f790-4999-95c4-3f20f00f65ac";
+pub(super) const GORTASH: &str = "S_GLO_Gortash_b878a854-f790-4999-95c4-3f20f00f65ac";
 /// His coronation is over (cleared again as the party leaves the level: the flag shares a group with his office's).
 const CROWNED: &str = "WYR_KillDirectorGortash_State_AfterCeremony_a05a6945-21ad-400d-80bc-7b4934571c57";
 /// He was met (set at the coronation, and kept).
@@ -200,8 +200,6 @@ const KARLACH_AWAY: &str = "ORI_Karlach_Event_GortashPermadefeated_WasNotInParty
 const GORTASH_GLOVES: &str = "MAG_Gortash_Gloves_f7d87a7a-e5aa-4bc9-ba51-4e2df3e0bae0";
 /// His stone is the party's.
 const GORTASH_STONE: &str = "GLO_EmperorPrelude_State_GortashStoneCollected_c608f192-c5ab-4be9-b13d-4c4ca3c6b971";
-/// Set once Gale climbs the brain's stem alone, to end it and himself.
-const GALE_GOES_ALONE: &str = "END_BrainBattle_Event_GaleAscendsTheStalkAlone_217731da-1297-09b6-52b0-e9ee8580e70c";
 /// Orin.
 const ORIN: &str = "S_GLO_Orin_bf24e0ec-a3a6-4905-bd2d-45dc8edf8101";
 /// The fight in her temple has begun.
@@ -215,39 +213,6 @@ const ORIN_DAGGER: &str = "S_GLO_Orin_Bhaalist_Dagger_Netherstone_7051fd5c-d777-
 const OFFICE_DOOR: &str = "S_WYR_WyrmRock_DoorToRoof_99cede9e-36e3-49cc-97c0-b6799d498e91";
 /// The boat to the Morphic Pool: the point of no return.
 const BOAT: &str = "S_END_ToMorphicPoolBoat_82964763-8581-4980-86b1-1ceeb287f43f";
-/// Where the brain is confronted.
-const CONFRONT: &str = "S_END_NetherbrainConfrontBox_6f265a52-a652-4762-99ba-4c1a9f8b4c06";
-/// The Emperor.
-const EMPEROR: &str = "S_GLO_Emperor_73d49dc5-8b8b-45dc-a98c-927bb4e3169b";
-/// The way out of the prism once the stones are given.
-const PRISM_EXIT: &str = "S_END_ResolutionExitPortal_Illithid_2a62d420-290b-47e5-a224-71b5cda70f50";
-/// The party left the astral prism.
-const LEFT_PRISM: &str = "END_IllithidOptions_State_LeftAstralPrism_db4fa8cd-9901-bda6-b5ee-b341075c02ce";
-/// Where the allies' house is left.
-const ALLIES_EXIT: &str = "S_END_AlliesExitArea_d70ddde8-3aa6-4167-b9d7-eeea5d7f0fc8";
-/// The room behind the High Hall, where the nautiloid is.
-const NAUTILOID_ROOM: &str = "S_END_NautiloidSafeZoneBox_fee49087-ff00-4e2f-af26-43f855014c90";
-/// The nautiloid left.
-const NAUTILOID_LEFT: &str = "END_HighHallInterior_State_NautiloidLeft_ed57695e-adb6-4a4e-8f84-4e9dfc28f318";
-/// The brain stem to climb.
-const BRAIN_STEM: &str = "S_END_BrainStemClimb_3270ca2c-67ef-40d3-a980-8eeb580ece75";
-/// The party fights atop the brain.
-const ATOP: &str = "END_General_State_CurrentlyInBrainBattle_0d7205b2-0d55-4540-8737-543253873cd6";
-/// The crown the mind flayer must dominate.
-const CROWN: &str = "S_END_Crown_704f1e91-8d56-4772-98d8-54c5d8a6af20";
-/// Its compulsion, cast on the crown and held until the caster's next turn (the Emperor has it once given the stones).
-const DOMINATION: (&str, &str) = ("Target_END_Mindflayer_CrownDomination", CROWN);
-/// The way into the brain's mind is open.
-const MIND_OPEN: &str = "END_BrainBattle_State_PortalOpen_d55bc4d7-eabb-1c01-88e4-28e3456bd1c7";
-/// The portal into it.
-const MIND_PORTAL: &str = "S_END_MindPortal_06463ecc-d906-4c7c-b4e0-41e69abccc36";
-/// The brain within.
-const MIND_BRAIN: &str = "S_END_MindBrain_f8bb04a3-22e5-41b0-aed7-5dcf852343d1";
-/// The brain was destroyed.
-const DESTROYED: Done = Done::Either(
-    &Done::Flag("END_FinalDecisions_Event_PlayerDestroyedBrain_86f3e51d-873b-204d-7328-0c982f83e623"),
-    &Done::Flag("END_FinalDecisions_Event_EmperorDestroyedBrain_30d7e102-fff0-6988-70ce-9ef85112b7e9"),
-);
 
 /// The guard at the circus's gate, whose ghoul sniffs at each of the party, and that they let it in.
 const CIRCUS_GUARD: &str = "S_WYR_Circus_EntranceGuard_63ef213e-7a72-4126-9d5f-2f7d60ee9178";
@@ -265,11 +230,11 @@ const RINGMASTER_TOLD: Done = Done::Either(
     &Done::Flag("WYR_Circus_State_GotDribblesQuest_780f6847-84a7-ff3e-f8bb-670d625c1a87"),
 );
 /// Ulma, who leads the Gur camped outside Rivington.
-pub(super) const ULMA: &str = "S_WYR_GurCamp_GurLeader_5e52cf9c-b673-45b7-888c-2c105eb4d890";
+pub(crate) const ULMA: &str = "S_WYR_GurCamp_GurLeader_5e52cf9c-b673-45b7-888c-2c105eb4d890";
 /// She asked for her people's children to be brought back from Cazador's palace.
 const GUR_ASKED: &str = "WYR_GurCamp_State_GaveQuestToKillCazador_109ed582-3803-4e0d-9e4a-7440e4fe02d0";
 /// The strange ox of the grove and of Last Light, in Rivington's barn.
-const OX: &str = "S_GLO_DevilishOx_49eb5b4b-c6ed-4d37-8f68-97b1128b7d56";
+pub(crate) const OX: &str = "S_GLO_DevilishOx_49eb5b4b-c6ed-4d37-8f68-97b1128b7d56";
 /// The apple it turns into to be carried past the city's gate (kept in a pack until the city: never sold, sent or eaten).
 const OX_APPLE: &str = "S_GLO_DevilishOx_AppleForm_2fb8359f-7fa7-4dab-8e0f-c1edef958a73";
 /// It was carried in.
@@ -301,17 +266,17 @@ const KITCHEN_HATCH: &str = "S_HatchtoElfsongbasement_5755d423-07b6-4dd1-845c-23
 /// Those stairs.
 const CELLAR_STAIRS: &str = "S_ToElfsongbasement_Stairs_b5623869-125e-446f-9c26-5acf8195986a";
 /// The clasped book in Tolna's office over Sorcerous Sundries (the script's "basement lever"): its use wakes the vault's portal.
-const CLASPED_BOOK: &str = "S_LOW_SorcerousSundries_BasementLever_8f45c625-cd2e-4de3-8b2b-e3e583209b9d";
+pub(super) const CLASPED_BOOK: &str = "S_LOW_SorcerousSundries_BasementLever_8f45c625-cd2e-4de3-8b2b-e3e583209b9d";
 /// The portal it wakes, in the office.
-const TO_VAULT: &str = "S_SorcSundries_BasementTeleport_001_e3a08981-e43d-4a41-94dc-7af1aa378ece";
+pub(super) const TO_VAULT: &str = "S_SorcSundries_BasementTeleport_001_e3a08981-e43d-4a41-94dc-7af1aa378ece";
 /// The Sorcerous Vault's portal back up to the office.
-const FROM_VAULT: &str = "S_SorcSundries_BasementTeleport_002_3d37e42e-52de-4f0b-8f33-19c66df5cb17";
+pub(super) const FROM_VAULT: &str = "S_SorcSundries_BasementTeleport_002_3d37e42e-52de-4f0b-8f33-19c66df5cb17";
 /// The pale blue portal on the shop's first floor: the true one of the four (the others strike whoever steps in down).
-const TOWER_PORTAL: &str = "S_LOW_PortalToRamazith_74a258c4-774f-49d2-a673-1389bca439b5";
+pub(super) const TOWER_PORTAL: &str = "S_LOW_PortalToRamazith_74a258c4-774f-49d2-a673-1389bca439b5";
 /// Lorroakan, at the top of Ramazith's Tower.
-const LORROAKAN: &str = "S_LOW_Lorroakan_a9d4b71d-b0ef-429e-8210-6dc8be986ee9";
+pub(super) const LORROAKAN: &str = "S_LOW_Lorroakan_a9d4b71d-b0ef-429e-8210-6dc8be986ee9";
 /// The portal back from the tower to the shop.
-const TOWER_EXIT: &str = "S_LOW_PortalToShop_46d33205-1dc4-43a8-8153-3bb95bc1e3ec";
+pub(super) const TOWER_EXIT: &str = "S_LOW_PortalToShop_46d33205-1dc4-43a8-8153-3bb95bc1e3ec";
 /// Redhammer the Deviser, by the submersible under Flymm Cargo (Act3b_LOW_BellyOfTheBeast.txt).
 const REDHAMMER: &str = "S_GLO_Beastmaster_d999308c-8a20-4c31-b9e2-f89ff3ee1cd1";
 /// He will take the party down.
@@ -319,17 +284,11 @@ const SUB_READY: &str = "LOW_BellyOfTheBeast_State_SubmersibleReadyToDepart_a2ae
 /// The submersible at its dock.
 const SUBMERSIBLE: &str = "S_LOW_DockWarehouse_SubmersiblePlaceholder_d08e1090-58b7-4130-b292-339dcf9933d7";
 /// The Iron Throne is gone: the party was there and left, or the Foundry's switch took it.
-const THRONE_GONE: Done = Done::Flag("IRN_IronThrone_State_Destroyed_91795368-af06-4b56-9ac1-b78995aa9ea9");
+pub(super) const THRONE_GONE: Done = Done::Flag("IRN_IronThrone_State_Destroyed_91795368-af06-4b56-9ac1-b78995aa9ea9");
 /// The wheel that takes the submersible back up.
 const SUB_WHEEL: &str = "S_IRN_SubmersibleWheel_a98df4a1-6ea9-4e56-9630-46931647f971";
 /// The ladder out of it, back at the dock.
 const SUB_LADDER: &str = "S_LOW_SubmersibleInteriorLadder_8b3d25e5-4fb6-4207-8f67-82b7f6de1db9";
-/// The rusted bars across the stream south of the Upper City's citadel: broken, they open the way into its sewers.
-const SEWER_BARS: &str = "S_END_Debug_SewerGratesOutside_af613949-8da2-46e9-a3c4-3e157512ac9c";
-/// The way down behind them (it answers no hand until the bars are broken).
-const SEWER_DOWN: &str = "S_END_SewerGrateEntrance_dc1ee6b6-ecde-458f-a411-b8881426f7e7";
-/// The way back up, in the sewers' first room.
-const SEWER_UP: &str = "S_END_SewerGrateInside_29bf04f3-2f52-41d8-91fa-8aac0ad82b03";
 
 /// The stretch, in order.
 pub(super) const LINE: &[Objective] = &[
@@ -348,8 +307,8 @@ pub(super) const LINE: &[Objective] = &[
     // Act3_WYR_DevilishOx.txt: the ox asks to be carried into the city; agreed with, it turns into an apple in the pack.
     Objective {
         optional: true,
-        prefer: &["fine. i'll help you", "fine. i'll go", "i suppose so"],
-        avoid: &["tear the creature", "show you incapable", "is that a threat", "you're on your own", "attack", "homicidal"],
+        prefer: &["is safe with me", "fine. i'll help you", "fine. i'll go", "i suppose so", "yes. thank you"],
+        avoid: &["tear the creature", "show you incapable", "coming out of hiding", "is that a threat", "you're on your own", "attack", "homicidal"],
         ..plain("agree to carry the strange ox into the city", "BGO_Main_A", Goal::Talk(OX), Done::Either(&Done::Held(OX_APPLE), &Done::Flag(OX_IN_CITY)))
     },
     // Act3_WYR_GurCamp.txt: the Gur's leader asks that their children be brought back from Cazador's palace (with Astarion
@@ -421,6 +380,9 @@ pub(super) const LINE: &[Objective] = &[
     },
     // (The fortress at peace now, its prison and the wyrm's halls under it are walked into: `areas::AFTER`.)
     plain("look into what is left of Wyrm's Crossing", "BGO_Main_A", Goal::Explore, Done::GivenUp("look into what is left of Wyrm's Crossing")),
+    super::waypoints::RIVINGTON,
+    super::waypoints::SOUTH_SPAN,
+    super::waypoints::WYRMS_ROCK,
     grow!("grow to level 10 for the Lower City", "BGO_Main_A", 10),
     Objective {
         needs: Some(&grown!("grow to level 10 for the Lower City", 10)),
@@ -700,15 +662,6 @@ pub const LAST: &[Objective] = &[
         ..plain("step into Ramazith's Tower", "CTY_Main_A", Goal::Use(TOWER_PORTAL), Done::Either(&Done::SetFoot("CTY_Ramazith"), &Done::Near(LORROAKAN, 60.0)))
     },
     Objective { optional: true, passage: true, ..plain("leave Ramazith's Tower", "CTY_Main_A", Goal::Use(TOWER_EXIT), Done::Far(LORROAKAN, 200.0)) },
-    // (Tolna's office is forbidden ground: the host goes in alone.)
-    Objective {
-        optional: true,
-        alone: true,
-        apart: true,
-        ..plain("wake the vault's portal in Tolna's office", "CTY_Main_A", Goal::UseOnce(CLASPED_BOOK), Done::Either(&Done::SetFoot("CTY_SorcerousSundriesBasement"), &Done::Near(FROM_VAULT, 150.0)))
-    },
-    Objective { optional: true, alone: true, apart: true, ..plain("go down into the Sorcerous Vault", "CTY_Main_A", Goal::Use(TO_VAULT), Done::SetFoot("CTY_SorcerousSundriesBasement")) },
-    Objective { optional: true, alone: true, passage: true, ..plain("leave the Sorcerous Vault", "CTY_Main_A", Goal::Use(FROM_VAULT), Done::Far(FROM_VAULT, 150.0)) },
     Objective {
         needs: Some(&grown!("grow to level 12 for Bhaal's temple", 12)),
         rested: true,
@@ -733,7 +686,9 @@ pub const LAST: &[Objective] = &[
 
 /// What is left of the act once the company's own errands in the city are run, and the end: the Iron Throne, the Foundry, Gortash (in this
 /// order: with Gortash dead the brain shuts the Foundry on those who work in it, and the Foundry's end drowns the Throne), the brain.
-pub const END: &[Objective] = &[
+pub const THRONE: &[Objective] = &[
+    // (What the gold is for: the hardest fights of the game are all that is left.)
+    plain("stock up in the Lower City's shops", "CTY_Main_A", Goal::Shop, Done::GivenUp("stock up in the Lower City's shops")),
     // Act3b_LOW_BellyOfTheBeast.txt, Act3i_IRN_IronThrone.txt: the Iron Throne is gone
     // to by the submersible under Flymm Cargo (before the Foundry, a switch of which takes it away unvisited). Docked, the party
     // stands in it; the countdown to its ruin starts only down the ladder, and the wheel takes the party straight back.
@@ -754,8 +709,10 @@ pub const END: &[Objective] = &[
         ..plain("take the submersible to the Iron Throne", "CTY_Main_A", Goal::Use(SUBMERSIBLE), Done::Either(&Done::LeftLevel("CTY_Main_A"), &THRONE_GONE))
     },
     // (From the first step off the dock the Throne stands eight rounds: who lets whom out, and when they are back aboard, is
-    // `combat::arts::throne`'s to say. Once everybody is, the wheel is turned there.)
+    // `combat::arts::throne`'s to say. Once everybody is, the wheel is turned there. Held like the wheel after it, which as the only one
+    // held came first: the party docked and left again at once, and the captives drowned, 2026-12-16.)
     Objective {
+        held: true,
         with: &[WYLL],
         undo: &[DUKE_KILLED],
         prefer: &["hostages", "gondian", "get out", "free", "go"],
@@ -775,6 +732,10 @@ pub const END: &[Objective] = &[
         avoid: &["he's all yours", "attack"],
         ..plain("climb out of the submersible", "CTY_Main_A", Goal::Use(SUB_LADDER), Done::Far(SUB_LADDER, 60.0))
     },
+];
+
+/// Gortash, once the Throne and the Foundry are gone.
+pub const GORTASH_FALL: &[Objective] = &[
     plain("look into the Steel Watch's foundry", "CTY_Main_A", Goal::Explore, Done::GivenUp("look into the Steel Watch's foundry")),
     // Act3_WYR_KillDirectorGortash.txt: no pact. Every answer he takes leads to the fight once the Throne or the Foundry is gone, and what
     // he did to Karlach is settled where she stands by: his body, looted with her there, has her say it (GLO_Origin_Karlach_PostEA.txt).
@@ -795,72 +756,18 @@ pub const END: &[Objective] = &[
         avoid: &["life isn't fair", "bit uglier", "it is what it is"],
         ..plain("take Gortash's stone, Karlach by him", "BGO_Main_A", Goal::Take(GORTASH_GLOVES), Done::Flag(GORTASH_STONE))
     },
+];
+
+/// The way to the end: back to the Lower City and the boat to the Morphic Pool (what follows is [`super::ending`]'s).
+pub const END: &[Objective] = &[
     plain("return to the Lower City for the brain", "BGO_Main_A", Goal::Use(TO_LOWER_CITY), Done::LeftLevel("BGO_Main_A")),
     // Act3b_END_EmperorPreludeCave.txt: the boat from the dock takes the party to the pool, with no way back.
     grow!("grow strong enough for the brain", "CTY_Main_A", 12),
+    plain("stock up for the brain", "CTY_Main_A", Goal::Shop, Done::GivenUp("stock up for the brain")),
     Objective {
         needs: Some(&grown!("grow strong enough for the brain", 12)),
         prefer: &["go", "board", "ready", "yes"],
         rested: true,
         ..plain("take the boat to the Morphic Pool", "CTY_Main_A", Goal::Use(BOAT), Done::LeftLevel("CTY_Main_A"))
-    },
-    // Act3c_END_MorphicPool.txt: the stones are shown the brain; it does not yield, and the party wakes in the prism.
-    Objective {
-        prefer: &["stones", "dominate", "command"],
-        avoid: &["submit", "kneel", "surrender"],
-        // (Gortash, with the party by the pact, waits at the pool: a blow at him bars the confrontation until his stone
-        // is looted.)
-        guard: &[GORTASH],
-        ..plain(
-            "confront the Netherbrain",
-            "END_Main",
-            Goal::Reach(CONFRONT, 3.0),
-            Done::Either(&Done::Flag("END_General_State_CurrentlyInAstralPlane_b3cf6c91-4d1c-4dcf-bc57-262f7d0f02b9"), &Done::Flag(LEFT_PRISM)),
-        )
-    },
-    // Act3c_END_IllithidOptions.txt: the Emperor takes the stones (nobody of the party turns).
-    Objective {
-        prefer: &["you do it", "take the stones", "you become", "assimilate", "think", "explain", "go on"],
-        avoid: &["free orpheus", "i will become", "i'll transform", "attack", "never", "free"],
-        ..plain(
-            "give the Emperor the stones",
-            "END_Main",
-            Goal::Talk(EMPEROR),
-            Done::Either(&Done::Flag("END_IllithidOptions_State_ExitPortalAvailable_b97872a1-59cc-40cd-8963-e06be614adc0"), &Done::Flag(LEFT_PRISM)),
-        )
-    },
-    plain("leave the astral prism", "END_Main", Goal::Use(PRISM_EXIT), Done::Flag(LEFT_PRISM)),
-    plain("walk out past the gathered allies", "END_Main", Goal::Reach(ALLIES_EXIT, 3.0), Done::Either(&Done::Near(ALLIES_EXIT, 4.0), &Done::Flag(NAUTILOID_LEFT))),
-    // Act3c_END_Courtyard.txt: the Upper City's sewers are stood in and left again (their gate's lever is let be: the goblin
-    // behind it calls every foe below to arms, and no rest follows before the brain).
-    Objective { optional: true, ..plain("break the rusted bars of the sewers", "END_Main", Goal::Attack(SEWER_BARS), Done::Either(&Done::Destroyed(SEWER_BARS), &Done::Flag(NAUTILOID_LEFT))) },
-    Objective { optional: true, ..plain("go down into the Upper City's sewers", "END_Main", Goal::Use(SEWER_DOWN), Done::Either(&Done::SetFoot("END_HighHallSewer"), &Done::Flag(NAUTILOID_LEFT))) },
-    Objective { held: true, ..plain("come back up from the sewers", "END_Main", Goal::Use(SEWER_UP), Done::Far(SEWER_UP, 100.0)) },
-    plain("fight through to the High Hall", "END_Main", Goal::Reach(NAUTILOID_ROOM, 4.0), Done::Flag(NAUTILOID_LEFT)),
-    Objective { rested: true, ..plain("climb the brain stem", "END_Main", Goal::Use(BRAIN_STEM), Done::Flag(ATOP)) },
-    // Act3c_END_BrainBattle.txt: atop the brain the mind flayer dominates the crown (its own spell, cast in the
-    // fight); then the whole party goes through the portal into the brain's mind and destroys it before its fifth
-    // turn ends.
-    Objective {
-        // (The safe answers name Gale and the orb too; those that send Gale alone say neither.)
-        prefer: &["move forward", "let's proceed", "say nothing", "end this together", "live to tell", "together", "fight"],
-        avoid: &["farewell", "goodbye", "unleash", "if this is truly", "alone", "only way", "sacrifice will save", "only guarantee", "detonate"],
-        undo: &[GALE_GOES_ALONE],
-        casts: &[DOMINATION],
-        ..plain("dominate the crown atop the brain", "END_Main", Goal::Reach(CROWN, 15.0), Done::Either(&Done::Flag(MIND_OPEN), &DESTROYED))
-    },
-    plain("go into the brain's mind", "END_Main", Goal::Use(MIND_PORTAL), Done::Either(&Done::Near(MIND_BRAIN, 40.0), &DESTROYED)),
-    Objective {
-        prefer: &["destroy", "kill", "end it"],
-        avoid: &["control", "dominate", "rule", "mine", "enslave"],
-        focus: &[MIND_BRAIN],
-        ..plain("destroy the brain", "END_Main", Goal::Attack(MIND_BRAIN), DESTROYED)
-    },
-    // Act3c_EPI.txt: the epilogue's party, ended with Withers: then the credits.
-    Objective {
-        // (Not "leave": the answer "Leave." walks off from Withers, and the credits never roll.)
-        prefer: &["caught up with everyone", "what comes next", "ready", "goodbye", "toast", "time"],
-        avoid: &["leave.", "come with you", "kill", "end my life"],
-        ..plain("end the party with Withers", "EPI_Main_A", Goal::Talk(WITHERS), Done::Flag("EPI_Epilogue_State_EndEpilogue_72e1d047-ec76-4b10-b2f3-fb6929105059"))
     },
 ];

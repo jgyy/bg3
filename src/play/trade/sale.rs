@@ -211,8 +211,43 @@ fn turn(player: &Player, screen: &Screen, [x, y]: [f64; 2], lines: i32) -> Resul
     player.bridge.input(&json!([{ "move": [(x * scale).round() as i64, (y * scale).round() as i64] }, { "wait": 2 }, { "wheel": lines }])).map(|_| ())
 }
 
+/// Where a ware looked for in the trade's window is.
+pub(super) enum Found {
+    /// on show, there
+    At([f64; 2]),
+    /// not on show yet: the list was turned on
+    Scrolled,
+    /// nowhere in the list
+    Nowhere,
+}
+
+/// Looks for the trader's `item` among the cells of its side of the window, scrolling down the list to it (the game makes no more than
+/// 112 cells at once: of 119 wares the last seven have none until the list is turned). `nth`: its place in the trader's pack and how
+/// many wares that holds, which tell the cell where the cells do not say what they hold.
+pub(super) fn find(player: &mut Player, screen: &Screen, window: &Node, item: &str, nth: (usize, usize)) -> Result<Found, BridgeError> {
+    let Some(list) = window.named("TraderInventory") else { return Ok(Found::Nowhere) };
+    let cells: Vec<&Node> = list.walk().into_iter().filter(|n| n.name == "CellRoot").collect();
+    let held = player.bridge.cells_held()?;
+    let told = cells.iter().any(|c| held.get(&c.id).is_some_and(|h| !h.item.is_empty()));
+    let cell = match told {
+        true => cells.iter().find(|c| held.get(&c.id).is_some_and(|h| guid(&h.item) == guid(item))),
+        false => cells.get(nth.0).filter(|_| cells.len() == nth.1),
+    };
+    let [x, y, w, h] = list.rect.unwrap_or([0.0, 0.0, f64::MAX, f64::MAX]);
+    let at = cell.and_then(|c| c.centre());
+    if let Some(at) = at.filter(|at| at[1] >= y && at[1] <= y + h) {
+        return Ok(Found::At(at));
+    }
+    if player.trade.offer.turns >= TURNS_MOST {
+        return Ok(Found::Nowhere);
+    }
+    player.trade.offer.turns += 1;
+    turn(player, screen, [x + w / 2.0, y + h / 2.0], if at.is_some_and(|at| at[1] < y) { TURN } else { -TURN })?;
+    Ok(Found::Scrolled)
+}
+
 /// How many of the screen's dots make one of the UI's, which the mouse is read in.
-fn scale(screen: &Screen) -> f64 {
+pub(super) fn scale(screen: &Screen) -> f64 {
     screen.named("CanvasRoot").and_then(|c| c.rect).map_or(1.0, |r| SCREEN_WIDTH / r[2].max(1.0))
 }
 

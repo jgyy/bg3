@@ -24,7 +24,9 @@ fn named_height(name: &str) -> Option<f64> {
 /// The floor the ladder `name`, standing at `at`, leads to. Where its name gives its height, the floor that far above
 /// (or below, for one hung from the top); else the nearest one above within reach, else the nearest one below. (The
 /// nearest above was a step of 1.7 m under the gallery a 4.5 m ladder leads to at Waukeen's Rest: the party climbed it
-/// and stood on ground the map thought it had never come to. Twelve of the level's ladders were read so.)
+/// and stood on ground the map thought it had never come to. Twelve of the level's ladders were read so. `name` is the story's and
+/// the template's together: the lobby's ladder in the Iron Throne, named without a height, stands sunk two metres under its own landing,
+/// which passed for its upper end, and nobody found a way down from the dock to the captives, 2026-12-16.)
 pub(super) fn other_end(grid: &Grid, at: Pos, name: &str) -> Option<Pos> {
     let (east, north) = crate::map::grid::place_of(at[0], at[2]);
     let span = (LADDER_REACH / CELL).ceil() as i32;
@@ -249,6 +251,7 @@ mod tests {
         let grid = decks(&[36.5, 38.25, 41.0]);
         assert_eq!(other_end(&grid, [2.25, 36.5, 2.25], "TOOL_Goblins_Ladder_4n5H_A_009").unwrap()[1], 41.0);
         assert_eq!(other_end(&grid, [2.25, 36.5, 2.25], "S_Ladder").unwrap()[1], 38.25, "no height named: the nearest above");
+        assert_eq!(other_end(&grid, [2.25, 36.5, 2.25], "S_Ladder_000_40c79f34-a39d-4495-9145-08a16cde2159_TOOL_Ladder_4n5H_A").unwrap()[1], 41.0, "its template names it");
         assert_eq!(other_end(&grid, [2.25, 36.5, 2.25], "TOOL_Ladder_12H_A").unwrap()[1], 38.25, "none that far: as before");
         assert_eq!(other_end(&grid, [2.25, 41.0, 2.25], "TOOL_Ladder_Rope_4n5H_A").unwrap()[1], 36.5, "hung from the top");
     }

@@ -14,7 +14,7 @@ use crate::play::{Player, Step};
 use super::LOG;
 
 /// Whether `member` is linked to `host`'s group (linked members follow the host by themselves).
-pub(super) fn linked(player: &Player, member: &str, host: &str) -> Result<bool, BridgeError> {
+pub(in crate::play::story) fn linked(player: &Player, member: &str, host: &str) -> Result<bool, BridgeError> {
     Ok(player.bridge.query("InSamePartyGroup", &[serde_json::json!(member), serde_json::json!(host), serde_json::Value::Null])?.and_then(|a| a.get(2).and_then(serde_json::Value::as_i64)) == Some(1))
 }
 
@@ -192,7 +192,7 @@ pub fn keep_chained(player: &mut Player, host: &str) -> Result<(), BridgeError> 
         if same(&member, host) || player.bridge.is("IsInCombat", &member)? || linked(player, &member, host)? {
             continue;
         }
-        if player.bridge.distance(&member, host)?.is_some_and(|d| d <= STRAY) && !chart::across_a_drop(player, &member, host)? {
+        if player.bridge.distance(&member, host)?.is_some_and(|d| d <= STRAY) && !chart::passing(player, &member)? && !chart::across_a_drop(player, &member, host)? {
             player.bridge.call("AttachToPartyGroup", &[serde_json::json!(member), serde_json::json!(host)])?;
             log_info!(LOG, "{member} is chained to the party again");
         }
@@ -384,9 +384,27 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
     Ok(Some(Step::Acted("the party waits to be together".into())))
 }
 
+/// Whether one called back, `d` metres from the host and standing at `stands`, is coming: it has walked some way, or is nearer than
+/// before. (Nearer not where the host itself goes back for it: its own first steps counted as the companion's coming, so the going back
+/// was broken off, the host walked on, and back again a few seconds later, between two roofs for minutes, 2026-12-16.)
+pub(super) fn comes(recall: &Recall, stands: Pos, d: f64) -> bool {
+    super::distance3(stands, recall.walked.0) > super::WALKED_OFF || recall.fetched.is_none() && d < recall.walked.2 - super::NEARER_BY
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_host_s_own_steps_back_are_not_the_companion_s_coming() {
+        let now = Instant::now();
+        let ledge = [79.8, 47.8, 3.2];
+        let mut recall = Recall { called: now, since: now, walked: (ledge, now, 18.0), left: None, fetched: None };
+        assert!(comes(&recall, ledge, 9.0), "nearer, the host standing: it comes");
+        recall.fetched = Some(now);
+        assert!(!comes(&recall, ledge, 9.0), "nearer by the host's own walk");
+        assert!(comes(&recall, [70.0, 46.0, 3.2], 9.0), "it has walked off itself");
+    }
 
     #[test]
     fn a_gap_is_behind_nobody_who_has_gone_far_from_it() {

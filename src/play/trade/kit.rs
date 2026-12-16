@@ -26,7 +26,7 @@ const POTION_PURSE: i64 = 500;
 const POTION_DEAREST: i64 = 150;
 
 /// The gold kept back from buying a fight's kit.
-const KEPT_BACK: i64 = 1_200;
+pub(super) const KEPT_BACK: i64 = 1_200;
 /// The most one piece of a fight's kit may be worth to be bought.
 const KIT_DEAREST: i64 = 900;
 /// How long what the party holds of a fight's kit is taken to be as counted.
@@ -107,7 +107,7 @@ pub(super) fn potions(player: &mut Player) -> Result<i64, BridgeError> {
 }
 
 /// How many healing potions a party of so many with such a purse means to carry.
-fn potions_wanted(members: usize, purse: i64) -> i64 {
+pub(super) fn potions_wanted(members: usize, purse: i64) -> i64 {
     members as i64 * if purse >= RICH { POTIONS_EACH_RICH } else { POTIONS_EACH }
 }
 
@@ -159,6 +159,9 @@ fn go(player: &mut Player, host: &str, region: &str, free: bool, want: Want, pre
             waypoint::Reach::Walk => None,
         },
     };
+    if !passing {
+        player.trade.held.trip = Some(Instant::now());
+    }
     log_info!(LOG, "to {trader} for {}", want.name());
     player.trade.with = Some(trader.clone());
     player.trade.place = place;

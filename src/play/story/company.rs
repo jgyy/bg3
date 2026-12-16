@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::walkthrough;
@@ -24,7 +25,7 @@ const EVERY: Duration = Duration::from_secs(10 * 60);
 const CAMP_WIDE: f64 = 60.0;
 
 /// The people and creatures that can join the camp: what each is called, and who it is.
-pub(crate) const COMPANY: [(&str, &str); 21] = [
+pub(crate) const COMPANY: [(&str, &str); 22] = [
     ("Withers", "S_GLO_JergalAvatar_0133f2ad-e121-4590-b5f0-a79413919805"),
     ("Volo", "S_GLO_Volo_2af25a85-5b9a-4794-85d3-0bd4c4d262fa"),
     ("Scratch", "S_FOR_Courier_Dog_3059f69c-068d-4e28-8491-55953c027901"),
@@ -48,6 +49,31 @@ pub(crate) const COMPANY: [(&str, &str); 21] = [
     ("Alfira", "S_DEN_Bard_4a405fba-3000-4c63-97e5-a8001ebb883c"),
     ("Shadowheart's father", "S_LOW_ShadowheartFather_c12d561f-beae-4ef6-917e-0bec2f829449"),
     ("Shadowheart's mother", "S_LOW_ShadowheartMother_d085272a-f1d0-4ff8-a498-80728030f83e"),
+    // (The user's wish, 2026-12-16: Boo lives, or a save is loaded.)
+    ("Boo", walkthrough::BOO),
+];
+
+/// Those who stand by the party in the last battle, or follow it for a while before, and belong to no camp: they live till then as the
+/// company does. (The user's wish, 2026-12-16: each of them follows, is a friend and lives, or a save is loaded. The strange ox had been
+/// fought and killed the day before over one answer, and nothing looked at it.)
+const ALLIES: [(&str, &str); 17] = [
+    ("the strange ox", walkthrough::OX),
+    ("Omeluum", "S_GLO_SocietyOfBrilliance_MindFlayer_1f9937ef-9207-4db6-a833-e4083d571f53"),
+    ("Hope", "S_LOW_RealHope_1947e869-a95d-43c6-81f7-b4c4f90d95ce"),
+    ("Zanner Toobin", "S_LOW_GondianWorker08_Leader_3607ec31-f939-41aa-a7d2-e32f8c46979d"),
+    ("Counsellor Florrick", "S_GLO_Desire_8b9fa503-7205-4ddd-bdfa-bfaa781d9ea9"),
+    ("Yurgir", "S_GLO_Orthon_1dc8091d-2af6-4d33-9268-998ef266d19c"),
+    ("Rolan", "S_GLO_Prodigy_b6a3a9e9-b6eb-4c19-ab3f-4c431178fe1b"),
+    ("Inspector Valeria", "S_GLO_HollyphantDetective_acf70307-3bb9-4b91-b894-fa2120916f58"),
+    ("the Gur's leader", walkthrough::ULMA),
+    ("Nine-Fingers", "S_LOW_Guildhall_NineFingers_ef1b7a12-6439-470a-885c-fa47851728cd"),
+    ("Dammon", "S_DEN_Weaponsmith_e2ad06ec-8034-479a-9f69-b86faea6dc79"),
+    ("Zevlor", "S_DEN_TieflingLeader_475200ee-cc3c-4dbe-84b1-1820c02ea26a"),
+    ("Mol", "S_DEN_ThiefHideoutLeader_c8ab1ca6-96bb-467e-91c9-af87bc4d3925"),
+    ("Voss", "S_GLO_GithKnight_2adce2df-0799-49dc-b867-ba7ca21e9aea"),
+    ("the sovereign of the myconids", "S_UND_Myconid_BroodingSovereign_82af0858-d739-4c9d-84c8-5e6760e22e46"),
+    ("Us", "S_TUT_Lab_TrappedDevourer_6ca92237-eb1e-4ed8-a1ee-18b3bef21558"),
+    ("the Emperor", "S_GLO_Emperor_73d49dc5-8b8b-45dc-a98c-927bb4e3169b"),
 ];
 
 /// Deaths the story brings about once a time has passed that no save after it can mend: who, the flag that tells the
@@ -105,20 +131,157 @@ const TAKEN: [(&str, &str); 4] = [
     ("Gale", "LOW_BhaalTemple_State_WasAbductedGale_74d236e1-eff9-4b73-a6e7-4e6402d5c84c"),
 ];
 
-/// Which of the origin companions are of the company now, those Orin holds among them (None where the game does not answer for all of
-/// them).
-pub(crate) fn of_the_team(player: &Player) -> Result<Option<BTreeSet<&'static str>>, BridgeError> {
-    let asks: Vec<Value> = TEAM.iter().chain(&TAKEN).map(|(_, flag)| serde_json::json!({ "query": "GetFlag", "args": [flag, super::NULL_GUID, null] })).collect();
-    let answers = player.bridge.batch(&asks)?;
-    Ok(named_by(&answers))
+/// Who is not lost by being dead: the Nightsong rises the round after she falls, and once more when the fight is over (GLO_Nightsong.txt); only her
+/// death for good, a flag of its own, is hers. (A save was loaded for her three times in Lorroakan's tower, each time as she was about to
+/// get up again, 2026-12-16.)
+const RISES: [&str; 1] = ["the Nightsong"];
+
+/// Ends of one of the company that their being dead does not tell of, or tells too late: who, and the flag of it. (Karlach's engine burns
+/// out on the docks, Gale lets the orb go off, Boo is struck down.)
+const FATES: [(&str, &str); 5] = [
+    ("Karlach", "ORI_Karlach_State_EngineBurnedOut_2cd8d398-d6ec-3227-2dfb-975127fb5393"),
+    ("Gale", "END_BrainBattle_Event_GaleExplodedMidBattle_993173dd-a519-c8aa-67d7-b4fecfd2b5dc"),
+    ("Gale", "END_FinalDecisions_Event_GaleExploded_a32e3cb5-9536-3c3e-a4d2-1837ee3b6190"),
+    ("Boo", "GLO_Boo_State_Dead_547e9b0b-f638-409a-889a-e4b35374a71b"),
+    (RISES[0], "SHA_Nightsong_State_PermaDefeated_d02e8ea4-dec7-4824-8117-efc075dee4ba"),
+];
+
+/// The brain is destroyed: from then on the company parts by the story's own doing (the docks, the epilogue), and nobody is had back for it.
+const BRAIN_GONE: [&str; 2] =
+    ["END_FinalDecisions_Event_PlayerDestroyedBrain_86f3e51d-873b-204d-7328-0c982f83e623", "END_FinalDecisions_Event_EmperorDestroyedBrain_30d7e102-fff0-6988-70ce-9ef85112b7e9"];
+
+/// The approval at which a companion leaves for good, or comes to blows (_GLO_Shared_Origins.txt, `ORI_StartLeaveDialog`).
+const LEAVES_AT: i64 = -50;
+
+/// The saves back loaded for one lost, one after another while they are lost in each: one by one at first, then in longer strides (the
+/// user's wish, 2026-12-16: whoever dies or leaves is had back, from as old a save as it takes).
+pub(crate) const STEPS_BACK: [i64; 12] = [0, 1, 2, 3, 4, 6, 8, 11, 15, 20, 26, 33];
+
+/// How everybody stands at one look.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Look {
+    /// those dead (none of the party's members, who are raised again)
+    pub(crate) dead: Vec<&'static str>,
+    /// those alive who are none of the party's members
+    pub(crate) living: BTreeSet<&'static str>,
+    /// the companions of the company, those Orin holds among them
+    pub(crate) team: BTreeSet<&'static str>,
+    /// those who came to one of their [`FATES`]
+    pub(crate) fated: Vec<&'static str>,
+    /// those of the company who think so ill of the host that they are about to leave (see [`LEAVES_AT`])
+    pub(crate) estranged: Vec<&'static str>,
+    /// whether the brain is destroyed (see [`BRAIN_GONE`])
+    pub(crate) over: bool,
 }
 
-/// The names whose flag, of [`TEAM`]'s and then [`TAKEN`]'s in that order, is told as set (None where one was not answered).
-fn named_by(answers: &[Value]) -> Option<BTreeSet<&'static str>> {
-    if answers.len() != TEAM.len() + TAKEN.len() || answers.iter().any(|a| a.get("ok").and_then(Value::as_bool) != Some(true)) {
+/// How one of the company is lost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Loss {
+    /// dead
+    Dead,
+    /// come to an end the story tells by a flag
+    Fated,
+    /// about to leave, or to come to blows, for want of approval
+    Estranged,
+    /// out of the company
+    Left,
+}
+
+/// Everybody who may join the party or its camp, or stand by it at the end: what each is called, and who it is.
+fn everybody() -> impl Iterator<Item = (&'static str, &'static str)> {
+    COMPANIONS.into_iter().chain(COMPANY).chain(ALLIES)
+}
+
+/// Who `name` is.
+pub(crate) fn id_of(name: &str) -> Option<&'static str> {
+    everybody().find(|(known, _)| *known == name).map(|(_, id)| id)
+}
+
+/// How everybody who may join stands, asked of the game in one go (None where it does not answer for all of them (loading), or where the
+/// story is told to its end: the epilogue's party).
+pub(crate) fn look(player: &Player, host: &str) -> Result<Option<Look>, BridgeError> {
+    if player.state.level.as_deref().is_some_and(|level| level.starts_with("EPI")) {
+        return Ok(None);
+    }
+    let flags = TEAM.iter().chain(&TAKEN).chain(&FATES).map(|(_, flag)| *flag).chain(BRAIN_GONE);
+    let mut asks: Vec<Value> = flags.map(|flag| serde_json::json!({ "query": "GetFlag", "args": [flag, super::NULL_GUID, null] })).collect();
+    asks.extend(everybody().flat_map(|(_, who)| [serde_json::json!({ "query": "IsDead", "args": [who, null] }), serde_json::json!({ "query": "IsPartyMember", "args": [who, 0, null] })]));
+    asks.extend(TEAM.iter().filter_map(|(name, _)| id_of(name)).map(|who| serde_json::json!({ "query": "GetApprovalRating", "args": [who, host, null] })));
+    let mut look = read(&player.bridge.batch(&asks)?);
+    // (In the last battle those called to it fight and may fall: that is what they came for.)
+    if player.state.level.as_deref().is_some_and(|level| level.starts_with("END")) {
+        if let Some(look) = &mut look {
+            look.dead.retain(|name| !ALLIES.iter().any(|(ally, _)| ally == name));
+        }
+    }
+    if let Some(look) = &mut look {
+        look.dead.retain(|name| !RISES.contains(name));
+    }
+    Ok(look)
+}
+
+/// What the answers to [`look`]'s questions tell, in their order (None where one that must be answered was not).
+fn read(answers: &[Value]) -> Option<Look> {
+    let answered = |a: &Value| a.get("ok").and_then(Value::as_bool) == Some(true);
+    let number = |a: &Value, arg: usize| a.pointer(&format!("/args/{arg}")).and_then(Value::as_i64);
+    let (flags, rest) = answers.split_at_checked(TEAM.len() + TAKEN.len() + FATES.len() + BRAIN_GONE.len())?;
+    let (standing, approvals) = rest.split_at_checked(2 * everybody().count())?;
+    // (An ally whose land is not loaded yet is asked about in vain: neither alive nor dead, and the others are looked at all the same.)
+    if !flags.iter().chain(standing.iter().step_by(2).take(COMPANIONS.len() + COMPANY.len())).all(answered) {
         return None;
     }
-    Some(TEAM.iter().chain(&TAKEN).zip(answers).filter(|(_, a)| a.pointer("/args/2").and_then(Value::as_i64) == Some(1)).map(|((name, _), _)| *name).collect())
+    let set: Vec<bool> = flags.iter().map(|a| number(a, 2) == Some(1)).collect();
+    let (team, rest) = set.split_at(TEAM.len() + TAKEN.len());
+    let (fates, brain) = rest.split_at(FATES.len());
+    let mut look = Look {
+        team: TEAM.iter().chain(&TAKEN).zip(team).filter(|(_, set)| **set).map(|((name, _), _)| *name).collect(),
+        fated: FATES.iter().zip(fates).filter(|(_, set)| **set).map(|((name, _), _)| *name).collect(),
+        over: brain.contains(&true),
+        ..Look::default()
+    };
+    for ((name, _), asked) in everybody().zip(standing.chunks(2)) {
+        if !answered(&asked[0]) || asked.get(1).and_then(|a| number(a, 2)) == Some(1) {
+            continue;
+        }
+        if number(&asked[0], 1) == Some(1) {
+            look.dead.push(name);
+        } else {
+            look.living.insert(name);
+        }
+    }
+    let ill = TEAM.iter().zip(approvals).filter(|(_, a)| answered(a) && number(a, 2).is_some_and(|approval| approval <= LEAVES_AT));
+    look.estranged = ill.map(|((name, _), _)| *name).filter(|name| look.team.contains(name)).collect();
+    Some(look)
+}
+
+/// Who of the company is lost by this `look`, and how: one seen alive before and dead now, one come to a fate of theirs, one about to
+/// leave, or one who left (`parting`: the objective under way asks it to). Nobody who was let be; once the brain is gone, only those
+/// whom their fate took.
+pub(crate) fn lost(kept: &Kept, look: &Look, parting: Option<&str>) -> Option<(&'static str, Loss)> {
+    let missed = |name: &&'static str| !kept.let_be.contains(*name);
+    let fated = look.fated.iter().copied().find(missed).map(|name| (name, Loss::Fated));
+    if look.over {
+        return fated;
+    }
+    let dead = look.dead.iter().copied().filter(|name| kept.alive.contains(name)).find(missed).map(|name| (name, Loss::Dead));
+    let estranged = look.estranged.iter().copied().find(missed).map(|name| (name, Loss::Estranged));
+    dead.or(fated).or(estranged).or_else(|| departed(kept, &look.team, parting).map(|name| (name, Loss::Left)))
+}
+
+/// Whether `name`, for whom a save was loaded, is lost in it too.
+pub(crate) fn still_lost(kept: &Kept, look: &Look, name: &str) -> bool {
+    look.dead.contains(&name) || look.fated.contains(&name) || look.estranged.contains(&name) || (kept.departed == Some(name) && !look.team.contains(name))
+}
+
+/// Which of the [`STEPS_BACK`] to load first for one lost for the `times`-th time: further back than the one they were had back by if
+/// that was a moment ago (`doomed`: which it was), and one further for each time past the second.
+pub(crate) fn first_step(times: u32, doomed: Option<usize>) -> usize {
+    doomed.map_or(0, |step| step + 1).max(usize::try_from(times.saturating_sub(2)).unwrap_or(0)).min(STEPS_BACK.len() - 1)
+}
+
+/// Those who joined late and are of the company now: turned on the party, they are had back as the first six are.
+pub(crate) fn joined_late(kept: &Kept) -> Vec<&'static str> {
+    ["Minthara", "Minsc"].into_iter().filter(|name| kept.team.contains(name)).filter_map(id_of).collect()
 }
 
 /// Who of the company at the last look has left it since, neither let be nor sent on its own way (`parting`: the
@@ -145,10 +308,10 @@ pub(crate) struct Kept {
     /// githyanki's talk at the pass chokepoint did, and the save loaded for it met the same talk again), so it takes a second
     /// look, [`crate::play::LASTING_EVERY`] later, to see the same one gone
     pub(crate) leaving: Option<&'static str>,
-    /// one found dead, and how many saves have been loaded to have them back
-    pub(crate) lost: Option<(&'static str, i64)>,
-    /// one had back alive, how many saves back, and when: lost again at once, the save is from too late
-    pub(crate) back: Option<(&'static str, i64, Instant)>,
+    /// one found lost, and which of the [`STEPS_BACK`] was loaded to have them back
+    pub(crate) lost: Option<(&'static str, usize)>,
+    /// one had back, by which of them, and when: lost again at once, the save is from too late
+    pub(crate) back: Option<(&'static str, usize, Instant)>,
     /// how often a save was loaded for each, in all
     pub(crate) times: std::collections::BTreeMap<&'static str, u32>,
     /// those no save loaded brought back: let be
@@ -157,33 +320,36 @@ pub(crate) struct Kept {
     pub(crate) looked: Option<Instant>,
 }
 
-/// Who is dead, and who lives, of those who may join.
-pub(crate) type Standing = (Vec<&'static str>, BTreeSet<&'static str>);
+/// What is kept of the company across runs: one who died or left while the bot was not looking is missed by the next.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Record {
+    /// the land they were last looked at in
+    #[serde(default)]
+    pub land: Option<String>,
+    /// the companions of the company then
+    #[serde(default)]
+    pub team: BTreeSet<String>,
+    /// those seen alive then
+    #[serde(default)]
+    pub alive: BTreeSet<String>,
+    /// those no save brought back
+    #[serde(default)]
+    pub let_be: BTreeSet<String>,
+}
 
-/// Of everyone who may join the party or its camp and is none of its members now (those are raised again): who is dead
-/// and who lives. None where the game does not answer for all of them (loading).
-pub(crate) fn dead_and_living(player: &Player) -> Result<Option<Standing>, BridgeError> {
-    let all: Vec<(&'static str, &'static str)> = COMPANIONS.into_iter().chain(COMPANY).collect();
-    let asks: Vec<Value> =
-        all.iter().flat_map(|(_, who)| [serde_json::json!({ "query": "IsDead", "args": [who, null] }), serde_json::json!({ "query": "IsPartyMember", "args": [who, 0, null] })]).collect();
-    let answers = player.bridge.batch(&asks)?;
-    if answers.len() != asks.len() || answers.iter().step_by(2).any(|a| a.get("ok").and_then(Value::as_bool) != Some(true)) {
-        return Ok(None);
+impl Kept {
+    /// What is kept of it across runs.
+    pub(crate) fn record(&self) -> Record {
+        let names = |of: &BTreeSet<&'static str>| of.iter().map(|name| name.to_string()).collect();
+        Record { land: self.land.clone(), team: names(&self.team), alive: names(&self.alive), let_be: names(&self.let_be) }
     }
-    let yes = |k: usize, arg: usize| answers.get(k).and_then(|a| a.pointer(&format!("/args/{arg}"))).and_then(Value::as_i64) == Some(1);
-    let mut dead = Vec::new();
-    let mut living = BTreeSet::new();
-    for (i, (name, _)) in all.iter().enumerate() {
-        if yes(2 * i + 1, 2) {
-            continue;
-        }
-        if yes(2 * i, 1) {
-            dead.push(*name);
-        } else {
-            living.insert(*name);
-        }
+
+    /// Takes up what a run before this one kept.
+    pub(crate) fn restore(&mut self, record: &Record) {
+        let known = |names: &BTreeSet<String>| everybody().map(|(name, _)| name).filter(|name| names.contains(*name)).collect();
+        self.land.clone_from(&record.land);
+        (self.team, self.alive, self.let_be) = (known(&record.team), known(&record.alive), known(&record.let_be));
     }
-    Ok(Some((dead, living)))
 }
 
 /// Where one of the company stands.
@@ -274,14 +440,68 @@ mod tests {
         assert_eq!(departed(&Kept { let_be: ["Astarion"].into(), ..kept }, &now, None), None, "given up on");
     }
 
+    /// The answers to a look: the flags of these places set, these dead, and these approvals (by their place in [`TEAM`]).
+    fn told_of(set: &[usize], dead: &[&str], approvals: &[(usize, i64)]) -> Vec<Value> {
+        let flags = (0..TEAM.len() + TAKEN.len() + FATES.len() + BRAIN_GONE.len()).map(|i| serde_json::json!({ "ok": true, "args": ["flag", "who", i64::from(set.contains(&i))] }));
+        let standing = everybody().flat_map(|(name, id)| [serde_json::json!({ "ok": true, "args": [id, i64::from(dead.contains(&name))] }), serde_json::json!({ "ok": true, "args": [id, 0, 0] })]);
+        let of = |i: usize| approvals.iter().find(|(at, _)| *at == i).map_or(10, |(_, approval)| *approval);
+        flags.chain(standing).chain((0..TEAM.len()).map(|i| serde_json::json!({ "ok": true, "args": ["who", "host", of(i)] }))).collect()
+    }
+
     #[test]
     fn one_whom_orin_holds_has_not_left_the_company() {
-        let told = |set: &[usize]| -> Vec<Value> { (0..TEAM.len() + TAKEN.len()).map(|i| serde_json::json!({ "ok": true, "args": ["flag", "who", i64::from(set.contains(&i))] })).collect() };
         // (Gale is of the team; Halsin no more, and the flag of his taking is set.)
-        assert_eq!(named_by(&told(&[2, TEAM.len()])), Some(["Gale", "Halsin"].into()));
-        assert_eq!(named_by(&told(&[2])), Some(["Gale"].into()), "gone of his own accord, he has");
-        assert_eq!(named_by(&told(&[2])[1..]), None, "not all of it answered");
-        assert!(TAKEN.iter().all(|(name, _)| TEAM.iter().any(|(of_it, _)| of_it == name)));
+        assert_eq!(read(&told_of(&[2, TEAM.len()], &[], &[])).unwrap().team, ["Gale", "Halsin"].into());
+        assert_eq!(read(&told_of(&[2], &[], &[])).unwrap().team, ["Gale"].into(), "gone of his own accord, he has");
+        assert_eq!(read(&told_of(&[2], &[], &[])[..40]), None, "not all of it answered");
+        assert!(TAKEN.iter().chain(&FATES).all(|(name, _)| everybody().any(|(known, _)| known == *name)));
+        assert!(TEAM.iter().all(|(name, _)| id_of(name).is_some()));
+    }
+
+    #[test]
+    fn whoever_dies_leaves_or_is_about_to_is_had_back() {
+        let kept = Kept { alive: ["Boo", "Volo"].into(), team: ["Gale", "Minsc"].into(), ..Kept::default() };
+        let of_it = [2, 9];
+        let seen = |set: &[usize], dead: &[&str], approvals: &[(usize, i64)]| lost(&kept, &read(&told_of(set, dead, approvals)).unwrap(), None);
+        assert_eq!(seen(&of_it, &[], &[]), None);
+        assert_eq!(seen(&of_it, &["Boo"], &[]), Some(("Boo", Loss::Dead)));
+        assert_eq!(seen(&of_it, &["Alfira"], &[]), None, "never seen alive");
+        assert_eq!(seen(&of_it, &[], &[(2, -50)]), Some(("Gale", Loss::Estranged)));
+        assert_eq!(seen(&of_it, &[], &[(0, -60)]), None, "no companion of the party's");
+        assert_eq!(seen(&[2], &[], &[]), Some(("Minsc", Loss::Left)));
+        let fates = TEAM.len() + TAKEN.len();
+        assert_eq!(seen(&[2, 9, fates], &[], &[]), Some(("Karlach", Loss::Fated)));
+        // (The brain gone, they part as the story has it; Karlach's end is taken back still.)
+        assert_eq!(seen(&[fates + FATES.len()], &["Volo"], &[]), None);
+        assert_eq!(seen(&[fates, fates + FATES.len()], &[], &[]), Some(("Karlach", Loss::Fated)));
+    }
+
+    #[test]
+    fn an_ally_the_game_knows_nothing_of_yet_is_neither_alive_nor_dead() {
+        let mut answers = told_of(&[], &["the strange ox"], &[]);
+        let at = TEAM.len() + TAKEN.len() + FATES.len() + BRAIN_GONE.len() + 2 * everybody().position(|(name, _)| name == "Hope").unwrap();
+        answers[at] = serde_json::json!({ "ok": false });
+        let look = read(&answers).unwrap();
+        assert!(!look.living.contains("Hope") && !look.dead.contains(&"Hope") && look.living.contains("Rolan"));
+        let kept = Kept { alive: ["the strange ox"].into(), ..Kept::default() };
+        assert_eq!(lost(&kept, &look, None), Some(("the strange ox", Loss::Dead)), "seen alive, and dead now");
+        assert_eq!(lost(&Kept::default(), &look, None), None, "dead since before it was looked at");
+    }
+
+    #[test]
+    fn the_saves_gone_back_to_are_older_and_older() {
+        assert!(STEPS_BACK.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!((first_step(1, None), first_step(2, None), first_step(3, None)), (0, 0, 1));
+        assert_eq!(first_step(1, Some(2)), 3, "lost again a moment after being had back");
+        assert_eq!(first_step(40, None), STEPS_BACK.len() - 1);
+    }
+
+    #[test]
+    fn the_company_is_remembered_across_runs() {
+        let kept = Kept { alive: ["Boo"].into(), team: ["Minsc"].into(), land: Some("CTY_Main_A".into()), ..Kept::default() };
+        let mut again = Kept::default();
+        again.restore(&serde_json::from_value(serde_json::to_value(kept.record()).unwrap()).unwrap());
+        assert_eq!((again.alive, again.team, again.land), (kept.alive, kept.team, kept.land));
     }
 
     #[test]

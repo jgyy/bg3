@@ -360,6 +360,10 @@ pub fn main(args: Vec<String>) -> i32 {
                 eprintln!("could not ask for a new playthrough: {e}");
                 return 1;
             }
+            if supervisor::finished(&state_dir) {
+                println!("The playthrough is complete: nothing is left to play. (`run --new-game` begins another, `load` goes back to a save.)");
+                return 0;
+            }
             install_handlers();
             let _awake = awake::KeepAwake::start();
             let new_game = supervisor::new_game_asked(&state_dir);
@@ -480,6 +484,7 @@ fn begin(run: &RunArgs, state_dir: &Path) -> Result<(), String> {
             println!("There is a campaign of {} already ({} saves): the bot goes on with that one.", campaign.title(), campaign.saves.len());
             println!("One is kept for each main character at each difficulty; --start-over puts it aside and begins anew.");
             supervisor::forget_new_game(state_dir);
+            supervisor::forget_finished(state_dir);
             return campaigns::ask(state_dir, &campaign.id).map_err(|e| e.to_string());
         }
         campaigns::Start::Over(campaign) => {

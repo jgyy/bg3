@@ -13,6 +13,7 @@ pub mod memory;
 pub mod menus;
 pub mod pack;
 pub mod party;
+mod rollback;
 pub mod state;
 pub mod story;
 pub mod talkers;
@@ -50,6 +51,8 @@ pub enum Step {
 const MAX_FALLS: i64 = 5;
 /// Of how many of the latest saves what the party had spent at each is kept.
 const SAVES_KEPT: usize = 40;
+/// How long the map is given to close by itself once nothing of the bot's is under way on it.
+const MAP_CLOSES: Duration = Duration::from_millis(1500);
 /// How long after a save is asked for the game has it written, if it lives on.
 const SAVE_LANDS: Duration = Duration::from_secs(20);
 /// How many times the party may fall from the newest save before an older one is loaded.
@@ -209,6 +212,8 @@ pub struct Player {
     save_floor: (u64, u64),
     /// the quicksaves never loaded, first to last (see `menus::Context::skip`)
     skipped_saves: (u64, u64),
+    /// the saves of a timeline gone back from, never loaded either
+    aside: rollback::Aside,
     /// what the party had spent at the save before the last, and when the last was asked for: kept until the game
     /// is seen to live on past the save (a game that dies as it saves comes back at the save before)
     saved_before: Option<(Instant, combat::budget::Ledger)>,
@@ -294,6 +299,7 @@ impl Player {
             saved_epochs: (0, Vec::new()),
             save_floor: (0, 0),
             skipped_saves: (0, 0),
+            aside: rollback::Aside::default(),
             saved_before: None,
             saved_at: None,
             loaded_into_fight: false,
@@ -393,7 +399,11 @@ impl Player {
             if party::lasting_debuff(self, &host)?.is_some() {
                 return Ok(());
             }
-            let carried = self.story.current().is_some_and(|o| o.unsaved);
+            let mut carried = self.story.current().is_some_and(|o| o.unsaved);
+            // (Nor with somebody won over by a spell that wears off: they are an enemy again in a moment.)
+            for &who in self.story.current().map_or(&[][..], |o| o.won_over) {
+                carried |= self.bridge.has_status(who, "DOMINATE_PERSON")?;
+            }
             let mut dead = self.bridge.is("IsDead", &host)?;
             for c in self.story.companions() {
                 dead = dead || (self.bridge.in_party(&c)? && self.bridge.is("IsDead", &c)?);
@@ -404,6 +414,7 @@ impl Player {
                 return Ok(());
             }
         }
+        self.lay_aside();
         (self.bad_saves, self.lasting_loads, self.trapped_loads, self.jail.1) = (0, 0, 0, 0);
         self.story.loot.saved();
         self.story.talkers.saved();
@@ -501,7 +512,7 @@ impl Player {
     /// talk became a fight): taken back, as a player loads the save before it. Where the save itself holds the wrong
     /// outcome (the flag is found set right after a load), or after [`MAX_UNDO`] tries, the objective is given up and
     /// the story goes on without it. The step, or None when nothing went wrong.
-    fn undo(&mut self) -> Result<Option<Step>, BridgeError> {
+    pub(crate) fn undo(&mut self) -> Result<Option<Step>, BridgeError> {
         // (In a fight, the objective the fight is fought for, though the story may still believe its talk pursued.)
         let fought = self.story.fought_for.filter(|_| self.state.in_combat()).and_then(|name| story::walkthrough::MAIN_LINE.iter().find(|o| o.name == name));
         let Some(o) = fought.filter(|o| !o.undo.is_empty()).or_else(|| self.story.current().filter(|o| !o.undo.is_empty())) else { return Ok(None) };
@@ -621,6 +632,7 @@ impl Player {
             exact: self.exact_save,
             floor: self.save_floor,
             skip: self.skipped_saves,
+            aside: if screen.has_widget("LoadGame") { self.aside.saves.iter().copied().collect() } else { Vec::new() },
             confirm: self.asked.is_some_and(|t| t.elapsed() < Duration::from_secs(30)),
             new_game: self.new_game,
             difficulty: self.campaign.difficulty,
@@ -679,6 +691,9 @@ impl Player {
             if let (false, Some(w)) = (repeated, screen.widget("Dialog_box")) {
                 log_info!(LOG, "the game asks: {:?}", w.texts());
             }
+            if act.why() == menus::LOADING {
+                self.note_pick(&screen);
+            }
             return self.perform(act);
         }
         if let Some(step) = dialog::roll(self, &screen)? {
@@ -720,8 +735,10 @@ impl Player {
             self.stories_seen = self.state.stories;
             self.fighting = false;
             // (A load asked for before the bot's first look (from the command line) is still to be made.)
-            self.reload &= first_look;
-            self.exact_save = self.exact_save.filter(|_| self.reload);
+            self.reload &= first_look || self.older_next();
+            if load && !self.reload && self.exact_save.take().is_some() {
+                self.lay_passed();
+            }
             self.keep_fallen = false;
             self.just_loaded = true;
             self.loaded_at = Some(Instant::now());
@@ -730,10 +747,7 @@ impl Player {
             self.quickload = None;
             // (An older save holds what the party had then: given the newest save's, three casters rested whole in it were
             // taken to have no spell left, and each retry of a lost fight went the worse for it.)
-            let held = match usize::try_from(self.bad_saves).unwrap_or(0) {
-                0 => self.saved_ledger.clone(),
-                skipped => self.saved_history.iter().rev().nth(skipped - 1).cloned().unwrap_or_default(),
-            };
+            let (saved, held) = self.books_of_the_loaded();
             if load && self.combat.ledger != held {
                 // What was spent since the save is unspent again: the party is as the save holds it.
                 log_info!(LOG, "a save was loaded: the party has what it had when the game was saved");
@@ -742,7 +756,6 @@ impl Player {
             self.story.loaded();
             // (What was used once since that save was made is not used in it: its marks are taken back, the use made again.)
             if load {
-                let saved = if self.bad_saves > 0 { self.saved_epochs.1.iter().rev().nth(usize::try_from(self.bad_saves).unwrap_or(1) - 1).copied().unwrap_or(0) } else { self.saved_epochs.0 };
                 self.story.rewind_once_used(saved);
                 self.story.explore.visits.rewind(saved);
             }
@@ -780,16 +793,7 @@ impl Player {
             self.just_loaded = false;
         }
         if self.reload {
-            // A save is to be loaded: the last quicksave by its key, any other by the pause menu's Load (the menus
-            // pick the save).
-            if let Some(step) = self.quickload()? {
-                return Ok(step);
-            }
-            if self.pause_presses.unanswered() {
-                self.restart_game = true;
-                return Ok(Step::Acted("the game is to be started again".into()));
-            }
-            return self.perform(menus::pause_menu(&screen));
+            return self.load_a_save(&screen);
         }
         self.pause_presses = menus::Presses::default();
         if self.fighting && !self.state.in_combat() {
@@ -807,6 +811,8 @@ impl Player {
             // sent on by it, the host left the fallen behind, came back up a ladder for them, and stood twenty seconds.)
             self.travel.forget_ways();
             self.travel.walk = None;
+            // (Nor are the ladders climbed in it counted against the errands after it: Minsc was not to be reached up the one fought over.)
+            self.travel.chart.forget_climbs();
             let host = self.story.host().map(str::to_string);
             if let Some(host) = host {
                 let alive = self.bridge.hitpoints(&host)?.is_some_and(|hp| hp > 0);
@@ -876,7 +882,7 @@ impl Player {
         if self.state.in_dialog() {
             self.no_hud_since = None;
             self.cutscene = true;
-            if self.story.last_skip.is_none_or(|t| t.elapsed() >= Duration::from_millis(1500)) {
+            if self.story.last_skip.is_none_or(|t| t.elapsed() >= dialog::SKIP_EVERY) {
                 self.story.last_skip = Some(Instant::now());
                 self.bridge.input(&json!([{ "key": "space" }]))?;
                 return Ok(Step::Acted("skipped a dialog's shot".into()));
@@ -891,6 +897,11 @@ impl Player {
                 (self.bad_saves, self.reload) = (self.bad_saves + 1, true);
             }
             return self.perform(menus::pause_menu(screen));
+        }
+        // (A fight that began under a look at the map leaves it open, and takes no Escape: closed by its own key. It was "skipped" as a
+        // cutscene for two minutes of the party's turn, 2026-12-16.)
+        if screen.has_widget("JournalMap") && since.elapsed() > MAP_CLOSES {
+            return self.perform(Act::Key { key: "m", why: "closing the map left open" });
         }
         let in_story = self.state.level.is_some() || self.state.movie;
         // (In a level and no HUD: a scene plays. A loading screen, the game's `root` widget, may go as fast as it

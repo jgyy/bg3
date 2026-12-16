@@ -1,16 +1,20 @@
 //! What the party can do in a fight beside its blows and its usual spells:
 //! - getting over to an enemy no walk gets to this turn: the flight of the tadpole's power, a githyanki's misty step
-//!   ([`reach`]);
-//! - silence over an enemy who speaks a chant that kills at its end ([`hush`]);
-//! - magic missiles at a shield that takes the harm out of so many blows ([`shield`]);
-//! - a cleric's plea to her god where the fight is being lost ([`plea`]);
-//! - the Iron Throne's captives let out, and everybody back aboard before it comes down ([`throne`]);
+//!   ([`mod@reach`]);
+//! - silence over an enemy who speaks a chant that kills at its end ([`mod@hush`]);
+//! - magic missiles at a shield that takes the harm out of so many blows ([`mod@shield`]);
+//! - a cleric's plea to her god where the fight is being lost ([`mod@plea`]);
+//! - the Iron Throne's captives let out, and everybody back aboard before it comes down ([`mod@throne`]);
+//! - the allies of the whole story, called into the last battle ([`mod@allies`]);
+//! - which of them does an enemy no harm ([`mod@elements`]);
 //! - the other powers of the tadpoles ([`powers`]; those that strike a crowd are among the blasts, `super::blasts`).
 //!
 //! (The Farslayer's ambush before Bhaal's temple was lost at the twelfth level, 2026-12-16: the party stood at the edge of
 //! a chasm for seven rounds, with a flight of eighteen metres, a misty step and a silence among its spells, none of them
 //! ever cast, until his word of power fell.)
 
+mod allies;
+mod elements;
 mod hush;
 mod plea;
 mod powers;
@@ -28,15 +32,17 @@ use crate::bridge::osi::{guid, Pos};
 use crate::bridge::BridgeError;
 use crate::play::Player;
 
+pub(super) use allies::{call, calls};
+pub(super) use elements::{harmed, harms};
 pub(super) use hush::hush;
 pub(super) use plea::plea;
 pub(super) use powers::{first, idle};
-pub(super) use reach::{metres, over};
+pub(super) use reach::{metres, over, over_to, stride};
 pub(super) use shield::{strip, DARTS_SCROLL};
 pub(super) use throne::{rescue, Rescue, LEVEL as THRONE};
 
 /// Every one of these spells and powers, to be asked about with the others once a turn.
-pub(super) const SPELLS: [&str; 13] = [
+pub(super) const SPELLS: [&str; 15] = [
     reach::FLIGHT,
     "Target_MistyStep_Githyanki",
     "Target_MistyStep",
@@ -50,6 +56,8 @@ pub(super) const SPELLS: [&str; 13] = [
     powers::OVERLOAD,
     powers::SHIELD,
     powers::ABSORB,
+    throne::DASHES[1],
+    throne::WARD.0,
 ];
 
 /// The power that lets the next of the others be used at no cost, once a long rest: a passive of its owner's, and what it

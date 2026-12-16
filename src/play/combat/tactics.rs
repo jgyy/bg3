@@ -235,8 +235,10 @@ pub fn foes(player: &mut Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
     };
     // (Nobody of the party's own company is ever a foe, whatever the game says of it for a moment. Nor is a Guardian
     // of Faith one to go for: it smites whoever comes near.)
-    let around: Vec<String> =
-        found.into_iter().filter(|c| !same(c, who) && !c.contains(GUARDIAN_OF_FAITH) && !player.state.dead.contains(guid(c)) && !crate::play::party::teammate(player, c)).collect();
+    let around: Vec<String> = found
+        .into_iter()
+        .filter(|c| !same(c, who) && !c.contains(GUARDIAN_OF_FAITH) && !super::plans::bystander(c) && !player.state.dead.contains(guid(c)) && !crate::play::party::teammate(player, c))
+        .collect();
     let mut out = Vec::new();
     let mut fighting: Vec<String> = Vec::new();
     let mut asks = Vec::new();
@@ -284,7 +286,7 @@ pub fn foes(player: &mut Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
 
 /// Which of the spells and actions the choices here may make `who` knows.
 pub fn known(player: &Player, who: &str) -> Result<Vec<&'static str>, BridgeError> {
-    let all = SPELLS.iter().chain(&classes::SPELLS).chain(&super::blasts::NAMES).chain(&super::arts::SPELLS);
+    let all = SPELLS.iter().chain(&classes::SPELLS).chain(&super::blasts::NAMES).chain(&super::arts::SPELLS).chain(super::arts::calls(player.state.level.as_deref()));
     let asks: Vec<Value> = all.clone().map(|spell| json!({ "query": "HasSpell", "args": [who, spell, null] })).collect();
     let answers = player.bridge.batch(&asks)?;
     Ok(all.zip(&answers).filter(|(_, a)| a.get("args").and_then(|a| a.get(2)).and_then(Value::as_i64) == Some(1)).map(|(spell, _)| *spell).collect())

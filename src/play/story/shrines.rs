@@ -17,7 +17,7 @@ static LOG: Logger = Logger::new("bg3bot.waypoint");
 const BY: (f64, f64) = (10.0, 4.0);
 
 /// Each shrine of the game and its waypoint's name on the map.
-const SHRINES: [(&str, &str); 40] = [
+pub(crate) const SHRINES: [(&str, &str); 40] = [
     ("S_CHA_WaypointShrine_5107e6b4-5725-43b2-b3c4-f4b05ccbc65d", "Overgrown Ruins"),
     ("S_CHA_WaypointShrine_Top_8ebd584c-97e3-42fd-b81f-80d7841ebdf3", "Roadside Cliffs"),
     ("S_DEN_WaypointShrine_ebf0904f-2664-45c9-8e9d-dcd8333097c8", "Emerald Grove Environs"),

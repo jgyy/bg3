@@ -47,6 +47,8 @@ const AGAIN: Duration = Duration::from_secs(20 * 60);
 /// How long after being asked to talk in camp somebody who still shows the "!" is heard again (they have another thing to say),
 /// and how many times in one stay (a "!" that no talk clears is not to hold the camp for ever).
 const CAMP_AGAIN: (Duration, u32) = (Duration::from_secs(6), 4);
+/// How often the party itself is looked at for the "!", wherever it is (see [`mates`]).
+const MATES_EVERY: Duration = Duration::from_secs(2);
 /// The tag the story gives whoever it puts the "!" over, and takes away again once they were heard.
 const MARKED: &str = "HAS_EXCLAMATION_DIALOG_e45ea222-a86f-4e00-a1ca-98d8b258b1ce";
 /// How many questions [`marked`] asks about each character.
@@ -91,6 +93,10 @@ const TONGUE_AGAIN: Duration = Duration::from_secs(10 * 60);
 pub struct Talkers {
     /// when the map was last looked at
     looked: Option<Instant>,
+    /// when the party itself was last looked at for the "!"
+    mates_looked: Option<Instant>,
+    /// how many times running each of the party was gone to for it out of camp, and when last
+    mates: BTreeMap<String, (u32, Instant)>,
     /// who is walked up to, and since when
     going: Option<(String, Instant)>,
     /// where the one walked up to stood when the walk to them began
@@ -546,6 +552,44 @@ fn marked(asked: &[String], answers: &[Value]) -> Vec<(f64, String)> {
     asked.iter().enumerate().map(|(i, who)| (i * MARK_ASKS, who)).filter(|(k, _)| waits(*k)).filter_map(|(k, who)| Some((off(k)?, who.clone()))).collect()
 }
 
+/// Whether one of the party heard `times` times running for its "!", the last time `since` ago, is gone to for it once more: the
+/// same one may have another thing to say a moment later, but one whose "!" no talk clears is left be for a while.
+fn once_more(times: u32, since: Duration) -> bool {
+    since >= if times < CAMP_AGAIN.1 { CAMP_AGAIN.0 } else { AGAIN }
+}
+
+/// Hears whoever of the party wears the "!" the moment it shows, wherever the party is and whatever it was about to do (the
+/// player's wish, 2026-12-16: it was left until it lay on the way, or till camp): the step, or None when nobody does.
+pub(crate) fn mates(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    if player.state.in_combat() || player.state.in_dialog() || player.state.in_camp(host) {
+        return Ok(None);
+    }
+    if let Some((who, _)) = player.story.talkers.going.clone() {
+        // (One of them under way is carried through, before anything else is picked up.)
+        return if story::party(player)?.iter().any(|m| same(m, &who)) { approach(player, host) } else { Ok(None) };
+    }
+    if player.story.talkers.mates_looked.is_some_and(|t| t.elapsed() < MATES_EVERY) {
+        return Ok(None);
+    }
+    player.story.talkers.mates_looked = Some(Instant::now());
+    let members: Vec<String> = story::party(player)?.into_iter().filter(|m| !same(m, host)).collect();
+    let asks: Vec<Value> = members.iter().flat_map(|who| mark_asks(host, who)).collect();
+    let mut waiting = marked(&members, &player.bridge.batch(&asks)?);
+    waiting.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (d, who) in waiting {
+        let (times, last) = player.story.talkers.mates.get(guid(&who)).copied().unzip();
+        let times = times.unwrap_or_default();
+        if last.is_some_and(|last| !once_more(times, last.elapsed())) || !fair(player, host, &who, Duration::ZERO)? {
+            continue;
+        }
+        let times = if last.is_some_and(|last| last.elapsed() >= AGAIN) { 1 } else { times + 1 };
+        player.story.talkers.mates.insert(guid(&who).to_string(), (times, Instant::now()));
+        log_info!(LOG, "{who}, of the party, has something to say ({d:.0} m off): heard at once");
+        return set_off(player, host, &who);
+    }
+    Ok(None)
+}
+
 /// In camp, whoever wants a word is heard before anything else is done there (the day ended, a rest, the way out): the
 /// step, or None when nobody does.
 pub(crate) fn camp(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
@@ -767,6 +811,12 @@ mod tests {
         answers.extend((0..MARK_ASKS).map(|_| json!({ "ok": false })));
         assert_eq!(mark_asks("h", "w").len(), MARK_ASKS);
         assert_eq!(marked(&asked, &answers), [(42.0, "minthara".to_string())]);
+    }
+
+    #[test]
+    fn one_of_the_party_is_heard_again_soon_and_not_for_ever() {
+        assert!(!once_more(1, Duration::from_secs(2)) && once_more(1, CAMP_AGAIN.0), "another thing to say");
+        assert!(!once_more(CAMP_AGAIN.1, CAMP_AGAIN.0 * 10) && once_more(CAMP_AGAIN.1, AGAIN), "a mark no talk clears");
     }
 
     #[test]

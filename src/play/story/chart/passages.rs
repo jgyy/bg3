@@ -68,6 +68,40 @@ pub(super) fn party_at(player: &mut Player, who: &str, door: &str) -> Result<boo
     Ok(false)
 }
 
+/// How near where a passage comes out one who went through it by itself is through, in metres (height counted).
+const THROUGH_IT: f64 = 4.0;
+/// How long one who goes through a passage by itself is not linked to the others, at the longest.
+const PASSING: Duration = Duration::from_secs(10);
+
+/// Has the companion `who` go through `door`, which comes out at `far`, by itself where not all the others stand beside it: it is
+/// unlinked from them first. (The game carries all who are linked through with whoever uses such a door. Gale, sent alone to the hatch
+/// on the Elfsong's roof, took the three others along from 31 m off, and Lae'zel took all of them back up by the ladder five seconds
+/// later: the party flitted to and fro across the roofs, 2026-12-16.)
+pub(super) fn by_itself(player: &mut Player, who: &str, door: &str, far: Pos) -> Result<(), BridgeError> {
+    let leads = player.travel.chart.fixtures.links.iter().any(|l| l.one_way && l.item == door);
+    let Some(host) = player.story.host().filter(|host| leads && !same(host, who)).map(str::to_string) else { return Ok(()) };
+    if crate::play::story::travel::strays(player, who, BESIDE_DOOR, true)?.is_empty() {
+        return Ok(());
+    }
+    if crate::play::story::travel::linked(player, who, &host)? {
+        log_info!(LOG, "{who} goes through the {door} by itself: unlinked first, so that it carries nobody along");
+        player.bridge.call("DetachFromPartyGroup", &[json!(who)])?;
+    }
+    player.travel.chart.passing.insert(guid(who).to_string(), (far, Instant::now()));
+    Ok(())
+}
+
+/// Whether `who` is still on its way through a passage by itself (see [`by_itself`]): it is linked to nobody meanwhile.
+pub(crate) fn passing(player: &mut Player, who: &str) -> Result<bool, BridgeError> {
+    let Some((far, since)) = player.travel.chart.passing.get(guid(who)).copied() else { return Ok(false) };
+    let through = player.bridge.position(who)?.is_some_and(|at| super::apart(at, far) <= THROUGH_IT);
+    if through || since.elapsed() > PASSING {
+        player.travel.chart.passing.remove(guid(who));
+        return Ok(false);
+    }
+    Ok(true)
+}
+
 /// The ways the story makes, which no level's file tells of: using the item plays a scene and moves the party
 /// (Act1_UND_TransitionCinematic.txt). Each is the item, where one stands to use it (the temple's stairs go down a shaft,
 /// their own spot ten metres below any ground) and where it takes the party: the defiled temple's stairs down to the

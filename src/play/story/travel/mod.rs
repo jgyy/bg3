@@ -32,11 +32,12 @@ mod cut_off;
 mod felt;
 mod flood;
 mod group;
+pub(in crate::play::story) use group::linked;
 pub(in crate::play::story) use group::look_again;
+use group::{comes, left_behind};
 pub(in crate::play::story) use group::{gather, goes_alone, muster};
 pub(crate) use group::{holds_for_others, make_room, to_follow, Across};
 pub use group::{keep_chained, part, walk_up_stalled};
-use group::{left_behind, linked};
 pub(crate) mod ladder;
 mod leaps;
 pub(crate) use leaps::MOST as LEAP_MOST;
@@ -779,7 +780,7 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
         // (Linked again as soon as it is on the host's own ledge: only one still up on a ledge above is left unlinked,
         // which would jump after the host from where it stands.)
         let here = !falling || matches!(player.bridge.position(&member)?, Some(p) if on_the_ledge(player, host, p, at)?);
-        if !together && d <= STRAY && here && !super::chart::across_a_drop(player, &member, host)? {
+        if !together && d <= STRAY && here && !super::chart::passing(player, &member)? && !super::chart::across_a_drop(player, &member, host)? {
             // (The engine links none from afar: then it is called nearer first.)
             player.bridge.call("AttachToPartyGroup", &[serde_json::json!(member), serde_json::json!(host)])?;
             together = linked(player, &member, host)?;
@@ -816,7 +817,7 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
         }
         if recall.left.take().is_some() {
             (recall.since, recall.walked) = (now, (stands, now, d));
-        } else if distance3(stands, recall.walked.0) > WALKED_OFF || d < recall.walked.2 - NEARER_BY {
+        } else if comes(recall, stands, d) {
             recall.walked = (stands, now, d.min(recall.walked.2));
         }
         if recall.walked.1.elapsed() > NO_NEARER || recall.since.elapsed() > LONG_WAY {

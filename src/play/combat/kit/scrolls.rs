@@ -162,6 +162,10 @@ const REACH: f64 = 18.0;
 const WORTH: i64 = 25;
 /// How many hit points an enemy has at least to be worth a spell its reader keeps its mind on (a hold, a banishment).
 const HOLD_WORTH: i64 = 35;
+/// Those kept for the strong: four to six hundred gold each. (One of disintegration went on an ooze in the sewers, the day it was bought.)
+const PRECIOUS: [&str; 5] = ["Projectile_ChainLightning", "Target_HoldMonster", "Projectile_Disintegrate", "Target_Banishment", "Target_IrresistibleDance"];
+/// How many hit points an enemy has at least to be worth one of them.
+const PRECIOUS_WORTH: i64 = 80;
 /// Half a cone's angle, in radians (the game's cones are sixty degrees wide).
 const HALF_CONE: f64 = std::f64::consts::FRAC_PI_6;
 /// How far outside a cone, a line or a splash one of the party stands at least for it to be read, in metres.
@@ -189,7 +193,7 @@ pub(in crate::play::combat) fn pick(player: &mut Player, who: &str, foes: &[Foe]
             continue;
         }
         let cost = Cost { action: true, range: Some(scroll.range), concentration: scroll.concentration, cooldown: Cooldown::None, ..Cost::default() };
-        let fit: Vec<Foe> = foes.iter().filter(|e| !e.asleep && fits(scroll, &e.name)).cloned().collect();
+        let fit: Vec<Foe> = foes.iter().filter(|e| !e.asleep && fits(scroll, &e.name) && super::super::arts::harms(scroll.spell, &e.name, foes)).cloned().collect();
         let enemy = match scroll.shape {
             Shape::Burst(radius) => tactics::blast_at(player, who, &fit, radius, scroll.range, None)?,
             Shape::One => single(scroll, &fit, focus, &[]),
@@ -225,6 +229,8 @@ fn fits(scroll: &Scroll, name: &str) -> bool {
 fn single(scroll: &Scroll, foes: &[Foe], focus: &[&str], friends: &[Pos]) -> Option<String> {
     let least = if scroll.cantrip {
         1
+    } else if PRECIOUS.contains(&scroll.spell) {
+        PRECIOUS_WORTH
     } else if scroll.concentration {
         HOLD_WORTH
     } else {
@@ -333,7 +339,8 @@ mod tests {
         assert_eq!(single(&ray, &foes[..1], &[], &[]), None, "no scroll for a rat");
         assert_eq!(single(&ray, &foes, &["ogre"], &[]).as_deref(), Some("ogre"), "the one the party focuses");
         assert_eq!(single(&ray, &foes, &[], &[]).as_deref(), Some("Skeleton"), "else the one with the most life");
-        assert_eq!(single(&hold, &foes, &[], &[]).as_deref(), Some("Skeleton"), "a hold at one with much life");
+        assert_eq!(single(&hold, &foes, &[], &[]), None, "a dear one at nobody weak");
+        assert_eq!(single(&hold, &[foe("ogre", 30, 9.0, 0.0), foe("Dragon", 120, 10.0, 0.0)], &[], &[]).as_deref(), Some("Dragon"), "at one with much life");
         assert!(!fits(&hold, "Skeleton") && fits(&hold, "ogre"), "the undead are not held");
         assert_eq!(single(&knife, &foes[1..2], &[], &[[10.0, 0.0, 0.0]]), None, "one of the party within the splash");
         assert_eq!(single(&knife, &foes[1..2], &[], &[[15.0, 0.0, 0.0]]).as_deref(), Some("ogre"));

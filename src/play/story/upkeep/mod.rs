@@ -20,7 +20,7 @@ use day::{day_spells, DayCast};
 use raising::{help_up, revive, Reviving};
 pub(crate) use raising::{unraisable, REVIVIFY_SCROLL};
 
-use super::walkthrough::{Goal, GALE, SHADOWHEART, WITHERS};
+use super::walkthrough::{allies, Goal, GALE, SHADOWHEART, WITHERS};
 use crate::bridge::osi::same;
 use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
@@ -122,6 +122,8 @@ pub struct Upkeep {
     last_leave: Option<Instant>,
     /// whether the rest last asked for was a long one
     long: bool,
+    /// whether it was a short one the game was asked for (a night the story wants does not wait for that)
+    breather: bool,
     /// how many long rests had ended when the last was asked for
     rests_ended: i64,
     /// those talked to this night
@@ -164,6 +166,8 @@ pub struct Upkeep {
     reviving: Option<Reviving>,
     /// how many readings raised nobody
     revive_tries: u32,
+    /// the body being walked up to, how near it one has got, and since when nobody got nearer
+    body: Option<(String, f64, Instant)>,
     /// why a rest was last called for, and when that was told (told once, not at every look)
     rest_said: Option<(String, Instant)>,
 }
@@ -417,12 +421,17 @@ fn night(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
 }
 
 /// News owed to somebody of the camp: who, the flag that makes it due, and the flag that says it was told (Arabella is owed
-/// word of her parents, found dead in the House of Healing).
-const NEWS: [(&str, &str, &str); 1] = [(
-    "S_DEN_SnakeKid_02257c1c-bbec-4ae3-9bcb-31c75a0a982f",
-    "TWN_ArabellasPowers_State_RecognisedParents_305b596e-fa8f-3c70-759d-47ce7648d074",
-    "TWN_ArabellasPowers_State_ToldParentsDead_cc1a3765-9334-cb88-602f-49ca052de39c",
-)];
+/// word of her parents, found dead in the House of Healing; Dame Aylin of the wizard who hunts her; the duke of the wyrm's fall, the
+/// first two without a "!" over them).
+const NEWS: [(&str, &str, &str); 3] = [
+    (
+        "S_DEN_SnakeKid_02257c1c-bbec-4ae3-9bcb-31c75a0a982f",
+        "TWN_ArabellasPowers_State_RecognisedParents_305b596e-fa8f-3c70-759d-47ce7648d074",
+        "TWN_ArabellasPowers_State_ToldParentsDead_cc1a3765-9334-cb88-602f-49ca052de39c",
+    ),
+    (allies::AYLIN, allies::AYLIN_DUE, allies::AYLIN_KNOWS),
+    (allies::RAVENGARD, allies::ANSUR_FELL, allies::DUKE_TOLD),
+];
 
 /// Walks up to whoever in camp is owed news that is due and not yet told, and talks to them; the step, or None when nothing is
 /// owed (or they are not in camp, or the walk up to them leads nowhere: left for this night).
@@ -673,25 +682,42 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         return Ok(Some(step));
     }
     // (A hard fight ahead is rested for though a breather was taken a moment ago: the party went up to Moonrise's roof on a short rest.)
-    let soon = player.story.upkeep.last_rest.is_some_and(|t| t.elapsed() < REST_EVERY);
     let ahead = !player.story.upkeep.long && player.story.current().is_some_and(|o| o.rested && player.story.upkeep.rested_for != Some(o.name));
     let nights = player.story.current().is_some_and(|o| o.goal == Goal::Nights && !player.state.in_combat());
+    // (A night the story wants does not wait for the breather before it: the party stood a minute before the wizard's portal so, 2026-12-16.)
+    let soon = player.story.upkeep.last_rest.is_some_and(|t| t.elapsed() < REST_EVERY) && !(nights && player.story.upkeep.breather);
     // (The next of the nights an objective rests is asked for as soon as the last has ended and the party stands in the world
     // again: held to a rest every minute and a half like any other, the party stood that long after each of six nights.)
     let u = &player.story.upkeep;
     let next_night = nights && !in_camp && player.state.rests_ended != u.rests_ended && u.left_camp.is_none_or(|t| t.elapsed() > SETTLED);
-    let rest = if soon && !ahead && !next_night { None } else { rest_needed(player, host, screen)?.or(nights.then_some(Rest::Long)) };
+    let needed = if soon && !ahead && !next_night { None } else { rest_needed(player, host, screen)? };
+    let only_for_the_story = needed.is_none() && nights && (!soon || ahead || next_night);
+    let rest = needed.or(only_for_the_story.then_some(Rest::Long));
     // (Cazador lies beaten in his coffin: after a night he would be whole again.)
     let rest = rest.filter(|rest| *rest != Rest::Long || !player.story.current().is_some_and(|o| o.sleepless));
     if rest.is_some() && player.saved_at.is_some_and(|t| t.elapsed() < super::waypoint::AFTER_SAVE) {
         // (The game is being saved: a rest asked for in the middle of it is one thing too many at once.)
         return Ok(Some(Step::Waited("the game is being saved".into())));
     }
+    // (A body's window comes up over the game's question whether the day is to end, and nobody answers it: the rest asked for as one was
+    // being opened on the dock began a minute later, the party standing there, 2026-12-16.)
+    if rest == Some(Rest::Long) && !in_camp && player.story.loot.opening() {
+        return Ok(Some(Step::Waited("a body is being looted first".into())));
+    }
     // (A long rest the camp cannot fully feed mends half a night: a trader's supply packs are bought first, where one
     // sells them and the purse allows; with none to buy the night is rested as it is.)
     if rest == Some(Rest::Long) && !in_camp && crate::play::trade::supplies(player)? < crate::play::trade::NIGHT {
         if let Some(step) = crate::play::trade::errand(player, host, true)? {
             return Ok(Some(step));
+        }
+        // (A night for what the story brings in it is no night to go hungry for: six in a row were rested so for the duke's word, two fed,
+        // and the larder was empty, 2026-12-16. It is taken up again later.)
+        if only_for_the_story {
+            if let Some(o) = player.story.current() {
+                log_info!(LOG, "{}: no night's food left, and none to buy now: left for later", o.name);
+                player.story.give_up(o.name);
+            }
+            return Ok(None);
         }
     }
     if let Some(rest) = rest {
@@ -710,10 +736,12 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
             }
             player.story.upkeep.last_rest = Some(Instant::now());
             player.story.upkeep.long = false;
+            player.story.upkeep.breather = false;
             return patch_up(player);
         }
         player.story.upkeep.last_rest = Some(Instant::now());
         player.story.upkeep.long = rest == Rest::Long;
+        player.story.upkeep.breather = rest == Rest::Short;
         player.story.upkeep.rests_ended = player.state.rests_ended;
         player.asked = Some(Instant::now());
         let item = match rest {

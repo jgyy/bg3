@@ -56,6 +56,8 @@ const PANEL_TELLS: (&str, f64) = ("Health Increased", 0.36);
 const TAB_BUILDS: Duration = Duration::from_millis(1200);
 /// How long a level-up screen may stay up without its level taken before it is closed.
 const SCREEN_TIME: Duration = Duration::from_secs(90);
+/// How long one may stay up with nothing on it changing (it asks for what the bot cannot choose) before it is.
+const AT_A_LOSS: Duration = Duration::from_secs(8);
 /// How long a level whose screen asked for more than the bot could give is left before its screen is tried again.
 const LATER: Duration = Duration::from_secs(300);
 /// How long after a click on a portrait's button the screen is given before it is clicked again.
@@ -66,9 +68,23 @@ const CHOSEN: Duration = Duration::from_millis(350);
 /// are).
 const SCHOOLS: [&str; 8] = ["Evocation", "Abjuration", "Transmutation", "Illusion", "Conjuration", "Enchantment", "Necromancy", "Divination"];
 /// What is ticked first in a choice made by ticking: a battle master's attacks (none asks a reaction of the player
-/// at each blow).
-const PICKS: [&str; 10] =
-    ["Trip Attack", "Menacing Attack", "Disarming Attack", "Pushing Attack", "Agonising Blast", "Repelling Blast", "Devil's Sight", "Lifedrinker", "Fiendish Vigour", "Thirsting Blade"];
+/// at each blow), a warlock's invocations, a hunter's ways.
+const PICKS: [&str; 14] = [
+    "Trip Attack",
+    "Menacing Attack",
+    "Disarming Attack",
+    "Pushing Attack",
+    "Agonising Blast",
+    "Repelling Blast",
+    "Devil's Sight",
+    "Lifedrinker",
+    "Fiendish Vigour",
+    "Thirsting Blade",
+    "Colossus Slayer",
+    "Multiattack Defence",
+    "Whirlwind Attack",
+    "Uncanny Dodge",
+];
 /// The data class of a spell on offer.
 const SPELL: &str = "VMCharacterCreationSpell";
 /// What a level that offers a feat takes, best first: two points of the ability the class lives by (the list's first
@@ -98,6 +114,8 @@ pub struct Levels {
     failed: Option<Instant>,
     /// the texts of the screen as last written down
     noted: Vec<String>,
+    /// when they last changed
+    changed: Option<Instant>,
     /// whether the screen's panel has slid to its place
     settled: bool,
     /// how many screens in a row were closed for a panel that did not
@@ -173,7 +191,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         return Ok(Some(Step::Waited("the level-up screen opens its show".into())));
     }
     if note(player, window) {
-        player.story.levels.ticked = 0;
+        (player.story.levels.ticked, player.story.levels.changed) = (0, Some(Instant::now()));
     }
     if player.story.levels.ticked >= DEAF {
         log_info!(LOG, "the level-up screen takes no click: closed, to be opened anew");
@@ -212,7 +230,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         (player.story.levels.screen, player.story.levels.settled, player.story.levels.taken) = (None, false, title(window));
         return Ok(Some(Step::Acted("accepted a level in its screen".into())));
     }
-    if since.elapsed() <= SCREEN_TIME {
+    if since.elapsed() <= SCREEN_TIME && player.story.levels.changed.is_none_or(|t| t.elapsed() < AT_A_LOSS || since.elapsed() < AT_A_LOSS) {
         return Ok(Some(Step::Waited("the level-up screen is up".into())));
     }
     log_info!(LOG, "the level-up screen asks for more than the bot can choose: closed, its level is left for later");
@@ -268,8 +286,9 @@ fn count(text: &str) -> Option<(u32, u32)> {
 /// The first choice still open: the list its tab is in, the tab's place in it, and how many are still to be chosen.
 fn open_choice(window: &Node) -> Option<(&Node, usize, u32)> {
     let short = |text: Option<&str>| text.and_then(count).filter(|(have, want)| have < want).map(|(have, want)| want - have);
-    for name in CHOICES {
-        let Some(list) = window.named(name) else { continue };
+    // (Each main tab has lists of these names of its own: a ranger's prey, asked for under "Subclass", went unseen behind the empty list
+    // of the first tab, and Minsc's third level was stared at for a minute and a half, 2026-12-16.)
+    for list in CHOICES.iter().flat_map(|name| window.all_named(name)) {
         if let Some((i, missing)) = list.all_named("selection").iter().enumerate().find_map(|(i, s)| short(s.text.as_deref()).map(|m| (i, m))) {
             return Some((list, i, missing));
         }
@@ -572,5 +591,17 @@ mod tests {
         assert_eq!(choice(&screen("2/2", "6/7")), Some(("gameplayTabs".to_string(), 1, 1)));
         assert_eq!(choice(&screen("2/2", "8/8")), None);
         assert_eq!((count("1/3"), count("Wizard")), (Some((1, 3)), None));
+    }
+
+    #[test]
+    fn a_choice_open_under_another_tab_is_found_behind_the_first_tab_s_empty_list() {
+        // (As a hunter's third level had it: the first tab's list of passives is empty, the subclass's asks for one.)
+        let tree: Value = json!({"id": 1, "type": "ls.UIWidget", "name": "CharacterLevelUp", "children": [{"id": 2, "type": "ListBox", "name": "gameplayTabs", "children": [
+            {"id": 3, "type": "ListBoxItem", "children": [{"id": 4, "type": "ListBox", "name": "subTabsPassivesList", "selected": -1}]},
+            {"id": 5, "type": "ListBoxItem", "children": [{"id": 6, "type": "ListBox", "name": "subTabsPassivesList", "selected": -1, "children": [
+                {"id": 7, "type": "TextBlock", "name": "label", "text": "Hunter's Prey"}, {"id": 8, "type": "TextBlock", "name": "selection", "text": "0/1"}]}]}]}]});
+        let view: View = lenient::model(&json!({"view": 1, "tree": tree}));
+        let screen = Screen::new(vec![view]);
+        assert_eq!(open_choice(screen.widget("CharacterLevelUp").unwrap()).map(|(list, tab, missing)| (list.id, tab, missing)), Some((6, 0, 1)));
     }
 }

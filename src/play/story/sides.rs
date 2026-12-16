@@ -113,6 +113,13 @@ fn guarded(player: &mut Player, host: &str, name: &'static str, activity: impl F
 /// Sees to the party by the way, out of fights and talks: the first of its activities that has something to do, if one
 /// has (`began`: when this pass began).
 pub(super) fn step(player: &mut Player, host: &str, o: &Objective, began: Instant) -> Result<Option<Step>, BridgeError> {
+    // (Whoever of the party wears the "!" is heard before anything else, where the objective under way can wait for it.)
+    let free = o.unseen.is_empty() && !o.unsaved && o.wards.is_empty();
+    if free {
+        if let Some(step) = guarded(player, host, "hearing the party", |p| crate::play::talkers::mates(p, host))? {
+            return Ok(Some(step));
+        }
+    }
     if let Some(step) = guarded(player, host, "the light", |p| gear::light(p, host))? {
         return Ok(Some(step));
     }
@@ -155,7 +162,7 @@ pub(super) fn step(player: &mut Player, host: &str, o: &Objective, began: Instan
         return Ok(Some(step));
     }
     // (Whoever has something to say is heard, where the objective under way is none that must not wait.)
-    if o.unseen.is_empty() && !o.unsaved && o.wards.is_empty() {
+    if free {
         let roaming = matches!(o.goal, Goal::Explore | Goal::Hunt);
         return guarded(player, host, "talking", |p| crate::play::talkers::step(p, host, roaming));
     }

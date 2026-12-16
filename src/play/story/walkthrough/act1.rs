@@ -807,6 +807,10 @@ pub(super) const LINE: &[Objective] = &[
     Objective { optional: true, ..plain("camp in the toll house's cellar", "WLD_Main_A", Goal::Camp(TOLLHOUSE_LADDER), Done::SetFoot("CAMP_Basement")) },
     // (Every enemy left in it, for its experience.)
     plain("hunt down the last of the wild country", "WLD_Main_A", Goal::Hunt, Done::GivenUp("hunt down the last of the wild country")),
+];
+
+/// The way out of the wild country, and the Mountain Pass.
+pub(super) const EXIT: &[Objective] = &[
     // GLO_LevelSwap_PostEA.txt: the plains' teleporter to the Mountain Pass (CRE_Main_A). The road passes the bridge
     // where a githyanki patrol questions the party (Lae'zel answers for it): told the truth, the patrol's captain has
     // the party killed; played along with, the patrol flies off.
@@ -888,6 +892,7 @@ pub(super) const LINE: &[Objective] = &[
         ..plain("talk the hatchery's keeper out of the egg", "CRE_Main_A", Goal::Talk(EGG_KEEPER), Done::Either(&Done::Flag(EGG_GRANTED), &EGG_SETTLED))
     },
     Objective { optional: true, undo: &[HATCHERY_HOSTILE, EGG_DESTROYED], ..plain(TAKE_EGG, "CRE_Main_A", Goal::Take(GITH_EGG), EGG_SETTLED) },
+    super::waypoints::CRECHE,
     Objective { passage: true, ..plain("leave the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_WAY_OUT), Done::Far(CRECHE_WAYPOINT, CRECHE_WIDE)) },
     // (Back up from the monastery: the trail down to Act 2 starts above.)
     Objective { passage: true, ..plain("ride the cable car back up to the trail", "CRE_Main_A", Goal::Ride(CAR_LEVER, &[CAR_UP_LEVER, CAR_DOWN_LEVER]), Done::Above(CAR_MIDWAY)) },
@@ -898,6 +903,8 @@ pub(super) const LINE: &[Objective] = &[
         ..plain("hand Lady Esther the githyanki egg", "CRE_Main_A", Goal::Talk(ESTHER), Done::Either(&EGG_DELIVERED, &Done::Lacks(GITH_EGG)))
     },
     // The pass, before it is left for good.
+    super::waypoints::CRAGS,
+    super::waypoints::MONASTERY,
     plain("explore the Mountain Pass", "CRE_Main_A", Goal::Explore, Done::GivenUp("explore the Mountain Pass")),
     // (Every enemy left in it, for its experience.)
     plain("hunt down what is left in the Mountain Pass", "CRE_Main_A", Goal::Hunt, Done::GivenUp("hunt down what is left in the Mountain Pass")),

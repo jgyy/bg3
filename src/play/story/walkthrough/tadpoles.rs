@@ -47,7 +47,7 @@ pub const LINE: &[Objective] = &[
     jar("take the parasite from the Lodge", "CTY_Main_A", LODGE),
     jar("take the parasite from Sorcerous Sundries", "CTY_Main_A", SUNDRIES),
     jar("take the parasite from the Mermaid's cellar", "CTY_Main_A", MERMAID),
-    Objective { needs: Some(&Done::GivenUp("look into the Steel Watch's foundry")), ..jar("take the parasite from the Steel Watch's laboratory", "CTY_Main_A", LABORATORY) },
+    Objective { needs: Some(&super::allies::foundry::KEEPER_DEAD), ..jar("take the parasite from the Steel Watch's laboratory", "CTY_Main_A", LABORATORY) },
     jar("take the smugglers' parasite at Rivington's beach", "BGO_Main_A", SMUGGLERS),
     jars("take the parasites aboard the smugglers' ship", "BGO_Main_A", SHIP_STORE),
     // (His rooms are guarded ground while he lives: with him dead nobody is left to mind.)

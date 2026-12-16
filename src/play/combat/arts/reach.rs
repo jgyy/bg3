@@ -8,6 +8,7 @@ use super::{apart, cast_at};
 use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
+use crate::play::combat::budget::Cost;
 use crate::play::combat::tactics::{self, Foe, MELEE_REACH};
 use crate::play::combat::{can_cast, cast, closing, Turn, LOG};
 use crate::play::{story, Player};
@@ -51,7 +52,8 @@ const STONES: usize = 6;
 pub(in crate::play::combat) fn metres(player: &Player, who: &str, t: &mut Turn) -> Result<f64, BridgeError> {
     let left = player.bridge.resource(who, "Movement", 0)?.unwrap_or(0.0);
     if let Some((from, had, takes)) = t.flight.take() {
-        if player.bridge.position(who)?.is_some_and(|at| apart(from, at) > 1.0) {
+        // (One the game refused takes nothing, though the walker may have shuffled a step for it.)
+        if player.bridge.position(who)?.is_some_and(|at| apart(from, at) > takes.max(1.0)) {
             t.flown += (takes - (had - left).max(0.0)).max(0.0);
             log_info!(LOG, "{who} flew over ({takes:.1} of its metres; the game says {left:.1} are left, of {had:.1})");
         }
@@ -117,11 +119,42 @@ pub(in crate::play::combat) fn over(player: &mut Player, who: &str, t: &mut Turn
             continue;
         }
         log_info!(LOG, "{who} goes over to {} with {} ({d:.0} m away, landing {:.0} m from it)", target.name, way.spell, apart(at, target.at));
-        t.flights += 1;
-        if way.takes > 0.0 {
-            t.flight = Some((from, player.bridge.resource(who, "Movement", 0)?.unwrap_or(0.0), apart(from, at) * way.takes));
+        go(player, who, t, way, &cost, (from, at))?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Orders `who` over by `way` at `cost`, from the first of `stretch` to the second, and keeps count of the metres it takes.
+fn go(player: &mut Player, who: &str, t: &mut Turn, way: &Way, cost: &Cost, (from, at): (Pos, Pos)) -> Result<(), BridgeError> {
+    t.flights += 1;
+    if way.takes > 0.0 {
+        t.flight = Some((from, player.bridge.resource(who, "Movement", 0)?.unwrap_or(0.0), apart(from, at) * way.takes));
+    }
+    cast_at(player, who, t, way.spell, cost, at)
+}
+
+/// How many metres `who` gets over this turn beside those it walks, its action kept (a step through the mists, while it has one).
+pub(in crate::play::combat) fn stride(player: &Player, who: &str, t: &Turn) -> Result<f64, BridgeError> {
+    for way in WAYS.iter().filter(|way| way.takes == 0.0) {
+        if t.flights < MOST && can_cast(player, who, t, way.spell, 0.0)?.is_some() {
+            return Ok(way.range);
         }
-        cast_at(player, who, t, way.spell, &cost, at)?;
+    }
+    Ok(0.0)
+}
+
+/// Brings `who` over to `kept`, held helpless at `to`, or a good way nearer, whatever stands between: to one no walk of this turn
+/// gets to. Whether an order was given.
+pub(in crate::play::combat) fn over_to(player: &mut Player, who: &str, t: &mut Turn, kept: &str, to: Pos, movement: f64) -> Result<bool, BridgeError> {
+    let Some(from) = player.bridge.position(who)?.filter(|_| t.flights < MOST) else { return Ok(false) };
+    // (The mists first: they take none of the metres the rest of the way is walked with.)
+    for way in WAYS.iter().rev() {
+        let Some(cost) = can_cast(player, who, t, way.spell, 0.0)? else { continue };
+        let left = if way.takes > 0.0 { movement / way.takes } else { way.range };
+        let Some((at, _)) = landing(player, who, from, to, (way.range.min(left), left))? else { continue };
+        log_info!(LOG, "{who} goes over with {}, to free {kept} ({:.0} m away, landing {:.0} m from it)", way.spell, apart(from, to), apart(at, to));
+        go(player, who, t, way, &cost, (from, at))?;
         return Ok(true);
     }
     Ok(false)

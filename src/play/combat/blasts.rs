@@ -113,6 +113,15 @@ impl Shape {
             Shape::Cone(length, degrees) => ahead(from, aim, at).is_some_and(|(on, off)| on.hypot(off) <= length + slack && off <= on * (degrees / 2.0).to_radians().tan() + BODY + slack),
         }
     }
+
+    /// Whether an enemy at `at` may be harmed when it is aimed at `aim` from `from`: within what it covers, or a chain's leap away.
+    /// (Rolan, to be knocked out, was killed by the chain lightning thrown at his master's elementals, 2026-12-16.)
+    fn touches(self, from: Pos, aim: Pos, at: Pos) -> bool {
+        match self {
+            Shape::Chain(_, leap) => flat_distance(aim, at) <= leap + tactics::CLEAR_OF_BLAST,
+            _ => self.covers(from, aim, at, tactics::CLEAR_OF_BLAST),
+        }
+    }
 }
 
 /// How far along the way from `from` towards `aim` `at` lies, and how far off it; None behind the one who casts, or on another floor.
@@ -130,13 +139,15 @@ fn ahead(from: Pos, aim: Pos, at: Pos) -> Option<(f64, f64)> {
 impl Blast {
     /// Those of `foes` it catches thrown at `aim` from `from`.
     fn catches<'a>(&self, from: Pos, aim: &'a Foe, foes: &'a [Foe]) -> Vec<&'a Foe> {
+        // (One proof against it is as good as not there.)
+        let harmed = |f: &&Foe| super::arts::harms(self.spell, &f.name, foes);
         if let Shape::Chain(others, leap) = self.shape {
-            let mut near: Vec<&Foe> = foes.iter().filter(|f| f.name != aim.name && flat_distance(f.at, aim.at) <= leap).collect();
+            let mut near: Vec<&Foe> = foes.iter().filter(|f| f.name != aim.name && flat_distance(f.at, aim.at) <= leap).filter(harmed).collect();
             // (Whom it leaps to is the game's to choose: those who stand nearest are taken to be.)
             near.sort_by(|a, b| flat_distance(a.at, aim.at).total_cmp(&flat_distance(b.at, aim.at)));
-            return std::iter::once(aim).chain(near.into_iter().take(others)).collect();
+            return std::iter::once(aim).filter(harmed).chain(near.into_iter().take(others)).collect();
         }
-        foes.iter().filter(|f| self.shape.covers(from, aim.at, f.at, 0.0)).collect()
+        foes.iter().filter(|f| self.shape.covers(from, aim.at, f.at, 0.0)).filter(harmed).collect()
     }
 
     /// What it takes off `caught` cast from a slot of level `slot`.
@@ -194,6 +205,9 @@ pub(super) fn best(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result
     let others = tactics::bystanders(player, who, foes, false)?;
     let everybody = tactics::bystanders(player, who, foes, true)?;
     let clear = |aim: &Foe, blast: &Blast| {
+        if player.combat.spared.iter().any(|at| blast.shape.touches(from, aim.at, *at)) {
+            return false;
+        }
         if blast.choosy {
             return true;
         }
@@ -226,6 +240,7 @@ mod tests {
         let line = Shape::Line(30.0, 2.0);
         assert!(line.covers(from, aim, [25.0, 0.0, 1.0], 0.0), "beyond the one aimed at");
         assert!(!line.covers(from, aim, [25.0, 0.0, 3.0], 0.0) && !line.covers(from, aim, [-2.0, 0.0, 0.0], 0.0), "beside it, and behind");
+        assert!(Shape::Chain(3, 18.0).touches(from, aim, [20.0, 0.0, 0.0]) && !Shape::Chain(3, 18.0).touches(from, aim, [40.0, 0.0, 0.0]), "it leaps");
         let cone = Shape::Cone(9.0, 60.0);
         assert!(cone.covers(from, aim, [7.0, 0.0, 3.5], 0.0) && !cone.covers(from, aim, [3.0, 0.0, 4.0], 0.0) && !cone.covers(from, aim, [10.0, 0.0, 0.0], 0.0));
     }

@@ -29,6 +29,7 @@
 
 mod chest;
 mod kinds;
+pub(in crate::play) mod market;
 mod worth;
 
 use std::collections::HashMap;
@@ -145,7 +146,7 @@ impl Gear {
     }
 
     /// What the party wears and holds is all looked at again.
-    pub(super) fn anew(&mut self) {
+    pub(in crate::play) fn anew(&mut self) {
         self.armed = None;
         self.worn = None;
         self.checked = None;
@@ -612,6 +613,15 @@ fn first_fit<'a>(player: &Player, who: &str, better: Vec<(f64, usize)>, named: i
     Ok(None)
 }
 
+/// The game's body armours, read from its data the first time.
+fn armours_known(player: &mut Player) -> HashMap<String, Armour> {
+    if player.story.gear.armours.is_none() {
+        let read = player.travel.chart.maps.game_dir.as_deref().map(load).unwrap_or_default();
+        player.story.gear.armours = Some(read);
+    }
+    player.story.gear.armours.clone().unwrap_or_default()
+}
+
 /// The game's weapons, read from its data the first time.
 fn weapons_known(player: &mut Player) -> HashMap<String, Weapon> {
     if player.story.gear.weapons.is_none() {
@@ -643,11 +653,7 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     }
     player.story.gear.check = false;
     player.story.gear.checked = Some(Instant::now());
-    if player.story.gear.armours.is_none() {
-        let read = player.travel.chart.maps.game_dir.as_deref().map(load).unwrap_or_default();
-        player.story.gear.armours = Some(read);
-    }
-    let Some(known) = player.story.gear.armours.clone() else { return Ok(None) };
+    let known = armours_known(player);
     let gifts = gifts_known(player);
     let gift = |stat: &str, caster: bool| GIFT_ARMOUR * gifts.get(stat).map_or(0.0, |gift| gift.to(caster));
     // The body armours the host carries and nobody wears, and those in the camp's chest.

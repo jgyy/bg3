@@ -41,15 +41,16 @@ use crate::map::LevelMap;
 use crate::play::story::walkthrough::Goal;
 use crate::play::Player;
 use crate::{log_debug, log_info, log_warning};
-pub(crate) use doors::{barred, closed_door, doors_along, opening};
+pub(crate) use doors::{barred, closed_door, doors_along, opening, round};
 use doors::{closed, farthest_clear, in_height, open_for, shut_bars, try_door};
 pub(crate) use jumps::{across_a_drop, floats, jumping, leap, leap_to, off_a_perch, one_ground, over_a_gap, refused, Boost, Stretch};
 pub(super) use jumps::{in_company, in_the_air};
 use jumps::{jump, LONG_FALL};
 use ladders::{doorways, other_end, CLIMBS, GATES, LEAPS};
+use measure::stood_on;
 pub use measure::{comes_back, cramped, deadly_at, on_foot, passes_by, short_of, walk_length, walks_from, walks_from_each, walks_to, way_end, way_there, Walks};
 pub(crate) use measure::{footholds, ground, kept_about};
-pub(crate) use passages::{doors_into, locked_into, locks_anew, unlock_to_use};
+pub(crate) use passages::{doors_into, locked_into, locks_anew, passing, unlock_to_use};
 use passages::{party_at, passages, usable};
 use watch::{lit, watched};
 pub use watch::{watchers, Watcher};
@@ -233,6 +234,8 @@ pub struct Chart {
     helper: Option<(Instant, bool)>,
     /// the jumps ordered of each walker from where it stands
     ordered: HashMap<String, jumps::Ordered>,
+    /// who goes through a passage by itself, unlinked from the others: where it comes out, and since when
+    passing: HashMap<String, (Pos, Instant)>,
     /// the walk last ordered by the map: where to, from where, how many times in a row, and since when
     repeat: Option<(Pos, Pos, u32, Instant)>,
     /// the walks ordered of late: where to, and when (the newest last)
@@ -373,12 +376,16 @@ fn fixtures(player: &Player, map: &LevelMap, level: &str) -> Result<Fixtures, Br
         let args = a.get("args").and_then(Value::as_array).filter(|_| a.get("ok").and_then(Value::as_bool) == Some(true))?;
         Some([args.get(1)?.as_f64()?, args.get(2)?.as_f64()?, args.get(3)?.as_f64()?])
     };
+    // (What each ladder is made as, which tells how high it is where its story name does not.)
+    let made: Vec<Value> = ladders.iter().map(|id| json!({ "query": "GetTemplate", "args": [id, null] })).collect();
+    let made = if made.is_empty() { Vec::new() } else { player.bridge.batch(&made)? };
     let is_ladder = |i: usize| answers.get(3 * i + 1).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64) == Some(1);
     let yaw = |i: usize| answers.get(3 * i + 2).and_then(|a| a.pointer("/args/2")).and_then(Value::as_f64);
     let mut out = Fixtures { level: level.to_string(), ..Fixtures::default() };
     for (i, id) in ladders.iter().enumerate() {
         let Some(at) = position(i).filter(|_| is_ladder(i)) else { continue };
-        match other_end(&map.grid, at, id) {
+        let template = made.get(i).and_then(|a| a.pointer("/args/1")).and_then(Value::as_str).unwrap_or_default();
+        match other_end(&map.grid, at, &format!("{id}_{template}")) {
             Some(far) => out.links.push(Link { item: id.clone(), low: at, high: far, one_way: false }),
             None => log_warning!(LOG, "the ladder {id} at {at:?} leads to no floor the map knows"),
         }
@@ -679,12 +686,6 @@ pub(crate) fn climb_towards(player: &mut Player, who: &str, to: Pos, reach: f64)
     Ok(measure::next_climb(&found.legs, from, reach))
 }
 
-/// How many of the walk's cells at the head of `legs` the walker at `from` stands on already (each within
-/// [`CELL_REACHED`] of it, on its floor).
-fn stood_on(legs: &[Leg], from: Pos) -> usize {
-    legs.iter().take_while(|leg| matches!(leg, Leg::Walk(p) if flat_distance(*p, from) < CELL_REACHED && (p[1] - from[1]).abs() <= SAME_FLOOR)).count()
-}
-
 /// Whether a walker at `at` has left a way of `legs` found from `start`: it is by none of its spots. (Where the way
 /// begins with a door that sets its user down elsewhere, all of its spots lie there: where it was found from counts too,
 /// or the way was taken for left at once, and the door for one already used.)
@@ -828,6 +829,10 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
         // (A ladder's end right ahead, a step off the way: the next order takes it.)
         if let Some(Leg::Use(ladder, top)) = ahead.iter().find(|l| matches!(l, Leg::Use(..))) {
             if flat_distance(end(&ahead[0]), from) <= LADDER_USE * 2.0 {
+                if !party_at(player, who, ladder)? {
+                    player.travel.walk = None;
+                    return Ok(Some(true));
+                }
                 if !climb(player, who, ladder, *top, name)? {
                     return Ok(Some(false));
                 }
@@ -930,17 +935,6 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_cells_a_walker_stands_on_are_done_with_so_the_door_after_them_is_next() {
-        // The last cell of the walk is a door's own, half a metre off: the door is what is taken, not a step to it.
-        let legs = [Leg::Walk([0.4, 0.0, 0.0]), Leg::Walk([0.9, 0.1, 0.0]), Leg::Walk([3.0, 0.0, 0.0]), Leg::Use("door".into(), [3.0, -20.0, 0.0])];
-        assert_eq!(stood_on(&legs, [0.0, 0.0, 0.0]), 2, "the two within a metre");
-        assert_eq!(stood_on(&legs[2..], [2.9, 0.0, 0.0]), 1);
-        assert!(matches!(legs[2 + stood_on(&legs[2..], [2.9, 0.0, 0.0])], Leg::Use(..)), "and the door is next");
-        assert_eq!(stood_on(&legs, [0.0, 4.0, 0.0]), 0, "nor those on another floor");
-        assert_eq!(stood_on(&[Leg::Jump([0.2, 0.0, 0.0])], [0.0, 0.0, 0.0]), 0, "a jump is made, not stood on");
-    }
 
     #[test]
     fn jumps_that_did_not_land_close_the_wall_they_were_along() {
