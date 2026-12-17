@@ -249,6 +249,19 @@ pub fn party(player: &mut Player) -> Result<Vec<String>, BridgeError> {
     Ok(out)
 }
 
+/// The party's dead: those in it whom a fight killed, the host too (none who rises again of their own, the Nightsong). [`party`] lists
+/// only the living, and the scroll of revivify read in a fight went over none of them: the Emperor lay dead through the Upper City's
+/// fight, a scroll in every pack, 2026-12-17.
+pub(crate) fn fallen(player: &mut Player) -> Result<Vec<String>, BridgeError> {
+    let mut out = Vec::new();
+    for c in host(player)?.into_iter().chain(player.story.companions()) {
+        if !super::story::company::rises_again(&c) && player.bridge.in_party(&c)? && player.bridge.is("IsDead", &c)? && !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    Ok(out)
+}
+
 /// The tag of what Gale may be given to consume.
 const ARTEFACT: &str = "ORI_GALE_CONSUMABLEARTEFACT_7b96246c-54ba-43ea-b01d-4e0b20ad35f1";
 /// How long after a gift the window for it is closed rather than given from again (one artefact a time: the story
@@ -460,15 +473,17 @@ const HUNGER: [&str; 3] = ["ORI_GALE_BOMB1", "ORI_GALE_BOMB2", "ORI_GALE_BOMB3"]
 /// What is said to a hungry Gale: the answer that brings up the gift, and the gift itself.
 const FEEDING: &[&str] = &["magical artefact you'll be interested in", "give gale a magic artefact"];
 /// What is said to a Gale nothing can be given: he waits in camp, and the camp is asked for another to walk in his place.
-const BENCHING: &[&str] = &["remain in the camp"];
+/// (And what he is told when he asks whether that is meant: "never mind" kept him, and he was asked again and again, 2026-12-17.)
+const BENCHING: &[&str] = &["remain in the camp", "travel together again"];
 /// How often Gale is looked at for his hunger.
 const HUNGER_LOOK: Duration = Duration::from_secs(40);
 /// How many talks in a row are asked of him for it before he is let be for a while (nothing came of them).
 const HUNGER_TALKS: u32 = 3;
 /// How long he is let be then.
 const HUNGER_REST: Duration = Duration::from_secs(30 * 60);
-/// The stage of his hunger from which, with nothing to give him, he is left in camp (the first costs him little).
-const BENCH_FROM: usize = 2;
+/// The stage of his hunger from which, with nothing to give him, he is left in camp, and another asked along in his place (the user's
+/// wish, 2026-12-17: he walked hungry for an hour, his saves rolled twice for the worse, with nothing to give him).
+const BENCH_FROM: usize = 1;
 /// How far from him the host may ask him to talk where no walk leads nearer, in metres.
 const HUNGER_REACH: f64 = 4.5;
 
@@ -492,11 +507,13 @@ fn hunger_stage(active: [bool; 3]) -> Option<usize> {
 
 /// Sees to Gale's hunger without waiting for him to ask: while one of its statuses is on him, the host walks up to him and
 /// speaks to him, and gives him a spare artefact through the talk's window for the gift ([`feed`]); with nothing spare to
-/// give and the hunger grown past its first stage, he is told to wait in camp, where the party asks another along. (He
+/// give ([`BENCH_FROM`]), he is told to wait in camp, where the party asks another along. (He
 /// asks by himself only now and then, and walked about hungry for hours with artefacts to spare in the host's pack.) The
 /// step, or None when there is nothing to do about it now.
 pub fn feed_the_hungry(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
-    if player.state.in_combat() || player.state.in_dialog() || player.story.hunger.looked.is_some_and(|t| t.elapsed() < HUNGER_LOOK) {
+    // (Nor in the middle of what is lost once the party leaves: a burning inn.)
+    let stays = player.story.current().is_some_and(|o| o.stays);
+    if stays || player.state.in_combat() || player.state.in_dialog() || player.story.hunger.looked.is_some_and(|t| t.elapsed() < HUNGER_LOOK) {
         return Ok(None);
     }
     player.story.hunger.looked = Some(Instant::now());

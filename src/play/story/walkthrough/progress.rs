@@ -153,7 +153,11 @@ fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bo
         Done::AllNear(obj, r) => {
             let mut all = true;
             for member in std::iter::once(host.to_string()).chain(player.story.companions()) {
-                if (crate::bridge::osi::same(&member, host) || player.bridge.in_party(&member)?) && !player.bridge.distance(&member, obj)?.is_some_and(|d| d <= r) {
+                // (One down goes nowhere: the others are not kept waiting on it, outside the brain's mind while its clock runs.)
+                if (crate::bridge::osi::same(&member, host) || player.bridge.in_party(&member)?)
+                    && player.bridge.hitpoints(&member)? != Some(0)
+                    && !player.bridge.distance(&member, obj)?.is_some_and(|d| d <= r)
+                {
                     all = false;
                     break;
                 }
@@ -325,6 +329,35 @@ fn given_up_beyond(player: &Player, level: &str, i: usize) -> bool {
     MAIN_LINE.iter().skip(i + 1).any(|o| o.level == level && player.story.given_up.contains_key(o.name))
 }
 
+/// How long an objective before the one pursued, done when that one was taken up, must be found not done before the party turns
+/// back to it.
+const REOPEN_HOLDS: Duration = Duration::from_secs(5);
+
+/// The objective pursued, kept on where `o`, at `i` of the line and before it, was done when it was taken up and is found not done
+/// only a moment: what tells it done may flicker. (In the Wyrmway the host's step onto the sanctum's teleporter read as being out of
+/// the Wyrmway for a moment: back to its torches the party went, and through the teleporter again, and so on until it was given
+/// up, Ansur with it, 2026-12-17.)
+fn held_back(player: &mut Player, host: &str, level: &str, i: usize, o: &'static Objective) -> Result<Option<&'static Objective>, BridgeError> {
+    let cur = player.story.current().filter(|cur| cur.name != o.name && cur.level == level && !player.story.given_up.contains_key(cur.name));
+    let Some(cur) = cur.filter(|cur| MAIN_LINE.iter().position(|m| m.name == cur.name).is_some_and(|j| j > i)) else {
+        player.story.reopened = None;
+        return Ok(None);
+    };
+    let since = match player.story.reopened {
+        Some((name, since)) if name == o.name => since,
+        _ => {
+            player.story.reopened = Some((o.name, Instant::now()));
+            Instant::now()
+        }
+    };
+    if since.elapsed() >= REOPEN_HOLDS || done(player, host, level, cur)? {
+        player.story.reopened = None;
+        return Ok(None);
+    }
+    log_debug!(LOG, "{}: found not done again a moment ago: {} goes on meanwhile", o.name, cur.name);
+    Ok(Some(cur))
+}
+
 /// The first objective of the current level not done (nor given up); when every one is done or given up, the one
 /// given up longest ago, taken up again.
 pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>, BridgeError> {
@@ -355,6 +388,9 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
         // it went on, and straight back in.)
         let past = o.passage && !o.hurried && (player.story.furthest.get(o.level).is_some_and(|&reached| reached > i) || given_up_beyond(player, o.level, i));
         if !past && !player.story.given_up.contains_key(o.name) && !done(player, &host, &level, o)? {
+            if let Some(cur) = held_back(player, &host, &level, i, o)? {
+                return Ok(Some((cur, host)));
+            }
             // (A side matter whose place lies in an area above the party's level waits: none is entered below its level. So does
             // one that only leads there, done by standing near something of that area: the stairs down to Moonrise's prison
             // were taken at level 7 for a prison of level 8 whose own step waited, the party sent on to the Gauntlet at once,

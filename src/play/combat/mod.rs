@@ -268,6 +268,10 @@ pub struct Combat {
     called_in: BTreeMap<String, Instant>,
     /// party members sent to join the fight, and when
     pub joining: BTreeMap<String, Instant>,
+    /// where each member sent to join the fight stood when last sent
+    joined_from: BTreeMap<String, [f64; 3]>,
+    /// members who heed no walk to the fight (a guest the story leads itself), left be till it ends
+    heedless: BTreeSet<String>,
     /// the count of fight events last seen, and since when it has not changed
     quiet: Option<(i64, Instant)>,
     /// how often the quiet fight was looked into since a turn last started or ended
@@ -364,6 +368,8 @@ impl Combat {
         self.around = None;
         self.raisers.clear();
         self.disablers.clear();
+        self.joined_from.clear();
+        self.heedless.clear();
         self.gathered = None;
         self.to_draw = None;
         self.fuses = arts::Fuses::default();
@@ -687,12 +693,14 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
             return Ok(None);
         }
     }
-    if t.blows == 0 && arts::over(player, who, t, &foes, focus, movement)? {
+    // (Not where the story's objective is pursued in this fight: the Emperor, eleven metres from the crown, went over a gap after the
+    // fight instead of casting at it, 2026-12-17.)
+    let free = t.blows == 0 && !objective.is_some_and(|o| under_fire(o, &foes, player.state.round));
+    if free && arts::over(player, who, t, &foes, focus, movement)? {
         return Ok(Some(Step::Acted("went over to an enemy no walk gets to".into())));
     }
-    // (Cut off from the fight, no enemy within reach and a gap between: over it first, before the bonus action the jump takes is
-    // spent on anything else.)
-    if t.blows == 0 && !t.no_leap && !foes.iter().any(|e| e.seen && e.distance <= reach) && closing::rejoin(player, who, t, &foes, movement)? {
+    // (Cut off from the fight, no enemy within reach and a gap between: over it first, before the bonus action the jump takes is spent.)
+    if free && !t.no_leap && !foes.iter().any(|e| e.seen && e.distance <= reach) && closing::rejoin(player, who, t, &foes, movement)? {
         return Ok(Some(Step::Acted("made for the fight over a gap".into())));
     }
     if !t.surge_seen {
@@ -768,7 +776,7 @@ fn join_fight(player: &mut Player) -> Result<bool, BridgeError> {
     let Some(ally) = fighting else { return Ok(false) };
     let mut sent = false;
     for m in idle {
-        if player.combat.called_in.get(&m).is_some_and(|t| t.elapsed() < STRIKE_IN) || player.bridge.hitpoints(&m)? == Some(0) {
+        if player.combat.called_in.get(&m).is_some_and(|t| t.elapsed() < STRIKE_IN) || player.bridge.hitpoints(&m)? == Some(0) || player.combat.heedless.contains(&m) {
             continue;
         }
         // (Told of now and then, led on at every look: a hop each ten seconds left the host to fight three rounds alone, the
@@ -790,12 +798,23 @@ fn join_fight(player: &mut Player) -> Result<bool, BridgeError> {
                 continue;
             }
         }
-        // (One stranded a land away walks to no fight: camp brings them back after it. One a hatch or a door away goes through it:
-        // the host stood in the Elfsong's kitchen while the other three fought in the cellar under it.)
+        // (A land away, no: camp brings them back; 250 m off, yes (two set 130 m off by a door stood as the host fought on, 2026-12-17). A hatch
+        // or a door away goes through it: the host stood in the Elfsong's kitchen while the other three fought in the cellar under it.)
         let (stands, fights) = (player.bridge.position(&m)?, player.bridge.position(&ally)?);
         let next_door = stands.zip(fights).is_some_and(|(stands, fights)| story::chart::through_a_passage(player, stands, fights));
-        if player.bridge.distance(&m, &ally)?.is_some_and(|d| d > 6.0 && (d < 100.0 || next_door)) {
+        if player.bridge.distance(&m, &ally)?.is_some_and(|d| d > 6.0 && (d < 250.0 || next_door)) {
             if !told {
+                // (One who stands where it stood when sent ten seconds before heeds no walk: Mizora, of the party at the last battle,
+                // was sent every ten seconds for minutes and never took a step, 2026-12-17.)
+                let unmoved = stands.zip(player.combat.joined_from.get(&m).copied()).is_some_and(|(now, then)| crate::bridge::osi::flat_distance(now, then) < 0.5);
+                if unmoved {
+                    log_info!(LOG, "{m} heeds no walk to the fight: let be till it ends");
+                    player.combat.heedless.insert(m.clone());
+                    continue;
+                }
+                if let Some(stands) = stands {
+                    player.combat.joined_from.insert(m.clone(), stands);
+                }
                 log_info!(LOG, "{m} joins the fight by {ally}");
             }
             story::travel::join(player, &m, &ally)?;

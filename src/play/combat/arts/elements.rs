@@ -34,7 +34,10 @@ const TOLD_BY: [(&str, Element); 13] = [
 ];
 
 /// Parts of the names of those proof against an element (bg3.wiki's pages of them).
-const PROOF: [(&str, &[Element]); 11] = [
+const PROOF: [(&str, &[Element]); 12] = [
+    // (The red dragon the brain holds atop it, its legs and head each a target of their own: fireballs, fire flasks and a flame
+    // strike were thrown at it, 2026-12-17.)
+    ("S_END_Dragon", &[Element::Fire]),
     ("FireMyrmidon", &[Element::Fire, Element::Poison]),
     ("WaterMyrmidon", &[Element::Poison]),
     ("EarthMyrmidon", &[Element::Poison]),

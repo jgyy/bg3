@@ -109,7 +109,10 @@ pub(in crate::play::combat) fn idle(player: &mut Player, who: &str, t: &Turn, fo
         let states = tactics::healths(player, who, &names)?;
         let mut near: Vec<(f64, &String)> =
             members.iter().zip(states).filter_map(|(m, s)| s.filter(|(share, d, _)| *share > 0.0 && (*d <= REACH || same(m, who))).map(|(share, ..)| (share, m))).collect();
-        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // (Whom the fight is fought for first, then the worst hurt: the Emperor's shield went on Shadowheart while he made for the crown
+        // alone, 2026-12-17.)
+        let kept = player.story.current().map_or(&[][..], |o| o.guard);
+        near.sort_by(|a, b| kept.iter().any(|k| same(k, b.1)).cmp(&kept.iter().any(|k| same(k, a.1))).then(a.0.total_cmp(&b.0)));
         for (_, ally) in near {
             if !player.bridge.has_status(ally, STATUS.1)? {
                 return Ok(Some((SHIELD, ally.clone(), cost)));

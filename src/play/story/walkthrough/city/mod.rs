@@ -21,7 +21,6 @@ pub(crate) const QUESTS: &[Quest] = &[
         id: "ORI_COM_Wyll",
         title: "The Blade of Frontiers",
         before: THE_BOAT,
-        won: &["RavengardWyllFrontiers", "RavengardWyllAvernus", "RavengardWyllGrandDuke", "WyllFrontiers", "WyllAvernus", "WyllGrandDuke"],
         by: &[
             "light the Wyrmway's torches",
             "go into the Wyrmway",
@@ -35,5 +34,5 @@ pub(crate) const QUESTS: &[Quest] = &[
             "hear what Wyll will be",
         ],
     },
-    Quest { id: "ORI_COM_Wyll_SUB_Wyrmway", title: "Wyrmway", before: THE_BOAT, won: &["DragonKilled"], by: &["light the Wyrmway's torches", "go into the Wyrmway", "wake and beat Ansur"] },
+    Quest { id: "ORI_COM_Wyll_SUB_Wyrmway", title: "Wyrmway", before: THE_BOAT, by: &["light the Wyrmway's torches", "go into the Wyrmway", "wake and beat Ansur"] },
 ];

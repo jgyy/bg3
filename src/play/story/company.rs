@@ -136,6 +136,11 @@ const TAKEN: [(&str, &str); 4] = [
 /// get up again, 2026-12-16.)
 const RISES: [&str; 1] = ["the Nightsong"];
 
+/// Whether `who` (by GUID) is one who rises again of their own when struck dead (see [`RISES`]).
+pub(crate) fn rises_again(who: &str) -> bool {
+    RISES.iter().filter_map(|name| id_of(name)).any(|id| crate::bridge::osi::same(id, who))
+}
+
 /// Ends of one of the company that their being dead does not tell of, or tells too late: who, and the flag of it. (Karlach's engine burns
 /// out on the docks, Gale lets the orb go off, Boo is struck down.)
 const FATES: [(&str, &str); 5] = [
@@ -208,12 +213,8 @@ pub(crate) fn look(player: &Player, host: &str) -> Result<Option<Look>, BridgeEr
     asks.extend(everybody().flat_map(|(_, who)| [serde_json::json!({ "query": "IsDead", "args": [who, null] }), serde_json::json!({ "query": "IsPartyMember", "args": [who, 0, null] })]));
     asks.extend(TEAM.iter().filter_map(|(name, _)| id_of(name)).map(|who| serde_json::json!({ "query": "GetApprovalRating", "args": [who, host, null] })));
     let mut look = read(&player.bridge.batch(&asks)?);
-    // (In the last battle those called to it fight and may fall: that is what they came for.)
-    if player.state.level.as_deref().is_some_and(|level| level.starts_with("END")) {
-        if let Some(look) = &mut look {
-            look.dead.retain(|name| !ALLIES.iter().any(|(ally, _)| ally == name));
-        }
-    }
+    // (Those called to the last battle live through it as well: the user's wish, 2026-12-17, that every ally survives to the end. They
+    // had been let fall there, as what they came for.)
     if let Some(look) = &mut look {
         look.dead.retain(|name| !RISES.contains(name));
     }

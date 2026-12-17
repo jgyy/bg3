@@ -47,6 +47,38 @@ const BREAKER_SHORT: f64 = 4.5;
 /// How long a spell cast at rubble is given to fly and land before the next is cast.
 const BREACH_EVERY: Duration = Duration::from_secs(6);
 
+/// How long a spell cast from afar at a thing is given to fly and land once the game tells it cast, and how long at most before the next is
+/// cast (one ordered sooner calls the one under way off: six fire bolts were ordered at the painting of Justice in half a second, and eight
+/// at the barrel before the burning inn's counsellor in fifteen seconds left it standing, 2026-12-17).
+const SHOT_EVERY: (Duration, Duration) = (Duration::from_millis(1200), Duration::from_secs(6));
+/// How many casts of one spell in a row that leave a thing as it was it is given before that spell is cast at it no more.
+const IN_VAIN: u32 = 2;
+/// How long a blow at a thing is given to land before the next is ordered (one ordered sooner, or a walk, calls it off: the rubble before
+/// the burning inn's door was struck at and walked up to by turns for half a minute, 2026-12-17).
+pub(super) const BLOW_EVERY: Duration = Duration::from_millis(2500);
+
+/// The casts from afar and blows at things for an objective: the cast under way, the spells that did nothing to what they were cast at,
+/// and when the last blow was ordered.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Shot {
+    /// the cast under way: who cast what at what, the thing's hit points then, and the events' cursor when it was ordered
+    flying: Option<(String, String, String, Option<i64>, i64)>,
+    /// each spell and thing it was cast at, with how many of its casts in a row left the thing as it was
+    idle: Vec<(String, String, u32)>,
+    /// when the last blow at a thing was ordered
+    pub(super) blow: Option<Instant>,
+}
+
+impl Shot {
+    /// Whether `spell` did nothing to `obj` cast after cast, and is not cast at it again.
+    pub(super) fn useless(&self, spell: &str, obj: &str) -> bool {
+        self.idle.iter().any(|(s, o, times)| s == spell && o == obj && *times >= IN_VAIN)
+    }
+}
+/// How many casts from afar a thing is given that leave it whole before they are left off, and how many it is given at most (fifteen
+/// fire bolts at the painting of Justice did nothing, 2026-12-17: the trial is won by hanging the painting, bg3.wiki, The Wyrmway).
+const SHOTS: (u32, u32) = (3, 8);
+
 /// Up to which threshold rubble is struck with the weapons in hand, where nobody knows the spell.
 const BLOW: f64 = 10.0;
 /// How many such blows are struck in all.
@@ -97,7 +129,7 @@ pub(super) fn breach(player: &mut Player, o: &Objective, obj: &str, least: f64) 
     }
     if known {
         // (The slots that break through are spent: a night's rest brings them back, and the rubble is no better for it.)
-        if player.story.upkeep.rest_again(o.name) {
+        if player.story.upkeep.rest_for(o.name) {
             log_info!(LOG, "{}: no slot left that breaks through {obj}: a long rest, then on with it", o.name);
         }
         return Ok(Step::Waited(format!("{}: no slot left for it", o.name)));
@@ -197,7 +229,7 @@ pub(super) fn shock(player: &mut Player, who: &str, o: &Objective, struck: &Stru
         }
     }
     if casts.is_empty() {
-        if player.story.upkeep.rest_again(o.name) {
+        if player.story.upkeep.rest_for(o.name) {
             log_info!(LOG, "{}: nobody has lightning left to cast: a long rest, then on with it", o.name);
         } else {
             log_info!(LOG, "{}: nobody in the party casts lightning: given up", o.name);
@@ -213,4 +245,119 @@ pub(super) fn shock(player: &mut Player, who: &str, o: &Objective, struck: &Stru
     player.story.uses = (o.name, times + 1);
     player.story.used_at = Some(Instant::now());
     Ok(Step::Acted(format!("{}: cast {order}", o.name)))
+}
+
+/// Has `caster` cast `spell` from afar at `obj` for the objective, one cast at a time: the step, or None where the casts are to be left
+/// off, so many cast and the thing whole still (or as many as are ever cast at one thing).
+pub(super) fn shoot(player: &mut Player, o: &Objective, caster: &str, spell: &str, obj: &str) -> Result<Option<Step>, BridgeError> {
+    let times = if player.story.uses.0 == o.name { player.story.uses.1 } else { 0 };
+    // (The cast under way is waited out, until the game tells it cast and it has landed, and what it did is seen to.)
+    if let Some((by, cast, at, life, seq)) = player.story.shot.flying.clone() {
+        let speed = player.speed.max(1.0);
+        let told = player.state.casts.get(crate::bridge::osi::guid(&by)).is_some_and(|casts| casts.iter().any(|c| c.seq > seq && c.spell == cast));
+        let waited = player.story.used_at.map_or(Duration::MAX, |t| t.elapsed());
+        if waited < SHOT_EVERY.1.div_f64(speed) && !(told && waited >= SHOT_EVERY.0.div_f64(speed)) {
+            return Ok(Some(Step::Waited(format!("{}: a spell is on its way", o.name))));
+        }
+        player.story.shot.flying = None;
+        let now = player.bridge.hitpoints(&at)?;
+        let hurt = now.is_none() || matches!((life, now), (Some(was), Some(now)) if now < was);
+        let idle = &mut player.story.shot.idle;
+        let i = idle.iter().position(|(s, o, _)| *s == cast && *o == at).unwrap_or_else(|| {
+            idle.push((cast.clone(), at.clone(), 0));
+            idle.len() - 1
+        });
+        idle[i].2 = if hurt { 0 } else { idle[i].2 + 1 };
+        if !hurt {
+            log_info!(LOG, "{}: {cast} at {at} left it as it was ({now:?} hit points; {} such casts in a row)", o.name, idle[i].2);
+        }
+    }
+    if player.story.shot.useless(spell, obj) {
+        log_info!(LOG, "{}: {spell} does nothing to {obj}: it is cast at it no more", o.name);
+        return Ok(None);
+    }
+    if times >= SHOTS.0 {
+        let (life, whole) = (player.bridge.hitpoints(obj)?, player.bridge.max_hitpoints(obj)?);
+        if times >= SHOTS.1 || life.is_none() || life == whole {
+            log_info!(LOG, "{}: {times} casts at {obj} and it is whole still ({life:?} of {whole:?}): no more are cast", o.name);
+            return Ok(None);
+        }
+    }
+    log_info!(LOG, "{}: {caster} casts {spell} at {obj} (cast {})", o.name, times + 1);
+    // (From where the caster stands: with a walk up allowed the engine plans one to what no walk leads to, a stone nine metres overhead,
+    // and casts nothing. The walk up only where the cast from here is not taken.)
+    let life = player.bridge.hitpoints(obj)?;
+    if !player.bridge.use_spell_here(caster, spell, obj)? {
+        player.bridge.use_spell(caster, spell, obj)?;
+    }
+    player.story.shot.flying = Some((caster.to_string(), spell.to_string(), obj.to_string(), life, player.state.cursor));
+    player.story.uses = (o.name, times + 1);
+    player.story.used_at = Some(Instant::now());
+    Ok(Some(Step::Acted(format!("{}: cast {spell}", o.name))))
+}
+
+/// How near the thing a spell is cast at the host walks before it is cast, in metres (the caster's own steps the engine takes).
+pub(super) const CAST_FROM: f64 = 4.0;
+/// How near that thing a party member stands to be the one who casts it, in metres.
+const CAST_REACH: f64 = 15.0;
+/// How long a spell cast at a thing for an objective is given to take hold before it is cast again.
+const CAST_EVERY: Duration = Duration::from_secs(6);
+/// How many times it is cast before the objective is given up.
+const CASTS: u32 = 3;
+
+/// Has a party member by `obj` who knows `spell` and can pay for it cast it at `obj` for the objective (the host first), one cast at a
+/// time and [`CASTS`] at most; where nobody has a slot left for it the party rests, and where nobody knows it the objective is given up.
+pub(super) fn cast_on(player: &mut Player, o: &Objective, spell: &str, obj: &str) -> Result<Step, BridgeError> {
+    let times = if player.story.uses.0 == o.name { player.story.uses.1 } else { 0 };
+    if times > 0 && player.story.used_at.is_some_and(|t| t.elapsed() < CAST_EVERY.div_f64(player.speed.max(1.0))) {
+        return Ok(Step::Waited(format!("{}: {spell} is cast", o.name)));
+    }
+    if times >= CASTS {
+        log_info!(LOG, "{}: {spell} was cast at {obj} {times} times and nothing came of it: given up", o.name);
+        player.story.give_up(o.name);
+        return Ok(Step::Acted(format!("gave up on {}", o.name)));
+    }
+    player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
+    let cost = player.combat.costs.of(spell);
+    let mut known = false;
+    for member in party(player)? {
+        let near = player.bridge.distance(&member, obj)?.is_some_and(|d| d <= CAST_REACH);
+        if !near || !player.bridge.has_spell(&member, spell)? || player.bridge.hitpoints(&member)? == Some(0) {
+            continue;
+        }
+        known = true;
+        let Some(paid) = budget::payable(player, &member, spell, &cost, 0.0)? else { continue };
+        let order = player.combat.costs.ordered(spell, paid.slot);
+        log_info!(LOG, "{}: {member} casts {order} at {obj} (cast {})", o.name, times + 1);
+        player.combat.ledger.charge(&member, &paid, spell);
+        player.bridge.use_spell(&member, &order, obj)?;
+        player.story.uses = (o.name, times + 1);
+        player.story.used_at = Some(Instant::now());
+        return Ok(Step::Acted(format!("{}: cast {order}", o.name)));
+    }
+    if known {
+        if player.story.upkeep.rest_for(o.name) {
+            log_info!(LOG, "{}: nobody by {obj} has a slot left for {spell}: a long rest, then on with it", o.name);
+        }
+        return Ok(Step::Waited(format!("{}: no slot left for {spell}", o.name)));
+    }
+    log_info!(LOG, "{}: nobody of the party by {obj} knows {spell}: given up", o.name);
+    player.story.give_up(o.name);
+    Ok(Step::Acted(format!("gave up on {}", o.name)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_spell_that_leaves_a_thing_whole_twice_is_left_off_for_it_alone() {
+        let mut shot = Shot::default();
+        shot.idle.push(("Projectile_FireBolt".to_string(), "S_Barrel".to_string(), 1));
+        assert!(!shot.useless("Projectile_FireBolt", "S_Barrel"), "once is not enough");
+        shot.idle[0].2 = IN_VAIN;
+        assert!(shot.useless("Projectile_FireBolt", "S_Barrel"));
+        assert!(!shot.useless("Projectile_EldritchBlast", "S_Barrel"), "another spell is tried");
+        assert!(!shot.useless("Projectile_FireBolt", "S_Door"), "and the same spell at another thing");
+    }
 }

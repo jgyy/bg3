@@ -15,8 +15,6 @@ use crate::play::{story, Player};
 
 /// The tadpole's power of flight.
 pub(super) const FLIGHT: &str = "Projectile_TAD_Levitate";
-/// The action that gives the turn's metres once more.
-const DASH: &str = "Shout_Dash";
 
 /// A way over: the spell, how far it goes, and how many of the turn's metres each metre of it takes.
 struct Way {
@@ -101,11 +99,11 @@ pub(in crate::play::combat) fn over(player: &mut Player, who: &str, t: &mut Turn
         if leader.is_some() && way.takes > 0.0 && !t.dashed && t.actions > 0 && d > NEXT_WALK {
             let wants = whole_way(player, from, target.at, way.range).map(|metres| metres * way.takes);
             if wants.is_some_and(|wants| wants > movement && wants <= 2.0 * movement) {
-                if let Some(dash) = can_cast(player, who, t, DASH, 0.0)? {
+                if let Some((dash, cost)) = super::dash(player, who, t)? {
                     // (Where the metres it buys make the way one to walk, they are walked: `play` runs on with them.)
                     t.dashed = true;
                     log_info!(LOG, "{who} dashes, to fly over to {} ({d:.0} m away)", target.name);
-                    cast(player, who, t, DASH, &dash, who)?;
+                    cast(player, who, t, dash, &cost, who)?;
                     return Ok(true);
                 }
             }

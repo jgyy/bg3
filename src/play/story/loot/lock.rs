@@ -248,6 +248,27 @@ pub(crate) fn equipped(player: &Player, who: &str) -> Result<bool, BridgeError> 
     Ok(player.bridge.query("GetItemByTemplateInInventory", &[json!(KIT), json!(who), Value::Null])?.is_some())
 }
 
+/// Whether `to` holds a thing made from `template` (a set of thieves' tools, a trap kit), handed one by whoever of the party carries
+/// it where it holds none, as a player drags it from one pack to another. (The set bought by the host went to the surest hand at the
+/// first lock, and the host, at the next one alone, had none.)
+pub(crate) fn fetch(player: &mut Player, template: &str, to: &str) -> Result<bool, BridgeError> {
+    if player.bridge.query("GetItemByTemplateInInventory", &[json!(template), json!(to), Value::Null])?.is_some() {
+        return Ok(true);
+    }
+    for member in story::party(player)? {
+        if same(&member, to) {
+            continue;
+        }
+        let found = player.bridge.query("GetItemByTemplateInInventory", &[json!(template), json!(member), Value::Null])?;
+        let Some(item) = found.and_then(|a| a.get(2).and_then(Value::as_str).map(str::to_string)) else { continue };
+        if player.bridge.call("ToInventory", &[json!(item), json!(to), json!(1), json!(0), json!(0)])? {
+            log_info!(LOG, "{member} hands {item} to {to}");
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Whether `what` belongs to somebody. The lock of what belongs to nobody is picked before anybody's eyes: the game makes a
 /// crime only of what is done to another's (the catacombs' doors and the hatch of Crimson Draughts are nobody's, and were gone
 /// round for hours for the people in the street, 2026-12-15).
@@ -600,16 +621,8 @@ fn hand(player: &mut Player, who: &str, what: &str) -> Result<String, BridgeErro
         }
     }
     let mut by = surest(&hands, who);
-    if !same(&by, who) && !equipped(player, &by)? {
-        let tools = player.bridge.query("GetItemByTemplateInInventory", &[json!(KIT), json!(who), Value::Null])?;
-        let tools = tools.and_then(|a| a.get(2).and_then(Value::as_str).map(str::to_string));
-        let handed = match tools {
-            Some(tools) => player.bridge.call("ToInventory", &[json!(tools), json!(by), json!(1), json!(0), json!(0)])?,
-            None => false,
-        };
-        if !handed {
-            by = who.to_string();
-        }
+    if !fetch(player, KIT, &by)? {
+        by = who.to_string();
     }
     if !same(&by, who) {
         log_info!(LOG, "{by} has the surest hand of the party: called to the lock of {what}");

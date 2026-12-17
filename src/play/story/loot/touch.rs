@@ -9,7 +9,10 @@ const SHIP: &str = "TUT_Avernus_C";
 /// What the names of its things that are used begin with (or hold).
 const TOUCHED: [&str; 7] = ["s_tut_", "loot_", "s_chest", "s_backpack", "s_low_mindflayerchest", "puz_mf_nautiloid_mind_draining", "wpn_"];
 /// What is left alone whatever it begins with.
-const NOT_TOUCHED: [&str; 21] = [
+const NOT_TOUCHED: [&str; 22] = [
+    // (A door is opened by the walks that need it: "used" when it stood open, it shut, and the walk beyond it was refused and every
+    // room past it left unseen, 2026-12-17.)
+    "door",
     "helm",
     "brinepool",
     "explosive",
@@ -66,6 +69,7 @@ mod tests {
         for no in [
             "S_TUT_Helm_ControlPanel",
             "S_TUT_Helm_Door_001",
+            "S_TUT_Start_Door_004",
             "S_TUT_Start_Brinepool",
             "PUZ_MF_Explosive_Contraption_A",
             "S_TUT_Lab_AcidMaw",

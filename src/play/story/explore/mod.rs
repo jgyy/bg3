@@ -73,6 +73,12 @@ const LEAST_GAIN: usize = 20;
 /// How many walks in a row may bring no new ground before the pass is over: what is left then is behind doors that stay
 /// shut and walls, and each further try is a walk to one of them and back (twenty minutes of it brought not one tile).
 const FRUITLESS: u32 = 4;
+/// The same on the prologue's ship, which nothing leads back to: its doors open as the story goes on, and it is small.
+const SHIP_FRUITLESS: u32 = 12;
+/// How near its ground the party is to have seen it on the ship, and how far apart in height (its rooms are small and walled:
+/// at the land's reach a room was seen from the corridor beside it, and its things left untouched; the user's wish of
+/// 2026-12-17, the prologue explored in full).
+const SHIP_SEEN: (f64, f64) = (8.0, 3.0);
 /// How near a tile that no walk got to the tiles are that are left with it for the pass, in metres, and how far apart in
 /// height they may stand.
 const NEIGHBOURS: f64 = 50.0;
@@ -270,14 +276,33 @@ impl Explorer {
     /// Notes a walk of the pass `name` given up with `seen` tiles seen.
     fn in_vain(&mut self, name: &str, seen: usize) {
         self.fruitless = if seen <= self.fruitless.1 { (self.fruitless.0 + 1, seen) } else { (1, seen) };
-        if self.fruitless.0 == FRUITLESS {
-            log_info!(LOG, "{name}: {FRUITLESS} walks in a row brought no new ground: the rest of it is left until more is opened");
+        let most = self.fruitless_most();
+        if self.fruitless.0 == most {
+            log_info!(LOG, "{name}: {most} walks in a row brought no new ground: the rest of it is left until more is opened");
         }
+    }
+
+    /// How many walks in a row may bring nothing new on the level being explored.
+    fn fruitless_most(&self) -> u32 {
+        if self.tiles.as_ref().is_some_and(|(level, _)| super::loot::touch::everything_on(level)) {
+            SHIP_FRUITLESS
+        } else {
+            FRUITLESS
+        }
+    }
+
+    /// How many of the spots of `level` were seen, of how many, and how many no walk got to: where it was taken up.
+    pub(crate) fn coverage(&self, level: &str) -> Option<(usize, usize, usize)> {
+        let (_, all) = self.tiles.as_ref().filter(|(of, _)| of == level)?;
+        let seen = self.seen.get(level);
+        let seen_n = all.iter().filter(|t| seen.is_some_and(|s| s.contains(&t.key))).count();
+        let unreached = all.iter().filter(|t| self.unreached.1.contains(&t.key) && !seen.is_some_and(|s| s.contains(&t.key))).count();
+        Some((seen_n, all.len(), unreached))
     }
 
     /// Whether the walks to the ground of this pass are over: they bring nothing new any more.
     fn spent_out(&self) -> bool {
-        self.fruitless.0 >= FRUITLESS
+        self.fruitless.0 >= self.fruitless_most()
     }
 
     /// Leaves the tile `key` of `level` and its neighbours for this pass, nothing held against them for another: what bars
@@ -420,8 +445,15 @@ impl Explorer {
         if of != level {
             return;
         }
+        let ship = super::loot::touch::everything_on(level);
         let near = |t: &Tile| {
-            let (reach, height) = if guide::guided(t.key) { GUIDE_SEEN } else { (SEEN, SEEN_HEIGHT) };
+            let (reach, height) = if guide::guided(t.key) {
+                GUIDE_SEEN
+            } else if ship {
+                SHIP_SEEN
+            } else {
+                (SEEN, SEEN_HEIGHT)
+            };
             flat_distance(t.spot, from) <= reach && (t.spot[1] - from[1]).abs() <= height
         };
         let looked: Vec<&Tile> = all.iter().filter(|t| near(t)).collect();
@@ -590,8 +622,10 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         // (Only what is a short walk off is walked to: spot after spot at the other end of the land, each a long walk
         // or a journey for itself, was the roaming the player saw.)
         let mut whole = walks.clone();
+        // (On the ship, which nothing leads back to, however long its corridors wind.)
+        let ship = super::loot::touch::everything_on(&level);
         for walk in &mut walks {
-            *walk = walk.filter(|walk| *walk <= TRIP);
+            *walk = walk.filter(|walk| ship || *walk <= TRIP);
         }
         // (The nearest by the walk is asked of the map's way itself before it is walked to: a tile the costs reach and the
         // way does not, as it stands now, is left at once, not after a walk of minutes.)
@@ -660,7 +694,11 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             let (on_foot, mapped) = (walked.iter().flatten().count(), by_map.iter().flatten().count());
             log_info!(LOG, "{name}: of {} places left, {on_foot} have a walk from here and {mapped} one from a waypoint", spots.len());
             let worth = |now: f64, then: f64| super::waypoint::worth_it(player, now, then);
-            let Some((best, place)) = group(&spots, &places, &walked, &by_map, &worth) else {
+            // (On the ship the nearest of what is left is walked to, however it lies: eleven places of it with a walk to each were
+            // called scattered, and the ship left for good, 2026-12-17.)
+            let nearest = walked.iter().enumerate().filter_map(|(i, w)| w.map(|w| (i, w))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| (i, None));
+            let chosen = if ship { nearest } else { group(&spots, &places, &walked, &by_map, &worth) };
+            let Some((best, place)) = chosen else {
                 if player.story.explore.reported.as_ref() != Some(&(level.clone(), open.len())) {
                     log_info!(LOG, "{name}: the {} places left are scattered or shut: left for later: {}", open.len(), clusters(&open));
                     player.story.explore.reported = Some((level.clone(), open.len()));

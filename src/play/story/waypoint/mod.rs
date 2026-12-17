@@ -398,7 +398,9 @@ fn begin(player: &mut Player, target: &str, most: usize) -> bool {
     if tour_over(player, target) || in_camp(player) {
         return false;
     }
-    if barred_here(player) {
+    // (Nor away from what is lost once the party leaves: fast travelled away from the burning inn's fire, the party let it burn down with
+    // the counsellor in it, 2026-12-17.)
+    if barred_here(player) || player.story.current().is_some_and(|o| o.stays) {
         return false;
     }
     let w = &mut player.story.waypoints;

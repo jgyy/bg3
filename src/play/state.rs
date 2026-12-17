@@ -186,7 +186,11 @@ impl GameState {
                 let credits = self.credits;
                 *self = GameState { cursor: self.cursor, stories, credits, ..GameState::default() };
             }
-            "LevelGameplayStarted" => self.level = Some(e.s(0).to_string()),
+            "LevelGameplayStarted" => {
+                self.level = Some(e.s(0).to_string());
+                // (A level of another playthrough: the credits rolled for the one before.)
+                self.credits = self.credits && e.s(0).starts_with("EPI");
+            }
             "LevelUnloading" => {
                 if self.level.as_deref() == Some(e.s(0)) {
                     self.level = None;
@@ -610,8 +614,10 @@ mod tests {
     #[test]
     fn a_new_story_forgets_the_old_one_but_not_the_credits() {
         let mut s = GameState { credits: true, ..Default::default() };
-        s.apply(&ev(1, "LevelGameplayStarted", &[json!("WLD_Main_A")]));
+        s.apply(&ev(1, "LevelGameplayStarted", &[json!("EPI_Main_A")]));
         s.apply(&ev(2, "bg3bot:StoryLoaded", &[json!("load"), json!(true)]));
         assert_eq!((s.level.clone(), s.stories, s.credits), (None, 1, true));
+        s.apply(&ev(3, "LevelGameplayStarted", &[json!("TUT_Avernus_C")]));
+        assert!(!s.credits, "a level of the next playthrough: the credits were the last one's");
     }
 }

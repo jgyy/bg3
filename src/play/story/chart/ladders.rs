@@ -66,11 +66,14 @@ pub(super) fn other_end(grid: &Grid, at: Pos, name: &str) -> Option<Pos> {
 /// The climbs no file of the game lists among a level's objects (a rock face, the rubble of a fallen floor: scenery
 /// a character climbs as the game's own path-finding takes it): the level, the foot and the head of each, both
 /// places the game was seen to walk a character between.
-pub(super) const CLIMBS: [(&str, Pos, Pos); 2] = [
+pub(super) const CLIMBS: [(&str, Pos, Pos); 3] = [
     // (The Gauntlet of Shar: from the hall of the trials down the broken floor to a ledge, and from that ledge
     // down into the chamber of the rats under it.)
     ("SCL_Main_A", [-721.2, -38.3, -749.1], [-732.8, -20.7, -752.3]),
     ("SCL_Main_A", [-716.5, -48.1, -731.5], [-714.1, -38.3, -741.9]),
+    // (The Morphic Pool: the steep steps up from the boat's landing, five metres, which the map lacks: the engine walked the host up them
+    // from [-888.5, -22, 3714.6] to [-889.9, -17.1, 3712.8], 2026-12-17.)
+    ("END_Main", [-888.5, -22.4, 3715.5], [-890.5, -17.2, 3712.0]),
 ];
 
 /// How near an end of a rock-face climb a climber must stand to be on it (the climbs are about 12 m across).
@@ -114,7 +117,11 @@ pub(super) const CROSSINGS: [(&str, Pos, Pos); 1] = [
 
 /// The gates and doors whose ground the level's grid leaves out (they stand on it, shut, in the game's files): the
 /// level, the gate, and the two spots either side of it between which a character walks while it stands open.
-pub(super) const GATES: [(&str, &str, Pos, Pos); 5] = [
+pub(super) const GATES: [(&str, &str, Pos, Pos); 6] = [
+    // (The crumbling statue on the High Hall's south stair: once it is destroyed (shoved over, a Strength check, when used) it lies
+    // as a way up the wall beside it, seven metres, which neither grid of the hall has; its foot and the stair above it as the map
+    // has them (each the end of the map's way from below and from above), 2026-12-17.)
+    ("END_Main", "S_END_FallingStatue_4306e75f-1bf9-4bb7-860d-18dcd3626241", [387.75, 24.4, 55.25], [389.75, 31.8, 56.25]),
     // (The Emerald Grove's, opened by its keepers once the goblin raid is driven off.)
     ("WLD_Main_A", "S_DEN_Gate_567055bf-ffeb-4236-8a61-e53877397fde", [208.75, 24.6, 435.75], [208.25, 24.7, 439.25]),
     // (The jammed door upstairs in the burning inn at Waukeen's Rest, on the way to the counsellor.)

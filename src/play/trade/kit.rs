@@ -11,6 +11,7 @@ use crate::bridge::osi::guid;
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::combat::kit::shopping;
+use crate::play::story::loot::{lock, traps};
 use crate::play::{Player, Step};
 
 /// How many healing potions the party keeps for each of its members (a barbarian at death's door, its last potion drunk,
@@ -33,6 +34,13 @@ const KIT_DEAREST: i64 = 900;
 const HELD_AGE: Duration = Duration::from_secs(120);
 /// How long after one journey for a fight's needs the party makes another (a trader passed by is bought from at any time).
 const TRIP_EVERY: Duration = Duration::from_secs(40 * 60);
+/// The tools that open what is locked and make safe what is trapped, and how many of each the party keeps: without them every lock on
+/// the way is gone round and every trap walked past armed (the lock goes to the surest hand of the party, the set with it).
+const TOOLS: [(&str, i64); 2] = [(lock::KIT, 2), (traps::KIT, 2)];
+/// The least gold the party goes for them with (a set is worth a few gold: they are bought from the first trader that has them).
+const TOOL_PURSE: i64 = 40;
+/// The most one of them may be worth to be bought.
+const TOOL_DEAREST: i64 = 120;
 
 /// What the party holds of a fight's kit.
 #[derive(Debug, Clone, Default)]
@@ -43,6 +51,8 @@ pub(super) struct Held {
     at: Option<Instant>,
     /// when a journey for a fight's needs was last begun
     trip: Option<Instant>,
+    /// how many of each of the tools ([`TOOLS`]) the party holds, and when they were counted
+    tools: Option<(Instant, [i64; 2])>,
 }
 
 impl Held {
@@ -56,6 +66,64 @@ impl Held {
         let fit = wares.iter().enumerate().filter(|(_, w)| w.worth > 0 && w.worth <= KIT_DEAREST).filter_map(|(i, w)| w.kit.filter(|k| self.lacking(*k)).map(|k| (k, w.worth, i)));
         fit.min().map(|(_, worth, i)| (i, worth))
     }
+}
+
+/// The place of `template` among the tools ([`TOOLS`]).
+pub(super) fn tool(template: &str) -> Option<usize> {
+    TOOLS.iter().position(|(t, _)| template.ends_with(guid(t)))
+}
+
+/// How many of each of the tools the party holds, counted afresh when they were counted long ago (or where `anew`).
+fn tools_held(player: &mut Player, anew: bool) -> Result<[i64; 2], BridgeError> {
+    if let Some((at, each)) = player.trade.held.tools {
+        if !anew && at.elapsed() < HELD_AGE {
+            return Ok(each);
+        }
+    }
+    let members = story::party(player)?;
+    let asks: Vec<Value> = TOOLS.iter().flat_map(|(t, _)| members.iter().map(move |m| json!({ "query": "TemplateIsInInventory", "args": [t, m, null] }))).collect();
+    let answers = player.bridge.batch(&asks)?;
+    let many: Vec<i64> = answers.iter().map(|a| a.pointer("/args/2").and_then(Value::as_i64).unwrap_or(0).max(0)).collect();
+    let mut each = [0; 2];
+    for (k, chunk) in many.chunks(members.len().max(1)).enumerate().take(2) {
+        each[k] = chunk.iter().sum();
+    }
+    player.trade.held.tools = Some((Instant::now(), each));
+    Ok(each)
+}
+
+/// How many of the tools the party holds in all, counted afresh.
+pub(super) fn tools_count(player: &mut Player) -> Result<i64, BridgeError> {
+    Ok(tools_held(player, true)?.iter().sum())
+}
+
+/// Whether the party holds fewer of the `k`th of the tools than it keeps.
+fn tool_lacking(each: [i64; 2], k: usize) -> bool {
+    TOOLS.get(k).zip(each.get(k)).is_some_and(|((_, keep), have)| have < keep)
+}
+
+/// The place among the wares of the tool to buy (the first of [`TOOLS`] the party lacks, not too dear), and its worth.
+pub(super) fn choose_tool(held: &Held, wares: &[Ware]) -> Option<(usize, i64)> {
+    let each = held.tools.map(|(_, each)| each)?;
+    let fit = wares.iter().enumerate().filter(|(_, w)| w.worth > 0 && w.worth <= TOOL_DEAREST).filter_map(|(i, w)| w.tool.filter(|k| tool_lacking(each, *k)).map(|k| (k, w.worth, i)));
+    fit.min().map(|(_, worth, i)| (i, worth))
+}
+
+/// Goes for thieves' tools and a trap disarm toolkit when the party lacks them, as soon as the purse allows: at a trader passed by, or
+/// one a walk or a journey away when the party is free to go; the step, or None.
+pub(super) fn tools(player: &mut Player, host: &str, region: &str, purse: i64, free: bool) -> Result<Option<Step>, BridgeError> {
+    if purse < TOOL_PURSE {
+        return Ok(None);
+    }
+    let each = tools_held(player, false)?;
+    if !(0..TOOLS.len()).any(|k| tool_lacking(each, k)) {
+        return Ok(None);
+    }
+    let step = go(player, host, region, free, Want::Tools, true)?;
+    if step.is_some() {
+        log_info!(LOG, "the party carries {} thieves' tools and {} trap disarm toolkits, and has {purse} gold", each[0], each[1]);
+    }
+    Ok(step)
 }
 
 /// The place of `template` in the shopping list.
@@ -86,6 +154,7 @@ pub(super) fn count(player: &mut Player, anew: bool) -> Result<i64, BridgeError>
 pub(super) fn more(player: &mut Player, have: i64, purse: i64) -> Result<bool, BridgeError> {
     Ok(match player.trade.want {
         Want::Potions => have < potions_wanted(story::party(player)?.len(), purse) && purse >= POTION_PURSE,
+        Want::Tools => purse >= TOOL_PURSE,
         _ => purse > KEPT_BACK,
     })
 }
@@ -176,10 +245,10 @@ mod tests {
 
     #[test]
     fn the_potion_bought_is_the_best_not_too_dear() {
-        let plain = Ware { supply: 0, worth: 50, potion: true, kit: None, stack: 1 };
-        let greater = Ware { supply: 0, worth: 100, potion: true, kit: None, stack: 1 };
-        let superior = Ware { supply: 0, worth: 400, potion: true, kit: None, stack: 1 };
-        let pack = Ware { supply: 40, worth: 40, potion: false, kit: None, stack: 1 };
+        let plain = Ware { supply: 0, worth: 50, potion: true, kit: None, stack: 1, tool: None };
+        let greater = Ware { supply: 0, worth: 100, potion: true, kit: None, stack: 1, tool: None };
+        let superior = Ware { supply: 0, worth: 400, potion: true, kit: None, stack: 1, tool: None };
+        let pack = Ware { supply: 40, worth: 40, potion: false, kit: None, stack: 1, tool: None };
         assert_eq!(choose_potion(&[pack, plain, greater, superior]), Some((2, 100)));
         assert_eq!(choose_potion(&[pack, superior]), None, "none at a price for the luck of the loot");
         assert_eq!(choose_for(Want::Supplies, &[plain, pack], &Held::default()), Some((1, 40)));
@@ -188,12 +257,24 @@ mod tests {
 
     #[test]
     fn the_first_of_the_list_the_party_lacks_is_bought() {
-        let ware = |k: usize, worth: i64| Ware { supply: 0, worth, potion: false, kit: Some(k), stack: 1 };
+        let ware = |k: usize, worth: i64| Ware { supply: 0, worth, potion: false, kit: Some(k), stack: 1, tool: None };
         let mut held = Held { each: vec![0; shopping().len()], ..Held::default() };
         assert_eq!(held.choose(&[ware(5, 40), ware(0, 300), ware(0, 200)]), Some((2, 200)), "the cheaper of two alike");
         held.each[0] = 99;
         assert_eq!(held.choose(&[ware(5, 40), ware(0, 300)]), Some((0, 40)), "enough of the first");
         assert_eq!(held.choose(&[ware(5, KIT_DEAREST + 1)]), None, "too dear");
+    }
+
+    #[test]
+    fn the_tools_lacking_are_bought_and_no_more() {
+        let ware = |k: usize, worth: i64| Ware { supply: 0, worth, potion: false, kit: None, stack: 1, tool: Some(k) };
+        let wares = [ware(1, 12), ware(0, 9), ware(0, TOOL_DEAREST + 1)];
+        assert_eq!(choose_tool(&Held::default(), &wares), None, "uncounted: nothing is known lacking");
+        let held = |each: [i64; 2]| Held { tools: Some((Instant::now(), each)), ..Held::default() };
+        assert_eq!(choose_tool(&held([0, 0]), &wares), Some((1, 9)), "the thieves' tools first");
+        assert_eq!(choose_tool(&held([2, 0]), &wares), Some((0, 12)), "then the trap kit");
+        assert_eq!(choose_tool(&held([2, 2]), &wares), None, "enough of both");
+        assert_eq!(tool(&format!("OBJ_Kit_ThievesTools_000_{}", guid(lock::KIT))), Some(0));
         assert!(affordable(500, 1_700) && !affordable(501, 1_700));
     }
 

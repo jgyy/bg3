@@ -18,10 +18,10 @@ use serde_json::{json, Value};
 
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
-use crate::log_info;
 use crate::map::grid::{Grid, Node, CELL, STEP};
 use crate::map::route::{Kept, Link};
 use crate::play::Player;
+use crate::{log_debug, log_info};
 
 /// The logger of this module.
 static LOG: crate::logging::Logger = crate::logging::Logger::new("bg3bot.chart");
@@ -219,23 +219,44 @@ pub(super) fn walkable(player: &Player, who: &str, links: &[Link]) -> Result<Vec
     Ok(open)
 }
 
-/// For each list of spots, whether the game lets `who` stand on every one of them (the spot it names is the spot asked
-/// about, to within [`ACCEPT`]).
+/// How far above and below each spot along a gap the game is asked for ground too, in metres: a plank sags below the rims it joins,
+/// and the game names ground only within half a metre of the spot asked about. (The planks of the Morphic Pool's path up from the
+/// boat lie more than half a metre below the line between the rocks they join: no way led up, and the end of the game was left
+/// undone, 2026-12-17.)
+const SAG: [f64; 4] = [0.0, -0.5, 0.5, -1.0];
+
+/// How much higher or lower than its neighbour's the ground found at a spot along a gap may lie, of the heights of [`SAG`], in metres:
+/// one plank's surface, not a ditch's floor beside a rim.
+const SAG_STEP: f64 = 0.5;
+
+/// Whether a walk runs along spots where the game names ground at these heights each (`at(k, d)`: at spot `k`, [`SAG`]`[d]` off the
+/// line), each no more than [`SAG_STEP`] off its neighbour's.
+fn sags_along(spots: usize, at: impl Fn(usize, usize) -> bool) -> bool {
+    let mut open: Vec<bool> = (0..SAG.len()).map(|d| at(0, d)).collect();
+    for k in 1..spots {
+        open = (0..SAG.len()).map(|d| at(k, d) && (0..SAG.len()).any(|e| open[e] && (SAG[d] - SAG[e]).abs() <= SAG_STEP)).collect();
+    }
+    open.contains(&true)
+}
+
+/// For each list of spots, whether the game lets `who` stand on every one of them, or a little above or below it ([`SAG`]) along one
+/// surface (the spot it names is the spot asked about, to within [`ACCEPT`]).
 fn stood_on(player: &Player, who: &str, spots: &[Vec<Pos>]) -> Result<Vec<bool>, BridgeError> {
-    let asks: Vec<Value> = spots.iter().flatten().map(|p| json!({ "query": "FindValidPosition", "args": [p[0], p[1], p[2], 0.5, who, 0, null, null, null] })).collect();
+    let asked: Vec<Pos> = spots.iter().flatten().flat_map(|p| SAG.map(|d| [p[0], p[1] + d, p[2]])).collect();
+    let asks: Vec<Value> = asked.iter().map(|p| json!({ "query": "FindValidPosition", "args": [p[0], p[1], p[2], 0.5, who, 0, null, null, null] })).collect();
     let answers = player.bridge.batch(&asks)?;
+    let named = |i: usize| {
+        let (Some(a), Some(p)) = (answers.get(i), asked.get(i)) else { return false };
+        let at = |k: usize| a.pointer(&format!("/args/{k}")).and_then(Value::as_f64);
+        a.get("ok").and_then(Value::as_bool) == Some(true) && matches!((at(6), at(7), at(8)), (Some(x), Some(y), Some(z)) if flat_distance([x, y, z], *p) <= ACCEPT && (y - p[1]).abs() <= ACCEPT)
+    };
     let mut next = 0;
     Ok(spots
         .iter()
         .map(|along| {
-            let said = &answers[next.min(answers.len())..(next + along.len()).min(answers.len())];
+            let first = next;
             next += along.len();
-            said.len() == along.len()
-                && along.iter().zip(said).all(|(p, a)| {
-                    let at = |k: usize| a.pointer(&format!("/args/{k}")).and_then(Value::as_f64);
-                    a.get("ok").and_then(Value::as_bool) == Some(true)
-                        && matches!((at(6), at(7), at(8)), (Some(x), Some(y), Some(z)) if flat_distance([x, y, z], *p) <= ACCEPT && (y - p[1]).abs() <= ACCEPT)
-                })
+            sags_along(along.len(), |k, d| named((first + k) * SAG.len() + d))
         })
         .collect())
 }
@@ -252,18 +273,42 @@ const LOST_ABOUT: (f64, i32, f64) = (8.0, 2, 1.5);
 const LOST_BERTH: f64 = 0.75;
 /// How long such a spot is taken to have none: things are moved about, and what is gone for good is found so again at once.
 const LOST_AGE: Duration = Duration::from_secs(10 * 60);
+/// How long after ground was first found gone it is asked about again before it is taken to be so, and how long that first
+/// finding is held. (Twice the game said no ground for a moment about the prison's west end, just after the host was sent over a
+/// step there: the ground was kept off, the one way out of the Wyrmway with it, and the party was trapped, 2026-12-17.)
+const LOST_AGAIN: (Duration, Duration) = (Duration::from_millis(1500), Duration::from_secs(30));
 
 /// Ground the level's file holds and the game does not: the story tore it up, or something stands on it.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Lost {
     /// where it was, and when it was found gone
     spots: Vec<(Pos, Instant)>,
+    /// ground found gone once, to be asked about again before it is kept off, and when
+    first: Option<(Pos, Instant)>,
 }
 
 impl Lost {
     /// The spots no way leads over now.
     pub(super) fn kept(&self) -> impl Iterator<Item = Kept> + '_ {
         self.spots.iter().filter(|(_, at)| at.elapsed() < LOST_AGE).map(|(spot, _)| (*spot, LOST_BERTH))
+    }
+
+    /// Forgets the ground found gone: what is gone for good is found so again at once.
+    pub(super) fn forget(&mut self) {
+        self.spots.clear();
+        self.first = None;
+    }
+
+    /// Whether ground found gone about `spot` is gone for sure: found so once before, at least a moment ago (the first time it is
+    /// noted, and false).
+    fn confirmed(&mut self, spot: Pos) -> bool {
+        match self.first {
+            Some((at, since)) if flat_distance(at, spot) <= LOST_ABOUT.0 && since.elapsed() < LOST_AGAIN.1 => since.elapsed() >= LOST_AGAIN.0,
+            _ => {
+                self.first = Some((spot, Instant::now()));
+                false
+            }
+        }
     }
 }
 
@@ -273,9 +318,29 @@ impl Lost {
 /// after another, 2026-12-17.)
 pub(super) fn holds(player: &mut Player, grid: &Grid, who: &str, from: Pos, walk: &[Pos], to: Pos) -> Result<bool, BridgeError> {
     let cells = sounded(from, walk, to);
-    let there = grounded(player, who, &cells)?;
-    let Some(first) = broken_off(&there) else { return Ok(true) };
+    // (The spot the walker stands on is asked about first: where the game has no ground even there, the walker on a climb or in the
+    // air, it has none anywhere, and its answers are worth nothing. Just off a climb at the prison's west end the ground about it
+    // was found gone, 116 spots of 119 and the one way out of the Wyrmway with them, and the party was trapped, 2026-12-17.)
+    let asked: Vec<Pos> = std::iter::once(from).chain(cells.iter().copied()).collect();
+    let there = grounded(player, who, &asked)?;
+    if there.first() == Some(&false) {
+        log_debug!(LOG, "the game has no ground where {who} stands, at [{:.1}, {:.1}, {:.1}]: the walk's ground is not looked at", from[0], from[1], from[2]);
+        return Ok(true);
+    }
+    let Some(first) = broken_off(&there[1..]) else {
+        // (Ground found gone once and there again is no matter.)
+        let lost = &mut player.travel.chart.fixtures.lost;
+        if lost.first.is_some_and(|(at, _)| cells.iter().chain([&from]).any(|c| flat_distance(*c, at) <= LOST_ABOUT.0)) {
+            lost.first = None;
+        }
+        return Ok(true);
+    };
     let spot = cells[first];
+    if !player.travel.chart.fixtures.lost.confirmed(spot) {
+        log_debug!(LOG, "the ground about [{:.0}, {:.0}, {:.0}] is not in the game: asked about again in a moment before it is kept off", spot[0], spot[1], spot[2]);
+        return Ok(false);
+    }
+    player.travel.chart.fixtures.lost.first = None;
     let mut about: Vec<Pos> = cells.iter().copied().filter(|cell| flat_distance(*cell, spot) <= LOST_ABOUT.0).collect();
     about.extend(floors_about(grid, spot));
     let still = grounded(player, who, &about)?;
@@ -414,5 +479,16 @@ mod tests {
         assert_eq!(along[0], link.low);
         assert_eq!(along[8], link.high);
         assert!((along[4][1] - 0.5).abs() < 1e-9, "at the height of the line");
+    }
+
+    #[test]
+    fn a_plank_below_the_rims_is_a_bridge_and_a_ditch_is_none() {
+        // (Offsets of SAG: 0, -0.5, +0.5, -1.0.)
+        let plank = |k: usize, d: usize| if k == 0 || k == 4 { d == 0 } else { d == 1 || (k == 2 && d == 3) };
+        assert!(sags_along(5, plank), "half a metre below the rims all along");
+        let ditch = |k: usize, d: usize| if k == 0 || k == 4 { d == 0 } else { d == 3 };
+        assert!(!sags_along(5, ditch), "a metre down at once is a ditch's floor");
+        let gap = |k: usize, d: usize| d == 0 && k != 2;
+        assert!(!sags_along(5, gap), "nothing in the middle");
     }
 }

@@ -120,6 +120,8 @@ enum Want {
     Kit,
     /// something better to wear or to fight with (bought on a round of the shops only: [`tour`])
     Gear,
+    /// thieves' tools and trap disarm toolkits ([`kit::tools`])
+    Tools,
 }
 
 /// How far a trade has come.
@@ -182,6 +184,8 @@ pub struct Trade {
     potion_verdicts: BTreeMap<String, (Instant, bool)>,
     /// the same for a fight's kit
     kit_verdicts: BTreeMap<String, (Instant, bool)>,
+    /// the same for the tools
+    tool_verdicts: BTreeMap<String, (Instant, bool)>,
     /// what the party holds of a fight's kit
     held: kit::Held,
     /// how many lie in the stack of the ware picked
@@ -251,6 +255,8 @@ struct Ware {
     kit: Option<usize>,
     /// how many lie in its stack
     stack: i64,
+    /// which of the tools it is ([`kit::tool`])
+    tool: Option<usize>,
 }
 
 /// The place among the wares of the one to buy for the camp (the most supplies for its worth), and its worth.
@@ -265,6 +271,7 @@ fn choose_for(want: Want, wares: &[Ware], held: &kit::Held) -> Option<(usize, i6
         Want::Potions => kit::choose_potion(wares),
         Want::Kit => held.choose(wares),
         Want::Gear => None,
+        Want::Tools => kit::choose_tool(held, wares),
     }
 }
 
@@ -315,7 +322,7 @@ fn wares(player: &Player, trader: &str) -> Result<(Vec<String>, Vec<Ware>), Brid
             // (A stack's worth is the whole stack's; its supplies are one's.)
             let (count, total) = (int(3), told(3, "/args/2").unwrap_or(0));
             names.push(item.clone());
-            out.push(Ware { supply: int(1), worth: a_piece(int(2), count, total), potion, kit: kit::place(template), stack: count.max(total).max(1) });
+            out.push(Ware { supply: int(1), worth: a_piece(int(2), count, total), potion, kit: kit::place(template), stack: count.max(total).max(1), tool: kit::tool(template) });
         }
     }
     Ok((names, out))
@@ -329,6 +336,7 @@ impl Want {
             Want::Potions => "healing potions",
             Want::Kit => "things for a hard fight",
             Want::Gear => "better gear",
+            Want::Tools => "thieves' tools and trap kits",
         }
     }
 }
@@ -340,6 +348,7 @@ fn in_hand(player: &mut Player) -> Result<i64, BridgeError> {
         Want::Potions => kit::potions(player),
         Want::Kit => kit::count(player, true),
         Want::Gear => tour::holds_picked(player),
+        Want::Tools => kit::tools_count(player),
     }
 }
 
@@ -432,6 +441,7 @@ fn sells(player: &mut Player, host: &str, trader: &str) -> Result<bool, BridgeEr
     let foe = player.bridge.query("IsEnemy", &[json!(host), json!(trader), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1);
     let yes = !foe && int("IsDead")? != Some(1) && int("CanTrade")? == Some(1) && choose_for(want, &wares(player, trader)?.1, &player.trade.held).is_some();
     verdicts_mut(&mut player.trade, want).insert(trader.to_string(), (Instant::now(), yes));
+    log_info!(LOG, "{trader} asked of its wares: it {} {}", if yes { "sells" } else { "does not sell" }, want.name());
     Ok(yes)
 }
 
@@ -441,6 +451,7 @@ fn verdicts(trade: &Trade, want: Want) -> &BTreeMap<String, (Instant, bool)> {
         Want::Supplies => &trade.verdicts,
         Want::Potions => &trade.potion_verdicts,
         Want::Kit | Want::Gear => &trade.kit_verdicts,
+        Want::Tools => &trade.tool_verdicts,
     }
 }
 
@@ -450,6 +461,7 @@ fn verdicts_mut(trade: &mut Trade, want: Want) -> &mut BTreeMap<String, (Instant
         Want::Supplies => &mut trade.verdicts,
         Want::Potions => &mut trade.potion_verdicts,
         Want::Kit | Want::Gear => &mut trade.kit_verdicts,
+        Want::Tools => &mut trade.tool_verdicts,
     }
 }
 
@@ -497,7 +509,17 @@ fn pick(player: &mut Player, host: &str, level: &str) -> Result<Option<Picked>, 
     near.sort_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here)));
     let mut asked = 0;
     for (trader, at) in near {
-        if story::explore::off_limits(player, level, at) || verdicts(&player.trade, player.trade.want).get(&trader).is_some_and(|(t, yes)| !*yes && t.elapsed() < AGAIN) {
+        let fresh = |trade: &Trade| verdicts(trade, trade.want).get(&trader).is_some_and(|(t, _)| t.elapsed() < AGAIN);
+        if story::explore::off_limits(player, level, at) {
+            if !fresh(&player.trade) {
+                let beyond = story::explore::areas::beyond(player, level, at);
+                log_info!(LOG, "{trader} stands in ground the party keeps out of now ({}): not asked", if beyond { "an area above its level" } else { "guarded or held off" });
+                let want = player.trade.want;
+                verdicts_mut(&mut player.trade, want).insert(trader.clone(), (Instant::now(), false));
+            }
+            continue;
+        }
+        if verdicts(&player.trade, player.trade.want).get(&trader).is_some_and(|(t, yes)| !*yes && t.elapsed() < AGAIN) {
             continue;
         }
         asked += 1;
@@ -547,6 +569,10 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
                 player.trade.place = place;
                 player.trade.stage = Stage::Going(Instant::now());
                 return Ok(Some(Step::Acted(format!("going to {trader} to sell"))));
+            }
+            // (The tools first: they cost a few gold, and every lock and trap on the way asks for them.)
+            if let Some(step) = kit::tools(player, host, &region, purse, free)? {
+                return Ok(Some(step));
             }
             if purse < PURSE {
                 return Ok(None);
@@ -905,18 +931,18 @@ mod tests {
 
     #[test]
     fn the_ware_bought_is_the_one_with_the_most_supplies_for_its_worth() {
-        let gold = Ware { supply: 0, worth: 1, potion: false, kit: None, stack: 1 };
-        let potion = Ware { supply: 0, worth: 10, potion: true, kit: None, stack: 1 };
-        let pack = Ware { supply: 40, worth: 40, potion: false, kit: None, stack: 1 };
-        let feast = Ware { supply: 30, worth: 90, potion: false, kit: None, stack: 1 };
-        let apple = Ware { supply: 2, worth: 1, potion: false, kit: None, stack: 1 };
+        let gold = Ware { supply: 0, worth: 1, potion: false, kit: None, stack: 1, tool: None };
+        let potion = Ware { supply: 0, worth: 10, potion: true, kit: None, stack: 1, tool: None };
+        let pack = Ware { supply: 40, worth: 40, potion: false, kit: None, stack: 1, tool: None };
+        let feast = Ware { supply: 30, worth: 90, potion: false, kit: None, stack: 1, tool: None };
+        let apple = Ware { supply: 2, worth: 1, potion: false, kit: None, stack: 1, tool: None };
         assert_eq!(choose(&[gold, potion, pack]), Some((2, 40)));
         assert_eq!(choose(&[feast, apple, potion, pack, pack]), Some((3, 40)), "the first of two alike");
         assert_eq!(choose(&[gold, potion, apple]), None, "nothing worth the walk");
-        let scones = Ware { supply: 10, worth: 10, potion: false, kit: None, stack: 1 };
-        let grilled = Ware { supply: 8, worth: 8, potion: false, kit: None, stack: 1 };
+        let scones = Ware { supply: 10, worth: 10, potion: false, kit: None, stack: 1, tool: None };
+        let grilled = Ware { supply: 8, worth: 8, potion: false, kit: None, stack: 1, tool: None };
         assert_eq!(choose(&[gold, apple, grilled, scones]), Some((2, 8)), "food, where no pack is sold: the first of two as good a buy");
-        assert_eq!(choose(&[grilled, Ware { supply: 10, worth: 8, potion: false, kit: None, stack: 1 }]), Some((1, 8)), "the one with more for the gold");
+        assert_eq!(choose(&[grilled, Ware { supply: 10, worth: 8, potion: false, kit: None, stack: 1, tool: None }]), Some((1, 8)), "the one with more for the gold");
         assert_eq!(choose(&[scones, pack]), Some((0, 10)), "a meal as good a buy as a pack is as good");
         assert_eq!(choose(&[]), None);
     }

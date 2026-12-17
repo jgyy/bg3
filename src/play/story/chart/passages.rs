@@ -12,7 +12,7 @@ use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::map::grid::Grid;
-use crate::map::route::{joined_within, Link, FALL, LEAP, LINK_REACH};
+use crate::map::route::{joined_within, Leg, Link, FALL, LEAP, LINK_REACH};
 use crate::map::LevelMap;
 use crate::play::story::explore::barred;
 use crate::play::story::loot::lock::{self, Picked};
@@ -31,6 +31,10 @@ const SMALL_HOLE: &str = "TeleporterHole_Small";
 const UNSEEN: &str = "InvisibleHelper";
 /// How near where it was used a user is still found when a door that leads elsewhere did nothing.
 const STILL_THERE: f64 = 4.0;
+/// How far off a door that leads elsewhere may set its user down for it to be taken in a fight, in metres: one that sets it down
+/// farther takes it out of the fight. (Two of the party went down the chapel's door after a bandit 22 m off, came out 130 m away
+/// out of the fight, and the host fought on with one, 2026-12-17.)
+const FIGHT_PASSAGE: f64 = 30.0;
 
 /// How near the host the others stand before a door that leads elsewhere is used, in metres.
 const BESIDE_DOOR: f64 = 6.0;
@@ -276,7 +280,11 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
     let dropped = |l: &Link| player.travel.chart.tired.get(&l.item).is_some_and(|at| at.elapsed() < LADDER_TIRED);
     let worn = |l: &Link| dropped(l) || l.item.is_empty() && [l.low, l.high].iter().any(|p| player.travel.chart.tired.get(&format!("{:.0},{:.0}", p[0], p[2])).is_some_and(|at| at.elapsed() < TIRED));
     let locked = |item: &str| fixtures.locked.as_ref().is_some_and(|(_, locked)| locked.contains(item)) && !fixtures.keyed.contains(item) && !(picks && locks.may_pick(item));
-    let shut = |l: &Link| locked(&l.item) || fixtures.nowhere.contains(&l.item) || fixtures.gone.contains(&l.item) || worn(l) || into.contains(&l.item) || KEPT_OUT.iter().any(|k| l.item.contains(k));
+    let fighting = player.state.in_combat();
+    let away = |l: &Link| fighting && l.one_way && flat_distance(l.low, l.high) > FIGHT_PASSAGE;
+    let shut = |l: &Link| {
+        locked(&l.item) || fixtures.nowhere.contains(&l.item) || fixtures.gone.contains(&l.item) || worn(l) || into.contains(&l.item) || away(l) || KEPT_OUT.iter().any(|k| l.item.contains(k))
+    };
     Ok(fixtures.links.iter().filter(|l| !shut(l)).cloned().chain(bridges.into_iter().filter(|l| !worn(l))).chain(drops).collect())
 }
 
@@ -419,8 +427,65 @@ fn open_gaps(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
         }
         player.travel.chart.fixtures.gaps.1 = Some((Instant::now(), open));
     }
-    let (links, looked) = &player.travel.chart.fixtures.gaps;
-    Ok(looked.iter().flat_map(|(_, open)| links.iter().zip(open)).filter(|(_, open)| **open).map(|(link, _)| link.clone()).collect())
+    let fixtures = &player.travel.chart.fixtures;
+    let trial: &[usize] = fixtures.trial.as_ref().filter(|(at, _)| at.elapsed() < TRIAL_AGE).map_or(&[], |(_, tried)| tried);
+    let (links, looked) = &fixtures.gaps;
+    Ok(looked.iter().flat_map(|(_, open)| links.iter().zip(open)).enumerate().filter(|(i, (_, open))| **open || trial.contains(i)).map(|(_, (link, _))| link.clone()).collect())
+}
+
+/// How long gaps the game names no ground along are tried, once chosen.
+const TRIAL_AGE: Duration = Duration::from_secs(5 * 60);
+/// How long a choice of such gaps (or of none) holds before it is made again.
+const TRIAL_AGAIN: Duration = Duration::from_secs(10);
+/// The widest of them tried, in metres: a plank's span, crossed by an order the engine sets nobody down far for where it has no path
+/// after all (the planks of the Morphic Pool's path span four to five and a half).
+const TRIAL_GAP: f64 = 6.0;
+/// How much nearer the target the way over them must end than the map's own for them to be tried, in metres.
+const TRIAL_GAIN: f64 = 10.0;
+
+/// Whether the climb or gap `link` was crossed in vain of late (see [`super::climb`]).
+fn worn_out(player: &Player, link: &Link) -> bool {
+    [link.low, link.high].iter().any(|p| player.travel.chart.tired.get(&format!("{:.0},{:.0}", p[0], p[2])).is_some_and(|at| at.elapsed() < TIRED))
+}
+
+/// Where the map's way from `from` ends far short of `to`: the narrow gaps the game names no ground along, not crossed in vain of late,
+/// that a way over leads much nearer by are tried all the same, as a player clicks across a plank; whether any are. (The game names no
+/// ground on the planks of the Morphic Pool's path up from the boat, which its walkers cross all the same: the party stood at the
+/// landing, the end of the game undone, 2026-12-17.)
+pub(crate) fn try_gaps(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
+    if let Some((at, tried)) = &player.travel.chart.fixtures.trial {
+        if at.elapsed() < TRIAL_AGAIN {
+            return Ok(!tried.is_empty());
+        }
+    }
+    let before = super::measure::way(player, who, from, to)?.map_or(f64::MAX, |way| way.short);
+    let fixtures = &player.travel.chart.fixtures;
+    let shut: Vec<usize> = match &fixtures.gaps.1 {
+        Some((_, open)) => (0..fixtures.gaps.0.len())
+            .filter(|&i| !open.get(i).copied().unwrap_or(false))
+            .filter(|&i| {
+                let link = &fixtures.gaps.0[i];
+                flat_distance(link.low, link.high) <= TRIAL_GAP && flat_distance(from, link.low) <= GAPS_NEAR && !worn_out(player, link)
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    player.travel.chart.fixtures.trial = Some((Instant::now(), shut.clone()));
+    let way = super::measure::way(player, who, from, to)?;
+    let fixtures = &player.travel.chart.fixtures;
+    let crossed = |i: &usize| {
+        let link = &fixtures.gaps.0[*i];
+        way.iter().flat_map(|way| &way.legs).any(|leg| matches!(leg, Leg::Use(item, far) if item.is_empty() && (flat_distance(*far, link.low) < 0.1 || flat_distance(*far, link.high) < 0.1)))
+    };
+    let after = way.as_ref().map_or(f64::MAX, |way| way.short);
+    let tried: Vec<usize> = if after + TRIAL_GAIN < before { shut.iter().filter(|i| crossed(i)).copied().collect() } else { Vec::new() };
+    if !tried.is_empty() {
+        let ends: Vec<String> = tried.iter().map(|&i| format!("[{:.0}, {:.0}]", fixtures.gaps.0[i].high[0], fixtures.gaps.0[i].high[2])).collect();
+        log_info!(LOG, "the map's way ends {before:.0} m short of {to:?}: {} gaps the game names no ground along are tried, which lead to {after:.0} m short ({})", tried.len(), ends.join(", "));
+    }
+    player.travel.chart.fixtures.trial = Some((Instant::now(), tried.clone()));
+    player.travel.chart.forget_way();
+    Ok(!tried.is_empty())
 }
 
 /// Links never taken (by their name): they lead into ground the party keeps out of. (The pool to the Shadowfell is the

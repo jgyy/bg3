@@ -404,6 +404,12 @@ fn take_all(player: &mut Player, host: &str, what: &str, body: bool) -> Result<T
     Ok(how)
 }
 
+/// Opens the body of `body` for `who`, who stands by it, as a click on it does: what the story keeps dead till then wakes
+/// (Ansur's bones), and what is on it is taken. Whether the opening is under way still.
+pub(crate) fn open_body(player: &mut Player, who: &str, body: &str) -> Result<bool, BridgeError> {
+    Ok(matches!(take_all(player, who, body, true)?, Taking::Underway))
+}
+
 /// Works the game's window of a container or a body opened: its Take All is pressed (the window closes of itself);
 /// one that stays open has it pressed once more and is closed. The step, or None when no such window is up.
 pub fn window(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result<Option<Step>, BridgeError> {

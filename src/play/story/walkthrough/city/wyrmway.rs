@@ -3,6 +3,7 @@
 
 use super::super::allies::{ANSUR_DOWN, DUKE_IN_CAMP, WYRM_TOLD};
 use super::super::{plain, Done, Goal, Objective, Struck, GALE, WYLL};
+use crate::play::story::gear::Laid;
 
 /// The two torches by the prison's end: lightning on both opens the wall between them, for about a quarter of a minute.
 const WYRMWAY_TORCHES: Struck = Struck {
@@ -35,8 +36,23 @@ const INSIGHT_SHOWN: &str = "WYR_InsightPuzzle_State_Succeeded_379b403f-502a-e97
 const BLACK_KING: &str = "S_WYR_Chess_King1_cd2393b5-fccc-4e0f-8592-16f85f078edf";
 /// Set when Strategy was shown.
 const STRATEGY_SHOWN: &str = "WYR_Chess_State_Succeeded_fe3b0e63-6f5f-4683-4fa9-3bca0f878470";
-/// The painting whose breaking fails Justice, and opens the way down.
+/// The painting of Justice's answer, the Cell (bg3.wiki, The Wyrmway: of its three paintings the thief jailed is the just one): hung in
+/// the empty frame it wins the trial; broken, it fails it, which opens the way down too.
 const JUSTICE_PAINTING: &str = "S_WYR_PaintingPuzzle_SolutionPainting3_38e88703-d24d-462e-8032-98a2d77465d4";
+/// That painting as it hangs in the frame (off stage until it does).
+const JUSTICE_HUNG: &str = "S_WYR_PaintingPuzzle_SolutionPainting3_Solved_9a7d7b30-c119-43d4-9408-2049283a1be1";
+/// The empty frame by the judge.
+const JUSTICE_FRAME: &str = "S_WYR_PaintingPuzzle_PaintingSlot_12834a10-c7f1-4ca5-9e66-13fe5f1d8c8a";
+/// The shadow of a judge whose curse shrouds the paintings: none of them is taken while it is there (Act3_WYR_Wyrmway.txt).
+const JUSTICE_JUDGE: &str = "S_WYR_PaintingShadow1_bbb26d9b-df5a-49a9-b63a-3db13317ba0d";
+/// Set when the judge is gone.
+const JUDGE_GONE: &str = "WYR_PaintingShadow1_State_Gone_e232d01e-02db-49b7-bfde-7b90dd7c36aa";
+/// Justice is won (its painting hangs in the frame), or the way down is open.
+const JUSTICE_DONE: Done = Done::Either(&Done::There(JUSTICE_HUNG), &WAY_DOWN);
+/// The painting hung in the frame.
+const JUSTICE_LAID: &[Laid] = &[(JUSTICE_PAINTING, JUSTICE_FRAME, "")];
+/// The objective that hangs it, which breaking it waits on.
+const HANG_JUSTICE: &str = "hang the painting of Justice";
 /// The way down to the sanctum.
 const SANCTUM_DOWN: &str = "S_WYR_Wyrmway_DoorDown_bea67866-f75a-4526-a9cc-750d0efa3153";
 /// The sanctum's last statue, by its door.
@@ -51,6 +67,8 @@ const BALDURANS_HELMET: &str = "S_WYR_HelmetOfBalduran_36a4f0eb-1ac7-4fc5-87f5-f
 const WAY_DOWN: Done = Done::Either(&Done::Flag(TRIAL_LOST), &Done::Either(&Done::Flag("WYR_WyrmwayTrials_State_AllSucceeded_af019736-1d77-4609-a33b-dcd8360e5191"), &ANSUR_DOWN));
 /// Set when Wyll chose the Blade of Avernus.
 const WYLL_BLADE: &str = "GLO_Wyll_State_BladeOfAvernus_faeb73da-a609-dc56-7745-ac07f795c137";
+/// Set when Wyll the hero says he stays the Blade of Frontiers (the choice is his own then, `CAMP_Ravengard`).
+const WYLL_FRONTIERS: &str = "GLO_Wyll_State_BladeOfFrontiers_8c46322f-7965-94c7-1318-62c391f1c8f1";
 /// Set when he chose the ducal seat.
 const WYLL_DUKE: &str = "GLO_Wyll_State_GrandDuke_0e223e4d-be63-89f4-380f-5cc755817abd";
 
@@ -71,7 +89,9 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         optional: true,
         needs: Some(&THROUGH_THE_WALL),
         with: &[WYLL],
-        ..plain("go into the Wyrmway", "BGO_Main_A", Goal::Use(WYRMWAY_IN), Done::Either(&Done::Near(WYRMWAY_FOOT, 250.0), &ANSUR_DOWN))
+        // (Done in the sanctum too, which lies far from the trials: counted not done there, the party went back up from the dragon to go
+        // in once more, four times, and gave it up, and went to and fro between the torches and the way to the brain, 2026-12-17.)
+        ..plain("go into the Wyrmway", "BGO_Main_A", Goal::Use(WYRMWAY_IN), Done::Either(&BELOW, &ANSUR_DOWN))
     },
     Objective {
         optional: true,
@@ -96,7 +116,29 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         undo: &[TRIAL_LOST],
         ..plain("pass the trial of Strategy", "BGO_Main_A", Goal::Attack(BLACK_KING), Done::Either(&Done::Flag(STRATEGY_SHOWN), &WAY_DOWN))
     },
-    Objective { optional: true, needs: Some(&BELOW), with: &[WYLL], rested: true, ..plain("break the painting of Justice", "BGO_Main_A", Goal::Attack(JUSTICE_PAINTING), WAY_DOWN) },
+    // (bg3.wiki, The Wyrmway: Remove Curse cast on the judge lifts the shroud off every painting; the Cell is hung in the empty frame. Fire
+    // bolts at the painting, which fail the trial if anything does, were cast fifteen times and did nothing, 2026-12-17.)
+    Objective {
+        optional: true,
+        needs: Some(&BELOW),
+        with: &[WYLL],
+        rested: true,
+        ..plain("lift the judge's curse off the paintings", "BGO_Main_A", Goal::Cast("Target_RemoveCurse", JUSTICE_JUDGE), Done::Either(&Done::Flag(JUDGE_GONE), &JUSTICE_DONE))
+    },
+    Objective {
+        optional: true,
+        needs: Some(&Done::Both(&BELOW, &Done::Flag(JUDGE_GONE))),
+        with: &[WYLL],
+        ..plain("take the painting of Justice", "BGO_Main_A", Goal::Take(JUSTICE_PAINTING), Done::Either(&Done::Held(JUSTICE_PAINTING), &JUSTICE_DONE))
+    },
+    Objective { optional: true, needs: Some(&Done::Both(&BELOW, &Done::Held(JUSTICE_PAINTING))), with: &[WYLL], ..plain(HANG_JUSTICE, "BGO_Main_A", Goal::Lay(JUSTICE_LAID), JUSTICE_DONE) },
+    Objective {
+        optional: true,
+        needs: Some(&Done::Both(&BELOW, &Done::Either(&Done::GivenUp(HANG_JUSTICE), &Done::GivenUp("lift the judge's curse off the paintings")))),
+        with: &[WYLL],
+        rested: true,
+        ..plain("break the painting of Justice", "BGO_Main_A", Goal::Attack(JUSTICE_PAINTING), WAY_DOWN)
+    },
     // (The door down opens by itself once the trials are over; behind it a step takes whoever goes there to the sanctum.)
     Objective {
         optional: true,
@@ -129,8 +171,8 @@ pub(in crate::play::story::walkthrough) const CHOICE: &[Objective] = &[Objective
     optional: true,
     needs: Some(&ANSUR_DOWN),
     with: &[WYLL],
-    prefer: &["battle with ansur", "a hero, not a", "dangerous influence", "follow your heart", "blade of avernus"],
-    avoid: &["grand duke", "can't refuse such", "can't turn down", "lust for power", "just want this tadpole gone"],
+    prefer: &["battle with ansur", "a hero, not a", "dangerous influence", "follow your heart", "blade of avernus", "i am the blade of frontiers"],
+    avoid: &["grand duke", "can't refuse such", "can't turn down", "lust for power", "just want this tadpole gone", "the blade of frontiers is dead"],
     undo: &[WYLL_DUKE],
-    ..plain("hear what Wyll will be", "CTY_Main_A", Goal::Nights, Done::Either(&Done::Flag(WYLL_BLADE), &Done::Unset(DUKE_IN_CAMP)))
+    ..plain("hear what Wyll will be", "CTY_Main_A", Goal::Nights, Done::Either(&Done::Either(&Done::Flag(WYLL_BLADE), &Done::Flag(WYLL_FRONTIERS)), &Done::Unset(DUKE_IN_CAMP)))
 }];

@@ -11,6 +11,7 @@
 
 mod day;
 mod raising;
+mod stations;
 
 use std::time::{Duration, Instant};
 
@@ -32,6 +33,8 @@ use crate::{log_info, log_warning};
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.upkeep");
 
+/// How many times an objective may call for a long rest itself in a run (see [`Upkeep::rest_for`]).
+const RESTS_FOR: u32 = 3;
 /// How often the party's levels are looked at.
 const LEVEL_EVERY: Duration = Duration::from_secs(20);
 /// Below this share of their hit points, a party member calls for a rest (at half, the party walked on at just over half).
@@ -52,6 +55,8 @@ const SLOTS_LOW: f64 = 0.2;
 const ONE_DRAINED: (f64, i64) = (0.26, 3);
 /// How long after asking for a rest it is not asked again (the rest takes a while to start).
 const REST_EVERY: Duration = Duration::from_secs(90);
+/// How long after an objective whose end is lost once the party leaves (a burning inn) no long rest is taken.
+const STAYED_FOR: Duration = Duration::from_secs(300);
 /// How long after the camp's supplies fell short no long rest is asked for.
 const STARVED: Duration = Duration::from_secs(20 * 60);
 /// How many times a companion waiting in camp is asked along before the party goes on without it.
@@ -94,6 +99,8 @@ const CAMP_ASKS: u32 = 3;
 /// What the upkeep remembers.
 #[derive(Debug, Clone, Default)]
 pub struct Upkeep {
+    /// when an objective whose end is lost once the party leaves was last pursued (no night is slept for a while after it)
+    stayed: Option<Instant>,
     /// when the camp's company was last counted (see [`super::company`])
     pub(super) company_at: Option<Instant>,
     /// how many times the way to camp was asked for since a companion fell for good (told by the party in camp, or nobody lying dead)
@@ -150,6 +157,8 @@ pub struct Upkeep {
     rested_for: Option<&'static str>,
     /// the objective a rest is called for now (it counts as rested for once the rest is asked of the game)
     resting_for: Option<&'static str>,
+    /// the objective that called for a rest itself, what it needs spent (lightning for a wall), and how many times
+    rests_for: Option<(&'static str, u32)>,
     /// when the party last healed itself before a hard fight
     patched: Option<Instant>,
     /// the objective whose hard fight healing spells were cast before, and how many
@@ -170,6 +179,8 @@ pub struct Upkeep {
     body: Option<(String, f64, Instant)>,
     /// why a rest was last called for, and when that was told (told once, not at every look)
     rest_said: Option<(String, Instant)>,
+    /// the restoration stations used and walked to
+    stations: stations::Stations,
 }
 
 impl Upkeep {
@@ -180,6 +191,22 @@ impl Upkeep {
     /// Lets the party rest once more for the objective `name` (what it rested for is spent again); whether it had rested.
     pub(crate) fn rest_again(&mut self, name: &str) -> bool {
         self.rested_for.take_if(|was| *was == name).is_some()
+    }
+
+    /// Calls for a long rest for the objective `name`, which has spent what it needs (lightning for a wall): whether one is called for
+    /// (at most [`RESTS_FOR`] times an objective a run). (Without, the Wyrmway's torches were given up for the lightning Gale had spent
+    /// on them, the party having rested for them before the game was loaded, 2026-12-17.)
+    pub(crate) fn rest_for(&mut self, name: &'static str) -> bool {
+        if self.resting_for == Some(name) {
+            return true;
+        }
+        let times = self.rests_for.filter(|(was, _)| *was == name).map_or(0, |(_, times)| times);
+        if times >= RESTS_FOR {
+            return false;
+        }
+        self.rests_for = Some((name, times + 1));
+        self.resting_for = Some(name);
+        true
     }
 }
 
@@ -283,6 +310,15 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
             }
             return Ok(Some(Rest::Long));
         }
+    }
+    // (A rest the objective pursued called for itself, what it needs spent: taken however the party stands otherwise.)
+    if let Some(name) = player.story.upkeep.resting_for.filter(|name| player.story.current().is_some_and(|o| o.name == *name)) {
+        let said = format!("{name}: what it needs is spent: long rest");
+        if player.story.upkeep.rest_said.as_ref().is_none_or(|(what, at)| *what != said || at.elapsed() > REST_EVERY) {
+            log_info!(LOG, "{said}");
+            player.story.upkeep.rest_said = Some((said, Instant::now()));
+        }
+        return Ok(Some(Rest::Long));
     }
     // A fight the walkthrough knows to be a hard one is gone into rested: a long rest first (once for the
     // objective: what a rest does not mend, another will not either), when the party is not near its best.
@@ -694,8 +730,14 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     let needed = if soon && !ahead && !next_night { None } else { rest_needed(player, host, screen)? };
     let only_for_the_story = needed.is_none() && nights && (!soon || ahead || next_night);
     let rest = needed.or(only_for_the_story.then_some(Rest::Long));
-    // (Cazador lies beaten in his coffin: after a night he would be whole again.)
-    let rest = rest.filter(|rest| *rest != Rest::Long || !player.story.current().is_some_and(|o| o.sleepless));
+    // (Cazador lies beaten in his coffin: after a night he would be whole again. Nor where what the objective is after is lost once the party
+    // leaves: the night in camp let the burning inn burn down with the counsellor in it, twice, 2026-12-17.)
+    // (And for a while after: given up, the walk after the counsellor gave way to the tollhouse, whose rest killed her all the same.)
+    if player.story.current().is_some_and(|o| o.stays) {
+        player.story.upkeep.stayed = Some(Instant::now());
+    }
+    let stayed = player.story.upkeep.stayed.is_some_and(|t| t.elapsed() < STAYED_FOR);
+    let rest = rest.filter(|rest| *rest != Rest::Long || !(stayed || player.story.current().is_some_and(|o| o.sleepless)));
     if rest.is_some() && player.saved_at.is_some_and(|t| t.elapsed() < super::waypoint::AFTER_SAVE) {
         // (The game is being saved: a rest asked for in the middle of it is one thing too many at once.)
         return Ok(Some(Step::Waited("the game is being saved".into())));
@@ -704,6 +746,13 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     // being opened on the dock began a minute later, the party standing there, 2026-12-16.)
     if rest == Some(Rest::Long) && !in_camp && player.story.loot.opening() {
         return Ok(Some(Step::Waited("a body is being looted first".into())));
+    }
+    // (A restoration station about restores all a long rest does, and costs no night: the party climbed the brain stem to the last
+    // battle worn, ten metres from one, 2026-12-17.)
+    if rest.is_some() && !in_camp {
+        if let Some(step) = stations::restore(player, host)? {
+            return Ok(Some(step));
+        }
     }
     // (A long rest the camp cannot fully feed mends half a night: a trader's supply packs are bought first, where one
     // sells them and the purse allows; with none to buy the night is rested as it is.)

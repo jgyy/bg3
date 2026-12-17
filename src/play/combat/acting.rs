@@ -3,7 +3,7 @@
 
 use super::classes;
 use super::*;
-use crate::play::story::walkthrough::Goal;
+use crate::play::story::walkthrough::{Done, Goal};
 
 /// The share of its hit points below which a caster walks no nearer the enemy.
 const HURT_CASTER: f64 = 0.5;
@@ -110,40 +110,174 @@ fn draw_melee(player: &mut Player) -> Result<bool, BridgeError> {
 
 /// How near what the objective uses in a fight `who` has to be for the order to use it, in metres.
 const USE_FROM: f64 = 3.0;
+/// How near a thing the objective breaks in a fight `who` has to be to strike it, in metres.
+const STRIKE_FROM: f64 = 2.0;
+/// Whether `who` has done its own part of what is done once every member stands somewhere: it stands there (in the brain's mind,
+/// where the others are still on their way in).
+fn part_done(player: &Player, who: &str, done: &Done) -> Result<bool, BridgeError> {
+    match done {
+        Done::AllNear(obj, r) => Ok(player.bridge.distance(who, obj)?.is_some_and(|d| d <= *r)),
+        Done::Either(a, b) => Ok(part_done(player, who, a)? || part_done(player, who, b)?),
+        _ => Ok(false),
+    }
+}
 
-/// Makes for what the objective uses in the fight, as far as the turn's movement goes along the map's way, blows or no
-/// blows (the way out is what matters), dashing first where it is farther off than that: ordered the long walk at once, the
-/// party moved a few metres a turn to the astral portal and fell short of it. None once it is within reach (the order uses
-/// it then), or where the turn has no walk left.
+/// The status a sanctuary leaves: it ends with its keeper's first blow or harmful spell.
+const SANCTUARY: &str = "SANCTUARY";
+
+/// Whether `who` is the one to cast `o`'s spell (on `item`, where one is given): it knows the spell.
+fn casts_there(player: &Player, who: &str, o: &Objective, item: Option<&str>) -> Result<bool, BridgeError> {
+    for &(spell, on) in o.casts {
+        if item.is_none_or(|item| on == item) && player.bridge.has_spell(who, spell)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// How near the place it is cast at the story's spell is cast from, in metres (the crown's compulsion reaches six).
+const CAST_NEAR: f64 = 5.0;
+/// How much nearer the place made for one of the party may be than the one it escorts, in metres.
+const ESCORT: f64 = 8.0;
+/// How far below the middle of a place to get to (a room's box) its floor may lie, in metres.
+const FLOOR_BELOW: f64 = 3.5;
+/// How near it a cantrip is cast at it from, in metres (a fire bolt reaches eighteen).
+const CANTRIP_FROM: f64 = 15.0;
+
+/// Makes for what the objective uses in the fight (or the place it gets to, or the thing it breaks), as far as the turn's movement goes
+/// along the map's way, blows or no blows (the way out is what matters), dashing first where it is farther off than that: ordered the
+/// long walk at once, the party moved a few metres a turn to the astral portal and fell short of it. A thing to break is struck once
+/// beside it. None once it is within reach (the order uses it then), or where the turn has no walk left.
 fn make_for(player: &mut Player, who: &str, t: &mut Turn, o: &Objective, movement: f64) -> Result<Option<Step>, BridgeError> {
-    let item = match o.goal {
-        Goal::Use(item) | Goal::UseOnce(item) => item,
+    let (item, reach, strike) = match o.goal {
+        Goal::Use(item) | Goal::UseOnce(item) => (item, USE_FROM, false),
+        // (A place got to under fire, the fight not fought: one of the party in the High Hall's safe room ends the nautiloid's
+        // bombardment, and its mind flayers come every round, more than any party kills (bg3.wiki, High Hall), 2026-12-17.)
+        Goal::Reach(place, near) => (place, near, false),
+        // (A thing broken under fire: the crumbling statue that topples into a way up the High Hall's south stair.)
+        Goal::Attack(thing) if !player.bridge.is("IsCharacter", thing)? => (thing, STRIKE_FROM, true),
         _ => return Ok(None),
     };
-    let (Some(d), Some(from), Some(to)) = (player.bridge.distance(who, item)?, player.bridge.position(who)?, player.bridge.position(item)?) else { return Ok(None) };
-    if d <= USE_FROM {
+    // (Refused every way this turn: left to the fight.)
+    if strike && t.out_of_reach.iter().any(|far| far == item) {
         return Ok(None);
     }
-    if !t.dashed && d > movement + USE_FROM && can_cast(player, who, t, "Shout_Dash", 0.0)?.is_some() {
-        // (The metres are walked here: no run at an enemy with them.)
-        (t.dashed, t.ran_on) = (true, true);
-        log_info!(LOG, "{who} dashes, for {}", o.name);
-        player.bridge.use_spell(who, "Shout_Dash", who)?;
-        t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
-        return Ok(Some(Step::Acted("dashed".into())));
+    // (A thing to break is struck from afar with a cantrip where the member has one: the High Hall's statue is big, and a blow at its
+    // middle from beside it was refused six times in a second, 2026-12-17.)
+    let mut cantrip = None;
+    if strike {
+        for spell in story::RANGED_CANTRIPS {
+            if player.bridge.has_spell(who, spell)? {
+                cantrip = Some(spell);
+                break;
+            }
+        }
+    }
+    let reach = if cantrip.is_some() { CANTRIP_FROM } else { reach };
+    // (Who casts the story's spell there goes within the spell's reach: the Emperor stopped at fifteen metres from the crown, which he
+    // dominates from six, and his action went on a dash at a mind flayer, 2026-12-17.)
+    let caster = casts_there(player, who, o, Some(item))?;
+    let reach = if caster { CAST_NEAR } else { reach };
+    let (Some(d), Some(from), Some(to)) = (player.bridge.distance(who, item)?, player.bridge.position(who)?, player.bridge.position(item)?) else { return Ok(None) };
+    // (Who goes with one the objective wants kept alive keeps by it, no farther ahead than [`ESCORT`]: the party dashed for the crown
+    // atop the brain and left the Emperor, who cannot dash, twenty metres behind among the thralls, 2026-12-17.)
+    for kept in o.guard.iter().filter(|k| **k != story::HOST && !same(k, who)) {
+        if player.bridge.distance(kept, item)?.is_some_and(|behind| d < behind - ESCORT) {
+            return Ok(None);
+        }
+    }
+    if d <= reach {
+        if !strike || t.actions == 0 {
+            return Ok(None);
+        }
+        if let Some(spell) = cantrip {
+            log_info!(LOG, "{who} casts {spell} at {item}, for {}", o.name);
+            let cost = player.combat.costs.of(spell);
+            cast(player, who, t, spell, &cost, item)?;
+            return Ok(Some(Step::Acted(format!("cast {spell} at {item}"))));
+        }
+        log_info!(LOG, "{who} strikes {item}, for {}", o.name);
+        if !player.bridge.use_spell(who, "Target_MainHandAttack", item)? {
+            log_warning!(LOG, "the engine refused the attack");
+        }
+        // (One blow a turn: the game tells nothing of a blow at a thing, and the Nightsong was ordered a hundred at the High Hall's
+        // statue in eighty seconds, none of which took off a hit point, 2026-12-17.)
+        t.out_of_reach.push(item.to_string());
+        t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: ACTION_TIME, charged: None, deed: Deed::Blow, action: true, at: Some(item.to_string()) });
+        return Ok(Some(Step::Acted(format!("struck {item}"))));
     }
     let walk = (d - 1.0).min(movement - 0.2);
+    // (Its walk spent and the place still out of the spell's reach, the caster dashes on: the turn's action is not the fight's.)
+    if caster && walk < LEAST_WALK && !t.dashed && d > reach + 1.0 && t.walks < MAX_WALKS {
+        if let Some((dash, _)) = arts::dash(player, who, t)? {
+            (t.dashed, t.ran_on) = (true, true);
+            log_info!(LOG, "{who} dashes on, for {}", o.name);
+            player.bridge.use_spell(who, dash, who)?;
+            t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
+            return Ok(Some(Step::Acted("dashed".into())));
+        }
+    }
     if walk < LEAST_WALK || t.walks >= MAX_WALKS {
         return Ok(None);
     }
-    let Some(at) = story::chart::approach(player, who, to, walk)? else { return Ok(None) };
-    log_info!(LOG, "{who} makes for {item}: {walk:.0} m ({d:.0} m off)");
-    if !story::travel::walk_to(player, who, at, "bg3bot_close_in")? {
+    // (Where the way goes: up a ladder, over a climb or through a gate next (the High Hall's toppled statue), else along the ground;
+    // a place is got to on the floor under it where its middle is above that (a room's box stands in the air), and nowhere is
+    // dashed for where no way leads: the party dashed for the safe room turn after turn and walked no step, 2026-12-17.)
+    let climb = story::chart::climb_towards(player, who, to, walk)?;
+    let at = match climb {
+        Some(_) => None,
+        None => match story::chart::approach(player, who, to, walk)? {
+            Some(at) => Some(at),
+            None if !strike && !matches!(o.goal, Goal::Use(_) | Goal::UseOnce(_)) => story::chart::approach(player, who, [to[0], to[1] - FLOOR_BELOW, to[2]], walk)?,
+            None => None,
+        },
+    };
+    // (A walk to where the member stands already is none: the way's walk ends at a gap's edge.)
+    let at = at.filter(|at| crate::bridge::osi::flat_distance(*at, from) > 1.0 || (at[1] - from[1]).abs() > 1.0);
+    if climb.is_none() && at.is_none() {
+        // (Over the gap, where the way there takes one next: the Emperor stood at a ridge's edge atop the brain turn after turn, his
+        // dash spent on no step, 2026-12-17.)
+        if !t.no_leap && closing::leap_nearer(player, who, t, item, to, movement)? {
+            return Ok(Some(Step::Acted(format!("made for {item} over a gap"))));
+        }
+        return Ok(None);
+    }
+    let dash = if !t.dashed && d > movement + reach { arts::dash(player, who, t)? } else { None };
+    if let Some((dash, _)) = dash {
+        // (The metres are walked here: no run at an enemy with them.)
+        (t.dashed, t.ran_on) = (true, true);
+        log_info!(LOG, "{who} dashes, for {}", o.name);
+        player.bridge.use_spell(who, dash, who)?;
+        t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
+        return Ok(Some(Step::Acted("dashed".into())));
+    }
+    let ordered = match (&climb, at) {
+        (Some((ladder, far)), _) => {
+            log_info!(LOG, "{who} makes for {item} by {}: ({d:.0} m off)", if ladder.is_empty() { "a climb" } else { ladder.as_str() });
+            story::chart::climb(player, who, ladder, *far, o.name)?
+        }
+        (None, Some(at)) => {
+            log_info!(LOG, "{who} makes for {item}: {walk:.0} m ({d:.0} m off)");
+            story::travel::walk_to(player, who, at, "bg3bot_close_in")?
+        }
+        (None, None) => false,
+    };
+    if !ordered {
         return Ok(None);
     }
     t.walks += 1;
     t.closing = Some(Closing { since: Instant::now(), from, last: from, moved: Instant::now(), towards: item.to_string() });
     Ok(Some(Step::Acted(format!("made for {item}"))))
+}
+
+/// Whether one of those `o` wants kept alive lies dead or down.
+fn guard_fallen(player: &mut Player, o: &Objective) -> Result<bool, BridgeError> {
+    for kept in o.guard.iter().filter(|k| **k != story::HOST) {
+        if player.bridge.hitpoints(kept)?.is_some_and(|hp| hp <= 0) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The statuses that hold an ally helpless until a hand helps it out of them.
@@ -257,11 +391,11 @@ pub(super) fn free(player: &mut Player, who: &str, t: &mut Turn, guard: &[&'stat
                 return Ok(Some(Step::Acted(format!("went over to {kept}, to free it"))));
             }
             if !t.dashed && d > movement + HELP_REACH {
-                if let Some(cost) = can_cast(player, who, t, "Shout_Dash", 0.0)? {
+                if let Some((dash, cost)) = arts::dash(player, who, t)? {
                     // (The metres are walked here: no run at an enemy with them.)
                     (t.dashed, t.ran_on) = (true, true);
                     log_info!(LOG, "{who} dashes, to free {kept} ({d:.0} m away)");
-                    cast(player, who, t, "Shout_Dash", &cost, who)?;
+                    cast(player, who, t, dash, &cost, who)?;
                     return Ok(Some(Step::Acted("dashed".into())));
                 }
             }
@@ -296,14 +430,36 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             return Ok(Some(step));
         }
     }
+    // (What the story needs under fire before walking off: in the High Hall nothing was struck at, and the party walked off from the
+    // nautiloid's mind flayers turn after turn, the way up left alone, 2026-12-17.)
+    let pursued = objective.filter(|o| whole && under_fire(o, foes, player.state.round));
+    // (Not while one it is pursued with lies fallen: the Emperor alone dominates the crown, and is raised before anybody goes on.)
+    let pursued = match pursued {
+        Some(o) if guard_fallen(player, o)? || part_done(player, who, &o.done)? => None,
+        pursued => pursued,
+    };
+    if let Some(o) = pursued {
+        if let Some(step) = make_for(player, who, t, o, movement)? {
+            return Ok(Some(step));
+        }
+        // (Got there: the spell the story wants cast there comes next, before any walk off from the fight.)
+        if let Some(step) = story_cast(player, who, t, objective, movement)? {
+            return Ok(Some(step));
+        }
+        // (Who is to cast it, under a sanctuary, strikes nobody on the way: a blow ends the sanctuary, and the Emperor struck a mind
+        // flayer the turn Shadowheart warded him, and was cut down at twenty metres from the crown, 2026-12-17.)
+        if casts_there(player, who, o, None)? && player.bridge.has_status(who, SANCTUARY)? {
+            (t.actions, t.blows, t.bonus) = (0, 0, 0);
+            log_info!(LOG, "{who} keeps its sanctuary: no blow on the way, for {}", o.name);
+            return Ok(None);
+        }
+    }
     if whole && withdraw(player, who, t, foes, movement)? {
         return Ok(Some(Step::Acted("walked off from a fight nothing can be struck in".into())));
     }
     if whole {
-        if let Some(o) = objective.filter(|o| under_fire(o, foes, player.state.round)) {
-            if let Some(step) = make_for(player, who, t, o, movement)? {
-                return Ok(Some(step));
-            }
+        // (A place or a thing to break is only made for and struck: past that, or with no way there, the member fights on.)
+        if let Some(o) = pursued.filter(|o| !matches!(o.goal, Goal::Reach(..) | Goal::Attack(..))) {
             t.actions -= 1;
             t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
             let step = story::order(player, who, o)?;
@@ -547,10 +703,10 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             } else if shot_reaches {
                 log_info!(LOG, "{who} does not dash towards {}: a shot reaches from here", enemy.name);
                 t.out_of_reach.push(enemy.name.clone());
-            } else if let Some(cost) = can_cast(player, who, t, "Shout_Dash", 0.0)? {
+            } else if let Some((dash, cost)) = arts::dash(player, who, t)? {
                 log_info!(LOG, "{who} dashes towards {} ({:.0} m away)", enemy.name, enemy.distance);
                 t.dashed = true;
-                cast(player, who, t, "Shout_Dash", &cost, who)?;
+                cast(player, who, t, dash, &cost, who)?;
                 return Ok(Some(Step::Acted("dashed".into())));
             }
         }

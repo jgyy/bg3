@@ -73,8 +73,6 @@ const HURRIED: Duration = Duration::from_millis(1500);
 const BOLD_AFTER: Duration = Duration::from_secs(3 * 60);
 /// How far short of its target the map's way ends when no walk leads there from where the host stands.
 const CUT_OFF: f64 = 80.0;
-/// How far short of its target the map's way may end for the engine's own ground to be looked over for a way on.
-const FLOOD_WORTH: f64 = 40.0;
 /// How often the map is asked whether a walk leads to the objective's target at all.
 const CUT_OFF_EVERY: Duration = Duration::from_secs(20);
 /// How long an objective given up stays given up across runs of the bot, and a side matter: its walk there and its
@@ -82,8 +80,7 @@ const CUT_OFF_EVERY: Duration = Duration::from_secs(20);
 const GIVEN_UP_KEPT: (Duration, Duration) = (Duration::from_secs(2 * 3600), Duration::from_secs(48 * 3600));
 /// How near a spot the host stands to be taken to stand there still (metres).
 const STOOD_NEAR: f64 = 3.0;
-/// How long the host may stand so, an order under way, before the objective is given up (a side matter, or what the
-/// exploring goes to: that one thing is left).
+/// How long the host may stand so, an order under way, before the objective is given up (a side matter, or what the exploring goes to: that one thing is left).
 const STOOD_FOR: Duration = Duration::from_secs(15);
 /// How long a needed step may see the host stand so (an order under way), before it is given up.
 const STOOD_LONG: Duration = Duration::from_secs(300);
@@ -99,11 +96,9 @@ const NO_WAY_PATIENCE: Duration = Duration::from_secs(45);
 const GATHER_HOLD: Duration = Duration::from_secs(3 * 60);
 /// How often the party is seen to (rests, loot, stragglers) while the host walks.
 const SEE_TO_EVERY: Duration = Duration::from_secs(6);
-/// How far from a character the host may ask them to talk at most, where no walk leads nearer (a caged or perched
-/// character is a few metres off the ground).
+/// How far from a character the host may ask them to talk at most, where no walk leads nearer (a caged or perched character is a few metres off the ground).
 pub(crate) const TALK_RANGE: f64 = 6.5;
-/// How close the host walks to a character before asking them to talk, as a player's character walks up to whom
-/// the player clicks.
+/// How close the host walks to a character before asking them to talk, as a player's character walks up to whom the player clicks.
 pub(crate) const TALK_NEAR: f64 = 3.0;
 /// How close a character walks to an item before using it or taking it.
 const USE_NEAR: f64 = 2.5;
@@ -116,8 +111,7 @@ pub(crate) const NULL_GUID: &str = "NULL_00000000-0000-0000-0000-000000000000";
 const GATHERING: &str = "the party's gathering";
 /// How near a companion met before must be to be asked to come along again (rather than met afresh).
 const REJOIN: f64 = 40.0;
-/// How far from an item a character may use it at most, where no walk leads nearer (a lever on a wall, one on a
-/// platform's own floor).
+/// How far from an item a character may use it at most, where no walk leads nearer (a lever on a wall, one on a platform's own floor).
 const USE_RANGE: f64 = 6.0;
 /// How long one use of a sequence is given before the next.
 const SEQUENCE_STEP: Duration = Duration::from_secs(4);
@@ -142,8 +136,8 @@ const ATTACK_RANGE: f64 = 15.0;
 const WARD_RANGE: f64 = 48.0;
 /// In an objective's list of those kept alive: the party's own leader.
 pub const HOST: &str = "host";
-/// Ranged cantrips that can hit an object out of reach, best first.
-const RANGED_CANTRIPS: [&str; 4] = ["Projectile_FireBolt", "Projectile_RayOfFrost", "Projectile_EldritchBlast", "Target_SacredFlame"];
+/// Ranged cantrips that can hit an object out of reach, best first (force first: fire did nothing to a barrel at the burning inn, 2026-12-17).
+pub(crate) const RANGED_CANTRIPS: [&str; 4] = ["Projectile_EldritchBlast", "Projectile_RayOfFrost", "Projectile_FireBolt", "Target_SacredFlame"];
 
 /// Answers no objective wants: they start a fight, end a conversation that may matter, or open a screen that asks
 /// for something the bot has not chosen (Gale asking for a magic item out of the packs).
@@ -198,6 +192,8 @@ pub struct Story {
     current: Option<(&'static str, Instant)>,
     /// the objective pursued before that one
     previous: Option<&'static str>,
+    /// an objective before the one pursued found not done again, and since when (see `walkthrough::progress::held_back`)
+    pub(crate) reopened: Option<(&'static str, Instant)>,
     /// what a fight goes on for once the objective pursued is done: of which one, which, and when found
     pub(crate) fought_next: Option<(&'static str, Option<&'static Objective>, Instant)>,
     /// when the fight under way was last matched with the objective whose enemies are in it
@@ -210,6 +206,8 @@ pub struct Story {
     uses: (&'static str, u32),
     /// when the objective's item was last used
     used_at: Option<Instant>,
+    /// the casts from afar at things (see [`strikes::shoot`])
+    pub(crate) shot: strikes::Shot,
     /// since when the party gathers before a wall that opens for a moment (see [`strikes`])
     gathers_since: Option<Instant>,
     /// the talks asked for of an objective: its name and how many
@@ -377,13 +375,14 @@ impl Story {
     }
 
     /// A game saved at `saved` (seconds of the calendar, 0 where not known) was loaded: an objective done by being used once
-    /// since then ([`Goal::UseOnce`]: done with whatever came of it) is not done in that game, and is taken up again. (A walls'
+    /// since then ([`Goal::UseOnce`]: done with whatever came of it), or an exploring ended since, is not done in that game, and is
+    /// taken up again. (A walls'
     /// button pressed before the load was never pressed again in the replay, and the trial could not be solved from it.)
     pub fn rewind_once_used(&mut self, saved: u64) {
         let undone: Vec<&'static str> = self
             .given_up
             .iter()
-            .filter(|(name, (_, at))| saved > 0 && *at > saved && MAIN_LINE.iter().any(|o| o.name == **name && !o.once && matches!(o.goal, Goal::UseOnce(_) | Goal::Shop)))
+            .filter(|(name, (_, at))| saved > 0 && *at > saved && MAIN_LINE.iter().any(|o| o.name == **name && !o.once && matches!(o.goal, Goal::UseOnce(_) | Goal::Shop | Goal::Explore)))
             .map(|(name, _)| *name)
             .collect();
         for name in undone {
@@ -472,6 +471,7 @@ fn target(goal: &Goal) -> Option<&'static str> {
         | Goal::Talk(t)
         | Goal::Reach(t, _)
         | Goal::Attack(t)
+        | Goal::Cast(_, t)
         | Goal::Take(t)
         | Goal::Specimens(t)
         | Goal::TryEach(t)
@@ -800,11 +800,11 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                     player.story.reach_asked = None;
                 }
                 waypoint::Reach::Nowhere => {
-                    // (The engine's own ground may lead there where the map's does not: the walk is tried then. Not where
-                    // the map's way ends a long way off: there the target is in another part of the level, which "nearer" over
-                    // the ground does not tell of.)
+                    // (The engine's own ground may lead there where the map's does not: the walk is tried then, where it is worth it.)
                     let leads = match (player.bridge.position(&host)?, player.bridge.position(&bound)?) {
-                        (Some(from), Some(to)) => chart::short_of(player, &host, from, to)?.is_none_or(|short| short <= FLOOD_WORTH) && travel::flood_leads(player, &host, from, to)?,
+                        (Some(from), Some(to)) => {
+                            travel::flood_worth(chart::short_of(player, &host, from, to)?, from, to) && (chart::try_gaps(player, &host, from, to)? || travel::flood_leads(player, &host, from, to)?)
+                        }
                         _ => false,
                     };
                     if !leads {
@@ -876,7 +876,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                     let minor = o.optional || (matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Take(_)) && o.unseen.is_empty());
                     // (Nor for the nights an objective rests: the host stands by design, until the upkeep asks for the next.)
                     let waited = minor && since.elapsed() > STOOD_FOR || since.elapsed() > STOOD_LONG;
-                    if waited && o.goal != Goal::Nights && !player.state.in_combat() && !player.state.in_dialog() && !player.state.in_camp(&host) {
+                    // (Nor for one stood by on purpose till it is out of a fire: given up, the counsellor burnt, 2026-12-17.)
+                    let by_design = o.goal == Goal::Nights || o.stays && matches!(o.goal, Goal::Reach(..));
+                    if waited && !by_design && !player.state.in_combat() && !player.state.in_dialog() && !player.state.in_camp(&host) {
                         if let Some(step) = waypoint::escape(player, &host, o.name)? {
                             player.story.stood = None;
                             return Ok(step);

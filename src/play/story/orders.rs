@@ -1,7 +1,7 @@
 //! The orders of an objective's goal: walking up and talking, using, taking or attacking, trying one after another,
 //! exploring, hunting and travelling, one order at a time.
 
-use super::strikes::{breach, out_of_sight, shock, stand, threshold, ON_THE_SPOT, STAND_NEAR, WEAPON_SHOT};
+use super::strikes::{breach, cast_on, out_of_sight, shock, shoot, stand, threshold, BLOW_EVERY, CAST_FROM, ON_THE_SPOT, STAND_NEAR, WEAPON_SHOT};
 use super::*;
 use crate::bridge::osi::Pos;
 
@@ -348,7 +348,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                     return Ok(Step::Waited(format!("{}: used", o.name)));
                 }
                 log_info!(LOG, "{}: {who} uses {item}", o.name);
-                if o.done.leaves() || item.contains("Teleporter") || item.contains("Portal") || item.contains("EntranceHelper") {
+                // (The brain stem asks the same before the party climbs it to the last battle: it was declined twice, 2026-12-17.)
+                if o.done.leaves() || item.contains("Teleporter") || item.contains("Portal") || item.contains("EntranceHelper") || item.contains("BrainStemClimb") {
                     // A level's exit asks whether the party is ready to go: the bot is.
                     player.asked = Some(Instant::now());
                 }
@@ -626,7 +627,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 if let Some(step) = explore::order(player, who, o.name)? {
                     return Ok(step);
                 }
-                log_info!(LOG, "{}: all of it seen that a walk leads to", o.name);
+                let (seen, all, unreached) = player.story.explore.coverage(o.level).unwrap_or_default();
+                log_info!(LOG, "{}: all of it seen that a walk leads to ({seen} of its {all} spots; {unreached} no walk got to)", o.name);
             }
             player.story.give_up(o.name);
         }
@@ -646,6 +648,11 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             player.story.give_up(o.name);
         }
         Goal::Shock(struck) => return shock(player, who, o, struck),
+        Goal::Cast(spell, obj) => {
+            if travel::walk_up(player, who, obj, CAST_FROM, CAST_FROM, o.name)? {
+                return cast_on(player, o, spell, obj);
+            }
+        }
         // (What is struck from one spot only: the journey to it as to anything, then the spot, then the shot.)
         Goal::Attack(obj) if stand(obj).is_some() && player.bridge.distance(who, obj)?.unwrap_or(f64::MAX) > STAND_NEAR => {
             travel::hop(player, who, obj, o.name)?;
@@ -663,6 +670,17 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 player.bridge.attack(who, obj)?;
             } else {
                 log_info!(LOG, "{}: {who} shoots at {obj} from its spot", o.name);
+            }
+        }
+        // (A foe the story keeps dead till a hand is laid on it: Ansur's bones rise once somebody goes to search them, as a click on
+        // them does. Fire bolts at the bones did nothing for a minute, and the dragon was given up, 2026-12-17.)
+        Goal::Attack(obj) if player.bridge.is("IsCharacter", obj)? && player.bridge.is("IsDead", obj)? => {
+            if travel::walk_up(player, who, obj, USE_NEAR, TAKE_RANGE, o.name)? {
+                if !player.story.loot.opening() {
+                    log_info!(LOG, "{}: {who} searches the body of {obj}, which the story wants beaten", o.name);
+                }
+                super::loot::open_body(player, who, obj)?;
+                return Ok(Step::Acted(format!("{}: searching {obj}", o.name)));
             }
         }
         Goal::Attack(obj) if player.bridge.distance(who, obj)?.unwrap_or(f64::MAX) > ATTACK_RANGE => {
@@ -692,8 +710,13 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 _ => false,
             };
             let struck = obj.contains("Door") || obj.contains("_Obstruction_") || obj.contains("_CaveIn_");
-            // (A big thing's middle is never nearer than its sides let: the blow's own order steps in the rest.)
-            if struck && !reach && !travel::walk_up(player, who, obj, 1.5, 3.5, o.name)? {
+            // (A blow under way is let land: a walk ordered meanwhile calls it off.)
+            if player.story.shot.blow.is_some_and(|t| t.elapsed() < BLOW_EVERY.div_f64(player.speed.max(1.0))) {
+                return Ok(Step::Waited(format!("{}: a blow is on its way", o.name)));
+            }
+            // (A big thing's middle is never nearer than its sides let: the blow's own order steps in the rest. The rubble before the
+            // burning inn's door has its middle five metres in.)
+            if struck && !reach && !travel::walk_up(player, who, obj, 1.5, 6.0, o.name)? {
                 return Ok(Step::Acted(format!("{}: walking up", o.name)));
             }
             let mut ranged = None;
@@ -701,7 +724,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 // (Whoever of the party knows one, the host first: a barbarian has none, and struck at the outpost's moonstone
                 // nine metres overhead with an axe.)
                 let casters: Vec<String> = std::iter::once(who.to_string()).chain(player.story.companions().into_iter().filter(|c| !crate::bridge::osi::same(c, who))).collect();
-                'found: for spell in RANGED_CANTRIPS {
+                'found: for spell in RANGED_CANTRIPS.into_iter().filter(|spell| !player.story.shot.useless(spell, obj)) {
                     for caster in &casters {
                         if (caster == who || player.bridge.in_party(caster)?) && player.bridge.has_spell(caster, spell)? {
                             ranged = Some((caster.clone(), spell));
@@ -712,16 +735,20 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             }
             match ranged {
                 Some((caster, spell)) => {
-                    log_info!(LOG, "{}: {caster} casts {spell} at {obj}", o.name);
-                    // (From where the caster stands: with a walk up allowed the engine plans one to what no walk leads to, a stone
-                    // nine metres overhead, and casts nothing. The walk up only where the cast from here is not taken.)
-                    if !player.bridge.use_spell_here(&caster, spell, obj)? {
-                        player.bridge.use_spell(&caster, spell, obj)?;
+                    if let Some(step) = shoot(player, o, &caster, spell, obj)? {
+                        return Ok(step);
                     }
+                    // (One that does nothing to it: the next, else a blow.)
+                    if player.story.shot.useless(spell, obj) {
+                        return Ok(Step::Acted(format!("{}: {spell} left off", o.name)));
+                    }
+                    player.story.give_up(o.name);
+                    return Ok(Step::Acted(format!("gave up on {}", o.name)));
                 }
                 None => {
                     log_info!(LOG, "{}: {who} attacks {obj}", o.name);
                     player.bridge.attack(who, obj)?;
+                    player.story.shot.blow = Some(Instant::now());
                 }
             }
         }
@@ -841,6 +868,9 @@ fn rolled(o: &Objective) -> bool {
 
 /// The spell that is itself the talk with a body: no body answers one who walks up and speaks to it.
 const ASK_THE_DEAD: &str = "Target_SpeakWithDead";
+/// The same spell as each way to it knows it, the free ones first: a warlock's invocation (at will), the Dank Crypt's amulet and the
+/// Thayan book (once a rest each), then the cleric's (a slot).
+const DEAD_SPEECH: [&str; 4] = ["Target_SpeakWithDead_WhispersOfTheGrave", "Target_SpeakWithDead_Amulet_CHA", "Target_GLO_DangerousBook_SpeakWithDead", ASK_THE_DEAD];
 /// How long a body asked by the spell is given to begin to answer before the spell is cast again.
 const DEAD_ANSWER: Duration = Duration::from_secs(8);
 /// How many times a body is asked by the spell for one objective before it is given up (it answers five questions ever).
@@ -875,24 +905,27 @@ fn ward(player: &mut Player, o: &Objective) -> Result<Option<Step>, BridgeError>
                 continue;
             }
             player.story.warded.push((o.name, spell, kept));
-            let cost = player.combat.costs.of(spell);
             // (`host`: the party's own leader, who goes into the fight first.)
             let on = match kept {
                 HOST => player.story.host.clone().unwrap_or_default(),
                 other => other.to_string(),
             };
+            let ways: &[&str] = if spell == ASK_THE_DEAD { &DEAD_SPEECH } else { std::slice::from_ref(&spell) };
             for member in party(player)? {
-                if !player.bridge.has_spell(&member, spell)? {
-                    continue;
+                for &way in ways {
+                    if !player.bridge.has_spell(&member, way)? {
+                        continue;
+                    }
+                    let cost = player.combat.costs.of(way);
+                    let Some(paid) = crate::play::combat::budget::payable(player, &member, way, &cost, 0.0)? else { continue };
+                    log_info!(LOG, "{}: {member} casts {way} on {on}", o.name);
+                    player.combat.ledger.charge(&member, &paid, way);
+                    player.bridge.use_spell(&member, way, &on)?;
+                    if spell == ASK_THE_DEAD {
+                        player.story.asked_to_talk = Some(Instant::now());
+                    }
+                    return Ok(Some(Step::Acted(format!("cast {way} on {on}"))));
                 }
-                let Some(paid) = crate::play::combat::budget::payable(player, &member, spell, &cost, 0.0)? else { continue };
-                log_info!(LOG, "{}: {member} casts {spell} on {on}", o.name);
-                player.combat.ledger.charge(&member, &paid, spell);
-                player.bridge.use_spell(&member, spell, &on)?;
-                if spell == ASK_THE_DEAD {
-                    player.story.asked_to_talk = Some(Instant::now());
-                }
-                return Ok(Some(Step::Acted(format!("cast {spell} on {on}"))));
             }
             log_info!(LOG, "{}: nobody in the party can cast {spell} now", o.name);
         }

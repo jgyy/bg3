@@ -19,6 +19,9 @@ pub enum Goal {
     Reach(&'static str, f64),
     /// attack an object (a cage to break, a door to smash)
     Attack(&'static str),
+    /// cast a spell at an object (a curse lifted off a ghost): by whoever of the party knows it and can pay for it, the host walked up to
+    /// it first; given up where nobody can, or the casts bring nothing about
+    Cast(&'static str, &'static str),
     /// take an item: picked up where it lies, or out of whatever holds it (a body, a chest)
     Take(&'static str),
     /// take the mind flayers' parasites, all of them, out of what holds them (see [`super::loot`])
@@ -538,6 +541,7 @@ mod tests {
                 | Goal::Talk(t)
                 | Goal::Reach(t, _)
                 | Goal::Attack(t)
+                | Goal::Cast(_, t)
                 | Goal::Take(t)
                 | Goal::Specimens(t)
                 | Goal::TryEach(t)

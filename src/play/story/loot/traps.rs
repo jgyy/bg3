@@ -24,7 +24,7 @@ use crate::play::{Player, Step};
 static LOG: Logger = Logger::new("bg3bot.traps");
 
 /// What the disarm toolkit is made from (the game spells it so).
-const KIT: &str = "TOOL_GEN_Disam_Toolkit_A_22c74b5e-bef2-41b1-b9ed-f4acc766d4ee";
+pub(crate) const KIT: &str = "TOOL_GEN_Disam_Toolkit_A_22c74b5e-bef2-41b1-b9ed-f4acc766d4ee";
 /// The name the roll's answer comes by (`RollResult`).
 const ROLL: &str = "bg3bot_disarm";
 /// How near the host a spotted trap is disarmed as the party goes by on the story's business, and while it is out
@@ -375,7 +375,8 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
     let kept = traps.going.as_ref().and_then(|(going, _)| traps.armed.iter().find(|t| t.0 == *going && !traps.left.contains(going)));
     let nearest = kept.or_else(|| traps.armed.iter().filter(open).min_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here))));
     let Some((trap, at)) = nearest.cloned() else { return Ok(None) };
-    if player.bridge.query("GetItemByTemplateInInventory", &[json!(KIT), json!(host), Value::Null])?.is_none() {
+    // (A kit in another's pack is handed over, as a player drags it across.)
+    if !super::lock::fetch(player, KIT, host)? {
         return Ok(None);
     }
     let leave = |player: &mut Player, why: &str| {

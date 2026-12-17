@@ -63,6 +63,17 @@ pub(super) const SPELLS: [&str; 15] = [
     throne::WARD.0,
 ];
 
+/// The dash `who` can take now and what it costs: its own, or the one the game gives those it plays for the party (the Emperor has only
+/// that one: he walked nine metres a turn behind the others, who dashed for the crown atop the brain, 2026-12-17).
+pub(super) fn dash(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<(&'static str, Cost)>, BridgeError> {
+    for spell in throne::DASHES {
+        if let Some(cost) = super::can_cast(player, who, t, spell, 0.0)? {
+            return Ok(Some((spell, cost)));
+        }
+    }
+    Ok(None)
+}
+
 /// The power that lets the next of the others be used at no cost, once a long rest: a passive of its owner's, and what it
 /// is written down under once used.
 const FREECAST: &str = "TAD_Freecast";

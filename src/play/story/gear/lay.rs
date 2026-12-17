@@ -11,7 +11,8 @@ use crate::log_info;
 use crate::play::story::travel;
 use crate::play::{Player, Step};
 
-/// A thing to lay: the tag it carries, the trigger it is laid in, and the flag the story sets once it lies there.
+/// A thing to lay: the tag it carries (or the thing itself, by its story name), the trigger it is laid in (or the thing it is laid on), and
+/// the flag the story sets once it lies there (none: the objective's own end tells).
 pub(crate) type Laid = (&'static str, &'static str, &'static str);
 
 /// What is being laid.
@@ -51,9 +52,11 @@ fn aside(place: Pos, from: Pos, k: u32) -> Pos {
 /// not come to lie in its place).
 fn lay(player: &mut Player, who: &str, name: &str, things: &[Laid]) -> Result<Option<Step>, BridgeError> {
     for (tag, place, flag) in things {
-        let set = player.bridge.query("GetFlag", &[json!(flag), json!(NULL_GUID), Value::Null])?;
-        if set.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1) {
-            continue;
+        if !flag.is_empty() {
+            let set = player.bridge.query("GetFlag", &[json!(flag), json!(NULL_GUID), Value::Null])?;
+            if set.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1) {
+                continue;
+            }
         }
         let begun = player.story.gear.laid.take().filter(|l| l.place == *place);
         let mut laying = begun.clone().unwrap_or(Laying { place, item: None, at: Instant::now(), tries: (0, 0) });
@@ -62,8 +65,17 @@ fn lay(player: &mut Player, who: &str, name: &str, things: &[Laid]) -> Result<Op
             return Ok(Some(Step::Waited(format!("{name}: laid"))));
         }
         let (Some(here), Some(there)) = (player.bridge.position(who)?, player.bridge.position(place)?) else { return Ok(None) };
-        let held = player.bridge.query("GetItemByTagInPartyInventory", &[json!(tag), json!(who), Value::Null])?;
-        let held = held.and_then(|a| a.get(2).and_then(Value::as_str).map(str::to_string)).filter(|item| !item.is_empty() && !item.starts_with("NULL_"));
+        let held = if tag.starts_with("S_") {
+            // (A thing of the story's own, by its name: held where one of the party carries it.)
+            let owner = player.bridge.query("GetInventoryOwner", &[json!(tag), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_str).map(str::to_string));
+            let party = crate::play::story::party(player)?;
+            owner.filter(|owner| party.iter().any(|member| same(member, owner))).map(|_| tag.to_string())
+        } else {
+            let held = player.bridge.query("GetItemByTagInPartyInventory", &[json!(tag), json!(who), Value::Null])?;
+            held.and_then(|a| a.get(2).and_then(Value::as_str).map(str::to_string)).filter(|item| !item.is_empty() && !item.starts_with("NULL_"))
+        };
+        // (Laid at the height of its place where that is above the feet, within reach: a painting hangs in a frame on a wall.)
+        let height = if there[1] > here[1] && there[1] - here[1] <= STOREY + 1.0 { there[1] } else { here[1] };
         let (what, step) = match (held, laying.item.clone()) {
             (Some(item), _) => {
                 // (On the same floor: from the shop below, right under the mark, the skull was laid to no avail, 2026-12-17.)
@@ -82,13 +94,13 @@ fn lay(player: &mut Player, who: &str, name: &str, things: &[Laid]) -> Result<Op
                     if !owner.is_some_and(|owner| same(&owner, who)) {
                         player.bridge.call("ToInventory", &[json!(item), json!(who), json!(1), json!(0), json!(0)])?;
                     }
-                    player.bridge.call("DropTo", &[json!(item), json!(there[0]), json!(here[1]), json!(there[2])])?;
+                    player.bridge.call("DropTo", &[json!(item), json!(there[0]), json!(height), json!(there[2])])?;
                     laying.item = Some(item.clone());
                     (item, "lays")
                 }
             }
             (None, Some(item)) if laying.tries.1 < TRIES.1 => {
-                player.bridge.call("ItemDragToPosition", &[json!(item), json!(there[0]), json!(here[1]), json!(there[2])])?;
+                player.bridge.call("ItemDragToPosition", &[json!(item), json!(there[0]), json!(height), json!(there[2])])?;
                 laying.tries.1 += 1;
                 (item, "drags to its place")
             }

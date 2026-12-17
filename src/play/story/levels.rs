@@ -68,14 +68,20 @@ const CHOSEN: Duration = Duration::from_millis(350);
 /// are).
 const SCHOOLS: [&str; 8] = ["Evocation", "Abjuration", "Transmutation", "Illusion", "Conjuration", "Enchantment", "Necromancy", "Divination"];
 /// What is ticked first in a choice made by ticking: a battle master's attacks (none asks a reaction of the player
-/// at each blow), a warlock's invocations, a hunter's ways.
-const PICKS: [&str; 14] = [
+/// at each blow), a warlock's pact and invocations (Wyll the hero: the tome, its cantrips fixed and nothing to summon or bind; the
+/// tongue of beasts at will from the first, and of the dead from the ninth level, as the player asked; a liar's and a persuader's
+/// tongue for his talks, bg3.wiki, Warlock), a hunter's ways.
+const PICKS: [&str; 18] = [
+    "Pact of the Tome",
     "Trip Attack",
     "Menacing Attack",
     "Disarming Attack",
     "Pushing Attack",
     "Agonising Blast",
+    "Beast Speech",
     "Repelling Blast",
+    "Whispers of the Grave",
+    "Beguiling Influence",
     "Devil's Sight",
     "Lifedrinker",
     "Fiendish Vigour",

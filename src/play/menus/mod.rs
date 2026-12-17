@@ -206,6 +206,9 @@ pub(crate) fn save_number(text: &str) -> Option<(bool, u64)> {
     rest.split_whitespace().next()?.parse().ok().map(|number| (quick, number))
 }
 
+/// Why a reaction offered is picked.
+const TAKING_A_REACTION: &str = "taking a reaction worth taking";
+
 /// Why the Load screen's button is clicked.
 pub(crate) const LOADING: &str = "loading the save";
 
@@ -280,8 +283,15 @@ pub fn decide(screen: &Screen, context: &Context) -> Option<Act> {
     if screen.has_widget("ReactionDecisionPopup") {
         // A reaction the game asks about (the fight waits on it): the ones worth taking are taken, any other is
         // declined, and the fight goes on.
+        // (A reaction picked is confirmed where the popup asks for that: picked alone it was picked again every second, and the fight
+        // in the Upper City waited on it for a minute, 2026-12-17.)
+        if context.just_did == Some(TAKING_A_REACTION) {
+            if let Some(act) = click(screen.button("AcceptReactButton"), "confirming the reaction taken") {
+                return Some(act);
+            }
+        }
         let worth = screen.walk().into_iter().find(|n| n.name == "ReactButton" && n.is_button() && n.texts().iter().any(|t| worth_taking(t)));
-        if let Some(act) = click(worth, "taking a reaction worth taking") {
+        if let Some(act) = click(worth, TAKING_A_REACTION) {
             return Some(act);
         }
         return click(screen.button("DoNotReactButton"), "declining a reaction").or(Some(Act::Wait { why: "a reaction is asked" }));
@@ -609,6 +619,9 @@ pub(crate) mod tests {
         let reckless = json!({"id": 60, "type": "ToggleButton", "name": "ReactButton", "enabled": true, "children": [{"id": 62, "type": "TextBlock", "name": "Name", "text": "Reckless Attack"}]});
         let popup = screen("ReactionDecisionPopup", json!([reckless, button(61, "DoNotReactButton", "Do Not React", true)]));
         assert_eq!(decide(&popup, &Context::default()), Some(Act::Click { id: 60, why: "taking a reaction worth taking" }));
+        let confirmed = screen("ReactionDecisionPopup", json!([reckless, button(63, "AcceptReactButton", "Confirm", true), button(61, "DoNotReactButton", "Do Not React", true)]));
+        let picked = Context { just_did: Some(TAKING_A_REACTION), ..Context::default() };
+        assert_eq!(decide(&confirmed, &picked), Some(Act::Click { id: 63, why: "confirming the reaction taken" }));
     }
 
     #[test]

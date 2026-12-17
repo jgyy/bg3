@@ -53,6 +53,8 @@ pub struct LevelMap {
     pub spots: HashMap<String, crate::bridge::osi::Pos>,
     /// its guarded ground (see [`zones::guarded`])
     pub guarded: Vec<(String, [f64; 6])>,
+    /// where creatures lie in wait for the party to step near (see [`zones::lurking`]): each place and how far about it
+    pub lurks: Vec<(crate::bridge::osi::Pos, f64)>,
 }
 
 /// Reads the map of `level` from the packages of the game in `game_dir`.
@@ -66,6 +68,7 @@ pub fn load(game_dir: &Path, level: &str) -> Result<LevelMap, MapError> {
     let mut story_doors = std::collections::BTreeSet::new();
     let mut spots: HashMap<String, crate::bridge::osi::Pos> = HashMap::new();
     let mut guarded: Vec<(String, [f64; 6])> = Vec::new();
+    let mut lurks: Vec<(crate::bridge::osi::Pos, f64)> = Vec::new();
     for pak in &paks {
         for entry in pak.entries.iter().filter(|e| e.name.contains("/Story/RawFiles/Goals/") && e.name.ends_with(".txt")) {
             match pak.read(entry) {
@@ -106,6 +109,10 @@ pub fn load(game_dir: &Path, level: &str) -> Result<LevelMap, MapError> {
                             Ok(found) => spots.extend(found),
                             Err(e) => log_warning!(LOG, "the trigger spots of {level} in {}: {e}", entry.name),
                         }
+                        match zones::lurking(&bytes) {
+                            Ok(found) => lurks.extend(found),
+                            Err(e) => log_warning!(LOG, "the lurking places of {level} in {}: {e}", entry.name),
+                        }
                     }
                     Err(e) => log_warning!(LOG, "the triggers of {level} in {}: {e}", entry.name),
                 }
@@ -122,7 +129,8 @@ pub fn load(game_dir: &Path, level: &str) -> Result<LevelMap, MapError> {
     }
     items.sort_by(|a, b| a.guid.cmp(&b.guid));
     items.dedup_by(|a, b| a.guid == b.guid);
-    Ok(LevelMap { grid, objects: items, story_doors: story_doors.into_iter().collect(), spots, guarded })
+    lurks.dedup_by(|a, b| a.0 == b.0);
+    Ok(LevelMap { grid, objects: items, story_doors: story_doors.into_iter().collect(), spots, guarded, lurks })
 }
 
 /// A part of a land with a level of its own (see [`zones::Bounds`]), with what the game's table says of it.

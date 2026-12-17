@@ -109,7 +109,7 @@ pub(super) fn wide(at: Pos) -> impl Iterator<Item = Pos> {
 }
 
 /// The map's way from `from` to `to` for `who` (None when the level has no map or the walker stands off it).
-fn way(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Option<Route>, BridgeError> {
+pub(super) fn way(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Option<Route>, BridgeError> {
     let Some(map) = ready(player, who)? else { return Ok(None) };
     let jumps = super::jumps::in_company(player, who)?;
     // (The secret doors and walls that stand shut across the map's way are kept off here as they are in the walk itself:
@@ -328,7 +328,7 @@ const TRAP_NEAR_END: f64 = 6.0;
 /// The spots of the traps the ways keep off: those of the level's files (the plates and pits that set traps off), what sets off each
 /// armed trap, and the ground that hurts now.
 pub(super) fn trap_spots(player: &Player) -> Vec<Kept> {
-    player.travel.chart.fixtures.traps.iter().map(|at| (*at, crate::play::story::loot::traps::PLATE)).chain(player.story.loot.traps.spots()).chain(player.story.ground.spots()).collect()
+    player.travel.chart.fixtures.traps.iter().copied().chain(player.story.loot.traps.spots()).chain(player.story.ground.spots()).collect()
 }
 
 /// What the names of the things that set off a level's traps hold (in small letters: the game spells them in half a dozen ways, and only
@@ -404,7 +404,7 @@ pub(crate) fn kept_about(player: &Player, from: Pos) -> String {
     let round = |at: &Pos| format!("[{:.0}, {:.0}, {:.0}]", at[0], at[1], at[2]);
     let chart = &player.travel.chart;
     let shut: Vec<String> = chart.shut.iter().filter(|(_, (at, _))| near(at)).map(|(id, (at, _))| format!("{} {}", id.split('_').take(3).collect::<Vec<_>>().join("_"), round(at))).collect();
-    let level: Vec<String> = chart.fixtures.traps.iter().filter(|at| near(at)).map(round).collect();
+    let level: Vec<String> = chart.fixtures.traps.iter().filter(|(at, _)| near(at)).map(|(at, _)| round(at)).collect();
     let armed: Vec<String> =
         player.story.loot.traps.armed_list().iter().filter(|(_, at)| near(at)).map(|(id, at)| format!("{} {}", id.split('_').take(3).collect::<Vec<_>>().join("_"), round(at))).collect();
     let turned: Vec<String> = player.story.turned.iter().filter(|(at, since)| near(at) && since.elapsed() < TURNED_AGE).map(|(at, _)| round(at)).collect();

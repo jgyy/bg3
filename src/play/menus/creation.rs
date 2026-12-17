@@ -38,8 +38,14 @@ pub(crate) struct Character {
 /// The origins, each with other words for it.
 const ORIGINS: [(&str, &[&str]); 8] =
     [("Custom", &["tav"]), ("The Dark Urge", &["dark urge", "durge"]), ("Astarion", &[]), ("Gale", &[]), ("Karlach", &[]), ("Lae'zel", &["laezel"]), ("Shadowheart", &[]), ("Wyll", &[])];
+/// The preset origins in the order the creation screen lays them out: their tiles bear no name it reads (`[ForceUpdate]`), and are
+/// picked by their place, the origin tab's own word telling whether it was the one (read off the screen of 2026-12-17 by the widths
+/// of the names under the tiles).
+const PRESET_ORDER: [&str; 7] = ["Astarion", "Lae'zel", "Gale", "Shadowheart", "Wyll", "Karlach", "The Dark Urge"];
 /// The origins that leave the race, the class and the rest to the player.
 const FREE_ORIGINS: [&str; 2] = ["Custom", "The Dark Urge"];
+/// The origins of the list of one's own (the presets' list holds the rest).
+const CUSTOM_ORIGINS: [&str; 1] = ["Custom"];
 
 /// The races, each with its subraces (none for those without).
 const RACES: [(&str, &[&str]); 11] = [
@@ -169,7 +175,9 @@ fn items(list: &Node) -> Vec<&Node> {
 /// on (nothing left to pick, a later page, a pop-up over it).
 pub(crate) fn step(screen: &Screen, wanted: &Character) -> Option<Act> {
     let w = screen.widget("CharacterCreation")?;
-    if w.walk().into_iter().any(|n| n.is_button() && n.name == "Btn") {
+    // (A question over it first (whether to reset the tutorials: not): it was left open while the origin was looked for, 2026-12-17.)
+    let asked = |w: &Node| w.walk().into_iter().any(|n| n.is_button() && n.name == "Btn");
+    if asked(w) || screen.widget("Dialog_box").is_some_and(asked) {
         return None;
     }
     if let Some(name) = &wanted.name {
@@ -224,13 +232,29 @@ fn pick_origin(w: &Node, tabs: &Node, want: &str) -> Option<Act> {
             return Some(Act::Select { id: list.id, index: at, why: "choosing the origin asked for" });
         }
     }
-    let portraits = lists.first()?;
-    let next = portraits.selected.map_or(0, |s| s + 1);
-    if next < items(portraits).len() as i64 {
-        return Some(Act::Select { id: portraits.id, index: next, why: "looking for the origin asked for" });
+    // (By its place among the presets, where the tiles bear no name: the one the order says first, then on from it, until the tab says
+    // it is the one. The lists not laid out yet are waited for: gone on with the default hero then, the bot played Tav where Wyll was
+    // asked for, 2026-12-17.)
+    let Some(presets) = w.named("presetOrigins") else { return Some(Act::Wait { why: "the origins are being laid out" }) };
+    let guess = PRESET_ORDER.iter().position(|o| named([*o], want).is_some()).map_or(0, |at| at as i64);
+    let count = presets.count.unwrap_or(0).max(items(presets).len() as i64);
+    if CUSTOM_ORIGINS.iter().any(|o| named([*o], want).is_some()) {
+        if let Some(custom) = w.named("customOrigins").filter(|c| c.selected != Some(0)) {
+            return Some(Act::Select { id: custom.id, index: 0, why: "choosing the origin asked for" });
+        }
+    } else {
+        let next = match presets.selected {
+            Some(at) if at >= guess => at + 1,
+            _ => guess,
+        };
+        if next < count {
+            return Some(Act::Select { id: presets.id, index: next, why: "choosing the origin asked for" });
+        }
     }
-    log_warning!(LOG, "the creation screen shows no origin {want:?}: left as it is");
-    None
+    // (What the screen shows, for the picking to be taught it: never gone on with another hero than the one asked for.)
+    let shown: Vec<String> = lists.iter().flat_map(|l| items(l)).map(|i| format!("{:?}", i.walk().into_iter().flat_map(|n| n.texts()).collect::<Vec<_>>())).collect();
+    log_warning!(LOG, "the creation screen shows no origin {want:?} (the tab says {chosen:?}; the lists hold {shown:?}): waiting");
+    Some(Act::Wait { why: "the origin asked for is not found on the creation screen" })
 }
 
 /// Fills a tab still pending with the game's own recommendation; None when none is.
@@ -303,11 +327,20 @@ mod tests {
         assert_eq!(wyll.origin.as_deref(), Some("Wyll"));
         assert!(Character { origin: Some("Gale".into()), class: Some("Bard".into()), ..Character::default() }.checked().is_err(), "a companion's class is its own");
         assert_eq!(Character { origin: Some("durge".into()), class: Some("Bard".into()), ..Character::default() }.checked().expect("free").origin.as_deref(), Some("The Dark Urge"));
-        let portraits = |selected: i64| json!({"id": 60, "type": "ls.LSListBox", "name": "presetOrigins", "selected": selected, "children": [{"id": 200, "type": "ListBoxItem"}, {"id": 201, "type": "ListBoxItem"}]});
-        let at = screen(json!([tabs(0, "Elf", "Barbarian", "Sage", None), portraits(0)]));
-        assert_eq!(step(&at, &wyll), Some(Act::Select { id: 60, index: 1, why: "looking for the origin asked for" }));
-        let none_left = screen(json!([tabs(0, "Elf", "Barbarian", "Sage", None), portraits(1)]));
-        assert_eq!(step(&none_left, &wyll), None);
+        // (Seven tiles with no names it reads, as the screen lays them out: picked by place, the tab telling which it is.)
+        let portraits = |selected: i64| {
+            let tiles: Vec<Value> = (0..7).map(|i| json!({"id": 200 + i, "type": "Border", "name": "Border", "children": [{"id": 300 + i, "type": "TextBlock", "text": "[ForceUpdate]"}]})).collect();
+            json!({"id": 60, "type": "ls.LSListBox", "name": "presetOrigins", "selected": selected, "count": 7, "children": tiles})
+        };
+        let at = screen(json!([tabs(0, "Elf", "Barbarian", "Sage", None), portraits(-1)]));
+        assert_eq!(step(&at, &wyll), Some(Act::Select { id: 60, index: 4, why: "choosing the origin asked for" }), "Wyll's place first");
+        let wrong = screen(json!([tabs(0, "Elf", "Barbarian", "Sage", None), portraits(4)]));
+        assert_eq!(step(&wrong, &wyll), Some(Act::Select { id: 60, index: 5, why: "choosing the origin asked for" }), "the tab says another: on from it");
+        let none_left = screen(json!([tabs(0, "Elf", "Barbarian", "Sage", None), portraits(6)]));
+        assert_eq!(step(&none_left, &wyll), Some(Act::Wait { why: "the origin asked for is not found on the creation screen" }), "never another hero");
+        let mut chosen = tabs(0, "Elf", "Barbarian", "Sage", None);
+        chosen["children"][0]["children"][0]["text"] = json!("Wyll");
+        assert_ne!(step(&screen(json!([chosen, portraits(4)])), &wyll).map(|a| a.why()), Some("choosing the origin asked for"), "the tab says Wyll: picked");
     }
 
     #[test]

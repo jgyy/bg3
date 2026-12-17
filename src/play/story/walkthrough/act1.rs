@@ -271,6 +271,9 @@ const CUB_KEPT: (&[&str], &[&str]) = (
 );
 /// The courier's dog has gone to the camp. (Calmed or at play it is not yet a follower: the invitation comes after.)
 const DOG_BEFRIENDED: Done = Done::Flag("CAMP_Courier_Dog_Moved2Camp_7dcb7732-1c76-463a-bec9-251f30860e6c");
+/// Asked to the camp (on the one who asked: the speaker's own knowledge): it comes at the next long rest. (Waited for at its side to be
+/// in camp, the talk was given up as come to nothing after the right answer, 2026-12-17.)
+const DOG_INVITED: Done = Done::Flag("FOR_Courier_Dog_Knows_InvitedToCamp_7acc0e57-1f48-2af8-fd12-3fefd3260079");
 /// The grove's inner court where the druid Kagha holds a tiefling child (walking in starts the talk), the child
 /// (Arabella), and the story flags of the child's fate (Act1_DEN_ShadowDruid.txt).
 const SNAKE_COURT: &str = "S_DEN_SnakesCourtStartBox_01d25948-1be8-4cbe-83de-b75b9cb10fed";
@@ -351,6 +354,10 @@ const MOON_TURNS: &[&str] = &[MOON_DISKS[0], MOON_DISKS[0], MOON_DISKS[1], MOON_
 const MOONS_SET: &str = "GOB_TempleAccess_Event_PuzzleSolved_e48a7760-a5b2-4f2e-9e9c-52645d772bd3";
 /// Whether the snake had the child.
 const ARABELLA_DIED: &str = "DEN_ShadowDruid_State_KidDied_5b5de896-e733-47ae-81df-85a4b25ebfd1";
+/// Set once Karlach turns on the party (`Act1_PLA_KarlachRecruitment.txt`), and once she leaves Wyll's confrontation in anger.
+const KARLACH_HOSTILE: &str = "PLA_KarlachRecruitment_Event_KarlachHostile_cb16919b-08da-485c-a9df-7911ba1572d1";
+/// The latter.
+const KARLACH_LEFT_HOSTILE: &str = "ORI_WyllConfrontation_State_KarlachLeftHostile_7571e7ce-ed9c-4495-a8c7-1bba1fc01c74";
 /// The helm's weak devils (a blow each, and their experience).
 const HELM_DEVILS: &[&str] = &[
     "S_TUT_Helm_Devil_000_1650c758-c9c2-d487-387d-22a269fd7918",
@@ -454,7 +461,7 @@ pub(super) const LINE: &[Objective] = &[
         optional: true,
         prefer: &["[animal handling]", "[speak with animals]", "pet", "camp", "come with"],
         avoid: &["kick", "shoo", "attack", "scare"],
-        ..plain("befriend the courier's dog", "WLD_Main_A", Goal::Talk(SCRATCH), DOG_BEFRIENDED)
+        ..plain("befriend the courier's dog", "WLD_Main_A", Goal::Talk(SCRATCH), Done::Either(&DOG_BEFRIENDED, &DOG_INVITED))
     },
     // The child the druids hold for a stolen idol: freed by talking Kagha round, before anything changes the grove (it
     // is too late once the goblins' leaders fall). A roll lost to the snake is taken back.
@@ -472,6 +479,15 @@ pub(super) const LINE: &[Objective] = &[
     // Then up: a door on the way is jammed by the fire and gives way only to blows, and the locked door of the
     // counsellor's room, used, brings on a talk in which it is broken down. Gone to at once: the inn burns down as
     // soon as the party leaves. (The host alone goes into the fire.)
+    // (The rubble used brings on the Flaming Fists' talk, where Wyll's "you heard her" pushes it down with no roll, else a roll of strength
+    // (bg3.wiki, Rescue the Grand Duke); struck at, it stood half a minute, 2026-12-17. Struck only where that came to nothing.)
+    Objective {
+        optional: true,
+        alone: true,
+        stays: true,
+        prefer: &["you heard her", "push against", "onward", "push!"],
+        ..plain("push the rubble out of the burning inn's door", "WLD_Main_A", Goal::Use(INN_RUBBLE), Done::Either(&Done::Flag(INN_RUBBLE_GONE), &INN_OVER))
+    },
     Objective {
         optional: true,
         alone: true,
@@ -614,7 +630,13 @@ pub(super) const LINE: &[Objective] = &[
     // (Only once they have fallen: asked along with them alive, she left the party for good on its way out of these
     // lands (run 4: `GLO_Companion_Leave`, off stage in the Mountain Pass, no way to have her back). Until then the
     // asking is held, and taken up as soon as they fall.)
-    Objective { prefer: COMPANY, avoid: COMPANY_AVOID, ..plain("recruit Karlach", "WLD_Main_A", Goal::Talk(KARLACH), Done::Either(&Done::Flag(ON_THE_TEAM[2]), &Done::Unset(PALADINS_DEFEATED))) },
+    // (With Wyll the hero, the talk is his confrontation with the devil he was sent for: turned to blows or left in anger, she is lost.)
+    Objective {
+        prefer: COMPANY,
+        avoid: COMPANY_AVOID,
+        undo: &[KARLACH_HOSTILE, KARLACH_LEFT_HOSTILE],
+        ..plain("recruit Karlach", "WLD_Main_A", Goal::Talk(KARLACH), Done::Either(&Done::Flag(ON_THE_TEAM[2]), &Done::Unset(PALADINS_DEFEATED)))
+    },
     // The goblin camp (Act1_GOB_*.txt): its three leaders are what the first act is about, and the experience the
     // lands beyond are meant to be entered with (a party that walked past them stood at their gates three levels
     // short). The camp lets a marked one walk in; each leader is struck where it stands, the priestess first (she

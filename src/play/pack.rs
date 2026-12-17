@@ -46,13 +46,33 @@ const FILES: [&str; 3] = ["Object.txt", "Weapon.txt", "Armor.txt"];
 const HEAVY: f64 = 1.0;
 /// What a thing the data tells no weight of is taken to weigh.
 const UNKNOWN: f64 = 0.5;
-/// What is never sent to the camp has in its name: the purse, a light against the dark, scrolls, keys, and what alchemy
-/// is brewed from (its herbs, mushrooms and extracts are taken from the party's own packs only).
-const NEVER: [&str; 7] = ["LOOT_Gold", "Torch", "SCROLL", "Key", "ALCH_", "CONS_Herbs", "CONS_Mushrooms"];
+/// What is never sent to the camp has in its name: the purse, a light against the dark, scrolls, keys, what alchemy
+/// is brewed from (its herbs, mushrooms and extracts are taken from the party's own packs only), and the tools for locks and traps.
+const NEVER: [&str; 9] = ["LOOT_Gold", "Torch", "SCROLL", "Key", "ALCH_", "CONS_Herbs", "CONS_Mushrooms", "ThievesTools", "Disam_Toolkit"];
 /// What is never sold has in its name: tools, light, scrolls and potions, food, books, keys, runes, quest and unique
 /// things, alchemy's extracts and grenades.
-const NEVER_SELL: [&str; 19] =
-    ["LOOT_Gold", "Torch", "SCROLL", "Scroll", "Key", "ThievesTools", "Disarm", "Potion", "CONS_", "BOOK_", "Quest", "UNI_", "MAG_", "Revivify", "Arrow", "Bomb", "Rune", "ALCH_", "GRN_"];
+const NEVER_SELL: [&str; 20] = [
+    "LOOT_Gold",
+    "Torch",
+    "SCROLL",
+    "Scroll",
+    "Key",
+    "ThievesTools",
+    "Disarm",
+    "Disam_Toolkit",
+    "Potion",
+    "CONS_",
+    "BOOK_",
+    "Quest",
+    "UNI_",
+    "MAG_",
+    "Revivify",
+    "Arrow",
+    "Bomb",
+    "Rune",
+    "ALCH_",
+    "GRN_",
+];
 /// Nor what a story, a companion or a forge is still to ask for, though its name passes for loot: Karlach's iron and
 /// soul coins, the forge's metals and moulds, the hammer against the elder brain, the netherstones and the like.
 const WANTED_LATER: [&str; 11] = ["Infernal", "SoulCoin", "StargazerCoin", "Adamantine", "Mithral", "Forge_Mold", "Orphic", "PetCollar", "MerregonMask", "Netherstone", "Crown_Karsus"];
@@ -621,10 +641,11 @@ mod tests {
         let sack = Thing { bag: true, ..thing("CONT_GEN_CampSupplySack_73d2a047-37c2-514c-1000-000000000000", 0.1) };
         let kit = Thing { amount: 7, ..thing("TOOL_GEN_ThievesTools_A_Open_A_b5624718-91ce-0000-0000-000000000000", 0.2) };
         assert!(scimitar.spare() && hammer.spare() && bone.spare(), "arms nobody wears, heavy tools and junk go first");
-        for kept in [&in_hand, &lyre, &gold, &torch, &scroll] {
+        // (The tools for locks and traps too: sent off, they were bought again at the next trader.)
+        for kept in [&in_hand, &lyre, &gold, &torch, &scroll, &kit] {
             assert!(kept.kept() && !kept.spare() && !kept.ballast(), "{} is never sent", kept.item);
         }
-        for later in [&cheese, &sack, &kit] {
+        for later in [&cheese, &sack] {
             assert!(!later.spare() && later.ballast(), "{} goes only when nothing spare is left", later.item);
         }
         assert!(!potion.spare() && !potion.ballast(), "potions stay in the pack");

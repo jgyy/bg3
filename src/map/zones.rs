@@ -23,6 +23,9 @@ const AREA: &str = "Stats_";
 const GUARDED: &str = "Trespass";
 /// How many corners the outline of a ball has.
 const ROUND: u32 = 16;
+/// What the triggers have in their names that call up a creature when one of the party steps in (the tentacles on the Netherbrain's
+/// back: sixteen rise out of the brain under whoever walks across it, bg3.wiki, The Netherbrain/Combat).
+const LURKING: [&str; 1] = ["TentacleSpawnTrigger"];
 
 /// A deadly space of a level.
 #[derive(Debug, Clone, PartialEq)]
@@ -126,6 +129,28 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Zone>, String> {
         .enumerate()
         .filter(|(_, trigger)| trigger.kind == "GameObjects" && trigger.text("Name").is_some_and(|n| n.contains(DEADLY) && !NOT_OURS.iter().any(|w| n.contains(w))))
         .filter_map(|(i, _)| shape(&all, i))
+        .collect())
+}
+
+/// Where a level's `Triggers/_merged.lsf` file has creatures lie in wait (see [`LURKING`]): each trigger's place and how far about
+/// it the trigger reaches on the ground (a ball's radius, a box's greater half side).
+pub fn lurking(bytes: &[u8]) -> Result<Vec<([f64; 3], f64)>, String> {
+    let all = nodes(bytes, &["Name", "Position", "Extents", "Radius"])?;
+    let placed: std::collections::HashMap<i32, &Raw> = all.iter().filter(|n| n.kind == "Transform").map(|n| (n.parent, n)).collect();
+    Ok(all
+        .iter()
+        .enumerate()
+        .filter(|(_, trigger)| trigger.kind == "GameObjects" && trigger.text("Name").is_some_and(|n| LURKING.iter().any(|w| n.contains(w))))
+        .filter_map(|(i, trigger)| {
+            let at = placed.get(&(i as i32))?.numbers("Position");
+            let extents = trigger.numbers("Extents");
+            let reach = match trigger.numbers("Radius").first() {
+                Some(r) if *r > 0.0 => f64::from(*r),
+                _ if extents.len() == 3 => f64::from(extents[0].max(extents[2])),
+                _ => return None,
+            };
+            (at.len() == 3).then(|| ([f64::from(at[0]), f64::from(at[1]), f64::from(at[2])], reach))
+        })
         .collect())
 }
 

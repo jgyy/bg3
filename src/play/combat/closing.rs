@@ -72,10 +72,19 @@ pub(super) fn rejoin(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe],
     Ok(went)
 }
 
+/// How much higher than one who would leap after it a foe may stand before it is taken to stand on a roof, in metres.
+const ROOF_ABOVE: f64 = 2.5;
+
 /// Brings `who` nearer `towards` at `to` where the way there leads over a gap: the jump, for one at its edge with a bonus action
 /// and the metres for it, else the walk to the edge. Whether one was ordered.
 pub(super) fn leap_nearer(player: &mut Player, who: &str, t: &mut Turn, towards: &str, to: Pos, movement: f64) -> Result<bool, BridgeError> {
     let Some(from) = player.bridge.position(who)? else { return Ok(false) };
+    // (Nor up after one that stands on a roof: the whole party leapt from ledge to roof after the tollhouse's last bandit, out of sight of
+    // it all the while, and at the game's speed it looked as if they were set down there, 2026-12-17.)
+    if to[1] - from[1] > ROOF_ABOVE {
+        log_info!(LOG, "{who} does not leap up after {towards}: it stands {:.0} m higher, on a roof", to[1] - from[1]);
+        return Ok(false);
+    }
     let Some(stretch) = story::chart::over_a_gap(player, who, to, movement - 0.2)? else { return Ok(false) };
     let (story::chart::Stretch::Walk(at) | story::chart::Stretch::Jump(at)) = stretch;
     if let Some(why) = refused(player, who, t, towards, from, at)? {
@@ -477,8 +486,21 @@ pub(super) fn rescue(player: &mut Player, who: &str, t: &mut Turn, movement: f64
         return Ok(None);
     }
     let carries = player.bridge.item_in_inventory(REVIVIFY_SCROLL, who)?.is_some();
-    for ally in story::party(player)? {
-        if same(&ally, who) || player.combat.helped.get(guid(&ally)).is_some_and(|at| at.elapsed() < RAISE_TIME) {
+    // (The dead first: the living of the party are all [`story::party`] names. And those fighting beside the party are kept alive as its
+    // own are, raised when they fall and healed at death's door: the user's wish, 2026-12-17, that as many allies as can be live
+    // through every battle.)
+    let mut allies = crate::play::party::fallen(player)?;
+    let own = allies.len();
+    // (Those beside it are raised while the party holds a scroll more than the one kept for its own, and each is read over once: a
+    // scroll raises none of the soldiers the last battle's allies call in, and two were read over one of them in vain, 2026-12-17.)
+    if carries && scrolls_held(player)? > KEPT_SCROLLS {
+        allies.extend(tactics::fallen_beside(player, who)?.into_iter().filter(|dead| !player.combat.helped.contains_key(guid(dead))));
+    }
+    let beside = own..allies.len();
+    allies.extend(story::party(player)?);
+    allies.extend(tactics::ally_in_need(player, who, GRAVE)?);
+    for (i, ally) in allies.into_iter().enumerate() {
+        if same(&ally, who) || (!beside.contains(&i) && player.combat.helped.get(guid(&ally)).is_some_and(|at| at.elapsed() < RAISE_TIME)) {
             continue;
         }
         if player.bridge.is("IsDead", &ally)? {
@@ -526,6 +548,16 @@ pub(super) fn rescue(player: &mut Player, who: &str, t: &mut Turn, movement: f64
         }
     }
     Ok(None)
+}
+
+/// How many scrolls of revivify the party keeps for its own, not read over the allies beside it.
+const KEPT_SCROLLS: i64 = 1;
+
+/// How many scrolls of revivify the party's living carry in all.
+fn scrolls_held(player: &mut Player) -> Result<i64, BridgeError> {
+    let asks: Vec<serde_json::Value> = story::party(player)?.iter().map(|m| json!({ "query": "TemplateIsInInventory", "args": [REVIVIFY_SCROLL, m, null] })).collect();
+    let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
+    Ok(answers.iter().map(|a| a.pointer("/args/2").and_then(serde_json::Value::as_i64).unwrap_or(0).max(0)).sum())
 }
 
 /// A raising done with: the scroll is spent once the dead stands again (the story's call does not take it).

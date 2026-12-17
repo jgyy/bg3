@@ -24,6 +24,12 @@ use crate::play::Player;
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.flood");
 
+/// How far short of its target the map's way may end for the engine's own ground to be looked over for a way on.
+const WORTH: f64 = 40.0;
+/// How near the walker a target lies, in a straight line, for the engine's own ground to be looked over for a way to it however far
+/// short the map's way ends, in metres. (The map of the Morphic Pool lacks the stairs and planks of the path up from the boat: its way
+/// ended 59 m short of where the Netherbrain is confronted, and every objective of the end was left one after another, 2026-12-17.)
+const NEAR: f64 = 150.0;
 /// Metres between the cells of the flood.
 const LATTICE: f64 = 2.0;
 /// The most a step of the flood may climb or drop, in metres (stairs, a ramp).
@@ -169,6 +175,13 @@ fn ground(player: &Player, who: &str, spots: &[Pos]) -> Result<Vec<Option<Pos>>,
         .collect())
 }
 
+/// Whether the engine's own ground is worth looking over for a way from `from` to `to`, the map's way ending `short` metres short of it
+/// (None: no way at all): not where it ends a long way off and the target lies far, in another part of the level, which "nearer"
+/// over the ground does not tell of.
+pub(in crate::play::story) fn worth(short: Option<f64>, from: Pos, to: Pos) -> bool {
+    short.is_none_or(|short| short <= WORTH) || flat_distance(from, to) <= NEAR
+}
+
 /// Whether the engine's ground leads nearer `to` than `from` (flooded once, the way held for the target): where the map has no
 /// way to a target, the objective is not given up for want of one before this is asked.
 pub(in crate::play::story) fn leads(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
@@ -286,5 +299,14 @@ mod tests {
         let pocket = |p: Pos| ((p[0].abs() <= 6.0) && (p[2].abs() <= 6.0)).then_some(p);
         let path = search([0.0, 0.0, 0.0], [40.0, 0.0, 0.0], 4000, |spots| spots.iter().map(|p| pocket(*p)).collect());
         assert!(path.is_empty(), "no gain: {} cells", path.len());
+    }
+
+    #[test]
+    fn the_engine_is_asked_where_the_map_falls_short_near_its_target_only() {
+        let (dock, confront, far) = ([-894.85, -22.29, 3719.29], [-936.45, -10.95, 3834.07], [5573.05, 10.54, 478.68]);
+        assert!(worth(None, dock, far), "no way at all");
+        assert!(worth(Some(30.0), dock, far), "a short way's end");
+        assert!(worth(Some(59.3), dock, confront), "the Morphic Pool's path up from the boat");
+        assert!(!worth(Some(5166.0), dock, far), "the brain's arena, in another part of the level");
     }
 }

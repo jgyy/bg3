@@ -26,8 +26,6 @@ const ONE_FLOOR: f64 = 1.5;
 const ENOUGH: usize = 3;
 /// How much life the enemies have left at least, taken together, for the same.
 const LIFE: i64 = 150;
-/// How many enemies the owlbear's cub is let in on at most: who dies here is not at the party six months after.
-const FEW: usize = 3;
 /// How many calls the game may refuse a turn before the turn is fought with blows.
 const TRIES: usize = 2;
 /// How far Rolan's pillar of fire reaches around its spot, in metres, and how far off it may be called down.
@@ -42,8 +40,6 @@ const HEALING: (f64, f64) = (23.0, 0.35);
 enum Way {
     /// to a spot by the enemy
     Beside,
-    /// the same, when few enemies are left
-    Late,
     /// on a crowd of enemies, with nobody of the party by them
     Crowd,
     /// on whoever of the party is badly hurt
@@ -68,14 +64,16 @@ const fn beside(spell: &'static str, bars: &'static [&'static str]) -> Call {
 
 /// The calls, the strongest first. (Rolan's fire before anybody is called to stand in it. Left out: the Sharrans, the hag and the
 /// vampire's beasts, whom this story has not won, and Voss' dragon, whose fire is a wall to be drawn.)
-const CALLS: [Call; 17] = [
+///
+/// (Left out too: the company's own, who die in the fight as anybody called does, and are lost for good then: the owlbear's cub, called in
+/// atop the brain, died there and the game was loaded back from the portal into its mind; Yurgir; and Mizora, whom the call leaves at one
+/// hit point, 2026-12-17.)
+const CALLS: [Call; 14] = [
     Call { spell: "Target_END_AllyAbility_IsobelHeal", bars: &["END_ALLYABILITIES_ISOBELALLYCONSUMED"], way: Way::Hurt },
     Call { spell: "Target_END_AllyAbility_RolanArtillery", bars: &["END_ALLYABILTIES_ROLANALLYCONSUMED"], way: Way::Crowd },
     beside("Target_END_AllyAbility_NightsongSummon", &["END_ALLYABILITIES_NIGHTSONGALLYINTERDICTED", "END_ALLYABILITIES_NIGHTSONGALLYCONSUMED"]),
     beside("Target_END_AllyAbility_SteelWatcherSummon", &["END_ALLYABILITIES_WATCHERALLYINTERDICTED", "END_ALLYABILITIES_WATCHERALLYCONSUMED"]),
-    beside("Target_END_AllyAbility_OrthonSummon", &["END_ALLYABILITIES_ORTHONALLYINTERDICTED", "END_ALLYABILITIES_ORTHONALLYCONSUMED"]),
-    beside("Target_END_AllyAbility_MizoraSummon", &["END_ALLYABILITIES_MIZORAALLYINTERDICTED", "END_ALLYABILITIES_MIZORAALLYCONSUMED"]),
-    beside("Target_END_AllyAbilities_GurSummon", &["END_ALLYABILITIES_GURALLIESINTERDICTED", "END_ALLYABILITIES_VAMPIREALLIESINTERDICTED", "END_ALLYABILTIES_GURALLIESCONSUMED"]),
+    beside("Target_END_AllyAbilities_GurSummon", &["END_ALLYABILITIES_GURALLIESINTERDICTED", "END_ALLYABILITIES_VAMPIREALLIESINTERDICTED", "END_ALLYABILITIES_GURALLIESCONSUMED"]),
     beside("Target_END_AllyAbilities_VeteranSummon", &["END_ALLYABILITIES_VETERANALLIESINTERDICTED", "END_ALLYABILITIES_VERTERANALLIESCONSUMED"]),
     beside(
         "Target_END_AllyAbilities_FlamingFistSummon",
@@ -89,7 +87,6 @@ const CALLS: [Call; 17] = [
     beside("Target_END_AllyAbilities_ZhentarimSummon", &["END_ALLYABILTIES_ZHENTARIMALLIESINTERDICTED", "END_ALLYABILTIES_ZHENTARIMALLIESCONSUMED"]),
     // (Barred by the Sharrans' mark in the call's own data, marked with its own by the script.)
     beside("Target_END_AllyAbility_PhasmSummon", &["END_ALLYABILITIES_PHASMALLYINTERDICTED", "END_ALLYABILITIES_SHARALLIESINTERDICTED", "END_ALLYABILITIES_PHASMALLYCONSUMED"]),
-    Call { spell: "Target_END_AllyAbility_OwlbearCubSummon", bars: &["END_ALLYABILITIES_OWLBEARALLYINTERDICTED", "END_ALLYABILITIES_OWLBEARALLYCONSUMED"], way: Way::Late },
 ];
 
 /// Their spells, to be asked about with the others once a turn.
@@ -144,7 +141,11 @@ pub(in crate::play::combat) fn call(player: &mut Player, who: &str, t: &mut Turn
     let Some(near) = foes.iter().filter(|f| f.seen).min_by(|a, b| a.distance.total_cmp(&b.distance)) else { return Ok(None) };
     let Some(here) = player.bridge.position(who)? else { return Ok(None) };
     for call in CALLS {
-        if t.used.iter().any(|u| u == call.spell) || call.way == Way::Late && foes.len() > FEW {
+        // (Once a fight, whoever calls: a call that brings nobody (all those it brought are dead, and the game does not bar it then: the
+        // Gur's call is checked against the Harpers' marks) was made by every member every turn atop the brain, and nothing was struck,
+        // 2026-12-17.)
+        let once = (String::new(), call.spell.to_string());
+        if t.used.iter().any(|u| u == call.spell) || player.combat.used.contains(&once) {
             continue;
         }
         let Some(cost) = can_cast(player, who, t, call.spell, 0.0)? else { continue };
@@ -176,12 +177,13 @@ pub(in crate::play::combat) fn call(player: &mut Player, who: &str, t: &mut Turn
                 t.used.push(call.spell.to_string());
                 cast_at(player, who, t, call.spell, &cost, foe.at)?;
             }
-            Way::Beside | Way::Late => {
+            Way::Beside => {
                 log_info!(LOG, "{who} calls an ally in against {}: {}", near.name, call.spell);
                 t.used.push(call.spell.to_string());
                 cast_at(player, who, t, call.spell, &cost, spot(here, near.at))?;
             }
         }
+        player.combat.used.insert(once);
         return Ok(Some(Step::Acted(format!("called an ally: {}", call.spell))));
     }
     Ok(None)
@@ -226,6 +228,6 @@ mod tests {
         assert!(calls(Some("CTY_Main_A")).is_empty() && calls(None).is_empty());
         let asked = calls(Some(LAST_BATTLE));
         assert!(asked.len() == CALLS.len() && asked.iter().all(|s| s.starts_with("Target_END_AllyAbilit")));
-        assert_eq!(CALLS.last().map(|c| c.way), Some(Way::Late), "the cub comes after everybody else");
+        assert!(!CALLS.iter().any(|c| ["OwlbearCub", "Orthon", "Mizora"].iter().any(|own| c.spell.contains(own))), "none of the company is called in");
     }
 }

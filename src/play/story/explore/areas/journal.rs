@@ -26,9 +26,7 @@ pub(crate) struct Quest {
     pub(crate) title: &'static str,
     /// the objective of the line that takes the chance away
     pub(crate) before: &'static str,
-    /// the steps of its entry that tell it ended as it is to, either of them
-    pub(crate) won: &'static [&'static str],
-    /// the objectives that bring it about, in order
+    /// the objectives that bring it about, in order (the last of them done: it ended as it is to)
     pub(crate) by: &'static [&'static str],
 }
 
@@ -64,6 +62,12 @@ fn kept_as(quest: &Quest) -> String {
     format!("{KEPT_AS}{}", quest.id)
 }
 
+/// The name a companion's own quest bears where that companion is the hero (Wyll's, `ORI_COM_Wyll`, is `ORI_Avatar_Wyll` for Wyll
+/// the hero: asked by its companion's name it never closed); any other quest's own.
+fn hero_id(id: &str) -> String {
+    id.strip_prefix("ORI_COM_").map_or_else(|| id.to_string(), |rest| format!("ORI_Avatar_{rest}"))
+}
+
 /// Whether a yes-or-no question was answered with a yes.
 fn yes(answer: &Value) -> bool {
     answer.get("ok").and_then(Value::as_bool).unwrap_or(false) && answer.get("args").and_then(Value::as_array).and_then(|a| a.last()).and_then(Value::as_i64) == Some(1)
@@ -75,11 +79,18 @@ fn look(player: &mut Player, host: &str) -> Result<(), BridgeError> {
         return Ok(());
     }
     let asked: Vec<&'static Quest> = quests().filter(|quest| !player.story.explore.visits.book.closed.contains_key(quest.id)).collect();
-    let asks: Vec<Value> = asked.iter().map(|quest| json!({ "query": "QuestIsClosed", "args": [quest.id, null] })).collect();
-    let closed: Vec<&'static Quest> = player.bridge.batch(&asks)?.iter().zip(&asked).filter(|(answer, _)| yes(answer)).map(|(_, quest)| *quest).collect();
+    // (Each by its name, and by the one it bears where its companion is the hero.)
+    let asks: Vec<Value> = asked.iter().flat_map(|quest| [quest.id.to_string(), hero_id(quest.id)].map(|id| json!({ "query": "QuestIsClosed", "args": [id, null] }))).collect();
+    let answers = player.bridge.batch(&asks)?;
+    let closed: Vec<&'static Quest> = answers.chunks(2).zip(&asked).filter(|(answer, _)| answer.iter().any(yes)).map(|(_, quest)| *quest).collect();
     for quest in closed {
-        let asks: Vec<Value> = quest.won.iter().map(|step| json!({ "query": "QuestUpdateIsUnlocked", "args": [host, quest.id, step, null] })).collect();
-        let won = player.bridge.batch(&asks)?.iter().any(yes);
+        // (Told by the objective that brings it about last: the journal's own steps go unanswered, `QuestUpdateIsUnlocked` failing whatever
+        // it is asked, and every quest that closed was taken for one lost: Ansur, beaten twice, was undone twice, 2026-12-17.)
+        let last = quest.by.last().and_then(|name| MAIN_LINE.iter().find(|o| o.name == *name));
+        let won = match last {
+            Some(o) => progress::done(player, host, o.level, o)?,
+            None => false,
+        };
         player.story.explore.visits.book.closed.insert(quest.id, won);
         if player.story.explore.visits.book.open.contains(quest.id) {
             log_info!(LOG, "the quest {} is closed: {}", quest.title, if won { "completed" } else { "not as it was to end" });
@@ -230,12 +241,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_companions_quest_is_known_by_the_heros_name_too() {
+        assert_eq!(hero_id("ORI_COM_Wyll"), "ORI_Avatar_Wyll");
+        assert_eq!(hero_id("CTY_Main"), "CTY_Main");
+    }
+
+    #[test]
     fn every_quest_is_brought_about_by_steps_of_the_line_before_its_chance_is_gone() {
         let at = |name: &str| MAIN_LINE.iter().position(|o| o.name == name);
         let mut ids = BTreeSet::new();
         for quest in quests() {
             assert!(ids.insert(quest.id), "{}: listed once", quest.id);
-            assert!(!quest.won.is_empty() && !quest.by.is_empty(), "{}", quest.title);
+            assert!(!quest.by.is_empty(), "{}", quest.title);
             let end = at(quest.before).unwrap_or_else(|| panic!("{}: {} is of the line", quest.title, quest.before));
             for name in quest.by {
                 assert!(at(name).unwrap_or_else(|| panic!("{}: {name} is of the line", quest.title)) < end, "{}: {name} comes before {}", quest.title, quest.before);

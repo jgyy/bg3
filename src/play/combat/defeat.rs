@@ -15,6 +15,8 @@ use crate::play::{story, Player, Step, MAX_FALLS, QUICKLOAD_AGAIN, QUICKLOAD_TIM
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.play");
 
+/// How long one the objective wants kept alive may lie dead in a fight before it is lost (time enough for a scroll to be read over them).
+const KEPT_DEAD: Duration = Duration::from_secs(45);
 /// How long after a fall was counted the game over it leads to is not counted again.
 pub(crate) const FALL_COUNTED: Duration = Duration::from_secs(60);
 
@@ -50,13 +52,34 @@ impl Player {
     /// A fight with everybody of the party down is lost: the save is loaded at once, not after the death scenes and the
     /// Game Over screen (some twenty seconds of them). The step, or None while anybody stands.
     pub(crate) fn give_up_a_lost_fight(&mut self) -> Result<Option<Step>, BridgeError> {
-        if !self.state.in_combat() || self.last_fall.is_some_and(|t| t.elapsed() <= FALL_COUNTED) || !self.wiped()? {
+        if !self.state.in_combat() || self.last_fall.is_some_and(|t| t.elapsed() <= FALL_COUNTED) {
             return Ok(None);
         }
-        log_info!(LOG, "everybody of the party is down: the fight is lost");
+        if self.kept_dead()? {
+            log_info!(LOG, "the one the fight is fought for lies dead and nobody raised them: the fight is lost");
+        } else if self.wiped()? {
+            log_info!(LOG, "everybody of the party is down: the fight is lost");
+        } else {
+            return Ok(None);
+        }
         self.note_fall();
         self.reload = true;
         self.quickload()
+    }
+
+    /// Whether one the objective wants kept alive has lain dead in the fight for [`KEPT_DEAD`]: the fight cannot be won without them (the
+    /// Emperor alone dominates the crown atop the brain). Gale fought on alone over his body for minutes, 2026-12-17.
+    fn kept_dead(&mut self) -> Result<bool, BridgeError> {
+        let kept: Vec<&'static str> = self.story.current().map(|o| o.guard.to_vec()).unwrap_or_default();
+        let mut dead = false;
+        for k in kept.iter().filter(|k| **k != story::HOST) {
+            dead = dead || self.bridge.is("IsDead", k)?;
+        }
+        if !dead {
+            self.kept_dead = None;
+            return Ok(false);
+        }
+        Ok(self.kept_dead.get_or_insert_with(Instant::now).elapsed() > KEPT_DEAD)
     }
 
     /// Whether everybody of the party is down or dead.

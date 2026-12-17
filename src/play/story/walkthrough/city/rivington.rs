@@ -327,7 +327,6 @@ pub(crate) const QUESTS: &[Quest] = &[
         id: "WYR_Clown",
         title: "Find Dribbles the Clown",
         before: THE_BOAT,
-        won: &["Rewarded"],
         by: &[
             "take Dribbles' pelvis from the empty lodging",
             "take Dribbles' arm from Peartree's cellar",
@@ -347,16 +346,14 @@ pub(crate) const QUESTS: &[Quest] = &[
         id: "WYR_OpenHandMurder",
         title: "Solve the Open Hand Temple Murders",
         before: THE_BOAT,
-        won: &["WYR_FinishMurderTribunal", "WYR_ConvinceAnnoyingElephant_GoToDevella"],
         by: &["break Valeria's chain", "send Valeria on her way"],
     },
     // (Fed or sent off hunting, the newborn closes it too, at the price of the city's people: neither counts.)
-    Quest { id: "WYR_Windmill", title: "Feed the Mind Flayer", before: THE_BOAT, won: &["KilledMindflayer"], by: &["kill the newborn mind flayer in the windmill"] },
+    Quest { id: "WYR_Windmill", title: "Feed the Mind Flayer", before: THE_BOAT, by: &["kill the newborn mind flayer in the windmill"] },
     Quest {
         id: "WYR_Donations",
         title: "Investigate the Suspicious Toys",
         before: THE_BOAT,
-        won: &["BanitesDefeated", "ArfurConfessed_AfterFireworks"],
         by: &[
             "find the key to Arfur's chest",
             "take the letter out of Arfur's chest",
@@ -382,7 +379,6 @@ pub(crate) const QUESTS: &[Quest] = &[
         id: "WYR_RedDwarfMother",
         title: "Find the 'Stern Librarian' Ffion",
         before: THE_BOAT,
-        won: &["NotRewarded", "Rewarded"],
         by: &["go through the wardrobe in the flophouse", "look under the bed in the flophouse's den", "tell Mamzell what became of Ffion"],
     },
     // (Wulbren left alive, his head unfetched, ends it: "NoHead".)
@@ -390,14 +386,12 @@ pub(crate) const QUESTS: &[Quest] = &[
         id: "WYR_GnomeHeads",
         title: "Deal with the Gnomes",
         before: THE_BOAT,
-        won: &["NoHead", "Rewarded", "RewardedGenerously"],
         by: &["take Manip Falcäo's task", "make peace between the Gondians and the Ironhands"],
     },
     Quest {
         id: "LOW_Foundry",
         title: "Avenge the Ironhands",
         before: THE_BOAT,
-        won: &["Outcome_BrokeredPeace", "Outcome_SidedWithGondians_WulbrenLeft", "Outcome_SidedWithGondians_WulbrenDead"],
         by: &["have Toobin destroy the Foundry", "overload the Steel Watch's switchboard", "make peace between the Gondians and the Ironhands"],
     },
 ];

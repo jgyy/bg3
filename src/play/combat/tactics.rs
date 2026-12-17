@@ -28,9 +28,10 @@ pub const MELEE_REACH: f64 = 3.5;
 pub(super) const MELEE_HEIGHT: f64 = 3.0;
 /// Below this share of their hit points, an ally is healed.
 const LOW: f64 = 0.4;
-/// Below this share of its hit points, an ally fighting beside the party (not of it) is healed while a slot is to
-/// spare.
-const ALLY_LOW: f64 = 0.25;
+/// Below this share of its hit points, an ally fighting beside the party (not of it) is healed: as soon as one of the party, and with
+/// the last slot too (the user's wish, 2026-12-17, that as many allies as can be live through every battle: they had been healed at a
+/// quarter of their life, and only while a slot was to spare).
+const ALLY_LOW: f64 = 0.4;
 /// Below this share of its own hit points, a healer heals itself.
 const OWN_LOW: f64 = 0.5;
 /// Below this share of their hit points, someone the walkthrough wants kept alive is healed.
@@ -371,9 +372,9 @@ pub(super) fn healths(player: &Player, who: &str, names: &[&str]) -> Result<Vec<
         .collect())
 }
 
-/// An ally fighting beside the party (not of it: the Harpers storming Moonrise) down or nearly, the one nearest death
+/// An ally fighting beside the party (not of it: the Harpers storming Moonrise) at `low` of its life or less, the one nearest death
 /// first, within a healing word's reach.
-fn ally_in_need(player: &Player, who: &str) -> Result<Option<String>, BridgeError> {
+pub(super) fn ally_in_need(player: &Player, who: &str, low: f64) -> Result<Option<String>, BridgeError> {
     let Some((_, _, around)) = &player.combat.around else { return Ok(None) };
     let others: Vec<&String> = around.iter().filter(|c| !same(c, who) && !LIFELESS.iter().any(|l| c.contains(l)) && !crate::play::party::teammate(player, c)).collect();
     if others.is_empty() {
@@ -384,8 +385,44 @@ fn ally_in_need(player: &Player, who: &str) -> Result<Option<String>, BridgeErro
     let yes = |k: usize, at: &str| answers.get(k).and_then(|a| a.pointer(at)).and_then(Value::as_i64) == Some(1);
     let friends: Vec<&str> = others.iter().enumerate().filter(|(i, _)| yes(2 * i, "/args/2") && yes(2 * i + 1, "/args/1")).map(|(_, c)| c.as_str()).collect();
     let shares = healths(player, who, &friends)?;
-    let need = friends.iter().zip(shares).filter_map(|(c, state)| state.filter(|&(share, d, max)| share <= ALLY_LOW && d <= HEAL_RANGE && word_tells(share, max)).map(|(share, ..)| (share, c)));
+    let need = friends.iter().zip(shares).filter_map(|(c, state)| state.filter(|&(share, d, max)| share <= low && d <= HEAL_RANGE && word_tells(share, max)).map(|(share, ..)| (share, c)));
     Ok(need.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, c)| c.to_string()))
+}
+
+/// The names the soldiers called into the last battle bear (Act3c_END_AllyAbilities.txt): a scroll raises none of them (one was read over
+/// a Flaming Fist atop the brain in vain, 2026-12-17), and the company's allies bear none of these.
+const CALLED_IN: [&str; 5] = ["S_END_", "S_LOW_Guildhall_Zhent_Mercenary", "S_LOW_Guildhall_Bodyguard", "S_MOO_AssaultHarper", "S_HAV_HavenOutcasts_"];
+
+/// The allies who fought beside the party (not of it, and none of the summoned, who go when they fall) and lie dead in this fight,
+/// nearest `who` first: a scroll of revivify is read over them as over the party's own.
+pub(super) fn fallen_beside(player: &Player, who: &str) -> Result<Vec<String>, BridgeError> {
+    let Some((_, _, around)) = &player.combat.around else { return Ok(Vec::new()) };
+    let others: Vec<&String> =
+        around.iter().filter(|c| !same(c, who) && !LIFELESS.iter().any(|l| c.contains(l)) && !CALLED_IN.iter().any(|p| c.starts_with(p)) && !crate::play::party::teammate(player, c)).collect();
+    if others.is_empty() {
+        return Ok(Vec::new());
+    }
+    let asks: Vec<Value> = others
+        .iter()
+        .flat_map(|c| {
+            [
+                json!({ "query": "IsDead", "args": [c, null] }),
+                json!({ "query": "IsAlly", "args": [who, c, null] }),
+                json!({ "query": "IsSummon", "args": [c, null] }),
+                json!({ "query": "GetDistanceTo", "args": [who, c, null] }),
+            ]
+        })
+        .collect();
+    let answers = player.bridge.batch(&asks)?;
+    let number = |k: usize, at: &str| answers.get(k).and_then(|a| a.pointer(at)).and_then(Value::as_i64);
+    let mut dead: Vec<(f64, String)> = others
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| number(4 * i, "/args/1") == Some(1) && number(4 * i + 1, "/args/2") == Some(1) && number(4 * i + 2, "/args/1") == Some(0))
+        .map(|(i, c)| (answers.get(4 * i + 3).and_then(|a| a.pointer("/args/2")).and_then(Value::as_f64).unwrap_or(f64::MAX), c.to_string()))
+        .collect();
+    dead.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Ok(dead.into_iter().map(|(_, c)| c).collect())
 }
 
 /// Whether `who` fights in rages (a barbarian: it reads no scroll in one).
@@ -444,11 +481,9 @@ pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reac
         if let Some((_, ally)) = worst {
             return Ok(Some(Bonus::Spell("Target_HealingWord", ally, cost)));
         }
-        // (Nobody of the party needing it: an ally beside it, down or nearly, while a slot is to spare.)
-        if let Some(cost) = can_cast(player, who, t, "Target_HealingWord", 1.0)? {
-            if let Some(ally) = ally_in_need(player, who)? {
-                return Ok(Some(Bonus::Spell("Target_HealingWord", ally, cost)));
-            }
+        // (Nobody of the party needing it: an ally beside it, down or nearly.)
+        if let Some(ally) = ally_in_need(player, who, ALLY_LOW)? {
+            return Ok(Some(Bonus::Spell("Target_HealingWord", ally, cost)));
         }
     }
     // (Outnumbered badly, a potion is drunk sooner: a few blows in one round take more than the last of it.)

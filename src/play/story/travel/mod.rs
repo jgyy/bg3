@@ -47,7 +47,7 @@ mod ride;
 pub use cut_off::{by_nearest, look_afresh, still_cut_off, stranded};
 use felt::{board, next_spot, step_towards};
 pub(crate) use felt::{reachable, walkable};
-pub(in crate::play::story) use flood::leads as flood_leads;
+pub(in crate::play::story) use flood::{leads as flood_leads, worth as flood_worth};
 pub(crate) use ladder::cut_a_looping_climb;
 pub(in crate::play::story) use leaps::{led_to, watch as watch_for_leaps};
 pub(crate) mod harm;

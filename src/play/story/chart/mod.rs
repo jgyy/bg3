@@ -50,7 +50,7 @@ use ladders::{doorways, other_end, CLIMBS, GATES, LEAPS};
 use measure::stood_on;
 pub use measure::{comes_back, cramped, deadly_at, on_foot, passes_by, short_of, walk_length, walks_from, walks_from_each, walks_to, way_end, way_there, Walks};
 pub(crate) use measure::{footholds, ground, kept_about};
-pub(crate) use passages::{doors_into, leads_elsewhere, locked_into, locks_anew, passing, unlock_to_use};
+pub(crate) use passages::{doors_into, leads_elsewhere, locked_into, locks_anew, passing, try_gaps, unlock_to_use};
 use passages::{party_at, passages, usable};
 use watch::{lit, watched};
 pub use watch::{watchers, Watcher};
@@ -100,6 +100,8 @@ const LOCKS_AGE: Duration = Duration::from_secs(20);
 const SAME_FLOOR: f64 = 2.5;
 /// How near the ground's edge the jumper stands to jump (the jump is measured from the edge).
 const TAKE_OFF: f64 = 1.0;
+/// How much nearer the landing the ground's edge is to be than the jumper for it to step up to the edge, in metres.
+const EDGE_GAIN: f64 = 0.25;
 /// The shortest walk worth ordering, in metres.
 const LEAST_ORDER: f64 = 2.0;
 /// How near a cell of the way the host stands to have walked to it, in metres (no nearer than a jump is taken from).
@@ -159,10 +161,14 @@ struct Fixtures {
     nowhere: std::collections::BTreeSet<String>,
     /// its secret doors and walls (no hand opens them: a device somewhere does, and they may move): their names
     secrets: Vec<String>,
-    /// where its traps are set off (pressure plates, the pits of gas and grease)
-    traps: Vec<Pos>,
+    /// where its traps are set off (pressure plates, the pits of gas and grease) and where creatures lie in wait (the brain's tentacles),
+    /// each with how far about it
+    traps: Vec<Kept>,
     /// its ground that is on the map and no more in the game
     lost: bridges::Lost,
+    /// the gaps the game names no ground along that are tried all the same, where nothing else leads on (by their place in `gaps`), and
+    /// when they were chosen
+    trial: Option<(Instant, Vec<usize>)>,
 }
 
 /// A way being followed.
@@ -412,7 +418,9 @@ fn fixtures(player: &Player, map: &LevelMap, level: &str) -> Result<Fixtures, Br
     // (Doorways without ground on the grid are gaps as the others are: a way while the game says a character can stand in them.)
     turned.retain(|(id, _, _)| !GATES.iter().any(|g| g.1 == id));
     out.gaps.0.extend(doorways(&map.grid, &turned));
-    out.traps = measure::plates(player, map)?;
+    // (The tentacles on the brain's back rise under whoever walks across it: the Emperor went for the crown that way, alone, and was
+    // down in his first turn, the party after him, 2026-12-17. The ridges about it lead there as near.)
+    out.traps = measure::plates(player, map)?.into_iter().map(|at| (at, crate::play::story::loot::traps::PLATE)).chain(map.lurks.iter().copied()).collect();
     out.secrets = map
         .objects
         .iter()
@@ -785,8 +793,12 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
     }
     if let Leg::Jump(landing) = first {
         // From the ground's very edge (the cell the jump was measured from): walked up to first.
-        let edge = if start > 0 && !climbing { end(&way.legs[start - 1]) } else { from };
-        if flat_distance(edge, from) > TAKE_OFF {
+        // (Or, where the jump is the way's first leg, the cell the way was found from.)
+        let edge = if climbing { from } else { start.checked_sub(1).map_or(map.grid.position(here), |before| end(&way.legs[before])) };
+        // (And from nearer than a take-off where the jump is longer from here than the walker's reach: on the broken bridge on the road
+        // to the tollhouse Wyll stood a metre short of the edge, and the jump planned for 3.5 m was 4.5 m and never made, 2026-12-17.)
+        let long = flat_distance(from, *landing) > jumps::leap(player, who)? + jumps::LEAP_SLACK && flat_distance(edge, *landing) + EDGE_GAIN < flat_distance(from, *landing);
+        if flat_distance(edge, from) > TAKE_OFF || long {
             if !super::travel::walk_to(player, who, edge, "bg3bot_walk")? {
                 return Ok(Some(false));
             }

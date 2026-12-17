@@ -241,6 +241,12 @@ pub(super) fn helps_over(player: &mut Player, map: &Arc<LevelMap>, who: &str, (f
         return Ok(true);
     }
     let reach = leap(player, &weak)?;
+    // (A way planned already within that one's reach that still has this jump in it has it as one that one makes, from its own edge:
+    // measured from where the host stood, the gap was a metre wider, and the way was found again twice a second for minutes at the
+    // edge of the broken bridge on the road to the tollhouse, 2026-12-17.)
+    if player.travel.chart.together.as_ref().is_some_and(|(of, most, at)| of == target && at.elapsed() < TOGETHER_FOR && *most <= reach + 0.01) {
+        return Ok(false);
+    }
     let off = super::kept_off(player, &map.grid);
     let round = super::way_to(player, who, map, from, to, &off, &[], reach)?;
     let short = player.travel.chart.way.as_ref().map_or(0.0, |way| way.short);
@@ -481,12 +487,14 @@ impl Ordered {
 }
 
 /// What anyone jumps, in metres, before its strength adds to it (the game's `Projectile_Jump`: a range of 4.5 m and
-/// a metre for each point of the jumper's strength modifier).
+/// a metre for each point of the jumper's strength modifier above nothing: a modifier below takes nothing off. Taken off, the
+/// broken road north of the Blighted Village, 4.5 m, was too wide for Wyll and Gale, of strength 8, and the party stood at its
+/// edge; the game had Wyll jump it when told, 2026-12-17).
 const JUMP_BASE: f64 = 4.5;
 /// How long what a walker was found to jump is taken to hold.
 const LEAP_AGE: Duration = Duration::from_secs(5);
 /// How much farther than its reach a jump may be measured (the jumper takes off a step from where it was measured).
-const LEAP_SLACK: f64 = 0.6;
+pub(super) const LEAP_SLACK: f64 = 0.6;
 
 /// How far `who` can jump now, as the game lets a player's character jump: [`JUMP_BASE`] and its strength's
 /// modifier, half of that under a heavy pack and nothing under a heavier one (see [`crate::play::pack`]), and no
@@ -502,7 +510,7 @@ pub(crate) fn leap(player: &mut Player, who: &str) -> Result<f64, BridgeError> {
     }
     let strength = player.bridge.query("GetAbility", &[json!(who), json!("Strength"), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)).unwrap_or(10);
     let times = if player.bridge.has_status(who, LONG_JUMP.0)? { LONG_JUMP.1 } else { 1.0 };
-    let reach = (JUMP_BASE + (strength - 10).div_euclid(2) as f64) * crate::play::pack::jump_share(player, who)? * times;
+    let reach = (JUMP_BASE + (strength - 10).div_euclid(2).max(0) as f64) * crate::play::pack::jump_share(player, who)? * times;
     let leap = if player.bridge.has_status(who, ASTRAL_GRAVITY)? { (reach * ASTRAL_TIMES).clamp(0.0, ASTRAL_JUMP) } else { reach.clamp(0.0, MAX_JUMP) };
     player.travel.chart.leaps.insert(key, (Instant::now(), leap));
     Ok(leap)

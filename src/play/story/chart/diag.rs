@@ -99,6 +99,8 @@ impl super::Chart {
         self.shut.clear();
         self.missed_jumps.retain(|(_, _, times)| *times >= super::NO_JUMP_AGE.len());
         self.let_go = None;
+        // (Ground found gone in error, the walker on a climb, kept the party in the Wyrmway until a save was loaded, 2026-12-17.)
+        self.fixtures.lost.forget();
     }
 }
 

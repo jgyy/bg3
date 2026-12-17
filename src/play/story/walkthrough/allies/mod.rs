@@ -42,6 +42,13 @@ pub(crate) const DUKE_YES: &[&str] = &[
     "gets what's coming",
     "follow your heart",
     "blade of avernus",
+    // (Said by Wyll himself, the hero: his own soul for his father's, and the Blade, not the duke.)
+    "i sacrificed my soul to save yours",
+    "nothing to forgive",
+    "connect with your father's mind",
+    "seek the wyrm",
+    "call me the blade of avernus",
+    "i am the blade of frontiers, eternal protector",
 ];
 /// What is never said to him.
 pub(crate) const DUKE_NO: &[&str] = &[
@@ -60,6 +67,10 @@ pub(crate) const DUKE_NO: &[&str] = &[
     "gortash alive",
     "real bastard",
     "attack",
+    "the blade of frontiers is dead",
+    "can't forgive you",
+    "you know nothing",
+    "just like you to judge",
 ];
 
 /// The duke in the party's camp (_Gustav_CampFollowers_PostEA.txt): landed, he goes there by himself. With Wyll by, it is the talk of the

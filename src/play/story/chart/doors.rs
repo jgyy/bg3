@@ -287,6 +287,9 @@ fn same_side(leaf: barrier::Line, a: Pos, b: Pos) -> bool {
     side(a) * side(b) > 0.0
 }
 
+/// What the name of a door with fire behind it holds (it bursts out at whoever opens it).
+const BACKDRAFT: &str = "_DoorSurge_";
+
 /// Opens the closed `door` (at `at`) in reach of `who`; false once it is taken to stay shut (the way then goes round
 /// it, or ends before it, for a while).
 pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name: &str) -> Result<bool, BridgeError> {
@@ -296,6 +299,15 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
     player.travel.walk = None;
     if to_camp(door) {
         log_info!(LOG, "{name}: {door} leads to the camp, not on: going another way");
+        player.travel.chart.shut.insert(door.to_string(), (at, Instant::now()));
+        return Ok(false);
+    }
+    // (Nor a door with fire behind it, that bursts out at whoever opens it: Benryn's in the burning inn threw Wyll back in flames on the
+    // way to the counsellor, 2026-12-17; it is opened only on the way to him.)
+    let owner = door.split(BACKDRAFT).next().unwrap_or_default();
+    let for_it = player.story.current().and_then(|o| crate::play::story::target(&o.goal)).is_some_and(|t| !owner.is_empty() && t.starts_with(owner));
+    if door.contains(BACKDRAFT) && !for_it {
+        log_info!(LOG, "{name}: {door} has fire behind it: going another way");
         player.travel.chart.shut.insert(door.to_string(), (at, Instant::now()));
         return Ok(false);
     }

@@ -22,6 +22,16 @@ const LEFT_PRISM: &str = "END_IllithidOptions_State_LeftAstralPrism_db4fa8cd-990
 const ALLIES_EXIT: &str = "S_END_AlliesExitArea_d70ddde8-3aa6-4167-b9d7-eeea5d7f0fc8";
 /// The room behind the High Hall, where the nautiloid is.
 const NAUTILOID_ROOM: &str = "S_END_NautiloidSafeZoneBox_fee49087-ff00-4e2f-af26-43f855014c90";
+/// Set on whoever of the party walks out past the allies (Act3c_END_GatherYourAllies.txt).
+const PAST_ALLIES: &str = "END_GatherYourAllies_State_BeyondHirelings_7b3f93f8-274d-4803-a9bc-5023590c91c4";
+/// The statue on the High Hall's south stair, which topples into a way over once destroyed.
+const FALLING_STATUE: &str = "S_END_FallingStatue_4306e75f-1bf9-4bb7-860d-18dcd3626241";
+/// The objective that topples it.
+const TOPPLE_STATUE: &str = "topple the crumbling statue on the High Hall's stair";
+/// What the High Hall's fight holds that no other does: the nautiloid's spotter, which calls its bombardment down.
+const HALL_FIGHT: &str = "NautiloidSpotter";
+/// The locked door of the High Hall's north stair (26 hit points).
+const BLOCKING_DOOR: &str = "S_END_InteriorBlockingDoor_de05efba-912f-4d1d-ad3b-e8019f2a618b";
 /// The nautiloid left.
 const NAUTILOID_LEFT: &str = "END_HighHallInterior_State_NautiloidLeft_ed57695e-adb6-4a4e-8f84-4e9dfc28f318";
 /// The brain stem to climb.
@@ -36,6 +46,8 @@ const DOMINATION: (&str, &str) = ("Target_END_Mindflayer_CrownDomination", CROWN
 const MIND_OPEN: &str = "END_BrainBattle_State_PortalOpen_d55bc4d7-eabb-1c01-88e4-28e3456bd1c7";
 /// The portal into it.
 const MIND_PORTAL: &str = "S_END_MindPortal_06463ecc-d906-4c7c-b4e0-41e69abccc36";
+/// What the names of the enemies atop the brain hold (its mind flayers and tentacles).
+const BRAIN_FIGHT: &str = "BrainBattle";
 /// The brain within.
 const MIND_BRAIN: &str = "S_END_MindBrain_f8bb04a3-22e5-41b0-aed7-5dcf852343d1";
 /// The brain was destroyed.
@@ -102,13 +114,38 @@ pub(super) const LINE: &[Objective] = &[
     // (The way out opens in the same breath as a bad turn is written down: it is looked for here too.)
     Objective { undo: STONES_ASTRAY, ..plain("leave the astral prism", "END_Main", Goal::Use(PRISM_EXIT), Done::Flag(LEFT_PRISM)) },
     // Act3c_END_GatherYourAllies.txt: the allies' house is come to with the portal, and the speech to them begins of itself.
-    plain("walk out past the gathered allies", "END_Main", Goal::Reach(ALLIES_EXIT, 3.0), Done::Either(&Done::Near(ALLIES_EXIT, 4.0), &Done::Flag(NAUTILOID_LEFT))),
+    // (Done once the story writes the host past them: the trigger's middle lies under the street, more than 4 m below whoever stands in it,
+    // and the host stood in it a minute, ordered on to it again and again, 2026-12-17.)
+    plain(
+        "walk out past the gathered allies",
+        "END_Main",
+        Goal::Reach(ALLIES_EXIT, 3.0),
+        Done::Either(&Done::Near(ALLIES_EXIT, 4.0), &Done::Either(&Done::Flag(PAST_ALLIES), &Done::Flag(NAUTILOID_LEFT))),
+    ),
     // Act3c_END_Courtyard.txt: the Upper City's sewers are stood in and left again (their gate's lever is let be: the goblin
     // behind it calls every foe below to arms, and no rest follows before the brain).
     Objective { optional: true, ..plain("break the rusted bars of the sewers", "END_Main", Goal::Attack(SEWER_BARS), Done::Either(&Done::Destroyed(SEWER_BARS), &Done::Flag(NAUTILOID_LEFT))) },
     Objective { optional: true, ..plain("go down into the Upper City's sewers", "END_Main", Goal::Use(SEWER_DOWN), Done::Either(&Done::SetFoot("END_HighHallSewer"), &Done::Flag(NAUTILOID_LEFT))) },
     Objective { held: true, ..plain("come back up from the sewers", "END_Main", Goal::Use(SEWER_UP), Done::Far(SEWER_UP, 100.0)) },
-    plain("fight through to the High Hall", "END_Main", Goal::Reach(NAUTILOID_ROOM, 4.0), Done::Flag(NAUTILOID_LEFT)),
+    // Act3c_END_HighHallInterior.txt: the High Hall's south stair is blocked by a crumbling statue, which once destroyed topples and lays
+    // a platform to walk over (bg3.wiki, High Hall: shoved over with a DC 20 Strength check; the map's way ended 17 m short of the
+    // nautiloid's safe room and the party stood in the street, 2026-12-17). The locked door of the north stair breaks too, where it does
+    // not.
+    // (Both under the nautiloid's fire too: its fight is not won by fighting, the mind flayers it lands coming every round (bg3.wiki, High
+    // Hall); it ends once one of the party stands in the safe room. Fought, it was lost at the foot of the statue, 2026-12-17.)
+    // (Used, it is shoved: a Strength check, which topples it when passed (Act3c_END_HighHallInterior.txt). Blows at it took nothing
+    // off it in the fight.)
+    Objective {
+        optional: true,
+        in_combat: Some(HALL_FIGHT),
+        ..plain(TOPPLE_STATUE, "END_Main", Goal::Use(FALLING_STATUE), Done::Either(&Done::Destroyed(FALLING_STATUE), &Done::Flag(NAUTILOID_LEFT)))
+    },
+    Objective {
+        optional: true,
+        needs: Some(&Done::GivenUp(TOPPLE_STATUE)),
+        ..plain("break the High Hall's blocking door", "END_Main", Goal::Attack(BLOCKING_DOOR), Done::Either(&Done::Destroyed(BLOCKING_DOOR), &Done::Flag(NAUTILOID_LEFT)))
+    },
+    Objective { in_combat: Some(HALL_FIGHT), ..plain("fight through to the High Hall", "END_Main", Goal::Reach(NAUTILOID_ROOM, 4.0), Done::Flag(NAUTILOID_LEFT)) },
     Objective { rested: true, ..plain("climb the brain stem", "END_Main", Goal::Use(BRAIN_STEM), Done::Flag(ATOP)) },
     // Act3c_END_BrainBattle.txt: atop the brain the mind flayer dominates the crown (its own spell, cast in the
     // fight); then the whole party goes through the portal into the brain's mind and destroys it before its fifth
@@ -120,9 +157,27 @@ pub(super) const LINE: &[Objective] = &[
         avoid: &["farewell", "goodbye", "unleash", "if this is truly", "alone", "only way", "sacrifice will save", "only guarantee", "detonate", "right to the end"],
         undo: &[GALE_GOES_ALONE],
         casts: &[DOMINATION],
+        // (The Emperor channels the compulsion, and it holds only until his next turn: he is kept alive and warded on his way to the
+        // crown, the party at his side (bg3.wiki, The Netherbrain/Combat: a sanctuary, though an arcanist's stun still breaks the
+        // channel). He went for it alone across the tentacles and was down in his first turn, 2026-12-17.)
+        guard: &[EMPEROR],
+        wards: &["Target_Sanctuary", "Target_WardingBond"],
+        // (The fight atop the brain is won at the crown, not by killing all: a nautiloid lands fresh mind flayers from the fourth turn
+        // on (bg3.wiki, Confront the Elder Brain). The whole party makes for the crown with the Emperor from the first turn, round the
+        // brain's back by its ridges, and fights about it: twice it stood and fought by the stem, the red dragon and the thralls, and
+        // fell there, 2026-12-17.)
+        in_combat: Some(BRAIN_FIGHT),
         ..plain("dominate the crown atop the brain", "END_Main", Goal::Reach(CROWN, 15.0), Done::Either(&Done::Flag(MIND_OPEN), &DESTROYED))
     },
-    plain("go into the brain's mind", "END_Main", Goal::Use(MIND_PORTAL), Done::Either(&Done::Near(MIND_BRAIN, 40.0), &DESTROYED)),
+    // (Each of the party goes through on its own turn, the fight about it left: the battle outside ends once all are in. Done once
+    // all who stand are in, not the host alone: the brain breaks a chain at each of its turns and the game is lost at the fifth
+    // (Act3c_END_BrainBattle.txt, PROC_END_BrainBattle_CheckMindGameOver), and the brain was left at forty hit points of three
+    // hundred while Shadowheart and Gale fought on outside, taken for in, 2026-12-17. Who is in strikes at the brain.)
+    Objective {
+        in_combat: Some(BRAIN_FIGHT),
+        focus: &[MIND_BRAIN],
+        ..plain("go into the brain's mind", "END_Main", Goal::Use(MIND_PORTAL), Done::Either(&Done::AllNear(MIND_BRAIN, 40.0), &DESTROYED))
+    },
     Objective {
         prefer: &["destroy all tadpoles", "just kill the brain", "command it to die"],
         avoid: &["control", "dominate", "rule", "mine", "enslave", "absolute", "i believe in us"],

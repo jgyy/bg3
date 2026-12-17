@@ -187,7 +187,35 @@ pub(super) const CAMP_INVITES: &[&str] = &[
 /// Scenes with a way of their own to win or avoid a fight, by a part of the dialog's name: what to say, and what
 /// never to say. (The gnoll flind turned on its own pack; the ogres cowed by the Absolute's brand; the githyanki
 /// patrol played along with; the lich queen knelt to; no companion given to the fish god.)
-pub(super) const SCENES: [(&str, &[&str], &[&str]); 16] = [
+pub(super) const SCENES: [(&str, &[&str], &[&str]); 20] = [
+    // Wyll as the hero (bg3.wiki, Wyll; the dialogs' own lines, 2026-12-17). Karlach met as the devil he was sent for
+    // (`PLA_WyllConfrontation_OM_Wyll_AOM_OOM`): heard out, believed, and asked along in the same talk; never fought, and never left
+    // to go alone (she runs off to the false paladins at the first night and is lost for good).
+    (
+        "WyllConfrontation",
+        &[
+            "one chance to explain",
+            "no willing servant of zariel",
+            "you almost seem to mean it",
+            "me who pays the price",
+            "i believe you",
+            "unwelcome complication",
+            "i will be.",
+            "exactly what i need",
+            "send them back where they came from",
+            "sounds like a great plan",
+            "meet me at camp",
+        ],
+        &["see if this devil bleeds", "the devil dies", "too much at stake", "i can't believe it", "devilish trickery", "won't explain myself to a devil", "i'll be back", "go it alone"],
+    ),
+    // (Mizora's pact renewed for his father's life: broken, she sets the spiderlings on the duke at the Iron Throne.)
+    (
+        "MizorasPact",
+        &["won't let you take my father", "bring back my father", "take my soul, not his"],
+        &["break the pact", "let my father die", "take my father's soul", "then break it already", "then break it now", "let them have him", "remain silent"],
+    ),
+    ("MizorasCapture", &["i'm on my way", "make sure it's done", "free zariel's asset"], &[]),
+    ("WYR_MeetingMizora", &[], &["let him die for all i care", "better stay that way"]),
     // (The strange ox, wherever it is met: told to come out of hiding it fought, and was killed, 2026-12-15. It stands by the party in the
     // last battle if its secret is kept and it is carried into the city.)
     ("DevilishOx", &["is safe with me", "fine. i'll help you", "yes. thank you"], &["coming out of hiding", "show you incapable", "is that a threat", "tear the creature", "homicidal", "attack"]),

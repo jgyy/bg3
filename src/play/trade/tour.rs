@@ -146,8 +146,12 @@ pub(super) fn pick(player: &mut Player, host: &str, items: &[String], wares: &[W
     let open: Vec<Ware> = items.iter().zip(wares).map(|(item, w)| if tour.refused.contains(guid(item)) { Ware { worth: 0, ..*w } } else { *w }).collect();
     let mut fits = None;
     let mut choice = None;
-    for want in [Want::Potions, Want::Gear, Want::Kit, Want::Supplies] {
+    for want in [Want::Tools, Want::Potions, Want::Gear, Want::Kit, Want::Supplies] {
         choice = match want {
+            Want::Tools => {
+                kit::tools_count(player)?;
+                kit::choose_tool(&player.trade.held, &open)
+            }
             _ if purse < PURSE => None,
             Want::Potions if kit::potions(player)? < kit::potions_wanted(story::party(player)?.len(), purse) => kit::choose_potion(&open),
             Want::Potions => None,

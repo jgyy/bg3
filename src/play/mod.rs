@@ -221,6 +221,8 @@ pub struct Player {
     pub saved_at: Option<Instant>,
     /// whether the save last loaded opened in the middle of a fight
     loaded_into_fight: bool,
+    /// since when one the objective wants kept alive lies dead in the fight
+    kept_dead: Option<Instant>,
     /// when the game was last asked whether one of the party's own has turned on it
     among_ourselves: Option<Instant>,
     /// when the party was last looked at for a debuff that lasts for good
@@ -305,6 +307,7 @@ impl Player {
             saved_before: None,
             saved_at: None,
             loaded_into_fight: false,
+            kept_dead: None,
             among_ourselves: None,
             lasting_checked: None,
             jail: (None, 0),
@@ -597,10 +600,15 @@ impl Player {
             log_debug!(LOG, "nothing asked ahead: {e}");
         }
         self.check_fight()?;
+        let screen = Screen::new(self.bridge.ui()?);
+        // (Not where a new playthrough is asked for or made: the last one's credits, still among the bridge's events, ended the next
+        // one again at once, its creation screen and the question over it left standing, 2026-12-17.)
+        if self.state.credits && (self.new_game || screen.has_widget("CharacterCreation")) {
+            self.state.credits = false;
+        }
         if self.state.credits {
             return Ok(Step::Finished);
         }
-        let screen = Screen::new(self.bridge.ui()?);
         self.note_windows(&screen);
         // A conversation (played as a scene), the window for a gift it asks for, or a film: the story's own pace.
         self.cutscene = screen.has_widget("Dialogue") || screen.has_widget("Donate") || self.state.movie;
