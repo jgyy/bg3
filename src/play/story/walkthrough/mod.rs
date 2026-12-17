@@ -26,6 +26,8 @@ pub enum Goal {
     /// use these items one after another, in this order (the buttons of a puzzle); begun again when the objective is
     /// not done after the last
     UseEach(&'static [&'static str]),
+    /// strike things with lightning that open a wall for a moment, and go through it at once
+    Shock(&'static Struck),
     /// hunt the enemies the party can beat, for their experience (see [`super::hunt`])
     Hunt,
     /// travel to a waypoint the party has found, by the map (its name there), whatever region it is in
@@ -38,6 +40,8 @@ pub enum Goal {
     Ride(&'static str, &'static [&'static str]),
     /// set gems the party carries in an altar's sockets: the altar, the gems that fit it, and how many it takes
     Socket(&'static str, &'static [&'static str], usize),
+    /// lay things out of the party's packs where the story wants them
+    Lay(&'static [crate::play::story::gear::Laid]),
     /// walk every part of the level the party can get to (see [`super::explore`])
     Explore,
     /// rest a night in camp, and another, until the objective is done (what the story brings only as the party sleeps: the
@@ -48,6 +52,19 @@ pub enum Goal {
     Camp(&'static str),
     /// go round the shops of the land and buy what the party lacks (see `trade::tour`); given up when the round is over
     Shop,
+}
+
+/// A wall that stands open for a moment once lightning has struck what opens it (see [`super::strikes`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Struck {
+    /// what is struck, one after the other
+    pub things: &'static [&'static str],
+    /// the wall
+    pub wall: &'static str,
+    /// the spot the party gathers at before it
+    pub before: crate::bridge::osi::Pos,
+    /// the spot it goes to behind it
+    pub beyond: crate::bridge::osi::Pos,
 }
 
 /// When an objective is done.
@@ -107,6 +124,8 @@ pub enum Done {
     SetFoot(&'static str),
     /// the party has found the waypoint of this name on the map
     Waypoint(&'static str),
+    /// a quest of the journal still open has a step to be taken in this land (see [`super::explore::areas::journal`])
+    Owed(&'static str),
 }
 
 impl Done {
@@ -117,6 +136,15 @@ impl Done {
         match self {
             Done::LeftLevel(_) => true,
             Done::Either(a, b) | Done::Both(a, b) => a.leaves() || b.leaves(),
+            _ => false,
+        }
+    }
+
+    /// Whether it comes about by `door` standing open.
+    pub(crate) fn opens(&self, door: &str) -> bool {
+        match self {
+            Done::Opened(what) => *what == door,
+            Done::Either(a, b) | Done::Both(a, b) => a.opens(door) || b.opens(door),
             _ => false,
         }
     }
@@ -303,6 +331,9 @@ pub(crate) use act2::{MOONRISE_VISIT, TRIP};
 mod act3;
 pub(crate) use act3::{BANK_GUARDS, BANK_STAIRS, BANK_VAULTS, CIRCUS_ENTERED, OX, SOUTH_PASSED, ULMA};
 pub(crate) mod allies;
+mod city;
+pub(crate) use crate::play::story::explore::areas::journal::Quest;
+pub(crate) use city::BACK_OVER_THE_BRIDGE;
 pub(crate) mod interlude;
 pub mod progress;
 mod quests;
@@ -347,7 +378,7 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 25] = [
+const PARTS: [&[Objective]; 31] = [
     act1::LINE,
     waypoints::WILD,
     act1::EXIT,
@@ -368,8 +399,14 @@ const PARTS: [&[Objective]; 25] = [
     allies::TOWER,
     allies::florrick::LINE,
     allies::foundry::LINE,
+    allies::cellars::LINE,
+    allies::hope::LINE,
     allies::gale::LINE,
+    city::valeria::LINE,
+    city::wyrmway::LINE,
+    city::wyrmway::CHOICE,
     act3::GORTASH_FALL,
+    city::TRIP,
     act3::END,
     ending::LINE,
     ending::party::LINE,
@@ -402,6 +439,9 @@ const fn joined() -> [Objective; COUNT] {
 
 /// The main line laid end to end.
 static WHOLE: [Objective; COUNT] = joined();
+
+/// The quests of the journal the line completes, act by act.
+pub(crate) const QUESTS: [&[Quest]; 1] = [city::QUESTS];
 
 /// The main line, in order.
 pub static MAIN_LINE: &[Objective] = &WHOLE;
@@ -504,11 +544,11 @@ mod tests {
                 | Goal::Ride(t, _)
                 | Goal::Socket(t, ..)
                 | Goal::Camp(t) => t,
-                Goal::UseEach(items) => {
+                Goal::UseEach(items) | Goal::Shock(&Struck { things: items, .. }) => {
                     assert!(!items.is_empty() && items.iter().all(|t| t.len() > 36 && t.as_bytes()[t.len() - 37] == b'_'), "{}", o.name);
                     continue;
                 }
-                Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop => continue,
+                Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop | Goal::Lay(_) => continue,
             };
             assert!(target.len() > 36 && target.as_bytes()[target.len() - 37] == b'_', "{}: {target}", o.name);
         }

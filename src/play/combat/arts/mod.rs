@@ -5,6 +5,7 @@
 //! - magic missiles at a shield that takes the harm out of so many blows ([`mod@shield`]);
 //! - a cleric's plea to her god where the fight is being lost ([`mod@plea`]);
 //! - the Iron Throne's captives let out, and everybody back aboard before it comes down ([`mod@throne`]);
+//! - the Foundry's motivators taken apart before they burn the Gondians ([`mod@fuses`]);
 //! - the allies of the whole story, called into the last battle ([`mod@allies`]);
 //! - which of them does an enemy no harm ([`mod@elements`]);
 //! - the other powers of the tadpoles ([`powers`]; those that strike a crowd are among the blasts, `super::blasts`).
@@ -15,6 +16,7 @@
 
 mod allies;
 mod elements;
+mod fuses;
 mod hush;
 mod plea;
 mod powers;
@@ -30,16 +32,17 @@ use super::budget::{Cooldown, Cost};
 use super::{book, Deed, Doing, Turn, ACTION_TIME};
 use crate::bridge::osi::{guid, Pos};
 use crate::bridge::BridgeError;
-use crate::play::Player;
+use crate::play::{Player, Step};
 
 pub(super) use allies::{call, calls};
 pub(super) use elements::{harmed, harms};
+pub(super) use fuses::Fuses;
 pub(super) use hush::hush;
 pub(super) use plea::plea;
 pub(super) use powers::{first, idle};
 pub(super) use reach::{metres, over, over_to, stride};
 pub(super) use shield::{strip, DARTS_SCROLL};
-pub(super) use throne::{rescue, Rescue, LEVEL as THRONE};
+pub(super) use throne::{Rescue, LEVEL as THRONE};
 
 /// Every one of these spells and powers, to be asked about with the others once a turn.
 pub(super) const SPELLS: [&str; 15] = [
@@ -95,4 +98,13 @@ fn cast_at(player: &mut Player, who: &str, t: &mut Turn, spell: &str, cost: &Cos
 /// How far `a` is from `b`, height and all, in metres.
 fn apart(a: Pos, b: Pos) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+/// What some place's own peril has `who` do before it strikes at anybody: the captives of the Iron Throne let out, the Foundry's lit
+/// switches taken apart. None where there is none.
+pub(super) fn peril(player: &mut Player, who: &str, t: &mut Turn, movement: f64) -> Result<Option<Step>, BridgeError> {
+    match throne::rescue(player, who, t, movement)? {
+        None if t.ready.is_none() => fuses::snuff(player, who, t, movement),
+        step => Ok(step),
+    }
 }

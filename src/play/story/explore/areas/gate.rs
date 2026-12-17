@@ -13,7 +13,7 @@
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use super::{camp, missing, LOG};
+use super::{camp, journal, missing, LOG};
 use crate::bridge::BridgeError;
 use crate::play::story::walkthrough::Objective;
 use crate::play::story::NULL_GUID;
@@ -80,9 +80,14 @@ const FOLLOWERS: [Follower; 4] = [
         brought_by: &["go into the githyanki crèche for its last egg", "talk the hatchery's keeper out of the egg", "take the crèche's last egg", "hand Lady Esther the githyanki egg"],
     },
 ];
-/// The campsites a step of the line camps at, each with that step (the others are had by the rests taken about them).
-const CAMPSITES: [(&str, &[&str]); 3] =
-    [("CAMP_GraniteCave", &["camp in the Whispering Depths"]), ("CAMP_DungeonAbbey", &["camp in the chapel's crypt"]), ("CAMP_Basement", &["camp in the toll house's cellar"])];
+/// The areas steps of the line bring, each with those steps: the campsites a step camps at (the others are had by the rests taken about
+/// them), and the house no walk leads into.
+const TAUGHT: [(&str, &[&str]); 4] = [
+    ("CAMP_GraniteCave", &["camp in the Whispering Depths"]),
+    ("CAMP_DungeonAbbey", &["camp in the chapel's crypt"]),
+    ("CAMP_Basement", &["camp in the toll house's cellar"]),
+    ("CTY_HouseOfHope", &["promise Helsik the gauntlets for a way into the House of Hope", "unlock the room above Helsik's shop", "lay Helsik's ritual", "step into the House of Hope"]),
+];
 /// How long a follower found not to be had yet is taken to stay so.
 const NOT_HAD_HOLDS: Duration = Duration::from_secs(20);
 
@@ -114,7 +119,7 @@ pub(crate) enum Gate {
 }
 
 /// The kind and number of a save by its folder's name (`Tav-1314126101123__QuickSave_444`).
-fn save_of(folder: &str) -> Option<(bool, u64)> {
+pub(crate) fn save_of(folder: &str) -> Option<(bool, u64)> {
     let (_, tail) = folder.rsplit_once("__")?;
     let (kind, number) = tail.rsplit_once('_')?;
     let quick = match kind {
@@ -164,19 +169,19 @@ pub(crate) fn made(quick: bool, number: u64) -> u64 {
     told.recv_timeout(SAVE_WAIT).unwrap_or(0)
 }
 
-/// Something a gate asks for: an area to set foot in, or somebody to have in the camp.
+/// Something a gate asks for: an area to set foot in, somebody to have in the camp, or a quest to complete.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Owed {
+pub(super) struct Owed {
     /// what it is called in the log
-    what: String,
+    pub(super) what: String,
     /// the land it is had in
-    land: &'static str,
+    pub(super) land: &'static str,
     /// the step that takes the chance away (its place in [`CLOSES`])
-    deadline: usize,
+    pub(super) deadline: usize,
     /// whether every way to it was tried of late
-    tried_out: bool,
+    pub(super) tried_out: bool,
     /// the objectives that bring it (none for an area: the land's exploring does)
-    brought_by: &'static [&'static str],
+    pub(super) brought_by: &'static [&'static str],
 }
 
 /// What is decided at the step `at` (its place in [`CLOSES`]) of what is `owed`, the party standing in the land `here`:
@@ -242,11 +247,12 @@ pub(crate) fn check(player: &mut Player, here: &str, o: &Objective, newly: bool)
         return Ok(Gate::Pass);
     }
     let mut owed = followers_owed(player, at)?;
+    owed.extend(journal::owed(player, here, o.name)?);
     let visits = &player.story.explore.visits;
     for l in missing(&all, &visits.stood, CLOSES[at].1).into_iter().filter(|l| !visits.let_go.contains(l.name)) {
         let bounds: Vec<_> = all.iter().filter(|a| a.listed == l.name).collect();
         let campsite = bounds.iter().all(|a| camp(a));
-        let brought_by = CAMPSITES.iter().find(|(name, _)| *name == l.name).map(|(_, by)| *by).unwrap_or_default();
+        let brought_by = TAUGHT.iter().find(|(name, _)| *name == l.name).map(|(_, by)| *by).unwrap_or_default();
         // (The campsites are had by camping, not by a walk: they are asked for only where a step of the line camps there, and not
         // once that was given up.)
         if campsite && (brought_by.is_empty() || brought_by.iter().all(|name| player.story.given_up.contains_key(name))) {
@@ -287,6 +293,7 @@ pub(crate) fn check(player: &mut Player, here: &str, o: &Objective, newly: bool)
             if newly {
                 if let Some(save) = newest_save() {
                     log_info!(LOG, "{}: closes {:?} for good: {} {} is kept as the save from before it", o.name, CLOSES[at].1, if save.0 { "quicksave" } else { "autosave" }, save.1);
+                    crate::play::chores::keep_for_good(&player.chores, save.0, save.1);
                     player.story.explore.visits.before.insert(o.name.to_string(), save);
                 }
             }
@@ -312,6 +319,31 @@ pub(crate) fn check(player: &mut Player, here: &str, o: &Objective, newly: bool)
         }
     }
     Ok(gate)
+}
+
+/// The gate before the step `name` holds, and everything else of the land was taken up again as often as it may be: the areas left are
+/// tried once more at once, and where that brings nothing either they are let go of, the step taken without them (the save from before it
+/// is kept for them). (Held for good, the party stood in the city with nothing left to do, 2026-12-17.)
+pub(crate) fn let_pass(player: &mut Player, name: &str) {
+    let Some((_, lands)) = CLOSES.iter().find(|(step, _)| *step == name) else { return };
+    let all = player.travel.chart.maps.areas();
+    let visits = &mut player.story.explore.visits;
+    visits.again.clear();
+    let quests = journal::left(player, name);
+    if journal::held_out(player, &quests) {
+        return;
+    }
+    let visits = &mut player.story.explore.visits;
+    if !std::mem::replace(&mut visits.last_try, true) {
+        log_info!(LOG, "{name}: held, and nothing else is left to do here: what is not had is tried once more");
+        visits.aside.clear();
+        visits.backs = None;
+        return;
+    }
+    let owed: Vec<String> = missing(&all, &visits.stood, lands).into_iter().map(|l| l.name.to_string()).filter(|name| !visits.let_go.contains(name)).chain(quests).collect();
+    log_warning!(LOG, "{name}: no way to {} was found, try after try: going on without them", owed.join(", "));
+    visits.let_go.extend(owed);
+    visits.last_try = false;
 }
 
 /// The time now, in seconds of the calendar.
@@ -374,11 +406,12 @@ mod tests {
     }
 
     #[test]
-    fn the_campsites_asked_for_are_camped_at_by_steps_of_the_line() {
+    fn the_areas_taught_are_come_to_by_steps_of_the_line() {
         use crate::play::story::walkthrough::{Done, MAIN_LINE};
-        for (name, by) in CAMPSITES {
+        for (name, by) in TAUGHT {
             let land = AREAS.iter().find(|l| l.name == name).map(|l| l.land);
-            assert!(!by.is_empty() && by.iter().all(|step| MAIN_LINE.iter().any(|o| o.name == *step && o.done == Done::SetFoot(name) && Some(o.level) == land)), "{name}");
+            assert!(by.iter().all(|step| MAIN_LINE.iter().any(|o| o.name == *step && Some(o.level) == land)), "{name}: steps of the line, in its land");
+            assert!(by.last().is_some_and(|step| MAIN_LINE.iter().any(|o| o.name == *step && o.done == Done::SetFoot(name))), "{name}: the last sets foot in it");
         }
     }
 }

@@ -6,17 +6,25 @@
 //! Every gap of a level between two pieces of ground, narrow enough to be a bridge, is a link without an item (as the
 //! hand-made climbs are): where the game says a character can stand all along it, at about the height of its two ends,
 //! and only while it says so (the story may take a bridge away again), the way may lead over it.
+//!
+//! And the other way about: ground the file holds and the game has no more ([`Lost`]). The engine finds no path to a walk
+//! ordered across it, and sets the walker down on the far side at once, which to whoever watches is a teleport. So the ground of
+//! every walk is asked about before it is ordered ([`holds`]).
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
+use crate::log_info;
 use crate::map::grid::{Grid, Node, CELL, STEP};
-use crate::map::route::Link;
+use crate::map::route::{Kept, Link};
 use crate::play::Player;
+
+/// The logger of this module.
+static LOG: crate::logging::Logger = crate::logging::Logger::new("bg3bot.chart");
 
 /// The fewest cells a piece of ground has to be looked at (a crate's top or a rock is no place to build a bridge to).
 const MIN_PIECE: usize = 40;
@@ -232,6 +240,101 @@ fn stood_on(player: &Player, who: &str, spots: &[Vec<Pos>]) -> Result<Vec<bool>,
         .collect())
 }
 
+/// How far apart the spots of a walk are that the game is asked about before it is ordered, in metres.
+const SOUNDED: f64 = 0.75;
+/// How far from such a spot, and how far above or below it, the game's own may be.
+const SOUND: (f64, f64) = (0.75, 1.2);
+/// How long a stretch without ground is at least, in metres: somebody standing in the way makes a shorter one.
+const LEAST_LOST: f64 = 2.0;
+/// How far about the first spot without ground the rest is looked at, how far apart, and how far above or below, in metres.
+const LOST_ABOUT: (f64, i32, f64) = (8.0, 2, 1.5);
+/// How near a spot without ground no way leads, in metres.
+const LOST_BERTH: f64 = 0.75;
+/// How long such a spot is taken to have none: things are moved about, and what is gone for good is found so again at once.
+const LOST_AGE: Duration = Duration::from_secs(10 * 60);
+
+/// Ground the level's file holds and the game does not: the story tore it up, or something stands on it.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Lost {
+    /// where it was, and when it was found gone
+    spots: Vec<(Pos, Instant)>,
+}
+
+impl Lost {
+    /// The spots no way leads over now.
+    pub(super) fn kept(&self) -> impl Iterator<Item = Kept> + '_ {
+        self.spots.iter().filter(|(_, at)| at.elapsed() < LOST_AGE).map(|(spot, _)| (*spot, LOST_BERTH))
+    }
+}
+
+/// Whether the ground of the walk about to be ordered to `who`, from `from` over the cells of `walk` as far as `to`, is there. Where a
+/// stretch of it is not, what is gone about it is kept off, and the way is to be found again. (The yard before the Steel Watch's
+/// foundry is on the map and went with the foundry: the party was set down to and fro across it, up to twenty metres at a time, one
+/// after another, 2026-12-17.)
+pub(super) fn holds(player: &mut Player, grid: &Grid, who: &str, from: Pos, walk: &[Pos], to: Pos) -> Result<bool, BridgeError> {
+    let cells = sounded(from, walk, to);
+    let there = grounded(player, who, &cells)?;
+    let Some(first) = broken_off(&there) else { return Ok(true) };
+    let spot = cells[first];
+    let mut about: Vec<Pos> = cells.iter().copied().filter(|cell| flat_distance(*cell, spot) <= LOST_ABOUT.0).collect();
+    about.extend(floors_about(grid, spot));
+    let still = grounded(player, who, &about)?;
+    let gone: Vec<Pos> = about.iter().zip(&still).filter(|(_, there)| !**there).map(|(at, _)| *at).collect();
+    log_info!(LOG, "the ground about [{:.0}, {:.0}, {:.0}] is on the map and not in the game: no walk is ordered across it ({} of {} spots there)", spot[0], spot[1], spot[2], gone.len(), about.len());
+    let lost = &mut player.travel.chart.fixtures.lost.spots;
+    lost.retain(|(at, since)| since.elapsed() < LOST_AGE && !gone.iter().any(|g| flat_distance(*g, *at) < CELL && (g[1] - at[1]).abs() < CELL));
+    lost.extend(gone.into_iter().map(|at| (at, Instant::now())));
+    player.travel.chart.forget_way();
+    Ok(false)
+}
+
+/// The spots of the walk from `from` over `walk` as far as `to` that are asked about, in order: not where the walker stands.
+fn sounded(from: Pos, walk: &[Pos], to: Pos) -> Vec<Pos> {
+    let mut cells: Vec<Pos> = Vec::new();
+    for cell in walk.iter().take_while(|cell| **cell != to).chain([&to]) {
+        if flat_distance(*cell, cells.last().copied().unwrap_or(from)) >= SOUNDED {
+            cells.push(*cell);
+        }
+    }
+    cells
+}
+
+/// Where the first stretch without ground begins that is too long for somebody to stand there, among the spots of a walk.
+fn broken_off(there: &[bool]) -> Option<usize> {
+    let long = (LEAST_LOST / SOUNDED).ceil() as usize;
+    there.windows(long).position(|stretch| stretch.iter().all(|there| !there))
+}
+
+/// The floors of the map about `spot`, at about its height.
+fn floors_about(grid: &Grid, spot: Pos) -> Vec<Pos> {
+    let (east, north) = crate::map::grid::place_of(spot[0], spot[2]);
+    let wide = (LOST_ABOUT.0 / CELL) as i32;
+    let about = (-wide..=wide).step_by(LOST_ABOUT.1 as usize);
+    let places = about.clone().flat_map(|de| about.clone().map(move |dn| (east + de, north + dn)));
+    places
+        .flat_map(|(east, north)| (0..grid.floors(east, north).len()).map(move |i| (east, north, i as u8)))
+        .map(|node| grid.position(node))
+        .filter(|at| (at[1] - spot[1]).abs() <= LOST_ABOUT.2)
+        .collect()
+}
+
+/// For each of `spots`, whether the game has ground there for `who` to stand on. (What it does not answer counts as ground.)
+fn grounded(player: &Player, who: &str, spots: &[Pos]) -> Result<Vec<bool>, BridgeError> {
+    if spots.is_empty() {
+        return Ok(Vec::new());
+    }
+    let asks: Vec<Value> = spots.iter().map(|p| json!({ "query": "FindValidPosition", "args": [p[0], p[1], p[2], SOUND.0, who, 0, null, null, null] })).collect();
+    let answers = player.bridge.batch(&asks)?;
+    Ok(spots.iter().enumerate().map(|(i, p)| answers.get(i).is_none_or(|a| is_ground(a, *p))).collect())
+}
+
+/// Whether the game's answer names ground at `spot`.
+fn is_ground(answer: &Value, spot: Pos) -> bool {
+    let at = |k: usize| answer.pointer(&format!("/args/{k}")).and_then(Value::as_f64);
+    answer.get("ok").and_then(Value::as_bool) == Some(true)
+        && matches!((at(6), at(7), at(8)), (Some(x), Some(y), Some(z)) if flat_distance([x, y, z], spot) <= SOUND.0 + CELL && (y - spot[1]).abs() <= SOUND.1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,6 +355,23 @@ mod tests {
         let width = flat_distance(link.low, link.high);
         assert!((5.0..=7.0).contains(&width), "it is the width of the gap: {width}");
         assert!(link.item.is_empty(), "it is a link without an item");
+    }
+
+    #[test]
+    fn ground_that_is_no_more_is_told_from_somebody_in_the_way() {
+        let walk: Vec<Pos> = (1..=10).map(|i| [f64::from(i) * 0.5, 4.6, 0.0]).collect();
+        let cells = sounded([0.0, 4.6, 0.0], &walk, walk[7]);
+        assert_eq!(cells.iter().map(|c| c[0]).collect::<Vec<_>>(), vec![1.0, 2.0, 3.0, 4.0], "as far as the walk goes, and not under the walker's feet");
+        assert_eq!(broken_off(&[true, false, false, true, true]), None, "somebody stands there");
+        assert_eq!(broken_off(&[true, false, false, false, true]), Some(1), "a hole, though there is ground beyond it");
+        assert_eq!(broken_off(&[true]), None);
+        let named = |x: f64, y: f64| json!({ "ok": true, "args": [5.0, 4.6, 0.0, 0.75, "who", 0, x, y, 0.0] });
+        assert!(is_ground(&named(5.4, 4.8), [5.0, 4.6, 0.0]));
+        assert!(!is_ground(&named(8.0, 4.6), [5.0, 4.6, 0.0]), "elsewhere");
+        assert!(!is_ground(&named(5.0, 0.3), [5.0, 4.6, 0.0]), "the floor below");
+        assert!(!is_ground(&json!({ "ok": false }), [5.0, 4.6, 0.0]));
+        let about = floors_about(&Grid::of(piece(0, 0, 60, 4.6)), [10.0, 4.6, 10.0]);
+        assert_eq!(about.len(), 17 * 17, "every metre, eight metres about");
     }
 
     #[test]

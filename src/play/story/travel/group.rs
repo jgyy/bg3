@@ -222,7 +222,9 @@ pub(in crate::play::story) fn goes_alone(player: &mut Player, host: &str, o: &Ob
         && (o.unsaved
             || o.passage
             || match end {
-                Some(end) => player.bridge.distance(host, end)?.is_some_and(|d| d <= if was { PARTS_AT.1 } else { PARTS_AT.0 }),
+                // (What lies in a chest or a pack has no place of its own: the host, shut up in the djinni's lamp, called the others from two
+                // kilometres off for half a minute, for the scroll in the chest before it, 2026-12-17.)
+                Some(end) => player.bridge.distance(host, end)?.is_none_or(|d| d <= if was { PARTS_AT.1 } else { PARTS_AT.0 }),
                 None => true,
             });
     Ok(())
@@ -292,6 +294,51 @@ fn sent_round(player: &mut Player, host: &str) -> Result<Option<String>, BridgeE
     Ok(None)
 }
 
+/// How long a going back for a companion is remembered, and how far from where it stood then it stands at the same place yet, in metres.
+const WENT_BACK: (Duration, f64) = (Duration::from_secs(4 * 60), 40.0);
+
+/// Has the host go back for `fetch`, if for anybody, and notes it where it has only now set out.
+pub(super) fn goes_back(player: &mut Player, fetch: Option<String>) -> Result<(), BridgeError> {
+    if let Some(who) = fetch.as_ref().filter(|_| fetch != player.travel.fetch) {
+        log_info!(LOG, "{who} does not come when called: the host goes back for it");
+        player.travel.gone_back.retain(|(_, _, at)| at.elapsed() < WENT_BACK.0);
+        if let Some(at) = player.bridge.position(who)? {
+            player.travel.gone_back.push((who.clone(), at, Instant::now()));
+        }
+    }
+    player.travel.fetch = fetch;
+    Ok(())
+}
+
+/// Whether the host has set out for `who` before of late, who stands there yet. (Astarion could not jump off a ridge of the Elfsong's
+/// roofs: up and down it they went when called, which passed for coming, the host turned back for the tenth time in two minutes, and
+/// the clock for the journey by the map began anew each time, 2026-12-17.)
+fn back_again(player: &Player, who: &str) -> Result<bool, BridgeError> {
+    let Some(at) = player.bridge.position(who)? else { return Ok(false) };
+    let there = |(of, stood, when): &&(String, Pos, Instant)| same(of, who) && when.elapsed() < WENT_BACK.0 && flat_distance(*stood, at) < WENT_BACK.1;
+    Ok(player.travel.gone_back.iter().filter(there).count() > 1)
+}
+
+/// How long one called back has been called before it is seen whether a way joins it and the host at all.
+const CALLED_FOR: Duration = Duration::from_secs(3);
+
+/// The companion called back whom no way leads to the host, nor the host to them, if there is one: neither calling nor going back
+/// brings the two together. (Shadowheart stood in a pocket of the foundry's wrecked yard, and the party a minute and a half before it,
+/// called and gone back for by turns, 2026-12-17.)
+fn walled_off(player: &mut Player, host: &str) -> Result<Option<String>, BridgeError> {
+    let Some(here) = player.bridge.position(host)? else { return Ok(None) };
+    // (Looked at as it is called, as in [`sent_round`].)
+    let due = |r: &Recall| r.left.is_none() && r.since.elapsed() > CALLED_FOR && (r.called.elapsed() < LOOK_AGAIN / 4 || r.fetched.is_some());
+    let called: Vec<String> = player.travel.recalls.iter().filter(|(_, r)| due(r)).map(|(who, _)| who.clone()).collect();
+    for who in called {
+        let Some(at) = player.bridge.position(&who)? else { continue };
+        if flat_distance(at, here) > BESIDE && chart::walk_length(player, &who, at, here)?.is_none() && chart::walk_length(player, host, here, at)?.is_none() {
+            return Ok(Some(who));
+        }
+    }
+    Ok(None)
+}
+
 /// Keeps the party together: where one lags or has been left behind the host waits for it, calls it or goes back for
 /// it ([`regroup`]); None when everybody is with it.
 pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
@@ -321,6 +368,12 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
     if let Some(far) = sent_round(player, host)? {
         return Ok(Some(Step::Acted(format!("{far} travels to the party by the map"))));
     }
+    if let Some(apart) = walled_off(player, host)? {
+        if waypoint::start(player, GATHERING) {
+            log_info!(LOG, "no way joins {apart} and the host: by the map to a waypoint, where the party is set down together");
+            return Ok(Some(Step::Acted("fast travel to gather the party".into())));
+        }
+    }
     if let Some(stray) = player.travel.fetch.clone() {
         // (One who stands beside the host has come: neither gone back for nor waited for.)
         if player.bridge.distance(host, &stray)?.is_some_and(|d| d <= BESIDE) {
@@ -337,8 +390,9 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
         // (Gone back for a good while and the companion still stands where it did: the journey by the map sets the whole party down
         // together, each from wherever it stands. One on a ledge the host's jumps did not land on was gone back for five minutes, jump
         // after jump, with the lever the party came for in sight.)
-        let long = player.travel.recalls.get(&stray).and_then(|r| r.fetched).is_some_and(|t| t.elapsed() > FETCH_BY_MAP);
+        let long = player.travel.recalls.get(&stray).and_then(|r| r.fetched).is_some_and(|t| t.elapsed() > FETCH_BY_MAP) || back_again(player, &stray)?;
         if long && waypoint::start(player, GATHERING) {
+            player.travel.gone_back.clear();
             log_info!(LOG, "{stray} is not come at by going back for it: by the map to a waypoint, where the party is set down together");
             return Ok(Some(Step::Acted("fast travel to gather the party".into())));
         }

@@ -132,8 +132,10 @@ pub(super) const LINE: &[Objective] = &[
     },
     // Act3c_END_GameFinale.txt: the docks play of themselves, one talk after another (the Emperor, Lae'zel, Gale, Karlach, the revelry),
     // up to the party six months after. The companions in camp stand there too, as the script has it. This is what they are watched for by:
-    // who is lost there is lost for good.
+    // who is lost there is lost for good. (Once the brain is no more: held before all else in the land, it had the party stand on the pool's
+    // shore for the Emperor, a kilometre off, 2026-12-17.)
     Objective {
+        needs: Some(&DESTROYED),
         held: true,
         sleepless: true,
         prefer: &["thank you", "celebration"],
@@ -164,5 +166,6 @@ mod tests {
         assert_eq!(at("see the docks through") + 1, at("look in on the party"));
         assert!(LINE.iter().all(|o| o.level == "END_Main"));
         assert!(MAIN_LINE[at("see the docks through")].held, "nothing comes before they are over");
+        assert_eq!(MAIN_LINE[at("see the docks through")].needs, Some(&DESTROYED), "nor do they come before the brain's end");
     }
 }

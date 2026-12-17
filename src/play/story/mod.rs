@@ -210,6 +210,8 @@ pub struct Story {
     uses: (&'static str, u32),
     /// when the objective's item was last used
     used_at: Option<Instant>,
+    /// since when the party gathers before a wall that opens for a moment (see [`strikes`])
+    gathers_since: Option<Instant>,
     /// the talks asked for of an objective: its name and how many
     talks: (&'static str, u32),
     /// when the objective's talk was last asked for
@@ -476,8 +478,8 @@ fn target(goal: &Goal) -> Option<&'static str> {
         | Goal::Ride(t, _)
         | Goal::Socket(t, ..)
         | Goal::Camp(t) => Some(t),
-        Goal::UseEach(items) => items.first().copied(),
-        Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop => None,
+        Goal::UseEach(items) | Goal::Shock(&walkthrough::Struck { things: items, .. }) => items.first().copied(),
+        Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop | Goal::Lay(_) => None,
     }
 }
 
@@ -839,13 +841,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
             log_info!(LOG, "{}: no way on, looked at afresh: left", o.name);
             player.story.give_up(o.name);
             return Ok(Step::Acted(format!("gave up on {}", o.name)));
-        } else if o.level != interlude::INTERLUDE && travel::forget_when_cut_off(player, o.name) {
-            // (Cut off, and no waypoint leads on: a fresh look at the ground, not two minutes of standing first.)
-            log_info!(LOG, "{}: no way on from here, and no waypoint to go by: the ways tried are forgotten", o.name);
-            if travel::trapped(player) {
-                travel::reset_trapped(player);
-                return Ok(player.take_back_a_trap(o.name));
-            }
+        } else if let Some(step) = travel::look_afresh(player, o) {
+            return Ok(step);
         } else if !player.state.in_combat() && o.level != interlude::INTERLUDE && !player.story.waypoints.places.is_empty() && player.story.cut_off.is_none_or(|t| t.elapsed() >= CUT_OFF_EVERY) {
             // The level's map shows no walk from here to anywhere near the target (halls behind a door that is
             // no walk, left by a travel): no walking up to a dead end first; another waypoint of the region now.
@@ -862,6 +859,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                 }
             }
         }
+    }
+    if let Some(step) = travel::look_afresh(player, o).filter(|_| o.stays || matches!(o.goal, Goal::Attack(_))) {
+        return Ok(step);
     }
     // (A use the game has told is over is not waited out: the ship's sixty things stood the party for three seconds each.)
     let over = player.state.used_at.zip(player.story.last_order).is_some_and(|(done, ordered)| done >= ordered && done.elapsed() >= orders::after_use(player));

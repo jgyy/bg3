@@ -1,7 +1,7 @@
 //! The orders of an objective's goal: walking up and talking, using, taking or attacking, trying one after another,
 //! exploring, hunting and travelling, one order at a time.
 
-use super::strikes::{out_of_sight, stand, ON_THE_SPOT, STAND_NEAR, WEAPON_SHOT};
+use super::strikes::{breach, out_of_sight, shock, stand, threshold, ON_THE_SPOT, STAND_NEAR, WEAPON_SHOT};
 use super::*;
 use crate::bridge::osi::Pos;
 
@@ -305,7 +305,9 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                         return Ok(Step::Waited("a dialog is running or just ended".into()));
                     }
                     log_info!(LOG, "{}: {holder} uses {item} out of its pack", o.name);
-                    player.bridge.use_item(&holder, item, "bg3bot_use")?;
+                    if !crate::play::combat::kit::read_out(player, &holder, item)? {
+                        player.bridge.use_item(&holder, item, "bg3bot_use")?;
+                    }
                     player.story.last_order = Some(Instant::now());
                     used(player, o);
                     return Ok(Step::Acted(o.name.to_string()));
@@ -522,6 +524,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 return Ok(Step::Acted(format!("gave up on {}", o.name)));
             }
         }
+        Goal::Lay(things) => return gear::lay_out(player, who, o.name, things),
         Goal::Specimens(holder) => return super::loot::jars::out_of(player, who, holder, o.name),
         Goal::Take(item) => {
             // Where it is: lying in the world, or in something (a body, a chest), which is walked up to instead.
@@ -642,6 +645,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             log_info!(LOG, "{}: no prey left that the party can take on: moving on", o.name);
             player.story.give_up(o.name);
         }
+        Goal::Shock(struck) => return shock(player, who, o, struck),
         // (What is struck from one spot only: the journey to it as to anything, then the spot, then the shot.)
         Goal::Attack(obj) if stand(obj).is_some() && player.bridge.distance(who, obj)?.unwrap_or(f64::MAX) > STAND_NEAR => {
             travel::hop(player, who, obj, o.name)?;
@@ -808,76 +812,6 @@ fn used(player: &mut Player, o: &Objective) {
         log_info!(LOG, "{}: used {times} times and nothing came of it: given up", o.name);
         player.story.give_up(o.name);
     }
-}
-
-/// The game's statuses of rubble that takes no harm of a blow under a threshold, each with its threshold: the cave-in
-/// over Nere at Grymforge has the middle one and 44 points of life, and a blow of 21 does nothing to it.
-const DEBRIS: [(&str, f64); 3] = [("DEBRIS_THRESHOLD_LESSER", 10.0), ("DEBRIS_THRESHOLD", 22.0), ("DEBRIS_THRESHOLD_GREATER", 50.0)];
-/// The spell such rubble is broken with: thunder, one of the few harms the game's data lets through to it (the cave-in
-/// is immune to slashing, fire and the rest: the host's greatsword did nothing to it), and at one target, so that nobody
-/// beside it is harmed (the burst of a smokepowder bomb reaches the gnomes who dig at it, the gnome Barcus among them).
-const BREAKER: &str = "Projectile_ChromaticOrb_Thunder";
-/// How many dice of eight it rolls from a slot of the first level (one more for each level above).
-const BREAKER_DICE: f64 = 3.0;
-/// How far under the rubble's threshold the spell's mean harm may lie for a slot to be spent on it (from a slot of the
-/// second level one cast in four breaks through the cave-in's 22; from the third, one in two; from the fourth, four in five).
-const BREAKER_SHORT: f64 = 4.5;
-/// How long a spell cast at rubble is given to fly and land before the next is cast.
-const BREACH_EVERY: Duration = Duration::from_secs(6);
-
-/// The harm under which a blow does nothing to `obj`, where it is such rubble (see [`DEBRIS`]).
-pub(super) fn threshold(player: &Player, obj: &str) -> Result<Option<f64>, BridgeError> {
-    for (status, least) in DEBRIS {
-        if player.bridge.has_status(obj, status)? {
-            return Ok(Some(least));
-        }
-    }
-    Ok(None)
-}
-
-/// Breaks the rubble `obj`, which a blow under `least` does nothing to: whoever of the party knows [`BREAKER`] casts it
-/// at it from the highest slot it has left that may break through (written down as in a fight: the story's calls
-/// charge nothing), one cast after another until it falls. With the slots gone the party rests and takes it up again.
-fn breach(player: &mut Player, o: &Objective, obj: &str, least: f64) -> Result<Step, BridgeError> {
-    if player.story.uses.0 == o.name && player.story.used_at.is_some_and(|t| t.elapsed() < BREACH_EVERY.div_f64(player.speed.max(1.0))) {
-        return Ok(Step::Waited(format!("{}: a spell is on its way", o.name)));
-    }
-    player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
-    let base = player.combat.costs.of(BREAKER);
-    let mut known = false;
-    for member in party(player)? {
-        if !player.bridge.has_spell(&member, BREAKER)? || player.bridge.hitpoints(&member)? == Some(0) {
-            continue;
-        }
-        known = true;
-        for slot in (1..=6_i64).rev() {
-            let mean = 4.5 * (BREAKER_DICE + (slot - 1) as f64);
-            if mean < least - BREAKER_SHORT {
-                break;
-            }
-            // (`payable` goes on to a higher slot where this level's are gone: those were asked about already.)
-            let asked = crate::play::combat::budget::Cost { slot: Some(slot), ..base.clone() };
-            let Some(paid) = crate::play::combat::budget::payable(player, &member, BREAKER, &asked, 0.0)?.filter(|paid| paid.slot == Some(slot)) else { continue };
-            let order = player.combat.costs.ordered(BREAKER, paid.slot);
-            let times = if player.story.uses.0 == o.name { player.story.uses.1 + 1 } else { 1 };
-            log_info!(LOG, "{}: {member} casts {order} at {obj} (a blow under {least:.0} does nothing to it; cast {times})", o.name);
-            player.combat.ledger.charge(&member, &paid, BREAKER);
-            player.bridge.use_spell(&member, &order, obj)?;
-            player.story.uses = (o.name, times);
-            player.story.used_at = Some(Instant::now());
-            return Ok(Step::Acted(format!("{}: cast {order}", o.name)));
-        }
-    }
-    if known {
-        // (The slots that break through are spent: a night's rest brings them back, and the rubble is no better for it.)
-        if player.story.upkeep.rest_again(o.name) {
-            log_info!(LOG, "{}: no slot left that breaks through {obj}: a long rest, then on with it", o.name);
-        }
-        return Ok(Step::Waited(format!("{}: no slot left for it", o.name)));
-    }
-    log_info!(LOG, "{}: nobody in the party knows {BREAKER}, and nothing else it has breaks {obj}: given up", o.name);
-    player.story.give_up(o.name);
-    Ok(Step::Acted(format!("gave up on {}", o.name)))
 }
 
 /// How many uses of an optional objective's item, with the objective not done after them, are all it is given.

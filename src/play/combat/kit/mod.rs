@@ -31,7 +31,7 @@ use crate::bridge::osi::guid;
 use crate::bridge::BridgeError;
 use crate::play::Player;
 
-pub(crate) use days::days;
+pub(crate) use days::{days, read_out, small};
 pub(crate) use elixirs::elixirs;
 pub(super) use scrolls::pick;
 pub(super) use wards::read as ward;

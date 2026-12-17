@@ -227,6 +227,8 @@ pub struct Player {
     lasting_checked: Option<Instant>,
     /// when the party was last looked at for being in a prison, and how many saves in a row were loaded to have it out
     jail: (Option<Instant>, i64),
+    /// what is known of a silence that outlasted its spell
+    mute: rollback::Mute,
     /// who of those who may join the camp is alive, and who is being had back
     kept: story::company::Kept,
     /// how many saves were loaded in a row for such a debuff
@@ -306,6 +308,7 @@ impl Player {
             among_ourselves: None,
             lasting_checked: None,
             jail: (None, 0),
+            mute: rollback::Mute::default(),
             kept: story::company::Kept::default(),
             lasting_loads: 0,
             trapped_loads: 0,
@@ -857,7 +860,13 @@ impl Player {
         if let Some(step) = self.never_jailed()? {
             return Ok(step);
         }
+        if let Some(step) = self.never_left_mute(&screen)? {
+            return Ok(step);
+        }
         if let Some(step) = self.never_lose_a_follower()? {
+            return Ok(step);
+        }
+        if let Some(step) = self.never_lose_a_quest()? {
             return Ok(step);
         }
         if self.state.in_combat() && !self.fighting {

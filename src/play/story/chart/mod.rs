@@ -35,7 +35,7 @@ use crate::bridge::BridgeError;
 use crate::logging::Logger;
 use crate::map::barrier::{self, Line};
 use crate::map::falls;
-use crate::map::grid::{place_of, Grid};
+use crate::map::grid::Grid;
 use crate::map::route::{route_for, Avoid, Kept, Leg, Link, Route, FALL, KEEP_OFF, LEAP};
 use crate::map::LevelMap;
 use crate::play::story::walkthrough::Goal;
@@ -50,7 +50,7 @@ use ladders::{doorways, other_end, CLIMBS, GATES, LEAPS};
 use measure::stood_on;
 pub use measure::{comes_back, cramped, deadly_at, on_foot, passes_by, short_of, walk_length, walks_from, walks_from_each, walks_to, way_end, way_there, Walks};
 pub(crate) use measure::{footholds, ground, kept_about};
-pub(crate) use passages::{doors_into, locked_into, locks_anew, passing, unlock_to_use};
+pub(crate) use passages::{doors_into, leads_elsewhere, locked_into, locks_anew, passing, unlock_to_use};
 use passages::{party_at, passages, usable};
 use watch::{lit, watched};
 pub use watch::{watchers, Watcher};
@@ -152,7 +152,8 @@ struct Fixtures {
     locked: Option<(Instant, std::collections::BTreeSet<String>)>,
     /// those of them whose key one of the party holds
     keyed: std::collections::BTreeSet<String>,
-    /// its ladders that are no more (burnt or broken in a fight), as of the last look at the locks
+    /// its ladders that are no more (burnt or broken in a fight) and its passages that are not there to be used, as of the last look at
+    /// the locks
     gone: std::collections::BTreeSet<String>,
     /// the doors that lead elsewhere found to lead nowhere for the party
     nowhere: std::collections::BTreeSet<String>,
@@ -160,6 +161,8 @@ struct Fixtures {
     secrets: Vec<String>,
     /// where its traps are set off (pressure plates, the pits of gas and grease)
     traps: Vec<Pos>,
+    /// its ground that is on the map and no more in the game
+    lost: bridges::Lost,
 }
 
 /// A way being followed.
@@ -509,7 +512,7 @@ fn kept_off(player: &Player, grid: &Grid) -> Vec<Kept> {
         // (A door's anchor may be well above its floor: the way keeps off the floor under its leaf.)
         // (A door with a leaf bars what crosses it: see `shut_bars`.)
         if !chart.fixtures.leaves.contains_key(id) {
-            off.push(floor_under(grid, *at));
+            off.push(doors::floor_under(grid, *at));
         }
     }
     off.extend(measure::watched_spots(&chart.watched.1, grid));
@@ -520,14 +523,7 @@ fn kept_off(player: &Player, grid: &Grid) -> Vec<Kept> {
     if !line {
         off.extend(player.story.harmed.iter().filter(|(_, at)| at.elapsed() < measure::HARMED_AGE).flat_map(|(spot, _)| measure::wide(*spot)));
     }
-    off.into_iter().map(|spot| (spot, KEEP_OFF)).chain(measure::trap_spots(player)).collect()
-}
-
-/// The spot on the floor under `p` (a door's leaf at its anchor's height), or `p` where the map has none near.
-fn floor_under(grid: &Grid, p: Pos) -> Pos {
-    let (east, north) = place_of(p[0], p[2]);
-    let below = grid.floors(east, north).iter().map(|&h| f64::from(h)).filter(|h| *h <= p[1] + 0.5 && *h >= p[1] - barrier::DOOR_ABOVE);
-    below.max_by(f64::total_cmp).map_or(p, |h| [p[0], h, p[2]])
+    off.into_iter().map(|spot| (spot, KEEP_OFF)).chain(measure::trap_spots(player)).chain(chart.fixtures.lost.kept()).collect()
 }
 
 /// The way on the map from `from` to `to` for `who`: walked, climbed and jumped; where that ends well short and no
@@ -632,7 +628,7 @@ pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, Bri
             }
             match spot {
                 // (One led who comes up against a door opens it, or pulls its lever: three stood shut out behind a gate.)
-                Some(spot) if open_for(player, who, from, spot)? => Ok(Some(true)),
+                Some(spot) if open_for(player, who, from, spot)? || !bridges::holds(player, &map.grid, who, from, &walk, spot)? => Ok(Some(true)),
                 Some(spot) => super::travel::led_to(player, who, from, spot).map(Some),
                 None => Ok(Some(false)),
             }
@@ -921,6 +917,9 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
     // cell at times, though it walks to a near one, and from there on.)
     let near_step = (times == 2).then(|| walk.iter().find(|p| flat_distance(**p, from) >= LEAST_ORDER).copied()).flatten();
     let spot = near_step.unwrap_or(spot);
+    if !bridges::holds(player, &map.grid, who, from, &walk, spot)? {
+        return Ok(Some(true));
+    }
     player.travel.say(format!("{name}: walking towards {target} by the map ({:.0} m to go)", flat_distance(from, to)));
     log_debug!(LOG, "{name}: from [{:.2}, {:.2}, {:.2}] to [{:.2}, {:.2}, {:.2}]", from[0], from[1], from[2], spot[0], spot[1], spot[2]);
     player.travel.chart.ordered_to(spot);
@@ -962,8 +961,10 @@ mod tests {
         assert_eq!(chart.orders.len(), ORDERS_KEPT);
         chart.keep_off([5.0, 0.0, 5.0]);
         assert!(chart.shut.keys().any(|id| id.starts_with("loop ")), "kept off for a while");
-        // (A jump the game refused outright is kept from for hours, and kept across runs as such.)
+        // (A jump the game refused outright twice is kept from for hours, and kept across runs as such.)
         let mut refused = Chart::default();
+        refused.missed_jump(&[[50.0, -1.0, -700.0]], true);
+        assert_eq!(refused.failing_jumps(), (vec![], vec![]), "once: somebody may have stood in the way");
         refused.missed_jump(&[[50.0, -1.0, -700.0]], true);
         assert_eq!(refused.failing_jumps(), (vec![], vec![[50.0, -1.0, -700.0]]));
         let landing = [77.75, 17.0, -238.25];

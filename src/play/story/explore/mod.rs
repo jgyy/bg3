@@ -166,6 +166,8 @@ pub struct Explorer {
     pub(crate) visits: areas::Visits,
     /// the guarded ground the party was warned off (kept through a load)
     pub(crate) warned: limits::Warned,
+    /// when it was last looked whether the ground of `limits::RUINS` is gone, and whether it was
+    ruined: Option<(Instant, bool)>,
     /// the tiles no walk led to in this pass, and the objective of the pass
     unreached: (String, BTreeSet<[i32; 3]>),
     /// how many times no walk led to each tile, by level (kept across runs: a tile that was left [`FAILED_TIMES`] times is

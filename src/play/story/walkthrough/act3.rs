@@ -171,7 +171,7 @@ const PAST_KNIGHT: Done = Done::Either(
 /// Sarevok, judge of the tribunal.
 const SAREVOK: &str = "S_LOW_MurderTribunal_Sarevok_ae9f784a-ea64-4297-95a7-8377e85231b6";
 /// Sarevok is dead.
-const SAREVOK_DEAD: &str = "LOW_MurderTribunal_Sarevok_State_Dead_e9d30711-af25-4ba9-813e-cc7c131b17b6";
+pub(super) const SAREVOK_DEAD: &str = "LOW_MurderTribunal_Sarevok_State_Dead_e9d30711-af25-4ba9-813e-cc7c131b17b6";
 /// His amulet, the temple's only key.
 const AMULET: &str = "S_LOW_MurderTribunal_BhaalAmulet_Sarevok_305049b2-b725-4e84-8f47-84fac8ea51f1";
 /// The doors of Bhaal's temple.
@@ -382,7 +382,7 @@ pub(super) const LINE: &[Objective] = &[
     plain("look into what is left of Wyrm's Crossing", "BGO_Main_A", Goal::Explore, Done::GivenUp("look into what is left of Wyrm's Crossing")),
     super::waypoints::RIVINGTON,
     super::waypoints::SOUTH_SPAN,
-    super::waypoints::WYRMS_ROCK,
+    // (Wyrm's Rock's is gone to from its north side, once the party is back from the city: `allies::florrick`.)
     grow!("grow to level 10 for the Lower City", "BGO_Main_A", 10),
     Objective {
         needs: Some(&grown!("grow to level 10 for the Lower City", 10)),
@@ -520,8 +520,9 @@ pub(super) const LINE: &[Objective] = &[
 
 /// The rest of the story: the Lower City, what lies under it, and the brain.
 pub const LAST: &[Objective] = &[
-    // The Lower City, before the story goes under it.
-    plain("explore the Lower City", "CTY_Main_A", Goal::Explore, Done::GivenUp("explore the Lower City")),
+    // The Lower City, before the story goes under it. (With Astarion: its cellars lie behind locks of 20, which he opens and the host,
+    // with 1 to the roll, does not: four of them were owed still when all else in the city was done, 2026-12-17.)
+    Objective { with: &[ASTARION], ..plain("explore the Lower City", "CTY_Main_A", Goal::Explore, Done::GivenUp("explore the Lower City")) },
     // (Every enemy left in it, for its experience.)
     plain("hunt down what is left in the Lower City", "CTY_Main_A", Goal::Hunt, Done::GivenUp("hunt down what is left in the Lower City")),
     // Act3b_LOW_SerialKiller_*.txt, Act3b_LOW_MurderTribunal.txt: the cellar door under the tombstone shop is the story's
@@ -558,7 +559,7 @@ pub const LAST: &[Objective] = &[
     Objective { prefer: &["sicarius"], ..plain("give the cellar door the word of passage", "CTY_Main_A", Goal::Use(CELLAR_DOOR), Done::Flag(CELLAR_OPEN)) },
     grow!("grow to level 11 for the Murder Tribunal", "CTY_Main_A", 11),
     // (What lies at level 11 is walked into as the level is had: the sewers, the Mermaid's cellar, the cloister, the vaults.)
-    plain("look into the Lower City's depths", "CTY_Main_A", Goal::Explore, Done::GivenUp("look into the Lower City's depths")),
+    Objective { with: &[ASTARION], ..plain("look into the Lower City's depths", "CTY_Main_A", Goal::Explore, Done::GivenUp("look into the Lower City's depths")) },
     Objective {
         needs: Some(&grown!("grow to level 11 for the Murder Tribunal", 11)),
         // (Only a victim's hand lets the party in; "Let me pass." starts the fight. Fought instead, the courtroom's door
@@ -644,7 +645,7 @@ pub const LAST: &[Objective] = &[
     // unstoppable while they chant.
     grow!("grow to level 12 for Bhaal's temple", "CTY_Main_A", 12),
     // (And at level 12: Cazador's palace, the undercity.)
-    plain("look into the Lower City's deepest places", "CTY_Main_A", Goal::Explore, Done::GivenUp("look into the Lower City's deepest places")),
+    Objective { with: &[ASTARION], ..plain("look into the Lower City's deepest places", "CTY_Main_A", Goal::Explore, Done::GivenUp("look into the Lower City's deepest places")) },
     // (Not before: the undercity about its doors is held by patrols of seven and more, of level 12. Gone to straight from the
     // tribunal at level 10, the party was cut down there, 2026-12-16.)
     Objective {

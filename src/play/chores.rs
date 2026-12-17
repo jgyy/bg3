@@ -13,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::json;
 
+use super::story::explore::areas::gate;
 use super::{Player, Step};
 use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
@@ -126,12 +127,8 @@ fn by_age(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
 fn copy_newest(from: &Path, into: &Path, most: usize) -> std::io::Result<()> {
     let Some(newest) = by_age(from)?.pop() else { return Ok(()) };
     let Some(name) = newest.file_name() else { return Ok(()) };
-    let to = into.join(name);
-    if !to.exists() {
-        std::fs::create_dir_all(&to)?;
-        for file in std::fs::read_dir(&newest)?.flatten() {
-            std::fs::copy(file.path(), to.join(file.file_name()))?;
-        }
+    if !into.join(name).exists() {
+        copy_save(&newest, into)?;
         log_info!(LOG, "a copy of the save {} is kept in {}", name.to_string_lossy(), into.display());
     }
     let copies = by_age(into)?;
@@ -139,6 +136,59 @@ fn copy_newest(from: &Path, into: &Path, most: usize) -> std::io::Result<()> {
         std::fs::remove_dir_all(old)?;
     }
     Ok(())
+}
+
+/// Where, among the saves laid aside, those from before the story's points of no return are kept for good.
+const FOR_GOOD: &str = "gates";
+/// How long a save is given to be copied back into the game's folder.
+const PUT_BACK: Duration = Duration::from_secs(10);
+
+/// The folder of the save of this kind and number in `dir`, the newest where there are several.
+fn folder_of(dir: &Path, quick: bool, number: u64) -> Option<PathBuf> {
+    let named = |p: &PathBuf| p.file_name().is_some_and(|name| gate::save_of(&name.to_string_lossy()) == Some((quick, number)));
+    by_age(dir).ok()?.into_iter().rfind(named)
+}
+
+/// Copies the save folder `save` into `into`, unless it is there.
+fn copy_save(save: &Path, into: &Path) -> std::io::Result<()> {
+    let Some(name) = save.file_name() else { return Ok(()) };
+    let to = into.join(name);
+    if !to.exists() {
+        std::fs::create_dir_all(&to)?;
+        for file in std::fs::read_dir(save)?.flatten() {
+            std::fs::copy(file.path(), to.join(file.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Keeps the save of this kind and number for good, from before a step that closes lands and quests behind the party: the game keeps its
+/// last fifty and the copies made now and then give way to newer ones. (No save of the first two acts was left when their quests were to be
+/// gone back for, 2026-12-17.)
+pub(crate) fn keep_for_good(chores: &Chores, quick: bool, number: u64) {
+    let Some(into) = chores.saves.as_ref().and_then(|s| s.parent()).map(|aside| aside.join(FOR_GOOD)) else { return };
+    let from = crate::base::game_home().join("PlayerProfiles/Public/Savegames/Story");
+    std::thread::spawn(move || {
+        let Some(save) = folder_of(&from, quick, number) else { return };
+        match copy_save(&save, &into) {
+            Ok(()) => log_info!(LOG, "{} is kept for good in {}", save.display(), into.display()),
+            Err(e) => log_warning!(LOG, "{} is not kept for good: {e}", save.display()),
+        }
+    });
+}
+
+/// Puts the save of this kind and number back into the game's folder out of the copies kept, where the game has dropped it. Whether it is
+/// there to be loaded.
+pub(crate) fn put_back(chores: &Chores, quick: bool, number: u64) -> bool {
+    let story = crate::base::game_home().join("PlayerProfiles/Public/Savegames/Story");
+    let copies: Vec<PathBuf> = chores.saves.iter().flat_map(|kept| [kept.parent().map(|aside| aside.join(FOR_GOOD)), Some(kept.clone())]).flatten().collect();
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let there = folder_of(&story, quick, number).is_some();
+        let copied = || copies.iter().filter_map(|dir| folder_of(dir, quick, number)).any(|save| copy_save(&save, &story).is_ok());
+        let _ = tell.send(there || copied());
+    });
+    told.recv_timeout(PUT_BACK).unwrap_or(false)
 }
 
 /// Does the next part of a chore; None when no chore is under way or due.
@@ -213,6 +263,21 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_save_is_found_again_by_its_number() {
+        let root = std::env::temp_dir().join(format!("bg3bot-kept-{}", std::process::id()));
+        let (story, kept) = (root.join("story"), root.join("gates"));
+        for name in ["Tav-1__QuickSave_445", "Tav-2__AutoSave_445", "Tav-3__QuickSave_446"] {
+            std::fs::create_dir_all(story.join(name)).unwrap();
+            std::fs::write(story.join(name).join("save.lsv"), name).unwrap();
+        }
+        let save = folder_of(&story, true, 445).unwrap();
+        assert!(save.ends_with("Tav-1__QuickSave_445"));
+        copy_save(&save, &kept).unwrap();
+        assert!(folder_of(&kept, true, 445).is_some() && folder_of(&kept, true, 446).is_none());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn the_newest_save_is_copied_and_only_so_many_copies_are_kept() {

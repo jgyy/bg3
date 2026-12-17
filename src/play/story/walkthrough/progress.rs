@@ -4,11 +4,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{act2, Done, Goal, Objective, MAIN_LINE};
+use super::{act2, city, Done, Goal, Objective, MAIN_LINE};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
 use crate::play::story::explore::areas::gate::{self, Gate};
-use crate::play::story::{host, NULL_GUID};
+use crate::play::story::explore::areas::journal;
+use crate::play::story::{chart, host, NULL_GUID};
 use crate::play::Player;
 use crate::{log_debug, log_info, log_warning};
 
@@ -66,13 +67,13 @@ fn asks(player: &Player, host: &str, done: &Done, out: &mut Vec<(&'static str, V
         Done::Near(obj, _) | Done::Far(obj, _) => out.push(("GetDistanceTo", vec![json!(host), json!(obj), Value::Null])),
         Done::Destroyed(obj) => out.push(about("IsDestroyed", obj)),
         Done::Dead(who) => out.push(about("IsDead", who)),
-        Done::Opened(door) => out.extend([about("IsOpened", door), about("IsDestroyed", door)]),
+        Done::Opened(door) => out.extend([about("IsOpened", door), about("IsDestroyed", door), about("IsLocked", door)]),
         Done::There(obj) | Done::Gone(obj) => out.push(about("IsOnStage", obj)),
         Done::Level(_) | Done::PartyLevel(_) => out.push(about("GetLevel", host)),
         Done::On(flag, obj) => out.push(("GetFlag", vec![json!(flag), json!(obj), Value::Null])),
         Done::Status(status, who) => out.push(("HasActiveStatus", vec![json!(who), json!(status), Value::Null])),
         Done::Below(_) | Done::Above(_) => out.push(("GetPosition", vec![json!(host), Value::Null, Value::Null, Value::Null])),
-        Done::LeftLevel(_) | Done::GivenUp(_) | Done::Held(_) | Done::Lacks(_) | Done::AllNear(..) | Done::SetFoot(_) | Done::Waypoint(_) | Done::Emptied(_) => {}
+        Done::LeftLevel(_) | Done::GivenUp(_) | Done::Held(_) | Done::Lacks(_) | Done::AllNear(..) | Done::SetFoot(_) | Done::Waypoint(_) | Done::Emptied(_) | Done::Owed(_) => {}
     }
 }
 
@@ -168,8 +169,9 @@ fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bo
         Done::PartyLevel(n) => party_at_least(player, n)?,
         Done::GivenUp(name) => player.story.given_up.contains_key(name),
         Done::Unset(flag) => !flag_set(player, host, flag)?,
-        // (A door the party broke down is open for good.)
-        Done::Opened(door) => player.bridge.is("IsOpened", door)? || player.bridge.is("IsDestroyed", door)?,
+        // (A door the party broke down is open for good. One that sets its user down elsewhere never stands open: unlocked, it is as open as
+        // it gets. The party went through the Foundry's control centre's, back by the next and through it again for a minute, 2026-12-17.)
+        Done::Opened(door) => player.bridge.is("IsOpened", door)? || player.bridge.is("IsDestroyed", door)? || chart::leads_elsewhere(player, door) && !player.bridge.is("IsLocked", door)?,
         Done::Below(height) => player.bridge.position(host)?.is_some_and(|at| at[1] < height),
         Done::Above(height) => player.bridge.position(host)?.is_some_and(|at| at[1] > height),
         Done::Far(obj, r) => player.bridge.distance(host, obj)?.is_some_and(|d| d > r),
@@ -182,6 +184,7 @@ fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bo
         Done::Emptied(holder) => crate::play::story::loot::jars::held(player, holder)? == 0,
         Done::SetFoot(area) => player.story.explore.visits.stood.contains_key(area),
         Done::Waypoint(name) => player.story.waypoints.places.contains_key(name),
+        Done::Owed(land) => journal::owed_in(player, host, level, land)?,
     })
 }
 
@@ -210,6 +213,18 @@ fn stood_near(done: &Done, places: &mut Vec<&'static str>) {
 /// Whether an objective is done.
 pub(crate) fn done(player: &mut Player, host: &str, level: &str, o: &Objective) -> Result<bool, BridgeError> {
     holds(player, host, level, &o.done)
+}
+
+/// Whether an objective could be taken up: it is not done, and what it needs holds.
+pub(crate) fn open(player: &mut Player, host: &str, level: &str, o: &Objective) -> Result<bool, BridgeError> {
+    // (A journey to a quest's step is no step itself: what it needs would ask for the quests again.)
+    if matches!(o.needs, Some(Done::Owed(_))) || holds(player, host, level, &o.done)? {
+        return Ok(false);
+    }
+    match o.needs {
+        Some(need) => holds(player, host, level, need),
+        None => Ok(true),
+    }
 }
 
 /// The objectives of the Mountain Pass that only lead out of it, down to the cursed lands.
@@ -274,6 +289,9 @@ fn back_for(player: &mut Player, here: &str, lands: &[&'static str]) {
             player.story.given_up.remove(m.name);
         }
     }
+    if here == "CTY_Main_A" && lands.contains(&"BGO_Main_A") {
+        player.story.given_up.remove(city::BACK_OVER_THE_BRIDGE);
+    }
     if here == "SCL_Main_A" && lands.iter().any(|land| matches!(*land, "WLD_Main_A" | "CRE_Main_A")) {
         player.story.given_up.remove(act2::TRIP);
         // (On to the pass only where the pass is owed an area: else straight back from the wilderness.)
@@ -299,6 +317,9 @@ pub(crate) fn rewind_to(player: &mut Player, made: u64) {
 /// How long after it was given up the objective that brings what a later one needs is taken up again before all others.
 const NEEDED_AGAIN: Duration = Duration::from_secs(60);
 
+/// How many times each given up objective is taken up again while the gate before a point of no return holds.
+const AGAIN_MOST: u32 = 2;
+
 /// Whether an objective of `level` after the one at `i` of the line was given up: the party has been that far.
 fn given_up_beyond(player: &Player, level: &str, i: usize) -> bool {
     MAIN_LINE.iter().skip(i + 1).any(|o| o.level == level && player.story.given_up.contains_key(o.name))
@@ -314,11 +335,20 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
     // (What holds the party where it is comes before all else, given up or not: the ones not given up first, in their order.)
     for left in [false, true] {
         for o in MAIN_LINE.iter().filter(|o| o.level == level && o.held) {
-            if player.story.given_up.contains_key(o.name) == left && !done(player, &host, &level, o)? {
+            if player.story.given_up.contains_key(o.name) != left || done(player, &host, &level, o)? {
+                continue;
+            }
+            // (Not before what it needs: the docks after the brain's end held the party on the Morphic Pool's shore, the Emperor a
+            // kilometre off, 2026-12-17.)
+            if match o.needs {
+                Some(need) => holds(player, &host, &level, need)?,
+                None => true,
+            } {
                 return Ok(Some((o, host)));
             }
         }
     }
+    let mut held_at: Option<&'static str> = None;
     for (i, o) in MAIN_LINE.iter().enumerate().filter(|(_, o)| o.level == level) {
         // (Past a passage: the party came farther along, this run or, as a later one given up shows, an earlier one. Not
         // remembered across a restart, the exit of the goblins' temple marched the party out of it while its exploring of
@@ -384,7 +414,10 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
                     return Ok(None);
                 }
                 // (Held: what was given up here is taken up again meanwhile, below.)
-                Gate::Hold => break,
+                Gate::Hold => {
+                    held_at = Some(o.name);
+                    break;
+                }
             }
             // (Never into the pool without the Spear of Night: Shadowheart turns on a party that insists, for good.)
             if o.name == gate::CLOSES[0].0 && !held(player, act2::NIGHT_SPEAR)? {
@@ -406,6 +439,13 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
     let mut oldest: Option<(&'static Objective, Instant)> = None;
     for o in MAIN_LINE.iter().filter(|o| o.level == level) {
         let Some(&(when, _)) = player.story.given_up.get(o.name) else { continue };
+        // (While a gate holds, each is taken up again a few times and no more.)
+        if held_at.is_some() && player.story.explore.visits.again.get(o.name).is_some_and(|times| *times >= AGAIN_MOST) {
+            continue;
+        }
+        if o.optional && o.needs.is_some() && !open(player, &host, &level, o)? {
+            continue;
+        }
         // (The required ones first: a side matter that failed is no better the next time round, and each costs a walk and a stand.)
         let better = oldest.is_none_or(|(held, t)| (held.optional && !o.optional) || (held.optional == o.optional && when < t));
         if better && !done(player, &host, &level, o)? {
@@ -415,7 +455,13 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
     if let Some((o, _)) = oldest {
         log_info!(LOG, "every objective here is done or given up: taking up {} again", o.name);
         player.story.given_up.remove(o.name);
+        if held_at.is_some() {
+            *player.story.explore.visits.again.entry(o.name).or_insert(0) += 1;
+        }
         return Ok(Some((o, host)));
+    }
+    if let Some(step) = held_at {
+        gate::let_pass(player, step);
     }
     Ok(None)
 }

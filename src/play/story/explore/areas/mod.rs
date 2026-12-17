@@ -6,6 +6,7 @@
 //! explorer had seen there.
 
 pub(crate) mod gate;
+pub(crate) mod journal;
 mod keys;
 pub(crate) mod table;
 
@@ -57,7 +58,8 @@ pub(crate) struct Visits {
     pub(crate) before: BTreeMap<String, gate::Save>,
     /// how many times that save was loaded for areas left behind the step
     pub(crate) reloads: BTreeMap<String, u32>,
-    /// the areas (by their names in the game's table) no gate asks for any more (set by hand, where one is beyond having)
+    /// the areas (by their names in the game's table) no gate asks for any more, and the quests (`quest:` and the
+    /// journal's name)
     pub(crate) let_go: BTreeSet<String>,
     /// the party's level at the last look (0 before the first)
     pub(crate) strength: i64,
@@ -69,12 +71,20 @@ pub(crate) struct Visits {
     pub(crate) reopen: (BTreeSet<&'static str>, BTreeSet<&'static str>),
     /// what a gate last sent the party back for (as told), how many times in a row, and when
     backs: Option<(String, u32, Instant)>,
+    /// how many times each objective given up was taken up again while a gate held
+    pub(crate) again: BTreeMap<&'static str, u32>,
+    /// whether the areas a gate holds for are being tried for the last time (see [`gate::let_pass`])
+    last_try: bool,
     /// the side matters asked about of late, each with when and whether it waits for its area's level (see [`waits`])
     waiting: BTreeMap<&'static str, (Instant, bool)>,
     /// who of the gates' followers is of the camp (see [`gate`]; asked anew after a load: the older game may be without them)
     had: BTreeSet<&'static str>,
     /// when the others were last looked for, and which were not had then (their places in the gates' list)
     followers: Option<(Instant, Vec<usize>)>,
+    /// what is known of the journal's quests (asked anew after a load)
+    book: journal::Book,
+    /// the quest a save was loaded for, until it is open again
+    sought: Option<&'static str>,
     /// when the party's place was last looked at
     looked: Option<Instant>,
     /// when the count was last told
@@ -97,6 +107,11 @@ pub(crate) struct Visits {
 }
 
 impl Visits {
+    /// Whether the party is on its way into an area.
+    pub(crate) fn under_way(&self) -> bool {
+        self.going.is_some()
+    }
+
     /// A game saved at `saved` (seconds of the calendar, 0 where not known) was loaded: the areas first stood in since are
     /// not stood in in that game.
     pub(crate) fn rewind(&mut self, saved: u64) {
@@ -110,6 +125,7 @@ impl Visits {
     pub(crate) fn loaded(&mut self) {
         (self.going, self.brought, self.backs, self.followers) = (None, None, None, None);
         self.had.clear();
+        self.book = journal::Book::default();
         self.tried.clear();
         self.aside.clear();
         self.keys = keys::Keys::default();
@@ -468,6 +484,7 @@ pub(crate) fn note(player: &mut Player, host: &str, land: &str) -> Result<(), Br
         return Ok(());
     }
     player.story.explore.visits.looked = Some(Instant::now());
+    super::limits::look_for_ruins(player, land)?;
     let all = player.travel.chart.maps.areas();
     if all.is_empty() {
         return Ok(());

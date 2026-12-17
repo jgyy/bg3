@@ -565,7 +565,10 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
     // (Back in the first act's lands for an area alone, the party goes there and back, and picks up nothing by the way.)
     let passing_through = super::walkthrough::progress::revisiting(player, o.level);
     // (At a hunt or exploring, the party goes after what is to be had.)
-    let afield = !passing_through && matches!(o.goal, Goal::Hunt | Goal::Explore);
+    // (Not while it walks into an area it is owed: from before the fireworks cellar's door it went back 115 m for a sack of food, and for
+    // three bottles of wine after it, 2026-12-17.)
+    let visiting = o.goal == Goal::Explore && player.story.explore.visits.under_way();
+    let afield = !passing_through && !visiting && matches!(o.goal, Goal::Hunt | Goal::Explore);
     // (A trap spotted close by is made safe before anything else is gone after past it.)
     if let Some(step) = traps::disarm(player, host, if afield { traps::REACHES.1 } else { traps::REACHES.0 })? {
         return Ok(Some(step));
@@ -589,7 +592,7 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
     }
     let reach = match o.goal {
         Goal::Hunt => FAR_AFIELD,
-        Goal::Explore => ROUND_ABOUT,
+        Goal::Explore if afield => ROUND_ABOUT,
         _ => IN_PASSING,
     };
     forage(player, host, reach, hungry)

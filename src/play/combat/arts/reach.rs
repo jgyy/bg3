@@ -41,6 +41,8 @@ const BESIDE: (f64, f64, f64) = (1.6, 0.7, 2.6);
 const LEVEL: f64 = 1.5;
 /// On how many sides of the enemy a spot to land on is looked for.
 const SIDES: u32 = 8;
+/// How far off an enemy is at most that the next turn's walk gets to.
+const NEXT_WALK: f64 = 9.0;
 /// How much nearer the enemy a landing short of it has to bring one to be worth it, in metres.
 const NEARER: f64 = 5.0;
 /// How far below the lower of the two one may land short of the enemy, in metres (a chasm's floor is no way over it).
@@ -94,12 +96,14 @@ pub(in crate::play::combat) fn over(player: &mut Player, who: &str, t: &mut Turn
     }
     let d = apart(from, target.at);
     for (way, cost) in ways {
-        // (All the way to the fight's leader with a dash's metres added, where it is not without: the dash first.)
-        if leader.is_some() && way.takes > 0.0 && !t.dashed && t.actions > 0 {
+        // (All the way to the fight's leader with a dash's metres added, where it is not without: the dash first. Not for one the next
+        // turn's walk gets to: Tav dashed at one four metres off, its blows of the turn gone for it, 2026-12-17.)
+        if leader.is_some() && way.takes > 0.0 && !t.dashed && t.actions > 0 && d > NEXT_WALK {
             let wants = whole_way(player, from, target.at, way.range).map(|metres| metres * way.takes);
             if wants.is_some_and(|wants| wants > movement && wants <= 2.0 * movement) {
                 if let Some(dash) = can_cast(player, who, t, DASH, 0.0)? {
-                    (t.dashed, t.ran_on) = (true, true);
+                    // (Where the metres it buys make the way one to walk, they are walked: `play` runs on with them.)
+                    t.dashed = true;
                     log_info!(LOG, "{who} dashes, to fly over to {} ({d:.0} m away)", target.name);
                     cast(player, who, t, DASH, &dash, who)?;
                     return Ok(true);

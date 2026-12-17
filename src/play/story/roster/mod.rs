@@ -9,7 +9,8 @@ mod drill;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use super::walkthrough::{GALE, LAEZEL, RECRUIT, SHADOWHEART};
+use super::walkthrough::progress::done;
+use super::walkthrough::{GALE, LAEZEL, MAIN_LINE, RECRUIT, SHADOWHEART};
 use super::{travel, upkeep, Objective, Player, Step};
 use crate::bridge::osi::same;
 use crate::bridge::ui::Screen;
@@ -37,6 +38,8 @@ const SETTLES: Duration = Duration::from_secs(6);
 const NO_WAY: Duration = Duration::from_secs(8);
 /// How far from the host somebody still counts as being in the camp, in metres.
 const CAMP_WIDE: f64 = 60.0;
+/// How many of the objectives ahead that ask for anybody are looked at before one who came along for one is left in camp again.
+const SOON: usize = 6;
 /// How near one is talked to.
 const TALK_AT_MOST: f64 = 4.5;
 /// The lands in which the usual three are had back (the third act's: in the first act one of them was left behind on purpose).
@@ -133,6 +136,9 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
     if !camped {
         return to_camp(player, screen, o, &next);
     }
+    if o.with.is_empty() && trained.is_empty() && wanted_soon(player, host, &party, o)? {
+        return Ok(None);
+    }
     let arrived = *player.story.roster_of.arrived.get_or_insert_with(Instant::now);
     let (Change::Out(who) | Change::In(who)) = next.clone();
     let here = player.bridge.distance(host, &who)?.is_some_and(|d| d <= CAMP_WIDE) && !player.bridge.is("IsDead", &who)?;
@@ -177,6 +183,25 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
     player.story.errand = Some(wishes);
     player.bridge.talk(&who, host)?;
     Ok(Some(Step::Acted(format!("asked {who} whether they walk with the party"))))
+}
+
+/// Whether somebody of `party` who does not walk with `host` otherwise is needed by one of the next few objectives after `o` that ask
+/// for anybody: they stay till then. (Astarion was left in camp for Gale between two locks of his, and fetched again for the second, a
+/// journey to camp and back each time, 2026-12-17.)
+fn wanted_soon(player: &mut Player, host: &str, party: &[String], o: &Objective) -> Result<bool, BridgeError> {
+    let usual = walking_with(host);
+    let guests: Vec<&String> = party.iter().filter(|m| !same(m, host) && !usual.iter().any(|u| same(u, m))).collect();
+    if guests.is_empty() {
+        return Ok(false);
+    }
+    let after = MAIN_LINE.iter().position(|m| m.name == o.name).map_or(0, |i| i + 1);
+    for next in MAIN_LINE.iter().skip(after).filter(|m| m.level == o.level && !m.with.is_empty()).take(SOON) {
+        let needed = next.with.iter().any(|w| guests.iter().any(|g| same(g, w)));
+        if needed && !player.story.given_up.contains_key(next.name) && !done(player, host, o.level, next)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Looks whether the change asked for has come about: the step while it is waited for, None once it has or is to be asked again.

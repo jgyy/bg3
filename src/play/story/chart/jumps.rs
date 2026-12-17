@@ -785,8 +785,9 @@ impl Chart {
         }
         for i in hit {
             self.missed_jumps[i].1 = Instant::now();
-            // (A jump the game refused at once is a miss for good: it counts as the last of them.)
-            self.missed_jumps[i].2 = if refused { NO_JUMP_AGE.len() } else { self.missed_jumps[i].2 + 1 };
+            // (A jump the game refused at once counts as the last of them: the second time. Refused once, it may have been one of the
+            // others in the way, on the landing or in the air: the one way out of the Foundry was shut so for half a day, 2026-12-17.)
+            self.missed_jumps[i].2 = if refused && self.missed_jumps[i].2 > 0 { NO_JUMP_AGE.len() } else { self.missed_jumps[i].2 + 1 };
         }
     }
 

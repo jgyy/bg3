@@ -675,6 +675,9 @@ impl Player {
     pub(crate) fn load_numbered(&mut self, quick: bool, number: u64) {
         log_info!(LOG, "asked to load {} {number}", if quick { "quicksave" } else { "autosave" });
         walkthrough::progress::rewind_to(self, super::story::explore::areas::gate::made(quick, number));
+        if !super::chores::put_back(&self.chores, quick, number) {
+            log_warning!(LOG, "{} {number} is neither in the game's folder nor among the copies kept", if quick { "quicksave" } else { "autosave" });
+        }
         self.exact_save = Some((quick, number));
         self.reload = true;
     }

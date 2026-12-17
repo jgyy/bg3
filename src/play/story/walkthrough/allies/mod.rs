@@ -5,22 +5,24 @@
 use super::act3::{LORROAKAN, TOWER_EXIT, TOWER_PORTAL};
 use super::{plain, Done, Goal, Objective, SHADOWHEART, WYLL};
 
+pub(super) mod cellars;
 pub(super) mod florrick;
 pub(super) mod foundry;
 pub(super) mod gale;
+pub(super) mod hope;
 
 /// Grand Duke Ulder Ravengard, Wyll's father.
 pub(crate) const RAVENGARD: &str = "S_GLO_Ravengard_f6620372-ebd0-4511-a39d-8c2d4ad03f03";
 /// Set once he is safe in the party's camp (he stands by the party in the last battle).
-const DUKE_IN_CAMP: &str = "CAMP_Ravengard_State_RavengardInCamp_37309008-04cf-493c-8ca6-43034d331a8a";
+pub(super) const DUKE_IN_CAMP: &str = "CAMP_Ravengard_State_RavengardInCamp_37309008-04cf-493c-8ca6-43034d331a8a";
 /// Set when he has told Wyll of the wyrm under the city.
-const WYRM_TOLD: &str = "GLO_Wyll_Event_RavengardWyrmwayQuest_a0383a14-5576-656c-1030-2439279ffc82";
+pub(super) const WYRM_TOLD: &str = "GLO_Wyll_Event_RavengardWyrmwayQuest_a0383a14-5576-656c-1030-2439279ffc82";
 /// Set when he has been told how the wyrm fell.
 pub(crate) const DUKE_TOLD: &str = "CAMP_Ravengard_Event_TurnedInQuest_d7e46c3c-e6a1-b962-d7c8-04fa3eaa2242";
 /// Set when the wyrm Ansur is beaten.
 pub(crate) const ANSUR_FELL: &str = "WYR_SkeletalDragon_State_Defeated_bafbffed-bb3f-43b0-a006-7bac257a633c";
 /// The wyrm is beaten.
-const ANSUR_DOWN: Done = Done::Flag(ANSUR_FELL);
+pub(super) const ANSUR_DOWN: Done = Done::Flag(ANSUR_FELL);
 /// What is said to the duke, the one that moves him on first (each of the first five pleases Wyll; the mind shown him takes no roll).
 pub(crate) const DUKE_YES: &[&str] = &[
     "your faith in wyll is well-founded",
@@ -86,8 +88,9 @@ const LORROAKAN_DEAD: &str = "LOW_Lorroakan_State_IsPermadefeated_2c446081-2f24-
 const AYLIN_SOLD: &str = "LOW_SorcerousSundries_State_PlayersSideWithLorroakan_24c45d86-9027-48cc-afdd-3e6bac7d5425";
 /// Set when she lies in his cage.
 const AYLIN_CAGED: &str = "LOW_SorcerousSundries_State_NightsongCaged_d9739530-c72a-4ad8-96f0-7ec71bbcfd98";
-/// Set as she and Isobel leave the camp after it, on their own errand, till the last battle.
-const AYLIN_LEAVES: &str = "LOW_SorcerousSundries_Event_NSAndIsobelLeaveCamp_64a6e5df-b6a0-42ab-93b6-818bc4e2859a";
+/// Set the first night after it, as she comes back to the camp. (Not the flag of her taking her leave of it: that one waits for a talk
+/// with her, and the party slept night after night for it with her standing by, 2026-12-17.)
+const AYLIN_BACK: &str = "LOW_SorcerousSundries_State_NSReturnedFromRamazith_b7cbc725-249c-48ba-9146-6cf9292c4c0c";
 /// What sends her after him.
 pub(crate) const AYLIN_TOLD: &[&str] =
     &["called lorroakan is looking for you", "take him down - together", "put an end to him", "cage you like ketheric", "contract for your capture", "violent mercenary"];
@@ -170,6 +173,6 @@ pub(super) const TOWER: &[Objective] = &[
     Objective {
         optional: true,
         prefer: &["he had it coming", "rest easy now", "he'll be the last"],
-        ..plain("sleep until Dame Aylin is back from the tower", "CTY_Main_A", Goal::Nights, Done::Either(&Done::Flag(AYLIN_LEAVES), &Done::Unset(LORROAKAN_DEAD)))
+        ..plain("sleep until Dame Aylin is back from the tower", "CTY_Main_A", Goal::Nights, Done::Either(&Done::Flag(AYLIN_BACK), &Done::Unset(LORROAKAN_DEAD)))
     },
 ];

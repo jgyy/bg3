@@ -12,7 +12,7 @@ use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::map::grid::Grid;
-use crate::map::route::{Link, FALL, LEAP, LINK_REACH};
+use crate::map::route::{joined_within, Link, FALL, LEAP, LINK_REACH};
 use crate::map::LevelMap;
 use crate::play::story::explore::barred;
 use crate::play::story::loot::lock::{self, Picked};
@@ -23,6 +23,8 @@ use crate::play::{Player, Step};
 /// goblins' crawl-holes between the floors of their camp and the children's into their hideout. Used by the party they
 /// set all of it down metres off at once, which to whoever watches is a teleport.
 const HOLES: [&str; 4] = ["SmallHole", "TinyHole", "GoblinHole", "ThieflingSmall"];
+/// What the name of a hole says that an objective has the host creep through, made small for it.
+const SMALL_HOLE: &str = "TeleporterHole_Small";
 /// What the names of the story's unseen helpers say: nothing a player can click. The dark lake's raft has one at either
 /// shore that sets its user down across the water, alone: taken for ways, the host went over by one and the others
 /// after it one at a time, a party in two halves on two shores. The raft is boarded, and carries the party as one.
@@ -198,18 +200,23 @@ pub(super) fn passages(player: &Player, leading: &[(String, String)], map: &Leve
 const SUNK: f64 = 2.5;
 /// How near each other a door and where its way back sets one down lie.
 const PAIRED: f64 = 10.0;
+/// How far about a door its own floor is walked over to see whether it is the one the way back comes out on.
+const ABOUT_A_DOOR: f64 = 25.0;
 
 /// The doors among `links` whose own spot lies on no floor the way back comes out on, once more, as used from where that way back sets a
 /// comer down. (The hatch of the Elfsong's kitchen has its spot four and a half metres under the kitchen's floor, as Moonrise's
 /// prison stairs have theirs under the hall's: no way led through it, and the cellar's cask and the githyanki behind it were given
-/// up, 2026-12-16. The engine walks the few steps from there itself.)
+/// up, 2026-12-16. The engine walks the few steps from there itself. And the door from the Foundry's laboratory up to its ground floor
+/// has a walled-in strip of floor behind it, nearer than the room's: the one way out led over a crate by two jumps, the first was refused,
+/// and the party stood in the control centre, 2026-12-17.)
 fn used_from_landings(grid: &Grid, links: &[Link]) -> Vec<Link> {
     let near = |a: Pos, b: Pos| flat_distance(a, b) < PAIRED;
     let mut out = Vec::new();
     for link in links {
-        let own = grid.nearest(link.low, LINK_REACH).map(|node| grid.position(node)[1]);
+        let own = grid.nearest(link.low, LINK_REACH).map(|node| grid.position(node));
+        let elsewhere = |at: Pos| own.is_none_or(|own| (own[1] - at[1]).abs() > SUNK || !joined_within(grid, own, at, ABOUT_A_DOOR));
         let back = links.iter().filter(|back| back.item != link.item && near(back.low, link.high) && near(back.high, link.low));
-        let stood = back.map(|back| back.high).filter(|at| (at[1] - link.low[1]).abs() < 2.0 * SUNK && own.is_none_or(|y| (y - at[1]).abs() > SUNK));
+        let stood = back.map(|back| back.high).filter(|at| (at[1] - link.low[1]).abs() < 2.0 * SUNK && elsewhere(*at));
         out.extend(stood.min_by(|a, b| flat_distance(*a, link.low).total_cmp(&flat_distance(*b, link.low))).map(|low| Link { low, ..link.clone() }));
     }
     out
@@ -232,6 +239,12 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
         let asks: Vec<Value> = ladders.iter().map(|l| json!({ "query": "IsDestroyed", "args": [l, null] })).collect();
         let answers = player.bridge.batch(&asks)?;
         player.travel.chart.fixtures.gone = ladders.into_iter().zip(&answers).filter(|(_, a)| a.pointer("/args/1").and_then(Value::as_i64) == Some(1)).map(|(l, _)| l).collect();
+        // (And what is not there to be used: the portal to the House of Hope stands in the Devil's Fee only once the ritual is done. Taken
+        // for a way, it led the party over the roofs after it, to and fro, 2026-12-17.)
+        let asks: Vec<Value> = doors.iter().map(|d| json!({ "query": "IsOnStage", "args": [d, null] })).collect();
+        let answers = player.bridge.batch(&asks)?;
+        let away = doors.iter().zip(&answers).filter(|(d, a)| !story_way(d) && a.pointer("/args/1").and_then(Value::as_i64) == Some(0)).map(|(d, _)| d.clone());
+        player.travel.chart.fixtures.gone.extend(away);
         look_from_afar(player, &locked)?;
         player.travel.chart.fixtures.locked = Some((Instant::now(), locked));
     }
@@ -328,6 +341,12 @@ pub(crate) fn doors_into(player: &mut Player, into: &dyn Fn(Pos) -> bool) -> Res
         () => "open",
     };
     Ok(fixtures.links.iter().filter(|l| into(l.high) && !into(l.low)).map(|l| (l.clone(), state(l))).collect())
+}
+
+/// Whether `door` is one of the level's that set their user down elsewhere (as far as the level's map was read): such a one never stands
+/// open.
+pub(crate) fn leads_elsewhere(player: &Player, door: &str) -> bool {
+    player.travel.chart.fixtures.links.iter().any(|link| crate::bridge::osi::same(&link.item, door))
 }
 
 /// Has the locks of the doors that lead elsewhere looked at again at the next way looked for (a key was just taken).
@@ -429,6 +448,20 @@ pub(super) fn did_nothing(player: &mut Player, who: &str, door: &str, used: Inst
 /// key where somebody of the party holds it, with the thieves' tools where not, doors aside. None once it is open, or will not be opened so.
 /// (Orin's captive lies locked to her altar, and whoever leaves the temple without unlocking it has them killed.)
 pub(crate) fn unlock_to_use(player: &mut Player, who: &str, thing: &str, name: &str) -> Result<Option<Step>, BridgeError> {
+    if thing.contains(SMALL_HOLE) {
+        let members = crate::play::story::party(player)?;
+        return Ok(match crate::play::combat::kit::small(player, &members, who)? {
+            Some(true) => None,
+            Some(false) => Some(Step::Waited(format!("{name}: {who} makes itself small"))),
+            None => {
+                log_info!(LOG, "{name}: only the small creep through {thing}, and there is no scroll to be one by: left");
+                if let Some(o) = player.story.current() {
+                    player.story.give_up(o.name);
+                }
+                Some(Step::Acted(format!("{name}: left")))
+            }
+        });
+    }
     if !player.bridge.is("IsLocked", thing).unwrap_or(false) {
         return Ok(None);
     }
@@ -438,7 +471,22 @@ pub(crate) fn unlock_to_use(player: &mut Player, who: &str, thing: &str, name: &
         return Ok(Some(Step::Acted(format!("{name}: unlocked"))));
     }
     if thing.to_ascii_lowercase().contains("door") {
-        return Ok(None);
+        // (One the objective is to open, and that its use has left shut, is picked as any on a way is: Tolna's office was used six times,
+        // locked, and given up, the thieves' tools at hand, 2026-12-17. Used first, for one that speaks to whoever does.)
+        let to_open = player.story.current().is_some_and(|o| o.done.opens(thing));
+        if !to_open || player.story.uses.0 != name {
+            return Ok(None);
+        }
+        return Ok(match unlock(player, who, thing, name)? {
+            Some(true) => Some(Step::Waited(format!("{name}: its lock is being picked"))),
+            Some(false) => {
+                if let Some(o) = player.story.current().filter(|o| o.optional && !o.unwatched) {
+                    player.story.give_up(o.name);
+                }
+                Some(Step::Acted(format!("{name}: its lock stays shut for now")))
+            }
+            None => None,
+        });
     }
     Ok(match lock::pick(player, who, thing)? {
         Picked::Underway => Some(Step::Waited(format!("{name}: its lock is being picked"))),
@@ -464,10 +512,23 @@ pub(super) fn unlock(player: &mut Player, who: &str, door: &str, name: &str) -> 
     }
     Ok(match lock::pick(player, who, door)? {
         Picked::Underway => Some(true),
-        Picked::Open => None,
+        Picked::Open => {
+            player.travel.chart.survey.anew();
+            None
+        }
         Picked::No(why) => {
+            // (Somebody looks on: they are given a moment to pass by, or a fog is called up before them, as at nailed up boards. The
+            // hatch in the fireworks shop was left at the first customer's glance, each time the party came for it, 2026-12-17.)
+            if why == lock::SEEN && !player.story.loot.locks.hidden(door, player.speed) {
+                let by = player.story.loot.locks.picker(door).unwrap_or_else(|| who.to_string());
+                if lock::unseen(player, &by, door, name)?.is_none() || player.story.loot.locks.may_pick(door) {
+                    return Ok(Some(true));
+                }
+            }
             log_info!(LOG, "{name}: the lock of {door} is not picked ({why}): the way round it");
-            player.story.loot.locks.refuse(door, why == lock::SEEN);
+            if player.story.loot.locks.may_pick(door) {
+                player.story.loot.locks.refuse(door, why == lock::SEEN);
+            }
             player.travel.chart.way = None;
             Some(false)
         }
@@ -477,6 +538,14 @@ pub(super) fn unlock(player: &mut Player, who: &str, door: &str, name: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::play::story::walkthrough::Done;
+
+    #[test]
+    fn a_door_is_to_be_opened_where_the_objective_is_done_by_it() {
+        let open = Done::Either(&Done::Opened("office"), &Done::SetFoot("vault"));
+        assert!(open.opens("office") && !open.opens("bedroom"));
+        assert!(!Done::Flag("office").opens("office"));
+    }
 
     #[test]
     fn a_sunken_hatch_is_used_from_where_its_way_back_comes_out() {
@@ -486,6 +555,18 @@ mod tests {
         let sunk = used_from_landings(&grid, &[hatch.clone(), stairs.clone()]);
         assert_eq!(sunk.iter().map(|l| (l.item.as_str(), l.low)).collect::<Vec<_>>(), [("hatch", stairs.high)], "the stairs stand on their own floor");
         assert!(used_from_landings(&grid, &[hatch, link("stairs", [100.2, 1.0, 0.2], [60.0, 42.0, 0.2])]).is_empty(), "a way back that comes out elsewhere is none");
+    }
+
+    #[test]
+    fn a_door_with_a_walled_in_strip_behind_it_is_used_from_the_room_too() {
+        // (The strip lies a metre from the door, the room two, with no ground between them.)
+        let strip = (0..20).map(|n| (-3, n, -2.0));
+        let room = (0..20).flat_map(|n| (4..20).map(move |e| (e, n, -2.0)));
+        let grid = Grid::of(strip.chain(room).chain([(400, 0, 5.0), (401, 0, 5.0)]).collect());
+        let link = |item: &str, low: Pos, high: Pos| Link { item: item.into(), low, high, one_way: true };
+        let (out, back) = (link("out", [0.0, -2.0, 4.0], [200.2, 5.0, 0.2]), link("back", [200.2, 5.0, 0.2], [4.2, -2.0, 4.2]));
+        let more = used_from_landings(&grid, &[out, back.clone()]);
+        assert_eq!(more.iter().map(|l| (l.item.as_str(), l.low)).collect::<Vec<_>>(), [("out", back.high)]);
     }
 
     #[test]

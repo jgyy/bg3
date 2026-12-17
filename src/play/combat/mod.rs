@@ -206,12 +206,16 @@ pub struct Turn {
     stepped: Vec<String>,
     /// whether the member walks up however far, there being nobody it may strike from afar
     closing_in: bool,
+    /// whether the turn, about to be passed with its action unspent, is gone through once more, as in a fight that stands still
+    again: bool,
     /// whether the walk ordered now is to free a captive (see `acting::free`): an enemy's free blow does not stop it
     freeing: bool,
     /// spells used this turn that may be used once a turn
     used: Vec<String>,
     /// whether the member is silenced now (it casts nothing that takes words)
     silenced: bool,
+    /// whether the way out of that silence was sought in vain, or gone as far as it goes, this turn
+    mute: bool,
     /// how many orders the game refused
     refused: u32,
     /// which of the spells the choices may make the member knows, once asked
@@ -249,6 +253,8 @@ pub struct Combat {
     turn: BTreeMap<String, Turn>,
     /// the rescue in the Iron Throne
     rescue: arts::Rescue,
+    /// the lit switches of the Foundry
+    fuses: arts::Fuses,
     /// turns the bot ended (so that one is not ended twice while the engine catches up)
     pub ended: BTreeMap<String, Instant>,
     /// how many turns had started in all when the bot ended each member's turn (until another starts, the member
@@ -360,6 +366,7 @@ impl Combat {
         self.disablers.clear();
         self.gathered = None;
         self.to_draw = None;
+        self.fuses = arts::Fuses::default();
     }
 
     /// Whether the party has struck at nobody for [`STALEMATE`] rounds running, at `round`: enemies it cannot get to
@@ -618,10 +625,9 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     if t.knows.is_none() {
         t.knows = Some(tactics::known(player, who)?);
     }
-    // (Silenced: one whose spells take words steps out of the sphere first, as far as its turn's walk goes, and whoever
-    // stays in it fights with what takes none: its weapon, a throw, a potion.)
+    // (Silenced: one steps out of the sphere first, as far as its walk goes; whoever stays fights with what takes no words.)
     t.silenced = player.bridge.silenced(who)?;
-    if t.silenced && tactics::caster(who) {
+    if t.silenced {
         let movement = player.bridge.resource(who, "Movement", 0)?.unwrap_or(0.0);
         if closing::out_of_silence(player, who, t, movement)? {
             return Ok(Some(Step::Acted("stepped out of a silence".into())));
@@ -632,8 +638,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
         Some(o) => o,
         None => {
             story::match_the_fight(player, &named(&foes))?;
-            // (The one pursued, while it is not done: finding it out afresh asks the game about every objective
-            // before it, seconds of the fight each time.)
+            // (The one pursued, while it is not done: finding it out afresh asks about every objective before it, seconds each time.)
             let o = story::fought_for(player)?;
             t.objective = Some(o);
             player.story.fought_for = o.map(|o| o.name);
@@ -655,15 +660,14 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     let mut focus = first_down(player, objective, &foes)?;
     let movement = arts::metres(player, who, t)?;
     let reach = if tactics::caster(who) { SPELL_RANGE } else { movement + MELEE_REACH };
-    // (The one the party struck at last is struck at again where this one gets to it: seven goblins each struck once were
-    // seven goblins standing, while one struck by all falls.)
+    // (The one the party struck at last is struck at again where this one gets to it: seven goblins each struck once all stand.)
     if let Some(struck) = player.combat.last_target.clone().filter(|struck| foes.iter().any(|f| f.name == *struck && f.seen && f.distance <= reach && !f.asleep)) {
         focus.push(struck);
     }
     let focus: Vec<&str> = focus.iter().map(String::as_str).collect();
     let focus = focus.as_slice();
     if t.blows == 0 {
-        if let Some(step) = arts::rescue(player, who, t, movement)? {
+        if let Some(step) = arts::peril(player, who, t, movement)? {
             return Ok(Some(step));
         }
         if t.ready.is_some() {
@@ -731,6 +735,9 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
             return take_bonus(player, who, t, bonus).map(Some);
         }
     }
+    if acting::once_more(player, who, t, &foes)? {
+        return Ok(None);
+    }
     t.ready = Some(if foes.is_empty() { " (no enemy in sight)" } else { "" });
     Ok(None)
 }
@@ -743,31 +750,6 @@ fn named(foes: &[Foe]) -> Vec<String> {
 /// The names of those who fight against `who` and the party.
 pub(super) fn against(player: &mut Player, who: &str) -> Result<Vec<String>, BridgeError> {
     tactics::foes(player, who).map(|foes| named(&foes))
-}
-
-/// Casts the next of the objective's wards on whoever it wants kept alive, in the fight itself (the talk that was
-/// to follow them never came: the fight began as the party walked in): each spell once on each, by whoever knows it
-/// and can pay for it, walking up where it is cast by touch. The spell and on whom, when one was cast.
-fn ward(player: &mut Player, who: &str, t: &mut Turn, objective: Option<&'static Objective>) -> Result<Option<(&'static str, &'static str)>, BridgeError> {
-    let Some(o) = objective else { return Ok(None) };
-    for &spell in o.wards {
-        for &kept in o.guard.iter().filter(|k| **k != story::HOST) {
-            if player.story.warded.contains(&(o.name, spell, kept)) || !player.bridge.has_spell(who, spell)? {
-                continue;
-            }
-            let cost = player.combat.costs.of(spell);
-            let turn_has = (!cost.action || t.actions > 0) && (!cost.bonus || t.bonus > 0);
-            let Some(paid) = budget::payable(player, who, spell, &cost, 0.0)?.filter(|_| turn_has) else { continue };
-            player.story.warded.push((o.name, spell, kept));
-            log_info!(LOG, "{who} casts {spell} on {kept}");
-            // (With the engine's own walk up: a ward is laid on by touch.)
-            t.walk_up = true;
-            cast(player, who, t, spell, &paid, kept)?;
-            t.walk_up = false;
-            return Ok(Some((spell, kept)));
-        }
-    }
-    Ok(None)
 }
 
 /// Brings party members who are out of the fight to an ally who is in it (a fight split from the party stalls: the

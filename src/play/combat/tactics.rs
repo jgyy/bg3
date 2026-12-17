@@ -512,7 +512,7 @@ pub(super) fn worth(spell: &str, slot: Option<i64>) -> bool {
 }
 
 /// Whether spirit guardians surround `who`.
-pub(super) fn guarded(player: &Player, who: &str) -> Result<bool, BridgeError> {
+pub(crate) fn guarded(player: &Player, who: &str) -> Result<bool, BridgeError> {
     for status in GUARDED {
         if player.bridge.has_status(who, status)? {
             return Ok(true);

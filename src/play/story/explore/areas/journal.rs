@@ -1,0 +1,252 @@
+//! The quests of the game's journal the party completes (the user's rule, 2026-12-17: "i want all quests to be completed").
+//!
+//! Each act's walkthrough lists its quests ([`Quest`], joined in [`QUESTS`]) with the steps of the line that bring each about and the step
+//! that takes the chance away. Before that step is taken the journal is asked: a quest still open sends the party back for its steps, as
+//! an area not set foot in does ([`super::gate`]). A quest that closes while the party plays without any of the endings it is to have was
+//! lost: the save from before is loaded for it ([`lost`]).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use super::gate::{Owed, Save, CLOSES};
+use super::LOG;
+use crate::bridge::BridgeError;
+use crate::play::story::walkthrough::{progress, Objective, BACK_OVER_THE_BRIDGE, MAIN_LINE, QUESTS};
+use crate::play::Player;
+use crate::{log_info, log_warning};
+
+/// A quest of the journal, and what of the line completes it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Quest {
+    /// its name in the game's files, which the story's questions know it by
+    pub(crate) id: &'static str,
+    /// its title in the journal
+    pub(crate) title: &'static str,
+    /// the objective of the line that takes the chance away
+    pub(crate) before: &'static str,
+    /// the steps of its entry that tell it ended as it is to, either of them
+    pub(crate) won: &'static [&'static str],
+    /// the objectives that bring it about, in order
+    pub(crate) by: &'static [&'static str],
+}
+
+/// How often the journal is asked.
+const LOOK_EVERY: Duration = Duration::from_secs(15);
+/// How many saves are loaded for one quest lost again and again before it is let be.
+const RELOADS: u32 = 4;
+/// How long a gate holds for quests whose every step was tried, all of them tried over and over meanwhile, before it lets them go.
+const HOLDS: Duration = Duration::from_secs(3 * 3600);
+/// What a quest's name is kept under among what the gates let go and what saves were loaded for.
+const KEPT_AS: &str = "quest:";
+
+/// What is known of the journal.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Book {
+    /// when it was last asked
+    looked: Option<Instant>,
+    /// the quests closed, each with whether it ended as it is to
+    closed: BTreeMap<&'static str, bool>,
+    /// the quests seen open in this game (one that closes later closed under the party's hands)
+    open: BTreeSet<&'static str>,
+    /// since when a gate holds with nothing left to try, and for which quests
+    held: Option<(Instant, Vec<String>)>,
+}
+
+/// All the quests the line completes.
+fn quests() -> impl Iterator<Item = &'static Quest> {
+    QUESTS.into_iter().flatten()
+}
+
+/// The name a quest is kept under in the memory's lists.
+fn kept_as(quest: &Quest) -> String {
+    format!("{KEPT_AS}{}", quest.id)
+}
+
+/// Whether a yes-or-no question was answered with a yes.
+fn yes(answer: &Value) -> bool {
+    answer.get("ok").and_then(Value::as_bool).unwrap_or(false) && answer.get("args").and_then(Value::as_array).and_then(|a| a.last()).and_then(Value::as_i64) == Some(1)
+}
+
+/// Asks the journal, now and then, how each quest stands.
+fn look(player: &mut Player, host: &str) -> Result<(), BridgeError> {
+    if player.story.explore.visits.book.looked.is_some_and(|t| t.elapsed() < LOOK_EVERY) {
+        return Ok(());
+    }
+    let asked: Vec<&'static Quest> = quests().filter(|quest| !player.story.explore.visits.book.closed.contains_key(quest.id)).collect();
+    let asks: Vec<Value> = asked.iter().map(|quest| json!({ "query": "QuestIsClosed", "args": [quest.id, null] })).collect();
+    let closed: Vec<&'static Quest> = player.bridge.batch(&asks)?.iter().zip(&asked).filter(|(answer, _)| yes(answer)).map(|(_, quest)| *quest).collect();
+    for quest in closed {
+        let asks: Vec<Value> = quest.won.iter().map(|step| json!({ "query": "QuestUpdateIsUnlocked", "args": [host, quest.id, step, null] })).collect();
+        let won = player.bridge.batch(&asks)?.iter().any(yes);
+        player.story.explore.visits.book.closed.insert(quest.id, won);
+        if player.story.explore.visits.book.open.contains(quest.id) {
+            log_info!(LOG, "the quest {} is closed: {}", quest.title, if won { "completed" } else { "not as it was to end" });
+        }
+    }
+    let book = &mut player.story.explore.visits.book;
+    if book.looked.is_none() {
+        let left: Vec<&str> = quests().filter(|quest| !book.closed.contains_key(quest.id)).map(|quest| quest.title).collect();
+        log_info!(LOG, "the journal: {} of {} quests completed, {} still open: {}", book.closed.values().filter(|won| **won).count(), quests().count(), left.len(), left.join(", "));
+    }
+    book.looked = Some(Instant::now());
+    Ok(())
+}
+
+/// The objectives that bring `quest` about and could be taken up: neither done nor waiting for something, each with whether it was given
+/// up.
+fn steps(player: &mut Player, host: &str, level: &str, quest: &Quest) -> Result<Vec<(&'static Objective, bool)>, BridgeError> {
+    let mut out = Vec::new();
+    for o in quest.by.iter().filter_map(|name| MAIN_LINE.iter().find(|o| o.name == *name)) {
+        if progress::open(player, host, level, o)? {
+            out.push((o, player.story.given_up.contains_key(o.name)));
+        }
+    }
+    Ok(out)
+}
+
+/// The quests still open that `before` is not to be taken without, the party in the land `here`.
+pub(super) fn owed(player: &mut Player, here: &str, before: &str) -> Result<Vec<Owed>, BridgeError> {
+    let Some(host) = player.story.host().map(str::to_string) else { return Ok(Vec::new()) };
+    look(player, &host)?;
+    let mut out = Vec::new();
+    for quest in quests().filter(|quest| quest.before == before) {
+        let visits = &player.story.explore.visits;
+        if visits.book.closed.contains_key(quest.id) || visits.let_go.contains(&kept_as(quest)) {
+            continue;
+        }
+        let steps = steps(player, &host, here, quest)?;
+        // (The land of the first step that can be taken up: what comes after it, in another land, has its turn at the next look.)
+        let first = steps.iter().find(|(_, given_up)| !given_up).or(steps.first()).map(|(o, _)| *o);
+        out.push(Owed {
+            what: format!("the quest {}", quest.title),
+            land: first.map_or("", |o| o.level),
+            deadline: CLOSES.iter().position(|(name, _)| *name == before).unwrap_or(CLOSES.len()),
+            tried_out: steps.iter().all(|(_, given_up)| *given_up),
+            brought_by: quest.by,
+        });
+    }
+    Ok(out)
+}
+
+/// Whether a quest still open has a step in `land` that can be taken up.
+pub(crate) fn owed_in(player: &mut Player, host: &str, level: &str, land: &str) -> Result<bool, BridgeError> {
+    look(player, host)?;
+    for quest in quests() {
+        let visits = &player.story.explore.visits;
+        if visits.book.closed.contains_key(quest.id) || visits.let_go.contains(&kept_as(quest)) {
+            continue;
+        }
+        if steps(player, host, level, quest)?.iter().any(|(o, given_up)| o.level == land && !given_up) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The quests still open that the step `before` would close, as they are kept once let go of.
+pub(super) fn left(player: &Player, before: &str) -> Vec<String> {
+    let visits = &player.story.explore.visits;
+    quests().filter(|quest| quest.before == before && !visits.book.closed.contains_key(quest.id)).map(kept_as).filter(|name| !visits.let_go.contains(name)).collect()
+}
+
+/// Whether a gate still holds for the quests `left`, everything having been tried: for a long while yet after it first did, what brings them
+/// about taken up again at once. (Let go of after two tries, the boat left with the dragon's quest open two minutes after the party had
+/// turned away from its door, 2026-12-17.)
+pub(super) fn held_out(player: &mut Player, left: &[String]) -> bool {
+    if left.is_empty() {
+        return false;
+    }
+    let book = &mut player.story.explore.visits.book;
+    let since = match book.held.take() {
+        Some((since, same)) if same == left => since,
+        _ => Instant::now(),
+    };
+    book.held = Some((since, left.to_vec()));
+    if since.elapsed() >= HOLDS {
+        return false;
+    }
+    log_info!(LOG, "{} held for, {} s by now: their steps are taken up again", left.join(", "), since.elapsed().as_secs());
+    for quest in quests().filter(|quest| left.contains(&kept_as(quest))) {
+        for name in quest.by {
+            player.story.given_up.remove(name);
+        }
+    }
+    player.story.given_up.remove(BACK_OVER_THE_BRIDGE);
+    true
+}
+
+/// A quest lost: what it is called, how many saves were loaded for it before, and the save kept from before the step that closes it.
+pub(crate) struct Lost {
+    /// its title
+    pub(crate) title: &'static str,
+    /// how many saves were loaded for it before this
+    pub(crate) times: u32,
+    /// the save from before the step that takes the chance away, where one is kept
+    pub(crate) before: Option<Save>,
+}
+
+/// A quest that closed while the party played, without any of the endings it is to have, or is closed so still in the save loaded to have it
+/// back. Each is told once; one lost [`RELOADS`] times is let be.
+pub(crate) fn lost(player: &mut Player) -> Result<Option<Lost>, BridgeError> {
+    if player.state.level.is_none() || player.state.in_dialog() {
+        return Ok(None);
+    }
+    let Some(host) = player.story.host().map(str::to_string) else { return Ok(None) };
+    look(player, &host)?;
+    let visits = &mut player.story.explore.visits;
+    for quest in quests() {
+        match visits.book.closed.get(quest.id) {
+            None => {
+                visits.book.open.insert(quest.id);
+                if visits.sought == Some(quest.id) {
+                    visits.sought = None;
+                }
+            }
+            Some(won) => {
+                let sought = visits.sought == Some(quest.id);
+                if !visits.book.open.remove(quest.id) && !sought || *won {
+                    continue;
+                }
+                let times = visits.reloads.entry(kept_as(quest)).or_insert(0);
+                if *times >= RELOADS {
+                    log_warning!(LOG, "the quest {} was lost again, {RELOADS} saves loaded for it: let be", quest.title);
+                    visits.sought = None;
+                    continue;
+                }
+                *times += 1;
+                let times = *times - 1;
+                visits.sought = Some(quest.id);
+                return Ok(Some(Lost { title: quest.title, times, before: visits.before.get(quest.before).copied() }));
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_quest_is_brought_about_by_steps_of_the_line_before_its_chance_is_gone() {
+        let at = |name: &str| MAIN_LINE.iter().position(|o| o.name == name);
+        let mut ids = BTreeSet::new();
+        for quest in quests() {
+            assert!(ids.insert(quest.id), "{}: listed once", quest.id);
+            assert!(!quest.won.is_empty() && !quest.by.is_empty(), "{}", quest.title);
+            let end = at(quest.before).unwrap_or_else(|| panic!("{}: {} is of the line", quest.title, quest.before));
+            for name in quest.by {
+                assert!(at(name).unwrap_or_else(|| panic!("{}: {name} is of the line", quest.title)) < end, "{}: {name} comes before {}", quest.title, quest.before);
+            }
+        }
+    }
+
+    #[test]
+    fn an_answer_is_a_yes_only_where_it_says_so() {
+        assert!(yes(&json!({ "ok": true, "args": ["WYR_Clown", 1] })));
+        assert!(!yes(&json!({ "ok": true, "args": ["WYR_Clown", 0] })));
+        assert!(!yes(&json!({ "ok": false })));
+    }
+}

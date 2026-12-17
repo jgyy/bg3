@@ -44,13 +44,13 @@ pub(crate) use leaps::MOST as LEAP_MOST;
 pub(crate) use leaps::{leave_behind, scatter};
 mod ride;
 
-pub use cut_off::{by_nearest, forget_when_cut_off, reset_trapped, still_cut_off, stranded, trapped};
+pub use cut_off::{by_nearest, look_afresh, still_cut_off, stranded};
 use felt::{board, next_spot, step_towards};
 pub(crate) use felt::{reachable, walkable};
 pub(in crate::play::story) use flood::leads as flood_leads;
 pub(crate) use ladder::cut_a_looping_climb;
 pub(in crate::play::story) use leaps::{led_to, watch as watch_for_leaps};
-pub(in crate::play::story) mod harm;
+pub(crate) mod harm;
 pub(in crate::play::story) use ride::{ride, riding};
 
 use super::walkthrough::Objective;
@@ -240,6 +240,8 @@ const FAR_END: f64 = 15.0;
 /// What the walking remembers.
 #[derive(Debug, Clone, Default)]
 pub struct Travel {
+    /// each time the host set out back for a companion that did not come, and where that one stood
+    gone_back: Vec<(String, Pos, Instant)>,
     /// how near the end of its walk the host has come
     closing: leaps::Closings,
     /// when the host last landed a jump (it takes a moment to get going again)
@@ -308,8 +310,6 @@ pub struct Travel {
     stranded: u32,
     /// when the ways tried were last forgotten for being cut off (no waypoint leads on)
     forgot: Option<Instant>,
-    /// what the ways were last forgotten for (a walk's name)
-    forgot_for: String,
     /// the way found by flooding the engine's ground where the map has none, held for its target
     flood: Option<flood::Flood>,
     /// how many times in a row they were forgotten with the host held about one spot, and where
@@ -626,8 +626,10 @@ const TRIFLES: [&str; 2] = ["pick up", "forage"];
 
 /// Walks `who` (the host) one hop towards `target`, the companions along; whether a hop was found.
 pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<bool, BridgeError> {
+    let before = player.travel.no_way;
     let went = hop_towards(player, who, target, name)?;
-    let cut_off = !went && player.travel.chart.short().is_some_and(|short| short > FELT);
+    // (A way that ends too far short is not kept, and has no length to ask for: the hops it failed are counted.)
+    let cut_off = !went && (player.travel.no_way > before || player.travel.chart.short().is_some_and(|short| short > FELT));
     player.travel.stranded = if cut_off { player.travel.stranded + 1 } else { 0 };
     Ok(went)
 }
@@ -853,10 +855,7 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
             step_towards(player, &member, at)?;
         }
     }
-    if fetch.is_some() && fetch != player.travel.fetch {
-        log_info!(LOG, "{} does not come when called: the host goes back for it", fetch.as_deref().unwrap_or_default());
-    }
-    player.travel.fetch = fetch;
+    group::goes_back(player, fetch)?;
     Ok(called)
 }
 

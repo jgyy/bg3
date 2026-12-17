@@ -1,5 +1,5 @@
 //! Locks: a locked door or container that stands between the party and where it means to go, or holds what it lives
-//! on, is picked as a player picks it: whoever holds the party's thieves' tools rolls Sleight of Hand against the
+//! on, is picked as a player picks it: whoever of the party has the surest hand rolls Sleight of Hand against the
 //! lock (the game's own dice, in their window on the screen as a player sees them: an active check, asked of the story as
 //! its own scripts ask for one), and the lock is open when
 //! the roll succeeds (a failed one is tried again, a few times). Only where nobody could see it done (lockpicking seen
@@ -65,6 +65,16 @@ const LEAST_BETWEEN: Duration = Duration::from_millis(250);
 /// How long a roll asked for is waited on before it counts as lost.
 const ANSWER: Duration = Duration::from_secs(20);
 
+/// How far from a lock one of the party may stand to be called to it, and how near it is picked from, in metres.
+const HAND: (f64, f64) = (20.0, 3.5);
+/// How much surer than the host's another's hand must be for them to be called to a lock.
+const SURER: i64 = 3;
+/// How long one called to a lock is waited for, in the game's time, before the host picks it itself.
+const CALLED: Duration = Duration::from_secs(20);
+
+/// How long whoever was found to pick a lock is kept to for it.
+const HAND_KEPT: Duration = Duration::from_secs(60);
+
 /// How the picking of a lock stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Picked {
@@ -98,6 +108,8 @@ pub struct Locks {
     hid: Option<(String, Instant)>,
     /// the boards the party stands before while somebody looks that way, and since when
     watched: Option<(String, Instant)>,
+    /// who picks the lock under way: the lock, who, and since when
+    hand: Option<(String, String, Instant)>,
     /// the fog the party called up last
     fogged: Option<Fog>,
     /// the doors being broken down: how many volleys each has taken, and its hit points before the first
@@ -140,6 +152,31 @@ impl Locks {
     /// blinds), and the party stepped out of its own, off the ship it was spread on: one of the four drowned, 2026-12-16.
     pub(crate) fn fog_about(&self, at: Pos, speed: f64) -> bool {
         self.fogged.as_ref().is_some_and(|fog| fog.since.elapsed() < FOG_CLOUD.1.div_f64(speed.max(1.0)) && flat_distance(fog.at, at) < FOG_CLOUD.0)
+    }
+
+    /// Whether `what` lies in a fog of the party's own that has spread and holds still, the game running at `speed`.
+    pub(crate) fn hidden(&self, what: &str, speed: f64) -> bool {
+        let paced = |time: Duration| time.div_f64(speed.max(1.0));
+        self.fogged.as_ref().is_some_and(|fog| fog.over == what && (paced(FOG_HOLDS.0)..paced(FOG_HOLDS.1)).contains(&fog.since.elapsed()))
+    }
+
+    /// Whether the fog last called up may still be on its way, the game running at `speed`.
+    fn gathers(&self, speed: f64) -> bool {
+        self.fogged.as_ref().is_some_and(|fog| fog.since.elapsed() < FOG_COMES.div_f64(speed.max(1.0)))
+    }
+
+    /// Who was last found to pick the lock of `what`, if anybody was.
+    pub(crate) fn picker(&self, what: &str) -> Option<String> {
+        self.hand.as_ref().filter(|(lock, _, since)| lock == what && since.elapsed() < HAND_KEPT).map(|(_, by, _)| by.clone())
+    }
+
+    /// Whoever was called to a lock is given the whole of their time to come to it from now on. (Counted from the first call, it ran out
+    /// while Astarion stood at the lock of Tolna's office waiting for an onlooker to go: a step off after he had cast a darkness over it,
+    /// he was done without, and the host was seen, 2026-12-17.)
+    fn called_anew(&mut self) {
+        if let Some((.., since)) = &mut self.hand {
+            *since = Instant::now();
+        }
     }
 
     /// Forgets every lock tried or left: each is to be looked at again.
@@ -241,8 +278,9 @@ enum Eyes {
 
 /// Locks left shut, by what their names hold, until an objective is come to: the level, and the objective. (The Steel Watch's Foundry is gone
 /// into only once the pact with Gortash is made: with its guards' backs turned its fence was picked on the way to a chest by the
-/// water, and a Steel Watcher fought for it, 2026-12-16.)
-const HELD: [(&str, &str, &str); 1] = [("Foundry", "CTY_Main_A", "look into the Steel Watch's foundry")];
+/// water, and a Steel Watcher fought for it, 2026-12-16. The objective is the first that goes in: held until a later one, its front door was
+/// kept shut to the party sent through it, which stood before it, 2026-12-16.)
+const HELD: [(&str, &str, &str); 1] = [("Foundry", "CTY_Main_A", "free the Foundry's workroom")];
 
 /// Why `what` is not to be picked just now, if it is not: it is a chest of somebody's (what is taken from it is stolen),
 /// or somebody who is neither of the party nor its enemy could see `seen` (the picker, or the lock before anybody stands
@@ -317,33 +355,43 @@ fn onlookers(player: &mut Player, what: &str, seen: &str) -> Result<Eyes, Bridge
 
 /// How long the party stands before boards for whoever looks that way to pass by, and how near them the others strike along.
 const PASSERS_BY: (Duration, f64) = (Duration::from_secs(10), 15.0);
-/// The spell that hides a doorstep from a street: a cloud five metres about, that nobody sees into or through
-/// (bg3.wiki/wiki/Fog_Cloud), and how near the boards one stands to be in it for certain.
-const FOG: (&str, f64) = ("Target_FogCloud", 4.5);
+/// The spells that hide a doorstep from a street: a cloud five metres about, that nobody sees into or through
+/// (bg3.wiki/wiki/Fog_Cloud, bg3.wiki/wiki/Darkness).
+const FOGS: [&str; 2] = ["Target_FogCloud", "Target_Darkness"];
+/// What the game's names for the clouds of [`FOGS`] hold.
+const FOG_NAMES: [&str; 2] = ["Fog", "Darkness"];
+/// How near the boards one stands to be in such a cloud for certain.
+const FOG_WITHIN: f64 = 4.5;
 /// How long after somebody is seen to look on the fog is called up (one who walks by is past by then).
 const FOG_AFTER: Duration = Duration::from_secs(2);
 /// How long the fog is given to spread and how long it is counted on, in the game's time (it holds for ten turns).
 const FOG_HOLDS: (Duration, Duration) = (Duration::from_secs(3), Duration::from_secs(50));
 
+/// How long after a fog was cast it is waited for where it is not seen yet, in the game's time.
+const FOG_COMES: Duration = Duration::from_secs(14);
+
 /// How far about its middle a fog lies, at the widest, and how long it does, in the game's time.
 const FOG_CLOUD: (f64, Duration) = (7.0, Duration::from_secs(66));
 
-/// Has whoever of the party knows it call up a fog over `what`, where they have a slot for it (written down as in a fight: the
-/// story's calls charge nothing). Whether it is on its way.
-fn call_up_fog(player: &mut Player, what: &str, name: &str) -> Result<bool, BridgeError> {
+/// Has whoever of the party knows it call up a fog over `who`, at `what`, where they have a slot for it (written down as in a fight: the
+/// story's calls charge nothing). Whether it is on its way. (Over whoever works in it: cast at the place of Rainforest's door itself,
+/// which lies within the wall, it left the doorstep in full view, 2026-12-17.)
+fn call_up_fog(player: &mut Player, who: &str, what: &str, name: &str) -> Result<bool, BridgeError> {
     use crate::play::combat::budget;
-    let Some(at) = player.bridge.position(what)? else { return Ok(false) };
+    let (Some(door), doer) = (player.bridge.position(what)?, player.bridge.position(who)?) else { return Ok(false) };
+    let at = doer.filter(|at| flat_distance(*at, door) <= FOG_WITHIN).unwrap_or(door);
     player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
-    let cost = player.combat.costs.of(FOG.0);
-    for member in story::party(player)? {
-        if !player.bridge.has_spell(&member, FOG.0)? || player.bridge.hitpoints(&member)? == Some(0) {
+    let party = story::party(player)?;
+    for (spell, member) in FOGS.iter().flat_map(|spell| party.iter().map(move |member| (*spell, member))) {
+        if !player.bridge.has_spell(member, spell)? || player.bridge.hitpoints(member)? == Some(0) {
             continue;
         }
-        let Some(paid) = budget::payable(player, &member, FOG.0, &cost, 0.0)? else { continue };
-        let order = player.combat.costs.ordered(FOG.0, paid.slot);
+        let cost = player.combat.costs.of(spell);
+        let Some(paid) = budget::payable(player, member, spell, &cost, 0.0)? else { continue };
+        let order = player.combat.costs.ordered(spell, paid.slot);
         if player.bridge.call("UseSpellAtPosition", &[json!(member), json!(order), json!(at[0]), json!(at[1]), json!(at[2]), json!(1)])? {
             log_info!(LOG, "{name}: somebody stands looking on: {member} casts {order} over it, to work unseen");
-            player.combat.ledger.charge(&member, &paid, FOG.0);
+            player.combat.ledger.charge(member, &paid, spell);
             player.story.loot.locks.fogged = Some(Fog { over: what.to_string(), at, since: Instant::now() });
             return Ok(true);
         }
@@ -364,13 +412,13 @@ pub(crate) fn break_open(player: &mut Player, host: &str, what: &str, name: &str
     }
     let hidden = player.story.loot.locks.fogged.as_ref().is_some_and(|fog| fog.over == what);
     log_info!(LOG, "{name}: {}: the party strikes {what}", if hidden { "the fog hides it" } else { "nobody looks" });
-    volley(player, what, if hidden { FOG.1 } else { PASSERS_BY.1 })?;
+    volley(player, what, if hidden { FOG_WITHIN } else { PASSERS_BY.1 })?;
     Ok(Step::Acted(name.to_string()))
 }
 
 /// Waits for a moment nobody sees what `host` does at `what`, before it: None when it has come, or the step while it is waited for.
 /// Somebody who goes on looking has a fog called up before them; where nobody can, it is left for some minutes ([`Locks::refuse`]).
-pub(super) fn unseen(player: &mut Player, host: &str, what: &str, name: &str) -> Result<Option<Step>, BridgeError> {
+pub(crate) fn unseen(player: &mut Player, host: &str, what: &str, name: &str) -> Result<Option<Step>, BridgeError> {
     // (In a fog of the party's own nobody sees what is done: one of two lost citizens stands for good before Peartree's door and
     // looks at it, and the party stood there ten seconds a time, over and over, for her to walk on, 2026-12-16.)
     let paced = |time: Duration| time.div_f64(player.speed.max(1.0));
@@ -388,7 +436,7 @@ pub(super) fn unseen(player: &mut Player, host: &str, what: &str, name: &str) ->
             _ => Instant::now(),
         };
         player.story.loot.locks.watched = Some((what.to_string(), since));
-        if since.elapsed() >= FOG_AFTER && call_up_fog(player, what, name)? {
+        if since.elapsed() >= FOG_AFTER && call_up_fog(player, host, what, name)? {
             return Ok(Some(Step::Acted(format!("{name}: calling up a fog"))));
         }
         if since.elapsed() < PASSERS_BY.0 {
@@ -433,7 +481,7 @@ pub(crate) fn batter(player: &mut Player, who: &str, door: &str, name: &str) -> 
 
 /// Whether blows break `door`: the game has it so, and it is not rubble that takes no harm from a common blow.
 pub(crate) fn breakable(player: &Player, door: &str) -> Result<bool, BridgeError> {
-    Ok(player.bridge.is("IsDestructible", door)? && player.bridge.hitpoints(door)?.is_some_and(|hp| hp > 0) && story::orders::threshold(player, door)?.is_none())
+    Ok(player.bridge.is("IsDestructible", door)? && player.bridge.hitpoints(door)?.is_some_and(|hp| hp > 0) && story::strikes::threshold(player, door)?.is_none())
 }
 
 /// Has each of the party within `near` metres of `what` strike it once, from where they stand where they know a cantrip for it.
@@ -530,18 +578,95 @@ fn stand_up(player: &mut Player, who: &str) -> Result<(), BridgeError> {
     Ok(())
 }
 
-/// Picks the lock of `what` (a door or a container), asked again and again until it is open or left: `who` (the host,
-/// holding the party's thieves' tools) rolls Sleight of Hand against it, and the lock is open on a success, tried
+/// Whose hand is the surest of `hands` (each with what they come to without a roll), where it is much surer than `who`'s: else `who`.
+fn surest(hands: &[(String, i64)], who: &str) -> String {
+    let own = hands.iter().find(|(m, _)| same(m, who)).map_or(0, |(_, skill)| *skill);
+    hands.iter().max_by_key(|(_, skill)| *skill).filter(|(_, skill)| *skill >= own + SURER).map_or_else(|| who.to_string(), |(m, _)| m.clone())
+}
+
+/// Who picks the lock of `what`, `who` (the host) having come to it: whoever of the party about it has the surest hand, given a set of
+/// thieves' tools where they hold none. (It was the host alone, with 1 to a roll where Astarion has 17: six tries at a lock, five
+/// seconds each, and the Foundry's front door lost to it all the same, 2026-12-17.)
+fn hand(player: &mut Player, who: &str, what: &str) -> Result<String, BridgeError> {
+    if let Some(by) = player.story.loot.locks.picker(what) {
+        return Ok(by);
+    }
+    let mut hands: Vec<(String, i64)> = Vec::new();
+    for member in story::party(player)? {
+        let about = same(&member, who) || player.bridge.distance(&member, what)?.is_some_and(|d| d <= HAND.0) && player.bridge.hitpoints(&member)?.is_some_and(|hp| hp > 0);
+        if about {
+            let skill = player.bridge.query("CalculatePassiveSkill", &[json!(member), json!(SKILL), Value::Null])?;
+            hands.push((member, skill.and_then(|a| a.get(2).and_then(Value::as_i64)).unwrap_or(0)));
+        }
+    }
+    let mut by = surest(&hands, who);
+    if !same(&by, who) && !equipped(player, &by)? {
+        let tools = player.bridge.query("GetItemByTemplateInInventory", &[json!(KIT), json!(who), Value::Null])?;
+        let tools = tools.and_then(|a| a.get(2).and_then(Value::as_str).map(str::to_string));
+        let handed = match tools {
+            Some(tools) => player.bridge.call("ToInventory", &[json!(tools), json!(by), json!(1), json!(0), json!(0)])?,
+            None => false,
+        };
+        if !handed {
+            by = who.to_string();
+        }
+    }
+    if !same(&by, who) {
+        log_info!(LOG, "{by} has the surest hand of the party: called to the lock of {what}");
+    }
+    player.story.loot.locks.hand = Some((what.to_string(), by.clone(), Instant::now()));
+    Ok(by)
+}
+
+/// Picks the lock of `what` (a door or a container), asked again and again until it is open or left: `who` (the host), or whoever
+/// with it has a much surer hand ([`hand`]), rolls Sleight of Hand against it, and the lock is open on a success, tried
 /// again a moment later on a failure.
 pub(crate) fn pick(player: &mut Player, who: &str, what: &str) -> Result<Picked, BridgeError> {
+    let locked = player.bridge.is("IsLocked", what)?;
+    let who = &if locked { hand(player, who, what)? } else { who.to_string() };
     let picked = roll(player, who, what)?;
     // (Who picks a lock stands still for it: counted as stalled, the party left the Tabernacle's hatch two seconds after its lock had
     // given, 2026-12-16.)
     player.story.stood = None;
     if !matches!(picked, Picked::Underway) {
+        // (Seen at it, the same one tries again in a moment.)
+        if picked != Picked::No(SEEN) {
+            player.story.loot.locks.hand = None;
+        }
         stand_up(player, who)?;
     }
     Ok(picked)
+}
+
+/// Has `who`, called to the lock of `what`, come up to it: how the picking stands meanwhile, None once they stand at it (or it is the
+/// host, who does). One who does not come in time is done without.
+fn comes_to(player: &mut Player, who: &str, what: &str) -> Result<Option<Picked>, BridgeError> {
+    let host = player.story.host().map(str::to_string);
+    let Some(host) = host.filter(|host| !same(host, who)) else { return Ok(None) };
+    if player.bridge.distance(who, what)?.is_some_and(|d| d <= HAND.1) {
+        // (Called a step off again, to cast a fog or out of somebody's way, they are given their time anew.)
+        player.story.loot.locks.called_anew();
+        return Ok(None);
+    }
+    let since = player.story.loot.locks.hand.as_ref().map_or_else(Instant::now, |(.., since)| *since);
+    if since.elapsed() >= CALLED.div_f64(player.speed.max(1.0)).max(LEAST_BETWEEN) {
+        log_info!(LOG, "{who} does not come to the lock of {what}: the host picks it");
+        player.story.loot.locks.hand = Some((what.to_string(), host, Instant::now()));
+        return Ok(Some(Picked::Underway));
+    }
+    travel::join(player, who, what)?;
+    Ok(Some(Picked::Underway))
+}
+
+/// Whether `who` stands in a cloud nobody sees into.
+fn clouded(player: &Player, who: &str) -> Result<bool, BridgeError> {
+    let cloud = player.bridge.query("GetSurfaceCloudAt", &[json!(who), Value::Null])?;
+    Ok(cloud.as_ref().and_then(|a| a.get(1)).and_then(Value::as_str).is_some_and(hides))
+}
+
+/// Whether the cloud the game names so is one nobody sees into.
+fn hides(cloud: &str) -> bool {
+    FOG_NAMES.iter().any(|name| cloud.contains(name))
 }
 
 /// The next of the rolls for the lock of `what` (see [`pick`]).
@@ -577,9 +702,20 @@ fn roll(player: &mut Player, who: &str, what: &str) -> Result<Picked, BridgeErro
         None => {}
     }
     if !equipped(player, who)? {
-        return Ok(Picked::No("the host holds no thieves' tools"));
+        return Ok(Picked::No("nobody holds thieves' tools"));
     }
-    let eyes = eyes(player, what, who)?;
+    if let Some(coming) = comes_to(player, who, what)? {
+        return Ok(coming);
+    }
+    let mut eyes = eyes(player, what, who)?;
+    if matches!(eyes, Eyes::Behind | Eyes::Open) && player.story.loot.locks.hidden(what, player.speed) {
+        if clouded(player, who)? {
+            eyes = Eyes::None;
+        } else if player.story.loot.locks.gathers(player.speed) {
+            // (Cast, and not yet there: Rainforest's door was left two seconds after the darkness over it was cast, 2026-12-17.)
+            return Ok(Picked::Underway);
+        }
+    }
     if let Some(why) = why(eyes, Eyes::Behind) {
         return Ok(Picked::No(why));
     }
@@ -600,6 +736,26 @@ fn roll(player: &mut Player, who: &str, what: &str) -> Result<Picked, BridgeErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whoever_has_a_much_surer_hand_picks_the_lock() {
+        let hands = |of: &[(&str, i64)]| of.iter().map(|(who, skill)| (who.to_string(), *skill)).collect::<Vec<_>>();
+        assert_eq!(surest(&hands(&[("Tav", 11), ("Astarion", 27), ("Minsc", 21)]), "Tav"), "Astarion");
+        assert_eq!(surest(&hands(&[("Tav", 11), ("Jaheira", 12)]), "Tav"), "Tav", "a hand not much surer is not called over");
+        assert_eq!(surest(&hands(&[("Astarion", 27)]), "Tav"), "Astarion");
+        assert_eq!(surest(&[], "Tav"), "Tav");
+    }
+
+    #[test]
+    fn a_lock_is_hidden_by_a_fog_that_has_spread_over_it_and_holds() {
+        let fogged = |ago: u64| Locks { fogged: Some(Fog { over: "door".into(), at: [0.0; 3], since: Instant::now().checked_sub(Duration::from_secs(ago)).unwrap() }), ..Locks::default() };
+        assert!(fogged(10).hidden("door", 1.0));
+        assert!(!fogged(1).hidden("door", 1.0), "it spreads still");
+        assert!(!fogged(55).hidden("door", 1.0), "it lifts");
+        assert!(!fogged(10).hidden("hatch", 1.0), "another lock");
+        assert!(!Locks::default().hidden("door", 1.0));
+        assert!(hides("SurfaceFogCloud") && hides("SurfaceDarknessCloud") && !hides("SurfaceNone") && !hides("SurfacePoisonCloud"));
+    }
 
     #[test]
     fn a_lock_is_tried_a_few_times_with_a_wait_for_each_roll() {
@@ -687,6 +843,16 @@ mod tests {
         assert!(!faces([109.2, 45.1, -14.6], -179.1, [102.9, 44.4, -30.3]));
         assert!(faces([109.2, 45.1, -14.6], -179.1, [109.0, 44.4, -2.0]));
         assert!(faces([109.2, 45.1, -14.6], -179.1, [125.0, 44.4, -14.0]), "at its side it counts as seen");
+    }
+
+    #[test]
+    fn no_lock_is_held_shut_to_the_objective_that_goes_through_it() {
+        let line = story::walkthrough::MAIN_LINE;
+        for (named, level, until) in HELD {
+            let opens = line.iter().position(|o| o.name == until && o.level == level).unwrap_or_else(|| panic!("{until}: no objective of {level}"));
+            let first = line.iter().position(|o| o.level == level && o.name.contains(named)).unwrap_or(opens);
+            assert!(opens <= first, "{named} is held shut until {until}, after {} needs it", line[first].name);
+        }
     }
 
     #[test]

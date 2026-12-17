@@ -1,6 +1,7 @@
 //! The Steel Watch's Foundry (Act3b_LOW_SteelWatchFoundry.txt): its workroom freed, its Titan beaten, and the whole of it blown up by Zanner
 //! Toobin's hand. With him and most of the Gondians alive, and eight of the thirteen out of the Iron Throne, a Steel Watcher stands by the
-//! party in the last battle. A fallen Banite's motivator burns every collared Gondian two rounds after it drops: it is struck first.
+//! party in the last battle. A fallen Banite's motivator burns every collared Gondian two rounds after it drops: the fight
+//! itself sees to it that it is taken apart (`play::combat::arts::fuses`).
 
 use super::super::act3::THRONE_GONE;
 use super::super::{plain, Done, Goal, Objective};
@@ -37,8 +38,9 @@ const CENTRE_DOOR: &str = "S_LOW_DoorToControlCentre_cc6552ec-c827-4708-bc18-9fe
 const TITAN_DOWN: Done = Done::Either(&Done::Flag("LOW_SteelWatchFoundry_State_ControlCentreWatchersDefeated_c4eb7726-fdb8-4e53-84a3-9ec1e955d154"), &FOUNDRY_GONE);
 /// The machine's switchboard, at the far end of the control centre.
 const SWITCHBOARD: &str = "S_LOW_NeuralSwitchboard_b8d9d7e5-dd97-4946-83e3-66ae22cd7a81";
-/// Enemies of the Foundry struck first: the fallen bearers' motivators.
-const MOTIVATORS: &[&str] = &["S_LOW_DeadMansSwitch"];
+/// Whoever of the laboratory's Banites is struck first: their leader and the two other priests, whose auras wither the Gondians about them
+/// (two hundred of the four hundred points that killed most of the Gondians in the second round, 2026-12-17).
+const PRIESTS: &[&str] = &["S_LOW_BaneiteOfficer10_Leader", "S_LOW_BaneiteOfficer09", "S_LOW_BaneiteOfficer07"];
 /// What undoes the Foundry: the Gondians burnt or dead, or Toobin.
 const FOUNDRY_LOST: &[&str] = &[COLLARS_BURNT, GONDIANS_DEAD, TOOBIN_DEAD];
 
@@ -48,7 +50,6 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         needs: Some(&THRONE_GONE),
         rested: true,
         prefer: &["no more", "free you"],
-        focus: MOTIVATORS,
         guard: &[TOOBIN],
         undo: FOUNDRY_LOST,
         ..plain("free the Foundry's workroom", "CTY_Main_A", Goal::Reach(TOOBIN, 6.0), WORKROOM_FREE)
@@ -65,11 +66,11 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     // lift does it, called by `S_LOW_ElevatorLever_9bffd091-34f5-4f86-9530-3c3eff20a13a` in the office's gallery and worked by
     // `S_LOW_WorkRoomElevator_Lever_ed121edc-6bad-4be9-8fd6-badce076f1e3`: Goal::Ride(that, &[the call]).)
     Objective {
-        focus: MOTIVATORS,
+        focus: PRIESTS,
         undo: FOUNDRY_LOST,
         ..plain("take the control centre's key from the Banites' leader", "CTY_Main_A", Goal::Attack(CENTRE_KEEPER), Done::Either(&Done::Dead(CENTRE_KEEPER), &TITAN_DOWN))
     },
-    Objective { focus: MOTIVATORS, undo: FOUNDRY_LOST, ..plain("take the control centre's key", "CTY_Main_A", Goal::Take(CENTRE_KEY), Done::Either(&Done::Held(CENTRE_KEY), &TITAN_DOWN)) },
+    Objective { focus: PRIESTS, undo: FOUNDRY_LOST, ..plain("take the control centre's key", "CTY_Main_A", Goal::Take(CENTRE_KEY), Done::Either(&Done::Held(CENTRE_KEY), &TITAN_DOWN)) },
     // (Without the key in the hand of the one who opens it the door asks for a roll of 30, and its handle rings the alarm.)
     Objective {
         prefer: &["open it with the key"],

@@ -42,6 +42,9 @@ const HELPERS: [(&str, &str, &str); 3] = [
     ("LOOT_SCROLL_ConjureMinorElemental_a30864e5-06f0-4d14-9ea4-cb6870c0ddfe", "Target_ConjureElementals_Minor_Azer", "kit:azer"),
     ("LOOT_SCROLL_SummonQuasit_f912ea9b-0e2f-45b4-b12d-fa6ec89dc758", "Target_Summon_Quasit", "kit:quasit"),
 ];
+/// The scroll of disguise self, the spell of the choice it gives that makes a gnome of whoever reads it (small enough for a hole in a
+/// wall), the status it leaves, and what it is written down under until the next long rest.
+const GNOME: (&str, &str, &str, &str) = ("LOOT_SCROLL_DisguiseSelf_b3376ca4-393c-4191-aa67-a02c94d6a236", "Shout_DisguiseSelf_Gnome_Female", "DISGUISE_SELF_GNOME_FEMALE", "kit:gnome");
 /// How far from its caller a helper is called to stand, in metres, and how many spots about it are tried.
 const CALLED: (f64, u32) = (2.5, 8);
 
@@ -161,18 +164,59 @@ fn helpers(player: &mut Player, members: &[String]) -> Result<Option<String>, Br
             continue;
         }
         let Some((reader, _)) = holder(player, members, template, "")? else { continue };
-        let Some(here) = player.bridge.position(reader)? else { continue };
-        for way in 0..CALLED.1 {
-            let angle = f64::from(way) * std::f64::consts::TAU / f64::from(CALLED.1);
-            let toward = [here[0] + CALLED.0 * angle.cos(), here[1], here[2] + CALLED.0 * angle.sin()];
-            let Some(spot) = player.bridge.valid_position(toward, 1.0, reader)?.filter(|p| (p[1] - here[1]).abs() < 1.5 && flat_distance(*p, here) > 1.0) else { continue };
-            player.bridge.call("UseSpellAtPosition", &[json!(reader), json!(spell), json!(spot[0]), json!(spot[1]), json!(spot[2]), json!(0)])?;
-            spend(player, reader, template)?;
-            player.combat.ledger.spent.entry(guid(reader).to_string()).or_default().insert(key.to_string(), 1);
+        if call(player, reader, (template, spell, key))? {
             return Ok(Some(format!("{reader} reads a scroll of {spell}: a helper for the hard fight ahead")));
         }
     }
     Ok(None)
+}
+
+/// Has `reader` read a scroll of theirs that calls a helper (one of [`HELPERS`]), to a free spot beside them; whether there was one.
+fn call(player: &mut Player, reader: &str, (template, spell, key): (&str, &str, &str)) -> Result<bool, BridgeError> {
+    let Some(here) = player.bridge.position(reader)? else { return Ok(false) };
+    for way in 0..CALLED.1 {
+        let angle = f64::from(way) * std::f64::consts::TAU / f64::from(CALLED.1);
+        let toward = [here[0] + CALLED.0 * angle.cos(), here[1], here[2] + CALLED.0 * angle.sin()];
+        let Some(spot) = player.bridge.valid_position(toward, 1.0, reader)?.filter(|p| (p[1] - here[1]).abs() < 1.5 && flat_distance(*p, here) > 1.0) else { continue };
+        player.bridge.call("UseSpellAtPosition", &[json!(reader), json!(spell), json!(spot[0]), json!(spot[1]), json!(spot[2]), json!(0)])?;
+        spend(player, reader, template)?;
+        player.combat.ledger.spent.entry(guid(reader).to_string()).or_default().insert(key.to_string(), 1);
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Makes `who` small enough to creep through a hole made for the small, by a scroll of disguise self out of the party's packs: Some(true)
+/// once they are, Some(false) while the scroll is handed over and read, None where there is none to read.
+pub(crate) fn small(player: &mut Player, members: &[String], who: &str) -> Result<Option<bool>, BridgeError> {
+    let (template, spell, status, key) = GNOME;
+    if player.bridge.has_status(who, status)? {
+        return Ok(Some(true));
+    }
+    // (Read a moment ago: the shape changes in a moment.)
+    if player.combat.ledger.spent(who, key) > 0 {
+        return Ok(Some(false));
+    }
+    let Some((owner, item)) = holder(player, members, template, who)? else { return Ok(None) };
+    if same(owner, who) {
+        player.bridge.use_spell(who, spell, who)?;
+        spend(player, who, template)?;
+        player.combat.ledger.spent.entry(guid(who).to_string()).or_default().insert(key.to_string(), 1);
+    } else {
+        player.bridge.call("ToInventory", &[json!(item), json!(who), json!(1), json!(0), json!(0)])?;
+    }
+    Ok(Some(false))
+}
+
+/// Where `item`, out of `reader`'s own pack, is a scroll that calls a helper, has them read it: whether it was one, and was read. (An
+/// objective's: the quasit that takes the party's place in the djinni's lamp.)
+pub(crate) fn read_out(player: &mut Player, reader: &str, item: &str) -> Result<bool, BridgeError> {
+    let template = player.bridge.query("GetTemplate", &[json!(item), serde_json::Value::Null])?;
+    let template = template.as_ref().and_then(|a| a.get(1)).and_then(serde_json::Value::as_str).unwrap_or_default();
+    match HELPERS.iter().find(|(of, ..)| same(of, template)) {
+        Some(helper) => call(player, reader, *helper),
+        None => Ok(false),
+    }
 }
 
 /// Out of a fight: the next thing the packs' potions and scrolls are good for (see the module's notes); `hard` where

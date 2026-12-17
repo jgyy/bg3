@@ -33,6 +33,10 @@ const MAX_CELLS: usize = 1_500_000;
 const WALL_COST: f32 = 0.6;
 /// What climbing costs besides its height, in metres.
 const CLIMB_COST: f32 = 4.0;
+/// What a door, a hatch or a ladder that sets its user down elsewhere costs, in metres: it carries the whole party off at once, which to
+/// whoever watches is a teleport, so it is taken where no walk of about that length leads there. (At a climb's 4 m the party was whisked
+/// up the Elfsong's ladder onto the roofs and down its hatch again for a barrel or to cut a corner, ten times in a day, 2026-12-16.)
+const PASSAGE_COST: f32 = 60.0;
 /// How far around a spot to keep off (a door that stays shut, a jump that failed) no cell is walked or landed on.
 pub const KEEP_OFF: f64 = 1.5;
 /// A spot no cell near is walked or landed on, and how near one comes to it at most, in metres.
@@ -332,6 +336,11 @@ pub fn costs(grid: &Grid, from: Pos, links: &[Link], avoid: Avoid, leap: f64) ->
 
 /// Whether the grid joins `a` and `b` by walking alone: no jump, no ladder, no door elsewhere.
 pub fn joined(grid: &Grid, a: Pos, b: Pos) -> bool {
+    joined_within(grid, a, b, f64::INFINITY)
+}
+
+/// Whether the grid joins `a` and `b` by walking alone, no farther than `within` metres from `a` on the way.
+pub fn joined_within(grid: &Grid, a: Pos, b: Pos, within: f64) -> bool {
     let (Some(start), Some(goal)) = (grid.nearest(a, START_REACH), grid.nearest(b, START_REACH)) else { return false };
     let mut seen = vec![false; grid.len()];
     seen[grid.number(start)] = true;
@@ -343,7 +352,7 @@ pub fn joined(grid: &Grid, a: Pos, b: Pos) -> bool {
         let height = grid.position(node)[1] as f32;
         for (de, dn) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
             if let Some(next) = grid.floor_near(node.0 + de, node.1 + dn, height, STEP) {
-                if !std::mem::replace(&mut seen[grid.number(next)], true) {
+                if !std::mem::replace(&mut seen[grid.number(next)], true) && crate::bridge::osi::flat_distance(grid.position(next), a) <= within {
                     open.push(next);
                 }
             }
@@ -576,8 +585,8 @@ fn along(grid: &Grid, links: &[Link], joins: &[(Node, Node, usize)], this: &Floo
                 }
             } else if !(link.one_way && near != a) && may(&far, false) {
                 // (A door that leads elsewhere is used from its own side only, and costs its using wherever it leads.)
-                let rise = if link.one_way { 0.0 } else { (far.height - this.height).abs() };
-                next.push((far, rise + CLIMB_COST, LINKED + i as u32));
+                let cost = if link.one_way { PASSAGE_COST } else { (far.height - this.height).abs() + CLIMB_COST };
+                next.push((far, cost, LINKED + i as u32));
             }
         }
     }

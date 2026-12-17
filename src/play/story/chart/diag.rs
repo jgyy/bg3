@@ -57,13 +57,17 @@ pub(super) fn cut_off(player: &mut Player, who: &str, map: &LevelMap, (from, to)
     let wait = LET_GO.0 * 2u32.pow(times.min(LET_GO.1));
     let ours = |id: &str| id.starts_with("loop ") || id.starts_with("stuck ");
     let kept: Vec<(String, Pos, Duration)> = chart.shut.iter().filter(|(id, _)| ours(id)).map(|(id, (spot, at))| (id.clone(), *spot, at.elapsed())).collect();
+    // (And the jumps that did not land, but for those that do not go for good: let go of when nothing else is left to try.)
+    let missed: Vec<(Pos, Duration)> = chart.missed_jumps.iter().filter(|(_, _, times)| *times < super::NO_JUMP_AGE.len()).map(|(spot, at, _)| (*spot, at.elapsed())).collect();
     let rested = times == 0 || chart.let_go.is_some_and(|(_, _, when)| when.elapsed() >= wait);
-    if !rested || !kept.iter().map(|(_, _, age)| *age).min().is_some_and(|age| age >= wait) {
+    let ages = kept.iter().map(|(_, _, age)| *age).chain(missed.iter().map(|(_, age)| *age));
+    if !rested || !ages.min().is_some_and(|age| age >= wait) {
         return Ok(false);
     }
     let links = super::usable(player)?;
     let off: Vec<Kept> = super::kept_off(player, &map.grid).into_iter().filter(|(spot, _)| !kept.iter().any(|(_, own, _)| own == spot)).collect();
-    let (no_jump, bars) = (player.travel.chart.no_jumps(), super::shut_bars(player, &map.grid));
+    let (mut no_jump, bars) = (player.travel.chart.no_jumps(), super::shut_bars(player, &map.grid));
+    no_jump.retain(|spot| !missed.iter().any(|(own, _)| own == spot));
     let avoid = Avoid { shut: &off, no_jump: &no_jump, danger: &[], drop_leap: super::jumps::drop_leap(player, who)?, bars: &bars };
     let freed = route_for(&map.grid, from, to, &links, avoid, reach).filter(|way| way.short <= DIAG_NOTE);
     player.travel.chart.let_go = Some((from, times + 1, Instant::now()));
@@ -74,17 +78,26 @@ pub(super) fn cut_off(player: &mut Player, who: &str, map: &LevelMap, (from, to)
         })
     };
     let cutting: Vec<String> = kept.into_iter().filter(|(_, spot, _)| by_it(*spot)).map(|(id, ..)| id).collect();
-    log_info!(LOG, "only {} spots kept off after walks in vain cut the way ({cutting:?}): they are let go of, and it is walked again", cutting.len());
+    let jumped: Vec<Pos> = missed.into_iter().map(|(spot, _)| spot).filter(|spot| by_it(*spot)).collect();
+    log_info!(
+        LOG,
+        "only {} spots kept off after walks in vain, and {} of jumps that did not land, cut the way ({cutting:?}, {jumped:?}): they are let go of, and it is walked again",
+        cutting.len(),
+        jumped.len()
+    );
     player.travel.chart.shut.retain(|id, _| !cutting.contains(id));
+    player.travel.chart.missed_jumps.retain(|(spot, _, _)| !jumped.contains(spot));
     player.travel.forget_ways();
     crate::play::story::travel::look_again(player);
-    Ok(!cutting.is_empty())
+    Ok(!cutting.is_empty() || !jumped.is_empty())
 }
 
 impl super::Chart {
-    /// Lets go of every spot kept off, for all the level's ways to be asked afresh.
+    /// Lets go of every spot kept off, and of the jumps that did not land but for those that do not go for good, for all the level's ways
+    /// to be asked afresh.
     pub(crate) fn let_all_go(&mut self) {
         self.shut.clear();
+        self.missed_jumps.retain(|(_, _, times)| *times >= super::NO_JUMP_AGE.len());
         self.let_go = None;
     }
 }
@@ -206,7 +219,7 @@ fn told(grid: &Grid, from: Pos, to: Pos, usable: &[Link], avoid: Avoid, reach: f
     }
     log_info!(
         LOG,
-        "diagnosis: the way on ends {short:?} m short; {:?} without the kept-off spots ({}); {:?} without the walled lines ({}); {:?} without the enemy zones ({}); {:?} without the jump limit; {:?} without any",
+        "diagnosis: the way on ends {short:?} m short; {:?} without the kept-off spots ({}); {:?} without the walled lines ({}); {:?} without the enemy zones ({}); {:?} without the jump limit; {:?} without the jumps that did not land ({}); {:?} without any",
         ends(Avoid { shut: &[], ..avoid }),
         avoid.shut.len(),
         ends(Avoid { bars: &[], ..avoid }),
@@ -214,6 +227,8 @@ fn told(grid: &Grid, from: Pos, to: Pos, usable: &[Link], avoid: Avoid, reach: f
         ends(Avoid { danger: &[], ..avoid }),
         avoid.danger.len(),
         ends(Avoid { drop_leap: None, ..avoid }),
-        ends(open)
+        ends(Avoid { no_jump: &[], ..avoid }),
+        avoid.no_jump.len(),
+        ends(Avoid { no_jump: &[], ..open })
     );
 }

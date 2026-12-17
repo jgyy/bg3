@@ -76,6 +76,13 @@ const TRASH: [&str; 15] = [
     "Kitchen",
     "Candle",
 ];
+/// What one is enough of in a pack, however many its chests held: a light. (Every chest emptied gave its torch, none was ever sent off or
+/// sold, and the host went about with twenty-one, 2026-12-17.)
+const ONE_OF: &str = "Torch";
+/// What the names of bags found with loot in them say, empty ones being of no use (the pouches and sacks of the party's own are none).
+const FOUND_BAGS: [&str; 2] = ["Backpack", "CONT_Bag"];
+/// What an empty bag is worth at most, in gold: one that holds something is worth what that is.
+const EMPTY: i64 = 1;
 /// What a character may carry, in kilograms, before the game's first weight status, as a share of its capacity (40 kg and
 /// 10 kg for each point of Strength; the guides put the first status at 70% of it and the second at 90%: a barbarian was
 /// laden at 153 kg with Strength 17, whose 70% is 147). Spare things go to the camp's chest from this share on, before the
@@ -141,6 +148,8 @@ struct Thing {
     bag: bool,
     /// whether the bot opened it and read it (a book, a note, a letter): what it says is in the journal, the page is weight
     read: bool,
+    /// whether the pack has enough of it without this one (see [`ONE_OF`]), or it is a bag with nothing in it
+    extra: bool,
     /// its rarity in the game's data ("Common" when the data names none): the magic things are Uncommon and over
     rarity: String,
 }
@@ -160,13 +169,13 @@ impl Thing {
     /// Whether it is what no party needs, by its name (see [`TRASH`]): decoration, a rotten meal, an empty bottle, the
     /// Mind Flayer ship's lab notes. Never the story's own.
     fn trash(&self) -> bool {
-        !self.story && TRASH.iter().any(|w| self.item.contains(w))
+        !self.story && (self.extra || TRASH.iter().any(|w| self.item.contains(w)))
     }
 
     /// Whether it is never sent to the camp: worn, the story's, one the walkthrough takes or looks for (the Spear of
     /// Night, a weapon nobody wore, was sent off and the pool waited on it), or one of [`NEVER`].
     fn kept(&self) -> bool {
-        self.worn || self.story || story::walkthrough::needed(&self.item) || NEVER.iter().any(|w| self.item.contains(w))
+        self.worn || self.story || story::walkthrough::needed(&self.item) || (!self.extra && NEVER.iter().any(|w| self.item.contains(w)))
     }
 
     /// Whether it is sent off as soon as its holder is laden: arms and armour nobody wears, junk, trash, what was read, and
@@ -221,6 +230,7 @@ fn things(player: &Player, weights: &Stats, holder: &str) -> Result<Vec<Thing>, 
         asks.push(json!({ "query": "IsContainer", "args": [i, null] }));
         asks.push(json!({ "query": "GetStackAmount", "args": [i, null, null] }));
         asks.push(json!({ "query": "GetStatString", "args": [i, null] }));
+        asks.push(json!({ "query": "ItemGetGoldValue", "args": [i, null] }));
     }
     let per = asks.len() / items.len().max(1);
     let answers = player.bridge.batch(&asks)?;
@@ -228,6 +238,7 @@ fn things(player: &Player, weights: &Stats, holder: &str) -> Result<Vec<Thing>, 
         let arg = |k: usize| answers.get(per * i + k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer("/args/1"));
         let yes = |k: usize| arg(k).and_then(Value::as_i64) == Some(1);
         let weight = arg(8).and_then(Value::as_str).and_then(|stat| weights.field(stat, "Weight")).and_then(|w| w.parse().ok()).unwrap_or(UNKNOWN);
+        let empty = yes(6) && FOUND_BAGS.iter().any(|w| item.contains(w)) && arg(9).and_then(Value::as_i64).is_some_and(|gold| gold <= EMPTY);
         out.push(Thing {
             item: item.clone(),
             amount: arg(7).and_then(Value::as_i64).unwrap_or(1),
@@ -238,12 +249,23 @@ fn things(player: &Player, weights: &Stats, holder: &str) -> Result<Vec<Thing>, 
             junk: yes(3),
             used_up: yes(4),
             supply: arg(5).and_then(Value::as_i64).unwrap_or(0),
-            bag: yes(6),
+            bag: yes(6) && !empty,
+            extra: empty,
             read: player.story.loot.books.read.contains(guid(item)),
             rarity: arg(8).and_then(Value::as_str).and_then(|stat| weights.field(stat, "Rarity")).unwrap_or("Common").to_string(),
         });
     }
+    spare_copies(&mut out);
     Ok(out)
+}
+
+/// Marks all but one of the torches of a pack as more than it needs: the one in hand is kept, else the first.
+fn spare_copies(things: &mut [Thing]) {
+    let torch = |t: &Thing| t.item.contains(ONE_OF) && !t.story;
+    let kept = things.iter().position(|t| torch(t) && t.worn).or_else(|| things.iter().position(torch));
+    for (i, thing) in things.iter_mut().enumerate() {
+        thing.extra |= torch(thing) && !thing.worn && Some(i) != kept;
+    }
 }
 
 /// The things in `holder`'s pack a trader may have (see [`Thing::sellable`]), and what they are worth together in gold.
@@ -612,6 +634,20 @@ mod tests {
             assert!(!held.sellable(), "{} is not sold", held.item);
         }
         assert_eq!((hammer.load(), cheese.load()), (4.0, 6.0));
+    }
+
+    #[test]
+    fn one_torch_is_enough_for_a_pack() {
+        let torch = |n: u8| Thing { wearable: true, ..thing(&format!("WPN_HUM_Torch_A_704fa6b3-e0c0-b6bd-d45d-7fbd0000000{n}"), 0.9) };
+        let mut pack = vec![torch(1), Thing { worn: true, ..torch(2) }, torch(3)];
+        spare_copies(&mut pack);
+        assert_eq!(pack.iter().map(|t| t.extra).collect::<Vec<_>>(), [true, false, true], "the one in hand is kept");
+        assert!(pack[0].spare() && pack[0].sellable() && pack[1].kept());
+        let mut unlit = vec![torch(1), torch(2)];
+        spare_copies(&mut unlit);
+        assert!(unlit[0].kept() && !unlit[0].spare() && unlit[1].spare(), "one is kept though none is in hand");
+        let empty = Thing { extra: true, ..thing("LOOT_GEN_Backpack_A_Posed_A_704fa6b3-e0c0-b6bd-d45d-7fbd00000000", 0.5) };
+        assert!(empty.spare() && empty.sellable());
     }
 
     #[test]

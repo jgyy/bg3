@@ -89,6 +89,9 @@ pub(super) fn to_camp(door: &str) -> bool {
     TO_CAMP.iter().any(|word| door.contains(word))
 }
 
+/// How far from its target a way ends at most that does arrive, in metres.
+const FALLS_SHORT: f64 = 3.0;
+
 /// How the level's doors were last found to stand.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Survey {
@@ -98,6 +101,13 @@ pub(super) struct Survey {
     barred: BTreeSet<String>,
     /// whether each locked one asked about may be opened unseen, and when that was found
     openable: BTreeMap<String, (Instant, bool)>,
+}
+
+impl Survey {
+    /// The doors are asked about anew at the next step: one was just opened.
+    pub(super) fn anew(&mut self) {
+        self.due = None;
+    }
 }
 
 /// Asks the game how the level's doors stand, now and then, and keeps the ways off those that stay shut before a step
@@ -121,6 +131,7 @@ pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
     let answers = player.bridge.batch(&asks)?;
     let said = |k: usize, at: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}"))).and_then(Value::as_f64);
     let mut barred = BTreeSet::new();
+    keys_come(player)?;
     let (began, mut unjudged) = (Instant::now(), false);
     // (Who stands about each locked door that is to be judged is asked at once, not door by door.)
     let judged_anew = |door: &String| player.travel.chart.survey.openable.get(door).is_none_or(|(at, _)| at.elapsed() >= WATCHED_FOR);
@@ -161,7 +172,10 @@ pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
         log_info!(LOG, "{} doors of the level stand shut to the party: the ways go round them", player.travel.chart.survey.barred.len());
         // (A way is found again only for a door newly shut: one found open takes nothing from the way walked, and the way
         // dropped for each, as they were judged one after another, was found afresh every few seconds.)
-        if player.travel.chart.survey.barred.difference(&before).next().is_some() {
+        // (But one that ends short of its target: the door found open may be what it ended at. The host stood before the open door of Tolna's
+        // office for a quarter of a minute by a way found while it was shut, and gave the vault behind it up, 2026-12-17.)
+        let falls_short = player.travel.chart.way.as_ref().is_some_and(|way| way.short > FALLS_SHORT);
+        if falls_short || player.travel.chart.survey.barred.difference(&before).next().is_some() {
             player.travel.chart.way = None;
             player.story.waypoints.forget_walks();
         }
@@ -202,6 +216,41 @@ pub(super) fn unlisted(player: &Player, map: &LevelMap, level: &str) -> Result<V
         named.iter().enumerate().filter(|(i, _)| arg(2 * i).and_then(Value::as_i64) == Some(1) && arg(2 * i + 1).and_then(Value::as_str) == Some(level)).map(|(_, d)| (*d).clone()).collect();
     out.extend(LEVERED.iter().filter(|g| g.0 == level).map(|g| g.1.to_string()));
     Ok(out)
+}
+
+/// Has the doors found locked to the party judged anew whose key one of it has come to hold since, all asked about at once. (Helsik
+/// hands over the key of the room above her shop, and the door was taken to stay shut for a quarter of an hour more: the party went
+/// over the roofs of half the street to the room's balcony, 2026-12-17.)
+fn keys_come(player: &mut Player) -> Result<(), BridgeError> {
+    let chart = &player.travel.chart;
+    let Some(map) = chart.maps.peek(&chart.fixtures.level) else { return Ok(()) };
+    let shut: BTreeSet<&str> = chart.survey.openable.iter().filter(|(_, (_, open))| !open).map(|(door, _)| guid(door)).collect();
+    let words: BTreeMap<&str, &str> = map.objects.iter().filter(|o| shut.contains(o.guid.as_str())).filter_map(|o| Some((o.key.as_deref()?, o.guid.as_str()))).collect();
+    let keys: Vec<(String, String)> =
+        map.objects.iter().filter(|o| !shut.contains(o.guid.as_str())).filter_map(|o| o.key.as_deref().filter(|word| words.contains_key(word)).map(|word| (o.id(), word.to_string()))).collect();
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let asks: Vec<Value> = keys.iter().map(|(key, _)| json!({ "query": "GetFirstInventoryOwnerCharacter", "args": [key, null] })).collect();
+    let party = crate::play::story::party(player)?;
+    let answers = player.bridge.batch(&asks)?;
+    let held: BTreeSet<String> = keys
+        .into_iter()
+        .zip(&answers)
+        .filter(|(_, answer)| answer.pointer("/args/1").and_then(Value::as_str).is_some_and(|holder| party.iter().any(|member| same(member, holder))))
+        .map(|((_, word), _)| word)
+        .collect();
+    let opened: Vec<String> = {
+        let chart = &player.travel.chart;
+        let Some(map) = chart.maps.peek(&chart.fixtures.level) else { return Ok(()) };
+        let theirs: BTreeSet<&str> = map.objects.iter().filter(|o| o.key.as_ref().is_some_and(|word| held.contains(word))).map(|o| o.guid.as_str()).collect();
+        chart.survey.openable.iter().filter(|(door, (_, open))| !open && theirs.contains(guid(door))).map(|(door, _)| door.clone()).collect()
+    };
+    for door in opened {
+        log_info!(LOG, "the party has come by the key of {door}: the ways lead through it again");
+        player.travel.chart.survey.openable.remove(&door);
+    }
+    Ok(())
 }
 
 /// Whether one of the party holds the key of `door`: an item that carries the same word as the lock.
@@ -415,6 +464,13 @@ fn walled(player: &Player, from: Pos, to: Pos) -> bool {
     player.travel.walls.iter().any(|stretch| flat_from(from, stretch) > AT_WALL && barrier::meets(from, to, *stretch))
 }
 
+/// The spot on the floor under `p` (a door's leaf at its anchor's height), or `p` where the map has none near.
+pub(super) fn floor_under(grid: &Grid, p: Pos) -> Pos {
+    let (east, north) = place_of(p[0], p[2]);
+    let below = grid.floors(east, north).iter().map(|&h| f64::from(h)).filter(|h| *h <= p[1] + 0.5 && *h >= p[1] - barrier::DOOR_ABOVE);
+    below.max_by(f64::total_cmp).map_or(p, |h| [p[0], h, p[2]])
+}
+
 /// The farthest spot of `walk` (cells of a way, in order) that the walker at `from` (on the cell `here`) has a straight
 /// line of ground to, across no stretch that is barred, else the first. (A line cut short across a barred stretch was
 /// ordered and refused again and again at one ledge, though the way's own cells led down round it.)
@@ -593,7 +649,7 @@ pub(super) fn shut_bars(player: &Player, grid: &Grid) -> Vec<barrier::Line> {
     let leaves = chart.shut.keys().filter_map(|id| Some((id, chart.fixtures.leaves.get(id)?)));
     leaves
         .map(|(id, [a, b])| {
-            let under = || super::floor_under(grid, [(a[0] + b[0]) / 2.0, a[1], (a[2] + b[2]) / 2.0])[1];
+            let under = || floor_under(grid, [(a[0] + b[0]) / 2.0, a[1], (a[2] + b[2]) / 2.0])[1];
             let floor = chart.fixtures.floors.get(id).copied().unwrap_or_else(under);
             [[a[0], floor, a[2]], [b[0], floor, b[2]]]
         })

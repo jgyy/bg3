@@ -1,0 +1,130 @@
+//! Things laid where the story wants them: each carried to its place and put down there, as a player drags it out of the pack.
+
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use super::{LOG, NULL_GUID};
+use crate::bridge::osi::{flat_distance, same, Pos};
+use crate::bridge::BridgeError;
+use crate::log_info;
+use crate::play::story::travel;
+use crate::play::{Player, Step};
+
+/// A thing to lay: the tag it carries, the trigger it is laid in, and the flag the story sets once it lies there.
+pub(crate) type Laid = (&'static str, &'static str, &'static str);
+
+/// What is being laid.
+#[derive(Debug, Clone)]
+pub(super) struct Laying {
+    /// the trigger it is laid in
+    place: &'static str,
+    /// the thing, once it is out of the pack
+    item: Option<String>,
+    /// when the last was done about it
+    at: Instant,
+    /// how many times one stepped aside for it, and how many times it was dragged
+    tries: (u32, u32),
+}
+
+/// How near its place one stands to lay a thing down, and from how far it is laid where the walk comes no nearer, in metres.
+const ARM: (f64, f64) = (3.0, 5.0);
+/// How far above or below the place one stands on another floor, in metres.
+const STOREY: f64 = 2.0;
+/// How near the place nobody is to stand as a thing is laid there (it comes to lie beside them), and how far off one steps, in metres.
+const CLEAR: (f64, f64) = (1.5, 2.2);
+/// How many times one steps aside, each time to another side of the place, and how many times a thing is dragged.
+const TRIES: (u32, u32) = (8, 4);
+/// How long the story is given to take notice of a thing laid, and how long a step aside takes.
+const NOTICED: Duration = Duration::from_millis(1200);
+
+/// The spot to step to from a place at `place`, the `k`-th try: [`CLEAR`] off, each time an eighth of the way round from the side `from`
+/// is on.
+fn aside(place: Pos, from: Pos, k: u32) -> Pos {
+    let side = (from[2] - place[2]).atan2(from[0] - place[0]);
+    // (To the one hand and to the other by turns: the side one stands on first, the far side last.)
+    let turn = f64::from(k.div_ceil(2)) * if k.is_multiple_of(2) { 1.0 } else { -1.0 } * std::f64::consts::FRAC_PI_4;
+    [place[0] + CLEAR.1 * (side + turn).cos(), from[1], place[2] + CLEAR.1 * (side + turn).sin()]
+}
+
+/// Has `who` lay the next of `things` not laid yet: the step, or None where it cannot be done (nobody of the party holds it, or it does
+/// not come to lie in its place).
+fn lay(player: &mut Player, who: &str, name: &str, things: &[Laid]) -> Result<Option<Step>, BridgeError> {
+    for (tag, place, flag) in things {
+        let set = player.bridge.query("GetFlag", &[json!(flag), json!(NULL_GUID), Value::Null])?;
+        if set.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1) {
+            continue;
+        }
+        let begun = player.story.gear.laid.take().filter(|l| l.place == *place);
+        let mut laying = begun.clone().unwrap_or(Laying { place, item: None, at: Instant::now(), tries: (0, 0) });
+        if begun.is_some() && laying.at.elapsed() < NOTICED {
+            player.story.gear.laid = Some(laying);
+            return Ok(Some(Step::Waited(format!("{name}: laid"))));
+        }
+        let (Some(here), Some(there)) = (player.bridge.position(who)?, player.bridge.position(place)?) else { return Ok(None) };
+        let held = player.bridge.query("GetItemByTagInPartyInventory", &[json!(tag), json!(who), Value::Null])?;
+        let held = held.and_then(|a| a.get(2).and_then(Value::as_str).map(str::to_string)).filter(|item| !item.is_empty() && !item.starts_with("NULL_"));
+        let (what, step) = match (held, laying.item.clone()) {
+            (Some(item), _) => {
+                // (On the same floor: from the shop below, right under the mark, the skull was laid to no avail, 2026-12-17.)
+                let away = flat_distance(here, there) > ARM.0 || (here[1] - there[1]).abs() > STOREY;
+                if away && !travel::walk_up(player, who, place, ARM.0, ARM.1, name)? {
+                    return Ok(Some(Step::Acted(format!("{name}: carrying {item} to its place"))));
+                }
+                // (A walk under way ends on the place itself: the skull came to lie a metre and a quarter beside its mark, with the host
+                // upon it, and the story took no notice, 2026-12-17.)
+                if flat_distance(here, there) < CLEAR.0 && laying.tries.0 < TRIES.0 {
+                    travel::walk_to(player, who, aside(there, here, laying.tries.0), "bg3bot_aside")?;
+                    laying.tries.0 += 1;
+                    (item, "steps aside for")
+                } else {
+                    let owner = player.bridge.query("GetInventoryOwner", &[json!(item), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_str).map(str::to_string));
+                    if !owner.is_some_and(|owner| same(&owner, who)) {
+                        player.bridge.call("ToInventory", &[json!(item), json!(who), json!(1), json!(0), json!(0)])?;
+                    }
+                    player.bridge.call("DropTo", &[json!(item), json!(there[0]), json!(here[1]), json!(there[2])])?;
+                    laying.item = Some(item.clone());
+                    (item, "lays")
+                }
+            }
+            (None, Some(item)) if laying.tries.1 < TRIES.1 => {
+                player.bridge.call("ItemDragToPosition", &[json!(item), json!(there[0]), json!(here[1]), json!(there[2])])?;
+                laying.tries.1 += 1;
+                (item, "drags to its place")
+            }
+            (_, out) => {
+                log_info!(LOG, "{name}: what is to be laid in {place} ({tag}) is in nobody's hands ({out:?})");
+                return Ok(None);
+            }
+        };
+        log_info!(LOG, "{name}: {who} {step} {item} ({place})", item = what);
+        laying.at = Instant::now();
+        player.story.gear.laid = Some(laying);
+        return Ok(Some(Step::Acted(format!("{name}: {step} one"))));
+    }
+    Ok(Some(Step::Waited(format!("{name}: all is laid"))))
+}
+
+/// Has `who` lay `things` for the objective `name`, which is left where they cannot be laid.
+pub(crate) fn lay_out(player: &mut Player, who: &str, name: &'static str, things: &[Laid]) -> Result<Step, BridgeError> {
+    if let Some(step) = lay(player, who, name, things)? {
+        return Ok(step);
+    }
+    player.story.give_up(name);
+    Ok(Step::Acted(format!("gave up on {name}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_steps_off_the_place_to_the_side_one_is_on_first() {
+        let (place, from) = ([10.0, 1.0, 10.0], [10.5, 1.0, 10.0]);
+        let first = aside(place, from, 0);
+        assert!((first[0] - 12.2).abs() < 0.01 && (first[2] - 10.0).abs() < 0.01, "{first:?}");
+        let spots: Vec<Pos> = (0..TRIES.0).map(|k| aside(place, from, k)).collect();
+        assert!(spots.iter().all(|s| (flat_distance(*s, place) - CLEAR.1).abs() < 0.01));
+        assert!(spots.iter().enumerate().all(|(i, a)| spots.iter().skip(i + 1).all(|b| flat_distance(*a, *b) > 1.0)), "{spots:?}");
+    }
+}

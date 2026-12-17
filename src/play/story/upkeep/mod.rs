@@ -687,7 +687,8 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     // (A night the story wants does not wait for the breather before it: the party stood a minute before the wizard's portal so, 2026-12-16.)
     let soon = player.story.upkeep.last_rest.is_some_and(|t| t.elapsed() < REST_EVERY) && !(nights && player.story.upkeep.breather);
     // (The next of the nights an objective rests is asked for as soon as the last has ended and the party stands in the world
-    // again: held to a rest every minute and a half like any other, the party stood that long after each of six nights.)
+    // again: held to a rest every minute and a half like any other, the party stood that long after each of six nights. Not in camp:
+    // once it has woken there, the game takes the asking for a leave of the camp.)
     let u = &player.story.upkeep;
     let next_night = nights && !in_camp && player.state.rests_ended != u.rests_ended && u.left_camp.is_none_or(|t| t.elapsed() > SETTLED);
     let needed = if soon && !ahead && !next_night { None } else { rest_needed(player, host, screen)? };
@@ -710,15 +711,8 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         if let Some(step) = crate::play::trade::errand(player, host, true)? {
             return Ok(Some(step));
         }
-        // (A night for what the story brings in it is no night to go hungry for: six in a row were rested so for the duke's word, two fed,
-        // and the larder was empty, 2026-12-16. It is taken up again later.)
-        if only_for_the_story {
-            if let Some(o) = player.story.current() {
-                log_info!(LOG, "{}: no night's food left, and none to buy now: left for later", o.name);
-                player.story.give_up(o.name);
-            }
-            return Ok(None);
-        }
+        // (A night for what the story brings in it is slept hungry then: it takes nothing of the larder, and the scene comes all the same.
+        // Left for later instead, it was taken up and left forty times in two minutes, the party standing there, 2026-12-17.)
     }
     if let Some(rest) = rest {
         // In camp, a long rest whatever the need (the camp is where the day ends); but a short rest on offer is a short rest: a night
@@ -785,7 +779,8 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         player.save()?;
         player.saved_at = Some(Instant::now());
     }
-    if !in_camp {
+    // (Between the nights an objective rests none is cast: gone by the next morning, they only kept the party between two camps.)
+    if !in_camp && !nights {
         if let Some(step) = day_spells(player)? {
             return Ok(Some(step));
         }

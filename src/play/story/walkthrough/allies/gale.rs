@@ -1,9 +1,13 @@
-//! Gale and the Crown of Karsus (Act3b_ORI_Gale.txt): the Annals read, Elminster heard, Mystra asked. Every answer keeps him from the
-//! crown: swayed to it he ends as a god, or dead.
+//! The Sorcerous Vault with the djinni's lamp in it (Act3b_LOW_DjinniTrap.txt), and Gale and the Crown of Karsus (Act3b_ORI_Gale.txt): the
+//! Annals read, Elminster heard, Mystra asked. Every answer keeps him from the crown: swayed to it he ends as a god, or dead.
 
 use super::super::act3::{CLASPED_BOOK, FROM_VAULT, TO_VAULT};
-use super::super::{plain, Done, Goal, Objective, GALE};
+use super::super::{plain, Done, Goal, Objective, ASTARION, GALE};
 
+/// The door of Tolna's office, on the first floor of Sorcerous Sundries.
+const OFFICE: &str = "S_Door_SorcererSundriesTop_A_07f823ca-2e2f-412d-91e5-7895aef2d11a";
+/// Whether it stands open, or the vault behind it has been come to.
+const OFFICE_OPEN: Done = Done::Either(&Done::Opened(OFFICE), &Done::SetFoot("CTY_SorcerousSundriesBasement"));
 /// The Annals of Karsus, in the Sorcerous Vault.
 const ANNALS: &str = "S_LOW_KarsusNotes_0bf067e2-6b9e-4a5e-9c04-e732db3fcc02";
 /// Set when they have been read.
@@ -18,6 +22,22 @@ const MYSTRA_STATUE: &str = "S_LOW_MystraStatue_ab6b7142-2333-4b38-9506-fb3e7215
 const MYSTRA_HEARD: &str = "ORI_Gale_State_MystraOM_40a7e59c-2473-504b-27ec-b2903fd5cf96";
 /// Set when he was talked out of it.
 const MYSTRA_REFUSED: &str = "ORI_Gale_MystraOM_State_RefusedOM_617d8194-0aa8-4fd9-9c8c-c6fd545afd64";
+/// The button that slides the brick wall north of the vault's portal room aside.
+const WALL_BUTTON: &str = "PUZ_GEN_CONST_Button_B_000_c1a0e3cd-8e37-48b6-8518-8389668471c3";
+/// The brick wall.
+const BRICK_WALL: &str = "S_SlideWall_A_0e42521f-3864-4f45-a30e-b3f1b49399c5";
+/// The lamp of the djinni Yafeu.
+const LAMP: &str = "S_LOW_DjinniTrap_Lamp_41743414-bbea-4f42-8c2f-9c9fe3de1d1e";
+/// Whether the party has been in it.
+const IN_LAMP: Done = Done::SetFoot("CTY_DjinniLamp");
+/// The gilded chest in it.
+const LAMPS_CHEST: &str = "CONT_GEN_Chest_Jewel_A_Small_A_007_7558997a-ef25-49ed-a953-06da29d87b75";
+/// Whether the host is shut up in the lamp.
+const SHUT_IN: Done = Done::Near(LAMPS_CHEST, 100.0);
+/// The scroll in that chest that calls a quasit.
+const QUASIT: &str = "S_LOW_DjinniTrap_Scroll_SummonQuasit_5a51cd6e-3069-47cf-b718-28c040676564";
+/// The djinni's answer that is none.
+const ATTACK: &[&str] = &["attack"];
 /// Answers that keep Gale from the Crown of Karsus.
 const NO_CROWN: &[&str] = &[
     "here - you should read",
@@ -66,19 +86,55 @@ const CROWN: &[&str] = &[
 
 /// The stretch, in order.
 pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
+    // (Its door is locked, and the host stood seven metres from the portal behind it, 2026-12-17: opened by Astarion's hand, unseen.)
+    Objective { optional: true, unwatched: true, with: &[ASTARION], ..plain("open Tolna's office", "CTY_Main_A", Goal::Use(OFFICE), OFFICE_OPEN) },
     // (Tolna's office is forbidden ground: the host goes in alone.)
     Objective {
         optional: true,
         alone: true,
         apart: true,
+        needs: Some(&OFFICE_OPEN),
         ..plain("wake the vault's portal in Tolna's office", "CTY_Main_A", Goal::UseOnce(CLASPED_BOOK), Done::Either(&Done::SetFoot("CTY_SorcerousSundriesBasement"), &Done::Near(FROM_VAULT, 150.0)))
     },
-    Objective { optional: true, alone: true, apart: true, ..plain("go down into the Sorcerous Vault", "CTY_Main_A", Goal::Use(TO_VAULT), Done::SetFoot("CTY_SorcerousSundriesBasement")) },
-    Objective { optional: true, alone: true, apart: true, ..plain("take the Annals of Karsus", "CTY_Main_A", Goal::Take(ANNALS), Done::Either(&Done::Held(ANNALS), &Done::Flag(KARSUS_READ))) },
+    Objective {
+        optional: true,
+        alone: true,
+        apart: true,
+        needs: Some(&OFFICE_OPEN),
+        ..plain("go down into the Sorcerous Vault", "CTY_Main_A", Goal::Use(TO_VAULT), Done::SetFoot("CTY_SorcerousSundriesBasement"))
+    },
+    Objective {
+        optional: true,
+        alone: true,
+        apart: true,
+        needs: Some(&Done::SetFoot("CTY_SorcerousSundriesBasement")),
+        ..plain("take the Annals of Karsus", "CTY_Main_A", Goal::Take(ANNALS), Done::Either(&Done::Held(ANNALS), &Done::Flag(KARSUS_READ)))
+    },
+    // The djinni's lamp, behind the brick wall that a button slides aside and a wall that is none. Whoever touches it is shut up in it,
+    // alone; the djinni, thrown out with nobody about to hear him, is gone; and whatever is called inside takes their place.
+    Objective { optional: true, alone: true, apart: true, ..plain("slide the vault's brick wall aside", "CTY_Main_A", Goal::UseOnce(WALL_BUTTON), Done::Either(&Done::Opened(BRICK_WALL), &IN_LAMP)) },
+    Objective { optional: true, alone: true, apart: true, avoid: ATTACK, ..plain("touch the djinni's lamp", "CTY_Main_A", Goal::Use(LAMP), IN_LAMP) },
+    Objective {
+        optional: true,
+        alone: true,
+        apart: true,
+        needs: Some(&SHUT_IN),
+        avoid: ATTACK,
+        ..plain("take the quasit's scroll in the lamp", "CTY_Main_A", Goal::Take(QUASIT), Done::Either(&Done::Held(QUASIT), &Done::Far(LAMPS_CHEST, 100.0)))
+    },
+    Objective {
+        optional: true,
+        alone: true,
+        apart: true,
+        needs: Some(&SHUT_IN),
+        avoid: ATTACK,
+        ..plain("call the quasit in the party's place", "CTY_Main_A", Goal::Use(QUASIT), Done::Far(LAMPS_CHEST, 100.0))
+    },
     Objective { optional: true, alone: true, passage: true, ..plain("leave the Sorcerous Vault", "CTY_Main_A", Goal::Use(FROM_VAULT), Done::Far(FROM_VAULT, 150.0)) },
     // (The book is a thing in the pack, where `Goal::Use` walks to things in the world. `Talk(GALE)` does it too, once the book is in the pack.)
     Objective {
         optional: true,
+        needs: Some(&Done::Either(&Done::Held(ANNALS), &Done::Flag(KARSUS_READ))),
         with: &[GALE],
         prefer: NO_CROWN,
         avoid: CROWN,

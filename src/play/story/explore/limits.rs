@@ -8,12 +8,15 @@
 //! whoever they catch, no such box is gone into for the sake of exploring at all (none of the game's areas lies wholly in
 //! one: each can be set foot in without); the walkthrough's own errands go in where the story lets them.
 
+use std::time::{Duration, Instant};
+
 use serde_json::{json, Value};
 
 use super::{areas, LOG};
 use crate::bridge::osi::Pos;
 use crate::bridge::BridgeError;
 use crate::log_info;
+use crate::play::story::NULL_GUID;
 use crate::play::Player;
 
 /// The objective whose coming opens Cazador's palace to the party.
@@ -54,16 +57,34 @@ pub(super) const OFF_LIMITS: [(&str, [f64; 6], &str); 11] = [
     ("CTY_Main_A", [-1996.0, -1836.0, 789.0, 1089.0, -60.0, 50.0], CAZADORS),
 ];
 
+/// Ground that is no more once the story has set a flag: the level, the flag, and the boxes (as in [`OFF_LIMITS`]). The Steel Watch's
+/// Foundry, its yard, and the lab below it, blown up. (Its places were walked to from eight hundred metres off, one after another, to
+/// find no way in, 2026-12-17.)
+const RUINS: (&str, &str, [[f64; 6]; 2]) =
+    ("CTY_Main_A", "LOW_SteelWatchFoundry_State_Destroyed_cdfffe24-5082-4e41-b7c2-f1fef6da3a8a", [[-335.0, -234.0, -195.0, -120.0, -1.0e9, 1.0e9], [-2019.0, -1906.0, 152.0, 557.0, -1.0e9, 1.0e9]]);
+/// How long what was found of the ruins is taken to hold.
+const RUINS_HOLD: Duration = Duration::from_secs(60);
+
+/// Looks now and then whether the ground of [`RUINS`] in `level` is still there.
+pub(super) fn look_for_ruins(player: &mut Player, level: &str) -> Result<(), BridgeError> {
+    if level == RUINS.0 && player.story.explore.ruined.is_none_or(|(at, _)| at.elapsed() > RUINS_HOLD) {
+        player.story.explore.ruined = Some((Instant::now(), player.bridge.flag(RUINS.1, NULL_GUID)?));
+    }
+    Ok(())
+}
+
 /// The levels whose guards jail whoever they catch on guarded ground.
 const JAILING: [&str; 2] = ["BGO_Main_A", "CTY_Main_A"];
 
 /// The boxes of `level` the walkthrough holds the party off from now (those whose objective it has not come to).
 fn held_off(player: &Player, level: &str) -> Vec<[f64; 6]> {
     let reached = player.story.furthest.get(level).copied();
+    let ruins = RUINS.2.into_iter().filter(|_| level == RUINS.0 && player.story.explore.ruined.is_some_and(|(_, gone)| gone));
     OFF_LIMITS
         .iter()
         .filter(|(of, _, until)| *of == level && super::super::walkthrough::MAIN_LINE.iter().position(|o| o.name == *until).is_some_and(|at| reached.is_none_or(|reached| reached < at)))
         .map(|(_, boxed, _)| *boxed)
+        .chain(ruins)
         .collect()
 }
 

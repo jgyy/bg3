@@ -10,6 +10,7 @@ use super::{paced, tactics::Bonus, tactics::Foe};
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
+use crate::play::story::travel::harm::{heard, spheres};
 use crate::play::story::upkeep::REVIVIFY_SCROLL;
 use crate::play::story::walkthrough::Objective;
 use crate::play::{story, Player, Step};
@@ -221,9 +222,13 @@ fn refused(player: &mut Player, who: &str, t: &Turn, towards: &str, from: Pos, a
     if spent {
         return Ok(Some("near death"));
     }
+    // (One who casts with words does not walk to where none is heard.)
+    if tactics::caster(who) && !t.silenced && !heard(&spheres(player)?, at) {
+        return Ok(Some("it would be silenced there"));
+    }
     // (The fight's leader is worth it to one who is hale: Tav stood ten metres off the stunned Farslayer for a turn, with nobody near to
     // have its back, 2026-12-16.)
-    let led = plans::first(&foes).iter().any(|leader| leader == towards) || t.objective.flatten().is_some_and(|o| o.focus.iter().any(|f| same(f, towards)));
+    let led = plans::first(&foes).iter().any(|leader| leader == towards) || t.objective.flatten().is_some_and(|o| o.focus.iter().any(|f| towards.contains(f)));
     let bold = led && tactics::health(player, who)?.is_some_and(|share| share >= HALE);
     if !t.closing_in && !bold && foes.iter().any(|e| e.name == towards) && exposed(&foes, &standing(player, who)?, at) {
         return Ok(Some("alone into them"));
@@ -297,42 +302,81 @@ pub(super) fn withdraw(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe
     Ok(true)
 }
 
-/// How far a sphere of silence reaches from its middle, in metres (the game's `SILENCED_AURA`), and how far beyond its
-/// edge one who leaves it walks.
-const SILENCE: (f64, f64) = (6.0, 1.0);
-/// How many spots round a sphere of silence are tried to step out to.
-const WAYS_OUT: u32 = 12;
+/// How far off a spot out of the silence is looked for, in metres.
+const OUT_OF_IT: f64 = 16.0;
+/// How many metres of walk more a spot out of the silence is worth that no free blow is taken on the way to.
+const A_BLOW_COSTS: f64 = 4.0;
+/// How many spots out of the silence are tried, the best first, before the turn goes on without words.
+const WAYS_OUT: usize = 6;
 
-/// Walks `who`, silenced, out of the sphere of silence it stands in, to the nearest spot beyond its edge that its
-/// turn's walk gets to: its spells take words, and none is spoken in there (a duergar's silence over the Underdark's
-/// beach held three of the party a whole fight: sacred flame, fireball and the turning of the undead ordered turn after
-/// turn, and none cast). Whether a walk was ordered.
+/// Brings `who`, silenced, out of the spheres of silence it stands in: its spells take words, and none is spoken in there (a duergar's
+/// silence over the Underdark's beach held three of the party a whole fight). By the shortest walk of the level's map to ground outside
+/// them all, past as few enemies' free blows as may be; where its walk falls short, by a jump (a bonus action) or as near the edge as it
+/// gets, to be out next turn. (Twelve spots seven metres from the middle of one sphere were looked at, by a straight line: in the
+/// Foundry's laboratory, of two spheres over one another and full of machines, none was ever found, and the casters walked deeper in,
+/// 2026-12-17.) Whether a step was ordered.
 pub(super) fn out_of_silence(player: &mut Player, who: &str, t: &mut Turn, movement: f64) -> Result<bool, BridgeError> {
     let walk = movement - 0.2;
-    let Some(sphere) = player.state.silences.get(guid(who)).cloned() else { return Ok(false) };
-    if walk < LEAST_WALK || t.walks >= MAX_WALKS {
+    let spheres = spheres(player)?;
+    let Some(from) = player.bridge.position(who)?.filter(|_| !t.mute && t.walks < MAX_WALKS) else { return Ok(false) };
+    if spheres.is_empty() || heard(&spheres, from) {
+        // (A silence of the story's, the Silent Library's: it goes wherever one goes.)
         return Ok(false);
     }
-    let (Some(from), Some(middle)) = (player.bridge.position(who)?, player.bridge.position(&sphere)?) else { return Ok(false) };
-    let mut best: Option<(f64, Pos)> = None;
-    for way in 0..WAYS_OUT {
-        let angle = f64::from(way) * std::f64::consts::TAU / f64::from(WAYS_OUT);
-        let edge = SILENCE.0 + SILENCE.1;
-        let toward = [middle[0] + edge * angle.cos(), from[1], middle[2] + edge * angle.sin()];
-        let Some(spot) = player.bridge.valid_position(toward, 1.5, who)?.filter(|p| (p[1] - from[1]).abs() < 4.0 && flat_distance(*p, middle) > SILENCE.0 + 0.3) else { continue };
-        let far = flat_distance(from, spot);
-        if far <= walk && best.is_none_or(|(d, _)| far < d) && story::travel::walkable(player, who, from, spot)? {
-            best = Some((far, spot));
+    let foes = tactics::foes(player, who)?;
+    // (Who fights with a weapon is heard well enough where it strikes: it steps out only where no enemy is within its walk, and then towards
+    // them. Tav, no caster, stood in such a sphere without a word to say, 2026-12-17.)
+    let caster = tactics::caster(who);
+    let nearest = |p: Pos| foes.iter().map(|f| flat_distance(f.at, p)).fold(f64::INFINITY, f64::min);
+    if !caster && nearest(from) <= movement + tactics::MELEE_REACH {
+        return Ok(false);
+    }
+    let out: Vec<Pos> = story::chart::footholds(player, from, OUT_OF_IT).into_iter().filter(|p| heard(&spheres, *p)).collect();
+    let ways = story::chart::walks_to(player, who, from, &out)?.unwrap_or_default();
+    let mut spots: Vec<(f64, f64, Pos)> =
+        out.iter().zip(&ways).filter_map(|(p, way)| way.map(|way| (way + A_BLOW_COSTS * free_blows(&foes, from, *p) as f64 + if caster { 0.0 } else { nearest(*p) }, way, *p))).collect();
+    spots.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (_, way, spot) in spots.iter().filter(|(_, way, _)| *way <= walk).take(WAYS_OUT) {
+        let Some(at) = story::chart::approach(player, who, *spot, walk)?.filter(|at| heard(&spheres, *at)) else { continue };
+        if steps_out(player, who, t, from, at)? {
+            log_info!(LOG, "{who} is silenced: it walks out of the silence ({way:.0} m) before it casts");
+            return Ok(true);
         }
     }
-    let Some((far, at)) = best else {
-        log_info!(LOG, "{who} is silenced and its walk ({walk:.0} m) leads out of the silence nowhere: it fights without words this turn");
-        return Ok(false);
-    };
-    if !story::travel::walk_to(player, who, at, "bg3bot_close_in")? {
+    if t.bonus > 0 && movement >= LEAP_TAKES {
+        let reach = story::chart::leap(player, who)?;
+        let clear = |p: &Pos| foes.iter().all(|f| flat_distance(f.at, *p) > ITS_REACH) && (p[1] - from[1]).abs() < LEDGE;
+        let mut landings: Vec<Pos> = out.iter().copied().filter(|p| flat_distance(*p, from) <= reach && clear(p)).collect();
+        landings.sort_by(|a, b| flat_distance(*a, from).total_cmp(&flat_distance(*b, from)));
+        if let Some(landing) = landings.first() {
+            if let Some(landing) = story::chart::leap_to(player, who, *landing)?.filter(|at| heard(&spheres, *at)) {
+                log_info!(LOG, "{who} is silenced: it jumps out of the silence ({:.0} m) before it casts", flat_distance(from, landing));
+                t.bonus -= 1;
+                t.mute = true;
+                t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: ACTION_TIME, charged: None, deed: Deed::Spell(JUMP.to_string()), action: false, at: None });
+                return Ok(true);
+            }
+        }
+    }
+    // (Once a turn: what is left of it is fought without words, from where it stands then.)
+    t.mute = true;
+    if let Some((_, way, spot)) = spots.first().copied().filter(|_| walk >= LEAST_WALK) {
+        if let Some(at) = story::chart::approach(player, who, spot, walk)? {
+            if steps_out(player, who, t, from, at)? {
+                log_info!(LOG, "{who} is silenced, and {way:.0} m from where it is heard: {walk:.0} m of it now");
+                return Ok(true);
+            }
+        }
+    }
+    log_info!(LOG, "{who} is silenced, and no walk or jump leads out of it ({} spots outside, {walk:.0} m to walk): it fights without words this turn", out.len());
+    Ok(false)
+}
+
+/// Orders the walk of `who` from `from` to `at`, out of a silence; whether it was ordered.
+fn steps_out(player: &mut Player, who: &str, t: &mut Turn, from: Pos, at: Pos) -> Result<bool, BridgeError> {
+    if flat_distance(from, at) < LEAST_WALK || !story::travel::walk_to(player, who, at, "bg3bot_close_in")? {
         return Ok(false);
     }
-    log_info!(LOG, "{who} is silenced: it steps out of the silence ({far:.0} m) before it casts");
     t.walks += 1;
     t.closing = Some(Closing { since: Instant::now(), from, last: from, moved: Instant::now(), towards: String::new() });
     Ok(true)
@@ -508,8 +552,12 @@ pub(super) fn first_down(player: &mut Player, objective: Option<&'static Objecti
             log_info!(LOG, "{} raises the fallen: struck down first", foe.name);
         }
         let disables = player.state.disabled.iter().any(|(whom, by)| by == guid(&foe.name) && crate::play::party::teammate(player, whom));
-        if disables && !player.combat.disablers.contains(&foe.name) {
-            log_info!(LOG, "{} takes the party's own out of the fight: struck down first", foe.name);
+        // (And who silences the party's casters: the sphere ends with whoever keeps it in mind.)
+        let state = &player.state;
+        let silencing = |of: &std::collections::BTreeMap<i64, String>| of.values().any(|sphere| state.spheres.get(sphere).is_some_and(|by| by == guid(&foe.name)));
+        let silences = state.silences.iter().any(|(whom, of)| silencing(of) && tactics::caster(whom) && crate::play::party::teammate(player, whom));
+        if (disables || silences) && !player.combat.disablers.contains(&foe.name) {
+            log_info!(LOG, "{} {}: struck down first", foe.name, if silences { "silences the party's casters" } else { "takes the party's own out of the fight" });
             player.combat.disablers.push(foe.name.clone());
         }
     }
@@ -521,8 +569,21 @@ pub(super) fn first_down(player: &mut Player, objective: Option<&'static Objecti
         pressing.extend(foes.iter().map(|e| (flat_distance(e.at, at), e.name.clone())).filter(|(d, _)| *d <= PRESSING));
     }
     pressing.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let named = objective.iter().flat_map(|o| o.focus.iter().map(|f| f.to_string()));
+    let named = objective.map(|o| wanted(o.focus, foes)).unwrap_or_default();
     Ok(player.combat.raisers.iter().cloned().chain(player.combat.disablers.iter().cloned()).chain(pressing.into_iter().map(|(_, n)| n)).chain(named).chain(super::plans::first(foes)).collect())
+}
+
+/// The names of those among `foes` an objective's `focus` wants down first, in its order: a part of a name stands for all who bear it, those
+/// in sight and the weakest first. (Held against whole names, parts of names were nobody's: Lorroakan, the Grotto's sentries and the
+/// bodyguards of Gortash were struck as they came.)
+fn wanted(focus: &[&str], foes: &[Foe]) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in focus {
+        let mut named: Vec<&Foe> = foes.iter().filter(|f| f.name.contains(part)).collect();
+        named.sort_by_key(|f| (!f.seen, f.hp));
+        out.extend(named.into_iter().map(|f| f.name.clone()));
+    }
+    out
 }
 
 /// How far from whom it guards a member walks at the most in a fight, in metres (farther only towards it).
@@ -630,6 +691,14 @@ pub(super) fn take_bonus(player: &mut Player, who: &str, t: &mut Turn, bonus: Bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_of_a_name_is_everybody_s_who_bears_it() {
+        let foe = |name: &str, hp: i64, seen: bool| Foe { name: name.into(), distance: 5.0, hp, seen, at: [0.0; 3], asleep: false };
+        let foes = [foe("S_LOW_Cultist_2", 40, true), foe("S_LOW_Guard_1", 5, true), foe("S_LOW_Cultist_1", 12, true), foe("S_LOW_Cultist_3", 1, false)];
+        assert_eq!(wanted(&["S_LOW_Cultist", "S_LOW_Guard"], &foes), ["S_LOW_Cultist_1", "S_LOW_Cultist_2", "S_LOW_Cultist_3", "S_LOW_Guard_1"]);
+        assert!(wanted(&["S_LOW_Orin"], &foes).is_empty());
+    }
 
     #[test]
     fn nobody_walks_out_of_an_enemy_s_reach() {

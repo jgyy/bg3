@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use super::combat::budget::Ledger;
 use super::menus::{self, Act};
 use super::story::company::{self, Loss};
-use super::story::explore::areas::gate;
+use super::story::explore::areas::{gate, journal};
 use super::{Player, Step};
 use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
@@ -79,7 +79,86 @@ impl Aside {
     }
 }
 
+/// The hotbar's block of what keeps the character shown from acting, and what it says of one who is silenced.
+const WARNED: (&str, &str) = ("CapabilitiesErrors", "Silenced");
+/// How often the hotbar is read for it, and how long it must say so, nobody being silenced, to be believed.
+const MUTE_LOOK: (Duration, Duration) = (Duration::from_secs(1), Duration::from_secs(5));
+/// How long after the save was asked for it is loaded (it is written by then), and how long such a cure is not tried again.
+const MUTE_CURE: (Duration, Duration) = (Duration::from_secs(6), Duration::from_secs(30 * 60));
+
+/// What is known of a silence that outlasted its spell (see [`Player::never_left_mute`]).
+#[derive(Debug, Clone, Default)]
+pub(super) struct Mute {
+    /// when the hotbar was last read
+    looked: Option<Instant>,
+    /// since when it says so though nobody is silenced
+    since: Option<Instant>,
+    /// whether that is certain: it is cured as soon as no fight is on
+    sure: bool,
+    /// when the save that is to be loaded was asked for
+    saved: Option<Instant>,
+    /// when it was last cured so
+    cured: Option<Instant>,
+}
+
+impl Mute {
+    /// Takes in a look at the hotbar: whether it warns of a silence, whether one of the party is silenced indeed, and whether a fight is on
+    /// (in which the hotbar is another's each turn: one who is not mute says nothing of the rest).
+    fn seen(&mut self, warned: bool, silenced: bool, fight: bool, now: Instant) {
+        match (warned && !silenced, fight) {
+            (true, _) => self.sure |= now.duration_since(*self.since.get_or_insert(now)) >= MUTE_LOOK.1,
+            (false, false) => self.since = None,
+            (false, true) => {}
+        }
+    }
+}
+
+/// Whether the hotbar `screen` shows says its character cannot speak a spell's words.
+fn warned(screen: &Screen) -> bool {
+    screen.walk().into_iter().filter(|n| n.name == WARNED.0).any(|block| block.texts().iter().any(|text| text.contains(WARNED.1)))
+}
+
 impl Player {
+    /// Nobody is left mute by a silence that is over: the game at times takes a silence's status away and leaves what it did (no word of a
+    /// spell or a scroll can be spoken, whoever asks is told of no status at all), through rests, journeys and lands; only a load
+    /// clears it. Once the fight is over the game is saved and that save loaded. (Tav, silenced in the Foundry, was mute for half an hour
+    /// after it with "Can't cast spells: Silenced" over the hotbar, and sound again after a load: 2026-12-17.)
+    pub(super) fn never_left_mute(&mut self, screen: &Screen) -> Result<Option<Step>, BridgeError> {
+        if self.reload || self.mute.cured.is_some_and(|t| t.elapsed() < MUTE_CURE.1) {
+            return Ok(None);
+        }
+        let fight = self.state.in_combat();
+        if let Some(saved) = self.mute.saved {
+            if fight || self.state.in_dialog() {
+                self.mute.saved = None;
+            } else if saved.elapsed() >= MUTE_CURE.0 {
+                log_info!(LOG, "the save is made: loading it, to be rid of a silence that outlasted its spell");
+                (self.mute, self.bad_saves, self.reload) = (Mute { cured: Some(Instant::now()), ..Mute::default() }, 0, true);
+                return Ok(Some(Step::Acted("a silence that outlasted its spell is cured".into())));
+            }
+            return Ok(None);
+        }
+        if self.mute.looked.is_none_or(|t| t.elapsed() >= MUTE_LOOK.0) {
+            self.mute.looked = Some(Instant::now());
+            let warned = warned(screen);
+            let mut silenced = false;
+            for member in if warned { crate::play::story::party(self)? } else { Vec::new() } {
+                silenced |= self.bridge.silenced(&member)?;
+            }
+            self.mute.seen(warned, silenced, fight, Instant::now());
+        }
+        if self.mute.sure && !fight && !self.state.in_dialog() && self.playing() {
+            let before = self.saved_at;
+            self.save()?;
+            // (No save is made in the middle of some things: asked for again at the next look.)
+            if self.saved_at != before {
+                log_warning!(LOG, "the hotbar says somebody is silenced, and nobody is: a silence outlasted its spell: saving the game, to load it again");
+                self.mute.saved = Some(Instant::now());
+            }
+        }
+        Ok(None)
+    }
+
     /// A save is to be loaded: the last quicksave by its key, any other by the pause menu's Load (the menus pick the save). Where the
     /// game bars that menu (the fight for the Guild, from its first turn to its last), the newest is loaded by its key and the older one
     /// from there; a game that hears no key is started again, and the older one loaded then.
@@ -222,6 +301,26 @@ impl Player {
         Ok(None)
     }
 
+    /// No quest is lost for good (the user's rule, 2026-12-17: "i want all quests to be completed and coded out, or else revert save"): one
+    /// that closes otherwise than it is to has the last save loaded, an older one each time it is lost again.
+    pub(super) fn never_lose_a_quest(&mut self) -> Result<Option<Step>, BridgeError> {
+        if self.reload || self.state.in_combat() {
+            return Ok(None);
+        }
+        let Some(lost) = journal::lost(self)? else { return Ok(None) };
+        // (The last save first; lost in it too, the one from before the step that closes it for good.)
+        if let Some((quick, number, _)) = lost.before.filter(|_| lost.times > 0) {
+            log_warning!(LOG, "the quest {} was lost: going back to before its chance was taken", lost.title);
+            self.load_numbered(quick, number);
+            return Ok(Some(Step::Acted("a quest's loss is taken back".into())));
+        }
+        let back = company::STEPS_BACK.get(usize::try_from(lost.times).unwrap_or(0)).or(company::STEPS_BACK.last()).copied().unwrap_or(0);
+        log_warning!(LOG, "the quest {} was lost: loading a save to have it back ({back} skipped)", lost.title);
+        self.bad_saves = back;
+        self.reload = true;
+        Ok(Some(Step::Acted("a quest's loss is taken back".into())))
+    }
+
     /// Loads the save that stands at `step` of [`company::STEPS_BACK`] to have `name` back.
     fn load_for(&mut self, name: &'static str, step: usize) -> Step {
         let back = company::STEPS_BACK.get(step).or(company::STEPS_BACK.last()).copied().unwrap_or(0);
@@ -236,6 +335,36 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_silence_that_outlasts_its_spell_is_told_from_one_that_holds() {
+        let start = Instant::now();
+        let at = |secs: u64| start + Duration::from_secs(secs);
+        let mut mute = Mute::default();
+        mute.seen(true, true, true, at(0));
+        mute.seen(true, true, true, at(20));
+        assert!(!mute.sure && mute.since.is_none(), "silenced indeed");
+        mute.seen(true, false, false, at(21));
+        mute.seen(false, false, false, at(23));
+        mute.seen(true, false, false, at(27));
+        assert!(!mute.sure, "the warning was on its way out");
+        mute.seen(true, false, true, at(28));
+        mute.seen(false, false, true, at(31));
+        assert!(mute.since.is_some(), "another's turn, another's hotbar");
+        mute.seen(true, false, true, at(33));
+        assert!(mute.sure);
+    }
+
+    #[test]
+    fn the_hotbar_tells_of_a_silence() {
+        let shown = |cause: &str| {
+            let block = serde_json::json!({"view": 1, "tree": {"id": 1, "type": "ls.UICanvas", "children": [{"id": 2, "type": "ItemsControl", "name": "CapabilitiesErrors",
+                "children": [{"id": 3, "type": "TextBlock", "text": "Can't cast spells"}, {"id": 4, "type": "TextBlock", "text": cause}]}]}});
+            Screen::new(vec![crate::base::lenient::model(&block)])
+        };
+        assert!(warned(&shown(": Silenced")));
+        assert!(!warned(&shown(": Raging")) && !warned(&Screen::default()));
+    }
 
     #[test]
     fn the_books_are_those_of_the_save_that_was_made_then() {

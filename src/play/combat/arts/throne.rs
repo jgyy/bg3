@@ -288,7 +288,7 @@ fn next(player: &mut Player, who: &str, t: &Turn, mine: usize, (here, wheel): (P
 /// Takes `who` on towards `to` (`what`), `far` metres by the map's way: the dash first, where `hurry` has it, then the turn's walk along that way, up and
 /// down its ladders. The step taken; None where the turn has no walk left.
 #[allow(clippy::too_many_arguments)]
-fn go(player: &mut Player, who: &str, t: &mut Turn, what: &str, to: Pos, far: f64, movement: f64, hurry: bool) -> Result<Option<Step>, BridgeError> {
+pub(super) fn go(player: &mut Player, who: &str, t: &mut Turn, what: &str, to: Pos, far: f64, movement: f64, hurry: bool) -> Result<Option<Step>, BridgeError> {
     if hurry && t.dashed && t.actions == 0 && movement < LEAST_WALK + 1.0 && far > WORTH_A_FLIGHT {
         if let Some(cost) = can_cast(player, who, t, SURGE, 0.0)? {
             log_info!(LOG, "{who} surges, for {what}");
@@ -432,7 +432,7 @@ fn quicken(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>,
 
 /// Plays `who`'s part in the Throne's rescue this turn. None where the rescue has nothing for it now (another level, its walk done): it fights from where
 /// it stands.
-pub(in crate::play::combat) fn rescue(player: &mut Player, who: &str, t: &mut Turn, movement: f64) -> Result<Option<Step>, BridgeError> {
+pub(super) fn rescue(player: &mut Player, who: &str, t: &mut Turn, movement: f64) -> Result<Option<Step>, BridgeError> {
     if player.state.level.as_deref() != Some(LEVEL) {
         return Ok(None);
     }

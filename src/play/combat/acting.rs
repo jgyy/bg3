@@ -286,7 +286,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     let afar = to_shoot_at(foes, objective);
     // (With only those to be spared left, no spell or shot may be aimed at anyone: every member walks up to strike.)
     let only_spared = !foes.is_empty() && afar.is_empty();
-    let stale = !foes.is_empty() && player.combat.stalemate(player.state.round);
+    let stale = !foes.is_empty() && (t.again || player.combat.stalemate(player.state.round));
     t.closing_in = only_spared || stale;
     // (The extra attack's second blow is a blow: nothing else is done with it.)
     let whole = t.blows == 0;
@@ -625,6 +625,59 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
                 }
                 return Ok(Some(Step::Acted(format!("struck at {}", enemy.name))));
             }
+        }
+    }
+    Ok(None)
+}
+
+/// Whether `who`, its action unspent and nothing found to do with it against `foes`, goes through its turn once more: what it took for out
+/// of reach looked at afresh, and whoever is hale making for the enemy however long the way, as in a fight that stands still. Said in the
+/// log when even that comes to nothing. (Of five hundred and sixty-eight turns sixty were passed so, the party standing about a chasm's
+/// edge or behind one another's backs, and not a word of why, 2026-12-17.)
+pub(super) fn once_more(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<bool, BridgeError> {
+    let Some(near) = foes.iter().filter(|f| !f.asleep).min_by(|a, b| a.distance.total_cmp(&b.distance)).filter(|_| t.actions > 0 && t.blows == 0) else { return Ok(false) };
+    let health = tactics::health(player, who)?;
+    if !t.again && health.is_none_or(|share| share >= HURT_CASTER) {
+        t.again = true;
+        t.no_leap = false;
+        t.out_of_reach.clear();
+        t.stepped.clear();
+        return Ok(true);
+    }
+    log_info!(
+        LOG,
+        "{who} finds nothing to do with its action: {} is {:.0} m off{}, {} enemies in all ({:.0}% of its hit points, {} walks made, {} orders refused)",
+        near.name,
+        near.distance,
+        if near.seen { "" } else { " and out of sight" },
+        foes.len(),
+        100.0 * health.unwrap_or(1.0),
+        t.walks,
+        t.refused
+    );
+    Ok(false)
+}
+
+/// Casts the next of the objective's wards on whoever it wants kept alive, in the fight itself (the talk that was
+/// to follow them never came: the fight began as the party walked in): each spell once on each, by whoever knows it
+/// and can pay for it, walking up where it is cast by touch. The spell and on whom, when one was cast.
+fn ward(player: &mut Player, who: &str, t: &mut Turn, objective: Option<&'static Objective>) -> Result<Option<(&'static str, &'static str)>, BridgeError> {
+    let Some(o) = objective else { return Ok(None) };
+    for &spell in o.wards {
+        for &kept in o.guard.iter().filter(|k| **k != story::HOST) {
+            if player.story.warded.contains(&(o.name, spell, kept)) || !player.bridge.has_spell(who, spell)? {
+                continue;
+            }
+            let cost = player.combat.costs.of(spell);
+            let turn_has = (!cost.action || t.actions > 0) && (!cost.bonus || t.bonus > 0) && !(t.silenced && cost.verbal);
+            let Some(paid) = budget::payable(player, who, spell, &cost, 0.0)?.filter(|_| turn_has) else { continue };
+            player.story.warded.push((o.name, spell, kept));
+            log_info!(LOG, "{who} casts {spell} on {kept}");
+            // (With the engine's own walk up: a ward is laid on by touch.)
+            t.walk_up = true;
+            cast(player, who, t, spell, &paid, kept)?;
+            t.walk_up = false;
+            return Ok(Some((spell, kept)));
         }
     }
     Ok(None)

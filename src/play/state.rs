@@ -18,6 +18,8 @@ static LOG: Logger = Logger::new("bg3bot.state");
 const CASTS_KEPT: usize = 8;
 /// The status of one who stands in a sphere of silence (the spell's: no word is spoken in it, and no spell with words cast).
 const SILENCED: &str = "SILENCED";
+/// The status of what stands in the middle of a sphere of silence, laid on it by whoever keeps the sphere in mind.
+const SILENCES_ABOUT: &str = "SILENCED_AURA";
 /// What the statuses that take a character out of a fight have in their names (it cannot act, or not as it would).
 const DISABLING: [&str; 12] = ["PARALY", "STUN", "HOLD_", "SLEEP", "HYPNO", "DOMINAT", "PETRIF", "BANISH", "INCAPACIT", "FRIGHTEN", "CONFUS", "COMMAND_"];
 
@@ -93,9 +95,11 @@ pub struct GameState {
     pub short_rests: i64,
     /// how many long rests finished
     pub long_rests: i64,
-    /// who stands in a sphere of silence, and the sphere it stands in (GUIDs: the one silenced, and what silences it,
-    /// which stands at the sphere's middle)
-    pub silences: BTreeMap<String, String>,
+    /// who stands in a sphere of silence: for each one (its GUID) the spheres it stands in, by the number the game gives each silencing
+    /// (two spheres may lie over one another: the end of the one is not the end of the other)
+    pub silences: BTreeMap<String, BTreeMap<i64, String>>,
+    /// the spheres of silence that stand, and who keeps each in mind (GUIDs)
+    pub spheres: BTreeMap<String, String>,
     /// who was taken out of the running fight by whom (GUIDs: the one paralysed, held, put to sleep ..., and the one
     /// who did it), each pair once
     pub disabled: Vec<(String, String)>,
@@ -136,6 +140,11 @@ impl GameState {
     /// How many blows out of a fight the party has taken of late (see [`Self::hurt`]).
     pub fn hurts(&self) -> usize {
         self.hurt.iter().filter(|(t, _)| t.elapsed() < HURT_KEPT).count()
+    }
+
+    /// When the last of them was struck.
+    pub fn last_hurt(&self) -> Option<std::time::Instant> {
+        self.hurt.iter().map(|(t, _)| *t).max()
     }
 
     /// What struck those blows, each once.
@@ -213,7 +222,10 @@ impl GameState {
                 // party's own out of it, turn after turn.)
                 let (whom, status, by) = (guid(e.s(0)), e.s(1), guid(e.s(2)));
                 if status == SILENCED && !by.starts_with("00000000") {
-                    self.silences.insert(whom.to_string(), by.to_string());
+                    self.silences.entry(whom.to_string()).or_default().insert(e.i(3), by.to_string());
+                }
+                if status == SILENCES_ABOUT {
+                    self.spheres.insert(whom.to_string(), by.to_string());
                 }
                 let pair = (whom.to_string(), by.to_string());
                 if !self.combats.is_empty() && whom != by && !by.starts_with("00000000") && DISABLING.iter().any(|d| status.contains(d)) && !self.disabled.contains(&pair) {
@@ -221,7 +233,20 @@ impl GameState {
                 }
             }
             "StatusRemoved" if e.s(1) == SILENCED => {
-                self.silences.remove(guid(e.s(0)));
+                let whom = guid(e.s(0));
+                if let Some(of) = self.silences.get_mut(whom) {
+                    of.remove(&e.i(3));
+                    if of.is_empty() {
+                        self.silences.remove(whom);
+                    }
+                }
+            }
+            // (The sphere gone silences nobody any more, whether the game tells of each one or not.)
+            "StatusRemoved" if e.s(1) == SILENCES_ABOUT => {
+                let sphere = guid(e.s(0));
+                self.spheres.remove(sphere);
+                self.silences.values_mut().for_each(|of| of.retain(|_, by| by != sphere));
+                self.silences.retain(|_, of| !of.is_empty());
             }
             "CombatRoundStarted" => self.round = e.i(1),
             "TurnStarted" => {
@@ -529,11 +554,29 @@ mod tests {
         let (gale, sphere) = ("S_Player_Gale_ad9af97d-75da-406a-ae13-7071c563f604", "5c2eac14-d66f-b9ee-5b65-0a85b2a5b8a2");
         let mut s = GameState::default();
         s.apply(&ev(1, "StatusApplied", &[json!(gale), json!("SILENCED"), json!(sphere), json!(58601)]));
-        assert_eq!(s.silences.get("ad9af97d-75da-406a-ae13-7071c563f604").map(String::as_str), Some(sphere));
+        assert_eq!(s.silences["ad9af97d-75da-406a-ae13-7071c563f604"][&58601], sphere);
         s.apply(&ev(2, "StatusRemoved", &[json!(gale), json!("BLESS"), json!("00000000-0000-0000-0000-000000000000"), json!(0)]));
         assert_eq!(s.silences.len(), 1, "another status gone is not the silence gone");
         s.apply(&ev(3, "StatusRemoved", &[json!(gale), json!("SILENCED"), json!("00000000-0000-0000-0000-000000000000"), json!(58601)]));
         assert!(s.silences.is_empty(), "out of the sphere");
+    }
+
+    #[test]
+    fn of_two_silences_over_one_another_the_end_of_one_leaves_the_other() {
+        let (gale, none) = ("ad9af97d-75da-406a-ae13-7071c563f604", "00000000-0000-0000-0000-000000000000");
+        let (one, other) = ("Helper_Spell_Silence_5c2eac14-d66f-b9ee-5b65-0a85b2a5b8a2", "Helper_Spell_Silence_9c2eac14-d66f-b9ee-5b65-0a85b2a5b8a3");
+        let (priest, officer) = ("S_LOW_BaneiteOfficer19_0b5a37de-60f3-403c-b5e8-b74afd50fa3d", "S_LOW_BaneiteOfficer08_015d02bd-0c8e-41c8-a6da-df92d71084d2");
+        let mut s = GameState::default();
+        for (n, sphere, by) in [(1, one, priest), (2, other, officer)] {
+            s.apply(&ev(n, "StatusApplied", &[json!(sphere), json!("SILENCED_AURA"), json!(by), json!(n)]));
+            s.apply(&ev(n, "StatusApplied", &[json!(gale), json!("SILENCED"), json!(sphere), json!(n)]));
+        }
+        assert_eq!(s.spheres[guid(one)], guid(priest), "who keeps it in mind");
+        s.apply(&ev(3, "StatusRemoved", &[json!(gale), json!("SILENCED"), json!(none), json!(1)]));
+        assert_eq!(s.silences[gale].values().collect::<Vec<_>>(), [guid(other)], "still in the other");
+        s.apply(&ev(4, "StatusRemoved", &[json!(other), json!("SILENCED_AURA"), json!(none), json!(2)]));
+        assert!(s.silences.is_empty(), "the sphere is gone, and the silence with it");
+        assert_eq!(s.spheres.len(), 1);
     }
 
     #[test]

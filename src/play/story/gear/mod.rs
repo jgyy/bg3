@@ -29,6 +29,7 @@
 
 mod chest;
 mod kinds;
+mod lay;
 pub(in crate::play) mod market;
 mod worth;
 
@@ -47,6 +48,7 @@ use crate::play::{Player, Step};
 pub(super) use chest::in_camp;
 use chest::{hoard, take_out};
 use kinds::{load, weapons, Armour, Weapon};
+pub(crate) use lay::{lay_out, Laid};
 use worth::Gift;
 
 /// The game's panel of the whole party's equipment and packs, and the key that opens and closes it.
@@ -120,6 +122,8 @@ pub struct Gear {
     pub check: bool,
     /// when gems were last set in an altar's sockets
     socketed: Option<Instant>,
+    /// what is being laid where the story wants it
+    laid: Option<lay::Laying>,
     /// when the gear was last checked
     checked: Option<Instant>,
     /// when what the host holds was last looked at

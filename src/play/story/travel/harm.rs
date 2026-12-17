@@ -55,6 +55,10 @@ pub(crate) struct Ground {
     stood: BTreeMap<String, Pos>,
     /// how often each was sent off such ground in a row, and when first
     sent: BTreeMap<String, (u32, Instant)>,
+    /// the single blow the ways were last kept off a spot for, by when it was struck
+    struck: Option<Instant>,
+    /// when the party was last sent out of a silence
+    hushed: Option<Instant>,
 }
 
 impl Ground {
@@ -86,11 +90,48 @@ impl Ground {
     }
 }
 
+/// How far the spirits about one of the party reach, in metres (the game's 3, and what their keeper walks between two looks).
+const SPIRITS: f64 = 4.5;
+/// What may lie under one, or hang about it, and hurts nobody.
+const HARMLESS: [&str; 6] = ["SurfaceNone", "SurfaceBlood", "SurfaceWater", "SurfaceMud", "SurfaceAsh", ""];
+
 /// Whether the game says each of `places` is dangerous ground for who is to stand there (burning, electrified, in a cloud that hurts).
-fn dangerous(player: &Player, places: &[(String, Pos)]) -> Result<Vec<bool>, BridgeError> {
+/// (It says so too of the ground about a cleric with spirit guardians, for her own friends, whom they do no harm: after every fight the
+/// party stepped away from its own spell, to and fro, and kept its ways off it, until it ran out, 2026-12-17. There it is asked what
+/// lies on the ground.)
+fn dangerous(player: &mut Player, places: &[(String, Pos)]) -> Result<Vec<bool>, BridgeError> {
     let asks: Vec<Value> = places.iter().map(|(who, at)| json!({ "query": "IsInDangerousSurfaceFor", "args": [at[0], at[1], at[2], who, TREAD, 0, null] })).collect();
     let answers = player.bridge.batch(&asks)?;
-    Ok((0..places.len()).map(|k| answers.get(k).and_then(|a| a.pointer("/args/6")).and_then(Value::as_i64) == Some(1)).collect())
+    let mut hurts: Vec<bool> = (0..places.len()).map(|k| answers.get(k).and_then(|a| a.pointer("/args/6")).and_then(Value::as_i64) == Some(1)).collect();
+    if !hurts.contains(&true) {
+        return Ok(hurts);
+    }
+    let mut spirits = Vec::new();
+    for who in crate::play::story::party(player)? {
+        if crate::play::combat::tactics::guarded(player, &who)? {
+            spirits.extend(player.bridge.position(&who)?);
+        }
+    }
+    for (k, (who, at)) in places.iter().enumerate() {
+        if hurts[k] && among(&spirits, *at) {
+            // (Only what lies under one who stands there can be asked: a spot ahead is looked at again on coming to it.)
+            let there = player.bridge.position(who)?.is_some_and(|stands| flat_distance(stands, *at) < TREAD);
+            hurts[k] = there && harmful_under(player, who)?;
+        }
+    }
+    Ok(hurts)
+}
+
+/// Whether `at` lies among the spirits about one of `keepers`.
+fn among(keepers: &[Pos], at: Pos) -> bool {
+    keepers.iter().any(|keeper| super::distance3(*keeper, at) <= SPIRITS)
+}
+
+/// Whether something that may hurt lies on the ground under `who`, or hangs about them.
+fn harmful_under(player: &Player, who: &str) -> Result<bool, BridgeError> {
+    let asks = ["GetSurfaceGroundAt", "GetSurfaceCloudAt"].map(|query| json!({ "query": query, "args": [who, null] }));
+    let answers = player.bridge.batch(&asks)?;
+    Ok(answers.iter().any(|a| a.pointer("/args/1").and_then(Value::as_str).is_some_and(|lies| !HARMLESS.contains(&lies))))
 }
 
 /// Keeps the way off ground that hurts, and sends whoever stands in it off: the step, when it is the host that is sent.
@@ -156,6 +197,56 @@ fn off_it(player: &mut Player, who: &str, at: Pos) -> Result<Option<Pos>, Bridge
     let hurts = dangerous(player, &places)?;
     Ok(spots.into_iter().zip(hurts).find(|(_, hurts)| !hurts).map(|(to, _)| to))
 }
+
+/// How far a sphere of silence reaches from its middle, in metres (the game's `SILENCED_AURA`), and how far beyond its
+/// edge one who leaves it walks.
+const SILENCE: (f64, f64) = (6.0, 0.5);
+/// How far off ground out of a silence is looked for, in metres, and how long one sent there is left to walk.
+const OUT_OF_IT: (f64, Duration) = (16.0, Duration::from_secs(3));
+
+/// Where the spheres of silence stand: what the game told of, whoever keeps them in mind.
+pub(crate) fn spheres(player: &Player) -> Result<Vec<Pos>, BridgeError> {
+    let silencing = player.state.silences.values().flat_map(|of| of.values());
+    let known: std::collections::BTreeSet<&String> = player.state.spheres.keys().chain(silencing).collect();
+    let mut out = Vec::new();
+    for sphere in known {
+        out.extend(player.bridge.position(sphere)?);
+    }
+    Ok(out)
+}
+
+/// Whether words are heard at `at`: it lies in none of the `spheres`, nor just within the edge of one.
+pub(crate) fn heard(spheres: &[Pos], at: Pos) -> bool {
+    spheres.iter().all(|s| super::distance3(*s, at) > SILENCE.0 + SILENCE.1)
+}
+
+/// Walks whoever of the party stands in a sphere of silence once the fight is over out of it, by the shortest way: the silenced cast no
+/// spell with words, read no scroll and talk to nobody (the game's `SILENCED` blocks the dialogs too). The step, when it is the host.
+fn unhush(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    if player.state.silences.is_empty() || player.story.ground.hushed.is_some_and(|t| t.elapsed() < OUT_OF_IT.1.div_f64(player.speed.max(1.0))) {
+        return Ok(None);
+    }
+    player.story.ground.hushed = Some(Instant::now());
+    let spheres = spheres(player)?;
+    let mut step = None;
+    for who in crate::play::party::party(player)? {
+        let Some(from) = player.bridge.position(&who)?.filter(|from| !heard(&spheres, *from)) else { continue };
+        if !player.bridge.silenced(&who)? {
+            continue;
+        }
+        let out: Vec<Pos> = crate::play::story::chart::footholds(player, from, OUT_OF_IT.0).into_iter().filter(|p| heard(&spheres, *p)).collect();
+        let ways = crate::play::story::chart::walks_to(player, &who, from, &out)?.unwrap_or_default();
+        let nearest = out.iter().zip(&ways).filter_map(|(p, way)| way.map(|way| (way, *p))).min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((way, to)) = nearest else { continue };
+        let Some(to) = crate::play::story::chart::approach(player, &who, to, way + 1.0)? else { continue };
+        log_info!(LOG, "{who} is silenced out of a fight: {way:.0} m out of the silence, to [{:.0}, {:.0}, {:.0}]", to[0], to[1], to[2]);
+        if super::walk_to(player, &who, to, "bg3bot_off")? && who == host {
+            step = Some(Step::Acted("walking out of a silence".into()));
+        }
+    }
+    Ok(step)
+}
+
 /// What the journey away is made for.
 const AWAY: &str = "away from harm";
 /// How far back along its way the party walks out of a place that harms it, at the least, in metres.
@@ -171,6 +262,9 @@ pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str)
     }
     if player.state.in_combat() || player.state.in_dialog() {
         return Ok(None);
+    }
+    if let Some(step) = unhush(player, host)? {
+        return Ok(Some(step));
     }
     // (The traps are known before they are walked into, on every walk, not only where the party stops to loot.)
     traps::look(player)?;
@@ -195,7 +289,8 @@ pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str)
     let by = player.state.hurt_by();
     let mut spent = !by.is_empty();
     for what in &by {
-        spent &= player.bridge.is("IsDestroyed", what)?;
+        // (Nor does one who died in striking: a Steel Watcher that blew itself up.)
+        spent &= player.bridge.is("IsDestroyed", what)? || player.bridge.is("IsDead", what)?;
     }
     if spent {
         log_info!(LOG, "the party was struck out of a fight about [{:.0}, {:.0}, {:.0}] by what is no more ({}): on with it", at[0], at[1], at[2], by.into_iter().collect::<Vec<_>>().join(", "));
@@ -203,7 +298,12 @@ pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str)
         return Ok(None);
     }
     if player.state.hurts() < HITS {
-        // (Struck once: the ways keep off the spot, and the party goes on by another.)
+        // (Struck once: the ways keep off the spot, and the party goes on by another. That one spot: the blow remembered for a while, each
+        // look at it put a ring about wherever the host had walked to by then, and the party fenced itself in with them, 2026-12-17.)
+        if player.story.ground.struck == player.state.last_hurt() {
+            return Ok(None);
+        }
+        player.story.ground.struck = player.state.last_hurt();
         let disc = (-STRUCK_BERTH..=STRUCK_BERTH).flat_map(|east| (-STRUCK_BERTH..=STRUCK_BERTH).map(move |north| (east, north))).filter(|(e, n)| e * e + n * n <= STRUCK_BERTH * STRUCK_BERTH);
         let mut news = false;
         for (east, north) in disc {
@@ -249,6 +349,23 @@ mod tests {
         assert!(!ground.keep_off([1.2, 0.0, 1.0], Duration::from_secs(5)), "the same spot");
         assert!(ground.keep_off([1.0, 4.0, 1.0], Duration::ZERO), "a floor above it");
         assert_eq!(ground.spots().collect::<Vec<_>>(), [([1.0, 0.0, 1.0], HOT)], "the other is over");
+    }
+
+    #[test]
+    fn the_party_s_own_spirits_are_no_ground_that_hurts() {
+        let cleric = [[0.0, 10.0, 0.0]];
+        assert!(among(&cleric, [3.0, 10.0, 0.0]) && among(&cleric, [0.0, 10.0, 4.4]), "their reach, and a step of hers");
+        assert!(!among(&cleric, [5.0, 10.0, 0.0]) && !among(&cleric, [0.0, 4.0, 0.0]), "out of it, and a floor below");
+        assert!(!among(&[], [0.0; 3]));
+    }
+
+    #[test]
+    fn words_are_heard_outside_every_sphere() {
+        let spheres = [[0.0, 0.0, 0.0], [8.0, 0.0, 0.0]];
+        assert!(!heard(&spheres, [5.9, 0.0, 0.0]), "in both");
+        assert!(!heard(&spheres, [-6.2, 0.0, 0.0]), "on the edge of one");
+        assert!(!heard(&spheres, [14.0, 0.0, 0.0]), "out of the one, in the other");
+        assert!(heard(&spheres, [-6.6, 0.0, 0.0]) && heard(&spheres, [0.0, 7.0, 0.0]) && heard(&[], [0.0; 3]));
     }
 
     #[test]

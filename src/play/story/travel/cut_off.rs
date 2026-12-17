@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use crate::bridge::osi::{flat_distance, same};
 use crate::bridge::BridgeError;
 use crate::log_info;
+use crate::play::story::walkthrough::Objective;
 use crate::play::{story, Player, Step};
 
 /// How many hops in a row with no way on, far short of the target, make it cut off from here.
@@ -18,13 +19,12 @@ const FORGET_EVERY: Duration = Duration::from_secs(30);
 
 /// Forgets the ways tried when `name`'s walk is cut off and no waypoint leads on (ledges that did not take the walker, spots
 /// kept clear of, may be all that shuts it in); whether they were forgotten now.
-pub fn forget_when_cut_off(player: &mut Player, name: &str) -> bool {
+fn forget_when_cut_off(player: &mut Player, name: &str) -> bool {
     if !stranded(player, name) || player.travel.forgot.is_some_and(|t| t.elapsed() < FORGET_EVERY) {
         return false;
     }
     player.travel.forget_ways();
     player.travel.forgot = Some(Instant::now());
-    player.travel.forgot_for = name.to_string();
     // (How long the host has been held about one spot: the same series of forgetting while it moves no farther.)
     let here = player.story.host().and_then(|host| player.bridge.position(host).ok().flatten());
     player.travel.forgets = match (player.travel.forgets, here) {
@@ -40,8 +40,25 @@ const TRAPPED_AFTER: u32 = 4;
 const HELD: f64 = 25.0;
 
 /// Whether the host is trapped: the ways tried forgotten over and over, and it still stands about one spot.
-pub fn trapped(player: &Player) -> bool {
+fn trapped(player: &Player) -> bool {
     player.travel.forgets.0 >= TRAPPED_AFTER
+}
+
+/// Where the walk for `o` is cut off and no waypoint leads on, has the ways tried forgotten and the ground looked at afresh, not stood by
+/// for minutes first; the step, where that has come to nothing over and over: an older save is taken up. (An objective that is not to
+/// be left by the map had none of this: the party stood for four minutes in the Foundry's control centre, 2026-12-17.)
+pub fn look_afresh(player: &mut Player, o: &Objective) -> Option<Step> {
+    if o.level == story::interlude::INTERLUDE || !forget_when_cut_off(player, o.name) {
+        return None;
+    }
+    log_info!(super::LOG, "{}: no way on from here, and no waypoint to go by: the ways tried are forgotten", o.name);
+    player.travel.chart.let_all_go();
+    // (A side matter no way leads to is left, and is no trap.)
+    if o.optional || !trapped(player) {
+        return None;
+    }
+    reset_trapped(player);
+    Some(player.take_back_a_trap(o.name))
 }
 
 /// Whether the walk for `name` is cut off from where the walker stands: hop after hop found no way on, the map's way
@@ -51,14 +68,15 @@ pub fn stranded(player: &Player, name: &str) -> bool {
 }
 
 /// Whether the walk for `name` is cut off still after the ways tried were forgotten and the ground looked at afresh:
-/// no more standing about makes a way of it.
+/// no more standing about makes a way of it. (Looked at afresh for another objective a moment ago, it needs no second look: five side
+/// matters no way led to had the party stand fifteen seconds for each, 2026-12-17.)
 pub fn still_cut_off(player: &Player, name: &str) -> bool {
-    stranded(player, name) && player.travel.forgot_for == name && player.travel.forgot.is_some_and(|t| t.elapsed() < FORGET_EVERY)
+    stranded(player, name) && player.travel.forgot.is_some_and(|t| t.elapsed() < FORGET_EVERY)
 }
 
 /// Starts the count of the ways forgotten over again (a save was loaded to get out of the trap: what comes of that is counted
 /// afresh).
-pub fn reset_trapped(player: &mut Player) {
+fn reset_trapped(player: &mut Player) {
     player.travel.forgets = (0, None);
 }
 

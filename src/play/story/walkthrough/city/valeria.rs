@@ -1,5 +1,6 @@
 //! Valeria, the hollyphant of the Fist, hung up in the Murder Tribunal (Act3b_LOW_MurderTribunal.txt): freed, she comes to the last battle.
 
+use super::super::act3::SAREVOK_DEAD;
 use super::super::{plain, Done, Goal, Objective};
 
 /// Valeria, the hollyphant of the Fist, hung up in the Murder Tribunal.
@@ -20,6 +21,7 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     },
     Objective {
         optional: true,
+        needs: Some(&Done::Flag(VALERIA_FREE)),
         prefer: &["best you get out of here", "if i know bhaal, this isn't over", "ritual was just the beginning", "it's about to get worse"],
         avoid: &["i didn't do it for you", "how did you end up here"],
         ..plain("send Valeria on her way", "CTY_Main_A", Goal::Talk(VALERIA), Done::Either(&Done::Flag(VALERIA_ALLY), &Done::Dead(VALERIA)))
