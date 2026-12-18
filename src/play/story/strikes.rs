@@ -127,18 +127,28 @@ pub(super) fn breach(player: &mut Player, o: &Objective, obj: &str, least: f64) 
             return Ok(Step::Acted(format!("{}: cast {order}", o.name)));
         }
     }
-    if known {
-        // (The slots that break through are spent: a night's rest brings them back, and the rubble is no better for it.)
-        if player.story.upkeep.rest_for(o.name) {
-            log_info!(LOG, "{}: no slot left that breaks through {obj}: a long rest, then on with it", o.name);
+    let blows = if player.story.uses.0 == o.name { player.story.uses.1 } else { 0 };
+    // (A door whose threshold the weapons in hand reach is struck with them where the slots are spent: a night is no way at the burning inn, whose
+    // counsellor it burns, and the party waited for it ninety seconds and more, 2026-12-18. bg3.wiki: the door is to be broken down, or picked.)
+    let weapons = least <= BLOW && blows < BLOWS;
+    if known && !weapons {
+        // (The slots that break through are spent: a night's rest brings them back, and the rubble is no better for it. Said once; with no night
+        // to be had the objective is given up, not waited on for ever.)
+        let first = !player.story.upkeep.resting_called(o.name);
+        if !player.story.holding_inn.0 && player.story.upkeep.rest_for(o.name) {
+            if first {
+                log_info!(LOG, "{}: no slot left that breaks through {obj}: a long rest, then on with it", o.name);
+            }
+            return Ok(Step::Waited(format!("{}: no slot left for it", o.name)));
         }
-        return Ok(Step::Waited(format!("{}: no slot left for it", o.name)));
+        log_info!(LOG, "{}: no slot left that breaks through {obj}, and no night is to be had: given up", o.name);
+        player.story.give_up(o.name);
+        return Ok(Step::Acted(format!("gave up on {}", o.name)));
     }
     // (What a blow of ten harms falls to a sword: the chain Valeria hangs by has ten points of life in all. Each of the party in turn, the
     // game choosing the weapon in hand.)
-    let blows = if player.story.uses.0 == o.name { player.story.uses.1 } else { 0 };
     let members = party(player)?;
-    if least <= BLOW && blows < BLOWS && !members.is_empty() {
+    if weapons && !members.is_empty() {
         let member = &members[usize::try_from(blows).unwrap_or(0) % members.len()];
         log_info!(LOG, "{}: {member} strikes at {obj} (a blow under {least:.0} does nothing to it; blow {})", o.name, blows + 1);
         player.bridge.attack(member, obj)?;
@@ -336,10 +346,18 @@ pub(super) fn cast_on(player: &mut Player, o: &Objective, spell: &str, obj: &str
         return Ok(Step::Acted(format!("{}: cast {order}", o.name)));
     }
     if known {
-        if player.story.upkeep.rest_for(o.name) {
-            log_info!(LOG, "{}: nobody by {obj} has a slot left for {spell}: a long rest, then on with it", o.name);
+        // (Said once, not at every step: the line came twice a second, and the objective waited for a night that was never to be had, the
+        // rests it may call for being spent or the inn's hold forbidding one.)
+        let first = !player.story.upkeep.resting_called(o.name);
+        if !player.story.holding_inn.0 && player.story.upkeep.rest_for(o.name) {
+            if first {
+                log_info!(LOG, "{}: nobody by {obj} has a slot left for {spell}: a long rest, then on with it", o.name);
+            }
+            return Ok(Step::Waited(format!("{}: no slot left for {spell}", o.name)));
         }
-        return Ok(Step::Waited(format!("{}: no slot left for {spell}", o.name)));
+        log_info!(LOG, "{}: nobody by {obj} has a slot left for {spell}, and no night is to be had: given up", o.name);
+        player.story.give_up(o.name);
+        return Ok(Step::Acted(format!("gave up on {}", o.name)));
     }
     log_info!(LOG, "{}: nobody of the party by {obj} knows {spell}: given up", o.name);
     player.story.give_up(o.name);

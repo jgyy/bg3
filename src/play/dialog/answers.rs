@@ -187,7 +187,7 @@ pub(super) const CAMP_INVITES: &[&str] = &[
 /// Scenes with a way of their own to win or avoid a fight, by a part of the dialog's name: what to say, and what
 /// never to say. (The gnoll flind turned on its own pack; the ogres cowed by the Absolute's brand; the githyanki
 /// patrol played along with; the lich queen knelt to; no companion given to the fish god.)
-pub(super) const SCENES: [(&str, &[&str], &[&str]); 20] = [
+pub(super) const SCENES: [(&str, &[&str], &[&str]); 23] = [
     // Wyll as the hero (bg3.wiki, Wyll; the dialogs' own lines, 2026-12-17). Karlach met as the devil he was sent for
     // (`PLA_WyllConfrontation_OM_Wyll_AOM_OOM`): heard out, believed, and asked along in the same talk; never fought, and never left
     // to go alone (she runs off to the false paladins at the first night and is lost for good).
@@ -222,11 +222,29 @@ pub(super) const SCENES: [(&str, &[&str], &[&str]); 20] = [
     ("PLA_ConflictedFlind", &["feast on the other gnolls", "devour the other gnolls", "counter her rage"], &[]),
     // (Told to stay back from the patrol of her people, the githyanki companion leaves the party there and then, and a save was loaded
     // to have her back, 2026-12-18.)
-    ("GithChokepoint", &["play along", "let's go"], &["the truth", "stay back"]),
+    // (Without her, the captain's talk is passed by words alone, each step of it from the game's own dialog: a Persuasion of 15, the weapon he
+    // asks after answered, "steel your mind" against his Detect Thoughts (a Warlock's Wisdom of 5), then the offer of help for his life.
+    // "Do nothing" there let him find the tadpole and have the party killed: the patrol wiped the party at the bridge, a captain at death's
+    // door, 2026-12-18. Never: silence, the artefact held out, the claim to be somebody, a blow.)
+    (
+        "GithChokepoint",
+        &["play along", "let's go", "i don't know you", "i'll help if i can", "steel your mind", "if you let me live", "living informant", "why are you hesitating"],
+        &["the truth", "stay back", "do nothing", "say nothing", "produce the artefact", "important person", "hold his stare", "attack"],
+    ),
     ("FOR_SchoolOgres", &["brand", "chosen disciples", "roar"], &[]),
     // (Her audience alone: the githyanki companion's own night with Vlaakith is named for her too, and kneeling there
     // loses her at the story's end.)
     ("CRE_ChainOfCommand_Vlaakith", &["kneel"], &["shadowheart", "do it yourself", "[detect thoughts]"]),
+    // (The myconids' sentinel: a lost Persuasion or Intimidation roll turns the whole colony hostile for good. Glut, the brooding sovereign,
+    // after the duergar's fall: every answer but "Spaw's time is done" turns him on the party, and he is one of the company's allies. The lone
+    // duergar: every kind word leads into the hunt for Thulla's boots.)
+    (
+        "UND_MyconidCircle_CheckpointGuard",
+        &["tell the truth of the parasite", "i sense your fear"],
+        &["traveller seeking adventure", "purpose is private", "roar", "kneel", "conjure tranquil", "counter with your own memory", "need your permission", "kill you"],
+    ),
+    ("UND_MyconidCircle_BroodingSovereign", &[], &["no part of this", "give it to you", "spaw's time is done", "worth my while", "turn on spaw", "betray spaw", "invite glut"]),
+    ("UND_LoneDuergar", &[], &["i'll help you", "maybe i could help", "see what can be done", "don't work for free", "show some respect", "absolute", "infiltrator"]),
     ("KuoToaGod", &[], &["sacrifice"]),
     // (The hatchery's last egg, whatever is pursued.)
     ("CRE_Hatchery_Egg", &["pick it up"], &["crush", "touch the egg", "leave the egg", "kick"]),
@@ -401,6 +419,11 @@ pub const STAYS: &[&str] = &[
     "i am.",
 ];
 
+/// Answers on the `NEVER` list that an objective may still wish for, picked only where its `prefer` names one verbatim: Omeluum's draught
+/// against the tadpole (dialog `UND_MyconidCircle_SocietyOfBrilliance_MindFlayer`, "Drink the potion."), which shares its words with the
+/// goblin priestess's sleeping draught that `NEVER` refuses.
+pub(super) const DESPITE_NEVER: &[&str] = &["drink the potion"];
+
 /// Which answer to pick (an index into `offered`), given the walkthrough's wishes (texts to prefer, texts to avoid).
 pub fn choose(offered: &[Answer], prefer: &[&str], avoid: &[&str]) -> Option<usize> {
     if offered.is_empty() {
@@ -412,7 +435,7 @@ pub fn choose(offered: &[Answer], prefer: &[&str], avoid: &[&str]) -> Option<usi
     for p in prefer {
         let p = p.to_lowercase();
         // (A parting answer is picked only where an objective asks for it: a companion who cannot cross a gap goes on alone.)
-        let parting = PARTING.contains(&p.as_str()) || STAYS.contains(&p.as_str());
+        let parting = PARTING.contains(&p.as_str()) || STAYS.contains(&p.as_str()) || DESPITE_NEVER.contains(&p.as_str());
         if let Some(i) = lower.iter().position(|t| t.contains(&p) && (parting || !never(t))) {
             return Some(i);
         }
@@ -459,6 +482,13 @@ mod tests {
     /// Answers with these texts.
     fn offered(texts: &[&str]) -> Vec<Answer> {
         texts.iter().enumerate().map(|(i, t)| Answer { id: i as i64, text: t.to_string() }).collect()
+    }
+
+    #[test]
+    fn omeluums_draught_is_drunk_only_where_an_objective_wishes_for_it() {
+        let asked = offered(&["1. Drink the potion.", "2. Never mind."]);
+        assert_eq!(choose(&asked, &["drink the potion"], &[]), Some(0));
+        assert_ne!(choose(&asked, &[], &[]), Some(0));
     }
 
     #[test]
@@ -704,5 +734,31 @@ mod tests {
         assert_eq!(choose(&ptaris, &[], &[]), Some(3));
         let plain = offered(&["1. Who are you?", "2. [BARBARIAN] [INTIMIDATION] Roar."]);
         assert_eq!(choose(&plain, &[], &[]), Some(0), "no check is sought where none is needed");
+    }
+
+    #[test]
+    fn the_patrols_captain_is_passed_by_words_and_his_detect_thoughts_resisted() {
+        let (_, prefer, avoid) = SCENES.iter().find(|(name, ..)| *name == "GithChokepoint").copied().expect("the patrol's scene is listed");
+        // (The menus of 2026-12-18's log, which the bot answered with "Do nothing" at the third and was wiped for.)
+        let menus: [(&[&str], &str); 3] = [
+            (
+                &[
+                    "1. [SLEIGHT OF HAND] Silently hold his stare and discreetly prepare to attack.",
+                    "2. [INSIGHT] You would've done so already if you didn't want something from me first.",
+                    "4. [PERSUASION] I don't know you. I pose no threat.",
+                ],
+                "I don't know you",
+            ),
+            (
+                &["1. I'll help if I can.", "2. You'll need to start from the beginning - what is this weapon you're after?", "3. Produce the artefact. Ask if this is what he seeks."],
+                "I'll help if I can",
+            ),
+            (&["1. Do nothing.", "2. [WARLOCK] [WISDOM] He is casting Detect Thoughts - steel your mind to resist it.", "3. Attack."], "steel your mind"),
+        ];
+        for (texts, wanted) in menus {
+            let list = offered(texts);
+            let at = choose(&list, prefer, avoid).expect("an answer");
+            assert!(list[at].text.contains(wanted), "{} chosen of {texts:?}", list[at].text);
+        }
     }
 }

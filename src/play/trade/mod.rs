@@ -108,6 +108,8 @@ const OFFER_LAG: Duration = Duration::from_millis(200);
 const COMES_WITHIN: Duration = Duration::from_millis(1500);
 /// How long after a trade is asked for what the story stocks the trader with is in its pack.
 const STOCKED_WITHIN: Duration = Duration::from_millis(900);
+/// How long a trade's window is given to lay out the party's packs before it is taken for one opened against nobody.
+const PANELS_WITHIN: Duration = Duration::from_secs(4);
 /// The most things offered in one sale.
 const MOST_SALE: usize = 48;
 /// What a trade is for.
@@ -362,7 +364,7 @@ fn sells(player: &mut Player, host: &str, trader: &str) -> Result<bool, BridgeEr
     }
     let int = |name: &str| -> Result<Option<i64>, BridgeError> { Ok(player.bridge.query(name, &[json!(trader), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64))) };
     let foe = player.bridge.query("IsEnemy", &[json!(host), json!(trader), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1);
-    let yes = !foe && int("IsDead")? != Some(1) && int("CanTrade")? == Some(1) && choose_for(want, &wares(player, trader)?.1, &player.trade.held).is_some();
+    let yes = !foe && int("IsDead")? != Some(1) && int("CanTrade")? == Some(1) && player.bridge.on_stage(trader)? && choose_for(want, &wares(player, trader)?.1, &player.trade.held).is_some();
     verdicts_mut(&mut player.trade, want).insert(trader.to_string(), (Instant::now(), yes));
     log_info!(LOG, "{trader} asked of its wares: it {} {}", if yes { "sells" } else { "does not sell" }, want.name());
     Ok(yes)
@@ -403,11 +405,13 @@ fn found(player: &mut Player, host: &str, level: &str) -> Result<Vec<(String, Po
         asks.push(json!({ "query": "IsDead", "args": [c, null] }));
         asks.push(json!({ "query": "IsEnemy", "args": [host, c, null] }));
         asks.push(json!({ "query": "IsTagged", "args": [c, MERCHANT, null] }));
+        asks.push(json!({ "query": "IsOnStage", "args": [c, null] }));
     }
     let answers = player.bridge.batch(&asks)?;
-    let int = |i: usize, k: usize, at: &str| answers.get(4 * i + k).and_then(|a| a.pointer(at)).and_then(Value::as_i64);
+    let int = |i: usize, k: usize, at: &str| answers.get(5 * i + k).and_then(|a| a.pointer(at)).and_then(Value::as_i64);
     let merchant = |i: usize, c: &str| int(i, 3, "/args/2") == Some(1) || shops::known(c) || TRADERS.iter().any(|t| t.1 == c);
-    let open = |i: usize| int(i, 0, "/args/1") == Some(1) && int(i, 1, "/args/1") != Some(1) && int(i, 2, "/args/2") != Some(1);
+    // (One off stage is gone from the world: a window asked of it opens against nobody.)
+    let open = |i: usize| int(i, 0, "/args/1") == Some(1) && int(i, 1, "/args/1") != Some(1) && int(i, 2, "/args/2") != Some(1) && int(i, 4, "/args/1") == Some(1);
     let trading: Vec<&String> = around.iter().enumerate().filter(|&(i, c)| open(i) && merchant(i, c)).map(|(_, c)| c).collect();
     let at = player.bridge.positions(&trading.iter().map(|c| c.as_str()).collect::<Vec<_>>())?;
     out.extend(trading.into_iter().zip(at).filter_map(|(c, at)| at.map(|at| (c.clone(), at))));
@@ -551,6 +555,12 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
         return Ok(None);
     }
     if d <= REACH {
+        // (Whoever the plan was made for, one that has left the world since is not asked: the window it opens has nobody in it, and closing
+        // it takes the game down.)
+        if !player.bridge.on_stage(&trader)? {
+            leave(player, &format!("{trader} is off stage: it has left the world"));
+            return Ok(None);
+        }
         log_info!(LOG, "asking {trader} to trade ({d:.1} m off)");
         // (As the game's own button for it does: the story fills a merchant's shelves, once between two nights, when a trade is asked for
         // so, and opens the window then. Opened past it, with `ActivateTrade`, every shop the party ever went to stood all but empty:
@@ -648,6 +658,13 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         Stage::Idle | Stage::Going(_) => Ok(None),
         // (The shelves filled a moment ago are to be there to see.)
         Stage::Opening(since) if since.elapsed() < STOCKED_WITHIN => Ok(Some(Step::Waited("the wares are laid out".into()))),
+        // (A window against nobody builds no pack of the party's, ever: the trader is left alone for a while, not asked again and again.)
+        Stage::Opening(since) if window.named("PlayerBarterInventory").is_none() => {
+            if since.elapsed() > PANELS_WITHIN {
+                leave(player, "its window opened against nobody");
+            }
+            Ok(Some(Step::Waited("the trade's packs are laid out".into())))
+        }
         Stage::Opening(_) => {
             player.bridge.forget_packs();
             player.trade.offer = sale::Offer::default();
@@ -755,7 +772,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             // (A stack goes into the offer whole where the game does not ask how many: the price is the whole stack's then.)
             let stack = if player.trade.want == Want::Supplies { 1 } else { player.trade.stack.max(1) };
             // (What a round of the shops buys keeps back what the round says: nothing, behind what is wanted most.)
-            let keep = tour::keeps(player).unwrap_or(kit::KEPT_BACK);
+            let keep = tour::keeps(player).unwrap_or_else(|| kit::reserve(player.bridge.level(&host).ok().flatten().unwrap_or(1)));
             let right = |asked: i64| fair(asked, worth, stack) && (!matches!(player.trade.want, Want::Kit | Want::Gear) || kit::affordable(asked, purse, keep));
             match window.named("PlayerBarterOffer").and_then(price) {
                 Some(asked) if right(asked) && asked <= purse && click(player, button("BarterBtn"))? => {

@@ -341,6 +341,10 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 if let Some(step) = super::chart::unlock_to_use(player, who, item, o.name)? {
                     return Ok(step);
                 }
+                // (A place left by a door is left with the party beside the host: the camp's, taken alone, was a fight of one against all.)
+                if o.passage && !player.travel.solo && o.unseen.is_empty() && o.in_combat.is_none() && !super::chart::passages::gathered(player, who, item)? {
+                    return Ok(Step::Waited(format!("{}: waiting for the others beside it", o.name)));
+                }
                 // (What was used a moment ago is given time to answer: a button pressed again each second slid a
                 // wall open and shut and open.)
                 let answers = if o.name.contains("wall") { WALL_ANSWERS } else { USE_ANSWERS };
@@ -724,7 +728,10 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 (Some(a), Some(b)) => flat_distance(a, b) < 2.0 && (a[1] - b[1]).abs() < 2.0,
                 _ => false,
             };
-            let struck = obj.contains("Door") || obj.contains("_Obstruction_") || obj.contains("_CaveIn_");
+            // (One to be knocked out is walked up to and struck by hand, never shot at: cantrips kill. The host stood ten metres off the drow for
+            // minutes, "attacking" her, and the party cast spell after spell at her, 2026-12-18.)
+            let spare = o.knock_out.iter().any(|k| crate::bridge::osi::same(k, obj));
+            let struck = spare || obj.contains("Door") || obj.contains("_Obstruction_") || obj.contains("_CaveIn_");
             // (A blow under way is let land: a walk ordered meanwhile calls it off.)
             if player.story.shot.blow.is_some_and(|t| t.elapsed() < BLOW_EVERY.div_f64(player.speed.max(1.0))) {
                 return Ok(Step::Waited(format!("{}: a blow is on its way", o.name)));

@@ -318,8 +318,14 @@ pub(crate) fn order(player: &mut Player, who: &str, name: &str) -> Result<Option
         player.story.explore.visits.going = Some((area.clone(), spot, f64::MAX, Instant::now()));
         return Ok(Some(Step::Acted(format!("{name}: on into {area}"))));
     }
-    // No walk from here: by the map to the waypoint nearest one of them, once in a while for each.
-    if let Some(step) = by_the_map(player, who, name, &wanted, &spots, None)? {
+    // No walk from here: by the map to the waypoint nearest one of them, once in a while for each. (A cave's ground lies elsewhere on the map
+    // than its mouth, which no waypoint is near: the Owlbear Nest, its mouth east of the Blighted Village, was no way into for hours. The waypoint
+    // nearest the door that leads into it counts, too: bg3.wiki gives the mouth at X: 86 Y: 448.)
+    let mut mouths = spots.clone();
+    for (i, area) in wanted.iter().enumerate() {
+        mouths.extend(chart::doors_into(player, &|at| area.holds(at))?.into_iter().filter(|(_, state)| PASSED.contains(state)).map(|(door, _)| (i, door.low)));
+    }
+    if let Some(step) = by_the_map(player, who, name, &wanted, &mouths, None)? {
         return Ok(Some(step));
     }
     // (From a ledge nothing leads off, no way leads anywhere: off it first. A jump that fell short left the host on a roof of the

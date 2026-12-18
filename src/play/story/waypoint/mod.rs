@@ -408,7 +408,7 @@ fn begin(player: &mut Player, target: &str, most: usize) -> bool {
     }
     // (Nor away from what is lost once the party leaves: fast travelled away from the burning inn's fire, the party let it burn down with
     // the counsellor in it, 2026-12-17.)
-    if barred_here(player) || player.story.current().is_some_and(|o| o.stays) {
+    if barred_here(player) || player.story.holding_inn.0 || player.story.current().is_some_and(|o| o.stays) {
         return false;
     }
     let w = &mut player.story.waypoints;
@@ -463,6 +463,11 @@ pub fn escape(player: &mut Player, host: &str, name: &str) -> Result<Option<Step
         return Ok(None);
     }
     player.story.waypoints.fled = Some(from);
+    // (The prey a hunt was after when the party came to stand in a pocket is left for good: to be set out after again from the waypoint
+    // is to come to the same pocket.)
+    if let Some(prey) = player.story.hunt.leave_prey_for_good() {
+        log_info!(LOG, "{name}: {prey} and its group are left for good: the way to them ended in a pocket");
+    }
     log_info!(LOG, "{name}: no walk leads out of the ground about [{:.0}, {:.0}, {:.0}]: by the map", from[0], from[1], from[2]);
     player.story.waypoints.escapes = Some((made.0 + 1, made.1));
     // (The jumps that brought the party in are not made again, where it only looked about: the land's ground past them is
@@ -536,7 +541,7 @@ fn not_now(player: &mut Player, place: &str) -> bool {
 /// Starts a fast travel to the waypoint named `place` on the map (in whatever region: a journey the walkthrough asks
 /// for); whether one is started (not while one is under way, nor right after the game refused one).
 pub fn travel(player: &mut Player, place: &str) -> bool {
-    if in_camp(player) || barred_here(player) || not_now(player, place) {
+    if in_camp(player) || barred_here(player) || player.story.holding_inn.0 || not_now(player, place) {
         return false;
     }
     let w = &mut player.story.waypoints;

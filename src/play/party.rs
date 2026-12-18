@@ -141,8 +141,6 @@ pub(crate) fn camp_candidates(host: &str) -> Vec<&'static str> {
 
 /// The party's full size: a party short of it goes to camp to ask a companion along.
 pub(crate) const FULL_PARTY: usize = 4;
-/// How often a party short of four goes to camp for a long rest.
-pub(crate) const FILL_EVERY: Duration = Duration::from_secs(15 * 60);
 /// How long a long rest asked for in camp may take to begin before it is given up.
 pub(crate) const REST_CAMP_WAIT: Duration = Duration::from_secs(60);
 /// How long the party's list is taken to hold.
@@ -481,9 +479,6 @@ const HUNGER_LOOK: Duration = Duration::from_secs(40);
 const HUNGER_TALKS: u32 = 3;
 /// How long he is let be then.
 const HUNGER_REST: Duration = Duration::from_secs(30 * 60);
-/// The stage of his hunger from which, with nothing to give him, he is left in camp, and another asked along in his place (the user's
-/// wish, 2026-12-17: he walked hungry for an hour, his saves rolled twice for the worse, with nothing to give him).
-const BENCH_FROM: usize = 1;
 /// How far from him the host may ask him to talk where no walk leads nearer, in metres.
 const HUNGER_REACH: f64 = 4.5;
 
@@ -496,7 +491,7 @@ pub struct Hunger {
     talks: (u32, Option<Instant>),
     /// the answers the talk asked of him looks for (taken back from the story's errand at the next look)
     wishes: Option<&'static [&'static str]>,
-    /// when it was last told that he hungers with nothing to give him
+    /// when it was last said that the talks asked of him for it came to nothing
     told: Option<Instant>,
 }
 
@@ -507,16 +502,19 @@ fn hunger_stage(active: [bool; 3]) -> Option<usize> {
 
 /// Sees to Gale's hunger without waiting for him to ask: while one of its statuses is on him, the host walks up to him and
 /// speaks to him, and gives him a spare artefact through the talk's window for the gift ([`feed`]); with nothing spare to
-/// give ([`BENCH_FROM`]), he is told to wait in camp, where the party asks another along. (He
+/// give, he is told to wait in camp, where the party asks another along. (He
 /// asks by himself only now and then, and walked about hungry for hours with artefacts to spare in the host's pack.) The
 /// step, or None when there is nothing to do about it now.
 pub fn feed_the_hungry(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
-    // (Nor in the middle of what is lost once the party leaves: a burning inn.)
-    let stays = player.story.current().is_some_and(|o| o.stays);
-    if stays || player.state.in_combat() || player.state.in_dialog() || player.story.hunger.looked.is_some_and(|t| t.elapsed() < HUNGER_LOOK) {
+    if player.state.in_combat() || player.state.in_dialog() || player.story.hunger.looked.is_some_and(|t| t.elapsed() < HUNGER_LOOK) {
         return Ok(None);
     }
     player.story.hunger.looked = Some(Instant::now());
+    // (Nor while the host lies down or dead, who cannot walk to him: the walk was ordered fifty times a minute, and the scroll that raises the
+    // host was never read, 2026-12-18.)
+    if player.bridge.hitpoints(host)?.is_none_or(|hp| hp <= 0) || player.bridge.is("IsDead", host)? {
+        return Ok(None);
+    }
     // (The talk asked at the last look is over by now, whatever came of it: its wishes are no other talk's.)
     if let Some(wished) = player.story.hunger.wishes.take() {
         if player.story.errand == Some(wished) {
@@ -537,6 +535,10 @@ pub fn feed_the_hungry(player: &mut Player, host: &str) -> Result<Option<Step>, 
     let (talks, last) = player.story.hunger.talks;
     if talks >= HUNGER_TALKS {
         if last.is_some_and(|t| t.elapsed() < HUNGER_REST) {
+            if player.story.hunger.told.is_none_or(|t| t.elapsed() >= HUNGER_REST) {
+                player.story.hunger.told = Some(Instant::now());
+                log_warning!(LOG, "Gale hungers for magic (stage {stage}) and {talks} talks with him came to nothing: he is let be for {} minutes, then asked again", HUNGER_REST.as_secs() / 60);
+            }
             return Ok(None);
         }
         player.story.hunger.talks = (0, None);
@@ -549,17 +551,14 @@ pub fn feed_the_hungry(player: &mut Player, host: &str) -> Result<Option<Step>, 
             break;
         }
     }
-    let wishes = match (spare, stage >= BENCH_FROM) {
-        (true, _) => FEEDING,
-        (false, true) => BENCHING,
-        (false, false) => {
-            if player.story.hunger.told.is_none_or(|t| t.elapsed() >= HUNGER_REST) {
-                player.story.hunger.told = Some(Instant::now());
-                log_info!(LOG, "Gale hungers for magic (stage {stage}) and the party carries nothing he may be given: he walks on as he is for now");
-            }
-            return Ok(None);
-        }
-    };
+    // (With nothing to give him, he is left in camp whatever the stage, and another asked along in his place: the user's wish, 2026-12-17,
+    // when he walked hungry for an hour, his saves rolled twice for the worse.)
+    // (Not benched, at the first stage, where the party cannot go to camp for another in his place: the burning inn's rescue goes on with three, and a
+    // fourth is asked along when it is over.)
+    if !spare && stage < 2 && player.story.holding_inn.0 {
+        return Ok(None);
+    }
+    let wishes = if spare { FEEDING } else { BENCHING };
     // (Another errand's talk is not talked over.)
     if player.story.errand.is_some() {
         return Ok(None);

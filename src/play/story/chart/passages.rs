@@ -45,13 +45,35 @@ const WAITED: Duration = Duration::from_secs(20);
 /// beside it (those who lag are called), or after [`WAITED`]. Such a door carries the whole party from wherever each
 /// stands: companions ten metres off were seen to be carried through it, which to whoever watches is a teleport.
 pub(super) fn party_at(player: &mut Player, who: &str, door: &str) -> Result<bool, BridgeError> {
-    let leads = player.travel.chart.fixtures.links.iter().any(|l| l.one_way && l.item == door);
+    gather(player, who, door, false)
+}
+
+/// [`party_at`] for a door the map knows nothing of, that an objective leaves a place by: the others stand beside it before it is used.
+/// (The throne room's exit sets its user down in the middle of the goblins' camp, 670 m off, and carried nobody: the host fought the whole
+/// camp alone for forty seconds and fell, 2026-12-18: "cant be 1 man fighting whole goblin army".)
+pub(crate) fn gathered(player: &mut Player, who: &str, door: &str) -> Result<bool, BridgeError> {
+    gather(player, who, door, true)
+}
+
+/// Whether the others stand beside `door` (see [`party_at`]); `forced` where the door is one to wait at though no link of the map's leads
+/// elsewhere by it.
+fn gather(player: &mut Player, who: &str, door: &str, forced: bool) -> Result<bool, BridgeError> {
+    let leads = forced || player.travel.chart.fixtures.links.iter().any(|l| l.one_way && l.item == door);
     if !leads || !player.story.host().is_some_and(|host| same(host, who)) {
         return Ok(true);
     }
     let lagging = crate::play::story::travel::strays(player, who, BESIDE_DOOR, false)?;
     if lagging.is_empty() {
         player.travel.chart.waiting = None;
+        // (Chained to the host, as a player drags the portraits together: a door carries those linked to its user, and only those.)
+        if forced {
+            for member in crate::play::story::party(player)? {
+                if !same(&member, who) && !crate::play::story::travel::linked(player, &member, who)? {
+                    log_info!(LOG, "chaining {member} to the party before {door} is used");
+                    player.bridge.call("AttachToPartyGroup", &[json!(member), json!(who)])?;
+                }
+            }
+        }
         return Ok(true);
     }
     let since = match &player.travel.chart.waiting {
@@ -113,7 +135,7 @@ pub(crate) fn passing(player: &mut Player, who: &str) -> Result<bool, BridgeErro
 /// their own spot ten metres below any ground) and where it takes the party: the defiled temple's stairs down to the
 /// Underdark and back up, and the Zhentarim's lift once it is mended. Without them the whole Underdark was a land no way
 /// led to.
-const STORY_WAYS: [(&str, &str, &str); 10] = [
+const STORY_WAYS: [(&str, &str, &str); 12] = [
     (TEMPLE_STAIRS_DOWN, TEMPLE_TOP, TEMPLE_FOOT),
     // (The cliff ladder down into the Festering Cove hangs fifteen metres from the Underdark's beach, its own spot at its
     // foot, under any ground: stood at where the cove's ladder out sets a comer down, at its head. No way led into the cove.)
@@ -140,7 +162,20 @@ const STORY_WAYS: [(&str, &str, &str); 10] = [
         "S_PLA_ZhentDungeon_LiftDown_2e18ea36-cf07-49df-a3f6-f98ec020e4af",
         "S_UND_Elevetor_FromCaravanSerai_905f9fe5-b31b-4595-97cd-ea51d4f08be8",
     ),
+    // (The way down behind the teahouse's fireplace: its portal lies five metres under the floor, on no ground of the map ("the map's way
+    // ends here, 7 m from" it, and the party stood at the hearth for the whole of its five minutes, 2026-12-18). Stood at the illusion over
+    // the hearth, the portal is used from there and the engine walks the stairs; the way up sets the party down at the hearth again.)
+    (HAG_PORTAL_DOWN, HAG_HEARTH, HAG_LAIR_TOP),
+    (HAG_PORTAL_UP, HAG_PORTAL_UP, HAG_HEARTH),
 ];
+/// The portal behind the teahouse's fireplace that carries one down to the Hag's lair.
+const HAG_PORTAL_DOWN: &str = "S_HAG_HagLair_PortalToLair_b9e148b4-7b9b-45e5-bef4-f0673fffc93e";
+/// The portal in the lair that carries one up to the teahouse.
+const HAG_PORTAL_UP: &str = "S_HAG_HagLair_PortalToTeaHouse_9f66fbab-b85e-4246-8078-a3989513582f";
+/// The illusion over the teahouse's hearth: the ground one stands on to use the portal behind it.
+const HAG_HEARTH: &str = "S_HAG_HagLairAccess_FireIllusion_66b0ba70-059e-47ec-81c7-8434ab263f79";
+/// Where the portal down sets one in the lair, at the top of its stairs.
+const HAG_LAIR_TOP: &str = "S_HAG_HagLair_ToTeaHouse_96663c68-8d9b-4793-ad30-89fd08efd77a";
 /// The Last Light Inn's cellar door, and the stairs up out of the cellar.
 const HAVEN_CELLAR_DOOR: &str = "S_Door_HavenCellarEntry_0ab0a1e5-9a71-4038-94f9-6ad3f990a534";
 /// The stairs up out of the inn's cellar.

@@ -213,6 +213,13 @@ fn due(player: &mut Player) -> bool {
     player.story.tadpoles.gone_through.unwrap_or(began).elapsed() >= EVERY
 }
 
+/// The going through the screen was cut short by a fight: the tadpoles not yet spent are not left for
+/// the two hours between the goings through (the screen opened at 08:31:14 on 2026-12-18 and a fight closed it a second later, with
+/// a point unspent for good as far as the clock went): it is due again as soon as the party is out of fights.
+fn interrupted(player: &mut Player) {
+    player.story.tadpoles.found = Instant::now().checked_sub(GATHERED);
+}
+
 /// The step of the tadpoles' spending, if one is under way or due; None otherwise.
 pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, BridgeError> {
     let up = screen.widget(WIDGET).cloned();
@@ -263,6 +270,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         Stage::Turning(member, clicked) => {
             let Some(tree) = up else { return gone(player) };
             if player.state.in_combat() || player.story.tadpoles.opened.is_some_and(|t| t.elapsed() >= AT_MOST) {
+                if player.state.in_combat() {
+                    interrupted(player);
+                }
                 return close(player, &tree, "a fight broke out, or it took too long");
             }
             let mut portraits: Vec<&Node> = tree.all_named("ParentControl");
@@ -288,6 +298,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         Stage::Spending(member, sent) => {
             let Some(tree) = up else { return gone(player) };
             if player.state.in_combat() || player.story.tadpoles.opened.is_some_and(|t| t.elapsed() >= AT_MOST) {
+                if player.state.in_combat() {
+                    interrupted(player);
+                }
                 return close(player, &tree, "a fight broke out, or it took too long");
             }
             spend(player, &tree, member, sent)

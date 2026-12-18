@@ -80,6 +80,8 @@ const CUT_OFF_EVERY: Duration = Duration::from_secs(20);
 const GIVEN_UP_KEPT: (Duration, Duration) = (Duration::from_secs(2 * 3600), Duration::from_secs(48 * 3600));
 /// How near a spot the host stands to be taken to stand there still (metres).
 const STOOD_NEAR: f64 = 3.0;
+/// How often it is looked whether the burning inn holds the party.
+const INN_LOOK: Duration = Duration::from_secs(3);
 /// How long the host may stand so, an order under way, before the objective is given up (a side matter, or what the exploring goes to: that one thing is left).
 const STOOD_FOR: Duration = Duration::from_secs(15);
 /// How long a needed step may see the host stand so (an order under way), before it is given up.
@@ -302,6 +304,10 @@ pub struct Story {
     camp_visit: Option<Instant>,
     /// what the changes to who walks with the host remember
     roster_of: roster::Roster,
+    /// whether the burning inn holds the party now (no fast travel, no journey to camp, no rest: [`walkthrough::act1::inn_holds`]), and when that was last looked at
+    pub(crate) holding_inn: (bool, Option<Instant>),
+    /// whether the host has come to the burning inn's inside since the game was loaded (the inn is set to burn down by it)
+    inn_entered: bool,
     /// the objectives the party went to camp for, a talk with one waiting there, once each time
     camp_talks: Vec<&'static str>,
     /// the check whose bonus was gone for, and how many steps went into it
@@ -342,6 +348,10 @@ impl Story {
         self.last_order = None;
         self.errand = None;
         self.roster_of = roster::Roster::default();
+        self.inn_entered = false;
+        self.holding_inn = (false, None);
+        // (The rescue at the burning inn is tried again with every game loaded: given up in fire it was for good, the key never taken.)
+        self.given_up.retain(|name, _| !walkthrough::act1::inn_named(name));
         self.upkeep.loaded();
         self.levels.loaded();
         self.talkers.loaded();
@@ -442,7 +452,7 @@ pub fn host(player: &mut Player) -> Result<Option<String>, BridgeError> {
 }
 
 /// The target of a goal (a hunt's changes as it goes).
-fn target(goal: &Goal) -> Option<&'static str> {
+pub(crate) fn target(goal: &Goal) -> Option<&'static str> {
     match *goal {
         Goal::Use(t)
         | Goal::UseOnce(t)
@@ -762,6 +772,10 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     if !player.state.in_combat() && !player.state.in_dialog() && !player.state.in_camp(&host) && o.unseen.is_empty() && !o.stays {
         waypoint::survey(player);
     }
+    // (Looked at now and then: what holds the party to a burning inn is the counsellor in it, not out.)
+    if player.story.holding_inn.1.is_none_or(|t| t.elapsed() >= INN_LOOK) {
+        player.story.holding_inn = (walkthrough::act1::inn_holds(player, &host)?, Some(Instant::now()));
+    }
     if let Some(step) = waypoint::step(player, screen)? {
         return Ok(step);
     }
@@ -853,9 +867,14 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         if let Some(at) = player.bridge.position(&host)? {
             match player.story.stood {
                 Some((name, was, since, seen)) if name == o.name && crate::bridge::osi::flat_distance(was, at) < STOOD_NEAR && seen.elapsed() < STOOD_GAP => {
+                    // (A talk or a blow at a door is no standing still: the clock starts afresh as it ends. The kid Meli's talk ran ten seconds, and the
+                    // objective was given up in the five after it, before its next step was ordered, 2026-12-18.)
+                    let since = if player.state.in_dialog() || player.story.used_at.is_some_and(|t| t.elapsed() < STOOD_FOR / 2) { Instant::now() } else { since };
                     player.story.stood = Some((name, was, since, Instant::now()));
                     // (Not for what the story cannot go on without, for long: felt out, and the host may stand while scenes play.)
-                    let minor = o.optional || (matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Take(_)) && o.unseen.is_empty());
+                    // (A talk or a wait that holds the party is no side matter: the counsellor's last talk was given up after 17 s, and she burnt.)
+                    let minor = !(o.stays && matches!(o.goal, Goal::Talk(_) | Goal::Reach(..) | Goal::Stand(..)))
+                        && (o.optional || (matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Take(_)) && o.unseen.is_empty()));
                     // (Nor for the nights an objective rests: the host stands by design, until the upkeep asks for the next.)
                     let waited = minor && since.elapsed() > STOOD_FOR || since.elapsed() > STOOD_LONG;
                     // (Nor for one stood by on purpose till it is out of a fire: given up, the counsellor burnt, 2026-12-17.)

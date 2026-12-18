@@ -45,6 +45,12 @@ const TALK_AT_MOST: f64 = 4.5;
 /// The lands in which the usual three are had back (the third act's: in the first act one of them was left behind on purpose).
 const HAD_BACK_IN: [&str; 3] = ["BGO_Main_A", "CTY_Main_A", "IRN_Main_A"];
 
+/// How long after a journey to camp for company that brought nobody the next is made, at the least (doubled for each in a row, up to
+/// [`FILL_MOST`] times over).
+const FILL_BACKOFF: Duration = Duration::from_secs(4 * 60);
+/// How many times over [`FILL_BACKOFF`] the wait for the next journey grows.
+const FILL_MOST: u32 = 8;
+
 /// One change to who walks with the host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Change {
@@ -69,6 +75,8 @@ pub(super) struct Roster {
     far: Option<(String, Instant)>,
     /// the training of those who stay in camp
     drill: drill::Drill,
+    /// the last journey to camp made to fill a party short of four: when, how many in a row brought nobody, and how big the party was
+    filled: Option<(Instant, u32, usize)>,
 }
 
 /// The change that brings `party` (the host among them) nearer to having all of `wanted` in it; None where all are, or where
@@ -119,7 +127,7 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
     let wanted: &[&str] = match o.with {
         [] if !trained.is_empty() => &trained,
         [] if camped && HAD_BACK_IN.contains(&o.level) => &usual,
-        [] => return Ok(None),
+        [] => return fill(player, screen, host, o),
         with => with,
     };
     // (Asked of the game itself: one who joined a moment ago is on no list of the bot's yet.)
@@ -183,6 +191,62 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
     player.story.errand = Some(wishes);
     player.bridge.talk(&who, host)?;
     Ok(Some(Step::Acted(format!("asked {who} whether they walk with the party"))))
+}
+
+/// How long a journey to camp for company is not made again, after `fruitless` in a row brought nobody.
+fn fill_wait(fruitless: u32) -> Duration {
+    FILL_BACKOFF * 2u32.pow(fruitless.min(FILL_MOST.ilog2()))
+}
+
+/// How long after a journey to camp to fill a party short of four the party takes no rest there.
+const FILL_VISIT: Duration = Duration::from_secs(3 * 60);
+
+impl Roster {
+    /// Whether the party is in camp now for a companion to ask along, which is no night's rest (the user's wish, 2026-12-18: "i want 4 party
+    /// members, can get them without long rest"): the camp is left again as soon as the companion is along.
+    pub(crate) fn filling(&self) -> bool {
+        self.filled.is_some_and(|(at, _, _)| at.elapsed() < FILL_VISIT)
+    }
+}
+
+/// Fills a party short of four: the host goes to camp, without a night's rest, where the companions waiting are asked along (the upkeep
+/// asks them there, and the camp is left again), at once when somebody has left it (Gale, told to wait in camp for his hunger: the user's wish,
+/// 2026-12-18, "if gale leave fill it up with anyone else fast"). Never in the middle of what is lost once the party leaves (a burning inn, and
+/// for a while after), nor where the party goes on alone or unseen. A journey that brought nobody is made again the later the more often that
+/// happens, and at once when the party's size has changed since (somebody fell, or came). (The party walked on three strong for
+/// hours, a long rest in camp every quarter of an hour the only way to a fourth, 2026-12-18.)
+fn fill(player: &mut Player, screen: &Screen, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
+    if player.state.in_camp(host) || player.story.holding_inn.0 || o.stays || !o.unseen.is_empty() || o.level == super::walkthrough::interlude::INTERLUDE || player.travel.solo {
+        return Ok(None);
+    }
+    let size = super::party(player)?.len();
+    if size >= FULL_PARTY {
+        player.story.roster_of.filled = None;
+        return Ok(None);
+    }
+    if let Some((at, fruitless, was)) = player.story.roster_of.filled {
+        if was == size && at.elapsed() < fill_wait(fruitless) {
+            return Ok(None);
+        }
+    }
+    if upkeep::lingering(player, host)? {
+        return Ok(None);
+    }
+    let mut waiting = None;
+    for c in crate::play::party::camp_candidates(host) {
+        if !player.bridge.in_party(c)? && !player.bridge.is("IsDead", c)? {
+            waiting = Some(c);
+            break;
+        }
+    }
+    let Some(who) = waiting else { return Ok(None) };
+    let step = to_camp(player, screen, o, &Change::In(who.to_string()))?;
+    if matches!(step, Some(Step::Acted(_))) {
+        let fruitless = player.story.roster_of.filled.filter(|(_, _, was)| *was == size).map_or(0, |(_, n, _)| n + 1);
+        log_info!(LOG, "the party is {size} strong: to camp, without a rest, for a companion to ask along");
+        player.story.roster_of.filled = Some((Instant::now(), fruitless, size));
+    }
+    Ok(step)
 }
 
 /// Whether somebody of `party` who does not walk with `host` otherwise is needed by one of the next few objectives after `o` that ask
@@ -252,6 +316,14 @@ mod tests {
     /// A party of the host and these.
     fn of(members: &[&str]) -> Vec<String> {
         std::iter::once(TAV).chain(members.iter().copied()).map(str::to_string).collect()
+    }
+
+    #[test]
+    fn a_journey_to_camp_that_brought_nobody_is_made_again_the_later_the_more_often() {
+        assert_eq!(fill_wait(0), Duration::from_secs(4 * 60));
+        assert_eq!(fill_wait(1), Duration::from_secs(8 * 60));
+        assert_eq!(fill_wait(3), Duration::from_secs(32 * 60));
+        assert_eq!(fill_wait(40), fill_wait(3), "never longer than that");
     }
 
     #[test]

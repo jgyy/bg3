@@ -5,7 +5,7 @@
 //! lost in those too ([`company::STEPS_BACK`]). The saves gone back past are of a timeline laid aside: once the game is saved again they
 //! are never loaded any more ([`Player::lay_aside`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use super::combat::budget::Ledger;
@@ -59,12 +59,55 @@ pub(crate) struct Aside {
     pub(super) picked: Option<(bool, u64)>,
     /// how many of the books kept are newer than the save played on from
     back: usize,
+    /// the save last loaded: a quicksave or not, and its number (None where it was not told: the game started, a load by hand)
+    loaded: Option<(bool, u64)>,
+    /// how many saves in a row were loaded with the party dead for good again soon after, since the game was last saved
+    doomed: u32,
+    /// when each of the party was last seen alive out of a fight
+    alive_at: BTreeMap<String, Instant>,
+    /// when the party was last in a fight
+    fought: Option<Instant>,
+    /// when the party was last looked at for a death out of a fight
+    looked: Option<Instant>,
+    /// since when somebody of the party has lain down out of a fight, and who
+    down_since: Option<(String, Instant)>,
 }
+
+/// How long one of the party may lie down out of a fight, no hand getting them up, before the party is taken to be where it cannot be got
+/// out of (lying in a fire's ground no helper may walk onto, the rest that heals them refused): a save is loaded then.
+const DOWN_STUCK: Duration = Duration::from_secs(60);
+/// The same for a save loaded a moment ago (within [`FRESH_LOAD`]): where the party is found down in it, no hand getting them up either, the save
+/// is the bad one, and the wait is short.
+const DOWN_STUCK_LOADED: Duration = Duration::from_secs(25);
+/// How long after a load the save is the suspect of what the party is found in.
+const FRESH_LOAD: Duration = Duration::from_secs(120);
+
+/// How often the party is looked at for a death out of a fight.
+const DEATH_LOOK: Duration = Duration::from_secs(1);
+
+/// Whether a member of the party who lies dead died out of a fight: they were seen alive (`alive`) after the party was last in a fight
+/// (`fought`), so no fight killed them. Where they were not seen alive at all (a save loaded with them dead) it is not known.
+fn died_out_of_battle(alive: Option<Instant>, fought: Option<Instant>) -> bool {
+    alive.is_some_and(|seen| fought.is_none_or(|fight| seen > fight))
+}
+
+/// How many more saves are skipped for each save in a row that was loaded and had the party dead again at once (past the saves laid aside by
+/// that): the saves made in a fire, one after another, were all one death, and loaded one by one took a quarter of an hour.
+const DOOMED_SKIPS: [i64; 4] = [0, 1, 2, 4];
 
 impl Aside {
     /// Notes which saves of the game's list (`named`, newest first) stand before the one picked.
     fn pass(&mut self, named: &[(bool, u64)], picked: usize) {
         self.passed = named.iter().take(picked).copied().collect();
+    }
+
+    /// The save last loaded is a bad one (the party fell on it at once): it is laid aside for good with those passed to get to it, which
+    /// the party had fallen on as well. The save, and how many were laid aside in all; None where the save loaded is not known.
+    fn condemn(&mut self) -> Option<((bool, u64), usize)> {
+        let save = self.loaded.take()?;
+        self.passed.push(save);
+        self.doomed += 1;
+        Some((save, self.lay()))
     }
 
     /// The game is saved again: those passed are of a timeline laid aside. How many there were.
@@ -210,7 +253,9 @@ impl Player {
     /// The save picked is loaded: when it was made (seconds of the calendar; 0 where not known), and what the party had spent then.
     /// (Told by the save's own time: one asked for and never written, or loaded by its number, had the books a save off.)
     pub(super) fn books_of_the_loaded(&mut self) -> (u64, Ledger) {
-        let made = self.aside.picked.take().map_or(0, |(quick, number)| gate::made(quick, number));
+        (self.aside.alive_at, self.aside.fought) = (BTreeMap::new(), None);
+        self.aside.loaded = self.aside.picked.take();
+        let made = self.aside.loaded.map_or(0, |(quick, number)| gate::made(quick, number));
         let skipped = usize::try_from(self.bad_saves).unwrap_or(0);
         let back = if made > 0 { books_back(self.saved_epochs.0, &self.saved_epochs.1, made) } else { skipped };
         self.aside.back = back.min(self.saved_history.len());
@@ -228,6 +273,7 @@ impl Player {
     /// The game is being saved after one before the newest was played on from: the ones between are laid aside, and what the party had
     /// spent at each of them with them.
     pub(super) fn lay_aside(&mut self) {
+        self.aside.doomed = 0;
         let laid = self.aside.lay();
         if laid > 0 {
             log_info!(LOG, "{laid} saves of the timeline gone back from are laid aside: never loaded any more");
@@ -238,11 +284,92 @@ impl Player {
         }
     }
 
+    /// The save last loaded is bad: the party lies dead for good again soon after it (`DEAD_AGAIN`). It is laid aside for good, and never loaded
+    /// again (not by a later fall, not after the bot is started again: the saves laid aside are kept), with the newer ones the party passed
+    /// to get to it; the further back the next load goes the more saves in a row proved so. The user's wish, 2026-12-18: "edit the bot code to
+    /// skip bad saves otherwise there is no good way to resolve situations".
+    pub(super) fn doom_loaded(&mut self) {
+        let fresh = self.loaded_at.is_some_and(|t| t.elapsed() < super::DEAD_AGAIN);
+        let Some(((quick, number), laid)) = fresh.then(|| self.aside.condemn()).flatten() else {
+            // (A save not told, or loaded long ago: the one before the newest, as it was.)
+            self.bad_saves += 1;
+            return;
+        };
+        let more = DOOMED_SKIPS.get(self.aside.doomed as usize - 1).or(DOOMED_SKIPS.last()).copied().unwrap_or(0);
+        self.bad_saves = more;
+        log_warning!(
+            LOG,
+            "the {} {number} had the party dead for good again at once: laid aside, never loaded again ({laid} saves laid aside in all, {more} more skipped, {} bad ones in a row)",
+            if quick { "quicksave" } else { "save" },
+            self.aside.doomed
+        );
+    }
+
+    /// Nobody of the party dies out of a fight (the user's rule, 2026-12-18: "i cant have any party member dying outside of battle"): fire, a
+    /// fall, a trap or a bug of the walking is no death a scroll or a payment to Withers makes good, but one a save is loaded for, from
+    /// before it, as a player takes back what must not stand (the host burnt to death in the inn's yard, and four scrolls of revivify were read
+    /// over him in the fire he stood in). A save the party dies in again at once is laid aside for good ([`Player::doom_loaded`]).
+    pub(super) fn never_die_out_of_battle(&mut self) -> Result<Option<Step>, BridgeError> {
+        if self.state.in_combat() || self.fighting {
+            self.aside.fought = Some(Instant::now());
+            return Ok(None);
+        }
+        if self.reload || self.state.level.is_none() || self.aside.looked.is_some_and(|t| t.elapsed() < DEATH_LOOK) {
+            return Ok(None);
+        }
+        self.aside.looked = Some(Instant::now());
+        let fought = self.aside.fought;
+        let dead = super::party::fallen(self)?;
+        if let Some(who) = dead.iter().find(|who| died_out_of_battle(self.aside.alive_at.get(who.as_str()).copied(), fought)).cloned() {
+            log_warning!(LOG, "{who} died out of a fight: not raised, nothing is spent on it: a save from before is loaded");
+            return Ok(Some(self.take_back()));
+        }
+        let now = Instant::now();
+        let mut down = None;
+        for member in super::party::party(self)? {
+            self.aside.alive_at.insert(member.clone(), now);
+            // (At no hit points, down or not: the host stood at none for minutes in a save, no hand lifting them, the rest asked for refused.)
+            if down.is_none() && self.bridge.hitpoints(&member)?.is_some_and(|hp| hp == 0 || (hp == 1 && self.bridge.has_status(&member, "DOWNED").unwrap_or(false))) {
+                down = Some(member);
+            }
+        }
+        let Some(down) = down else {
+            self.aside.down_since = None;
+            return Ok(None);
+        };
+        let since = match self.aside.down_since.take() {
+            Some((who, since)) if who == down => since,
+            _ => now,
+        };
+        self.aside.down_since = Some((down.clone(), since));
+        let limit = if self.loaded_at.is_some_and(|t| t.elapsed() < FRESH_LOAD) { DOWN_STUCK_LOADED } else { DOWN_STUCK };
+        if since.elapsed() < limit {
+            return Ok(None);
+        }
+        log_warning!(LOG, "{down} has lain down out of a fight for {} s and nobody got them up: a save from before it is loaded", since.elapsed().as_secs());
+        Ok(Some(self.take_back()))
+    }
+
+    /// A death, or a fall nobody gets up from, out of a fight is taken back: the save before it is loaded (one further back where the
+    /// save loaded a moment ago had the party fall at once, and that one is laid aside for good).
+    fn take_back(&mut self) -> Step {
+        if self.loaded_at.is_some_and(|t| t.elapsed() < super::DEAD_AGAIN) {
+            self.doom_loaded();
+        } else {
+            self.bad_saves = 0;
+        }
+        (self.aside.alive_at, self.aside.fought, self.aside.down_since, self.last_fall, self.reload) = (BTreeMap::new(), None, None, Some(Instant::now()), true);
+        Step::Acted("a death out of a fight is taken back".into())
+    }
+
     /// Nobody who may join the party or its camp is let die, nor a companion walk out of the company or turn its back on the host (the
     /// player wants everyone with the party to the end, Boo among them: a lever once flung the gnome off the windmill, Wyll and Minthara
     /// were lost unnoticed, and Astarion left over a broken bargain): one found lost is had back by loading the last save, an older one
     /// each time they are lost in it too, and let be only once none of them brought them back.
     pub(super) fn never_lose_a_follower(&mut self) -> Result<Option<Step>, BridgeError> {
+        if let Some(step) = self.never_die_out_of_battle()? {
+            return Ok(Some(step));
+        }
         if self.reload || self.kept.looked.is_some_and(|t| t.elapsed() < super::LASTING_EVERY) {
             return Ok(None);
         }
@@ -291,6 +418,11 @@ impl Player {
                 // the save made of it had him die two seconds in.)
                 let doomed = self.kept.back.take().filter(|(of, _, at)| *of == name && at.elapsed() < DOOMED).map(|(_, step, _)| step);
                 self.kept.departed = (how == Loss::Left).then_some(name);
+                if doomed.is_some() {
+                    if let Some(((_, number), laid)) = self.aside.condemn() {
+                        log_warning!(LOG, "the save {number} loaded for {name} had them lost again at once: laid aside, never loaded again ({laid} saves laid aside in all)");
+                    }
+                }
                 return Ok(Some(self.load_for(name, company::first_step(times, doomed))));
             }
             log_warning!(LOG, "{name} was had back {LOST_TIMES} times and lost again each time: let be");
@@ -393,6 +525,34 @@ mod tests {
         assert_eq!(books_back(400, &earlier, 299), 1, "asked for a moment before the folder tells");
         assert_eq!(books_back(400, &earlier, 150), 3);
         assert_eq!(books_back(400, &earlier, 0), 0, "no time known: the newest's, as ever");
+    }
+
+    #[test]
+    fn a_save_the_party_fell_on_at_once_is_laid_aside_for_good_with_those_passed_to_get_to_it() {
+        let mut aside = Aside::default();
+        let list = [(true, 294), (true, 293), (false, 84), (true, 292), (true, 291)];
+        aside.pass(&list, 2);
+        aside.loaded = Some((false, 84));
+        assert_eq!(aside.condemn(), Some(((false, 84), 3)), "the save loaded, and the two before it in the list");
+        assert!(aside.saves.contains(&(true, 294)) && aside.saves.contains(&(true, 293)) && aside.saves.contains(&(false, 84)));
+        assert!(!aside.saves.contains(&(true, 292)), "the older ones are not bad for it");
+        assert_eq!(aside.doomed, 1);
+        assert_eq!(aside.condemn(), None, "no save is condemned twice, nor one not told");
+    }
+
+    #[test]
+    fn a_death_is_out_of_a_fight_when_the_one_who_died_was_seen_alive_after_the_last_fight() {
+        let (before, after) = (Instant::now(), Instant::now() + Duration::from_secs(5));
+        assert!(died_out_of_battle(Some(after), Some(before)), "alive after the fight, dead now: nothing but the world killed them");
+        assert!(died_out_of_battle(Some(before), None), "no fight at all since the game was loaded");
+        assert!(!died_out_of_battle(Some(before), Some(after)), "last seen alive in the fight: it killed them");
+        assert!(!died_out_of_battle(None, Some(before)), "never seen alive: a save loaded with them dead is no death seen");
+    }
+
+    #[test]
+    fn the_more_saves_in_a_row_proved_bad_the_further_back_the_next_load_goes() {
+        assert_eq!(DOOMED_SKIPS[0], 0, "the first bad one: just the next older save");
+        assert!(DOOMED_SKIPS.windows(2).all(|w| w[0] < w[1]), "and each bad one in a row goes further");
     }
 
     #[test]

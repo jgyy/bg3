@@ -290,6 +290,12 @@ impl Grid {
 
     /// The walkable floor nearest a position (height counted), within `reach` metres of it.
     pub fn nearest(&self, at: Pos, reach: f64) -> Option<Node> {
+        self.nearest_of(at, reach, |_| true).map(|(_, node)| node)
+    }
+
+    /// The walkable floor nearest a position (height counted), within `reach` metres of it, among those `keep` accepts: it and how far
+    /// off it is. (`keep` is asked only of a floor nearer than the best so far.)
+    pub fn nearest_of(&self, at: Pos, reach: f64, keep: impl Fn(Node) -> bool) -> Option<(f64, Node)> {
         let (east, north) = place_of(at[0], at[2]);
         let span = (reach / CELL).ceil() as i32;
         let mut best: Option<(f64, Node)> = None;
@@ -299,13 +305,13 @@ impl Grid {
                     let node = (east + de, north + dn, k as u8);
                     let p = self.position(node);
                     let d = ((p[0] - at[0]).powi(2) + (p[2] - at[2]).powi(2) + (f64::from(h) - at[1]).powi(2)).sqrt();
-                    if d <= reach && best.is_none_or(|(b, _)| d < b) {
+                    if d <= reach && best.is_none_or(|(b, _)| d < b) && keep(node) {
                         best = Some((d, node));
                     }
                 }
             }
         }
-        best.map(|(_, node)| node)
+        best
     }
 
     /// Notes a cell that is no ground (a wall's foot, a lip) at a place and height.

@@ -384,6 +384,9 @@ impl Travel {
     pub fn loaded(&mut self) {
         self.walk = None;
         self.falling = None;
+        // (Where each member stood before the load tells nothing of the move to where the save has them: the jump was taken for a move at once, and
+        // its line for a wall, the three of them across the burning inn's yard, 2026-12-18.)
+        self.seen = leaps::Seen::default();
         self.forget_ways();
     }
 

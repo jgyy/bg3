@@ -42,7 +42,13 @@ const KEPT: (Duration, Duration) = (Duration::from_secs(12), Duration::from_secs
 /// How wide about a spot where the party was struck the ways keep, in metres.
 const STRUCK_BERTH: i32 = 3;
 /// How far off a spot to step to is looked for, and how often one is sent off such ground before it is left to the game, within how long.
-const OFF: ([f64; 4], u32, Duration) = ([2.0, 3.5, 5.0, 7.0], 4, Duration::from_secs(20));
+const OFF: ([f64; 6], u32, Duration) = ([2.0, 3.5, 5.0, 7.0, 10.0, 14.0], 4, Duration::from_secs(20));
+/// The share of its life under which one of the party is taken out of ground that hurts at once, over and over, whether it stands still or not.
+const DANGER: f64 = 0.5;
+/// How soon one so taken out is taken out again.
+const RUSH: Duration = Duration::from_millis(1500);
+/// How far from flames, in metres, the spot is that one burning or standing in ground that hurts is sent to, where there is one (they spread).
+const OFF_CLEAR: f64 = 2.5;
 
 /// What is remembered of ground that hurts.
 #[derive(Debug, Clone, Default)]
@@ -61,6 +67,8 @@ pub(crate) struct Ground {
     hushed: Option<Instant>,
     /// whether the host goes through such ground now for what it is out for ([`braving`])
     pub(crate) braved: bool,
+    /// when each of the party was last rushed out of such ground for the want of life
+    rushed: BTreeMap<String, Instant>,
 }
 
 impl Ground {
@@ -102,7 +110,12 @@ const HARMLESS: [&str; 6] = ["SurfaceNone", "SurfaceBlood", "SurfaceWater", "Sur
 /// party stepped away from its own spell, to and fro, and kept its ways off it, until it ran out, 2026-12-17. There it is asked what
 /// lies on the ground.)
 fn dangerous(player: &mut Player, places: &[(String, Pos)]) -> Result<Vec<bool>, BridgeError> {
-    let asks: Vec<Value> = places.iter().map(|(who, at)| json!({ "query": "IsInDangerousSurfaceFor", "args": [at[0], at[1], at[2], who, TREAD, 0, null] })).collect();
+    dangerous_within(player, places, TREAD)
+}
+
+/// [`dangerous`], with ground that hurts looked for within `reach` metres of each place.
+fn dangerous_within(player: &mut Player, places: &[(String, Pos)], reach: f64) -> Result<Vec<bool>, BridgeError> {
+    let asks: Vec<Value> = places.iter().map(|(who, at)| json!({ "query": "IsInDangerousSurfaceFor", "args": [at[0], at[1], at[2], who, reach, 0, null] })).collect();
     let answers = player.bridge.batch(&asks)?;
     let mut hurts: Vec<bool> = (0..places.len()).map(|k| answers.get(k).and_then(|a| a.pointer("/args/6")).and_then(Value::as_i64) == Some(1)).collect();
     if !hurts.contains(&true) {
@@ -136,18 +149,30 @@ fn harmful_under(player: &Player, who: &str) -> Result<bool, BridgeError> {
     Ok(answers.iter().any(|a| a.pointer("/args/1").and_then(Value::as_str).is_some_and(|lies| !HARMLESS.contains(&lies))))
 }
 
+/// What the names of the statues in the passage under the grove begin with (they hurl flames at whoever is in their sight, till their runes are used).
+const STATUES: &str = "S_DEN_TunnelTurret_";
+
 /// The share of its life under which the host goes through no ground that hurts, and from which it goes into it again.
 const BRAVE: (f64, f64) = (0.45, 0.7);
 
 /// Whether the host goes through ground that hurts for what it is out for (`braves`): while it has life enough. (With every flame a
 /// wall, the party stood in the burning inn's smoke two steps from the counsellor's door and planned its way until it lay there,
 /// 2026-12-18; a player runs through them.)
-fn braving(player: &Player, host: &str) -> Result<bool, BridgeError> {
+fn braving(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
     if !player.story.current().is_some_and(|o| o.braves) {
         return Ok(false);
     }
     let least = if player.story.ground.braved { BRAVE.0 } else { BRAVE.1 };
-    Ok(crate::play::combat::tactics::health(player, host)?.is_some_and(|life| life >= least))
+    if !crate::play::combat::tactics::health(player, host)?.is_some_and(|life| life >= least) {
+        return Ok(false);
+    }
+    // (And everybody who walks with the host: a companion with little life left is not led into the flames, nor left standing in them.)
+    for who in crate::play::party::party(player)? {
+        if crate::play::combat::tactics::health(player, &who)?.is_some_and(|life| life < least) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Keeps the way off ground that hurts, and sends whoever stands in it off: the step, when it is the host that is sent. Where the host
@@ -170,10 +195,20 @@ fn tread(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
         places.extend(player.travel.chart.ahead(here, ASKED.1).into_iter().skip(1).take(ASKED.2).map(|at| (host.to_string(), at)));
     }
     let mut hurts = dangerous(player, &places)?;
+    // (One who burns has flames about them, whatever the ground under their feet says: the host stood by the burning inn, alight, till it
+    // lay down, and was helped up to lie down again, 2026-12-18.)
+    for (k, near) in burning_near(player, &places[..standing])?.into_iter().enumerate() {
+        hurts[k] |= near;
+    }
     // (A host in the midst of it is not walled in by it: it goes on out of it by the way it has, and only then round what is left.)
     if places.iter().zip(&hurts).take(standing).any(|((who, _), hurts)| who == host && *hurts) {
         player.story.ground.spots.clear();
         hurts[standing..].fill(false);
+    }
+    // (Whoever is low on life is taken out of such ground at once: not when it has stood a moment, nor only a few times over.)
+    let mut weak = vec![false; standing];
+    for (k, (who, _)) in places.iter().enumerate().take(standing) {
+        weak[k] = hurts[k] && crate::play::combat::tactics::health(player, who)?.is_some_and(|life| life < DANGER);
     }
     let before = std::mem::take(&mut player.story.ground.stood);
     let mut news = false;
@@ -185,11 +220,18 @@ fn tread(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
         if !hurts[k] || player.story.loot.locks.fog_about(*at, player.speed) {
             continue;
         }
-        if who != host || k >= standing {
-            news |= player.story.ground.keep_off(*at, KEPT.0);
+        // (A host that is too hurt to go through it and stands in it is sent off, and its spot is kept off for long: the way on ended there,
+        // and led it back into the flames each time.)
+        let own = who == host && k < standing;
+        if !own || before.get(who).is_some_and(|was| flat_distance(*was, *at) < TREAD / 2.0) {
+            news |= player.story.ground.keep_off(*at, if own { KEPT.1 } else { KEPT.0 });
         }
         // (One on the walk walks on out of it. One that stands is sent off.)
-        if k < standing && before.get(who).is_some_and(|was| flat_distance(*was, *at) < TREAD / 2.0) && player.story.ground.sends(who) {
+        let urgent = k < standing && weak[k] && player.story.ground.rushed.get(who).is_none_or(|t| t.elapsed() >= RUSH);
+        if urgent || (k < standing && before.get(who).is_some_and(|was| flat_distance(*was, *at) < TREAD / 2.0) && player.story.ground.sends(who)) {
+            if urgent {
+                player.story.ground.rushed.insert(who.clone(), Instant::now());
+            }
             if let Some(to) = off_it(player, who, *at)? {
                 log_info!(LOG, "{who} stands on ground that hurts, at [{:.0}, {:.0}, {:.0}]: sent off it, to [{:.0}, {:.0}, {:.0}]", at[0], at[1], at[2], to[0], to[1], to[2]);
                 if super::walk_to(player, who, to, "bg3bot_off")? && who == host {
@@ -205,6 +247,49 @@ fn tread(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     Ok(step)
 }
 
+/// How far from one who burns flames still reach them, in metres.
+const FIRE_REACH: f64 = 3.0;
+
+/// Which of `places` (a party member each, where they stand) are of one who burns with flames within [`FIRE_REACH`] of them.
+fn burning_near(player: &mut Player, places: &[(String, Pos)]) -> Result<Vec<bool>, BridgeError> {
+    let asks: Vec<Value> = places.iter().map(|(who, _)| json!({ "query": "HasActiveStatus", "args": [who, "BURNING", null] })).collect();
+    let answers = player.bridge.batch(&asks)?;
+    let burns: Vec<usize> = (0..places.len()).filter(|k| answers.get(*k).and_then(|a| a.pointer("/args/2")).and_then(Value::as_i64) == Some(1)).collect();
+    let mut near = vec![false; places.len()];
+    if burns.is_empty() {
+        return Ok(near);
+    }
+    let asks: Vec<Value> =
+        burns.iter().map(|k| json!({ "query": "IsInDangerousSurfaceFor", "args": [places[*k].1[0], places[*k].1[1], places[*k].1[2], places[*k].0, FIRE_REACH, 0, null] })).collect();
+    let answers = player.bridge.batch(&asks)?;
+    for (at, k) in burns.into_iter().enumerate() {
+        near[k] = answers.get(at).and_then(|a| a.pointer("/args/6")).and_then(Value::as_i64) == Some(1);
+    }
+    Ok(near)
+}
+
+/// Whether anybody of the party burns, stands on ground that hurts, or lies down at no hit points, now: no save is made then (it would be one
+/// to be lost in: the party quicksaved in the middle of the burning inn and loaded its own deaths for a quarter of an hour, 2026-12-18).
+pub(crate) fn in_harm(player: &mut Player) -> Result<bool, BridgeError> {
+    let mut places: Vec<(String, Pos)> = Vec::new();
+    for who in crate::play::party::party(player)? {
+        if let Some(at) = player.bridge.position(&who)? {
+            places.push((who, at));
+        }
+    }
+    if places.is_empty() {
+        return Ok(false);
+    }
+    let asks: Vec<Value> = places.iter().map(|(who, _)| json!({ "query": "HasActiveStatus", "args": [who, "BURNING", null] })).collect();
+    let burning = player.bridge.batch(&asks)?.iter().any(|a| a.pointer("/args/2").and_then(Value::as_i64) == Some(1));
+    for (who, _) in &places {
+        if player.bridge.hitpoints(who)? == Some(0) {
+            return Ok(true);
+        }
+    }
+    Ok(burning || dangerous(player, &places)?.contains(&true))
+}
+
 /// The nearest spot about `at` that `who` walks to straight and that does not hurt.
 fn off_it(player: &mut Player, who: &str, at: Pos) -> Result<Option<Pos>, BridgeError> {
     let about = OFF.0.iter().flat_map(|far| (0..12).map(move |k| (far, f64::from(k) * std::f64::consts::TAU / 12.0)));
@@ -213,6 +298,11 @@ fn off_it(player: &mut Player, who: &str, at: Pos) -> Result<Option<Pos>, Bridge
         .filter(|to| crate::play::story::chart::clear(player, at, *to) == Some(true))
         .collect();
     let places: Vec<(String, Pos)> = spots.iter().map(|to| (who.to_string(), *to)).collect();
+    // (The nearest with no ground that hurts about it, where there is one: flames spread, and a spot beside them is one to be burnt on again.)
+    let clear = dangerous_within(player, &places, OFF_CLEAR)?;
+    if let Some(k) = clear.iter().position(|hurts| !hurts) {
+        return Ok(Some(spots[k]));
+    }
     let hurts = dangerous(player, &places)?;
     Ok(spots.into_iter().zip(hurts).find(|(_, hurts)| !hurts).map(|(to, _)| to))
 }
@@ -304,6 +394,14 @@ pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str)
     // (Nor is what was borne so held against the place once it is done: the pain priest's three strokes, asked for, had the spot
     // he strikes at kept clear of, and the temple left by the map for a way round it, 2026-12-18.)
     if player.story.current().is_some_and(|o| o.braves) {
+        player.state.forget_hurts();
+        return Ok(None);
+    }
+    // (The passage's statues under the grove are switched off at their runes, by the objectives that go for them: the party stood their flames to
+    // the rune, not fled them, nor kept clear of the places they struck, which left no way to the rune or to the captive, and fast travelled
+    // away from them, 2026-12-18.)
+    let statues = player.state.hurt_by();
+    if !statues.is_empty() && statues.iter().all(|by| by.starts_with(STATUES)) {
         player.state.forget_hurts();
         return Ok(None);
     }

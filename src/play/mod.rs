@@ -403,8 +403,8 @@ impl Player {
                 // (No save in the middle of a fight: it would be no place to go on from.)
                 return Ok(());
             }
-            // (Nor with one dead, mid-trial, mid-talk, or with a lasting debuff on somebody: the save is gone back to.)
-            if party::lasting_debuff(self, &host)?.is_some() {
+            // (Nor with one dead, mid-trial, mid-talk, with a lasting debuff on somebody, alight, in ground that hurts or parted from the party by a door: the save is gone back to.)
+            if party::lasting_debuff(self, &host)?.is_some() || story::travel::harm::in_harm(self)? || !story::travel::strays(self, &host, 80.0, true)?.is_empty() {
                 return Ok(());
             }
             let mut carried = self.story.current().is_some_and(|o| o.unsaved);
@@ -784,15 +784,16 @@ impl Player {
         } else if self.saved_before.as_ref().is_some_and(|(at, _)| at.elapsed() > SAVE_LANDS) {
             self.saved_before = None;
         }
-        if !self.reload && !self.keep_fallen && !self.state.in_combat() && self.falls < MAX_FALLS && self.last_fall.is_none_or(|t| t.elapsed() > Duration::from_secs(20)) {
+        if !self.reload && !self.keep_fallen && !self.state.in_combat() && self.last_fall.is_none_or(|t| t.elapsed() > Duration::from_secs(20)) {
             if let Some(host) = self.story.host().map(str::to_string) {
                 if story::upkeep::unraisable(self, &host)? {
+                    // (Never given up after so many falls: the host lay dead in the burning yard for ten minutes, the bot standing by, 2026-12-18.)
                     // Party members dead and no gold to raise them is no place to go on from: the last save before (a
                     // save that was loaded so is itself bad: the one before it).
                     // (Nor is the newest any better where the dead lay dead in it a moment ago: the night's own save was loaded five
                     // times over, each load a while old by the time the dead were found out of reach again, 2026-12-18.)
                     if self.just_loaded || self.last_fall.is_some_and(|t| t.elapsed() < DEAD_AGAIN) {
-                        self.bad_saves += 1;
+                        self.doom_loaded();
                     }
                     log_info!(LOG, "party members lie dead for good: loading a save ({} skipped)", self.bad_saves);
                     // Whoever the party just fought cost it a member: too strong for it, as if the whole party fell.

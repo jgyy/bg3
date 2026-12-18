@@ -337,7 +337,7 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
     }
 }
 
-mod act1;
+pub(crate) mod act1;
 pub(crate) use act1::grove::SCENES as GROVE_SCENES;
 mod act2;
 mod curse;
@@ -394,15 +394,27 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 36] = [
+const PARTS: [&[Objective]; 48] = [
     act1::LINE,
     act1::grove::LINE,
     act1::WILDS,
     act1::goblins::LINE,
     act1::grove::BACK,
-    act1::AFTER,
+    act1::after::A,
+    act1::side::underdark::LINE,
+    act1::after::B,
+    act1::side::forge::BOOTS_LINE,
+    act1::after::B2,
+    act1::side::forge::LINE,
+    act1::after::C1,
+    act1::side::cellar::LINE,
+    act1::side::zhent::LINE,
+    act1::side::hag::LINE,
+    act1::after::C2,
     waypoints::WILD,
-    act1::EXIT,
+    act1::EXIT_A,
+    act1::side::creche::LINE,
+    act1::EXIT_B,
     act2::LINE,
     curse::LINE,
     waypoints::SHADOWS,
@@ -593,5 +605,17 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), MAIN_LINE.len(), "every objective has a name of its own");
+    }
+
+    #[test]
+    fn a_party_short_of_a_level_takes_up_fights_again_not_errands() {
+        let by = |name: &str| MAIN_LINE.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("no objective {name}"));
+        // (The trips that ran their course minutes before are not walked again: a trader with nothing to sell, a body already searched.)
+        assert!(!progress::retaken(by("buy from the grove's traders")));
+        assert!(!progress::retaken(by("search the dead True Soul before the owlbear's cave")));
+        // (What looks for fights is, and what the line itself needs.)
+        assert!(progress::retaken(by("hunt down what is left in the wild country")));
+        assert!(progress::retaken(by("explore the wild country")));
+        assert!(MAIN_LINE.iter().filter(|o| !o.optional).all(progress::retaken));
     }
 }

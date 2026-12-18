@@ -81,6 +81,16 @@ const PASSAGE_WIDE: f64 = 70.0;
 const IN_PASSAGE: Done = Done::Near(BEAR_RUNE, PASSAGE_WIDE);
 /// Set while the bear statue is awake (from the start; a use of its rune clears it, another sets it again).
 const BEAR_AWAKE: &str = "DEN_GoblinScouts_State_BearTurretActive_5deca4c4-aa41-4774-927d-ee70b365f807";
+/// The Rune of the Wolf, about (-455.5, 2.3, -182.0), on a rocky outcrop west of the passage's way (jumped to from the way): it stills the
+/// wolf statue (turret 003), which stands on the ledge below the outcrop, 10 m away (Act1_DEN_GoblinScouts.txt:47).
+const WOLF_RUNE: &str = "S_DEN_TurretSwitch_Wolf_2d18c5c0-edd8-48e0-b6ec-323146aaec45";
+/// Set while the wolf statue is awake (as [`BEAR_AWAKE`]).
+const WOLF_AWAKE: &str = "DEN_GoblinScouts_State_WolfTurretActive_a45384dd-bd1c-40c6-b9e0-8d364de250e4";
+/// The Rune of the Eagle, about (-435.9, 14.3, -201.9), on the raised end of the passage 26 m beyond the scouts: it stills both eagle
+/// statues (turrets 001 and 004, Act1_DEN_GoblinScouts.txt:46).
+const EAGLE_RUNE: &str = "S_DEN_TurretSwitch_Eagle_9b16136b-1d86-48d6-ba24-968c8962db14";
+/// Set while the eagle statues are awake (as [`BEAR_AWAKE`]).
+const EAGLE_AWAKE: &str = "DEN_GoblinScouts_State_EagleTurretActive_38ffe461-d5c2-4be0-a15e-43f99db3ed7d";
 
 /// Komira, the freed child's mother, who stands with Locke and Arabella at the druids' gate, about (261, 16, 530).
 const KOMIRA: &str = "S_DEN_ParentA_d6d88c8b-6ba7-4350-b3b3-d60565a44e90";
@@ -405,11 +415,15 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     // makeshift prison, (203.6, 19.7, 602.3), found by a passive Perception against 5 within 10 m. Findal, whom four goblin
     // scouts have beaten down in it, is killed by the script as soon as the leaders die (Act1_DEN_GoblinScouts.txt:222-243).
     Objective { optional: true, ..plain("enter the passage under the grove", "WLD_Main_A", Goal::Use(PASSAGE_DOORS.0), Done::Either(&IN_PASSAGE, &Done::Either(&FINDAL_OVER, &FINDAL_LEFT))) },
-    // (The Rune of the Bear, (-431.0, 6.4, -173.6), on the way and 10 m short of the scouts: one use stills the bear statue of
-    // this stretch (2d6 fire and Burning on a Dexterity throw lost against 12, by the wiki); a second use would wake it
-    // again, so it is done with as soon as the flag is clear. The fight may begin here: Findal is kept alive in it.)
+    // (The Rune of the Bear, (-431.0, 6.4, -173.6), on the way and 6 m from the scouts: one use stills the bear statues of
+    // this stretch (2d6 fire and Burning on a Dexterity throw lost against 12, by the wiki); a second use would wake them
+    // again, so it is done with as soon as the flag is clear. The fight may begin here: Findal is kept alive in it.
+    // The statues fire at whoever they see until their rune is used, and the party took three blows on the way to it, and "left" the
+    // place: walked back out of the passage, the rune unused, or went off by the map to a waypoint (2026-12-18, twice that day). The
+    // rune is what ends the harm, so it is gone to through it: `braves`.)
     Objective {
         optional: true,
+        braves: true,
         guard: &[FINDAL],
         needs: Some(&IN_PASSAGE),
         ..plain("still the bear statue under the grove", "WLD_Main_A", Goal::Use(BEAR_RUNE), Done::Either(&Done::Unset(BEAR_AWAKE), &FINDAL_OVER))
@@ -417,6 +431,23 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     // (The four stand over Findal 40 m in: plain goblins, far below the party. He lies at 1 hit point and is not a target of
     // theirs while the fight lasts (the tag AI_IGNORED_TARGET): only the party's own spells of an area can kill him.)
     Objective { optional: true, guard: &[FINDAL], needs: Some(&IN_PASSAGE), ..plain(FINDAL_STEPS[0], "WLD_Main_A", Goal::Attack(SCOUTS[0]), Done::Either(&SCOUTS_DEAD, &FINDAL_OVER)) },
+    // (The other statues of the passage are awake still, the wolf's and the two eagles' (one rune each, Act1_DEN_GoblinScouts.txt:45-47; the
+    // bg3.wiki's Underground Passage: "directly interact with the rune that corresponds with the statue's animal shape"), and fire at
+    // whoever stands in their sight: the healing of Findal, and every walk through the passage after, went under their fire. The
+    // scouts down, the runes are used one after the other, through the fire: they are what ends it. Each is used once: a second use of
+    // a rune wakes its statues again, so each is done with as soon as its flag is clear.)
+    Objective {
+        optional: true,
+        braves: true,
+        needs: Some(&IN_PASSAGE),
+        ..plain("still the wolf statue under the grove", "WLD_Main_A", Goal::Use(WOLF_RUNE), Done::Either(&Done::Unset(WOLF_AWAKE), &FINDAL_OVER))
+    },
+    Objective {
+        optional: true,
+        braves: true,
+        needs: Some(&IN_PASSAGE),
+        ..plain("still the eagle statues under the grove", "WLD_Main_A", Goal::Use(EAGLE_RUNE), Done::Either(&Done::Unset(EAGLE_AWAKE), &FINDAL_OVER))
+    },
     // (Any healing that leaves him above 0 hit points with one of the party in the passage sets SavedCaptive (lines 367-392).
     // Cure Wounds is Shadowheart's: where nobody has it ready the cast is given up, and his thanks with it.)
     Objective { optional: true, needs: Some(&IN_PASSAGE), ..plain(FINDAL_STEPS[1], "WLD_Main_A", Goal::Cast("Target_CureWounds", FINDAL), Done::Either(&Done::Flag(FINDAL_HEALED), &FINDAL_OVER)) },

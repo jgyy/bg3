@@ -26,8 +26,19 @@ const POTION_PURSE: i64 = 500;
 /// The most one potion may be worth to be bought (the plain and the greater; the dearer ones are for the luck of the loot).
 const POTION_DEAREST: i64 = 150;
 
-/// The gold kept back from buying a fight's kit.
+/// The gold kept back from buying a fight's kit once gold is plenty (the third act's: see [`reserve`] for the lands before).
 pub(super) const KEPT_BACK: i64 = 1_200;
+
+/// The gold kept back from buying a fight's kit at a party's `level`: little in the first act, where the party was wiped by a githyanki
+/// patrol with 556 gold in its purse and not one scroll or grenade bought (the old reserve of 1,200 held them all back, 2026-12-18);
+/// more as the shops' wares and the road's needs grow dearer.
+pub(super) fn reserve(level: i64) -> i64 {
+    match level {
+        ..=6 => 150,
+        7..=9 => 600,
+        _ => KEPT_BACK,
+    }
+}
 /// The most one piece of a fight's kit may be worth to be bought.
 const KIT_DEAREST: i64 = 900;
 /// How long what the party holds of a fight's kit is taken to be as counted.
@@ -160,7 +171,7 @@ pub(super) fn more(player: &mut Player, have: i64, purse: i64) -> Result<bool, B
     Ok(match player.trade.want {
         Want::Potions => have < potions_wanted(story::party(player)?.len(), purse) && purse >= POTION_PURSE,
         Want::Tools => purse >= TOOL_PURSE,
-        _ => purse > KEPT_BACK,
+        _ => purse > reserve(player.bridge.level(&player.story.host.clone().unwrap_or_default())?.unwrap_or(1)),
     })
 }
 
@@ -198,7 +209,7 @@ pub(super) fn errand(player: &mut Player, host: &str, region: &str, purse: i64, 
             return Ok(Some(step));
         }
     }
-    if purse <= KEPT_BACK {
+    if purse <= reserve(player.bridge.level(host)?.unwrap_or(1)) {
         return Ok(None);
     }
     let have = count(player, false)?;
@@ -281,6 +292,7 @@ mod tests {
         assert_eq!(choose_tool(&held([2, 2]), &wares), None, "enough of both");
         assert_eq!(tool(&format!("OBJ_Kit_ThievesTools_000_{}", guid(lock::KIT))), Some(0));
         assert!(affordable(500, 1_700, KEPT_BACK) && !affordable(501, 1_700, KEPT_BACK) && affordable(501, 501, 0));
+        assert!(reserve(4) < reserve(8) && reserve(8) < reserve(12) && reserve(12) == KEPT_BACK);
     }
 
     #[test]

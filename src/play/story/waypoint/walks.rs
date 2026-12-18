@@ -15,12 +15,13 @@ pub(super) const FAR_SHORT: f64 = 40.0;
 pub(super) const NEAR_ENOUGH: f64 = 25.0;
 /// How near its target a walk that does not get there must end for a waypoint to be judged by that end.
 const NEAR_WALK_END: f64 = 60.0;
-/// How long a walk must be before a waypoint nearer its end is looked for.
-pub const LONG_WALK: f64 = 200.0;
+/// How long a walk must be before a waypoint nearer its end is looked for. (The user's wish, 2026-12-18: "keep waypoint usage to minimum": a walk
+/// of 400 m is walked, a minute and a half of the game's time.)
+pub const LONG_WALK: f64 = 400.0;
 /// How many metres of walking a journey to a waypoint must save to be worth it: ever, and so soon after the last one. (A journey is
 /// half a minute's walk at the speed the game runs at, and to who watches it is the party vanishing and standing elsewhere: saving
 /// 120 m was enough, twenty-nine were made in half an hour, one of them eight seconds after another, 2026-12-16.)
-const SAVES: (f64, f64) = (300.0, 900.0);
+const SAVES: (f64, f64) = (500.0, 1200.0);
 /// How long after a journey the next has to save that much more.
 const SOON: Duration = Duration::from_secs(180);
 /// How many of the waypoints nearest a spot are asked whether a walk from them leads to it (each asking searches the
@@ -196,8 +197,8 @@ mod tests {
 
     #[test]
     fn a_journey_right_after_another_has_to_save_far_more() {
-        assert!(saves_enough(506.0, 179.0, false), "a first one to ground that much nearer");
-        assert!(!saves_enough(579.0, 312.0, false) && !saves_enough(900.0, 179.0, true), "and not on from there for what is walked in half a minute");
-        assert!(saves_enough(1300.0, 40.0, true), "over the whole city and back it is");
+        assert!(saves_enough(706.0, 179.0, false), "a first one to ground that much nearer");
+        assert!(!saves_enough(779.0, 312.0, false) && !saves_enough(1300.0, 179.0, true), "and not on from there for what is walked in a minute");
+        assert!(saves_enough(1800.0, 40.0, true), "over the whole city and back it is");
     }
 }

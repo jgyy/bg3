@@ -156,9 +156,14 @@ impl Player {
         self.story.restore_fruitless(&kept.fruitless);
         self.travel.chasms = kept.chasms.clone();
         self.story.waypoints.places = kept.waypoints.clone();
-        // (Longer stretches were no moves through a wall: scenes and journeys, kept so by an earlier watch.)
+        // (Longer stretches were no moves through a wall: scenes and journeys, kept so by an earlier watch. Nor those across the burning inn's yard: loads.)
         let long = |w: &crate::map::barrier::Line| flat_distance(w[0], w[1]).hypot(w[0][1] - w[1][1]);
-        self.travel.walls = kept.walls.iter().filter(|w| long(w) <= crate::play::story::travel::LEAP_MOST).copied().collect();
+        self.travel.walls = kept
+            .walls
+            .iter()
+            .filter(|w| long(w) <= crate::play::story::travel::LEAP_MOST && !(crate::play::story::walkthrough::act1::in_inn_yard(w[0]) && crate::play::story::walkthrough::act1::in_inn_yard(w[1])))
+            .copied()
+            .collect();
         self.story.explore.seen = kept.explored.clone();
         self.story.explore.stood_by = kept.shrines.clone();
         self.story.explore.visits.stood = kept.areas.clone();

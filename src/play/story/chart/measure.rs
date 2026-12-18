@@ -223,6 +223,14 @@ impl Walks {
     pub fn to(&self, spots: &[Pos]) -> Vec<Option<f64>> {
         spots.iter().map(|s| self.map.grid.nearest(*s, THERE).and_then(|n| self.costs.get(&self.map.grid, n)).map(f64::from)).collect()
     }
+
+    /// How far `spot` stands from the nearest ground the walks reach, when that is within `reach` metres of it (None where no
+    /// ground the walks reach lies so near: an island, a cellar behind a door that is no walk). What one search answers for every
+    /// enemy about, where the way's end for each was a search of its own, most of a second each (six prey out of reach stood the
+    /// party for six seconds, 2026-12-18).
+    pub fn gap(&self, spot: Pos, reach: f64) -> Option<f64> {
+        self.map.grid.nearest_of(spot, reach, |node| self.costs.get(&self.map.grid, node).is_some()).map(|(d, _)| d)
+    }
 }
 
 /// The walks from `from` for `who` (None when the level has no map or the walker stands off it).

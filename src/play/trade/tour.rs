@@ -184,10 +184,16 @@ fn nearest(player: &mut Player, host: &str, level: &str, here: Pos, left: &mut V
     open.sort_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here)));
     for (shop, at) in open {
         left.retain(|s| *s != shop);
-        let asks = [json!({ "query": "CanTrade", "args": [shop, null] }), json!({ "query": "IsDead", "args": [shop, null] }), json!({ "query": "IsEnemy", "args": [host, shop, null] })];
+        let asks = [
+            json!({ "query": "CanTrade", "args": [shop, null] }),
+            json!({ "query": "IsDead", "args": [shop, null] }),
+            json!({ "query": "IsEnemy", "args": [host, shop, null] }),
+            json!({ "query": "IsOnStage", "args": [shop, null] }),
+        ];
         let answers = player.bridge.batch(&asks)?;
         let told = |i: usize, at: &str| answers.get(i).and_then(|a| a.pointer(at)).and_then(Value::as_i64);
-        if told(0, "/args/1") == Some(1) && told(1, "/args/1") != Some(1) && told(2, "/args/2") != Some(1) && !story::explore::guarded(player, level, at) {
+        // (A keeper off stage has left the world, the grove's after its raid: asked to trade it opens a window against nobody that crashes the game.)
+        if told(0, "/args/1") == Some(1) && told(1, "/args/1") != Some(1) && told(2, "/args/2") != Some(1) && told(3, "/args/1") == Some(1) && !story::explore::guarded(player, level, at) {
             return Ok(Some(shop));
         }
         log_info!(LOG, "{shop} keeps no shop now");
@@ -200,7 +206,8 @@ fn nearest(player: &mut Player, host: &str, level: &str, here: Pos, left: &mut V
 pub(super) fn pick(player: &mut Player, host: &str, items: &[String], wares: &[Ware]) -> Result<Option<(usize, i64)>, BridgeError> {
     let Some(tour) = player.trade.tour.clone() else { return Ok(None) };
     let purse = loot::gold(player, host)?;
-    let kept = kept_back(player.bridge.level(host)?.unwrap_or(1));
+    let level = player.bridge.level(host)?.unwrap_or(1);
+    let kept = kept_back(level);
     // (What was refused once is worth nothing to anybody who chooses.)
     let open: Vec<Ware> = items.iter().zip(wares).map(|(item, w)| if tour.refused.contains(guid(item)) { Ware { worth: 0, ..*w } } else { *w }).collect();
     let (mut fits, mut keep, mut choice) = (None, 0, None);
@@ -230,9 +237,9 @@ pub(super) fn pick(player: &mut Player, host: &str, items: &[String], wares: &[W
                 kit::count(player, true)?;
                 (player.trade.held.choose(&open).filter(|(i, worth)| kit::raises(&open[*i]) && *worth <= purse), 0)
             }
-            Want::Kit if purse > kit::KEPT_BACK => {
+            Want::Kit if purse > kit::reserve(level) => {
                 kit::count(player, true)?;
-                (player.trade.held.choose(&open).filter(|(_, worth)| kit::affordable(*worth, purse, kit::KEPT_BACK)), kit::KEPT_BACK)
+                (player.trade.held.choose(&open).filter(|(_, worth)| kit::affordable(*worth, purse, kit::reserve(level))), kit::reserve(level))
             }
             Want::Supplies if purse > kept && supplies(player)? < if purse >= RICH { FILL } else { SHORT } => (choose(&open), kept),
             _ => (None, 0),

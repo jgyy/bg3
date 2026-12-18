@@ -102,8 +102,9 @@ fn asked_level(need: &Done) -> Option<i64> {
 }
 
 /// How many times a stage's gate that finds the party short of its level has the level taken up again before the party goes on
-/// short.
-const SHORT_TRIES: u32 = 3;
+/// short. (Twelve: the level is the user's own rule, "the level gate is correct", 2026-12-18; with three the party left the first
+/// act's wild country 1,200 experience short of the fifth level, side quests not yet coded still to be done there.)
+const SHORT_TRIES: u32 = 12;
 
 /// The user's rule (2026-12-10): each stage is entered at its level. Where the party comes to it short with nothing left to hunt,
 /// all it gave up, let be or kept off on that level is taken up again, where it stands: the side matters, the hunts, the areas no
@@ -134,15 +135,25 @@ fn taken_up_again(player: &mut Player, o: &Objective, level_asked: i64) -> Resul
     );
     // (Its side matters with them: given up from a house the party was shut up in, the murders of the city were not looked
     // into again. Not what is done once for all.)
-    for m in MAIN_LINE.iter().filter(|m| m.level == o.level && !m.once && !player.story.fruitless.contains_key(m.name)) {
+    for m in MAIN_LINE.iter().filter(|m| m.level == o.level && !m.once && retaken(m) && !player.story.fruitless.contains_key(m.name)) {
         player.story.given_up.remove(m.name);
     }
-    player.story.hunt.afresh(times > 1);
+    // (The enemies it fell to are taken up again on the second and third time only, as before the tries were twelve: each further time
+    // would send the party at them anew, short of the level that beat them.)
+    player.story.hunt.afresh((2..=3).contains(&times));
     player.story.explore.loaded();
     player.story.loot.locks.look_again();
     player.travel.chart.let_all_go();
     player.travel.forget_ways();
     Ok(true)
+}
+
+/// Whether a step given up is taken up again when the party is short of the level a gate asks: the required ones, and the hunts and
+/// explorations that look for fights. Not a side matter that ran its course minutes ago: with all of the first act's given up again
+/// the party walked 537 m to a trader it had nothing to buy from, and 419 m to a body it had searched, to and fro across the wild
+/// country for a quarter of an hour (the user: "characters are just wasting time roaming around", 2026-12-18).
+pub(super) fn retaken(o: &Objective) -> bool {
+    !o.optional || matches!(o.goal, Goal::Hunt | Goal::Explore)
 }
 
 /// Whether a done-test holds.
@@ -182,7 +193,8 @@ fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bo
         Done::Above(height) => player.bridge.position(host)?.is_some_and(|at| at[1] > height),
         Done::Far(obj, r) => player.bridge.distance(host, obj)?.is_some_and(|d| d > r),
         Done::On(flag, obj) => player.bridge.flag(flag, obj)?,
-        Done::Status(status, who) => player.bridge.has_status(who, status)?,
+        // (One knocked out is at one hit point and awake again a moment after, out of a fight: the drow stood so, and was struck at for minutes.)
+        Done::Status(status, who) => player.bridge.has_status(who, status)? || status == "KNOCKED_OUT" && !player.state.in_combat() && player.bridge.hitpoints(who)? == Some(1),
         Done::Step(quest, step) => player.bridge.query("QuestUpdateIsUnlocked", &[json!(host), json!(quest), json!(step), Value::Null])?.and_then(|a| a.get(3).and_then(Value::as_i64)) == Some(1),
         Done::There(item) => player.bridge.is("IsOnStage", item)?,
         Done::Gone(obj) => !player.bridge.is("IsOnStage", obj)?,
@@ -425,6 +437,26 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
     let Some(level) = level(player, &host)? else { return Ok(None) };
     crate::play::story::explore::areas::note(player, &host, &level)?;
     foresee(player, &host, &level)?;
+    // (The burning inn holds the party till the counsellor is out: its objectives come before all else, the ones given up taken up again, the one given up
+    // longest ago first. Without, the party went to buy from the grove's traders, and the counsellor burnt, 2026-12-18.)
+    if player.story.holding_inn.0 {
+        let mut pick: Option<(&'static Objective, Option<Instant>)> = None;
+        for o in MAIN_LINE.iter().filter(|o| o.level == level && super::act1::inn_objective(o)) {
+            if done(player, &host, &level, o)? {
+                continue;
+            }
+            let at = player.story.given_up.get(o.name).map(|(at, _)| *at);
+            if pick.is_none_or(|(_, best)| matches!((at, best), (None, Some(_))) || matches!((at, best), (Some(a), Some(b)) if a < b)) {
+                pick = Some((o, at));
+            }
+        }
+        if let Some((o, at)) = pick {
+            if at.is_some() {
+                player.story.given_up.remove(o.name);
+            }
+            return Ok(Some((o, host)));
+        }
+    }
     // (What holds the party where it is comes before all else, given up or not: the ones not given up first, in their order.)
     for left in [false, true] {
         for o in MAIN_LINE.iter().filter(|o| o.level == level && o.held) {

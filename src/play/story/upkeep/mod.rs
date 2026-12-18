@@ -28,7 +28,7 @@ use crate::bridge::osi::same;
 use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
-use crate::play::party::{FILL_EVERY, FULL_PARTY, REST_CAMP_WAIT};
+use crate::play::party::{FULL_PARTY, REST_CAMP_WAIT};
 use crate::play::{Player, Step};
 use crate::{log_info, log_warning};
 
@@ -65,7 +65,7 @@ const STAYED_FOR: Duration = Duration::from_secs(300);
 /// [`STAYED_FOR`] and still owed (the one pursued now, given up, or not done yet). (Done with, it holds nobody: the pain
 /// priest's strokes, stood through, kept the party from its night for five minutes, and it went on to the goblins' priestess
 /// and the drow with none of its seven spell slots left, and fell to the drow, 2026-12-18.)
-fn lingering(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
+pub(super) fn lingering(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
     let Some((_, o)) = player.story.upkeep.stayed.filter(|(at, _)| at.elapsed() < STAYED_FOR) else { return Ok(false) };
     if player.story.current().is_some_and(|c| c.name == o.name) || player.story.given_up.contains_key(o.name) {
         return Ok(true);
@@ -119,6 +119,8 @@ pub struct Upkeep {
     /// when an objective whose end is lost once the party leaves was last pursued, and which (no night is slept for a while after it,
     /// while it is still owed)
     stayed: Option<(Instant, &'static Objective)>,
+    /// since when the burning inn has held the party (see `act1::inn_holds`)
+    pub(crate) inn_since: Option<Instant>,
     /// when the camp's company was last counted (see [`super::company`])
     pub(super) company_at: Option<Instant>,
     /// how many times the way to camp was asked for since a companion fell for good (told by the party in camp, or nobody lying dead)
@@ -135,8 +137,6 @@ pub struct Upkeep {
     last_rest: Option<Instant>,
     /// how many rests asked for in a row the game has not heard
     unheard: u32,
-    /// when a long rest in camp was last asked for to fill a party short of four (the companions waiting there are asked along)
-    pub(super) fill_camp: Option<Instant>,
     /// when a companion waiting in camp was last asked along
     asked_along: Option<Instant>,
     /// the companions asked along, once for each asking
@@ -218,6 +218,11 @@ impl Upkeep {
         self.rested_for.take_if(|was| *was == name).is_some()
     }
 
+    /// Whether a long rest is already called for for the objective `name`.
+    pub(crate) fn resting_called(&self, name: &'static str) -> bool {
+        self.resting_for == Some(name)
+    }
+
     /// Calls for a long rest for the objective `name`, which has spent what it needs (lightning for a wall): whether one is called for
     /// (at most [`RESTS_FOR`] times an objective a run). (Without, the Wyrmway's torches were given up for the lightning Gale had spent
     /// on them, the party having rested for them before the game was loaded, 2026-12-17.)
@@ -267,15 +272,7 @@ fn level_up(player: &mut Player) -> Result<(), BridgeError> {
 
 /// The rest the party needs now, if any.
 fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Option<Rest>, BridgeError> {
-    // (A party short of four takes a long rest in camp now and then, where the companions waiting there are asked along.)
-    // (Not while somebody is being swapped for another in camp: between the two the party is short for a moment, and slept a whole night
-    // for it, 2026-12-16.)
-    let size = super::party(player)?.len();
-    if size < FULL_PARTY && !super::roster::sees_to_it(player, host) && player.story.upkeep.fill_camp.is_none_or(|t| t.elapsed() > FILL_EVERY) {
-        player.story.upkeep.fill_camp = Some(Instant::now());
-        log_info!(LOG, "the party is {size} strong: a long rest in camp to ask a companion along");
-        return Ok(Some(Rest::Long));
-    }
+    // (A party short of four is not slept full: the roster goes to camp for a companion without a night's rest, `roster::step`.)
     let mut hurt = None;
     let (mut left, mut full) = (0.0, 0.0);
     let mut drained = None;
@@ -389,7 +386,12 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
     }
     if let Some(why) = drained {
         if crate::play::trade::supplies(player)? >= ONE_DRAINED.1 * crate::play::trade::NIGHT {
-            log_info!(LOG, "{why}: long rest");
+            // (Told once in a while, as the other rests are: asked for at every step it filled the log, 65 lines in an hour, 2026-12-18.)
+            let said = format!("{why}: long rest");
+            if player.story.upkeep.rest_said.as_ref().is_none_or(|(what, at)| *what != said || at.elapsed() > REST_EVERY) {
+                log_info!(LOG, "{said}");
+                player.story.upkeep.rest_said = Some((said, Instant::now()));
+            }
             return Ok(Some(Rest::Long));
         }
     }
@@ -616,6 +618,8 @@ const PATCH_TIME: Duration = Duration::from_secs(3);
 /// How many healing spells at most are cast before one hard fight: its own slots are wanted too (seven went before the
 /// astral plane's guards).
 const PATCH_SPELLS: u32 = 3;
+/// How many healing spells at most are cast for the burning inn, where nothing else gives the party its life back.
+const PATCH_SPELLS_INN: u32 = 10;
 /// The healing spells cast out of a fight, the one that mends most first.
 const HEALS: [&str; 2] = ["Target_CureWounds", "Target_HealingWord"];
 
@@ -623,7 +627,9 @@ const HEALS: [&str; 2] = ["Target_CureWounds", "Target_HealingWord"];
 /// or is healed by whoever knows how. (The roof of Moonrise was gone up to near death, the game barring a long rest
 /// during the assault.) The step, or None when nobody needs it or nothing is left to heal with.
 fn patch_up(player: &mut Player) -> Result<Option<Step>, BridgeError> {
-    if !player.story.current().is_some_and(|o| o.rested) || player.state.in_combat() || player.state.in_dialog() {
+    // (And at the burning inn, where no long rest may be had: the party went in at one hit point, and burnt.)
+    let inn = player.story.holding_inn.0;
+    if !player.story.current().is_some_and(|o| o.rested || inn) || player.state.in_combat() || player.state.in_dialog() {
         return Ok(None);
     }
     let party = super::party(player)?;
@@ -644,7 +650,7 @@ fn patch_up(player: &mut Player) -> Result<Option<Step>, BridgeError> {
         }
         let name = player.story.current().map_or("", |o| o.name);
         let spent = player.story.upkeep.patch_casts.filter(|(of, _)| *of == name).map_or(0, |(_, casts)| casts);
-        if spent >= PATCH_SPELLS {
+        if spent >= if inn { PATCH_SPELLS_INN } else { PATCH_SPELLS } {
             continue;
         }
         player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
@@ -787,12 +793,19 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     let needed = if soon && !ahead && !next_night { None } else { rest_needed(player, host, screen)? };
     let only_for_the_story = needed.is_none() && nights && (!soon || ahead || next_night);
     let rest = needed.or(only_for_the_story.then_some(Rest::Long));
+    // (A visit to camp for a companion is no night: the party slept through each one, supplies and Florrick and all.)
+    let rest = if in_camp && player.story.roster_of.filling() { None } else { rest };
     // (Cazador lies beaten in his coffin: after a night he would be whole again. Nor where what the objective is after is lost once the party
     // leaves: the night in camp let the burning inn burn down with the counsellor in it, twice, 2026-12-17.)
     // (And for a while after: given up, the walk after the counsellor gave way to the tollhouse, whose rest killed her all the same.)
-    if let Some(o) = player.story.current().filter(|o| o.stays) {
+    // (The burning inn's objectives hold the party only once it has entered the inn: before, it rests as it needs, at a single hit point too.)
+    let inn_entered = player.story.inn_entered;
+    if let Some(o) = player.story.current().filter(|o| o.stays && (inn_entered || !super::walkthrough::act1::inn_objective(o))) {
         player.story.upkeep.stayed = Some((Instant::now(), o));
     }
+    // (A short rest burns nothing down: the party at the inn, at one hit point, takes it for the night it may not have, if it has one left; if not,
+    // it is healed by potion and spell, `patch_up`.)
+    let rest = if rest == Some(Rest::Long) && player.story.holding_inn.0 { screen.named("ShortRestItem").and_then(|n| n.enabled).filter(|on| *on).map(|_| Rest::Short) } else { rest };
     let stayed = rest == Some(Rest::Long) && lingering(player, host)?;
     let rest = rest.filter(|rest| *rest != Rest::Long || !(stayed || player.story.current().is_some_and(|o| o.sleepless)));
     if rest.is_some() && player.saved_at.is_some_and(|t| t.elapsed() < super::waypoint::AFTER_SAVE) {
@@ -935,6 +948,8 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         player.story.upkeep.last_leave = Some(Instant::now());
         if click(player, screen, "GoToCampItem")? {
             log_info!(LOG, "the party rested: leaving camp");
+            // (Each visit to camp asks its companions afresh: counted for good, a companion asked three times over a whole run was never asked again.)
+            player.story.upkeep.asks.clear();
             player.story.upkeep.left_camp = Some(Instant::now());
             player.story.talkers.left_camp();
             return Ok(Some(Step::Acted("left camp".into())));

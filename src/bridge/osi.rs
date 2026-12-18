@@ -165,6 +165,13 @@ impl Bridge {
         Ok(self.query(query, &[json!(obj), Value::Null])?.is_some_and(|a| n(&a, 1) != 0))
     }
 
+    /// Whether `obj` is on stage, in the world (the story takes a character off it when it leaves for good: the grove's tieflings once the raid
+    /// is over, Dammon and the chef among them. What is off stage keeps its place and its wares and answers every other question as before, and
+    /// asked to trade it opens a window against nobody, which takes the game down when it is closed, 2026-12-18).
+    pub fn on_stage(&self, obj: &str) -> Result<bool, BridgeError> {
+        self.is("IsOnStage", obj)
+    }
+
     /// Whether `who` has `what` in sight from where it stands.
     pub fn sees(&self, who: &str, what: &str) -> Result<bool, BridgeError> {
         Ok(self.query("HasLineOfSight", &[json!(who), json!(what), Value::Null])?.is_some_and(|a| n(&a, 2) != 0))

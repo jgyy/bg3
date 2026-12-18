@@ -53,8 +53,9 @@ const WALK_SHORT: f64 = 12.0;
 const DETOUR_TIMES: f64 = 3.0;
 /// How many metres more than that a walk to prey may be.
 const DETOUR_ADD: f64 = 120.0;
-/// How many enemies are looked up on the map in one step (each a search of the level's ground).
-const LOOKUPS: usize = 6;
+/// How many enemies are looked up on the map in one step (one search of the level's ground answers for them all, bar a way
+/// past the first that leads there).
+const LOOKUPS: usize = 16;
 /// What a party member strikes for in a round, for each of its levels (a party of four of level 3 was seen to strike
 /// for some 33 hit points a round: a barbarian's two blows, a fighter's one, a guiding bolt and a fire bolt, at the
 /// rate they land).
@@ -273,6 +274,16 @@ impl Hunt {
         beatable_staking(party, &foes, bold)
     }
 
+    /// Leaves the prey hunted now, and its group, for the rest of the run: the party ended in a pocket on the way to it. (Written down
+    /// as unreachable only, it was forgotten with the journey out of the pocket, and the party set out again the same minute for the
+    /// goblin sleepers of the defiled temple, 700 m to the pocket and a waypoint back out, three times in a quarter of an hour, 2026-12-18.)
+    pub(crate) fn leave_prey_for_good(&mut self) -> Option<String> {
+        let name = self.prey.take()?;
+        let with = self.sightings.iter().find(|s| s.name == name).map_or_else(|| vec![name.clone()], |s| self.group(s));
+        self.left_for_good.extend(with);
+        Some(name)
+    }
+
     /// The names of `prey` and of those of its group.
     fn group(&self, prey: &Sighting) -> Vec<String> {
         self.sightings.iter().filter(|s| s.name == prey.name || prey.at.zip(s.at).is_some_and(|(a, b)| together(a, b))).map(|s| s.name.clone()).collect()
@@ -387,6 +398,9 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
     let host_level = player.bridge.level(who)?.unwrap_or(1);
     let party = strength(player)?;
     let mut lookups = 0;
+    // (The walks from where `who` stands, searched once for the prey looked up in this step; the outer None is "not yet", the inner
+    // None a level with no map.)
+    let mut flood: Option<Option<super::chart::Walks>> = None;
     let prey = loop {
         // (The prey hunted already, while it stands; else the nearest that is safe; with nothing safe left a harder
         // fight, before the hunt is given up.)
@@ -407,9 +421,16 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         }
         // New prey: where the level has a map, one no walk leads to (in a cellar behind a door, on an island) is left
         // at once, not walked towards for minutes.
-        let short = match prey.at {
-            Some(at) => super::chart::short_of(player, who, from, at)?,
-            None => None,
+        // (One search of the level answers for every prey of this look: the way's end for each was a search of its own, most of a second
+        // each, and six prey out of reach stood the party for six seconds, 2026-12-18. Ground the walks reach within `WALK_SHORT` of the
+        // prey is as good as the way's end there; none is "far", whatever the way's end would have said of how far.)
+        if flood.is_none() {
+            flood = Some(super::chart::walks_from(player, who, from)?);
+        }
+        let short = match (prey.at, flood.as_ref().and_then(Option::as_ref)) {
+            (Some(at), Some(walks)) => Some(walks.gap(at, WALK_SHORT).unwrap_or(f64::INFINITY)),
+            (Some(at), None) => super::chart::short_of(player, who, from, at)?,
+            (None, _) => None,
         };
         if short.is_some_and(|s| s > WALK_SHORT) {
             // (From another waypoint a walk may lead there: the party stands where the map has no way out, down a
@@ -428,7 +449,8 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
                     return Ok(Some(Step::Acted("fast travel".into())));
                 }
             }
-            log_info!(LOG, "{name}: no walk leads to {} (the map's way ends {:.0} m short): leaving it and those with it", prey.name, short.unwrap_or_default());
+            let ends = short.filter(|s| s.is_finite()).map_or_else(|| format!("no ground the walks reach within {WALK_SHORT:.0} m of it"), |s| format!("the map's way ends {s:.0} m short"));
+            log_info!(LOG, "{name}: no walk leads to {} ({ends}): leaving it and those with it", prey.name);
             player.story.hunt.unreachable.extend(group);
             player.story.hunt.unreachable_streak += 1;
             // (A hunt that grows the party to a stage's level goes through all the prey there is before it is given up, and so

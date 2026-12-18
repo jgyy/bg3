@@ -3,8 +3,10 @@
 
 use super::*;
 
+pub(super) mod after;
 pub(super) mod goblins;
 pub(crate) mod grove;
+pub(super) mod side;
 
 /// Answers that pull Gale out of the portal and bring him along.
 const GALE_ANSWERS: &[&str] = &["touch the sigil", "pull", "grab", "help", "join", "come with", "travel with", "together", "with me", "stay with me", "rejoin"];
@@ -156,6 +158,10 @@ const INN_RUBBLE: &str = "S_PLA_TavernInvestigation_Obstruction_649559a6-2430-41
 const INN_RUBBLE_GONE: &str = "PLA_TavernInvestigation_Quest_WallCollapsed_391d017d-cbfb-768a-086d-ea404313eab4";
 /// The locked door of the room upstairs in the burning inn where Counsellor Florrick is shut in.
 const FLORRICK_DOOR: &str = "S_PLA_TavernInvestigation_DesireDoor_4f19d4a7-b9b0-4a6f-a9ce-b2442ad8a307";
+/// The key of the counsellor's door, in the pack of the innkeeper who lies dead at the west end of the inn (Act1_PLA_TavernInvestigation.txt).
+const INN_KEY: &str = "S_PLA_TavernInvestigation_DesireDoorKey_c8feace1-e292-4fb9-bb98-2bae35020fc5";
+/// Whether the party holds the key of the counsellor's door.
+const HAS_INN_KEY: Done = Done::Held(INN_KEY);
 /// The great barrel that stands where the counsellor jumps down to.
 const INN_BARREL: &str = "S_PLA_ObstructionBoulder_37482bca-5618-4877-a70f-82f0cdb6ceb3";
 /// The jammed door between the halves of the burning inn's upper floor.
@@ -166,6 +172,68 @@ const INN_DOOR: &str = "S_PLA_TavernInvestigation_RoomDoor3_9fff6aeb-8bd1-43bd-b
 /// off as they walk about.)
 const INN_OVER: Done =
     Done::Either(&Done::Flag("GLO_Desire_State_FreedInAct1_1c35d0f4-4a04-4153-9310-19b5e87f3c92"), &Done::Flag("PLA_TavernInvestigation_State_BurntDown_ad34c392-4499-402c-ae51-8c3d40985f8b"));
+/// The flags that tell the counsellor stands in a place where the burning inn's end spares them (they go on and off as they walk about).
+const INN_FREED_NOW: [&str; 2] = ["PLA_Desire_State_Freed_1c015349-190c-d49f-1d93-227886976509", "PLA_Desire_State_Freed2_46dbc8ef-61fa-42c4-bc89-4a8f53d53e5b"];
+/// The burning inn as an objective to ask about, done once the counsellor is out or the inn burnt down.
+const INN_PROBE: Objective = plain("the burning inn is over", "WLD_Main_A", Goal::Explore, INN_OVER);
+/// How near the burning inn the host is for it to hold the party, in metres.
+const INN_HOLD_NEAR: f64 = 150.0;
+/// The middle of the burning inn's inner trigger (`BurnDownTrigger_Inner`): the inn is set to burn down once somebody of the party has been in it.
+const INN_INNER: crate::bridge::osi::Pos = [-81.7, 37.6, 612.3];
+/// How near that middle the host is, in metres, for the inn to be counted as entered.
+const INN_INNER_NEAR: f64 = 14.0;
+
+/// The flag the game sets when somebody of the party first enters the inn's inner trigger: the inn is primed to burn down from then on
+/// (`DB_PLA_TavernInvestigation_PrimeForFire`, with it) when the party leaves, rests long or leaves the land.
+const INN_PRIMED: &str = "PLA_Tavern_Knows_Burning_f1d6e5cf-e8d4-4095-a6ef-17dfcd4521b0";
+
+/// Whether the burning inn holds the party: the counsellor alive in it, not out, the inn not burnt down yet, and the host about the place. The
+/// inn burns down, killing them, when the party goes from it, takes a long rest or leaves the land (`PROC_PLA_BurnDownTavern`): no fast travel is
+/// made, no journey to camp, no rest, till they are out. (The party went to camp for a companion at the very moment the counsellor's door
+/// was open, and the counsellor was lost three times running, 2026-12-18.)
+pub(crate) fn inn_holds(player: &mut crate::play::Player, host: &str) -> Result<bool, crate::bridge::BridgeError> {
+    if player.state.level.as_deref() != Some("WLD_Main_A") {
+        return Ok(false);
+    }
+    let (Some(there), Some(here)) = (player.bridge.position(FLORRICK)?, player.bridge.position(host)?) else { return Ok(false) };
+    // (Held only once the inn is entered: before it, the party rests and travels as it likes. The game itself notes the entering, in a flag a
+    // save keeps: the party loaded back into the yard at one hit point, and took the long rest that burnt the inn down, 2026-12-18.)
+    player.story.inn_entered |= crate::bridge::osi::flat_distance(here, INN_INNER) < INN_INNER_NEAR || player.bridge.flag(INN_PRIMED, "NULL_00000000-0000-0000-0000-000000000000")?;
+    if !player.story.inn_entered || crate::bridge::osi::flat_distance(here, there) > INN_HOLD_NEAR || player.bridge.is("IsDead", FLORRICK)? {
+        return Ok(false);
+    }
+    let level = player.state.level.clone().unwrap_or_default();
+    if super::progress::done(player, host, &level, &INN_PROBE)? {
+        return Ok(false);
+    }
+    for flag in INN_FREED_NOW {
+        if player.bridge.flag(flag, "NULL_00000000-0000-0000-0000-000000000000")? {
+            return Ok(false);
+        }
+    }
+    // (Not for ever: a rescue that cannot be made is given up after a while, the counsellor lost, and the party goes on.)
+    Ok(player.story.upkeep.inn_since.get_or_insert_with(std::time::Instant::now).elapsed() < INN_HOLD_MAX)
+}
+
+/// How long the burning inn holds the party at the most.
+const INN_HOLD_MAX: std::time::Duration = std::time::Duration::from_secs(20 * 60);
+
+/// Whether `at` lies in the yard and the buildings of the burning inn (Waukeen's Rest): where walls learnt from the party's moves at once, which were
+/// loads, are forgotten.
+pub(crate) fn in_inn_yard(at: [f64; 3]) -> bool {
+    (-95.0..=-40.0).contains(&at[0]) && (590.0..=620.0).contains(&at[2])
+}
+
+/// Whether the objective of this name is one of the burning inn's.
+pub(crate) fn inn_named(name: &str) -> bool {
+    name.contains("burning inn") || name.contains("counsellor") || name.contains("innkeeper")
+}
+
+/// Whether `o` is one of the objectives of the burning inn (what holds the party only once the inn is entered, [`inn_holds`]).
+pub(crate) fn inn_objective(o: &Objective) -> bool {
+    o.level == "WLD_Main_A" && (o.name.contains("burning inn") || o.name.contains("counsellor"))
+}
+
 /// The gnome of the windmill, Barcus Wroot.
 const BARCUS: &str = "S_FOR_UnfortunateGnome_6e45a00b-bad2-40bb-9403-147b9e92d976";
 /// The moonstone over the gate of the Selûnite outpost in the Underdark, whose light the outpost's statues shoot.
@@ -480,12 +548,31 @@ pub(super) const WILDS: &[Objective] = &[
         stays: true,
         ..plain("smash the barrel in the counsellor's way", "WLD_Main_A", Goal::Attack(INN_BARREL), Done::Either(&Done::Destroyed(INN_BARREL), &INN_OVER))
     },
+    // The key of the counsellor's door lies in the pack of the innkeeper, dead at the inn's west end: taken first, the door gives way to it with no
+    // roll and no blow (without it the door was used four times and nothing came of it, and the party stood in the fire by it, 2026-12-18). Only after the
+    // rubble and the barrel are cleared: the way to the innkeeper leads through the inn, and the key was walked towards from the yard in vain.
+    Objective {
+        optional: true,
+        alone: true,
+        stays: true,
+        braves: true,
+        ..plain("take the innkeeper's key to the counsellor's door", "WLD_Main_A", Goal::Take(INN_KEY), Done::Either(&HAS_INN_KEY, &INN_OVER))
+    },
     Objective {
         optional: true,
         alone: true,
         stays: true,
         braves: true,
         ..plain("break into the burning inn's upstairs", "WLD_Main_A", Goal::Attack(INN_DOOR), Done::Either(&Done::Destroyed(INN_DOOR), &INN_OVER))
+    },
+    // The door, used with the key in the pack, unlocks (the door's talk, with its rolls, is for those without one).
+    Objective {
+        optional: true,
+        alone: true,
+        stays: true,
+        braves: true,
+        prefer: &["unlock", "open"],
+        ..plain("unlock the counsellor's door with the innkeeper's key", "WLD_Main_A", Goal::Use(FLORRICK_DOOR), Done::Either(&Done::Opened(FLORRICK_DOOR), &INN_OVER))
     },
     Objective {
         optional: true,
@@ -522,7 +609,8 @@ pub(super) const WILDS: &[Objective] = &[
         ..plain("free Benryn from the beam in the burning inn", "WLD_Main_A", Goal::Talk(BENRYN), Done::Either(&Done::Flag(BENRYN_FREED), &INN_OVER))
     },
     // (The counsellor is out once past the entrance; the host stays by them till then.)
-    Objective { optional: true, alone: true, stays: true, braves: true, ..plain("see the counsellor out of the burning inn", "WLD_Main_A", Goal::Reach(FLORRICK, 5.0), INN_OVER) },
+    // (Spoken to, not stood by: the talk once they are out is what sets the inn over, and the host stood ten metres off in the fire, with no way to them, 2026-12-18.)
+    Objective { optional: true, alone: true, stays: true, braves: true, ..plain("see the counsellor out of the burning inn", "WLD_Main_A", Goal::Talk(FLORRICK), INN_OVER) },
     // The gnome the goblins strapped to the windmill's sail (Act1_FOR_UnfortunateGnome*.txt): the windmill is stopped
     // (its second lever; the first spins it faster, and the gnome off it), and the chains opened. Before any exploring,
     // and long before another land is gone to (he dies as the level is left with him still on it): he comes to the camp.
@@ -569,8 +657,10 @@ pub(super) const WILDS: &[Objective] = &[
     Objective { optional: true, ..plain("look in the tiefling camp's hay stack", "WLD_Main_A", Goal::Use(HAY_STACK), Done::Flag(HAY_KNOWN)) },
     Objective {
         optional: true,
-        prefer: &["friend", "calm", "gentle", "nut", "sorry", "apolog", "kind", "help", "pet"],
-        avoid: &["punch", "kill", "attack", "punt", "kick", "hit", "stomp", "squash"],
+        // (With Speak with Animals the squirrel offers: "All right, you win. I'm leaving." (the talk ends, nothing came of it: it was the answer given,
+        // twice), then checks of 10 or 5: "[PERSUASION] There's plenty of room for both of us" is the kind one, the Warlock's threat the next; bg3.wiki, Timber.)
+        prefer: &["plenty of room", "friend", "calm", "gentle", "nut", "sorry", "apolog", "kind", "help", "pet", "[persuasion]", "fry you"],
+        avoid: &["punch", "kill", "attack", "punt", "kick", "hit", "stomp", "squash", "i'm leaving", "you win"],
         ..plain("make friends with the squirrel Timber", "WLD_Main_A", Goal::Talk(SQUIRREL), Done::Flag(SQUIRREL_FRIEND))
     },
     Objective {
@@ -632,153 +722,8 @@ pub(super) const WILDS: &[Objective] = &[
     },
 ];
 
-/// What follows the goblin camp's fall in the wild country: the grove's thanks, the owlbear's cub, the Underdark and Grymforge,
-/// and what is left of the land.
-pub(super) const AFTER: &[Objective] = &[
-    // The goblin hunt's reward from Zevlor (Act1_DEN_TieflingRefugees.txt): the camp night that celebrates it plays on a long rest
-    // before the tieflings leave, which the bot's rests bring on.
-    Objective { optional: true, prefer: &["reward", "thank", "accept"], ..plain("take Zevlor's reward for the goblin hunt", "WLD_Main_A", Goal::Talk(ZEVLOR), Done::Flag(HUNT_REWARD_OFFERED)) },
-    // The owlbear in its cave (Act1_FOR_Owlbear.txt): after its fall and a long rest away from the cave, its cub
-    // finds its way to the goblins' camp, and with no goblins left to claim it, to the party's.
-    // (The cave's mouth is used like a door, and is no walk: before it was, "no walk comes near" the owlbear.)
-    // (Not gone into once the fight inside is given up: the way out is the next step then, and the two took turns, in and
-    // out of the cave every four seconds, for as long as the bot ran.)
-    Objective {
-        optional: true,
-        ..plain(
-            "enter the owlbear's cave",
-            "WLD_Main_A",
-            Goal::Use(OWLBEAR_CAVE.0),
-            Done::Either(&Done::Either(&Done::Near(OWLBEAR_CAVE.1, CAVE_WIDE), &Done::GivenUp(SLAY_OWLBEAR)), &Done::Either(&Done::Dead(OWLBEAR), &CUB_SENT)),
-        )
-    },
-    Objective {
-        optional: true,
-        rested: true,
-        prefer: CUB_KEPT.0,
-        avoid: CUB_KEPT.1,
-        undo: &CUB_LOST,
-        ..plain(SLAY_OWLBEAR, "WLD_Main_A", Goal::Attack(OWLBEAR), Done::Either(&Done::Dead(OWLBEAR), &CUB_SENT))
-    },
-    Objective { optional: true, passage: true, ..plain("leave the owlbear's cave", "WLD_Main_A", Goal::Use(OWLBEAR_CAVE.1), Done::Far(OWLBEAR_CAVE.1, CAVE_WIDE)) },
-    // Act1_FOR_Owlbear.txt, Act1_GOB_ChickenChase.txt, GLO_CAMP_OwlbearCub.txt: the mother seen and the cave left, a night's
-    // rest in these lands sends the cub out (to the goblins' camp; with those who would claim it dead, it is the party's
-    // at once), and it comes to the party's camp on two later nights, behind whatever other scene the camp has waiting:
-    // kept at a distance or fed the first night, its wound seen to the second. A fight with it, or the cub downed, loses
-    // it for good. (The user, 2026-12-14: whoever may join the camp is had while they can be.)
-    Objective {
-        optional: true,
-        undo: &CUB_LOST,
-        ..plain("rest a night for the owlbear's cub to leave its cave", "WLD_Main_A", Goal::Nights, Done::Either(&CUB_SENT, &Done::Either(&Done::Flag(CUB_ACQUIRED), &Done::Flag(CUB_FOLLOWER))))
-    },
-    Objective {
-        optional: true,
-        prefer: CUB_KEPT.0,
-        avoid: CUB_KEPT.1,
-        undo: &CUB_LOST,
-        ..plain("rest the nights the owlbear's cub comes to the camp", "WLD_Main_A", Goal::Nights, Done::Flag(CUB_FOLLOWER))
-    },
-    // The way down under the temple is open by now, and others with it: the Underdark, and what was shut before, are
-    // seen the guide's way before anything there is sought. (Most of the land's places left unseen lie below.)
-    plain("explore the Underdark and what was shut before", "WLD_Main_A", Goal::Explore, Done::GivenUp("explore the Underdark and what was shut before")),
-    // (And hunted: every enemy down there the party can take on, and in the other dens the hunts above leave alone. Some
-    // hundred stand in the Underdark, of levels 4 and 5: left, a party came to the second act's end a level and more short.)
-    Objective { ground: Ground::Dens, ..plain("hunt down what the Underdark and the dens hold", "WLD_Main_A", Goal::Hunt, Done::GivenUp("hunt down what the Underdark and the dens hold")) },
-    // (Blurg, Derryth and Omeluum among the myconids; Brem in the Zhentarim's hideout, who sells the bow that adds its archer's strength.)
-    Objective { optional: true, ..plain("buy from the traders among the myconids", "WLD_Main_A", Goal::Shop(shops::MYCONIDS), Done::GivenUp("buy from the traders among the myconids")) },
-    Objective { optional: true, ..plain("buy from the Zhentarim's trader", "WLD_Main_A", Goal::Shop(shops::ZHENTARIM), Done::GivenUp("buy from the Zhentarim's trader")) },
-    // The dark lake's raft (Act1_UND_EbonLake.txt, UND_DarkLake_Boat): the far shore, the duergar's camp and Grymforge behind
-    // it, is come to by no walk. The raft is boarded at the cave's shore and sailed out; the duergar's patrol meets it on
-    // the water (talked round or fought: both end the meeting), and it is sailed on. Whatever lies over there is then the
-    // exploring's and the hunt's, and the gnome Barcus's errand below; the way out is by the map.
-    Objective {
-        optional: true,
-        prefer: SAIL_ON.0,
-        avoid: SAIL_ON.1,
-        ..plain("sail out on the Underdark's dark lake", "WLD_Main_A", Goal::Use(RAFT_AT_CAVE), Done::Either(&Done::Flag(RAFT_SAILED), &CROSSED_THE_LAKE))
-    },
-    Objective {
-        optional: true,
-        prefer: SAIL_ON.0,
-        avoid: SAIL_ON.1,
-        ..plain("sail on to the duergar's shore", "WLD_Main_A", Goal::Use(RAFT_ON_LAKE), Done::Either(&CROSSED_THE_LAKE, &Done::Unset(RAFT_SAILED)))
-    },
-    plain("explore Grymforge and the far shore", "WLD_Main_A", Goal::Explore, Done::GivenUp("explore Grymforge and the far shore")),
-    Objective { ground: Ground::Dens, ..plain("hunt down what the far shore holds", "WLD_Main_A", Goal::Hunt, Done::GivenUp("hunt down what the far shore holds")) },
-    // (The duergar sell while they are at peace with the party: before Nere is dug out.)
-    Objective { optional: true, ..plain("buy from Grymforge's traders", "WLD_Main_A", Goal::Shop(shops::GRYMFORGE), Done::GivenUp("buy from Grymforge's traders")) },
-    // Act1_UND_DuergarCamp_Excavation.txt (research of 2026-12-14, `probes/access/followers.md`): Barcus is one of the gnomes
-    // the duergar work at Grymforge's cave-in, and he comes to the camp only once they are free. The elder Brithvar's offer
-    // is taken up first (it is what lets the party stand with his rebels); the cave-in is struck down, never used (a use
-    // starts the mind's talk with Nere behind it, and the second rest or leaving after that empties Grymforge of its
-    // gnomes for good); Nere comes out and the talk picks the side: the gnomes', with Brithvar's rebels, against Nere and
-    // his guards; then Brithvar is asked for the gnomes' freedom. Barcus is spoken to before any rest. (The answers are the
-    // wiki's where it has them, guesses where it does not.)
-    Objective {
-        optional: true,
-        prefer: &["i'm in", "deal", "agree", "help you", "kill nere"],
-        avoid: &["attack", "tell nere", "not interested"],
-        ..plain("take up the duergar elder's offer", "WLD_Main_A", Goal::Talk(BRITHVAR), Done::Either(&Done::Flag(MUTINY_AGREED), &GNOMES_SETTLED))
-    },
-    Objective {
-        optional: true,
-        rested: true,
-        prefer: NERE_ANSWERS.0,
-        avoid: NERE_ANSWERS.1,
-        undo: &[NERE_CLOCK, GNOMES_EXECUTED],
-        ..plain("break the cave-in over Nere", "WLD_Main_A", Goal::Attack(CAVE_IN), Done::Either(&Done::Flag(CAVE_IN_CLEARED), &GNOMES_SETTLED))
-    },
-    // (No blow before the talk has chosen the side: one struck in the scene sets everybody on the party.)
-    Objective {
-        optional: true,
-        unsaved: true,
-        prefer: NERE_ANSWERS.0,
-        avoid: NERE_ANSWERS.1,
-        focus: &[NERE],
-        guard: &[BARCUS],
-        undo: &[GNOMES_EXECUTED],
-        ..plain("stand against Nere for the gnomes", "WLD_Main_A", Goal::Talk(NERE), Done::Either(&Done::Flag(NERE_FIGHT_OVER), &GNOMES_SETTLED))
-    },
-    Objective {
-        optional: true,
-        prefer: &["and the slaves", "set them free", "let them go"],
-        avoid: &["keep them", "yours"],
-        ..plain("have the gnomes set free", "WLD_Main_A", Goal::Talk(BRITHVAR), GNOMES_SETTLED)
-    },
-    // Act1_UND_UnfortunateGnome.txt: freed at the windmill, Barcus Wroot turns up among the duergar of the Underdark,
-    // working for them; spoken to there, he runs for the party's camp (and is found in the later acts' camps).
-    Objective {
-        optional: true,
-        prefer: &["my camp", "our camp", "camp", "come with", "join us", "get out of here"],
-        avoid: &["attack", "kill", "back to work", "none of my"],
-        ..plain("send Barcus to the camp", "WLD_Main_A", Goal::Talk(BARCUS), Done::Either(&Done::Flag(BARCUS_TO_CAMP), &Done::Unset(BARCUS_AMONG_DUERGAR)))
-    },
-    // (What was too strong before the goblins fell, and what opened since.)
-    // The Blighted Village's Shabby Wooden Doors (the masterwork cellar's outside door, S_FOR_MasterworkOutsideDoor) are locked,
-    // and a lock is not picked in sight of the villagers. The key lies on the ground in the village (52, 35, 420): it is taken
-    // first, and the door is then unlocked with it, as a player does (the explorer stood before the door for want of it).
-    Objective {
-        optional: true,
-        ..plain(
-            "take the masterwork cellar's key",
-            "WLD_Main_A",
-            Goal::Take("S_FOR_MasterworkKey_5800deab-10e2-4f78-9077-3b3d4d283fb6"),
-            Done::Held("S_FOR_MasterworkKey_5800deab-10e2-4f78-9077-3b3d4d283fb6"),
-        )
-    },
-    plain("explore what is left of the wild country", "WLD_Main_A", Goal::Explore, Done::GivenUp("explore what is left of the wild country")),
-    // The wild country's small campsites, each an area of its own: which one the party comes to is told by where it goes to
-    // camp from (Act1a_Camp.txt: `DB_MiniCampTrigger`; the Druid Grove's, the Underdark's and Grymforge's are had by the rests
-    // there).
-    Objective { optional: true, ..plain("camp in the Whispering Depths", "WLD_Main_A", Goal::Camp(DEPTHS_WAYPOINT), Done::SetFoot("CAMP_GraniteCave")) },
-    Objective { optional: true, ..plain("camp in the chapel's crypt", "WLD_Main_A", Goal::Camp(JERGAL_BUTTON), Done::SetFoot("CAMP_DungeonAbbey")) },
-    Objective { optional: true, ..plain("camp in the toll house's cellar", "WLD_Main_A", Goal::Camp(TOLLHOUSE_LADDER), Done::SetFoot("CAMP_Basement")) },
-    // (Every enemy left in it, for its experience.)
-    plain("hunt down the last of the wild country", "WLD_Main_A", Goal::Hunt, Done::GivenUp("hunt down the last of the wild country")),
-];
-
-/// The way out of the wild country, and the Mountain Pass.
-pub(super) const EXIT: &[Objective] = &[
+/// The way out of the wild country, and the Mountain Pass up to the githyanki crèche.
+pub(super) const EXIT_A: &[Objective] = &[
     // GLO_LevelSwap_PostEA.txt: the plains' teleporter to the Mountain Pass (CRE_Main_A). The road passes the bridge
     // where a githyanki patrol questions the party (Lae'zel answers for it): told the truth, the patrol's captain has
     // the party killed; played along with, the patrol flies off.
@@ -836,6 +781,10 @@ pub(super) const EXIT: &[Objective] = &[
         optional: true,
         ..plain("buy from the crèche's quartermistress and the trail's trader", "CRE_Main_A", Goal::Shop(shops::CRECHE), Done::GivenUp("buy from the crèche's quartermistress and the trail's trader"))
     },
+];
+
+/// The Mountain Pass from the crèche's hunt on, and the road down to the Shadow-Cursed Lands.
+pub(super) const EXIT_B: &[Objective] = &[
     Objective {
         ground: Ground::Around(CRECHE_WAYPOINT, CRECHE_WIDE),
         ..plain("gain experience in the githyanki crèche", "CRE_Main_A", Goal::Hunt, Done::GivenUp("gain experience in the githyanki crèche"))
