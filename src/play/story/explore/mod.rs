@@ -17,10 +17,12 @@ use crate::{log_info, log_warning};
 
 pub(crate) mod areas;
 mod extras;
+mod focus;
 pub(crate) mod limits;
 mod report;
 mod tinker;
 mod treasure;
+mod walled;
 
 use extras::{extras, quests};
 pub(crate) use limits::{barred, guarded, not_yet, off_limits};
@@ -207,6 +209,10 @@ pub struct Explorer {
     shrines: Option<(String, Vec<(String, Pos)>)>,
     /// the waypoints the party has stood by (or given up on), by level
     pub(crate) stood_by: BTreeMap<String, BTreeSet<String>>,
+    /// whether every pass walks to all the ground left of its land, the bare ground of long-visited areas too (the party short of a gate's level)
+    pub(crate) thorough: bool,
+    /// what of a level no walk could ever come to (see [`walled`])
+    walled: walled::Walled,
     /// the waypoint walked to now, and since when
     shrine: Option<(String, Instant)>,
     /// how many waypoints in a row no walk led to, and since when the waypoints are let be (the party is cut off from them)
@@ -295,12 +301,14 @@ impl Explorer {
         }
     }
 
-    /// How many of the spots of `level` were seen, of how many, and how many no walk got to: where it was taken up.
+    /// How many of the spots of `level` were seen, of how many, and how many no walk got to (or could ever: see [`walled`]): where it
+    /// was taken up.
     pub(crate) fn coverage(&self, level: &str) -> Option<(usize, usize, usize)> {
         let (_, all) = self.tiles.as_ref().filter(|(of, _)| of == level)?;
         let seen = self.seen.get(level);
         let seen_n = all.iter().filter(|t| seen.is_some_and(|s| s.contains(&t.key))).count();
-        let unreached = all.iter().filter(|t| self.unreached.1.contains(&t.key) && !seen.is_some_and(|s| s.contains(&t.key))).count();
+        let walls = self.walls(level);
+        let unreached = all.iter().filter(|t| (self.unreached.1.contains(&t.key) || walls.is_some_and(|w| w.has(&t.key))) && !seen.is_some_and(|s| s.contains(&t.key))).count();
         Some((seen_n, all.len(), unreached))
     }
 
@@ -451,13 +459,7 @@ impl Explorer {
         }
         let ship = super::loot::touch::everything_on(level);
         let near = |t: &Tile| {
-            let (reach, height) = if guide::guided(t.key) {
-                GUIDE_SEEN
-            } else if ship {
-                SHIP_SEEN
-            } else {
-                (SEEN, SEEN_HEIGHT)
-            };
+            let (reach, height) = walled::sight(t, ship);
             flat_distance(t.spot, from) <= reach && (t.spot[1] - from[1]).abs() <= height
         };
         let looked: Vec<&Tile> = all.iter().filter(|t| near(t)).collect();
@@ -481,17 +483,19 @@ impl Explorer {
         }
     }
 
-    /// The unseen tiles of the level (those left for this pass, those by `dangers`, those about where the party
-    /// fell, `shunned`, and those in the boxes `closed` off, aside).
+    /// The unseen tiles of the level (those left for this pass, those no walk could ever come to, those by `dangers`, those about
+    /// where the party fell, `shunned`, and those in the boxes `closed` off, aside).
     fn unseen(&self, level: &str, dangers: &[Pos], shunned: &[Pos], closed: &[[f64; 6]]) -> Vec<Tile> {
         let Some((_, all)) = self.tiles.as_ref().filter(|(of, _)| of == level) else { return Vec::new() };
         let seen = self.seen.get(level);
         let failed = self.failed.get(level);
+        let walls = self.walls(level);
         let near = |spots: &[Pos], t: &Tile, reach: f64| spots.iter().any(|d| flat_distance(*d, t.spot) < reach);
         all.iter()
             .filter(|t| {
                 !seen.is_some_and(|s| s.contains(&t.key))
                     && !self.unreached.1.contains(&t.key)
+                    && !walls.is_some_and(|w| w.has(&t.key))
                     && !failed.is_some_and(|f| f.get(&t.key).is_some_and(|n| *n >= FAILED_TIMES))
                     && !near(dangers, t, CLEAR)
                     && !near(shunned, t, FALL_CLEAR)
@@ -535,6 +539,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         player.story.explore.fruitless = (0, 0);
     }
     player.story.explore.look(&level, from);
+    walled::look_for(player, who, &level, from)?;
     // (Stuck about one spot, a ledge no walk or jump leaves: by another waypoint.)
     match player.story.explore.anchor {
         Some((at, since)) if flat_distance(at, from) < 2.0 && (at[1] - from[1]).abs() < 2.0 => {
@@ -621,6 +626,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         let fell: Vec<Pos> = player.story.hunt.deathly(strength, &level).collect();
         let closed = closed_off(player, &level);
         let open: Vec<Tile> = player.story.explore.unseen(&level, &dangers, &fell, &closed).into_iter().filter(|t| !areas::beyond(player, &level, t.spot)).collect();
+        let (open, focused) = focus::narrow(player, name, &level, open);
         if open.is_empty() {
             let step = extras(player, who, &level, from, name)?;
             return Ok(step.or_else(|| look_again(player, &level, name)));
@@ -707,6 +713,9 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             let nearest = walked.iter().enumerate().filter_map(|(i, w)| w.map(|w| (i, w))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| (i, None));
             let chosen = if ship { nearest } else { group(&spots, &places, &walked, &by_map, &worth) };
             let Some((best, place)) = chosen else {
+                if focused {
+                    return Ok(Some(Step::Acted(focus::widen(player, name, &open))));
+                }
                 if player.story.explore.reported.as_ref() != Some(&(level.clone(), open.len())) {
                     log_info!(LOG, "{name}: the {} places left are scattered or shut: left for later: {}", open.len(), clusters(&open));
                     player.story.explore.reported = Some((level.clone(), open.len()));

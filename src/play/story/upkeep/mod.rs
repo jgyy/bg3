@@ -45,8 +45,6 @@ const HURT: f64 = 0.65;
 const SETTLED: Duration = Duration::from_secs(5);
 /// The share of their hit points every party member has when the party is fresh enough for a hard fight.
 const FRESH: f64 = 0.9;
-/// The share of their hit points below which a party member is worn enough to spend a spare night's supplies on.
-const SPARED: f64 = 0.8;
 /// The share of their spell slots the casters have when the party is fresh enough for a hard fight. (Three quarters of them, it slept
 /// a night before the owlbear with four of seven left, and seven nights in twenty minutes: the user, 2026-12-18, "try not to waste
 /// camp supplies if not required".)
@@ -88,8 +86,9 @@ const REST_QUESTION: Duration = Duration::from_millis(2500);
 const UNHEARD: u32 = 4;
 /// How long a long rest asked for may take before the bot stops waiting for it (camp, the night's scenes, the rest).
 const REST_TIMEOUT: Duration = Duration::from_secs(300);
-/// How long after asking to leave camp it is not asked again (the party is moved out over a few seconds).
-const LEAVE_EVERY: Duration = Duration::from_secs(20);
+/// How long after asking to leave camp it is not asked again (the party is moved out over a few seconds: three, seen 2026-12-18; a scene
+/// that took the click left the party standing in camp twenty seconds at a time, twice over, when this was twenty).
+const LEAVE_EVERY: Duration = Duration::from_secs(6);
 /// The companions whose spells the fights lean on.
 pub(crate) const CASTERS: [&str; 2] = [GALE, SHADOWHEART];
 /// The flag the camp sets for its night (talks around the fire, then sleep).
@@ -319,15 +318,12 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
     if starved {
         return Ok(None);
     }
-    // A night to spare is spent on going into a hunt's fights fresh. (And those the party fell to worn are worth
-    // another try once it is whole: once a level.)
+    // A night to spare is spent on going into a hunt's fights fresh: with the casters' spell slots spent (hit points a short rest or
+    // [`HURT`] see to: a member under four fifths of them took the party to camp after nearly every fight, three long rests in half
+    // an hour, "going back to camp doing nothing", the user, 2026-12-18). (And those the party fell to worn are worth another try
+    // once it is whole: once a level.)
     if player.story.current().is_some_and(|o| o.goal == Goal::Hunt) {
-        let mut worn = full > 0.0 && left < FRESH_SLOTS * full;
-        for member in super::party(player)? {
-            if let (Some(hp), Some(max)) = (player.bridge.hitpoints(&member)?, player.bridge.max_hitpoints(&member)?) {
-                worn |= max > 0 && hp > 0 && (hp as f64) < SPARED * max as f64;
-            }
-        }
+        let worn = full > 0.0 && left < FRESH_SLOTS * full;
         if worn && crate::play::trade::supplies(player)? >= crate::play::trade::SPARE {
             log_info!(LOG, "the camp has a night's supplies to spare and the party is worn ({left:.0} of {full:.0} spell slots left): long rest before the hunt");
             let level = player.bridge.level(host)?;
@@ -426,9 +422,10 @@ fn night(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
         player.story.upkeep.day_ended = None;
         return Ok(None);
     }
-    // (A walk to the chest or to the bed is gone on with at every look: paced as the night's talks are, the host stood six seconds
-    // between two steps of it.)
-    let paced = !player.story.upkeep.camp.under_way() && player.story.upkeep.last_night.is_some_and(|t| t.elapsed() < NIGHT_PACE);
+    // (A walk to the chest, to the bed or to one of the camp's traders is gone on with at every look: paced as the night's talks are,
+    // the host stood six seconds between two steps of it; Volo, 25 m off, was walked to in 36 s, 2026-12-18.)
+    let errand = player.story.upkeep.camp.under_way() || player.trade.under_way();
+    let paced = !errand && player.story.upkeep.last_night.is_some_and(|t| t.elapsed() < NIGHT_PACE);
     if paced || player.story.dialog_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
         return Ok(Some(Step::Waited("the camp's night".into())));
     }
@@ -448,6 +445,9 @@ fn night(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
         return Ok(Some(step));
     }
     let end_the_day = |player: &mut Player| -> Result<Option<Step>, BridgeError> {
+        if crate::play::talkers::settling(player) {
+            return Ok(Some(Step::Waited("looking who wants a word in camp".into())));
+        }
         // (At a bed, walked up to: a player lies down to sleep.)
         if let Some(step) = camp::to_bed(player, host)? {
             return Ok(Some(step));
@@ -677,6 +677,10 @@ pub(super) fn click(player: &mut Player, screen: &Screen, name: &str) -> Result<
     player.bridge.ui_act(&json!({ "click": { "id": id } }))?;
     Ok(true)
 }
+
+/// How long after the last save an objective done is kept by another (a hunt with no prey and an exploring with nothing left are done
+/// in a moment: the level's turned over twice a second at the Mountain Pass, a quicksave with each, 2026-12-18: "now its just spamming save").
+pub(crate) const OBJECTIVE_SAVES: Duration = Duration::from_secs(60);
 
 /// How long the party goes on at most before it saves (the graphics driver of the integrated GPU resets now and then,
 /// and takes the game with it).
@@ -940,6 +944,9 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         // are spoken to once.)
         if let Some(step) = crate::play::talkers::step(player, host, true)?.map_or_else(|| super::orders::camp_talk(player, host), |s| Ok(Some(s)))? {
             return Ok(Some(step));
+        }
+        if crate::play::talkers::settling(player) {
+            return Ok(Some(Step::Waited("looking who wants a word in camp".into())));
         }
         // (A conversation since the asking took the click: asked again at once, not twenty seconds later.)
         if player.story.upkeep.last_leave.is_some_and(|t| t.elapsed() < LEAVE_EVERY && player.story.dialog_seen.is_none_or(|d| d < t)) {

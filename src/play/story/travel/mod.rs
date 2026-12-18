@@ -66,8 +66,9 @@ static LOG: Logger = Logger::new("bg3bot.travel");
 
 /// How far short of its target the map's way may end for the rest to be felt out.
 const FELT: f64 = 12.0;
-/// How far one hop goes (short: the engine also moves a character at once when its path, not only the straight line,
-/// is too long, and a short hop rarely needs a long way round).
+/// How far below or above the walker a target the map has no way to lies on another floor, not to be felt for, in metres.
+const OTHER_FLOOR: f64 = 6.0;
+/// How far one hop goes (short: the engine also moves a character at once when its path, not only the straight line, is too long, and a short hop rarely needs a long way round).
 pub const HOP: f64 = 20.0;
 /// The farthest a single order may send a character (the engine walks up to about 56 m; farther, it teleports).
 pub const MAX_ORDER: f64 = 30.0;
@@ -84,11 +85,9 @@ pub(crate) const SAME_SPOT: f64 = 1.0;
 /// How often the log is told where the walking goes.
 const SAY_EVERY: Duration = Duration::from_secs(4);
 /// How long a walker may stand still before its walk counts as stalled, in the game's time (the faster the game
-/// runs, the sooner a walker that stands is one that has stopped: at four times the speed it stood two seconds of
-/// the watcher's time, fifty times an hour, before it was sent on).
+/// runs, the sooner a walker that stands is one that has stopped: at four times the speed it stood two seconds of the watcher's time, fifty times an hour, before it was sent on).
 const STALL: Duration = Duration::from_millis(1800);
-/// The least a walker stands, in the bot's own time, before its walk counts as stalled (the bot looks a few times a
-/// second: one look that finds it where it stood is none to go by).
+/// The least a walker stands, in the bot's own time, before its walk counts as stalled (the bot looks a few times a second: one look that finds it where it stood is none to go by).
 const LEAST_STALL: Duration = Duration::from_millis(600);
 /// How long after a jump has landed a walker that stands is not stalled (it picks itself up first).
 const LANDING: Duration = Duration::from_millis(2000);
@@ -107,14 +106,12 @@ const HEMMED_GAP: Duration = Duration::from_millis(1500);
 const ARRIVED: f64 = 2.0;
 /// How far from its walk's end a walker is when the next walk is ordered, for a game running at normal speed: a
 /// walker that is only sent on once it has arrived stands still between two walks (the bot looks a few times a
-/// second, and has the party to see to). Scaled by the game's speed: the faster the game, the farther a walker gets
-/// between two looks.
+/// second, and has the party to see to). Scaled by the game's speed: the faster the game, the farther a walker gets between two looks.
 const AHEAD: f64 = 3.0;
 /// How long a walk ordered is given before the next is ordered ahead of its end (no order upon order).
 const ORDERED: Duration = Duration::from_millis(350);
 /// How fast a walker may seem to go between two looks before it counts as moved at once, per unit of the game's speed (a run is
-/// about 5 m/s; looks come unevenly while the clock changes, and three false leaps of 13 to 35 m/s were seen in a night, while
-/// what the engine does at once is hundreds).
+/// about 5 m/s; looks come unevenly while the clock changes, and three false leaps of 13 to 35 m/s were seen in a night, while what the engine does at once is hundreds).
 const TOO_FAST: f64 = 25.0;
 /// How old the walker's position may be when it is looked at, in seconds (the bridge's answers asked for ahead).
 const STALE: f64 = 0.3;
@@ -151,15 +148,13 @@ const RECALL_LEAST: Duration = Duration::from_millis(900);
 const AT_THE_GAP: Duration = Duration::from_millis(450);
 /// How soon one called while another of the party is in the air is called again.
 const NEXT_JUMP: Duration = Duration::from_millis(250);
-/// How long a companion called back may stand where it is before it is left there (the way back may be long and
-/// lead away from the host at first: what counts is that it walks).
+/// How long a companion called back may stand where it is before it is left there (the way back may be long and lead away from the host at first: what counts is that it walks).
 const NO_NEARER: Duration = Duration::from_secs(9);
 /// How long it may stand there before it is seen whether it stands where no walk leads from.
 const PERCHED: Duration = Duration::from_secs(2);
 /// How much nearer the host a companion must come for that to count as coming, in metres.
 const NEARER_BY: f64 = 2.0;
-/// How far from where it was last noted a companion must have walked for that to count as coming, in metres (those in
-/// camp wander about their corners, a few metres a way).
+/// How far from where it was last noted a companion must have walked for that to count as coming, in metres (those in camp wander about their corners, a few metres a way).
 const WALKED_OFF: f64 = 8.0;
 /// How long a companion may be on its way back before it is left where it got to.
 const LONG_WAY: Duration = Duration::from_secs(240);
@@ -194,8 +189,7 @@ struct Recall {
     called: Instant,
     /// since when it is being called
     since: Instant,
-    /// where it was last seen to have walked on, and when (a real walk: it milling about, as the companions do in camp,
-    /// is none), and how near the host it has come
+    /// where it was last seen to have walked on, and when (a real walk: it milling about, as the companions do in camp, is none), and how near the host it has come
     walked: (Pos, Instant, f64),
     /// since when it is left where it is (it could not be brought back)
     left: Option<Instant>,
@@ -210,8 +204,7 @@ pub enum Walking {
     Idle,
     /// the walker is on its way
     Underway,
-    /// the walker is on its way and near its walk's end: the next walk is ordered now, so that it never stops
-    /// between two
+    /// the walker is on its way and near its walk's end: the next walk is ordered now, so that it never stops between two
     Nearing,
     /// the walker got there
     Arrived,
@@ -652,8 +645,9 @@ fn hop_towards(player: &mut Player, who: &str, target: &str, name: &str) -> Resu
         player.travel.forget_ways();
     }
     let d = flat_distance(from, to);
-    // By the level's map, where the game's files give one: the way is known, doors and ladders with it.
+    // By the level's map, where the game's files give one: the way is known, doors and ladders with it. (Not a detour for an errand.)
     let mapped = super::chart::hop(player, who, from, to, target, name)?;
+    let mapped = if super::hunt::detour(player, target, name, from, to) { return Ok(false) } else { mapped };
     // (Nearer by what is left of the map's way: through a door that leads elsewhere the straight line grows. Only where
     // there is no map is the straight line the measure.)
     if let Some(left) = player.travel.chart.left(target, from).or_else(|| mapped.is_none().then_some(d)) {
@@ -677,6 +671,12 @@ fn hop_towards(player: &mut Player, who: &str, target: &str, name: &str) -> Resu
                 return Ok(true);
             }
             log_info!(LOG, "{name}: no way on towards {target} from here ({d:.0} m to go)");
+            return Ok(false);
+        }
+        // (Nor towards what lies far below or above where the map has no way: a body at the foot of Grymforge's chasm, twenty metres
+        // down and seven off, was felt for along the engine's line, and Wyll walked over the brink, 2026-12-18.)
+        Some(false) if (to[1] - from[1]).abs() > OTHER_FLOOR => {
+            log_info!(LOG, "{name}: {target} lies {:.0} m {} and the map has no way there", (to[1] - from[1]).abs(), if to[1] < from[1] { "below" } else { "above" });
             return Ok(false);
         }
         // (By a deadly space only the map's way is walked: the engine's own line may cross what kills.)

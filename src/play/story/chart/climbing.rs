@@ -8,9 +8,9 @@ use super::ladders::GATES;
 use super::{passages, take, LOG};
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
-use crate::log_info;
 use crate::play::story::travel::ladder;
 use crate::play::Player;
+use crate::{log_debug, log_info};
 
 /// How long a climb ordered is left to end before its ladder is used again.
 const CLIMB_TIME: Duration = Duration::from_secs(5);
@@ -23,6 +23,17 @@ const CLIMBS_WITHIN: Duration = Duration::from_secs(150);
 
 /// How long a ladder with no way on from its end is left out of the ways, beyond what one is left out for anyway.
 const NO_WAY_ON: Duration = Duration::from_secs(25 * 60);
+
+/// Ends the wait on the climbs without an item `who` was ordered over of late, its walk stalled: the walker is not on its way over
+/// (a way found the next moment led it off the other way), and the next step orders it again at once (the host stood four seconds
+/// before the defiled temple's doorway, the climb taken as under way, 2026-12-18). The orders still count against [`GAP_ORDERS`].
+pub(crate) fn stalled(player: &mut Player, who: &str) {
+    let Some(long_ago) = Instant::now().checked_sub(CLIMB_TIME) else { return };
+    for (w, _, at) in player.travel.chart.climbs.iter_mut().filter(|(w, _, at)| same(w, who) && at.elapsed() < CLIMB_TIME) {
+        log_debug!(LOG, "{w}'s climb ordered {:.1} s ago is not under way: its walk stalled", at.elapsed().as_secs_f64());
+        *at = long_ago;
+    }
+}
 
 /// Takes `who` over a link as [`take`] does, but a ladder (or a door that leads elsewhere) only once a climb: used again while
 /// the climber is still on it, the game takes it straight back the way it came, up and down for as long as the

@@ -8,6 +8,7 @@
 pub mod alchemy;
 pub mod chores;
 pub mod combat;
+pub(crate) mod dead;
 pub mod dialog;
 pub mod memory;
 pub mod menus;

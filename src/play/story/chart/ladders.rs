@@ -66,7 +66,7 @@ pub(super) fn other_end(grid: &Grid, at: Pos, name: &str) -> Option<Pos> {
 /// The climbs no file of the game lists among a level's objects (a rock face, the rubble of a fallen floor: scenery
 /// a character climbs as the game's own path-finding takes it): the level, the foot and the head of each, both
 /// places the game was seen to walk a character between.
-pub(super) const CLIMBS: [(&str, Pos, Pos); 3] = [
+pub(super) const CLIMBS: [(&str, Pos, Pos); 5] = [
     // (The Gauntlet of Shar: from the hall of the trials down the broken floor to a ledge, and from that ledge
     // down into the chamber of the rats under it.)
     ("SCL_Main_A", [-721.2, -38.3, -749.1], [-732.8, -20.7, -752.3]),
@@ -74,6 +74,16 @@ pub(super) const CLIMBS: [(&str, Pos, Pos); 3] = [
     // (The Morphic Pool: the steep steps up from the boat's landing, five metres, which the map lacks: the engine walked the host up them
     // from [-888.5, -22, 3714.6] to [-889.9, -17.1, 3712.8], 2026-12-17.)
     ("END_Main", [-888.5, -22.4, 3715.5], [-890.5, -17.2, 3712.0]),
+    // (The Underdark: the terraced steps up to the myconids' checkpoint at the Ebonlake Grotto, three of a metre and a half the map
+    // has as gaps (floors 36.6, 38.1, 39.6, no join): the party jumped them one at a time, waited at each landing for companions
+    // the game walks up instead, and Karlach, on a step with no ground on the map, was jumped off it onto a walk of 200 m round,
+    // 2026-12-18. Shadowheart and Astarion, called back, were walked up them by the engine.)
+    ("WLD_Main_A", [111.75, 36.6, -127.25], [110.25, 39.6, -123.25]),
+    // (The Hag's lair: the descent past the waterfall down to her Ancient Abode, two drops of five metres by roots and vines (floors 10.5,
+    // 5.9 and 0.5, the vents of ruptured stone on its steps), which the map has as ledges too deep to jump down. With the way's end
+    // there, the lair's lower half, her workshop and the mushroom circle out were never a walk, 2026-12-18. Read off the map and the
+    // wiki's telling of the lair; not yet seen walked.)
+    ("WLD_Main_A", [-372.75, 0.6, 547.25], [-362.25, 11.9, 555.25]),
 ];
 
 /// How near an end of a rock-face climb a climber must stand to be on it (the climbs are about 12 m across).
@@ -117,13 +127,16 @@ pub(super) const CROSSINGS: [(&str, Pos, Pos); 1] = [
 
 /// The gates and doors whose ground the level's grid leaves out (they stand on it, shut, in the game's files): the
 /// level, the gate, and the two spots either side of it between which a character walks while it stands open.
-pub(super) const GATES: [(&str, &str, Pos, Pos); 6] = [
+pub(super) const GATES: [(&str, &str, Pos, Pos); 7] = [
     // (The crumbling statue on the High Hall's south stair: once it is destroyed (shoved over, a Strength check, when used) it lies
     // as a way up the wall beside it, seven metres, which neither grid of the hall has; its foot and the stair above it as the map
     // has them (each the end of the map's way from below and from above), 2026-12-17.)
     ("END_Main", "S_END_FallingStatue_4306e75f-1bf9-4bb7-860d-18dcd3626241", [387.75, 24.4, 55.25], [389.75, 31.8, 56.25]),
     // (The Emerald Grove's, opened by its keepers once the goblin raid is driven off.)
     ("WLD_Main_A", "S_DEN_Gate_567055bf-ffeb-4236-8a61-e53877397fde", [208.75, 24.6, 435.75], [208.25, 24.7, 439.25]),
+    // (The defiled temple's door behind the moon disks, opened by the puzzle or the hidden lever: a metre of no ground under it, read off
+    // the grid; the stairs down to the Underdark lie behind it. With none, the four areas of the Underdark had no way in, 2026-12-18.)
+    ("WLD_Main_A", "S_GOB_TempleAccess_Door_7241f91d-e34f-4615-b484-3b338c109d55", [436.25, 27.7, 71.25], [436.25, 27.7, 73.75]),
     // (The jammed door upstairs in the burning inn at Waukeen's Rest, on the way to the counsellor.)
     ("WLD_Main_A", "S_PLA_TavernInvestigation_DesireDoor2_e6b2f9ca-a59b-4842-8c1b-1b6499b884f7", [-57.75, 42.85, 618.25], [-55.25, 42.85, 618.25]),
     // (The membrane across the one way from where the party lands in the colony under Moonrise: a blow destroys it.)

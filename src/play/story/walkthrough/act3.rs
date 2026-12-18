@@ -302,8 +302,10 @@ pub(super) const LINE: &[Objective] = &[
     plain("explore Rivington", "BGO_Main_A", Goal::Explore, Done::GivenUp("explore Rivington")),
     // (Every enemy left in it, for its experience.)
     plain("hunt down what is left in Rivington", "BGO_Main_A", Goal::Hunt, Done::GivenUp("hunt down what is left in Rivington")),
-    // (Danthelon's gloves and cloak, the gith armourer's bow, the circus's own: `trade::wishes`.)
+    // (The gith armourer, the Sharran informer's bow, the Ironhand gnomes' bombs; then the bridge's: Danthelon's gloves and cloak, the
+    // alchemist, the tools: `trade::wishes`.)
     plain("buy from Rivington's traders", "BGO_Main_A", Goal::Shop(shops::RIVINGTON), Done::GivenUp("buy from Rivington's traders")),
+    plain("buy from Wyrm's Crossing's traders", "BGO_Main_A", Goal::Shop(shops::WYRMS_CROSSING), Done::GivenUp("buy from Wyrm's Crossing's traders")),
     // Rivington's and the Crossing's side matters, south to north as the road goes, before the fortress (the level's
     // experience is what the Lower City's gate asks for, and most of these lapse once the party has gone on).
     // Act3_WYR_DevilishOx.txt: the ox asks to be carried into the city; agreed with, it turns into an apple in the pack.
@@ -324,6 +326,12 @@ pub(super) const LINE: &[Objective] = &[
     // Act3_WYR_Circus.txt: the gate's guard lets the party in once their ghoul has sniffed at it. (The gate opened without a word
     // leads into ground trespassed on, where every guard held the party up, and who talks badly there ends in a cell.)
     Objective { optional: true, avoid: &["attack", "leave", "another time"], ..plain("be let into the circus", "BGO_Main_A", Goal::Talk(CIRCUS_GUARD), Done::Flag(CIRCUS_ENTERED)) },
+    // (Its kobold's elixirs, the ringmaster's and the sculptor's scrolls: once let in, the gate walked through no more.)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Flag(CIRCUS_ENTERED)),
+        ..plain("buy from the circus's traders", "BGO_Main_A", Goal::Shop(shops::CIRCUS), Done::GivenUp("buy from the circus's traders"))
+    },
     // Act3_WYR_Circus.txt: the clown asks the host on stage; what the host answers of itself brings his knife out, and the
     // fight with him and his own in the crowd (never a companion sent up in the host's stead, never the show only watched).
     Objective {
@@ -380,6 +388,11 @@ pub(super) const LINE: &[Objective] = &[
         undo: &[ALERT],
         ..plain("see Gortash crowned", "BGO_Main_A", Goal::Reach(GORTASH, 5.0), Done::Either(&Done::Flag(CROWNED), &Done::Either(&Done::Flag(GORTASH_MET), &Done::Flag(ORIN_STONE))))
     },
+    // (The fortress's armoury, while the Fist are at peace with the party.)
+    Objective {
+        optional: true,
+        ..plain("buy from Wyrm's Rock's quartermaster", "BGO_Main_A", Goal::Shop(shops::WYRMS_ROCK), Done::Either(&Done::GivenUp("buy from Wyrm's Rock's quartermaster"), &Done::Flag(ALERT)))
+    },
     // (The fortress at peace now, its prison and the wyrm's halls under it are walked into: `areas::AFTER`.)
     plain("look into what is left of Wyrm's Crossing", "BGO_Main_A", Goal::Explore, Done::GivenUp("look into what is left of Wyrm's Crossing")),
     super::waypoints::RIVINGTON,
@@ -416,6 +429,9 @@ pub(super) const LINE: &[Objective] = &[
         avoid: &["go ahead", "burn him", "guilty", "leave"],
         ..plain("free Volo from the mob at the docks", "CTY_Main_A", Goal::Talk(VOLO), Done::Either(&Done::Flag(VOLO_AT_CAMP), &Done::Dead(VOLO)))
     },
+    // (The city's shops on coming to it: Sorcerous Sundries' gear is sold only until Lorroakan is met in his tower, Carrion's until his
+    // jars are broken, and what the party wears is for the city's fights.)
+    plain("buy from the Lower City's shops", "CTY_Main_A", Goal::Shop(shops::LOWER_CITY), Done::GivenUp("buy from the Lower City's shops")),
     // What pays at level 10 and no hunt comes to: each begins with a talk, or lies behind a hidden door. (The hunts had found nothing more
     // the party could walk to, and it went on to the undercity two levels short, 2026-12-16. The answers are the dialogues' own.)
     // Act3b_LOW_KurwinCoffin.txt: told of Nina, the Mortarch goes to her and talks her out of it: no roll, and no fight.
@@ -621,6 +637,11 @@ pub const LAST: &[Objective] = &[
         ..plain("sit down in the Mapping Room", "CTY_Main_A", Goal::Use(GRIEF_BENCH), Done::Either(&Done::Opened(GRIEF_WALL), &IN_CLOISTER))
     },
     Objective { optional: true, ..plain("go down into the Cloister of Sombre Embrace", "CTY_Main_A", Goal::Use(TO_CLOISTER), IN_CLOISTER) },
+    // (Nocturne sells while the cloister is at peace: before Viconia is fought.)
+    Objective {
+        optional: true,
+        ..plain("buy from Nocturne in the cloister", "CTY_Main_A", Goal::Shop(shops::CLOISTER), Done::Either(&Done::GivenUp("buy from Nocturne in the cloister"), &VICONIA_DONE))
+    },
     Objective {
         optional: true,
         prefer: &["nothing to prove", "never.", "kill viconia", "kill her", "heard enough"],

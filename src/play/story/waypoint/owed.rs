@@ -1,0 +1,171 @@
+//! What lies near is done before the party travels by the map for what lies far, and the party is not taken back by the map to
+//! the waypoint it has just left. (The user, 2026-12-18: "check for all unnecessary waypoint usage". Forty-four journeys that day,
+//! five of them in seven minutes; one to the goblins' camp for the owlbear's cub a minute after the party had come to Grymforge to
+//! explore it, the exploring then walking the camp's roofs, and back to Grymforge by the map a quarter of an hour later.)
+//!
+//! A side matter a journey by the map is wanted for is owed that journey: the line goes on past it with what is near (the
+//! objectives of the ground the party stands on, its exploring and hunting), and the side matters owed are taken up, the first
+//! of them first, once nothing but them is left, or before the line's next step of the main story (which may lead out of the
+//! land for good). A journey made, from wherever and for whatever, has every side matter weighed afresh from where it sets the
+//! party down: those then near are walked to, those far owed again. So the far ones are gone to together, once.
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use crate::bridge::osi::{flat_distance, Pos};
+use crate::play::story::walkthrough::{Goal, Objective};
+
+/// How long a side matter waits for its journey before it is weighed again from where the party stands then.
+const OWED_HOLDS: Duration = Duration::from_secs(600);
+/// How long a side matter waits for its journey at most, weighed again or not: then it is gone to (what is out in the world may not
+/// wait for ever: a rest or two of the exploring's, and it may be gone).
+const OWED_MOST: Duration = Duration::from_secs(1800);
+/// How long after a journey the party is not taken back by the map to the waypoint it left, but for what the story cannot go on
+/// without or what is owed ("never back to the waypoint just left within a few minutes", the user's ask of 2026-12-18).
+pub(super) const BACK_AFTER: Duration = Duration::from_secs(300);
+/// How near the spot a journey began the nearest waypoint must stand to be the one the party left, in metres (the land's own
+/// pockets aside: see `super::APART`).
+const LEFT_NEAR: f64 = 500.0;
+
+/// The side matters owed a journey by the map, and the waypoint last left.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Owed {
+    /// the side matters a journey is owed to: the waypoint it would be made to, and since when
+    marks: BTreeMap<&'static str, (String, Instant)>,
+    /// the side matter whose journey is made now, nothing near being left
+    released: Option<&'static str>,
+    /// when each side matter was first put off, kept over journeys until its journey is given leave
+    first: BTreeMap<&'static str, Instant>,
+    /// the waypoints left by the journeys of late (the one nearest where each began, and the one the journey before had set the
+    /// party down at), each with when
+    left: Vec<(String, Instant)>,
+    /// the waypoint the last journey went to
+    went: Option<String>,
+}
+
+impl Owed {
+    /// Whether the side matter `name` waits for its journey by the map.
+    pub(crate) fn owes(&self, name: &str) -> bool {
+        self.marks.get(name).is_some_and(|(_, since)| since.elapsed() < OWED_HOLDS) && !self.overdue(name)
+    }
+
+    /// Whether the side matter `name` has waited for its journey [`OWED_MOST`] and more.
+    pub(super) fn overdue(&self, name: &str) -> bool {
+        self.first.get(name).is_some_and(|since| since.elapsed() >= OWED_MOST)
+    }
+
+    /// Whether the side matter `name` has had its journey given leave: nothing near is left, or the main story goes on next.
+    pub(super) fn released(&self, name: &str) -> bool {
+        self.released == Some(name)
+    }
+
+    /// Gives the side matter `name` leave to have its journey made; whether that is new.
+    pub(crate) fn release(&mut self, name: &'static str) -> bool {
+        self.first.remove(name);
+        self.released.replace(name) != Some(name)
+    }
+
+    /// Owes `name` a journey to `place`; whether it was not owed one before.
+    pub(super) fn mark(&mut self, name: &'static str, place: &str) -> bool {
+        self.first.entry(name).or_insert_with(Instant::now);
+        let new = !self.owes(name);
+        if new {
+            self.marks.insert(name, (place.to_string(), Instant::now()));
+        }
+        new
+    }
+
+    /// Notes a journey to the waypoint `to`, begun from about the waypoint `from` (None: none near): what is owed is weighed afresh
+    /// from where it sets the party down, and the waypoints it leaves (`from`, and where the journey before set the party down: the
+    /// party walked from the goblins' camp to the temple's ruins, went to the Overgrown Ruins by the map, and back to the camp two
+    /// minutes later, 2026-12-18) are not gone back to at once.
+    pub(super) fn journeyed(&mut self, from: Option<String>, to: &str) {
+        self.marks.clear();
+        self.released = None;
+        self.left.retain(|(name, at)| at.elapsed() < BACK_AFTER && name != to);
+        for left in [from, self.went.replace(to.to_string())].into_iter().flatten().filter(|left| left != to) {
+            self.left.push((left, Instant::now()));
+        }
+    }
+
+    /// Whether the waypoint `place` is one the party left by the map a moment ago.
+    pub(super) fn just_left(&self, place: &str) -> bool {
+        self.left.iter().any(|(left, at)| left == place && at.elapsed() < BACK_AFTER)
+    }
+
+    /// Forgets all of it (a game loaded: the party stands where the save has it).
+    pub(super) fn loaded(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// Whether `o` is a side matter that waits for its journey by the map while anything near is left: not what holds the party, nor a
+/// journey itself, a night's rest, nor what is done once and for good or lost once the party leaves.
+pub(super) fn may_wait(o: &Objective) -> bool {
+    o.optional && !o.held && !o.once && !o.stays && !matches!(o.goal, Goal::Travel(_) | Goal::Nights)
+}
+
+/// Whether `o` is a step of the main story, before which whatever is owed a journey is gone to: it may lead out of the land for good.
+/// Exploring, hunting and shopping are not: they go on where the party stands.
+pub(crate) fn main_story(o: &Objective) -> bool {
+    !o.optional && !matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_))
+}
+
+/// The waypoint of `places` nearest `from`, where one stands within [`LEFT_NEAR`]: the one a journey begun at `from` leaves.
+pub(super) fn nearest_waypoint(places: &BTreeMap<String, Pos>, from: Pos) -> Option<String> {
+    places.iter().map(|(name, at)| (flat_distance(*at, from), name)).filter(|(d, _)| *d <= LEFT_NEAR).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, name)| name.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::play::story::walkthrough::MAIN_LINE;
+
+    #[test]
+    fn a_side_matter_owed_waits_until_a_journey_is_made() {
+        let mut owed = Owed::default();
+        assert!(owed.mark("ask the owlbear's cub to the camp from the goblins' pen", "Goblin Camp"), "owed anew");
+        assert!(!owed.mark("ask the owlbear's cub to the camp from the goblins' pen", "Goblin Camp"), "owed already");
+        assert!(owed.owes("ask the owlbear's cub to the camp from the goblins' pen") && !owed.owes("recruit Karlach"));
+        assert!(owed.release("ask the owlbear's cub to the camp from the goblins' pen") && !owed.release("ask the owlbear's cub to the camp from the goblins' pen"));
+        assert!(owed.released("ask the owlbear's cub to the camp from the goblins' pen"));
+        owed.journeyed(Some("Underdark - Grymforge".into()), "Goblin Camp");
+        assert!(!owed.owes("ask the owlbear's cub to the camp from the goblins' pen"), "weighed afresh where the party is set down");
+        assert!(!owed.released("ask the owlbear's cub to the camp from the goblins' pen"));
+        assert!(owed.just_left("Underdark - Grymforge") && !owed.just_left("Goblin Camp"), "the waypoint left is not gone back to at once");
+        owed.loaded();
+        assert!(!owed.just_left("Underdark - Grymforge"));
+    }
+
+    #[test]
+    fn the_waypoint_a_journey_set_the_party_down_at_is_left_by_the_next() {
+        // 21:17 to the goblins' camp, a walk to the temple's ruins, 21:18 to the Overgrown Ruins (none near where it began).
+        let mut owed = Owed::default();
+        owed.journeyed(Some("Roadside Cliffs".into()), "Goblin Camp");
+        owed.journeyed(None, "Overgrown Ruins");
+        assert!(owed.just_left("Goblin Camp"), "not back to the camp two minutes later");
+        assert!(owed.just_left("Roadside Cliffs") && !owed.just_left("Overgrown Ruins"));
+        owed.journeyed(Some("Overgrown Ruins".into()), "Roadside Cliffs");
+        assert!(!owed.just_left("Roadside Cliffs"), "the one gone to is no longer one left");
+    }
+
+    #[test]
+    fn the_waypoint_left_is_the_one_nearest_where_the_journey_began() {
+        let places = BTreeMap::from([("Underdark - Grymforge".to_string(), [-646.0, 5.0, 383.0]), ("Goblin Camp".to_string(), [-75.0, 11.0, 446.0])]);
+        assert_eq!(nearest_waypoint(&places, [-641.0, 0.0, 409.0]).as_deref(), Some("Underdark - Grymforge"));
+        assert_eq!(nearest_waypoint(&places, [-60.0, 10.0, 420.0]).as_deref(), Some("Goblin Camp"));
+        assert_eq!(nearest_waypoint(&places, [2000.0, 0.0, 2000.0]), None, "none near: no waypoint was left");
+    }
+
+    #[test]
+    fn side_matters_wait_and_the_main_story_does_not() {
+        let named = |name: &str| MAIN_LINE.iter().find(|o| o.name == name).copied();
+        let Some(cub) = named("ask the owlbear's cub to the camp from the goblins' pen") else { return };
+        assert!(may_wait(&cub) && !main_story(&cub));
+        if let Some(explore) = named("explore Grymforge and the far shore") {
+            assert!(!may_wait(&explore) && !main_story(&explore), "exploring goes on where the party stands");
+        }
+        assert!(MAIN_LINE.iter().filter(|o| o.optional).all(|o| !main_story(o)));
+        assert!(MAIN_LINE.iter().filter(|o| matches!(o.goal, Goal::Travel(_) | Goal::Nights)).all(|o| !may_wait(o)), "a journey or a night is never put off");
+    }
+}

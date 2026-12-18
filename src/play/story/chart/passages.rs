@@ -135,7 +135,7 @@ pub(crate) fn passing(player: &mut Player, who: &str) -> Result<bool, BridgeErro
 /// their own spot ten metres below any ground) and where it takes the party: the defiled temple's stairs down to the
 /// Underdark and back up, and the Zhentarim's lift once it is mended. Without them the whole Underdark was a land no way
 /// led to.
-const STORY_WAYS: [(&str, &str, &str); 12] = [
+pub(super) const STORY_WAYS: [(&str, &str, &str); 12] = [
     (TEMPLE_STAIRS_DOWN, TEMPLE_TOP, TEMPLE_FOOT),
     // (The cliff ladder down into the Festering Cove hangs fifteen metres from the Underdark's beach, its own spot at its
     // foot, under any ground: stood at where the cove's ladder out sets a comer down, at its head. No way led into the cove.)
@@ -164,9 +164,12 @@ const STORY_WAYS: [(&str, &str, &str); 12] = [
     ),
     // (The way down behind the teahouse's fireplace: its portal lies five metres under the floor, on no ground of the map ("the map's way
     // ends here, 7 m from" it, and the party stood at the hearth for the whole of its five minutes, 2026-12-18). Stood at the illusion over
-    // the hearth, the portal is used from there and the engine walks the stairs; the way up sets the party down at the hearth again.)
+    // the hearth, the portal is used from there and the engine walks the stairs; the way up sets the party down at the hearth again.
+    // (Each comes out where the level's file says: the trigger `S_HAG_HagLair_ToTeaHouse` that once stood for the lair's top lies in the
+    // teahouse, five metres from the hearth, where the way up comes out. The way down led from the hearth to the hearth, the fireplace
+    // open and the hag fled to her lair, and the Overgrown Tunnel was told as no way into, 2026-12-18.))
     (HAG_PORTAL_DOWN, HAG_HEARTH, HAG_LAIR_TOP),
-    (HAG_PORTAL_UP, HAG_PORTAL_UP, HAG_HEARTH),
+    (HAG_PORTAL_UP, HAG_PORTAL_UP, HAG_TEAHOUSE_LANDING),
 ];
 /// The portal behind the teahouse's fireplace that carries one down to the Hag's lair.
 const HAG_PORTAL_DOWN: &str = "S_HAG_HagLair_PortalToLair_b9e148b4-7b9b-45e5-bef4-f0673fffc93e";
@@ -174,8 +177,11 @@ const HAG_PORTAL_DOWN: &str = "S_HAG_HagLair_PortalToLair_b9e148b4-7b9b-45e5-bef
 const HAG_PORTAL_UP: &str = "S_HAG_HagLair_PortalToTeaHouse_9f66fbab-b85e-4246-8078-a3989513582f";
 /// The illusion over the teahouse's hearth: the ground one stands on to use the portal behind it.
 const HAG_HEARTH: &str = "S_HAG_HagLairAccess_FireIllusion_66b0ba70-059e-47ec-81c7-8434ab263f79";
-/// Where the portal down sets one in the lair, at the top of its stairs.
-const HAG_LAIR_TOP: &str = "S_HAG_HagLair_ToTeaHouse_96663c68-8d9b-4793-ad30-89fd08efd77a";
+/// Where the portal down sets one in the lair, at the top of its stairs (the portal's own target in the level's file, about
+/// [-285, 21, 571]).
+const HAG_LAIR_TOP: &str = "5d936bc8-f3cb-40ee-814a-d9291550283c";
+/// Where the portal up sets one in the teahouse, by the hearth (the portal's own target in the level's file).
+const HAG_TEAHOUSE_LANDING: &str = "S_HAG_HagLair_ToTeaHouse_96663c68-8d9b-4793-ad30-89fd08efd77a";
 /// The Last Light Inn's cellar door, and the stairs up out of the cellar.
 const HAVEN_CELLAR_DOOR: &str = "S_Door_HavenCellarEntry_0ab0a1e5-9a71-4038-94f9-6ad3f990a534";
 /// The stairs up out of the inn's cellar.
@@ -199,6 +205,16 @@ const TEMPLE_FOOT: &str = "S_SHA_TempleAccess_TriggerDownstairs_c00e302b-4c70-48
 /// Whether `item` is one of the story's own ways (see [`STORY_WAYS`]): a passage, never a door to open on a walk past it.
 pub(super) fn story_way(item: &str) -> bool {
     STORY_WAYS.iter().any(|(way, ..)| *way == item)
+}
+
+/// Where a walk from `from` to `target` at `to` is aimed: where `target` leads, where it is one of the story's ways used from another
+/// spot than its own and the walker is not through it yet, so that the way goes by where one stands to use it and uses it there. (The
+/// teahouse's portal lies under the floor behind the hearth, on no ground of the map: an objective sent to use it walked to the ground
+/// nearest its own spot, seven metres from it, and stood there, 2026-12-18.) Elsewhere `to`.
+pub(super) fn aimed_through(player: &Player, target: &str, from: Pos, to: Pos) -> Pos {
+    let from_elsewhere = STORY_WAYS.iter().any(|(item, stand, _)| *item == target && stand != item);
+    let link = player.travel.chart.fixtures.links.iter().find(|l| l.one_way && l.item == target);
+    link.filter(|l| from_elsewhere && flat_distance(l.high, from) > super::THROUGH.0).map_or(to, |l| l.high)
 }
 
 /// Whether the passage `door` is a hole the party is not to go through (see [`HOLES`]), or a helper nobody sees
@@ -237,8 +253,11 @@ pub(super) fn passages(player: &Player, leading: &[(String, String)], map: &Leve
 
 /// How far a door's own spot may lie above or below the floor it is used from before that floor is not taken for its own.
 const SUNK: f64 = 2.5;
-/// How near each other a door and where its way back sets one down lie.
-const PAIRED: f64 = 10.0;
+/// How near each other a door and where its way back sets one down lie. (The Owlbear Nest's mouth lies twelve metres from where its
+/// way out sets one down, on the slope before it, and its own spot on a sliver of floor walled off from the cave's: the nest was "no
+/// way into" for hours, its door "open" and "no walk", 2026-12-18. Of the land's doors, only the nest's pair lies between ten and
+/// fifteen metres apart with its own floor cut off.)
+const PAIRED: f64 = 15.0;
 /// How far about a door its own floor is walked over to see whether it is the one the way back comes out on.
 const ABOUT_A_DOOR: f64 = 25.0;
 

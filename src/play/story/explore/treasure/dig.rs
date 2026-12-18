@@ -86,6 +86,25 @@ pub(crate) struct Digs {
     shovels_left: BTreeSet<String>,
     /// since when no shovel is to be had on the level
     none: Option<Instant>,
+    /// the mounds the party has noticed (the game shows them), with something under them still, and when that was asked
+    noticed: Option<(Instant, BTreeSet<String>)>,
+}
+
+/// How long what the game said of the mounds noticed is taken to hold.
+const NOTICED_AGE: Duration = Duration::from_secs(20);
+
+/// Which of `mounds` (not done with) the party has noticed: the game shows them, and a player sees them on the ground.
+fn noticed(player: &mut Player, mounds: &[Mound]) -> Result<BTreeSet<String>, BridgeError> {
+    if let Some((_, known)) = player.story.explore.treasure.digs.noticed.as_ref().filter(|(asked, _)| asked.elapsed() < NOTICED_AGE) {
+        return Ok(known.clone());
+    }
+    let done = &player.story.explore.treasure.digs.done;
+    let left: Vec<&Mound> = mounds.iter().filter(|(id, ..)| !done.contains(id)).collect();
+    let asks: Vec<Value> = left.iter().map(|(id, ..)| json!({ "query": "IsInvisible", "args": [id, null] })).collect();
+    let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
+    let seen: BTreeSet<String> = left.iter().enumerate().filter(|(i, _)| answer(&answers, *i).and_then(|a| a.get(1)).and_then(Value::as_i64) == Some(0)).map(|(_, (id, ..))| id.clone()).collect();
+    player.story.explore.treasure.digs.noticed = Some((Instant::now(), seen.clone()));
+    Ok(seen)
 }
 
 /// One of a batch's answers, where the game gave one.
@@ -186,6 +205,14 @@ fn short_walk(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<bool
     Ok(chart::way_there(player, who, from, to)?.is_some_and(|(short, length)| short <= SHORT && length <= ROUND * flat_distance(from, to) + SHORT))
 }
 
+/// How many times [`WALK_TIME`] the walk to a mound the party has noticed may take (it may lie across the land).
+const FAR_WALK: u32 = 5;
+
+/// Whether the map's way from `from` ends by `to`, however long it is.
+fn reaches(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
+    Ok(chart::way_there(player, who, from, to)?.is_some_and(|(short, _)| short <= SHORT))
+}
+
 /// Where the party keeps clear of, from `from`: what is too strong for it yet.
 fn keeps_off(player: &mut Player, who: &str, from: Pos) -> Result<Vec<Pos>, BridgeError> {
     let mut dangers = travel::dangers(player, from)?;
@@ -215,11 +242,23 @@ pub(in super::super) fn dig(player: &mut Player, who: &str, level: &str, from: P
     if all.iter().all(|(id, ..)| player.story.explore.treasure.digs.done.contains(id)) {
         return Ok(None);
     }
+    // (A mound the party has noticed is treasure found, and owed: dug as the party explores within [`MOUND_FAR`], and wherever it lies
+    // once the land is explored. Six noticed in the first act lay undug all day, the party never near enough to them as it explored,
+    // and its exploring of the land never done, 2026-12-18.)
+    let noticed = noticed(player, &all)?;
     if !holds_shovel(player, who)? {
-        return fetch_shovel(player, who, level, from, name, if near.is_some() { SHOVEL_NEAR.0 } else { SHOVEL_NEAR.1 });
+        let within = if near.is_some() && noticed.is_empty() { SHOVEL_NEAR.0 } else { SHOVEL_NEAR.1 };
+        return fetch_shovel(player, who, level, from, name, within);
     }
-    let near = Some(near.unwrap_or(MOUND_FAR));
-    if let Some(going) = player.story.explore.treasure.digs.going.clone().filter(|going| going.since.elapsed() > WALK_TIME && going.dug.is_none()) {
+    let reach = |id: &String| match near {
+        Some(n) if noticed.contains(id) => n.max(MOUND_FAR),
+        Some(n) => n,
+        None if noticed.contains(id) => f64::MAX,
+        None => MOUND_FAR,
+    };
+    if let Some(going) =
+        player.story.explore.treasure.digs.going.clone().filter(|going| going.since.elapsed() > WALK_TIME * if noticed.contains(&going.mound) { FAR_WALK } else { 1 } && going.dug.is_none())
+    {
         log_info!(LOG, "{name}: no getting to the mound {} in {} s: left", going.mound, WALK_TIME.as_secs());
         player.story.explore.treasure.digs.done.insert(going.mound);
         player.story.explore.treasure.digs.going = None;
@@ -231,7 +270,10 @@ pub(in super::super) fn dig(player: &mut Player, who: &str, level: &str, from: P
     // (The one walked to stays the one, to its end or its time.)
     let next = all.iter().find(|(id, ..)| busy.as_ref() == Some(id) && !done.contains(id)).or_else(|| {
         all.iter()
-            .filter(|(id, _, at)| !done.contains(id) && near.is_none_or(|n| flat_distance(*at, from) <= n) && (at[1] - from[1]).abs() <= FLOOR && safe(player, level, &dangers, &closed, *at))
+            .filter(|(id, _, at)| {
+                let floor = noticed.contains(id) || (at[1] - from[1]).abs() <= FLOOR;
+                !done.contains(id) && flat_distance(*at, from) <= reach(id) && floor && safe(player, level, &dangers, &closed, *at)
+            })
             .min_by(|a, b| flat_distance(a.2, from).total_cmp(&flat_distance(b.2, from)))
     });
     let Some((id, under, at)) = next.cloned() else { return Ok(None) };
@@ -239,8 +281,9 @@ pub(in super::super) fn dig(player: &mut Player, who: &str, level: &str, from: P
         player.story.explore.treasure.digs.done.insert(id);
         player.story.explore.treasure.digs.going = None;
     };
+    let far = noticed.contains(&id) && flat_distance(at, from) > MOUND_NEAR;
     if busy.as_ref() != Some(&id) {
-        if !short_walk(player, who, from, at)? {
+        if !(if far { reaches(player, who, from, at)? } else { short_walk(player, who, from, at)? }) {
             log_info!(LOG, "{name}: no short walk leads to the mound {id}: left");
             leave(player, id);
             return Ok(Some(Step::Acted(format!("{name}: left a mound no walk leads to"))));

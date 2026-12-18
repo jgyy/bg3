@@ -113,6 +113,17 @@ pub(super) const LINE: &[Objective] = &[
     },
     // (The way out opens in the same breath as a bad turn is written down: it is looked for here too.)
     Objective { undo: STONES_ASTRAY, ..plain("leave the astral prism", "END_Main", Goal::Use(PRISM_EXIT), Done::Flag(LEFT_PRISM)) },
+    // (Act3c_END_GatherYourAllies.txt: Koll the Red, the last-minute trader in the allies' guard house, sells angels' potions, scrolls
+    // to raise the dead and elixirs: the last shop before the brain.)
+    Objective {
+        optional: true,
+        ..plain(
+            "buy from the last trader among the allies",
+            "END_Main",
+            Goal::Shop(shops::HIGH_HALL),
+            Done::Either(&Done::GivenUp("buy from the last trader among the allies"), &Done::Flag(NAUTILOID_LEFT)),
+        )
+    },
     // Act3c_END_GatherYourAllies.txt: the allies' house is come to with the portal, and the speech to them begins of itself.
     // (Done once the story writes the host past them: the trigger's middle lies under the street, more than 4 m below whoever stands in it,
     // and the host stood in it a minute, ordered on to it again and again, 2026-12-17.)

@@ -88,18 +88,6 @@ pub(crate) fn one_ground(player: &mut Player, who: &str, a: Pos, b: Pos) -> Resu
     Ok(super::ready(player, who)?.is_some_and(|map| joined(&map.grid, a, b)))
 }
 
-/// The spot on the landing's floor nearest `landing` that nobody of `taken` stands on and `from` can reach with a jump
-/// of `reach` metres; `landing` itself where there is none.
-fn free_near(grid: &Grid, landing: Pos, taken: &[Pos], from: Pos, reach: f64) -> Pos {
-    let (east, north) = place_of(landing[0], landing[2]);
-    let free = (-3..=3)
-        .flat_map(|de| (-3..=3).map(move |dn| (de, dn)))
-        .filter_map(|(de, dn)| grid.floor_near(east + de, north + dn, landing[1] as f32, STEP))
-        .map(|node| grid.position(node))
-        .filter(|p| flat_distance(from, *p) <= reach && taken.iter().all(|t| (t[1] - p[1]).abs() > 2.0 || flat_distance(*t, *p) > TAKEN));
-    free.min_by(|a, b| super::apart(*a, landing).total_cmp(&super::apart(*b, landing))).unwrap_or(landing)
-}
-
 /// The spells that triple a jump (they leave [`LONG_JUMP`]): the githyanki's own first (once a rest, no slot spent).
 const JUMP_SPELLS: [&str; 2] = ["Target_Jump_Githyanki", "Target_Jump"];
 /// The status those spells leave, and how many times as far its bearer jumps.
@@ -469,12 +457,20 @@ pub(super) struct Ordered {
     at: Instant,
     /// how many were ordered about there, none of them made
     tries: u32,
+    /// the game's events up to the last order (what it said of that one comes after)
+    seq: i64,
 }
 
 /// How many jumps a companion is told from about one place, none of them made, before no jump is made there.
 const LED_TRIES: u32 = 3;
 /// How near where the last was ordered a walker still stands at the same place (it walks about for a better spot to jump from).
 const SAME_PLACE: f64 = 2.5;
+/// How long after a jump ordered of one led (not the host) the next is ordered from about there, whatever the game's speed.
+const LED_SETTLE: Duration = Duration::from_millis(2500);
+/// Whether `who` is the host (whose jumps that come to nothing [`in_flight`] keeps off).
+fn host_leads_now(player: &Player, who: &str) -> bool {
+    player.story.host.as_deref().is_some_and(|h| same(h, who))
+}
 
 impl Ordered {
     /// How many jumps ordered of a walker came to nothing so far, where it stands at `from` now: none where it has got away.
@@ -661,12 +657,19 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     let tries = player.travel.chart.ordered.get(&key).map_or(0, |last| last.vain(from));
     // (The host's jumps that come to nothing are kept off by `in_flight`; one led was told the same jump down from the Elfsong's
     // lower roof thirty times over, refused each time, and the party stood waiting for it, 2026-12-16.)
-    if tries >= LED_TRIES && player.story.host.as_deref().is_none_or(|h| !same(h, who)) {
-        log_info!(LOG, "{who} was told to jump to {landing:?} and about it {tries} times and did not: no jump is made there for a while");
+    if tries >= LED_TRIES && !host_leads_now(player, who) {
+        let said = player.travel.chart.ordered.get(&key).and_then(|last| player.state.outcome(who, last.seq, |spell| spell == "Projectile_Jump"));
+        let said = said.map_or("the game said nothing of the last", |refused| if refused { "the game refused the last" } else { "the last was made, and did not land" });
+        log_info!(LOG, "{who} was told to jump to {landing:?} and about it {tries} times and did not ({said}): no jump is made there for a while");
         player.travel.chart.ordered.remove(&key);
         player.travel.chart.missed_jump(&[landing, from], false);
         player.travel.chart.way = None;
         return Ok(None);
+    }
+    // (One led is told a jump again only once the last has had its time: told three times in a second as she walked up to the lip,
+    // Shadowheart was held to jump in vain, and the others walked 200 m round while the party waited a minute and more, 2026-12-18.)
+    if let Some(last) = player.travel.chart.ordered.get(&key).filter(|o| !host_leads_now(player, who) && o.vain(from) > 0 && o.at.elapsed() < LED_SETTLE) {
+        return Ok(last.spots.last().copied());
     }
     if let Some(last) = player.travel.chart.ordered.get(&key).filter(|o| flat_distance(o.from, from) < 0.5 && (o.from[1] - from[1]).abs() < 0.5) {
         if last.at.elapsed() < JUMP_SETTLE.div_f64(player.speed.max(1.0)) {
@@ -711,10 +714,10 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         }
         // (Over deep water as near the take-off as it can be: the farther, the likelier it falls short.)
         spot = if over_water {
-            free_near(grid, landing, &taken, from, reach)
+            falls::free_near(grid, landing, &taken, from, reach, TAKEN)
         } else {
             let clear = |p: &Pos| taken.iter().all(|t| (t[1] - p[1]).abs() > 2.0 || flat_distance(*t, *p) > TAKEN);
-            Some(falls::landing(grid, landing, &taken)).filter(|s| flat_distance(from, *s) <= reach + LEAP_SLACK && clear(s)).unwrap_or_else(|| free_near(grid, landing, &taken, from, reach))
+            Some(falls::landing(grid, landing, &taken)).filter(|s| flat_distance(from, *s) <= reach + LEAP_SLACK && clear(s)).unwrap_or_else(|| falls::free_near(grid, landing, &taken, from, reach, TAKEN))
         };
         if !missed.is_empty() {
             log_info!(LOG, "{who} did not jump to {landing:?}: to {spot:?} instead");
@@ -723,20 +726,29 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     if flat_distance(from, spot) < SHORT_JUMP {
         spot = farther(grid, from, spot);
     }
-    // (Over a chasm, only onto ground the game has: a cell of the map's at the brink that the game has none under is the chasm.)
+    // (Over a chasm, only onto ground the game has: a cell of the map's at the brink that the game has none under is the chasm. The spots
+    // about the landing are asked too: with the host on the one spot asked, Astarion was led 1 km round the cove's rift, 2026-12-18.)
     if chasm && player.bridge.valid_position(spot, ON_GROUND, who)?.is_none() {
-        if spot == landing || player.bridge.valid_position(landing, ON_GROUND, who)?.is_none() {
-            log_info!(LOG, "no jump for {who} to {spot:?}: over a chasm, and the game has no ground there to land on");
+        let mut ground = None;
+        for p in falls::around(grid, landing, from, reach + LEAP_SLACK).into_iter().take(GROUND_ASKED) {
+            if let Some(on) = player.bridge.valid_position(p, ON_GROUND, who)?.filter(|on| flat_distance(from, *on) <= reach + LEAP_SLACK) {
+                (ground, spot) = (Some(on), on);
+                break;
+            }
+        }
+        if ground.is_none() {
+            log_info!(LOG, "no jump for {who} to {spot:?}: over a chasm, and the game has no ground there or about it to land on");
             return Ok(None);
         }
-        spot = landing;
     }
     if flat_distance(from, spot) > reach + LEAP_SLACK {
         if helped && reach * LONG_JUMP.1 + LEAP_SLACK >= flat_distance(from, spot) && boost(player, who)? {
             return Ok(None);
         }
-        if over_water && !host_leads {
-            // (Nobody can help it over: it waits where it is, neither called nor gone back for.)
+        // (Left to wait only where the gap is wider than it jumps from the host's own take-off: Astarion was left by a 4.4 m gap, 2026-12-18.)
+        let too_wide = player.travel.across.as_ref().is_none_or(|gap| flat_distance(gap.from, gap.landing) > reach + LEAP_SLACK);
+        if over_water && !host_leads && too_wide {
+            log_info!(LOG, "{who} cannot make the jump over the water the host made: it waits where it stands for a while");
             travel::leave_behind(player, who);
         }
         log_info!(LOG, "{who} cannot jump to {spot:?} now (it jumps {reach:.1} m): no jump is ordered");
@@ -756,7 +768,8 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     let ordered = player.bridge.call("UseSpellAtPosition", &[json!(who), json!("Projectile_Jump"), json!(spot[0]), json!(spot[1]), json!(spot[2]), json!(0)])?;
     if ordered {
         missed.push(spot);
-        player.travel.chart.ordered.insert(key, Ordered { from, spots: missed, at: Instant::now(), tries: tries + 1 });
+        let seq = player.state.cursor;
+        player.travel.chart.ordered.insert(key, Ordered { from, spots: missed, at: Instant::now(), tries: tries + 1, seq });
     }
     Ok(ordered.then_some(spot))
 }
@@ -766,6 +779,8 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
 const CHASM: (f64, usize) = (0.5, 3);
 /// How near a spot the game has ground for one to land on it, in metres.
 const ON_GROUND: f64 = 0.3;
+/// How many spots about a landing over a chasm the game is asked for ground at.
+const GROUND_ASKED: usize = 8;
 
 /// Whether a jump of `who` from `from` to `to` goes over a chasm: a stretch of its line under which the game has no ground to stand
 /// on at any height, so that who comes up short there is dead on the spot, as in deep water. Those linked to a leader jump after it
@@ -911,7 +926,7 @@ mod tests {
 
     #[test]
     fn jumps_told_in_vain_are_counted_while_the_jumper_stands_about_there() {
-        let told = Ordered { from: [79.8, 47.8, 3.2], spots: vec![[77.75, 45.9, 4.25]], at: Instant::now(), tries: 3 };
+        let told = Ordered { from: [79.8, 47.8, 3.2], spots: vec![[77.75, 45.9, 4.25]], at: Instant::now(), tries: 3, seq: 0 };
         assert_eq!(told.vain([80.8, 47.3, 3.8]), 3, "walked about for a better spot");
         assert_eq!(told.vain([77.75, 45.9, 4.25]), 0, "down where it was told to jump to");
     }

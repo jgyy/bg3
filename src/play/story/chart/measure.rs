@@ -9,7 +9,7 @@ use super::{kept_off, leap, ready, usable, way_to, Chart, CELL_REACHED, DARK_SHO
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::map::grid::Grid;
-use crate::map::route::{Avoid, Costs, Kept, Leg, Route};
+use crate::map::route::{Avoid, Costs, Kept, Leg, Link, Route};
 use crate::map::LevelMap;
 use crate::play::story::walkthrough::Goal;
 use crate::play::Player;
@@ -254,6 +254,15 @@ pub fn walks_from_each(player: &mut Player, who: &str, froms: &[Pos]) -> Result<
         searches.into_iter().map(|search| search.join().ok().flatten()).collect()
     });
     Ok(found.into_iter().map(|costs| costs.map(|costs| Walks { map: map.clone(), costs: Arc::new(costs) })).collect())
+}
+
+/// The map of the level `who` is on and every way of it the chart knows: its doors locked or not, its ladders burnt or not, every gap a
+/// bridge may span. What a walk could ever come to, as against what one comes to now (None when the level has no map or the walker
+/// stands off it).
+pub(crate) fn every_way(player: &mut Player, who: &str) -> Result<Option<(Arc<LevelMap>, Vec<Link>)>, BridgeError> {
+    let Some(map) = ready(player, who)? else { return Ok(None) };
+    let fixtures = &player.travel.chart.fixtures;
+    Ok(Some((map, fixtures.links.iter().chain(&fixtures.gaps.0).cloned().collect())))
 }
 
 /// Where the map's way from `from` towards `to` ends for `who`, and how long a walk it is: what a walk to something

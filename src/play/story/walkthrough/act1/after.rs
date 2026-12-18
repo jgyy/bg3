@@ -3,11 +3,94 @@
 
 use super::*;
 
+/// Set once the story has brought the cub, sent out of its cave, to the goblins' camp in the chicken's place (Act1_GOB_ChickenChase.txt:
+/// 84-130): the goblins who would claim it were not all dead then, and it waits there to be asked along.
+const CUB_IN_GOBLIN_CAMP: &str = "GOB_ChickenChase_State_OwlbearReplacedChicken_aabd6c48-57e4-12bb-8123-912f747f1f07";
+/// Set once the cub was asked to the party's camp (dialog GOB_ChickenChase_Owlbear): it is the party's at the talk's end, once its
+/// goblins are dealt with (Act1_GOB_ChickenChase.txt:211-243, 1198-1208).
+const CUB_INVITED: &str = "GOB_OwlbearCub_Event_InvitedToCamp_2b4acc5e-fe2f-0f0b-8945-043403b50e2f";
+/// Set once the cub's second and last camp night has played (GLO_CAMP_OwlbearCub.txt:27-44): it stays from then on only if that
+/// night's talk made it a follower; otherwise it ran off, and no night more brings it. (Rested for again and again after it, the
+/// party went to camp and back six times in two minutes, 2026-12-18: "character is spamming campsite".)
+const CUB_LAST_NIGHT: &str = "NIGHT_OwlbearCub2_5cc6fbd5-0b70-4fb5-a29c-9b7ed9e39fcc";
+
+/// Philomeen, the gnome who fled the excavation with the runepowder, in the hidden room of Grymforge about (-526, 29, 464)
+/// (Act1_UND_PanicRoom.txt:4).
+const PHILOMEEN: &str = "S_GLO_HiddenGnome_6cacd488-c479-47a9-9a39-1cfb2bf6836e";
+/// The vial of runepowder she spares (Act1_UND_PanicRoom.txt:10-11): the explosive that breaks the cave-in over Nere (bg3.wiki, Free True
+/// Soul Nere: the cave-in takes harm of force, bludgeoning and piercing alone, none under 22 a blow, and an explosive's twice over).
+const RUNEPOWDER_VIAL: &str = "S_UND_Runepowder_Vial_9e5ca2ed-e305-44b7-a65f-35d39fe5fa2a";
+/// Set as she blows herself up (a lost roll, or a word that dares her): the save before is loaded.
+const PHILOMEEN_BLOWN: &str = "UND_PanicRoom_Event_GnomeSuicide_b230716c-ca7d-4a41-9980-e0c8b8655a72";
+/// Set once she leaves for the surface (spared, the vial given or not).
+const PHILOMEEN_SAVED: &str = "UND_EscapedGnome_State_GnomeSaved_c5fe7588-a178-3d13-7303-332689b4941a";
+/// What she is told (UND_PanicRoom_HiddenGnome, 2026-12-18): read her mind or talk her down (the rolls are taken back where she blows
+/// herself up), the deal for a vial taken, and she is sent off; never the dares, the threats or the attack.
+const PHILOMEEN_HEARD: (&[&str], &[&str]) = (
+    &[
+        "[detect thoughts]",
+        "laridda sent me",
+        "smile sincerely",
+        "are you sure about this",
+        "serve him in life",
+        "beldron's trapped in a cave-in, and i need",
+        "beldron's trapped - i need",
+        "deal.",
+        "i accept",
+        "take the vial",
+        "laridda needs you",
+        "freed and gathering",
+        "where will you go now",
+        "calm down. let's talk",
+        "i'm not here to hurt you",
+    ],
+    &["blow us up", "i could do with a show", "kill the fire", "kill you", "pleasure of killing", "take it all", "attack", "no deal", "your head", "wouldn't dare", "ate you", "mighty cruel"],
+);
+/// Set as the elder Brithvar's chums fall on the party (a lost reading of his mind, or the sergeant told): the save before is loaded.
+const MUTINEERS_SKIRMISH: &str = "UND_DuergarCamp_Event_MutineersSkirmish_14ed75cc-41a2-fa96-da3a-18c161e139a7";
+/// What the elder is told when he smells the tadpole (UND_DuergarCamp_Mutineers, 2026-12-18): it is denied, by his own mind read or a
+/// lie, until he offers a cut of Nere's gold, and the offer is taken. ("Fine - I'm a True Soul" had him draw on the party and send it
+/// off, the offer gone for good, 2026-12-18; "I want Nere out" leads only to a paladin's line.)
+const BRITHVAR_HEARD: (&[&str], &[&str]) = (
+    &[
+        "not me you smell",
+        "what gold",
+        "i'm in",
+        "[detect thoughts]",
+        "i <i>was</i> a true soul",
+        "i was a true soul",
+        "you're imagining things",
+        "psionic resonance",
+        "a stench? ridiculous",
+        "why would you think i'm a true soul",
+        "any ideas on getting nere out",
+        "i asked about a lead",
+    ],
+    &["fine - i'm a true soul", "itching for a fight", "fight me for it", "spill are your guts", "thrinn should know", "count me out", "i expect half", "i want half"],
+);
+/// Set where the elder would not let the gnomes go (a lost roll): the save before is loaded, the line that dares him is never said.
+const GNOMES_REFUSED: &str = "UND_Mutineers_Event_FailedtoFreeGnomes_398183e3-8ffa-607a-65b0-f71c7745e270";
+/// What the elder is told of the gnomes once Nere is dead (UND_DuergarCamp_Mutineers_FollowUp, 2026-12-18): asked, then talked round by
+/// the roll that is taken back where lost; never the threats of the two Intimidation lines, whose loss is a fight, nor the gnomes left him.
+const GNOMES_HEARD: (&[&str], &[&str]) = (
+    &["and the slaves", "let the gnomes go", "take the slaves with you", "leave - and take", "get moving"],
+    &["thrash you", "release. the. gnomes", "valuable asset", "won't interfere", "corpse to the pile", "just try and stop me", "and the gold you owe"],
+);
+
+/// Set once the tieflings have left the grove for the road (grove.rs keeps its own name for it).
+const TIEFLINGS_GONE: &str = "DEN_TieflingRefugees_State_LeftDen_003b304b-f058-4f8a-b9fa-a097e1b6b395";
+
 /// The owlbear, the cub, and the Underdark explored and hunted (its traders among the myconids and the Zhentarim).
 pub(crate) const A: &[Objective] = &[
     // The goblin hunt's reward from Zevlor (Act1_DEN_TieflingRefugees.txt): the camp night that celebrates it plays on a long rest
     // before the tieflings leave, which the bot's rests bring on.
     Objective { optional: true, prefer: &["reward", "thank", "accept"], ..plain("take Zevlor's reward for the goblin hunt", "WLD_Main_A", Goal::Talk(ZEVLOR), Done::Flag(HUNT_REWARD_OFFERED)) },
+    // (The grove's last call: Mol trades once the goblin hunt is over, the smith and the cook until the tieflings' party in camp, after
+    // which they take the road. Not the boy with the rings.)
+    Objective {
+        optional: true,
+        ..plain("buy from the grove's traders before the tieflings leave", "WLD_Main_A", Goal::Shop(shops::GROVE_LAST), Done::Either(&Done::GivenUp("buy from the grove's traders before the tieflings leave"), &Done::Flag(TIEFLINGS_GONE)))
+    },
     // The owlbear in its cave (Act1_FOR_Owlbear.txt): after its fall and a long rest away from the cave, its cub
     // finds its way to the goblins' camp, and with no goblins left to claim it, to the party's.
     // (The cave's mouth is used like a door, and is no walk: before it was, "no walk comes near" the owlbear.)
@@ -41,12 +124,30 @@ pub(crate) const A: &[Objective] = &[
         undo: &CUB_LOST,
         ..plain("rest a night for the owlbear's cub to leave its cave", "WLD_Main_A", Goal::Nights, Done::Either(&CUB_SENT, &Done::Either(&Done::Flag(CUB_ACQUIRED), &Done::Flag(CUB_FOLLOWER))))
     },
+    // (Brought to the goblins' camp, it is asked along there: "I have a camp. You're welcome there.", "Offer him your hand...", or
+    // without the tongue of animals "Beckon him closer." Never set on the goblins: a roll, and the cub in a fight. Not asked, it
+    // stood at the camp's chicken pen while six nights were rested for it, twice, 2026-12-18.)
+    Objective {
+        optional: true,
+        prefer: &["i have a camp", "offer him your hand", "beckon him closer", "kneel down"],
+        avoid: &["kill them", "crush them", "what hurt really means", "run toward them", "run to those posts", "leave"],
+        undo: &CUB_LOST,
+        needs: Some(&Done::Flag(CUB_IN_GOBLIN_CAMP)),
+        ..plain(
+            "ask the owlbear's cub to the camp from the goblins' pen",
+            "WLD_Main_A",
+            Goal::Talk(OWLBEAR_CUB),
+            Done::Either(&Done::Flag(CUB_INVITED), &Done::Either(&Done::Flag(CUB_ACQUIRED), &Done::Flag(CUB_FOLLOWER))),
+        )
+    },
+    // (Only once it is the party's: the camp's nights with it ask for that, and each night not had is forty of the camp's supplies.)
     Objective {
         optional: true,
         prefer: CUB_KEPT.0,
         avoid: CUB_KEPT.1,
         undo: &CUB_LOST,
-        ..plain("rest the nights the owlbear's cub comes to the camp", "WLD_Main_A", Goal::Nights, Done::Flag(CUB_FOLLOWER))
+        needs: Some(&Done::Flag(CUB_ACQUIRED)),
+        ..plain("rest the nights the owlbear's cub comes to the camp", "WLD_Main_A", Goal::Nights, Done::Either(&Done::Flag(CUB_FOLLOWER), &Done::Flag(CUB_LAST_NIGHT)))
     },
     // The way down under the temple is open by now, and others with it: the Underdark, and what was shut before, are
     // seen the guide's way before anything there is sought. (Most of the land's places left unseen lie below.)
@@ -94,9 +195,28 @@ pub(crate) const B2: &[Objective] = &[
     // wiki's where it has them, guesses where it does not.)
     Objective {
         optional: true,
-        prefer: &["i'm in", "deal", "agree", "help you", "kill nere"],
-        avoid: &["attack", "tell nere", "not interested"],
+        guided: true,
+        prefer: BRITHVAR_HEARD.0,
+        avoid: BRITHVAR_HEARD.1,
+        undo: &[MUTINEERS_SKIRMISH],
         ..plain("take up the duergar elder's offer", "WLD_Main_A", Goal::Talk(BRITHVAR), Done::Either(&Done::Flag(MUTINY_AGREED), &GNOMES_SETTLED))
+    },
+    // Philomeen and her runepowder (bg3.wiki, Find the Explosives; dialog UND_PanicRoom_HiddenGnome): the way the game gives to break the cave-in
+    // over Nere, which no spell of this party's harms (thunder was cast at it and given up, 2026-12-18). She is talked down and spares a vial.
+    // (Laying the vial at the cave-in and setting it off is not done yet: the party has no throw, and a blow struck beside it is the striker's
+    // death; the vial is kept for it.)
+    Objective {
+        optional: true,
+        guided: true,
+        prefer: PHILOMEEN_HEARD.0,
+        avoid: PHILOMEEN_HEARD.1,
+        undo: &[PHILOMEEN_BLOWN],
+        ..plain(
+            "talk the runaway gnome Philomeen out of her runepowder",
+            "WLD_Main_A",
+            Goal::Talk(PHILOMEEN),
+            Done::Either(&Done::Held(RUNEPOWDER_VIAL), &Done::Either(&Done::Flag(PHILOMEEN_SAVED), &Done::Either(&Done::Flag(CAVE_IN_CLEARED), &GNOMES_SETTLED))),
+        )
     },
     Objective {
         optional: true,
@@ -126,17 +246,25 @@ pub(crate) const B2: &[Objective] = &[
         needs: Some(&Done::Dead(NERE)),
         ..plain("search Nere's body for his parasite and his head", "WLD_Main_A", Goal::Attack(NERE), Done::GivenUp("search Nere's body for his parasite and his head"))
     },
+    // (Only once Nere is dead: before it the elder's talk is the offer's, and has nothing of the gnomes; it was asked twice for nothing and given
+    // up, 2026-12-18.)
     Objective {
         optional: true,
-        prefer: &["and the slaves", "set them free", "let them go"],
-        avoid: &["keep them", "yours"],
+        guided: true,
+        prefer: GNOMES_HEARD.0,
+        avoid: GNOMES_HEARD.1,
+        undo: &[GNOMES_REFUSED],
+        needs: Some(&Done::Dead(NERE)),
         ..plain("have the gnomes set free", "WLD_Main_A", Goal::Talk(BRITHVAR), GNOMES_SETTLED)
     },
     // Act1_UND_UnfortunateGnome.txt: freed at the windmill, Barcus Wroot turns up among the duergar of the Underdark,
     // working for them; spoken to there, he runs for the party's camp (and is found in the later acts' camps).
+    // (Only once Nere is dead or the gnomes are free: before it his talk is of the cave-in and his captors, and has no way to the camp, "You should
+    // rest at my camp" being said only after (dialog UND_UnfortunateGnome); he was talked to among the diggers and given up, 2026-12-18.)
     Objective {
         optional: true,
-        prefer: &["my camp", "our camp", "camp", "come with", "join us", "get out of here"],
+        needs: Some(&Done::Either(&Done::Dead(NERE), &Done::Flag(GNOMES_FREED))),
+        prefer: &["rest at my camp", "my camp", "our camp", "camp", "come with", "join us", "get out of here"],
         avoid: &["attack", "kill", "back to work", "none of my"],
         ..plain("send Barcus to the camp", "WLD_Main_A", Goal::Talk(BARCUS), Done::Either(&Done::Flag(BARCUS_TO_CAMP), &Done::Unset(BARCUS_AMONG_DUERGAR)))
     },
@@ -171,3 +299,61 @@ pub(crate) const C2: &[Objective] = &[
     // (Every enemy left in it, for its experience.)
     plain("hunt down the last of the wild country", "WLD_Main_A", Goal::Hunt, Done::GivenUp("hunt down the last of the wild country")),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::play::dialog::{choose, Answer};
+
+    /// The answers offered, as the game shows them.
+    fn offered(texts: &[&str]) -> Vec<Answer> {
+        texts.iter().enumerate().map(|(i, t)| Answer { id: i as i64, text: (*t).to_string() }).collect()
+    }
+
+    #[test]
+    fn the_elder_is_never_told_the_party_is_true_souls() {
+        // (The options of 2026-12-18, live: the first was picked, and the offer lost.)
+        let stench = offered(&[
+            "Fine - I'm a True Soul. What do you plan to do about it?",
+            "[DECEPTION] You're imagining things. I would never bow to the Absolute.",
+            "[DECEPTION] I was a True Soul. That cult lied to me - now I want revenge.",
+            "[DETECT THOUGHTS] Cast Detect Thoughts.",
+            "Leave.",
+        ]);
+        let picked = choose(&stench, BRITHVAR_HEARD.0, BRITHVAR_HEARD.1);
+        assert!(matches!(picked, Some(1..=3)), "{picked:?}");
+        let first = offered(&[
+            "Why would you think I'm a True Soul?",
+            "You want my gold? Then you'll have to fight me for it.",
+            "Don't be absurd. I hate these True Soul cultists.",
+            "I want Nere out - and it sounds like you have a lead.",
+            "Leave.",
+        ]);
+        assert_eq!(choose(&first, BRITHVAR_HEARD.0, BRITHVAR_HEARD.1), Some(0));
+        let offer = offered(&["I'm in.", "Count me out.", "Good plan. I think Sergeant Thrinn should know about it.", "[PERSUASION] Sounds good. I expect half the spoils."]);
+        assert_eq!(choose(&offer, BRITHVAR_HEARD.0, BRITHVAR_HEARD.1), Some(0));
+    }
+
+    #[test]
+    fn the_gnomes_are_asked_for_without_a_threat() {
+        let slaves = offered(&[
+            "[INTIMIDATION] Set them free, or I will thrash you like I thrashed Nere.",
+            "[PERSUASION] Let the gnomes go. They'll just slow you down.",
+            "Good idea. They're a valuable asset.",
+            "Understood. I won't interfere.",
+        ]);
+        assert_eq!(choose(&slaves, GNOMES_HEARD.0, GNOMES_HEARD.1), Some(1));
+    }
+
+    #[test]
+    fn philomeen_is_talked_down_and_never_dared() {
+        let threat = offered(&[
+            "[PERSUASION] <i>Smile sincerely and hold out your hand.</i>",
+            "[PERSUASION] Are you sure about this? Once you're dead, that's it. It's over.",
+            "I don't care. Go on, blow us up.",
+        ]);
+        assert_eq!(choose(&threat, PHILOMEEN_HEARD.0, PHILOMEEN_HEARD.1), Some(0));
+        let deal = offered(&["What use is a single vial?", "Deal.", "No deal."]);
+        assert_eq!(choose(&deal, PHILOMEEN_HEARD.0, PHILOMEEN_HEARD.1), Some(1));
+    }
+}

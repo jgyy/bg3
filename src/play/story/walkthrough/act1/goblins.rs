@@ -16,6 +16,9 @@ const VOLO_GUARD: &str = "S_GOB_VoloGuard_c25f0e79-b9f7-453c-8138-964bca267d93";
 const VOLO: &str = "S_GLO_Volo_2af25a85-5b9a-4794-85d3-0bd4c4d262fa";
 /// Set once Volo was led off the stage to his cage.
 const VOLO_CAGED: &str = "GOB_VoloBallad_State_InCage_a48a226c-9789-4d13-2771-0daa94f112b7";
+/// Set while Volo recites on the yard's stage: he is brought there once the party first walks into the camp
+/// (Act1_GOB_VoloBallad.txt:49-94); before, he is at the grove, with a talk of his own.
+const VOLO_ON_STAGE: &str = "GOB_VoloBallad_State_OnStage_0bc1d7d7-9129-4c6e-188d-054640cea3b9";
 /// Set once the goblins of the yard have turned on the party.
 const YARD_HOSTILE: &str = "GOB_FestivitiesArea_State_Hostile_d5ee4e10-d88b-4226-9607-41b7399a837f";
 /// Abdirak, the priest of Loviatar in the goblins' sanctum (Act1_GOB_PainPriest.txt).
@@ -44,6 +47,9 @@ const MOON_DISKS: [&str; 4] = [
 ];
 /// The shortest turning of them that opens the door, from how they stand untouched (worked out from the script's rules).
 const MOON_TURNS: &[&str] = &[MOON_DISKS[0], MOON_DISKS[0], MOON_DISKS[1], MOON_DISKS[2], MOON_DISKS[3], MOON_DISKS[3], MOON_DISKS[1]];
+/// The hidden lever beside the disks (a sconce on the wall, Act1_GOB_TempleAccess.txt `SHA_TempleAccess_Lever`): pulled, it opens the
+/// door however the disks stand. Locked once a disk is turned, its lock picked (bg3.wiki, Destructoid: DC 15).
+const MOON_SCONCE: &str = "S_GOB_TempleAccess_SconceHolder_c9efc370-7ed3-4c2e-a9b3-f2b5fc159b70";
 /// Set once the disks stand right and the door opens: the way down to the Underdark.
 const MOONS_SET: &str = "GOB_TempleAccess_Event_PuzzleSolved_e48a7760-a5b2-4f2e-9e9c-52645d772bd3";
 /// Whether he has left the goblin camp, and whether he is back at the grove.
@@ -61,8 +67,11 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     // Volo, whom the goblins hold (Act1_GOB_VoloBallad.txt; bg3.wiki/wiki/Rescue_Volo), before the leaders fall. On the yard's
     // stage first: while he recites there his guard has one line and the cage is not to be opened (both objectives came to nothing
     // twice, 2026-12-18). He is heard out and praised, and is led to his cage in the sanctum.
+    // (Only while he is on the stage: sought at the grove before the party had been to the camp, his talk there, questions about the
+    // goblins and the dragon, was had twice and the objective given up, 2026-12-18.)
     Objective {
         optional: true,
+        needs: Some(&Done::Flag(VOLO_ON_STAGE)),
         prefer: &["rapt attention", "bravo"],
         avoid: &["leave", "attack"],
         ..plain(
@@ -187,5 +196,8 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     },
     // (Before the temple is left: the door behind the moon disks leads down to the Underdark, a land of its own to explore.)
     Objective { optional: true, ..plain("open the way under the goblins' temple", "WLD_Main_A", Goal::UseEach(MOON_TURNS), Done::Flag(MOONS_SET)) },
+    // (The turns are right only from disks untouched: a restart between two of them began them again on disks half turned, a load
+    // after a few left them turned on, and the way down stayed shut, the Underdark's four areas never stood in, 2026-12-18.)
+    Objective { optional: true, ..plain("pull the hidden lever beside the moon disks", "WLD_Main_A", Goal::Use(MOON_SCONCE), Done::Flag(MOONS_SET)) },
     Objective { passage: true, ..plain("leave the goblins' temple", "WLD_Main_A", Goal::Use(TEMPLE_DOORS.1), Done::Far(TEMPLE_DOORS.1, TEMPLE_WIDE)) },
 ];

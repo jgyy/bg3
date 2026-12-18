@@ -92,8 +92,11 @@ const LEVELS_BELOW: i64 = 3;
 /// by the game's table: a party of level 7 come back to the first act's lands for what it left there passed by every
 /// group of level 4, the Underdark's among them, as beneath it).
 const ALWAYS_WORTH: i64 = 4;
-/// Cantrips that strike from afar, best first.
-const RANGED: [&str; 3] = ["Projectile_FireBolt", "Projectile_RayOfFrost", "Target_SacredFlame"];
+/// Cantrips that strike from afar, best first (the warlock's blast among them: without it Wyll, the host, had none, and stood before
+/// sleeping goblins on a ledge no walk led up to, 2026-12-18).
+const RANGED: [&str; 4] = crate::play::story::RANGED_CANTRIPS;
+/// How near its prey the host strikes at it from afar where no walk leads on, in metres (the cantrips reach eighteen).
+const SHOT_REACH: f64 = 17.0;
 /// Names of enemies never hunted: in dens no walk leads to and full of stronger ones (the Underdark, the Zhentarim's
 /// hideout, the spiders' depths under the blighted village), or people of the story whose deaths change it (the
 /// goblin camp, whose every goblin would rise at the first blow, the cast that travels the whole story: githyanki
@@ -238,15 +241,16 @@ impl Hunt {
 
     /// The prey to hunt: the nearest enemy the party can take on, with its group (`party`: the party's levels and its
     /// hit points, both summed).
+    #[cfg(test)]
     fn choose(&self, from: Pos, host_level: i64, party: (i64, i64), dead: &BTreeSet<String>) -> Option<Sighting> {
         self.choose_staking(from, host_level, party, dead, 1.0)
     }
 
-    /// The enemies seen alive that the hunt may go after at all.
+    /// The enemies seen alive that the hunt may go after at all (none turned to stone).
     fn alive(&self, dead: &BTreeSet<String>) -> Vec<&Sighting> {
         let in_reach = |name: &str| IN_REACH.iter().any(|p| name.starts_with(p)) || (self.dens && DENS.iter().any(|p| name.starts_with(p)));
         let out_of_reach = |name: &str| OUT_OF_REACH.iter().any(|p| name.starts_with(p)) && !in_reach(name);
-        self.foes(dead).into_iter().filter(|s| !out_of_reach(&s.name)).collect()
+        self.foes(dead).into_iter().filter(|s| !out_of_reach(&s.name) && !stone(&s.name)).collect()
     }
 
     /// Every enemy seen alive, wherever it stands.
@@ -289,7 +293,14 @@ impl Hunt {
         self.sightings.iter().filter(|s| s.name == prey.name || prey.at.zip(s.at).is_some_and(|(a, b)| together(a, b))).map(|s| s.name.clone()).collect()
     }
 
+    /// Every fair prey there is, with `bold` times the usual share of the party's hit points at stake.
+    fn fair_ones(&self, host_level: i64, party: (i64, i64), dead: &BTreeSet<String>, bold: f64) -> Vec<Sighting> {
+        let alive = self.alive(dead);
+        alive.iter().filter(|s| self.fair(s, &alive, host_level, party, bold)).map(|s| (*s).clone()).collect()
+    }
+
     /// [`Hunt::choose`], with `bold` times the usual share of the party's hit points at stake.
+    #[cfg(test)]
     fn choose_staking(&self, from: Pos, host_level: i64, party: (i64, i64), dead: &BTreeSet<String>, bold: f64) -> Option<Sighting> {
         let alive = self.alive(dead);
         let mut best: Option<(f64, &Sighting)> = None;
@@ -315,6 +326,70 @@ impl Hunt {
         let s = alive.iter().find(|s| s.name == name)?;
         self.fair(s, &alive, host_level, party, BOLD).then(|| (*s).clone())
     }
+}
+
+/// Whether the way the map found from `from` to `target` at `to`, for the objective `name`, is a detour no player walks for an errand:
+/// an optional one, to take, use or talk to something, many times the crow's flight away (the hunt's own rule for its prey). The errand
+/// is given up then. (The map's way to the Tongue of Madness on the Arcane Tower's top floor, which its lift alone leads to, went
+/// 1.3 km up through the goblins' temple and across the land above; the party walked it off and on, 2026-12-18: "characters are still
+/// wasting time going back and forth".)
+pub(crate) fn detour(player: &mut Player, target: &str, name: &str, from: Pos, to: Pos) -> bool {
+    let errand = player.story.current().filter(|o| o.name == name && o.optional && !o.passage).filter(|o| {
+        use super::walkthrough::Goal;
+        matches!(o.goal, Goal::Take(_) | Goal::Use(_) | Goal::UseOnce(_) | Goal::Talk(_) | Goal::Reach(..) | Goal::Specimens(_))
+    });
+    let Some((name, walk)) = errand.map(|o| o.name).zip(player.travel.chart.left(target, from)) else { return false };
+    let straight = flat_distance(from, to);
+    if walk <= DETOUR_TIMES * straight + ERRAND_DETOUR {
+        return false;
+    }
+    log_info!(LOG, "{name}: the map's way to {target} is {walk:.0} m for {straight:.0} m as the crow flies: a detour no player walks for it: given up");
+    player.story.give_up(name);
+    player.travel.forget_ways();
+    true
+}
+/// What an errand's walk may add to three times the crow's flight before it is a detour, in metres (a way down a cliff and round).
+const ERRAND_DETOUR: f64 = 200.0;
+
+/// The nearest of `prey` by the walk from `from` to it where the level's walks are known (one no walk reaches counts as a detour's
+/// length away), else as the crow flies.
+fn by_walk(prey: Vec<Sighting>, from: Pos, walks: Option<&super::chart::Walks>) -> Option<Sighting> {
+    let spots: Vec<Pos> = prey.iter().map(|s| s.at.unwrap_or(from)).collect();
+    let lengths = walks.map_or_else(|| vec![None; spots.len()], |w| w.to(&spots));
+    let far = |s: &Sighting, walk: Option<f64>| {
+        let straight = flat_distance(from, s.at.unwrap_or(from));
+        walk.unwrap_or(DETOUR_TIMES * straight + DETOUR_ADD).max(straight)
+    };
+    prey.into_iter().zip(lengths).map(|(s, walk)| (far(&s, walk), s)).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, s)| s)
+}
+
+/// What the names of those turned to stone hold: the drow the spectator petrified about its ruin in the Underdark stand there as enemies,
+/// level 4, and nothing harms them. (The hunt walked 1.4 km to them, cast at them from afar to no effect and walked off to the goblin
+/// camp and back, 2026-12-18: "spamming skills on petrified enemies is useless".)
+const STONE: [&str; 2] = ["Petrified", "_Statue"];
+/// The statuses of those turned to stone, each spectator's victim with one of its own.
+const STONE_STATUSES: [&str; 9] = [
+    "PETRIFIED",
+    "UND_SPECTATOR_PETRIFIED_001",
+    "UND_SPECTATOR_PETRIFIED_002",
+    "UND_SPECTATOR_PETRIFIED_003",
+    "UND_SPECTATOR_PETRIFIED_004",
+    "UND_SPECTATOR_PETRIFIED_005",
+    "HAG_VICTIM1_PETRIFIED",
+    "WYR_CIRCUS_STATUE_PETRIFIED",
+    "WYR_POTENTDRINK_PETRIFIED",
+];
+
+/// Whether the one named `name` is one turned to stone, by its name.
+fn stone(name: &str) -> bool {
+    STONE.iter().any(|s| name.contains(s))
+}
+
+/// Whether `who` stands turned to stone now, by its statuses.
+pub(crate) fn petrified(player: &Player, who: &str) -> Result<bool, BridgeError> {
+    let asks: Vec<serde_json::Value> = STONE_STATUSES.iter().map(|s| serde_json::json!({ "query": "HasActiveStatus", "args": [who, s, null] })).collect();
+    let answers = player.bridge.batch(&asks)?;
+    Ok(answers.iter().any(|a| a.pointer("/args/2").and_then(serde_json::Value::as_i64) == Some(1)))
 }
 
 /// Whether two enemies standing at `a` and `b` are of one group (one fight): near each other, on one floor.
@@ -405,8 +480,16 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         // (The prey hunted already, while it stands; else the nearest that is safe; with nothing safe left a harder
         // fight, before the hunt is given up.)
         let kept = player.story.hunt.kept(host_level, party, &player.state.dead);
-        let safe = kept.or_else(|| player.story.hunt.choose(from, host_level, party, &player.state.dead));
-        let Some(prey) = safe.or_else(|| player.story.hunt.choose_staking(from, host_level, party, &player.state.dead, BOLD)) else {
+        // (A new prey is the nearest by the walk to it, not as the crow flies: the den's petrified drow, "near", were a walk of 1.4 km, and
+        // the hunt went from them to the goblin camp's sleepers and back, 2026-12-18: "still a lot of walking back and forth".)
+        if kept.is_none() && flood.is_none() {
+            flood = Some(super::chart::walks_from(player, who, from)?);
+        }
+        let walks = flood.as_ref().and_then(Option::as_ref);
+        let hunt = &player.story.hunt;
+        let dead = &player.state.dead;
+        let safe = kept.or_else(|| by_walk(hunt.fair_ones(host_level, party, dead, 1.0), from, walks));
+        let Some(prey) = safe.or_else(|| by_walk(hunt.fair_ones(host_level, party, dead, BOLD), from, walks)) else {
             player.story.hunt.prey = None;
             // (Out of a pocket no walk leads from, what was found out of reach from there is looked at afresh.)
             let escape = super::waypoint::escape(player, who, name)?;
@@ -508,6 +591,16 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
                 continue;
             }
         }
+        // (Nor one turned to stone, whatever its name: nothing harms it, and no fight begins.)
+        if petrified(player, &prey.name)? {
+            log_info!(LOG, "{name}: {} is turned to stone: leaving it", prey.name);
+            player.story.hunt.left_for_good.insert(prey.name.clone());
+            lookups += 1;
+            if lookups >= LOOKUPS {
+                return Ok(Some(Step::Acted("looked for prey within reach".into())));
+            }
+            continue;
+        }
         // (One set out after again and again and never come to is left: two meenlocks chased by turns, the party carried up
         // a ladder and down again by the game's own walks, each choice starting the count of "no nearer" afresh.)
         let times = {
@@ -576,6 +669,13 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         if travel::hop(player, who, &prey.name, name)? {
             player.story.hunt.no_way = 0;
         } else if !player.state.in_combat() {
+            // (No way on within a shot of it: struck from here, as from nearer. The map's way to the camp's sleeping goblins ended twelve metres
+            // short of them, and the host stood before them, the hops alternating with no way on, for each hunt in turn, 2026-12-18.)
+            if d <= SHOT_REACH {
+                if let Some(step) = shoot(player, who, &prey, name)? {
+                    return Ok(Some(step));
+                }
+            }
             // No way on: the prey is left, not stood before (a wall the map knows, a door no one opens).
             player.story.hunt.no_way += 1;
             if player.story.hunt.no_way >= NO_WAY {
@@ -591,23 +691,30 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
     } else if travel::reachable(player, who, &prey.name)? {
         log_info!(LOG, "{name}: attacking {}", prey.name);
         player.bridge.attack(who, &prey.name)?;
-    } else if let Some(spell) = RANGED.iter().copied().find(|s| player.bridge.has_spell(who, s).unwrap_or(false)) {
-        // No walk leads up to it: struck from here (the fight that starts brings it, or the party, nearer). A
-        // few casts that start no fight did not reach it (a floor between, a wall): it is left, and those with it.
-        player.story.hunt.shots += 1;
-        if player.story.hunt.shots > SHOTS {
-            log_info!(LOG, "{name}: {} is out of the party's reach here (no walk leads to it, no spell strikes it): leaving it and those with it", prey.name);
-            let hunt = &mut player.story.hunt;
-            let with = hunt.group(&prey);
-            hunt.unreachable.extend(with);
-            hunt.prey = None;
-            return Ok(Some(Step::Acted("left prey out of reach".into())));
-        }
-        log_info!(LOG, "{name}: casting {spell} at {}", prey.name);
-        player.bridge.use_spell(who, spell, &prey.name)?;
+    } else if let Some(step) = shoot(player, who, &prey, name)? {
+        return Ok(Some(step));
     } else {
         travel::hop(player, who, &prey.name, name)?;
     }
+    Ok(Some(Step::Acted(format!("hunting {}", prey.name))))
+}
+
+/// Strikes at `prey`, which no walk leads up to, from where `who` stands with a cantrip it knows (the fight that starts brings the prey, or
+/// the party, nearer); None for one who knows none. A few casts that start no fight did not reach it (a floor between, a wall): it is left
+/// then, and those with it.
+fn shoot(player: &mut Player, who: &str, prey: &Sighting, name: &str) -> Result<Option<Step>, BridgeError> {
+    let Some(spell) = RANGED.iter().copied().find(|s| player.bridge.has_spell(who, s).unwrap_or(false)) else { return Ok(None) };
+    player.story.hunt.shots += 1;
+    if player.story.hunt.shots > SHOTS {
+        log_info!(LOG, "{name}: {} is out of the party's reach here (no walk leads to it, no spell strikes it): leaving it and those with it", prey.name);
+        let hunt = &mut player.story.hunt;
+        let with = hunt.group(prey);
+        hunt.unreachable.extend(with);
+        hunt.prey = None;
+        return Ok(Some(Step::Acted("left prey out of reach".into())));
+    }
+    log_info!(LOG, "{name}: casting {spell} at {}", prey.name);
+    player.bridge.use_spell(who, spell, &prey.name)?;
     Ok(Some(Step::Acted(format!("hunting {}", prey.name))))
 }
 
@@ -638,6 +745,19 @@ mod tests {
         let dead = BTreeSet::new();
         assert_eq!(h.alive(&dead).len(), 1, "the queen is never hunted, nor Gortash's guard");
         assert_eq!(h.foes(&dead).len(), 3, "but they are a danger to keep clear of");
+    }
+
+    #[test]
+    fn none_turned_to_stone_is_hunted() {
+        let h = Hunt { dens: true, sightings: vec![enemy("S_UND_PetrifiedDrow_003_7d816c9b-2274-423f-bc81-7e1e4a889e12", 4, 22, 0.0), enemy("S_UND_Duergar", 4, 30, 10.0)], ..Default::default() };
+        let alive = h.alive(&BTreeSet::new());
+        assert_eq!(alive.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["S_UND_Duergar"]);
+    }
+
+    #[test]
+    fn with_no_walks_known_the_nearest_as_the_crow_flies_is_chosen() {
+        let prey = vec![enemy("far", 3, 20, 80.0), enemy("near", 3, 20, 20.0)];
+        assert_eq!(by_walk(prey, [0.0; 3], None).map(|s| s.name), Some("near".to_string()));
     }
 
     #[test]

@@ -42,6 +42,9 @@ const CAMP_AGAIN: Duration = Duration::from_secs(10 * 60);
 const CAMP_PACE: Duration = Duration::from_secs(20);
 /// How many trades may go wrong at one shop before the party goes on to the next.
 const BROKEN_MOST: u32 = 4;
+/// How far from the host a trader of the camp's round stands to be in the camp (one of its guests who sells elsewhere too, Barcus at
+/// Last Light, is not walked to from it).
+const CAMP_WIDE: f64 = 80.0;
 
 /// A round of the shops.
 #[derive(Debug, Clone, Default)]
@@ -70,6 +73,13 @@ pub(super) struct Tour {
     at: Option<Instant>,
 }
 
+impl Tour {
+    /// Whether this is the round of the camp's own traders, gone on with a moment ago.
+    pub(super) fn of_the_camp(&self) -> bool {
+        self.name == CAMP_ROUND && self.at.is_some_and(|at| at.elapsed() < CAMP_PACE)
+    }
+}
+
 /// How much gold a party of this level keeps back from a round of the shops, for what the road may ask of it: little while its
 /// purse is small and the cheapest strong things of the game are on sale (the first act's), the old reserve once gold is plenty.
 pub(super) fn kept_back(level: i64) -> i64 {
@@ -87,8 +97,7 @@ pub(super) fn keeps(player: &Player) -> Option<i64> {
 
 /// Whether the party makes its round of the shops now: the round of the objective at hand, or the camp's, gone on with a moment ago.
 pub(super) fn touring(player: &Player) -> bool {
-    let camps = |tour: &Tour| tour.name == CAMP_ROUND && tour.at.is_some_and(|at| at.elapsed() < CAMP_PACE);
-    player.trade.tour.as_ref().is_some_and(|tour| camps(tour) || player.story.current().is_some_and(|o| o.name == tour.name))
+    player.trade.tour.as_ref().is_some_and(|tour| tour.of_the_camp() || player.story.current().is_some_and(|o| o.name == tour.name))
 }
 
 /// In camp, before the day ends: goes on with a round of the camp's own traders ([`shops::CAMP`]), once a night; the step, or None
@@ -106,7 +115,7 @@ pub(crate) fn in_camp(player: &mut Player, host: &str) -> Result<Option<Step>, B
             return Ok(Some(step));
         }
     }
-    let step = order(player, host, CAMP_ROUND, shops::CAMP)?;
+    let step = round(player, host, CAMP_ROUND, shops::CAMP, Some(CAMP_WIDE))?;
     match player.trade.tour.as_mut().filter(|_| step.is_some()) {
         Some(tour) => tour.at = Some(Instant::now()),
         None => (player.trade.tour, player.trade.camp_round) = (None, Some(Instant::now())),
@@ -116,6 +125,11 @@ pub(crate) fn in_camp(player: &mut Player, host: &str) -> Result<Option<Step>, B
 
 /// Goes on with the round of `shops` made for the objective `name`: the step, or None once it is over.
 pub(crate) fn order(player: &mut Player, host: &str, name: &'static str, shops: &'static [&'static str]) -> Result<Option<Step>, BridgeError> {
+    round(player, host, name, shops, None)
+}
+
+/// The same, to the shops within `within` metres of the host only, where that is given.
+fn round(player: &mut Player, host: &str, name: &'static str, shops: &'static [&'static str], within: Option<f64>) -> Result<Option<Step>, BridgeError> {
     if player.trade.tour.as_ref().is_none_or(|tour| tour.name != name) {
         player.trade.tour = Some(Tour { name, left: shops.to_vec(), ..Tour::default() });
         player.trade.stage = Stage::Idle;
@@ -132,7 +146,7 @@ pub(crate) fn order(player: &mut Player, host: &str, name: &'static str, shops: 
     while let Some(purse) = Some(purse).filter(|gold| *gold >= PURSE) {
         let (shop, again) = match tour.shop {
             Some(shop) => (shop, true),
-            None => match nearest(player, host, &level, here, &mut tour.left)? {
+            None => match nearest(player, host, &level, here, within, &mut tour.left)? {
                 Some(shop) => (shop, false),
                 None => break,
             },
@@ -176,14 +190,18 @@ pub(crate) fn order(player: &mut Player, host: &str, name: &'static str, shops: 
     Ok(None)
 }
 
-/// Takes the shop nearest to `here` out of `left`: one whose keeper is there, alive, no enemy, trades, and stands on no guarded ground
-/// the party keeps out of.
-fn nearest(player: &mut Player, host: &str, level: &str, here: Pos, left: &mut Vec<&'static str>) -> Result<Option<&'static str>, BridgeError> {
+/// Takes the shop nearest to `here` out of `left`: one whose keeper is there (within `within` metres, where that is given, and at its own
+/// stall: [`shops::astray`]), alive, no enemy, trades, and stands on no guarded ground the party keeps out of.
+fn nearest(player: &mut Player, host: &str, level: &str, here: Pos, within: Option<f64>, left: &mut Vec<&'static str>) -> Result<Option<&'static str>, BridgeError> {
     let at = player.bridge.positions(left)?;
     let mut open: Vec<(&'static str, Pos)> = left.iter().zip(at).filter_map(|(shop, at)| at.map(|at| (*shop, at))).collect();
     open.sort_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here)));
     for (shop, at) in open {
         left.retain(|s| *s != shop);
+        if within.is_some_and(|wide| flat_distance(at, here) > wide) || shops::astray(shop, level, at) {
+            log_info!(LOG, "{shop} sells elsewhere now: not gone to on this round");
+            continue;
+        }
         let asks = [
             json!({ "query": "CanTrade", "args": [shop, null] }),
             json!({ "query": "IsDead", "args": [shop, null] }),

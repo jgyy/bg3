@@ -104,6 +104,10 @@ const IN_CRECHE: Done = Done::Near(CRECHE_WAYPOINT, CRECHE_WIDE);
 /// When the party has no business at the monastery and in the crèche (any more): its hunt of the crèche is done with
 /// (every fight the party can win is fought, for all the experience there is).
 const MONASTERY_DONE: Done = Done::GivenUp("gain experience in the githyanki crèche");
+/// When the way down to the crèche is behind the party for good: it has set foot in the crèche (or is done there). (Told by where the
+/// party stood, the cable car and the crèche's gate were to be done again each time the shopping took the party up the trail to Lady
+/// Esther, and it went to and fro by waypoint, the trader never reached, 2026-12-18.)
+const PAST_THE_CAR: Done = Done::Either(&Done::SetFoot("CRE_GithDungeon"), &MONASTERY_DONE);
 
 /// The crèche's last egg (Act1b_CRE_Hatchery.txt): picking it up opens a talk of its own.
 const GITH_EGG: &str = "S_CRE_GithyankiEgg_999b6dd7-2901-4604-8280-1931a5217a94";
@@ -321,6 +325,12 @@ const CUB_KEPT: (&[&str], &[&str]) = (
         "toss the food",
         "fetch a piece of food",
         "wait for him to approach",
+        // (The second night's talk, CAMP_OwlbearCub_CRD_2: the wound tended is what keeps it.)
+        "let me see",
+        "hold still. i'll make it better",
+        "come here. i'll clean it for you",
+        "i can help you. just stay calm",
+        "go on, then. you're all better",
         "hoot softly",
         "inspect his wound",
         "attempt to heal",
@@ -359,6 +369,8 @@ const HAY_KNOWN: &str = "DEN_General_Knows_HayChest_2e45e632-290b-5561-7f51-af54
 const SQUIRREL: &str = "S_DEN_Squirrel_35ed8eab-1e0b-4ec8-92f2-1b8510cb3ad8";
 /// Set once the squirrel was made friends with.
 const SQUIRREL_FRIEND: &str = "DEN_General_Squirrel_MadeFriends_d229cc26-22bc-d9ff-09fc-0554b2975699";
+/// Set on whoever met the squirrel, by her greeting: met once, she has only "What did I tell you? Clear out!" for them after.
+const SQUIRREL_MET: &str = "DEN_Squirrel_HasMet_7d5747f1-8f79-12b6-108d-959defe0da09";
 /// The sleeping bear that stands in the Sacred Pool's elevator.
 const ELEVATOR_BEAR: &str = "S_DEN_ElevatorBear_04b7ef23-1002-4682-b962-33a2328bcd5c";
 /// Set once the bear has moved from the elevator.
@@ -373,6 +385,12 @@ const MELI: &str = "S_DEN_RobberKid_94e865e9-790d-4633-a378-8fb50832b5e9";
 const BARTH: &str = "S_DEN_RobbedAdventurer_534bceaf-678c-40a0-8ca9-e1134f95ba0d";
 /// The locket Meli took from Barth.
 const LOCKET: &str = "S_DEN_AdventurerLocket_dbfd4598-a941-4169-927c-9e823aad81c5";
+/// Set once Barth's quarrel with Meli is over, however it ended; and set then if she got away with the locket (she runs to her stash in
+/// the tieflings' hideout and puts it there, Act1_DEN_Thieflings_Pickpockets.txt:549-554).
+const LOCKET_QUARREL: (&str, &str) =
+    ("DEN_Thieflings_State_AfterRobberKidConfront_081b5119-aa6c-8b1e-b321-d622cbe162d7", "DEN_Thieflings_Event_RobberKidSucceeded_32a8833a-dc7b-4a32-b4f5-5cefea340b5f");
+/// Set once Barth has his locket back from the party.
+const LOCKET_RETURNED: &str = "DEN_Thieflings_Event_ItemReturned_6c915bf1-176e-8c98-4804-b1b841bfe6ae";
 /// Benryn, pinned under a beam in the burning inn.
 const BENRYN: &str = "S_PLA_StuckHalfElf_5fcc3167-5a0c-41e7-b44c-d629d34370cb";
 /// Set once the beam is off Benryn (they then make their own way out).
@@ -428,7 +446,18 @@ pub(super) const LINE: &[Objective] = &[
         undo: &["TUT_Lab_State_LobotomizedBrain_d303b55f-b9b1-4acc-b052-26622a337867"],
         ..plain("free the brain in the laboratory", "TUT_Avernus_C", Goal::Talk(DEVOURER_VICTIM), Done::Flag(US_FOLLOWS))
     },
-    Objective { optional: true, stays: true, ..plain("take the pod's rune", "TUT_Avernus_C", Goal::Take(POD_RUNE), Done::Either(&Done::Held(POD_RUNE), &Done::InParty(SHADOWHEART))) },
+    // (Done too once the pod is open: the console swallows the rune. Taken, set in and the pod opened, the rune was sought again
+    // while Shadowheart was not yet asked along, and given up as not there, 2026-12-17.)
+    Objective {
+        optional: true,
+        stays: true,
+        ..plain(
+            "take the pod's rune",
+            "TUT_Avernus_C",
+            Goal::Take(POD_RUNE),
+            Done::Either(&Done::Held(POD_RUNE), &Done::Either(&Done::Flag(SHADOWHEART_OUT), &Done::Either(&Done::InParty(SHADOWHEART), &Done::Dead(SHADOWHEART)))),
+        )
+    },
     // (Done as either, not InParty alone: that would ask her to come along from inside the pod.)
     // (The rune in, the console wants a hand laid on it, and then the will to open the pod, a roll: a console that refused once
     // refuses for good, so that roll is taken back.)
@@ -655,13 +684,12 @@ pub(super) const WILDS: &[Objective] = &[
     // goblin camp's fall, so they are done before it): the hay stack's hidden chest, the squirrel, the bear in the
     // elevator, the rock by the zen bear. All a use or a kind word; the unkind answers are avoided.
     Objective { optional: true, ..plain("look in the tiefling camp's hay stack", "WLD_Main_A", Goal::Use(HAY_STACK), Done::Flag(HAY_KNOWN)) },
+    // (Her answers are the grove's scene `General_Squirrel`, whatever is pursued when she speaks. Done too once the host has met her: the
+    // talk is had once, and the host's own is spent; the squirrel was sought and given up for the rest of the day, 2026-12-18.)
     Objective {
         optional: true,
-        // (With Speak with Animals the squirrel offers: "All right, you win. I'm leaving." (the talk ends, nothing came of it: it was the answer given,
-        // twice), then checks of 10 or 5: "[PERSUASION] There's plenty of room for both of us" is the kind one, the Warlock's threat the next; bg3.wiki, Timber.)
-        prefer: &["plenty of room", "friend", "calm", "gentle", "nut", "sorry", "apolog", "kind", "help", "pet", "[persuasion]", "fry you"],
         avoid: &["punch", "kill", "attack", "punt", "kick", "hit", "stomp", "squash", "i'm leaving", "you win"],
-        ..plain("make friends with the squirrel Timber", "WLD_Main_A", Goal::Talk(SQUIRREL), Done::Flag(SQUIRREL_FRIEND))
+        ..plain("make friends with the squirrel Timber", "WLD_Main_A", Goal::Talk(SQUIRREL), Done::Either(&Done::Flag(SQUIRREL_FRIEND), &Done::Flag(SQUIRREL_MET)))
     },
     Objective {
         optional: true,
@@ -673,17 +701,26 @@ pub(super) const WILDS: &[Objective] = &[
     Objective { optional: true, ..plain("break the rock by the zen bear", "WLD_Main_A", Goal::Attack(BEAR_ROCK), Done::Flag(BEAR_REWARD_SHOWN)) },
     // The locket (Barth's, taken by the kid Meli): asked back of her by a kind word, then handed to him (he leaves once the
     // grove's state moves on). Neither threat is taken: Barth turns hostile if told it is had and kept.
+    // (Her talk is the quarrel with Barth and nothing else: after it she has no word of the locket, "I'm waiting on someone" or "get
+    // lost". Done once the quarrel is over, or with Barth dead: talked to twice for nothing, and stood by for 15 s, three times on
+    // 2026-12-18, Barth having his locket back since the quarrel and lying dead with it since the tieflings left.)
     Objective {
         optional: true,
         prefer: &["give it back", "return", "give the locket", "give him", "persuade", "convince", "please"],
         avoid: &["threaten", "intimidate", "kill", "attack", "keep it", "steal"],
-        ..plain("get the locket back from the kid Meli", "WLD_Main_A", Goal::Talk(MELI), Done::Held(LOCKET))
+        ..plain("get the locket back from the kid Meli", "WLD_Main_A", Goal::Talk(MELI), Done::Either(&Done::Held(LOCKET), &Done::Either(&Done::Flag(LOCKET_QUARREL.0), &Done::Dead(BARTH))))
+    },
+    // (Got away with it, she leaves it in her stash in the hideout: it is taken from there, bg3.wiki, Barth.)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Flag(LOCKET_QUARREL.1)),
+        ..plain("take Barth's locket from Meli's stash", "WLD_Main_A", Goal::Take(LOCKET), Done::Either(&Done::Held(LOCKET), &Done::Either(&Done::Flag(LOCKET_RETURNED), &Done::Dead(BARTH))))
     },
     Objective {
         optional: true,
         prefer: &["give", "here", "return", "locket", "found"],
         avoid: &["keep", "kill", "attack", "intimidate", "threaten"],
-        ..plain("give the locket back to Barth", "WLD_Main_A", Goal::Talk(BARTH), Done::Lacks(LOCKET))
+        ..plain("give the locket back to Barth", "WLD_Main_A", Goal::Talk(BARTH), Done::Either(&Done::Lacks(LOCKET), &Done::Dead(BARTH)))
     },
     // The Dank Crypt's tomb of Jergal (Act1_CHA_Chapel.txt, GLO_Jergal.txt): Withers, the camp's reviver, is freed by
     // opening the side chamber, putting the five skeletons it wakes down, and opening the lid; he comes to the camp a
@@ -759,12 +796,12 @@ pub(super) const EXIT_A: &[Objective] = &[
     // The Mountain Pass. Its trail ends at a cable car down to Rosymorn Monastery, where what the pass has for a
     // party short of experience is (kobolds drunk in the cellar, weak and each worth what a githyanki is; the
     // githyanki's own guards): the car's lever is pulled free, then the party rides down.
-    plain("free the cable car's lever", "CRE_Main_A", Goal::TryEach(CAR_UP_LEVER), Done::Either(&Done::Flag(CAR_FREE), &Done::Either(&Done::Below(CAR_MIDWAY), &MONASTERY_DONE))),
+    plain("free the cable car's lever", "CRE_Main_A", Goal::TryEach(CAR_UP_LEVER), Done::Either(&Done::Flag(CAR_FREE), &Done::Either(&Done::Below(CAR_MIDWAY), &PAST_THE_CAR))),
     plain(
         "ride the cable car down to the monastery",
         "CRE_Main_A",
         Goal::Ride(CAR_LEVER, &[CAR_UP_LEVER, CAR_DOWN_LEVER]),
-        Done::Either(&Done::Below(CAR_MIDWAY), &Done::Either(&Done::GivenUp("free the cable car's lever"), &MONASTERY_DONE)),
+        Done::Either(&Done::Below(CAR_MIDWAY), &Done::Either(&Done::GivenUp("free the cable car's lever"), &PAST_THE_CAR)),
     ),
     // Its undead (a ghast, ghouls and giant skeletons of level 6) guard the trail down to Act 2: experience first,
     // from what the pass has that the party can take on (given up when nothing is left).
@@ -774,8 +811,8 @@ pub(super) const EXIT_A: &[Objective] = &[
     // the story's easiest difficulty of little life. Its two guards lock the gate behind them; the lever beside it
     // opens it, and the door behind leads in. (Hunted by what the party can take on, like anywhere; left when
     // nothing is.)
-    plain("open the gate of the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_GATE_LEVER), Done::Either(&Done::Opened(CRECHE_GATE), &Done::Either(&IN_CRECHE, &MONASTERY_DONE))),
-    plain("enter the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_WAY_IN), Done::Either(&IN_CRECHE, &MONASTERY_DONE)),
+    plain("open the gate of the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_GATE_LEVER), Done::Either(&Done::Opened(CRECHE_GATE), &Done::Either(&IN_CRECHE, &PAST_THE_CAR))),
+    plain("enter the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_WAY_IN), Done::Either(&IN_CRECHE, &PAST_THE_CAR)),
     // (The crèche's quartermistress sells until the crèche turns on the party; Lady Esther stands on the trail up.)
     Objective {
         optional: true,
@@ -836,6 +873,16 @@ pub(super) const EXIT_B: &[Objective] = &[
     // The Mountain Pass's way down into the Shadow-Cursed Lands (SCL_Main_A): Act 2.
     // (The trail passes undead that fell a party of level 3 every time it came by: the party goes rested, and
     // strikes down the two death shepherds first, giant skeletons that raise every ghoul felled beside them.)
+    // (Short of the sixth level at the road down, with nothing left in the pass: back to the wild country by the map, once, for all it
+    // still holds, its lands explored to the last; its road to the pass, the line's last step there, brings the party back. The user,
+    // 2026-12-18: "impossible to have nothing left to do ... i want all these fully explored surely can hit next level".)
+    // (A side matter of the line's: one that needs what does not hold yet stops the line, and stood the party at the pass, 2026-12-18.)
+    Objective {
+        once: true,
+        optional: true,
+        needs: Some(&Done::GivenUp(super::progress::SHORT_AT_THE_PASS)),
+        ..plain("go back to the wild country for all it still holds", "CRE_Main_A", Goal::Travel("Blighted Village"), Done::Either(&Done::LeftLevel("CRE_Main_A"), &Done::PartyLevel(6)))
+    },
     grow!("grow strong enough to leave the Mountain Pass", "CRE_Main_A", 6),
     Objective {
         needs: Some(&grown!("grow strong enough to leave the Mountain Pass", 6)),

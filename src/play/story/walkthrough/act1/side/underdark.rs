@@ -1,12 +1,17 @@
 //! The first act's side quests of the Underdark that are done among the myconids: past their sentinel, Sovereign Spaw's errand
 //! against the duergar (and the antidote off the lone duergar's body for the poisoned gnome on Spaw's platform), the head of Nere
-//! brought back to Spaw, and Omeluum's draught against the tadpole (Act1_UND_MyconidCircle*.txt, Act1_UND_LoneDuergar.txt,
-//! Act1_UND_MyconidRevenge.txt, Act1_UND_SocietyOfBrilliance.txt). All of it is optional: each step stands aside when what it needs
+//! brought back to Spaw, Omeluum's draught against the tadpole, Derryth Bonecloak told of her husband, and the Arcane Tower's automaton
+//! answered with the line of the play read below him (Act1_UND_MyconidCircle*.txt, Act1_UND_LoneDuergar.txt, Act1_UND_MyconidRevenge.txt,
+//! Act1_UND_SocietyOfBrilliance.txt, Act1_UND_MushroomHunter.txt, Act1_UND_ArcaneTower.txt). All of it is optional: each step stands aside when what it needs
 //! does not hold, and is given up when nothing comes of it.
 //!
+//! [`LATE`] has what is left of the Underdark once the surface's side quests are done: Glut's quest ended the way that spares Spaw's
+//! colony, the sovereign's refuge reached for Spaw's reward, and the Dark Justiciar's diary read (bg3.wiki "Avenge Glut's Circle",
+//! "Defeat the Duergar Intruders", "Help the Spirit of the Amulet").
+//!
 //! Left out on purpose, each for the harm it does (research of 2026-12-18, the dialogs read from the game's own files):
-//! Glut, the brooding sovereign, whose talk after the duergar's fall turns on the party whatever is answered but the one that
-//! takes his side against Spaw; the mushroom picker Baelen, in a field of exploding bibberbang that the party cannot be walked
+//! the amulet of the spirit itself, in an adamantine chest on the lava lake's island that wakes its magma elementals (walks over
+//! lava kill out of battle; the quest ends only in the third act); the mushroom picker Baelen, in a field of exploding bibberbang that the party cannot be walked
 //! through; the Kuo-toa god, whose temple lies in a land above the party's level at this stretch and whose talk is a fight where a
 //! roll fails.
 
@@ -23,6 +28,18 @@ const GEKH: &str = "S_UND_LoneDuergar_05c338d9-4590-4c4b-b87e-8c27ea2c2b18";
 const ANTIDOTE: &str = "S_UND_InjuredGnome_DuergarAntidote_a176e33f-37f4-4035-a172-310749dcebfa";
 /// Thulla, the poisoned gnome on Spaw's platform (Act1_UND_LoneDuergar.txt:434).
 const THULLA: &str = "S_GLO_InjuredGnome_fcf53ac7-1805-4e57-b6ed-4f7b0f90cf96";
+/// Derryth Bonecloak, the dwarf who trades in the colony and sent her husband out for mushrooms (Act1_UND_MushroomHunter.txt:46).
+const DERRYTH: &str = "S_GLO_Derryth_2b537d2a-14c8-43b3-ab71-d537c925a2a7";
+/// Baelen Bonecloak, her husband, caught in the field of bibberbang (Act1_UND_MushroomHunter.txt:13).
+const BAELEN: &str = "S_GLO_Baelen_711bd763-780d-4132-9662-3a8a06da6b1b";
+/// Bernard, the Arcane Tower's automaton on its top floor, about (-27, 52, -284) (Act1_UND_ArcaneTower.txt:6).
+const BERNARD: &str = "S_UND_Automaton_5038c0f2-0022-4699-82ce-a319b30616bb";
+/// The play on the floor below him, about (-26, 43, -296), whose opening stanza is his riddle (Act1_UND_ArcaneTower.txt:72).
+const PEACE_PLAY: &str = "S_UND_ClericPoem_Peace_c294ca4c-b2e1-4ebd-81ff-5a6fd6fa12e5";
+/// Set once the play is read and closed (`DB_BookFlags`, _Greevers_Little_Helpers.txt:3986-3996): his riddle's answer is known.
+const PEACE_KNOWN: &str = "UND_ArcaneTower_Knows_PoemPeace_c50a156f-5a2f-4c00-bd4e-b8fdf5cf87a2";
+/// Set on him once he serves the party (answered right; Act1_UND_ArcaneTower.txt:62-66).
+const BERNARD_SERVES: &str = "UND_Automaton_State_Serving_7a876651-c549-9b90-6a8a-37b25380beea";
 /// Nere's head, the item taken off his body (Act1_UND_MyconidRevenge.txt:5).
 const NERE_HEAD: &str = "S_UND_MyconidRevenge_NereHead_ac566f0d-9a24-4b91-a703-af913494ef0b";
 /// Blurg the hobgoblin, the Society of Brilliance's scholar, who sends for Omeluum (the shops' name for him; the story's goals name him
@@ -30,10 +47,22 @@ const NERE_HEAD: &str = "S_UND_MyconidRevenge_NereHead_ac566f0d-9a24-4b91-a703-a
 const BLURG: &str = "S_GLO_SocietyOfBrilliance_Hobgoblin_db424bf6-81ad-463d-8974-f73f1df5af09";
 /// Omeluum, the mind flayer of the Society (GLO_SocietyOfBrilliance.txt:4).
 const OMELUUM: &str = "S_GLO_SocietyOfBrilliance_MindFlayer_1f9937ef-9207-4db6-a833-e4083d571f53";
-/// The Tongue of Madness he asks for, one of the Arcane Tower's mushrooms (objects/WLD_Main_A.txt:5360).
+/// The Tongue of Madness he asks for, one of the Arcane Tower's mushrooms (objects/WLD_Main_A.txt:5360). He asks for the kind, not the
+/// mushroom (Act1_UND_SocietyOfBrilliance.txt:51-55, its template): this one stands with two more about (165, 6, -432), some 230 m east of
+/// the tower; two others on its top floor, about (-29, 22, -293), the tower's generator below them at (-34, 3, -284).
 const TONGUE_OF_MADNESS: &str = "S_UND_ArcaneTower_TongueOfMadness_000_820e3e06-58f0-4563-9040-3c463308d2e5";
-/// The Timmask spore he asks for, another of them (objects/WLD_Main_A.txt:5139).
+/// One of the Tongues of Madness on the tower's top floor.
+const TOWER_TONGUE: &str = "S_UND_ArcaneTower_TongueOfMadness_001_61f3bb4e-f087-4af1-91c3-7c7f6d1e3c0b";
+/// The Timmask spore he asks for, another of them (objects/WLD_Main_A.txt:5139), about (161, 4, -415); three more on the tower's top
+/// floor, about (-43, 23, -271).
 const TIMMASK_SPORE: &str = "S_UND_ArcaneTower_TimmaskSpore_000_7cce6b6c-704a-410c-8246-e7b49d5de550";
+/// One of the Timmask spores on the tower's top floor.
+const TOWER_TIMMASK: &str = "S_UND_ArcaneTower_TimmaskSpore_001_36ab6ea3-6953-433e-ba45-8158fe838388";
+/// A Tongue of Madness is in a pack (any of them: the journal's GLO_Tadpole "FoundTongue", Act1_UND_SocietyOfBrilliance.txt:533-552),
+/// or the mushrooms are given.
+const TONGUE_HAD: Done = Done::Either(&Done::Either(&Done::Held(TONGUE_OF_MADNESS), &Done::Held(TOWER_TONGUE)), &Done::Either(&Done::Step("GLO_Tadpole", "FoundTongue"), &Done::Flag(MUSHROOMS_GIVEN)));
+/// A Timmask spore is in a pack (the journal's "FoundSpore"), or the mushrooms are given.
+const TIMMASK_HAD: Done = Done::Either(&Done::Either(&Done::Held(TIMMASK_SPORE), &Done::Held(TOWER_TIMMASK)), &Done::Either(&Done::Step("GLO_Tadpole", "FoundSpore"), &Done::Flag(MUSHROOMS_GIVEN)));
 /// His Ring of Mind-Shielding (Act1_UND_SocietyOfBrilliance.txt:47).
 const RING_OF_MIND_SHIELDING: &str = "S_UND_SocietyOfBrilliance_RingOfMindShielding_000_1274d7b0-63e3-47b8-820d-4ead0e0976c7";
 
@@ -160,6 +189,14 @@ const RING_HEARD: (&[&str], &[&str]) = (
     ],
 );
 /// What Spaw is answered when Nere's head is brought.
+/// What Derryth is told of Baelen (UND_MyconidCircle_DwarvenAlchemist): his death, plainly (her answers are no fight). ("What are you doing
+/// down here?" was asked first and the news only after, 2026-12-18: the line is "I met him in a field of deadly mushrooms. He died there.")
+const DERRYTH_HEARD: (&[&str], &[&str]) = (&["he died there", "baelen died in a field", "baelen is dead", "i met baelen", "what are you doing down here"], &["attack"]);
+/// What Bernard is answered (UND_ArcaneTower_Automaton): the play's next line, then his questions; never the three wrong answers, each
+/// a fight ("Now steel shall ring"), nor the attack.
+const BERNARD_HEARD: (&[&str], &[&str]) =
+    (&["or art thou friend", "what is this place", "who are you"], &["out of my way", "i'm a friend", "a </i>foe", "a foe", "attack it", "berserk", "hold your hands"]);
+/// What Nere's head is brought to Spaw with.
 const NERE_HEAD_HEARD: (&[&str], &[&str]) = (&["brought you nere's head"], &["named me poorly", "bring you death", "repulsive", "die by my hand", "treachery"]);
 
 /// The objectives, in order.
@@ -242,16 +279,49 @@ pub(crate) const LINE: &[Objective] = &[
         ..plain("let Omeluum search the tadpole", "WLD_Main_A", Goal::Talk(OMELUUM), Done::Flag(OMELUUM_SEARCHED))
     },
     // The two mushrooms of the Arcane Tower (objects/WLD_Main_A.txt:5360, 5139; "be cautious: those that have taken root are quite
-    // dangerous", he says): each is picked up, or already given.
+    // dangerous", he says): each is picked up, or already given. (Either patch will do: with no walk to the one east of the tower, both
+    // were given up at once, 2026-12-18; the tower's top floor is tried next.)
+    Objective { optional: true, needs: Some(&Done::Flag(OMELUUM_SEARCHED)), ..plain("pick the Tongue of Madness at the Arcane Tower", "WLD_Main_A", Goal::Take(TONGUE_OF_MADNESS), TONGUE_HAD) },
+    Objective { optional: true, needs: Some(&Done::Flag(OMELUUM_SEARCHED)), ..plain("pick the Tongue of Madness on the Arcane Tower's top floor", "WLD_Main_A", Goal::Take(TOWER_TONGUE), TONGUE_HAD) },
+    Objective { optional: true, needs: Some(&Done::Flag(OMELUUM_SEARCHED)), ..plain("pick the Timmask spore at the Arcane Tower", "WLD_Main_A", Goal::Take(TIMMASK_SPORE), TIMMASK_HAD) },
+    Objective { optional: true, needs: Some(&Done::Flag(OMELUUM_SEARCHED)), ..plain("pick the Timmask spore on the Arcane Tower's top floor", "WLD_Main_A", Goal::Take(TOWER_TIMMASK), TIMMASK_HAD) },
+    // Bernard, the automaton on the tower's top floor (bg3.wiki "Bernard"; UND_ArcaneTower_Automaton): he greets with the opening stanza
+    // of a play and wants its next line, and every other answer is a fight. The play lies on the floor below him: read first (opened
+    // where it lies and closed: the flag is set as its window closes), then he is answered, and serves (the tower's lift and its secret
+    // ring after). `talkers::fair` keeps the talk-to-everybody away from him till the line is known (2026-12-18).
+    Objective { optional: true, needs: Some(&Done::Near(PEACE_PLAY, 60.0)), ..plain("read the play on the Arcane Tower's upper floor", "WLD_Main_A", Goal::Use(PEACE_PLAY), Done::Flag(PEACE_KNOWN)) },
     Objective {
         optional: true,
-        needs: Some(&Done::Flag(OMELUUM_SEARCHED)),
-        ..plain("pick the Tongue of Madness at the Arcane Tower", "WLD_Main_A", Goal::Take(TONGUE_OF_MADNESS), Done::Either(&Done::Held(TONGUE_OF_MADNESS), &Done::Flag(MUSHROOMS_GIVEN)))
+        prefer: BERNARD_HEARD.0,
+        avoid: BERNARD_HEARD.1,
+        needs: Some(&Done::Flag(PEACE_KNOWN)),
+        ..plain("answer the Arcane Tower's automaton with the play's line", "WLD_Main_A", Goal::Talk(BERNARD), Done::Either(&Done::On(BERNARD_SERVES, BERNARD), &Done::Dead(BERNARD)))
+    },
+    // Derryth Bonecloak, the colony's trader (Act1_UND_MushroomHunter.txt): her husband Baelen died in the bibberbang (dead in this run
+    // by 2026-12-18), and she is told (the journal's "ReportedToDerryth_BaelenIsDead", its experience). Where he lives, she is only heard
+    // out (the journal's "TalkedToDerryth"): his rescue from the field is left out (see above).
+    Objective {
+        optional: true,
+        prefer: DERRYTH_HEARD.0,
+        avoid: DERRYTH_HEARD.1,
+        needs: Some(&Done::Dead(BAELEN)),
+        ..plain(
+            "tell Derryth Bonecloak that Baelen is dead",
+            "WLD_Main_A",
+            Goal::Talk(DERRYTH),
+            Done::Either(&Done::Step("UND_MushroomHunter", "ReportedToDerryth_BaelenIsDead"), &Done::Dead(DERRYTH)),
+        )
     },
     Objective {
         optional: true,
-        needs: Some(&Done::Flag(OMELUUM_SEARCHED)),
-        ..plain("pick the Timmask spore at the Arcane Tower", "WLD_Main_A", Goal::Take(TIMMASK_SPORE), Done::Either(&Done::Held(TIMMASK_SPORE), &Done::Flag(MUSHROOMS_GIVEN)))
+        prefer: DERRYTH_HEARD.0,
+        avoid: DERRYTH_HEARD.1,
+        ..plain(
+            "hear Derryth Bonecloak out on her husband",
+            "WLD_Main_A",
+            Goal::Talk(DERRYTH),
+            Done::Either(&Done::Step("UND_MushroomHunter", "TalkedToDerryth"), &Done::Either(&Done::Dead(DERRYTH), &Done::Dead(BAELEN))),
+        )
     },
     // The mushrooms given, the draught he makes of them is drunk (the journal's "AskedToDrink", then "ToldAboutRing"). The sound of its
     // saving throws: a passive Constitution one (poisoned for ten rounds), a Wisdom or Intelligence one (madness for five turns), and
@@ -261,7 +331,10 @@ pub(crate) const LINE: &[Objective] = &[
         prefer: DRAUGHT_HEARD.0,
         avoid: DRAUGHT_HEARD.1,
         undo: &[OMELUUM_HOSTILE],
-        needs: Some(&Done::Either(&Done::Flag(MUSHROOMS_GIVEN), &Done::Both(&Done::Held(TONGUE_OF_MADNESS), &Done::Held(TIMMASK_SPORE)))),
+        needs: Some(&Done::Either(
+            &Done::Flag(MUSHROOMS_GIVEN),
+            &Done::Both(&Done::Either(&Done::Held(TONGUE_OF_MADNESS), &Done::Held(TOWER_TONGUE)), &Done::Either(&Done::Held(TIMMASK_SPORE), &Done::Held(TOWER_TIMMASK))),
+        )),
         ..plain("give Omeluum his mushrooms and drink his draught", "WLD_Main_A", Goal::Talk(OMELUUM), Done::Step("GLO_Tadpole", "ToldAboutRing"))
     },
     // The ring he offers against the elder brain (the journal's "GotTheRing"): had for the tale of the nautiloid or a debt, never for
@@ -285,3 +358,155 @@ pub(crate) const LINE: &[Objective] = &[
         ..plain("bring Nere's head to Sovereign Spaw", "WLD_Main_A", Goal::Talk(SPAW), Done::Step("UND_MyconidRevenge", "Rewarded"))
     },
 ];
+
+/// Glut, the brooding sovereign, last of a circle the duergar slew (Act1_UND_MyconidCircle_BroodingMyconid.txt; dialog
+/// UND_MyconidCircle_BroodingSovereign).
+const GLUT: &str = "S_UND_Myconid_BroodingSovereign_82af0858-d739-4c9d-84c8-5e6760e22e46";
+/// Set while Glut follows the party ("Invite Glut to your party.": `AddPartyFollower`, BroodingMyconid.txt:166-169).
+const GLUT_FOLLOWS: &str = "UND_MyconidCircle_BroodingSovereign_State_InParty_a2571718-2bbd-48f7-8ea6-d3ef4c5b5210";
+/// Set once Glut has seen the lone duergar dead (BroodingMyconid.txt:436-517: Gekh's body before his eyes, or within 20 m of it).
+const GLUT_SAW_DUERGAR: &str = "UND_MyconidCircle_BroodingSovereign_State_SawDuergar_3ed49391-a703-466c-819e-1c1a5c10c6d9";
+/// Set when his war on Spaw is refused (the journal's UND_BroodingSovereign "RefusedCircle", its experience): he grows and turns on
+/// the party, and is put down.
+const GLUT_REFUSED: &str = "UND_BroodingSovereign_State_RefusedCircle_d0237569-b266-24c9-60f8-06eda3131892";
+/// Set when the party agrees to kill Spaw for him ("Why not. Spaw's time is done."): never wished, and loaded back.
+const CIRCLE_WIPE_TAKEN: &str = "UND_MyconidCircle_BroodingSovereign_Quest_AcceptedCircleWipe_279e0906-6562-4542-9799-8ca79175f2be";
+/// The area of the sovereign's refuge behind the guardian gate that Spaw opens as the reward (Act1_UND_MyconidCircle.txt:497-504:
+/// stood in, it gives the journal's "GotReward", its experience).
+const SPAWS_REFUGE: &str = "S_UND_MyconidCircle_RewardOwnershipArea_398fe91d-40ef-4021-a0e9-3ace2abd87ec";
+/// The Dark Justiciar's diary in Grymforge, which tells of the spirit's amulet (Act1_UND_MonkAmulet.txt:47; objects/WLD_Main_A.txt:2898).
+const JUSTICIAR_DIARY: &str = "S_UND_MonkAmulet_JusticiarDiary_46463c1a-06ab-4896-9012-abc446c7178a";
+/// Set once the diary was read (the journal's UND_MonkAmulet "ReadJusticiarDiary", its experience); `loot::books` reads what is carried.
+const DIARY_READ: &str = "UND_MonkAmulet_State_ReadJusticiarDiary_45870142-6295-4b60-9fe5-795b56624d33";
+/// What Glut is told to have him follow to the duergar's bodies (his greeting "it is time. we take death to the duergar", or the
+/// first one, "the Rot still spreads"): asked along, never dismissed or sent off.
+const GLUT_ASKED_ALONG: (&[&str], &[&str]) = (
+    &["invite glut to your party", "an enemy of the duergar is a friend", "very well - you may join me"],
+    &["dismiss glut", "don't need your help", "not travelling with", "spaw's time is done", "make it worth my while", "<i>leave.</i>"],
+);
+/// What Glut is answered once he has seen them dead ("there may be no Spaw. eliminate the other Sovereign"): refused, which is the
+/// journal's "RefusedCircle" and his attack; never the wiping out of Spaw's circle, nor the long way round its questions.
+const GLUT_REFUSAL: (&[&str], &[&str]) =
+    (&["i'll have no part of this", "no part of this", "let me give it to you"], &["spaw's time is done", "make it worth my while", "you'd turn on spaw", "dismiss glut", "invite glut"]);
+
+/// The Underdark's last side matters, after the surface's (see the module's text).
+pub(crate) const LATE: &[Objective] = &[
+    // Avenge Glut's Circle (bg3.wiki; BroodingMyconid.txt): the duergar fell before Glut saw them, and he asked to be shown their bodies
+    // (the journal's "AcceptedEscort"). He is asked along (rested first: the end of it is his fight), walked to Gekh's body, then refuses
+    // the party nothing but Spaw's death; that is refused, and he is put down. Spaw and the colony stay friends; whoever agrees to his war
+    // is loaded back.
+    Objective {
+        optional: true,
+        rested: true,
+        prefer: GLUT_ASKED_ALONG.0,
+        avoid: GLUT_ASKED_ALONG.1,
+        undo: &[CIRCLE_WIPE_TAKEN, MYCONIDS_HOSTILE],
+        needs: Some(&Done::Flag(DUERGAR_SLAIN)),
+        ..plain("ask Glut along to see the duergar dead", "WLD_Main_A", Goal::Talk(GLUT), Done::Either(&Done::Flag(GLUT_FOLLOWS), &Done::Either(&Done::Flag(GLUT_SAW_DUERGAR), &Done::Dead(GLUT))))
+    },
+    Objective {
+        optional: true,
+        needs: Some(&Done::Flag(GLUT_FOLLOWS)),
+        ..plain("show Glut the lone duergar's body", "WLD_Main_A", Goal::Reach(GEKH, 5.0), Done::Either(&Done::Flag(GLUT_SAW_DUERGAR), &Done::Dead(GLUT)))
+    },
+    Objective {
+        optional: true,
+        prefer: GLUT_REFUSAL.0,
+        avoid: GLUT_REFUSAL.1,
+        undo: &[CIRCLE_WIPE_TAKEN, MYCONIDS_HOSTILE],
+        needs: Some(&Done::Flag(GLUT_SAW_DUERGAR)),
+        ..plain("refuse Glut his war on Spaw's circle", "WLD_Main_A", Goal::Talk(GLUT), Done::Either(&Done::Flag(GLUT_REFUSED), &Done::Dead(GLUT)))
+    },
+    Objective {
+        optional: true,
+        focus: &[GLUT],
+        undo: &[CIRCLE_WIPE_TAKEN, MYCONIDS_HOSTILE],
+        needs: Some(&Done::Flag(GLUT_REFUSED)),
+        ..plain("put down Glut, who turned on the party", "WLD_Main_A", Goal::Attack(GLUT), Done::Dead(GLUT))
+    },
+    // Defeat the Duergar Intruders: Spaw told of their fall opens the guardian gate to its refuge, with a long-dead drow scholar inside;
+    // standing in it is the quest's last step.
+    Objective {
+        optional: true,
+        needs: Some(&Done::Flag(SPAW_REWARD_TOLD)),
+        ..plain("reach Sovereign Spaw's refuge behind the guardian gate", "WLD_Main_A", Goal::Reach(SPAWS_REFUGE, 4.0), Done::Step("UND_MyconidCircle", "GotReward"))
+    },
+    // Help the Spirit of the Amulet: its first step, the diary read (taken, and read by the books' reading).
+    Objective {
+        optional: true,
+        ..plain("take the Dark Justiciar's diary in Grymforge", "WLD_Main_A", Goal::Take(JUSTICIAR_DIARY), Done::Either(&Done::Flag(DIARY_READ), &Done::Held(JUSTICIAR_DIARY)))
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::play::dialog::{choose, Answer};
+
+    /// The answers offered, as the game shows them.
+    fn offered(texts: &[&str]) -> Vec<Answer> {
+        texts.iter().enumerate().map(|(i, t)| Answer { id: i as i64, text: (*t).to_string() }).collect()
+    }
+
+    #[test]
+    fn derryth_is_told_of_baelen_first() {
+        // (The options of 2026-12-18, live.)
+        let options = offered(&["What are you doing down here?", "I met him in a field of deadly mushrooms. He died there.", "Show me your wares.", "Leave."]);
+        assert_eq!(choose(&options, DERRYTH_HEARD.0, DERRYTH_HEARD.1), Some(1));
+    }
+
+    #[test]
+    fn bernard_hears_the_plays_line_and_no_wrong_one() {
+        let riddle = offered(&[
+            "'Or art thou friend, a rescue from my lonely wake?'",
+            "Out of my way. I'm not interested in riddles.",
+            "I'm a friend. I come in peace.",
+            "I'm not foul or contemptuous, but I <i>am </i>a foe.",
+            "<i>Attack it while it waits for an answer.</i>",
+        ]);
+        assert_eq!(choose(&riddle, BERNARD_HEARD.0, BERNARD_HEARD.1), Some(0));
+        // (Without the play read the line is not offered: none of the rest is wished for.)
+        let wrong = &riddle[1..];
+        assert!(wrong.iter().all(|a| !BERNARD_HEARD.0.iter().any(|p| a.text.to_lowercase().contains(p))));
+    }
+
+    #[test]
+    fn glut_is_asked_along_and_never_dismissed() {
+        // (His greeting once he joined and was sent home, UND_MyconidCircle_BroodingSovereign 4986f907.)
+        let greeting = offered(&["<i>Dismiss Glut.</i>", "It's already done - the duergar are dead.", "<i>Invite Glut to your party.</i>", "<i>Leave.</i>"]);
+        assert_eq!(choose(&greeting, GLUT_ASKED_ALONG.0, GLUT_ASKED_ALONG.1), Some(2));
+        // (Its first one, f2999304, where he was declined before.)
+        let first = offered(&[
+            "The duergar are already dead.",
+            "It will be dangerous. You appear ill-equipped.",
+            "Join me? That depends - can you make yourself useful?",
+            "Join me. An enemy of the duergar is a friend to me.",
+            "I don't need your help.",
+            "I'm not travelling with some overgrown mushroom.",
+            "<i>Leave.</i>",
+        ]);
+        assert_eq!(choose(&first, GLUT_ASKED_ALONG.0, GLUT_ASKED_ALONG.1), Some(3));
+    }
+
+    #[test]
+    fn glut_is_refused_spaws_death() {
+        // (After "eliminate the other Sovereign", 77799642: Spaw alive, no paladin.)
+        let asked = offered(&[
+            "You'd turn on Spaw, who gave you shelter?",
+            "Make it worth my while.",
+            "Why not. Spaw's time is done.",
+            "I'll have no part of this.",
+            "If you're so eager for blood, Glut, then let me give it to you.",
+        ]);
+        assert_eq!(choose(&asked, GLUT_REFUSAL.0, GLUT_REFUSAL.1), Some(3));
+        // (Without the plain refusal, the other one, never the war.)
+        let other = offered(&["Why not. Spaw's time is done.", "If you're so eager for blood, Glut, then let me give it to you."]);
+        assert_eq!(choose(&other, GLUT_REFUSAL.0, GLUT_REFUSAL.1), Some(1));
+    }
+
+    #[test]
+    fn late_needs_what_it_says() {
+        assert!(LATE.iter().all(|o| o.optional && o.level == "WLD_Main_A"));
+        assert!(LATE.iter().filter(|o| matches!(o.goal, Goal::Talk(t) | Goal::Attack(t) if t == GLUT)).all(|o| o.undo.contains(&CIRCLE_WIPE_TAKEN)));
+    }
+}

@@ -6,6 +6,7 @@
 //! another is offered. A conversation the walkthrough wants nothing from is left when a way out is offered.
 
 mod answers;
+pub(crate) mod checks;
 mod finale;
 
 use std::time::{Duration, Instant};
@@ -147,6 +148,7 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             return Ok(Some(again));
         }
         log_info!(LOG, "the roll is done: continuing");
+        player.story.dice = None;
         player.story.rolls = 0;
         player.story.rolling = None;
         player.bridge.ui_act(&json!({ "click": { "id": id } }))?;
@@ -154,11 +156,12 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     }
     let die = w.named("d20").or_else(|| w.named("DiceImg")).and_then(|d| d.centre());
     let Some([x, y]) = die else { return Ok(Some(Step::Waited("the dice are not shown yet".into()))) };
-    if player.story.last_skip.is_some_and(|t| t.elapsed() < Duration::from_millis(1800)) {
+    if dice_busy(player) {
         return Ok(Some(Step::Waited("the dice are rolling".into())));
     }
-    player.story.last_skip = Some(Instant::now());
     let check = w.texts().into_iter().take(3).collect::<Vec<_>>().join(" / ");
+    // (What the roll is for is kept: a talk taken back is begun again ready for it, a thing tried again by the best at it.)
+    checks::note(player, &w.texts());
     if let Some(step) = bonus(player, w, &check)? {
         return Ok(Some(step));
     }
@@ -194,7 +197,25 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     // (And clicked once more a moment after: a click on dice that roll ends their show at once, as a player's does. The user,
     // 2026-12-14: "roll dice, disarm trap pick locks dont pause in between".)
     player.bridge.input(&json!([{ "move": [x - 8, y - 8] }, { "wait": HOVER }, { "move": [x, y] }, { "wait": HOVER }, { "click": [x, y] }, { "wait": SHOW_SKIP }, { "click": [x, y] }]))?;
+    player.story.dice = Some((Instant::now(), DICE_PACE.1));
     Ok(Some(Step::Acted("rolled the dice".into())))
+}
+
+/// How long the dice are left after the roll's window is first seen (the bonuses on offer come up a moment after it), after a click on the
+/// die (it rolls, and its show is ended), and after a click that adds a bonus or rolls again. (The dice waited on the conversation's own
+/// pace, 1.8 s after the last line skipped and after each of the bonus list's clicks, and a roll with Guidance took a quarter of a
+/// minute; Guidance came only for the roll again, after a point of inspiration had gone on the first, 2026-12-18.)
+const DICE_PACE: (Duration, Duration, Duration) = (Duration::from_millis(400), Duration::from_millis(1800), Duration::from_millis(450));
+
+/// Whether the dice are to be left a moment yet: the roll's window just come up, or clicked a moment ago.
+fn dice_busy(player: &mut Player) -> bool {
+    match player.story.dice {
+        Some((at, pace)) => at.elapsed() < pace,
+        None => {
+            player.story.dice = Some((Instant::now(), DICE_PACE.0));
+            true
+        }
+    }
 }
 
 /// The button that rolls failed dice again for a point of inspiration, and the pane that holds it (there after a failure alone, while
@@ -232,47 +253,69 @@ fn again(player: &mut Player, w: &Node) -> Result<Option<Step>, BridgeError> {
         log_debug!(LOG, "{check}: failed; the {held} points of inspiration are kept for a conversation");
         return Ok(None);
     }
-    if player.story.last_skip.is_some_and(|t| t.elapsed() < Duration::from_millis(1800)) {
+    if dice_busy(player) {
         return Ok(Some(Step::Waited("the dice are rolling again".into())));
     }
     log_info!(LOG, "{check}: failed: rolled again for a point of inspiration ({held} held)");
-    player.story.last_skip = Some(Instant::now());
+    player.story.dice = Some((Instant::now(), DICE_PACE.2));
     player.story.rolls = 0;
     player.bridge.ui_act(&json!({ "click": { "id": button.id } }))?;
     Ok(Some(Step::Acted("rolled again for inspiration".into())))
 }
 
-/// A bonus offered on a roll that costs the party nothing: the cleric's guidance.
-const FREE_BONUS: &str = "Guidance";
-/// The most steps that go into adding a bonus to one roll (the list opened, the bonus clicked, the list closed).
-const BONUS_STEPS: u8 = 4;
+/// The most steps that go into adding bonuses to one roll (the deck opened, a few bonuses clicked, the deck closed).
+const BONUS_STEPS: u8 = 8;
 
-/// Adds [`FREE_BONUS`] to the roll where the screen offers it, as a player does before rolling: the "Add Bonus" list is
-/// opened, the bonus clicked by the mouse (its list's own selection adds nothing) and the list closed. The step, or
-/// None once there is nothing more to add.
+/// Adds the bonuses the roll's "Add Bonus" deck offers that are worth it ([`checks::wanted`]: what costs nothing, Guidance; on a
+/// talk what a rest brings back, Bardic Inspiration and the like), as a player does before rolling: the deck opened, each bonus
+/// clicked once by the mouse (its list's own selection adds nothing), the deck closed. The step, or None once there is nothing more
+/// to add. (Each is clicked once: clicked again half a second later, before the window showed it taken, Guidance was taken off
+/// again, and Shadowheart's Deception went without it, 2026-12-18.)
 fn bonus(player: &mut Player, w: &Node, check: &str) -> Result<Option<Step>, BridgeError> {
-    let steps = match &player.story.boost {
-        Some((of, steps)) if of == check => *steps,
-        _ => 0,
-    };
-    let has = |node: &Node| node.walk().iter().any(|n| n.text.as_deref() == Some(FREE_BONUS));
-    let added = w.named("selectedboostmodlist").is_some_and(has);
+    let deck = player.story.boost.deck(check).clone();
+    if deck.steps >= BONUS_STEPS {
+        return Ok(None);
+    }
     let close = w.walk().into_iter().find(|n| n.name == "CloseBoostListButton");
     let (step, click) = if let Some(close) = close {
-        let offered = w.all_named("boostmodlist").into_iter().find(|l| has(l)).and_then(|l| l.centre());
-        match offered.filter(|_| !added && steps < BONUS_STEPS - 1) {
-            Some(at) => ("added a bonus to the roll", Err(at)),
+        let talk = player.state.in_dialog() && !crate::play::story::loot::rolls_under_way(player);
+        let kept = checks::advantage_kept(player, checks::Check::read(&w.texts()))?;
+        let chosen: Vec<&str> = w.named("selectedboostmodlist").map(Node::texts).unwrap_or_default();
+        let mut next = None;
+        for (name, at) in checks::offered(w) {
+            if deck.clicked.contains(&name) || chosen.contains(&name.as_str()) {
+                continue;
+            }
+            match (checks::wanted(&name, talk, kept), at) {
+                (Some(true), Some(at)) => {
+                    next = Some((name, at));
+                    break;
+                }
+                (None, _) => log_debug!(LOG, "{check}: the roll offers {name:?}, a bonus the bot does not know: left"),
+                _ => {}
+            }
+        }
+        match next {
+            Some((name, at)) => {
+                log_info!(LOG, "{check}: {name} is added to the roll");
+                player.story.boost.deck(check).clicked.push(name);
+                ("added a bonus to the roll", Err(at))
+            }
             None => ("closed the bonus list", Ok(close.id)),
         }
-    } else if !added && steps == 0 {
+    } else if !deck.opened {
         match w.walk().into_iter().find(|n| n.name == "AddBonusButton" && n.is_button() && n.enabled != Some(false)) {
-            Some(add) => ("opened the roll's bonuses", Ok(add.id)),
+            Some(add) => {
+                player.story.boost.deck(check).opened = true;
+                ("opened the roll's bonuses", Ok(add.id))
+            }
             None => return Ok(None),
         }
     } else {
         return Ok(None);
     };
-    player.story.boost = Some((check.to_string(), steps.saturating_add(1).min(BONUS_STEPS)));
+    player.story.boost.deck(check).steps += 1;
+    player.story.dice = Some((Instant::now(), DICE_PACE.2));
     match click {
         Ok(id) => {
             player.bridge.ui_act(&json!({ "click": { "id": id } }))?;
@@ -280,7 +323,6 @@ fn bonus(player: &mut Player, w: &Node, check: &str) -> Result<Option<Step>, Bri
         Err([x, y]) => {
             let scale = CLICK_SCALES[player.story.click_scale % CLICK_SCALES.len()];
             let (x, y) = ((x * scale).round() as i64, (y * scale).round() as i64);
-            log_info!(LOG, "{check}: {FREE_BONUS} is added to the roll");
             player.bridge.input(&json!([{ "move": [x - 8, y - 8] }, { "wait": HOVER }, { "move": [x, y] }, { "wait": HOVER }, { "click": [x, y] }]))?;
         }
     }

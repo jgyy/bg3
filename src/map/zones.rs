@@ -27,6 +27,18 @@ const ROUND: u32 = 16;
 /// back: sixteen rise out of the brain under whoever walks across it, bg3.wiki, The Netherbrain/Combat).
 const LURKING: [&str; 1] = ["TentacleSpawnTrigger"];
 
+/// Harmful floors that no trigger of the level tells of, measured by hand: each level, its outline's west, south, east and north ends, and
+/// its lowest and highest height. (The crèche's hatchery: its lake is of acid the game hides (`SurfaceInvisibleGithAcid`), and the traps on
+/// its floor put whoever treads on one in the cages (bg3.wiki, Teleporting Trap). The ways to the egg and to the infirmary went across its
+/// floor, and Shadowheart lay down in it out of a fight and died, 2026-12-18. Measured by the game's own word, `IsInDangerousSurfaceFor`
+/// every four metres at the lake's floor: east 1270 to 1314, north -790 to -738, about -3 high; the walks above it stand at 1.8.)
+const BY_HAND: [(&str, [f64; 4], f64, f64); 1] = [("CRE_Main_A", [1267.0, -793.0, 1317.0, -735.0], -7.0, -0.5)];
+
+/// The harmful floors of `level` measured by hand ([`BY_HAND`]), as deadly spaces.
+pub fn by_hand(level: &str) -> Vec<Zone> {
+    BY_HAND.iter().filter(|(l, ..)| *l == level).map(|(_, [w, s, e, n], low, high)| Zone { ground: vec![[*w, *s], [*e, *s], [*e, *n], [*w, *n]], low: *low, high: *high }).collect()
+}
+
 /// A deadly space of a level.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Zone {

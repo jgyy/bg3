@@ -1,6 +1,7 @@
 //! Traps: every one the party has spotted (mines, tripwires, spikes, gas vents, trapped chests) is disarmed as a player
-//! disarms it: whoever holds the party's trap disarm toolkit walks up and rolls Sleight of Hand against it (the game's
-//! own dice), and the trap is safe when the roll succeeds. Until then the walks keep off it. One the party has not spotted is
+//! disarms it: the host walks up to it, whoever of the party about it has the surest hand (Sleight of Hand: the rogue) is
+//! handed the trap disarm toolkit and comes up too, and rolls against it (the game's own dice), and the trap is safe when the
+//! roll succeeds. Until then the walks keep off it. One the party has not spotted is
 //! not disarmed (nobody sees it), and is kept off all the same, as by a player who has read up on the place: the walks go round what
 //! sets it off, and a trapped chest stays shut. What sets each kind off, and how far it reaches, is the game's own data (the tripwires'
 //! and plates' bounds, a glyph's burst) and the wiki's (bg3.wiki/wiki/Trap).
@@ -69,6 +70,13 @@ const TRIES: u32 = 4;
 const ANSWER: Duration = Duration::from_secs(20);
 /// How long the walk up to one may take before it is left.
 const WALK_TIME: Duration = Duration::from_secs(30);
+/// How much surer than the host's another's hand must be for them to be called to a trap (as to a lock).
+const SURER: i64 = 3;
+/// How far from a trap one of the party may stand to be called to it, in metres.
+const CALL_FROM: f64 = 20.0;
+/// How long one called to a trap is waited for, in the game's time, before the host disarms it itself; and the least of that in
+/// the bot's own time.
+const CALLED: (Duration, Duration) = (Duration::from_secs(20), Duration::from_millis(1500));
 
 /// What the disarming of traps remembers.
 #[derive(Debug, Clone, Default)]
@@ -95,6 +103,8 @@ pub(crate) struct Traps {
     going: Option<(String, Instant)>,
     /// the roll in the air: the trap, the newest event when it was asked for, and when
     asked: Option<(String, i64, Instant)>,
+    /// who disarms the trap the host came to, and since when they were called to it
+    hand: Option<(String, String, Instant)>,
 }
 
 impl Traps {
@@ -299,8 +309,9 @@ fn let_be(trap: &str) -> bool {
 }
 
 /// Takes in the answer to the roll in the air: Some while it is waited for.
-fn answered(player: &mut Player, who: &str) -> Result<Option<Step>, BridgeError> {
+fn answered(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     let Some((trap, since, at)) = player.story.loot.traps.asked.clone() else { return Ok(None) };
+    let who = player.story.loot.traps.hand.as_ref().filter(|(of, ..)| *of == trap).map_or(host, |(_, by, _)| by.as_str()).to_string();
     let answer = player.state.rolls.get(ROLL).filter(|(seq, target, _)| *seq > since && same(target, &trap)).map(|(_, _, success)| *success);
     match answer {
         None if at.elapsed() < ANSWER => return Ok(Some(Step::Waited("disarming a trap".into()))),
@@ -314,7 +325,7 @@ fn answered(player: &mut Player, who: &str) -> Result<Option<Step>, BridgeError>
                 player.bridge.call("SetOnStage", &[json!(trap), json!(0)])?;
             }
             player.story.loot.traps.armed.retain(|(name, _)| *name != trap);
-            player.story.loot.traps.going = None;
+            (player.story.loot.traps.going, player.story.loot.traps.hand) = (None, None);
             player.travel.chart.forget_way();
         }
         _ => {
@@ -323,7 +334,7 @@ fn answered(player: &mut Player, who: &str) -> Result<Option<Step>, BridgeError>
             log_info!(LOG, "{who} failed to disarm {trap} (try {lost} of {TRIES})");
             if *lost >= TRIES {
                 player.story.loot.traps.left.insert(trap.clone());
-                player.story.loot.traps.going = None;
+                (player.story.loot.traps.going, player.story.loot.traps.hand) = (None, None);
             }
         }
     }
@@ -375,22 +386,28 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
     let kept = traps.going.as_ref().and_then(|(going, _)| traps.armed.iter().find(|t| t.0 == *going && !traps.left.contains(going)));
     let nearest = kept.or_else(|| traps.armed.iter().filter(open).min_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here))));
     let Some((trap, at)) = nearest.cloned() else { return Ok(None) };
-    // (A kit in another's pack is handed over, as a player drags it across.)
-    if !super::lock::fetch(player, KIT, host)? {
+    // (A kit in another's pack is handed over, as a player drags it across: to whoever disarms the trap, once that is known. Before,
+    // it stays where it is: handed to the host first, it went back and forth between the host and the rogue at every trap.)
+    if !kit_at_hand(player, host, &trap)? {
         return Ok(None);
     }
     let leave = |player: &mut Player, why: &str| {
         log_info!(LOG, "{trap} is left armed: {why}");
         player.story.loot.traps.left.insert(trap.clone());
-        player.story.loot.traps.going = None;
+        (player.story.loot.traps.going, player.story.loot.traps.hand) = (None, None);
     };
     let d = flat_distance(at, here);
     if d <= STAND_OFF.1 && (at[1] - here[1]).abs() <= SAME_FLOOR && !travel::behind_a_door(player, host, &trap)? {
+        let by = hand(player, host, &trap)?;
+        if let Some(step) = comes_to(player, host, &by, &trap, at)? {
+            return Ok(Some(step));
+        }
+        let by = player.story.loot.traps.hand.as_ref().map_or(host, |(_, by, _)| by.as_str()).to_string();
         let class = difficulty(player.state.level.as_deref());
-        log_info!(LOG, "{host} sets about disarming {trap} ({d:.1} m off)");
+        log_info!(LOG, "{by} sets about disarming {trap} ({d:.1} m from the host)");
         player.story.loot.traps.asked = Some((trap.clone(), player.state.cursor, Instant::now()));
         // (In the dice's window on the screen, as a player sees it done.)
-        player.bridge.call("RequestActiveRoll", &[json!(host), json!(trap), json!("SkillCheck"), json!("SleightOfHand"), json!(class), json!(0), json!(ROLL)])?;
+        player.bridge.call("RequestActiveRoll", &[json!(by), json!(trap), json!("SkillCheck"), json!("SleightOfHand"), json!(class), json!(0), json!(ROLL)])?;
         return Ok(Some(Step::Acted("disarming a trap".into())));
     }
     match &player.story.loot.traps.going {
@@ -419,6 +436,66 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
     }
     travel::walk_up(player, host, &trap, STAND_OFF.0, STAND_OFF.1, "disarm")?;
     Ok(Some(Step::Acted("walking up to a trap".into())))
+}
+
+/// Whether the party holds a trap disarm toolkit: whoever disarms `trap` holds it (handed it), or, while that is not known yet,
+/// anybody does (else the `host` is handed one where the party has it).
+fn kit_at_hand(player: &mut Player, host: &str, trap: &str) -> Result<bool, BridgeError> {
+    if let Some(by) = player.story.loot.traps.hand.as_ref().filter(|(of, ..)| of == trap).map(|(_, by, _)| by.clone()) {
+        return super::lock::fetch(player, KIT, &by);
+    }
+    for member in crate::play::story::party(player)? {
+        if player.bridge.query("GetItemByTemplateInInventory", &[json!(KIT), json!(member), Value::Null])?.is_some() {
+            return Ok(true);
+        }
+    }
+    super::lock::fetch(player, KIT, host)
+}
+
+/// Who disarms `trap`, the `host` having come to it: whoever of the party about it has the surest hand (Sleight of Hand, the game's
+/// own sum), handed the kit where they hold none, where it is much surer than the host's; else the host. (Every trap of 2026-12-18
+/// was the host's, at +1 to a roll where Astarion has +14: 22 of 55 rolls lost.)
+fn hand(player: &mut Player, host: &str, trap: &str) -> Result<String, BridgeError> {
+    if let Some((_, by, _)) = player.story.loot.traps.hand.as_ref().filter(|(of, ..)| of == trap) {
+        return Ok(by.clone());
+    }
+    let mut about = Vec::new();
+    for member in crate::play::story::party(player)? {
+        if same(&member, host) || player.bridge.distance(&member, trap)?.is_some_and(|d| d <= CALL_FROM) && player.bridge.hitpoints(&member)?.is_some_and(|hp| hp > 0) {
+            about.push(member);
+        }
+    }
+    let skill = crate::play::dialog::checks::Check::Skill(crate::play::dialog::checks::Skill::SleightOfHand);
+    let (mut by, adds) = crate::play::dialog::checks::best_roller(player, &about, skill, host, SURER)?;
+    if !super::lock::fetch(player, KIT, &by)? {
+        by = host.to_string();
+    }
+    if !same(&by, host) {
+        log_info!(LOG, "{by} has the surest hand of the party ({adds:+}): called to {trap}");
+    }
+    player.story.loot.traps.hand = Some((trap.to_string(), by.clone(), Instant::now()));
+    Ok(by)
+}
+
+/// Has `by`, called to `trap` (lying `at`), come up to it: the step meanwhile, None once they stand in reach of it (or it is the
+/// `host`, who does). One who does not come in time is done without: the host disarms it.
+fn comes_to(player: &mut Player, host: &str, by: &str, trap: &str, at: Pos) -> Result<Option<Step>, BridgeError> {
+    if same(by, host) {
+        return Ok(None);
+    }
+    let there = player.bridge.position(by)?;
+    if there.is_some_and(|p| flat_distance(p, at) <= STAND_OFF.1 && (p[1] - at[1]).abs() <= SAME_FLOOR) && !travel::behind_a_door(player, by, trap)? {
+        return Ok(None);
+    }
+    let since = player.story.loot.traps.hand.as_ref().map_or_else(Instant::now, |(.., since)| *since);
+    if there.is_none() || since.elapsed() >= CALLED.0.div_f64(player.speed.max(1.0)).max(CALLED.1) {
+        log_info!(LOG, "{by} does not come to {trap}: the host disarms it");
+        player.story.loot.traps.hand = Some((trap.to_string(), host.to_string(), Instant::now()));
+        super::lock::fetch(player, KIT, host)?;
+        return Ok(None);
+    }
+    travel::walk_up(player, by, trap, STAND_OFF.0, STAND_OFF.1, "disarm")?;
+    Ok(Some(Step::Acted(format!("{by} walks up to a trap to disarm it"))))
 }
 
 #[cfg(test)]

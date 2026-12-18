@@ -101,6 +101,36 @@ pub fn landing(grid: &Grid, planned: Pos, taken: &[Pos]) -> Pos {
     nearest(true).or_else(|| nearest(false)).unwrap_or(planned)
 }
 
+/// The map's ground about `planned` (within `AROUND` metres, about its height) that one at `from` reaches with a jump of `reach`, the
+/// nearest to `planned` first: where the game has no ground for a jumper at the very spot, the next spots are asked of it.
+pub fn around(grid: &Grid, planned: Pos, from: Pos, reach: f64) -> Vec<Pos> {
+    let Some(at) = grid.nearest(planned, 1.0) else { return vec![planned] };
+    let span = (AROUND / CELL).ceil() as i32;
+    let mut spots: Vec<Pos> = (-span..=span)
+        .flat_map(|de| (-span..=span).map(move |dn| (de, dn)))
+        .filter_map(|(de, dn)| grid.floor_near(at.0 + de, at.1 + dn, planned[1] as f32, STEP))
+        .map(|n| grid.position(n))
+        .filter(|p| flat_distance(*p, planned) <= AROUND && flat_distance(from, *p) <= reach)
+        .collect();
+    spots.sort_by(|a, b| flat_distance(*a, planned).total_cmp(&flat_distance(*b, planned)));
+    spots
+}
+/// The spot on the landing's floor nearest `landing` that nobody of `taken` stands within `room` metres of and `from` can reach with a
+/// jump of `reach` metres; `landing` itself where there is none.
+pub fn free_near(grid: &Grid, landing: Pos, taken: &[Pos], from: Pos, reach: f64, room: f64) -> Pos {
+    let (east, north) = super::grid::place_of(landing[0], landing[2]);
+    let apart = |a: Pos| (flat_distance(a, landing).powi(2) + (2.0 * (a[1] - landing[1])).powi(2)).sqrt();
+    let free = (-3..=3)
+        .flat_map(|de| (-3..=3).map(move |dn| (de, dn)))
+        .filter_map(|(de, dn)| grid.floor_near(east + de, north + dn, landing[1] as f32, STEP))
+        .map(|node| grid.position(node))
+        .filter(|p| flat_distance(from, *p) <= reach && taken.iter().all(|t| (t[1] - p[1]).abs() > 2.0 || flat_distance(*t, *p) > room));
+    free.min_by(|a, b| apart(*a).total_cmp(&apart(*b))).unwrap_or(landing)
+}
+
+/// How far from a planned landing other spots are tried, in metres.
+const AROUND: f64 = 2.5;
+
 /// The jumps down that bring a walker from `from` to the ground at `to`, or as near it as jumps down lead, in order:
 /// each from the edge of the ground walked to ground below. Empty when no jump down leads nearer.
 pub fn falls(grid: &Grid, from: Pos, to: Pos, reach: f64) -> Vec<(Pos, Pos)> {

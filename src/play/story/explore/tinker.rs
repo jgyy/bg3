@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::{closed_off, within, CLEAR, LOG};
-use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
+use crate::play::story::walkthrough::{Goal, MAIN_LINE};
 use crate::play::story::{chart, travel};
 use crate::play::{Player, Step};
 
@@ -111,7 +112,7 @@ pub(super) fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, nam
                     return super::super::loot::touch::touched(&o.name);
                 }
                 let n = o.name.to_lowercase();
-                PULLED.iter().any(|p| n.contains(p)) && !LEFT_ALONE.iter().any(|l| n.contains(l))
+                PULLED.iter().any(|p| n.contains(p)) && !LEFT_ALONE.iter().any(|l| n.contains(l)) && !the_line_s(&o.id())
             })
             .map(|o| o.id())
             .collect();
@@ -189,6 +190,18 @@ pub(super) fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, nam
     Ok(Some(Step::Acted(format!("{name}: used something"))))
 }
 
+/// Whether an objective of the story's line uses `id`, or rides or tries it: the walkthrough works it, at its time and as often as it
+/// must. (The apothecary cellar's wall lever, pulled by its objective at 19:46, was tried by the exploring at 21:10, which shut the
+/// bookcase again, 2026-12-18.)
+fn the_line_s(id: &str) -> bool {
+    let one = |item: &str| same(item, id);
+    MAIN_LINE.iter().any(|o| match o.goal {
+        Goal::Use(item) | Goal::UseOnce(item) | Goal::TryEach(item) => one(item),
+        Goal::Ride(lever, callers) => one(lever) || callers.iter().any(|c| one(c)),
+        _ => false,
+    })
+}
+
 /// Which of `ids` stand somewhere to be used, each with its place: not what lies in a pack or a chest (a thing carried
 /// reads as lying where its carrier stands, and the party stood there "walking up" to it), and, unless `owned` ones are
 /// wanted too, only what is nobody's. All in a few requests: one for each thing and question was a ten-second stand.
@@ -240,4 +253,16 @@ pub(super) fn look_again(player: &mut Player, level: &str, name: &str) -> Option
     explorer.cut_off = (0, None);
     player.story.loot.look_again();
     Some(Step::Acted(format!("{name}: a second look about")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_line_uses_is_not_tried_by_the_exploring() {
+        assert!(the_line_s("S_SecretBookcaseLever_8f2afbad-fe57-4574-b8c2-6c0ae0bff0cf"), "the apothecary cellar's wall lever");
+        assert!(the_line_s("SecretBookcaseLever_8f2afbad-fe57-4574-b8c2-6c0ae0bff0cf"), "by its GUID, whatever the file calls it");
+        assert!(!the_line_s("S_UND_ArcaneTeleport_Button_00000000-0000-0000-0000-000000000000"));
+    }
 }

@@ -21,7 +21,7 @@ mod bridges;
 pub(super) use bridges::shadow_near;
 mod climbing;
 use bridges::{open_hop, FOLLOW_HOP, OPEN_WALL_REACH, SOFT_STEP_WALL_ID};
-pub(crate) use climbing::climb;
+pub(crate) use climbing::{climb, stalled as climb_stalled};
 mod diag;
 mod doors;
 mod jumps;
@@ -29,6 +29,8 @@ pub(in crate::play::story) mod ladders;
 mod measure;
 pub(crate) mod passages;
 mod watch;
+#[cfg(test)]
+mod probe;
 
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
@@ -49,7 +51,7 @@ use jumps::{jump, LONG_FALL};
 use ladders::{doorways, other_end, CLIMBS, GATES, LEAPS};
 use measure::stood_on;
 pub use measure::{comes_back, cramped, deadly_at, on_foot, passes_by, short_of, walk_length, walks_from, walks_from_each, walks_to, way_end, way_there, Walks};
-pub(crate) use measure::{footholds, ground, kept_about};
+pub(crate) use measure::{every_way, footholds, ground, kept_about};
 pub(crate) use passages::{doors_into, leads_elsewhere, locked_into, locks_anew, passing, try_gaps, unlock_to_use};
 use passages::{party_at, passages, usable};
 use watch::{lit, watched};
@@ -700,6 +702,7 @@ fn left_it(start: Pos, legs: &[Leg], at: Pos) -> bool {
 /// the map shows no way on from where the host stands.
 pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, name: &str) -> Result<Option<bool>, BridgeError> {
     let Some(map) = ready(player, who)? else { return Ok(None) };
+    let to = passages::aimed_through(player, target, from, to);
     if jumps::in_flight(player, who, from, name) {
         return Ok(Some(true));
     }

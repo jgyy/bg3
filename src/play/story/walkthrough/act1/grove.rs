@@ -295,7 +295,7 @@ const HALSIN_IN_CAMP: &str = "GLO_Halsin_State_FallbackToCamp_d5ba0fa2-f43e-41ab
 
 /// The grove's talks by a part of the dialog's name: what is said in them and what never, wherever they begin (a walk past sets
 /// some of them off, outside any objective: "Say nothing." sent Rolan and his kin out of the grove so, 2026-12-17).
-pub(crate) const SCENES: [(&str, &[&str], &[&str]); 13] = [
+pub(crate) const SCENES: [(&str, &[&str], &[&str]); 14] = [
     ("Prodigy_Group", &["you should all stay", "coin in it if you stay"], &["say nothing", "get out while you can", "why die for", "low blow", "leave"]),
     ("HarpyMeal", MIRKON_HEARD.0, MIRKON_HEARD.1),
     ("General_GruntingKid", &["want to see the dragon"], &["turn around to see", "turn to see", "read his mind", "some gold"]),
@@ -313,6 +313,27 @@ pub(crate) const SCENES: [(&str, &[&str], &[&str]); 13] = [
     ("DEN_Apprentice", OATH.0, OATH.1),
     ("GoblinScouts_Captive", &["how did those goblins slip", "was no one looking"], &["finish what they started"]),
     ("Tadpole_TrueSoulCorpse", BODY_HEARD.0, BODY_HEARD.1),
+    // (The squirrel Timber, dialog DEN_General_Squirrel: her talk is had once, whoever's objective is pursued when she is come upon. Met
+    // while the bear statue was sought, "All right, you win. I'm leaving." was the civil answer and the talk was over for good,
+    // 2026-12-18. With Speak with Animals: the classes' threats against 5, the kind word or the plain threat against 10; without it,
+    // the creature studied and scolded, against 10, bg3.wiki, Timber.)
+    (
+        "General_Squirrel",
+        &[
+            "what was that for",
+            "calm down",
+            "fry you to a crisp",
+            "i will eat you",
+            "wonderful patch of land",
+            "plenty of room",
+            "back off, squirrel",
+            "study the creature",
+            "scold her",
+            "get out of here. now",
+            "growl threateningly",
+        ],
+        &["kick", "i'm leaving", "you win", "last words", "keep quiet", "waste of space"],
+    ),
 ];
 
 /// The stretch, in order: the grove from its gate, the True Souls' bodies, the goblins' temple at peace.

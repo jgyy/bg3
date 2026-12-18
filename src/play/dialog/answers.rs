@@ -187,7 +187,7 @@ pub(super) const CAMP_INVITES: &[&str] = &[
 /// Scenes with a way of their own to win or avoid a fight, by a part of the dialog's name: what to say, and what
 /// never to say. (The gnoll flind turned on its own pack; the ogres cowed by the Absolute's brand; the githyanki
 /// patrol played along with; the lich queen knelt to; no companion given to the fish god.)
-pub(super) const SCENES: [(&str, &[&str], &[&str]); 23] = [
+pub(super) const SCENES: [(&str, &[&str], &[&str]); 24] = [
     // Wyll as the hero (bg3.wiki, Wyll; the dialogs' own lines, 2026-12-17). Karlach met as the devil he was sent for
     // (`PLA_WyllConfrontation_OM_Wyll_AOM_OOM`): heard out, believed, and asked along in the same talk; never fought, and never left
     // to go alone (she runs off to the false paladins at the first night and is lost for good).
@@ -264,6 +264,9 @@ pub(super) const SCENES: [(&str, &[&str], &[&str]); 23] = [
     ("CAMP_Ravengard", allies::DUKE_YES, allies::DUKE_NO),
     ("SorcerousSundries_NightsongCamp", allies::AYLIN_TOLD, allies::AYLIN_NOT),
     ("SorcerousSundries_FinalConfrontation", allies::TOWER_YES, allies::TOWER_NO),
+    // (Bernard, the Arcane Tower's automaton, opens the talk himself as the party comes up (`DB_SpotPlayers_SpotTrigger`,
+    // Act1_UND_ArcaneTower.txt:8) and asks for a play's next line: the play read, its line; every other answer is his fight, 2026-12-18.)
+    ("ArcaneTower_Automaton", &["or art thou friend", "what is this place", "who are you"], &["out of my way", "i'm a friend", "a </i>foe", "attack it", "hold your hands"]),
 ];
 
 /// The marching army's arrest on the west road (`TWN_MarchingArmy_Arrest`): backing off sets the party down clear of it; any other
@@ -356,9 +359,11 @@ pub(super) fn dead_end(offered: &[Answer], prefer: &[&str]) -> bool {
         && !prefer.iter().any(|p| lower.iter().any(|t| t.contains(&p.to_lowercase())))
 }
 
-/// Whether an answer is a blow and nothing else, "Attack." or "Attack the drider.".
+/// Whether an answer is a blow and nothing else, "Attack." or "Attack the drider.", or a blow with a word before it ("There's no trusting
+/// a mind flayer. Attack.": Omeluum, its talk worn out, was struck at in its first answer and killed, twice over, 2026-12-18).
 fn blow(text: &str) -> bool {
-    text.split_once(". ").map_or(text, |(_, said)| said).starts_with("attack")
+    let said = text.split_once(". ").map_or(text, |(_, said)| said);
+    said.split(". ").any(|sentence| sentence.trim_start().starts_with("attack"))
 }
 
 /// The answer to give where the same answers have come up again and again: a conversation that comes back to where it
@@ -703,6 +708,7 @@ mod tests {
         assert_eq!(choose(&a, &[], &[]), Some(1));
         assert_eq!(choose(&a, &["attack"], &[]), Some(0), "the rats' envoy is struck: the walkthrough wishes it");
         assert_eq!(choose(&offered(&["1. Attack the drider.", "2. Thank you - let's go."]), &[], &[]), Some(1));
+        assert_eq!(choose(&offered(&["1. There's no trusting a mind flayer. Attack.", "2. Leave."]), &[], &[]), Some(1), "Omeluum is not struck at");
         assert_eq!(choose(&offered(&["1. Attack."]), &[], &[]), Some(0), "nothing else is offered");
     }
 

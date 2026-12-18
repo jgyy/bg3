@@ -3,7 +3,8 @@
 //!
 //! What is done: Sergeant Thrinn's boots are handed back (where the party still has them and she lives), Herdmaster Skarjall is heard out,
 //! his deep rothe are talked round and set at the rubble that bars the way on (the party breaks it itself where they do not), and the
-//! party comes to the forge's hall (the journal's "Reach the Adamantine Forge", and the place's discovery).
+//! party comes to the forge's hall (the journal's "Reach the Adamantine Forge", and the place's discovery), and its two mithral veins are
+//! broken for their ore.
 //!
 //! What is left out, and why: the forge's use. Its lava valve calls Grym, the adamantine golem (a level of ten, nearly proof against every
 //! blow until it is thrown into the lava, `UND_AdamantineForge_State_GolemSpawned` in Act1_UND_AdamantineForge.txt), and no one of the party
@@ -13,6 +14,8 @@
 
 use super::super::*;
 
+/// The mithral veins in Grymforge's rock, about (-646, 12, 252) and (-555, 1, 278).
+const MITHRAL_VEINS: [&str; 2] = ["S_UND_MithralVein_df5366a7-aa59-4104-9a1f-f744e8883f06", "S_UND_MithralVein2_ad3e65cc-7174-4ebc-8cd0-976abbe70537"];
 /// Herdmaster Skarjall, the duergar who whips the deep rothe at the rubble.
 const SKARJALL: &str = "S_UND_FearfulRothe_Guard_001_90780cde-9241-478f-83a8-58a4a7d151fe";
 /// The deep rothe whose talk decides what is done with the rubble (the first of his two).
@@ -111,4 +114,17 @@ pub(crate) const LINE: &[Objective] = &[
     // and gives the quest step, Act1_UND_AdamantineForge.txt, Act1_UND_FurnaceSearch.txt): the party stands by the crucible and uses nothing there.
     // (Only once the rubble is past: before it no walk leads there.)
     Objective { optional: true, needs: Some(&RUBBLE_PAST), ..plain("come to the Adamantine Forge's hall", "WLD_Main_A", Goal::Reach(FORGE, 4.0), Done::Flag(SAW_FORGE)) },
+    // The two mithral veins of Grymforge (the audit of 2026-12-18; 10 hit points each, on the stage): broken, each leaves a mithral ore,
+    // which the forge melts, one ore for each thing forged. The ore is kept in the pack (`pack::WANTED_LATER`, "Mithral") for the day the
+    // forge's use is played; breaking them puts nothing in danger. Once the hall is seen: by then the party stands in Grymforge's galleries.
+    Objective {
+        optional: true,
+        needs: Some(&Done::Flag(SAW_FORGE)),
+        ..plain("break the first mithral vein of Grymforge", "WLD_Main_A", Goal::Attack(MITHRAL_VEINS[0]), Done::Destroyed(MITHRAL_VEINS[0]))
+    },
+    Objective {
+        optional: true,
+        needs: Some(&Done::Flag(SAW_FORGE)),
+        ..plain("break the second mithral vein of Grymforge", "WLD_Main_A", Goal::Attack(MITHRAL_VEINS[1]), Done::Destroyed(MITHRAL_VEINS[1]))
+    },
 ];

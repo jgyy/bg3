@@ -241,6 +241,12 @@ impl Trade {
         self.counted = None;
         self.to_sell = None;
     }
+
+    /// Whether a trade is under way, the walk to its trader too, or the round of the camp's traders it is one of (between two
+    /// trades of it the party stood nine seconds, paced as the camp's night is, 2026-12-18).
+    pub(crate) fn under_way(&self) -> bool {
+        self.stage != Stage::Idle || self.tour.as_ref().is_some_and(tour::Tour::of_the_camp)
+    }
 }
 
 /// The trader picked to go to: who, the waypoint to go to it from by the map where the way is long, and where it stands.
@@ -362,6 +368,11 @@ fn sells(player: &mut Player, host: &str, trader: &str) -> Result<bool, BridgeEr
             return Ok(*yes);
         }
     }
+    // (A stall of trinkets sells none of it: its wares are not asked after, a step each.)
+    if shops::trinkets(trader) {
+        verdicts_mut(&mut player.trade, want).insert(trader.to_string(), (Instant::now(), false));
+        return Ok(false);
+    }
     let int = |name: &str| -> Result<Option<i64>, BridgeError> { Ok(player.bridge.query(name, &[json!(trader), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64))) };
     let foe = player.bridge.query("IsEnemy", &[json!(host), json!(trader), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1);
     let yes = !foe && int("IsDead")? != Some(1) && int("CanTrade")? == Some(1) && player.bridge.on_stage(trader)? && choose_for(want, &wares(player, trader)?.1, &player.trade.held).is_some();
@@ -409,12 +420,14 @@ fn found(player: &mut Player, host: &str, level: &str) -> Result<Vec<(String, Po
     }
     let answers = player.bridge.batch(&asks)?;
     let int = |i: usize, k: usize, at: &str| answers.get(5 * i + k).and_then(|a| a.pointer(at)).and_then(Value::as_i64);
-    let merchant = |i: usize, c: &str| int(i, 3, "/args/2") == Some(1) || shops::known(c) || TRADERS.iter().any(|t| t.1 == c);
+    // (One shunned is no merchant whatever it carries: [`shops::SHUNNED`].)
+    let merchant = |i: usize, c: &str| (int(i, 3, "/args/2") == Some(1) || shops::known(c) || TRADERS.iter().any(|t| t.1 == c)) && !shops::shunned(c);
     // (One off stage is gone from the world: a window asked of it opens against nobody.)
     let open = |i: usize| int(i, 0, "/args/1") == Some(1) && int(i, 1, "/args/1") != Some(1) && int(i, 2, "/args/2") != Some(1) && int(i, 4, "/args/1") == Some(1);
     let trading: Vec<&String> = around.iter().enumerate().filter(|&(i, c)| open(i) && merchant(i, c)).map(|(_, c)| c).collect();
     let at = player.bridge.positions(&trading.iter().map(|c| c.as_str()).collect::<Vec<_>>())?;
-    out.extend(trading.into_iter().zip(at).filter_map(|(c, at)| at.map(|at| (c.clone(), at))));
+    // (Nor one away from the stall it is gone to at only: the hag at her teahouse.)
+    out.extend(trading.into_iter().zip(at).filter_map(|(c, at)| at.map(|at| (c.clone(), at))).filter(|(c, at)| !shops::astray(c, level, *at)));
     log_info!(LOG, "{level}: {} traders about", out.len());
     player.trade.known = Some(Known { level: level.to_string(), traders: out.clone(), at: Instant::now() });
     Ok(out)

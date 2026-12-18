@@ -1,0 +1,138 @@
+//! What a pass of exploring walks to, of the unseen ground of its land (the user's rules of 2026-12-18: no roaming of land already
+//! covered, return trips only for what is owed, every area set foot in).
+//!
+//! A pass named for some of its land's areas sees to their ground before the rest of the land. (Grymforge's pass, begun at the
+//! goblins' pen two minutes after the party first stood in Grymforge, went on to the goblins' temple's rafters, its worg pens and the
+//! myconids' colony for what they had left, Grymforge's ground waiting, 2026-12-18.) The bare ground left in an area the party set
+//! foot in long ago (ground with no guide's place on it: no chest, person, quest, secret or way in) is walked back to by the land's
+//! last pass only: what the passes before left of it lies on roofs, ledges and in pits, each a long walk. And the ground of the camps
+//! is never walked to: a camp is had by camping, and no walk leads there.
+
+use std::collections::BTreeMap;
+
+use super::areas::camp;
+use super::{guide, LOG};
+use crate::log_info;
+use crate::map::tiles::Tile;
+use crate::map::Area;
+use crate::play::story::walkthrough::{Goal, MAIN_LINE};
+use crate::play::Player;
+
+/// The passes named for some of their land's areas (by the names of the game's table, as `Area::listed` has them), whose ground each
+/// sees to before the rest of the land. (Grymforge's area holds its shore as well; the lake stop of the rafts is no walk, only sailed
+/// to, and is not named.)
+const NAMED: [(&str, &[&str]); 2] = [("explore the Underdark and what was shut before", &["UND_Underdark", "UND_KuotoaVillage"]), ("explore Grymforge and the far shore", &["UND_KethericCity"])];
+
+/// How long ago an area was first set foot in for the bare ground left in it to be the land's last pass's, in seconds: an hour of
+/// exploring sees to what of an area a walk leads to.
+const LONG_AGO: u64 = 3600;
+
+/// Of the unseen tiles `open` of `land`, those the pass `name` walks to now, and whether they are the ground of the areas it is named
+/// for (left aside for the pass, the rest of the land's comes next: see [`widen`]).
+pub(super) fn narrow(player: &mut Player, name: &str, land: &str, open: Vec<Tile>) -> (Vec<Tile>, bool) {
+    let all = player.travel.chart.maps.areas();
+    let mine: Vec<&Area> = all.iter().filter(|a| a.land == land).collect();
+    let named = named_for(name, &mine);
+    // (The party short of a gate's level walks all of it: the user, 2026-12-18, "i want all these fully explored surely can hit next level".)
+    let last = player.story.explore.thorough || last_pass(name, land);
+    let stood = &player.story.explore.visits.stood;
+    let now = super::areas::gate::now();
+    let open: Vec<Tile> = open.into_iter().filter(|t| !in_camp(t, &mine) && (last || in_any(t, &named) || !stale(t, &mine, stood, now))).collect();
+    let focused: Vec<Tile> = open.iter().filter(|t| in_any(t, &named)).copied().collect();
+    if focused.is_empty() {
+        (open, false)
+    } else {
+        (focused, true)
+    }
+}
+
+/// Leaves the ground `focused` of the areas the pass `name` is named for aside for this pass, none of it a walk or a journey off:
+/// the rest of the land is walked to next. The step's word for the log.
+pub(super) fn widen(player: &mut Player, name: &str, focused: &[Tile]) -> String {
+    log_info!(LOG, "{name}: the {} places left of its own areas are scattered or shut: the rest of the land next", focused.len());
+    player.story.explore.unreached.1.extend(focused.iter().map(|t| t.key));
+    format!("{name}: on to the rest of the land")
+}
+
+/// The areas of `mine` (a land's) the pass `name` is named for.
+fn named_for<'a>(name: &str, mine: &[&'a Area]) -> Vec<&'a Area> {
+    let listed: &[&str] = NAMED.iter().find(|(pass, _)| *pass == name).map_or(&[], |(_, areas)| areas);
+    mine.iter().filter(|a| listed.contains(&a.listed.as_str())).copied().collect()
+}
+
+/// Whether the pass `name` of `land` is the land's last exploring in the story's line (none comes after it there): it walks back to
+/// whatever is left.
+fn last_pass(name: &str, land: &str) -> bool {
+    let Some(at) = MAIN_LINE.iter().position(|o| o.name == name) else { return true };
+    !MAIN_LINE[at + 1..].iter().any(|o| o.level == land && matches!(o.goal, Goal::Explore))
+}
+
+/// Whether `tile` lies in one of `areas`.
+fn in_any(tile: &Tile, areas: &[&Area]) -> bool {
+    areas.iter().any(|a| a.holds(tile.spot))
+}
+
+/// Whether `tile` lies in a camp of `mine` (a land's areas).
+fn in_camp(tile: &Tile, mine: &[&Area]) -> bool {
+    mine.iter().any(|a| camp(a) && a.holds(tile.spot))
+}
+
+/// Whether `tile` is bare ground (no guide's place) in areas of `mine` the party set foot in long before `now` (`stood`: when each
+/// was first, in seconds of the calendar, 0 where it was before that was kept), and in none it did not.
+fn stale(tile: &Tile, mine: &[&Area], stood: &BTreeMap<String, (i64, u64)>, now: u64) -> bool {
+    if guide::guided(tile.key) {
+        return false;
+    }
+    let holding: Vec<&&Area> = mine.iter().filter(|a| a.holds(tile.spot)).collect();
+    !holding.is_empty() && holding.iter().all(|a| stood.get(&a.name).is_some_and(|(_, at)| now.saturating_sub(*at) > LONG_AGO))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::map::zones::Zone;
+
+    /// An area of `WLD_Main_A` named `name` over the square from `west` to `west + 100` east and north.
+    fn area(name: &str, west: f64) -> Area {
+        let ground = vec![[west, 0.0], [west + 100.0, 0.0], [west + 100.0, 100.0], [west, 100.0]];
+        Area { land: "WLD_Main_A".into(), name: name.into(), listed: name.into(), level: 4, zone: Zone { ground, low: -50.0, high: 50.0 } }
+    }
+
+    /// A tile of bare ground at `east`.
+    fn tile(east: f64) -> Tile {
+        Tile { key: [(east / 20.0) as i32, 2, 0], spot: [east, 0.0, 50.0] }
+    }
+
+    #[test]
+    fn bare_ground_of_an_area_set_foot_in_long_ago_is_stale_and_a_guide_s_place_never() {
+        let (old, new, camp_ground) = (area("FOR_Forest", 0.0), area("UND_Underdark", 200.0), area("CAMP", 400.0));
+        let mine = [&old, &new, &camp_ground];
+        let now = 1_000_000;
+        let stood: BTreeMap<String, (i64, u64)> = [("FOR_Forest".to_string(), (3, now - 2 * LONG_AGO)), ("UND_Underdark".to_string(), (4, now - 60))].into();
+        assert!(stale(&tile(50.0), &mine, &stood, now), "an area set foot in two hours ago");
+        assert!(!stale(&tile(250.0), &mine, &stood, now), "one set foot in a minute ago");
+        assert!(!stale(&tile(650.0), &mine, &stood, now), "ground in no area");
+        let place = Tile { key: [100_001, 100_001, 0], spot: [50.0, 0.0, 50.0] };
+        assert!(guide::guided(place.key) && !stale(&place, &mine, &stood, now), "a chest in the old area is owed");
+        let before = [("FOR_Forest".to_string(), (0, 0))].into();
+        assert!(stale(&tile(50.0), &mine, &before, now), "set foot in before the visits were kept");
+        assert!(in_camp(&tile(450.0), &mine) && !in_camp(&tile(50.0), &mine));
+    }
+
+    #[test]
+    fn the_underdark_and_grymforge_passes_see_to_their_areas_and_the_wild_country_s_last_pass_comes_last() {
+        let (grymforge, underdark, forest) = (area("UND_KethericCity", 0.0), area("UND_Underdark", 200.0), area("FOR_Forest", 400.0));
+        let mine = [&grymforge, &underdark, &forest];
+        let names = |pass: &str| named_for(pass, &mine).iter().map(|a| a.listed.clone()).collect::<Vec<_>>();
+        assert_eq!(names("explore Grymforge and the far shore"), ["UND_KethericCity"]);
+        assert_eq!(names("explore the Underdark and what was shut before"), ["UND_Underdark"]);
+        assert!(names("explore the wild country").is_empty(), "the whole land");
+        for (pass, _) in NAMED {
+            assert!(MAIN_LINE.iter().any(|o| o.name == pass && o.level == "WLD_Main_A" && matches!(o.goal, Goal::Explore)), "{pass}: a pass of the line");
+            assert!(!last_pass(pass, "WLD_Main_A"), "{pass}: the wild country is explored after it");
+        }
+        assert!(!last_pass("explore the wild country", "WLD_Main_A"));
+        assert!(last_pass("explore what is left of the wild country", "WLD_Main_A"));
+        assert!(last_pass("explore the Mountain Pass", "CRE_Main_A"), "a land's only pass");
+    }
+}

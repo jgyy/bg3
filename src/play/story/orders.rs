@@ -1,7 +1,7 @@
 //! The orders of an objective's goal: walking up and talking, using, taking or attacking, trying one after another,
 //! exploring, hunting and travelling, one order at a time.
 
-use super::strikes::{breach, cast_on, out_of_sight, shock, shoot, stand, threshold, BLOW_EVERY, CAST_FROM, ON_THE_SPOT, STAND_NEAR, WEAPON_SHOT};
+use super::strikes::{breach, cast_on, out_of_sight, shock, shoot, stand, threshold, way_in, BLOW_EVERY, CAST_FROM, ON_THE_SPOT, STAND_NEAR, WEAPON_SHOT};
 use super::*;
 use crate::bridge::osi::Pos;
 
@@ -380,7 +380,10 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                     return Ok(step);
                 }
                 if o.wards.contains(&ASK_THE_DEAD) {
-                    return Ok(ask_the_dead(player, o));
+                    return ask_the_dead(player, o);
+                }
+                if let Some(step) = crate::play::dialog::checks::before_talk(player, who, npc, o)? {
+                    return Ok(step);
                 }
                 // (A talk that turns on a roll is begun from a save made beside whoever it is with: a roll lost is taken back to
                 // there. See below.)
@@ -484,6 +487,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 log_info!(LOG, "{}: {who} uses {item} ({} of {})", o.name, used + 1, items.len());
                 player.bridge.use_item(who, item, "bg3bot_use")?;
                 player.story.sequence = Some((o.name, used + 1, Instant::now()));
+                // (A use is no standing still: the moon disks' turns were given up at the fourth of seven, the host "stood" at them.)
+                player.story.used_at = Some(Instant::now());
             }
         }
         Goal::TryEach(item) => {
@@ -494,7 +499,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             if since.elapsed() < TRY_STEP || player.state.in_dialog() {
                 return Ok(Step::Waited(format!("{}: the last try is settling", o.name)));
             }
-            let members = party(player)?;
+            let members = crate::play::dialog::checks::try_order(player, o.name, tried)?;
             let Some(member) = members.get(tried) else {
                 player.story.sequence = None;
                 if player.undone < TRY_AGAIN {
@@ -710,13 +715,15 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                     return Ok(step);
                 }
             }
+            // (Where an explosive is to be laid by it, the party backs off to a spot it passed on the way in.)
+            way_in(player, who, obj)?;
             travel::hop(player, who, obj, o.name)?;
         }
         Goal::Attack(obj) if o.unwatched => return super::loot::lock::break_open(player, who, obj, o.name),
         Goal::Attack(obj) if threshold(player, obj)?.is_some() => {
             // (Rubble only a heavy blow harms: broken from afar by a spell that harms nothing beside it.)
             let least = threshold(player, obj)?.unwrap_or_default();
-            return breach(player, o, obj, least);
+            return breach(player, o, who, obj, least);
         }
         Goal::Attack(obj) => {
             if out_of_sight(player, who, obj)? && travel::hop(player, who, obj, o.name)? {
@@ -901,32 +908,31 @@ fn rolled(o: &Objective) -> bool {
     matches!(o.goal, Goal::Talk(_)) && o.guided && !o.undo.is_empty()
 }
 
-/// The spell that is itself the talk with a body: no body answers one who walks up and speaks to it.
-const ASK_THE_DEAD: &str = "Target_SpeakWithDead";
-/// The same spell as each way to it knows it, the free ones first: a warlock's invocation (at will), the Dank Crypt's amulet and the
-/// Thayan book (once a rest each), then the cleric's (a slot).
-const DEAD_SPEECH: [&str; 4] = ["Target_SpeakWithDead_WhispersOfTheGrave", "Target_SpeakWithDead_Amulet_CHA", "Target_GLO_DangerousBook_SpeakWithDead", ASK_THE_DEAD];
+/// The spell that is itself the talk with a body: no body answers one who walks up and speaks to it. (Cast by the cheapest way of the
+/// whole party's, `dead::WAYS`: the cleric's is a ritual out of a fight, its action alone, no slot spent nor written down.)
+const ASK_THE_DEAD: &str = crate::play::dead::RITUAL;
 /// How long a body asked by the spell is given to begin to answer before the spell is cast again.
 const DEAD_ANSWER: Duration = Duration::from_secs(8);
 /// How many times a body is asked by the spell for one objective before it is given up (it answers five questions ever).
 const DEAD_ASKED: u32 = 3;
 
-/// The body the objective asks was asked by the spell and the talk did not bring the objective about: the spell is cast
-/// again, in a while, a few times. (Art Cullagh's body, left after one question of its five, was then talked to every four
-/// seconds for a minute, as one talks to the living: nothing answered.)
-fn ask_the_dead(player: &mut Player, o: &Objective) -> Step {
+/// The body the objective asks was asked by the spell and the talk did not bring the objective about: the spell is cast again, a few
+/// times, while no question was asked (one asked, the story tags the body spoken and the spell takes it no more: given up then).
+/// (Art Cullagh's body, left after one question of its five, was then talked to every four seconds for a minute: nothing answered.)
+fn ask_the_dead(player: &mut Player, o: &Objective) -> Result<Step, BridgeError> {
     if player.story.asked_to_talk.is_some_and(|t| t.elapsed() < DEAD_ANSWER) {
-        return Step::Waited(format!("{}: the body is asked", o.name));
+        return Ok(Step::Waited(format!("{}: the body is asked", o.name)));
     }
     let times = if player.story.talks.0 == o.name { player.story.talks.1 + 1 } else { 1 };
     player.story.talks = (o.name, times);
-    if times >= DEAD_ASKED {
-        log_info!(LOG, "{}: the body was asked {times} times and nothing came of it: given up", o.name);
+    let spoken = o.guard.iter().map(|body| player.bridge.tagged(body, crate::play::dead::SPOKEN)).collect::<Result<Vec<bool>, _>>()?.contains(&true);
+    if times >= DEAD_ASKED || spoken {
+        log_info!(LOG, "{}: the body was asked {times} times (spoken to: {spoken}) and nothing came of it: given up", o.name);
         player.story.give_up_for_nothing(o.name);
-        return Step::Acted(format!("gave up on {}", o.name));
+        return Ok(Step::Acted(format!("gave up on {}", o.name)));
     }
     player.story.warded.retain(|(name, spell, _)| *name != o.name || *spell != ASK_THE_DEAD);
-    Step::Acted(format!("{}: the body is asked again", o.name))
+    Ok(Step::Acted(format!("{}: the body is asked again", o.name)))
 }
 
 /// Casts the next of the objective's wards on those it wants kept alive, before the talk that brings the fight on:
@@ -945,13 +951,13 @@ fn ward(player: &mut Player, o: &Objective) -> Result<Option<Step>, BridgeError>
                 HOST => player.story.host.clone().unwrap_or_default(),
                 other => other.to_string(),
             };
-            let ways: &[&str] = if spell == ASK_THE_DEAD { &DEAD_SPEECH } else { std::slice::from_ref(&spell) };
-            for member in party(player)? {
-                for &way in ways {
+            let ways: &[&str] = if spell == ASK_THE_DEAD { &crate::play::dead::WAYS } else { std::slice::from_ref(&spell) };
+            for &way in ways {
+                for member in party(player)? {
                     if !player.bridge.has_spell(&member, way)? {
                         continue;
                     }
-                    let cost = player.combat.costs.of(way);
+                    let cost = if way == ASK_THE_DEAD { crate::play::combat::budget::Cost::action() } else { player.combat.costs.of(way) };
                     let Some(paid) = crate::play::combat::budget::payable(player, &member, way, &cost, 0.0)? else { continue };
                     log_info!(LOG, "{}: {member} casts {way} on {on}", o.name);
                     player.combat.ledger.charge(&member, &paid, way);

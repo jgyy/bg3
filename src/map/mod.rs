@@ -121,6 +121,7 @@ pub fn load(game_dir: &Path, level: &str) -> Result<LevelMap, MapError> {
     }
     let (_, pak, entry) = ground.ok_or_else(|| MapError::NoGrid(data.clone(), level.to_string()))?;
     let mut grid = grid::Grid::parse(&pak.read(entry)?).map_err(|e| MapError::Grid(level.to_string(), e))?;
+    deadly.extend(zones::by_hand(level));
     deadly.dedup();
     let (zones, ground) = (deadly.len(), grid.len());
     grid.doom(deadly);

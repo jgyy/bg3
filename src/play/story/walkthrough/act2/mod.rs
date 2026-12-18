@@ -510,6 +510,12 @@ pub(super) const LINE: &[Objective] = &[
         ..plain("fight the drider's convoy for his lantern", "SCL_Main_A", Goal::Attack(DRIDER), Done::Either(&Done::Dead(DRIDER), &Done::Flag(LANTERN_GIVEN)))
     },
     Objective { prefer: PIXIE_ANSWERS, avoid: &["keep you", "stay in"], ..plain("take the drider's moonlantern and free its pixie", "SCL_Main_A", Goal::Take(MOONLANTERN), Done::Flag(PIXIE_WARD)) },
+    // (Warded, the town is walked: its House of Healing's nurse sells while the house is at peace, before the town's hunts. Never gone
+    // back to once the Nightsong is free.)
+    Objective {
+        optional: true,
+        ..plain("buy from the House of Healing's nurse", "SCL_Main_A", Goal::Shop(shops::REITHWIN), Done::Either(&Done::GivenUp("buy from the House of Healing's nurse"), &Done::Flag(NIGHTSONG_OPEN)))
+    },
     // The visit to Moonrise, while the Nightsong is yet held: in by the front, the judgement watched, down to the prison
     // by its stairs, Minthara freed from their torturer and walked out. Nothing is struck, taken or opened that the
     // towers' own would see; if they turn on the party the save is loaded.
@@ -727,6 +733,12 @@ pub(super) const LINE: &[Objective] = &[
         prefer: ORTHON_ANSWERS,
         avoid: &["attack", "kill you", "fight", "die", "shar"],
         ..plain("tell the orthon the last justiciar is dead", "SCL_Main_A", Goal::Talk(ORTHON), Done::Either(&Done::Gone(ORTHON), &Done::Either(&Done::Flag(ORTHON_DEFEATED), &Done::Held(ORTHON_GEM))))
+    },
+    // (His hoarding merregon sells at a campfire of the lair once its master is pacified, where it stays: never before the talk, which
+    // the lair's door opens on.)
+    Objective {
+        optional: true,
+        ..plain("buy from the hoarding merregon", "SCL_Main_A", Goal::Shop(shops::GAUNTLET), Done::Either(&Done::GivenUp("buy from the hoarding merregon"), &Done::Flag(NIGHTSONG_OPEN)))
     },
     plain("take the orthon's gem", "SCL_Main_A", Goal::Take(ORTHON_GEM), Done::Either(&Done::Held(ORTHON_GEM), &Done::Flag(NIGHTSONG_OPEN))),
     plain("ride the disc down the Gauntlet's shaft", "SCL_Main_A", Goal::Ride(DISC_DOWN, &[DISC_CALL, DISC_CALL_BELOW]), Done::Either(&Done::Below(SHAFT_MIDWAY), &Done::Flag(NIGHTSONG_OPEN))),

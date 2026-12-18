@@ -394,7 +394,7 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 48] = [
+const PARTS: [&[Objective]; 49] = [
     act1::LINE,
     act1::grove::LINE,
     act1::WILDS,
@@ -410,6 +410,7 @@ const PARTS: [&[Objective]; 48] = [
     act1::side::cellar::LINE,
     act1::side::zhent::LINE,
     act1::side::hag::LINE,
+    act1::side::underdark::LATE,
     act1::after::C2,
     waypoints::WILD,
     act1::EXIT_A,

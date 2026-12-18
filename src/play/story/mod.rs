@@ -141,8 +141,7 @@ pub const HOST: &str = "host";
 /// Ranged cantrips that can hit an object out of reach, best first (force first: fire did nothing to a barrel at the burning inn, 2026-12-17).
 pub(crate) const RANGED_CANTRIPS: [&str; 4] = ["Projectile_EldritchBlast", "Projectile_RayOfFrost", "Projectile_FireBolt", "Target_SacredFlame"];
 
-/// Answers no objective wants: they start a fight, end a conversation that may matter, or open a screen that asks
-/// for something the bot has not chosen (Gale asking for a magic item out of the packs).
+/// Answers no objective wants: they start a fight, end a conversation that may matter, or open a screen that asks for something the bot has not chosen (Gale asking for a magic item out of the packs).
 const ALWAYS_AVOID: &[&str] = &[
     "[attack]",
     "no one's forcing you",
@@ -157,8 +156,7 @@ const ALWAYS_AVOID: &[&str] = &[
     "silent command to lae'zel: 'truth'",
     "you're looking for this",
 ];
-/// Answers every objective wants: Gale given the magic artefact he asks for (refused over and over he leaves the
-/// party for good), and peace made between companions who have come to blows.
+/// Answers every objective wants: Gale given the magic artefact he asks for (refused over and over he leaves the party for good), and peace made between companions who have come to blows.
 const ALWAYS_PREFER: &[&str] = &[
     "give gale a magic artefact",
     "no sense in us fighting",
@@ -218,8 +216,7 @@ pub struct Story {
     asked_to_talk: Option<Instant>,
     /// the stand by the objective's target (see `orders::stalled`)
     stand: orders::Stand,
-    /// objectives given up, and when (as the bot's clock tells it, and as the calendar does: the second is kept
-    /// across runs)
+    /// objectives given up, and when (as the bot's clock tells it, and as the calendar does: the second is kept across runs)
     given_up: BTreeMap<&'static str, (Instant, u64)>,
     /// those of them that nothing came of (see `walkthrough::progress`), and when that was first found
     fruitless: BTreeMap<&'static str, u64>,
@@ -310,8 +307,10 @@ pub struct Story {
     inn_entered: bool,
     /// the objectives the party went to camp for, a talk with one waiting there, once each time
     camp_talks: Vec<&'static str>,
-    /// the check whose bonus was gone for, and how many steps went into it
-    pub(crate) boost: Option<(String, u8)>,
+    /// what the ability checks remember: the roll's bonus deck, the checks each objective showed, the buffs cast before them
+    pub(crate) boost: crate::play::dialog::checks::Checks,
+    /// when the roll's window was first seen or last clicked, and how long the dice are left after it
+    pub(crate) dice: Option<(Instant, std::time::Duration)>,
     /// when the host was last told to hide
     hid: Option<Instant>,
     /// how often the host was told to drink a potion of invisibility (a drink that does not take is not asked for
@@ -640,7 +639,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         // on into the same fight.)
         let flickered = player.story.previous == Some(o.name);
         player.story.previous = before.map(|(name, _)| name);
-        if won && !o.unsaved && !flickered {
+        if won && !o.unsaved && !flickered && player.saved_at.is_none_or(|t| t.elapsed() >= upkeep::OBJECTIVE_SAVES) {
             // An objective was done: keep it (quicksave), so that a fall later costs little.
             player.falls = 0;
             log_info!(LOG, "saving the game (quicksave)");
@@ -749,6 +748,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
             }
             // (The walk stalled may be one made for something else, a chest, a trader: named by its own purpose.)
             log_info!(LOG, "{}: the walk stalled: another way", player.travel.purpose());
+            chart::climb_stalled(player, &host);
             player.story.last_order = None;
             false
         }
@@ -786,9 +786,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
             match waypoint::reach(player, &host, &bound, o.optional)? {
                 waypoint::Reach::Walk => {}
                 waypoint::Reach::Travel(place) => {
-                    if travel::together(player, &host) && waypoint::travel(player, &place) {
-                        log_info!(LOG, "{}: walked to {bound} from {place}", o.name);
-                        return Ok(Step::Acted("fast travel".into()));
+                    // (A side matter's journey is owed while what lies near is done: `waypoint::owed`, 2026-12-18.)
+                    if let Some(step) = waypoint::for_objective(player, &host, o, &bound, &place) {
+                        return Ok(step);
                     }
                     // (Asked again once the party can go: asked once only, with a companion far off at that moment, the
                     // host walked on towards a part of the level no walk leads to.)

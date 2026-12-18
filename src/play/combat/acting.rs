@@ -679,7 +679,11 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     }
     // With the weapon: struck where it stands in reach, walked up to first where it does not.
     let here = player.bridge.position(who)?.unwrap_or_default();
-    if let Some(enemy) = tactics::target(foes, focus, &t.out_of_reach, reach) {
+    // (Where the one chosen proves out of reach, the next: a barbarian at a tenth of its hit points let the redcap beside it be, its blows
+    // meant for one across the glade it would not walk to, and a fighter at its full stood by five metres from another, 2026-12-18.)
+    let mut tries = foes.len();
+    while let Some(enemy) = tactics::target(foes, focus, &t.out_of_reach, reach).filter(|_| tries > 0) {
+        tries -= 1;
         player.combat.foes.insert(enemy.name.clone());
         player.combat.last_target = Some(enemy.name.clone());
         // (Within the weapon's reach as far as the bot knows it: nearer than any spot a blow at this enemy was
@@ -780,12 +784,16 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             } else if shot_reaches {
                 log_info!(LOG, "{who} does not dash towards {}: a shot reaches from here", enemy.name);
                 t.out_of_reach.push(enemy.name.clone());
+                break;
             } else if let Some((dash, cost)) = arts::dash(player, who, t)? {
                 log_info!(LOG, "{who} dashes towards {} ({:.0} m away)", enemy.name, enemy.distance);
                 t.dashed = true;
                 cast(player, who, t, dash, &cost, who)?;
                 return Ok(Some(Step::Acted("dashed".into())));
             }
+        }
+        if !t.out_of_reach.contains(&enemy.name) {
+            break;
         }
     }
     // No enemy the weapon gets to this turn: a power that readies it, or shields one of the party, for the blows to come.

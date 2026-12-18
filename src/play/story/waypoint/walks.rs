@@ -29,15 +29,13 @@ const SOON: Duration = Duration::from_secs(180);
 pub(super) const ASKED: usize = 4;
 
 /// A waypoint found from which a walk ends within `within` metres of `to`, if there is one (of the nearest `ASKED`).
+/// (By the walks searched from each waypoint and held a while: a search of its own for each waypoint and each spot stood the hunt a second
+/// for every prey no walk led to, seventeen of them one after another, 2026-12-18.)
 pub fn leading_to(player: &mut Player, host: &str, to: Pos, within: f64) -> Result<Option<String>, BridgeError> {
-    let mut places: Vec<(String, Pos)> = elsewhere(player, host)?.into_iter().filter(|(name, _)| !kept_from(player, name)).collect();
-    places.sort_by(|a, b| flat_distance(a.1, to).total_cmp(&flat_distance(b.1, to)));
-    for (name, at) in places.into_iter().take(ASKED) {
-        if chart::short_of(player, host, at, to)?.is_some_and(|short| short <= within) {
-            return Ok(Some(name));
-        }
-    }
-    Ok(None)
+    let mut walks = walks_of(player, host)?;
+    let at = |name: &str| player.story.waypoints.places.get(name).map_or(f64::MAX, |at| flat_distance(*at, to));
+    walks.sort_by(|a, b| at(&a.0).total_cmp(&at(&b.0)));
+    Ok(walks.into_iter().take(ASKED).find(|(_, walks)| walks.gap(to, within).is_some()).map(|(name, _)| name))
 }
 
 /// How a target is come to.
@@ -123,6 +121,14 @@ pub fn shortest_from(player: &mut Player, host: &str, spots: &[Pos]) -> Result<O
     Ok(best)
 }
 
+/// Of the waypoints named `names`, the one from which the walk to `to` is the shortest, with that walk (None where no walk from any of
+/// them gets there, or the level has no map).
+pub(super) fn nearest_by_walk(player: &mut Player, host: &str, to: Pos, names: &[String]) -> Result<Option<(String, f64)>, BridgeError> {
+    let walks = walks_of(player, host)?;
+    let reached = walks.into_iter().filter(|(name, _)| names.contains(name)).filter_map(|(name, walks)| walks.to(&[to])[0].map(|walk| (name, walk)));
+    Ok(reached.min_by(|a, b| a.1.total_cmp(&b.1)))
+}
+
 /// For each of `spots`, the waypoint found from which the walk to it is the shortest, and that walk (none a journey could not be
 /// begun to now: one the party stands by or was brought to a moment ago was chosen, refused and waited for, for a minute and more).
 pub(crate) fn nearest_to_each(player: &mut Player, host: &str, spots: &[Pos]) -> Result<Vec<Option<(String, f64)>>, BridgeError> {
@@ -145,9 +151,10 @@ pub fn worth_it(player: &Player, now: f64, then: f64) -> bool {
     saves_enough(now, then, player.story.waypoints.journeyed.is_some_and(|at| at.elapsed() < SOON))
 }
 
-/// [`worth_it`], the last journey made a moment ago (`soon`) or not.
+/// [`worth_it`], the last journey made a moment ago (`soon`) or not. (Never for a walk of [`LONG_WALK`] or less, whatever it would
+/// save: that is walked, the user's rule of 2026-12-18.)
 fn saves_enough(now: f64, then: f64, soon: bool) -> bool {
-    then + if soon { SAVES.1 } else { SAVES.0 } < now
+    now > LONG_WALK && then + if soon { SAVES.1 } else { SAVES.0 } < now
 }
 
 /// How `target` is come to from where `host` stands, asked of the level's map: a long walk is begun from the waypoint
@@ -200,5 +207,11 @@ mod tests {
         assert!(saves_enough(706.0, 179.0, false), "a first one to ground that much nearer");
         assert!(!saves_enough(779.0, 312.0, false) && !saves_enough(1300.0, 179.0, true), "and not on from there for what is walked in a minute");
         assert!(saves_enough(1800.0, 40.0, true), "over the whole city and back it is");
+    }
+
+    #[test]
+    fn a_walk_of_a_long_walk_or_less_is_walked() {
+        assert!((0..=40).map(|m| f64::from(m) * 10.0).all(|now| !saves_enough(now, 0.0, false) && !saves_enough(now, 0.0, true)), "walked, however near the waypoint");
+        assert!(saves_enough(SAVES.0 + 1.0, 0.0, false), "a longer one saved by a journey to the target's feet is not");
     }
 }

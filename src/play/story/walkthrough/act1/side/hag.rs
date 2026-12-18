@@ -53,10 +53,12 @@ const TALKING_DOOR: &str = "S_HAG_HagLair_TalkingDoor_54c9fbfc-53d6-4509-a002-c1
 const PASSED_DOOR: &str = "HAG_HagLair_State_PlayerPassedDoor_6cbcd1d7-c5ef-4587-aaf6-2b0a56adc30b";
 /// The door's talk, from its own scripts and dialog (HAG_HagLair_TalkingDoor.lsj): the party says it has come for the hag; a failed Arcana
 /// roll (DC 15) leaves "If I kill the hag, you'll be free." (Persuasion DC 10); a passed one lets the party see through the door and walk in.
-/// Never the threats (Intimidation: the door shrinks and stays shut) nor "Not happening. The hag will die first" (it stays shut too).
+/// And the Intimidation roll last: passed, it sets what the others set (93e71642 → 6f6e2e32, `36b8f164`), and once the door was talked to,
+/// its greeting (05e415c7) offers nothing else but leaving. (Avoided, the door was left seven times over in a minute, 2026-12-18.) Never
+/// "Not happening. The hag will die first" (the door stays shut).
 const DOOR_TALK: (&[&str], &[&str]) = (
-    &["no time to chat", "i mean it", "if i kill the hag", "i can see through you"],
-    &["i will kill here today", "burn you to ashes", "roar", "least of your problems", "not happening", "are you going to open up", "leave."],
+    &["no time to chat", "i mean it", "if i kill the hag", "i can see through you", "burn you to ashes", "i will kill here today"],
+    &["roar", "least of your problems", "not happening", "are you going to open up", "leave."],
 );
 /// The four masked victims, thralls of Ethel that attack on sight and are meant to be spared (Act1_Tutorials_Act1Only.txt:19-22 marks them for
 /// the non-lethal tutorial). Only Regret regains her mind, but none of them is struck dead.
@@ -129,14 +131,17 @@ pub(crate) const LINE: &[Objective] = &[
     },
     // The gnarled door (Act1_HAG_HagLair_TalkingDoor.txt): the party says it will kill the hag; the door's helper portal stands open while the
     // door sees nothing to fear, and the flag of passing is set on those who go by it. A failed roll leaves it shut: the objective is given up
-    // in minutes, as an optional one is, and the fight is not gone to.
+    // in minutes, as an optional one is, and the fight is not gone to. (Named anew on 2026-12-18: the old name, "talk the hag's gnarled
+    // door open", was laid aside as fruitless for good after the door was left four times over at 22:35 with "Leave." picked against its
+    // threat, which DOOR_TALK now asks for; the threat's roll is the host's, guided.)
     Objective {
         optional: true,
         sleepless: true,
+        guided: true,
         prefer: DOOR_TALK.0,
         avoid: DOOR_TALK.1,
         needs: Some(&READY_FOR_ETHEL),
-        ..plain("talk the hag's gnarled door open", "WLD_Main_A", Goal::Use(TALKING_DOOR), Done::Either(&Done::Flag(PASSED_DOOR), &Done::Flag(HAG_DEFEATED)))
+        ..plain("threaten the hag's gnarled door open", "WLD_Main_A", Goal::Use(TALKING_DOOR), Done::Either(&Done::Flag(PASSED_DOOR), &Done::Flag(HAG_DEFEATED)))
     },
     // Ethel at her workshop (Act1_HAG_HagLair_Combat.txt:100-300): level 5, AC 17, about 78 health on Explorer, and doubles that burst at any harm,
     // her four masked thralls (knocked out, never killed) and a bomb at Mayrina's cage on her first turn (the wiki: a fire that burns it, put
@@ -176,3 +181,28 @@ pub(crate) const LINE: &[Objective] = &[
     // Up out of the lair for good, the party gathered by the portal.
     Objective { optional: true, passage: true, ..plain("leave the hag's lair for the teahouse", "WLD_Main_A", Goal::Use(LAIR_UP), Done::Far(LAIR_UP, OUT_OF_LAIR)) },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::play::dialog::{choose, Answer};
+
+    /// The answers offered, as the game shows them.
+    fn offered(texts: &[&str]) -> Vec<Answer> {
+        texts.iter().enumerate().map(|(i, t)| Answer { id: i as i64, text: (*t).to_string() }).collect()
+    }
+
+    #[test]
+    fn the_door_is_threatened_not_left() {
+        // (The options of 2026-12-18 22:35, live: "Leave." was picked four times over.)
+        let door = offered(&["[INTIMIDATION] Open up, or I'll burn you to ashes.", "Leave."]);
+        assert_eq!(choose(&door, DOOR_TALK.0, DOOR_TALK.1), Some(0));
+    }
+
+    #[test]
+    fn ethel_is_asked_for_mayrina() {
+        // (HAG_HagLair_HagBegsForMercy, after the bargain is offered: the game's own wording.)
+        let plea = offered(&["No good can come of this. Let Mayrina go.", "Keep the girl. I'll take the power.", "I think a dead hag is the answer here."]);
+        assert_eq!(choose(&plea, MERCY_TALK.0, MERCY_TALK.1), Some(0));
+    }
+}

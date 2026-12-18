@@ -42,17 +42,72 @@ const THAY_TOME: &str = "S_FOR_DangerousBook_Tome_73ea8888-ed82-4ca5-b9f9-0c9119
 /// Set once the amethyst sits in the tome's cover: the tome is unlocked (`probes/goals/FOR_DangerousBook.txt:37`).
 const TOME_UNLOCKED: &str = "FOR_DangerousBook_State_BookUnlocked_fd215551-a14c-8cfa-ba34-7ac32d1ada28";
 
-/// The answers the mirror wishes for (the guides of Search the Cellar: bg3.wiki, PC Gamer, SegmentNext): its name told, an ally of its master,
-/// Szass Tam "a foul lich" (praise brings the fire sphere), balsam ointment "to clean a wound" (not for burns), and a reflection of one's own.
-/// (Unverified wording: the dialog's text is not in the probes. A wrong answer costs 2d6 fire, half on a Dexterity save, and may be tried again.)
-const MIRROR_ANSWERS: &[&str] = &["tell it your name", "ally of your master", "foul", "clean a wound", "begging for mercy", "rid me of this worm"];
-/// What the mirror's answers are never: praise of the lich Szass Tam, the old tricks the audit named (unverified wording).
-const MIRROR_NEVER: &[&str] = &["great and powerful", "time for games"];
-/// The tome's dialog: the amethyst set in the cover, the book opened (bg3.wiki, Unlock the Ancient Tome; unverified wording). Never the
+/// The answers the mirror wishes for (dialog FOR_ThayanCellar_MagicMirror, read with `probes/dialog.py`): its name told, an ally of its master
+/// declared, Szass Tam "a foul lich" or "a foul, wretched creature", balsam ointment for wounds, and last what one would see in it: the
+/// line of power, one for each origin and the generic one, which is "Be wel-come." (home is "Weak.", vengeance "P-athetic.", both the trap).
+/// Wyll's line of power is Mizora begging his mercy; his admirers are the vengeance (the line "begging for mercy" written here before
+/// matched none of them, 2026-12-18). A wrong answer costs 2d6 fire, half on a Dexterity save, and may be tried again.
+const MIRROR_ANSWERS: &[&str] = &[
+    "tell it your name",
+    "ally of your master",
+    "foul",
+    "clean a wound",
+    "good for wounds",
+    "common disinfectant",
+    "disinfects wounds",
+    "clean wounds",
+    "begging my mercy",
+    "rid me of this worm",
+    "safely keep the powers",
+    "next incarnation",
+    "whole again",
+    "kith'rak",
+    "shar's chosen",
+];
+/// What the mirror's answers are never: praise of Szass Tam or his title put right, a balsam for burns or rashes, the lies and threats
+/// (a roll, the trap on a miss), the mirror smashed, and the sights it scorns.
+const MIRROR_NEVER: &[&str] = &[
+    "great and powerful",
+    "fine a zulkir",
+    "isn't a zulkir",
+    "treats burns",
+    "clear a rash",
+    "repeat the name",
+    "i'm, eh",
+    "my name is - um",
+    "i'm invisible",
+    "smash",
+    "shipped off",
+    "my home",
+    "my father",
+    "my parents",
+    "wizard tower",
+    "my folks",
+    "vlaakith",
+    "the ones i love",
+    "enemies suffering",
+    "droves of admirers",
+    "cazador",
+    "rivals humbled",
+    "filled in with flowers",
+    "the purifier",
+    "tormented me",
+];
+/// The tome's dialog: the amethyst set in the cover, the book opened (bg3.wiki, Unlock the Ancient Tome; FOR_DangerousBook_Tome.lsj a2521ac3). Never the
 /// answers that give the book away or drop it, which end in the book's destruction (the quest "Destroy the Ancient Tome").
 const TOME_ANSWERS: &[&str] = &["place the amethyst", "open the book"];
-/// The tome's answers to be shunned (unverified wording).
+/// The tome's answers to be shunned.
 const TOME_NEVER: &[&str] = &["drop", "destroy", "burn", "give", "close the book"];
+/// Set once the tome was read to its last page (FOR_DangerousBook.txt:17: the journal's "ReachedLastPage", its experience; the rest of it
+/// waits for the Tharchiate Codex of the third act).
+const TOME_FINISHED: &str = "FOR_DangerousBook_State_BookFinished_489a23a0-758a-97bd-bd0c-d6b417c20af3";
+/// The tome's pages, read on (FOR_DangerousBook_Tome.lsj, 09ceea0e onwards): the warlock's patron first (Charisma, the host's best), else the
+/// Wisdom checks to turn the next page, another, and the last; each failure is a Wisdom save failed, a madness that wears off, and the
+/// book closes on its last page either way. Never the book slammed or forced shut, given away, dropped or put away half read.
+const TOME_PAGES: (&[&str], &[&str]) = (
+    &["patron to guard your mind", "turn to the next page", "turn another page", "urge your hand", "open the book", "place the amethyst"],
+    &["slam the book shut", "force the book closed", "close the book", "put the book away", "drop", "destroy", "give the book"],
+);
 
 /// Its objectives, in order.
 pub(crate) const LINE: &[Objective] = &[
@@ -66,12 +121,20 @@ pub(crate) const LINE: &[Objective] = &[
     },
     // Search the Cellar (area FOR_ThayanCellar, "Apothecary's Cellar", level 3): the hatch behind the counter.
     Objective { optional: true, ..plain("go down into the apothecary's cellar", "WLD_Main_A", Goal::Use(APOTHECARY_HATCH), Done::SetFoot("FOR_ThayanCellar")) },
-    // (Once: the lever moves the bookcase open and shut by turns. Shown by a Perception check as the party comes near; where nobody
-    // sees it, the objective gives itself up. The cemetery behind has seven skeletons in its caskets: none is opened, the walks go by.)
+    // (The lever moves the bookcase open and shut by turns, and a use while it moves does nothing (`Act1_FOR_ThayanCellar.txt:95-122`):
+    // pulled until the bookcase stands open, a wall's while apart. Shown by a Perception check as the party comes near; where nobody sees
+    // it, the objective gives itself up. Not pulled once and left: the exploring's tries of levers pulled it again an hour later, and the
+    // bookcase stood shut, the mirror behind it out of reach, 2026-12-18. The cemetery behind has seven skeletons in its caskets: none
+    // is opened, the walks go by.)
     Objective {
         optional: true,
         needs: Some(&Done::SetFoot("FOR_ThayanCellar")),
-        ..plain("pull the lever behind the crates in the apothecary's cellar", "WLD_Main_A", Goal::UseOnce(CELLAR_LEVER), Done::Either(&Done::Opened(CELLAR_BOOKCASE), &Done::Flag(LAB_FOUND)))
+        ..plain(
+            "pull the wall lever behind the crates in the apothecary's cellar",
+            "WLD_Main_A",
+            Goal::Use(CELLAR_LEVER),
+            Done::Either(&Done::Opened(CELLAR_BOOKCASE), &Done::Either(&Done::Flag(LAB_FOUND), &Done::Flag(MIRROR_OPENED))),
+        )
     },
     // The ornate mirror before the lab (Act1_FOR_ThayanCellar.txt:190-217): asked for the party's name, whether it is an ally, what it
     // thinks of Szass Tam, what balsam ointment is for, and what it sees in the host. (Astarion has no reflection: the mirror does not
@@ -105,4 +168,44 @@ pub(crate) const LINE: &[Objective] = &[
         needs: Some(&Done::Both(&Done::Held(THAY_TOME), &Done::Held(DARK_AMETHYST))),
         ..plain("read the Necromancy of Thay with the dark amethyst", "WLD_Main_A", Goal::Use(THAY_TOME), Done::Flag(TOME_UNLOCKED))
     },
+    // (Read on to its last page, by whoever opened it: the book is bound to its reader. Guided, as each page is a check.)
+    Objective {
+        optional: true,
+        guided: true,
+        prefer: TOME_PAGES.0,
+        avoid: TOME_PAGES.1,
+        needs: Some(&Done::Both(&Done::Held(THAY_TOME), &Done::Flag(TOME_UNLOCKED))),
+        ..plain("read the Necromancy of Thay to its last page", "WLD_Main_A", Goal::Use(THAY_TOME), Done::Flag(TOME_FINISHED))
+    },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::play::dialog::{choose, Answer};
+
+    /// The answers offered, as the game shows them.
+    fn offered(texts: &[&str]) -> Vec<Answer> {
+        texts.iter().enumerate().map(|(i, t)| Answer { id: i as i64, text: (*t).to_string() }).collect()
+    }
+
+    #[test]
+    fn the_tome_is_unlocked_and_opened() {
+        // (FOR_DangerousBook_Tome a2521ac3, the amethyst carried.)
+        let cover = offered(&["<i>Place the amethyst in the slot on the book's cover.</i>", "<i>Drop the tome, ready to destroy it.</i>", "<i>Put the book away.</i>"]);
+        assert_eq!(choose(&cover, TOME_ANSWERS, TOME_NEVER), Some(0));
+        let unlocked = offered(&["<i>Open the book.</i>", "<i>Drop the tome, ready to destroy it.</i>", "<i>Give the book to Astarion.</i>", "<i>Put the book away.</i>"]);
+        assert_eq!(choose(&unlocked, TOME_PAGES.0, TOME_PAGES.1), Some(0));
+    }
+
+    #[test]
+    fn the_tome_is_read_to_its_last_page() {
+        // (09ceea0e for a warlock: the patron's line first.)
+        let first = offered(&["<i>Turn to the next page.</i>", "<i>Ask your patron to guard your mind and turn to the next page.</i>", "<i>Close the book.</i>"]);
+        assert_eq!(choose(&first, TOME_PAGES.0, TOME_PAGES.1), Some(1));
+        let second = offered(&["<i>Turn another page.</i>", "<i>Slam the book shut.</i>"]);
+        assert_eq!(choose(&second, TOME_PAGES.0, TOME_PAGES.1), Some(0));
+        let last = offered(&["<i>Urge your hand to turn another page.</i>", "<i>Force the book closed.</i>"]);
+        assert_eq!(choose(&last, TOME_PAGES.0, TOME_PAGES.1), Some(0));
+    }
+}

@@ -178,7 +178,7 @@ fn not_yet(player: &mut Player, host: &str, land: &str) -> Result<Vec<&'static s
 }
 
 /// Whether an area is a campsite: stood in by going to camp from the right place, not by a walk.
-fn camp(area: &Area) -> bool {
+pub(super) fn camp(area: &Area) -> bool {
     area.name.starts_with("CAMP") || area.name.starts_with("CMP_") || area.name.ends_with("_Camp")
 }
 
@@ -279,10 +279,12 @@ pub(crate) fn order(player: &mut Player, who: &str, name: &str) -> Result<Option
         player.story.explore.visits.tried.clear();
     }
     let wanted = open(&all, &player.story.explore.visits, &land, strength, &waiting);
-    // (Each area's tiles of ground, and of them those not tried in vain.)
+    // (Each area's tiles of ground, and of them those not tried in vain, nor any no walk could ever come to: the Underdark's lake raft,
+    // stood on only on the boat's ride, had a waypoint by it travelled to again and again, 2026-12-18.)
     let (spots, tiles_of) = {
         let visits = &player.story.explore.visits;
-        let fresh = |spot: &Pos| !visits.tried.iter().any(|t| flat_distance(*t, *spot) < SAME_SPOT && (t[1] - spot[1]).abs() < TILE.1);
+        let walls = player.story.explore.walls(&land);
+        let fresh = |spot: &Pos| !visits.tried.iter().any(|t| flat_distance(*t, *spot) < SAME_SPOT && (t[1] - spot[1]).abs() < TILE.1) && !walls.is_some_and(|w| w.has_spot(*spot));
         let ground = visits.ground.as_ref().map(|(_, spots)| spots.as_slice()).unwrap_or_default();
         let of_each: Vec<Vec<Pos>> = wanted.iter().map(|area| ground.iter().filter(|spot| area.holds(**spot)).copied().collect()).collect();
         let spots: Vec<(usize, Pos)> = of_each.iter().enumerate().flat_map(|(i, found)| found.iter().filter(|spot| fresh(spot)).map(move |spot| (i, *spot))).collect();
@@ -505,11 +507,16 @@ pub(crate) fn note(player: &mut Player, host: &str, land: &str) -> Result<(), Br
     let level = player.bridge.level(host)?.unwrap_or(0);
     player.story.explore.visits.strength = level;
     reopened(player, &all, land, level);
+    let mut new = Vec::new();
     for area in all.iter().filter(|a| a.land == land && a.holds(at)) {
         if !player.story.explore.visits.stood.contains_key(&area.name) {
             log_info!(LOG, "the party sets foot in {}: an area of level {}, the party of level {level}", called(area), area.level);
             player.story.explore.visits.stood.insert(area.name.clone(), (level, gate::now()));
+            new.push(area);
         }
+    }
+    if !new.is_empty() {
+        retake_within(player, land, &new)?;
     }
     if player.story.explore.visits.told.is_none_or(|t| t.elapsed() > TELL_EVERY) {
         player.story.explore.visits.told = Some(Instant::now());
@@ -517,6 +524,28 @@ pub(crate) fn note(player: &mut Player, host: &str, land: &str) -> Result<(), Br
         let left = missing(&all, &player.story.explore.visits.stood, &lands);
         let names: Vec<String> = left.iter().map(|l| format!("{} (level {}, {})", l.name, l.level, l.land)).collect();
         log_info!(LOG, "areas: {} of the game's {} set foot in; not yet: {}", AREAS.len() - left.len(), AREAS.len(), if names.is_empty() { "none".to_string() } else { names.join(", ") });
+    }
+    Ok(())
+}
+
+/// Takes up again what was given up on `land` whose target stands in one of `areas`, set foot in for the first time just now: it was given
+/// up while no way led there, and nothing else brings it back (the myconids' sentinel, Blurg, the outpost's moonstone and the Underdark's
+/// waypoints, left one after another for want of the way down under the goblins' temple, 2026-12-18). Not what came to nothing.
+fn retake_within(player: &mut Player, land: &str, areas: &[&Area]) -> Result<(), BridgeError> {
+    let left: Vec<(&'static str, &'static str)> = MAIN_LINE
+        .iter()
+        .filter(|o| o.level == land && player.story.given_up.contains_key(o.name) && !player.story.fruitless.contains_key(o.name))
+        .filter_map(|o| Some((o.name, crate::play::story::target(&o.goal)?)))
+        .collect();
+    let mut again = Vec::new();
+    for (name, what) in left {
+        if player.bridge.position(what)?.is_some_and(|at| areas.iter().any(|a| a.holds(at))) {
+            player.story.given_up.remove(name);
+            again.push(name);
+        }
+    }
+    if !again.is_empty() {
+        log_info!(LOG, "what stands in ground set foot in for the first time is taken up again: {}", again.join(", "));
     }
     Ok(())
 }

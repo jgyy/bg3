@@ -129,14 +129,23 @@ fn taken_up_again(player: &mut Player, o: &Objective, level_asked: i64) -> Resul
     let times = *times;
     log_warning!(
         LOG,
-        "{}: the party is below level {level_asked} and nothing is left to hunt: all that was given up on {} is taken up again (time {times}, {SHORT_TRIES} at most once one level short)",
+        "{}: the party is below level {level_asked} and nothing is left to hunt: all that was given up in the act of {} is taken up again, its lands explored to the last (time {times}, {SHORT_TRIES} at most once one level short)",
         o.name,
         o.level
     );
     // (Its side matters with them: given up from a house the party was shut up in, the murders of the city were not looked
-    // into again. Not what is done once for all.)
-    for m in MAIN_LINE.iter().filter(|m| m.level == o.level && !m.once && retaken(m) && !player.story.fruitless.contains_key(m.name)) {
+    // into again. Not what is done once for all. All of the act's lands, not this one's alone: short of the sixth level at the
+    // Mountain Pass, the party took up the pass's hunts and explorings again twelve times in half a minute, the wild country's hag,
+    // Nere and forge waiting, and would have gone down into the cursed lands short (the user, 2026-12-18: "impossible to have nothing
+    // left to do ... i want all these fully explored surely can hit next level"). The quests given up with them: what was given up for
+    // want of the bot's means may be had now.)
+    for m in MAIN_LINE.iter().filter(|m| same_act(m.level, o.level) && !m.once && short_retaken(m) && !player.story.fruitless.contains_key(m.name)) {
         player.story.given_up.remove(m.name);
+    }
+    player.story.explore.thorough = true;
+    // (From the Mountain Pass the wild country is a journey away, which only the line's own leads to: see [`SHORT_AT_THE_PASS`].)
+    if o.level == "CRE_Main_A" {
+        player.story.give_up(SHORT_AT_THE_PASS);
     }
     // (The enemies it fell to are taken up again on the second and third time only, as before the tries were twelve: each further time
     // would send the party at them anew, short of the level that beat them.)
@@ -154,6 +163,32 @@ fn taken_up_again(player: &mut Player, o: &Objective, level_asked: i64) -> Resul
 /// country for a quarter of an hour (the user: "characters are just wasting time roaming around", 2026-12-18).
 pub(super) fn retaken(o: &Objective) -> bool {
     !o.optional || matches!(o.goal, Goal::Hunt | Goal::Explore)
+}
+
+/// Marked (as given up) when the party comes to the road down from the Mountain Pass short of its level: the journey back to the wild
+/// country, for all it holds, is to be made (`act1`'s line; the party went in and out of the crèche and round the pass's hunts, the wild
+/// country's side matters taken up again and never come to, 2026-12-18: "now its just going back and forth").
+pub(crate) const SHORT_AT_THE_PASS: &str = "came to the road down short of its level";
+
+/// Whether a step given up is taken up again when the party is short of a gate's level: what [`retaken`] takes up, and the act's quests
+/// besides, but for shopping (a trader the party has nothing to buy from was walked to across the land).
+fn short_retaken(o: &Objective) -> bool {
+    retaken(o) || !matches!(o.goal, Goal::Shop(_))
+}
+
+/// The act a land of the game is of (the nautiloid's of none: it is gone after the first minutes).
+fn act_of(land: &str) -> u8 {
+    match land.get(..3) {
+        Some("TUT") => 0,
+        Some("SCL") => 2,
+        Some("BGO" | "CTY" | "IRN" | "END") => 3,
+        _ => 1,
+    }
+}
+
+/// Whether the lands `a` and `b` are of the same act.
+fn same_act(a: &str, b: &str) -> bool {
+    act_of(a) != 0 && act_of(a) == act_of(b)
 }
 
 /// Whether a done-test holds.
@@ -474,6 +509,8 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
         }
     }
     let mut held_at: Option<&'static str> = None;
+    // (The first side matter of the line owed a journey by the map: `waypoint::owed`.)
+    let mut owed_first: Option<&'static Objective> = None;
     for (i, o) in MAIN_LINE.iter().enumerate().filter(|(_, o)| o.level == level) {
         // (Past a passage: the party came farther along, this run or, as a later one given up shows, an earlier one. Not
         // remembered across a restart, the exit of the goblins' temple marched the party out of it while its exploring of
@@ -496,6 +533,18 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
                 if o.unwatched && crate::play::story::target(&o.goal).is_some_and(|what| !player.story.loot.locks.may_pick(what)) {
                     continue;
                 }
+                // (One owed a journey by the map waits while what lies near is done, the line going on past it: the party had come to
+                // Grymforge to explore it, and was off to the goblins' camp a minute later for the owlbear's cub, 2026-12-18.)
+                if player.story.waypoints.owed.owes(o.name) {
+                    if o.needs.map_or(Ok(true), |need| holds(player, &host, &level, need))? {
+                        owed_first.get_or_insert(o);
+                    }
+                    continue;
+                }
+            }
+            // (Not past a step of the main story, which may lead out of the land for good: what is owed is gone to first.)
+            if let Some(owed) = owed_first.filter(|_| crate::play::story::waypoint::main_story(o)) {
+                return Ok(Some((release(player, owed), host)));
             }
             // (A gate: nothing from here on is taken up before what it needs holds.)
             if let Some(need) = o.needs {
@@ -564,6 +613,10 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
             return Ok(Some((o, host)));
         }
     }
+    // (Nothing near is left but what is owed a journey: the first of it now, and the rest from where that sets the party down.)
+    if let Some(owed) = owed_first {
+        return Ok(Some((release(player, owed), host)));
+    }
     let mut oldest: Option<(&'static Objective, Instant)> = None;
     for o in MAIN_LINE.iter().filter(|o| o.level == level) {
         let Some(&(when, _)) = player.story.given_up.get(o.name) else { continue };
@@ -592,6 +645,14 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
         gate::let_pass(player, step);
     }
     Ok(None)
+}
+
+/// Gives the side matter `o`, owed a journey by the map, leave for it (see `waypoint::owed`): `o`.
+fn release(player: &mut Player, o: &'static Objective) -> &'static Objective {
+    if player.story.waypoints.owed.release(o.name) {
+        log_info!(LOG, "{}: what lies near is done, or the main story goes on next: the journey it is owed is made now", o.name);
+    }
+    o
 }
 
 /// Finds out which objective the party is at when the bot does not know yet (it was started in the middle of a

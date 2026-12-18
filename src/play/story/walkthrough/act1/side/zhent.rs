@@ -82,15 +82,17 @@ const ZHENT_NEVER: &[&str] = &["attack", "kill", "threaten", "buy him"];
 
 /// Its objectives, in order.
 pub(crate) const LINE: &[Objective] = &[
-    // The dowry (quest PLA_StuckHalfElf, steps KnowDowry and DowryGold): the passive check of whoever walks up to the haystack shows the
-    // chest (Act1_PLA_TavernInvestigation_Surroundings.txt:784-790), and the ring is taken out of it. Handing it to Benryn is a use of an
-    // item on a person (his event GiveDowry, line 68): no goal does that yet, so the ring stays in the pack till one does.
+    // The dowry (quest PLA_StuckHalfElf, steps KnowDowry and DowryGold): the haystack used, a Perception check against 15 of whoever uses
+    // it (one each, with advantage once the dowry is known of) shows the chest (Act1_PLA_TavernInvestigation_Surroundings.txt:78, 784-790;
+    // GLO_Skillchecks.txt:528-538, a check of the item's use, `UseStarted`), and the ring is taken out of it. Handing it to Benryn is a
+    // use of an item on a person (his event GiveDowry, line 68): no goal does that yet, so the ring stays in the pack till one does.
+    // (Used, not walked up to: stood beside for 15 s, nothing came of it and it was given up, 2026-12-18.)
     Objective {
         optional: true,
         ..plain(
             "look in the barn's hay for the dowry chest",
             "WLD_Main_A",
-            Goal::Reach(HAY_STACK, 3.0),
+            Goal::Use(HAY_STACK),
             Done::Either(&Done::There(DOWRY_CHEST), &Done::Either(&Done::Held(DOWRY_RING), &Done::Flag(HAS_DOWRY))),
         )
     },

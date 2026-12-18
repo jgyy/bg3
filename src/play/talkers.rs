@@ -133,6 +133,8 @@ pub struct Talkers {
     rests: i64,
     /// everybody about in this stay in camp, and when they were last looked for
     about: Option<(Instant, Vec<String>)>,
+    /// the dead asked with speak with dead, and the one under way (see [`crate::play::dead`])
+    pub(crate) dead: crate::play::dead::Dead,
 }
 
 impl Talkers {
@@ -338,12 +340,23 @@ fn judge(short: f64, long: f64, off: f64, at: Pos) -> Way {
 /// The statuses of one who sleeps: waking one for a chat set a goblin camp's sleepers on the party.
 const ASLEEP: [&str; 2] = ["SLEEP", "SLEEPING"];
 
+/// Those who answer a word with a riddle whose every wrong answer is a fight, with the flag that says the party knows the right
+/// one: spoken to only once it does. (Bernard, the Arcane Tower's automaton, asks for the play's next line, known from the play
+/// `S_UND_ClericPoem_Peace` read on the floor below him; "Out of my way", "I'm a friend" and "I am a foe" all have him draw steel,
+/// UND_ArcaneTower_Automaton, 2026-12-18.)
+const RIDDLERS: [(&str, &str); 1] = [("S_UND_Automaton_5038c0f2", "UND_ArcaneTower_Knows_PoemPeace_c50a156f-5a2f-4c00-bd4e-b8fdf5cf87a2")];
+
 /// Whether the one who wants to talk may be spoken to: alive, not hostile, not spoken to in the last `again`.
 fn fair(player: &Player, host: &str, who: &str, again: Duration) -> Result<bool, BridgeError> {
     // (Not the hag: her price for a favour is an eye, and the Hag-eyed debuff that stays for good.)
     // (Her own shapes alone: the woman she holds and that woman's brothers are named alike, and have quests to give.)
     if HAGS.iter().any(|hag| who.contains(hag)) {
         return Ok(false);
+    }
+    for (riddler, known) in RIDDLERS {
+        if who.starts_with(riddler) && !player.state.flags.contains(known) && !player.bridge.flag(known, story::NULL_GUID)? {
+            return Ok(false);
+        }
     }
     if same(who, host) || player.story.talkers.stuck.contains(guid(who)) || player.story.talkers.spoken.get(guid(who)).is_some_and(|t| t.elapsed() < again) {
         return Ok(false);
@@ -428,6 +441,10 @@ pub fn step(player: &mut Player, host: &str, everyone: bool) -> Result<Option<St
     }
     if player.story.talkers.going.is_some() {
         return approach(player, host);
+    }
+    // (A body with something worth telling, at hand or on the way, is asked as the living are spoken to.)
+    if let Some(step) = crate::play::dead::step(player, host)? {
+        return Ok(Some(step));
     }
     if player.story.talkers.looked.is_some_and(|t| t.elapsed() < LOOK_EVERY) {
         return Ok(None);
@@ -603,7 +620,8 @@ pub(crate) fn camp(player: &mut Player, host: &str) -> Result<Option<Step>, Brid
         player.story.talkers.rests = player.state.rests_ended;
         player.story.talkers.left_camp();
     }
-    let camped = *player.story.talkers.camped.get_or_insert_with(Instant::now);
+    // (When the party came to camp, for [`settling`].)
+    player.story.talkers.camped.get_or_insert_with(Instant::now);
     let mut again = None;
     for (d, who) in wanting(player, host, here)? {
         let times = player.story.talkers.heard.get(guid(&who)).copied().unwrap_or_default();
@@ -627,8 +645,15 @@ pub(crate) fn camp(player: &mut Player, host: &str) -> Result<Option<Step>, Brid
     if let Some(who) = again {
         return Ok(Some(Step::Waited(format!("{who} has more to say"))));
     }
-    // (Just arrived: the "!" shows a moment after, and the day was ended on it.)
-    Ok((camped.elapsed() < CAMP_SETTLES).then(|| Step::Waited("looking who wants a word in camp".into())))
+    // (Just arrived: the "!" shows a moment after, and the day was ended on it. Only the day's end and the way out wait for it (see
+    // [`settling`]): the walk to the chest or a trader is begun meanwhile, and one who then wants a word is heard first all the same.)
+    Ok(None)
+}
+
+/// Whether the party came to camp (or woke in it) too short a while ago for the "!" over whoever wants a word to show yet: the day is
+/// not ended, nor the camp left, before it would (the host stood idle three seconds of every visit, before even the chest, 2026-12-18).
+pub(crate) fn settling(player: &Player) -> bool {
+    player.story.talkers.camped.is_some_and(|at| at.elapsed() < CAMP_SETTLES)
 }
 
 /// Once the ground is explored: the nearest of those seen off the way is gone to; None when nobody is left.

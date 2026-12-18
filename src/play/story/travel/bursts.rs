@@ -35,6 +35,8 @@ const NO_FLIGHT: &str = "Target_SacredFlame";
 const LANDS: (Duration, Duration) = (Duration::from_secs(10), Duration::from_millis(1500));
 /// How many shots one is given from about one spot before the party goes on (a wall or a ledge stands between).
 const SHOTS: u32 = 4;
+/// How many shots one is given in vain in all, from whatever spots, before it is left be for good.
+const IN_VAIN: u32 = 3;
 /// How near the spots of two shots are one, in metres.
 const SAME_SPOT: f64 = 4.0;
 /// How long the shots given in vain are held against one (a game loaded, a door opened: it is tried again).
@@ -51,12 +53,19 @@ pub struct Bursts {
     shots: BTreeMap<String, (u32, Pos, Instant)>,
     /// the one a shot is on its way to, and when it was loosed
     flying: Option<(String, Instant)>,
+    /// how many shots each was given in vain in all, from wherever they were loosed
+    in_vain: BTreeMap<String, u32>,
 }
 
-/// Whether something named `name` goes off as somebody comes near.
+/// Whether something named `name` goes off as somebody comes near. (Not those about the spectator's ruin: they are the scene's, and no
+/// shot sets them off; the party cast at one by turns, sacred flame and bow, as it came by, 2026-12-18: "spamming skills on enemies to
+/// no effect".)
 fn goes_off(name: &str) -> bool {
-    name.contains(GOES_OFF.0) && !name.contains(GOES_OFF.1)
+    name.contains(GOES_OFF.0) && !name.contains(GOES_OFF.1) && !name.contains(SCENERY)
 }
+
+/// What the names of the mushrooms of a scene hold, which no shot sets off.
+const SCENERY: &str = "_Spectator_";
 
 /// How near the way through `spots` comes to `at`, over the ground (none: far).
 fn passed_at(spots: &[Pos], at: Pos) -> f64 {
@@ -135,7 +144,9 @@ pub(super) fn clear(player: &mut Player, host: &str, level: &str) -> Result<Opti
         if flat_distance(here, at) > SHOT_FROM.1 || spots.iter().any(|spot| flat_distance(*spot, at) < SHOT_FROM.0) {
             continue;
         }
-        if player.bridge.is("IsDestroyed", &name)? {
+        // (One that took its shots from spot after spot and never went off is left be: the mushrooms about the spectator's ruin
+        // keep their place on the stage as remains, and the party shot at them three minutes at a time as it came nearer, 2026-12-18.)
+        if player.travel.bursts.in_vain.get(&name).is_some_and(|n| *n >= IN_VAIN) || player.bridge.is("IsDestroyed", &name)? {
             continue;
         }
         let (given, from, last) = player.travel.bursts.shots.get(&name).copied().unwrap_or((0, here, Instant::now()));
@@ -157,6 +168,11 @@ pub(super) fn clear(player: &mut Player, host: &str, level: &str) -> Result<Opti
         player.travel.bursts.flying = Some((name.clone(), Instant::now()));
         player.travel.walk = None;
         player.travel.bursts.shots.insert(name.clone(), (given + 1, here, Instant::now()));
+        let in_vain = player.travel.bursts.in_vain.entry(name.clone()).or_insert(0);
+        *in_vain += 1;
+        if *in_vain >= IN_VAIN {
+            log_info!(LOG, "{name} has not gone off for {IN_VAIN} shots: not shot at again");
+        }
         return Ok(Some(Step::Acted(format!("shooting {name} from afar"))));
     }
     Ok(None)
@@ -169,8 +185,8 @@ mod tests {
     #[test]
     fn a_mushroom_goes_off_and_its_remains_do_not() {
         assert!(goes_off("PUZ_Underdark_Mushroom_Exploding_B_008_b823fe7e-40a4-402a-a683-4cd1a71209a1"));
-        assert!(goes_off("S_UND_Mushroom_Exploding_Spectator_A_01_5cb808d3-14f4-4e58-bc14-4278d6129007"));
         assert!(!goes_off("PUZ_Underdark_Mushroom_Exploding_B_Remains_A_000_6dbefe93-6733-4414-84b6-4f415b3317aa"));
+        assert!(!goes_off("S_UND_Mushroom_Exploding_Spectator_A_01_0d607701-6bbc-4887-b7a0-ad6463b29fe9"), "the spectator's scene");
     }
 
     #[test]
