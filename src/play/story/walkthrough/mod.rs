@@ -17,6 +17,9 @@ pub enum Goal {
     Talk(&'static str),
     /// get within some metres of an object
     Reach(&'static str, f64),
+    /// stand on a spot, turned towards something (the pain priest strikes only one who faces his wall; the spot, then what is
+    /// faced, as near or far as it may be)
+    Stand(&'static str, &'static str),
     /// attack an object (a cage to break, a door to smash)
     Attack(&'static str),
     /// cast a spell at an object (a curse lifted off a ghost): by whoever of the party knows it and can pay for it, the host walked up to
@@ -53,8 +56,9 @@ pub enum Goal {
     /// go to camp from beside an object (which of a land's campsites the party comes to is told by where it goes to camp from),
     /// and come back
     Camp(&'static str),
-    /// go round the shops of the land and buy what the party lacks (see `trade::tour`); given up when the round is over
-    Shop,
+    /// go round these traders (a round of `trade::shops`) and buy what the party lacks and wishes for (see `trade::tour`); given up
+    /// when the round is over
+    Shop(&'static [&'static str]),
 }
 
 /// A wall that stands open for a moment once lightning has struck what opens it (see [`super::strikes`]).
@@ -113,6 +117,9 @@ pub enum Done {
     On(&'static str, &'static str),
     /// somebody has a status (the status, then who)
     Status(&'static str, &'static str),
+    /// the journal holds a step of a quest (the quest, then the step, as the story's scripts name them in `QuestUpdate`): what
+    /// many a side quest's turns are told by, where no flag of the whole game is set for them
+    Step(&'static str, &'static str),
     /// an item is there to see (the story has brought it forth)
     There(&'static str),
     /// an item is in the pack of one of the party
@@ -282,6 +289,9 @@ pub struct Objective {
     /// whether the story may stall on it: standing by its target with nothing coming of it loads a save from before it (the
     /// shadows' waves at Halsin's portal come on the portal's own turns, and now and then the portal never joins the fight)
     pub stalls: bool,
+    /// whether the host goes about it with nothing on its chest (the pain priest's strokes fall on a bare back only): its body armour
+    /// is taken off while it is pursued, and put on again after (see `gear::bare`)
+    pub bare: bool,
 }
 
 /// An objective with nothing wished for in dialogs or fights.
@@ -323,10 +333,12 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
         braves: false,
         hurried: false,
         stalls: false,
+        bare: false,
     }
 }
 
 mod act1;
+pub(crate) use act1::grove::SCENES as GROVE_SCENES;
 mod act2;
 mod curse;
 mod ending;
@@ -336,6 +348,7 @@ pub(crate) use act3::{BANK_GUARDS, BANK_STAIRS, BANK_VAULTS, CIRCUS_ENTERED, OX,
 pub(crate) mod allies;
 mod city;
 pub(crate) use crate::play::story::explore::areas::journal::Quest;
+pub(crate) use crate::play::trade::shops;
 pub(crate) use city::BACK_OVER_THE_BRIDGE;
 pub(crate) mod interlude;
 pub mod progress;
@@ -381,8 +394,13 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 31] = [
+const PARTS: [&[Objective]; 36] = [
     act1::LINE,
+    act1::grove::LINE,
+    act1::WILDS,
+    act1::goblins::LINE,
+    act1::grove::BACK,
+    act1::AFTER,
     waypoints::WILD,
     act1::EXIT,
     act2::LINE,
@@ -540,6 +558,7 @@ mod tests {
                 | Goal::UseOnce(t)
                 | Goal::Talk(t)
                 | Goal::Reach(t, _)
+                | Goal::Stand(t, _)
                 | Goal::Attack(t)
                 | Goal::Cast(_, t)
                 | Goal::Take(t)
@@ -552,7 +571,7 @@ mod tests {
                     assert!(!items.is_empty() && items.iter().all(|t| t.len() > 36 && t.as_bytes()[t.len() - 37] == b'_'), "{}", o.name);
                     continue;
                 }
-                Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop | Goal::Lay(_) => continue,
+                Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop(_) | Goal::Lay(_) => continue,
             };
             assert!(target.len() > 36 && target.as_bytes()[target.len() - 37] == b'_', "{}: {target}", o.name);
         }

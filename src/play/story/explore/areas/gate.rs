@@ -163,7 +163,9 @@ pub(crate) fn made(quick: bool, number: u64) -> u64 {
     std::thread::spawn(move || {
         let dir = crate::base::game_home().join("PlayerProfiles/Public/Savegames/Story");
         let entries = std::fs::read_dir(dir).ok().into_iter().flatten().flatten();
-        let found = entries.filter(|e| save_of(&e.file_name().to_string_lossy()) == Some((quick, number))).filter_map(|e| e.metadata().ok()?.modified().ok()).max();
+        // (By the save's files, not its folder: a folder put back out of the copies kept is as new as its copying.)
+        let within = |e: std::fs::DirEntry| std::fs::read_dir(e.path()).ok().into_iter().flatten().flatten().filter_map(|f| f.metadata().ok()?.modified().ok()).max();
+        let found = entries.filter(|e| save_of(&e.file_name().to_string_lossy()) == Some((quick, number))).filter_map(within).max();
         let _ = tell.send(found.and_then(|at| at.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs()));
     });
     told.recv_timeout(SAVE_WAIT).unwrap_or(0)

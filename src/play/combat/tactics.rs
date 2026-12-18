@@ -340,7 +340,7 @@ pub fn target<'a>(foes: &'a [Foe], focus: &[&str], skip: &[String], reach: f64) 
 }
 
 /// The share of their hit points a character has (None when unknown or dead).
-pub(super) fn health(player: &Player, who: &str) -> Result<Option<f64>, BridgeError> {
+pub(crate) fn health(player: &Player, who: &str) -> Result<Option<f64>, BridgeError> {
     match (player.bridge.hitpoints(who)?, player.bridge.max_hitpoints(who)?) {
         (Some(hp), Some(max)) if max > 0 && !player.bridge.is("IsDead", who)? => Ok(Some(hp as f64 / max as f64)),
         _ => Ok(None),
@@ -747,17 +747,27 @@ pub fn ranged(player: &Player, who: &str, t: &Turn, cantrip: bool) -> Result<Opt
     Ok(None)
 }
 
+/// How near a downed ally an enemy stands to strike it down again the moment it is up.
+const STANDS_OVER: f64 = 3.0;
+
 /// A party member other than `who` who is down (0 hit points, not dead) near enough to be helped up soon, and whom
-/// nobody is helping up already; with how far it is.
-pub fn downed_ally(player: &mut Player, who: &str) -> Result<Option<(String, f64)>, BridgeError> {
+/// nobody is helping up already; with how far it is. (Not one helped up before in this fight who lies at an enemy's
+/// feet again: stood up with one hit point there, it is struck down before it acts. The party's actions went on that
+/// turn after turn, each helper falling in its turn, for two and a half minutes of the drow's fight, 2026-12-18.)
+pub fn downed_ally(player: &mut Player, who: &str, foes: &[Foe]) -> Result<Option<(String, f64)>, BridgeError> {
     for ally in story::party(player)? {
         if same(&ally, who) || player.bridge.is("IsDead", &ally)? || player.combat.helped.get(guid(&ally)).is_some_and(|t| t.elapsed() < HELP_TIME) {
             continue;
         }
         if player.bridge.hitpoints(&ally)? == Some(0) {
-            if let Some(d) = player.bridge.distance(who, &ally)?.filter(|d| *d < HELP_FAR) {
-                return Ok(Some((ally, d)));
+            let Some(d) = player.bridge.distance(who, &ally)?.filter(|d| *d < HELP_FAR) else { continue };
+            if player.combat.helped.contains_key(guid(&ally)) {
+                let at = player.bridge.position(&ally)?.unwrap_or_default();
+                if foes.iter().any(|f| !f.asleep && crate::bridge::osi::flat_distance(f.at, at) <= STANDS_OVER) {
+                    continue;
+                }
             }
+            return Ok(Some((ally, d)));
         }
     }
     Ok(None)

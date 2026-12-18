@@ -192,7 +192,7 @@ pub(super) fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, nam
 /// Which of `ids` stand somewhere to be used, each with its place: not what lies in a pack or a chest (a thing carried
 /// reads as lying where its carrier stands, and the party stood there "walking up" to it), and, unless `owned` ones are
 /// wanted too, only what is nobody's. All in a few requests: one for each thing and question was a ten-second stand.
-fn standing(player: &Player, ids: &[String], owned: bool) -> Result<Vec<(String, Pos)>, BridgeError> {
+pub(super) fn standing(player: &Player, ids: &[String], owned: bool) -> Result<Vec<(String, Pos)>, BridgeError> {
     let mut found = Vec::new();
     let asks: Vec<Value> = ids
         .iter()

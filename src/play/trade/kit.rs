@@ -131,9 +131,14 @@ pub(super) fn place(template: &str) -> Option<usize> {
     shopping().iter().position(|(t, _)| template.ends_with(guid(t)))
 }
 
-/// Whether `price` may be paid for a fight's kit out of `purse`.
-pub(super) fn affordable(price: i64, purse: i64) -> bool {
-    price + KEPT_BACK <= purse
+/// Whether a ware is the scroll that raises the dead.
+pub(super) fn raises(ware: &Ware) -> bool {
+    ware.kit.is_some() && ware.kit == place(crate::play::story::upkeep::REVIVIFY_SCROLL)
+}
+
+/// Whether `price` may be paid for a fight's kit, or for something to wear, out of `purse` with so much gold to `keep`.
+pub(super) fn affordable(price: i64, purse: i64, keep: i64) -> bool {
+    price + keep <= purse
 }
 
 /// How many things of a fight's kit the party holds in all, counted afresh when they were counted long ago (or where `anew`).
@@ -275,7 +280,7 @@ mod tests {
         assert_eq!(choose_tool(&held([2, 0]), &wares), Some((0, 12)), "then the trap kit");
         assert_eq!(choose_tool(&held([2, 2]), &wares), None, "enough of both");
         assert_eq!(tool(&format!("OBJ_Kit_ThievesTools_000_{}", guid(lock::KIT))), Some(0));
-        assert!(affordable(500, 1_700) && !affordable(501, 1_700));
+        assert!(affordable(500, 1_700, KEPT_BACK) && !affordable(501, 1_700, KEPT_BACK) && affordable(501, 501, 0));
     }
 
     #[test]

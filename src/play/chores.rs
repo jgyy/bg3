@@ -156,7 +156,13 @@ fn copy_save(save: &Path, into: &Path) -> std::io::Result<()> {
     if !to.exists() {
         std::fs::create_dir_all(&to)?;
         for file in std::fs::read_dir(save)?.flatten() {
-            std::fs::copy(file.path(), to.join(file.file_name()))?;
+            let copy = to.join(file.file_name());
+            std::fs::copy(file.path(), &copy)?;
+            // (The copy keeps the time its save was made: what was given up since is told by it when it is loaded again. A copy
+            // put back bore the time of the copying, and what had been given up after its save stayed given up, 2026-12-18.)
+            if let Ok(made) = file.metadata().and_then(|m| m.modified()) {
+                std::fs::File::options().write(true).open(&copy)?.set_modified(made)?;
+            }
         }
     }
     Ok(())

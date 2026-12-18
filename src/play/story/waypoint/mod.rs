@@ -76,6 +76,10 @@ const ESCAPES: u32 = 3;
 const ESCAPES_WITHIN: Duration = Duration::from_secs(10 * 60);
 /// What the travels out of a pocket are for, in the log.
 const POCKET: &str = "a way out of a pocket";
+/// How long a jump landed counts as the way the party came into the pocket it stands in, and how many are kept.
+const CAME_BY: (Duration, usize) = (Duration::from_secs(180), 4);
+/// How near the pocket such a jump landed, in metres.
+const CAME_NEAR: f64 = 80.0;
 /// How long after a look at the map that showed no waypoint of the land (or a map that did not open) the next look is taken.
 const SURVEY_AGAIN: Duration = Duration::from_secs(30 * 60);
 
@@ -141,6 +145,10 @@ pub struct Waypoints {
     missing: BTreeMap<String, Instant>,
     /// how many times the party travelled out of a pocket, and since when they are counted
     escapes: Option<(u32, Instant)>,
+    /// where the pocket lies that the party is leaving by the map (the waypoint nearest it is the one taken)
+    fled: Option<Pos>,
+    /// the jumps the host landed of late: where each was made from, where it landed, and when
+    came_by: Vec<(Pos, Pos, Instant)>,
     /// the walks searched from each waypoint (by level and name), and when
     walks: BTreeMap<String, walks::Searched>,
     /// when the party last made a journey
@@ -417,6 +425,16 @@ fn begin(player: &mut Player, target: &str, most: usize) -> bool {
     true
 }
 
+impl Waypoints {
+    /// Notes a jump of the host's that landed: from `lip` to `landing`.
+    pub(crate) fn jumped(&mut self, lip: Pos, landing: Pos) {
+        self.came_by.retain(|(_, _, at)| at.elapsed() < CAME_BY.0);
+        self.came_by.push((lip, landing, Instant::now()));
+        let over = self.came_by.len().saturating_sub(CAME_BY.1);
+        self.came_by.drain(..over);
+    }
+}
+
 /// Travels out of a pocket `host` stands in, if it stands in one (see [`super::chart::cramped`]): what was found out
 /// of reach from there is asked about again from elsewhere, instead of being given up (a jump that failed left the
 /// host on a ledge, and the whole level was taken to be explored and hunted out). The step, or None when the host is in
@@ -436,11 +454,28 @@ pub fn escape(player: &mut Player, host: &str, name: &str) -> Result<Option<Step
         return Ok(Some(Step::Waited(format!("{name}: in a pocket, a travel out of it in a moment"))));
     }
     let made = w.escapes.filter(|(_, since)| since.elapsed() < ESCAPES_WITHIN).unwrap_or((0, Instant::now()));
+    // (Each pocket is left by the waypoint nearest it: with those tried for the one before held against the next, the party
+    // was set down a waypoint farther off every time, the Blighted Village for a store room of the grove.)
+    if player.story.waypoints.target == POCKET {
+        player.story.waypoints.tried.clear();
+    }
     if made.0 >= ESCAPES || !start(player, POCKET) {
         return Ok(None);
     }
+    player.story.waypoints.fled = Some(from);
     log_info!(LOG, "{name}: no walk leads out of the ground about [{:.0}, {:.0}, {:.0}]: by the map", from[0], from[1], from[2]);
     player.story.waypoints.escapes = Some((made.0 + 1, made.1));
+    // (The jumps that brought the party in are not made again, where it only looked about: the land's ground past them is
+    // then no ground a walk leads to, and is not walked to. The druids' tunnel was come into by one drop five times in two
+    // days, a walk of 900 m round the grove each time and a journey out; a store room and a cave the same day, 2026-12-18.
+    // Not for what the story pursues: its one way may be such a drop.)
+    let looking = player.story.current().is_some_and(|o| matches!(o.goal, super::walkthrough::Goal::Explore | super::walkthrough::Goal::Hunt));
+    for (lip, landing, _) in
+        std::mem::take(&mut player.story.waypoints.came_by).into_iter().filter(|(_, landing, at)| looking && at.elapsed() < CAME_BY.0 && flat_distance(*landing, from) <= CAME_NEAR)
+    {
+        log_info!(LOG, "{name}: the jump to [{:.0}, {:.0}, {:.0}] led into ground nothing leads out of: it is not made again", landing[0], landing[1], landing[2]);
+        player.travel.chart.deadly_jump(&[lip, landing]);
+    }
     player.travel.forget_ways();
     Ok(Some(Step::Acted(format!("{name}: fast travel out of a pocket"))))
 }
@@ -735,6 +770,9 @@ fn named(screen: &Screen, place: &str) -> Option<(i64, String)> {
 
 /// Where a travel is wanted to lead near: its target, else the objective's.
 fn heading(player: &mut Player) -> Result<Option<Pos>, BridgeError> {
+    if player.story.waypoints.target == POCKET {
+        return Ok(player.story.waypoints.fled);
+    }
     if let Some(at) = player.bridge.position(&player.story.waypoints.target).ok().flatten() {
         return Ok(Some(at));
     }

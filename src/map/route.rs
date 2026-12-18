@@ -68,6 +68,11 @@ pub const MAX_JUMP: f64 = 5.0;
 const LEDGE_JUMP: f64 = 2.0;
 /// What a jump costs besides its length, in metres (a walk not much longer is taken instead).
 const JUMP_COST: f32 = 6.0;
+/// What a jump or a ledge costs more for each one who comes after the walker over it, in metres: they are led to its lip and jump one
+/// after another, some two seconds each, the leader holding at the landing meanwhile. (A gap of five metres took a party of four five
+/// to nine seconds, the time of a walk of thirty to fifty metres; hopped over and back for a spot ten metres off, it cost the party a
+/// quarter of a minute, 2026-12-18.)
+const FOLLOWER_COST: f32 = 10.0;
 /// How far above the ground jumped from a jump may land.
 const JUMP_UP: f32 = 1.0;
 /// How far below the take-off there must be nothing for a gap to be one over a deadly drop: who comes up short falls to
@@ -257,6 +262,8 @@ pub struct Avoid<'a> {
     pub danger: &'a [Pos],
     /// the longest jump made over a drop, where it is shorter than the walker's own: its weakest follower's (None: any)
     pub drop_leap: Option<f64>,
+    /// how many come after the walker over each of its jumps (each makes a jump dearer by [`FOLLOWER_COST`])
+    pub company: u8,
     /// lines no step or jump crosses: the leaves of doors that stay shut (walking past one is another matter)
     pub bars: &'a [Line],
 }
@@ -454,6 +461,7 @@ const BESIDE: [(usize, usize); 8] = [(0, 0), (1, 1), (2, 2), (3, 3), (0, 2), (0,
 fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid, leap: f64) -> Option<(Reached, Node, (Node, f64))> {
     let leap = leap.min(MAX_JUMP);
     let over_drop = avoid.drop_leap.map_or(leap, |most| most.min(leap));
+    let company = FOLLOWER_COST * f32::from(avoid.company);
     // (A danger the walker already stands within the berth of is kept no nearer to than the walker stands now: it
     // has to get away, and may not go deeper in.)
     let danger: Vec<(Pos, f64)> = avoid.danger.iter().map(|d| (*d, DANGER_BERTH.min(distance(*d, from) - 1.0))).collect();
@@ -531,7 +539,7 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid,
                 let length = if k >= 4 { std::f32::consts::SQRT_2 } else { 1.0 } * CELL as f32 * cells as f32;
                 // (A drop off a ledge costs what a ledge costs: a walk round is taken where there is one.)
                 let drop = height - n.height > STEP;
-                next.push((n, length + if drop { LEDGE_COST } else { JUMP_COST }, JUMPED));
+                next.push((n, length + company + if drop { LEDGE_COST } else { JUMP_COST }, JUMPED));
             }
             // Where a ledge parts two floors: a jump up onto it, or down off it.
             for (_, (de, dn)) in AROUND[..4].iter().enumerate().filter(|(k, _)| leap >= LEDGE_JUMP && beside[*k].is_none()) {
@@ -539,7 +547,7 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid,
                 if off[n.number] == OFF || no_jump(here) || no_jump(n.position()) || grid.deadly(here, n.position()) {
                     continue;
                 }
-                next.push((n, (n.height - height).abs() + LEDGE_COST, JUMPED));
+                next.push((n, (n.height - height).abs() + company + LEDGE_COST, JUMPED));
             }
         }
         if !linked.is_empty() && linked[this.number] {
@@ -668,6 +676,22 @@ mod tests {
         assert!(route_for(&grid, near, far, &[], Avoid::default(), MAX_JUMP).unwrap().short < 0.1, "alone it jumps it");
         let led = Avoid { drop_leap: Some(2.5), ..Avoid::default() };
         assert!(route_for(&grid, near, far, &[], led, MAX_JUMP).unwrap().short > 4.0, "not with one who would fall short");
+    }
+
+    #[test]
+    fn a_party_walks_round_a_gap_that_one_alone_jumps() {
+        // Two banks at 5 m with a gap of 2 m between them, and a walk round it some twenty metres longer.
+        let mut cells = room(0, 0, 10, 6, 5.0);
+        cells.extend(room(14, 0, 10, 6, 5.0));
+        cells.extend(room(0, 6, 4, 20, 5.0));
+        cells.extend(room(20, 6, 4, 20, 5.0));
+        cells.extend(room(4, 24, 16, 2, 5.0));
+        let grid = Grid::of(cells);
+        let jumped = |company: u8| {
+            route_for(&grid, spot(2, 3, 5.0), spot(22, 3, 5.0), &[], Avoid { company, ..Avoid::default() }, MAX_JUMP).map(|r| (r.short < 0.1, r.legs.iter().any(|l| matches!(l, Leg::Jump(_)))))
+        };
+        assert_eq!(jumped(0), Some((true, true)), "alone, over the gap");
+        assert_eq!(jumped(3), Some((true, false)), "with three who would each jump after it, round by the walk");
     }
 
     #[test]

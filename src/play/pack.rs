@@ -47,11 +47,13 @@ const HEAVY: f64 = 1.0;
 /// What a thing the data tells no weight of is taken to weigh.
 const UNKNOWN: f64 = 0.5;
 /// What is never sent to the camp has in its name: the purse, a light against the dark, scrolls, keys, what alchemy
-/// is brewed from (its herbs, mushrooms and extracts are taken from the party's own packs only), and the tools for locks and traps.
-const NEVER: [&str; 9] = ["LOOT_Gold", "Torch", "SCROLL", "Key", "ALCH_", "CONS_Herbs", "CONS_Mushrooms", "ThievesTools", "Disam_Toolkit"];
+/// is brewed from (its herbs, mushrooms and extracts are taken from the party's own packs only), the tools for locks and traps, and
+/// the shovel what is buried is dug up with.
+const NEVER: [&str; 10] = ["LOOT_Gold", "Torch", "SCROLL", "Key", "ALCH_", "CONS_Herbs", "CONS_Mushrooms", "ThievesTools", "Disam_Toolkit", "Shovel"];
 /// What is never sold has in its name: tools, light, scrolls and potions, food, books, keys, runes, quest and unique
 /// things, alchemy's extracts and grenades.
-const NEVER_SELL: [&str; 20] = [
+const NEVER_SELL: [&str; 21] = [
+    "Shovel",
     "LOOT_Gold",
     "Torch",
     "SCROLL",
@@ -321,6 +323,31 @@ pub(crate) fn from_the_chest(player: &mut Player, host: &str, worth: i64) -> Res
         log_info!(LOG, "{taken} things nobody wears are taken out of the camp's chest, worth {sum} gold");
     }
     Ok(taken)
+}
+
+/// Whether anybody of the party carries a thing it has no use for (see [`Thing::spare`]).
+pub(crate) fn has_spare(player: &mut Player) -> Result<bool, BridgeError> {
+    let weights = weights(player);
+    for member in story::party(player)? {
+        if things(player, &weights, &member)?.iter().any(Thing::spare) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Lays every thing the party has no use for in `chest`, the camp's, out of each one's pack, as a player standing by it moves them
+/// over: how many.
+pub(crate) fn stow(player: &mut Player, chest: &str) -> Result<usize, BridgeError> {
+    let weights = weights(player);
+    let mut laid = 0;
+    for member in story::party(player)? {
+        for thing in things(player, &weights, &member)?.into_iter().filter(Thing::spare) {
+            player.bridge.call("ToInventory", &[json!(thing.item), json!(chest), json!(thing.amount.max(1)), json!(0), json!(0)])?;
+            laid += 1;
+        }
+    }
+    Ok(laid)
 }
 
 /// A line for each thing the party carries, its holder's name first, for `bg3bot inventory`: what it is, how many, what it

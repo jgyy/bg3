@@ -49,6 +49,8 @@ pub enum Step {
 
 /// The most saves back the bot goes (beyond, it plays on from where it is).
 const MAX_FALLS: i64 = 5;
+/// How soon after a save was loaded for the party's dead the dead found out of reach again show that save to hold them dead too.
+const DEAD_AGAIN: Duration = Duration::from_secs(240);
 /// Of how many of the latest saves what the party had spent at each is kept.
 const SAVES_KEPT: usize = 40;
 /// How long the map is given to close by itself once nothing of the bot's is under way on it.
@@ -463,11 +465,12 @@ impl Player {
                 log_warning!(LOG, "{} story events were lost (the game sent more than the bridge keeps): the dialogs believed running are forgotten", page.events[0].seq - self.state.cursor - 1);
                 self.state.dialogs.clear();
             }
-            for e in page.events.iter().filter(|e| e.seq > self.state.cursor && e.name == "EnteredChasm") {
+            let read = self.state.cursor;
+            for e in page.events.iter().filter(|e| e.seq > read && e.name == "EnteredChasm") {
                 let faller = e.s(0);
                 let ours = self.story.companions().iter().any(|c| crate::bridge::osi::same(c, faller)) || self.story.host().is_some_and(|h| crate::bridge::osi::same(h, faller));
                 if ours {
-                    self.travel.fell([e.f(3), e.f(4), e.f(5)]);
+                    self.fell_into_a_chasm(faller, [e.f(3), e.f(4), e.f(5)], read > 0);
                 }
             }
             if story::chart::jumping(self) {
@@ -650,6 +653,7 @@ impl Player {
             reload: self.reload,
             just_did: self.last_act.as_ref().filter(|(_, t)| t.elapsed() < Duration::from_secs(10)).map(|(a, _)| a.why()),
             larder_short: self.trade.larder_short(),
+            sparing: self.story.upkeep.sparing,
         };
         if menus::game_over(&screen) && !screen.has_widget("LoadGame") {
             // The party fell: on from the last quicksave, by its key where that works on this screen.
@@ -785,7 +789,9 @@ impl Player {
                 if story::upkeep::unraisable(self, &host)? {
                     // Party members dead and no gold to raise them is no place to go on from: the last save before (a
                     // save that was loaded so is itself bad: the one before it).
-                    if self.just_loaded {
+                    // (Nor is the newest any better where the dead lay dead in it a moment ago: the night's own save was loaded five
+                    // times over, each load a while old by the time the dead were found out of reach again, 2026-12-18.)
+                    if self.just_loaded || self.last_fall.is_some_and(|t| t.elapsed() < DEAD_AGAIN) {
                         self.bad_saves += 1;
                     }
                     log_info!(LOG, "party members lie dead for good: loading a save ({} skipped)", self.bad_saves);
@@ -945,9 +951,9 @@ impl Player {
         match act {
             Act::Click { id, why } => {
                 log_info!(LOG, "{why}");
-                if why == menus::PARTIAL_REST {
+                if why == menus::PARTIAL_REST || why == menus::SPARING_REST {
                     self.combat.partial_rest = true;
-                    self.story.upkeep.short_of_supplies = Some(Instant::now());
+                    self.story.upkeep.short_of_supplies = (why == menus::PARTIAL_REST).then(Instant::now).or(self.story.upkeep.short_of_supplies);
                 }
                 self.bridge.ui_act(&json!({ "click": { "id": id } }))?;
                 Ok(Step::Acted(why.into()))

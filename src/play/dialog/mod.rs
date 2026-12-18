@@ -413,7 +413,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     let chatting = player.state.dialogs.values().any(|d| idle_chat(d));
     super::story::recall(player)?;
     let (mut prefer, mut avoid) = player.story.dialog_wishes(&player.state);
-    for (_, wished, never) in SCENES.iter().chain(finale::scenes()).filter(|(mark, _, _)| player.state.dialogs.values().any(|d| d.contains(mark))) {
+    for (_, wished, never) in SCENES.iter().chain(finale::scenes()).chain(&crate::play::story::walkthrough::GROVE_SCENES).filter(|(mark, _, _)| player.state.dialogs.values().any(|d| d.contains(mark)))
+    {
         prefer.splice(0..0, wished.iter().copied());
         avoid.extend_from_slice(never);
     }

@@ -482,6 +482,7 @@ pub(super) const LINE: &[Objective] = &[
         prefer: &["moonrise", "lantern", "harpers", "ambush", "plan", "help"],
         ..plain("take the Harpers' mission", "SCL_Main_A", Goal::Talk(JAHEIRA), Done::Either(&Done::Flag("SCL_Drider_State_HarpersWaitingAtBridge_94c5a554-2eee-470c-ab0a-c69264a25eb0"), &NO_HARPERS))
     },
+    Objective { optional: true, ..plain("buy from Last Light's traders", "SCL_Main_A", Goal::Shop(shops::LAST_LIGHT), Done::GivenUp("buy from Last Light's traders")) },
     Objective {
         prefer: &["lead the way", "ambush", "join", "help", "ready", "with you"],
         avoid: &["side with the drider", "warn", "wait here", "too late", "need time"],
@@ -526,6 +527,12 @@ pub(super) const LINE: &[Objective] = &[
         avoid: &["fight me", "kill her", "beg! choke!", "split yourselves"],
         undo: &[MOONRISE_OUTCAST],
         ..plain(MOONRISE_VISIT[1], "SCL_Main_A", Goal::Reach(JUDGEMENT_HALL, 4.0), Done::Either(&Done::Flag(JUDGEMENT_OVER), &DROW_SETTLED))
+    },
+    // (The towers' traders sell while the party walks them as one of the cult's own: the halberd that guards its bearer, the bow
+    // that burns, the drow's potions.)
+    Objective {
+        optional: true,
+        ..plain("buy from Moonrise's traders", "SCL_Main_A", Goal::Shop(shops::MOONRISE), Done::Either(&Done::GivenUp("buy from Moonrise's traders"), &Done::Unset(MOONRISE_ADMITTED)))
     },
     Objective {
         optional: true,
@@ -762,6 +769,8 @@ pub(super) const LINE: &[Objective] = &[
     },
     // (The party is of level 7 before the Shadowfell: hunted for here, before the ride back down, since the ride is done by
     // standing below and a hunt that walks the party up again would send it down and up for ever.)
+    // (Last Light's wares are new by now, and the purse fuller.)
+    Objective { optional: true, ..plain("buy from Last Light's traders once more", "SCL_Main_A", Goal::Shop(shops::LAST_LIGHT), Done::GivenUp("buy from Last Light's traders once more")) },
     grow!("grow to level 7 for the Shadowfell", "SCL_Main_A", 7),
     Objective {
         needs: Some(&grown!("grow to level 7 for the Shadowfell", 7)),
@@ -958,43 +967,4 @@ pub(super) const EXIT: &[Objective] = &[
 ];
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_drider_is_talked_out_of_his_lantern() {
-        use crate::play::dialog::{choose, Answer};
-        let pick = |texts: &[&'static str]| {
-            let offered: Vec<Answer> = texts.iter().enumerate().map(|(i, t)| Answer { id: i as i64, text: t.to_string() }).collect();
-            choose(&offered, DRIDER_ANSWERS, DRIDER_AVOID).map(|i| texts[i])
-        };
-        // (The lines of SCL_Drider_PlayersAmbush, as a barbarian is offered them.)
-        assert_eq!(
-            pick(&["1. The Absolute protected me.", "2. Never mind me, how have you survived the curse?", "3. [BARBARIAN] ROAR.", "4. Attack the drider."]),
-            Some("1. The Absolute protected me.")
-        );
-        assert_eq!(
-            pick(&["1. [DECEPTION] The Absolute guided me to you. She said I was to take yours.", "2. Lantern? Is that what protects you out here?", "3. Attack the drider."]),
-            Some("2. Lantern? Is that what protects you out here?")
-        );
-        assert_eq!(
-            pick(&[
-                "1. [INTIMIDATION] That lantern is mine - by order of the Absolute. Drop it, or I'll boil your brain inside your skull.",
-                "2. [BARBARIAN] [INTIMIDATION] No - that lantern is mine, by order of the Absolute. Give it - now.",
-                "3. Thank you - let's go.",
-                "4. Or I could kill you and take that light.",
-            ]),
-            Some("2. [BARBARIAN] [INTIMIDATION] No - that lantern is mine, by order of the Absolute. Give it - now.")
-        );
-        assert_eq!(pick(&["1. Good. You may go now.", "2. So how does this work, exactly?", "3. Attack the drider."]), Some("1. Good. You may go now."));
-        assert_eq!(
-            pick(&["1. [DECEPTION] The Absolute has blessed you. You will be safe.", "2. [BARBARIAN] [INTIMIDATION] GO. NOW.", "3. Attack the drider."]),
-            Some("2. [BARBARIAN] [INTIMIDATION] GO. NOW.")
-        );
-        // (Anybody else's: the lines without a class.)
-        assert_eq!(
-            pick(&["1. [DECEPTION] The Absolute has blessed you. You will be safe.", "2. [INTIMIDATION] The Absolute wants you to go. Now!", "3. Attack the drider."]),
-            Some("2. [INTIMIDATION] The Absolute wants you to go. Now!")
-        );
-    }
-}
+mod tests;

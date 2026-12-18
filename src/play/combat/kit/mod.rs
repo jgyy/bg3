@@ -49,7 +49,8 @@ pub(crate) fn templates() -> Vec<&'static str> {
 pub(crate) fn shopping() -> &'static [(&'static str, i64)] {
     static LIST: std::sync::OnceLock<Vec<(&'static str, i64)>> = std::sync::OnceLock::new();
     LIST.get_or_init(|| {
-        let mut list = vec![(SPEED, 4)];
+        // (The scroll that raises the dead before all: it is what keeps the whole company alive, and no gold goes to Withers for it.)
+        let mut list = vec![(crate::play::story::upkeep::REVIVIFY_SCROLL, RAISERS), (SPEED, 4)];
         list.extend(wards::shopping());
         list.extend(scrolls::shopping());
         list.extend(elixirs::shopping());
@@ -66,6 +67,8 @@ pub(super) fn spend(player: &Player, who: &str, template: &str) -> Result<(), Br
     Ok(())
 }
 
+/// How many scrolls that raise the dead the party keeps.
+const RAISERS: i64 = 2;
 /// The potion of speed.
 pub(crate) const SPEED: &str = "CONS_Potion_Speed_ad9f3f24-d755-48b6-aa7b-c34da068209f";
 /// The status a potion of speed gives (haste's, under a name of its own).
@@ -158,6 +161,23 @@ const KIT_NEAR: f64 = 20.0;
 fn hard(foes: &[Foe]) -> bool {
     foes.len() >= HARD_MANY || foes.iter().map(|e| e.hp).sum::<i64>() >= HARD_LIFE || foes.iter().any(|e| e.hp >= HARD_ONE)
 }
+
+/// Whether the fight against `foes` is one the party wins with what costs it nothing: not a hard one, and nobody of the party below
+/// half its life. The casters then keep their spell slots and cast a cantrip: every slot spent on goblins is a night's rest, forty
+/// of the camp's supplies, before the next hard fight (a cleric went into each of three with none left, 2026-12-18).
+pub(super) fn easy(player: &mut Player, foes: &[Foe]) -> Result<bool, BridgeError> {
+    if hard(foes) {
+        return Ok(false);
+    }
+    for member in crate::play::story::party(player)? {
+        if tactics::health(player, &member)?.is_some_and(|share| share < EASY_LIFE) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+/// The share of its life every member has in a fight that is easy still.
+const EASY_LIFE: f64 = 0.5;
 
 /// The bonus action of the kit `who` takes now, if any: `before` the others are thought of, a potion against what ails
 /// it or what is about to kill it (see [`wards::drink`]), then a potion of speed at a hard fight; after them, a coating on

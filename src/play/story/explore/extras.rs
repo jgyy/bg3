@@ -164,6 +164,10 @@ pub(super) fn extras(player: &mut Player, who: &str, level: &str, from: Pos, nam
     if let Some(step) = shrines(player, who, level, from, name)? {
         return Ok(Some(step));
     }
+    // (What is buried is worth the walk back: a land has a few mounds, each with a chest under it.)
+    if let Some(step) = super::treasure::hunt(player, who, level, from, name, None)? {
+        return Ok(Some(step));
+    }
     // (Going back across the land for each one passed by, each thing, each lever, was the detours the player saw: done
     // only on the ship, which nothing leads back to. Elsewhere what is at hand is done in passing, and the guide's places
     // bring the party to what is worth a walk.)

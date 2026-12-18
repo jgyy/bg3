@@ -147,6 +147,8 @@ const LINK_NEAR: f64 = 8.0;
 const RECALL: Duration = Duration::from_secs(3);
 /// The least that lasts for the bot (a faster game has the companion at its hop's end sooner).
 const RECALL_LEAST: Duration = Duration::from_millis(900);
+/// How soon one before the gap the host has just jumped is told on, to its lip and over it (each stood at the lip a second and more).
+const AT_THE_GAP: Duration = Duration::from_millis(450);
 /// How soon one called while another of the party is in the air is called again.
 const NEXT_JUMP: Duration = Duration::from_millis(250);
 /// How long a companion called back may stand where it is before it is left there (the way back may be long and
@@ -794,7 +796,8 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
         // (One beyond a trap the party has spotted follows no farther by itself: it is led right across, not left to the
         // following once it is near, which walked it back from the trap's edge each time.)
         // (Nor one on the far side of the gap the host has just jumped, however near.)
-        let held_back = d > ACROSS_NEAR && player.story.loot.traps.between(stands, at) || group::beyond(player, stands);
+        let at_the_gap = group::beyond(player, stands);
+        let held_back = d > ACROSS_NEAR && player.story.loot.traps.between(stands, at) || at_the_gap;
         if d <= TRAILING && (together || d <= LINK_NEAR) && !held_back {
             player.travel.recalls.remove(&member);
             continue;
@@ -839,7 +842,7 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
         }
         called = true;
         // (A hop is walked the sooner the faster the game runs: the next is ordered as soon.)
-        if recall.called.elapsed() < RECALL.div_f64(player.speed.max(1.0)).max(RECALL_LEAST) {
+        if recall.called.elapsed() < if at_the_gap { AT_THE_GAP } else { RECALL.div_f64(player.speed.max(1.0)).max(RECALL_LEAST) } {
             continue;
         }
         recall.called = now;

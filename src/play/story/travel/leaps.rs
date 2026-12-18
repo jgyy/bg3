@@ -193,12 +193,27 @@ impl Closings {
     }
 }
 
+/// How near a spot another of the party stands to be on it, in metres.
+const ON_IT: f64 = 1.5;
+
+/// Whether another of the party stands on `spot`, so that `who` cannot yet.
+fn taken(player: &mut Player, who: &str, spot: Pos) -> Result<bool, BridgeError> {
+    for member in crate::play::story::party(player)? {
+        if !same(&member, who) && player.bridge.position(&member)?.is_some_and(|p| flat_distance(p, spot) < ON_IT) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Orders `who`, a companion led along the map's way who stands at `at`, to the spot `spot` on it, or keeps the ways off that spot
 /// where no order there brings `who` nearer (the engine has another way there, and leads the walker round by it, away from the spot
 /// and back, for as long as it is ordered there anew: Shadowheart ran to and fro before a corner of the docks through a whole fight
 /// and half a minute after it, 2026-12-16). Whether `who` is under way.
 pub(in crate::play::story) fn led_to(player: &mut Player, who: &str, at: Pos, spot: Pos) -> Result<bool, BridgeError> {
-    if !player.travel.closing.ordered(who, at, spot) {
+    // (One who waits its turn behind another of the party that stands on the spot is not led in vain: all are led to the one lip of a
+    // jump, and Karlach, third at it, had the lip itself kept off for the ways after, 2026-12-18.)
+    if taken(player, who, spot)? || !player.travel.closing.ordered(who, at, spot) {
         return super::walk_to(player, who, spot, "bg3bot_follow");
     }
     log_info!(LOG, "{who} gets no nearer [{:.0}, {:.0}, {:.0}] however often it is led there: the ways go round it for a while", spot[0], spot[1], spot[2]);

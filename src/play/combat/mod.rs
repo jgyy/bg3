@@ -61,6 +61,8 @@ const ACTION_TIME: Duration = Duration::from_secs(18);
 /// How long after the game says an order is done its effect is given to land (a bolt in flight, a body falling),
 /// in the game's time.
 const LANDING: Duration = Duration::from_millis(700);
+/// How long a refusal is given to be taken back by the beginning of what was ordered, in the game's time.
+const REFUSAL: Duration = Duration::from_millis(900);
 /// How long something the game tells nothing of is given (a potion drunk, a device used), in the game's time.
 const QUIET_TIME: Duration = Duration::from_millis(2500);
 /// The least a wait measured in the game's time lasts for the bot (the HUD and the events take a moment to follow).
@@ -218,6 +220,8 @@ pub struct Turn {
     mute: bool,
     /// how many orders the game refused
     refused: u32,
+    /// since when the game is heard to refuse what is under way (believed a moment later: see `settled`)
+    refusal: Option<Instant>,
     /// which of the spells the choices may make the member knows, once asked
     knows: Option<Vec<&'static str>>,
     /// the walkthrough's objective, once asked (None: not asked yet)
@@ -331,6 +335,8 @@ pub struct Combat {
     too_far: BTreeMap<(String, String), f64>,
     /// when the party's non-lethal blows were last toggled
     pub blows_toggled: Option<Instant>,
+    /// whether the party's blows are to spare now (somebody is to be knocked out), as last looked
+    pub sparing: bool,
     /// those yet to draw their melee weapons in a fight someone is to be knocked out of, and how many steps the first
     /// has taken at it
     to_draw: Option<(Vec<String>, u32)>,
@@ -372,6 +378,8 @@ impl Combat {
         self.heedless.clear();
         self.gathered = None;
         self.to_draw = None;
+        self.sparing = false;
+        self.helped.clear();
         self.fuses = arts::Fuses::default();
     }
 
@@ -505,7 +513,8 @@ fn begun(player: &Player, who: &str) -> Result<Turn, BridgeError> {
 
 /// Acts for one party member whose turn runs; the step, or None when this member needs nothing now.
 fn act_for(player: &mut Player, who: &str) -> Result<Option<Step>, BridgeError> {
-    if player.combat.ended.get(who).is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
+    // (Only while no turn has started since: with the enemies quick about theirs, every member stood a second or three into its next turn.)
+    if had_its_turn(player, who) && player.combat.ended.get(who).is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
         return Ok(None);
     }
     let mut t = match player.combat.turn.remove(who) {
@@ -525,6 +534,12 @@ fn settled(player: &mut Player, who: &str, t: &mut Turn) -> bool {
         doing.done = Some(Instant::now());
     }
     let refused = outcome == Some(true);
+    // (A refusal is believed a moment after it is heard: where the game only ended a blow it was still aiming, the one
+    // ordered begins within that moment, and the refusal is none (see `GameState::outcome`).)
+    if refused && t.refusal.get_or_insert_with(Instant::now).elapsed() < paced(player, REFUSAL) {
+        return false;
+    }
+    t.refusal = None;
     let (landing, patience) = (paced(player, LANDING), paced(player, doing.wait));
     let landed = refused || doing.done.is_some_and(|d| d.elapsed() >= landing);
     if !landed && doing.since.elapsed() < patience {
@@ -577,30 +592,7 @@ fn settled(player: &mut Player, who: &str, t: &mut Turn) -> bool {
                     t.actions = t.actions.saturating_sub(1);
                 }
             }
-            None => {
-                // (Why, as far as the game tells: how far the one it was aimed at stands, what is left of the
-                // turn's metres, and whether the striker can act at all.)
-                let far = match &refused_at {
-                    Some(target) => player.bridge.distance(who, target).ok().flatten(),
-                    None => None,
-                };
-                let metres = player.bridge.resource(who, "Movement", 0).ok().flatten();
-                let held = INCAPACITATED
-                    .iter()
-                    .copied()
-                    .filter(|g| {
-                        player.bridge.query("HasActiveStatusWithGroup", &[json!(who), json!(g), serde_json::Value::Null]).ok().flatten().and_then(|a| a.get(2).and_then(serde_json::Value::as_i64))
-                            == Some(1)
-                    })
-                    .collect::<Vec<_>>();
-                log_info!(
-                    LOG,
-                    "the game refused {who}'s attack ({} m off, {} m of movement left{})",
-                    far.map_or("?".into(), |d| format!("{d:.1}")),
-                    metres.map_or("?".into(), |m| format!("{m:.1}")),
-                    if held.is_empty() { String::new() } else { format!(", {}", held.join(" ")) }
-                );
-            }
+            None => log_info!(LOG, "the game refused {who}'s attack ({})", acting::why_refused(player, who, refused_at.as_deref())),
         }
     }
     true
@@ -952,7 +944,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         did = end_turns(player, &turns)?;
     }
     player.combat.enemies_move = !any && did.is_none();
-    Ok(Some(did.unwrap_or_else(|| Step::Waited(if any { "the party's actions are under way" } else { "an enemy's turn" }.into()))))
+    Ok(Some(did.unwrap_or_else(|| Step::Waited(if any { format!("the party's actions are under way{}", ending::holding(player, &turns)) } else { "an enemy's turn".into() }))))
 }
 
 #[cfg(test)]

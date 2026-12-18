@@ -20,12 +20,14 @@ mod extras;
 pub(crate) mod limits;
 mod report;
 mod tinker;
+mod treasure;
 
 use extras::{extras, quests};
-pub(crate) use limits::{barred, not_yet, off_limits};
+pub(crate) use limits::{barred, guarded, not_yet, off_limits};
 use limits::{closed_off, within, within_flat};
 use report::{clusters, picture};
 use tinker::{look_again, tinker, TOOL_NEAR};
+use treasure::MOUND_NEAR;
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.explore");
@@ -220,6 +222,8 @@ pub struct Explorer {
     tool: Option<(String, Instant)>,
     /// the ones left for want of a walk (or of time), to be tried again on a second look
     tools_left: BTreeSet<String>,
+    /// the treasure that takes a walk and a tool of its own (see [`treasure`])
+    treasure: treasure::Treasure,
     /// the levels given their second look (see `look_again`)
     looked_again: BTreeSet<String>,
     /// the level whose tiles were last pictured, and when
@@ -603,6 +607,10 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         }
         // (A lever, a switch or a button of a puzzle close by is tried as the party comes by: no puzzle is passed.)
         if let Some(step) = tinker(player, who, &level, from, name, Some(TOOL_NEAR))? {
+            return Ok(Some(step));
+        }
+        // (And a mound of dirt not far off is dug open, with the shovel the host fetches for it: no buried chest is passed.)
+        if let Some(step) = treasure::hunt(player, who, &level, from, name, Some(MOUND_NEAR))? {
             return Ok(Some(step));
         }
         // (Clear of what is too strong for the party yet: what it fell to, and what it cannot be expected to beat.)

@@ -237,8 +237,8 @@ pub struct Chart {
     leaps: HashMap<String, (Instant, f64)>,
     /// the target the way goes to by jumps all of the party can make, how far those are, and since when
     together: Option<(String, f64, Instant)>,
-    /// the longest jump over a drop the host's followers can make, and when asked
-    followers: Option<(Instant, Option<f64>)>,
+    /// the longest jump over a drop the host's followers can make, when asked, and how many they are
+    followers: Option<(Instant, Option<f64>, u8)>,
     /// whether anybody of the party can cast a spell for a longer jump, and when asked
     helper: Option<(Instant, bool)>,
     /// the jumps ordered of each walker from where it stands
@@ -528,7 +528,7 @@ fn kept_off(player: &Player, grid: &Grid) -> Vec<Kept> {
     off.extend(player.story.turned.iter().filter(|(_, at)| at.elapsed() < measure::TURNED_AGE).flat_map(|(spot, _)| measure::around(*spot)));
     // (Not for an objective of the story's line that goes to one place: its way leads through the harm, if there is no other.)
     let line = player.story.current().is_some_and(|o| !o.optional && !matches!(o.goal, Goal::Explore | Goal::Hunt));
-    if !line {
+    if !line && !player.story.ground.braved {
         off.extend(player.story.harmed.iter().filter(|(_, at)| at.elapsed() < measure::HARMED_AGE).flat_map(|(spot, _)| measure::wide(*spot)));
     }
     off.into_iter().map(|spot| (spot, KEEP_OFF)).chain(measure::trap_spots(player)).chain(chart.fixtures.lost.kept()).collect()
@@ -540,7 +540,7 @@ fn kept_off(player: &Player, grid: &Grid) -> Vec<Kept> {
 fn way_to(player: &mut Player, who: &str, map: &Arc<LevelMap>, from: Pos, to: Pos, off: &[Kept], danger: &[Pos], reach: f64) -> Result<Option<Route>, BridgeError> {
     let usable = usable(player)?;
     let no_jump = player.travel.chart.no_jumps();
-    let avoid = Avoid { shut: off, no_jump: &no_jump, danger, drop_leap: jumps::drop_leap(player, who)?, bars: &shut_bars(player, &map.grid) };
+    let avoid = Avoid { shut: off, no_jump: &no_jump, danger, drop_leap: jumps::drop_leap(player, who)?, company: jumps::company(player, who)?, bars: &shut_bars(player, &map.grid) };
     let walked = route_for(&map.grid, from, to, &usable, avoid, reach);
     let walked = diag::retry(map, from, to, &usable, avoid, reach, walked);
     if walked.as_ref().is_some_and(|way| way.short <= FALL_SHORT) || !floats(player, who)? {
@@ -655,8 +655,7 @@ pub fn approach(player: &mut Player, who: &str, to: Pos, reach: f64) -> Result<O
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
     let jumps = leap(player, who)?;
     let (shut, no_jump) = (kept_off(player, &map.grid), player.travel.chart.no_jumps());
-    let Some(found) =
-        route_for(&map.grid, from, to, &player.travel.chart.fixtures.links, Avoid { shut: &shut, no_jump: &no_jump, danger: &[], drop_leap: None, bars: &shut_bars(player, &map.grid) }, jumps)
+    let Some(found) = route_for(&map.grid, from, to, &player.travel.chart.fixtures.links, Avoid { shut: &shut, no_jump: &no_jump, bars: &shut_bars(player, &map.grid), ..Avoid::default() }, jumps)
     else {
         return Ok(None);
     };
@@ -682,8 +681,7 @@ pub(crate) fn climb_towards(player: &mut Player, who: &str, to: Pos, reach: f64)
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
     let jumps = leap(player, who)?;
     let (shut, no_jump) = (kept_off(player, &map.grid), player.travel.chart.no_jumps());
-    let Some(found) =
-        route_for(&map.grid, from, to, &player.travel.chart.fixtures.links, Avoid { shut: &shut, no_jump: &no_jump, danger: &[], drop_leap: None, bars: &shut_bars(player, &map.grid) }, jumps)
+    let Some(found) = route_for(&map.grid, from, to, &player.travel.chart.fixtures.links, Avoid { shut: &shut, no_jump: &no_jump, bars: &shut_bars(player, &map.grid), ..Avoid::default() }, jumps)
     else {
         return Ok(None);
     };

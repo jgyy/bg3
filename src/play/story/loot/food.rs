@@ -48,8 +48,12 @@ pub(super) fn worth_walking(supplies: i64) -> f64 {
 pub(super) const FAR: f64 = 200.0;
 /// How far off food is walked to, off the way or not, while the larder is not full (farther food waits to be come by).
 const NEAR: f64 = 8.0;
-/// The camp's stock under which food is gone after from far off (two nights; more of it is bought, not roamed for).
-const HUNGRY: i64 = 2 * crate::play::trade::NIGHT;
+/// The camp's stock under which food is gone after from far off (seven nights: two, and the party sat at one night's food for hours,
+/// 2026-12-18; the user, that day: "make more prep to gather more camp supplies"). Each thing is still walked to no farther than it
+/// is worth, see [`worth_walking`].
+const HUNGRY: i64 = crate::play::trade::SPARE;
+/// How far off food is walked to while the stock is that low and the story waits, in metres.
+const BY_THE_WAY: f64 = 30.0;
 
 /// How far off food is worth walking to now, in metres: far where the camp's stock is short (under two nights) and the party is free to
 /// go, a little way off while the larder is not full (ten nights), and no farther than anything else once it is (0).
@@ -63,6 +67,9 @@ fn reach_for(supplies: i64, afield: bool) -> f64 {
     // (Not with nights in hand: mushrooms a hundred metres off, one after another, were most of an hour's roaming.)
     if supplies < HUNGRY && afield {
         FAR
+    } else if supplies < HUNGRY {
+        // (The story waiting, a camp with under a week's food still goes a little way round for more.)
+        BY_THE_WAY
     } else if supplies < crate::play::trade::LARDER {
         NEAR
     } else {
@@ -107,8 +114,9 @@ mod tests {
     #[test]
     fn the_lower_the_larder_the_farther_food_is_gone_for() {
         assert_eq!(reach_for(0, true), FAR, "nothing to eat, free to go");
-        assert_eq!(reach_for(0, false), NEAR, "nothing to eat, the story waiting: on the way only");
-        assert_eq!(reach_for(100, true), NEAR, "two nights held: no long walk");
+        assert_eq!(reach_for(0, false), BY_THE_WAY, "nothing to eat, the story waiting: a little way round");
+        assert_eq!(reach_for(100, true), FAR, "two nights held: still short");
+        assert_eq!(reach_for(crate::play::trade::SPARE, true), NEAR, "a week held: no long walk");
         assert_eq!(reach_for(crate::play::trade::LARDER, true), 0.0, "a full larder");
         assert_eq!((worth_walking(1), worth_walking(10), worth_walking(60)), (NEAR, 80.0, FAR), "the more food, the longer the walk it is worth");
     }

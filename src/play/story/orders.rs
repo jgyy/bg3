@@ -365,7 +365,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             // walked to: the walk and the stand there cost a minute and bring nothing.)
             if o.optional && !player.bridge.is("IsOnStage", npc).unwrap_or(true) {
                 log_info!(LOG, "{}: {npc} is not on the stage: given up", o.name);
-                player.story.give_up(o.name);
+                player.story.give_up_for_nothing(o.name);
                 return Ok(Step::Acted(format!("gave up on {}", o.name)));
             }
             let d = player.bridge.distance(who, npc)?.unwrap_or(f64::MAX);
@@ -417,7 +417,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 let tries = if o.optional { TALK_TRIES } else { MAIN_TALK_TRIES };
                 if player.story.talks.0 == o.name && player.story.talks.1 >= tries {
                     log_info!(LOG, "{}: talked to {tries} times and nothing came of it: given up", o.name);
-                    player.story.give_up(o.name);
+                    player.story.give_up_for_nothing(o.name);
                     return Ok(Step::Acted(format!("gave up on {}", o.name)));
                 }
                 log_info!(LOG, "{}: talking to {npc}", o.name);
@@ -440,6 +440,18 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 return Ok(stalled(player, o).unwrap_or_else(|| Step::Waited(format!("{}: by them", o.name))));
             }
             travel::hop(player, who, obj, o.name)?;
+        }
+        Goal::Stand(spot, towards) => {
+            if player.bridge.distance(who, spot)?.is_none_or(|d| d > ON_SPOT) {
+                travel::hop(player, who, spot, o.name)?;
+            } else {
+                // (Turned that way on coming to stand, and again now and then: the walk there and a spell cast leave one turned any way.)
+                if !matches!(player.story.sequence, Some((name, _, at)) if name == o.name && at.elapsed() < TURN_EVERY) {
+                    player.bridge.call("SteerTo", &[who.into(), towards.into(), 1.into()])?;
+                    player.story.sequence = Some((o.name, 0, Instant::now()));
+                }
+                return Ok(stalled(player, o).unwrap_or_else(|| Step::Waited(format!("{}: standing there", o.name))));
+            }
         }
         Goal::UseEach(items) => {
             let (used, since) = match player.story.sequence {
@@ -489,7 +501,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                     return Ok(Step::Acted(format!("{}: taken back", o.name)));
                 }
                 log_info!(LOG, "{}: everybody has tried, and nothing came of it: given up", o.name);
-                player.story.give_up(o.name);
+                player.story.give_up_for_nothing(o.name);
                 return Ok(Step::Acted(format!("gave up on {}", o.name)));
             };
             player.story.sequence = Some((o.name, tried, since));
@@ -632,8 +644,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             }
             player.story.give_up(o.name);
         }
-        Goal::Shop => {
-            if let Some(step) = crate::play::trade::tour::order(player, who, o.name)? {
+        Goal::Shop(shops) => {
+            if let Some(step) = crate::play::trade::tour::order(player, who, o.name, shops)? {
                 return Ok(step);
             }
             player.story.give_up(o.name);
@@ -679,7 +691,10 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 if !player.story.loot.opening() {
                     log_info!(LOG, "{}: {who} searches the body of {obj}, which the story wants beaten", o.name);
                 }
-                super::loot::open_body(player, who, obj)?;
+                // (A body that is only to be searched, which nothing in the game tells of: done with once its window was worked through.)
+                if !super::loot::open_body(player, who, obj)? && o.done == Done::GivenUp(o.name) {
+                    player.story.give_up(o.name);
+                }
                 return Ok(Step::Acted(format!("{}: searching {obj}", o.name)));
             }
         }
@@ -780,7 +795,7 @@ const GROW_TIME: Duration = Duration::from_secs(2 * 3600);
 pub(super) fn patience(o: &Objective) -> Duration {
     match o.goal {
         Goal::Hunt if matches!(o.done, Done::PartyLevel(_)) => GROW_TIME,
-        Goal::Hunt | Goal::Shop => HUNT_TIME,
+        Goal::Hunt | Goal::Shop(_) => HUNT_TIME,
         Goal::Explore => EXPLORE_TIME,
         Goal::Nights => NIGHTS_TIME,
         _ if o.optional => OPTIONAL_TIME,
@@ -790,6 +805,12 @@ pub(super) fn patience(o: &Objective) -> Duration {
 
 /// How long the party stands by the target of an objective the story may stall on ([`Objective::stalls`]) before it has.
 const STALLED: Duration = Duration::from_secs(12);
+/// How near a spot one stands on it (metres).
+const ON_SPOT: f64 = 0.8;
+/// How often one who stands turned towards something is turned to it again.
+const TURN_EVERY: Duration = Duration::from_secs(3);
+/// How long a side matter is stood by on purpose with nothing coming of it, before it is left.
+const WAITED_OUT: Duration = Duration::from_secs(60);
 /// How long apart two looks at such a stand may lie for it to be the same one (a fight or a talk in between ends it).
 const SAME_STAND: Duration = Duration::from_secs(3);
 /// How many times a save from before such an objective is loaded before the objective is given up.
@@ -810,6 +831,13 @@ fn stalled(player: &mut Player, o: &Objective) -> Option<Step> {
     let now = Instant::now();
     let since = player.story.stand.seen.filter(|(_, last)| last.elapsed() < SAME_STAND).map_or(now, |(since, _)| since);
     player.story.stand.seen = Some((since, now));
+    // (A side matter stood by on purpose, and nothing has come of the stand for a minute: it is left, not stood by for good.)
+    if !o.stalls && o.optional && o.stays && since.elapsed() >= WAITED_OUT {
+        log_info!(LOG, "{}: nothing has come of standing here for {} s: given up", o.name, WAITED_OUT.as_secs());
+        player.story.stand.seen = None;
+        player.story.give_up(o.name);
+        return Some(Step::Acted(format!("gave up on {}", o.name)));
+    }
     if !o.stalls || since.elapsed() < STALLED {
         return None;
     }
@@ -837,7 +865,7 @@ fn used(player: &mut Player, o: &Objective) {
         player.story.give_up(o.name);
     } else if o.optional && times >= USE_TRIES {
         log_info!(LOG, "{}: used {times} times and nothing came of it: given up", o.name);
-        player.story.give_up(o.name);
+        player.story.give_up_for_nothing(o.name);
     }
 }
 
@@ -887,7 +915,7 @@ fn ask_the_dead(player: &mut Player, o: &Objective) -> Step {
     player.story.talks = (o.name, times);
     if times >= DEAD_ASKED {
         log_info!(LOG, "{}: the body was asked {times} times and nothing came of it: given up", o.name);
-        player.story.give_up(o.name);
+        player.story.give_up_for_nothing(o.name);
         return Step::Acted(format!("gave up on {}", o.name));
     }
     player.story.warded.retain(|(name, spell, _)| *name != o.name || *spell != ASK_THE_DEAD);

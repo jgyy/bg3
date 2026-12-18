@@ -220,7 +220,9 @@ pub(super) const SCENES: [(&str, &[&str], &[&str]); 20] = [
     // last battle if its secret is kept and it is carried into the city.)
     ("DevilishOx", &["is safe with me", "fine. i'll help you", "yes. thank you"], &["coming out of hiding", "show you incapable", "is that a threat", "tear the creature", "homicidal", "attack"]),
     ("PLA_ConflictedFlind", &["feast on the other gnolls", "devour the other gnolls", "counter her rage"], &[]),
-    ("GithChokepoint", &["play along"], &["the truth"]),
+    // (Told to stay back from the patrol of her people, the githyanki companion leaves the party there and then, and a save was loaded
+    // to have her back, 2026-12-18.)
+    ("GithChokepoint", &["play along", "let's go"], &["the truth", "stay back"]),
     ("FOR_SchoolOgres", &["brand", "chosen disciples", "roar"], &[]),
     // (Her audience alone: the githyanki companion's own night with Vlaakith is named for her too, and kneeling there
     // loses her at the story's end.)

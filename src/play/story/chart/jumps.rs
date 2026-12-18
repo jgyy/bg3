@@ -388,6 +388,7 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
     if !refused && super::apart(at, jump.landing) <= made(jump.from, jump.landing) {
         (player.travel.chart.jumping, player.travel.chart.refusal) = (None, None);
         player.travel.landed = Some(Instant::now());
+        player.story.waypoints.jumped(jump.from, jump.landing);
         // (Where no walk joins the two sides the others have yet to come over: the host holds at the landing for them.)
         let together = !player.travel.solo && player.story.current().is_some_and(|o| o.unseen.is_empty());
         let parted = player.travel.chart.maps.peek(&player.travel.chart.fixtures.level).is_some_and(|map| !joined(&map.grid, jump.landing, jump.from));
@@ -529,12 +530,12 @@ pub(super) fn drop_leap(player: &mut Player, who: &str) -> Result<Option<f64>, B
     if player.story.host.as_deref().is_none_or(|host| !same(host, who)) {
         return Ok(None);
     }
-    if let Some((at, most)) = player.travel.chart.followers {
+    if let Some((at, most, _)) = player.travel.chart.followers {
         if at.elapsed() < FOLLOWERS_AGE {
             return Ok(most);
         }
     }
-    let mut most: Option<f64> = None;
+    let (mut most, mut count): (Option<f64>, u8) = (None, 0);
     for member in party(player)? {
         if same(&member, who) || player.bridge.hitpoints(&member)? == Some(0) {
             continue;
@@ -544,10 +545,17 @@ pub(super) fn drop_leap(player: &mut Player, who: &str) -> Result<Option<f64>, B
         if linked || travel::to_follow(player, &member) {
             let reach = (leap(player, &member)? - FOLLOWER_SPARE).max(0.0);
             most = Some(most.map_or(reach, |m| m.min(reach)));
+            count = count.saturating_add(1);
         }
     }
-    player.travel.chart.followers = Some((Instant::now(), most));
+    player.travel.chart.followers = Some((Instant::now(), most, count));
     Ok(most)
+}
+
+/// How many of the party come after `who` over each of its jumps (see [`drop_leap`]; none after one who is led): each of them is led
+/// to the jump's lip and jumps in its turn, which is what a jump costs a party ([`crate::map::route::Avoid::company`]).
+pub(super) fn company(player: &mut Player, who: &str) -> Result<u8, BridgeError> {
+    Ok(if drop_leap(player, who)?.is_some() { player.travel.chart.followers.map_or(0, |(.., count)| count) } else { 0 })
 }
 
 /// The next stretch of a way over a gap.
@@ -673,8 +681,11 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     let reach = if down { falls::reach_down(reach, from[1] - landing[1]) } else { reach };
     // (Over deep water and wide gaps too: one at a time, the others unlinked, which jump from wherever they stand.)
     let level = player.travel.chart.fixtures.level.clone();
-    let over_water = DROPS.iter().any(|d| d.0 == level && flat_distance(d.2, landing) < LANDED)
+    let charted = DROPS.iter().any(|d| d.0 == level && flat_distance(d.2, landing) < LANDED)
         || CROSSINGS.iter().any(|c| c.0 == level && [c.1, c.2].iter().any(|end| flat_distance(*end, landing) < LANDED) && flat_distance(from, landing) > SHORT_JUMP * 2.0);
+    // (And over a chasm no list has: the game itself is asked what lies under the jump.)
+    let chasm = !charted && over_a_chasm(player, who, from, landing)?;
+    let over_water = charted || chasm;
     if over_water && in_the_air(player) {
         return Ok(None);
     }
@@ -712,6 +723,14 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     if flat_distance(from, spot) < SHORT_JUMP {
         spot = farther(grid, from, spot);
     }
+    // (Over a chasm, only onto ground the game has: a cell of the map's at the brink that the game has none under is the chasm.)
+    if chasm && player.bridge.valid_position(spot, ON_GROUND, who)?.is_none() {
+        if spot == landing || player.bridge.valid_position(landing, ON_GROUND, who)?.is_none() {
+            log_info!(LOG, "no jump for {who} to {spot:?}: over a chasm, and the game has no ground there to land on");
+            return Ok(None);
+        }
+        spot = landing;
+    }
     if flat_distance(from, spot) > reach + LEAP_SLACK {
         if helped && reach * LONG_JUMP.1 + LEAP_SLACK >= flat_distance(from, spot) && boost(player, who)? {
             return Ok(None);
@@ -740,6 +759,38 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         player.travel.chart.ordered.insert(key, Ordered { from, spots: missed, at: Instant::now(), tries: tries + 1 });
     }
     Ok(ordered.then_some(spot))
+}
+
+/// How far apart the ground under a jump's line is asked about, in metres; how many such spots in a row with none make the jump one
+/// over a chasm; and how near a spot the game's ground is to be for the spot to be ground.
+const CHASM: (f64, usize) = (0.5, 3);
+/// How near a spot the game has ground for one to land on it, in metres.
+const ON_GROUND: f64 = 0.3;
+
+/// Whether a jump of `who` from `from` to `to` goes over a chasm: a stretch of its line under which the game has no ground to stand
+/// on at any height, so that who comes up short there is dead on the spot, as in deep water. Those linked to a leader jump after it
+/// of themselves, from wherever they stand, and come up short: Lae'zel went into the bog's deep water so twice within ten minutes,
+/// a third of a second after Wyll had jumped its 4.3 m and before the bot had told her anything (2026-12-18). So such a jump is made
+/// as one over deep water is: the others unlinked first, then led to its lip and over one at a time.
+fn over_a_chasm(player: &Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
+    let length = flat_distance(from, to);
+    let spots = (length / CHASM.0).floor() as usize;
+    if spots <= CHASM.1 {
+        return Ok(false);
+    }
+    let asks: Vec<Value> = (1..spots)
+        .map(|i| {
+            let along = i as f64 * CHASM.0 / length;
+            json!({ "query": "FindValidPosition", "args": [from[0] + (to[0] - from[0]) * along, from[1], from[2] + (to[2] - from[2]) * along, CHASM.0 * 0.8, who, 0, null, null, null] })
+        })
+        .collect();
+    let ground: Vec<bool> = player.bridge.batch(&asks)?.iter().map(|a| a.get("ok").and_then(Value::as_bool) == Some(true) && a.get("args").is_some_and(Value::is_array)).collect();
+    Ok(bare_stretch(&ground) >= CHASM.1)
+}
+
+/// The longest run of spots with no ground among those asked about.
+fn bare_stretch(ground: &[bool]) -> usize {
+    ground.split(|has| *has).map(<[bool]>::len).max().unwrap_or(0)
 }
 
 /// The ground [`SHORT_JUMP`] from `from` in the direction of `to`, on the floor `to` is on: a jump so short the game
@@ -799,6 +850,13 @@ impl Chart {
         }
     }
 
+    /// Notes that a jump between `spots` cost one of the party its life: none is made about them again, as about one the game refuses.
+    pub(crate) fn deadly_jump(&mut self, spots: &[Pos]) {
+        self.missed_jump(spots, false);
+        self.missed_jump(spots, true);
+        self.way = None;
+    }
+
     /// The spots about which jumps did not land more than once, and those about which the game refused one (kept across
     /// runs: a wall mistaken for a gap stays one).
     pub(crate) fn failing_jumps(&self) -> (Vec<Pos>, Vec<Pos>) {
@@ -834,6 +892,14 @@ pub(super) fn lip_of_a_jump(legs: &[Leg], from: Pos) -> Option<Pos> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_jump_with_a_long_stretch_of_no_ground_under_it_is_one_over_a_chasm() {
+        assert_eq!(bare_stretch(&[true, false, false, false, false, true]), 4, "the bog's deep water under Wyll's jump");
+        assert_eq!(bare_stretch(&[true, false, true, false, false, true]), 2, "a fence, a table's legs");
+        assert_eq!(bare_stretch(&[]), 0);
+        assert_eq!(bare_stretch(&[true, true]), 0);
+    }
 
     #[test]
     fn one_on_a_table_jumps_to_the_way_that_ends_by_it() {

@@ -219,6 +219,8 @@ pub struct Story {
     /// objectives given up, and when (as the bot's clock tells it, and as the calendar does: the second is kept
     /// across runs)
     given_up: BTreeMap<&'static str, (Instant, u64)>,
+    /// those of them that nothing came of (see `walkthrough::progress`), and when that was first found
+    fruitless: BTreeMap<&'static str, u64>,
     /// the host character (GUID), once known
     pub(crate) host: Option<String>,
     /// when a dialog was last seen running (a companion joins a moment after their dialog ends)
@@ -367,30 +369,6 @@ impl Story {
         self.given_up.insert(name, (Instant::now(), now));
     }
 
-    /// A talk froze: where the objective under way is an optional one to talk to somebody, it is given up.
-    pub(crate) fn give_up_the_talk(&mut self) {
-        if let Some(o) = self.current().filter(|o| o.optional && matches!(o.goal, Goal::Talk(_))) {
-            self.give_up(o.name);
-        }
-    }
-
-    /// A game saved at `saved` (seconds of the calendar, 0 where not known) was loaded: an objective done by being used once
-    /// since then ([`Goal::UseOnce`]: done with whatever came of it), or an exploring ended since, is not done in that game, and is
-    /// taken up again. (A walls'
-    /// button pressed before the load was never pressed again in the replay, and the trial could not be solved from it.)
-    pub fn rewind_once_used(&mut self, saved: u64) {
-        let undone: Vec<&'static str> = self
-            .given_up
-            .iter()
-            .filter(|(name, (_, at))| saved > 0 && *at > saved && MAIN_LINE.iter().any(|o| o.name == **name && !o.once && matches!(o.goal, Goal::UseOnce(_) | Goal::Shop | Goal::Explore)))
-            .map(|(name, _)| *name)
-            .collect();
-        for name in undone {
-            log_info!(LOG, "{name}: used since the save loaded was made: to be used again");
-            self.given_up.remove(name);
-        }
-    }
-
     /// The objectives given up, each with when (seconds of the calendar), to be kept across runs.
     pub fn given_up(&self) -> BTreeMap<String, u64> {
         self.given_up.iter().map(|(name, (_, at))| (name.to_string(), *at)).collect()
@@ -406,7 +384,7 @@ impl Story {
             // (A journey made, a one-time objective, stays done for good: a bot started again must not set out on it afresh.)
             // (An exploring or a hunt given up is one done with, not one that failed: it is not taken up again for the hours gone by,
             // which sent the bot back over lands it had seen.)
-            if age < if o.optional { GIVEN_UP_KEPT.1 } else { GIVEN_UP_KEPT.0 } || o.once || matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop) {
+            if age < if o.optional { GIVEN_UP_KEPT.1 } else { GIVEN_UP_KEPT.0 } || o.once || matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_)) {
                 self.given_up.insert(o.name, (Instant::now().checked_sub(age).unwrap_or_else(Instant::now), *at));
             }
         }
@@ -470,6 +448,7 @@ fn target(goal: &Goal) -> Option<&'static str> {
         | Goal::UseOnce(t)
         | Goal::Talk(t)
         | Goal::Reach(t, _)
+        | Goal::Stand(t, _)
         | Goal::Attack(t)
         | Goal::Cast(_, t)
         | Goal::Take(t)
@@ -479,7 +458,7 @@ fn target(goal: &Goal) -> Option<&'static str> {
         | Goal::Socket(t, ..)
         | Goal::Camp(t) => Some(t),
         Goal::UseEach(items) | Goal::Shock(&walkthrough::Struck { things: items, .. }) => items.first().copied(),
-        Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop | Goal::Lay(_) => None,
+        Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop(_) | Goal::Lay(_) => None,
     }
 }
 
@@ -671,6 +650,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // looks, otherwise), and the walking knows where each watcher stands and looks.
     // (The Soft-Step trial is played at 1x from its first step to its gem: the trial is not raced.)
     player.careful = !o.unseen.is_empty() || o.hurried || o.name.contains("Soft-Step");
+    if gear::bare::seen_to(player, &host, o)? {
+        return Ok(Step::Acted(format!("{}: the host's armour seen to", o.name)));
+    }
     player.travel.chart.watchers = chart::watchers(player, o.unseen)?;
     // (Past watchers who only set the walker back (a point of damage, the walk begun again), the waiting for them to look away
     // is given up after a while: one trial's key cost twenty minutes of it.)
@@ -877,7 +859,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                     // (Nor for the nights an objective rests: the host stands by design, until the upkeep asks for the next.)
                     let waited = minor && since.elapsed() > STOOD_FOR || since.elapsed() > STOOD_LONG;
                     // (Nor for one stood by on purpose till it is out of a fire: given up, the counsellor burnt, 2026-12-17.)
-                    let by_design = o.goal == Goal::Nights || o.stays && matches!(o.goal, Goal::Reach(..));
+                    let by_design = o.goal == Goal::Nights || o.stays && matches!(o.goal, Goal::Reach(..) | Goal::Stand(..));
                     if waited && !by_design && !player.state.in_combat() && !player.state.in_dialog() && !player.state.in_camp(&host) {
                         if let Some(step) = waypoint::escape(player, &host, o.name)? {
                             player.story.stood = None;

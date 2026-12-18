@@ -70,9 +70,10 @@ const ELIXIRS: [Elixir; 23] = [
     elixir("ALCH_Solution_Elixir_Darkvision_0f2ccca6-3ce8-4271-aec0-820f6581c551", "ALCH_ELIXIR_DARKVISION", true, true),
 ];
 
-/// The elixirs bought for the day, and how many of each: the first of the list, one for each of the party.
+/// The elixirs bought for the day, and how many of each: the first of the list, one of each, and two of a giant's (the hag sells
+/// three of the hill giant's at her stall after every night, and the party has two who strike).
 pub(super) fn shopping() -> Vec<(&'static str, i64)> {
-    ELIXIRS[..9].iter().map(|e| (e.template, 1)).collect()
+    ELIXIRS[..9].iter().map(|e| (e.template, if e.strength.is_some() { 2 } else { 1 })).collect()
 }
 
 /// Out of a fight: one party member without an elixir drinks the best that suits it from its own pack, or is handed

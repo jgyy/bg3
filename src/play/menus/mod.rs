@@ -80,12 +80,20 @@ pub struct Context {
     /// whether the camp holds less than a night's supplies: the partial rest then takes none of them, and they grow into a
     /// whole night's
     pub larder_short: bool,
+    /// whether the night about to be slept mends nothing the party lacks (it is slept for the story's sake): the partial rest takes
+    /// none of the camp's supplies, and the night passes all the same
+    pub sparing: bool,
 }
 
 /// Why the camp's supplies are chosen (the act after it starts the rest).
 const CHOOSE_SUPPLIES: &str = "choosing the camp supplies";
 /// Why a long rest is started without the supplies for it (it brings back half of what a whole one does).
 pub const PARTIAL_REST: &str = "starting a partial rest (the camp's supplies fall short)";
+
+/// Why a long rest is started with none of the camp's supplies though there are enough: nothing needs mending, and the camp's scenes
+/// come with a partial rest as with a whole one (bg3.wiki/wiki/Campsite). (The user, 2026-12-18: "try not to waste camp supplies if not
+/// required": seven nights, 280 supplies, were slept in twenty minutes.)
+pub const SPARING_REST: &str = "starting a partial rest (nothing needs mending: the camp's supplies are kept)";
 
 /// Why the tutorials' box is unticked (the pop-up is accepted after it).
 const NO_TUTORIALS: &str = "turning the tutorial pop-ups off";
@@ -269,8 +277,8 @@ pub fn decide(screen: &Screen, context: &Context) -> Option<Act> {
         if short && context.just_did != Some(CHOOSE_SUPPLIES) {
             // (A larder short of a night is not burnt on half of one: the partial rest is started with nothing picked. Where that
             // did not take (the window still stands), the game picks what there is.)
-            if context.larder_short && context.just_did != Some(PARTIAL_REST) {
-                if let Some(act) = click(screen.button("StartRestBtn"), PARTIAL_REST) {
+            if (context.larder_short || context.sparing) && !matches!(context.just_did, Some(PARTIAL_REST | SPARING_REST)) {
+                if let Some(act) = click(screen.button("StartRestBtn"), if context.sparing { SPARING_REST } else { PARTIAL_REST }) {
                     return Some(act);
                 }
             }
@@ -605,6 +613,8 @@ pub(crate) mod tests {
         let short = Context { larder_short: true, ..Context::default() };
         assert_eq!(decide(&camp("0/40"), &short), Some(Act::Click { id: 72, why: PARTIAL_REST }), "a short larder is kept: nothing is picked");
         assert_eq!(decide(&camp("40/40"), &short), Some(Act::Click { id: 72, why: "starting the long rest" }));
+        let sparing = Context { sparing: true, ..Context::default() };
+        assert_eq!(decide(&camp("0/40"), &sparing), Some(Act::Click { id: 72, why: SPARING_REST }), "nothing to mend: the supplies are kept");
         let refused = Context { larder_short: true, just_did: Some(PARTIAL_REST), ..Context::default() };
         assert_eq!(decide(&camp("0/40"), &refused), Some(Act::Click { id: 71, why: CHOOSE_SUPPLIES }), "the window still stands: the game picks what there is");
     }

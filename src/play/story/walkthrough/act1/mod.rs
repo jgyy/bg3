@@ -3,6 +3,9 @@
 
 use super::*;
 
+pub(super) mod goblins;
+pub(crate) mod grove;
+
 /// Answers that pull Gale out of the portal and bring him along.
 const GALE_ANSWERS: &[&str] = &["touch the sigil", "pull", "grab", "help", "join", "come with", "travel with", "together", "with me", "stay with me", "rejoin"];
 /// The flags set once each of them is of the party's company (in the party, or waiting in its camp).
@@ -62,13 +65,6 @@ const COMPANY_AVOID: &[&str] = &[
     "i'll be back",
     "watch her carefully",
 ];
-/// The goblin camp's leaders: the priestess Gut, the war chief Dror Ragzlin, the drow Minthara.
-const GOBLIN_LEADERS: [&str; 3] =
-    ["S_GOB_GoblinPriest_b983c336-9a14-4e9b-adb9-4689e7e0afa9", "S_GOB_GoblinKing_11337af0-6a57-426b-a820-c4b00923dd54", "S_GOB_DrowCommander_25721313-0c15-4935-8176-9f134385451b"];
-/// The door of the goblins' temple in their camp's yard, and the door inside that leads back out.
-const TEMPLE_DOORS: (&str, &str) = ("S_GOB_ThroneRoom_Door_Entrance_bf8a7b29-383d-4344-bbe6-b72f10c1ba50", "S_GOB_ThroneRoom_Door_Exit_7cfeb44e-e17e-44ea-b42e-b2a4a4fca58c");
-/// How far from its inner door the temple reaches (its halls lie a land away from the camp on the level's map).
-const TEMPLE_WIDE: f64 = 250.0;
 /// The flag set once all three are dead.
 const LEADERS_DEAD: &str = "GOB_State_LeadersAreDead_a1c5b01f-4b7f-47ab-82b0-d24d9c6d8bc6";
 /// The three who hunt Karlach from the tollhouse, calling themselves paladins of Tyr (Act1_PLA_KarlachRecruitment.txt).
@@ -233,10 +229,6 @@ const WINDMILL_STILL: &str = "GLO_UnfortunateGnome_State_Still_d58850bc-2eac-810
 /// The gnome is freed, or found dead.
 const GNOME_SEEN_TO: Done =
     Done::Either(&Done::Flag("FOR_UnfortunateGnome_State_Freed_c829895d-aba7-46e5-bc10-eb2516c8ddd6"), &Done::Flag("FOR_UnfortunateGnome_State_FoundDead_52305f06-b315-4eaa-b39b-4f3c4afd98bd"));
-/// Whether he has left the goblin camp, and whether he is back at the grove.
-const HALSIN_LEAVES: &str = "GOB_WolfPens_Event_HalsinLeavesGoblinCamp_a247e755-d8a0-4938-d122-d8ad9f48a674";
-/// Whether he is back at the grove.
-const HALSIN_BACK: &str = "GLO_Halsin_State_Returned_5af86099-47f9-ba69-199a-fe91292a41bd";
 /// The owlbear in its cave (its cub is never struck).
 const OWLBEAR: &str = "S_FOR_OwlBear_e903a41f-8ef7-46dc-a847-7d0ec2804d08";
 /// The mouth of the owlbear's cave in the forest, used like a door (Act1_FOR_DeathOfATrueSoul.txt), and the way out inside.
@@ -329,29 +321,13 @@ const CRYPT_SKELETONS_DOWN: &str = "CHA_FL0_State_AllSkeletonDead_a2c88791-9ff6-
 const JERGAL_LID: &str = "S_CHA_TrappedTomb_Lid_Artefact_0a4e73ea-a217-4a23-8c4e-1844e93a5ad7";
 /// Set once Jergal was spoken to.
 const JERGAL_SPOKEN: &str = "CHA_Crypt_State_SpokeToJergal_6bae2cfe-cb72-45c6-b828-823bcfa8546a";
-/// Volo's guard in the goblin camp's sanctum, the cage door, and the flags of his freeing.
-const VOLO_GUARD: &str = "S_GOB_VoloGuard_c25f0e79-b9f7-453c-8138-964bca267d93";
 /// Zevlor, the tieflings' leader: the goblin hunt's reward is handed over in his talk (`Act1_DEN_TieflingRefugees.txt`).
 const ZEVLOR: &str = "S_DEN_TieflingLeader_475200ee-cc3c-4dbe-84b1-1820c02ea26a";
 /// Set once the reward for the goblin hunt was offered.
 const HUNT_REWARD_OFFERED: &str = "DEN_TieflingRefugees_Quest_HuntRewardOffered_96430a31-db3e-976c-5369-896db4aa3bea";
-/// The door of Volo's cage.
-const VOLO_CAGE: &str = "S_GOB_VoloBallad_CageDoor_e370ae71-e10a-4a6c-9635-94783ae772cd";
-/// Set once the guard gave Volo over to the party.
-const VOLO_GIVEN: &str = "GOB_VoloBallad_State_GuardGaveVoloToPlayers_e1041faa-5c24-bb66-92e9-4826f46d7e90";
-/// Set once Volo is out of his cage.
-const VOLO_ESCAPED: &str = "GOB_VoloBallad_State_VoloEscaped_13ae819f-b0b7-434d-9ebb-cee412b1a407";
-/// The moon disks of the defiled temple's puzzle (Act1_GOB_TempleAccess.txt): two rows of two.
-const MOON_DISKS: [&str; 4] = [
-    "S_GOB_TempleAccess_Disk11_a8bd8016-7cc5-4a5a-92de-15613aebc266",
-    "S_GOB_TempleAccess_Disk12_75ae740b-0cf0-411f-b49d-9d339711493c",
-    "S_GOB_TempleAccess_Disk21_242d119d-cb79-45d4-a394-b190f488fa22",
-    "S_GOB_TempleAccess_Disk22_fca07efd-bd0c-4936-9e9d-2df2532864f7",
-];
-/// The shortest turning of them that opens the door, from how they stand untouched (worked out from the script's rules).
-const MOON_TURNS: &[&str] = &[MOON_DISKS[0], MOON_DISKS[0], MOON_DISKS[1], MOON_DISKS[2], MOON_DISKS[3], MOON_DISKS[3], MOON_DISKS[1]];
-/// Set once the disks stand right and the door opens: the way down to the Underdark.
-const MOONS_SET: &str = "GOB_TempleAccess_Event_PuzzleSolved_e48a7760-a5b2-4f2e-9e9c-52645d772bd3";
+/// Set where Withers was met, and the flag he carries while he is in the camp: he walks out of his tomb as soon as the party sets
+/// foot in the goblins' camp, and the lid is a plain one from then on.
+const JERGAL_MET: (&str, &str) = ("GLO_Jergal_HasMet_c8c4ec60-7a6a-4ab6-a6f8-3e6b75df1bc6", "CAMP_GLO_State_InCamp_161b7223-039d-4ebe-986f-1dcd9a66733f");
 /// Whether the snake had the child.
 const ARABELLA_DIED: &str = "DEN_ShadowDruid_State_KidDied_5b5de896-e733-47ae-81df-85a4b25ebfd1";
 /// Set once Karlach turns on the party (`Act1_PLA_KarlachRecruitment.txt`), and once she leaves Wyll's confrontation in anger.
@@ -368,7 +344,7 @@ const HELM_DEVILS: &[&str] = &[
     "S_TUT_Helm_DevilBackUp_003_a73bd45a-99b6-4486-a280-846ddd586b78",
 ];
 
-/// The stretch, in order.
+/// The stretch's beginning, in order: the Nautiloid, the company, the grove's gate and the child the druids hold.
 pub(super) const LINE: &[Objective] = &[
     // The Nautiloid: the experience (and help) it holds before the helm, from which nothing leads back.
     Objective {
@@ -473,6 +449,10 @@ pub(super) const LINE: &[Objective] = &[
         undo: &[ARABELLA_DIED],
         ..plain("free the tiefling child the druids hold", "WLD_Main_A", Goal::Reach(SNAKE_COURT, 2.0), Done::Either(&Done::Flag(ARABELLA_FREED), &Done::Dead(ARABELLA)))
     },
+];
+
+/// The wild country around the grove, up to Karlach: after the grove's own stretch in the line.
+pub(super) const WILDS: &[Objective] = &[
     // The burning inn at Waukeen's Rest (Act1_PLA_TavernInvestigation.txt): Counsellor Florrick is shut in upstairs.
     // The counsellor's way out is cleared first (nothing sends them on again once it is shut): the rubble in the
     // entrance, and a great barrel where the counsellor jumps down to ("We can talk when you get me out of here!").
@@ -500,11 +480,18 @@ pub(super) const LINE: &[Objective] = &[
         stays: true,
         ..plain("smash the barrel in the counsellor's way", "WLD_Main_A", Goal::Attack(INN_BARREL), Done::Either(&Done::Destroyed(INN_BARREL), &INN_OVER))
     },
-    Objective { optional: true, alone: true, stays: true, ..plain("break into the burning inn's upstairs", "WLD_Main_A", Goal::Attack(INN_DOOR), Done::Either(&Done::Destroyed(INN_DOOR), &INN_OVER)) },
     Objective {
         optional: true,
         alone: true,
         stays: true,
+        braves: true,
+        ..plain("break into the burning inn's upstairs", "WLD_Main_A", Goal::Attack(INN_DOOR), Done::Either(&Done::Destroyed(INN_DOOR), &INN_OVER))
+    },
+    Objective {
+        optional: true,
+        alone: true,
+        stays: true,
+        braves: true,
         prefer: &["break", "kick", "smash", "force", "stand back"],
         // (The talk comes only while the jammed door on the way stands.)
         ..plain(
@@ -518,6 +505,7 @@ pub(super) const LINE: &[Objective] = &[
         optional: true,
         alone: true,
         stays: true,
+        braves: true,
         ..plain("break down the counsellor's door", "WLD_Main_A", Goal::Attack(FLORRICK_DOOR), Done::Either(&Done::Destroyed(FLORRICK_DOOR), &INN_OVER))
     },
     // Benryn, the half-elf pinned under a beam in the same inn (Act1_PLA_TavernInvestigation_Surroundings.txt): the
@@ -526,6 +514,7 @@ pub(super) const LINE: &[Objective] = &[
         optional: true,
         alone: true,
         stays: true,
+        braves: true,
         prefer: &["follow me", "come on", "lift", "pull", "help", "free"],
         avoid: &["leave him", "abandon", "kill", "ignore"],
         // (Done once the beam is off. By where the host stood near the spot Benryn runs to, it came and went with each step
@@ -533,7 +522,7 @@ pub(super) const LINE: &[Objective] = &[
         ..plain("free Benryn from the beam in the burning inn", "WLD_Main_A", Goal::Talk(BENRYN), Done::Either(&Done::Flag(BENRYN_FREED), &INN_OVER))
     },
     // (The counsellor is out once past the entrance; the host stays by them till then.)
-    Objective { optional: true, alone: true, stays: true, ..plain("see the counsellor out of the burning inn", "WLD_Main_A", Goal::Reach(FLORRICK, 5.0), INN_OVER) },
+    Objective { optional: true, alone: true, stays: true, braves: true, ..plain("see the counsellor out of the burning inn", "WLD_Main_A", Goal::Reach(FLORRICK, 5.0), INN_OVER) },
     // The gnome the goblins strapped to the windmill's sail (Act1_FOR_UnfortunateGnome*.txt): the windmill is stopped
     // (its second lever; the first spins it faster, and the gnome off it), and the chains opened. Before any exploring,
     // and long before another land is gone to (he dies as the level is left with him still on it): he comes to the camp.
@@ -611,7 +600,11 @@ pub(super) const LINE: &[Objective] = &[
     // rest later.
     Objective { optional: true, ..plain("open the crypt's secret chamber", "WLD_Main_A", Goal::Use(JERGAL_BUTTON), Done::Flag(JERGAL_ROOM_OPEN)) },
     Objective { optional: true, rested: true, focus: &[CRYPT_SKELETON], ..plain("put down the crypt's skeletons", "WLD_Main_A", Goal::Attack(CRYPT_SKELETON), Done::Flag(CRYPT_SKELETONS_DOWN)) },
-    Objective { optional: true, avoid: &["attack", "strike", "fight", "kill"], ..plain("open Jergal's tomb", "WLD_Main_A", Goal::Use(JERGAL_LID), Done::Flag(JERGAL_SPOKEN)) },
+    Objective {
+        optional: true,
+        avoid: &["attack", "strike", "fight", "kill"],
+        ..plain("open Jergal's tomb", "WLD_Main_A", Goal::Use(JERGAL_LID), Done::Either(&Done::Flag(JERGAL_SPOKEN), &Done::Either(&Done::Flag(JERGAL_MET.0), &Done::On(JERGAL_MET.1, WITHERS))))
+    },
     // (Every enemy left in it, for its experience.)
     plain("hunt down what is left in the wild country", "WLD_Main_A", Goal::Hunt, Done::GivenUp("hunt down what is left in the wild country")),
     // The Mountain Pass warns a party below level 5 ("bitterly difficult"): experience first.
@@ -637,63 +630,11 @@ pub(super) const LINE: &[Objective] = &[
         undo: &[KARLACH_HOSTILE, KARLACH_LEFT_HOSTILE],
         ..plain("recruit Karlach", "WLD_Main_A", Goal::Talk(KARLACH), Done::Either(&Done::Flag(ON_THE_TEAM[2]), &Done::Unset(PALADINS_DEFEATED)))
     },
-    // The goblin camp (Act1_GOB_*.txt): its three leaders are what the first act is about, and the experience the
-    // lands beyond are meant to be entered with (a party that walked past them stood at their gates three levels
-    // short). The camp lets a marked one walk in; each leader is struck where it stands, the priestess first (she
-    // has the fewest about her), after a night's rest and with the game saved at the door. With all three dead the
-    // druid Halsin, whom they hold, is free.
-    // Volo, whom the goblins hold (Act1_GOB_VoloBallad.txt), in their camp's yard or in his cage in the sanctum: before the
-    // leaders fall. His guard is talked round (the persuading, frightening and lying answers; never the blow), and the cage
-    // opened. (Before the temple is entered: listed after it, with Volo out in the yard, the party went in, out to the
-    // guard, in again, and so on.)
-    Objective {
-        optional: true,
-        prefer: &["persuad", "intimidat", "decept", "let him go", "key", "free him"],
-        avoid: &["attack", "kill"],
-        ..plain("talk Volo's guard into giving him up", "WLD_Main_A", Goal::Talk(VOLO_GUARD), Done::Either(&Done::Flag(VOLO_GIVEN), &Done::Flag(VOLO_ESCAPED)))
-    },
-    Objective { optional: true, ..plain("open Volo's cage", "WLD_Main_A", Goal::Use(VOLO_CAGE), Done::Flag(VOLO_ESCAPED)) },
-    // (Their temple is another place on the level's map: its door in the camp's yard leads there, and the door
-    // inside leads back.)
-    grow!("grow to level 4 for the goblin camp", "WLD_Main_A", 4),
-    Objective {
-        needs: Some(&grown!("grow to level 4 for the goblin camp", 4)),
-        ..plain("enter the goblins' temple", "WLD_Main_A", Goal::Use(TEMPLE_DOORS.0), Done::Either(&Done::Near(TEMPLE_DOORS.1, TEMPLE_WIDE), &Done::Flag(LEADERS_DEAD)))
-    },
-    Objective {
-        focus: &[GOBLIN_LEADERS[0]],
-        rested: true,
-        ..plain("strike down the goblins' priestess", "WLD_Main_A", Goal::Attack(GOBLIN_LEADERS[0]), Done::Either(&Done::Dead(GOBLIN_LEADERS[0]), &Done::Flag(LEADERS_DEAD)))
-    },
-    // (The drow, Minthara, is knocked out, not killed: Minthara joins the party at Moonrise if they live.)
-    Objective {
-        focus: &[GOBLIN_LEADERS[2]],
-        knock_out: &[GOBLIN_LEADERS[2]],
-        rested: true,
-        ..plain(
-            "strike down the drow who leads the goblins",
-            "WLD_Main_A",
-            Goal::Attack(GOBLIN_LEADERS[2]),
-            Done::Either(&Done::Dead(GOBLIN_LEADERS[2]), &Done::Either(&Done::Status("KNOCKED_OUT", GOBLIN_LEADERS[2]), &Done::Flag(LEADERS_DEAD))),
-        )
-    },
-    // (The war chief last: with him down the checkpoint's guards, the backup, the worg pens and the scrying eyes turn on
-    // the party (Act1_GOB_BattleStations.txt), and the drow is better struck with them still looking on.)
-    Objective {
-        focus: &[GOBLIN_LEADERS[1]],
-        rested: true,
-        ..plain("strike down the goblins' war chief", "WLD_Main_A", Goal::Attack(GOBLIN_LEADERS[1]), Done::Either(&Done::Dead(GOBLIN_LEADERS[1]), &Done::Flag(LEADERS_DEAD)))
-    },
-    // (Halsin, in the worg pens beyond (Act1_GOB_WolfPens.txt), in a bear's shape the goblins torment: the bear is
-    // taken up for, never struck. A companion from the second act on, once back at the grove from here.)
-    Objective {
-        prefer: &["side with the freed bear", "attack the goblins", "stop it", "he's helpless", "help", "free", "grove", "yes"],
-        avoid: &["attack the bear", "throw a rock at the bear", "aim for his eye", "leave the bear"],
-        ..plain("free the druid Halsin", "WLD_Main_A", Goal::Talk(HALSIN), Done::Either(&Done::Flag(HALSIN_LEAVES), &Done::Flag(HALSIN_BACK)))
-    },
-    // (Before the temple is left: the door behind the moon disks leads down to the Underdark, a land of its own to explore.)
-    Objective { optional: true, ..plain("open the way under the goblins' temple", "WLD_Main_A", Goal::UseEach(MOON_TURNS), Done::Flag(MOONS_SET)) },
-    Objective { passage: true, ..plain("leave the goblins' temple", "WLD_Main_A", Goal::Use(TEMPLE_DOORS.1), Done::Far(TEMPLE_DOORS.1, TEMPLE_WIDE)) },
+];
+
+/// What follows the goblin camp's fall in the wild country: the grove's thanks, the owlbear's cub, the Underdark and Grymforge,
+/// and what is left of the land.
+pub(super) const AFTER: &[Objective] = &[
     // The goblin hunt's reward from Zevlor (Act1_DEN_TieflingRefugees.txt): the camp night that celebrates it plays on a long rest
     // before the tieflings leave, which the bot's rests bring on.
     Objective { optional: true, prefer: &["reward", "thank", "accept"], ..plain("take Zevlor's reward for the goblin hunt", "WLD_Main_A", Goal::Talk(ZEVLOR), Done::Flag(HUNT_REWARD_OFFERED)) },
@@ -743,6 +684,9 @@ pub(super) const LINE: &[Objective] = &[
     // (And hunted: every enemy down there the party can take on, and in the other dens the hunts above leave alone. Some
     // hundred stand in the Underdark, of levels 4 and 5: left, a party came to the second act's end a level and more short.)
     Objective { ground: Ground::Dens, ..plain("hunt down what the Underdark and the dens hold", "WLD_Main_A", Goal::Hunt, Done::GivenUp("hunt down what the Underdark and the dens hold")) },
+    // (Blurg, Derryth and Omeluum among the myconids; Brem in the Zhentarim's hideout, who sells the bow that adds its archer's strength.)
+    Objective { optional: true, ..plain("buy from the traders among the myconids", "WLD_Main_A", Goal::Shop(shops::MYCONIDS), Done::GivenUp("buy from the traders among the myconids")) },
+    Objective { optional: true, ..plain("buy from the Zhentarim's trader", "WLD_Main_A", Goal::Shop(shops::ZHENTARIM), Done::GivenUp("buy from the Zhentarim's trader")) },
     // The dark lake's raft (Act1_UND_EbonLake.txt, UND_DarkLake_Boat): the far shore, the duergar's camp and Grymforge behind
     // it, is come to by no walk. The raft is boarded at the cave's shore and sailed out; the duergar's patrol meets it on
     // the water (talked round or fought: both end the meeting), and it is sailed on. Whatever lies over there is then the
@@ -761,6 +705,8 @@ pub(super) const LINE: &[Objective] = &[
     },
     plain("explore Grymforge and the far shore", "WLD_Main_A", Goal::Explore, Done::GivenUp("explore Grymforge and the far shore")),
     Objective { ground: Ground::Dens, ..plain("hunt down what the far shore holds", "WLD_Main_A", Goal::Hunt, Done::GivenUp("hunt down what the far shore holds")) },
+    // (The duergar sell while they are at peace with the party: before Nere is dug out.)
+    Objective { optional: true, ..plain("buy from Grymforge's traders", "WLD_Main_A", Goal::Shop(shops::GRYMFORGE), Done::GivenUp("buy from Grymforge's traders")) },
     // Act1_UND_DuergarCamp_Excavation.txt (research of 2026-12-14, `probes/access/followers.md`): Barcus is one of the gnomes
     // the duergar work at Grymforge's cave-in, and he comes to the camp only once they are free. The elder Brithvar's offer
     // is taken up first (it is what lets the party stand with his rebels); the cave-in is struck down, never used (a use
@@ -885,6 +831,11 @@ pub(super) const EXIT: &[Objective] = &[
     // nothing is.)
     plain("open the gate of the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_GATE_LEVER), Done::Either(&Done::Opened(CRECHE_GATE), &Done::Either(&IN_CRECHE, &MONASTERY_DONE))),
     plain("enter the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_WAY_IN), Done::Either(&IN_CRECHE, &MONASTERY_DONE)),
+    // (The crèche's quartermistress sells until the crèche turns on the party; Lady Esther stands on the trail up.)
+    Objective {
+        optional: true,
+        ..plain("buy from the crèche's quartermistress and the trail's trader", "CRE_Main_A", Goal::Shop(shops::CRECHE), Done::GivenUp("buy from the crèche's quartermistress and the trail's trader"))
+    },
     Objective {
         ground: Ground::Around(CRECHE_WAYPOINT, CRECHE_WIDE),
         ..plain("gain experience in the githyanki crèche", "CRE_Main_A", Goal::Hunt, Done::GivenUp("gain experience in the githyanki crèche"))

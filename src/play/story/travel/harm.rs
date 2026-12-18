@@ -59,12 +59,14 @@ pub(crate) struct Ground {
     struck: Option<Instant>,
     /// when the party was last sent out of a silence
     hushed: Option<Instant>,
+    /// whether the host goes through such ground now for what it is out for ([`braving`])
+    pub(crate) braved: bool,
 }
 
 impl Ground {
-    /// The spots the ways keep off now.
+    /// The spots the ways keep off now: none while such ground is gone through.
     pub(crate) fn spots(&self) -> impl Iterator<Item = Kept> + '_ {
-        self.spots.iter().filter(|(_, until)| Instant::now() < *until).map(|(at, _)| (*at, HOT))
+        self.spots.iter().filter(|(_, until)| !self.braved && Instant::now() < *until).map(|(at, _)| (*at, HOT))
     }
 
     /// Keeps the ways off `at` for `long`. Whether that is news.
@@ -134,7 +136,22 @@ fn harmful_under(player: &Player, who: &str) -> Result<bool, BridgeError> {
     Ok(answers.iter().any(|a| a.pointer("/args/1").and_then(Value::as_str).is_some_and(|lies| !HARMLESS.contains(&lies))))
 }
 
-/// Keeps the way off ground that hurts, and sends whoever stands in it off: the step, when it is the host that is sent.
+/// The share of its life under which the host goes through no ground that hurts, and from which it goes into it again.
+const BRAVE: (f64, f64) = (0.45, 0.7);
+
+/// Whether the host goes through ground that hurts for what it is out for (`braves`): while it has life enough. (With every flame a
+/// wall, the party stood in the burning inn's smoke two steps from the counsellor's door and planned its way until it lay there,
+/// 2026-12-18; a player runs through them.)
+fn braving(player: &Player, host: &str) -> Result<bool, BridgeError> {
+    if !player.story.current().is_some_and(|o| o.braves) {
+        return Ok(false);
+    }
+    let least = if player.story.ground.braved { BRAVE.0 } else { BRAVE.1 };
+    Ok(crate::play::combat::tactics::health(player, host)?.is_some_and(|life| life >= least))
+}
+
+/// Keeps the way off ground that hurts, and sends whoever stands in it off: the step, when it is the host that is sent. Where the host
+/// goes through such ground on purpose, only the others that stand in it are sent off.
 fn tread(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     if player.story.ground.asked.is_some_and(|t| t.elapsed() < ASKED.0) {
         return Ok(None);
@@ -146,6 +163,8 @@ fn tread(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
             places.push((who, at));
         }
     }
+    let braved = player.story.ground.braved;
+    places.retain(|(who, _)| !braved || who != host);
     let standing = places.len();
     if let Some((_, here)) = places.iter().find(|(who, _)| who == host).cloned() {
         places.extend(player.travel.chart.ahead(here, ASKED.1).into_iter().skip(1).take(ASKED.2).map(|at| (host.to_string(), at)));
@@ -269,17 +288,23 @@ pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str)
     // (The traps are known before they are walked into, on every walk, not only where the party stops to loot.)
     traps::look(player)?;
     // (Where what it is out for lies in such ground it goes in for it, and out again: the cursed guest room of Szarr Palace.)
-    let braves = player.story.current().is_some_and(|o| o.braves);
-    if !braves {
-        if let Some(step) = tread(player, host)? {
-            return Ok(Some(step));
-        }
+    let braves = braving(player, host)?;
+    if braves != player.story.ground.braved {
+        player.story.ground.braved = braves;
+        player.travel.chart.forget_way();
+    }
+    if let Some(step) = tread(player, host)? {
+        return Ok(Some(step));
     }
     if player.state.hurts() == 0 {
         return Ok(None);
     }
-    // (Stood, where what the party is about ends the harm: fled from, the outpost's beams were never put out.)
-    if braves {
+    // (Stood, where what the party is about ends the harm: fled from, the outpost's beams were never put out. Nor is a burning inn
+    // fled from by the map: it burns down with whoever is in it.)
+    // (Nor is what was borne so held against the place once it is done: the pain priest's three strokes, asked for, had the spot
+    // he strikes at kept clear of, and the temple left by the map for a way round it, 2026-12-18.)
+    if player.story.current().is_some_and(|o| o.braves) {
+        player.state.forget_hurts();
         return Ok(None);
     }
     let Some(at) = player.bridge.position(host)? else { return Ok(None) };

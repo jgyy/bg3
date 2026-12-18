@@ -92,11 +92,24 @@ fn held_off(player: &Player, level: &str) -> Vec<[f64; 6]> {
 /// where the guards jail whoever they catch, elsewhere those it was warned off).
 pub(super) fn closed_off(player: &Player, level: &str) -> Vec<[f64; 6]> {
     let mut boxes = held_off(player, level);
-    match player.travel.chart.maps.peek(level).filter(|_| JAILING.contains(&level)) {
-        Some(map) => boxes.extend(map.guarded.iter().map(|(_, boxed)| *boxed)),
-        None => boxes.extend(player.story.explore.warned.boxes(level)),
-    }
+    boxes.extend(watched(player, level));
     boxes
+}
+
+/// The guarded boxes of `level` the party keeps out of: all of them where the guards jail whoever they catch, elsewhere those it was
+/// warned off.
+fn watched(player: &Player, level: &str) -> Vec<[f64; 6]> {
+    match player.travel.chart.maps.peek(level).filter(|_| JAILING.contains(&level)) {
+        Some(map) => map.guarded.iter().map(|(_, boxed)| *boxed).collect(),
+        None => player.story.explore.warned.boxes(level).collect(),
+    }
+}
+
+/// Whether `at` in `level` is guarded ground the party keeps out of. (What the walkthrough itself sends the party to is held to this
+/// alone: the goblins' quartermaster stands in the temple the party is held off from until its leaders are struck at, and the round
+/// that goes to her comes just before, 2026-12-18.)
+pub(crate) fn guarded(player: &Player, level: &str, at: Pos) -> bool {
+    within(&watched(player, level), at)
 }
 
 /// Whether the party has not come yet to the objective `until` in `level` (its furthest there is short of it).

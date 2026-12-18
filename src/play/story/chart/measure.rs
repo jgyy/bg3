@@ -235,13 +235,14 @@ pub fn walks_from(player: &mut Player, who: &str, from: Pos) -> Result<Option<Wa
 pub fn walks_from_each(player: &mut Player, who: &str, froms: &[Pos]) -> Result<Vec<Option<Walks>>, BridgeError> {
     let Some(map) = ready(player, who)? else { return Ok(vec![None; froms.len()]) };
     let jumps = super::jumps::in_company(player, who)?;
-    let drop_leap = super::jumps::drop_leap(player, who)?;
+    let (drop_leap, company) = (super::jumps::drop_leap(player, who)?, super::jumps::company(player, who)?);
     let links = usable(player)?;
     let no_jump = player.travel.chart.no_jumps();
     let (shut, bars) = (kept_off(player, &map.grid), super::shut_bars(player, &map.grid));
     let found: Vec<Option<Costs>> = std::thread::scope(|scope| {
         let (grid, links, no_jump, shut, bars) = (&map.grid, &links, &no_jump, &shut, &bars);
-        let searches: Vec<_> = froms.iter().map(|&from| scope.spawn(move || crate::map::route::costs(grid, from, links, Avoid { shut, no_jump, danger: &[], drop_leap, bars }, jumps))).collect();
+        let searches: Vec<_> =
+            froms.iter().map(|&from| scope.spawn(move || crate::map::route::costs(grid, from, links, Avoid { shut, no_jump, danger: &[], drop_leap, company, bars }, jumps))).collect();
         searches.into_iter().map(|search| search.join().ok().flatten()).collect()
     });
     Ok(found.into_iter().map(|costs| costs.map(|costs| Walks { map: map.clone(), costs: Arc::new(costs) })).collect())

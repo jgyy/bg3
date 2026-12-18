@@ -4,40 +4,42 @@
 //! The party came to the last act's end with 9,694 gold and not one healing potion: a trader was bought from only where one stood
 //! by the way, and nothing to wear was ever bought. An objective of its own ([`Goal::Shop`](super::story::walkthrough::Goal)) sends
 //! it round now, the nearest shop first; each is bought from until it holds nothing more that the party wants and can pay.
+//!
+//! Nor was anything bought in the first two acts, with a purse of some 1,500 gold of which 1,200 were kept back: the cheapest strong
+//! things of the game are sold there, by traders the story takes away (the goblins', the tieflings', the towers'). The rounds are
+//! made in every act now ([`super::shops`]), what is wanted by name ([`super::wishes`]) is paid for before all else, and the gold kept
+//! back grows with the party ([`kept_back`]).
 
 use std::collections::BTreeSet;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{choose, kit, supplies, Stage, Want, Ware, FILL, LOG};
-use crate::bridge::osi::{flat_distance, guid, Pos};
+use super::{choose, kit, shops, supplies, wishes, Stage, Want, Ware, FILL, LOG, SHORT};
+use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::story::gear::market;
 use crate::play::story::{self, loot, waypoint};
-use crate::play::{Player, Step};
+use crate::play::{pack, Player, Step};
 
-/// The shops of the Lower City that sell what the party fights with, wears and drinks.
-pub(super) const SHOPS: [&str; 11] = [
-    // (The Stormshore Tabernacle: healing potions and elixirs.)
-    "S_LOW_TempleGuardian_32ec6ad3-c085-4fc5-943b-e2e3a05d9f2b",
-    // (Dammon's forge.)
-    "S_DEN_Weaponsmith_e2ad06ec-8034-479a-9f69-b86faea6dc79",
-    "S_LOW_SteepsTrader_Armor_dc7d1866-a206-4029-81a4-ad18ffbcf3ea",
-    "S_LOW_SteepsTrader_Weapons_3c4ebba4-d2ba-4f07-98ed-bc523845ce3b",
-    "S_LOW_SteepsTrader_Consumables_99f983a5-e869-4712-b9db-b12272e53cc6",
-    // (Sorcerous Sundries: scrolls.)
-    "S_LOW_SteepsTrader_BooksAndScrolls_70a074ae-db79-4f1a-9b12-62a380adbd18",
-    "S_GLO_Derryth_2b537d2a-14c8-43b3-ab71-d537c925a2a7",
-    "S_LOW_DevilsFee_Helsik_299a1c00-ff53-415e-ad8e-9bcbbae55597",
-    "S_LOW_Traders_JewelVendor_d68c344d-e491-4ca6-b88e-959e68445bb8",
-    // (The Facemaker's Boutique.)
-    "S_LOW_Figaro_3ff2b7ea-3de2-4bdc-a600-c973f290bc09",
-    "S_LOW_FatherCarrion_b003409c-364f-4065-94bf-7436001d890e",
-];
 /// The least gold a round of the shops is begun, or gone on, with.
-const PURSE: i64 = kit::KEPT_BACK + 300;
+const PURSE: i64 = 60;
+/// How many times its worth a ware is taken to cost before the first is paid for (Wyll's way with words, on the easiest difficulty,
+/// brings it to 1.2; the game asks twice the worth of one with no such way).
+const RATE: f64 = 1.3;
+/// The purse that is full: the camp's larder is filled whole with it, and only up to some nights' food with less.
+const RICH: i64 = 3_000;
+/// The least gold a shop's keeper has for the party's spare things to be sold there.
+const SELLS_TO: i64 = 100;
+/// The fewest spare things worth putting up for sale.
+const SOLD_LEAST: usize = 3;
+/// The round of the camp's own traders, made in camp before the day ends ([`in_camp`]).
+const CAMP_ROUND: &str = "buy from the camp's traders";
+/// How long after one round of the camp's traders another is made (a night lies between two of them: their wares are new).
+const CAMP_AGAIN: Duration = Duration::from_secs(10 * 60);
+/// How long a round of the camp's traders counts as under way after it was last gone on with (the party may be called away from it).
+const CAMP_PACE: Duration = Duration::from_secs(20);
 /// How many trades may go wrong at one shop before the party goes on to the next.
 const BROKEN_MOST: u32 = 4;
 
@@ -62,17 +64,60 @@ pub(super) struct Tour {
     dressed: BTreeSet<(String, i64)>,
     /// for whom, and for which place, the ware picked last is
     fits: Option<(String, i64)>,
+    /// how much gold the purse is to hold still once the ware picked last is paid for
+    keep: i64,
+    /// when it was last gone on with
+    at: Option<Instant>,
 }
 
-/// Whether the party makes its round of the shops now.
+/// How much gold a party of this level keeps back from a round of the shops, for what the road may ask of it: little while its
+/// purse is small and the cheapest strong things of the game are on sale (the first act's), the old reserve once gold is plenty.
+pub(super) fn kept_back(level: i64) -> i64 {
+    match level {
+        ..=6 => 300,
+        7..=9 => 600,
+        _ => kit::KEPT_BACK,
+    }
+}
+
+/// How much gold is kept back from the ware picked on the round under way: None when no round is.
+pub(super) fn keeps(player: &Player) -> Option<i64> {
+    player.trade.tour.as_ref().filter(|_| touring(player)).map(|tour| tour.keep)
+}
+
+/// Whether the party makes its round of the shops now: the round of the objective at hand, or the camp's, gone on with a moment ago.
 pub(super) fn touring(player: &Player) -> bool {
-    player.trade.tour.as_ref().is_some_and(|tour| player.story.current().is_some_and(|o| o.name == tour.name))
+    let camps = |tour: &Tour| tour.name == CAMP_ROUND && tour.at.is_some_and(|at| at.elapsed() < CAMP_PACE);
+    player.trade.tour.as_ref().is_some_and(|tour| camps(tour) || player.story.current().is_some_and(|o| o.name == tour.name))
 }
 
-/// Goes on with the round of the shops made for the objective `name`: the step, or None once it is over.
-pub(crate) fn order(player: &mut Player, host: &str, name: &'static str) -> Result<Option<Step>, BridgeError> {
+/// In camp, before the day ends: goes on with a round of the camp's own traders ([`shops::CAMP`]), once a night; the step, or None
+/// when it is over, or was made not long ago.
+pub(crate) fn in_camp(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    if player.trade.camp_round.is_some_and(|at| at.elapsed() < CAMP_AGAIN) {
+        return Ok(None);
+    }
+    // (The walk to a trader is the errand's, which the camp's night does not otherwise come to.)
+    if matches!(player.trade.stage, Stage::Going(_)) && player.trade.tour.as_ref().is_some_and(|tour| tour.name == CAMP_ROUND) {
+        if let Some(tour) = player.trade.tour.as_mut() {
+            tour.at = Some(Instant::now());
+        }
+        if let Some(step) = super::errand(player, host, true)? {
+            return Ok(Some(step));
+        }
+    }
+    let step = order(player, host, CAMP_ROUND, shops::CAMP)?;
+    match player.trade.tour.as_mut().filter(|_| step.is_some()) {
+        Some(tour) => tour.at = Some(Instant::now()),
+        None => (player.trade.tour, player.trade.camp_round) = (None, Some(Instant::now())),
+    }
+    Ok(step)
+}
+
+/// Goes on with the round of `shops` made for the objective `name`: the step, or None once it is over.
+pub(crate) fn order(player: &mut Player, host: &str, name: &'static str, shops: &'static [&'static str]) -> Result<Option<Step>, BridgeError> {
     if player.trade.tour.as_ref().is_none_or(|tour| tour.name != name) {
-        player.trade.tour = Some(Tour { name, left: SHOPS.to_vec(), ..Tour::default() });
+        player.trade.tour = Some(Tour { name, left: shops.to_vec(), ..Tour::default() });
         player.trade.stage = Stage::Idle;
     }
     if player.trade.stage != Stage::Idle {
@@ -109,17 +154,30 @@ pub(crate) fn order(player: &mut Player, host: &str, name: &'static str) -> Resu
         player.trade.with = Some(shop.to_string());
         player.trade.place = place;
         player.trade.selling.clear();
+        // (What the party has no use for is sold where it comes to a shop that has gold for it: the purse is the fuller for what is
+        // wished for there. The shop is come back to for its wares once the sale is over.)
+        if !again && player.bridge.query("GetGold", &[json!(shop), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).is_some_and(|gold| gold >= SELLS_TO) {
+            let (junk, worth) = pack::for_sale(player, host)?;
+            if junk.len() >= SOLD_LEAST {
+                log_info!(LOG, "{name}: {} things worth {worth} gold that the party has no use for are sold there first", junk.len());
+                player.trade.selling = junk.iter().map(|item| guid(item).to_string()).collect();
+            }
+        }
         player.trade.left = None;
         player.trade.stage = Stage::Going(Instant::now());
         return Ok(Some(Step::Acted(format!("{name}: to a shop"))));
     }
-    // (Kept in a save before it counts as done: a load after it would have the gold back, and the round behind it.)
-    log_info!(LOG, "{name}: done, with {purse} gold left: saving the game (quicksave)");
-    player.save()?;
+    // (Kept in a save before it counts as done: a load after it would have the gold back, and the round behind it. Not the camp's
+    // round, which is made anew each night.)
+    if name != CAMP_ROUND {
+        log_info!(LOG, "{name}: done, with {purse} gold left: saving the game (quicksave)");
+        player.save()?;
+    }
     Ok(None)
 }
 
-/// Takes the shop nearest to `here` out of `left`: one whose keeper is there, alive, no enemy, trades, and stands on no ground kept off.
+/// Takes the shop nearest to `here` out of `left`: one whose keeper is there, alive, no enemy, trades, and stands on no guarded ground
+/// the party keeps out of.
 fn nearest(player: &mut Player, host: &str, level: &str, here: Pos, left: &mut Vec<&'static str>) -> Result<Option<&'static str>, BridgeError> {
     let at = player.bridge.positions(left)?;
     let mut open: Vec<(&'static str, Pos)> = left.iter().zip(at).filter_map(|(shop, at)| at.map(|at| (*shop, at))).collect();
@@ -129,7 +187,7 @@ fn nearest(player: &mut Player, host: &str, level: &str, here: Pos, left: &mut V
         let asks = [json!({ "query": "CanTrade", "args": [shop, null] }), json!({ "query": "IsDead", "args": [shop, null] }), json!({ "query": "IsEnemy", "args": [host, shop, null] })];
         let answers = player.bridge.batch(&asks)?;
         let told = |i: usize, at: &str| answers.get(i).and_then(|a| a.pointer(at)).and_then(Value::as_i64);
-        if told(0, "/args/1") == Some(1) && told(1, "/args/1") != Some(1) && told(2, "/args/2") != Some(1) && !story::explore::off_limits(player, level, at) {
+        if told(0, "/args/1") == Some(1) && told(1, "/args/1") != Some(1) && told(2, "/args/2") != Some(1) && !story::explore::guarded(player, level, at) {
             return Ok(Some(shop));
         }
         log_info!(LOG, "{shop} keeps no shop now");
@@ -142,42 +200,52 @@ fn nearest(player: &mut Player, host: &str, level: &str, here: Pos, left: &mut V
 pub(super) fn pick(player: &mut Player, host: &str, items: &[String], wares: &[Ware]) -> Result<Option<(usize, i64)>, BridgeError> {
     let Some(tour) = player.trade.tour.clone() else { return Ok(None) };
     let purse = loot::gold(player, host)?;
+    let kept = kept_back(player.bridge.level(host)?.unwrap_or(1));
     // (What was refused once is worth nothing to anybody who chooses.)
     let open: Vec<Ware> = items.iter().zip(wares).map(|(item, w)| if tour.refused.contains(guid(item)) { Ware { worth: 0, ..*w } } else { *w }).collect();
-    let mut fits = None;
-    let mut choice = None;
-    for want in [Want::Tools, Want::Potions, Want::Gear, Want::Kit, Want::Supplies] {
-        choice = match want {
+    let (mut fits, mut keep, mut choice) = (None, 0, None);
+    // (What a thing to wear will cost, by what the last ware did: its worth is what the story tells, its price what the trader asks.)
+    let rate = player.trade.rate.unwrap_or(RATE);
+    // (Gold is kept for what is wanted most at the shops of the round still to come: the rest is bought with what that leaves.)
+    let land = player.state.level.clone().unwrap_or_default();
+    let kept = kept + (wishes::ahead(&land, &tour.left, &story::party(player)?) as f64 * rate).ceil() as i64;
+    let offered: Vec<(&str, i64)> = items.iter().zip(&open).map(|(item, w)| (item.as_str(), (w.worth as f64 * rate).ceil() as i64)).collect();
+    // (What is wanted by name before all else, and the scroll that raises the dead, with the last of the purse; healing next; then what
+    // serves the party better than what it wears, the fights' kit when gold is plenty, and food, each with what its reserve leaves.)
+    for (want, first) in [(Want::Tools, false), (Want::Gear, true), (Want::Kit, true), (Want::Potions, false), (Want::Gear, false), (Want::Kit, false), (Want::Supplies, false)] {
+        let (found, kept_now) = match want {
             Want::Tools => {
                 kit::tools_count(player)?;
-                kit::choose_tool(&player.trade.held, &open)
+                (kit::choose_tool(&player.trade.held, &open), 0)
             }
-            _ if purse < PURSE => None,
-            Want::Potions if kit::potions(player)? < kit::potions_wanted(story::party(player)?.len(), purse) => kit::choose_potion(&open),
-            Want::Potions => None,
-            Want::Gear => {
-                let offered: Vec<(&str, i64)> = items.iter().zip(&open).map(|(item, w)| (item.as_str(), w.worth)).collect();
-                market::best(player, host, &offered, purse - kit::KEPT_BACK, &tour.dressed)?.map(|buy| {
+            Want::Potions if kit::potions(player)? < kit::potions_wanted(story::party(player)?.len(), purse) => (kit::choose_potion(&open).filter(|(_, worth)| *worth <= purse), 0),
+            Want::Gear => match market::best(player, host, &offered, (purse, kept), first, &tour.dressed)? {
+                Some(buy) => {
                     fits = Some((buy.member, buy.slot));
-                    (buy.ware, open[buy.ware].worth)
-                })
-            }
-            Want::Kit => {
+                    (Some((buy.ware, open[buy.ware].worth)), buy.keep)
+                }
+                None => (None, 0),
+            },
+            Want::Kit if first => {
                 kit::count(player, true)?;
-                player.trade.held.choose(&open)
+                (player.trade.held.choose(&open).filter(|(i, worth)| kit::raises(&open[*i]) && *worth <= purse), 0)
             }
-            Want::Supplies if supplies(player)? < FILL => choose(&open),
-            Want::Supplies => None,
+            Want::Kit if purse > kit::KEPT_BACK => {
+                kit::count(player, true)?;
+                (player.trade.held.choose(&open).filter(|(_, worth)| kit::affordable(*worth, purse, kit::KEPT_BACK)), kit::KEPT_BACK)
+            }
+            Want::Supplies if purse > kept && supplies(player)? < if purse >= RICH { FILL } else { SHORT } => (choose(&open), kept),
+            _ => (None, 0),
         };
-        if choice.is_some() {
-            player.trade.want = want;
+        if found.is_some() {
+            (choice, keep, player.trade.want) = (found, kept_now, want);
             break;
         }
     }
     if let Some(tour) = player.trade.tour.as_mut() {
         tour.done = choice.is_none();
         tour.picked = choice.map(|(i, _)| guid(&items[i]).to_string());
-        tour.fits = fits;
+        (tour.fits, tour.keep) = (fits, keep);
     }
     Ok(choice)
 }
@@ -210,14 +278,23 @@ pub(super) fn holds_picked(player: &mut Player) -> Result<i64, BridgeError> {
     Ok(0)
 }
 
-/// Something to wear or to fight with was bought: the place it is for is seen to, and the party's gear is looked at again.
-pub(super) fn bought(player: &mut Player) {
+/// Something to wear or to fight with was bought: it is handed to the one it was bought for (a bow bought for one was taken up by
+/// another, who looked at the host's pack first), the place it is for is seen to, and the party's gear is looked at again.
+pub(super) fn bought(player: &mut Player, host: &str) -> Result<(), BridgeError> {
     if player.trade.want != Want::Gear {
-        return;
+        return Ok(());
+    }
+    let Some((fits, picked)) = player.trade.tour.as_mut().map(|tour| (tour.fits.take(), tour.picked.clone())) else { return Ok(()) };
+    if let Some((member, _)) = fits.as_ref().filter(|(member, _)| !same(member, host)) {
+        let carried = player.bridge.inventory(host)?;
+        if let Some(item) = carried.iter().find(|item| picked.as_deref() == Some(guid(item))) {
+            player.bridge.call("ToInventory", &[json!(item), json!(member), json!(1), json!(0), json!(0)])?;
+        }
     }
     if let Some(tour) = player.trade.tour.as_mut() {
-        tour.dressed.extend(tour.fits.take());
+        tour.dressed.extend(fits);
     }
     player.story.gear.anew();
     player.story.gear.check = true;
+    Ok(())
 }

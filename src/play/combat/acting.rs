@@ -10,32 +10,84 @@ const HURT_CASTER: f64 = 0.5;
 /// The party's non-lethal blows: a passive toggled for the whole party, and the status it gives while on.
 const NON_LETHAL: (&str, &str) = ("NonLethal", "NON_LETHAL");
 
-/// How long a toggle of the party's blows is given to show before another.
+/// How long a toggle of the party's blows is given to show before the party's blows are looked at again.
 const TOGGLES: std::time::Duration = std::time::Duration::from_secs(3);
+/// How many hit points one to be knocked out has at least for a blow or a cantrip to be no danger to its life: more than the
+/// hardest of either does at the levels such fights are fought at.
+const HALE: i64 = 40;
+/// The same for a cantrip from afar, for each time the cantrip strikes at the caster's level.
+const HALE_AFAR: i64 = 34;
 
 /// Sets the party's blows non-lethal where the objective has someone to knock out, and back again where it has not;
-/// whether they were toggled. (One toggle sets the whole party's, so it is the host's that is looked at: a summon
-/// never has it, and toggled on its account would only switch the party's back and forth.)
+/// whether they were toggled. One toggle sets the whole party's to what the one toggled comes to, so it is made through
+/// a living member whose blows are not as wanted: looked for every few seconds. (The host's alone used to be looked at:
+/// one raised in the fight came back with lethal blows and nobody noticed, and with the host fallen the toggle went
+/// back and forth every three seconds to the fight's end, 2026-12-18. A summon never has it.)
 pub(super) fn mind_the_blows(player: &mut Player, objective: Option<&'static Objective>) -> Result<bool, BridgeError> {
-    let wanted = objective.is_some_and(|o| !o.knock_out.is_empty());
-    let Some(host) = player.story.host().map(str::to_string) else { return Ok(false) };
-    let toggled = player.combat.blows_toggled.is_some_and(|t| t.elapsed() < TOGGLES);
-    if toggled || player.bridge.has_status(&host, NON_LETHAL.1)? == wanted {
-        if !wanted {
-            player.combat.to_draw = None;
-            return Ok(false);
+    if player.combat.blows_toggled.is_none_or(|t| t.elapsed() >= TOGGLES) {
+        player.combat.blows_toggled = Some(Instant::now());
+        let members = story::party(player)?;
+        player.combat.sparing = objective.is_some_and(|o| !o.knock_out.is_empty()) || members.first().map(|host| kept_alive_about(player, host)).transpose()?.unwrap_or(false);
+        let wanted = player.combat.sparing;
+        for member in members {
+            if player.bridge.hitpoints(&member)?.is_none_or(|hp| hp <= 0) || player.bridge.has_status(&member, NON_LETHAL.1)? == wanted {
+                continue;
+            }
+            log_info!(LOG, "the party {} non-lethal blows (through {member})", if wanted { "takes up" } else { "gives up" });
+            player.bridge.call("TogglePassive", &[json!(member), json!(NON_LETHAL.0)])?;
+            return Ok(true);
         }
-        return draw_melee(player);
     }
-    log_info!(LOG, "the party {} non-lethal blows", if wanted { "takes up" } else { "gives up" });
-    player.bridge.call("TogglePassive", &[json!(host), json!(NON_LETHAL.0)])?;
-    player.combat.blows_toggled = Some(Instant::now());
-    Ok(true)
+    if !player.combat.sparing {
+        player.combat.to_draw = None;
+        return Ok(false);
+    }
+    draw_melee(player)
 }
 
-/// Whether the objective has `name` knocked out, or won over, rather than killed.
+/// What the game tells of why it may have refused `who`'s blow at `target`, for the log: how far the one it was aimed at
+/// stands and whether it is in the striker's sight, what is left of the turn's metres and actions, whether the striker
+/// can act at all, whether its blows spare and its weapons are out.
+pub(super) fn why_refused(player: &Player, who: &str, target: Option<&str>) -> String {
+    let b = &player.bridge;
+    let number = |n: Option<f64>| n.map_or("?".to_string(), |n| format!("{n:.1}"));
+    let far = target.and_then(|target| b.distance(who, target).ok().flatten());
+    let asked = |name: &str, args: &[serde_json::Value]| b.query(name, args).ok().flatten().and_then(|a| a.last().and_then(serde_json::Value::as_i64)) == Some(1);
+    let held: Vec<&str> = INCAPACITATED.iter().copied().filter(|g| asked("HasActiveStatusWithGroup", &[json!(who), json!(g), serde_json::Value::Null])).collect();
+    let seen = target.is_none_or(|target| asked("HasLineOfSight", &[json!(who), json!(target), serde_json::Value::Null]));
+    format!(
+        "{} m off{}, {} m of movement and {} actions left{}{}{}",
+        number(far),
+        if seen { "" } else { " and out of its sight" },
+        number(b.resource(who, "Movement", 0).ok().flatten()),
+        number(b.resource(who, "ActionPoint", 0).ok().flatten()),
+        if held.is_empty() { String::new() } else { format!(", {}", held.join(" ")) },
+        if b.has_status(who, NON_LETHAL.1).unwrap_or(false) { ", its blows non-lethal" } else { "" },
+        if asked("IsWeaponUnsheathed", &[json!(who), serde_json::Value::Null]) { "" } else { ", its weapons away" }
+    )
+}
+
+/// Those of the company who are met as enemies: knocked out wherever they are fought, whatever is pursued then. (The drow
+/// was spared by the one objective that seeks her out: fought under another, a save loaded beside her with the grove's
+/// errands owed, the party's blows were set to kill and she was dead in half a minute, 2026-12-18.)
+const KEPT_ALIVE: [&str; 1] = [crate::play::story::walkthrough::MINTHARA];
+/// How near the party one of them stands, an enemy still, for the party's blows to be set to spare.
+const KEPT_NEAR: f64 = 60.0;
+
+/// Whether one of [`KEPT_ALIVE`] is an enemy still and stands near `host`.
+fn kept_alive_about(player: &Player, host: &str) -> Result<bool, BridgeError> {
+    for name in KEPT_ALIVE {
+        let enemy = player.bridge.query("IsEnemy", &[json!(host), json!(name), serde_json::Value::Null])?.and_then(|a| a.last().and_then(serde_json::Value::as_i64)) == Some(1);
+        if enemy && !player.bridge.is("IsDead", name)? && player.bridge.distance(host, name)?.is_some_and(|d| d <= KEPT_NEAR) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether `name` is knocked out, or won over, rather than killed: the objective has it so, or it is one of [`KEPT_ALIVE`].
 pub(super) fn spared(objective: Option<&'static Objective>, name: &str) -> bool {
-    objective.is_some_and(|o| o.knock_out.iter().any(|k| crate::bridge::osi::same(k, name))) || won_over(objective, name)
+    KEPT_ALIVE.iter().any(|k| crate::bridge::osi::same(k, name)) || objective.is_some_and(|o| o.knock_out.iter().any(|k| crate::bridge::osi::same(k, name))) || won_over(objective, name)
 }
 
 /// Whether the objective has `name` won over by a spell: no blow at all is struck at them.
@@ -470,7 +522,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
         if let Some(step) = story_cast(player, who, t, objective, movement)? {
             return Ok(Some(step));
         }
-        if let Some((ally, d)) = tactics::downed_ally(player, who)? {
+        if let Some((ally, d)) = tactics::downed_ally(player, who, foes)? {
             if d <= HELP_REACH {
                 player.combat.helped.insert(guid(&ally).to_string(), Instant::now());
                 log_info!(LOG, "{who} helps {ally} up");
@@ -544,7 +596,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     } else {
         movement + MELEE_REACH
     };
-    if whole && caster && !only_spared && !t.silenced && objective.is_none_or(|o| o.knock_out.is_empty()) {
+    if whole && caster && !only_spared && !t.silenced && !foes.iter().any(|f| spared(objective, &f.name)) {
         // A caster whose slots are spent reads a scroll its pack holds sooner than it casts a cantrip (and its mind,
         // which a scroll's spell goes by, is the party's best).
         if tactics::ranged(player, who, t, false)?.is_none_or(|(_, cost)| cost.slot.is_none()) {
@@ -555,7 +607,9 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     }
     if whole && caster && !only_spared {
         // From afar: where the enemy is in sight and in range, else from nearer, else at another that is.
-        if let Some((spell, cost)) = tactics::ranged(player, who, t, false)? {
+        // (In a fight that is easy a cantrip: the slots are kept for the hard ones.)
+        let thrifty = kit::easy(player, foes)?;
+        if let Some((spell, cost)) = tactics::ranged(player, who, t, thrifty)? {
             let afar = arts::harmed(spell, &afar, foes);
             let range = cost.range.unwrap_or(SPELL_RANGE).min(SPELL_RANGE);
             let Some(enemy) = tactics::target(&afar, focus, &t.out_of_reach, range) else { return Ok(None) };
@@ -604,6 +658,25 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             return Ok(Some(Step::Acted(format!("struck at {}", enemy.name))));
         }
     }
+    // (With only those to be knocked out left, a caster still strikes from afar while one of them is far from falling: a
+    // cantrip hurts it and cannot kill it yet. Walked up to her with a mace and a rapier instead, the cleric and the
+    // warlock stood within the drow's reach turn after turn, 2026-12-18.)
+    if whole && caster && only_spared && !t.silenced {
+        if let Some((spell, cost)) = tactics::ranged(player, who, t, true)?.filter(|(_, cost)| cost.slot.is_none()) {
+            let range = cost.range.unwrap_or(SPELL_RANGE).min(SPELL_RANGE);
+            // (A cantrip strikes once more at the fifth, the eleventh and the seventeenth level.)
+            let least = HALE_AFAR * (1 + (player.bridge.level(who)?.unwrap_or(1) + 1) / 6);
+            let hale = foes.iter().filter(|e| e.seen && !e.asleep && e.distance <= range && e.hp >= least && !won_over(objective, &e.name));
+            if let Some(enemy) = hale.min_by(|a, b| a.distance.total_cmp(&b.distance)) {
+                player.combat.foes.insert(enemy.name.clone());
+                player.combat.last_target = Some(enemy.name.clone());
+                player.combat.strikes(player.state.round);
+                log_info!(LOG, "{who} casts {spell} at {}, who is to be knocked out and far from falling ({} hit points)", enemy.name, enemy.hp);
+                cast(player, who, t, spell, &cost, &enemy.name)?;
+                return Ok(Some(Step::Acted(format!("struck at {}", enemy.name))));
+            }
+        }
+    }
     // With the weapon: struck where it stands in reach, walked up to first where it does not.
     let here = player.bridge.position(who)?.unwrap_or_default();
     if let Some(enemy) = tactics::target(foes, focus, &t.out_of_reach, reach) {
@@ -623,7 +696,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             }
         }
         // (A class's own blow in place of the turn's first plain one, where there is one for this enemy.)
-        if tactics::in_reach(here, enemy) && within && whole && objective.is_none_or(|o| o.knock_out.is_empty()) {
+        if tactics::in_reach(here, enemy) && within && whole && !spared(objective, &enemy.name) {
             if let Some((spell, cost)) = classes::blow(player, who, t, enemy)? {
                 player.combat.strikes(player.state.round);
                 log_info!(LOG, "{who} uses {spell} on {}", enemy.name);
@@ -662,10 +735,14 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             // (Struck from where the barbarian stands, so only at an enemy right beside it; refused, the plain blow
             // is ordered next.)
             let reckless = whole && enemy.distance <= BESIDE + 0.5 && !hovers && knows(tactics::RECKLESS) && !t.used.iter().any(|u| u == tactics::RECKLESS);
-            // (Where someone is to be knocked out, the plain attack only: a spell cast by the story takes no notice of
-            // the party's blows being non-lethal, and killed one to be spared.)
-            let sparing = objective.is_some_and(|o| !o.knock_out.is_empty());
-            let swung = match (reckless && !sparing, rooted && !sparing, swing && !sparing) {
+            // (At one to be knocked out, the story's plain attack first: it was seen to spare. Refused, the blow struck
+            // from where the striker stands, then the one walked up to, while the enemy is far from falling: no blow
+            // kills it then, whatever the game makes of the party's blows being non-lethal. The story's attack alone,
+            // ordered three times in a third of a second, left four members standing about the drow for four minutes,
+            // 2026-12-18. The others of such a fight are struck as in any.)
+            let reckless = reckless && !spared(objective, &enemy.name);
+            let (rooted, swing) = if spared(objective, &enemy.name) { (way == 1 && enemy.hp >= HALE, way == 2 && enemy.hp >= HALE) } else { (rooted, swing) };
+            let swung = match (reckless, rooted, swing) {
                 (true, ..) => {
                     t.used.push(tactics::RECKLESS.to_string());
                     player.bridge.use_spell_here(who, tactics::RECKLESS, &enemy.name)?

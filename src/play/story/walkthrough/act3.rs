@@ -302,6 +302,8 @@ pub(super) const LINE: &[Objective] = &[
     plain("explore Rivington", "BGO_Main_A", Goal::Explore, Done::GivenUp("explore Rivington")),
     // (Every enemy left in it, for its experience.)
     plain("hunt down what is left in Rivington", "BGO_Main_A", Goal::Hunt, Done::GivenUp("hunt down what is left in Rivington")),
+    // (Danthelon's gloves and cloak, the gith armourer's bow, the circus's own: `trade::wishes`.)
+    plain("buy from Rivington's traders", "BGO_Main_A", Goal::Shop(shops::RIVINGTON), Done::GivenUp("buy from Rivington's traders")),
     // Rivington's and the Crossing's side matters, south to north as the road goes, before the fortress (the level's
     // experience is what the Lower City's gate asks for, and most of these lapse once the party has gone on).
     // Act3_WYR_DevilishOx.txt: the ox asks to be carried into the city; agreed with, it turns into an apple in the pack.
@@ -689,7 +691,7 @@ pub const LAST: &[Objective] = &[
 /// order: with Gortash dead the brain shuts the Foundry on those who work in it, and the Foundry's end drowns the Throne), the brain.
 pub const THRONE: &[Objective] = &[
     // (What the gold is for: the hardest fights of the game are all that is left.)
-    plain("stock up in the Lower City's shops", "CTY_Main_A", Goal::Shop, Done::GivenUp("stock up in the Lower City's shops")),
+    plain("stock up in the Lower City's shops", "CTY_Main_A", Goal::Shop(shops::LOWER_CITY), Done::GivenUp("stock up in the Lower City's shops")),
     // Act3b_LOW_BellyOfTheBeast.txt, Act3i_IRN_IronThrone.txt: the Iron Throne is gone
     // to by the submersible under Flymm Cargo (before the Foundry, a switch of which takes it away unvisited). Docked, the party
     // stands in it; the countdown to its ruin starts only down the ladder, and the wheel takes the party straight back.
@@ -764,7 +766,7 @@ pub const END: &[Objective] = &[
     plain("return to the Lower City for the brain", "BGO_Main_A", Goal::Use(TO_LOWER_CITY), Done::LeftLevel("BGO_Main_A")),
     // Act3b_END_EmperorPreludeCave.txt: the boat from the dock takes the party to the pool, with no way back.
     grow!("grow strong enough for the brain", "CTY_Main_A", 12),
-    plain("stock up for the brain", "CTY_Main_A", Goal::Shop, Done::GivenUp("stock up for the brain")),
+    plain("stock up for the brain", "CTY_Main_A", Goal::Shop(shops::LOWER_CITY), Done::GivenUp("stock up for the brain")),
     Objective {
         needs: Some(&grown!("grow strong enough for the brain", 12)),
         prefer: &["go", "board", "ready", "yes"],

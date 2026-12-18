@@ -13,6 +13,7 @@ use super::menus::{self, Act};
 use super::story::company::{self, Loss};
 use super::story::explore::areas::{gate, journal};
 use super::{Player, Step};
+use crate::bridge::osi::Pos;
 use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
@@ -319,6 +320,24 @@ impl Player {
         self.bad_saves = back;
         self.reload = true;
         Ok(Some(Step::Acted("a quest's loss is taken back".into())))
+    }
+
+    /// One of the party fell into a chasm at `at`. Out of a fight it is the walking's own doing (it came after a jump of the host's and
+    /// fell short), and is taken back as a player takes it back, by loading the game from before it: nothing is paid to raise them
+    /// (the user's rule, 2026-12-18: "revert to a save whereby reviving is never used at all i dont want to waste a single gold on this
+    /// bug"; Withers had been paid three times that morning for Lae'zel, who fell into the bog's deep water after each of Wyll's jumps
+    /// over it). The jump that led there, the host's last, is none from then on.
+    pub(super) fn fell_into_a_chasm(&mut self, faller: &str, at: Pos, fresh: bool) {
+        self.travel.fell(at);
+        // (Not for a fall the bot reads of as it starts: that one is long over, raised or loaded back from.)
+        if !fresh || self.state.in_combat() || self.reload {
+            return;
+        }
+        if let Some(gap) = self.travel.across {
+            self.travel.chart.deadly_jump(&[gap.from, gap.landing]);
+        }
+        log_warning!(LOG, "{faller} fell into a chasm out of a fight: no jump is made there again, and the last save is loaded (nothing is paid to raise them)");
+        (self.bad_saves, self.reload) = (0, true);
     }
 
     /// Loads the save that stands at `step` of [`company::STEPS_BACK`] to have `name` back.

@@ -81,6 +81,8 @@ pub struct GameState {
     pub casts: BTreeMap<String, Vec<Cast>>,
     /// the event at which the game last took up an order to cast of each character's (GUIDs): told at once, long before the cast
     pub taken_up: BTreeMap<String, i64>,
+    /// the last spell or blow each character was seen to begin, and the event that told of it (by GUID)
+    pub begun: BTreeMap<String, (i64, String)>,
     /// when the events were last read
     pub heard_at: Option<std::time::Instant>,
     /// the event at which each caster was last counterspelled (GUIDs)
@@ -329,6 +331,9 @@ impl GameState {
             "OnStoryOverride" => {
                 self.taken_up.insert(guid(e.s(0)).to_string(), e.seq);
             }
+            "UsingSpell" => {
+                self.begun.insert(guid(e.s(0)).to_string(), (e.seq, e.s(1).to_string()));
+            }
             // (A counterspell that takes: what was being cast is cast and spent all the same, though the game then says
             // it failed.)
             "UsingSpellOnTarget" if e.s(2).contains("Counterspell_Success") => {
@@ -383,8 +388,13 @@ impl GameState {
     /// is the one ordered): Some(false) once it was cast, Some(true) when the game refused it, None while neither is
     /// heard. (A character also casts and is refused things nobody ordered: an attack of opportunity that found no
     /// one in reach. Only the one ordered counts.)
+    /// (A refusal the ordered one's beginning follows was not the order's: the game ends whatever blow the character was
+    /// still aiming before it takes up the one ordered, and says so with the same words. Taken for a refusal, the order
+    /// was given again, which ended the blow just begun: three in a third of a second, and the turn passed with nothing
+    /// struck, 2026-12-18.)
     pub fn outcome(&self, who: &str, seq: i64, ordered: impl Fn(&str) -> bool) -> Option<bool> {
-        let since = self.casts.get(guid(who))?.iter().filter(|c| c.seq > seq && ordered(&c.spell));
+        let begun = self.begun.get(guid(who)).filter(|(_, spell)| ordered(spell)).map_or(0, |(at, _)| *at);
+        let since = self.casts.get(guid(who))?.iter().filter(|c| c.seq > seq && ordered(&c.spell) && !(c.refused && c.seq < begun));
         // (One counterspelled was no refusal.)
         let countered = self.countered.get(guid(who)).is_some_and(|&at| at > seq);
         since.map(|c| c.refused && !countered).min()

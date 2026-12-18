@@ -5,8 +5,11 @@ use std::path::Path;
 
 use super::worth::Gift;
 use super::{BODY, ENCHANTED, HANDS, LOG};
+use crate::bridge::osi::same;
 use crate::log_info;
 use crate::map::stats::{self, Stats};
+use crate::play::combat::tactics::caster;
+use crate::play::trade::wishes;
 
 /// A body armour, as the game's data describes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +68,8 @@ pub(super) struct Weapon {
     pub(super) ranged: bool,
     /// what it brings beside its blow
     pub(super) gift: Gift,
+    /// whom of the party it is wished for by name, and what that adds to its worth in their hand
+    pub(super) meant: Option<(&'static str, f64)>,
 }
 
 /// How much what a weapon brings beside its blow counts for one who strikes with it, for each point of a blow.
@@ -82,9 +87,20 @@ impl Weapon {
         }
     }
 
-    /// This weapon, with what it brings beside its blow.
-    pub(super) fn with(self, gift: Option<&Gift>) -> Weapon {
-        Weapon { gift: gift.copied().unwrap_or_default(), ..self }
+    /// This weapon as the thing of the entry `stat` in the game's stats: with what that brings beside its blow, and whom of `party` it
+    /// is wished for by name ([`wishes::meant`]).
+    pub(super) fn of(self, stat: &str, gifts: &HashMap<String, Gift>, party: &[String]) -> Weapon {
+        Weapon { gift: gifts.get(stat).copied().unwrap_or_default(), meant: wishes::meant(stat, party), ..self }
+    }
+
+    /// What it is worth in `member`'s hand, the other hand `free` or not: None where it cannot be held so, or is wished for for another.
+    pub(super) fn serves_to(&self, member: &str, free: bool) -> Option<f64> {
+        let plain = self.serves(free, caster(member))?;
+        match self.meant {
+            Some((who, points)) if same(who, member) => Some(plain + points),
+            Some(_) => None,
+            None => Some(plain),
+        }
     }
 
     /// What it is worth in the hand of one whose other hand is `free` or not: by its blow mostly to one who strikes, by what else
@@ -124,7 +140,7 @@ pub(super) fn weapons(stats: &Stats) -> HashMap<String, Weapon> {
         let own = more + ENCHANTED * enchantment;
         let one = damage + own;
         let both = stats.field(name, "VersatileDamage").and_then(dice).map_or(one, |d| d + own);
-        out.insert(name.clone(), Weapon { one, both, two_handed: properties.contains("Twohanded"), ranged, gift: Gift::default() });
+        out.insert(name.clone(), Weapon { one, both, two_handed: properties.contains("Twohanded"), ranged, gift: Gift::default(), meant: None });
     }
     out
 }

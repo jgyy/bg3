@@ -47,6 +47,20 @@ impl Loot {
         self.emptied.clear();
         self.round.clear();
     }
+
+    /// Takes `chest`, brought on the stage at `at` a moment ago (dug up: buried, it was no thing to walk to, and was left as out of
+    /// reach), for one of the level's containers to empty, `locked` or not.
+    pub(crate) fn unearthed(&mut self, chest: &str, at: [f64; 3], locked: bool) {
+        self.emptied.retain(|c| c != chest);
+        self.round.remove(chest);
+        self.deferred.retain(|(c, _)| c != chest);
+        if let Some((_, caches)) = self.caches.as_mut().filter(|(_, caches)| !caches.iter().any(|(c, _)| c == chest)) {
+            caches.push((chest.to_string(), at));
+        }
+        if locked && !self.locked.iter().any(|c| c == chest) {
+            self.locked.push(chest.to_string());
+        }
+    }
 }
 
 /// The logger of this module.
@@ -419,6 +433,17 @@ pub fn window(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result
         return Ok(Some(Step::Waited("a container's window is on show".into())));
     }
     let button = |name: &str| shown.named(name).filter(|b| b.enabled != Some(false));
+    // (The camp's chest, opened to have things laid in it, is not emptied.)
+    match super::upkeep::camp::window(player)? {
+        super::upkeep::camp::Window::Other => {}
+        super::upkeep::camp::Window::Held(step) => return Ok(Some(step)),
+        super::upkeep::camp::Window::Close => {
+            if let Some(close) = button(WINDOW.2) {
+                player.bridge.ui_act(&json!({ "click": { "id": close.id } }))?;
+            }
+            return Ok(Some(Step::Acted("closed the camp's chest".into())));
+        }
+    }
     if player.story.loot.took.is_none_or(|t| t.elapsed() > OPEN_TIME) {
         // (A parasite goes to whoever's pack the game puts it into, for good: the host takes those out first, see [`jars`].)
         if let (Some((what, _)), Some(host)) = (player.story.loot.opened.clone(), player.story.host().map(str::to_string)) {
@@ -584,7 +609,7 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
     }
     // (And with few nights in hand it goes for more whatever it is at, if that can wait.)
     let can_wait = !(o.held || o.stays || o.sleepless || o.guided || o.alone);
-    if let Some(step) = crate::play::trade::errand(player, host, afield || o.goal == Goal::Shop || (can_wait && player.trade.larder_low()))? {
+    if let Some(step) = crate::play::trade::errand(player, host, afield || matches!(o.goal, Goal::Shop(_)) || (can_wait && player.trade.larder_low()))? {
         return Ok(Some(step));
     }
     // (A container walked to already is walked on to first.)

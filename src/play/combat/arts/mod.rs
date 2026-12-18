@@ -45,12 +45,14 @@ pub(super) use shield::{strip, DARTS_SCROLL};
 pub(super) use throne::{Rescue, LEVEL as THRONE};
 
 /// Every one of these spells and powers, to be asked about with the others once a turn.
-pub(super) const SPELLS: [&str; 15] = [
+pub(super) const SPELLS: [&str; 17] = [
     reach::FLIGHT,
     "Target_MistyStep_Githyanki",
     "Target_MistyStep",
     hush::SILENCE,
     plea::PLEA,
+    powers::BLAST,
+    powers::GUIDANCE.0,
     powers::TRANSFUSE,
     powers::STAKES,
     powers::IMPERIL,

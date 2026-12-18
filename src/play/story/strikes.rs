@@ -314,7 +314,7 @@ pub(super) fn cast_on(player: &mut Player, o: &Objective, spell: &str, obj: &str
     }
     if times >= CASTS {
         log_info!(LOG, "{}: {spell} was cast at {obj} {times} times and nothing came of it: given up", o.name);
-        player.story.give_up(o.name);
+        player.story.give_up_for_nothing(o.name);
         return Ok(Step::Acted(format!("gave up on {}", o.name)));
     }
     player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());

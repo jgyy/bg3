@@ -88,6 +88,32 @@ pub(super) fn help_up(player: &mut Player) -> Result<Option<Step>, BridgeError> 
     Ok(Some(Step::Acted("helped a downed ally up".into())))
 }
 
+/// How long one of the party is at no hit points, neither dead nor down, before a rest is what it is taken to need: until then it
+/// may be dying yet (falling, burning), and the game says so a moment later.
+const AT_NONE: Duration = Duration::from_secs(5);
+
+/// Who of the party was seen at no hit points, and since when.
+#[derive(Debug, Clone, Default)]
+pub(super) struct AtNone(Vec<(String, Instant)>);
+
+impl AtNone {
+    /// Whether `member`, at no hit points now, has been so for [`AT_NONE`]: noted from the first time it is asked.
+    pub(super) fn stands(&mut self, member: &str) -> bool {
+        match self.0.iter().find(|(who, _)| who == member) {
+            Some((_, since)) => since.elapsed() > AT_NONE,
+            None => {
+                self.0.push((member.to_string(), Instant::now()));
+                false
+            }
+        }
+    }
+
+    /// Notes that `member` has hit points again.
+    pub(super) fn up(&mut self, member: &str) {
+        self.0.retain(|(who, _)| who != member);
+    }
+}
+
 /// A scroll of revivify (its template): what a party carries against a member's death.
 pub(crate) const REVIVIFY_SCROLL: &str = "LOOT_SCROLL_Revivify_c1c3e4fb-d68c-4e10-afdc-d4550238d50e";
 /// The spell the scroll holds.
@@ -138,6 +164,11 @@ const WITHERS_ASKS: i64 = 200;
 /// How long nobody gets nearer the dead before they are taken for out of reach, and how much nearer counts, in metres.
 const BODY_FAR: (Duration, f64) = (Duration::from_secs(25), 2.0);
 
+/// How long Withers is given to raise whom he was asked to before a scroll is read over them in camp.
+const WITHERS_TAKES: Duration = Duration::from_secs(30);
+/// How far from the living in camp a body lies that was left out in the land, in metres (the camp is a place of its own, far from all).
+const LEFT_BEHIND: f64 = 150.0;
+
 /// Notes how far from the body `dead` the living have got, `far` metres now.
 fn note_body(body: &mut Option<(String, f64, Instant)>, dead: &str, far: f64) {
     if body.as_ref().is_none_or(|(of, nearest, _)| of != dead || far < nearest - BODY_FAR.1) {
@@ -168,10 +199,16 @@ pub(crate) fn unraisable(player: &Player, host: &str) -> Result<bool, BridgeErro
     }
     // (Where no walk leads: the hero drowned in the Iron Throne, washed up a kilometre from the others, and they stood with their
     // scrolls for minutes, 2026-12-16.)
+    // (Unless Withers raises them, who asks no body of anybody: Lae'zel lay at the foot of a chasm, the party in camp beside him with
+    // near a thousand gold, and the save was loaded instead, 2026-12-18.)
     if let Some((body, far, since)) = &player.story.upkeep.body {
         if since.elapsed() > BODY_FAR.0 && dead.contains(body) {
-            log_info!(LOG, "{body} lies dead {far:.0} m off and nobody gets nearer: not to be raised");
-            return Ok(true);
+            let gold = crate::play::story::loot::gold(player, living.first().map_or(host, String::as_str))?;
+            if host_dead || gold < WITHERS_ASKS * dead.len() as i64 {
+                log_info!(LOG, "{body} lies dead {far:.0} m off and nobody gets nearer, and {gold} gold is not what Withers asks: not to be raised");
+                return Ok(true);
+            }
+            return Ok(false);
         }
     }
     let packs: Vec<String> = dead.iter().chain(&living).cloned().collect();
@@ -204,12 +241,22 @@ pub(super) fn revive(player: &mut Player, host: &str) -> Result<Option<Step>, Br
     if player.story.upkeep.revive_tries >= REVIVE_TRIES {
         return Ok(None);
     }
+    // (Nor while Withers, paid a moment ago, is raising them: a scroll was read over Lae'zel as she stood up, and was spent for nothing.)
+    if player.story.upkeep.last_raise.is_some_and(|asked| asked.elapsed() < WITHERS_TAKES) && player.state.in_camp(host) {
+        return Ok(None);
+    }
     let (dead, living) = dead_and_living(player, host)?;
     let Some(fallen) = dead.first() else {
         player.story.upkeep.revive_tries = 0;
         player.story.upkeep.body = None;
         return Ok(None);
     };
+    // (A body no walk leads to, or one left out in the land while the party is in camp, is no scroll's: Withers raises it.)
+    let out_of_reach = player.story.upkeep.body.as_ref().is_some_and(|(of, _, since)| of == fallen && since.elapsed() > BODY_FAR.0);
+    let left_behind = player.state.in_camp(host) && living.first().is_some_and(|l| player.bridge.distance(l, fallen).ok().flatten().is_none_or(|d| d > LEFT_BEHIND));
+    if out_of_reach || left_behind {
+        return Ok(None);
+    }
     let mut reader = None;
     for member in &living {
         // (Not one who is silenced: a scroll's words cannot be spoken in the Silent Library, and the reading goes on for ever there.)

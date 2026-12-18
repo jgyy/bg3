@@ -691,10 +691,13 @@ impl Player {
     /// hundred down the list.
     pub(crate) fn load_numbered(&mut self, quick: bool, number: u64) {
         log_info!(LOG, "asked to load {} {number}", if quick { "quicksave" } else { "autosave" });
-        walkthrough::progress::rewind_to(self, super::story::explore::areas::gate::made(quick, number));
+        // (A save the game has rotated out and no copy was kept of is not looked for in the load menu: the list never shows it,
+        // and the menu was stood in for it until somebody asked for another, 2026-12-18.)
         if !super::chores::put_back(&self.chores, quick, number) {
-            log_warning!(LOG, "{} {number} is neither in the game's folder nor among the copies kept", if quick { "quicksave" } else { "autosave" });
+            log_warning!(LOG, "{} {number} is neither in the game's folder nor among the copies kept: nothing is loaded", if quick { "quicksave" } else { "autosave" });
+            return;
         }
+        walkthrough::progress::rewind_to(self, super::story::explore::areas::gate::made(quick, number));
         self.exact_save = Some((quick, number));
         self.reload = true;
     }

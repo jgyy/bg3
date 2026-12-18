@@ -27,6 +27,7 @@
 //! class, whether the wearer's dexterity adds to it and up to how much), read once from the game's packages
 //! ([`crate::map::stats`]).
 
+pub(crate) mod bare;
 mod chest;
 mod kinds;
 mod lay;
@@ -44,6 +45,7 @@ use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
 use crate::map::stats;
+use crate::play::trade::wishes;
 use crate::play::{Player, Step};
 pub(super) use chest::in_camp;
 use chest::{hoard, take_out};
@@ -140,6 +142,8 @@ pub struct Gear {
     closes: u32,
     /// when the panel's key was last pressed to close it
     closing: Option<Instant>,
+    /// whose body armour was taken off for what is done bare-chested, and which (see [`bare`])
+    bared: Option<(String, String)>,
 }
 
 impl Gear {
@@ -147,6 +151,7 @@ impl Gear {
     pub fn loaded(&mut self) {
         self.anew();
         self.dressed = (Vec::new(), 0);
+        self.bared = None;
     }
 
     /// What the party wears and holds is all looked at again.
@@ -350,7 +355,7 @@ pub fn arms(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     for (item, stat) in hoard(player, host)? {
         // (The camp's chest is the party's, and what lies in it anybody's of it.)
         let Some(weapon) = known.get(&stat).copied() else { continue };
-        spare.push((item, weapon.with(gifts.get(&stat)), chest.clone()));
+        spare.push((item, weapon.of(&stat, &gifts, &members), chest.clone()));
     }
     for owner in &members {
         let carried = player.bridge.inventory(owner)?;
@@ -363,7 +368,7 @@ pub fn arms(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
             }
             // (What the story lends the party is no weapon, whatever hand it goes in.)
             if slots[i] == Some(if weapon.ranged { RANGED_HAND } else { MAIN_HAND }) {
-                spare.push((item.clone(), weapon.with(stats_of[i].as_ref().and_then(|stat| gifts.get(stat))), owner.clone()));
+                spare.push((item.clone(), stats_of[i].as_ref().map_or(weapon, |stat| weapon.of(stat, &gifts, &members)), owner.clone()));
             }
         }
     }
@@ -377,8 +382,7 @@ pub fn arms(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     };
     let mut changed = 0;
     foresee_slots(player, &members)?;
-    for member in members {
-        let caster = crate::play::combat::tactics::caster(&member);
+    for member in members.clone() {
         for ranged in [false, true] {
             // (The host's striking hand is the torch's while it walks the dark: see `light`.)
             if !ranged && same(&member, host) && (lit || player.story.gear.stowed.is_some()) {
@@ -393,13 +397,13 @@ pub fn arms(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
                 Some(item) if walkthrough::needed(item) => 0.0,
                 Some(item) => {
                     let stat = stat_names(player, std::slice::from_ref(item))?.pop().flatten();
-                    stat.and_then(|stat| known.get(&stat).and_then(|w| w.with(gifts.get(&stat)).serves(free, caster))).unwrap_or(0.0)
+                    stat.and_then(|stat| known.get(&stat).and_then(|w| w.of(&stat, &gifts, &members).serves_to(&member, free))).unwrap_or(0.0)
                 }
                 None => 0.0,
             };
             let mut better: Vec<(f64, usize)> = Vec::new();
             for (i, (_, weapon, owner)) in spare.iter().enumerate() {
-                let Some(blow) = weapon.serves(free, caster).filter(|_| weapon.ranged == ranged && (same(owner, host) || same(owner, &member) || *owner == chest)) else { continue };
+                let Some(blow) = weapon.serves_to(&member, free).filter(|_| weapon.ranged == ranged && (same(owner, host) || same(owner, &member) || *owner == chest)) else { continue };
                 if blow >= now + BETTER {
                     better.push((blow, i));
                 }
@@ -490,8 +494,8 @@ pub fn wear(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         return Ok(None);
     }
     player.story.gear.worn = Some(Instant::now());
-    let gifts = gifts_known(player);
-    let brings = |stat: Option<&String>, caster: bool| stat.and_then(|stat| gifts.get(stat)).map_or(0.0, |gift| gift.to(caster));
+    let (gifts, members) = (gifts_known(player), super::party(player)?);
+    let brings = |stat: Option<&String>, member: &str| stat.map_or(0.0, |stat| worth_to(&gifts, stat, member, &members));
     let chest = player.pack.chest.clone().unwrap_or_default();
     let mut spare: Vec<(i64, String, String, String)> = Vec::new();
     let hoarded = hoard(player, host)?;
@@ -514,7 +518,6 @@ pub fn wear(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         return Ok(None);
     }
     let weapons = weapons_known(player);
-    let members = super::party(player)?;
     foresee_slots(player, &members)?;
     let mut places: Vec<Place> = Vec::new();
     for member in &members {
@@ -543,17 +546,16 @@ pub fn wear(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         if place.worn.is_some() {
             let stat = worn_stats.next().flatten();
             // (An empty place is worth a little less than the plainest thing: whatever is spare goes there.)
-            place.brings = GAIN + brings(stat.as_ref(), crate::play::combat::tactics::caster(&place.member));
+            place.brings = GAIN + brings(stat.as_ref(), &place.member);
         }
     }
     let mut put_on = 0;
     while put_on < CHANGES {
         let mut better: Vec<(f64, (usize, usize))> = Vec::new();
         for (p, place) in places.iter().enumerate() {
-            let caster = crate::play::combat::tactics::caster(&place.member);
-            for (i, (slot, _, stat, _)) in spare.iter().enumerate().filter(|(_, (slot, ..))| *slot == place.slot) {
-                debug_assert_eq!(*slot, place.slot);
-                let gain = GAIN + brings(Some(stat), caster) - place.brings;
+            // (What is wished for by name for one of the party goes to nobody else of it.)
+            for (i, (_, _, stat, _)) in spare.iter().enumerate().filter(|(_, (slot, _, stat, _))| *slot == place.slot && theirs(stat, &place.member, &members)) {
+                let gain = GAIN + brings(Some(stat), &place.member) - place.brings;
                 if gain >= GAIN {
                     better.push((gain * if same(&place.member, host) { HOST_FIRST } else { 1.0 }, (p, i)));
                 }
@@ -570,7 +572,7 @@ pub fn wear(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         let Some((p, i)) = pick else { break };
         let (slot, item, stat, owner) = spare.remove(i);
         let place = &mut places[p];
-        let now = GAIN + brings(Some(&stat), crate::play::combat::tactics::caster(&place.member));
+        let now = GAIN + brings(Some(&stat), &place.member);
         log_info!(
             LOG,
             "{} puts on {item} ({}: worth {:.1}, {})",
@@ -600,6 +602,21 @@ pub fn wear(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         put_on += 1;
     }
     Ok((put_on > 0).then(|| Step::Acted("put on what serves the party better".into())))
+}
+
+/// Whether the thing of this entry in the game's stats may go to `member`: not what is wished for by name for another of the `party`.
+fn theirs(stat: &str, member: &str, party: &[String]) -> bool {
+    wishes::meant(stat, party).is_none_or(|(who, _)| same(who, member))
+}
+
+/// What the thing of this entry brings to `member` where it is worn: what its boosts tell, or what it is wished for by name for, where
+/// that is more.
+fn worth_to(gifts: &HashMap<String, Gift>, stat: &str, member: &str, party: &[String]) -> f64 {
+    let plain = gifts.get(stat).map_or(0.0, |gift| gift.to(crate::play::combat::tactics::caster(member)));
+    match wishes::meant(stat, party) {
+        Some((who, points)) if same(who, member) => plain.max(points),
+        _ => plain,
+    }
 }
 
 /// What a point of what an armour brings beside its class is worth, in points of its class.
@@ -652,7 +669,8 @@ fn gifts_known(player: &mut Player) -> std::sync::Arc<HashMap<String, Gift>> {
 pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     // (Once when the bot starts, then after each looting.)
     let due = player.story.gear.check || player.story.gear.checked.is_none();
-    if !due || player.story.gear.checked.is_some_and(|t| t.elapsed() < CHECK_EVERY) {
+    // (Nothing is put on while the host goes bare-chested for the story.)
+    if !due || player.story.gear.bared.is_some() || player.story.gear.checked.is_some_and(|t| t.elapsed() < CHECK_EVERY) {
         return Ok(None);
     }
     player.story.gear.check = false;

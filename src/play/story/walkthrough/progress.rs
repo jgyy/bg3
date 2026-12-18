@@ -1,5 +1,6 @@
 //! How far the walkthrough has come: which objectives are done, and which is pursued now.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -72,6 +73,7 @@ fn asks(player: &Player, host: &str, done: &Done, out: &mut Vec<(&'static str, V
         Done::Level(_) | Done::PartyLevel(_) => out.push(about("GetLevel", host)),
         Done::On(flag, obj) => out.push(("GetFlag", vec![json!(flag), json!(obj), Value::Null])),
         Done::Status(status, who) => out.push(("HasActiveStatus", vec![json!(who), json!(status), Value::Null])),
+        Done::Step(quest, step) => out.push(("QuestUpdateIsUnlocked", vec![json!(host), json!(quest), json!(step), Value::Null])),
         Done::Below(_) | Done::Above(_) => out.push(("GetPosition", vec![json!(host), Value::Null, Value::Null, Value::Null])),
         Done::LeftLevel(_) | Done::GivenUp(_) | Done::Held(_) | Done::Lacks(_) | Done::AllNear(..) | Done::SetFoot(_) | Done::Waypoint(_) | Done::Emptied(_) | Done::Owed(_) => {}
     }
@@ -132,7 +134,7 @@ fn taken_up_again(player: &mut Player, o: &Objective, level_asked: i64) -> Resul
     );
     // (Its side matters with them: given up from a house the party was shut up in, the murders of the city were not looked
     // into again. Not what is done once for all.)
-    for m in MAIN_LINE.iter().filter(|m| m.level == o.level && !m.once) {
+    for m in MAIN_LINE.iter().filter(|m| m.level == o.level && !m.once && !player.story.fruitless.contains_key(m.name)) {
         player.story.given_up.remove(m.name);
     }
     player.story.hunt.afresh(times > 1);
@@ -181,6 +183,7 @@ fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bo
         Done::Far(obj, r) => player.bridge.distance(host, obj)?.is_some_and(|d| d > r),
         Done::On(flag, obj) => player.bridge.flag(flag, obj)?,
         Done::Status(status, who) => player.bridge.has_status(who, status)?,
+        Done::Step(quest, step) => player.bridge.query("QuestUpdateIsUnlocked", &[json!(host), json!(quest), json!(step), Value::Null])?.and_then(|a| a.get(3).and_then(Value::as_i64)) == Some(1),
         Done::There(item) => player.bridge.is("IsOnStage", item)?,
         Done::Gone(obj) => !player.bridge.is("IsOnStage", obj)?,
         Done::Held(item) => held(player, item)?,
@@ -305,6 +308,60 @@ fn back_for(player: &mut Player, here: &str, lands: &[&'static str]) {
     }
 }
 
+/// How far back before an objective was first found fruitless a save must have been made for the objective to be tried again in it,
+/// in seconds.
+const LONG_BEFORE: u64 = 3600;
+
+impl crate::play::story::Story {
+    /// A talk froze: where the objective under way is an optional one to talk to somebody, it is given up.
+    pub(crate) fn give_up_the_talk(&mut self) {
+        if let Some(o) = self.current().filter(|o| o.optional && matches!(o.goal, Goal::Talk(_))) {
+            self.give_up(o.name);
+        }
+    }
+
+    /// A game saved at `saved` (seconds of the calendar, 0 where not known) was loaded: an objective done by being used once
+    /// since then ([`Goal::UseOnce`]: done with whatever came of it), or an exploring ended since, is not done in that game, and is
+    /// taken up again. (A walls'
+    /// button pressed before the load was never pressed again in the replay, and the trial could not be solved from it.)
+    pub fn rewind_once_used(&mut self, saved: u64) {
+        let undone: Vec<&'static str> = self
+            .given_up
+            .iter()
+            .filter(|(name, (_, at))| saved > 0 && *at > saved && MAIN_LINE.iter().any(|o| o.name == **name && !o.once && matches!(o.goal, Goal::UseOnce(_) | Goal::Shop(_) | Goal::Explore)))
+            .map(|(name, _)| *name)
+            .collect();
+        for name in undone {
+            log_info!(LOG, "{name}: used since the save loaded was made: to be used again");
+            self.given_up.remove(name);
+        }
+    }
+
+    /// Gives the objective `name` up as one nothing came of: the one talked to had nothing to say, the thing used did nothing, what
+    /// was to be taken was not there. Such a one is not gone back to: not after a load, not when all that a land's stage gave up is
+    /// taken up again, not after a day. (The user, 2026-12-18: "characters kept going back old places whereby there is no more new
+    /// quests, fix it"; Timber the squirrel had been walked to three times that morning, Jergal's open tomb and Volo's guard twice each.)
+    pub(crate) fn give_up_for_nothing(&mut self, name: &'static str) {
+        self.give_up(name);
+        let at = self.given_up.get(name).map_or(0, |(_, at)| *at);
+        self.fruitless.entry(name).or_insert(at);
+    }
+
+    /// The objectives nothing came of, each with when that was first found (seconds of the calendar), to be kept across runs.
+    pub fn fruitless_kept(&self) -> BTreeMap<String, u64> {
+        self.fruitless.iter().map(|(name, at)| (name.to_string(), *at)).collect()
+    }
+
+    /// Takes over the objectives a run before this one found fruitless: they stay given up, however long ago that was.
+    pub fn restore_fruitless(&mut self, kept: &BTreeMap<String, u64>) {
+        for (name, at) in kept {
+            let Some(o) = MAIN_LINE.iter().find(|o| o.name == name) else { continue };
+            self.fruitless.insert(o.name, *at);
+            self.given_up.entry(o.name).or_insert((Instant::now(), *at));
+        }
+    }
+}
+
 /// Takes back what was given up or stood in since the save to be loaded was `made` (0 where not known): it is neither in that game.
 /// (The Iron Throne's rescue was to be played again from a save before it: the way down to it, given up in the game gone back from,
 /// counted as done, and the party went on past it to Gortash, 2026-12-16.)
@@ -313,7 +370,10 @@ pub(crate) fn rewind_to(player: &mut Player, made: u64) {
         return;
     }
     let before = player.story.given_up.len();
-    player.story.given_up.retain(|_, (_, at)| *at <= made);
+    // (Not what nothing came of, unless the save is from long before that was found: it comes to nothing in that game too.)
+    let fruitless = player.story.fruitless.clone();
+    player.story.given_up.retain(|name, (_, at)| *at <= made || fruitless.get(name).is_some_and(|first| *first <= made + LONG_BEFORE));
+    player.story.fruitless.retain(|_, first| *first <= made + LONG_BEFORE);
     log_info!(LOG, "{} objectives given up since that save was made are taken up again", before - player.story.given_up.len());
     player.story.explore.visits.rewind(made);
 }

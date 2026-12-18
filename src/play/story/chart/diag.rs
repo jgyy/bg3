@@ -68,7 +68,7 @@ pub(super) fn cut_off(player: &mut Player, who: &str, map: &LevelMap, (from, to)
     let off: Vec<Kept> = super::kept_off(player, &map.grid).into_iter().filter(|(spot, _)| !kept.iter().any(|(_, own, _)| own == spot)).collect();
     let (mut no_jump, bars) = (player.travel.chart.no_jumps(), super::shut_bars(player, &map.grid));
     no_jump.retain(|spot| !missed.iter().any(|(own, _)| own == spot));
-    let avoid = Avoid { shut: &off, no_jump: &no_jump, danger: &[], drop_leap: super::jumps::drop_leap(player, who)?, bars: &bars };
+    let avoid = Avoid { shut: &off, no_jump: &no_jump, danger: &[], drop_leap: super::jumps::drop_leap(player, who)?, company: 0, bars: &bars };
     let freed = route_for(&map.grid, from, to, &links, avoid, reach).filter(|way| way.short <= DIAG_NOTE);
     player.travel.chart.let_go = Some((from, times + 1, Instant::now()));
     let Some(way) = freed else { return Ok(false) };
@@ -178,7 +178,7 @@ fn diagnose(map: &Arc<LevelMap>, from: Pos, to: Pos, usable: &[Link], avoid: Avo
     let map = Arc::clone(map);
     let (usable, shut, no_jump, danger, bars, drop_leap) = (usable.to_vec(), avoid.shut.to_vec(), avoid.no_jump.to_vec(), avoid.danger.to_vec(), avoid.bars.to_vec(), avoid.drop_leap);
     let made = std::thread::Builder::new().name("bg3bot-diagnosis".into()).spawn(move || {
-        told(&map.grid, from, to, &usable, Avoid { shut: &shut, no_jump: &no_jump, danger: &danger, drop_leap, bars: &bars }, reach, short);
+        told(&map.grid, from, to, &usable, Avoid { shut: &shut, no_jump: &no_jump, danger: &danger, drop_leap, company: 0, bars: &bars }, reach, short);
         DIAGNOSING.store(false, Ordering::Relaxed);
     });
     if made.is_err() {

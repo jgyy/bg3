@@ -1,15 +1,11 @@
-//! Ending turns, as a player ends them, and finding out whose turn runs when the events do not tell.
+//! Ending turns, and finding out whose turn runs when the events do not tell.
 //!
-//! A turn is ended by selecting its member and pressing the HUD's End Turn. The game takes a moment to select a
-//! member, and a key pressed at once would end (or take back the end of) the turn of whoever was selected before;
-//! the button is shut for a moment while an action plays out, and a press then is lost. So the member is selected,
-//! the game is seen to have it selected, the button is pressed once it is open, and the press is seen to take: the
-//! game goes on to select another of those who share the turn, or the HUD shows the member's turn ended.
-//!
-//! Members who share a turn are ended once all of them have done what they had to, one after another, the one the
-//! game has selected first: the selection moves no more than the game itself moves it. (Ended one by one as each was
-//! done, with each press checked by selecting its member again, the selection went back and forth between them for
-//! seconds on end.)
+//! Members who share a turn are ended once all of them have done what they had to, all in one step, by the story's
+//! own call: nobody is selected for it, so the view stays where it is. (Each used to be selected and the HUD's End
+//! Turn pressed for it, a third of a second a member, round after round.) A summon, which the game may not let the
+//! player select, is ended as before: selected, the HUD's End Turn pressed once it is open, and the story's call
+//! where the HUD does not show it. Where the engine does not tell of the shared turn's end a moment later, the
+//! members are looked at on the HUD, as a player looks (see [`confirm`] and [`unstall`]).
 
 use std::time::{Duration, Instant};
 
@@ -75,8 +71,8 @@ fn press_end_turn(player: &Player) -> Result<bool, BridgeError> {
 }
 
 /// Ends the turns of the party members whose turns run, once every one of them has nothing more to do (or is down):
-/// one a step, the one the game has selected first, then the others, the party's summons last. The step, or None
-/// while somebody still acts.
+/// the members' all at once, by the story's call, then the party's summons', one a step. The step, or None while
+/// somebody still acts.
 pub(super) fn end_turns(player: &mut Player, turns: &[String]) -> Result<Option<Step>, BridgeError> {
     let (mut members, mut summons) = (Vec::new(), Vec::new());
     for who in turns {
@@ -93,10 +89,16 @@ pub(super) fn end_turns(player: &mut Player, turns: &[String]) -> Result<Option<
             summons.push(who.clone());
         }
     }
-    let selected_now = player.bridge.host_character()?;
+    if !members.is_empty() {
+        for who in &members {
+            let why = player.combat.turn.remove(who).and_then(|t| t.ready).unwrap_or(" (it is down)");
+            player.bridge.call("EndTurn", &[json!(who)])?;
+            ended(player, who, why, "");
+        }
+        return Ok(Some(Step::Acted("ended the party's turns".into())));
+    }
     let under_way = player.combat.ending.clone().filter(|who| turns.contains(who));
-    let next = under_way.or_else(|| members.iter().find(|m| selected_now.as_deref().is_some_and(|s| same(s, m))).cloned()).or_else(|| members.first().cloned()).or_else(|| summons.first().cloned());
-    let Some(who) = next else { return Ok(None) };
+    let Some(who) = under_way.or_else(|| summons.first().cloned()) else { return Ok(None) };
     let mut t = player.combat.turn.remove(&who).unwrap_or_else(Turn::fresh);
     let why = t.ready.unwrap_or(" (it is down)");
     let (step, over) = finish(player, &who, &mut t, why)?;
@@ -104,6 +106,24 @@ pub(super) fn end_turns(player: &mut Player, turns: &[String]) -> Result<Option<
         player.combat.turn.insert(who, t);
     }
     Ok(step)
+}
+
+/// Who holds the shared turn open and with what, for the log: the first of `turns` that is the party's and not done.
+/// (Seconds went by with every member's blow struck and nobody's turn ended, and nothing said of whose deed was waited for.)
+pub(super) fn holding(player: &Player, turns: &[String]) -> String {
+    for who in turns.iter().filter(|who| player.combat.ours.get(*who) == Some(&true)) {
+        let what = match player.combat.turn.get(who) {
+            Some(t) if t.ready.is_some() => continue,
+            Some(t) => match (&t.doing, &t.closing) {
+                (Some(doing), _) => format!("{:?}", doing.deed),
+                (None, Some(_)) => "a walk".to_string(),
+                (None, None) => "its next deed".to_string(),
+            },
+            None => "its turn, not taken up yet".to_string(),
+        };
+        return format!(" ({who}: {what})");
+    }
+    String::new()
 }
 
 /// Goes on ending `who`'s turn as a player ends one: the member selected, then, once the game has it selected, the

@@ -53,6 +53,9 @@ pub struct Memory {
     /// the walkthrough's objectives given up, each with when (seconds of the calendar)
     #[serde(default)]
     pub given_up: BTreeMap<String, u64>,
+    /// those of them that nothing came of, each with when that was first found (seconds of the calendar)
+    #[serde(default)]
+    pub fruitless: BTreeMap<String, u64>,
     /// where the party fell, and its level then: kept clear of until it is stronger
     #[serde(default)]
     pub fell_at: Vec<([f64; 3], i64)>,
@@ -150,6 +153,7 @@ impl Player {
         self.aside.saves = kept.saves_aside.clone();
         self.kept.restore(&kept.company);
         self.story.restore_given_up(&kept.given_up);
+        self.story.restore_fruitless(&kept.fruitless);
         self.travel.chasms = kept.chasms.clone();
         self.story.waypoints.places = kept.waypoints.clone();
         // (Longer stretches were no moves through a wall: scenes and journeys, kept so by an earlier watch.)
@@ -238,6 +242,7 @@ impl Player {
             saves_aside: self.aside.saves.clone(),
             company: self.kept.record(),
             given_up: self.story.given_up(),
+            fruitless: self.story.fruitless_kept(),
             waypoints: self.story.waypoints.places.clone(),
             walls: self.travel.walls.clone(),
             explored: self.story.explore.seen.clone(),
