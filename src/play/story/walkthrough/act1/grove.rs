@@ -851,7 +851,13 @@ pub(in crate::play::story::walkthrough) const BACK: &[Objective] = &[
         optional: true,
         prefer: &["just here for the reward", "think nothing of it"],
         needs: Some(&RATH_OWES),
-        ..plain("take the druid Rath's rune", "WLD_Main_A", Goal::Talk(RATH), Done::Either(&Done::Flag(RATH_REWARD[2]), &Done::Flag(RATH_DEAD)))
+        ..plain(
+            "take the druid Rath's rune",
+            "WLD_Main_A",
+            Goal::Talk(RATH),
+            // (The journal's step, which stays: the event flag alone flipped on and off a dozen times a second, and the line with it, 2026-12-19.)
+            Done::Either(&Done::Step("DEN_Conflict", "RathRewarded"), &Done::Either(&Done::Flag(RATH_REWARD[2]), &Done::Flag(RATH_DEAD))),
+        )
     },
     // Nettie, in her chamber or her library. Dialog DEN_AttackOnDen_Apprentice: "Blessed day, I was worried I'd never see
     // Master Halsin again.", "Thank you for everything you've done.", "You're very welcome.": her pouch

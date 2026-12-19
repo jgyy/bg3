@@ -49,6 +49,8 @@ const READY_FOR_ETHEL: Done = Done::Both(&Done::PartyLevel(5), &Done::Near(LAIR_
 /// The gnarled door of the lair, an illusion of the hag's with a prisoner's mind in it (Act1_HAG_HagLair_TalkingDoor.txt:4, 32-44). A locked
 /// door: using it starts its talk (lines 66-74).
 const TALKING_DOOR: &str = "S_HAG_HagLair_TalkingDoor_54c9fbfc-53d6-4509-a002-c1070c441611";
+/// The floor at the gnarled door's foot (`S_HAG_HagLair_TalkingDoorDialogTrigger`, about (-306.6, 16.7, 584.4)): the door's own spot hangs in its wall.
+const DOOR_FOOT: &str = "S_HAG_HagLair_TalkingDoorDialogTrigger_7579adb8-6255-4a5c-b142-53b2cb8cf59d";
 /// Set on each who walks past the door (Act1_HAG_HagLair_TalkingDoor.txt:126-137).
 const PASSED_DOOR: &str = "HAG_HagLair_State_PlayerPassedDoor_6cbcd1d7-c5ef-4587-aaf6-2b0a56adc30b";
 /// The door's talk, from its own scripts and dialog (HAG_HagLair_TalkingDoor.lsj): the party says it has come for the hag; a failed Arcana
@@ -127,7 +129,32 @@ pub(crate) const LINE: &[Objective] = &[
         prefer: &["belong here"],
         avoid: &["on my way", "attack", "buy your way"],
         needs: Some(&Done::Both(&WAY_DOWN_KNOWN, &Done::PartyLevel(5))),
-        ..plain("go back down behind the fireplace for the hag", "WLD_Main_A", Goal::Use(LAIR_PORTAL), Done::Either(&Done::Near(LAIR_UP, IN_LAIR), &Done::Flag(HAG_DEFEATED)))
+        ..plain(
+            "go back down behind the fireplace for the hag",
+            "WLD_Main_A",
+            Goal::Use(LAIR_PORTAL),
+            Done::Either(&Done::Near(LAIR_UP, IN_LAIR), &Done::Either(&Done::Flag(HAG_DEFEATED), &Done::GivenUp("face Auntie Ethel in her lair"))),
+        )
+    },
+    // The floor at the door's foot first: the door's own spot hangs in its wall, farther from the ground than a use reaches.
+    Objective {
+        optional: true,
+        sleepless: true,
+        needs: Some(&READY_FOR_ETHEL),
+        ..plain(
+            "walk up to the hag's gnarled door",
+            "WLD_Main_A",
+            Goal::Reach(DOOR_FOOT, 2.0),
+            // (Also done once the door's talk or the fight was given up: the walk to the portal out of the lair led away from the door's foot, and the party
+            // was sent back to it, to and fro every ten seconds, 2026-12-19.)
+            Done::Either(
+                &Done::Near(DOOR_FOOT, 3.0),
+                &Done::Either(
+                    &Done::Flag(PASSED_DOOR),
+                    &Done::Either(&Done::Flag(HAG_DEFEATED), &Done::Either(&Done::GivenUp("threaten the hag's gnarled door open"), &Done::GivenUp("face Auntie Ethel in her lair"))),
+                ),
+            ),
+        )
     },
     // The gnarled door (Act1_HAG_HagLair_TalkingDoor.txt): the party says it will kill the hag; the door's helper portal stands open while the
     // door sees nothing to fear, and the flag of passing is set on those who go by it. A failed roll leaves it shut: the objective is given up

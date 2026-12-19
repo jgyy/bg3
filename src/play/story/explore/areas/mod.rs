@@ -69,8 +69,6 @@ pub(crate) struct Visits {
     told_gate: Option<Instant>,
     /// what the party was last sent back for: the lands an area is owed in, and the objectives that bring whoever is missed
     pub(crate) reopen: (BTreeSet<&'static str>, BTreeSet<&'static str>),
-    /// what a gate last sent the party back for (as told), how many times in a row, and when
-    backs: Option<(String, u32, Instant)>,
     /// how many times each objective given up was taken up again while a gate held
     pub(crate) again: BTreeMap<&'static str, u32>,
     /// whether the areas a gate holds for are being tried for the last time (see [`gate::let_pass`])
@@ -123,7 +121,7 @@ impl Visits {
     /// Forgets what was tried of late (a game loaded: the party stands where the save has it, the journeys made since unmade. A
     /// fall right after the journey to the Underdark's beach once left the cove there for no way in, for forty minutes).
     pub(crate) fn loaded(&mut self) {
-        (self.going, self.brought, self.backs, self.followers) = (None, None, None, None);
+        (self.going, self.brought, self.followers) = (None, None, None);
         self.had.clear();
         self.book = journal::Book::default();
         self.tried.clear();

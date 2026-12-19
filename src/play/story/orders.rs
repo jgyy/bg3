@@ -21,16 +21,8 @@ const ROAD_TELEPORTER: &str = "S_PLA_TeleporterToCrecheFromPlains_016525f4-0ddd-
 /// disc, and every step below it, was given up so).
 fn bound_of(player: &mut Player, who: &str, o: &Objective) -> Result<Option<String>, BridgeError> {
     if let Goal::Ride(_, calls) = o.goal {
-        let mut nearest: Option<(f64, &str)> = None;
-        for &call in calls {
-            if let Some(d) = player.bridge.distance(who, call)? {
-                if nearest.is_none_or(|(n, _)| d < n) {
-                    nearest = Some((d, call));
-                }
-            }
-        }
-        if let Some((_, call)) = nearest {
-            return Ok(Some(call.to_string()));
+        if let Some(call) = travel::call_stone(player, who, calls)? {
+            return Ok(Some(call));
         }
     }
     Ok(target(&o.goal).map(str::to_string).or_else(|| player.story.hunt.prey().filter(|_| o.goal == Goal::Hunt && o.ground == Ground::Anywhere).map(str::to_string)))
@@ -329,7 +321,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             }
             // The character walks right up to the item first, as a player's does (the engine's use reaches it from
             // where the character stands).
-            if travel::walk_up(player, who, item, USE_NEAR, USE_RANGE, o.name)? {
+            if travel::walk_up(player, who, item, USE_NEAR, o.reach.max(USE_RANGE), o.name)? {
                 if !player.travel.solo && o.unseen.is_empty() && o.in_combat.is_none() && !travel::together(player, who) {
                     // (A door or a device may lead elsewhere: used with the party gathered, not ahead of it. In a
                     // fight it is used by whoever's turn finds them at it, and where the walker was parted from the
@@ -899,8 +891,9 @@ const MAIN_TALK_TRIES: u32 = 12;
 const TALK_BEGINS: Duration = Duration::from_secs(4);
 
 /// How many times a talk whose roll was lost is taken back before it is left (its checks together are won about two times in
-/// five).
-const ROLLED_AGAIN: u32 = 8;
+/// five). (Three: where the save holds the answer given already, the duergar elder who offered only "Leave." was walked to nine
+/// times over, 2026-12-19: "the character kept on looping in grymforge".)
+const ROLLED_AGAIN: u32 = 3;
 
 /// Whether the objective is a talk that turns on a roll of the host's, and is lost for good with it (the hatchery's keeper
 /// speaks no more of the egg to whoever failed to move him).

@@ -187,6 +187,15 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         player.story.click_scale = (player.story.click_scale + 1) % CLICK_SCALES.len();
         player.story.rolls = 1;
     }
+    // (A die the pointer does not roll is clicked by its element once in each round of the scales: one roll took fourteen clicks and 25 s at a trap's
+    // disarming, 2026-12-19: "now stuck at dice roll".)
+    if player.story.rolls == SCALE_AFTER {
+        if let Some(die) = w.named("d20").or_else(|| w.named("DiceImg")) {
+            player.bridge.ui_act(&json!({ "click": { "id": die.id } }))?;
+            player.story.dice = Some((Instant::now(), DICE_PACE.1));
+            return Ok(Some(Step::Acted("clicked the die by its element".into())));
+        }
+    }
     let scale = CLICK_SCALES[player.story.click_scale % CLICK_SCALES.len()];
     log_info!(LOG, "rolling the dice: {check}");
     let offered: Vec<String> = w.walk().into_iter().filter(|n| n.is_button()).map(|n| format!("{}{:?}", n.name, n.texts())).collect();

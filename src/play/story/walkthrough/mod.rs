@@ -126,6 +126,8 @@ pub enum Done {
     Held(&'static str),
     /// an item is in nobody's pack of the party
     Lacks(&'static str),
+    /// an item lies out of every pack within some metres of an object (laid there: the item, the object, the metres)
+    Laid(&'static str, &'static str, f64),
     /// somebody (or something) is not there to see any more (the story has taken it away)
     Gone(&'static str),
     /// what is there holds none of the mind flayers' parasites (any more)
@@ -283,6 +285,8 @@ pub struct Objective {
     /// the Selûnite outpost's moonstone, whose statues' beams stop when it breaks), nor going round ground that hurts (what it is
     /// out for lies in it)
     pub braves: bool,
+    /// how far from its item the host uses it at most where no walk leads nearer, in metres (0: the usual; the engine walks it the rest)
+    pub reach: f64,
     /// whether it is gone about at once and at the game's own pace: no rest, no looting, no change of gear, no save before it (who was won
     /// over by a spell is an enemy again when it wears off)
     pub hurried: bool,
@@ -331,6 +335,7 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
         ground: Ground::Anywhere,
         held: false,
         braves: false,
+        reach: 0.0,
         hurried: false,
         stalls: false,
         bare: false,
@@ -394,7 +399,7 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 49] = [
+const PARTS: [&[Objective]; 51] = [
     act1::LINE,
     act1::grove::LINE,
     act1::WILDS,
@@ -408,6 +413,7 @@ const PARTS: [&[Objective]; 49] = [
     act1::side::forge::LINE,
     act1::after::C1,
     act1::side::cellar::LINE,
+    act1::side::boosters::LINE,
     act1::side::zhent::LINE,
     act1::side::hag::LINE,
     act1::side::underdark::LATE,
@@ -416,6 +422,7 @@ const PARTS: [&[Objective]; 49] = [
     act1::EXIT_A,
     act1::side::creche::LINE,
     act1::EXIT_B,
+    act2::trip::LINE,
     act2::LINE,
     curse::LINE,
     waypoints::SHADOWS,

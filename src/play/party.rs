@@ -46,7 +46,15 @@ pub fn pet(who: &str) -> bool {
 /// Whether `who` is one of the party's company (the host, a companion in the party or in its camp, one who has
 /// been in the party, or one to be recruited later).
 pub fn teammate(player: &Player, who: &str) -> bool {
-    TEAM.iter().chain(TO_JOIN.iter()).chain(PETS.iter()).any(|t| same(t, who)) || player.story.host().is_some_and(|h| same(h, who)) || player.story.roster.iter().any(|r| same(r, who))
+    company(player, who) || player.story.roster.iter().any(|r| same(r, who))
+}
+
+/// Whether `who` is of the company proper: the host, the companions of the walkthrough, the camp's pets. Nobody of it is ever a foe,
+/// whatever the game says for a moment. (Whoever else the game counts among the party, a follower asked along for a quest, is a
+/// [`teammate`] but may turn on it: Glut, asked along to see the duergar dead, refused his war on Spaw's circle and set on the party,
+/// and the party, taking him for one of its own, ended turn after turn "with no enemy in sight" while he killed it, 2026-12-19.)
+pub fn company(player: &Player, who: &str) -> bool {
+    TEAM.iter().chain(TO_JOIN.iter()).chain(PETS.iter()).any(|t| same(t, who)) || player.story.host().is_some_and(|h| same(h, who))
 }
 
 /// One of the company the host now sees as an enemy, if any (a quarrel in camp that came to blows: nothing the

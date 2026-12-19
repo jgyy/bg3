@@ -119,11 +119,54 @@ fn room_from(landing: Pos, from: Pos, ahead: &[Pos]) -> Option<Pos> {
 
 /// How near the host everybody is when the party is together for a fight.
 const MUSTERED: f64 = 14.0;
-/// How long the host waits for the party to come together for a fight before it goes on without whoever is not there.
+/// How long the host waits for the party to come together for a fight, with none of those behind on the move, before it goes on
+/// without whoever is not there.
 const MUSTER_TIME: Duration = Duration::from_secs(20);
+/// How long the host waits at the most while those behind are on their way (the rats' lair lay 300 m of ladders and ledges round
+/// for the three, the host went on after twenty seconds and met the Last Justiciar's ultimatum alone, 2026-12-19).
+const MUSTER_CAP: Duration = Duration::from_secs(150);
+/// How far one behind has to have come in [`MOVING_EVERY`] to be on its way.
+const ON_THE_MOVE: f64 = 2.0;
+/// How often those behind are looked at for whether they are on the move.
+const MOVING_EVERY: Duration = Duration::from_secs(3);
+
+/// The party coming together before it walks into a fight.
+#[derive(Debug, Clone)]
+pub(super) struct Muster {
+    /// what it is for
+    what: String,
+    /// when it began
+    began: Instant,
+    /// when one of those behind was last seen on the move
+    moving: Instant,
+    /// when those behind were last called (none before the first call)
+    called: Option<Instant>,
+    /// where those behind stood when last looked at, and when
+    seen: Vec<(String, Pos, Instant)>,
+    /// whether the host goes on without the rest (it is not stopped again for the same fight)
+    gone_on: bool,
+}
+
+/// Whether one of `behind` has come [`ON_THE_MOVE`] metres or more since it was last looked at (and the looks are kept).
+fn on_the_move(player: &Player, muster: &mut Muster, behind: &[String]) -> Result<bool, BridgeError> {
+    let mut moved = false;
+    for member in behind {
+        let Some(at) = player.bridge.position(member)? else { continue };
+        match muster.seen.iter_mut().find(|(who, _, _)| same(who, member)) {
+            Some((_, was, when)) if when.elapsed() >= MOVING_EVERY => {
+                moved |= flat_distance(*was, at) >= ON_THE_MOVE || (was[1] - at[1]).abs() >= ON_THE_MOVE;
+                (*was, *when) = (at, Instant::now());
+            }
+            Some(_) => {}
+            None => muster.seen.push((member.clone(), at, Instant::now())),
+        }
+    }
+    Ok(moved)
+}
 
 /// Has the party come together before it walks into a fight (`what` names it): the host stops where it is and those farther
-/// than [`MUSTERED`] from it are led up. The step while it does; None once everybody is there, or has been waited for long enough.
+/// than [`MUSTERED`] from it are led up. The step while it does; None once everybody is there, or has been waited for long
+/// enough: [`MUSTER_TIME`] with none of those behind on the move, [`MUSTER_CAP`] at the most.
 pub(in crate::play::story) fn muster(player: &mut Player, host: &str, what: &str) -> Result<Option<Step>, BridgeError> {
     let behind = strays(player, host, MUSTERED, false)?;
     if behind.is_empty() {
@@ -131,14 +174,19 @@ pub(in crate::play::story) fn muster(player: &mut Player, host: &str, what: &str
         return Ok(None);
     }
     let now = Instant::now();
-    let (since, called) = match &player.travel.mustering {
-        Some((of, since, called)) if of == what => (*since, Some(*called)),
-        _ => (now, None),
+    let mut m = match player.travel.mustering.take() {
+        Some(m) if m.what == what => m,
+        _ => Muster { what: what.to_string(), began: now, moving: now, called: None, seen: Vec::new(), gone_on: false },
     };
-    if since.elapsed() >= MUSTER_TIME {
+    if !m.gone_on && on_the_move(player, &mut m, &behind)? {
+        m.moving = now;
+    }
+    m.gone_on |= m.moving.elapsed() >= MUSTER_TIME || m.began.elapsed() >= MUSTER_CAP;
+    if m.gone_on {
+        player.travel.mustering = Some(m);
         return Ok(None);
     }
-    if called.is_none() {
+    if m.called.is_none() {
         log_info!(LOG, "{what}: the party comes together before the fight ({} behind)", behind.len());
         // (A walk under way goes on for twenty metres and more, into the fight itself: it is ended here.)
         if player.travel.walk.take().is_some() {
@@ -147,13 +195,13 @@ pub(in crate::play::story) fn muster(player: &mut Player, host: &str, what: &str
             }
         }
     }
-    let due = called.is_none_or(|t| t.elapsed() >= RECALL_LEAST);
-    if due {
+    if m.called.is_none_or(|t| t.elapsed() >= RECALL_LEAST) {
         for member in &behind {
             join(player, member, host)?;
         }
+        m.called = Some(now);
     }
-    player.travel.mustering = Some((what.to_string(), since, if due { now } else { called.unwrap_or(now) }));
+    player.travel.mustering = Some(m);
     look_again(player);
     Ok(Some(Step::Waited(format!("the party comes together before the fight ({} behind)", behind.len()))))
 }
@@ -321,6 +369,8 @@ fn back_again(player: &Player, who: &str) -> Result<bool, BridgeError> {
 
 /// How long one called back has been called before it is seen whether a way joins it and the host at all.
 const CALLED_FOR: Duration = Duration::from_secs(3);
+/// How long the host waits for one no way joins it to, with no journey by the map to be had, before it goes on.
+const WALLED_PATIENCE: Duration = Duration::from_secs(8);
 
 /// The companion called back whom no way leads to the host, nor the host to them, if there is one: neither calling nor going back
 /// brings the two together. (Shadowheart stood in a pocket of the foundry's wrecked yard, and the party a minute and a half before it,
@@ -372,6 +422,15 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
         if waypoint::start(player, GATHERING) {
             log_info!(LOG, "no way joins {apart} and the host: by the map to a waypoint, where the party is set down together");
             return Ok(Some(Step::Acted("fast travel to gather the party".into())));
+        }
+        // (No travel to be had either, a land whose waypoints are not found yet: the host goes on, and does not go back for one no walk leads to for
+        // the best part of a minute, as it did on the Ruined Battlefield, where the party stood so, 2026-12-19: "now they doing nothing".)
+        let since = *player.story.gather_since.get_or_insert_with(Instant::now);
+        if since.elapsed() > WALLED_PATIENCE {
+            log_info!(LOG, "no way joins {apart} and the host, and no travel is to be had: the party goes on for a while without waiting");
+            player.story.gather_since = None;
+            player.story.gather_held = Some(Instant::now());
+            return Ok(None);
         }
     }
     if let Some(stray) = player.travel.fetch.clone() {

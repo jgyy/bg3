@@ -73,6 +73,10 @@ const AT_STAKE: f64 = 0.6;
 /// How much more of its hit points a party with no safer prey left puts at stake before it gives the hunt up (a
 /// fight it may lose is taken back by a save; a party that goes on too weak loses every fight after).
 const BOLD: f64 = 1.5;
+/// How much more a party puts at stake while a gate holds it short of its level, nothing safer or harder-but-fair left: the experience is
+/// all that lies between it and the next act's gate (the party at the Mountain Pass, 2026-12-19, 175 experience short of the sixth level,
+/// found "no prey" and roamed the wild country instead: "character is still roaming around not levelling up").
+const BOLD_SHORT: f64 = 2.1;
 /// How near its prey the host waits for the party members behind it.
 const GATHER: f64 = 40.0;
 /// How many waypoints of the region the hunt travels to, looking for a walk to its prey.
@@ -141,6 +145,8 @@ const DENS: [&str; 3] = ["S_UND_", "S_PLA_ZhentDungeon_", "S_FOR_Bottomless_"];
 pub struct Hunt {
     /// how many times each stage's gate found the party short of its level and had the level taken up again (this run)
     pub(crate) short: std::collections::BTreeMap<String, u32>,
+    /// when the party was last sent back to the wild country from a gate short of its level
+    pub(crate) short_at: std::collections::BTreeMap<String, Instant>,
     /// prey in a row that no walk led to (the hunt is given up after [`UNREACHABLE_GIVE_UP`])
     unreachable_streak: u32,
     /// whether the hunt under way goes among the dens too ([`Ground::Dens`])
@@ -317,6 +323,15 @@ impl Hunt {
         best.map(|(_, s)| s.clone())
     }
 
+    /// How bold the hunt may be: more while a gate holds the party short of its level.
+    fn bold(&self) -> f64 {
+        if self.short.is_empty() {
+            BOLD
+        } else {
+            BOLD_SHORT
+        }
+    }
+
     /// The prey hunted now, while it is fair prey still: a hunt keeps to the prey it chose (the nearest changes
     /// with every step of the way to it, and a host that turns for each new nearest walks to and fro between two
     /// and gets to neither).
@@ -324,7 +339,7 @@ impl Hunt {
         let name = self.prey.as_deref()?;
         let alive = self.alive(dead);
         let s = alive.iter().find(|s| s.name == name)?;
-        self.fair(s, &alive, host_level, party, BOLD).then(|| (*s).clone())
+        self.fair(s, &alive, host_level, party, self.bold()).then(|| (*s).clone())
     }
 }
 
@@ -338,9 +353,17 @@ pub(crate) fn detour(player: &mut Player, target: &str, name: &str, from: Pos, t
         use super::walkthrough::Goal;
         matches!(o.goal, Goal::Take(_) | Goal::Use(_) | Goal::UseOnce(_) | Goal::Talk(_) | Goal::Reach(..) | Goal::Specimens(_))
     });
+    // (A quest's own action, to use, talk to or reach something, is walked a long way for; a thing only picked up is not: the Tongue of Madness
+    // and the Timmask spore on the Arcane Tower's top floor were walked 1.3 km for through its turrets, the party shot, taken away by the
+    // map and back, again and again, 2026-12-19: "character is stuck in arcane tower".)
+    let quest = player
+        .story
+        .current()
+        .is_some_and(|o| matches!(o.goal, super::walkthrough::Goal::Use(_) | super::walkthrough::Goal::UseOnce(_) | super::walkthrough::Goal::Talk(_) | super::walkthrough::Goal::Reach(..)));
+    let (times, add) = if quest { (ERRAND_TIMES, ERRAND_DETOUR) } else { (DETOUR_TIMES, PICKUP_DETOUR) };
     let Some((name, walk)) = errand.map(|o| o.name).zip(player.travel.chart.left(target, from)) else { return false };
     let straight = flat_distance(from, to);
-    if walk <= DETOUR_TIMES * straight + ERRAND_DETOUR {
+    if walk <= times * straight + add {
         return false;
     }
     log_info!(LOG, "{name}: the map's way to {target} is {walk:.0} m for {straight:.0} m as the crow flies: a detour no player walks for it: given up");
@@ -348,8 +371,14 @@ pub(crate) fn detour(player: &mut Player, target: &str, name: &str, from: Pos, t
     player.travel.forget_ways();
     true
 }
-/// What an errand's walk may add to three times the crow's flight before it is a detour, in metres (a way down a cliff and round).
-const ERRAND_DETOUR: f64 = 200.0;
+/// What a quest errand's walk may add to three times the crow's flight before it is a detour, in metres (a way down a cliff and round).
+const ERRAND_DETOUR: f64 = 600.0;
+/// What the walk to a thing only to be picked up may add to three times the crow's flight, in metres (a way down a cliff and round).
+const PICKUP_DETOUR: f64 = 200.0;
+/// How many times the crow's flight an errand's walk may be before it is a detour. (Eight: the hag's portal was 469 m by the map for 64 m
+/// and the necromancer's mirror 3,300 m for 650 m, given up as detours with their quests open, 2026-12-19, when the user wanted every
+/// quest of the first act completed; the Tongue of Madness's 1.3 km for a lift a few metres off is still one.)
+const ERRAND_TIMES: f64 = 8.0;
 
 /// The nearest of `prey` by the walk from `from` to it where the level's walks are known (one no walk reaches counts as a detour's
 /// length away), else as the crow flies.
@@ -458,9 +487,10 @@ pub fn beyond(player: &mut Player, who: &str, from: Pos) -> Result<Vec<Pos>, Bri
     // (Every enemy about, the dens' too that are never hunted: left out of what the hunt goes after, the phase spiders'
     // matriarch was no danger to the explorer, which walked a party of level 4 into her lair.)
     let alive = hunt.foes(&player.state.dead);
+    let bold = hunt.bold();
     let hard = |s: &Sighting| {
         let foes: Vec<(i64, i64)> = alive.iter().filter(|o| o.at.zip(s.at).is_some_and(|(a, b)| together(a, b))).map(|o| (o.level, o.hp)).collect();
-        !beatable_staking(party, &foes, BOLD)
+        !beatable_staking(party, &foes, bold)
     };
     Ok(alive.iter().filter(|s| hard(s)).filter_map(|s| s.at).collect())
 }
@@ -489,7 +519,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         let hunt = &player.story.hunt;
         let dead = &player.state.dead;
         let safe = kept.or_else(|| by_walk(hunt.fair_ones(host_level, party, dead, 1.0), from, walks));
-        let Some(prey) = safe.or_else(|| by_walk(hunt.fair_ones(host_level, party, dead, BOLD), from, walks)) else {
+        let Some(prey) = safe.or_else(|| by_walk(hunt.fair_ones(host_level, party, dead, hunt.bold()), from, walks)) else {
             player.story.hunt.prey = None;
             // (Out of a pocket no walk leads from, what was found out of reach from there is looked at afresh.)
             let escape = super::waypoint::escape(player, who, name)?;

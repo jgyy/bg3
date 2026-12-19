@@ -187,8 +187,9 @@ const EXPLOSIVES: [&str; 3] = [
 /// How far a burst of one reaches, in metres (`Projectile_Barrel_Explosion`'s radius, which the vial's and the smokepowder's inherit).
 const BLAST: f64 = 6.0;
 /// How near the rubble the host lays one, in metres, and how near at most where no walk leads nearer (the burst reaches the rubble from
-/// either).
-const LAY: (f64, f64) = (2.5, 4.5);
+/// either). (Seven: the ground of Nere's hall ends 6.4 m from the cave-in, where the story's own trigger for explosives lies, (-634.2, 17.6, 309.35);
+/// the host stood there 15 s and gave the rubble up, 2026-12-19.)
+const LAY: (f64, f64) = (2.5, 7.0);
 /// How far from a laid one everybody of the party stands before it is set off, in metres (out of its burst's reach, with room).
 const CLEAR_OF: f64 = 9.0;
 /// How far from the rubble a spot on the way in to it is noted for the party to back off to, in metres (the cantrips it is set off with
@@ -243,19 +244,21 @@ fn blast(player: &mut Player, o: &Objective, who: &str, obj: &str) -> Result<Opt
     for item in EXPLOSIVES {
         if let Some(h) = holder(player, item)? {
             carried = carried.or(Some((item, h)));
-        } else if let Some(at) = player.bridge.position(item)?.filter(|at| apart(*at, rubble) <= BLAST - 1.0) {
+        // (Laid where the host stood: up to [`LAY`] from the rubble. One laid 6 m off was taken for none, the rubble given up and the satchel picked up
+        // again, 2026-12-19.)
+        } else if let Some(at) = player.bridge.position(item)?.filter(|at| apart(*at, rubble) <= LAY.1 + 1.0) {
             if player
                 .bridge
                 .query("GetInventoryOwner", &[serde_json::json!(item), serde_json::Value::Null])?
                 .is_none_or(|a| a.get(1).and_then(serde_json::Value::as_str).is_none_or(|h| h.is_empty() || h.starts_with("NULL_")))
             {
-                laid = Some((item, at));
-                break;
+                laid = laid.or(Some((item, at)));
             }
         }
     }
     let speed = player.speed.max(1.0);
-    if let Some((item, at)) = laid {
+    // (All that are carried are laid before any is set off: one satchel alone left the rubble standing, the wiki's "roughly two" being the count, 2026-12-19.)
+    if let Some((item, at)) = laid.filter(|_| carried.is_none()) {
         // (Everybody of the party out of its reach first: the host walks back the way it came, the others after it.)
         let mut near = Vec::new();
         for member in party(player)? {

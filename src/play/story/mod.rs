@@ -69,8 +69,8 @@ const DRINKS: u32 = 3;
 const HIDE_EVERY: Duration = Duration::from_secs(3);
 /// How long after one order the next of an objective there is no moment to lose over is given.
 const HURRIED: Duration = Duration::from_millis(1500);
-/// How long an objective past watchers is pursued, waiting for them to look away, before the light is crossed at once.
-const BOLD_AFTER: Duration = Duration::from_secs(3 * 60);
+/// How long an objective past watchers waits for them to look away before the light is crossed, and the Soft-Step trial's (a Stealth check of 10, bg3.wiki).
+const BOLD_AFTER: (Duration, Duration) = (Duration::from_secs(3 * 60), Duration::from_secs(20));
 /// How far short of its target the map's way ends when no walk leads there from where the host stands.
 const CUT_OFF: f64 = 80.0;
 /// How often the map is asked whether a walk leads to the objective's target at all.
@@ -663,9 +663,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         return Ok(Step::Acted(format!("{}: the host's armour seen to", o.name)));
     }
     player.travel.chart.watchers = chart::watchers(player, o.unseen)?;
-    // (Past watchers who only set the walker back (a point of damage, the walk begun again), the waiting for them to look away
-    // is given up after a while: one trial's key cost twenty minutes of it.)
-    player.travel.chart.bold = !o.unseen.is_empty() && player.story.current.is_some_and(|(name, since)| name == o.name && since.elapsed() > BOLD_AFTER);
+    // (Past watchers who only set the walker back, the waiting for them to look away is given up after a while: one trial's key cost twenty minutes.)
+    let bold_after = if o.name.contains("Soft-Step") { BOLD_AFTER.1 } else { BOLD_AFTER.0 };
+    player.travel.chart.bold = !o.unseen.is_empty() && player.story.current.is_some_and(|(name, since)| name == o.name && since.elapsed() > bold_after);
     // Who goes: the host, or past watchers whoever in the party veils itself (the veil is its caster's own, and
     // the others would only be seen), alone.
     // (A member at no hit points, not dead, lies there until a rest mends it: upkeep is looked to before the objective's own steps.)
@@ -835,7 +835,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                 return Ok(step);
             }
             log_info!(LOG, "{}: no way on, looked at afresh: left", o.name);
-            player.story.give_up(o.name);
+            player.story.give_up_cut_off(o.name);
             return Ok(Step::Acted(format!("gave up on {}", o.name)));
         } else if let Some(step) = travel::look_afresh(player, o) {
             return Ok(step);

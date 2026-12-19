@@ -125,6 +125,9 @@ impl Aside {
 
 /// The hotbar's block of what keeps the character shown from acting, and what it says of one who is silenced.
 const WARNED: (&str, &str) = ("CapabilitiesErrors", "Silenced");
+/// A plaque in the Silent Library's hall, and how far its silence reaches from it: a plane of silence covers the hall, whoever casts in it is mute
+/// by the library's design with no status to say so (it was cured by a load, to no end, twice in five minutes there, 2026-12-19).
+const LIBRARY: (&str, f64) = ("S_SHA_BookPlaque_906234ec-0dbb-48dc-ae60-74d27e6b07cc", 60.0);
 /// How often the hotbar is read for it, and how long it must say so, nobody being silenced, to be believed.
 const MUTE_LOOK: (Duration, Duration) = (Duration::from_secs(1), Duration::from_secs(5));
 /// How long after the save was asked for it is loaded (it is written by then), and how long such a cure is not tried again.
@@ -185,6 +188,10 @@ impl Player {
         if self.mute.looked.is_none_or(|t| t.elapsed() >= MUTE_LOOK.0) {
             self.mute.looked = Some(Instant::now());
             let warned = warned(screen);
+            if warned && self.host_in_library()? {
+                (self.mute.since, self.mute.sure) = (None, false);
+                return Ok(None);
+            }
             let mut silenced = false;
             for member in if warned { crate::play::story::party(self)? } else { Vec::new() } {
                 silenced |= self.bridge.silenced(&member)?;
@@ -201,6 +208,12 @@ impl Player {
             }
         }
         Ok(None)
+    }
+
+    /// Whether the host stands in the Silent Library's hall, where the silence is the place's.
+    fn host_in_library(&self) -> Result<bool, BridgeError> {
+        let Some(host) = self.story.host() else { return Ok(false) };
+        Ok(self.bridge.distance(host, LIBRARY.0)?.is_some_and(|d| d <= LIBRARY.1))
     }
 
     /// A save is to be loaded: the last quicksave by its key, any other by the pause menu's Load (the menus pick the save). Where the

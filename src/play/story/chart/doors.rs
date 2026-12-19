@@ -52,6 +52,8 @@ const LEAST_SWINGS: Duration = Duration::from_millis(1200);
 /// The gates no hand opens: their keeper opens them to a party that stands near, else only the winch above does (the
 /// Emerald Grove's portcullis, before and after the goblins broke it).
 const KEPT_GATES: [&str; 2] = ["S_DEN_Gate_567055bf-ffeb-4236-8a61-e53877397fde", "S_DEN_RepairedGate_de5708cf-758e-47d2-aef7-b7d7162ba69e"];
+/// The mark of the hag lair's gnarled door in its name: an illusion that only its talk opens.
+const TALKING_DOOR: &str = "HagLair_TalkingDoor";
 /// How long the keeper of such a gate is waited for.
 const KEEPER: Duration = Duration::from_secs(12);
 /// How near the line of a walk a closed door stands to bar it.
@@ -308,6 +310,14 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
     let for_it = player.story.current().and_then(|o| crate::play::story::target(&o.goal)).is_some_and(|t| !owner.is_empty() && t.starts_with(owner));
     if door.contains(BACKDRAFT) && !for_it {
         log_info!(LOG, "{name}: {door} has fire behind it: going another way");
+        player.travel.chart.shut.insert(door.to_string(), (at, Instant::now()));
+        return Ok(false);
+    }
+    // (Nor the hag's gnarled door but for the talk that is its own: the explorer picked its lock and went through its greeting with the first
+    // answers, and the door's menu was nothing but "Leave." after, the party stood at it doing nothing, 2026-12-19.)
+    let wanted = player.story.current().and_then(|o| crate::play::story::target(&o.goal)).is_some_and(|t| same(t, door));
+    if door.contains(TALKING_DOOR) && !wanted {
+        log_info!(LOG, "{name}: {door} is the hag's, opened only by its own talk: going another way");
         player.travel.chart.shut.insert(door.to_string(), (at, Instant::now()));
         return Ok(false);
     }

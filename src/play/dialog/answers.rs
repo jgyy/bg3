@@ -187,7 +187,17 @@ pub(super) const CAMP_INVITES: &[&str] = &[
 /// Scenes with a way of their own to win or avoid a fight, by a part of the dialog's name: what to say, and what
 /// never to say. (The gnoll flind turned on its own pack; the ogres cowed by the Absolute's brand; the githyanki
 /// patrol played along with; the lich queen knelt to; no companion given to the fish god.)
-pub(super) const SCENES: [(&str, &[&str], &[&str]); 24] = [
+pub(super) const SCENES: [(&str, &[&str], &[&str]); 26] = [
+    // The hag lair's gnarled door (`HAG_HagLair_TalkingDoor`; its greeting starts by itself where the party comes to the door, once, and the walk
+    // that spoke it with the first answers left it with nothing but "Leave.", 2026-12-19): the threat to the hag, never the questions or the leaving.
+    (
+        "HagLair_TalkingDoor",
+        &["no time to chat", "i mean it", "if i kill the hag", "i can see through you", "burn you to ashes", "i will kill here today"],
+        &["what happened last time", "roar", "least of your problems", "not happening", "are you going to open up", "leave."],
+    ),
+    // The stable's frightened ox at Waukeen's Rest (`PLA_Tavern_OxAlive`; a hidden booster of 80 experience): spoken to calmly, never backed away from, which
+    // turns it on the party, and the scene starts by itself when the party walks by.
+    ("PLA_Tavern_OxAlive", &["look at me", "not a monster", "interpret his", "hold out your hands"], &["back away", "defend yourself", "attack first"]),
     // Wyll as the hero (bg3.wiki, Wyll; the dialogs' own lines, 2026-12-17). Karlach met as the devil he was sent for
     // (`PLA_WyllConfrontation_OM_Wyll_AOM_OOM`): heard out, believed, and asked along in the same talk; never fought, and never left
     // to go alone (she runs off to the false paladins at the first night and is lost for good).

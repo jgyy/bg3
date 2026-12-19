@@ -234,11 +234,21 @@ pub fn foes(player: &mut Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
             found
         }
     };
-    // (Nobody of the party's own company is ever a foe, whatever the game says of it for a moment. Nor is a Guardian
-    // of Faith one to go for: it smites whoever comes near.)
+    // (Nobody of the party's own company is ever a foe, whatever the game says of it for a moment; a follower asked along is one if
+    // the game says so (`IsEnemy`, asked below). Nor is a Guardian of Faith one to go for: it smites whoever comes near.)
+    // (Nor is whom the objective guards: with the hag's doubles beaten and herself on a roof, Mayrina in her cage was the one enemy the game still named
+    // in the lair, and the party turned on her: a blast and a command, and the save before the fight was loaded, 2026-12-19.)
+    let guarded: &[&str] = player.story.current().map_or(&[], |o| o.guard);
     let around: Vec<String> = found
         .into_iter()
-        .filter(|c| !same(c, who) && !c.contains(GUARDIAN_OF_FAITH) && !super::plans::bystander(c) && !player.state.dead.contains(guid(c)) && !crate::play::party::teammate(player, c))
+        .filter(|c| {
+            !same(c, who)
+                && !c.contains(GUARDIAN_OF_FAITH)
+                && !super::plans::bystander(c)
+                && !guarded.iter().any(|g| same(g, c))
+                && !player.state.dead.contains(guid(c))
+                && !crate::play::party::company(player, c)
+        })
         .collect();
     let mut out = Vec::new();
     let mut fighting: Vec<String> = Vec::new();

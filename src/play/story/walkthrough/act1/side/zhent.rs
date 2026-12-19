@@ -72,6 +72,33 @@ const SHIPMENT_REWARDED: Done = Done::Either(
 );
 /// The pass-phrase is known: told by Rugan, or said at the hatch already.
 const PASSWORD_KNOWN: Done = Done::Either(&Done::Flag(SAID_PASSWORD), &Done::Flag(RUGAN_TOLD));
+/// Set once the guard at the barn's hatch let the party by (dialog `PLA_EscapingZhentarim`, `Act1_PLA_HuntCoward.txt:290`): the cellar's way on is open, the
+/// hideout's trust ([`SAID_PASSWORD`]) is not given yet.
+const PERMITTED: &str = "PLA_EscapingZhentarim_State_Permitted_4af170a8-0c07-bc6e-ef28-3fa3a9eedef2";
+/// Set once the Zhentarim have fallen back (the hideout fought down or left, `Act1_PLA_HuntCoward.txt:1309-1336`): nothing is to be had there by words any more.
+const HIDEOUT_FALLEN: &str = "PLA_ZhentDungeon_State_FallBack_7a94f079-2bc8-495e-99f2-5b04b03a7d1d";
+/// The way down is worth taking: the pass-phrase is known and the hideout stands. (Else the party went to the barn and down the hatch and up again, each
+/// of the objectives behind it needing the trust only the hideout's own welcome gives, 2026-12-19: "characters still going back and forth the door".)
+const HATCH_WORTH: Done = Done::Both(&PASSWORD_KNOWN, &Done::Unset(HIDEOUT_FALLEN));
+/// The way on past the cellar's wardrobe is worth taking: the guard let the party by and the hideout stands.
+const CELLAR_WORTH: Done = Done::Both(&Done::Flag(PERMITTED), &Done::Unset(HIDEOUT_FALLEN));
+/// What Zarys is told when the party comes in (dialog `PLA_ZhentDungeon_Zhent02_Stage1`; `SaidPassword` is set by "Come down, then", "Any friend of Rugan's", the
+/// Persuasion "just want to trade" and the like): the friend of the family, the saviour of Rugan, the trader; never the shadows, the threat, the dead.
+const ZARYS_HEARD: (&[&str], &[&str]) = (
+    &[
+        "fear not, you can trust me",
+        "i don't want trouble",
+        "just want to trade",
+        "i truly don't want to fight",
+        "i saved rugan",
+        "i saved them on the road",
+        "i know what became of rugan",
+        "here to help you find",
+        "your colleague gave me a pass-phrase",
+        "read her mind",
+    ],
+    &["slip back into the shadows", "i'm coming in", "stand down", "let me in", "try and i will", "they're dead", "face of your killer", "attack", "kill", "threaten", "buy him"],
+);
 /// The pass-phrase is said at the barn's hatch (the guides: "Little serpent, long shadow"; unverified as the option's wording).
 const PASSWORD_ANSWERS: &[&str] = &["little serpent"];
 /// The talk with Brem about the artist (bg3.wiki, Free the Artist; unverified wording): the "pet artist", the protection he sells, and the
@@ -86,13 +113,14 @@ pub(crate) const LINE: &[Objective] = &[
     // it (one each, with advantage once the dowry is known of) shows the chest (Act1_PLA_TavernInvestigation_Surroundings.txt:78, 784-790;
     // GLO_Skillchecks.txt:528-538, a check of the item's use, `UseStarted`), and the ring is taken out of it. Handing it to Benryn is a
     // use of an item on a person (his event GiveDowry, line 68): no goal does that yet, so the ring stays in the pack till one does.
-    // (Used, not walked up to: stood beside for 15 s, nothing came of it and it was given up, 2026-12-18.)
+    // (Used, not walked up to: stood beside for 15 s, nothing came of it and it was given up, 2026-12-18. Used once: a use after the check is rolled
+    // asks nothing more (no die came of the other three, 2026-12-19), and four of them stood the party in the barn for 16 s.)
     Objective {
         optional: true,
         ..plain(
             "look in the barn's hay for the dowry chest",
             "WLD_Main_A",
-            Goal::Use(HAY_STACK),
+            Goal::UseOnce(HAY_STACK),
             Done::Either(&Done::There(DOWRY_CHEST), &Done::Either(&Done::Held(DOWRY_RING), &Done::Flag(HAS_DOWRY))),
         )
     },
@@ -108,28 +136,32 @@ pub(crate) const LINE: &[Objective] = &[
         passage: true,
         prefer: PASSWORD_ANSWERS,
         avoid: ZHENT_NEVER,
-        needs: Some(&PASSWORD_KNOWN),
+        needs: Some(&HATCH_WORTH),
         ..plain("go down the hatch in the barn at Waukeen's Rest", "WLD_Main_A", Goal::Use(BARN_HATCH), Done::Near(HIDEOUT_WAYPOINT, HIDEOUT_AREA))
     },
     // (A key of the wardrobe in the pack, or a picked lock; the party's own at the cellar, none of the hideout's keys is taken.)
     Objective {
         optional: true,
         passage: true,
-        needs: Some(&Done::Flag(SAID_PASSWORD)),
+        needs: Some(&CELLAR_WORTH),
         ..plain("slide the Zhentarim's wardrobe aside", "WLD_Main_A", Goal::Use(WARDROBE), Done::Either(&Done::There(HIDEOUT_STAIRS), &Done::Near(HIDEOUT_WAYPOINT, HIDEOUT_CAVE)))
     },
     Objective {
         optional: true,
         passage: true,
-        needs: Some(&Done::Flag(SAID_PASSWORD)),
+        guided: true,
+        prefer: ZARYS_HEARD.0,
+        avoid: ZARYS_HEARD.1,
+        needs: Some(&CELLAR_WORTH),
         ..plain("go down the stairs behind the wardrobe to the Zhentarim's hideout", "WLD_Main_A", Goal::Use(HIDEOUT_STAIRS), Done::Near(HIDEOUT_WAYPOINT, HIDEOUT_CAVE))
     },
     // The shipment (quest PLA_ZhentShipment): Zarys's talk rewards the party on its end, by whichever ending the story has (the journal steps
     // Rewarded_*; Act1_PLA_ZhentShipment_Journal.txt:637-728). The chest is never opened, nor Rugan forced.
     Objective {
         optional: true,
-        avoid: ZHENT_NEVER,
-        needs: Some(&Done::Flag(SAID_PASSWORD)),
+        prefer: ZARYS_HEARD.0,
+        avoid: ZARYS_HEARD.1,
+        needs: Some(&Done::Both(&Done::Near(HIDEOUT_WAYPOINT, HIDEOUT_CAVE), &Done::Unset(HIDEOUT_FALLEN))),
         ..plain("report to Zarys in the Zhentarim's hideout", "WLD_Main_A", Goal::Talk(ZARYS), SHIPMENT_REWARDED)
     },
     // The artist (quest GLO_DoubtingArtist): the talk with Brem about him; given up after two talks where it comes to a price.
@@ -137,7 +169,7 @@ pub(crate) const LINE: &[Objective] = &[
         optional: true,
         prefer: ARTIST_ANSWERS,
         avoid: ZHENT_NEVER,
-        needs: Some(&Done::Flag(SAID_PASSWORD)),
+        needs: Some(&Done::Both(&Done::Flag(SAID_PASSWORD), &Done::Unset(HIDEOUT_FALLEN))),
         ..plain("ask Brem about the Zhentarim's pet artist", "WLD_Main_A", Goal::Talk(BREM), ARTIST_FREE)
     },
     // Brem's special stock, once Zarys has opened it (the first round of the Zhentarim's trader came before it was).

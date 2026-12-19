@@ -301,7 +301,8 @@ fn sorted(all: &[String], answers: &[Value]) -> (Lying, Lying) {
 /// they fire in a fight with him alone, which the party does not seek, and a minute and more went by in his hall, at his
 /// coronation, over the first three of them. The scaffold Florrick is to hang from, before the barracks' guards: a trap to the game,
 /// and nothing that goes off under the party.
-const LET_BE: [&str; 6] = ["S_Hatchery_", "S_Gaspit_GithPheomone", "S_CRE_Hatchery", "S_WYR_PUZ_Gortash", "PUZ_Trap_Gortash", "S_LOW_BasiliskGate_FlorrickExecution"];
+const LET_BE: [&str; 7] =
+    ["S_Hatchery_", "S_Gaspit_GithPheomone", "S_CRE_Hatchery", "S_CRE_PUZ_Trap_TeleportGlyph_Hatchery", "S_WYR_PUZ_Gortash", "PUZ_Trap_Gortash", "S_LOW_BasiliskGate_FlorrickExecution"];
 
 /// Whether the trap is one of [`LET_BE`].
 fn let_be(trap: &str) -> bool {

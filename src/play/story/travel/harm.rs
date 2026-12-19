@@ -439,6 +439,13 @@ pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str)
         return Ok(None);
     }
     log_warning!(LOG, "the party is harmed out of a fight about [{:.0}, {:.0}, {:.0}]: the place is kept clear of, and left", at[0], at[1], at[2]);
+    // (A thing only to be picked up is not worth the harm: not gone for again. The Arcane Tower's turrets shot the party on its way to the
+    // Tongue of Madness and the Timmask spore, and it went back for them after each journey out, 2026-12-19: "character is stuck in arcane
+    // tower". Both are bought from Derryth and Omeluum besides.)
+    if let Some(o) = player.story.current().filter(|o| o.optional && matches!(o.goal, crate::play::story::walkthrough::Goal::Take(_))) {
+        log_info!(LOG, "{}: the way to it harms the party: given up for good", o.name);
+        player.story.give_up_for_nothing(o.name);
+    }
     let strength = player.bridge.level(host)?.unwrap_or(1);
     player.story.hunt.fell_at(at, strength, level);
     // (No way goes through the place for a while: a way that led past it was walked, and fled from, three times in a quarter of an hour.)

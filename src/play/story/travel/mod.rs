@@ -51,7 +51,7 @@ pub(in crate::play::story) use flood::{leads as flood_leads, worth as flood_wort
 pub(crate) use ladder::cut_a_looping_climb;
 pub(in crate::play::story) use leaps::{led_to, watch as watch_for_leaps};
 pub(crate) mod harm;
-pub(in crate::play::story) use ride::{ride, riding};
+pub(in crate::play::story) use ride::{call_stone, ride, riding};
 
 use super::walkthrough::Objective;
 use super::{party, USE_NEAR, USE_RANGE};
@@ -245,8 +245,8 @@ pub struct Travel {
     pub(crate) solo: bool,
     /// the gap the host jumped last, while others of the party have yet to come over it
     pub(crate) across: Option<Across>,
-    /// what the party musters for, since when, and when those behind were last called
-    mustering: Option<(String, Instant, Instant)>,
+    /// the party coming together before a fight, if one is
+    mustering: Option<group::Muster>,
     /// the way planned to the target, if any
     plan: Option<Plan>,
     /// where party members fell into a chasm (kept across loads: the chasms stay where they are)

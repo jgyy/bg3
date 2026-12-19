@@ -20,9 +20,6 @@ use crate::play::story::{party, travel};
 use crate::play::Player;
 use crate::{log_debug, log_info};
 
-/// Where the game refused every jump asked of it, run after run (a rail or a wall the map takes for a gap): the level
-/// and a spot, kept clear of jumps from the start. (In the shadow-cursed lands a line of them held a run for 38 tries.)
-const REFUSING: [(&str, Pos); 1] = [("SCL_Main_A", [32.5, -0.5, -739.0])];
 /// The status of one whom no fall hurts (given in the Shadowfell, whose floating rocks are jumped down).
 const FEATHER_FALL: &str = "FEATHER_FALL";
 /// The status of the astral plane's gravity: three times the jump, and no fall hurts.
@@ -693,6 +690,9 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         return Ok(None);
     }
     let host_leads = player.story.host.as_deref().is_some_and(|h| same(h, who));
+    // (The host's jumps are measured from the cell it takes off from, a step back or so; one led takes off where it stands, and the
+    // game refuses it a jump farther than it jumps: no slack for it.)
+    let slack = if host_leads { LEAP_SLACK } else { 0.0 };
     // (And at any other gap, the jump down one is not hurt by aside: that reaches farther.)
     let helped = !host_leads && (over_water || !down);
     if helped {
@@ -717,7 +717,7 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
             falls::free_near(grid, landing, &taken, from, reach, TAKEN)
         } else {
             let clear = |p: &Pos| taken.iter().all(|t| (t[1] - p[1]).abs() > 2.0 || flat_distance(*t, *p) > TAKEN);
-            Some(falls::landing(grid, landing, &taken)).filter(|s| flat_distance(from, *s) <= reach + LEAP_SLACK && clear(s)).unwrap_or_else(|| falls::free_near(grid, landing, &taken, from, reach, TAKEN))
+            Some(falls::landing(grid, landing, &taken)).filter(|s| flat_distance(from, *s) <= reach + slack && clear(s)).unwrap_or_else(|| falls::free_near(grid, landing, &taken, from, reach, TAKEN))
         };
         if !missed.is_empty() {
             log_info!(LOG, "{who} did not jump to {landing:?}: to {spot:?} instead");
@@ -741,7 +741,7 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
             return Ok(None);
         }
     }
-    if flat_distance(from, spot) > reach + LEAP_SLACK {
+    if flat_distance(from, spot) > reach + slack {
         if helped && reach * LONG_JUMP.1 + LEAP_SLACK >= flat_distance(from, spot) && boost(player, who)? {
             return Ok(None);
         }
@@ -766,6 +766,10 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         player.travel.falling = Some(Instant::now());
     }
     let ordered = player.bridge.call("UseSpellAtPosition", &[json!(who), json!("Projectile_Jump"), json!(spot[0]), json!(spot[1]), json!(spot[2]), json!(0)])?;
+    // (Noted for the ones led, whose jumps came to nothing again and again, the game saying nothing.)
+    if !host_leads {
+        log_debug!(LOG, "{who}: Projectile_Jump ordered from {from:?} to {spot:?} ({:.1} m; it jumps {reach:.1} m; try {}; {} jumps in the list)", flat_distance(from, spot), tries + 1, missed.len());
+    }
     if ordered {
         missed.push(spot);
         let seq = player.state.cursor;
@@ -843,7 +847,7 @@ impl Chart {
     /// Notes that a jump between `spots` (where it was made from, where it was to land) did not land: no jump starts or
     /// lands about them for a while (for long where one did not land there before). A jump is one miss, however near
     /// its two ends are to one another.
-    pub(super) fn missed_jump(&mut self, spots: &[Pos], refused: bool) {
+    pub(crate) fn missed_jump(&mut self, spots: &[Pos], refused: bool) {
         let mut hit: Vec<usize> = Vec::new();
         for spot in spots {
             let at = match self.missed_jumps.iter().position(|(at, _, _)| flat_distance(*at, *spot) <= SAME_MISS) {
@@ -887,12 +891,6 @@ impl Chart {
         for spot in refused {
             self.missed_jumps.push((*spot, Instant::now(), NO_JUMP_AGE.len()));
         }
-    }
-
-    /// The spots no jump starts or lands about now.
-    pub(super) fn no_jumps(&self) -> Vec<Pos> {
-        let known = REFUSING.iter().filter(|(level, _)| *level == self.fixtures.level).map(|(_, at)| *at);
-        self.missed_jumps.iter().filter(|(_, when, times)| when.elapsed() < NO_JUMP_AGE[(*times).min(NO_JUMP_AGE.len()) - 1]).map(|(spot, _, _)| *spot).chain(known).collect()
     }
 }
 

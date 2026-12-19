@@ -1,15 +1,10 @@
 //! What the party carries into its fights and uses in and between them, as a player would (the alchemy brews most of
-//! it: `crate::play::alchemy`). Every potion, elixir, coating, arrow and scroll the game holds has its use here, or is one the
-//! party has no use for and a trader may have (see `crate::play::pack`). In a fight that is not easy the pack comes before
-//! the spell slots (the user's wish, 2026-12-18: a host with twenty-five scrolls, six grenades and five arrows ended turns
-//! with "nothing to do", every one of them unused; `action`):
-//! - spell scrolls read at enemies (`scrolls`): by a caster before its own slots, the biggest bursts where enemies crowd
-//!   clear of the party, a hold or a banishment on the most dangerous; by a fighter with no enemy in its weapon's reach;
-//!   any spell from a scroll is cast with its reader's own spellcasting ability, whatever its class (bg3.wiki, Scrolls),
-//!   so the casters carry them (see `crate::play::pack`);
-//! - scrolls read on oneself or lent at a hard fight: haste on the party's best striker, a mirror image, a fire shield ...;
-//!   a potion of invulnerability near death, an antidote when poisoned (`wards`);
-//! - special arrows shot from the bow or crossbow instead of a plain shot (`arrows`);
+//! it: `crate::play::alchemy`). Every potion, elixir, coating and scroll the game holds has its use here, or is one the
+//! party has no use for and a trader may have (see `crate::play::pack`):
+//! - spell scrolls read at enemies (`scrolls`): by a fighter with no enemy in its weapon's reach, by a caster whose
+//!   slots are spent;
+//! - scrolls read on oneself at a hard fight, a potion of invulnerability near death, an antidote when poisoned
+//!   (`wards`);
 //! - elixirs, drunk out of a fight, one a member (`elixirs`);
 //! - cures, the spells that last the day, the potions that give a rest's worth back, the helpers called before a hard
 //!   fight (`days`);
@@ -26,8 +21,6 @@
 //! from its thrower (`Projectile_POTIONS`: `TargetRadius` 1), so no story call throws it from afar: a downed member is
 //! helped up by hand.)
 
-mod action;
-mod arrows;
 mod days;
 mod elixirs;
 mod scrolls;
@@ -41,37 +34,18 @@ use crate::bridge::osi::guid;
 use crate::bridge::BridgeError;
 use crate::play::Player;
 
-pub(super) use action::{first, read_at, spare};
-pub(super) use arrows::pick as arrow;
 pub(crate) use days::{days, read_out, small};
 pub(crate) use elixirs::elixirs;
+pub(super) use scrolls::pick;
+pub(super) use wards::read as ward;
 
-/// Who reads a scroll of the kit, or shoots an arrow of it: whoever of the party it is handed to (see `crate::play::pack`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Reader {
-    /// a caster: its spellcasting ability is what a scroll's spell goes by
-    Caster,
-    /// a caster with its mind free for what it keeps in mind (none of its own spells is: a cleric's bless and spirit guardians are)
-    FreeMind,
-    /// one who fights with weapons (an arrow, an enlargement)
-    Striker,
-}
-
-/// The templates of the scrolls read in a fight, at enemies or on oneself or lent, and who reads each (handed round to them: see
+/// The templates of the scrolls read in a fight, at enemies or on oneself (handed round to those who read them: see
 /// `crate::play::pack`).
-pub(crate) fn templates() -> Vec<(&'static str, Reader)> {
+pub(crate) fn templates() -> Vec<&'static str> {
     let mut all = scrolls::templates();
     all.extend(wards::templates());
     all
 }
-
-/// The templates of the special arrows (handed round to those who fight with weapons: see `crate::play::pack`).
-pub(crate) fn arrows() -> Vec<&'static str> {
-    arrows::templates()
-}
-
-/// The spells a caster keeps its own mind on in a fight (the cleric's): who knows one reads no scroll that takes its mind.
-pub(crate) const MINDFUL: [&str; 2] = [super::tactics::BLESS, super::tactics::GUARDIANS];
 
 /// What the party buys for its hard fights when it has the gold, the most telling first: each thing's template and how many of it the
 /// party keeps. (Nothing the fights do not use is on it: a trader's shelf is full of that.)
@@ -84,7 +58,6 @@ pub(crate) fn shopping() -> &'static [(&'static str, i64)] {
         list.extend(scrolls::shopping());
         list.extend(elixirs::shopping());
         list.extend(GRENADES.iter().filter(|g| !g.undead && g.crowd <= 2).map(|g| (g.template, 3)));
-        list.extend(arrows::shopping());
         list.extend(days::shopping());
         list.extend(COATINGS[..6].iter().map(|(t, _)| (*t, 1)));
         list
@@ -291,10 +264,10 @@ mod tests {
             assert!(g.spell.contains('_') && g.radius > 0.0 && g.crowd >= 2 && short(g.template).len() + 37 == g.template.len(), "{}", g.template);
         }
         let all = templates();
-        assert_eq!(all.iter().map(|(t, _)| t).collect::<std::collections::BTreeSet<_>>().len(), all.len(), "no scroll is both read at an enemy and on oneself");
+        assert_eq!(all.iter().collect::<std::collections::BTreeSet<_>>().len(), all.len(), "no scroll is both read at an enemy and on oneself");
         let bought: Vec<&str> = shopping().iter().map(|(t, _)| *t).collect();
         assert_eq!(bought.iter().collect::<std::collections::BTreeSet<_>>().len(), bought.len(), "nothing is on the list twice");
-        assert!(bought.iter().any(|t| t.starts_with("ARR_")) && bought.iter().any(|t| t.starts_with("GRN_Bomb_A")), "arrows and smokepowder bombs are bought");
+        assert!(bought.iter().any(|t| t.starts_with("GRN_Bomb_A")), "smokepowder bombs are bought");
         let foe = |hp: i64| Foe { name: "ogre".into(), distance: 5.0, hp, seen: true, at: [0.0; 3], asleep: false };
         assert!(!hard(&[foe(30), foe(30)]), "two weak ones");
         assert!(hard(&[foe(95)]), "one strong one");

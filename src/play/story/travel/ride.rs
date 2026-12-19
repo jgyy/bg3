@@ -14,6 +14,25 @@ const RIDE_TIME: Duration = Duration::from_secs(32);
 /// off (a companion and a wizard fell a shaft so).
 const SETTLE_ABOARD: Duration = Duration::from_secs(2);
 
+/// How far apart in height two things may be to stand on one floor, in metres.
+const SAME_FLOOR: f64 = 12.0;
+
+/// The call stone of `calls` that a ride is weighed by: the nearest to `who` of those on its own floor, else the nearest. (The stone at the shaft's foot was the
+/// nearest by the crow's flight, 64 m below, and the walk to it ended 41 m short for good while the stone at the top was the way, 2026-12-19.)
+pub(in crate::play::story) fn call_stone(player: &Player, who: &str, calls: &[&str]) -> Result<Option<String>, BridgeError> {
+    let here = player.bridge.position(who)?;
+    let mut nearest: Option<((bool, f64), &str)> = None;
+    for &call in calls {
+        if let (Some(d), Some(at)) = (player.bridge.distance(who, call)?, player.bridge.position(call)?) {
+            let key = (here.is_some_and(|h| (h[1] - at[1]).abs() > SAME_FLOOR), d);
+            if nearest.is_none_or(|(least, _)| key < least) {
+                nearest = Some((key, call));
+            }
+        }
+    }
+    Ok(nearest.map(|(_, call)| call.to_string()))
+}
+
 /// The platform `what` stands on, as the game tells (None: it stands on none).
 fn platform_under(player: &Player, what: &str) -> Result<Option<String>, BridgeError> {
     Ok(player
@@ -46,7 +65,10 @@ pub(in crate::play::story) fn ride(player: &mut Player, who: &str, o: &Objective
             stations.push((call, p));
         }
     }
-    let nearest = |to: Pos| stations.iter().min_by(|a, b| distance3(a.1, to).total_cmp(&distance3(b.1, to))).copied();
+    // (Those on the floor of `to` first: by the crow's flight the stone at the shaft's foot, 64 m below, was the host's station, and the party walked 130 m to a
+    // stone it could never reach, 2026-12-19.)
+    let apart = |p: Pos, to: Pos| (p[1] - to[1]).abs() > SAME_FLOOR;
+    let nearest = |to: Pos| stations.iter().min_by(|a, b| apart(a.1, to).cmp(&apart(b.1, to)).then(distance3(a.1, to).total_cmp(&distance3(b.1, to)))).copied();
     // (The stone that calls the platform at the station where the lever's platform stands: static ground, where the lever
     // itself may lie on a floor the map does not know and no way leads to.)
     let lever_station = nearest(at).map(|(call, _)| call);

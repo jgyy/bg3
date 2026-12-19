@@ -20,6 +20,12 @@ const OWED_HOLDS: Duration = Duration::from_secs(600);
 /// How long a side matter waits for its journey at most, weighed again or not: then it is gone to (what is out in the world may not
 /// wait for ever: a rest or two of the exploring's, and it may be gone).
 const OWED_MOST: Duration = Duration::from_secs(1800);
+/// How long a side matter waits for its journey while the party explores: none. (Exploring has no end while any spot of the land is unseen,
+/// and a quest step is worth far more experience than a place seen: the party walked the whole wild country for scraps, 2026-12-19,
+/// "characters are still roaming around not levelling up", with the quest steps of Grymforge owed. So what is owed goes first, before the
+/// pass of a land begins and never in the middle of it: a pass given way to after 45 s was a map explored "a bit", left, and come back to,
+/// the user, 2026-12-19: "for all acts the bot always like to explore new maps a bit before leaving".)
+pub(crate) const EXPLORE_YIELDS: Duration = Duration::from_secs(0);
 /// How long after a journey the party is not taken back by the map to the waypoint it left, but for what the story cannot go on
 /// without or what is owed ("never back to the waypoint just left within a few minutes", the user's ask of 2026-12-18).
 pub(super) const BACK_AFTER: Duration = Duration::from_secs(300);
@@ -52,6 +58,11 @@ impl Owed {
     /// Whether the side matter `name` has waited for its journey [`OWED_MOST`] and more.
     pub(super) fn overdue(&self, name: &str) -> bool {
         self.first.get(name).is_some_and(|since| since.elapsed() >= OWED_MOST)
+    }
+
+    /// Whether the side matter `name` has been put off for `least` and more.
+    pub(crate) fn waited(&self, name: &str, least: Duration) -> bool {
+        self.first.get(name).is_some_and(|since| since.elapsed() >= least)
     }
 
     /// Whether the side matter `name` has had its journey given leave: nothing near is left, or the main story goes on next.

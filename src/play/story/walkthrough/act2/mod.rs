@@ -86,6 +86,10 @@ const BRANTHOS: &str = "S_SCL_Drider_Harper_Melee_000_b9f6bb1e-f4cd-4bb3-a7f0-80
 const DRIDER: &str = "S_SCL_Drider_aa59ce01-3d2e-42e8-a539-c07e0ea292ab";
 /// The drider's moonlantern, a pixie caught inside it.
 const MOONLANTERN: &str = "S_GLO_DriderMoonlantern_4591d212-8f1b-4b85-880c-dc94f76702f4";
+/// The party the pixie wards against the curse (the town's blight too): the lands it shuts are walked only so. (A party with a torch alone was
+/// taken into Reithwin by the exploring, and the curse, 2d4 a turn doubled each turn, killed Shadowheart there, 2026-12-19: "characters now
+/// dying to shadow curse".)
+const WARDED: Done = Done::Flag(PIXIE_WARD);
 
 /// The statue of the Gauntlet's Faith-Leap trial, and the gem at the trial's end.
 const FAITH_LEAP: &str = "S_SHA_PathOfDarknessTrial_ff2af557-dbc2-4e27-9c02-f13b25dbe86e";
@@ -488,14 +492,25 @@ pub(super) const LINE: &[Objective] = &[
         avoid: &["side with the drider", "warn", "wait here", "too late", "need time"],
         ..plain("ambush the drider with the Harpers", "SCL_Main_A", Goal::Talk(BRANTHOS), Done::Either(&Done::Dead(DRIDER), &NO_HARPERS))
     },
+    // The lantern of a drider fallen in the ambush (or laid down) is taken before anything else of these lands is walked.
+    Objective {
+        prefer: PIXIE_ANSWERS,
+        avoid: &["keep you", "stay in"],
+        needs: Some(&Done::Either(&Done::Dead(DRIDER), &Done::Flag(LANTERN_GIVEN))),
+        ..plain("take the fallen drider's moonlantern and free its pixie", "SCL_Main_A", Goal::Take(MOONLANTERN), Done::Flag(PIXIE_WARD))
+    },
     // The lands the curse does not shut, once the party walks them warded.
-    plain("explore the shadow-cursed lands", "SCL_Main_A", Goal::Explore, Done::GivenUp("explore the shadow-cursed lands")),
+    Objective { optional: true, needs: Some(&WARDED), ..plain("explore the shadow-cursed lands", "SCL_Main_A", Goal::Explore, Done::GivenUp("explore the shadow-cursed lands")) },
     // (Every enemy left in it, for its experience.)
-    plain("hunt down what is left in the shadow-cursed lands", "SCL_Main_A", Goal::Hunt, Done::GivenUp("hunt down what is left in the shadow-cursed lands")),
+    Objective {
+        optional: true,
+        needs: Some(&WARDED),
+        ..plain("hunt down what is left in the shadow-cursed lands", "SCL_Main_A", Goal::Hunt, Done::GivenUp("hunt down what is left in the shadow-cursed lands"))
+    },
     // The drider (level 6, with a convoy of goblins) and what lies beyond are meant for a party of level 5 and more,
     // the temple under the town for one of level 6: experience first, from what these lands hold that the party can
     // take on.
-    plain("gain experience in the shadow-cursed lands", "SCL_Main_A", Goal::Hunt, Done::PartyLevel(6)),
+    Objective { optional: true, needs: Some(&WARDED), ..plain("gain experience in the shadow-cursed lands", "SCL_Main_A", Goal::Hunt, Done::PartyLevel(6)) },
     // Without the Harpers: the convoy comes to its ambush spot for a party that walks into the road alone, and is
     // fought there for the lantern.
     plain("find the drider's convoy", "SCL_Main_A", Goal::Reach(CONVOY_ALONE, 3.0), Done::Either(&Done::Flag(CONVOY_FOUND), &Done::Dead(DRIDER))),
@@ -610,22 +625,19 @@ pub(super) const LINE: &[Objective] = &[
         undo: &[ISOBEL_TAKEN],
         ..plain("save Isobel before the Shadowfell", "SCL_Main_A", Goal::Talk(ISOBEL), Done::Either(&ISOBEL_SAVED, &Done::Unset(NIGHTSONG_OPEN)))
     },
-    // (The party that stands outside the Gauntlet with its steps still ahead (a save loaded, a retry from the surface) goes back
-    // down by the teleporter: no map link knows it, and a walk from the surface ended in the mausoleum's pocket.)
+    // (Outside the Gauntlet with its steps ahead (a save loaded) the party goes back down by the teleporter, no map link knows it: once, an explore had it taken again
+    // and again; and not when those steps are done, the surface errands come first: `trip::DOWN_AGAIN` is the way down after them.)
     plain(
         "go back down into the Gauntlet of Shar",
         "SCL_Main_A",
-        // (Used once: the party lands near the disc's bounds, and an explore that walks it out of that reach again made the
-        // step count as not done, and the teleporter was taken again and again.)
         Goal::UseOnce(TEMPLE_TELEPORTER),
-        Done::Either(&Done::Near(DISC_BOUNDS, 250.0), &Done::Either(&Done::Flag(IN_THE_SHADOWFELL), &Done::Flag(NIGHTSONG_FATE))),
+        Done::Either(&Done::Near(DISC_BOUNDS, 250.0), &Done::Either(&Done::Flag(IN_THE_SHADOWFELL), &Done::Either(&Done::Flag(NIGHTSONG_FATE), &trip::STEPS_DONE))),
     ),
-    // Act2_SHA_Trials_Generics.txt: the Gauntlet's three trials, each begun by an offering of blood at its statue,
-    // each won by taking the umbral gem at its end; the gems open the way down to the Nightsong. The Faith-Leap
-    // trial is a walk over a path no eye sees (the map knows it: what is not the path lies in the level's deadly
-    // spaces, and the air above the hall's floor does too: nobody jumps there); the Self-Same trial a fight with
-    // the party's doubles (the gem is not there to take before the last of them falls); the Soft-Step trial a walk
-    // past watching shadows (seen, the walker is set back at the start: the party goes hidden, and veiled if it can).
+    // Act2_SHA_Trials_Generics.txt: the Gauntlet's three trials, each begun by an offering of blood at its statue, each won by taking the umbral gem
+    // at its end; the gems open the way down to the Nightsong. The Faith-Leap trial is a walk over a path no eye sees (the map knows it: what is not
+    // the path lies in the level's deadly spaces, and the air above the hall's floor does too: nobody jumps there); the Self-Same trial a fight with
+    // the party's doubles (the gem is not there to take before the last of them falls); the Soft-Step trial a walk past watching shadows (seen, the
+    // walker is set back at the start: the party goes hidden, and veiled if it can).
     Objective {
         prefer: TRIAL_ANSWERS,
         ..plain("begin the Faith-Leap trial", "SCL_Main_A", Goal::Use(FAITH_LEAP), Done::Either(&Done::On(TRIAL_BEGUN, FAITH_LEAP), &Done::On(TRIAL_PASSED, FAITH_LEAP)))
@@ -637,8 +649,9 @@ pub(super) const LINE: &[Objective] = &[
         unsaved: true,
         alone: true,
         apart: true,
-        // (Done for good once the Nightsong's door stands open: walking past later, the library lies below the roof
-        // and near the stone, and the way back would be taken again, throwing the party to the trial's start.)
+        // (Used from the gem, 7.3 m off up a ramp the map has no ground for: the engine walks it up; the host stood there otherwise, 2026-12-19. Done for
+        // good once the Nightsong's door stands open: walking past later, the way back would be taken again, throwing the party to the trial's start.)
+        reach: 8.5,
         ..plain(
             "come back from the Faith-Leap trial",
             "SCL_Main_A",
@@ -784,6 +797,7 @@ pub(super) const LINE: &[Objective] = &[
     // (Last Light's wares are new by now, and the purse fuller.)
     Objective { optional: true, ..plain("buy from Last Light's traders once more", "SCL_Main_A", Goal::Shop(shops::LAST_LIGHT), Done::GivenUp("buy from Last Light's traders once more")) },
     grow!("grow to level 7 for the Shadowfell", "SCL_Main_A", 7),
+    trip::DOWN_AGAIN,
     Objective {
         needs: Some(&grown!("grow to level 7 for the Shadowfell", 7)),
         ..plain("go back down to the Nightsong's door", "SCL_Main_A", Goal::Ride(DISC_DOWN, &[DISC_CALL, DISC_CALL_BELOW]), Done::Either(&NO_DISC, &BACK_DOWN))
@@ -977,6 +991,9 @@ pub(super) const EXIT: &[Objective] = &[
     BACK_FROM_WILDERNESS,
     BACK_FROM_PASS,
 ];
+
+pub(super) mod trip;
+pub(crate) use trip::{QUESTS_REOPENED, QUESTS_TRIP};
 
 #[cfg(test)]
 mod tests;

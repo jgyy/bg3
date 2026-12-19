@@ -93,10 +93,8 @@ const NOT_HAD_HOLDS: Duration = Duration::from_secs(20);
 
 /// How many times the save from before a land closed is loaded for the areas left in it, before they are let go.
 const RELOADS: u32 = 2;
-/// How many times in a row a gate sends the party back for the same areas before it holds.
-const BACKS: u32 = 2;
-/// How long after it last sent the party back a gate that holds for that sends it back anew.
-const BACK_AGAIN: Duration = Duration::from_secs(60 * 60);
+/// How many times a gate sends the party back to the first act's lands before it holds.
+const BACKS: u32 = 1;
 /// How often a gate that holds says so.
 const TELL_EVERY: Duration = Duration::from_secs(5 * 60);
 /// How long the newest save's name is waited for (the game's folder is in Documents: the system may be asking about it).
@@ -236,7 +234,7 @@ fn followers_owed(player: &mut Player, at: usize) -> Result<Vec<Owed>, BridgeErr
     Ok(missing
         .into_iter()
         .map(|i| &FOLLOWERS[i])
-        .filter(|follower| follower.deadline <= at)
+        .filter(|follower| follower.deadline <= at && !player.story.explore.visits.let_go.contains(follower.what))
         .map(|f| Owed { what: f.what.to_string(), land: f.land, deadline: f.deadline, tried_out: f.brought_by.iter().all(|name| player.story.given_up.contains_key(name)), brought_by: f.brought_by })
         .collect())
 }
@@ -272,16 +270,13 @@ pub(crate) fn check(player: &mut Player, here: &str, o: &Objective, newly: bool)
     let reloads = |step: usize| visits.reloads.get(CLOSES[step].0).copied().unwrap_or(0);
     let mut gate = decide(&owed, at, here, &before, &reloads);
     let names = |of: &dyn Fn(&Owed) -> bool| owed.iter().filter(|o| of(o)).map(|o| o.what.clone()).collect::<Vec<_>>().join(", ");
-    // (Sent back for the same again and again, the party is held: a journey to another land and back, each time for nothing
-    // new, is no way to it.)
+    // (Sent back for the same again and again, the party is held: a journey to another land and back, each time for nothing new, is no way to it. Counted
+    // by the step, in the memory that is kept across loads and runs: with the count lost at each, the party went back to the first act's lands four times in
+    // an afternoon, 2026-12-19: "a lot of waypoint looping".)
     if matches!(gate, Gate::Back(_)) {
-        let asked = names(&|_| true);
-        let sent = match player.story.explore.visits.backs.take() {
-            Some((same, times, at)) if same == asked && at.elapsed() < BACK_AGAIN => times + 1,
-            _ => 1,
-        };
-        player.story.explore.visits.backs = Some((asked, sent, Instant::now()));
-        if sent > BACKS {
+        let sent = player.story.explore.visits.reloads.entry(format!("sent back before {}", o.name)).or_insert(0);
+        *sent += 1;
+        if *sent > BACKS {
             gate = Gate::Hold;
         }
     }
@@ -327,7 +322,8 @@ pub(crate) fn check(player: &mut Player, here: &str, o: &Objective, newly: bool)
 /// tried once more at once, and where that brings nothing either they are let go of, the step taken without them (the save from before it
 /// is kept for them). (Held for good, the party stood in the city with nothing left to do, 2026-12-17.)
 pub(crate) fn let_pass(player: &mut Player, name: &str) {
-    let Some((_, lands)) = CLOSES.iter().find(|(step, _)| *step == name) else { return };
+    let Some(at) = CLOSES.iter().position(|(step, _)| *step == name) else { return };
+    let lands = CLOSES[at].1;
     let all = player.travel.chart.maps.areas();
     let visits = &mut player.story.explore.visits;
     visits.again.clear();
@@ -339,10 +335,12 @@ pub(crate) fn let_pass(player: &mut Player, name: &str) {
     if !std::mem::replace(&mut visits.last_try, true) {
         log_info!(LOG, "{name}: held, and nothing else is left to do here: what is not had is tried once more");
         visits.aside.clear();
-        visits.backs = None;
         return;
     }
-    let owed: Vec<String> = missing(&all, &visits.stood, lands).into_iter().map(|l| l.name.to_string()).filter(|name| !visits.let_go.contains(name)).chain(quests).collect();
+    // (Who is not had too: they held the gate for good once the areas and the quests were let go, the party standing at the pool with nothing to do and the
+    // two words above logged every tick, 2026-12-19: "character not moving at shar area".)
+    let people = visits.followers.as_ref().map(|(_, missing)| missing.clone()).unwrap_or_default().into_iter().map(|i| &FOLLOWERS[i]).filter(|f| f.deadline <= at).map(|f| f.what.to_string());
+    let owed: Vec<String> = missing(&all, &visits.stood, lands).into_iter().map(|l| l.name.to_string()).chain(people).filter(|name| !visits.let_go.contains(name)).chain(quests).collect();
     log_warning!(LOG, "{name}: no way to {} was found, try after try: going on without them", owed.join(", "));
     visits.let_go.extend(owed);
     visits.last_try = false;

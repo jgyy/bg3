@@ -42,6 +42,21 @@ const THAY_TOME: &str = "S_FOR_DangerousBook_Tome_73ea8888-ed82-4ca5-b9f9-0c9119
 /// Set once the amethyst sits in the tome's cover: the tome is unlocked (`probes/goals/FOR_DangerousBook.txt:37`).
 const TOME_UNLOCKED: &str = "FOR_DangerousBook_State_BookUnlocked_fd215551-a14c-8cfa-ba34-7ac32d1ada28";
 
+/// The quest of the journal ("Search the Cellar"), by the id of the story's scripts (FOR_DangerousBook.txt).
+const SEARCH_CELLAR: &str = "FOR_DangerousBook";
+/// The apothecary's ledger on the counter, about (35.7, 32.9, 382.9): closed after reading, it gives `FindCellar` (FOR_DangerousBook.txt:386-396), which starts the quest.
+const APOTHECARY_LEDGER: &str = "S_FOR_Thayan_ApothecaryLedger_551bb6db-470a-42ba-88e1-c5f628d08c9b";
+/// The necromancer's research notes in the lab's west end, about (-667, -0.6, -362): a book that mentions the tome, `FindTome` (FOR_DangerousBook.txt:408-416).
+const LAB_RESEARCH_NOTES: &str = "S_FOR_ThayanCellar_ResearchNotes_d28b1bc9-0d77-49da-aa08-d0d243f699f3";
+/// The paranoid journal beside them, about (-668, -0.7, -355): `KeyLost` (FOR_DangerousBook.txt:435-441).
+const LAB_PARANOID_JOURNAL: &str = "S_FOR_ThayanCellar_ParanoidJournal_faab6ead-14bc-449f-b24f-f1459ffd0692";
+/// The thief's journal by the apprentice's pack in the Whispering Depths' cave, about (-494, 0.2, -364): `KeyInCave` (FOR_DangerousBook.txt:444-448).
+const THIEF_JOURNAL: &str = "S_FOR_DangerousBook_ThiefJournal_10ce12d4-1d42-48aa-b086-b698c964d377";
+/// The quest was started by a book: any of its first steps is in the journal.
+const CELLAR_QUEST_STARTED: Done = Done::Either(&Done::Step(SEARCH_CELLAR, "FindCellar"), &Done::Either(&Done::Step(SEARCH_CELLAR, "FindTome"), &Done::Step(SEARCH_CELLAR, "FindLab")));
+/// The lab has been found: a party member stood in it, or the mirror let the party in.
+const LAB_REACHED: Done = Done::Either(&Done::Flag(LAB_FOUND), &Done::Flag(MIRROR_OPENED));
+
 /// The answers the mirror wishes for (dialog FOR_ThayanCellar_MagicMirror, read with `probes/dialog.py`): its name told, an ally of its master
 /// declared, Szass Tam "a foul lich" or "a foul, wretched creature", balsam ointment for wounds, and last what one would see in it: the
 /// line of power, one for each origin and the generic one, which is "Be wel-come." (home is "Weak.", vengeance "P-athetic.", both the trap).
@@ -119,6 +134,8 @@ pub(crate) const LINE: &[Objective] = &[
         needs: Some(&Done::Flag(PALADINS_DOWN)),
         ..plain("go down into the Toll House's basement", "WLD_Main_A", Goal::Use(TOLLHOUSE_HATCH), Done::SetFoot("PLA_TollhouseCellar"))
     },
+    // Search the Cellar starts by a book: the ledger on the apothecary's counter (nothing to fight; the Book window is closed by the bot).
+    Objective { optional: true, ..plain("read the apothecary's ledger on the counter", "WLD_Main_A", Goal::Use(APOTHECARY_LEDGER), CELLAR_QUEST_STARTED) },
     // Search the Cellar (area FOR_ThayanCellar, "Apothecary's Cellar", level 3): the hatch behind the counter.
     Objective { optional: true, ..plain("go down into the apothecary's cellar", "WLD_Main_A", Goal::Use(APOTHECARY_HATCH), Done::SetFoot("FOR_ThayanCellar")) },
     // (The lever moves the bookcase open and shut by turns, and a use while it moves does nothing (`Act1_FOR_ThayanCellar.txt:95-122`):
@@ -145,6 +162,23 @@ pub(crate) const LINE: &[Objective] = &[
         avoid: MIRROR_NEVER,
         needs: Some(&Done::Opened(CELLAR_BOOKCASE)),
         ..plain("answer the ornate mirror before the necromancer's lab", "WLD_Main_A", Goal::Use(LAB_MIRROR), Done::Either(&Done::Flag(MIRROR_OPENED), &Done::Flag(LAB_FOUND)))
+    },
+    // The lab's books (each closed one is a step of the quest: `FindTome`, `KeyLost`; no fight, the lab's west end lies past the mirror).
+    Objective {
+        optional: true,
+        needs: Some(&LAB_REACHED),
+        ..plain("read the necromancer's research notes in the lab", "WLD_Main_A", Goal::Use(LAB_RESEARCH_NOTES), Done::Step(SEARCH_CELLAR, "FindTome"))
+    },
+    Objective {
+        optional: true,
+        needs: Some(&LAB_REACHED),
+        ..plain("read the paranoid journal in the lab", "WLD_Main_A", Goal::Use(LAB_PARANOID_JOURNAL), Done::Either(&Done::Step(SEARCH_CELLAR, "KeyLost"), &Done::Step(SEARCH_CELLAR, "KeyInCave")))
+    },
+    // The thief's journal in the Whispering Depths' cave (`KeyInCave`), read when the party is there for the Matriarch's den anyway.
+    Objective {
+        optional: true,
+        needs: Some(&Done::Flag(MATRIARCH_DOWN)),
+        ..plain("read the thief's journal in the spiders' cave", "WLD_Main_A", Goal::Use(THIEF_JOURNAL), Done::Step(SEARCH_CELLAR, "KeyInCave"))
     },
     // Unlock the Ancient Tome: the amethyst lies in the den of the Matriarch, who is hunted down by the dens' hunt; taken once she is down.
     Objective {

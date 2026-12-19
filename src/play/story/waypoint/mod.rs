@@ -24,7 +24,7 @@ use crate::play::{Player, Step};
 mod owed;
 mod pick;
 mod walks;
-pub(crate) use owed::main_story;
+pub(crate) use owed::{main_story, EXPLORE_YIELDS};
 use pick::{named, region_names, title, tour_pick};
 use walks::{elsewhere, ASKED, FAR_SHORT, NEAR_ENOUGH};
 pub use walks::{leading_to, reach, shortest_from, worth_it, Reach, LONG_WALK};
@@ -236,6 +236,11 @@ fn helps(here: f64, there: f64) -> bool {
 }
 
 impl Waypoints {
+    /// Whether the party made a journey within `lately`.
+    pub(crate) fn journeyed_within(&self, lately: Duration) -> bool {
+        self.journeyed.is_some_and(|at| at.elapsed() < lately)
+    }
+
     /// Forgets the walks searched from the waypoints: they are searched afresh when next asked for.
     pub(crate) fn forget_walks(&mut self) {
         self.walks.clear();
@@ -505,7 +510,8 @@ pub fn escape(player: &mut Player, host: &str, name: &str) -> Result<Option<Step
         std::mem::take(&mut player.story.waypoints.came_by).into_iter().filter(|(_, landing, at)| looking && at.elapsed() < CAME_BY.0 && flat_distance(*landing, from) <= CAME_NEAR)
     {
         log_info!(LOG, "{name}: the jump to [{:.0}, {:.0}, {:.0}] led into ground nothing leads out of: it is not made again", landing[0], landing[1], landing[2]);
-        player.travel.chart.deadly_jump(&[lip, landing]);
+        // (Timed, not for good: whether the ground past a jump leads anywhere is told by the map's round trip, which misses a ledge up.)
+        player.travel.chart.missed_jump(&[lip, landing], false);
     }
     player.travel.forget_ways();
     Ok(Some(Step::Acted(format!("{name}: fast travel out of a pocket"))))

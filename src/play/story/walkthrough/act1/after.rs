@@ -20,6 +20,18 @@ const PHILOMEEN: &str = "S_GLO_HiddenGnome_6cacd488-c479-47a9-9a39-1cfb2bf6836e"
 /// The vial of runepowder she spares (Act1_UND_PanicRoom.txt:10-11): the explosive that breaks the cave-in over Nere (bg3.wiki, Free True
 /// Soul Nere: the cave-in takes harm of force, bludgeoning and piercing alone, none under 22 a blow, and an explosive's twice over).
 const RUNEPOWDER_VIAL: &str = "S_UND_Runepowder_Vial_9e5ca2ed-e305-44b7-a65f-35d39fe5fa2a";
+/// The button that slides open the wall of the hidden smokepowder stash in Grymforge's lower docks (bg3.wiki, Find the Explosives: a Perception
+/// check shows it; the wall is already open in the live save, 2026-12-19), and the wall.
+const STASH_BUTTON: &str = "S_UND_KethericCity_SmokepowderStash_Button_001_1439b1b5-52fc-49d8-bfcd-9c2acda01108";
+/// The stash's sliding wall.
+const STASH_WALL: &str = "S_UND_KethericCity_SmokepowderStash_SecretWall_77119f24-1313-4f71-ac0e-2986d60bc54e";
+/// The stash's two satchels of smokepowder (unowned, about (-579, 1.5, 375); `strikes::EXPLOSIVES` knows them: carried to the rubble, laid,
+/// backed off from, set off with a cantrip).
+const SATCHELS: [&str; 2] = ["S_UND_Satchel_Smokepowder_01_dc4b21ae-2483-476b-8a7c-00ee136ce8f9", "S_UND_Satchel_Smokepowder_02_b6222ce2-e4cb-4ede-abfe-83b2c14c9837"];
+/// Each satchel lies laid at the cave-in (within the laying distance of it, and a metre over): the party backs off from it and sets it off.
+const SATCHEL_LAID: [Done; 2] = [Done::Laid(SATCHELS[0], CAVE_IN, 9.0), Done::Laid(SATCHELS[1], CAVE_IN, 9.0)];
+/// The rubble over Nere is down, or the matter of the gnomes is settled without it.
+const RUBBLE_OVER: Done = Done::Either(&Done::Flag(CAVE_IN_CLEARED), &GNOMES_SETTLED);
 /// Set as she blows herself up (a lost roll, or a word that dares her): the save before is loaded.
 const PHILOMEEN_BLOWN: &str = "UND_PanicRoom_Event_GnomeSuicide_b230716c-ca7d-4a41-9980-e0c8b8655a72";
 /// Set once she leaves for the surface (spared, the vial given or not).
@@ -89,7 +101,12 @@ pub(crate) const A: &[Objective] = &[
     // which they take the road. Not the boy with the rings.)
     Objective {
         optional: true,
-        ..plain("buy from the grove's traders before the tieflings leave", "WLD_Main_A", Goal::Shop(shops::GROVE_LAST), Done::Either(&Done::GivenUp("buy from the grove's traders before the tieflings leave"), &Done::Flag(TIEFLINGS_GONE)))
+        ..plain(
+            "buy from the grove's traders before the tieflings leave",
+            "WLD_Main_A",
+            Goal::Shop(shops::GROVE_LAST),
+            Done::Either(&Done::GivenUp("buy from the grove's traders before the tieflings leave"), &Done::Flag(TIEFLINGS_GONE)),
+        )
     },
     // The owlbear in its cave (Act1_FOR_Owlbear.txt): after its fall and a long rest away from the cave, its cub
     // finds its way to the goblins' camp, and with no goblins left to claim it, to the party's.
@@ -218,6 +235,19 @@ pub(crate) const B2: &[Objective] = &[
             Done::Either(&Done::Held(RUNEPOWDER_VIAL), &Done::Either(&Done::Flag(PHILOMEEN_SAVED), &Done::Either(&Done::Flag(CAVE_IN_CLEARED), &GNOMES_SETTLED))),
         )
     },
+    // Find the Explosives, the way that needs nobody's leave (bg3.wiki; the explorer found the stash and its wall stands open): the satchels lie free
+    // behind it, two of them, and the party's `strikes::blast` lays one at the rubble.
+    Objective { optional: true, ..plain("slide Grymforge's hidden stash open", "WLD_Main_A", Goal::UseOnce(STASH_BUTTON), Done::Either(&Done::Opened(STASH_WALL), &RUBBLE_OVER)) },
+    // (Also done once the satchel lies laid at the rubble, or is gone: it was picked up again as soon as it was laid, the line going back to this step
+    // while the party backed off, and laid again, round and round, 2026-12-19.)
+    Objective {
+        optional: true,
+        ..plain("take the first satchel of smokepowder", "WLD_Main_A", Goal::Take(SATCHELS[0]), Done::Either(&Done::Held(SATCHELS[0]), &Done::Either(&RUBBLE_OVER, &SATCHEL_LAID[0])))
+    },
+    Objective {
+        optional: true,
+        ..plain("take the second satchel of smokepowder", "WLD_Main_A", Goal::Take(SATCHELS[1]), Done::Either(&Done::Held(SATCHELS[1]), &Done::Either(&RUBBLE_OVER, &SATCHEL_LAID[1])))
+    },
     Objective {
         optional: true,
         rested: true,
@@ -227,9 +257,11 @@ pub(crate) const B2: &[Objective] = &[
         ..plain("break the cave-in over Nere", "WLD_Main_A", Goal::Attack(CAVE_IN), Done::Either(&Done::Flag(CAVE_IN_CLEARED), &GNOMES_SETTLED))
     },
     // (No blow before the talk has chosen the side: one struck in the scene sets everybody on the party.)
+    // (Not before the rubble is down: the map's way ended 14 m short of Nere behind it, 2026-12-19.)
     Objective {
         optional: true,
         unsaved: true,
+        needs: Some(&RUBBLE_OVER),
         prefer: NERE_ANSWERS.0,
         avoid: NERE_ANSWERS.1,
         focus: &[NERE],

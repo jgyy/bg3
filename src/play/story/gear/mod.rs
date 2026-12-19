@@ -802,9 +802,11 @@ pub fn socket(player: &mut Player, who: &str, name: &str, altar: &str, gems: &[&
     let null = "NULL_00000000-0000-0000-0000-000000000000";
     let gem = |i: usize| held.get(i).map_or(null, |(g, _)| *g);
     log_info!(LOG, "{name}: {who} sets {} in {altar}", held.iter().map(|(g, _)| *g).collect::<Vec<_>>().join(", "));
-    player.bridge.raise("Combined", &[json!(altar), json!(gem(0)), json!(gem(1)), json!(gem(2)), json!(null), json!(who), json!(gem(0))])?;
+    // (The tower's generator is told itself as what it becomes (`SetCanInteract` on it), and its script does not take the bloom out of the world.)
+    let generator = altar.contains("ArcaneTower_Generator");
+    player.bridge.raise("Combined", &[json!(altar), json!(gem(0)), json!(gem(1)), json!(gem(2)), json!(null), json!(who), json!(if generator { altar } else { gem(0) })])?;
     // (The story takes the first gem out of the world itself; the others went into the altar with it.)
-    for (gem, _) in held.iter().skip(1) {
+    for (gem, _) in held.iter().skip(usize::from(!generator)) {
         player.bridge.call("RequestDelete", &[json!(gem)])?;
     }
     player.story.gear.socketed = Some(Instant::now());

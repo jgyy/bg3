@@ -129,8 +129,12 @@ const TAKE_EGG: &str = "take the crèche's last egg";
 const EGG_TAKEN: Done = Done::Flag("CRE_Hatchery_State_EggTaken_4c9e4678-7e7f-4677-b7ff-164e00b16a1a");
 /// The egg is broken.
 const EGG_DESTROYED: &str = "CRE_Hatchery_State_EggDestroyed_b4b6244e-2c61-479b-95ef-8238dfee3e22";
-/// The egg is with the party or with Lady Esther, or was given up.
-const EGG_SETTLED: Done = Done::Either(&EGG_TAKEN, &Done::Either(&EGG_DELIVERED, &Done::GivenUp(TAKE_EGG)));
+/// What talks its keeper out of the egg.
+const TALK_KEEPER: &str = "talk the hatchery's keeper out of the egg";
+/// The egg is with the party or with Lady Esther, or was given up, or its keeper's talk was (the rolls lost: nothing is taken without it, a theft
+/// turns the crèche hostile; and the party that went in and out of the crèche's door, the egg never settled, 2026-12-19: "characters still going
+/// back and forth the door").
+const EGG_SETTLED: Done = Done::Either(&EGG_TAKEN, &Done::Either(&EGG_DELIVERED, &Done::Either(&Done::GivenUp(TAKE_EGG), &Done::GivenUp(TALK_KEEPER))));
 /// The ladder out of the Risen Road toll house's cellar.
 const TOLLHOUSE_LADDER: &str = "S_PLA_ToTollhouseLadder_085cd6f4-5b6c-448d-9f5a-3e43a8d7ba1d";
 /// The Whispering Depths' waypoint.
@@ -831,9 +835,15 @@ pub(super) const EXIT_B: &[Objective] = &[
     // which ends his watch over it and the claim of theft. (The guards at the crèche's gate on the way let nobody past who says
     // nothing: Lae'zel speaks for the party, or it is told that it has business with their commander.)
     Objective { optional: true, ..plain("go into the githyanki crèche for its last egg", "CRE_Main_A", Goal::Use(CRECHE_WAY_IN), Done::Either(&IN_CRECHE, &EGG_SETTLED)) },
+    // (Its waypoint first, in the main corridor with no acid on the way to it: found before anyone wades, 2026-12-19.)
+    super::waypoints::CRECHE,
+    // (The lake of acid lies between the party and the keeper: crossed whole, every member at 70% or more, rested first; the walk was walled off
+    // from the map before and ended 32 m short, 2026-12-19.)
     Objective {
         optional: true,
         guided: true,
+        braves: true,
+        rested: true,
         prefer: &[
             "sent me to bring it",
             "help you save the egg",
@@ -848,10 +858,11 @@ pub(super) const EXIT_B: &[Objective] = &[
         ],
         avoid: &["omelette", "how much do you think", "steal an egg", "you're the weakling", "attack", "leave."],
         undo: &[HATCHERY_HOSTILE],
-        ..plain("talk the hatchery's keeper out of the egg", "CRE_Main_A", Goal::Talk(EGG_KEEPER), Done::Either(&Done::Flag(EGG_GRANTED), &EGG_SETTLED))
+        ..plain(TALK_KEEPER, "CRE_Main_A", Goal::Talk(EGG_KEEPER), Done::Either(&Done::Flag(EGG_GRANTED), &EGG_SETTLED))
     },
-    Objective { optional: true, undo: &[HATCHERY_HOSTILE, EGG_DESTROYED], ..plain(TAKE_EGG, "CRE_Main_A", Goal::Take(GITH_EGG), EGG_SETTLED) },
-    super::waypoints::CRECHE,
+    // (The host alone takes it, the others wait where the keeper stands on the dry cliff; and not at all where the keeper's talk was given up: a
+    // theft turns the crèche hostile.)
+    Objective { optional: true, braves: true, alone: true, apart: true, unsaved: true, undo: &[HATCHERY_HOSTILE, EGG_DESTROYED], ..plain(TAKE_EGG, "CRE_Main_A", Goal::Take(GITH_EGG), EGG_SETTLED) },
     Objective { passage: true, ..plain("leave the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_WAY_OUT), Done::Far(CRECHE_WAYPOINT, CRECHE_WIDE)) },
     // (Back up from the monastery: the trail down to Act 2 starts above.)
     Objective { passage: true, ..plain("ride the cable car back up to the trail", "CRE_Main_A", Goal::Ride(CAR_LEVER, &[CAR_UP_LEVER, CAR_DOWN_LEVER]), Done::Above(CAR_MIDWAY)) },
@@ -882,6 +893,16 @@ pub(super) const EXIT_B: &[Objective] = &[
         optional: true,
         needs: Some(&Done::GivenUp(super::progress::SHORT_AT_THE_PASS)),
         ..plain("go back to the wild country for all it still holds", "CRE_Main_A", Goal::Travel("Blighted Village"), Done::Either(&Done::LeftLevel("CRE_Main_A"), &Done::PartyLevel(6)))
+    },
+    // (The mark of that sweep, kept across runs as a one-time objective that never comes up: see `progress::SWEPT_ACT_ONE`.)
+    Objective { once: true, optional: true, needs: Some(&Done::Level(99)), ..plain(super::progress::SWEPT_ACT_ONE, "CRE_Main_A", Goal::Hunt, Done::Level(99)) },
+    // (Once the party's level is made, the first act's quests given up are taken up again before the way down, the party back in the wild country by
+    // the map: see `progress::SWEPT_ACT_ONE`.)
+    Objective {
+        once: true,
+        optional: true,
+        needs: Some(&Done::GivenUp(super::progress::SWEPT_ACT_ONE)),
+        ..plain("go back to the wild country to finish the first act's quests", "CRE_Main_A", Goal::Travel("Blighted Village"), Done::LeftLevel("CRE_Main_A"))
     },
     grow!("grow strong enough to leave the Mountain Pass", "CRE_Main_A", 6),
     Objective {

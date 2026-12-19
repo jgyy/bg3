@@ -112,22 +112,39 @@ pub(super) const LEAPS: [(&str, Pos, Pos); 3] = [
 /// The jumps down over deep water, which the router will not plan of itself (one who comes up short drowns), each well
 /// within a jump: the level, the take-off and the landing. Only one who goes with nobody linked to it takes them (those
 /// who follow jump from wherever they stand). Nothing leads back up.
-pub(super) const DROPS: [(&str, Pos, Pos); 1] = [
+pub(super) const DROPS: [(&str, Pos, Pos); 6] = [
     // (The way into the orthon Yurgir's lair in the Gauntlet of Shar: from the south walkway, 2.1 m across a flooded
     // chasm and 2.6 m down. The party leaves it by the map.)
     ("SCL_Main_A", [-688.75, 1.31, -785.75], [-687.25, -1.34, -787.25]),
+    // (The Arcane Tower's way down to its garden and generator room, outside, from the railing's breach on the east side of the entrance
+    // terrace over the fungus platforms: five drops of 2.8 to 5.0 m, none of them deep enough to hurt much, across stretches of ground the map
+    // does not join and the router plans no drop that deep for. Found by joining the engine's ground by jumps of 5 m across and 8 m down,
+    // 2026-12-19; the wiki's "jump down the fungus platforms, or from the breach at (3, -296)", bg3.wiki Arcane Tower. The way back up is the
+    // lift, once the generator has power.)
+    ("WLD_Main_A", [-7.25, 24.55, -313.25], [-7.25, 20.09, -313.75]),
+    ("WLD_Main_A", [-11.75, 18.83, -318.75], [-13.25, 15.98, -318.75]),
+    ("WLD_Main_A", [-25.75, 15.02, -312.25], [-26.25, 11.53, -308.75]),
+    ("WLD_Main_A", [-38.75, 11.87, -304.25], [-39.25, 7.36, -304.25]),
+    ("WLD_Main_A", [-52.25, 6.86, -299.75], [-54.75, 1.86, -297.25]),
 ];
 
 /// The gaps the party crosses one at a time, either way, too wide for some of it without the jump spell: the level and
 /// the two sides (see `jumps::jump`).
-pub(super) const CROSSINGS: [(&str, Pos, Pos); 1] = [
+pub(super) const CROSSINGS: [(&str, Pos, Pos); 2] = [
     // (The broken road north of the Blighted Village, to the Risen Road and its inn: 4.5 m.)
     ("WLD_Main_A", [-9.25, 33.53, 492.75], [-9.25, 33.52, 497.25]),
+    // (The railing's breach on the Arcane Tower's east side, from the entrance terrace to the ledge the fungus platforms start from: 4.5 m.)
+    ("WLD_Main_A", [2.75, 26.74, -297.75], [2.75, 26.81, -302.25]),
 ];
 
 /// The gates and doors whose ground the level's grid leaves out (they stand on it, shut, in the game's files): the
 /// level, the gate, and the two spots either side of it between which a character walks while it stands open.
-pub(super) const GATES: [(&str, &str, Pos, Pos); 7] = [
+pub(super) const GATES: [(&str, &str, Pos, Pos); 9] = [
+    // (The hidden cave door of the myconids' refuge, Spaw's "guardian gate": the story destroys it once Spaw has told of the reward
+    // (`UND_MyconidCircle_Event_RevealHiddenCave`, Act1_UND_MyconidCircle.txt:559-575), and a destroyed door has no position to ask for, so no
+    // doorway was made of it and the map's ground ended 16 m short of the refuge, 2026-12-19. The corridor is 1.5 m wide: its sill and the hall
+    // behind, read off the engine's ground.)
+    ("WLD_Main_A", "S_UND_MyconidCircle_HiddenCaveDoor_95edc590-7d30-41bc-8625-932b122bde86", [54.75, 43.3, -87.25], [54.25, 43.3, -84.25]),
     // (The crumbling statue on the High Hall's south stair: once it is destroyed (shoved over, a Strength check, when used) it lies
     // as a way up the wall beside it, seven metres, which neither grid of the hall has; its foot and the stair above it as the map
     // has them (each the end of the map's way from below and from above), 2026-12-17.)
@@ -145,6 +162,9 @@ pub(super) const GATES: [(&str, &str, Pos, Pos); 7] = [
     // floors at its sides (read off the grid): the way to the meenlocks' lair and to the cellar's back door.)
     ("SCL_Main_A", "S_HavenCellar_BreakableWall_738c2881-fde0-4666-a469-c8874ea30cce", [21.25, -2.0, -715.75], [24.75, -2.0, -715.75]),
     ("SCL_Main_A", "S_HavenCellar_BreakableWall2_ac192e61-52e4-404f-a5b4-49fe0fb237cd", [22.75, -1.0, -757.75], [25.75, -1.0, -757.75]),
+    // (The Soft-Step trial's passage door, opened by the lever of the key's room: the engine's ground runs through it, the map's does not, and
+    // the way to the gem's door ran 220 cells round the hall, through the other trials, to a dead end 13 m short, 2026-12-19.)
+    ("SCL_Main_A", "S_SHA_LightTrial_LockedDoor_95be693d-5cdd-4c07-809c-f166a649c331", [-812.5, -6.5, -760.75], [-812.5, -6.5, -756.75]),
 ];
 
 /// How far from a door's middle the ground to each side of it begins at most, in metres.

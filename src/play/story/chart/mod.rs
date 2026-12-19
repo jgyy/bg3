@@ -29,8 +29,6 @@ pub(in crate::play::story) mod ladders;
 mod measure;
 pub(crate) mod passages;
 mod watch;
-#[cfg(test)]
-mod probe;
 
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
@@ -50,8 +48,8 @@ pub(super) use jumps::{in_company, in_the_air};
 use jumps::{jump, LONG_FALL};
 use ladders::{doorways, other_end, CLIMBS, GATES, LEAPS};
 use measure::stood_on;
-pub use measure::{comes_back, cramped, deadly_at, on_foot, passes_by, short_of, walk_length, walks_from, walks_from_each, walks_to, way_end, way_there, Walks};
-pub(crate) use measure::{every_way, footholds, ground, kept_about};
+pub use measure::{approach, comes_back, cramped, deadly_at, on_foot, passes_by, short_of, walk_length, walks_from, walks_from_each, walks_to, way_end, way_there, Walks};
+pub(crate) use measure::{climb_towards, every_way, footholds, ground, kept_about};
 pub(crate) use passages::{doors_into, leads_elsewhere, locked_into, locks_anew, passing, try_gaps, unlock_to_use};
 use passages::{party_at, passages, usable};
 use watch::{lit, watched};
@@ -127,8 +125,10 @@ const STUCK_AGE: Duration = Duration::from_secs(45 * 60);
 /// How many walks ordered of late are remembered.
 const ORDERS_KEPT: usize = 16;
 /// How long a spot where a jump did not land is kept from for the first time, for the second, and for one the game
-/// refused outright (a wall, bars or a rail the map took for a gap: they do not go).
-const NO_JUMP_AGE: [Duration; 3] = [Duration::from_secs(180), Duration::from_secs(1800), Duration::from_secs(12 * 3600)];
+/// refused outright (a wall, bars or a rail the map took for a gap: they do not go). (The first is short: Karlach's jump over the 4 m gap east of
+/// the Underdark's beach, which the host had just made, came to nothing with Astarion on the landing, and for the three minutes it was kept from she
+/// was sent a way of 2,800 m round and by the map while the party stood and waited, 2026-12-19. A second miss at the spot keeps it for the half hour.)
+const NO_JUMP_AGE: [Duration; 3] = [Duration::from_secs(30), Duration::from_secs(1800), Duration::from_secs(12 * 3600)];
 /// How near the spots of two jumps that did not land are the same.
 const SAME_MISS: f64 = 6.0;
 /// How far short of its target a walked way ends before jumps down are looked for.
@@ -565,6 +565,24 @@ fn way_to(player: &mut Player, who: &str, map: &Arc<LevelMap>, from: Pos, to: Po
     })
 }
 
+/// The jump of one led, from where it stands: ordered when the landing is within what it jumps (the game refuses a jump from
+/// farther: three followers stood a metre and more behind the lip of a 4 m gap, a metre short of their 4.5 m, were told to jump
+/// three times each, and were sent 500 m round while the host waited across, 2026-12-19), else it is led to the `lip` first.
+fn jump_led(player: &mut Player, grid: &Grid, who: &str, from: Pos, landing: Pos, lip: Option<Pos>) -> Result<Option<bool>, BridgeError> {
+    let reach = jumps::leap(player, who)?;
+    let drop = from[1] - landing[1];
+    let allowed = if drop > 1.0 && jumps::floats(player, who)? { falls::reach_down(reach, drop) } else { reach };
+    let apart = flat_distance(from, landing);
+    if let Some(lip) = lip.filter(|lip| apart > allowed && flat_distance(*lip, landing) + LIP_GAIN < apart) {
+        log_debug!(LOG, "{who} stands {apart:.1} m from the landing, and jumps {allowed:.1}: led to the lip first");
+        return super::travel::walk_to(player, who, lip, "bg3bot_walk").map(Some);
+    }
+    jump(player, grid, who, landing).map(|at| Some(at.is_some()))
+}
+
+/// How much nearer the landing the lip of a jump must be than where the follower stands for it to be led there, in metres.
+const LIP_GAIN: f64 = 0.2;
+
 /// Orders `who` (a party member left behind) the next stretch of the map's way to `to`: a walk of a hop at most, a
 /// jump, a ladder (the doors on the way are the host's to open). None when the level has no map or `who` stands off
 /// it; Some(false) when the map shows no way on.
@@ -592,6 +610,8 @@ pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, Bri
             (found, through_light) = (lit_way, true);
         }
     }
+    // (Where the way's first jump is taken off from, kept before the cells stood on are dropped: a follower must come to it.)
+    let lip = found.legs.iter().position(|l| matches!(l, Leg::Jump(_))).and_then(|i| i.checked_sub(1)).map(|i| end(&found.legs[i]));
     // (The cells stood on are walked already: ordered there again, one led stood for good before the jump after them.)
     found.legs.drain(..stood_on(&found.legs, from));
     // (Led to the lip of a jump and the walk there done, the jump it is: ordered to the lip again and again, Lae'zel stood
@@ -600,7 +620,7 @@ pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, Bri
         if from[1] - landing[1] > LONG_FALL && in_the_air(player) {
             return Ok(Some(true));
         }
-        return jump(player, &map.grid, who, landing).map(|at| Some(at.is_some()));
+        return jump_led(player, &map.grid, who, from, landing, lip);
     }
     match found.legs.first() {
         None => Ok(Some(false)),
@@ -609,7 +629,7 @@ pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, Bri
             climb(player, who, &ladder, far, "led").map(Some)
         }
         Some(Leg::Jump(landing)) if from[1] - landing[1] > LONG_FALL && in_the_air(player) => Ok(Some(true)),
-        Some(Leg::Jump(landing)) => jump(player, &map.grid, who, *landing).map(|at| Some(at.is_some())),
+        Some(Leg::Jump(landing)) => jump_led(player, &map.grid, who, from, *landing, lip),
         Some(Leg::Walk(_)) => {
             // (A follower's order is a short hop: the engine moves a walker at once where it finds no path.)
             let stride = if watchers.is_empty() { FOLLOW_HOP } else { STALK };
@@ -644,50 +664,6 @@ pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, Bri
             }
         }
     }
-}
-
-/// How far short of an enemy a way ends that gets to it no more than from where the walker stands.
-const OUT_OF_WALKS: f64 = 3.0;
-
-/// The spot `reach` metres along the map's way from `who` to `to` (a fight's walk nearer an enemy: round the corner
-/// where the straight line is a wall); None when the level has no map, `who` stands off it, or the way starts with a
-/// jump or a climb.
-pub fn approach(player: &mut Player, who: &str, to: Pos, reach: f64) -> Result<Option<Pos>, BridgeError> {
-    let Some(map) = ready(player, who)? else { return Ok(None) };
-    let Some(from) = player.bridge.position(who)? else { return Ok(None) };
-    let jumps = leap(player, who)?;
-    let (shut, no_jump) = (kept_off(player, &map.grid), player.travel.chart.no_jumps());
-    let Some(found) = route_for(&map.grid, from, to, &player.travel.chart.fixtures.links, Avoid { shut: &shut, no_jump: &no_jump, bars: &shut_bars(player, &map.grid), ..Avoid::default() }, jumps)
-    else {
-        return Ok(None);
-    };
-    if found.short > OUT_OF_WALKS {
-        // (No walk gets to it: an enemy on a ledge, in the air. Walking about below it gets nowhere.)
-        return Ok(None);
-    }
-    let (mut walked, mut last, mut spot) = (0.0, from, None);
-    for p in found.legs.iter().take_while(|l| matches!(l, Leg::Walk(_))).map(end) {
-        walked += flat_distance(last, p);
-        if walked > reach {
-            break;
-        }
-        (last, spot) = (p, Some(p));
-    }
-    Ok(spot)
-}
-
-/// The ladder (or climb) the map's way from `who` to `to` takes next, with where it comes out, when `reach` metres
-/// of walking get to it: a fight's way to an enemy on another floor.
-pub(crate) fn climb_towards(player: &mut Player, who: &str, to: Pos, reach: f64) -> Result<Option<(String, Pos)>, BridgeError> {
-    let Some(map) = ready(player, who)? else { return Ok(None) };
-    let Some(from) = player.bridge.position(who)? else { return Ok(None) };
-    let jumps = leap(player, who)?;
-    let (shut, no_jump) = (kept_off(player, &map.grid), player.travel.chart.no_jumps());
-    let Some(found) = route_for(&map.grid, from, to, &player.travel.chart.fixtures.links, Avoid { shut: &shut, no_jump: &no_jump, bars: &shut_bars(player, &map.grid), ..Avoid::default() }, jumps)
-    else {
-        return Ok(None);
-    };
-    Ok(measure::next_climb(&found.legs, from, reach))
 }
 
 /// Whether a walker at `at` has left a way of `legs` found from `start`: it is by none of its spots. (Where the way

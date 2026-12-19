@@ -71,7 +71,10 @@ const ALLIES: [(&str, &str); 17] = [
     ("Zevlor", "S_DEN_TieflingLeader_475200ee-cc3c-4dbe-84b1-1820c02ea26a"),
     ("Mol", "S_DEN_ThiefHideoutLeader_c8ab1ca6-96bb-467e-91c9-af87bc4d3925"),
     ("Voss", "S_GLO_GithKnight_2adce2df-0799-49dc-b867-ba7ca21e9aea"),
-    ("the sovereign of the myconids", "S_UND_Myconid_BroodingSovereign_82af0858-d739-4c9d-84c8-5e6760e22e46"),
+    // (Sovereign Spaw, not Glut, the brooding one: Glut turns on the party when his war on Spaw's circle is refused, and is put down
+    // for the quest ("put down Glut"); with him on this list a save was loaded after each kill, and the fight was fought again,
+    // 2026-12-19.)
+    ("the sovereign of the myconids", "S_UND_MyconidSovereign_ea0f222f-eaad-4d83-bbcd-cbae51ccf265"),
     ("Us", "S_TUT_Lab_TrappedDevourer_6ca92237-eb1e-4ed8-a1ee-18b3bef21558"),
     ("the Emperor", "S_GLO_Emperor_73d49dc5-8b8b-45dc-a98c-927bb4e3169b"),
 ];

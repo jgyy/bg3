@@ -5,11 +5,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{kept_off, leap, ready, usable, way_to, Chart, CELL_REACHED, DARK_SHORT, SAME_FLOOR};
+use super::{end, kept_off, leap, ready, shut_bars, usable, way_to, Chart, CELL_REACHED, DARK_SHORT, SAME_FLOOR};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::map::grid::Grid;
-use crate::map::route::{Avoid, Costs, Kept, Leg, Link, Route};
+use crate::map::route::{route_for, Avoid, Costs, Kept, Leg, Link, Route};
 use crate::map::LevelMap;
 use crate::play::story::walkthrough::Goal;
 use crate::play::Player;
@@ -256,10 +256,13 @@ pub fn walks_from_each(player: &mut Player, who: &str, froms: &[Pos]) -> Result<
     Ok(found.into_iter().map(|costs| costs.map(|costs| Walks { map: map.clone(), costs: Arc::new(costs) })).collect())
 }
 
+/// A level's map and every way of it ([`every_way`]).
+pub(crate) type EveryWay = (Arc<LevelMap>, Vec<Link>);
+
 /// The map of the level `who` is on and every way of it the chart knows: its doors locked or not, its ladders burnt or not, every gap a
 /// bridge may span. What a walk could ever come to, as against what one comes to now (None when the level has no map or the walker
 /// stands off it).
-pub(crate) fn every_way(player: &mut Player, who: &str) -> Result<Option<(Arc<LevelMap>, Vec<Link>)>, BridgeError> {
+pub(crate) fn every_way(player: &mut Player, who: &str) -> Result<Option<EveryWay>, BridgeError> {
     let Some(map) = ready(player, who)? else { return Ok(None) };
     let fixtures = &player.travel.chart.fixtures;
     Ok(Some((map, fixtures.links.iter().chain(&fixtures.gaps.0).cloned().collect())))
@@ -520,6 +523,50 @@ const FOOTHOLDS: f64 = 1.5;
 /// [`CELL_REACHED`] of it, on its floor).
 pub(super) fn stood_on(legs: &[Leg], from: Pos) -> usize {
     legs.iter().take_while(|leg| matches!(leg, Leg::Walk(p) if flat_distance(*p, from) < CELL_REACHED && (p[1] - from[1]).abs() <= SAME_FLOOR)).count()
+}
+
+/// How far short of an enemy a way ends that gets to it no more than from where the walker stands.
+const OUT_OF_WALKS: f64 = 3.0;
+
+/// The spot `reach` metres along the map's way from `who` to `to` (a fight's walk nearer an enemy: round the corner
+/// where the straight line is a wall); None when the level has no map, `who` stands off it, or the way starts with a
+/// jump or a climb.
+pub fn approach(player: &mut Player, who: &str, to: Pos, reach: f64) -> Result<Option<Pos>, BridgeError> {
+    let Some(map) = ready(player, who)? else { return Ok(None) };
+    let Some(from) = player.bridge.position(who)? else { return Ok(None) };
+    let jumps = leap(player, who)?;
+    let (shut, no_jump) = (kept_off(player, &map.grid), player.travel.chart.no_jumps());
+    let Some(found) = route_for(&map.grid, from, to, &player.travel.chart.fixtures.links, Avoid { shut: &shut, no_jump: &no_jump, bars: &shut_bars(player, &map.grid), ..Avoid::default() }, jumps)
+    else {
+        return Ok(None);
+    };
+    if found.short > OUT_OF_WALKS {
+        // (No walk gets to it: an enemy on a ledge, in the air. Walking about below it gets nowhere.)
+        return Ok(None);
+    }
+    let (mut walked, mut last, mut spot) = (0.0, from, None);
+    for p in found.legs.iter().take_while(|l| matches!(l, Leg::Walk(_))).map(end) {
+        walked += flat_distance(last, p);
+        if walked > reach {
+            break;
+        }
+        (last, spot) = (p, Some(p));
+    }
+    Ok(spot)
+}
+
+/// The ladder (or climb) the map's way from `who` to `to` takes next, with where it comes out, when `reach` metres
+/// of walking get to it: a fight's way to an enemy on another floor.
+pub(crate) fn climb_towards(player: &mut Player, who: &str, to: Pos, reach: f64) -> Result<Option<(String, Pos)>, BridgeError> {
+    let Some(map) = ready(player, who)? else { return Ok(None) };
+    let Some(from) = player.bridge.position(who)? else { return Ok(None) };
+    let jumps = leap(player, who)?;
+    let (shut, no_jump) = (kept_off(player, &map.grid), player.travel.chart.no_jumps());
+    let Some(found) = route_for(&map.grid, from, to, &player.travel.chart.fixtures.links, Avoid { shut: &shut, no_jump: &no_jump, bars: &shut_bars(player, &map.grid), ..Avoid::default() }, jumps)
+    else {
+        return Ok(None);
+    };
+    Ok(next_climb(&found.legs, from, reach))
 }
 
 #[cfg(test)]

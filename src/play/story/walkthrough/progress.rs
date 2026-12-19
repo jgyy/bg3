@@ -75,7 +75,7 @@ fn asks(player: &Player, host: &str, done: &Done, out: &mut Vec<(&'static str, V
         Done::Status(status, who) => out.push(("HasActiveStatus", vec![json!(who), json!(status), Value::Null])),
         Done::Step(quest, step) => out.push(("QuestUpdateIsUnlocked", vec![json!(host), json!(quest), json!(step), Value::Null])),
         Done::Below(_) | Done::Above(_) => out.push(("GetPosition", vec![json!(host), Value::Null, Value::Null, Value::Null])),
-        Done::LeftLevel(_) | Done::GivenUp(_) | Done::Held(_) | Done::Lacks(_) | Done::AllNear(..) | Done::SetFoot(_) | Done::Waypoint(_) | Done::Emptied(_) | Done::Owed(_) => {}
+        Done::LeftLevel(_) | Done::GivenUp(_) | Done::Held(_) | Done::Lacks(_) | Done::Laid(..) | Done::AllNear(..) | Done::SetFoot(_) | Done::Waypoint(_) | Done::Emptied(_) | Done::Owed(_) => {}
     }
 }
 
@@ -106,6 +106,17 @@ fn asked_level(need: &Done) -> Option<i64> {
 /// act's wild country 1,200 experience short of the fifth level, side quests not yet coded still to be done there.)
 const SHORT_TRIES: u32 = 12;
 
+/// The level the party must be at to go down into the second act.
+const ACT_TWO_LEVEL: i64 = 6;
+/// How lately a journey to a waypoint counts as the one made for the side matter now found cut off.
+const JOURNEY_LATELY: Duration = Duration::from_secs(120);
+/// How often, while it is held, the party goes back to the wild country for what it still holds.
+const TRIP_EVERY: Duration = Duration::from_secs(20 * 60);
+/// Given up once the first act's loose ends were taken up again at the road down, the party's level made (it is not done twice).
+pub(crate) const SWEPT_ACT_ONE: &str = "took up the first act's loose ends before the way down";
+/// The line's step that goes back to the wild country (once, and again as the way down is held).
+const BACK_TO_THE_WILD: &str = "go back to the wild country for all it still holds";
+
 /// The user's rule (2026-12-10): each stage is entered at its level. Where the party comes to it short with nothing left to hunt,
 /// all it gave up, let be or kept off on that level is taken up again, where it stands: the side matters, the hunts, the areas no
 /// way led into, the locks somebody looked at, the jumps that fell short, and, from the second time on, the enemies it fell to.
@@ -121,8 +132,30 @@ fn taken_up_again(player: &mut Player, o: &Objective, level_asked: i64) -> Resul
     }
     // (Never two levels short or more: at level 10 the party went on into the undercity of level 12 so, 2026-12-16.)
     let near = party_at_least(player, level_asked - 1)?;
+    // (The way down from the Mountain Pass is not taken short of the level for the twelve rounds alone: they were over in forty-five seconds, nothing
+    // reachable left to do, and the party went down into the second act at level 5, 2026-12-19. The first act's quests are what the level
+    // stands for, the user: "i wanted all quests completed in act 1 thats why level 6 is set". It is held for [`ACT_HOLDS`] at the most.)
+    // (Told by the calendar, not the clock: what a run before gave up an hour ago is as old as what this one did.)
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    // (The journey back to the wild country is due at once the first time and every [`TRIP_EVERY`] after: where it is, the side matters
+    // are taken up again for it whatever their rest, else the party stood at the pass doing nothing, 2026-12-19: "characters still standing
+    // there doing nothing".)
+    let trip_due = player.story.hunt.short_at.get(o.name).is_none_or(|at| at.elapsed() >= TRIP_EVERY);
+    let at_the_pass = o.level == "CRE_Main_A";
+    let again: Vec<&'static Objective> = MAIN_LINE
+        .iter()
+        .filter(|m| same_act(m.level, o.level) && !m.once && short_retaken(m) && !player.story.fruitless.contains_key(m.name))
+        .filter(|m| {
+            !m.optional
+                || matches!(m.goal, Goal::Hunt | Goal::Explore)
+                || (at_the_pass && trip_due)
+                || player.story.given_up.get(m.name).is_none_or(|(_, at)| now.saturating_sub(*at) >= SIDE_REST.as_secs())
+        })
+        .collect();
+    // (At the pass the rounds go on as long as the party is short: no round gives the way down, whatever [`SHORT_TRIES`] says.)
+    let held_out = at_the_pass;
     let times = player.story.hunt.short.entry(o.name.to_string()).or_insert(0);
-    if *times >= SHORT_TRIES && near {
+    if *times >= SHORT_TRIES && near && !held_out {
         return Ok(false);
     }
     *times += 1;
@@ -139,13 +172,24 @@ fn taken_up_again(player: &mut Player, o: &Objective, level_asked: i64) -> Resul
     // Nere and forge waiting, and would have gone down into the cursed lands short (the user, 2026-12-18: "impossible to have nothing
     // left to do ... i want all these fully explored surely can hit next level"). The quests given up with them: what was given up for
     // want of the bot's means may be had now.)
-    for m in MAIN_LINE.iter().filter(|m| same_act(m.level, o.level) && !m.once && short_retaken(m) && !player.story.fruitless.contains_key(m.name)) {
+    // (A side matter given up a minute ago is let be this time: the crèche's egg was walked in for, found unreachable, and walked out
+    // of, and the next time round walked in for again, the door passed twelve times in three minutes, 2026-12-19: "characters still
+    // going back and forth the door".)
+    for m in again {
         player.story.given_up.remove(m.name);
     }
     player.story.explore.thorough = true;
     // (From the Mountain Pass the wild country is a journey away, which only the line's own leads to: see [`SHORT_AT_THE_PASS`].)
     if o.level == "CRE_Main_A" {
         player.story.give_up(SHORT_AT_THE_PASS);
+        // (The journey back to the wild country, for what it still holds, is made again every [`TRIP_EVERY`] while the way down is held:
+        // its quests' steps were given up in the lands they lie in, and the party is at the pass.)
+        // (Only where a side matter there was taken up again: the party went to the wild country each time, and found each step fail as it
+        // had before, 2026-12-19: "character are still wasting time roaming around".)
+        if trip_due {
+            player.story.given_up.remove(BACK_TO_THE_WILD);
+            player.story.hunt.short_at.insert(o.name.to_string(), Instant::now());
+        }
     }
     // (The enemies it fell to are taken up again on the second and third time only, as before the tries were twelve: each further time
     // would send the party at them anew, short of the level that beat them.)
@@ -156,6 +200,9 @@ fn taken_up_again(player: &mut Player, o: &Objective, level_asked: i64) -> Resul
     player.travel.forget_ways();
     Ok(true)
 }
+
+/// How long a side matter (not a hunt or an exploring) given up is let be when the party is short of a gate's level and all that was given up is taken up again.
+const SIDE_REST: Duration = Duration::from_secs(60 * 60);
 
 /// Whether a step given up is taken up again when the party is short of the level a gate asks: the required ones, and the hunts and
 /// explorations that look for fights. Not a side matter that ran its course minutes ago: with all of the first act's given up again
@@ -174,6 +221,32 @@ pub(crate) const SHORT_AT_THE_PASS: &str = "came to the road down short of its l
 /// besides, but for shopping (a trader the party has nothing to buy from was walked to across the land).
 fn short_retaken(o: &Objective) -> bool {
     retaken(o) || !matches!(o.goal, Goal::Shop(_))
+}
+
+/// The quests of the first act that nothing is to be had of a second time: the inn burnt, the locket a child's, the duergar elder's offer spent.
+const SPENT: [&str; 5] = [
+    "get the counsellor out of the burning inn",
+    "get the locket back from the kid Meli",
+    "take up the duergar elder's offer",
+    // (The two True Souls' bodies were searched on the first trip back, a walk of a minute in all, and the searches only brought the story's talk again.)
+    "search the dead True Soul before the owlbear's cave",
+    "search the body of the gnolls' True Soul",
+];
+
+/// Takes up again every quest of the first act that was given up, the ones found fruitless included (all but [`SPENT`], the exploring, the hunts and the
+/// shops: those the line takes at its own time); how many it was. Whatever the walks had learnt against them is let go of.
+fn reopen_act_one(player: &mut Player) -> usize {
+    let mut reopened = 0;
+    for m in MAIN_LINE.iter().filter(|m| act_of(m.level) == 1 && !m.once && !SPENT.contains(&m.name) && !matches!(m.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_))) {
+        player.story.fruitless.remove(m.name);
+        if player.story.given_up.remove(m.name).is_some() {
+            reopened += 1;
+        }
+    }
+    player.story.loot.locks.look_again();
+    player.travel.chart.let_all_go();
+    player.travel.forget_ways();
+    reopened
 }
 
 /// The act a land of the game is of (the nautiloid's of none: it is gone after the first minutes).
@@ -235,6 +308,7 @@ fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bo
         Done::Gone(obj) => !player.bridge.is("IsOnStage", obj)?,
         Done::Held(item) => held(player, item)?,
         Done::Lacks(item) => !held(player, item)?,
+        Done::Laid(item, obj, r) => !held(player, item)? && player.bridge.is("IsOnStage", item)? && player.bridge.distance(item, obj)?.is_some_and(|d| d <= r),
         Done::Emptied(holder) => crate::play::story::loot::jars::held(player, holder)? == 0,
         Done::SetFoot(area) => player.story.explore.visits.stood.contains_key(area),
         Done::Waypoint(name) => player.story.waypoints.places.contains_key(name),
@@ -289,7 +363,7 @@ const OUT_OF_THE_PASS: [&str; 2] = ["grow strong enough to leave the Mountain Pa
 /// on, to the Mountain Pass by the map (once), then back to the cursed lands; from the pass back to them once nothing is
 /// left there but the way down. What either land still holds is its own line's, taken up as far as it is not done.
 fn way_back(player: &Player, level: &str, first: &Objective) -> Option<&'static Objective> {
-    if !player.story.given_up.contains_key(act2::TRIP) {
+    if !player.story.given_up.contains_key(act2::TRIP) && !player.story.given_up.contains_key(act2::QUESTS_TRIP) {
         return None;
     }
     // (By the map to the inn only where the map shows the inn: the party that came down once and went straight back has not found
@@ -335,11 +409,15 @@ pub(crate) fn gone_over(player: &Player, level: &str) -> bool {
 /// cursed lands the journey back to the first act's.
 fn back_for(player: &mut Player, here: &str, lands: &[&'static str]) {
     let (areas, names) = player.story.explore.visits.reopen.clone();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     // (Whoever is held in Moonrise's prison is come to by the whole of the visit there.)
     let visit = act2::MOONRISE_VISIT.iter().any(|name| names.contains(name));
     let brings = |m: &Objective| names.contains(m.name) || visit && act2::MOONRISE_VISIT.contains(&m.name);
     for m in MAIN_LINE.iter().filter(|m| lands.contains(&m.level)) {
-        if brings(m) || areas.contains(m.level) && !m.once && m.goal != Goal::Hunt {
+        // (Not what nothing came of, nor what was tried a few hours ago: it was taken up again for each journey, the cave-in over Nere twenty-five times
+        // in an afternoon, the hatchery keeper's talk three times, 2026-12-19: "still looping".)
+        let lately = player.story.given_up.get(m.name).is_some_and(|(_, at)| now.saturating_sub(*at) < TRIED_LATELY);
+        if (brings(m) || areas.contains(m.level) && !m.once && m.goal != Goal::Hunt) && !lately && !player.story.fruitless.contains_key(m.name) {
             player.story.given_up.remove(m.name);
         }
     }
@@ -354,6 +432,9 @@ fn back_for(player: &mut Player, here: &str, lands: &[&'static str]) {
         }
     }
 }
+
+/// How long after an objective was given up a journey back does not take it up again, in seconds.
+const TRIED_LATELY: u64 = 6 * 3600;
 
 /// How far back before an objective was first found fruitless a save must have been made for the objective to be tried again in it,
 /// in seconds.
@@ -394,6 +475,17 @@ impl crate::play::story::Story {
         self.fruitless.entry(name).or_insert(at);
     }
 
+    /// Gives up a side matter that no way leads to, looked at afresh: one the party journeyed to a moment ago is given up for nothing (the
+    /// journey was made to the waypoint nearest it, and no walk leads on from there: it was journeyed to three times in one sweep and
+    /// left each time, Sovereign Spaw's refuge, 2026-12-19), any other as it was.
+    pub(crate) fn give_up_cut_off(&mut self, name: &'static str) {
+        if self.waypoints.journeyed_within(JOURNEY_LATELY) {
+            self.give_up_for_nothing(name);
+        } else {
+            self.give_up(name);
+        }
+    }
+
     /// The objectives nothing came of, each with when that was first found (seconds of the calendar), to be kept across runs.
     pub fn fruitless_kept(&self) -> BTreeMap<String, u64> {
         self.fruitless.iter().map(|(name, at)| (name.to_string(), *at)).collect()
@@ -419,7 +511,10 @@ pub(crate) fn rewind_to(player: &mut Player, made: u64) {
     let before = player.story.given_up.len();
     // (Not what nothing came of, unless the save is from long before that was found: it comes to nothing in that game too.)
     let fruitless = player.story.fruitless.clone();
-    player.story.given_up.retain(|name, (_, at)| *at <= made || fruitless.get(name).is_some_and(|first| *first <= made + LONG_BEFORE));
+    // (Nor the journeys to the first act's lands: each load of an older save made them due again, and the party went back and forth between the acts after
+    // every load of an afternoon, 2026-12-19: "kept on spamming waypoint back and forth act 1 and 2".)
+    let journeys = [act2::TRIP, act2::QUESTS_TRIP, act2::QUESTS_REOPENED, act2::ON_TO_THE_PASS, SWEPT_ACT_ONE];
+    player.story.given_up.retain(|name, (_, at)| *at <= made || journeys.contains(name) || fruitless.get(name).is_some_and(|first| *first <= made + LONG_BEFORE));
     player.story.fruitless.retain(|_, first| *first <= made + LONG_BEFORE);
     log_info!(LOG, "{} objectives given up since that save was made are taken up again", before - player.story.given_up.len());
     player.story.explore.visits.rewind(made);
@@ -450,24 +545,50 @@ fn held_back(player: &mut Player, host: &str, level: &str, i: usize, o: &'static
         player.story.reopened = None;
         return Ok(None);
     };
+    // (An objective that waits for its journey by the map does nothing while it is kept on: the party stood still for as long as an
+    // earlier objective was found not done, 2026-12-19: "characters are not moving". It goes on meanwhile only if it does something.)
+    if player.story.waypoints.owed.owes(cur.name) {
+        player.story.reopened = None;
+        return Ok(None);
+    }
+    // (The hold is timed for the one kept on, not for the earlier objective found not done: two of them found not done by turns
+    // restarted it at every step, and it never ran out.)
     let since = match player.story.reopened {
-        Some((name, since)) if name == o.name => since,
+        Some((name, since)) if name == cur.name => since,
         _ => {
-            player.story.reopened = Some((o.name, Instant::now()));
+            player.story.reopened = Some((cur.name, Instant::now()));
             Instant::now()
         }
     };
-    if since.elapsed() >= REOPEN_HOLDS || done(player, host, level, cur)? {
+    if done(player, host, level, cur)? {
         player.story.reopened = None;
+        return Ok(None);
+    }
+    // (Not started again once it ran out: only a quiet spell, with no earlier objective found not done, starts the next one.)
+    if since.elapsed() >= REOPEN_HOLDS {
         return Ok(None);
     }
     log_debug!(LOG, "{}: found not done again a moment ago: {} goes on meanwhile", o.name, cur.name);
     Ok(Some(cur))
 }
 
+/// The objective the party is to pursue now: [`line_now`]'s, but never one that goes down into the second act short of the sixth level,
+/// the user's absolute rule, 2026-12-19: "MUST BE LEVEL 6+ before entering act 2". (The line's own gate holds it back already; this is
+/// the last guard, for any objective that gets by it.)
+pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>, BridgeError> {
+    let found = line_now(player)?;
+    if let Some((o, _)) = &found {
+        if matches!(o.goal, Goal::Use(item) if item.contains("TeleporterToSCL")) && !party_at_least(player, ACT_TWO_LEVEL)? {
+            log_warning!(LOG, "{}: refused, the party is below level {ACT_TWO_LEVEL}: not down into the second act", o.name);
+            return Ok(None);
+        }
+    }
+    Ok(found)
+}
+
 /// The first objective of the current level not done (nor given up); when every one is done or given up, the one
 /// given up longest ago, taken up again.
-pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>, BridgeError> {
+fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>, BridgeError> {
     let Some(host) = host(player)? else { return Ok(None) };
     let Some(level) = level(player, &host)? else { return Ok(None) };
     crate::play::story::explore::areas::note(player, &host, &level)?;
@@ -511,7 +632,13 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
     let mut held_at: Option<&'static str> = None;
     // (The first side matter of the line owed a journey by the map: `waypoint::owed`.)
     let mut owed_first: Option<&'static Objective> = None;
+    // (The first act's quests swept before the way down: the quests only, no exploring, hunting or shopping on the way. The user, 2026-12-19: "i dont
+    // mind going back act 1, but it must be focused on completing quests instead of just walking around".)
+    let sweeping = act_of(&level) == 1 && player.story.given_up.contains_key(SWEPT_ACT_ONE);
     for (i, o) in MAIN_LINE.iter().enumerate().filter(|(_, o)| o.level == level) {
+        if sweeping && matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_)) {
+            continue;
+        }
         // (Past a passage: the party came farther along, this run or, as a later one given up shows, an earlier one. Not
         // remembered across a restart, the exit of the goblins' temple marched the party out of it while its exploring of
         // it went on, and straight back in.)
@@ -543,7 +670,11 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
                 }
             }
             // (Not past a step of the main story, which may lead out of the land for good: what is owed is gone to first.)
-            if let Some(owed) = owed_first.filter(|_| crate::play::story::waypoint::main_story(o)) {
+            // (Nor past exploring that has had its while: it has no end, and what is owed is worth more than a place seen.)
+            let exploring = matches!(o.goal, Goal::Explore);
+            if let Some(owed) =
+                owed_first.filter(|owed| crate::play::story::waypoint::main_story(o) || (exploring && player.story.waypoints.owed.waited(owed.name, crate::play::story::waypoint::EXPLORE_YIELDS)))
+            {
                 return Ok(Some((release(player, owed), host)));
             }
             // (A gate: nothing from here on is taken up before what it needs holds.)
@@ -570,6 +701,12 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
                 if !party_at_least(player, level_asked)? {
                     if taken_up_again(player, o, level_asked)? {
                         return Ok(None);
+                    }
+                    // (No loophole: never down into the second act short of the sixth level, however many rounds were made. The user, 2026-12-19:
+                    // "i dont want any loophole, MUST BE LEVEL 6+ before entering act 2". The line stops here; what was given up is taken up
+                    // again below, the oldest first, as the party never stands about.)
+                    if o.level == "CRE_Main_A" {
+                        break;
                     }
                     if player.story.short.insert(o.name) {
                         log_warning!(LOG, "{}: the party is below level {level_asked} after all of it was taken up again {SHORT_TRIES} times: going on short", o.name);
@@ -608,6 +745,38 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
             if let Some(back) = way_back(player, &level, o) {
                 return Ok(Some((back, host)));
             }
+            // (Once, at the road down to the second act, with the level made: all the first act's quests given up are taken up again, the party
+            // back to the wild country for them, before it goes down for good. The user, 2026-12-19: "there are quite a few quests in act 1 not
+            // completed, go online research edit code focus on completing them all".)
+            if matches!(o.goal, Goal::Use(item) if item.contains("TeleporterToSCL")) && !player.story.given_up.contains_key(SWEPT_ACT_ONE) {
+                player.story.give_up(SWEPT_ACT_ONE);
+                let again: Vec<&'static Objective> = MAIN_LINE.iter().filter(|m| same_act(m.level, o.level) && !m.once && short_retaken(m) && !player.story.fruitless.contains_key(m.name)).collect();
+                let reopened = again.into_iter().filter(|m| player.story.given_up.remove(m.name).is_some()).count();
+                log_warning!(LOG, "{}: before the way down, the first act's {reopened} steps given up are taken up again, once", o.name);
+                player.story.explore.thorough = true;
+                player.story.hunt.afresh(false);
+                player.story.explore.loaded();
+                player.story.loot.locks.look_again();
+                player.travel.chart.let_all_go();
+                player.travel.forget_ways();
+                if reopened > 0 {
+                    return Ok(None);
+                }
+            }
+            // (Once, as the journey back to the wild country for the first act's quests is taken up from the cursed lands: the quests given up, and
+            // those found fruitless before they were mended, are taken up again for it; with none, no journey is made.)
+            if o.name == act2::QUESTS_TRIP && !player.story.given_up.contains_key(act2::QUESTS_REOPENED) {
+                player.story.give_up(act2::QUESTS_REOPENED);
+                let reopened = reopen_act_one(player);
+                log_warning!(LOG, "{}: the first act's {reopened} quests given up are taken up again for the journey back", o.name);
+                if reopened == 0 {
+                    player.story.give_up(o.name);
+                } else {
+                    // (Straight back to the inn from the wild country, not on to the pass first: the pass is owed nothing.)
+                    player.story.give_up(act2::ON_TO_THE_PASS);
+                }
+                return Ok(None);
+            }
             let reached = player.story.furthest.entry(o.level).or_insert(i);
             *reached = (*reached).max(i);
             return Ok(Some((o, host)));
@@ -620,8 +789,16 @@ pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, 
     let mut oldest: Option<(&'static Objective, Instant)> = None;
     for o in MAIN_LINE.iter().filter(|o| o.level == level) {
         let Some(&(when, _)) = player.story.given_up.get(o.name) else { continue };
+        if sweeping && matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_)) {
+            continue;
+        }
         // (While a gate holds, each is taken up again a few times and no more.)
         if held_at.is_some() && player.story.explore.visits.again.get(o.name).is_some_and(|times| *times >= AGAIN_MOST) {
+            continue;
+        }
+        // (Never a journey made once, to another land and back: the gate has sent the party as often as it may, and a hold that took the journey up again
+        // sent it back for the same each time, to and fro all afternoon, 2026-12-19: "still looping".)
+        if o.once && matches!(o.goal, Goal::Travel(_)) {
             continue;
         }
         if o.optional && o.needs.is_some() && !open(player, &host, &level, o)? {

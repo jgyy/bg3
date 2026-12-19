@@ -7,7 +7,10 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::ladders::{CROSSINGS, DROPS};
-use super::{LOCKS_AGE, LOG};
+use super::{Chart, LOCKS_AGE, LOG, NO_JUMP_AGE};
+
+/// Set once the Arcane Tower's generator is fed a Sussur bloom (the lifts run, the turrets stop).
+const TOWER_POWER: &str = "UND_ArcaneTower_MainPowerOn_9423ae80-9b08-4fda-95c6-1832f753ca2b";
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -35,6 +38,26 @@ const STILL_THERE: f64 = 4.0;
 /// farther takes it out of the fight. (Two of the party went down the chapel's door after a bandit 22 m off, came out 130 m away
 /// out of the fight, and the host fought on with one, 2026-12-17.)
 const FIGHT_PASSAGE: f64 = 30.0;
+
+/// Where the game refused every jump asked of it, run after run (a rail or a wall the map takes for a gap): the level
+/// and a spot, kept clear of jumps from the start. (In the shadow-cursed lands a line of them held a run for 38 tries.)
+const REFUSING: [(&str, Pos); 1] = [("SCL_Main_A", [32.5, -0.5, -739.0])];
+/// Jumps the host was seen to make (take-off, landing; 2026-12-18 22:34:35: the gap from the hag lair's platform down to its gallery): no
+/// refusal, miss or "pocket" ban of the party's own holds against the spots about them, whatever memory.json keeps.
+const PROVEN: [(&str, Pos); 2] = [("WLD_Main_A", [-289.9, 20.7, 588.5]), ("WLD_Main_A", [-292.25, 18.66, 590.25])];
+/// How near a jump seen made a spot lies to be one of its own, in metres.
+const PROVEN_NEAR: f64 = 2.0;
+
+impl Chart {
+    /// The spots no jump starts or lands about now (those banned or refused, bar the jumps seen made).
+    pub(super) fn no_jumps(&self) -> Vec<Pos> {
+        let level = &self.fixtures.level;
+        let proven = |spot: &Pos| PROVEN.iter().any(|(on, at)| on == level && flat_distance(*at, *spot) <= PROVEN_NEAR);
+        let known = REFUSING.iter().filter(|(on, _)| on == level).map(|(_, at)| *at);
+        let banned = self.missed_jumps.iter().filter(|(_, when, times)| when.elapsed() < NO_JUMP_AGE[(*times).min(NO_JUMP_AGE.len()) - 1]).map(|(spot, _, _)| *spot);
+        banned.filter(|spot| !proven(spot)).chain(known).collect()
+    }
+}
 
 /// How near the host the others stand before a door that leads elsewhere is used, in metres.
 const BESIDE_DOOR: f64 = 6.0;
@@ -303,6 +326,12 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
         let answers = player.bridge.batch(&asks)?;
         let away = doors.iter().zip(&answers).filter(|(d, a)| !story_way(d) && a.pointer("/args/1").and_then(Value::as_i64) == Some(0)).map(|(d, _)| d.clone());
         player.travel.chart.fixtures.gone.extend(away);
+        // (The Arcane Tower's lifts are dead until its generator has power: a button of one only waited for a platform that never came, under the hall's
+        // turrets, 2026-12-19.)
+        if !player.bridge.flag(TOWER_POWER, crate::play::story::NULL_GUID)? {
+            let dead: Vec<String> = player.travel.chart.fixtures.links.iter().filter(|l| l.one_way && l.item.contains("S_UND_ArcaneTeleport_Button_")).map(|l| l.item.clone()).collect();
+            player.travel.chart.fixtures.gone.extend(dead);
+        }
         look_from_afar(player, &locked)?;
         player.travel.chart.fixtures.locked = Some((Instant::now(), locked));
     }
@@ -686,6 +715,16 @@ mod tests {
         let (out, back) = (link("out", [0.0, -2.0, 4.0], [200.2, 5.0, 0.2]), link("back", [200.2, 5.0, 0.2], [4.2, -2.0, 4.2]));
         let more = used_from_landings(&grid, &[out, back.clone()]);
         assert_eq!(more.iter().map(|l| (l.item.as_str(), l.low)).collect::<Vec<_>>(), [("out", back.high)]);
+    }
+
+    #[test]
+    fn a_proven_jump_is_never_kept_from() {
+        let mut chart = Chart::default();
+        chart.fixtures.level = "WLD_Main_A".to_string();
+        chart.restore_jumps(&[], &[[-289.907, 20.691, 588.456], [-292.25, 18.655, 590.25], [10.0, 5.0, 10.0]]);
+        assert_eq!(chart.no_jumps(), vec![[10.0, 5.0, 10.0]]);
+        chart.fixtures.level = "WLD_Other".to_string();
+        assert_eq!(chart.no_jumps().len(), 3, "only where it was seen");
     }
 
     #[test]
