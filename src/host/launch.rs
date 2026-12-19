@@ -3,7 +3,9 @@
 //!
 //! - One game at a time: nothing is started while a game process runs (the bot attaches to it instead), and a stop
 //!   waits until every game process (and the game's crash reporter) is gone.
-//! - Steam must run (the game checks ownership through it); `SteamAppId` lets the game start without Steam's launcher.
+//! - Steam is started first and waited for until it is logged on (the game checks ownership through it, and reaches its
+//!   achievements only from a start with Steam logged on: [`steam`]); `SteamAppId` lets the game start without
+//!   Steam's launcher.
 //! - The game outlives the bot (a bot started again attaches to it): it runs in a session of its own.
 //!
 //! What differs between the systems (the game's executable, how the bridge gets into it, the GPU, the frame-rate
@@ -14,6 +16,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use super::os::game;
+
+pub(crate) mod steam;
 use crate::base::home;
 use crate::logging::Logger;
 use crate::{log_info, log_warning};
@@ -108,6 +112,7 @@ impl Launcher {
         if !self.bridge.exists() {
             return Err(LaunchError::NoBridge(self.bridge.clone()));
         }
+        steam::ready(steam::LOG_ON_WAIT);
         game::prepare(self)?;
         fs::create_dir_all(&self.state_dir)?;
         let out = fs::OpenOptions::new().create(true).append(true).open(self.state_dir.join("game.log"))?;

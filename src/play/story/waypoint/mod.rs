@@ -76,6 +76,8 @@ const MISSING_FOR: Duration = Duration::from_secs(20 * 60);
 const APART: f64 = 500.0;
 /// How many times the party travels out of a pocket within [`ESCAPES_WITHIN`] before the pocket is let be.
 const ESCAPES: u32 = 3;
+/// How long after a journey the party is taken to stand where the waypoint set it down, in no pocket whatever the map says.
+const JUST_ARRIVED: Duration = Duration::from_secs(60);
 /// The time the escapes from pockets are counted over.
 const ESCAPES_WITHIN: Duration = Duration::from_secs(10 * 60);
 /// What the travels out of a pocket are for, in the log.
@@ -481,6 +483,11 @@ pub fn escape(player: &mut Player, host: &str, name: &str) -> Result<Option<Step
         return Ok(None);
     }
     let w = &player.story.waypoints;
+    // (Not just set down by a waypoint: the ground about a waypoint is no pocket but the map's mistake, and a journey on from it was one more of the
+    // same; the party went between the Mountain Pass's two waypoints three times in fifteen seconds, 2026-12-19: "now its just spamming waypoints".)
+    if w.journeyed_within(JUST_ARRIVED) {
+        return Ok(None);
+    }
     if w.stage != Stage::Idle || w.refused.is_some_and(|t| t.elapsed() < RETRY) {
         return Ok(Some(Step::Waited(format!("{name}: in a pocket, a travel out of it in a moment"))));
     }

@@ -652,7 +652,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             player.story.give_up(o.name);
         }
         Goal::Hunt => {
-            if !super::walkthrough::progress::revisiting(player, o.level) {
+            if !super::walkthrough::progress::revisiting(player, o.level) || super::walkthrough::progress::farming(player, o.level) {
                 if let Some(step) = hunt::order(player, who, o.name)? {
                     return Ok(step);
                 }

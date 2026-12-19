@@ -43,6 +43,9 @@ struct Follower {
     had: &'static [&'static str],
     /// the walkthrough's objectives that bring them (all of them given up: every way was tried)
     brought_by: &'static [&'static str],
+    /// whether they die once the step takes the chance away: never gone on without, whatever was tried (the user, 2026-12-19: "make sure no
+    /// camp followers and potential camp followers are permanently dead", "Minthara // if she died revert save")
+    dies: bool,
 }
 
 /// Who the gates ask for. The cub and the gnome live in the first act's lands (`_Gustav_CampFollowers.txt`,
@@ -55,6 +58,7 @@ const FOLLOWERS: [Follower; 4] = [
         land: "WLD_Main_A",
         had: &["CAMP_OwlbearCub_State_BecameCampFollower_a9742288-21b5-428a-9efa-a2e73981c02f"],
         brought_by: &["slay the owlbear in its cave", "rest a night for the owlbear's cub to leave its cave", "rest the nights the owlbear's cub comes to the camp"],
+        dies: false,
     },
     Follower {
         deadline: 0,
@@ -62,6 +66,7 @@ const FOLLOWERS: [Follower; 4] = [
         land: "WLD_Main_A",
         had: &["UND_UnfortunateGnome_State_Freed_ce63b2ca-4692-551f-db78-0bff8dd0da6d"],
         brought_by: &["break the cave-in over Nere", "stand against Nere for the gnomes", "have the gnomes set free", "send Barcus to the camp"],
+        dies: false,
     },
     Follower {
         deadline: 0,
@@ -69,6 +74,8 @@ const FOLLOWERS: [Follower; 4] = [
         land: "SCL_Main_A",
         had: &["MOO_MintharaFate_State_ToCamp_4e0701b1-c16d-4017-8be6-5781c3c682f4", "GLO_Origin_PartOfTheTeam_Minthara_fa0e4e0b-08f9-4094-bfed-5205481c683c"],
         brought_by: &["go down to Moonrise's prison", "free Minthara from the mind's torturer", "walk Minthara out of Moonrise"],
+        // (Left in the prison past the Nightsong's freeing, she is put to death at the debrief: `Act2_SCE_MintharaFollowUp.txt`.)
+        dies: true,
     },
     // (No follower, but had and lost the same way: what hatches from the egg is met in the third act at the Lodge's docks, an
     // area the party can enter in no other playthrough.)
@@ -78,6 +85,7 @@ const FOLLOWERS: [Follower; 4] = [
         land: "CRE_Main_A",
         had: &["CRE_Expeditioner_State_GithyankiEggDelivered_10fc6465-656e-4f7a-a769-19bada4280d6"],
         brought_by: &["go into the githyanki crèche for its last egg", "talk the hatchery's keeper out of the egg", "take the crèche's last egg", "hand Lady Esther the githyanki egg"],
+        dies: false,
     },
 ];
 /// The areas steps of the line bring, each with those steps: the campsites a step camps at (the others are had by the rests taken about
@@ -234,7 +242,7 @@ fn followers_owed(player: &mut Player, at: usize) -> Result<Vec<Owed>, BridgeErr
     Ok(missing
         .into_iter()
         .map(|i| &FOLLOWERS[i])
-        .filter(|follower| follower.deadline <= at && !player.story.explore.visits.let_go.contains(follower.what))
+        .filter(|follower| follower.deadline <= at && (follower.dies || !player.story.explore.visits.let_go.contains(follower.what)))
         .map(|f| Owed { what: f.what.to_string(), land: f.land, deadline: f.deadline, tried_out: f.brought_by.iter().all(|name| player.story.given_up.contains_key(name)), brought_by: f.brought_by })
         .collect())
 }
@@ -339,7 +347,15 @@ pub(crate) fn let_pass(player: &mut Player, name: &str) {
     }
     // (Who is not had too: they held the gate for good once the areas and the quests were let go, the party standing at the pool with nothing to do and the
     // two words above logged every tick, 2026-12-19: "character not moving at shar area".)
-    let people = visits.followers.as_ref().map(|(_, missing)| missing.clone()).unwrap_or_default().into_iter().map(|i| &FOLLOWERS[i]).filter(|f| f.deadline <= at).map(|f| f.what.to_string());
+    let held: Vec<&Follower> = visits.followers.as_ref().map(|(_, missing)| missing.clone()).unwrap_or_default().into_iter().map(|i| &FOLLOWERS[i]).filter(|f| f.deadline <= at).collect();
+    // (Never who would die for it: what brings them is tried again and again instead, Minthara's rescue going in short of the prison's level once
+    // the first act's lands were gone over for it.)
+    if let Some(dying) = held.iter().find(|f| f.dies) {
+        log_warning!(LOG, "{name}: held for {}, who dies if it is gone on without: what brings them is taken up again", dying.what);
+        visits.last_try = false;
+        return;
+    }
+    let people = held.into_iter().map(|f| f.what.to_string());
     let owed: Vec<String> = missing(&all, &visits.stood, lands).into_iter().map(|l| l.name.to_string()).chain(people).filter(|name| !visits.let_go.contains(name)).chain(quests).collect();
     log_warning!(LOG, "{name}: no way to {} was found, try after try: going on without them", owed.join(", "));
     visits.let_go.extend(owed);

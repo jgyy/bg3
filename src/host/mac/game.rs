@@ -34,6 +34,23 @@ const CRASH: &str = "-crash";
 /// of the game's: it is never narrower than 300 pixels). Each is left as the user set it, where they did.
 const COUNTER: [(&str, &str); 3] = [("MTL_HUD_ALIGNMENT", "topleft"), ("MTL_HUD_ELEMENTS", "fps"), ("MTL_HUD_SCALE", "0.1")];
 
+/// Steam's executable, from Steam's folder (started by `Steam.app` in `/Applications`).
+const STEAM: &str = "Steam.AppBundle/Steam/Contents/MacOS/steam_osx";
+
+/// The pids of Steam's client (empty when it does not run).
+pub fn steam_pids() -> Vec<i32> {
+    process::pids().into_iter().filter(|pid| process::executable(*pid).is_some_and(|path| path.ends_with(STEAM))).collect()
+}
+
+/// Starts Steam in the background (`open -g`: its window is not brought in front); where it runs, nothing changes.
+pub fn start_steam() -> std::io::Result<()> {
+    let status = Command::new("/usr/bin/open").args(["-g", "-a", "Steam"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status()?;
+    match status.success() {
+        true => Ok(()),
+        false => Err(std::io::Error::other(format!("open -a Steam: {status}"))),
+    }
+}
+
 /// The game's processes: each one's pid, and whether it is the crash reporter.
 fn processes() -> Vec<(i32, bool)> {
     let ours = |pid: &i32| process::executable(*pid).is_some_and(|path| path.ends_with(EXECUTABLE));

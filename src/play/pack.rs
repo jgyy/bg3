@@ -259,7 +259,11 @@ fn things(player: &Player, weights: &Stats, holder: &str) -> Result<Vec<Thing>, 
     for (i, item) in items.iter().enumerate() {
         let arg = |k: usize| answers.get(per * i + k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer("/args/1"));
         let yes = |k: usize| arg(k).and_then(Value::as_i64) == Some(1);
-        let weight = arg(8).and_then(Value::as_str).and_then(|stat| weights.field(stat, "Weight")).and_then(|w| w.parse().ok()).unwrap_or(UNKNOWN);
+        let mut weight = arg(8).and_then(Value::as_str).and_then(|stat| weights.field(stat, "Weight")).and_then(|w| w.parse().ok()).unwrap_or(UNKNOWN);
+        // (A bag weighs what it holds with it.)
+        if yes(6) {
+            weight += held_weight(player, weights, item, BAGS_DEEP - 1)?;
+        }
         let empty = yes(6) && FOUND_BAGS.iter().any(|w| item.contains(w)) && arg(9).and_then(Value::as_i64).is_some_and(|gold| gold <= EMPTY);
         out.push(Thing {
             item: item.clone(),
@@ -395,17 +399,45 @@ pub fn audit(player: &mut Player) -> Result<Vec<String>, BridgeError> {
 
 /// What `holder` carries in all, in kilograms: the weight of each thing in its pack and the size of each stack.
 fn carried(player: &Player, weights: &Stats, holder: &str) -> Result<f64, BridgeError> {
+    held_weight(player, weights, holder, BAGS_DEEP)
+}
+
+/// How deep bags in bags are weighed (a pouch in a sack in a pack).
+const BAGS_DEEP: u32 = 2;
+
+/// What all that `holder` (a character or a bag) holds weighs, in kilograms, what lies in its bags with it down to `deep` bags in.
+/// (What a bag holds weighs on its carrier: the camp's supply sack held food worth 630 gold, never weighed, and Wyll stayed laden
+/// for a quarter of an hour at "30 kg" while things of no weight went off one by one, 2026-12-19: "be more active in clearing encumbered
+/// status".)
+fn held_weight(player: &Player, weights: &Stats, holder: &str, deep: u32) -> Result<f64, BridgeError> {
     let mut total = 0.0;
     let items = player.bridge.inventory(holder)?;
-    let asks: Vec<Value> = items.iter().flat_map(|i| [json!({ "query": "GetStatString", "args": [i, null] }), json!({ "query": "GetStackAmount", "args": [i, null, null] })]).collect();
+    let asks: Vec<Value> = items
+        .iter()
+        .flat_map(|i| [json!({ "query": "GetStatString", "args": [i, null] }), json!({ "query": "GetStackAmount", "args": [i, null, null] }), json!({ "query": "IsContainer", "args": [i, null] })])
+        .collect();
     let answers = player.bridge.batch(&asks)?;
-    for pair in answers.chunks(2) {
-        let stat = pair.first().and_then(|a| a.pointer("/args/1")).and_then(Value::as_str);
+    for (item, three) in items.iter().zip(answers.chunks(3)) {
+        let stat = three.first().and_then(|a| a.pointer("/args/1")).and_then(Value::as_str);
         let weight = stat.and_then(|stat| weights.field(stat, "Weight")).and_then(|w| w.parse::<f64>().ok()).unwrap_or(UNKNOWN);
-        total += weight * pair.get(1).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64).unwrap_or(1).max(1) as f64;
+        total += weight * three.get(1).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64).unwrap_or(1).max(1) as f64;
+        if deep > 0 && three.get(2).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64) == Some(1) {
+            total += held_weight(player, weights, item, deep - 1)?;
+        }
     }
     Ok(total)
 }
+
+/// How much `who` may carry before the game's first weight status, in kilograms, with a little to spare: its capacity (40 kg and 10 kg for each
+/// point of Strength as it is now, a drain of the Shadow-Cursed Lands' shadows counted) times [`UNLADEN_SHARE`].
+fn unladen(player: &Player, who: &str) -> Result<f64, BridgeError> {
+    let strength = player.bridge.query("GetAbility", &[json!(who), json!("Strength"), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)).unwrap_or(10);
+    Ok(UNLADEN_SHARE * (40.0 + 10.0 * strength.clamp(0, STRENGTH_COUNTED) as f64))
+}
+
+/// The share of its capacity a laden member is brought down to: under the game's first weight status (80% of it, bg3.wiki "Carrying capacity";
+/// 70% in older guides), with room for what is picked up next.
+const UNLADEN_SHARE: f64 = 0.6;
 
 /// How much `who` may carry before spare things are sent to the camp: [`SOFT_SHARE`] of its capacity.
 fn soft_limit(player: &Player, who: &str) -> Result<f64, BridgeError> {
@@ -595,11 +627,21 @@ pub fn tidy(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         let carried = things(player, &weights, member)?;
         let total: f64 = carried.iter().map(Thing::load).sum();
         let mut spare: Vec<Thing> = carried.iter().filter(|t| t.spare() && (laden || !(t.sellable() && !t.trash() && !t.read))).cloned().collect();
-        if spare.is_empty() && laden {
-            // Nothing spare, and laden still: the heaviest of what is left, one thing a look.
-            let mut rest: Vec<&Thing> = carried.iter().filter(|t| t.ballast()).collect();
+        let shed: f64 = spare.iter().map(Thing::load).sum();
+        let over = if laden { total - shed - unladen(player, member)? } else { 0.0 };
+        if laden && (spare.is_empty() || over > 0.0) {
+            // Laden still once the spare is gone (as the game counts it: it is what says so): the heaviest of what is left, as many as bring the
+            // load under the game's first weight status, in one go, the heaviest at least.
+            let mut rest: Vec<&Thing> = carried.iter().filter(|t| t.ballast() && !spare.contains(t)).collect();
             rest.sort_by(|a, b| b.load().total_cmp(&a.load()));
-            spare = rest.into_iter().take(1).cloned().collect();
+            let mut freed = 0.0;
+            for thing in rest {
+                if freed >= over && freed > 0.0 {
+                    break;
+                }
+                freed += thing.load();
+                spare.push(thing.clone());
+            }
         }
         if spare.is_empty() {
             if laden {

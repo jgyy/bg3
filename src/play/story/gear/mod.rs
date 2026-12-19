@@ -429,7 +429,7 @@ pub fn arms(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
 
 /// The places a party member wears something beside its armour and its weapons: the game's number for each (what
 /// `GetEquipmentSlotForItem` answers) and the names it is asked by (a ring goes on either hand).
-const WORN: [(i64, &[&str]); 6] = [(0, &["Helmet"]), (2, &["Cloak"]), (9, &["Boots"]), (10, &["Gloves"]), (11, &["Amulet"]), (7, &["Ring", "Ring2"])];
+const WORN: [(i64, &[&str]); 6] = [(0, &["Helmet"]), (2, &["Cloak"]), (9, &["Boots"]), (10, &["Gloves"]), (11, &["Amulet"]), (RING, &["Ring", "Ring2"])];
 /// What is carried and never put on, by what its name holds: the hag's masks (they take the wearer's mind), the monk's
 /// amulets (madness), the Gondians' collar (the story blows its wearer up), the crown, rings, cloaks and amulets that
 /// harm their wearer or are a quest's, and lockets, which are somebody's keepsake (one was put on a companion).
@@ -481,6 +481,16 @@ struct Place {
     worn: Option<String>,
     /// what that brings
     brings: f64,
+}
+
+/// The game's number for the places rings are worn (either hand: [`WORN`]).
+const RING: i64 = 7;
+
+impl Place {
+    /// Whether this is one of the two hands a ring is worn on (the game chooses which of them a ring put on goes to).
+    fn names_a_ring(&self) -> bool {
+        self.slot == RING
+    }
 }
 
 /// Puts on each of the party what does the most for it of what the party has spare: helmets, cloaks, boots, gloves, amulets and
@@ -583,6 +593,12 @@ pub fn wear(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         );
         if !same(&place.member, &owner) {
             player.bridge.call("ToInventory", &[json!(item), json!(place.member), json!(1), json!(0), json!(0)])?;
+        }
+        // (The game puts a ring on whichever hand it likes, not on the one chosen: with both full it took the better ring off the
+        // other hand, put back by the next look, and the two rings went on and off by turns every few seconds, 2026-12-19. The one
+        // chosen is emptied first: a ring goes on the hand that has none.)
+        if let (true, Some(old)) = (place.names_a_ring(), place.worn.as_ref()) {
+            player.bridge.call("Unequip", &[json!(place.member), json!(old)])?;
         }
         player.bridge.call("Equip", &[json!(place.member), json!(item), json!(0), json!(0), json!(1)])?;
         let old = place.worn.replace(item.clone());

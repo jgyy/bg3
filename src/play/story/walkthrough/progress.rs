@@ -249,6 +249,35 @@ fn reopen_act_one(player: &mut Player) -> usize {
     reopened
 }
 
+/// Takes up again what of the cursed lands and the first act's lands still gives experience and was given up (see `act2::FARM`): the hunts, the
+/// enemies the party fell to with them, the exploring of the ground not seen yet, and the first act's quests nothing was found to come of and not tried
+/// of late. Not the shops; how many steps it was.
+fn reopen_for_experience(player: &mut Player) -> usize {
+    let mut reopened = 0;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    // (The cursed lands' own exploring and hunts with them, before the journey: they come earlier in the line, and are gone over where the party stands.)
+    let here = |m: &Objective| m.level == "SCL_Main_A" && matches!(m.goal, Goal::Explore | Goal::Hunt);
+    for m in MAIN_LINE.iter().filter(|m| (act_of(m.level) == 1 || here(m)) && !m.once && !SPENT.contains(&m.name) && !matches!(m.goal, Goal::Shop(_))) {
+        // (The hunts all: enemies standing are the experience to be had. A quest only where nothing was found to come of it and it was not tried of
+        // late: the first journey of the kind took up all twenty steps given up, and the party walked from the Arcane Tower's generator, which no
+        // walk reaches, to a barn 900 m off for a dowry chest, 2026-12-19: "its just looping around act 1 not farming exp at all".)
+        let lately = player.story.given_up.get(m.name).is_some_and(|(_, at)| now.saturating_sub(*at) < TRIED_LATELY);
+        if !matches!(m.goal, Goal::Hunt | Goal::Explore) && (lately || player.story.fruitless.contains_key(m.name)) {
+            continue;
+        }
+        if player.story.given_up.remove(m.name).is_some() {
+            reopened += 1;
+        }
+    }
+    // (The Mountain Pass too, on the way back: a land of the fifth level.)
+    player.story.given_up.remove(act2::ON_TO_THE_PASS);
+    player.story.hunt.afresh(true);
+    player.story.loot.locks.look_again();
+    player.travel.chart.let_all_go();
+    player.travel.forget_ways();
+    reopened
+}
+
 /// The act a land of the game is of (the nautiloid's of none: it is gone after the first minutes).
 fn act_of(land: &str) -> u8 {
     match land.get(..3) {
@@ -387,6 +416,15 @@ pub(crate) fn revisiting(player: &Player, level: &str) -> bool {
     matches!(level, "WLD_Main_A" | "CRE_Main_A") && player.story.given_up.contains_key(act2::TRIP)
 }
 
+/// Whether the party is back in `level`, one of the first act's lands, for the experience they still hold (see `act2::FARM`): it goes to the
+/// quests not done and the enemies still standing, and to the areas not set foot in; the ground walked already is not walked again (the user,
+/// 2026-12-19: "when goign back act 1, focus only on going to places where quest is not complete or still have exp to farm").
+pub(crate) fn farming(player: &Player, level: &str) -> bool {
+    // (The cursed lands as well, where the party stands when the journey is taken up: their ground not seen yet first, the user, 2026-12-19: "act 2
+    // level 6 and 7 places surely there are areas to farm for exp focus on that".)
+    (revisiting(player, level) || level == "SCL_Main_A") && player.story.given_up.contains_key(act2::FARM_REOPENED)
+}
+
 /// Whether the party has been over the ground of `level` already: it is back there (see [`revisiting`]), or it has come to the
 /// step that closes the first act's lands once, which the cursed lands lead up to, or it is done with exploring that part of
 /// the city. What it explores there is the areas it has
@@ -400,7 +438,9 @@ pub(crate) fn gone_over(player: &Player, level: &str) -> bool {
         "SCL_Main_A" => player.story.explore.visits.before.contains_key(gate::CLOSES[0].0),
         _ => false,
     };
-    explored || revisiting(player, level)
+    // (On the journey back for experience the ground not seen yet is walked as well: the user, 2026-12-19, "not all places explored and not all
+    // enemies killed not all quest done there also fix it". What was seen is not walked again.)
+    (explored || revisiting(player, level)) && !farming(player, level)
 }
 
 /// Takes up again what brings the party what a gate sends it back to `lands` for, from where it stands (`here`): for an area,
@@ -634,7 +674,9 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
     let mut owed_first: Option<&'static Objective> = None;
     // (The first act's quests swept before the way down: the quests only, no exploring, hunting or shopping on the way. The user, 2026-12-19: "i dont
     // mind going back act 1, but it must be focused on completing quests instead of just walking around".)
-    let sweeping = act_of(&level) == 1 && player.story.given_up.contains_key(SWEPT_ACT_ONE);
+    // (Not on the journey back for experience: it is for the hunts above all, and the sweep's mark, kept for good, had them all passed over, the
+    // party going back to the cursed lands with no enemy sought, 2026-12-19: "its just looping around act 1 not farming exp at all".)
+    let sweeping = act_of(&level) == 1 && player.story.given_up.contains_key(SWEPT_ACT_ONE) && !farming(player, &level);
     for (i, o) in MAIN_LINE.iter().enumerate().filter(|(_, o)| o.level == level) {
         if sweeping && matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_)) {
             continue;
@@ -655,7 +697,19 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
                 let mut places: Vec<&'static str> = crate::play::story::target(&o.goal).into_iter().collect();
                 stood_near(&o.done, &mut places);
                 if crate::play::story::explore::areas::waits(player, &level, o.name, &places)? {
-                    continue;
+                    // (Minthara's rescue waits for the prison's level only until the first act's lands were gone over for it: past that she is gone in for
+                    // short, as she dies once the Nightsong's fate is decided without it.)
+                    if !(act2::RESCUE.contains(&o.name) && player.story.given_up.contains_key(act2::FARM_REOPENED)) {
+                        continue;
+                    }
+                    if player.story.short.insert(o.name) {
+                        log_warning!(
+                            LOG,
+                            "{}: the party is below the prison's level {} after the first act's lands were gone over for it: in short, as Minthara dies otherwise",
+                            o.name,
+                            act2::PRISON_LEVEL
+                        );
+                    }
                 }
                 if o.unwatched && crate::play::story::target(&o.goal).is_some_and(|what| !player.story.loot.locks.may_pick(what)) {
                     continue;
@@ -765,6 +819,19 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
             }
             // (Once, as the journey back to the wild country for the first act's quests is taken up from the cursed lands: the quests given up, and
             // those found fruitless before they were mended, are taken up again for it; with none, no journey is made.)
+            // (Once, as the journey back for the experience Moonrise's prison asks for is taken up: everything of the first act's lands is gone over
+            // again, the ground explored and hunted over to the last, the quests given up taken up again.)
+            if o.name == act2::FARM_TRIP && !player.story.given_up.contains_key(act2::FARM_REOPENED) {
+                player.story.give_up(act2::FARM_REOPENED);
+                let reopened = reopen_for_experience(player);
+                log_warning!(
+                    LOG,
+                    "{}: the party is short of level {}: the first act's quests not done and enemies standing are gone to for experience ({reopened} steps taken up again)",
+                    o.name,
+                    act2::PRISON_LEVEL
+                );
+                return Ok(None);
+            }
             if o.name == act2::QUESTS_TRIP && !player.story.given_up.contains_key(act2::QUESTS_REOPENED) {
                 player.story.give_up(act2::QUESTS_REOPENED);
                 let reopened = reopen_act_one(player);

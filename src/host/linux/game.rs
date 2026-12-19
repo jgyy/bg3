@@ -68,6 +68,30 @@ pub fn pids_named(names: &[&str]) -> Vec<i32> {
     out
 }
 
+/// The pids of Steam's client (empty when it does not run).
+pub fn steam_pids() -> Vec<i32> {
+    pids_named(&["steam"])
+}
+
+/// Starts Steam in the background (`steam -silent`: no window), in a session of its own; where it runs, the running
+/// one is told and nothing changes.
+pub fn start_steam() -> std::io::Result<()> {
+    let mut cmd = Command::new("steam");
+    cmd.arg("-silent").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // SAFETY: setsid is async-signal-safe and runs in the child between fork and exec.
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn()?;
+    // Reaped when it exits, so that it does not linger as a zombie of the bot's.
+    let _ = std::thread::Builder::new().name("steam-reaper".into()).spawn(move || child.wait());
+    Ok(())
+}
+
 /// The running game's pids (empty when it is not running).
 pub fn game_pids() -> Vec<i32> {
     pids_named(&["bg3"])

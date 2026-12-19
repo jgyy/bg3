@@ -21,6 +21,7 @@ use serde_json::json;
 
 use super::audio::Muter;
 use super::framerate::Meter;
+use super::launch::steam;
 use super::launch::{self, Launcher};
 use super::power::{self, Gate};
 use super::settings;
@@ -53,6 +54,8 @@ pub const HIGH_FPS: f64 = 60.0;
 const SAVE_TIME: Duration = Duration::from_secs(8);
 /// How long a step may take before the log tells what it asked of the game.
 const SLOW_STEP: Duration = Duration::from_millis(400);
+/// How often Steam is looked at while the game runs.
+const STEAM_EVERY: Duration = Duration::from_secs(20);
 /// How often the log sums up how the steps went (how many, how long, how much each asked).
 const CADENCE_EVERY: Duration = Duration::from_secs(60);
 /// The most of the game's time a frame may cover, in seconds: with more, the game's client falls behind the walk of
@@ -120,6 +123,22 @@ pub struct Supervisor {
     cadence: Cadence,
     /// the watch for the party standing with nothing done
     idle: super::idle::Watch,
+    /// the watch on Steam beside the game
+    steam: SteamWatch,
+}
+
+/// The watch on Steam while the game runs: a Steam that quit is started again, and the game after it (it reaches Steam,
+/// and its achievements, only as it starts).
+#[derive(Debug, Default)]
+struct SteamWatch {
+    /// when Steam was last looked at
+    checked: Option<Instant>,
+    /// whether the running game reached Steam as it started (None: no game seen yet)
+    with_game: Option<bool>,
+    /// when the bot last started Steam itself (its log is read from then on)
+    started: Option<std::time::SystemTime>,
+    /// whether the game is to be started again at the next quiet moment, for Steam
+    restart: bool,
 }
 
 /// How the steps of a stretch of play went: the log's minute-by-minute answer to "is the bot keeping up with the game?".
@@ -354,6 +373,7 @@ impl Supervisor {
             answered: None,
             cadence: Cadence::default(),
             idle: Default::default(),
+            steam: SteamWatch::default(),
         }
     }
 
@@ -415,6 +435,8 @@ impl Supervisor {
     fn ensure_game(&mut self) -> Result<bool, Interrupted> {
         if let Ok(ping) = self.player.bridge.ping() {
             self.answered = Some(ping.pid);
+            // (A game found running when the bot starts is taken to have reached Steam if Steam is logged on now.)
+            self.steam.with_game.get_or_insert_with(|| steam::logged_on(None));
             self.set_speed();
             return Ok(true);
         }
@@ -450,6 +472,7 @@ impl Supervisor {
                 sleep(Duration::from_secs(30))?;
                 return Ok(false);
             }
+            self.steam = SteamWatch { with_game: Some(steam::logged_on(None)), ..SteamWatch::default() };
             self.frames = None;
             self.meter.forget(Instant::now());
         }
@@ -478,9 +501,10 @@ impl Supervisor {
         Ok(false)
     }
 
-    /// Starts the game again for a new step of the graphics ladder (it reads its settings as it starts), at a quiet
-    /// moment: out of fights, talks and scenes, with the game saved a moment before. Whether the game was stopped.
-    fn restart_for_graphics(&mut self) -> Result<bool, Interrupted> {
+    /// Starts the game again at a quiet moment (out of fights, talks and scenes, with the game saved a moment before)
+    /// for what asked for it: a new step of the graphics ladder (the game reads its settings as it starts), or Steam
+    /// back (the game reaches it only as it starts). Whether the game was stopped.
+    fn restart_quietly(&mut self) -> Result<bool, Interrupted> {
         let state = &self.player.state;
         if state.level.is_none() || state.in_combat() || state.in_dialog() || self.player.cutscene {
             return Ok(false);
@@ -490,14 +514,42 @@ impl Supervisor {
             // (No save now: in the middle of something that is not to be kept halfway.)
             return Ok(false);
         }
-        log_info!(LOG, "the game is saved: starting it again with graphics step {}", ladder_step(&self.opts.launcher.state_dir));
+        match self.steam.restart {
+            true => log_info!(LOG, "the game is saved: starting it again, now that Steam is logged on, for its achievements"),
+            false => log_info!(LOG, "the game is saved: starting it again with graphics step {}", ladder_step(&self.opts.launcher.state_dir)),
+        }
         sleep(SAVE_TIME)?;
         self.player.save_written();
         launch::stop_game(Duration::from_secs(20));
         self.regrade = false;
+        self.steam.restart = false;
         self.frames = None;
         self.meter.forget(Instant::now());
         Ok(true)
+    }
+
+    /// Looks at Steam now and then while the game runs: a Steam that quit is started again (in the background); once
+    /// it is logged on, a game that did not reach it as it started is started again at the next quiet moment.
+    fn watch_steam(&mut self) {
+        if self.opts.no_launch || self.steam.checked.is_some_and(|at| at.elapsed() < STEAM_EVERY) {
+            return;
+        }
+        self.steam.checked = Some(Instant::now());
+        if !steam::running() {
+            if self.steam.with_game != Some(false) || self.steam.started.is_none() {
+                log_warning!(LOG, "Steam does not run beside the game: starting it again (the game is started again once Steam is logged on, as no achievement reaches Steam meanwhile)");
+            }
+            self.steam.with_game = Some(false);
+            match steam::start() {
+                Ok(at) => self.steam.started = Some(at),
+                Err(e) => log_warning!(LOG, "could not start Steam: {e}"),
+            }
+            return;
+        }
+        if self.steam.with_game == Some(false) && !self.steam.restart && steam::logged_on(self.steam.started) {
+            log_info!(LOG, "Steam is logged on: the game is started again at the next quiet moment, so that its achievements reach Steam");
+            self.steam.restart = true;
+        }
     }
 
     /// Saves (quicksave) and stops the game to let the battery charge.
@@ -600,7 +652,8 @@ impl Supervisor {
                 self.player.bridge.story_heard();
                 continue;
             }
-            if self.regrade && self.restart_for_graphics()? {
+            self.watch_steam();
+            if (self.regrade || self.steam.restart) && self.restart_quietly()? {
                 continue;
             }
             match take_load(&self.opts.launcher.state_dir) {

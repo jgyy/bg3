@@ -273,7 +273,7 @@ pub(super) fn pick(player: &mut Player, host: &str, reach: Reach, food_reach: f6
         done(player, thing);
         return Ok(None);
     }
-    if new && d > REACH && !near_enough(player, host, &thing, food_wanted, reach != Reach::All)? {
+    if new && d > REACH && (!near_enough(player, host, &thing, food_wanted, reach != Reach::All)? || out_of_reach(player, host, &thing)?) {
         if reach == Reach::All {
             done(player, thing);
         } else {
@@ -314,6 +314,18 @@ pub(super) fn pick(player: &mut Player, host: &str, reach: Reach, food_reach: f6
         return Ok(None);
     }
     Ok(Some(Step::Acted("walking to something worth picking up".into())))
+}
+
+/// How far short of a thing the map's way may end for the thing to be picked up from there, in metres (less than [`REACH`]: the way's
+/// end is a spot of the map's grid, the walker stops about it).
+const WAY_ENDS_WITHIN: f64 = 2.0;
+
+/// Whether the map's way to `thing` ends too far short of it to pick it up from there. (Three bottles on the shelves behind the
+/// Waning Moon's bar were walked to in a row, thirty metres each, the way ending three metres short of each, and each was left there:
+/// nothing is felt out for a trifle, 2026-12-19, "character looping around".)
+fn out_of_reach(player: &mut Player, host: &str, thing: &str) -> Result<bool, BridgeError> {
+    let (Some(from), Some(to)) = (player.bridge.position(host)?, player.bridge.position(thing)?) else { return Ok(false) };
+    Ok(super::super::chart::short_of(player, host, from, to)?.is_some_and(|short| short > WAY_ENDS_WITHIN))
 }
 
 #[cfg(test)]

@@ -555,6 +555,7 @@ pub(super) const LINE: &[Objective] = &[
         optional: true,
         ..plain("buy from Moonrise's traders", "SCL_Main_A", Goal::Shop(shops::MOONRISE), Done::Either(&Done::GivenUp("buy from Moonrise's traders"), &Done::Unset(MOONRISE_ADMITTED)))
     },
+    trip::FARM,
     Objective {
         optional: true,
         undo: &[MOONRISE_OUTCAST],
@@ -993,7 +994,7 @@ pub(super) const EXIT: &[Objective] = &[
 ];
 
 pub(super) mod trip;
-pub(crate) use trip::{QUESTS_REOPENED, QUESTS_TRIP};
+pub(crate) use trip::{FARM_REOPENED, FARM_TRIP, PRISON_LEVEL, QUESTS_REOPENED, QUESTS_TRIP, RESCUE};
 
 #[cfg(test)]
 mod tests;
