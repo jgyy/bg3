@@ -40,8 +40,14 @@ const WORN: f64 = 0.85;
 const SPENT_SLOTS: f64 = 0.8;
 /// How long a station's use is given to take before it is looked at again (it restores at once: four seconds stood idle).
 const TAKES: Duration = Duration::from_millis(800);
-/// How long the walk to a station may take before it is given up on (for this run: no way leads there).
+/// How long the walk to a station may take before it is given up on.
 const WALK_TIME: Duration = Duration::from_secs(90);
+/// How many steps in a row the travel finds no way on toward a station before it is left. (The colony's stands on the floor above the lift: ridden
+/// down with somebody worn, the host stood ninety seconds below it with "no way on" seven times a second, before Ketheric's door, 2026-12-20:
+/// "now character not moving fix it".)
+const NO_WAY: u32 = 4;
+/// How long a station no walk got to is left be before it is walked to again (from elsewhere a way may lead there).
+const LEFT_FOR: Duration = Duration::from_secs(600);
 
 /// What the stations' upkeep remembers.
 #[derive(Debug, Clone, Default)]
@@ -50,8 +56,8 @@ pub(crate) struct Stations {
     used: Option<Instant>,
     /// the one being walked to, and since when
     walking: Option<(String, Instant)>,
-    /// those no walk got to
-    out_of_reach: Vec<String>,
+    /// those no walk got to, and when that was found
+    out_of_reach: Vec<(String, Instant)>,
 }
 
 /// Restores the party at a station it can get to, where it needs it (one of it worn, or the casters short of slots): the host walks up to
@@ -72,13 +78,13 @@ pub(super) fn restore(player: &mut Player, host: &str) -> Result<Option<Step>, B
         _ => Instant::now(),
     };
     if since.elapsed() > WALK_TIME {
-        log_info!(LOG, "no walk got to the restoration station {station}: left be");
-        player.story.upkeep.stations.out_of_reach.push(station);
-        player.story.upkeep.stations.walking = None;
-        return Ok(None);
+        return Ok(leave(player, station));
     }
     player.story.upkeep.stations.walking = Some((station.clone(), since));
     if !travel::walk_up(player, host, &station, USE_AT.0, USE_AT.1, "restore the party")? {
+        if player.travel.no_way >= NO_WAY || travel::walk_up_stalled(player, host, &station) {
+            return Ok(leave(player, station));
+        }
         return Ok(Some(Step::Acted(format!("walking to the restoration station {station}"))));
     }
     // (It restores those about its user only: the party is gathered first.)
@@ -95,7 +101,18 @@ pub(super) fn restore(player: &mut Player, host: &str) -> Result<Option<Step>, B
     Ok(Some(Step::Acted("used a restoration station".into())))
 }
 
-/// The nearest station within [`WALK_TO`] of `host` that is in the game here and not spent.
+/// Leaves `station` be for [`LEFT_FOR`]: no walk gets to it from here. No step is taken for it.
+fn leave(player: &mut Player, station: String) -> Option<Step> {
+    log_info!(LOG, "no walk gets to the restoration station {station} from here: left be for a while");
+    let stations = &mut player.story.upkeep.stations;
+    stations.out_of_reach.retain(|(left, _)| *left != station);
+    stations.out_of_reach.push((station, Instant::now()));
+    stations.walking = None;
+    player.travel.walk = None;
+    None
+}
+
+/// The nearest station within [`WALK_TO`] of `host` that is in the game here, not spent, and not left be of late.
 fn nearest(player: &mut Player, host: &str) -> Result<Option<String>, BridgeError> {
     let asks: Vec<Value> = STATIONS
         .iter()
@@ -107,7 +124,7 @@ fn nearest(player: &mut Player, host: &str) -> Result<Option<String>, BridgeErro
     Ok(STATIONS
         .iter()
         .enumerate()
-        .filter(|(_, s)| !out_of_reach.iter().any(|o| o == *s))
+        .filter(|(_, s)| !out_of_reach.iter().any(|(left, at)| left == *s && at.elapsed() < LEFT_FOR))
         .filter_map(|(i, s)| {
             let d = at(3 * i, 2)?.as_f64()?;
             let staged = at(3 * i + 1, 1)?.as_i64()? == 1;

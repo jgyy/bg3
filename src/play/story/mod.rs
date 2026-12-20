@@ -605,7 +605,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     if let Some(step) = orders::gather_at_camp(player, screen, &host, o)?.map_or_else(|| orders::camp_here(player, screen, &host, o), |s| Ok(Some(s)))? {
         return Ok(step);
     }
-    if let Some(step) = roster::step(player, screen, &host, o)? {
+    if let Some(step) = upkeep::camp::fetch_the_absent(player, screen, &host)?.map_or_else(|| roster::step(player, screen, &host, o), |s| Ok(Some(s)))? {
         return Ok(step);
     }
     if !player.state.in_camp(&host) {

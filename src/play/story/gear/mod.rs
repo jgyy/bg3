@@ -294,10 +294,14 @@ fn numbers(player: &Player, query: &str, items: &[String]) -> Result<Vec<Option<
 }
 
 /// Notes whether the game's panel of the party's equipment is up, and closes it with its key where it is. The bot never opens
-/// it: what is worn and carried is changed without it. (It was opened for show at every change, thirty times in a morning, and
+/// it for what is worn: that is changed without it. (It was opened for show at every change, thirty times in a morning, and
 /// stood the party two seconds each time; the user asked for it to stay shut, 2026-12-15.) The step, or None when there is
 /// nothing to do about it.
 pub fn panel(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result<Option<Step>, BridgeError> {
+    // (But for what is sent to the camp's chest out of the packs: those are opened for it, and closed here once the things have gone.)
+    if let Some(step) = crate::play::pack::ditch(player, screen.has_widget(PANEL.0))? {
+        return Ok(Some(step));
+    }
     // (A window opened over it takes no key: it is closed first, by the menus' own handling of it.)
     if MODALS.iter().any(|w| screen.has_widget(w)) {
         return Ok(None);

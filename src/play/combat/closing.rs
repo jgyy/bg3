@@ -769,6 +769,13 @@ pub(super) fn take_bonus(player: &mut Player, who: &str, t: &mut Turn, bonus: Bo
             }
             t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
         }
+        Bonus::Hand(item, giver) => {
+            // (No bonus action of anybody's: it is drunk with the taker's own, at the next look.)
+            log_info!(LOG, "{who}, near death with no healing potion of its own, is handed one out of {giver}'s pack");
+            t.used.push(tactics::LENT.to_string());
+            player.bridge.call("ToInventory", &[json!(item), json!(who), json!(1), json!(0), json!(0)])?;
+            return Ok(Step::Acted("was handed a healing potion".into()));
+        }
     }
     Ok(Step::Acted("took a bonus action".into()))
 }

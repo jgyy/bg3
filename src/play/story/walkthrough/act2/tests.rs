@@ -137,16 +137,16 @@ fn the_prison_is_cleared_and_opened_and_waited_out_before_minthara_is_walked_out
     let (from, to) = (steps[3], steps[4]);
     let waits = at("see the prisoners out of Moonrise's prison");
     let in_between: Vec<&Objective> = MAIN_LINE[from + 1..to].iter().collect();
-    assert_eq!(in_between.len(), 15, "the way back down, the guards, the talks, the levers and the wait lie between");
+    assert_eq!(in_between.len(), 19, "the docks' guards, the way back down, the prison's guards, the talks, the cells and the waits at the docks lie between");
     assert!(at("go back down to Moonrise's prison for its captives") < at("strike down the prison's first guard"), "down before the guards");
-    for name in ["strike down the prison's warden", "find the tieflings in Moonrise's prison", "open the gnomes' cell by its lever", "open the tieflings' cell by its lever"] {
+    for name in ["strike down the prison's second guard", "find the tieflings in Moonrise's prison", "open the gnomes' cell", "open the tieflings' cell"] {
         assert!(from < at(name) && at(name) < waits, "{name}");
     }
     // (The guards go before a prisoner is spoken to or a cell opened, which they would see.)
     let strikes: Vec<usize> = in_between.iter().filter(|o| o.name.starts_with("strike down")).map(|o| at(o.name)).collect();
-    assert_eq!(strikes.len(), 9);
+    assert_eq!(strikes.len(), 11);
     assert!(strikes.iter().all(|s| *s < at("find the tieflings in Moonrise's prison")));
-    assert!(at("find Wulbren in Moonrise's prison") < at("open the gnomes' cell by its lever"));
+    assert!(at("find Wulbren in Moonrise's prison") < at("open the gnomes' cell"));
     // (Once begun, the jailbreak is over before anyone leaves: no map, no camp, no night's rest, no rest before a fight, anywhere in between.)
     // (But for the way back down, which is made by the map from wherever the party stands.)
     for o in in_between.iter().filter(|o| !o.name.starts_with("go back down")) {

@@ -345,7 +345,7 @@ pub(crate) const QUESTS: &[Quest] = &[
         before: "step into the pool to the Shadowfell",
         by: &[
             "find the tieflings in Moonrise's prison",
-            "open the tieflings' cell by its lever",
+            "open the tieflings' cell",
             "see the prisoners out of Moonrise's prison",
             "hear Alfira's thanks with her tieflings back",
             "hear Rolan's thanks with his brother and sister back",
@@ -358,7 +358,7 @@ pub(crate) const QUESTS: &[Quest] = &[
         before: "step into the pool to the Shadowfell",
         by: &[
             "find Wulbren in Moonrise's prison",
-            "open the gnomes' cell by its lever",
+            "open the gnomes' cell",
             "see the prisoners out of Moonrise's prison",
             "take Barcus's thanks at the Last Light Inn",
             "take Wulbren's thanks at the Last Light Inn",

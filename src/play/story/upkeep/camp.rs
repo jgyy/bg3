@@ -34,9 +34,167 @@ const THE_CHESTS: Duration = Duration::from_secs(30);
 /// How long the chest is left once the spare things were laid in it.
 const STOWED_FOR: Duration = Duration::from_secs(240);
 
+/// How far from a host in camp one of the party stands that the camp did not gather, and how far from the host it is still apart once the
+/// camp is left, in metres.
+const ABSENT: f64 = 150.0;
+/// How long one the camp did not gather is remembered as such.
+const ABSENT_FOR: Duration = Duration::from_secs(1800);
+
+/// How long one of the party is seen far from a host in camp before anything is done about it, and how long none is seen so for the next
+/// to be an occasion of its own. (The camp gathers the party through its loading screen, the host first: the others, read a moment after
+/// the host's arrival, stood 1,870 m off by Halsin's portal still, and the host, with what the last occasion had counted, travelled out of
+/// the camp alone at once and walked 294 m back to them, 2026-12-20: "dont separate party members".)
+const SETTLES: (Duration, Duration) = (Duration::from_secs(10), Duration::from_secs(30));
+/// How long going to camp waits for the whole party to be linked to the host before it is gone to all the same.
+const LINKED_BY: Duration = Duration::from_secs(15);
+/// How many times leaving the camp is asked for one not in it before the camp is taken not to let the host out.
+const LEAVES: u32 = 2;
+/// How near another of the party out of camp one out of camp stands to be with it, in metres.
+const WITH: f64 = 30.0;
+/// How long those out of camp are given to come together before the host travels out to them by the map all the same, and how often each
+/// is told on meanwhile.
+const OUTSIDE: (Duration, Duration) = (Duration::from_secs(90), Duration::from_millis(900));
+
+/// Leaves the camp at once where one of the party is not in it with the others: from where the game allows no travel nobody is brought to camp
+/// (the colony under Moonrise), and without them the game rests no night and travels nowhere by the map ("cannot fast travel right now"). Out
+/// in the world again the one left is walked over to the host ([`travel::gather`]). Where the camp does not let the host out (a journey by the
+/// map that the game refused left it in camp and not of it: the button set it down at the camp's entrance each time, and only the others
+/// left), those outside are brought together first, each by the map's way of its own, and the host travels out to them by the map. (Three
+/// stood in camp, Astarion by the colony's portal: a night was asked for every two seconds for minutes, 2026-12-20, "party are separated fix
+/// it", "stuck at cannot fast travel right now".)
+pub(in crate::play::story) fn fetch_the_absent(player: &mut Player, screen: &crate::bridge::ui::Screen, host: &str) -> Result<Option<Step>, BridgeError> {
+    if !player.state.in_camp(host) || player.state.in_dialog() || player.state.in_combat() || player.state.resting {
+        return Ok(None);
+    }
+    let mut out: Vec<(String, Pos)> = Vec::new();
+    for member in crate::play::story::party(player)? {
+        let alive = player.bridge.hitpoints(&member)?.is_some_and(|hp| hp > 0);
+        if !crate::bridge::osi::same(&member, host) && alive && player.bridge.distance(&member, host)?.is_some_and(|d| d > ABSENT) {
+            if let Some(at) = player.bridge.position(&member)? {
+                out.push((member, at));
+            }
+        }
+    }
+    let Some(absent) = out.first().map(|(who, _)| who.clone()) else {
+        (player.story.upkeep.camp.seen, player.story.upkeep.camp.leaves) = (None, (0, None, None));
+        return Ok(None);
+    };
+    let now = Instant::now();
+    let upkeep = &mut player.story.upkeep;
+    // (Only once it has lasted: whoever the camp is still bringing over is not absent, and what an earlier occasion counted is not this one's.)
+    let first = upkeep.camp.seen.filter(|(_, last)| last.elapsed() < SETTLES.1).map(|(first, _)| first);
+    if first.is_none() {
+        upkeep.camp.leaves = (0, None, None);
+    }
+    upkeep.camp.seen = Some((first.unwrap_or(now), now));
+    if first.is_none_or(|first| first.elapsed() < SETTLES.0) {
+        return Ok(None);
+    }
+    if upkeep.camp.absent.is_none() {
+        crate::log_warning!(LOG, "{absent} is not in camp with the others: no night without them, the camp is left to bring them over");
+    }
+    upkeep.camp.absent = Some((absent.clone(), now));
+    (upkeep.long, upkeep.last_rest) = (false, None);
+    if upkeep.camp.leaves.0 < LEAVES {
+        if upkeep.last_leave.is_some_and(|t| t.elapsed() < super::LEAVE_EVERY) {
+            return Ok(Some(Step::Waited(format!("leaving camp for {absent}"))));
+        }
+        upkeep.last_leave = Some(now);
+        upkeep.camp.leaves.0 += 1;
+        if !super::click(player, screen, "GoToCampItem")? {
+            return Ok(None);
+        }
+        player.story.upkeep.left_camp = Some(now);
+        player.story.talkers.left_camp();
+        return Ok(Some(Step::Acted(format!("left camp for {absent}"))));
+    }
+    // (The one most of the others stand with is come over to: who stands alone has the way of its own to them, the door behind them leading one way.)
+    let with = |a: Pos| out.iter().filter(|(_, b)| flat_distance(a, *b) <= WITH).count();
+    let Some((anchor, at)) = out.iter().max_by_key(|(_, at)| with(*at)).cloned() else { return Ok(None) };
+    let apart: Vec<String> = out.iter().filter(|(_, b)| flat_distance(at, *b) > WITH).map(|(who, _)| who.clone()).collect();
+    let since = *upkeep.camp.leaves.1.get_or_insert(now);
+    if since == now {
+        crate::log_warning!(LOG, "the camp does not let {host} out: {} out of it come together first, then the host travels out to them by the map", out.len());
+    }
+    if !apart.is_empty() && since.elapsed() < OUTSIDE.0 {
+        if upkeep.camp.leaves.2.is_none_or(|t| t.elapsed() >= OUTSIDE.1) {
+            upkeep.camp.leaves.2 = Some(now);
+            for who in &apart {
+                travel::join(player, who, &anchor)?;
+            }
+        }
+        return Ok(Some(Step::Acted(format!("{} of the party out of camp come over to {anchor}", apart.len()))));
+    }
+    // (To the waypoint the walk from which to them is the shortest: the journey takes along whoever of them is linked to the host.)
+    let Some((place, _, _)) = crate::play::story::waypoint::shortest_from(player, host, &[at])? else { return Ok(None) };
+    if crate::play::story::waypoint::out_of_camp(player, &place) {
+        return Ok(Some(Step::Acted(format!("fast travel out of camp to {place}, to gather the party"))));
+    }
+    Ok(Some(Step::Waited(format!("a journey out of camp to {place} is under way or was refused"))))
+}
+
+/// Whether the camp may be gone to now: everybody alive of the party is linked to the host, as portraits dragged together are. The camp is a
+/// journey by the map as any other, and takes along who is linked to the one who goes and nobody else (_Waypoints.txt,
+/// `PROC_WaypointTeleport_TeleportLinkedPlayers`). Whoever is not is linked first, which the engine does from near only: the others are called
+/// over meanwhile, and after [`LINKED_BY`] the camp is gone to all the same. (The host had jumped a gap for a body to search, the three others
+/// unlinked for the jump, and was sent to camp for Halsin's word a second later: it arrived alone, 2026-12-20: "dont separate party members".)
+pub(super) fn linked_for_camp(player: &mut Player) -> Result<bool, BridgeError> {
+    let Some(host) = crate::play::story::host(player)? else { return Ok(true) };
+    if player.state.in_camp(&host) {
+        return Ok(true);
+    }
+    let mut loose = Vec::new();
+    for member in crate::play::story::party(player)? {
+        if crate::bridge::osi::same(&member, &host) || player.bridge.hitpoints(&member)?.is_none_or(|hp| hp <= 0) || travel::linked(player, &member, &host)? {
+            continue;
+        }
+        player.bridge.call("AttachToPartyGroup", &[json!(member), json!(host)])?;
+        loose.push(member);
+    }
+    let camp = &mut player.story.upkeep.camp;
+    let Some(first) = loose.first() else {
+        camp.loose = None;
+        return Ok(true);
+    };
+    let since = *camp.loose.get_or_insert_with(Instant::now);
+    if since.elapsed() < LINKED_BY {
+        if since.elapsed() < Duration::from_millis(300) {
+            log_info!(LOG, "to camp: not before {first} and {} more are linked to the host (the camp takes along only who is)", loose.len() - 1);
+        }
+        return Ok(false);
+    }
+    crate::log_warning!(LOG, "to camp: {first} and {} more are not linked to the host after {} s: gone to all the same", loose.len() - 1, LINKED_BY.as_secs());
+    camp.loose = None;
+    Ok(true)
+}
+
+/// Whether `member` is one the camp did not gather of late: no camp is gone to for it.
+pub(in crate::play::story) fn left_out(player: &Player, member: &str) -> bool {
+    player.story.upkeep.camp.absent.as_ref().is_some_and(|(who, at)| who == member && at.elapsed() < ABSENT_FOR)
+}
+
+/// Whether no night is to be asked for now: the one the camp did not gather is still far from the host (the game would begin none, and the
+/// three it does gather would stand in camp again).
+pub(super) fn holds_the_night(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
+    let Some((who, _)) = player.story.upkeep.camp.absent.clone().filter(|(_, at)| at.elapsed() < ABSENT_FOR) else { return Ok(false) };
+    if player.bridge.distance(&who, host)?.is_none_or(|d| d <= ABSENT) || !player.bridge.in_party(&who)? {
+        player.story.upkeep.camp.absent = None;
+        return Ok(false);
+    }
+    Ok(true)
+}
+
 /// What the camp's round remembers.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Camp {
+    /// who of the party the camp did not gather, and when that was last seen
+    absent: Option<(String, Instant)>,
+    /// since when one of the party is seen far from a host in camp, and when it last was
+    seen: Option<(Instant, Instant)>,
+    /// since when going to camp waits for one of the party not linked to the host
+    loose: Option<Instant>,
+    /// how often leaving the camp was asked for one not in it, since when those out of it are brought together, and when they were last told on
+    leaves: (u32, Option<Instant>, Option<Instant>),
     /// since when the host walks to the chest
     to_chest: Option<Instant>,
     /// when the chest was opened by the host standing by it (its window comes up)
@@ -117,8 +275,18 @@ pub(super) fn stow(player: &mut Player, host: &str) -> Result<Option<Step>, Brid
     if since.elapsed() < WALK && !travel::walk_up(player, host, &chest, BY.0, BY.1, "the camp's chest")? {
         return Ok(Some(Step::Acted("walking up to the camp's chest".into())));
     }
+    // (Not this camp's: each camp has a chest of its own, and the one known stood 1,188 m off in the camp of the road to the city, where it was
+    // "opened" from afar all the same, 2026-12-20. The things go by the packs' own way to it then, see `pack::tidy`.)
+    if player.bridge.distance(host, &chest)?.is_none_or(|d| d > BY.1 + 2.0) {
+        (player.story.upkeep.camp.to_chest, player.story.upkeep.camp.stowed) = (None, Some(Instant::now()));
+        return Ok(None);
+    }
     log_info!(LOG, "{host} opens the camp's chest to lay in it what the party has no use for");
-    player.bridge.use_item(host, &chest, "bg3bot_chest")?;
+    // (Standing, and as the looting opens a chest: opened on the run or as a thing merely used, no window came up at all, night after night,
+    // 2026-12-20; what does come up is closed again by `loot::window`, the user's "in camp the treasure when not in use close the ui".)
+    player.bridge.stand_still(host)?;
+    player.travel.walk = None;
+    player.bridge.climb(host, &chest, "bg3bot_chest")?;
     (player.story.upkeep.camp.opened, player.story.upkeep.camp.laid) = (Some(Instant::now()), None);
     Ok(Some(Step::Acted("opened the camp's chest".into())))
 }
@@ -138,7 +306,10 @@ pub(crate) enum Window {
 /// is closed.
 pub(crate) fn window(player: &mut Player) -> Result<Window, BridgeError> {
     if player.story.upkeep.camp.opened.is_none_or(|at| at.elapsed() >= THE_CHESTS) {
-        return Ok(Window::Other);
+        // (A container's window up in camp that the looting did not open is the chest's all the same, come up late or left up: it is
+        // closed, and never emptied into the host's pack.)
+        let in_camp = player.story.host().is_some_and(|host| player.state.in_camp(host));
+        return Ok(if in_camp && player.story.loot.opened.is_none() { Window::Close } else { Window::Other });
     }
     let Some(laid) = player.story.upkeep.camp.laid else {
         let (Some(chest), Some(host)) = (player.pack.chest.clone(), player.story.host().map(str::to_string)) else { return Ok(Window::Close) };

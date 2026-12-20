@@ -1,9 +1,16 @@
-//! The mind flayers' parasites still to be had in the third act, gathered for the host's illithid powers (where each lies:
+//! The mind flayers' parasites still to be had in the third act, gathered for the party's illithid powers (where each lies:
 //! bg3.wiki/wiki/Illithid_powers, checked against the game's scripts and the live game, 2026-12-16). The party picked up what lay in
 //! its way and belonged to nobody; those on somebody's desk, behind an illusion or in a chest of somebody's it passed by.
 //!
 //! Not gathered: what only a murder brings (the two Flymms, slaves of their own son; the healer Darbonna and 'Deadeye' Mibbs, of the
 //! Flaming Fist): none of them does the party harm, and the Fists jail whoever kills their own.
+//!
+//! And the Emperor's gift, the Astral-Touched Tadpole, shared with every companion who has a tadpole of their own (the user, 2026-12-20:
+//! "all party member obtain illithid powers", "revert save such that every party member use it"): the host opens their mind to it on the
+//! astral shore (`dialog::allies`), it stays in the pack, and each companion of the party is talked into it ([`SHORE`], [`RIVINGTON`],
+//! [`CITY`]). One who agrees communes with it a moment later by the story's own doing, has the powers it brings, and with them a say in
+//! the plain ones (`GLO_Tadpole_PostEA.txt`: "Astral acceptance is automatic regular acceptance"): `menus::tadpoles` shares those out.
+//! Every word is the game's own, out of each companion's talk (read with `probes/dialog.py`).
 
 use super::*;
 
@@ -27,6 +34,115 @@ const SHIP_STORE: &str = "BLD_Ship_Xebec_A_Booth_000_b5383213-4fbd-4f91-aa73-387
 const GORTASH_CHEST: &str = "S_WYR_KillDirectorGortash_GortashsChest_5065d932-5680-4c2b-8a9b-b94c5f524f82";
 /// Enver Gortash.
 const GORTASH: &str = "S_GLO_Gortash_b878a854-f790-4999-95c4-3f20f00f65ac";
+
+/// The object flag of one who has agreed to the Emperor's tadpole.
+const EVOLVES: &str = "GLO_Daisy_State_AstralIndividualAccepted_9c5367df-18c8-4450-9156-b818b9b94975";
+/// The story's flag of the gift handed to the party.
+const RECEIVED: &str = "GLO_Tadpole_State_ReceivedAstralTadpole_390b8985-7256-42c0-a205-62e5f275d55d";
+/// The gift itself, by its kind: whichever thing of the party's packs is one.
+const ASTRAL: &str = "~LOOT_MF_Tadpole_Astral";
+/// The gift is not there to be shared: never handed over, or in nobody's pack.
+const NO_GIFT: Done = Done::Either(&Done::Unset(RECEIVED), &Done::Lacks(ASTRAL));
+/// What is said to a companion for the gift, the opening first and then each one's own words (the rolls among them: a failed one ends the talk).
+const EVOLVE: &[&str] = &[
+    "astral-touched tadpole",
+    "special tadpole",
+    "discuss the tadpole",
+    // (Astarion, of a host who has evolved: his mind is entered, and he is told it is to protect himself.)
+    "enter his mind",
+    "push into his fear",
+    "become part-illithid. to protect yourself",
+    // (Gale, by how well he thinks of the host.)
+    "don't be coy",
+    "truly unique power",
+    "wield this power well",
+    // (Karlach, the same; then the freedom she is after, not the threat.)
+    "every advantage we can get",
+    "consider it, karlach",
+    "really think we should do this",
+    "we'll be free",
+    // (Lae'zel, Minsc, Minthara, Shadowheart.)
+    "connect with lae",
+    "you'll be unstoppable",
+    "make all the difference",
+    "become greater",
+    "going to love what you can do",
+];
+/// What is not said in those talks: what lets the matter drop for good, and what wounds.
+const LET_BE: &[&str] = &[
+    "sever the connection",
+    "let's drop this",
+    "drop the matter",
+    "speak no more",
+    "won't speak of it again",
+    "don't need to use it",
+    "don't have to use",
+    "not yet",
+    "wasn't going to ask",
+    "won't try to change it",
+    "feeble coward",
+    "forgotten wretch",
+    "you're nothing",
+    "weakest moment",
+];
+
+/// Declares when a companion is done with the gift: agreed to it, out of the party, the gift not there, or the asking given up in any of the three lands
+/// (asked in one, they are not asked again in the next: each refusal costs their regard for the host).
+macro_rules! shared {
+    ($done:ident, $who:ident, $nick:literal) => {
+        #[doc = concat!("When ", $nick, " is done with the Emperor's gift.")]
+        const $done: Done = Done::Either(
+            &Done::On(EVOLVES, $who),
+            &Done::Either(
+                &Done::Apart($who),
+                &Done::Either(
+                    &NO_GIFT,
+                    &Done::Either(
+                        &Done::GivenUp(concat!("share the Emperor's gift with ", $nick, " on the astral shore")),
+                        &Done::Either(
+                            &Done::GivenUp(concat!("share the Emperor's gift with ", $nick, " at Rivington")),
+                            &Done::GivenUp(concat!("share the Emperor's gift with ", $nick, " in the city")),
+                        ),
+                    ),
+                ),
+            ),
+        );
+    };
+}
+shared!(ASTARION_DONE, ASTARION, "Astarion");
+shared!(GALE_DONE, GALE, "Gale");
+shared!(KARLACH_DONE, KARLACH, "Karlach");
+shared!(LAEZEL_DONE, LAEZEL, "Lae'zel");
+shared!(SHADOWHEART_DONE, SHADOWHEART, "Shadowheart");
+shared!(MINSC_DONE, MINSC, "Minsc");
+shared!(MINTHARA_DONE, MINTHARA, "Minthara");
+
+/// The steps that share the gift with the companions of the party in the land `$level`, named by `$place` (Halsin and Jaheira carry no tadpole).
+macro_rules! sharing {
+    ($level:expr, $place:literal) => {
+        &[
+            gift(concat!("share the Emperor's gift with ", "Karlach", $place), $level, KARLACH, KARLACH_DONE),
+            gift(concat!("share the Emperor's gift with ", "Astarion", $place), $level, ASTARION, ASTARION_DONE),
+            gift(concat!("share the Emperor's gift with ", "Gale", $place), $level, GALE, GALE_DONE),
+            gift(concat!("share the Emperor's gift with ", "Shadowheart", $place), $level, SHADOWHEART, SHADOWHEART_DONE),
+            gift(concat!("share the Emperor's gift with ", "Lae'zel", $place), $level, LAEZEL, LAEZEL_DONE),
+            gift(concat!("share the Emperor's gift with ", "Minthara", $place), $level, MINTHARA, MINTHARA_DONE),
+            gift(concat!("share the Emperor's gift with ", "Minsc", $place), $level, MINSC, MINSC_DONE),
+        ]
+    };
+}
+
+/// The step that talks the companion `who` into the Emperor's gift.
+const fn gift(name: &'static str, level: &'static str, who: &'static str, done: Done) -> Objective {
+    Objective { optional: true, prefer: EVOLVE, avoid: LET_BE, ..plain(name, level, Goal::Talk(who), done) }
+}
+
+/// The gift shared on the astral shore, as soon as it is in the pack: before the way back is taken.
+pub const SHORE: &[Objective] = sharing!(interlude::INTERLUDE, " on the astral shore");
+/// And with whoever comes into the party after: at Rivington and Wyrm's Crossing.
+pub const RIVINGTON: &[Objective] = sharing!("BGO_Main_A", " at Rivington");
+/// And in the Lower City.
+pub const CITY: &[Objective] = sharing!("CTY_Main_A", " in the city");
 
 /// The step that takes up the specimen `jar` where it lies.
 const fn jar(name: &'static str, level: &'static str, jar: &'static str) -> Objective {

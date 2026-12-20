@@ -584,6 +584,12 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             return Ok(Some(Step::Acted(format!("cast {spell}"))));
         }
     }
+    // (At a hard fight a burst out of the pack where it catches three or more, before any blow or spell of one's own: see `kit::open`.)
+    if whole && !only_spared && afar.len() == foes.len() && objective.is_none_or(|o| o.knock_out.is_empty()) {
+        if let Some(step) = kit::open(player, who, t, &afar)? {
+            return Ok(Some(step));
+        }
+    }
     let caster = tactics::caster(who);
     // (A fighter with an enemy beside it strikes one beside it: walking off would draw its free blow, and a bow drawn
     // in its face goes wide.)
@@ -819,7 +825,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     // No enemy the weapon gets to this turn: a grenade the pack holds thrown where two enemies or more stand in its
     // burst and none of the party (a rage stops no throw), where nobody is to be knocked out.
     if whole && !caster && objective.is_none_or(|o| o.knock_out.is_empty()) {
-        if let Some((grenade, spell, cost, enemy)) = kit::grenade(player, who, foes)? {
+        if let Some((grenade, spell, cost, enemy)) = kit::grenade(player, who, foes, 0)? {
             log_info!(LOG, "{who} throws {} at {enemy}", kit::short(grenade));
             player.combat.foes.insert(enemy.clone());
             player.combat.strikes(player.state.round);
@@ -880,6 +886,9 @@ pub(super) fn spare_action(player: &mut Player, who: &str, t: &mut Turn, foes: &
     if t.actions == 0 || t.blows > 0 || t.silenced || foes.iter().all(|f| f.asleep) {
         return Ok(None);
     }
+    if let Some(step) = kit::mend(player, who, t)? {
+        return Ok(Some(step));
+    }
     if !tactics::raging(player, who)? {
         if let Some((scroll, spell, cost, hasted)) = kit::ward(player, who, foes)? {
             log_info!(LOG, "{who} has nothing to strike at: a scroll of {spell} is read on itself");
@@ -892,7 +901,7 @@ pub(super) fn spare_action(player: &mut Player, who: &str, t: &mut Turn, foes: &
             return Ok(Some(Step::Acted(format!("read a scroll of {spell} on itself"))));
         }
     }
-    if let Some((grenade, spell, cost, enemy)) = kit::grenade(player, who, foes)? {
+    if let Some((grenade, spell, cost, enemy)) = kit::grenade(player, who, foes, 0)? {
         log_info!(LOG, "{who} has nothing to strike at: {} is thrown at {enemy}", kit::short(grenade));
         player.combat.foes.insert(enemy.clone());
         player.combat.strikes(player.state.round);

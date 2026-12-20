@@ -678,6 +678,9 @@ fn patch_up(player: &mut Player) -> Result<Option<Step>, BridgeError> {
 /// Clicks a menu item of the HUD by name; whether it was there.
 pub(super) fn click(player: &mut Player, screen: &Screen, name: &str) -> Result<bool, BridgeError> {
     let Some(id) = screen.named(name).map(|n| n.id) else { return Ok(false) };
+    if name == "GoToCampItem" && !camp::linked_for_camp(player)? {
+        return Ok(false);
+    }
     player.bridge.ui_act(&json!({ "click": { "id": id } }))?;
     Ok(true)
 }
@@ -802,7 +805,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     let only_for_the_story = needed.is_none() && nights && (!soon || ahead || next_night);
     let rest = needed.or(only_for_the_story.then_some(Rest::Long));
     // (A visit to camp for a companion is no night: the party slept through each one, supplies and Florrick and all.)
-    let rest = if in_camp && player.story.roster_of.filling() { None } else { rest };
+    let rest = if in_camp && player.story.roster_of.filling() || rest == Some(Rest::Long) && camp::holds_the_night(player, host)? { None } else { rest };
     // (Cazador lies beaten in his coffin: after a night he would be whole again. Nor where what the objective is after is lost once the party
     // leaves: the night in camp let the burning inn burn down with the counsellor in it, twice, 2026-12-17.)
     // (And for a while after: given up, the walk after the counsellor gave way to the tollhouse, whose rest killed her all the same.)

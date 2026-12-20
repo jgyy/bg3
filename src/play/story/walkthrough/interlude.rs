@@ -22,7 +22,7 @@ const PORTAL: &str = "S_INT_PortalToAstralPlane_Daisy_a3ee6e1e-78d6-4cd1-aa59-fb
 /// The party is in the astral plane.
 const IN_ASTRAL: &str = "INT_EmperorRevealed_State_InAP_12cdb704-0a32-48e9-a4ac-d5c93888f98a";
 /// The scene there is over (the portal back is put on stage).
-const SCENE_OVER: &str = "INT_EmperorRevealed_Event_SceneComplete_2fa4811a-8757-40e7-a0bb-dc7e210dd6e6";
+pub(crate) const SCENE_OVER: &str = "INT_EmperorRevealed_Event_SceneComplete_2fa4811a-8757-40e7-a0bb-dc7e210dd6e6";
 /// Through the portal, or on from it.
 const THROUGH: Done = Done::Either(&Done::Flag(IN_ASTRAL), &Done::Flag(SCENE_OVER));
 /// Where the Emperor shows himself.
@@ -45,6 +45,11 @@ const GUARD_FELL: &str = "INT_EmperorRevealed_Event_OrpheusNearlyDefeated_5c6065
 /// The portal back to camp.
 const WAY_BACK: &str = "S_INT_PortalFromAstralPlane_OrpheusChamber_d16098eb-cb90-4ef9-a66b-86eac687e547";
 
+/// The pass that walks all of the astral plane's shore.
+const SHORE_WALK: &str = "walk every corner of the astral plane's shore";
+/// The hunt for what is left on it.
+const SHORE_HUNT: &str = "strike down what is left on the astral plane's shore";
+
 /// The stretch, in order.
 pub(super) const LINE: &[Objective] = &[
     // Act2b_INT_PreCamp.txt: the camp arrives by night; sleeping brings the ambush (the camp's own day's end).
@@ -63,16 +68,36 @@ pub(super) const LINE: &[Objective] = &[
     },
     // (Gone into healed: the party fell to them straight from the fight before, half its life gone.)
     Objective {
-        avoid: &["consume", "tadpole", "attack"],
+        avoid: &["attack"],
         focus: GUARDS,
         guard: EMPEROR,
         rested: true,
         ..plain("beat the royal guard", INTERLUDE, Goal::Reach(GUARD, 8.0), Done::Either(&Done::Flag(GUARD_FELL), &Done::Flag(SCENE_OVER)))
     },
+    // (His gift, the Astral-Touched Tadpole, is communed with and never eaten: `dialog::allies` has the words. The steps here avoided every answer with
+    // "tadpole" in it once: of what was left the first was "Eat it.", and the gift was gone before any companion could have it, 2026-12-20.)
     // (His talk begins by itself as the last guard falls, but is cut short where the host lies down just then: he is spoken to
     // once the host is up again. The party stood by for eight minutes, waiting for a scene that had come and gone.)
-    Objective { avoid: &["consume", "tadpole", "attack", "kill"], ..plain("hear what the Emperor has to tell", INTERLUDE, Goal::Talk(EMPEROR[0]), Done::Flag(SCENE_OVER)) },
-    Objective { avoid: &["consume", "tadpole"], ..plain("go back from the astral plane", INTERLUDE, Goal::Use(WAY_BACK), Done::Near(CAMPFIRE, CAMP_WIDE)) },
+    Objective { avoid: &["attack", "kill"], ..plain("hear what the Emperor has to tell", INTERLUDE, Goal::Talk(EMPEROR[0]), Done::Flag(SCENE_OVER)) },
+    // (The astral plane's shore walked in full and what is left on it struck down, before the way back is taken: the user, 2026-12-20, by its row of
+    // the game's table, "9 INT ... INT_Main_A": "make sure that the bot fully code this to explore everything there kill all enemies there". The pass
+    // walks to that area's ground alone, `explore::focus`, and the hunt takes the party's enemies in it and nobody else: the Emperor is none.)
+    Objective {
+        optional: true,
+        avoid: &["attack", "kill"],
+        guard: EMPEROR,
+        needs: Some(&Done::Flag(SCENE_OVER)),
+        ..plain(SHORE_WALK, INTERLUDE, Goal::Explore, Done::Either(&Done::GivenUp(SHORE_WALK), &Done::Near(CAMPFIRE, CAMP_WIDE)))
+    },
+    Objective {
+        optional: true,
+        avoid: &["attack", "kill"],
+        guard: EMPEROR,
+        needs: Some(&Done::Flag(SCENE_OVER)),
+        ground: Ground::In(&["INT"]),
+        ..plain(SHORE_HUNT, INTERLUDE, Goal::Hunt, Done::Either(&Done::GivenUp(SHORE_HUNT), &Done::Near(CAMPFIRE, CAMP_WIDE)))
+    },
+    plain("go back from the astral plane", INTERLUDE, Goal::Use(WAY_BACK), Done::Near(CAMPFIRE, CAMP_WIDE)),
     // The night goes on: the upkeep sleeps it through and leaves camp in the morning, for Rivington.
     plain("rest, then take the road to Rivington", INTERLUDE, Goal::Reach(CAMPFIRE, 5.0), Done::LeftLevel(INTERLUDE)),
 ];

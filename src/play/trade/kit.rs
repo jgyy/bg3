@@ -15,8 +15,9 @@ use crate::play::story::loot::{lock, traps};
 use crate::play::{Player, Step};
 
 /// How many healing potions the party keeps for each of its members (a barbarian at death's door, its last potion drunk,
-/// was kept standing by healing words of ten hit points a round, the party's gold unspent).
-const POTIONS_EACH: i64 = 2;
+/// was kept standing by healing words of ten hit points a round, the party's gold unspent; and one fight with nineteen
+/// skeletons took seven of the nine the party had, 2026-12-20).
+const POTIONS_EACH: i64 = 3;
 /// The same with a full purse: a hard fight of the last act empties a belt of two in a round or two.
 const POTIONS_EACH_RICH: i64 = 4;
 /// The gold that is a full purse.
@@ -359,7 +360,7 @@ mod tests {
         assert_eq!(choose_potion(&[pack, plain, greater, superior]), Some((2, 100)));
         assert_eq!(choose_potion(&[pack, superior]), None, "none at a price for the luck of the loot");
         assert_eq!(choose_for(Want::Supplies, &[plain, pack], &Held::default()), Some((1, 40)));
-        assert_eq!((potions_wanted(4, 900), potions_wanted(4, 7_979)), (8, 16));
+        assert_eq!((potions_wanted(4, 900), potions_wanted(4, 7_979)), (12, 16));
     }
 
     #[test]

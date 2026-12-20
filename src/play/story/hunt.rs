@@ -508,6 +508,10 @@ fn survey(player: &mut Player, who: &str, from: Pos, name: &str, ground: Ground)
                 let centre = player.bridge.position(centre)?;
                 player.story.hunt.sightings.retain(|s| s.at.zip(centre).is_some_and(|(at, c)| flat_distance(at, c) <= reach));
             }
+            Ground::In(listed) => {
+                let own = super::explore::focus::listed(player, level.as_deref().unwrap_or_default(), listed);
+                player.story.hunt.sightings.retain(|s| s.at.is_some_and(|at| own.iter().any(|a| a.holds(at))));
+            }
         }
         player.story.hunt.surveyed = Some(Instant::now());
         // (From another place, what no walk led to may be within one.)

@@ -282,6 +282,20 @@ pub(crate) fn look(player: &Player, host: &str) -> Result<Option<Look>, BridgeEr
     // had been let fall there, as what they came for.)
     if let Some(look) = &mut look {
         look.dead.retain(|name| !RISES.contains(name));
+        // (Nor one who reads dead from a land that is not the party's: the game answers so for whom it has not set on this land's stage, and
+        // nothing done here took their life. Voss, left in the first act's land, read alive in the camp of the road and dead in Rivington, ten
+        // seconds in: save after save was loaded for him, each older than the last, 2026-12-20.)
+        if let Some(land) = player.state.level.clone() {
+            let mut elsewhere = Vec::new();
+            for name in &look.dead {
+                let Some((_, who)) = everybody().find(|(of, _)| of == name) else { continue };
+                let region = player.bridge.query("GetRegion", &[serde_json::json!(who), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_str).map(str::to_string));
+                if region.is_some_and(|region| !region.is_empty() && region != land) {
+                    elsewhere.push(*name);
+                }
+            }
+            look.dead.retain(|name| !elsewhere.contains(name));
+        }
     }
     Ok(look)
 }
@@ -368,6 +382,8 @@ pub(crate) struct Kept {
     /// cursed lands, is not of the company in the first act's: the journey back to them was taken back after seventeen seconds
     /// for him, 2026-12-14, and never made again)
     pub(crate) land: Option<String>,
+    /// when the party was first seen in that land, and whether it has fought there since
+    pub(crate) arrived: Option<(Instant, bool)>,
     /// one that left the company, being had back
     pub(crate) departed: Option<&'static str>,
     /// one seen out of the company at the last look and not yet taken for gone: a scene clears the flag for a moment (the
@@ -386,6 +402,8 @@ pub(crate) struct Kept {
     pub(crate) looked: Option<Instant>,
     /// when the prison's captives were last looked at (see `Player::never_leave_the_jailed_to_die`)
     pub(crate) jailed_looked: Option<Instant>,
+    /// when the Emperor's tadpole was last looked at (see `Player::never_eat_the_gift`)
+    pub(crate) gift_looked: Option<Instant>,
 }
 
 /// What is kept of the company across runs: one who died or left while the bot was not looking is missed by the next.

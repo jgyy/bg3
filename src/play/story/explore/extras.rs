@@ -152,6 +152,10 @@ fn shrines(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -
 
 /// What a level's ground seen, the party still comes to: its waypoints, and the levers, switches and buttons nobody owns.
 pub(super) fn extras(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -> Result<Option<Step>, BridgeError> {
+    // (A pass of some areas alone walks to nothing of the rest of its land.)
+    if super::focus::only(name) {
+        return Ok(None);
+    }
     match player.story.explore.cut_off.1 {
         // (Not on the ship, where everything is touched and nothing is left for later: there is no later.)
         Some(t) if t.elapsed() < EXTRAS_OFF && !crate::play::story::loot::touch::everything_on(level) => return Ok(None),

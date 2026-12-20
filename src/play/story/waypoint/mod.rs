@@ -475,7 +475,11 @@ impl Waypoints {
 pub fn escape(player: &mut Player, host: &str, name: &str) -> Result<Option<Step>, BridgeError> {
     // (Not while what is pursued keeps the party to one part of the land: the journey out undid the ride that had brought it
     // there, the cable car of the Mountain Pass, and the ride was made again, four times over.)
-    if player.story.current().is_some_and(|o| matches!(o.ground, super::walkthrough::Ground::Around(..) | super::walkthrough::Ground::Below(_) | super::walkthrough::Ground::Lair(..))) {
+    if player
+        .story
+        .current()
+        .is_some_and(|o| matches!(o.ground, super::walkthrough::Ground::Around(..) | super::walkthrough::Ground::Below(_) | super::walkthrough::Ground::Lair(..) | super::walkthrough::Ground::In(_)))
+    {
         return Ok(None);
     }
     let Some(from) = player.bridge.position(host)? else { return Ok(None) };
@@ -608,6 +612,22 @@ pub fn travel(player: &mut Player, place: &str) -> bool {
     w.wanted = Some(place.to_string());
     (w.stage, w.alone) = (Stage::Opening(None), None);
     // (A journey to another region is asked about: the bot is the one asking.)
+    player.asked = Some(Instant::now());
+    true
+}
+
+/// Starts a fast travel out of camp to the waypoint named `place`, for a host the camp's own way out does not take out of it (see
+/// `upkeep::camp::fetch_the_absent`): the one journey begun in camp. Whether it is started.
+pub(super) fn out_of_camp(player: &mut Player, place: &str) -> bool {
+    let w = &mut player.story.waypoints;
+    if w.stage != Stage::Idle || w.refused.is_some_and(|t| t.elapsed() < RETRY) {
+        return false;
+    }
+    log_info!(LOG, "fast travel to {place}, by the map, out of a camp that does not let the host out");
+    w.last = Some((place.to_string(), Instant::now()));
+    w.why = "out of camp, to those of the party out of it".to_string();
+    w.wanted = Some(place.to_string());
+    (w.stage, w.alone) = (Stage::Opening(None), None);
     player.asked = Some(Instant::now());
     true
 }

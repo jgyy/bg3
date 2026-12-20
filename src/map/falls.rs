@@ -22,8 +22,9 @@ const SHALLOWEST: f64 = 1.0;
 const MOST: usize = 20_000;
 /// How far around a landing the ground goes on, for a landing there to slip off no lip.
 const ROOM: f64 = 1.5;
-/// How near another a landing is taken to be a landing on them (who is knocked off the ledge by it).
-const CROWDED: f64 = 1.2;
+/// How near another a landing is taken to be a landing on them (who is knocked off the ledge by it, and hurt: a landing a metre from
+/// another took some twenty hit points off them, six times over on the way down to the Nightsong, 2026-12-20).
+pub const CROWDED: f64 = 1.8;
 /// How far from a planned landing another is looked for.
 const SHIFT: f64 = 3.0;
 
@@ -116,16 +117,26 @@ pub fn around(grid: &Grid, planned: Pos, from: Pos, reach: f64) -> Vec<Pos> {
     spots
 }
 /// The spot on the landing's floor nearest `landing` that nobody of `taken` stands within `room` metres of and `from` can reach with a
-/// jump of `reach` metres; `landing` itself where there is none.
+/// jump of `reach` metres; where there is none, the one of them farthest from everybody; `landing` itself where no ground is in reach.
 pub fn free_near(grid: &Grid, landing: Pos, taken: &[Pos], from: Pos, reach: f64, room: f64) -> Pos {
     let (east, north) = super::grid::place_of(landing[0], landing[2]);
     let apart = |a: Pos| (flat_distance(a, landing).powi(2) + (2.0 * (a[1] - landing[1])).powi(2)).sqrt();
-    let free = (-3..=3)
-        .flat_map(|de| (-3..=3).map(move |dn| (de, dn)))
+    // (How near the nearest of them stands, those on another floor aside.)
+    let berth = |p: Pos| taken.iter().filter(|t| (t[1] - p[1]).abs() <= 2.0).map(|t| flat_distance(*t, p)).fold(f64::MAX, f64::min);
+    let span = 3.max(((room + 1.0) / CELL).ceil() as i32);
+    let spots: Vec<Pos> = (-span..=span)
+        .flat_map(|de| (-span..=span).map(move |dn| (de, dn)))
         .filter_map(|(de, dn)| grid.floor_near(east + de, north + dn, landing[1] as f32, STEP))
         .map(|node| grid.position(node))
-        .filter(|p| flat_distance(from, *p) <= reach && taken.iter().all(|t| (t[1] - p[1]).abs() > 2.0 || flat_distance(*t, *p) > room));
-    free.min_by(|a, b| apart(*a).total_cmp(&apart(*b))).unwrap_or(landing)
+        .filter(|p| flat_distance(from, *p) <= reach)
+        .collect();
+    let free = spots.iter().copied().filter(|p| berth(*p) > room).min_by(|a, b| apart(*a).total_cmp(&apart(*b)));
+    free.or_else(|| spots.iter().copied().max_by(|a, b| berth(*a).total_cmp(&berth(*b)))).unwrap_or(landing)
+}
+
+/// The longest run of spots with no ground among those asked about (under a jump: a long one is a chasm).
+pub fn bare_stretch(ground: &[bool]) -> usize {
+    ground.split(|has| *has).map(<[bool]>::len).max().unwrap_or(0)
 }
 
 /// How far from a planned landing other spots are tried, in metres.
@@ -231,9 +242,33 @@ mod tests {
         let beside = landing(&grid, jumps[0].1, &[spot]);
         assert!(flat_distance(beside, spot) > CROWDED, "{beside:?} {spot:?}");
         // A rock too small to have room all round: a second jumper still lands beside the first.
-        let small = Grid::of(rock(0, 0, 5, 0.0).collect::<Vec<_>>());
-        let first = landing(&small, [1.25, 0.0, 1.25], &[]);
+        let small = Grid::of(rock(0, 0, 7, 0.0).collect::<Vec<_>>());
+        let first = landing(&small, [1.75, 0.0, 1.75], &[]);
         let second = landing(&small, first, &[first]);
         assert!(flat_distance(second, first) > CROWDED && small.nearest(second, 0.3).is_some(), "{first:?} {second:?}");
+    }
+
+    #[test]
+    fn a_jump_with_a_long_stretch_of_no_ground_under_it_is_one_over_a_chasm() {
+        assert_eq!(bare_stretch(&[true, false, false, false, false, true]), 4, "the bog's deep water under Wyll's jump");
+        assert_eq!(bare_stretch(&[true, false, true, false, false, true]), 2, "a fence, a table's legs");
+        assert_eq!(bare_stretch(&[]), 0);
+        assert_eq!(bare_stretch(&[true, true]), 0);
+    }
+
+    #[test]
+    fn nobody_lands_on_one_who_stands_or_is_in_flight_there() {
+        let grid = Grid::of(rock(0, 0, 16, 0.0).collect::<Vec<_>>());
+        let host = [4.25, 0.0, 4.25];
+        let spot = free_near(&grid, host, &[host], [4.25, 6.0, -2.0], 20.0, CROWDED);
+        assert!(flat_distance(spot, host) > CROWDED, "{spot:?}");
+        // (A second, told a second later: clear of the first one's landing too.)
+        let next = free_near(&grid, host, &[host, spot], [4.25, 6.0, -2.0], 20.0, CROWDED);
+        assert!(flat_distance(next, host) > CROWDED && flat_distance(next, spot) > CROWDED, "{next:?}");
+        // (On a rock too small for that, the spot farthest from everybody: never the one stood on.)
+        let small = Grid::of(rock(0, 0, 4, 0.0).collect::<Vec<_>>());
+        let at = [0.25, 0.0, 0.25];
+        let far = free_near(&small, at, &[at], [0.25, 6.0, -2.0], 20.0, CROWDED);
+        assert!(flat_distance(far, at) > 1.0, "{far:?}");
     }
 }

@@ -238,6 +238,16 @@ pub(crate) fn lost(player: &mut Player) -> Result<Option<Lost>, BridgeError> {
                 if !visits.book.open.remove(quest.id) && !sought || *won {
                     continue;
                 }
+                // (One the gate before its last chance went on without is no loss to load a save for: the pool's gate let go of the Blood of Lathander, every
+                // step of it tried and tried again, the party stepped into the pool, the story closed the quest there, and the save from before the pool was
+                // loaded for it, the party walking into the pool again and losing it again, 2026-12-20: "why is the save reverted again? fix it".)
+                if visits.let_go.contains(&kept_as(quest)) {
+                    if sought {
+                        visits.sought = None;
+                    }
+                    log_warning!(LOG, "the quest {} closed unfinished: the gate before it had gone on without it, and no save is loaded for it", quest.title);
+                    continue;
+                }
                 let times = visits.reloads.entry(kept_as(quest)).or_insert(0);
                 if *times >= RELOADS {
                     log_warning!(LOG, "the quest {} was lost again, {RELOADS} saves loaded for it: let be", quest.title);

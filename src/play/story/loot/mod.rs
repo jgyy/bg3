@@ -210,7 +210,7 @@ pub struct Loot {
     /// when the dead lying about the host were last looked for
     searched: Option<Instant>,
     /// the container or body opened now, and since when
-    opened: Option<(String, Instant)>,
+    pub(crate) opened: Option<(String, Instant)>,
     /// when the open window's Take All was last pressed
     took: Option<Instant>,
     /// whether it was pressed once more since, the window having stayed open

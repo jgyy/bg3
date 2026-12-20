@@ -185,7 +185,7 @@ pub(crate) fn save_of(folder: &str) -> Option<(bool, u64)> {
 }
 
 /// The newest save in the game's folder, read on a thread of its own and waited for a moment only.
-fn newest_save() -> Option<Save> {
+pub(crate) fn newest_save() -> Option<Save> {
     newest(|_| true)
 }
 
@@ -399,6 +399,7 @@ pub(crate) fn let_pass(player: &mut Player, name: &str) {
     // (Asked now: the flag the gate's check leaves is stale where the pool's step is not the one taken up, as it is not while the party stands at Last Light with
     // two steps of no use given up and taken up in turn, 2026-12-20: "still standing there not moving".)
     let barred_now = at == 0 && pool_barred(player, name).unwrap_or(false);
+    let left = journal::left(player, name);
     let visits = &mut player.story.explore.visits;
     // (Who is not had too: they held the gate for good once the areas and the quests were let go, the party standing at the pool with nothing to do and the
     // two words above logged every tick, 2026-12-19: "character not moving at shar area".)
@@ -442,7 +443,9 @@ pub(crate) fn let_pass(player: &mut Player, name: &str) {
         return;
     }
     let people = held.into_iter().map(|f| f.what.to_string());
-    let owed: Vec<String> = missing(&all, &visits.stood, lands).into_iter().map(|l| l.name.to_string()).chain(people).filter(|name| !visits.let_go.contains(name)).chain(quests).collect();
+    // (Every quest left, those with no step to take up among them: with only the ones that had a step let go of here, a quest whose every step was done or waited for
+    // what never comes held the gate for good, and each of its steps was taken up again at every round, 2026-12-20: "character still looping in last light inn".)
+    let owed: Vec<String> = missing(&all, &visits.stood, lands).into_iter().map(|l| l.name.to_string()).chain(people).filter(|name| !visits.let_go.contains(name)).chain(left).collect();
     log_warning!(LOG, "{name}: no way to {} was found, try after try: going on without them", owed.join(", "));
     visits.let_go.extend(owed);
     visits.last_try = false;

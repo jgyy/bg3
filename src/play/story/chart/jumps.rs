@@ -64,6 +64,8 @@ fn jump_time(player: &Player) -> Duration {
 const BY_A_DROP: f64 = 80.0;
 /// How near a landing spot another stands to take it (the game refuses a jump onto a companion).
 const TAKEN: f64 = 0.9;
+/// How long one told to jump is on its way to where it was told to.
+const IN_FLIGHT: Duration = Duration::from_secs(8);
 
 /// Whether a way over deep water parts `who` from `host`: one of the level's drops is by them and no walk joins them.
 /// Linked across it, a follower jumps after the leader from wherever it stands (one fell into the chasm so).
@@ -712,12 +714,17 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
                 taken.extend(player.bridge.position(&member)?);
             }
         }
+        // (Nor where another is in flight to: told to the one spot a second apart, Karlach landed on Shadowheart, and six such landings
+        // took 136 hit points off the party on its way down to the necromancer's fight, 2026-12-20.)
+        taken.extend(player.travel.chart.ordered.iter().filter(|(other, o)| **other != key && o.at.elapsed() < IN_FLIGHT).filter_map(|(_, o)| o.spots.last().copied()));
+        // (A long way down lands hard on whoever stands by: a wider berth.)
+        let room = if long && !over_water { falls::CROWDED } else { TAKEN };
         // (Over deep water as near the take-off as it can be: the farther, the likelier it falls short.)
         spot = if over_water {
             falls::free_near(grid, landing, &taken, from, reach, TAKEN)
         } else {
-            let clear = |p: &Pos| taken.iter().all(|t| (t[1] - p[1]).abs() > 2.0 || flat_distance(*t, *p) > TAKEN);
-            Some(falls::landing(grid, landing, &taken)).filter(|s| flat_distance(from, *s) <= reach + slack && clear(s)).unwrap_or_else(|| falls::free_near(grid, landing, &taken, from, reach, TAKEN))
+            let clear = |p: &Pos| taken.iter().all(|t| (t[1] - p[1]).abs() > 2.0 || flat_distance(*t, *p) > room);
+            Some(falls::landing(grid, landing, &taken)).filter(|s| flat_distance(from, *s) <= reach + slack && clear(s)).unwrap_or_else(|| falls::free_near(grid, landing, &taken, from, reach, room))
         };
         if !missed.is_empty() {
             log_info!(LOG, "{who} did not jump to {landing:?}: to {spot:?} instead");
@@ -804,12 +811,7 @@ fn over_a_chasm(player: &Player, who: &str, from: Pos, to: Pos) -> Result<bool, 
         })
         .collect();
     let ground: Vec<bool> = player.bridge.batch(&asks)?.iter().map(|a| a.get("ok").and_then(Value::as_bool) == Some(true) && a.get("args").is_some_and(Value::is_array)).collect();
-    Ok(bare_stretch(&ground) >= CHASM.1)
-}
-
-/// The longest run of spots with no ground among those asked about.
-fn bare_stretch(ground: &[bool]) -> usize {
-    ground.split(|has| *has).map(<[bool]>::len).max().unwrap_or(0)
+    Ok(falls::bare_stretch(&ground) >= CHASM.1)
 }
 
 /// The ground [`SHORT_JUMP`] from `from` in the direction of `to`, on the floor `to` is on: a jump so short the game
@@ -911,14 +913,6 @@ pub(super) fn lip_of_a_jump(legs: &[Leg], from: Pos) -> Option<Pos> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_jump_with_a_long_stretch_of_no_ground_under_it_is_one_over_a_chasm() {
-        assert_eq!(bare_stretch(&[true, false, false, false, false, true]), 4, "the bog's deep water under Wyll's jump");
-        assert_eq!(bare_stretch(&[true, false, true, false, false, true]), 2, "a fence, a table's legs");
-        assert_eq!(bare_stretch(&[]), 0);
-        assert_eq!(bare_stretch(&[true, true]), 0);
-    }
 
     #[test]
     fn one_on_a_table_jumps_to_the_way_that_ends_by_it() {

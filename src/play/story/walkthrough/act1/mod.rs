@@ -21,6 +21,20 @@ const ON_THE_TEAM: [&str; 3] = [
 ];
 /// Whether Shadowheart, Lae'zel and Gale are of the team (kept true while a scene takes one of them off a while).
 const SHADOWHEART_JOINED: Done = Done::Either(&Done::InParty(SHADOWHEART), &Done::Flag("GLO_Origin_PartOfTheTeam_Shadowheart_7f9ac9e8-1e8d-4bf8-8716-68215f0f066e"));
+/// Damays, who speaks for the two tieflings that caged Lae'zel by the crash site (Nymessa stands by with her bow).
+const CAGER: &str = "S_CHA_CagerLaezel2_863d6788-5887-45c8-bafa-87128631904e";
+/// Set once the two are talked into leaving her to the party: they walk off alive.
+const CAGERS_LEFT: &str = "CHA_LaezelRecruitment_Event_TieflingsLeaveAlone_9cfe5720-e50c-8cae-cd23-f61aaf75499f";
+/// Set once both of them are dead.
+const CAGERS_DEAD: &str = "CHA_LaezelRecruitment_State_CagersAreDead_80d4178f-e95f-41dd-a17c-5f757481331f";
+/// What tells the talk with them went wrong: they turned on the party, they did not believe the lie, they were left to take her away, or they
+/// were talked into killing her.
+const CAGERS_WRONG: &[&str] = &[
+    "CHA_LaezelRecruitment_Event_TieflingsHostile_856bc630-9ad2-d2ed-db8c-7baafee77404",
+    "CHA_LaezelRecruitment_Quest_FailedPersuasion_7549fc4a-2910-d780-6a3a-1265d0df3f12",
+    "CHA_LaezelRecruitment_Event_TieflingsGetLaezel_5e8867b9-67e5-dc2d-934f-4471a25a5ddf",
+    "CHA_LaezelRecruitment_Event_PersuadedKillLaezel_a3a395fa-8744-8e7b-0bd4-eaf0fee1736a",
+];
 /// Whether Lae'zel is of the team.
 const LAEZEL_JOINED: Done = Done::Either(&Done::InParty(LAEZEL), &Done::Flag("GLO_Origin_PartOfTheTeam_Laezel_57d93a1d-4400-4307-845f-25d9a250d332"));
 /// Whether Gale is of the team.
@@ -516,7 +530,22 @@ pub(super) const LINE: &[Objective] = &[
     },
     // The crash site (WLD_Main_A): three companions for a party of four.
     Objective { prefer: RECRUIT, ..plain("recruit Shadowheart", "WLD_Main_A", Goal::Talk(SHADOWHEART), SHADOWHEART_JOINED) },
-    // Act1_CHA_LaezelRecruit.txt: the tieflings sent off (the dialog), the cage's bottom is broken to let her down.
+    // Act1_CHA_LaezelRecruit.txt: the two tieflings who caged her (Damays and Nymessa) are sent off alive, never fought (the user, 2026-12-20: "when freeing
+    // laezel in act 1, try to avoid killing the 2 tieflings who trapped her"): the lie that she is dangerous and best left to the party sets
+    // `TieflingsLeaveAlone`, and they walk away (the answers are the scene's own, in `dialog::answers::SCENES`). A lie they did not believe, a
+    // blow, or her handed over to them is taken back by the save made as this step began, and the lie told again; given up after the tries
+    // `undo` has, the cage is broken as before.
+    Objective {
+        optional: true,
+        undo: CAGERS_WRONG,
+        ..plain(
+            "send the tieflings away from Lae'zel's cage",
+            "WLD_Main_A",
+            Goal::Talk(CAGER),
+            Done::Either(&Done::Flag(CAGERS_LEFT), &Done::Either(&LAEZEL_JOINED, &Done::Either(&Done::Destroyed(LAEZEL_CAGE), &Done::Flag(CAGERS_DEAD)))),
+        )
+    },
+    // (The cage's bottom is broken to let her down.)
     plain("break Lae'zel's cage", "WLD_Main_A", Goal::Attack(LAEZEL_CAGE), Done::Either(&Done::Destroyed(LAEZEL_CAGE), &Done::InParty(LAEZEL))),
     Objective { prefer: RECRUIT, ..plain("recruit Lae'zel", "WLD_Main_A", Goal::Talk(LAEZEL), LAEZEL_JOINED) },
     // Act1_ORI_Gale_PostEA.txt (it replaces the older spotting in Act1_ORI_Gale.txt): using the waypoint's shrine,

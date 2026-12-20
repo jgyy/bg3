@@ -415,7 +415,9 @@ pub(super) fn ally_in_need(player: &Player, who: &str, low: f64) -> Result<Optio
 
 /// The names the soldiers called into the last battle bear (Act3c_END_AllyAbilities.txt): a scroll raises none of them (one was read over
 /// a Flaming Fist atop the brain in vain, 2026-12-17), and the company's allies bear none of these.
-const CALLED_IN: [&str; 5] = ["S_END_", "S_LOW_Guildhall_Zhent_Mercenary", "S_LOW_Guildhall_Bodyguard", "S_MOO_AssaultHarper", "S_HAV_HavenOutcasts_"];
+/// (Nor the intellect devourers the Emperor sends into the intermezzo's camp, left behind there with the camp as the party takes the portal: two scrolls
+/// were read over two of them, 2026-12-20.)
+const CALLED_IN: [&str; 6] = ["S_END_", "S_LOW_Guildhall_Zhent_Mercenary", "S_LOW_Guildhall_Bodyguard", "S_MOO_AssaultHarper", "S_HAV_HavenOutcasts_", "Intellect_Devourer_"];
 
 /// The allies who fought beside the party (not of it, and none of the summoned, who go when they fall) and lie dead in this fight,
 /// nearest `who` first: a scroll of revivify is read over them as over the party's own.
@@ -474,6 +476,36 @@ pub enum Bonus {
     /// an item of the kit used (see `super::kit`): the item, what it is (for the log), and whether it gives a second
     /// action this turn (a potion of speed)
     Use(String, &'static str, bool),
+    /// a healing potion handed over out of another member's pack (the item, and whose it is), to be drunk next
+    Hand(String, String),
+}
+
+/// The mark of a turn in which its member was handed a healing potion (one is asked for once a turn).
+pub(super) const LENT: &str = "kit:lent";
+/// The share of its life the holder of a single healing potion has at the least to hand that one over.
+const LENDS: f64 = 0.5;
+
+/// The healing potion one of the party hands `who`, who is near death and has none, and who hands it: out of the pack that holds the
+/// most, a holder's last only while that holder is hale itself (as a player sends one across; it costs nobody's action). Wyll drank
+/// seven in the fight with the necromancer's skeletons while Shadowheart, who had had one, stood four rounds at five hit points,
+/// 2026-12-20.
+fn lend(player: &mut Player, who: &str) -> Result<Option<(String, String)>, BridgeError> {
+    let others: Vec<String> = story::party(player)?.into_iter().filter(|m| !same(m, who)).collect();
+    let asked: Vec<(&str, &str)> = others.iter().flat_map(|m| POTIONS.iter().map(move |p| (*p, m.as_str()))).collect();
+    let found = player.bridge.items_in_inventories(&asked)?;
+    let mut best: Option<(i64, String, &String)> = None;
+    for (stacks, giver) in found.chunks(POTIONS.len()).zip(&others) {
+        for stack in stacks.iter().flatten() {
+            let amount = player.bridge.query("GetStackAmount", &[json!(stack), Value::Null, Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).unwrap_or(1);
+            if amount < 2 && health(player, giver)?.is_some_and(|share| share <= LENDS) {
+                continue;
+            }
+            if best.as_ref().is_none_or(|(most, ..)| amount > *most) {
+                best = Some((amount, stack.clone(), giver));
+            }
+        }
+    }
+    Ok(best.map(|(_, item, giver)| (item, giver.clone())))
 }
 
 /// The bonus action `who` should take before its action, if any: a healing word for an ally in danger (the party's,
@@ -516,6 +548,12 @@ pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reac
         let asked: Vec<(&str, &str)> = POTIONS.iter().map(|p| (*p, who)).collect();
         if let Some(item) = player.bridge.items_in_inventories(&asked)?.into_iter().flatten().next() {
             return Ok(Some(Bonus::Drink(item)));
+        }
+        // (None of its own: one out of another's pack, drunk once it is there.)
+        if !t.used.iter().any(|u| u == LENT) {
+            if let Some((item, giver)) = lend(player, who)? {
+                return Ok(Some(Bonus::Hand(item, giver)));
+            }
         }
     }
     if foes.iter().any(|e| e.distance <= reach) && !raging(player, who)? {

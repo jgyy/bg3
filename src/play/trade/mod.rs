@@ -58,6 +58,8 @@ pub const STOCK: i64 = 800;
 pub(crate) const SHORT: i64 = 10 * NIGHT;
 /// Below this (four nights) a trip is made to a trader whatever the party is at, where what it is at can wait.
 const LOW: i64 = 4 * NIGHT;
+/// Below this (two nights) a journey by the map is made for camp supplies; with more, only a trader the party can walk to is gone to.
+const JOURNEY: i64 = 2 * NIGHT;
 /// How many camp supplies the party fills its larder up to (thirty nights; the user's wish, 2026-12-16: far more of them than the ten
 /// nights' worth it was), buying and picking up on the way: a camp that runs short mends half a night, costs the fights that follow, and the
 /// camp's scenes that wait on a rest.
@@ -555,6 +557,13 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
                 None => match waypoint::reach(player, host, &trader, true)? {
                     waypoint::Reach::Nowhere => {
                         log_info!(LOG, "no walk leads to {trader}, from here or from any waypoint found");
+                        verdicts_mut(&mut player.trade, Want::Supplies).insert(trader, (Instant::now(), false));
+                        return Ok(None);
+                    }
+                    // (No journey by the map for food while two nights' worth is held: the party at the Nightsong's door, three nights in hand, went up to the
+                    // inn for one piece of pork and all the way down again, 2026-12-20: "character still looping in last light inn".)
+                    waypoint::Reach::Travel(_) if have >= JOURNEY => {
+                        log_info!(LOG, "the camp has {have} supplies, and {trader} is a journey away: not gone to while {JOURNEY} are held");
                         verdicts_mut(&mut player.trade, Want::Supplies).insert(trader, (Instant::now(), false));
                         return Ok(None);
                     }

@@ -109,7 +109,7 @@ pub(crate) struct Shot {
 impl Shot {
     /// Whether `spell` did nothing to `obj` cast after cast, and is not cast at it again.
     pub(super) fn useless(&self, spell: &str, obj: &str) -> bool {
-        self.idle.iter().any(|(s, o, times)| s == spell && o == obj && *times >= IN_VAIN)
+        self.idle.iter().any(|(s, o, times)| s == spell && o == obj && *times >= 2 * IN_VAIN)
     }
 }
 /// How many casts from afar a thing is given that leave it whole before they are left off, and how many it is given at most (fifteen
@@ -733,15 +733,17 @@ pub(super) fn shoot(player: &mut Player, o: &Objective, caster: &str, spell: &st
         }
         player.story.shot.flying = None;
         let now = player.bridge.hitpoints(&at)?;
+        let alive = player.bridge.is("IsCharacter", &at)?;
         let hurt = now.is_none() || matches!((life, now), (Some(was), Some(now)) if now < was);
         let idle = &mut player.story.shot.idle;
         let i = idle.iter().position(|(s, o, _)| *s == cast && *o == at).unwrap_or_else(|| {
             idle.push((cast.clone(), at.clone(), 0));
             idle.len() - 1
         });
-        idle[i].2 = if hurt { 0 } else { idle[i].2 + 1 };
+        // (One alive is missed now and then, and not harmed by a miss: half as much is made of a cast that left it whole as with a thing.)
+        idle[i].2 = if hurt { 0 } else { idle[i].2 + if alive { 1 } else { 2 } };
         if !hurt {
-            log_info!(LOG, "{}: {cast} at {at} left it as it was ({now:?} hit points; {} such casts in a row)", o.name, idle[i].2);
+            log_info!(LOG, "{}: {cast} at {at} left it as it was ({now:?} hit points; {} such casts in a row)", o.name, idle[i].2.div_ceil(2));
         }
     }
     if player.story.shot.useless(spell, obj) {
@@ -750,7 +752,9 @@ pub(super) fn shoot(player: &mut Player, o: &Objective, caster: &str, spell: &st
     }
     if times >= SHOTS.0 {
         let (life, whole) = (player.bridge.hitpoints(obj)?, player.bridge.max_hitpoints(obj)?);
-        if times >= SHOTS.1 || life.is_none() || life == whole {
+        // (One alive and whole after three casts was missed three times, no more: a guard of Moonrise's warehouse, shot at from below his roof,
+        // was left alive so, the cells opened under his eyes, and Wulbren died of him, 2026-12-20.)
+        if times >= SHOTS.1 || life.is_none() || (life == whole && !player.bridge.is("IsCharacter", obj)?) {
             log_info!(LOG, "{}: {times} casts at {obj} and it is whole still ({life:?} of {whole:?}): no more are cast", o.name);
             return Ok(None);
         }
@@ -842,6 +846,8 @@ mod tests {
         shot.idle.push(("Projectile_FireBolt".to_string(), "S_Barrel".to_string(), 1));
         assert!(!shot.useless("Projectile_FireBolt", "S_Barrel"), "once is not enough");
         shot.idle[0].2 = IN_VAIN;
+        assert!(!shot.useless("Projectile_FireBolt", "S_Barrel"), "nor as often as a miss or two would have it: an attack roll misses");
+        shot.idle[0].2 = 2 * IN_VAIN;
         assert!(shot.useless("Projectile_FireBolt", "S_Barrel"));
         assert!(!shot.useless("Projectile_EldritchBlast", "S_Barrel"), "another spell is tried");
         assert!(!shot.useless("Projectile_FireBolt", "S_Door"), "and the same spell at another thing");

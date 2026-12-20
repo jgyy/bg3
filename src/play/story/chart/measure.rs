@@ -173,6 +173,12 @@ pub fn walk_length(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result
     Ok(way(player, who, from, to)?.filter(|way| way.short <= THERE).map(|way| length(from, &way.legs)))
 }
 
+/// How far `who` walks and jumps itself on the map's way from `from` to `to`, in metres, where its doors, hatches and ladders set it down not
+/// counted (see [`on_the_ground`]); None when no way gets there.
+pub fn walked_length(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<Option<f64>, BridgeError> {
+    Ok(way(player, who, from, to)?.filter(|way| way.short <= THERE).map(|way| on_the_ground(from, &way.legs)))
+}
+
 /// Whether the map's way from `from` to `to` for `who` gets there by walking and climbing alone, with no jump: what a
 /// thing passed by is worth (a herb was jumped down a ledge for, and the ledge jumped back up).
 pub fn on_foot(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
@@ -567,6 +573,24 @@ pub(crate) fn climb_towards(player: &mut Player, who: &str, to: Pos, reach: f64)
         return Ok(None);
     };
     Ok(next_climb(&found.legs, from, reach))
+}
+
+/// How far to either side of a fenced line no way goes, in metres: wider across than the longest jump, so that none leaps it.
+const FENCE_BERTH: f64 = 3.0;
+
+/// The spots along the lines the objective pursued now is fenced by (see `Objective::fenced`), on every floor the map has under them: no
+/// way crosses there, on foot or by a jump. (The way to Moonrise's docks, where the freed prisoners waited, was planned out by the
+/// towers' gate and round by the road: the party left the towers' ground, and the cult killed all seven, 2026-12-20.)
+pub(super) fn fence(player: &Player, grid: &Grid) -> Vec<Kept> {
+    let Some(o) = player.story.current().filter(|o| !o.fenced.is_empty()) else { return Vec::new() };
+    let mut spots = Vec::new();
+    for line in o.fenced {
+        for at in crate::map::barrier::along(*line) {
+            let (east, north) = crate::map::grid::place_of(at[0], at[2]);
+            spots.extend(grid.floors(east, north).iter().map(|floor| ([at[0], f64::from(*floor), at[2]], FENCE_BERTH)));
+        }
+    }
+    spots
 }
 
 #[cfg(test)]

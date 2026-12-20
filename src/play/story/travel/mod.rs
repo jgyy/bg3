@@ -37,7 +37,7 @@ pub(in crate::play::story) use group::look_again;
 use group::{comes, left_behind};
 pub(in crate::play::story) use group::{gather, goes_alone, muster};
 pub(crate) use group::{holds_for_others, make_room, to_follow, Across};
-pub use group::{join, keep_chained, part, together, trailing, walk_up_stalled};
+pub use group::{join, keep_chained, keep_chained_in_fights, part, together, trailing, walk_up_stalled};
 pub(crate) mod ladder;
 mod leaps;
 pub(crate) use leaps::MOST as LEAP_MOST;
@@ -64,6 +64,8 @@ use crate::{log_error, log_info};
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.travel");
 
+/// How far about a spot where one of the party fell into a chasm no way is felt out beyond the map's, in metres.
+const CHASM_LAND: f64 = 40.0;
 /// How far short of its target the map's way may end for the rest to be felt out.
 const FELT: f64 = 12.0;
 /// How far below or above the walker a target the map has no way to lies on another floor, not to be felt for, in metres.
@@ -242,6 +244,8 @@ const FAR_END: f64 = 15.0;
 pub struct Travel {
     /// each time the host set out back for a companion that did not come, and where that one stood
     gone_back: Vec<(String, Pos, Instant)>,
+    /// who comes over to the host by a way of its own: since when, when last told on, and whether it had one then
+    coming: Option<(String, Instant, Instant, bool)>,
     /// how near the end of its walk the host has come
     closing: leaps::Closings,
     /// when the host last landed a jump (it takes a moment to get going again)
@@ -351,6 +355,11 @@ impl Travel {
         self.chasms.iter().any(|c| flat_distance(*c, p) < CHASM_BERTH) || self.danger.iter().any(|d| flat_distance(*d, p) < DANGER_BERTH)
     }
 
+    /// Whether one of the party fell into a chasm about `p` before: ground where no way is felt out beyond the map's own.
+    fn fell_about(&self, p: Pos) -> bool {
+        self.chasms.iter().any(|c| flat_distance(*c, p) < CHASM_LAND)
+    }
+
     /// Tells the log where the walking goes, now and then (not at every walk ordered).
     pub(crate) fn say(&mut self, what: String) {
         if self.said.is_none_or(|t| t.elapsed() >= SAY_EVERY) {
@@ -386,6 +395,7 @@ impl Travel {
         // its line for a wall, the three of them across the burning inn's yard, 2026-12-18.)
         self.seen = leaps::Seen::default();
         self.forget_ways();
+        self.chart.loaded();
     }
 
     /// Forgets the ways tried (a new target, or a fresh try).
@@ -661,6 +671,11 @@ fn hop_towards(player: &mut Player, who: &str, target: &str, name: &str) -> Resu
             _ => player.travel.nearest = Some((left, Instant::now())),
         }
     }
+    // (By a deadly space, and where the party fell into a chasm before, only the map's way is walked: the engine's own ground and its own line
+    // may cross what kills. The host, with no way of the map's on to the warden of Moonrise's prison, was walked along the engine's ground and
+    // then a line felt out, over the brink of the prison's pit, a save loaded and the same again, five times in four minutes, 2026-12-20:
+    // "character jump off chasm and die fix it".)
+    let deadly = super::chart::perilous(player, from) || player.travel.fell_about(from);
     match mapped {
         Some(true) => {
             player.travel.no_way = 0;
@@ -672,7 +687,7 @@ fn hop_towards(player: &mut Player, who: &str, target: &str, name: &str) -> Resu
         Some(false) if d > HOP => {
             player.travel.no_way += 1;
             // (The map's way ends far short: the engine's own ground may lead on where the map has none.)
-            if player.travel.chart.short().is_some_and(|short| short > FELT) && flood::step(player, who, from, to, name)? {
+            if !deadly && player.travel.chart.short().is_some_and(|short| short > FELT) && flood::step(player, who, from, to, name)? {
                 return Ok(true);
             }
             log_info!(LOG, "{name}: no way on towards {target} from here ({d:.0} m to go)");
@@ -684,8 +699,7 @@ fn hop_towards(player: &mut Player, who: &str, target: &str, name: &str) -> Resu
             log_info!(LOG, "{name}: {target} lies {:.0} m {} and the map has no way there", (to[1] - from[1]).abs(), if to[1] < from[1] { "below" } else { "above" });
             return Ok(false);
         }
-        // (By a deadly space only the map's way is walked: the engine's own line may cross what kills.)
-        Some(false) | None if super::chart::perilous(player, from) => {
+        Some(false) | None if deadly => {
             log_info!(LOG, "{name}: no way on by the map towards {target}, and none felt out by a deadly space ({d:.0} m to go)");
             return Ok(false);
         }

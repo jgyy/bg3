@@ -24,6 +24,7 @@
 mod days;
 mod elixirs;
 mod scrolls;
+mod volley;
 mod wards;
 
 use serde_json::json;
@@ -37,6 +38,7 @@ use crate::play::Player;
 pub(crate) use days::{days, read_out, small};
 pub(crate) use elixirs::elixirs;
 pub(super) use scrolls::pick;
+pub(super) use volley::{mend, open};
 pub(super) use wards::read as ward;
 
 /// The templates of the scrolls read in a fight, at enemies or on oneself (handed round to those who read them: see
@@ -45,12 +47,6 @@ pub(crate) fn templates() -> Vec<&'static str> {
     let mut all = scrolls::templates();
     all.extend(wards::templates());
     all
-}
-
-/// The templates of the scrolls read on oneself alone: a host with spells of its own hands the spare ones round to the party's weapon fighters, who
-/// read them (see `crate::play::pack`).
-pub(crate) fn ward_templates() -> Vec<&'static str> {
-    wards::templates()
 }
 
 /// What the party buys for its hard fights when it has the gold, the most telling first: each thing's template and how many of it the
@@ -151,9 +147,9 @@ pub(crate) fn grenades() -> Vec<&'static str> {
 const THROW: f64 = 9.0;
 
 /// The grenade `who` throws now, the spell of its burst, its cost and the enemy it is thrown at, if any: it carries
-/// one, and two enemies or more (its crowd) stand within its burst (the undead, for holy water) with none of the party or of
-/// those standing by (a thrown flask is no spell: one in a rage throws it as well).
-pub(super) fn grenade(player: &mut Player, who: &str, foes: &[Foe]) -> Result<Option<(&'static str, &'static str, Cost, String)>, BridgeError> {
+/// one, and two enemies or more (its crowd, or `least` where that is more) stand within its burst (the undead, for holy water) with
+/// none of the party or of those standing by (a thrown flask is no spell: one in a rage throws it as well).
+pub(super) fn grenade(player: &mut Player, who: &str, foes: &[Foe], least: usize) -> Result<Option<(&'static str, &'static str, Cost, String)>, BridgeError> {
     if foes.iter().filter(|e| e.seen && e.distance <= THROW + 4.0).count() < 2 {
         return Ok(None);
     }
@@ -168,7 +164,7 @@ pub(super) fn grenade(player: &mut Player, who: &str, foes: &[Foe]) -> Result<Op
         }
         let fit: Vec<Foe> = foes.iter().filter(|e| !e.asleep && (!grenade.undead || tactics::undead(&e.name)) && super::arts::harms(grenade.spell, &e.name, foes)).cloned().collect();
         let Some(enemy) = tactics::blast_at(player, who, &fit, grenade.radius, THROW, None)? else { continue };
-        if fit.iter().find(|e| e.name == enemy).is_some_and(|at| crowd(&fit, at.at, grenade.radius).0 >= grenade.crowd) {
+        if fit.iter().find(|e| e.name == enemy).is_some_and(|at| crowd(&fit, at.at, grenade.radius).0 >= grenade.crowd.max(least)) {
             let cost = Cost { action: true, range: Some(THROW), cooldown: Cooldown::None, ..Cost::default() };
             return Ok(Some((grenade.template, grenade.spell, cost, enemy)));
         }
@@ -264,12 +260,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_scrolls_a_caster_host_hands_round_are_the_ones_read_on_oneself_and_no_other() {
+    fn the_scrolls_a_host_hands_round_are_those_read_on_oneself_and_those_read_at_enemies() {
         let all = templates();
-        let wards = ward_templates();
+        let wards = wards::templates();
         assert!(!wards.is_empty() && wards.iter().all(|w| all.contains(w)), "every ward is a scroll of the kit");
         assert!(wards.iter().any(|w| w.contains("Haste")) && wards.iter().any(|w| w.contains("MirrorImage")) && wards.iter().any(|w| w.contains("Stoneskin")), "the ones Wyll held unread");
         assert!(wards.iter().all(|w| !scrolls::templates().contains(w)), "none is a scroll read at an enemy");
+        assert!(all.iter().any(|s| s.contains("Fireball")) && all.iter().any(|s| s.contains("IceStorm")) && all.iter().any(|s| s.contains("Banishment")), "the ones he held unread next");
     }
 
     #[test]

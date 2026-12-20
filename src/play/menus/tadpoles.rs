@@ -8,10 +8,12 @@
 //! swimming to it, and a second click, once it is there, lets it in (found out on the screen itself, 2026-12-13: one click
 //! alone leaves the tadpole waiting by the power for ever).
 //!
-//! All of them are the host's (the user's wish of 2026-12-16): their page is gone through first, and nobody else's has a tadpole
-//! spent on it while the host has a power on offer. (Gone through from the foot of the list, the two that the host had just
-//! picked up showed on Gale's page and were spent on it, 2026-12-16: the count looks to be the whole party's.) The host takes each
-//! specimen up too, should it be theirs alone (see `story::loot::jars`, and the walkthrough's `tadpoles` for where they lie).
+//! Everybody of the party has their share (the user's wish of 2026-12-20, "all party member obtain illithid powers"; all of them had
+//! been the host's since 2026-12-16): the screen is gone through in rounds, the companions' pages first and the host's last, and each
+//! page has one tadpole spent on it a round, the host's only in a round in which no companion took one (the host had every power
+//! until then, and the others catch up first). A companion who will not have them yet shows nothing on offer, and is passed by: the
+//! walkthrough's `tadpoles` talks each of them round. The host takes each specimen up, should it be theirs alone (see
+//! `story::loot::jars`, and the walkthrough's `tadpoles` for where they lie).
 //!
 //! The powers that work by themselves come first ([`WISHED`]): the fights are played without knowing of them, and they
 //! tell all the same (a first blow or check against anybody helped by the proficiency bonus, the weak culled, an ability
@@ -138,8 +140,8 @@ pub struct Tadpoles {
     opened: Option<Instant>,
     /// the powers' names in the order of the screen's buttons, read once an opening
     names: Vec<String>,
-    /// whether the host was left with a power on offer in this opening: no tadpole is spent on anybody else then
-    hosts: bool,
+    /// how many tadpoles were spent in this round of the pages, and how many pages the screen has
+    round: (u32, usize),
     /// how many powers were unlocked in this opening
     unlocked: u32,
     /// whose powers the screen showed as the last portrait was clicked (its name plate)
@@ -165,15 +167,11 @@ fn turned(before: Option<&str>, now: Option<&str>, since: Duration) -> bool {
     since >= TURN || (since >= TURNING && now.is_some() && before != now)
 }
 
-/// The place in a list of `len` portraits of the one gone through `nth`: the host at its head, then the others from its foot up, then
-/// the host once more. The game leaves the member clicked last selected, the camera on them: the screen closed on Lae'zel every
-/// time (the user, 2026-12-15).
+/// The place in a list of `len` portraits of the one gone through `nth` in a round: the others from the list's foot up, then the host,
+/// at its head. The game leaves the member clicked last selected, the camera on them: the screen closed on Lae'zel every time (the
+/// user, 2026-12-15), so the host's page is the last of every round.
 fn in_turn(len: usize, nth: usize) -> Option<usize> {
-    match nth {
-        0 if len > 0 => Some(0),
-        _ if nth == len && len > 1 => Some(0),
-        _ => len.checked_sub(nth).filter(|at| nth > 0 && *at > 0),
-    }
+    (nth < len).then(|| if nth + 1 == len { 0 } else { len - 1 - nth })
 }
 
 /// How many tadpoles the screen says are to spend ("x3"; nothing shown: none).
@@ -251,7 +249,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             player.story.tadpoles = Tadpoles { stage: Stage::Opening(Instant::now()), opened: Some(Instant::now()), ..player.story.tadpoles.clone() };
             player.story.tadpoles.names.clear();
             player.story.tadpoles.unlocked = 0;
-            player.story.tadpoles.hosts = false;
+            player.story.tadpoles.round = (0, 0);
             player.bridge.input(&json!([{ "key": KEY }]))?;
             Ok(Some(Step::Acted("opened the Illithid Powers screen".into())))
         }
@@ -277,7 +275,14 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             }
             let mut portraits: Vec<&Node> = tree.all_named("ParentControl");
             portraits.sort_by(|a, b| a.rect.map_or(0.0, |r| r[1]).total_cmp(&b.rect.map_or(0.0, |r| r[1])));
+            player.story.tadpoles.round.1 = portraits.len();
             let Some(portrait) = in_turn(portraits.len(), member).and_then(|at| portraits[at].centre()) else {
+                // (Another round while the last one spent a tadpole and there are more: one each, turn and turn about.)
+                if player.story.tadpoles.round.0 > 0 && to_spend(&tree) > 0 {
+                    player.story.tadpoles.round.0 = 0;
+                    player.story.tadpoles.stage = Stage::Turning(0, None);
+                    return Ok(Some(Step::Waited("another round of the party's tadpoles".into())));
+                }
                 let unlocked = player.story.tadpoles.unlocked;
                 return close(player, &tree, &format!("everybody seen to, {unlocked} powers unlocked"));
             };
@@ -338,13 +343,12 @@ fn spend(player: &mut Player, tree: &Node, member: usize, sent: Option<Sent>) ->
         player.story.tadpoles.stage = Stage::Turning(member + 1, None);
         Ok(Some(Step::Waited(format!("{who}'s tadpoles are seen to"))))
     };
-    if member == 0 {
-        player.story.tadpoles.hosts = !offered.is_empty();
-    }
+    let (spent, pages) = player.story.tadpoles.round;
     let Some(mut under_way) = sent else {
         let left = to_spend(tree);
-        if left > 0 && member > 0 && player.story.tadpoles.hosts {
-            log_info!(LOG, "{who}'s page shows {left} tadpoles: kept for the host, who has powers to be had yet");
+        // (The host's page, the last: none where a companion took one in this round.)
+        if left > 0 && pages > 1 && member + 1 == pages && spent > 0 {
+            log_info!(LOG, "{who}'s page shows {left} tadpoles: left for the others' next round, who have fewer powers");
             return next(player);
         }
         let Some(pick) = choose(&names, &offered).filter(|_| left > 0) else { return next(player) };
@@ -361,8 +365,10 @@ fn spend(player: &mut Player, tree: &Node, member: usize, sent: Option<Sent>) ->
         Some((when, _)) if when.elapsed() < SINK => Ok(Some(Step::Waited("a tadpole sinks into its power".into()))),
         Some(_) if !still_offered => {
             player.story.tadpoles.unlocked += 1;
+            player.story.tadpoles.round.0 += 1;
             log_info!(LOG, "{who} has unlocked {} ({} tadpoles left)", under_way.power, to_spend(tree));
-            player.story.tadpoles.stage = Stage::Spending(member, None);
+            // (One a round: the next member's page, and this one's again in the next round.)
+            player.story.tadpoles.stage = Stage::Turning(member + 1, None);
             Ok(Some(Step::Acted(format!("unlocked {}", under_way.power))))
         }
         Some((_, times)) if times > SECONDS => {
@@ -471,9 +477,10 @@ mod tests {
     }
 
     #[test]
-    fn the_host_comes_first_and_is_left_selected() {
+    fn the_companions_come_first_and_the_host_is_left_selected() {
         let order = |len: usize| (0..8).map_while(|nth| in_turn(len, nth)).collect::<Vec<_>>();
-        assert_eq!(order(4), [0, 3, 2, 1, 0]);
+        assert_eq!(order(4), [3, 2, 1, 0], "the others from the foot up, the host last");
+        assert_eq!(order(2), [1, 0]);
         assert_eq!(order(1), [0], "alone: once");
         assert!(order(0).is_empty(), "no portraits");
     }

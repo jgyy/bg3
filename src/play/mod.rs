@@ -885,6 +885,7 @@ impl Player {
         }
         self.fighting = self.state.in_combat();
         if self.state.in_combat() {
+            story::travel::keep_chained_in_fights(self)?;
             if let Some(step) = combat::step(self, &screen)? {
                 return Ok(step);
             }

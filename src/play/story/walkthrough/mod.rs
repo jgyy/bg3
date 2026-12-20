@@ -180,6 +180,9 @@ pub enum Ground {
     /// towers of Moonrise and the colony under them still hold once their story is told): for a party that is done with the story of
     /// the place and clears it of the rest
     Lair(&'static str, f64),
+    /// inside the areas the game's table lists under these names, on foot, and nowhere else (the user, 2026-12-20, of the areas by
+    /// their rows of that table: "explore everything there kill all enemies there")
+    In(&'static [&'static str]),
 }
 
 /// A hunt that grows the party to `$level` before the stage ahead (the stages are listed in the tests below).
@@ -302,6 +305,9 @@ pub struct Objective {
     /// whether the host goes about it with nothing on its chest (the pain priest's strokes fall on a bare back only): its body armour
     /// is taken off while it is pursued, and put on again after (see `gear::bare`)
     pub bare: bool,
+    /// lines on the ground no way of the party's crosses while it is pursued, at whatever height (the bounds of ground the story punishes
+    /// the party for leaving: Moonrise's towers while its prisoners flee, whom the cult kills once the party is out of them)
+    pub fenced: &'static [crate::map::barrier::Line],
 }
 
 /// An objective with nothing wished for in dialogs or fights.
@@ -345,6 +351,7 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
         hurried: false,
         stalls: false,
         bare: false,
+        fenced: &[],
     }
 }
 
@@ -411,7 +418,7 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 68] = [
+const PARTS: [&[Objective]; 71] = [
     act1::LINE,
     act1::grove::LINE,
     act1::WILDS,
@@ -456,7 +463,10 @@ const PARTS: [&[Objective]; 68] = [
     curse::LINE,
     waypoints::SHADOWS,
     act2::EXIT,
+    tadpoles::SHORE,
     interlude::LINE,
+    tadpoles::RIVINGTON,
+    tadpoles::CITY,
     act3::LINE,
     tadpoles::LINE,
     act3::LAST,

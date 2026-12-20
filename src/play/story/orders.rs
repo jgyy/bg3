@@ -61,7 +61,7 @@ const NOT_FROM_CAMP: [&str; 4] = ["refuse the necromancer the Nightsong", "kill 
 /// Takes the party to camp where a member of it is stranded far off with no way to them (one stood on a rock of the
 /// Shadowfell while the others travelled to Moonrise): the game brings all of the party to camp, and it leaves together.
 pub(super) fn gather_at_camp(player: &mut Player, screen: &Screen, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
-    let busy = player.state.in_combat() || player.state.in_dialog() || player.state.in_camp(host);
+    let busy = player.state.in_combat() || player.state.in_dialog() || player.state.in_camp(host) || screen.named("GoToCampItem").is_some_and(|n| n.enabled == Some(false));
     if busy || player.travel.solo || o.stays || NOT_FROM_CAMP.contains(&o.name) || player.story.camp_visit.is_some_and(|t| t.elapsed() < GATHER_EVERY) {
         return Ok(None);
     }
@@ -70,7 +70,9 @@ pub(super) fn gather_at_camp(player: &mut Player, screen: &Screen, host: &str, o
             continue;
         }
         let (Some(from), Some(to)) = (player.bridge.position(host)?, player.bridge.position(&member)?) else { continue };
-        if super::chart::short_of(player, host, from, to)?.is_some_and(|short| short <= STRANDED_SHORT) || screen.named("GoToCampItem").is_some_and(|n| n.enabled == Some(false)) {
+        // (Nor one who has a way of its own to the host, through a door that leads one way: it comes over. Nor one the camp did not gather.)
+        let joined = |short: Option<f64>| short.is_some_and(|short| short <= STRANDED_SHORT);
+        if joined(super::chart::short_of(player, host, from, to)?) || joined(super::chart::short_of(player, &member, to, from)?) || upkeep::camp::left_out(player, &member) {
             continue;
         }
         if upkeep::click(player, screen, "GoToCampItem")? {
@@ -638,7 +640,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             if let Some(step) = explore::areas::order(player, who, o.name)? {
                 return Ok(step);
             }
-            if super::walkthrough::progress::gone_over(player, o.level) {
+            if !explore::focus::only(o.name) && super::walkthrough::progress::gone_over(player, o.level) {
                 log_info!(LOG, "{}: back here only for the areas not set foot in: none is left that a way leads into", o.name);
             } else {
                 if let Some(step) = explore::order(player, who, o.name)? {

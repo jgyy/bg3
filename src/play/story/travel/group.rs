@@ -228,6 +228,29 @@ const FAR_ROUND: (f64, Duration) = (150.0, Duration::from_secs(4));
 /// How long the host goes back for a companion on foot before the party is gathered by the map's journey instead.
 const FETCH_BY_MAP: Duration = Duration::from_secs(40);
 
+/// Keeps the party chained together in a fight as well: whoever a jump or a door had unlinked before it began stood a portrait apart from the
+/// others for the whole of it (the user, 2026-12-20: "combine party members during battle"). Every member alive that is not in the host's
+/// group is attached to it now and then (the engine links from near only, so one far off is linked once it has come up); not while a long
+/// jump down is made, nor one that goes through a passage by itself, nor where the host is to go on alone.
+pub fn keep_chained_in_fights(player: &mut Player) -> Result<(), BridgeError> {
+    if player.travel.chain_looked.is_some_and(|t| t.elapsed() < CHAIN_EVERY) || player.travel.falling.is_some_and(|t| t.elapsed() < FALLING_FOR) {
+        return Ok(());
+    }
+    player.travel.chain_looked = Some(Instant::now());
+    if player.travel.solo || player.story.current().is_some_and(|o| !o.unseen.is_empty() || o.apart) {
+        return Ok(());
+    }
+    let Some(host) = crate::play::story::host(player)? else { return Ok(()) };
+    for member in party(player)? {
+        if same(&member, &host) || player.bridge.hitpoints(&member)?.is_none_or(|hp| hp <= 0) || linked(player, &member, &host)? || chart::passing(player, &member)? {
+            continue;
+        }
+        player.bridge.call("AttachToPartyGroup", &[serde_json::json!(member), serde_json::json!(host)])?;
+        crate::log_debug!(LOG, "{member} is chained to the party in the fight");
+    }
+    Ok(())
+}
+
 /// Keeps the party chained together (the user: all four, always; they follow the host by themselves then): every companion
 /// within `STRAY` of the host that is not in its group is attached to it, now and then, out of fights, and not while a long
 /// jump down is made (those are linked one by one as they land).
@@ -329,7 +352,8 @@ fn sent_round(player: &mut Player, host: &str) -> Result<Option<String>, BridgeE
     for who in called {
         let Some(at) = player.bridge.position(&who)?.filter(|at| flat_distance(*at, here) > FAR_ROUND.0) else { continue };
         let Some((place, _, then)) = waypoint::shortest_from(player, host, &[here])? else { continue };
-        let now = chart::walk_length(player, &who, at, here)?;
+        // (What it walks itself: a door on its way that sets it down by the host is no walk of a kilometre to be spared.)
+        let now = chart::walked_length(player, &who, at, here)?;
         let there = player.story.waypoints.places.get(&place).is_some_and(|set_down| flat_distance(*set_down, at) < FAR_ROUND.0 / 2.0);
         if there || now.is_some_and(|now| !waypoint::worth_it(player, now, then)) || !waypoint::send(player, &who, &place)? {
             continue;
@@ -365,6 +389,33 @@ fn back_again(player: &Player, who: &str) -> Result<bool, BridgeError> {
     let Some(at) = player.bridge.position(who)? else { return Ok(false) };
     let there = |(of, stood, when): &&(String, Pos, Instant)| same(of, who) && when.elapsed() < WENT_BACK.0 && flat_distance(*stood, at) < WENT_BACK.1;
     Ok(player.travel.gone_back.iter().filter(there).count() > 1)
+}
+
+/// How long one whom no walk of the host's leads back to is given to come over by a way of its own, and how long that it was given is remembered.
+const COMES_OVER: (Duration, Duration) = (Duration::from_secs(60), Duration::from_secs(300));
+
+/// Has `stray`, whom no walk of the host's leads back to, come over to the host by the map's way of its own where it has one, a hop at a time:
+/// whether it is on that way. (Astarion stood by the portal out of the colony under Moonrise, five metres from it, the host through it and no way
+/// back: he was sent by the map from where the game allows no travel, the camp was gone to without him, a night asked for that could not begin
+/// and a journey that the game refused, 2026-12-20: "party are separated fix it", "fix the stranded member code".)
+fn comes_over(player: &mut Player, stray: &str, host: &str) -> Result<bool, BridgeError> {
+    let now = Instant::now();
+    let was = player.travel.coming.clone().filter(|(who, since, ..)| who == stray && since.elapsed() < COMES_OVER.1);
+    if let Some((_, since, told, on_it)) = was {
+        // (No way of its own either, or its time is up: another way to be together is looked for, and this one not searched for at every look.)
+        if !on_it || since.elapsed() > COMES_OVER.0 {
+            return Ok(false);
+        }
+        if told.elapsed() < RECALL_LEAST {
+            return Ok(true);
+        }
+    }
+    let on_it = join(player, stray, host)?;
+    if on_it && was.is_none() {
+        log_info!(LOG, "no walk leads back to {stray}, but one leads it to the host: it comes over by itself");
+    }
+    player.travel.coming = Some((stray.to_string(), was.map_or(now, |(_, since, ..)| since), now, on_it));
+    Ok(on_it)
 }
 
 /// How long one called back has been called before it is seen whether a way joins it and the host at all.
@@ -458,21 +509,17 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
         if hop(player, host, &stray, "going back for a companion")? {
             return Ok(Some(Step::Acted("going back for a companion".into())));
         }
+        // (No way back to it, but one for it to the host, down a ledge or through a door that leads one way: it comes over itself, and no journey by
+        // the map is begun meanwhile.)
+        if comes_over(player, &stray, host)? {
+            return Ok(Some(Step::Acted(format!("{stray} comes over to the host"))));
+        }
         if waypoint::start(player, GATHERING) {
             log_info!(LOG, "no walk leads back to {stray}: by the map to a waypoint, where the party is set down together");
             return Ok(Some(Step::Acted("fast travel to gather the party".into())));
         }
         // (Nor does the wait go on for ever where there is neither: the host goes on for a while without it, as below.)
         let since = *player.story.gather_since.get_or_insert_with(Instant::now);
-        // (No way back up to it, but one down for it: it comes over itself.)
-        if since.elapsed() <= NO_WAY_PATIENCE && player.travel.recalls.get(&stray).is_some_and(|r| r.called.elapsed() >= RECALL_LEAST) {
-            if let Some(recall) = player.travel.recalls.get_mut(&stray) {
-                recall.called = Instant::now();
-            }
-            if join(player, &stray, host)? {
-                return Ok(Some(Step::Acted(format!("{stray} comes over to the host"))));
-            }
-        }
         if since.elapsed() > NO_WAY_PATIENCE {
             log_info!(LOG, "no walk leads back to {stray}, and no travel is to be had: the party goes on for a while without waiting");
             player.story.gather_since = None;

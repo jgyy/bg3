@@ -23,6 +23,30 @@ use crate::play::Player;
 /// to, and is not named.)
 const NAMED: [(&str, &[&str]); 2] = [("explore the Underdark and what was shut before", &["UND_Underdark", "UND_KuotoaVillage"]), ("explore Grymforge and the far shore", &["UND_KethericCity"])];
 
+/// The passes that walk to the ground of their areas alone, all of it, and to none of the rest of their land nor to what is left to
+/// do about it elsewhere: the pass, its areas, and those of them whose ground it leaves be all the same (an area inside another). (The user,
+/// 2026-12-20, of the towers' prison and the colony under them, by their rows of the game's table: "edit code to make sure it is fully
+/// explored and kill all enemies etc"; and of `INT`, `WYR_WyrmsCrossing` and `WYR_WyrmsRock`: "make sure that the bot fully code this to
+/// explore everything there kill all enemies there". A hunt bound to the same ground follows each, `Ground::In`.) They are walked whatever
+/// was explored of their land before: the first of them, cut short as every later pass of a land gone over is, ended as it began.
+const ONLY: [(&str, &[&str], &[&str]); 5] = [
+    ("explore all of the mind flayer colony", &["COL_MindflayerColony"], &[]),
+    ("explore all of Moonrise's prison", &["MOO_MoonriseDungeon"], &[]),
+    ("walk every corner of the astral plane's shore", &["INT"], &[]),
+    ("walk every corner of Wyrm's Crossing", &["WYR_WyrmsCrossing"], &["WYR_WyrmsRock"]),
+    ("walk every corner of Wyrm's Rock Fortress", &["WYR_WyrmsRock"], &[]),
+];
+
+/// Whether the pass `name` walks to the ground of its own areas alone (see [`ONLY`]).
+pub(in crate::play::story) fn only(name: &str) -> bool {
+    ONLY.iter().any(|(pass, ..)| *pass == name)
+}
+
+/// The areas of `land` that the game's table lists under one of `listed`: the ground of a hunt kept to them (`Ground::In`).
+pub(in crate::play::story) fn listed(player: &mut Player, land: &str, listed: &[&str]) -> Vec<Area> {
+    player.travel.chart.maps.areas().iter().filter(|a| a.land == land && listed.contains(&a.listed.as_str())).cloned().collect()
+}
+
 /// How long ago an area was first set foot in for the bare ground left in it to be the land's last pass's, in seconds: an hour of
 /// exploring sees to what of an area a walk leads to.
 const LONG_AGO: u64 = 3600;
@@ -32,6 +56,12 @@ const LONG_AGO: u64 = 3600;
 pub(super) fn narrow(player: &mut Player, name: &str, land: &str, open: Vec<Tile>) -> (Vec<Tile>, bool) {
     let all = player.travel.chart.maps.areas();
     let mine: Vec<&Area> = all.iter().filter(|a| a.land == land).collect();
+    if let Some((_, listed, except)) = ONLY.iter().find(|(pass, ..)| *pass == name) {
+        // (All of it, the bare ground too, and nothing else: but no camp's, and not what lies in an area it leaves be.)
+        let of = |names: &[&str]| -> Vec<&Area> { mine.iter().filter(|a| names.contains(&a.listed.as_str())).copied().collect() };
+        let (own, left) = (of(listed), of(except));
+        return (open.into_iter().filter(|t| in_any(t, &own) && !in_any(t, &left) && !in_camp(t, &mine)).collect(), false);
+    }
     let named = named_for(name, &mine);
     // (The party short of a gate's level walks all of it: the user, 2026-12-18, "i want all these fully explored surely can hit next level".)
     let last = player.story.explore.thorough || last_pass(name, land);
@@ -137,6 +167,11 @@ mod tests {
         assert_eq!(names("explore Grymforge and the far shore"), ["UND_KethericCity"]);
         assert_eq!(names("explore the Underdark and what was shut before"), ["UND_Underdark"]);
         assert!(names("explore the wild country").is_empty(), "the whole land");
+        assert!(only("explore all of Moonrise's prison") && only("explore all of the mind flayer colony") && !only("explore the wild country"));
+        for (pass, own, left) in ONLY {
+            assert!(MAIN_LINE.iter().any(|o| o.name == pass && matches!(o.goal, Goal::Explore)), "{pass}: a pass of the line");
+            assert!(!own.is_empty() && left.iter().all(|a| !own.contains(a)), "{pass}: its own areas, and none of them left be");
+        }
         for (pass, _) in NAMED {
             assert!(MAIN_LINE.iter().any(|o| o.name == pass && o.level == "WLD_Main_A" && matches!(o.goal, Goal::Explore)), "{pass}: a pass of the line");
             assert!(!last_pass(pass, "WLD_Main_A"), "{pass}: the wild country is explored after it");

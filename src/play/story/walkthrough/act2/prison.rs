@@ -3,13 +3,18 @@
 //! is set: `Act2_HAV_Journal.txt`, `Act2_MOO_Journal2.txt`).
 //!
 //! The way coded is the wiki's safest, "clear the prison first" (bg3.wiki/wiki/Rescue_the_Tieflings, Rescue_Wulbren): Minthara first (her
-//! torturers are the fight of her step), then the warden, the guards and the scrying eyes struck down, then the prisoners spoken to through
-//! their bars and their cells opened by the levers by the cell gates (`Act2_MOO_Prison.txt`: the levers are the warden's, and open and close
-//! their gates; `Act2_MOO_Jailbreak.txt`: an open cell sends every prisoner of it out by the road, the way of `PrisonEscape`, with no tool and
-//! no boat). The party then stays in the prison till the jailbreak is over: once it has begun, a party that is out of both of the towers'
-//! triggers at once (the map, a night's rest, Minthara walked out) leaves the rest of the prisoners to be killed
-//! (`PROC_MOO_Jailbreak_KillRemainingPrisoners`). Minthara is walked out last of all. The freed come back to the Last Light Inn
-//! (`PROC_HAV_SavingPrisoners_ReturnPendingEscapees`, at the jailbreak's end), where each has a reward to give.
+//! torturers are the fight of her step), then the docks' guards, the cell block's guards and its scrying eyes struck down (not the warden: no walk leads onto
+//! her platform over the pit, and she sees neither the cells nor the door the freed leave by), then the prisoners spoken to through
+//! their bars and their cells opened by hand, the gates' locks picked (`Act2_MOO_Prison.txt`: the levers that open and close the gates are
+//! the warden's, on his platform over the pit, where no walk leads; `Act2_MOO_Jailbreak.txt`: an open cell sends every prisoner of it out by
+//! the road, the way of `PrisonEscape`, with no tool and no boat). That road leads up out of the prison to the towers' docks, and the freed are gone only from the docks' far end
+//! (`PROC_MOO_Jailbreak_RoadEscape`, `S_MOO_Jailbreak_DocksDisappearPos`): the game moves them on only while one of the party is about, so the
+//! party follows them out to the docks and stands by them there till they are gone. (Waited for by the cells, they stood at the docks for good, all seven on one
+//! spot 840 m from the party, the jailbreak begun and never over, 2026-12-20.) The party stays in the towers till the jailbreak is over: once
+//! it has begun, a party that is out of both of the towers' triggers at once (the map, a night's rest, Minthara walked out) leaves the rest of
+//! the prisoners to be killed (`PROC_MOO_Jailbreak_KillRemainingPrisoners`; the docks lie in the towers' own). Minthara is walked out last of
+//! all. The freed come back to the Last Light Inn (`PROC_HAV_SavingPrisoners_ReturnPendingEscapees`, at the jailbreak's end), where each has a
+//! reward to give.
 //!
 //! Nothing here sets `MOO_MoonriseTower_State_Outcast` (only Ketheric's hall does: `Act2_MOO_Audience.txt`, `Act2_MOO_Execution.txt`), so
 //! the other steps carry no undo for it. The warden's hammer is left where it lies (trespass in his office), and no tool is given to the
@@ -39,18 +44,67 @@ const PRISONERS: &[&str] = &[
     "S_DEN_Tiefling_010_23129d6c-8d39-4a4c-a4f6-cfc6637b597c",
     "S_GLO_YoungLover_01_dd9178e7-1e3f-43bc-8a38-666dfcac7d0c",
 ];
-/// The warden of the prison.
-const WARDEN: &str = "S_MOO_PrisonWarden_66b3e4c0-2f82-4c0a-9333-73a5194f88c7";
-/// The gnomes' cell gate, and the lever by it (the warden's).
+/// The prison's guards the freed pass on their road: the two before the cells, the cell block's two scrying eyes, the warehouse's three (of
+/// `DB_MOO_Jailbreak_PendingGuards`). Not the warden, nor the third eye over her: they stand on her platform over the prison's pit, which no
+/// walk leads onto, out of sight of the cells and of the side door the freed leave by (two jailbreaks went by with both alive and neither stirred),
+/// and the host, sent to strike her, walked off the brink into the pit and died, a save loaded each time, again and again (the user, 2026-12-20:
+/// "still dropping to chasm fix it", "now walking back and forth fix it").
+const JAILERS: [&str; 7] = [
+    "S_MOO_PrisonGuard_002_0cf357ec-268c-4779-92ad-8d6c7de437d1",
+    "S_MOO_PrisonGuard_004_107c72ca-2a4f-477d-a315-deeea3eea49e",
+    "S_MOO_PrisonEye_A_fe9333ab-2bbe-4624-978e-56ca9b4c58da",
+    "S_MOO_PrisonEye_B_9bea6db5-8e9a-4277-9813-823b45248022",
+    "S_MOO_WarehouseGuard_000_d161fc7f-801c-463c-bdbd-f638c8499361",
+    "S_MOO_WarehouseGuard_001_30de3349-7bcb-4a6e-be2e-3ae7a4c89e6a",
+    "S_MOO_WarehouseGuard_002_8360ec17-f888-4745-8b22-351feadb86d1",
+];
+/// The guards of Moonrise's docks (`DB_MOO_Docks_Guards`, `Act2_MOO_Docks.txt`), where the freed come out by the prison's side door: one of them
+/// who sees a prisoner turns the docks on the prisoners and the party (`Act2_MOO_Jailbreak.txt`, "a guard seeing a prisoner"), "another fight" by
+/// the wiki, in which the prisoners, of the third to the fifth level, fell within two rounds, five times over (2026-12-20). They go before a cell
+/// is opened, as the prison's own do.
+const DOCKERS: [&str; 4] = [
+    "S_MOO_DockObserver_5d1de164-5969-4593-87b7-1fcb5b54f00f",
+    "S_MOO_DockPatroller_000_646fba8c-6972-4162-aa7a-f0df28bb1f51",
+    "S_MOO_DockPatroller_001_352693eb-0ef0-4949-86c5-ba78081d9fb4",
+    "S_MOO_DockJumper_fd7e05e2-3d4a-4de9-baf5-2be25b21441f",
+];
+/// Two of them dead.
+macro_rules! both_dead {
+    ($a:expr, $b:expr) => {
+        Done::Both(&Done::Dead($a), &Done::Dead($b))
+    };
+}
+/// Every guard of the prison on the road of the freed is dead.
+const JAILERS_DOWN: Done = Done::Both(&Done::Both(&both_dead!(JAILERS[0], JAILERS[1]), &both_dead!(JAILERS[2], JAILERS[3])), &Done::Both(&both_dead!(JAILERS[4], JAILERS[5]), &Done::Dead(JAILERS[6])));
+/// Every guard of the docks is dead.
+const DOCKERS_DOWN: Done = Done::Both(&both_dead!(DOCKERS[0], DOCKERS[1]), &both_dead!(DOCKERS[2], DOCKERS[3]));
+/// The gnomes' cell gate.
 const GNOME_GATE: &str = "S_MOO_CellGate_002_35fbdc57-b803-4edb-879f-f678bad6c446";
-/// The lever of the gnomes' cell.
-const GNOME_LEVER: &str = "S_MOO_CellLever_002_440d8188-fa15-417c-934e-e32f2ea88de2";
+/// A spot in the gnomes' cell, behind its gate (where Wulbren stands to plot: `MOO_Jailbreak_Prisoner.ann`).
+const IN_GNOME_CELL: &str = "S_MOO_PrisonerGnomePos_002_68e7fc10-1756-470b-acc9-ca7604e7c9fd";
 /// The tieflings' cell gate.
 const TIEFLING_GATE: &str = "S_MOO_CellGate_004_9758a245-c314-4099-94a5-506267cf2a1d";
-/// The lever of the tieflings' cell.
-const TIEFLING_LEVER: &str = "S_MOO_CellLever_004_9161bdf9-82d8-455e-b4fc-aa831fe29c4d";
-/// Where the party waits by the cells for the prisoners to be gone (the ground outside the tieflings' cell, not the cell itself).
-const BY_THE_CELLS: &str = "S_MOO_CloseToTieflingsArea_002_00eaf664-f945-467a-8c63-9c8961d544c3";
+/// A spot in the tieflings' cell, behind its gate (where Lia stands).
+const IN_TIEFLING_CELL: &str = "S_MOO_PrisonerTieflingPos_001_9c279042-4963-490c-8f2e-6476c2aea716";
+/// Where the freed come out onto Moonrise's docks, by the docks' door (`PROC_CharacterMoveTo` in the jailbreak's "dock escape"): what the party
+/// stays about till the last of them is gone from the docks' far end (`PROC_MOO_Jailbreak_RoadEscape`, `S_MOO_Jailbreak_DocksDisappearPos`,
+/// which the map has no ground to: its ways from within the towers end 29 m short of it).
+const ONTO_THE_DOCKS: &str = "S_MOO_Jailbreak_GroundEscapePos_001_374e15c2-38d4-49a5-b957-5aab360fe39c";
+/// How far about that spot the docks reach, in metres (the freed stand 42 m up the shore from it till one of the party is about).
+const ABOUT_THE_DOCKS: f64 = 50.0;
+/// How near the host comes to the freed where they stand on their road, in metres.
+const BY_THE_FREED: f64 = 6.0;
+/// The corners of the towers' ground the party is not to be out of while the jailbreak runs, east and north in metres, in order
+/// (`S_MOO_MoonriseTowerNoRoof_SUB` in the level's `Triggers/_merged.lsf`: its six `Points` about its place at [-152.1, -173.11]). The
+/// docks and their way out lie within it; the bridge before the gate leaves it some twenty metres out.
+const TOWERS: [[f64; 2]; 6] = [[-147.27, -101.76], [-64.36, -91.08], [-5.77, -228.82], [-207.36, -250.83], [-209.8, -158.26], [-164.08, -125.2]];
+/// A side of the towers' ground, from one of its corners to the next (the height is no matter: the fence stands on every floor).
+const fn side(from: usize) -> crate::map::barrier::Line {
+    let (a, b) = (TOWERS[from], TOWERS[(from + 1) % TOWERS.len()]);
+    [[a[0], 0.0, a[1]], [b[0], 0.0, b[1]]]
+}
+/// The bounds of the towers' ground: no way of the party's crosses them while the freed are on their road.
+const TOWERS_BOUNDS: [crate::map::barrier::Line; 6] = [side(0), side(1), side(2), side(3), side(4), side(5)];
 /// Set when the first of the prisoners takes the way out: from then on the party must stay till the jailbreak is over.
 const JAILBREAK_STARTED: &str = "MOO_Jailbreak_Event_StartedJailbreak_4f376a54-949f-433c-b079-4ec14239ee6d";
 /// The flag set once every prisoner is out of the prison or dead.
@@ -64,6 +118,10 @@ const JAILBREAK_OVER: Done = Done::Flag(JAILBREAK_OVER_FLAG);
 /// seven levels' quests for it (the user, 2026-12-20: "moonrise prison level 8 is correct", "still going moonrise prison before level 8 and reverting saves fix it.
 /// please just grind all quests from 1-7": the steps were taken at 7, the party shut in the prison pocket and a save loaded, twice).
 const PRISON_READY: Done = Done::PartyLevel(super::trip::PRISON_LEVEL);
+/// The road out is clear: the party is of the prison's level and nobody who guards the prison or the docks is left alive. No prisoner is spoken to
+/// before (the walk up to one opens the cell's gate where it stands in the way) and no cell opened: a strike given up leaves them shut, the
+/// prisoners in them alive.
+const ROAD_CLEAR: Done = Done::Both(&PRISON_READY, &Done::Both(&JAILERS_DOWN, &DOCKERS_DOWN));
 
 /// Whether the objective `name` is one of the jailbreak's (and of the thanks at Last Light after it): the steps that wait for the prison's level, with no exception.
 pub(crate) fn is_of_the_jailbreak(name: &str) -> bool {
@@ -105,20 +163,46 @@ const JAILBREAK_END: Done = Done::Either(&JAILBREAK_OVER, &Done::Flag(NIGHTSONG_
 const BARCUS_THANKED: &str = "HAV_WrootRequest_Event_GaveGift_7b1df8d9-36e9-2de8-3a77-1f1a8c6ff32e";
 /// The reward Wulbren gave at Last Light.
 const WULBREN_THANKED: &str = "HAV_WrootRequest_Event_WulbrenReward_b313886a-456f-d0bc-8900-0b9ce242717e";
+/// Set while Barcus is at the Last Light Inn (he is there only if he was saved at the windmill and again in Grymforge).
+const BARCUS_AT_THE_INN: &str = "GLO_UnfortunateGnome_State_InHaven_a5673d70-d182-4dee-a93b-a2d7715856dc";
+/// The moods of the Last Light Inn in which Wulbren has one line for the party and no thanks: on alert once Ketheric's men came for Isobel, and in the Nightsong's
+/// light (`HAV_WrootRequest_Wulbren`: both greetings end the talk, before any question is offered).
+const WULBREN_CURT: Done = Done::Either(&Done::Flag("HAV_Mood_State_Alert_b073eeb9-1d29-449f-baf5-74307e63d085"), &Done::Flag("HAV_Mood_State_NightsongFreed_92fd7d61-0eec-480f-8c1e-0cabfc4074a6"));
+/// Barcus is at the inn to thank the party, the jailbreak over.
+const BARCUS_THERE: Done = Done::Both(&JAILBREAK_OVER, &Done::Flag(BARCUS_AT_THE_INN));
 /// Set once Rolan and his brother and sister were gathered and he had thanked the party.
 const ROLAN_THANKED: &str = "HAV_ProdigyLament_State_ReunionDone_d71cdc91-884a-c64d-81b7-81a3b43c5270";
 /// Set once Bex gave her cookies.
 const BEX_THANKED: &str = "HAV_LoneLover_Event_GiveCookies_c5065617-08c1-a514-c509-2d00f3038b42";
 
-/// A lever of the cell block, in the middle of it: what the party's place in the prison is measured from, beside the torturers' room.
+/// A lever of the cell block, in the middle of it: what the party's place in the prison is measured from, beside the torturers' room. (Never
+/// gone to: the levers stand on the warden's platform over the prison's pit, no walk of the map's leads onto it, and the host, sent the last
+/// eight metres by the game's own walk, fell into the pit and died, a save loaded each time, three times in two minutes, 2026-12-20.)
 const CELL_BLOCK: &str = "S_MOO_CellLever_002_440d8188-fa15-417c-934e-e32f2ea88de2";
-/// The party is down in the prison: about the torturers' room or in the cell block. (By the torturers' room alone, 80 m about it, the cell block's far half was not
+/// How far about the cell block the prison's last enemies are hunted, in metres (the torturers' room, the cells, the docks and the oubliette's shore lie within it).
+const PRISON_REACH: f64 = 90.0;
+/// The prison walked in full once the towers' master is dead (the user, 2026-12-20, by its row of the game's table, "MOO_MoonriseDungeon ... Moonrise Towers
+/// Prison": "edit code to make sure it is fully explored and kill all enemies etc"). The pass walks to this area's ground alone: `explore::focus`.
+pub(super) const EXPLORE_ALL: Objective = Objective { optional: true, ..plain("explore all of Moonrise's prison", "SCL_Main_A", Goal::Explore, Done::GivenUp("explore all of Moonrise's prison")) };
+/// And what is left alive in it struck down: the hunt takes those the game itself counts the party's enemies, about the cell block alone.
+pub(super) const CLEAR_ALL: Objective = Objective {
+    optional: true,
+    ground: Ground::Lair(CELL_BLOCK, PRISON_REACH),
+    ..plain("clear Moonrise's prison of what is left", "SCL_Main_A", Goal::Hunt, Done::GivenUp("clear Moonrise's prison of what is left"))
+};
+/// The party is down in the prison: about the torturers' room, in the cell block or on the docks before its side door. (By the torturers' room alone, 80 m about it, the cell block's far half was not
 /// the prison: the host, sent to the second guard there, was 82 m off, sent back to the stairs, 80 m off again and sent to the guard, to and fro every two seconds,
 /// 2026-12-20: "now its just there walking back and forth".)
-const DOWN_THERE: Done = Done::Either(&Done::Near(MIND_TORTURER, 80.0), &Done::Near(CELL_BLOCK, 50.0));
+/// (Nor were the docks, which the prison's side door opens on and whose guards are struck down from it: the host went out by that door for the docks' observer, was
+/// sent back down by the docks' door, and out again, every six seconds, 2026-12-20.)
+const DOWN_THERE: Done = Done::Either(&Done::Near(MIND_TORTURER, 80.0), &Done::Either(&Done::Near(CELL_BLOCK, 50.0), &Done::Near(ONTO_THE_DOCKS, 80.0)));
+/// The jailbreak has begun (a cell stands open, its prisoners on their road out) or is over: nothing is left to do down in the cells.
+const CELLS_DONE_WITH: Done = Done::Either(&JAILBREAK_END, &Done::Flag(JAILBREAK_STARTED));
 
-/// Struck down: one of those who guard the prison (`DB_MOO_Jailbreak_PendingGuards`: the warden, two guards, three of the warehouse and three scrying
-/// eyes that see every crime), each done with once dead or the jailbreak is over. Nobody leaves the prison, rests or travels meanwhile.
+/// Struck down: one of those who guard the prison on the road of the freed (of `DB_MOO_Jailbreak_PendingGuards`: two guards, three of the warehouse and
+/// two scrying eyes that see every crime) or the docks they leave by, each done with once dead or the jailbreak is over. Nobody leaves the towers, rests or
+/// travels meanwhile. One of them who holds the party up for the blow is fought ("Attack."): talked round, he stood whole, and the talk gone wrong left
+/// jail or a save loaded (the warehouse's third guard, 2026-12-20).
 macro_rules! strike {
     ($name:literal, $who:expr) => {
         Objective {
@@ -126,22 +210,44 @@ macro_rules! strike {
             needs: Some(&PRISON_READY),
             stays: true,
             sleepless: true,
+            prefer: &["attack."],
             guard: &[MINTHARA],
             ..plain($name, "SCL_Main_A", Goal::Attack($who), Done::Either(&Done::Dead($who), &JAILBREAK_END))
         }
     };
 }
 
-/// A cell's lever, pulled once (the lever opens and closes its gate: a second pull would shut it).
-macro_rules! lever {
-    ($name:literal, $lever:expr, $gate:expr) => {
+/// A cell opened by hand: the host walks into it, and its gate, which stands in the way, is opened as any door on a walk is (the lock picked
+/// where it is locked). The story takes a gate opened by hand as it takes one opened by its lever (`Opened` in `Act2_MOO_Jailbreak.txt`).
+/// No save is made before it: with the first gate open the freed are on their road.
+macro_rules! cell {
+    ($name:literal, $within:expr, $gate:expr) => {
         Objective {
             optional: true,
-            needs: Some(&PRISON_READY),
+            needs: Some(&ROAD_CLEAR),
             stays: true,
             sleepless: true,
+            unsaved: true,
             guard: PRISONERS,
-            ..plain($name, "SCL_Main_A", Goal::UseOnce($lever), Done::Either(&Done::Opened($gate), &JAILBREAK_END))
+            ..plain($name, "SCL_Main_A", Goal::Reach($within, 1.5), Done::Either(&Done::Opened($gate), &JAILBREAK_END))
+        }
+    };
+}
+
+/// The jailbreak is over, its time is, or none was begun: nobody is on the road out.
+const JAILBREAK_RUN_OUT: Done = Done::Either(&JAILBREAK_END, &Done::Unset(JAILBREAK_STARTED));
+
+/// One of the freed gone to where they stand on their road out, and stood by till they are gone from there (or dead, or the jailbreak over):
+/// the host within the towers' bounds all the way, and nowhere by the map. No save is made on the way: the freed are on a road.
+macro_rules! see_off {
+    ($name:literal, $who:expr) => {
+        Objective {
+            stays: true,
+            sleepless: true,
+            unsaved: true,
+            guard: PRISONERS,
+            fenced: &TOWERS_BOUNDS,
+            ..plain($name, "SCL_Main_A", Goal::Reach($who, BY_THE_FREED), Done::Either(&JAILBREAK_RUN_OUT, &Done::Either(&Done::Dead($who), &Done::Gone($who))))
         }
     };
 }
@@ -180,6 +286,11 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         undo: &[DROW_PACIFIED, MOONRISE_OUTCAST],
         ..plain(MOONRISE_VISIT[3], "SCL_Main_A", Goal::Talk(MIND_TORTURER), Done::Either(&Done::Flag(DROW_FOLLOWING), &DROW_SETTLED))
     },
+    // (The docks' guards first, from the prison by its side door and back: the way back down below is not undone by them so.)
+    strike!("strike down the docks' observer", DOCKERS[0]),
+    strike!("strike down the docks' first patroller", DOCKERS[1]),
+    strike!("strike down the docks' second patroller", DOCKERS[2]),
+    strike!("strike down the docks' jumper", DOCKERS[3]),
     // (Back down to the prison for the captives, by the map where the party stands elsewhere: the steps below stay in the prison and are not walked to by the map,
     // and the party stood in the Gauntlet of Shar with no way to them, 2026-12-20: "its not even moving at all". Minthara's own steps above are done once she is out.)
     // (Held: not a side matter that waits for a journey owed it while what lies near is done, as the host stood in the Gauntlet with the steps below tried at every tick.)
@@ -187,53 +298,58 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         optional: true,
         held: true,
         needs: Some(&PRISON_READY),
-        ..plain("go back down to Moonrise's prison for its captives", "SCL_Main_A", Goal::Use(PRISON_DOOR), Done::Either(&DOWN_THERE, &Done::Either(&JAILBREAK_END, &Done::Dead(WULBREN))))
+        ..plain("go back down to Moonrise's prison for its captives", "SCL_Main_A", Goal::Use(PRISON_DOOR), Done::Either(&DOWN_THERE, &Done::Either(&CELLS_DONE_WITH, &Done::Dead(WULBREN))))
     },
     // (She follows the party through the rest. The guards go first: a prisoner spoken to under their eyes, or a cell opened, is a crime
     // they act on, and they spot her on the way out. The torturers' fight is hers; these are the cell block's: the two guards in front of
-    // the cells and the warden, the warehouse's, the three eyes. The wiki: "kill the Warden, all the Scrying Eyes and the two guards: no
+    // the cells, the warehouse's, the cell block's two eyes. The wiki: "kill the Warden, all the Scrying Eyes and the two guards: no
     // other guards turn hostile".)
-    strike!("strike down the prison's first guard", "S_MOO_PrisonGuard_002_0cf357ec-268c-4779-92ad-8d6c7de437d1"),
-    strike!("strike down the prison's second guard", "S_MOO_PrisonGuard_004_107c72ca-2a4f-477d-a315-deeea3eea49e"),
-    strike!("strike down the prison's warden", WARDEN),
-    strike!("strike down the prison's first scrying eye", "S_MOO_PrisonEye_A_fe9333ab-2bbe-4624-978e-56ca9b4c58da"),
-    strike!("strike down the prison's second scrying eye", "S_MOO_PrisonEye_B_9bea6db5-8e9a-4277-9813-823b45248022"),
-    strike!("strike down the prison's third scrying eye", "S_MOO_PrisonEye_C_89e223c3-52e8-4bbf-9a75-47cbb0b6b65e"),
-    strike!("strike down the warehouse's first guard", "S_MOO_WarehouseGuard_000_d161fc7f-801c-463c-bdbd-f638c8499361"),
-    strike!("strike down the warehouse's second guard", "S_MOO_WarehouseGuard_001_30de3349-7bcb-4a6e-be2e-3ae7a4c89e6a"),
-    strike!("strike down the warehouse's third guard", "S_MOO_WarehouseGuard_002_8360ec17-f888-4745-8b22-351feadb86d1"),
+    strike!("strike down the prison's first guard", JAILERS[0]),
+    strike!("strike down the prison's second guard", JAILERS[1]),
+    strike!("strike down the prison's first scrying eye", JAILERS[2]),
+    strike!("strike down the prison's second scrying eye", JAILERS[3]),
+    strike!("strike down the warehouse's first guard", JAILERS[4]),
+    strike!("strike down the warehouse's second guard", JAILERS[5]),
+    strike!("strike down the warehouse's third guard", JAILERS[6]),
     // (Spoken to through the bars: "I've had better days", "I was planning on rescuing you". The quests open with the talks: `FoundPrisoners`,
     // `FoundGnomePrisoners`.)
     Objective {
         optional: true,
-        needs: Some(&PRISON_READY),
+        needs: Some(&ROAD_CLEAR),
         stays: true,
         sleepless: true,
         prefer: &["rescuing you", "have a little faith", "the gnomes have a plan", "had better days"],
         avoid: &["not getting any help", "enjoy your cell", "fight our way out"],
         guard: PRISONERS,
-        ..plain("find the tieflings in Moonrise's prison", "SCL_Main_A", Goal::Talk(LIA), Done::Either(&Done::Step("HAV_SaveTieflingPrisoners", "FoundPrisoners"), &JAILBREAK_END))
+        ..plain("find the tieflings in Moonrise's prison", "SCL_Main_A", Goal::Talk(LIA), Done::Either(&Done::Step("HAV_SaveTieflingPrisoners", "FoundPrisoners"), &CELLS_DONE_WITH))
     },
-    // (No tool is given him: the levers open his cell on their own, and a tool sends the gnomes to dig for the tieflings' wall instead.)
+    // (No tool is given him: his cell is opened by hand, and a tool sends the gnomes to dig for the tieflings' wall instead.)
     Objective {
         optional: true,
-        needs: Some(&PRISON_READY),
+        needs: Some(&ROAD_CLEAR),
         stays: true,
         sleepless: true,
         prefer: &["here to help you escape", "barcus told me", "help you escape"],
         avoid: &["on your own", "don't have time", "promise nothing", "fight our way out", "found this hammer"],
         guard: PRISONERS,
-        ..plain("find Wulbren in Moonrise's prison", "SCL_Main_A", Goal::Talk(WULBREN), Done::Either(&Done::Step("MOO_GnomeRescue", "FoundGnomePrisoners"), &JAILBREAK_END))
+        ..plain("find Wulbren in Moonrise's prison", "SCL_Main_A", Goal::Talk(WULBREN), Done::Either(&Done::Step("MOO_GnomeRescue", "FoundGnomePrisoners"), &CELLS_DONE_WITH))
     },
-    lever!("open the gnomes' cell by its lever", GNOME_LEVER, GNOME_GATE),
-    lever!("open the tieflings' cell by its lever", TIEFLING_LEVER, TIEFLING_GATE),
-    // (Not optional, and done at once where no cell was opened: the party stays till `MOO_Jailbreak_State_Over`, which comes as the last of them
-    // is out of the prison and gone down the road. A party that is out of the towers' triggers before that leaves them to die.)
+    cell!("open the gnomes' cell", IN_GNOME_CELL, GNOME_GATE),
+    cell!("open the tieflings' cell", IN_TIEFLING_CELL, TIEFLING_GATE),
+    // (Not optional, and done at once where no cell was opened: the party stays in the towers till `MOO_Jailbreak_State_Over`, which comes as the
+    // last of them is gone from the docks' far end. A party that is out of the towers' triggers before that leaves them to die. The party follows
+    // them up out of the prison to the docks, on foot: the freed stand there, on their road, all on one spot, till one of the party is about (the
+    // game moves those far from every player along their road at once, and plays what they do at its end only before a player). Each cell's leader
+    // is gone to where they stand, then the docks are kept to till all are gone. No save is made on the way: the freed are on a road.)
+    see_off!("see the gnomes off at Moonrise's docks", WULBREN),
+    see_off!("see the tieflings off at Moonrise's docks", LIA),
     Objective {
         stays: true,
         sleepless: true,
+        unsaved: true,
         guard: PRISONERS,
-        ..plain("see the prisoners out of Moonrise's prison", "SCL_Main_A", Goal::Reach(BY_THE_CELLS, 12.0), Done::Either(&JAILBREAK_END, &Done::Unset(JAILBREAK_STARTED)))
+        fenced: &TOWERS_BOUNDS,
+        ..plain("see the prisoners out of Moonrise's prison", "SCL_Main_A", Goal::Reach(ONTO_THE_DOCKS, ABOUT_THE_DOCKS), JAILBREAK_RUN_OUT)
     },
     // (Walked, never by the map or the camp: they follow on foot only.)
     Objective {
@@ -246,15 +362,19 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         ..plain(MOONRISE_VISIT[4], "SCL_Main_A", Goal::Reach(DROW_ESCAPE, 4.0), Done::Either(&Done::Unset(DROW_FOLLOWING), &DROW_SETTLED))
     },
     // The thanks at the Last Light Inn, where the freed were sent back to as the jailbreak ended: the road on from Moonrise leads there.
+    // (Barcus's only where he is at the inn, and Wulbren's only while the inn's mood leaves him more than one line: with Barcus never come to the inn and the
+    // inn on alert, neither thanks was to be had, the quest "Rescue Wulbren" stayed open (the story closes it itself, as a success, on the way to the city), and the
+    // pool's gate sent the party from the Gauntlet to the inn and back for them, round after round, 2026-12-20: "character still looping in last light inn".)
     Objective {
         optional: true,
-        needs: Some(&JAILBREAK_OVER),
+        needs: Some(&BARCUS_THERE),
         ..plain("take Barcus's thanks at the Last Light Inn", "SCL_Main_A", Goal::Talk(BARCUS), Done::Either(&Done::Flag(BARCUS_THANKED), &Done::Dead(BARCUS)))
     },
     Objective {
         optional: true,
         needs: Some(&JAILBREAK_OVER),
-        ..plain("take Wulbren's thanks at the Last Light Inn", "SCL_Main_A", Goal::Talk(WULBREN), Done::Either(&Done::Flag(WULBREN_THANKED), &Done::Dead(WULBREN)))
+        prefer: &["thank me for saving your life", "question or two", "state your business"],
+        ..plain("take Wulbren's thanks at the Last Light Inn", "SCL_Main_A", Goal::Talk(WULBREN), Done::Either(&Done::Either(&Done::Flag(WULBREN_THANKED), &Done::Dead(WULBREN)), &WULBREN_CURT))
     },
     Objective {
         optional: true,

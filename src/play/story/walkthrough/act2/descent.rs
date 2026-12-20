@@ -91,6 +91,13 @@ pub(in crate::play::story::walkthrough) const LAB: &[Objective] = &[
         guard: &[crate::play::story::HOST],
         ..plain("fight Kressa the Mistress of Souls in the barracks", "SCL_Main_A", Goal::Talk(KRESSA), Done::Either(&Done::Flag(KRESSA_DEAD), &Done::Either(&Done::Dead(KRESSA), &HALL)))
     },
+    // (Every corner of the colony's top level walked, before what is left alive in it is hunted: the user, 2026-12-20, of this area and the towers' prison, "edit
+    // code to make sure it is fully explored and kill all enemies etc". The pass walks to this area's ground alone: `explore::focus`.)
+    Objective {
+        optional: true,
+        needs: Some(&Done::PartyLevel(8)),
+        ..plain("explore all of the mind flayer colony", "SCL_Main_A", Goal::Explore, Done::Either(&Done::GivenUp("explore all of the mind flayer colony"), &HALL))
+    },
     // (The necromancy room's dead and the devourers of the corridors and the kitchen: the hunt weighs each group as any other, and keeps clear of what the party
     // falls to. The Death Shepherd raises the fallen at half their life: he is struck first, then the winged ghouls and the skeleton casters, `combat::plans`.)
     Objective {
@@ -215,6 +222,9 @@ pub(in crate::play::story::walkthrough) const LINE_E: &[Objective] = &[
     // out of the colony.)
     plain("take Ketheric's Netherstone", "SCL_Main_A", Goal::Take(NETHERSTONE), Done::Either(&Done::Held(NETHERSTONE), &Done::Flag(DEBRIEFED))),
     Objective { passage: true, ..plain("leave the colony by its portal", "SCL_Main_A", Goal::Use(COLONY_PORTAL), Done::Far(SHOWDOWN_DOOR, COLONY_WIDE)) },
+    // (The towers' prison, its master dead and nobody left to jail anyone: walked in full, and what still lives in it struck down.)
+    prison::EXPLORE_ALL,
+    prison::CLEAR_ALL,
     // The debrief at Last Light once the curse is lifted (Act2_SCE_*.txt): Halsin, Jaheira and Minthara (if she lives)
     // are asked along, each when it can be, before the road is taken (there is no way back).
     Objective {

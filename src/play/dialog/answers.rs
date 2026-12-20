@@ -187,7 +187,15 @@ pub(super) const CAMP_INVITES: &[&str] = &[
 /// Scenes with a way of their own to win or avoid a fight, by a part of the dialog's name: what to say, and what
 /// never to say. (The gnoll flind turned on its own pack; the ogres cowed by the Absolute's brand; the githyanki
 /// patrol played along with; the lich queen knelt to; no companion given to the fish god.)
-pub(super) const SCENES: [(&str, &[&str], &[&str]); 26] = [
+pub(super) const SCENES: [(&str, &[&str], &[&str]); 28] = [
+    // The two tieflings who caged Lae'zel by the crash site (`CHA_LaeZelRecruitment_TieflingsScene`, which starts by itself as they spot the party): lied to
+    // that she is dangerous and best left to the party, they walk off alive (`TieflingsLeaveAlone`), and she is let down after. Never attacked, and the cage
+    // never shot down for them to kill her (the user, 2026-12-20: "when freeing laezel in act 1, try to avoid killing the 2 tieflings who trapped her").
+    (
+        "LaeZelRecruitment_TieflingsScene",
+        &["leave it to me", "save yourself", "converse civilly", "it will be done", "out of earshot"],
+        &["attack the tiefling", "shoot the trap down", "ought to be killed", "tear it apart"],
+    ),
     // The hag lair's gnarled door (`HAG_HagLair_TalkingDoor`; its greeting starts by itself where the party comes to the door, once, and the walk
     // that spoke it with the first answers left it with nothing but "Leave.", 2026-12-19): the threat to the hag, never the questions or the leaving.
     (
@@ -229,6 +237,14 @@ pub(super) const SCENES: [(&str, &[&str], &[&str]); 26] = [
     // (The strange ox, wherever it is met: told to come out of hiding it fought, and was killed, 2026-12-15. It stands by the party in the
     // last battle if its secret is kept and it is carried into the city.)
     ("DevilishOx", &["is safe with me", "fine. i'll help you", "yes. thank you"], &["coming out of hiding", "show you incapable", "is that a threat", "tear the creature", "homicidal", "attack"]),
+    // (Its talk at the Last Light Inn and in Rivington's barn is `HAV_LastLightOx002`, which the name above does not cover: there the two lines that turn it on
+    // the party for good (`FactionHostileToPlayerGroupAfterDialog`) are "you're coming out of hiding" and "or I'll strike you down myself", and the Urge's own
+    // kills it in the talk. The user, 2026-12-20: "make sure that the strange ox is alive all the way".)
+    (
+        "LastLightOx002",
+        &["is safe with me", "fine. i'll help you", "i suppose so", "right you are", "an ox to me"],
+        &["coming out of hiding", "strike you down", "depths of your depravity", "tear the creature", "homicidal", "attack", "you're on your own", "not me"],
+    ),
     ("PLA_ConflictedFlind", &["feast on the other gnolls", "devour the other gnolls", "counter her rage"], &[]),
     // (Told to stay back from the patrol of her people, the githyanki companion leaves the party there and then, and a save was loaded
     // to have her back, 2026-12-18.)
@@ -410,6 +426,7 @@ pub const STAYS: &[&str] = &[
     "wait for me in camp",
     "stay behind in camp",
     "stay here in camp for a while",
+    "stay here in camp for now",
     "stay at the camp for a while",
     "wait in the camp for now",
     "wait here in camp for now",

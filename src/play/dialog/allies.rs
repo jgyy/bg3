@@ -55,6 +55,39 @@ pub(super) const SCENES: &[Scene] = &[
         &["i have food", "come on, then. take it", "are you injured", "you are strong", "fetch a piece of food", "toss the food", "keep your distance"],
         &["go ahead. eat", "on second thought", "eat the food", "attack him", "go away", "brace yourself", "meet his charge", "prove it", "don't look very strong", "keep the food held"],
     ),
+    // (Its second and last night, back with a wound (`CAMP_OwlbearCub_CRD_2`): calmed, the wound shown and tended, it sets
+    // `CAMP_OwlbearCub_State_BecameCampFollower` and stays for good; left, scared off or struck it is put off the stage as the talk ends and never
+    // comes again (GLO_CAMP_OwlbearCub.txt, "Owlbear fooping/running away after camp night dialog"). Whatever objective the night falls in: the
+    // walkthrough's own wishes for it held only while its nights were the step played, and the cub of the second run was lost alive, off the
+    // stage by its wander trigger, 2026-12-20: "is owlbear alive? if not can help fix the code".)
+    (
+        "CAMP_OwlbearCub_CRD_2",
+        &[
+            "whisper to calm",
+            "let me see",
+            "i can help you. just stay calm",
+            "let me take a look",
+            "attempt to heal",
+            "hold still. i'll make it better",
+            "try cleaning the wound",
+            "come here. i'll clean it for you",
+            "go on, then. you're all better",
+            "pet him",
+        ],
+        &["wave your arms", "attack", "get out of here", "out of my camp", "leave", "barely a scratch", "leg will fall off", "end up like mother"],
+    ),
+    // (The Emperor's gift on the astral shore, the Astral-Touched Tadpole (INT_EmperorRevealed_AfterOrpheus): "Open your mind to the tadpole." evolves the host
+    // and leaves the tadpole in the pack for the companions (`INT_EmperorRevealed_Event_GiveAstralTadpole`); "Eat it." evolves the host alone and sets
+    // `GLO_Tadpole_Event_AstralTouchedTadpoleEaten`: "if you had opened your mind to it rather than consuming it, your allies could have taken advantage of
+    // its power as well". Eaten on 2026-12-20; the user: "it got eaten up revert save such that every party member use it".)
+    ("INT_EmperorRevealed_AfterOrpheus", &["open your mind to the tadpole"], &["eat it", "stomp on it", "i'd rather not", "won't do it", "changed my mind"]),
+    // (The same gift taken out of the pack, or communed with by a companion who has agreed to (GLO_Tadpole_UseAstralTadpole, begun by the story a moment
+    // after their talk): opened to, never eaten, crushed or put away.)
+    (
+        "GLO_Tadpole_UseAstralTadpole",
+        &["open your mind to it", "let the tadpole transform you", "let the tadpole in"],
+        &["eat the tadpole", "crush it", "stomp on the tadpole", "put it away", "put the tadpole away"],
+    ),
 ];
 
 #[cfg(test)]
@@ -104,6 +137,16 @@ mod tests {
         assert_eq!(choose(&menu, prefer, avoid), Some(2), "Barcus is made leader: no blow, and nobody dies");
         let menu = offered(&["I won't let you hurt the Gondians.", "Wulbren makes a good point - you must die for the city, Gondians.", "Wulbren - enough! I won't watch as you poison your soul."]);
         assert_eq!(choose(&menu, prefer, avoid), Some(2), "and the one that talks on, not the two that fight or side with him");
+        let (_, prefer, avoid) = SCENES.iter().find(|(mark, ..)| mark.contains("EmperorRevealed")).copied().unwrap();
+        let menu = offered(&["What is it?", "Eat it.", "Open your mind to the tadpole.", "[DETECT THOUGHTS] Probe at the tadpole's intentions.", "[WISDOM] No, I won't do it."]);
+        assert_eq!(choose(&menu, prefer, avoid), Some(2), "the gift is opened to, and left for the companions");
+        let menu = offered(&["Eat it.", "Open your mind to the tadpole.", "[WISDOM] No, I won't do it."]);
+        assert_eq!(choose(&menu, &[], avoid), Some(1), "never eaten, whatever else is wished for");
+        let (_, prefer, avoid) = SCENES.iter().find(|(mark, ..)| mark.contains("UseAstralTadpole")).copied().unwrap();
+        let menu = offered(&["Let the tadpole transform you.", "Put the tadpole away - you don't need it right now."]);
+        assert_eq!(choose(&menu, prefer, avoid), Some(0));
+        let menu = offered(&["Open your mind to it.", "Eat the tadpole.", "Drop it on the ground and crush it.", "Put it away  - out of sight, out of mind."]);
+        assert_eq!(choose(&menu, prefer, avoid), Some(0));
         let (_, prefer, avoid) = SCENES.iter().find(|(mark, ..)| mark.contains("KuoToa")).copied().unwrap();
         let menu = offered(&["A better name than 'Mahkloompah', for one.", "Go out and build me an army.", "No more blood rituals."]);
         assert_eq!(choose(&menu, prefer, avoid), Some(1));

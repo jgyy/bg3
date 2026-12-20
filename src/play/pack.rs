@@ -147,7 +147,24 @@ pub struct Pack {
     crowd: Vec<String>,
     /// when the laden were last looked for ahead of the looting (see [`relieve`])
     relieved: Option<Instant>,
+    /// what is on its way to the camp's chest, the party's panel opened for it (see [`ditch`])
+    ditch: Option<Ditch>,
 }
+
+/// Things on their way to the camp's chest out of the party's packs, which are opened for it first.
+#[derive(Debug, Clone)]
+struct Ditch {
+    /// who sends what
+    plans: Vec<(String, Vec<Thing>)>,
+    /// when the panel's key was pressed
+    opened: Instant,
+    /// when the things were sent
+    sent: Option<Instant>,
+}
+
+/// The key that opens the game's panel of the party's packs, how long the panel is on show before the things go and after they have
+/// gone, and how long it is given to come up before they go without it.
+const PACKS: (&str, Duration, Duration) = ("tab", Duration::from_millis(450), Duration::from_millis(1500));
 
 /// One thing in a pack.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -526,17 +543,60 @@ fn share(player: &Player, members: &[String], takers: &[String], templates: &[&s
     Ok(false)
 }
 
+/// Evens `templates` (healing potions, grenades: `what` in the log) out among `takers`: one at a look goes from whoever holds the most (a member
+/// who is no taker gives all it has, a taker what it has two or more above the one who has least) to the taker with the least; whether one changed
+/// hands. (The loot lands in the host's pack: Wyll went into the fight with the necromancer's skeletons holding eight healing potions and six
+/// flasks, the others one potion each, drank seven, and Shadowheart stood four rounds at five hit points, 2026-12-20.)
+fn even(player: &Player, members: &[String], takers: &[String], templates: &[&str], what: &str) -> Result<bool, BridgeError> {
+    let asked: Vec<(&str, &str)> = members.iter().flat_map(|m| templates.iter().map(move |t| (*t, m.as_str()))).collect();
+    let found = player.bridge.items_in_inventories(&asked)?;
+    // (How many each holds, and the stack of them it has most in.)
+    let mut held: Vec<(i64, Option<&String>)> = Vec::new();
+    for stacks in found.chunks(templates.len().max(1)) {
+        let (mut total, mut best) = (0, None);
+        for stack in stacks.iter().flatten() {
+            let amount = player.bridge.query("GetStackAmount", &[json!(stack), Value::Null, Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).unwrap_or(1);
+            total += amount;
+            if best.is_none_or(|(most, _)| amount > most) {
+                best = Some((amount, stack));
+            }
+        }
+        held.push((total, best.map(|(_, stack)| stack)));
+    }
+    let Some((giver, taker)) = from_to(&held.iter().map(|(n, _)| *n).collect::<Vec<_>>(), &members.iter().map(|m| takers.iter().any(|t| same(t, m))).collect::<Vec<_>>()) else { return Ok(false) };
+    let Some(stack) = held[giver].1 else { return Ok(false) };
+    log_info!(LOG, "{} hands {} {what} (it holds {}, {} holds {})", members[giver], members[taker], held[giver].0, members[taker], held[taker].0);
+    player.bridge.call("ToInventory", &[json!(stack), json!(members[taker]), json!(1), json!(0), json!(0)])?;
+    Ok(true)
+}
+
+/// Who hands one of a kind of thing to whom, each member holding `held` of it and being one of those it is evened out among or not
+/// (`takes`): from the one with the most (who takes none gives all it has, who takes what it has two or more above the least) to the
+/// taker with the least; None when it is even.
+fn from_to(held: &[i64], takes: &[bool]) -> Option<(usize, usize)> {
+    let taker = (0..held.len()).filter(|i| takes.get(*i) == Some(&true)).min_by_key(|i| held[*i])?;
+    let gives = |i: &usize| *i != taker && if takes.get(*i) == Some(&true) { held[*i] >= held[taker] + 2 } else { held[*i] > 0 };
+    let giver = (0..held.len()).filter(gives).max_by_key(|i| held[*i])?;
+    Some((giver, taker))
+}
+
 /// Hands the host's scrolls for a fight (see `crate::play::combat::kit`) to the members who would read them: where the host fights in rages, all of
-/// them (it reads none in one); where the host has spells of its own, the scrolls read on oneself it has more than one of (it keeps one of each: Wyll
-/// held two Haste, two Stoneskin and two Mirror Image and fought a hard fight reading none, 2026-12-20). One at a look, to whoever of the others
-/// (no caster: it has its own spells) holds fewest; whether one changed hands.
+/// them (it reads none in one); where the host has spells of its own, those it has more than one of, the ones read at enemies too (it keeps one of
+/// each: Wyll held two Haste, two Stoneskin and two Mirror Image and fought a hard fight reading none, and two Fireball, two Cloudkill and two
+/// Banishment through the next, 2026-12-20). One at a look, to whoever of the others holds fewest (none who fights in rages: it reads nothing in
+/// one; a caster too: its slots run out); whether one changed hands.
 fn hand_scrolls(player: &Player, host: &str, members: &[String]) -> Result<bool, BridgeError> {
-    let readers: Vec<&String> = members.iter().filter(|m| !same(m, host) && !crate::play::combat::tactics::caster(m)).collect();
+    let mut readers: Vec<&String> = Vec::new();
+    for member in members.iter().filter(|m| !same(m, host)) {
+        if !crate::play::combat::tactics::rager(player, member)? {
+            readers.push(member);
+        }
+    }
     let rages = crate::play::combat::tactics::rager(player, host)?;
     if readers.is_empty() || !(rages || crate::play::combat::tactics::caster(host)) {
         return Ok(false);
     }
-    let templates = if rages { crate::play::combat::kit::templates() } else { crate::play::combat::kit::ward_templates() };
+    let templates = crate::play::combat::kit::templates();
     let held = |who: &str| -> Result<Vec<Option<String>>, BridgeError> { player.bridge.items_in_inventories(&templates.iter().map(|t| (*t, who)).collect::<Vec<_>>()) };
     let mut spare: Option<String> = None;
     for stack in held(host)?.into_iter().flatten() {
@@ -603,12 +663,15 @@ pub fn tidy(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     let members = story::party(player)?;
     // (Those who fight with weapons are handed a potion of speed, a weapon coating and a grenade each: see `combat::kit`.)
     let strikers: Vec<String> = members.iter().filter(|m| !crate::play::combat::tactics::caster(m)).cloned().collect();
+    // (The smokepowder bombs stay where they are while the cave-in over Nere stands: `story::strikes` hands those round itself.)
+    let owed = crate::play::story::bombs_owed(player)?;
+    let grenades: Vec<&str> = crate::play::combat::kit::grenades().into_iter().filter(|g| !(owed && g.starts_with(crate::play::story::BOMB_KIND))).collect();
     if share(player, &members, &members, &[REVIVIFY_SCROLL], "a scroll of revivify")?
-        || share(player, &members, &members, &POTIONS, "a healing potion")?
+        || even(player, &members, &members, &POTIONS, "a healing potion")?
         || hand_scrolls(player, host, &members)?
         || share(player, &members, &strikers, &[crate::play::combat::kit::SPEED], "a potion of speed")?
         || share(player, &members, &strikers, &crate::play::combat::kit::coatings(), "a weapon coating")?
-        || share(player, &members, &strikers, &crate::play::combat::kit::grenades(), "a grenade")?
+        || even(player, &members, &strikers, &grenades, "a grenade")?
     {
         // (The next who has none at the next look, soon.)
         player.pack.looked = Some(Instant::now() - LOOK_EVERY + Duration::from_secs(1));
@@ -707,13 +770,37 @@ fn shed(player: &mut Player, members: &[String]) -> Result<Option<Step>, BridgeE
         }
         return Ok(None);
     }
-    let mut sent = 0;
-    for (member, total, spare) in plans {
+    for (member, total, spare) in &plans {
         let shed: f64 = spare.iter().map(Thing::load).sum();
-        let how = if laden_now.contains(&member) { "laden" } else { "heavy" };
-        log_info!(LOG, "{member} is {how} ({total:.0} kg): {} things ({shed:.0} kg) go to the camp's chest", spare.len());
-        for thing in &spare {
-            send(player, &member, thing)?;
+        let how = if laden_now.contains(member) { "laden" } else { "heavy" };
+        log_info!(LOG, "{member} is {how} ({total:.0} kg): {} things ({shed:.0} kg) go to the camp's chest, the party's packs opened for it", spare.len());
+    }
+    // (The packs are opened first, as a player opens them to send a thing to camp: [`ditch`] sends the things once they are on show.)
+    player.bridge.input(&json!([{ "key": PACKS.0 }]))?;
+    player.pack.ditch = Some(Ditch { plans: plans.into_iter().map(|(member, _, spare)| (member, spare)).collect(), opened: Instant::now(), sent: None });
+    Ok(Some(Step::Acted("opened the party's packs for what goes to the camp's chest".into())))
+}
+
+/// Sends what [`shed`] chose to the camp's chest once the party's panel is up (`up`) and was on show for a moment, or did not come up in
+/// time, and leaves the panel on show a moment more with the packs lighter; whoever closes the game's panels closes it then. The step, or
+/// None when nothing is on its way. (The things went with no window at all, out of packs nobody had opened: the user, 2026-12-20, "when
+/// ditching items at least open item menu".)
+pub(crate) fn ditch(player: &mut Player, up: bool) -> Result<Option<Step>, BridgeError> {
+    let Some(ditch) = player.pack.ditch.clone() else { return Ok(None) };
+    if let Some(sent) = ditch.sent {
+        if up && sent.elapsed() < PACKS.1 {
+            return Ok(Some(Step::Waited("the party's packs are on show, lighter".into())));
+        }
+        player.pack.ditch = None;
+        return Ok(None);
+    }
+    if ditch.opened.elapsed() < if up { PACKS.1 } else { PACKS.2 } {
+        return Ok(Some(Step::Waited("the party's packs open for what goes to the camp's chest".into())));
+    }
+    let mut sent = 0;
+    for (member, spare) in &ditch.plans {
+        for thing in spare {
+            send(player, member, thing)?;
             sent += 1;
         }
     }
@@ -723,12 +810,26 @@ fn shed(player: &mut Player, members: &[String]) -> Result<Option<Step>, BridgeE
     // (What the packs hold changed: the counts made of them are made afresh, and the laden are looked at again soon.)
     player.trade.recount();
     player.pack.looked = Some(Instant::now() - LOOK_EVERY + Duration::from_secs(2));
+    player.pack.ditch = if up { Some(Ditch { sent: Some(Instant::now()), ..ditch }) } else { None };
     Ok(Some(Step::Acted(format!("sent {sent} things to the camp's chest"))))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn potions_and_flasks_are_evened_out_among_those_who_use_them() {
+        // (Wyll's eight potions against the others' one each: he hands one to the first of them.)
+        assert_eq!(from_to(&[8, 1, 1, 1], &[true; 4]), Some((0, 1)));
+        assert_eq!(from_to(&[3, 2, 2, 2], &[true; 4]), None, "one more than the others is even enough: nothing goes back and forth");
+        assert!(matches!(from_to(&[2, 0, 2, 2], &[true; 4]), Some((0 | 2 | 3, 1))), "whoever of those with two");
+        // (A caster's flasks all go to those who throw them, the one with fewest first.)
+        assert_eq!(from_to(&[6, 0, 1, 1], &[false, false, true, true]), Some((0, 2)));
+        assert_eq!(from_to(&[1, 0, 4, 3], &[false, false, true, true]), Some((0, 3)));
+        assert_eq!(from_to(&[0, 0, 4, 3], &[false, false, true, true]), None);
+        assert_eq!(from_to(&[5, 5], &[false, false]), None, "nobody to take them");
+    }
 
     /// A thing by its name and unit weight.
     fn thing(item: &str, weight: f64) -> Thing {

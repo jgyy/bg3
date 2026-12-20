@@ -17,7 +17,7 @@ use crate::{log_info, log_warning};
 
 pub(crate) mod areas;
 mod extras;
-mod focus;
+pub(super) mod focus;
 pub(crate) mod limits;
 mod report;
 mod tinker;

@@ -145,6 +145,14 @@ const DOLOR_DONE_WITH: Done = Done::Either(&Done::Flag(DOLOR_DEAD), &Done::Eithe
 const ORIN_NOTE: &str = "S_LOW_SerialKiller_NoteFromOrin_9c029a99-2636-4c19-9ff3-c7564a91cd35";
 /// The word of passage is known (by the note taken or read: the cellar door offers no guess at it).
 const KNOWS_WORD: &str = "LOW_MurderTribunal_Knows_WordOfPassage_839150e6-d168-4c89-a980-68b9e9f60556";
+/// The pass that walks all of Wyrm's Crossing, and the hunt for what is left in it.
+const CROSSING_WALK: &str = "walk every corner of Wyrm's Crossing";
+/// The hunt that follows it.
+const CROSSING_HUNT: &str = "strike down what is left in Wyrm's Crossing";
+/// The pass that walks all of Wyrm's Rock Fortress.
+const ROCK_WALK: &str = "walk every corner of Wyrm's Rock Fortress";
+/// The hunt that follows it.
+const ROCK_HUNT: &str = "strike down what is left in Wyrm's Rock Fortress";
 /// Wyrm's Rock turned against the party (a blow at the coronation): the last save.
 const ALERT: &str = "WYR_WyrmRock_State_AlertState_3d238a15-bb39-411a-8023-23385c98f2b8";
 /// The way from Wyrm's Crossing into the Lower City.
@@ -395,6 +403,15 @@ pub(super) const LINE: &[Objective] = &[
     },
     // (The fortress at peace now, its prison and the wyrm's halls under it are walked into: `areas::AFTER`.)
     plain("look into what is left of Wyrm's Crossing", "BGO_Main_A", Goal::Explore, Done::GivenUp("look into what is left of Wyrm's Crossing")),
+    // (And the two areas by their rows of the game's table, "9 WYR_WyrmsCrossing ... BGO_Main_A ... Wyrm's Crossing" and "9 WYR_WyrmsRock ... Wyrm's
+    // Rock Fortress", each walked in full and cleared of the party's enemies: the user, 2026-12-20, "make sure that the bot fully code this to
+    // explore everything there kill all enemies there". The passes walk to their own area's ground alone, `explore::focus`, the ground the
+    // story watches for trespassers left out as in every pass; the hunts take those the game counts the party's enemies there, and none of
+    // the Fist at peace with it: a blow at them is the fortress turned on the party, and a cell.)
+    plain(CROSSING_WALK, "BGO_Main_A", Goal::Explore, Done::GivenUp(CROSSING_WALK)),
+    Objective { optional: true, ground: Ground::In(&["WYR_WyrmsCrossing"]), ..plain(CROSSING_HUNT, "BGO_Main_A", Goal::Hunt, Done::GivenUp(CROSSING_HUNT)) },
+    plain(ROCK_WALK, "BGO_Main_A", Goal::Explore, Done::Either(&Done::GivenUp(ROCK_WALK), &Done::Flag(ALERT))),
+    Objective { optional: true, ground: Ground::In(&["WYR_WyrmsRock"]), ..plain(ROCK_HUNT, "BGO_Main_A", Goal::Hunt, Done::Either(&Done::GivenUp(ROCK_HUNT), &Done::Flag(ALERT))) },
     super::waypoints::RIVINGTON,
     super::waypoints::SOUTH_SPAN,
     // (Wyrm's Rock's is gone to from its north side, once the party is back from the city: `allies::florrick`.)

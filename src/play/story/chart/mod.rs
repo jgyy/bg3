@@ -48,7 +48,7 @@ pub(super) use jumps::{in_company, in_the_air};
 use jumps::{jump, LONG_FALL};
 use ladders::{doorways, other_end, CLIMBS, GATES, LEAPS};
 use measure::stood_on;
-pub use measure::{approach, comes_back, cramped, deadly_at, on_foot, passes_by, short_of, walk_length, walks_from, walks_from_each, walks_to, way_end, way_there, Walks};
+pub use measure::{approach, comes_back, cramped, deadly_at, on_foot, passes_by, short_of, walk_length, walked_length, walks_from, walks_from_each, walks_to, way_end, way_there, Walks};
 pub(crate) use measure::{climb_towards, every_way, footholds, ground, kept_about};
 pub(crate) use passages::{doors_into, leads_elsewhere, locked_into, locks_anew, passing, try_gaps, unlock_to_use};
 use passages::{party_at, passages, usable};
@@ -263,6 +263,17 @@ pub struct Chart {
 impl Chart {
     /// Forgets the way being followed (a walk stalled, a game loaded: it is found again from where the host stands).
     pub fn forget_way(&mut self) {
+        self.way = None;
+    }
+
+    /// Forgets who went through which passage, and who waits at one (a game loaded: the party stands where the save has it, and a
+    /// passage it took before the load took it nowhere only by the load). (The prison's stairs up, taken half a minute before a save
+    /// was loaded, were found to "lead nowhere" as the host stood at their foot again, and left out of the ways: the party was shut in
+    /// the prison with no way out, 2026-12-20.)
+    pub fn loaded(&mut self) {
+        self.climbs.clear();
+        self.passing.clear();
+        self.waiting = None;
         self.way = None;
     }
 
@@ -536,7 +547,7 @@ fn kept_off(player: &Player, grid: &Grid) -> Vec<Kept> {
     if !line && !player.story.ground.braved {
         off.extend(player.story.harmed.iter().filter(|(_, at)| at.elapsed() < measure::HARMED_AGE).flat_map(|(spot, _)| measure::wide(*spot)));
     }
-    off.into_iter().map(|spot| (spot, KEEP_OFF)).chain(measure::trap_spots(player)).chain(chart.fixtures.lost.kept()).collect()
+    off.into_iter().map(|spot| (spot, KEEP_OFF)).chain(measure::trap_spots(player)).chain(chart.fixtures.lost.kept()).chain(measure::fence(player, grid)).collect()
 }
 
 /// The way on the map from `from` to `to` for `who`: walked, climbed and jumped; where that ends well short and no

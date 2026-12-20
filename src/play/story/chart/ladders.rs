@@ -97,9 +97,14 @@ pub(in crate::play::story) fn near_a_climb(at: Pos) -> bool {
 
 /// The jumps the router does not plan of itself (a ledge higher than its own jumps go, a gap over what the map takes for
 /// deep water): the level and the two spots, seen jumped between in the game where nothing else is said.
-pub(super) const LEAPS: [(&str, Pos, Pos); 3] = [
+pub(super) const LEAPS: [(&str, Pos, Pos); 4] = [
     // (The platform in the colony under Moonrise where the portal out of it opens.)
     ("SCL_Main_A", [869.25, -52.65, -36.25], [869.25, -49.3, -32.25]),
+    // (The sunken floor of the colony's Necrotic Laboratory, where Mol's eyepatch lies, 2.3 m under the walkway round it: the router jumped the
+    // four down there, a gap's jump of 4.7 m, and planned none back up, a ledge's being 2.2 m at most. The map had no way out, the lift was
+    // 94 m off and the game allows no fast travel there: after ninety seconds a save was loaded, seven minutes gone, 2026-12-20. Down it was
+    // seen jumped by all four, from this spot to that.)
+    ("SCL_Main_A", [706.75, 11.04, -104.25], [707.25, 13.32, -100.25]),
     // (The rift by the waterfall south-east of the Underdark's beach, crossed to the cragged rock that leads down into the
     // kuo-toa's cove: from its rim onto a mushroom's cap a metre and a half off and as much lower, and from that cap up
     // onto the next, a metre off and a good metre higher. The map has deep water under both, and the router jumps over
