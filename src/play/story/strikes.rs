@@ -16,6 +16,28 @@ pub(super) fn out_of_sight(player: &Player, who: &str, obj: &str) -> Result<bool
     Ok(player.bridge.is("IsCharacter", obj)? && !player.bridge.is("IsDead", obj)? && !player.bridge.sees(who, obj)?)
 }
 
+/// How long a side matter whose foe lies dead, and is not done by that, is pursued: the body is searched, and that is all there is to do.
+const DEAD_FOE_OPTIONAL: Duration = Duration::from_secs(60);
+/// The same for an objective of the main line (a longer stay: a body the story wakes takes a few tries).
+const DEAD_FOE_MAIN: Duration = Duration::from_secs(120);
+
+/// Gives the objective up when its foe lies dead and the objective is still not done by it (a flag the story sets for itself, a step it never
+/// tells: the body was searched again and again for the length of the patience, and a Done that the death does not bring about never comes).
+/// A side matter is given up for nothing, a main one only given up (taken up again on a trip back). Whether it was given up.
+pub(super) fn dead_foe_left(player: &mut Player, o: &Objective, obj: &str) -> bool {
+    let patience = if o.optional { DEAD_FOE_OPTIONAL } else { DEAD_FOE_MAIN };
+    if !player.story.current.is_some_and(|(name, since)| name == o.name && since.elapsed() > patience) {
+        return false;
+    }
+    log_info!(LOG, "{}: {obj} is dead and the objective is not done by it: given up", o.name);
+    if o.optional {
+        player.story.give_up_for_nothing(o.name);
+    } else {
+        player.story.give_up(o.name);
+    }
+    true
+}
+
 /// What is struck from one spot only, with the spot: the Selûnite outpost's moonstone hangs on its statue's staff over the
 /// gate and is hit from before the gate, on the bridge's side (tried 2026-12-14: from inside the fort fire bolts, magic
 /// missiles and crossbow bolts were all loosed at it and none landed, the statue standing between; one bolt from here broke it).

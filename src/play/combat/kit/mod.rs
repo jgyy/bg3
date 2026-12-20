@@ -47,6 +47,12 @@ pub(crate) fn templates() -> Vec<&'static str> {
     all
 }
 
+/// The templates of the scrolls read on oneself alone: a host with spells of its own hands the spare ones round to the party's weapon fighters, who
+/// read them (see `crate::play::pack`).
+pub(crate) fn ward_templates() -> Vec<&'static str> {
+    wards::templates()
+}
+
 /// What the party buys for its hard fights when it has the gold, the most telling first: each thing's template and how many of it the
 /// party keeps. (Nothing the fights do not use is on it: a trader's shelf is full of that.)
 pub(crate) fn shopping() -> &'static [(&'static str, i64)] {
@@ -252,6 +258,15 @@ pub(super) fn short(template: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_scrolls_a_caster_host_hands_round_are_the_ones_read_on_oneself_and_no_other() {
+        let all = templates();
+        let wards = ward_templates();
+        assert!(!wards.is_empty() && wards.iter().all(|w| all.contains(w)), "every ward is a scroll of the kit");
+        assert!(wards.iter().any(|w| w.contains("Haste")) && wards.iter().any(|w| w.contains("MirrorImage")) && wards.iter().any(|w| w.contains("Stoneskin")), "the ones Wyll held unread");
+        assert!(wards.iter().all(|w| !scrolls::templates().contains(w)), "none is a scroll read at an enemy");
+    }
 
     #[test]
     fn the_kit_is_named_whole_and_a_hard_fight_is_told() {

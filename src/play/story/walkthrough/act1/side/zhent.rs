@@ -7,6 +7,9 @@
 //! touched. None of these objectives opens or unlocks the shipment's chest, threatens Rugan or Zarys, takes the Iron Flask, or pays
 //! for the artist (a price of 600 to 1,000 gold: the walkthrough spends no gold on him). Every one is optional and given up within
 //! five minutes where it comes to nothing.
+//!
+//! The talks that complete the quests of the neighbourhood come first in the line: Rugan in the gnolls' cave (the pass-phrase), Benryn of the burned inn (his
+//! wife's body, the dowry ring handed him) and, in the hideout, the artist Oskar (spoken to, freed by Brem's persuasion, sent off to Baldur's Gate).
 
 use super::super::*;
 
@@ -101,14 +104,99 @@ const ZARYS_HEARD: (&[&str], &[&str]) = (
 );
 /// The pass-phrase is said at the barn's hatch (the guides: "Little serpent, long shadow"; unverified as the option's wording).
 const PASSWORD_ANSWERS: &[&str] = &["little serpent"];
-/// The talk with Brem about the artist (bg3.wiki, Free the Artist; unverified wording): the "pet artist", the protection he sells, and the
-/// persuasion that the artist will be looked for. Never the purchase: it costs 600 to 1,000 gold.
-const ARTIST_ANSWERS: &[&str] = &["pet artist", "protection", "someone will be looking for him"];
 /// What the talks with the Zhentarim never say: a threat, or the pay of the purchase.
-const ZHENT_NEVER: &[&str] = &["attack", "kill", "threaten", "buy him"];
+const ZHENT_NEVER: &[&str] = &["attack", "kill", "threaten", "buy him", "pay him", "buy your prisoner"];
+
+/// Oskar Fevras, the artist the Zhentarim keep in the hideout's cage, about (295, -250) (`Act1_PLA_HuntCoward.txt:186-189`, dialog
+/// `PLA_ZhentDungeon_DoubtingArtist`). Named by the story's own scripts both `S_PLA_` and `S_GLO_`: by the one id.
+const OSKAR: &str = "S_GLO_DoubtingArtist_3ae152be-8ff6-420c-81a0-68d6a55cd5bd";
+/// The journal's quest of the artist ("Free the Artist"), by the id of the story's scripts.
+const ARTIST_QUEST: &str = "GLO_DoubtingArtist";
+/// The artist has been spoken to in his cage (`ZhentDungeon_MeetArtist`: what Brem's "let him go" asks of the party, `PLA_ZhentDungeon_Zhent03`).
+const ARTIST_MET: Done = Done::Either(&Done::Step(ARTIST_QUEST, "ZhentDungeon_MeetArtist"), &ARTIST_FREE);
+/// What is said to Oskar and Brem about him (dialogs `PLA_ZhentDungeon_Zhent03` and `PLA_ZhentDungeon_DoubtingArtist`): "He's not a pet, he's a prisoner", then
+/// the Persuasion (DC 20) "someone will be looking for him" or the Intimidation "skip threats" (both set `FreedByPersuade`, the guards let him go); no gold is
+/// paid ("Pay him.", "I can spare a little."), and he is never called a slave ("My slaves do not speak until they are spoken to": he flees).
+pub(crate) const ARTIST_FREEING: (&[&str], &[&str]) = (
+    &["not a pet", "someone will be looking for him", "skip threats", "pet artist", "nothing to give", "until baldur's gate"],
+    &["slaves do not speak", "spare a little", "pay him", "buy your prisoner", "worth my while", "tragically", "priceless", "attack", "kill"],
+);
+/// The talk with the shipment's guard Rugan in the gnoll cave (dialog `PLA_ZhentShipment_Agent_001`): his thanks, where he is bound and the pass-phrase he tells
+/// ("little serpent, long shadow", `RuganToldPassword`); never the questions about his cargo that end with a threat or a payment.
+pub(crate) const RUGAN_TALK: (&[&str], &[&str]) = (
+    &["grim sight", "where are you heading", "where's that", "i'll deal with the gnolls", "hold the line"],
+    &["what's in the chest", "you're zhentarim", "pay up", "coin", "cargo", "roar", "stop asking", "you're on your own", "leave you behind", "get in the way", "fight for free", "head on"],
+);
+/// Rugan, the Zhentarim's guard of the shipment, who with Olly was held by the gnolls: at (38, 41, 623) in the cave (`Act1_PLA_ZhentShipment.txt:5, 36`).
+const RUGAN: &str = "S_PLA_ZhentShipment_Agent_001_fd9b4edd-7828-4e22-85a9-ead2ba9d29e4";
+/// Set once the gnolls' chief, the conflicted flind, is gone from the cave (`Act1_PLA_ConflictedFlind.txt`): Rugan then talks of what he was bound for.
+const FLIND_GONE: &str = "PLA_ConflictedFlind_State_Gone_4152beef-e7d1-e10f-7b06-62584d3571f2";
+/// Set once Rugan has talked after the gnolls were killed (`PLA_ZhentShipment_Agent_001`, greeting `dcfae512`).
+const RUGAN_TALKED: &str = "PLA_ZhentShipment_State_TalkedAfterKilledGnolls_8c60be2a-fb0a-ec52-ca14-883cab378dc0";
+/// The quest of the half-elf pinned in the burning inn ("Rescue the Trapped Man"), by the id of the story's scripts.
+const HALF_ELF: &str = "PLA_StuckHalfElf";
+/// Benryn's wife Miri, dead in one of Waukeen's Rest's burned houses (`Act1_PLA_TavernInvestigation_Surroundings.txt:705-760`): searching her body sets the
+/// journal's "FoundWife", and tells the party where she lay.
+const WIFE: &str = "S_PLA_Tavern_DeadCiv1_1ed658d0-e88a-4b7b-ab9e-1e520ae7d0c7";
+/// Set once Benryn has stood by his wife's body (`PLA_TavernInvestigation_State_HalfElfFoundWife`, the journal's "ReachedWife").
+const REACHED_WIFE: &str = "PLA_TavernInvestigation_State_HalfElfFoundWife_6cd9377b-e300-4396-94d0-c537fd193a48";
+/// The name of the search of Miri's body (an objective that comes to its end by being given up once the body was opened).
+const SEARCH_WIFE: &str = "search the body of Benryn's wife in Waukeen's Rest";
+/// What Benryn is told (dialog `PLA_StuckHalfElf_Freed`): the party will look for his wife, her body was found, and the dowry is handed over with the kind words
+/// ("I found the dowry. Here."); never "I'm keeping it", nor the harsh ones.
+pub(crate) const BENRYN_TALK: (&[&str], &[&str]) = (
+    &["who are you looking for", "can you tell me what she looks like", "i can look for her", "found her body", "found the dowry", "found this chest"],
+    &["almost certainly dead", "save your breath", "keeping it", "don't have it"],
+);
+
+/// Benryn is dead: his talks are done with, as there is nobody to talk to (the party stood 4 m from his body, walking up to it and back, "ask the freed Benryn whom he
+/// looks for", for minutes, 2026-12-20: he had died before the save the party went back to, with the flag of his freeing set).
+const BENRYN_DEAD: Done = Done::Dead(BENRYN);
 
 /// Its objectives, in order.
 pub(crate) const LINE: &[Objective] = &[
+    // The shipment's guard (quest PLA_ZhentShipment, steps FoundCaravan, SavedAgents, GotPassword): once the gnolls' chief is gone from the cave on the Risen
+    // Road, Rugan thanks the party and tells the pass-phrase of the Zhentarim's hideout (the flag RuganToldPassword). The questions about his cargo and the pay
+    // are left out of the talk: they lead into a threat on his part or the party's.
+    Objective {
+        optional: true,
+        prefer: RUGAN_TALK.0,
+        avoid: RUGAN_TALK.1,
+        needs: Some(&Done::Flag(FLIND_GONE)),
+        ..plain(
+            "hear the shipment's guard Rugan out in the gnolls' cave",
+            "WLD_Main_A",
+            Goal::Talk(RUGAN),
+            Done::Either(&Done::Flag(RUGAN_TOLD), &Done::Either(&Done::Flag(RUGAN_TALKED), &PASSWORD_KNOWN)),
+        )
+    },
+    // Benryn, freed from the beam in the inn (quest PLA_StuckHalfElf, "Rescue the Trapped Man"): he tells whom he looks for (the step LearnedWife), the party
+    // searches the burned houses for her (the journal's FoundWife, from her body being opened), and tells him, so that he stands by her body (ReachedWife).
+    // The dowry ring of the barn's hay is handed him after (a talk with the ring in the pack: the step ReturnedGold, Folk Hero's inspiration).
+    Objective {
+        optional: true,
+        prefer: BENRYN_TALK.0,
+        avoid: BENRYN_TALK.1,
+        needs: Some(&Done::Flag(BENRYN_FREED)),
+        ..plain("ask the freed Benryn whom he looks for", "WLD_Main_A", Goal::Talk(BENRYN), Done::Either(&BENRYN_DEAD, &Done::Either(&Done::Step(HALF_ELF, "LearnedWife"), &Done::Flag(REACHED_WIFE))))
+    },
+    Objective {
+        optional: true,
+        needs: Some(&Done::Step(HALF_ELF, "LearnedWife")),
+        ..plain(SEARCH_WIFE, "WLD_Main_A", Goal::Attack(WIFE), Done::Either(&Done::Step(HALF_ELF, "FoundWife"), &Done::Either(&Done::Flag(REACHED_WIFE), &Done::GivenUp(SEARCH_WIFE))))
+    },
+    Objective {
+        optional: true,
+        prefer: BENRYN_TALK.0,
+        avoid: BENRYN_TALK.1,
+        needs: Some(&Done::Step(HALF_ELF, "FoundWife")),
+        ..plain(
+            "tell Benryn that his wife lies dead in the burned houses",
+            "WLD_Main_A",
+            Goal::Talk(BENRYN),
+            Done::Either(&BENRYN_DEAD, &Done::Either(&Done::Flag(REACHED_WIFE), &Done::Step(HALF_ELF, "ReachedWife"))),
+        )
+    },
     // The dowry (quest PLA_StuckHalfElf, steps KnowDowry and DowryGold): the haystack used, a Perception check against 15 of whoever uses
     // it (one each, with advantage once the dowry is known of) shows the chest (Act1_PLA_TavernInvestigation_Surroundings.txt:78, 784-790;
     // GLO_Skillchecks.txt:528-538, a check of the item's use, `UseStarted`), and the ring is taken out of it. Handing it to Benryn is a
@@ -128,6 +216,13 @@ pub(crate) const LINE: &[Objective] = &[
         optional: true,
         needs: Some(&Done::There(DOWRY_CHEST)),
         ..plain("take the dowry ring out of the barn's chest", "WLD_Main_A", Goal::Take(DOWRY_RING), Done::Either(&Done::Held(DOWRY_RING), &Done::Flag(HAS_DOWRY)))
+    },
+    Objective {
+        optional: true,
+        prefer: BENRYN_TALK.0,
+        avoid: BENRYN_TALK.1,
+        needs: Some(&Done::Both(&Done::Held(DOWRY_RING), &Done::Flag(REACHED_WIFE))),
+        ..plain("give Benryn the dowry ring", "WLD_Main_A", Goal::Talk(BENRYN), Done::Either(&BENRYN_DEAD, &Done::Step(HALF_ELF, "ReturnedGold")))
     },
     // The Zhentarim's hideout (area PLA_ZhentHideout, "Zhentarim Basement", level 4): down the barn's hatch with the pass-phrase said.
     // (Salazon, who guards the cellar, asks for it, and leaves peacefully once it is said: Act1_PLA_HuntCoward.txt:1578-1590.)
@@ -164,13 +259,31 @@ pub(crate) const LINE: &[Objective] = &[
         needs: Some(&Done::Both(&Done::Near(HIDEOUT_WAYPOINT, HIDEOUT_CAVE), &Done::Unset(HIDEOUT_FALLEN))),
         ..plain("report to Zarys in the Zhentarim's hideout", "WLD_Main_A", Goal::Talk(ZARYS), SHIPMENT_REWARDED)
     },
-    // The artist (quest GLO_DoubtingArtist): the talk with Brem about him; given up after two talks where it comes to a price.
+    // The artist (quest GLO_DoubtingArtist, "Free the Artist"): Oskar is spoken to in his cage first (the step ZhentDungeon_MeetArtist, which Brem's "let him go"
+    // asks of the party), then Brem is told he is no pet and that someone will look for him (Persuasion DC 20, or the Intimidation that is "skip threats": the
+    // host's own roll, guided), which sets FreedByPersuade; no gold is paid. Oskar is sent off after, with "I've nothing to give" and his "Until Baldur's Gate, then!"
+    // (the step ZhentDungeon_LeftForBG, for the portrait of Act 3). Given up after two talks where it comes to a price.
     Objective {
         optional: true,
-        prefer: ARTIST_ANSWERS,
-        avoid: ZHENT_NEVER,
+        prefer: ARTIST_FREEING.0,
+        avoid: ARTIST_FREEING.1,
+        needs: Some(&Done::Both(&Done::Flag(SAID_PASSWORD), &Done::Unset(HIDEOUT_FALLEN))),
+        ..plain("speak to the Zhentarim's caged artist", "WLD_Main_A", Goal::Talk(OSKAR), ARTIST_MET)
+    },
+    Objective {
+        optional: true,
+        guided: true,
+        prefer: ARTIST_FREEING.0,
+        avoid: ARTIST_FREEING.1,
         needs: Some(&Done::Both(&Done::Flag(SAID_PASSWORD), &Done::Unset(HIDEOUT_FALLEN))),
         ..plain("ask Brem about the Zhentarim's pet artist", "WLD_Main_A", Goal::Talk(BREM), ARTIST_FREE)
+    },
+    Objective {
+        optional: true,
+        prefer: ARTIST_FREEING.0,
+        avoid: ARTIST_FREEING.1,
+        needs: Some(&ARTIST_FREE),
+        ..plain("send the freed artist off to Baldur's Gate", "WLD_Main_A", Goal::Talk(OSKAR), Done::Step(ARTIST_QUEST, "ZhentDungeon_LeftForBG"))
     },
     // Brem's special stock, once Zarys has opened it (the first round of the Zhentarim's trader came before it was).
     Objective {

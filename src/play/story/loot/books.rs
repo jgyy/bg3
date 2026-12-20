@@ -17,8 +17,9 @@ const LOG: Logger = Logger::new("bg3bot.books");
 const BETWEEN: Duration = Duration::from_secs(5);
 /// How long after all carried was read the packs are looked through again.
 const LOOK_AGAIN: Duration = Duration::from_secs(60);
-/// What the names of things to be read hold.
-const READABLE: [&str; 11] = ["BOOK_", "Book", "Letter", "Note", "Journal", "Diary", "Pamphlet", "Shanty", "TargetList", "AlexanderList", "FrancList"];
+/// What the names of things to be read hold. (A treasure map too: read, the Masons' Guild's shows the hidden wall in Moonrise's cellar and
+/// the mounds of its prison, `Act2_MOO_HiddenTreasure.txt`.)
+const READABLE: [&str; 12] = ["BOOK_", "Book", "Letter", "Note", "Journal", "Diary", "Pamphlet", "Shanty", "TargetList", "AlexanderList", "FrancList", "TreasureMap"];
 /// What the names of things that look it and are not to be used hold (a scroll used is a spell cast).
 const NOT_READABLE: [&str; 7] = ["SCROLL", "Scroll", "SCR_", "DangerousBook", "Tharchiate", "CursedTome", "Posthouse_MissingLetter"];
 

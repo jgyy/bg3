@@ -30,6 +30,18 @@ const ANSWERS: Duration = Duration::from_secs(12);
 /// How often one is asked before they are left as they are. (Only the first few answers of a long list are in sight, and the one looked
 /// for stands at its end: each time one is asked something else of it is got over with.)
 const ASKS: u32 = 8;
+/// How often Halsin is asked: his talk in Act 2 offers no way to join, only his grove and Thaniel (asked eight times and again, the host stood still in camp for ten
+/// seconds at a time, 2026-12-20: "now not moving in camp").
+const HALSIN_ASKS: u32 = 2;
+
+/// How often `who` is asked before they are left as they are.
+fn asks_for(who: &str) -> u32 {
+    if same(who, super::walkthrough::HALSIN) {
+        HALSIN_ASKS
+    } else {
+        ASKS
+    }
+}
 /// How long after a journey to camp was asked for another is.
 const VISIT_EVERY: Duration = Duration::from_secs(15);
 /// How long after the party came to camp those in it are looked for (they are set down a moment after it).
@@ -154,12 +166,15 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
     if !here && arrived.elapsed() < SETTLES {
         return Ok(Some(Step::Waited(format!("{who} is looked for in camp"))));
     }
-    if !here || asked >= ASKS {
+    if !here || asked >= asks_for(&who) {
         // (Nobody is waited for for good: an objective that needs them is left, the usual three are made do without.)
         if !trained.is_empty() {
             log_warning!(LOG, "{who} {}: the training goes on without them", if here { "does not do as asked" } else { "is not in camp" });
             let level = player.bridge.level(host)?.unwrap_or_default();
             player.story.roster_of.asks.clear();
+            if here {
+                player.story.roster_of.drill.declined(&who, level);
+            }
             player.story.roster_of.drill.refused(&who, level);
             return Ok(Some(Step::Acted(format!("{who} is left as they are"))));
         }

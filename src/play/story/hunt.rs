@@ -139,6 +139,13 @@ const IN_REACH: [&str; 6] = ["S_SHA_SilentLibrary_", "S_SHA_TadpoledSkeletons_",
 /// The dens among the places out of reach: prey for the hunt the walkthrough sends among them ([`Ground::Dens`]), which
 /// weighs each group as any other (the party fell to none it was not expected to beat, and what it falls to is remembered).
 const DENS: [&str; 3] = ["S_UND_", "S_PLA_ZhentDungeon_", "S_FOR_Bottomless_"];
+/// The lairs among the places out of reach: the towers of Moonrise and the colony under the towers. Their enemies are prey for the
+/// hunt the walkthrough sends among them once their story is told ([`Ground::Lair`]), within its reach of one spot of them, and
+/// weighed as any other group (what the party falls to there is remembered, and left).
+const LAIRS: [&str; 2] = ["S_MOO_", "S_COL_"];
+/// What the lairs' hunt leaves to the story all the same: the hall of Ketheric's showdown, whose fight begins at its door and with the
+/// party gathered and rested (its foes stand 50 m below the colony's top, and no hunt walks there).
+const LAIR_NOT: [&str; 2] = ["S_COL_Showdown", "S_COL_KethericShowdown"];
 
 /// The hunt's knowledge.
 #[derive(Debug, Clone, Default)]
@@ -151,6 +158,8 @@ pub struct Hunt {
     unreachable_streak: u32,
     /// whether the hunt under way goes among the dens too ([`Ground::Dens`])
     dens: bool,
+    /// whether the hunt under way goes among the lairs too ([`Ground::Lair`])
+    lairs: bool,
     /// the enemies around, as last looked at
     sightings: Vec<Sighting>,
     /// when they were looked at
@@ -254,14 +263,19 @@ impl Hunt {
 
     /// The enemies seen alive that the hunt may go after at all (none turned to stone).
     fn alive(&self, dead: &BTreeSet<String>) -> Vec<&Sighting> {
-        let in_reach = |name: &str| IN_REACH.iter().any(|p| name.starts_with(p)) || (self.dens && DENS.iter().any(|p| name.starts_with(p)));
+        let in_reach = |name: &str| {
+            IN_REACH.iter().any(|p| name.starts_with(p))
+                || (self.dens && DENS.iter().any(|p| name.starts_with(p)))
+                || (self.lairs && LAIRS.iter().any(|p| name.starts_with(p)) && !LAIR_NOT.iter().any(|p| name.starts_with(p)))
+        };
         let out_of_reach = |name: &str| OUT_OF_REACH.iter().any(|p| name.starts_with(p)) && !in_reach(name);
         self.foes(dead).into_iter().filter(|s| !out_of_reach(&s.name) && !stone(&s.name)).collect()
     }
 
-    /// Every enemy seen alive, wherever it stands.
+    /// Every enemy seen alive, wherever it stands. (Not one of the company or the allies, whom a quest's failing may have turned on the party: they
+    /// are not hunted, and fought only in self-defence.)
     fn foes(&self, dead: &BTreeSet<String>) -> Vec<&Sighting> {
-        self.sightings.iter().filter(|s| s.enemy && !s.dead && s.at.is_some() && !dead.contains(guid(&s.name))).collect()
+        self.sightings.iter().filter(|s| s.enemy && !s.dead && s.at.is_some() && !dead.contains(guid(&s.name)) && !super::company::is_ours(&s.name)).collect()
     }
 
     /// Whether `s` (one of `alive`) is fair prey: a walk may lead to it, and its group is one the party can be
@@ -448,10 +462,11 @@ fn survey(player: &mut Player, who: &str, from: Pos, name: &str, ground: Ground)
         player.story.hunt.sightings = player.bridge.survey(who, &around)?;
         // (Only what stands on the hunt's own ground, where the walkthrough keeps it to one.)
         player.story.hunt.dens = ground == Ground::Dens;
+        player.story.hunt.lairs = matches!(ground, Ground::Lair(..));
         match ground {
             Ground::Anywhere | Ground::Dens => {}
             Ground::Below(height) => player.story.hunt.sightings.retain(|s| s.at.is_some_and(|at| at[1] < height)),
-            Ground::Around(centre, reach) => {
+            Ground::Around(centre, reach) | Ground::Lair(centre, reach) => {
                 let centre = player.bridge.position(centre)?;
                 player.story.hunt.sightings.retain(|s| s.at.zip(centre).is_some_and(|(at, c)| flat_distance(at, c) <= reach));
             }
@@ -775,6 +790,21 @@ mod tests {
         let dead = BTreeSet::new();
         assert_eq!(h.alive(&dead).len(), 1, "the queen is never hunted, nor Gortash's guard");
         assert_eq!(h.foes(&dead).len(), 3, "but they are a danger to keep clear of");
+    }
+
+    #[test]
+    fn the_lairs_are_prey_only_for_the_hunt_sent_among_them() {
+        let sightings = vec![
+            enemy("S_MOO_FlyingGhoul_000_6a6a2784-47b0-4838-bc6a-31288ac99158", 5, 30, 0.0),
+            enemy("S_COL_Barracks_SkullLasher_001_78fe0419", 5, 40, 5.0),
+            enemy("S_COL_ShowdownIntDev_01_1d5e1f55", 5, 30, 7.0),
+            enemy("S_FOR_Bottomless_SpiderQueen", 5, 90, 9.0),
+        ];
+        let dead = BTreeSet::new();
+        let kept_out = Hunt { sightings: sightings.clone(), ..Default::default() };
+        assert!(kept_out.alive(&dead).is_empty(), "no other hunt goes among the towers' and the colony's own");
+        let sent = Hunt { lairs: true, sightings, ..Default::default() };
+        assert_eq!(sent.alive(&dead).len(), 2, "the lairs' ghoul and lasher are prey, the spiders' queen and the showdown's devourer never");
     }
 
     #[test]

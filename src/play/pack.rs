@@ -121,6 +121,8 @@ const CROWDED_LEFT: Duration = Duration::from_secs(90);
 const TRIES: u32 = 4;
 /// How long a member that stays laden whatever is sent is left so.
 const LEFT_LADEN: Duration = Duration::from_secs(600);
+/// How often the party is looked at for the laden before it loots, in seconds' length.
+const RELIEVE_EVERY: Duration = Duration::from_secs(3);
 
 /// What the bot knows of the packs.
 #[derive(Debug, Clone, Default)]
@@ -143,6 +145,8 @@ pub struct Pack {
     weighed: Option<Instant>,
     /// who was found over their soft limit at that weighing and has not been seen to yet
     crowd: Vec<String>,
+    /// when the laden were last looked for ahead of the looting (see [`relieve`])
+    relieved: Option<Instant>,
 }
 
 /// One thing in a pack.
@@ -516,17 +520,27 @@ fn share(player: &Player, members: &[String], takers: &[String], templates: &[&s
     Ok(false)
 }
 
-/// Hands the host's scrolls for a fight (see `crate::play::combat::kit`) to the members who would read them, where the
-/// host fights in rages and reads none in one: one at a look, to whoever of the others (no caster: it has its own
-/// spells) holds fewest; whether one changed hands.
+/// Hands the host's scrolls for a fight (see `crate::play::combat::kit`) to the members who would read them: where the host fights in rages, all of
+/// them (it reads none in one); where the host has spells of its own, the scrolls read on oneself it has more than one of (it keeps one of each: Wyll
+/// held two Haste, two Stoneskin and two Mirror Image and fought a hard fight reading none, 2026-12-20). One at a look, to whoever of the others
+/// (no caster: it has its own spells) holds fewest; whether one changed hands.
 fn hand_scrolls(player: &Player, host: &str, members: &[String]) -> Result<bool, BridgeError> {
     let readers: Vec<&String> = members.iter().filter(|m| !same(m, host) && !crate::play::combat::tactics::caster(m)).collect();
-    if readers.is_empty() || !crate::play::combat::tactics::rager(player, host)? {
+    let rages = crate::play::combat::tactics::rager(player, host)?;
+    if readers.is_empty() || !(rages || crate::play::combat::tactics::caster(host)) {
         return Ok(false);
     }
-    let templates = crate::play::combat::kit::templates();
+    let templates = if rages { crate::play::combat::kit::templates() } else { crate::play::combat::kit::ward_templates() };
     let held = |who: &str| -> Result<Vec<Option<String>>, BridgeError> { player.bridge.items_in_inventories(&templates.iter().map(|t| (*t, who)).collect::<Vec<_>>()) };
-    let Some(scroll) = held(host)?.into_iter().flatten().next() else { return Ok(false) };
+    let mut spare: Option<String> = None;
+    for stack in held(host)?.into_iter().flatten() {
+        let amount = player.bridge.query("GetStackAmount", &[json!(stack), Value::Null, Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).unwrap_or(1);
+        if rages || amount >= 2 {
+            spare = Some(stack);
+            break;
+        }
+    }
+    let Some(scroll) = spare else { return Ok(false) };
     let mut fewest: Option<(usize, &String)> = None;
     for reader in readers {
         let count = held(reader)?.into_iter().flatten().count();
@@ -607,10 +621,30 @@ pub fn tidy(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         player.pack.looked = Some(Instant::now() - LOOK_EVERY + Duration::from_secs(3));
         return Ok(Some(Step::Acted("used a potion or a scroll of the packs".into())));
     }
+    shed(player, &members)
+}
+
+/// Lightens the laden at once, ahead of the looting and of the checks that wait on it: the loot of a battle (three ring mails of 17 kg each off the skeletons
+/// of one fight, with two greatclubs and four swords) was carried to the last body before the packs were seen to, and the host fought on at a stroll, no jump
+/// to its name and three times the metres a step, 2026-12-20: "help to better deal with encumbered part". Nothing is done where nobody is laden.
+pub fn relieve(player: &mut Player) -> Result<Option<Step>, BridgeError> {
+    if player.pack.relieved.is_some_and(|t| t.elapsed() < RELIEVE_EVERY) || player.state.in_combat() {
+        return Ok(None);
+    }
+    player.pack.relieved = Some(Instant::now());
+    let members = story::party(player)?;
+    if laden(player, &members)?.is_empty() {
+        return Ok(None);
+    }
+    shed(player, &members)
+}
+
+/// Sends the spare things of the laden (and of those over their soft limit) to the camp's chest: the step, or None where nobody has anything to send.
+fn shed(player: &mut Player, members: &[String]) -> Result<Option<Step>, BridgeError> {
     let weights = weights(player);
-    let laden_now = laden(player, &members)?;
+    let laden_now = laden(player, members)?;
     // (Before the game's weight status: spare things go once a pack passes half what it may carry.)
-    let crowd: Vec<String> = crowded(player, &weights, &members)?.into_iter().filter(|m| !laden_now.contains(m)).collect();
+    let crowd: Vec<String> = crowded(player, &weights, members)?.into_iter().filter(|m| !laden_now.contains(m)).collect();
     if laden_now.is_empty() && crowd.is_empty() {
         player.pack.stuck = 0;
         player.pack.left = None;

@@ -4,27 +4,27 @@ use super::act3::ULMA;
 use super::{plain, Done, Goal, Objective, ASTARION, JAHEIRA, KARLACH, MINSC, RECRUIT};
 
 /// Dammon, the smith from the Grove and the Last Light, at his forge in the Lower City.
-const DAMMON: &str = "S_DEN_Weaponsmith_e2ad06ec-8034-479a-9f69-b86faea6dc79";
+pub(super) const DAMMON: &str = "S_DEN_Weaponsmith_e2ad06ec-8034-479a-9f69-b86faea6dc79";
 /// Infernal iron in a crate of the Guild's smugglers.
 const IRON_CRATE: &str = "S_LOW_InfernalPlate_000_d760af79-fd44-4516-81c3-02e599c9bfe0";
 /// Infernal iron in the cellar by the submersible's dock.
 const IRON_CELLAR: &str = "S_LOW_InfernalPlate_001_7eb7e570-a5f7-4630-be02-8ae107fc02c5";
 /// Karlach's heart was mended once.
-const HEART_ONE: &str = "GLO_ForgingOfTheHeart_State_KarlachUpgraded_a818e2f5-9e0c-4ab3-8c1e-00765d3b892f";
+pub(super) const HEART_ONE: &str = "GLO_ForgingOfTheHeart_State_KarlachUpgraded_a818e2f5-9e0c-4ab3-8c1e-00765d3b892f";
 /// It was mended a second time: she may be touched again.
-const HEART_TWO: &str = "GLO_ForgingOfTheHeart_State_KarlachSecondUpgrade_f6dc0de4-1089-43c0-b392-306a9a44387c";
+pub(super) const HEART_TWO: &str = "GLO_ForgingOfTheHeart_State_KarlachSecondUpgrade_f6dc0de4-1089-43c0-b392-306a9a44387c";
 /// It was mended once or twice (the second mending takes the first one's mark away).
-const MENDED: Done = Done::Either(&Done::Flag(HEART_ONE), &Done::Flag(HEART_TWO));
+pub(super) const MENDED: Done = Done::Either(&Done::Flag(HEART_ONE), &Done::Flag(HEART_TWO));
 /// The second mending may be asked for (after a night).
-const HEART_READY: &str = "HAV_ForgingOfTheHeart_State_ReadyForSecondUpgrade_edce0ffd-21d1-7a6c-2b55-a3e749d06fca";
+pub(super) const HEART_READY: &str = "HAV_ForgingOfTheHeart_State_ReadyForSecondUpgrade_edce0ffd-21d1-7a6c-2b55-a3e749d06fca";
 /// The grave of Karlach's father.
 const FATHER_GRAVE: &str = "S_LOW_KarlachParents_Father_0b5f891e-88b9-4632-8191-5dbe65e4ca64";
 /// She stood at her parents' graves.
 const GRAVE_SEEN: &str = "LOW_Karlach_State_VisitedParentsGrave_010b0502-962f-4927-aecb-6b539c528afb";
 /// What is said to Dammon.
-const HEART_YES: &[&str] = &["let's see what his upgrade involves", "let's do it", "good news", "give him the iron", "bad news", "let dammon speak", "karlach"];
+pub(super) const HEART_YES: &[&str] = &["let's see what his upgrade involves", "let's do it", "good news", "give him the iron", "bad news", "let dammon speak", "karlach"];
 /// What is not (the last three give the iron away for wares).
-const HEART_NO: &[&str] = &["can wait", "fall in line", "think about it first", "tampering", "material you could work with", "i found this metal", "i've got this metal"];
+pub(super) const HEART_NO: &[&str] = &["can wait", "fall in line", "think about it first", "tampering", "material you could work with", "i found this metal", "i've got this metal"];
 
 /// Karlach's heart (GLO_Origin_Karlach_PostEA.txt): two pieces of infernal iron, and a night between the smith's two mendings.
 pub(super) const HEART: &[Objective] = &[

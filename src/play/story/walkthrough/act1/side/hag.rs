@@ -9,6 +9,9 @@
 //! is freed is the plea she makes inside the fight (Act1_HAG_HagLair_Combat.txt:729-757), when her health is under a fifth at the start of her
 //! turn. Mayrina was moved into the lair's cage when the teahouse's first scene ended on "Leave" (Act1_HAG_Hag.txt:497-500 and Act1_HAG_HagLair_Combat.txt:470-500), so no
 //! talk upstairs brings Ethel to drop her disguise any more.
+//!
+//! After the fight come the lair's own camp (the granite cave's, for the area gate), the wand of Mayrina's husband from the workshop and her talk at his
+//! grave behind the teahouse (`GRAVE_TALK`): the wand given her with good wishes, which the journal closes as "LeftHusband".
 
 use super::super::*;
 
@@ -95,6 +98,22 @@ const MAYRINA_FREE: Done = Done::Either(&Done::Flag(PEN_OPENED), &Done::Either(&
 const MAYRINA_TALK: (&[&str], &[&str]) = (
     &["yes. she's left this place for good", "i took care of her", "why the hells would you even consider that", "keep it. you don't owe me anything"],
     &["less crying", "whining", "shouldn't have helped", "pure selfishness", "worthless"],
+);
+/// The wand of Mayrina's husband ("Bitter Divorce"), a story item of the lair's workshop (Act1_HAG_HagSpawn.txt:9, 467; the wiki's "Save Mayrina"): held
+/// by the party it sets the journal's "FoundWand" (Act1_HAG_HagAmbush.txt:217-235) and gives Mayrina's talk at the grave its offer.
+const WAND: &str = "S_HAG_Wand_SummonHusband_70bc9907-91c1-4e69-ad50-53e402eca22f";
+/// How Mayrina's talk at her husband's grave ends, by the journal's steps (HAG_Hagspawn_ResurrectHusband.lsj): she and Connor leave for Baldur's Gate
+/// (`LeftHusband`, 60 experience at level 4, and the approval of Wyll, Gale and Karlach), or the wand was kept, broken or the husband struck down.
+const HUSBAND_ENDED: Done = Done::Either(
+    &Done::Step(SAVE_MAYRINA, "LeftHusband"),
+    &Done::Either(&Done::Step(SAVE_MAYRINA, "TookHusband"), &Done::Either(&Done::Step(SAVE_MAYRINA, "DestroyedWand"), &Done::Step(SAVE_MAYRINA, "KilledHusband"))),
+);
+/// Mayrina's talk at the grave (HAG_Hagspawn_ResurrectHusband.lsj): she is told of the wand, it is pointed at the coffin, and the wand is given her with
+/// good wishes. Never "Snap the wand in two." (no experience, she curses the party), "Pocket the wand anyway." and "I'll make use of him" (the wand
+/// kept, the wife robbed), nor the blows at her husband, nor the burying of him again.
+pub(crate) const GRAVE_TALK: (&[&str], &[&str]) = (
+    &["i found a wand", "point the wand", "good luck to you and connor", "all yours", "this is how things turned out"],
+    &["snap the wand", "pocket the wand", "make use of him", "kill the undead", "smite", "get in my way", "bury him again", "dead should stay dead"],
 );
 
 /// Its objectives, in order.
@@ -205,8 +224,35 @@ pub(crate) const LINE: &[Objective] = &[
         needs: Some(&Done::Both(&Done::Flag(HAG_DEFEATED), &MAYRINA_FREE)),
         ..plain("hear Mayrina out in the lair", "WLD_Main_A", Goal::Talk(MAYRINA), Done::Step(SAVE_MAYRINA, "SavedMayrina"))
     },
+    // The lair is a campsite of the game's own once the hag is gone (the granite cave's, `CAMP_GraniteCave`: the triggers of her combat arena, gallery and workshop
+    // are the granite camp's, Act1a_Camp.txt `DB_MiniCampTrigger`; the wiki: no camp there while Ethel lives and is in it). The party goes to camp from the pen's lever,
+    // in her combat arena, and returns: the area's visit the area gate asks (the Whispering Depths' waypoint never found, its own camp was given up).
+    Objective {
+        optional: true,
+        sleepless: true,
+        needs: Some(&Done::Both(&Done::Flag(HAG_DEFEATED), &Done::Step(SAVE_MAYRINA, "SavedMayrina"))),
+        ..plain("camp in the hag's lair", "WLD_Main_A", Goal::Camp(PEN_LEVER), Done::SetFoot("CAMP_GraniteCave"))
+    },
+    // Her husband's wand lies in the lair's workshop (the wiki: "found in the Workshop"): taking it sets the journal's "FoundWand", and she has asked
+    // for her husband back. Taken before the way up, the party being in the lair still.
+    Objective {
+        optional: true,
+        sleepless: true,
+        needs: Some(&Done::Both(&Done::Flag(HAG_DEFEATED), &Done::Step(SAVE_MAYRINA, "SavedMayrina"))),
+        ..plain("take the wand of Mayrina's husband from the hag's workshop", "WLD_Main_A", Goal::Take(WAND), Done::Either(&Done::Held(WAND), &HUSBAND_ENDED))
+    },
     // Up out of the lair for good, the party gathered by the portal.
     Objective { optional: true, passage: true, ..plain("leave the hag's lair for the teahouse", "WLD_Main_A", Goal::Use(LAIR_UP), Done::Far(LAIR_UP, OUT_OF_LAIR)) },
+    // At her husband's grave behind the teahouse (the wiki: X -69, Y 224) Mayrina waits with his coffin (Act1_HAG_HagSpawn.txt:189-272): spoken to with
+    // the wand in the pack, her talk offers its use, and "Here's the wand. Good luck to you and Connor." sends the two to Baldur's Gate for a cure, the
+    // journal's "LeftHusband" (60 experience at level 4). The wand is not pointed at anybody else, and no blow is struck.
+    Objective {
+        optional: true,
+        prefer: GRAVE_TALK.0,
+        avoid: GRAVE_TALK.1,
+        needs: Some(&Done::Both(&Done::Held(WAND), &Done::Step(SAVE_MAYRINA, "SavedMayrina"))),
+        ..plain("give Mayrina the wand at her husband's grave", "WLD_Main_A", Goal::Talk(MAYRINA), HUSBAND_ENDED)
+    },
 ];
 
 #[cfg(test)]

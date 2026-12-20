@@ -43,6 +43,10 @@ const LEVEL_EVERY: Duration = Duration::from_secs(20);
 const HURT: f64 = 0.65;
 /// How long after leaving camp the party stands in the world again.
 const SETTLED: Duration = Duration::from_secs(5);
+/// How long after the click that leaves camp the minimap's "Campsite" is not believed: it stays on the screen while the world loads, and the party,
+/// held to be in camp again, clicked the same button six seconds later, which from the world goes to camp: out, in, out, in, out, five times over in a
+/// half minute, 2026-12-20 ("stop going in and out of campsite").
+const MAP_AFTER_LEAVING: Duration = Duration::from_secs(20);
 /// The share of their hit points every party member has when the party is fresh enough for a hard fight.
 const FRESH: f64 = 0.9;
 /// The share of their spell slots the casters have when the party is fresh enough for a hard fight. (Three quarters of them, it slept
@@ -703,7 +707,7 @@ pub(super) fn camp_by_the_map(player: &mut Player, screen: &Screen, host: &str) 
         player.story.upkeep.map_looked = Some(Instant::now());
         crate::log_debug!(LOG, "the party is not known to be in camp: the minimap shows {:?}", screen.widget("Minimap").map(|w| w.texts()));
     }
-    if !player.state.in_camp(host) && screen.widget("Minimap").is_some_and(|w| w.texts().contains(&CAMPSITE)) {
+    if !player.state.in_camp(host) && player.story.upkeep.last_leave.is_none_or(|t| t.elapsed() >= MAP_AFTER_LEAVING) && screen.widget("Minimap").is_some_and(|w| w.texts().contains(&CAMPSITE)) {
         log_info!(LOG, "the map says {CAMPSITE}: the party is in camp");
         for member in super::party(player)? {
             player.state.camp.insert(crate::bridge::osi::guid(&member).to_string());

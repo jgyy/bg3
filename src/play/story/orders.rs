@@ -250,6 +250,10 @@ pub fn order(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Brid
 
 /// The order itself (see [`order`]).
 fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, BridgeError> {
+    // (Not an order of the step into the pool is given while Minthara is not saved, whoever took it up: the user's hard rule, 2026-12-20.)
+    if super::explore::areas::gate::pool_barred(player, o.name)? {
+        return Ok(Step::Waited(format!("{}: not to the pool yet (Minthara, the captives, level 8)", o.name)));
+    }
     player.story.last_order = Some(Instant::now());
     // (Fast travel barred where the party stands, and what is pursued far off: out from under the bar first.)
     if let Some(step) = waypoint::out_from_under(player, who, o)? {
@@ -695,6 +699,10 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 // (A body that is only to be searched, which nothing in the game tells of: done with once its window was worked through.)
                 if !super::loot::open_body(player, who, obj)? && o.done == Done::GivenUp(o.name) {
                     player.story.give_up(o.name);
+                }
+                // (A body that its death does not make the objective done is searched for a minute, not for the length of the patience.)
+                if super::strikes::dead_foe_left(player, o, obj) {
+                    return Ok(Step::Acted(format!("gave up on {}", o.name)));
                 }
                 return Ok(Step::Acted(format!("{}: searching {obj}", o.name)));
             }

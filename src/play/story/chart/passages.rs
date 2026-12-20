@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::ladders::{CROSSINGS, DROPS};
-use super::{Chart, LOCKS_AGE, LOG, NO_JUMP_AGE};
+use super::{Chart, LOCKS_AGE, LOG, NO_JUMP_AGE, SAME_MISS};
 
 /// Set once the Arcane Tower's generator is fed a Sussur bloom (the lifts run, the turrets stop).
 const TOWER_POWER: &str = "UND_ArcaneTower_MainPowerOn_9423ae80-9b08-4fda-95c6-1832f753ca2b";
@@ -41,7 +41,15 @@ const FIGHT_PASSAGE: f64 = 30.0;
 
 /// Where the game refused every jump asked of it, run after run (a rail or a wall the map takes for a gap): the level
 /// and a spot, kept clear of jumps from the start. (In the shadow-cursed lands a line of them held a run for 38 tries.)
-const REFUSING: [(&str, Pos); 1] = [("SCL_Main_A", [32.5, -0.5, -739.0])];
+const REFUSING: [(&str, Pos); 3] = [
+    ("SCL_Main_A", [32.5, -0.5, -739.0]),
+    // (The Arcane Tower's railing breach, 4.5 m across to the ledge the fungus platforms start from (`ladders::CROSSINGS`): the host's jump
+    // there was refused every one of the seven times it was ordered, 2026-12-19 to 2026-12-20, from the tip of the entrance terrace at
+    // [2.75, 26.74, -297.75] and a step back of it, and each time the party had walked 100 m and more up the gulch for it. Until a
+    // take-off and a landing the game takes are found by hand, the garden, the generator room and the floors above are not planned.)
+    ("WLD_Main_A", [2.75, 26.74, -297.75]),
+    ("WLD_Main_A", [2.75, 26.81, -302.25]),
+];
 /// Jumps the host was seen to make (take-off, landing; 2026-12-18 22:34:35: the gap from the hag lair's platform down to its gallery): no
 /// refusal, miss or "pocket" ban of the party's own holds against the spots about them, whatever memory.json keeps.
 const PROVEN: [(&str, Pos); 2] = [("WLD_Main_A", [-289.9, 20.7, 588.5]), ("WLD_Main_A", [-292.25, 18.66, 590.25])];
@@ -55,7 +63,20 @@ impl Chart {
         let proven = |spot: &Pos| PROVEN.iter().any(|(on, at)| on == level && flat_distance(*at, *spot) <= PROVEN_NEAR);
         let known = REFUSING.iter().filter(|(on, _)| on == level).map(|(_, at)| *at);
         let banned = self.missed_jumps.iter().filter(|(_, when, times)| when.elapsed() < NO_JUMP_AGE[(*times).min(NO_JUMP_AGE.len()) - 1]).map(|(spot, _, _)| *spot);
-        banned.filter(|spot| !proven(spot)).chain(known).collect()
+        let given_up = self.given_up.iter().filter(|(on, _)| on == level).map(|(_, spot)| *spot);
+        banned.chain(given_up).filter(|spot| !proven(spot)).chain(known).collect()
+    }
+
+    /// Notes that one led was told a jump between `spots` three times and made none: no jump starts or lands about them for the rest of
+    /// the run, however little else is left to try (the misses are let go of then, and the party was held at one gap for six minutes,
+    /// jumping and being called back and going round, 2026-12-20). Not kept across runs: a restart tries the gap afresh.
+    pub(crate) fn give_up_jump(&mut self, spots: &[Pos]) {
+        let level = self.fixtures.level.clone();
+        for spot in spots {
+            if !self.given_up.iter().any(|(on, at)| *on == level && flat_distance(*at, *spot) <= SAME_MISS) {
+                self.given_up.push((level.clone(), *spot));
+            }
+        }
     }
 }
 
@@ -366,7 +387,13 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
     let fighting = player.state.in_combat();
     let away = |l: &Link| fighting && l.one_way && flat_distance(l.low, l.high) > FIGHT_PASSAGE;
     let shut = |l: &Link| {
-        locked(&l.item) || fixtures.nowhere.contains(&l.item) || fixtures.gone.contains(&l.item) || worn(l) || into.contains(&l.item) || away(l) || KEPT_OUT.iter().any(|k| l.item.contains(k))
+        locked(&l.item)
+            || fixtures.nowhere.get(&l.item).is_some_and(|at| at.elapsed() < NOWHERE_FOR)
+            || fixtures.gone.contains(&l.item)
+            || worn(l)
+            || into.contains(&l.item)
+            || away(l)
+            || KEPT_OUT.iter().any(|k| l.item.contains(k))
     };
     Ok(fixtures.links.iter().filter(|l| !shut(l)).cloned().chain(bridges.into_iter().filter(|l| !worn(l))).chain(drops).collect())
 }
@@ -422,7 +449,7 @@ pub(crate) fn doors_into(player: &mut Player, into: &dyn Fn(Pos) -> bool) -> Res
     let (fixtures, locks) = (&player.travel.chart.fixtures, &player.story.loot.locks);
     let locked = |item: &String| fixtures.locked.as_ref().is_some_and(|(_, locked)| locked.contains(item)) && !fixtures.keyed.contains(item);
     let state = |l: &Link| match () {
-        () if fixtures.nowhere.contains(&l.item) => "led nowhere",
+        () if fixtures.nowhere.get(&l.item).is_some_and(|at| at.elapsed() < NOWHERE_FOR) => "led nowhere",
         () if player.travel.chart.tired.contains_key(&l.item) => "taken in vain",
         () if KEPT_OUT.iter().any(|k| l.item.contains(k)) => "kept out of",
         () if !ways.contains(l) && !locked(&l.item) => "left out of the ways",
@@ -575,6 +602,11 @@ pub(crate) fn try_gaps(player: &mut Player, who: &str, from: Pos, to: Pos) -> Re
 /// walkthrough's to step into: it closes the first act's lands for good.)
 const KEPT_OUT: [&str; 2] = ["S_SCL_OliverPortal", "S_SHA_NightsongPrison_ShadowfellEntranceHelper"];
 
+/// How long a passage found to lead nowhere is left out of the ways: the party's use of it may have come to nothing for what is not the passage's doing (a
+/// load just made, the others not come, the exit not yet unlocked), and was left out for good, so the sanctuary under Reithwin's square held the party
+/// in it for as long as the bot ran, "no way on" to everything, 2026-12-20: "characters now not moving".
+pub(super) const NOWHERE_FOR: Duration = Duration::from_secs(90);
+
 /// Whether `door` (one that leads elsewhere), used by `who` a while ago, left it where it was: it leads nowhere for
 /// the party, and is taken no more.
 /// (One that took it elsewhere since `used`, when it last used it, did not: led back out by another way, the host stood again at
@@ -587,7 +619,7 @@ pub(super) fn did_nothing(player: &mut Player, who: &str, door: &str, used: Inst
     if !player.bridge.position(who)?.is_some_and(|at| flat_distance(at, link.low) < STILL_THERE && (at[1] - link.low[1]).abs() < STILL_THERE) {
         return Ok(false);
     }
-    player.travel.chart.fixtures.nowhere.insert(link.item);
+    player.travel.chart.fixtures.nowhere.insert(link.item, Instant::now());
     player.travel.chart.way = None;
     Ok(true)
 }
@@ -722,9 +754,39 @@ mod tests {
         let mut chart = Chart::default();
         chart.fixtures.level = "WLD_Main_A".to_string();
         chart.restore_jumps(&[], &[[-289.907, 20.691, 588.456], [-292.25, 18.655, 590.25], [10.0, 5.0, 10.0]]);
-        assert_eq!(chart.no_jumps(), vec![[10.0, 5.0, 10.0]]);
+        let spots = |chart: &Chart| chart.no_jumps().into_iter().filter(|spot| spot[0] < 100.0 && spot[2] > 0.0).collect::<Vec<Pos>>();
+        assert_eq!(spots(&chart), vec![[10.0, 5.0, 10.0]]);
         chart.fixtures.level = "WLD_Other".to_string();
         assert_eq!(chart.no_jumps().len(), 3, "only where it was seen");
+    }
+
+    #[test]
+    fn a_jump_one_led_was_told_in_vain_is_given_up_for_the_run() {
+        let mut chart = Chart::default();
+        chart.fixtures.level = "WLD_Main_A".to_string();
+        let (landing, from) = ([39.75, 14.48, -238.25], [35.75, 13.49, -238.25]);
+        chart.give_up_jump(&[landing, from]);
+        chart.give_up_jump(&[[39.0, 14.5, -239.0]]);
+        let there = |chart: &Chart| chart.no_jumps().into_iter().filter(|spot| spot[0] > 30.0 && spot[0] < 45.0).count();
+        assert_eq!(there(&chart), 1, "the two ends of a gap, and the next spot over it, are one place");
+        chart.give_up_jump(&[[60.0, 14.5, -240.0]]);
+        assert_eq!(chart.no_jumps().iter().filter(|spot| spot[0] > 30.0 && spot[0] < 65.0).count(), 2, "another gap is another");
+        chart.let_all_go();
+        assert_eq!(there(&chart), 1, "not let go of with the misses, when nothing else is left to try");
+        assert!(chart.failing_jumps().0.is_empty() && chart.failing_jumps().1.is_empty(), "and not kept across runs");
+        chart.fixtures.level = "WLD_Other".to_string();
+        assert_eq!(there(&chart), 0, "only on its own level");
+    }
+
+    #[test]
+    fn the_arcane_towers_refused_breach_is_not_planned() {
+        let mut chart = Chart::default();
+        chart.fixtures.level = "WLD_Main_A".to_string();
+        let off = chart.no_jumps();
+        for end in [[2.75, 26.74, -297.75], [2.75, 26.81, -302.25]] {
+            assert!(off.iter().any(|spot| flat_distance(*spot, end) < 0.1), "{end:?}");
+        }
+        assert!(CROSSINGS.iter().any(|c| c.0 == "WLD_Main_A" && flat_distance(c.1, [2.75, 26.74, -297.75]) < 0.1), "the table still charts it, for whoever finds a way");
     }
 
     #[test]

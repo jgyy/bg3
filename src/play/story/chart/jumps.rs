@@ -657,9 +657,9 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     if tries >= LED_TRIES && !host_leads_now(player, who) {
         let said = player.travel.chart.ordered.get(&key).and_then(|last| player.state.outcome(who, last.seq, |spell| spell == "Projectile_Jump"));
         let said = said.map_or("the game said nothing of the last", |refused| if refused { "the game refused the last" } else { "the last was made, and did not land" });
-        log_info!(LOG, "{who} was told to jump to {landing:?} and about it {tries} times and did not ({said}): no jump is made there for a while");
+        log_info!(LOG, "{who} was told to jump to {landing:?} and about it {tries} times and did not ({said}): no jump is made there again this run");
         player.travel.chart.ordered.remove(&key);
-        player.travel.chart.missed_jump(&[landing, from], false);
+        player.travel.chart.give_up_jump(&[landing, from]);
         player.travel.chart.way = None;
         return Ok(None);
     }

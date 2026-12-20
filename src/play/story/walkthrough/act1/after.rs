@@ -55,6 +55,9 @@ const PHILOMEEN_HEARD: (&[&str], &[&str]) = (
         "where will you go now",
         "calm down. let's talk",
         "i'm not here to hurt you",
+        // (Her talk once the barrel is put by, UND_PanicRoom_HiddenGnome ad244789 and 47e2da2e: the party wants her powder, not her.)
+        "i will take that smokepowder",
+        "i just wanted the smokepowder",
     ],
     &["blow us up", "i could do with a show", "kill the fire", "kill you", "pleasure of killing", "take it all", "attack", "no deal", "your head", "wouldn't dare", "ate you", "mighty cruel"],
 );
@@ -177,8 +180,35 @@ pub(crate) const A: &[Objective] = &[
     Objective { optional: true, ..plain("buy from the Zhentarim's trader", "WLD_Main_A", Goal::Shop(shops::ZHENTARIM), Done::GivenUp("buy from the Zhentarim's trader")) },
 ];
 
+/// The cragged rock by the waterfall rift south-east of the Underdark's beach (about 70 metres from its waypoint): the climb down into the kuo-toa's
+/// cove, the area "The Festering Cove" (Act1_UND_KuoToaGod.txt:8-9, 378-398, which names it the one item the rift's trigger does not swallow).
+const COVE_LADDER: &str = "S_UND_KuoToa_EntranceLadder_0f909361-5e0c-4ca7-b06d-d3216e63d073";
+/// The ladder that leads back up out of the cove (the objects of the wild country's level).
+const COVE_EXIT: &str = "S_UND_KuoToa_LairExitLadder_119bb3a7-f319-418c-bd21-eb7d29915738";
+/// Where the climb sets the party down in the cove, far from the altar where the kuo-toa's priest and the voice of their god are (the cove's box is some
+/// 120 metres by 160; the altar at about (-421, 284)).
+const COVE_LANDING: &str = "S_UND_KuoToa_LairFallEntranceTrigger_9f26ec07-c5d4-40c9-bfba-b6fbe0855bde";
+/// How far from that landing the party is when it is out of the cove: the cove lies far from the beach in the level's own coordinates.
+const COVE_OUT: f64 = 250.0;
+/// Grymforge's waypoint by the docks (the duergar's shrine).
+const GRYMFORGE_WAYPOINT: &str = "S_UND_Duergar_WaypointShrine_c0199c79-f849-4bdd-ba3b-8886c9b1572e";
 /// The dark lake and Grymforge as far as its traders (the duergar sell while they are at peace with the party).
 pub(crate) const B: &[Objective] = &[
+    // The kuo-toa's cove, a level-5 area of the Underdark the explorer's walks never lead into (the wiki: "the cragged rock", across the rift by the illusory
+    // mushroom wall, 70 metres south-east of the beach's waypoint): down the rock to its landing and up again at once, the altar and its priest not neared (his
+    // talk with the god's voice begins of itself near it, and a wrong word in it is a fight; "Unless Pooldripp and those close to him are approached, none
+    // of them pay attention to the party", bg3.wiki). The visit is what the area gate asks of UND_KuotoaVillage.
+    Objective { optional: true, passage: true, ..plain("climb down the cragged rock into the kuo-toa's cove", "WLD_Main_A", Goal::Use(COVE_LADDER), Done::SetFoot("UND_KuotoaVillage")) },
+];
+
+/// The way out of the kuo-toa's cove and the dark lake with Grymforge behind it: the first of them comes after the cove's fight (`fights::cove`).
+pub(crate) const B1: &[Objective] = &[
+    Objective {
+        optional: true,
+        passage: true,
+        needs: Some(&Done::Near(COVE_LANDING, COVE_OUT)),
+        ..plain("climb back up out of the kuo-toa's cove", "WLD_Main_A", Goal::Use(COVE_EXIT), Done::Far(COVE_LANDING, COVE_OUT))
+    },
     // The dark lake's raft (Act1_UND_EbonLake.txt, UND_DarkLake_Boat): the far shore, the duergar's camp and Grymforge behind
     // it, is come to by no walk. The raft is boarded at the cave's shore and sailed out; the duergar's patrol meets it on
     // the water (talked round or fought: both end the meeting), and it is sailed on. Whatever lies over there is then the
@@ -199,6 +229,9 @@ pub(crate) const B: &[Objective] = &[
     Objective { ground: Ground::Dens, ..plain("hunt down what the far shore holds", "WLD_Main_A", Goal::Hunt, Done::GivenUp("hunt down what the far shore holds")) },
     // (The duergar sell while they are at peace with the party: before Nere is dug out.)
     Objective { optional: true, ..plain("buy from Grymforge's traders", "WLD_Main_A", Goal::Shop(shops::GRYMFORGE), Done::GivenUp("buy from Grymforge's traders")) },
+    // (The game's own campsite of Grymforge, `CAMP_DungeonShar`, is had by going to camp anywhere in it, probes/access/act1.md: from the waypoint by the
+    // docks, which the party has stood at to buy.)
+    Objective { optional: true, ..plain("camp in Grymforge", "WLD_Main_A", Goal::Camp(GRYMFORGE_WAYPOINT), Done::SetFoot("CAMP_DungeonShar")) },
 ];
 
 /// The dark lake's far shore from the elder Brithvar's offer on: the cave-in, Nere, and the gnomes set free.
@@ -302,7 +335,12 @@ pub(crate) const B2: &[Objective] = &[
     },
 ];
 
-/// The masterwork cellar's key.
+/// The masterwork's journal, in the blacksmith Highcliff's house in the Blighted Village: reading it starts "Finish the Masterwork Weapon".
+const MASTERWORK_JOURNAL: &str = "S_FOR_MasterworkJournal_cee097d0-630e-494d-839d-e8340bba8f84";
+/// The apprentice's plans of the masterwork weapon, in that house's cellar: they tell of the Sussur bark (a Nature check of 15).
+const MASTERWORK_PLANS: &str = "S_FOR_MasterworkPlans_e2496600-f704-4160-be88-8cb38f001d0f";
+
+/// The masterwork cellar's key, and the masterwork's journal and plans.
 pub(crate) const C1: &[Objective] = &[
     // (What was too strong before the goblins fell, and what opened since.)
     // The Blighted Village's Shabby Wooden Doors (the masterwork cellar's outside door, S_FOR_MasterworkOutsideDoor) are locked,
@@ -317,6 +355,13 @@ pub(crate) const C1: &[Objective] = &[
             Done::Held("S_FOR_MasterworkKey_5800deab-10e2-4f78-9077-3b3d4d283fb6"),
         )
     },
+    // "Finish the Masterwork Weapon" (Act1_FOR_IncompleteMasterwork.txt; bg3.wiki/wiki/Finish_the_Masterwork_Weapon): the blacksmith Highcliff's journal in
+    // the village's house starts it, his apprentice's plans in that house's cellar tell of the Sussur bark ("FindJournal", "FindPlans" are the quest's
+    // steps: read the book, and the quest is in the journal). The bark itself (the tree in Dread Hollow, picked up while the quest is on) and the forging
+    // (the bark combined with the furnace in the Whispering Depths, then a dagger, a greatsword or a sickle on it) are combines the bridge has no action
+    // for: the weapon is left unmade, the quest open (it is one of Act 1's side journal entries that need no closing).
+    Objective { optional: true, ..plain("take the blacksmith Highcliff's journal", "WLD_Main_A", Goal::Take(MASTERWORK_JOURNAL), Done::Held(MASTERWORK_JOURNAL)) },
+    Objective { optional: true, ..plain("take the blacksmith's apprentice's plans from the cellar", "WLD_Main_A", Goal::Take(MASTERWORK_PLANS), Done::Held(MASTERWORK_PLANS)) },
 ];
 
 /// The wild country's last corners, its camps, and the last hunt.
@@ -387,5 +432,9 @@ mod tests {
         assert_eq!(choose(&threat, PHILOMEEN_HEARD.0, PHILOMEEN_HEARD.1), Some(0));
         let deal = offered(&["What use is a single vial?", "Deal.", "No deal."]);
         assert_eq!(choose(&deal, PHILOMEEN_HEARD.0, PHILOMEEN_HEARD.1), Some(1));
+        // (Once she is talked down: the powder asked for, never her taken to Moonrise, nor killed.)
+        let after =
+            offered(&["I'm not taking you anywhere. You're free to go.", "I'd rather have the pleasure of killing you with my own hands.", "I don't want you. I will take that smokepowder, though."]);
+        assert_eq!(choose(&after, PHILOMEEN_HEARD.0, PHILOMEEN_HEARD.1), Some(2));
     }
 }

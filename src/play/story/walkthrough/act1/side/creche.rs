@@ -14,9 +14,9 @@
 //! security office's planecaster, once Lae'zel has spoken to Vlaakith through it or the Lance's blast was called off
 //! (Act1b_CRE_ChainOfCommand.txt:1747-1816, Act1b_CRE_Lance.txt:1257), and every way back from it ends in `PROC_CRE_CrecheHostile`
 //! (Act1b_CRE_ChainOfCommand.txt:1310-1336, 1394-1416): the whole crèche around Inquisitor W'wargaz (level 6, 78 hit points on Explorer,
-//! armour 17, four githyanki beside him: bg3.wiki/wiki/Inquisitor_W%27wargaz), a fight the party of the fifth level is not sure to win. Left
-//! out as well: the Blood of Lathander itself (three weapons from eagles' and guardians' ground, then a trap room that turns the crèche
-//! hostile), the blue jay (it speaks only to who has Speak with Animals, Act1b_CRE_Exterior.txt:5) and the second Orpheus disc (a child
+//! armour 17, four githyanki beside him: bg3.wiki/wiki/Inquisitor_W%27wargaz), a fight the party of the fifth level is not sure to win. The
+//! Blood of Lathander is taken the peaceful way in `lathander.rs` (the captain only shown the artefact, never the Inquisitor sought). Left out
+//! as well: the blue jay (it speaks only to who has Speak with Animals, Act1b_CRE_Exterior.txt:5) and the second Orpheus disc (a child
 //! beaten by his teacher, a Persuasion check of 21, and a script that has the teacher kill the child once the party leaves the room
 //! unanswered, Act1b_CRE_YouthTraining.txt:128-134).
 
@@ -62,13 +62,18 @@ const ZAITHISK_SITTING: &str = "sit in the zaith'isk";
 
 /// The healer's answers (dialog CRE_GithInfirmary_Doctor): the parasite owned up to plainly, by whichever of her greetings, so that she
 /// goes to wait at the machine. Never "Actually... Maybe I'll come back later." (she goes for help: the ambush), nor the parasite passed
-/// off as a friend's or the questions of the merely curious (Deception and Persuasion rolls that lead nowhere the party wants).
+/// off as a friend's or the questions of the merely curious (Deception and Persuasion rolls that lead nowhere the party wants). (Her second
+/// greeting, "You were interested in the zaith'isk" (91607b45), has the host say "I have a tadpole of my own needs removing. Can you help with
+/// that?" (0fe93120): no word of the list took it for her way, the healer was talked to twice about her machine and dissection and given up,
+/// 2026-12-19; and "Is that thing's host still alive?" (aa624693) leads to the plain "Unfortunately, yes." (dd1895d9).)
 const DOCTOR_HEARD: (&[&str], &[&str]) = (
     &[
         "can you help me get rid of it",
         "it was me all along",
         "i have a confession",
         "i've got a tadpole of my own",
+        "i have a tadpole of my own",
+        "tadpole of my own needs removing",
         "tadpole needs removing",
         "i've been infected and require purification",
         "knows how to remove tadpoles",
@@ -78,6 +83,7 @@ const DOCTOR_HEARD: (&[&str], &[&str]) = (
         "unfortunately, yes",
         "too long. just get this thing out of me",
         "you have my thanks",
+        "is that thing's host still alive",
     ],
     &[
         "come back later",
@@ -243,6 +249,18 @@ mod tests {
             "<i>Leave.</i>",
         ]);
         assert_eq!(choose(&first, prefer, avoid), Some(3));
+        // (The second greeting's menu, 91607b45 -> 2f0c3071: the host's own line, among the questions about her machine and her dissection.)
+        let second = offered(&[
+            "What do you hope to gain from dissecting the <i>ghaik</i> spawn?",
+            "Is your <i>zaith'isk</i> operational?",
+            "Is that thing's host still alive?",
+            "I have a tadpole of my own needs removing. Can you help with that?",
+            "<i>Leave.</i>",
+        ]);
+        assert_eq!(choose(&second, prefer, avoid), Some(3));
+        // (Her question of the host that leads to the plain "Unfortunately, yes.", where the menu has nothing plainer.)
+        let alive = offered(&["What do you hope to gain from dissecting the <i>ghaik</i> spawn?", "Is that thing's host still alive?", "<i>Leave.</i>"]);
+        assert_eq!(choose(&alive, prefer, avoid), Some(1));
         // (How long the host has been infected, d277d5d9: never the Deception that passes it off as a friend's.)
         let how_long = offered(&[
             "A few days? I stopped counting when I ran out of fingers.",

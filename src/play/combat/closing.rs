@@ -144,6 +144,31 @@ pub(super) fn walking(player: &mut Player, who: &str, t: &mut Turn) -> Result<bo
     Ok(false)
 }
 
+/// How many rounds of a fight a member that took a ladder keeps to its floor while enemies stand on it: its target switching from an enemy on one floor to
+/// one on the other sent Karlach up and down the same ladders six times in three minutes, 2026-12-20 (the user: "character still going up and down the
+/// ladder in battle").
+const LADDER_PAUSE: i64 = 4;
+/// How far above or below a member an enemy stands on the member's own floor, in metres.
+const FLOOR: f64 = 3.0;
+/// How far off on its own floor an enemy is one the member can go and fight there instead, in metres.
+const FLOOR_REACH: f64 = 40.0;
+
+/// Whether a member that took a ladder `climbed` rounds ago (None: never in this fight) is to keep to its floor in round `round`: it took one in the last
+/// [`LADDER_PAUSE`] rounds and an enemy (`on_the_floor`) stands on the floor it is on, to fight there.
+fn pause_on_floor(climbed: Option<i64>, round: i64, on_the_floor: bool) -> bool {
+    on_the_floor && climbed.is_some_and(|at| round - at < LADDER_PAUSE)
+}
+
+/// Whether `who`, standing at `from`, keeps to its floor now rather than take a ladder (see [`pause_on_floor`]).
+fn keeps_to_floor(player: &mut Player, who: &str, from: Pos) -> Result<bool, BridgeError> {
+    let climbed = player.combat.climbed.get(who).copied();
+    if climbed.is_none() {
+        return Ok(false);
+    }
+    let on_the_floor = tactics::foes(player, who)?.iter().any(|f| !f.asleep && (f.at[1] - from[1]).abs() < FLOOR && flat_distance(f.at, from) <= FLOOR_REACH);
+    Ok(pause_on_floor(climbed, player.state.round, on_the_floor))
+}
+
 /// Walks `who` nearer `towards` at `to`, `d` metres off, until `want` metres from it or as far as the turn's
 /// movement (`movement` metres left) goes; whether a walk was ordered.
 #[allow(clippy::too_many_arguments)]
@@ -164,6 +189,11 @@ pub(super) fn walk_nearer(player: &mut Player, who: &str, t: &mut Turn, towards:
     // below, where the engine would put the walker at once).
     // (Up or down a ladder where the way takes one next: an enemy on another floor is not left standing there.)
     let ladder = story::chart::climb_towards(player, who, to, walk)?;
+    if ladder.is_some() && !t.closing_in && keeps_to_floor(player, who, from)? {
+        log_info!(LOG, "{who} does not take the ladder towards {towards}: it took one a moment ago, and enemies stand on its own floor");
+        t.out_of_reach.push(towards.to_string());
+        return Ok(false);
+    }
     let by_map = match &ladder {
         Some((_, far)) => Some(*far),
         None => story::chart::approach(player, who, to, walk)?,
@@ -204,7 +234,13 @@ pub(super) fn walk_nearer(player: &mut Player, who: &str, t: &mut Turn, towards:
     }
     log_info!(LOG, "{who} walks {walk:.0} m towards {towards} ({d:.0} m away)");
     let ordered = match &ladder {
-        Some((ladder, far)) => story::chart::climb(player, who, ladder, *far, "the fight")?,
+        Some((ladder, far)) => {
+            let ordered = story::chart::climb(player, who, ladder, *far, "the fight")?;
+            if ordered {
+                player.combat.climbed.insert(who.to_string(), player.state.round);
+            }
+            ordered
+        }
         None => story::travel::walk_to(player, who, at, "bg3bot_close_in")?,
     };
     if !ordered {
@@ -254,6 +290,13 @@ fn refused(player: &mut Player, who: &str, t: &Turn, towards: &str, from: Pos, a
     if !kept_at.is_empty() && kept_at.iter().all(|k| flat_distance(*k, at) > LEASH && flat_distance(*k, at) > flat_distance(*k, from)) {
         return Ok(Some("it would leave whom it guards"));
     }
+    // (Nor away from the party: a fight is the party's, not each one's. The user, 2026-12-20: "i dont want battle to be separated".)
+    if !t.closing_in {
+        let allies = standing(player, who)?;
+        if leaves_the_party(&allies, from, at) {
+            return Ok(Some("it would leave the party"));
+        }
+    }
     // (One free blow is a fair price for the fight's leader, struck at by one who is hale: the whole party shot at Cazador from
     // across his hall, turn after turn, for the bats between, 2026-12-16.)
     if bold {
@@ -263,6 +306,16 @@ fn refused(player: &mut Player, who: &str, t: &Turn, towards: &str, from: Pos, a
     // after turn between the elementals, none quite within its reach and each within theirs, 2026-12-16.)
     let pays = usize::from(t.actions > 0 && !tactics::caster(who) && tactics::health(player, who)?.is_some_and(|share| share >= HALE));
     Ok((free_blows(&foes, from, at) > pays).then_some("an enemy on the way would strike"))
+}
+
+/// How far from every one of the party's other members a member does not walk in a fight, in metres (height counted: a floor off is far).
+const PARTY_LEASH: f64 = 30.0;
+
+/// Whether a walk from `from` to `at` leaves the walker farther than [`PARTY_LEASH`] from every one of `allies` (those standing and able),
+/// and farther than it stands from the nearest now: a walk back to them is none that leaves them. Nobody to leave: it does not.
+fn leaves_the_party(allies: &[Pos], from: Pos, at: Pos) -> bool {
+    let nearest = |p: Pos| allies.iter().map(|a| (flat_distance(*a, p).powi(2) + (a[1] - p[1]).powi(2)).sqrt()).fold(f64::MAX, f64::min);
+    !allies.is_empty() && nearest(at) > PARTY_LEASH && nearest(at) > nearest(from)
 }
 
 /// Whether a dash towards `towards` at `to` would buy a walk the walker does not make: up to `want` metres of it, the
@@ -723,6 +776,31 @@ pub(super) fn take_bonus(player: &mut Player, who: &str, t: &mut Turn, bonus: Bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_walk_that_takes_a_member_far_from_all_the_others_leaves_the_party() {
+        let allies = [[0.0, 0.0, 0.0], [5.0, 0.0, 3.0]];
+        // (Near them, or walking back to them: not leaving.)
+        assert!(!leaves_the_party(&allies, [10.0, 0.0, 0.0], [20.0, 0.0, 0.0]));
+        assert!(!leaves_the_party(&allies, [60.0, 0.0, 0.0], [45.0, 0.0, 0.0]));
+        // (Out of reach of them all: leaving. A floor far above counts as far.)
+        assert!(leaves_the_party(&allies, [10.0, 0.0, 0.0], [45.0, 0.0, 0.0]));
+        assert!(leaves_the_party(&allies, [10.0, 0.0, 0.0], [10.0, 40.0, 0.0]));
+        // (Alone: nobody to leave.)
+        assert!(!leaves_the_party(&[], [0.0; 3], [100.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn a_member_that_took_a_ladder_keeps_to_its_floor_a_few_rounds_while_enemies_stand_on_it() {
+        // (Never took one in this fight, or a long while ago: free to go.)
+        assert!(!pause_on_floor(None, 5, true));
+        assert!(!pause_on_floor(Some(1), 1 + LADDER_PAUSE, true));
+        // (Took one this round or the last few, with an enemy on the floor it came to: stays on it.)
+        assert!(pause_on_floor(Some(3), 3, true));
+        assert!(pause_on_floor(Some(3), 3 + LADDER_PAUSE - 1, true));
+        // (Nobody on its floor to fight: cut off, so it may go back.)
+        assert!(!pause_on_floor(Some(3), 3, false));
+    }
 
     #[test]
     fn a_part_of_a_name_is_everybody_s_who_bears_it() {

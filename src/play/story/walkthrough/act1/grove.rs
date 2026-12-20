@@ -295,7 +295,15 @@ const HALSIN_IN_CAMP: &str = "GLO_Halsin_State_FallbackToCamp_d5ba0fa2-f43e-41ab
 
 /// The grove's talks by a part of the dialog's name: what is said in them and what never, wherever they begin (a walk past sets
 /// some of them off, outside any objective: "Say nothing." sent Rolan and his kin out of the grove so, 2026-12-17).
-pub(crate) const SCENES: [(&str, &[&str], &[&str]); 14] = [
+pub(crate) const SCENES: [(&str, &[&str], &[&str]); 20] = [
+    // (The quarrel of Aradin and Zevlor at the grove's gate, dialog DEN_RaidingParty_Confrontation, begins of itself as the goblins are driven off: a
+    // Persuasion or an Intimidation that stills both is the hidden booster `DEN_Confrontation_PersuadedAradin` (flag `DEN_RaidingParty_State_PeacefulResolution`)
+    // and leaves both leaders alive; the blow at either of them is the knocked-out tiefling's way, and no booster.)
+    (
+        "RaidingParty_Confrontation",
+        &["more violence won't bring back", "stop and think", "you are leaders", "stop bickering", "want me to knock you both out", "if you want me to take both"],
+        &["take a swing at the tiefling", "aim a blow at the human"],
+    ),
     ("Prodigy_Group", &["you should all stay", "coin in it if you stay"], &["say nothing", "get out while you can", "why die for", "low blow", "leave"]),
     ("HarpyMeal", MIRKON_HEARD.0, MIRKON_HEARD.1),
     ("General_GruntingKid", &["want to see the dragon"], &["turn around to see", "turn to see", "read his mind", "some gold"]),
@@ -313,6 +321,13 @@ pub(crate) const SCENES: [(&str, &[&str], &[&str]); 14] = [
     ("DEN_Apprentice", OATH.0, OATH.1),
     ("GoblinScouts_Captive", &["how did those goblins slip", "was no one looking"], &["finish what they started"]),
     ("Tadpole_TrueSoulCorpse", BODY_HEARD.0, BODY_HEARD.1),
+    // (The side quests' talks that begin of themselves when the party comes near: Mayrina at her husband's grave, the half-elf of the inn, the Zhentarim's
+    // shipment guard, the artist in the hideout, the crèche's captain; what each is told is set down where its objective is, in `side`.)
+    ("Hag_Hagspawn_ResurrectHusband", super::side::hag::GRAVE_TALK.0, super::side::hag::GRAVE_TALK.1),
+    ("PLA_StuckHalfElf_Freed", super::side::zhent::BENRYN_TALK.0, super::side::zhent::BENRYN_TALK.1),
+    ("PLA_ZhentShipment_Agent_001", super::side::zhent::RUGAN_TALK.0, super::side::zhent::RUGAN_TALK.1),
+    ("PLA_ZhentDungeon_DoubtingArtist", super::side::zhent::ARTIST_FREEING.0, super::side::zhent::ARTIST_FREEING.1),
+    ("CRE_ChainOfCommand_Captain", super::side::lathander::CAPTAIN_TALK.0, super::side::lathander::CAPTAIN_TALK.1),
     // (The squirrel Timber, dialog DEN_General_Squirrel: her talk is had once, whoever's objective is pursued when she is come upon. Met
     // while the bear statue was sought, "All right, you win. I'm leaving." was the civil answer and the talk was over for good,
     // 2026-12-18. With Speak with Animals: the classes' threats against 5, the kind word or the plain threat against 10; without it,

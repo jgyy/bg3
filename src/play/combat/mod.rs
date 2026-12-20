@@ -304,6 +304,8 @@ pub struct Combat {
     guarded: Vec<&'static str>,
     /// where those enemies stand who are to be knocked out, not killed: no blast is thrown where it would catch one
     spared: Vec<crate::bridge::osi::Pos>,
+    /// the round of this fight in which each member (by GUID) last took a ladder, up or down (see `closing`: a member keeps to its floor a few rounds after)
+    climbed: BTreeMap<String, i64>,
     /// the enemy struck at last in this fight
     last_target: Option<String>,
     /// the marks and inspirations laid in this fight
@@ -366,6 +368,7 @@ impl Combat {
         self.used.clear();
         self.laid.forget();
         self.last_target = None;
+        self.climbed.clear();
         self.concentrating.clear();
         self.ended_at.clear();
         self.last_end = None;
@@ -734,6 +737,10 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
         if let Some(bonus) = bonus {
             return take_bonus(player, who, t, bonus).map(Some);
         }
+    }
+    // (An action nothing was found to strike with is spent on a scroll or a grenade of the pack, not passed.)
+    if let Some(step) = acting::spare_action(player, who, t, &foes)? {
+        return Ok(Some(step));
     }
     if acting::once_more(player, who, t, &foes)? {
         return Ok(None);

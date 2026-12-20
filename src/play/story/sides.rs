@@ -123,6 +123,10 @@ pub(super) fn step(player: &mut Player, host: &str, o: &Objective, began: Instan
     if let Some(step) = guarded(player, host, "the light", |p| gear::light(p, host))? {
         return Ok(Some(step));
     }
+    // (The laden are lightened before more is picked up: the loot of a battle left the host laden at the last body, 2026-12-20.)
+    if let Some(step) = guarded(player, host, "the laden", crate::play::pack::relieve)? {
+        return Ok(Some(step));
+    }
     // (A walk to a container under way is finished before a body is walked to: no going there, away and back.)
     if player.story.loot.foraging() {
         if let Some(step) = guarded(player, host, "foraging", |p| loot::keep(p, host, o))? {

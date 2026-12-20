@@ -475,7 +475,7 @@ impl Waypoints {
 pub fn escape(player: &mut Player, host: &str, name: &str) -> Result<Option<Step>, BridgeError> {
     // (Not while what is pursued keeps the party to one part of the land: the journey out undid the ride that had brought it
     // there, the cable car of the Mountain Pass, and the ride was made again, four times over.)
-    if player.story.current().is_some_and(|o| matches!(o.ground, super::walkthrough::Ground::Around(..) | super::walkthrough::Ground::Below(_))) {
+    if player.story.current().is_some_and(|o| matches!(o.ground, super::walkthrough::Ground::Around(..) | super::walkthrough::Ground::Below(_) | super::walkthrough::Ground::Lair(..))) {
         return Ok(None);
     }
     let Some(from) = player.bridge.position(host)? else { return Ok(None) };

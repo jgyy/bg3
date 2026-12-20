@@ -138,6 +138,8 @@ pub enum Done {
     Waypoint(&'static str),
     /// a quest of the journal still open has a step to be taken in this land (see [`super::explore::areas::journal`])
     Owed(&'static str),
+    /// an item (a statue on its plinth) is turned about its upright axis to a heading between two angles, in degrees (the item, the lowest, the highest)
+    Facing(&'static str, i64, i64),
 }
 
 impl Done {
@@ -174,6 +176,10 @@ pub enum Ground {
     /// anywhere in the level, the dens too that the other hunts leave alone (the Underdark, the Zhentarim's hideout, the
     /// spiders' depths): for a party come to dig a land out, every enemy of theirs it can take on, however long the walk
     Dens,
+    /// within some metres of an object, on foot, the lairs of the story's own places too that the other hunts leave alone (what the
+    /// towers of Moonrise and the colony under them still hold once their story is told): for a party that is done with the story of
+    /// the place and clears it of the rest
+    Lair(&'static str, f64),
 }
 
 /// A hunt that grows the party to `$level` before the stage ahead (the stages are listed in the tests below).
@@ -344,10 +350,12 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
 
 pub(crate) mod act1;
 pub(crate) use act1::grove::SCENES as GROVE_SCENES;
+pub(crate) use act1::BENRYN;
 mod act2;
 mod curse;
 mod ending;
-pub(crate) use act2::{MOONRISE_VISIT, TRIP};
+mod gone;
+pub(crate) use act2::{captives_owed, is_of_the_jailbreak, jailed_chance_lost, MOONRISE_VISIT, PRISON_AREA, PRISON_LAST_RESORT, PRISON_LEVEL, PRISON_LOWERED, RESCUE, TRIP};
 mod act3;
 pub(crate) use act3::{BANK_GUARDS, BANK_STAIRS, BANK_VAULTS, CIRCUS_ENTERED, OX, SOUTH_PASSED, ULMA};
 pub(crate) mod allies;
@@ -399,31 +407,48 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 51] = [
+const PARTS: [&[Objective]; 68] = [
     act1::LINE,
     act1::grove::LINE,
     act1::WILDS,
     act1::goblins::LINE,
     act1::grove::BACK,
     act1::after::A,
+    act1::fights::bulette::LINE,
+    act1::fights::sword::LINE,
     act1::side::underdark::LINE,
     act1::after::B,
+    act1::fights::cove::DUEL,
+    act1::after::B1,
     act1::side::forge::BOOTS_LINE,
     act1::after::B2,
     act1::side::forge::LINE,
+    act1::side::hidden::deep::LINE,
     act1::after::C1,
     act1::side::cellar::LINE,
     act1::side::boosters::LINE,
+    act1::side::hidden::forest::LINE,
     act1::side::zhent::LINE,
     act1::side::hag::LINE,
     act1::side::underdark::LATE,
+    act1::side::hidden::deep::REPORT,
     act1::after::C2,
     waypoints::WILD,
     act1::EXIT_A,
     act1::side::creche::LINE,
+    act1::side::lathander::LINE,
     act1::EXIT_B,
     act2::trip::LINE,
     act2::LINE,
+    act2::side::LINE,
+    act2::LINE_B,
+    act2::prison::LINE,
+    act2::LINE_C,
+    act2::moonrise::AFTER,
+    act2::descent::LINE_D,
+    act2::descent::LAB,
+    act2::descent::LINE_E,
+    act2::side::FORGE,
     curse::LINE,
     waypoints::SHADOWS,
     act2::EXIT,
@@ -482,7 +507,7 @@ const fn joined() -> [Objective; COUNT] {
 static WHOLE: [Objective; COUNT] = joined();
 
 /// The quests of the journal the line completes, act by act.
-pub(crate) const QUESTS: [&[Quest]; 1] = [city::QUESTS];
+pub(crate) const QUESTS: [&[Quest]; 3] = [act2::QUESTS, city::QUESTS, act1::quests::QUESTS];
 
 /// The main line, in order.
 pub static MAIN_LINE: &[Objective] = &WHOLE;

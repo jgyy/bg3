@@ -76,6 +76,7 @@ fn asks(player: &Player, host: &str, done: &Done, out: &mut Vec<(&'static str, V
         Done::Step(quest, step) => out.push(("QuestUpdateIsUnlocked", vec![json!(host), json!(quest), json!(step), Value::Null])),
         Done::Below(_) | Done::Above(_) => out.push(("GetPosition", vec![json!(host), Value::Null, Value::Null, Value::Null])),
         Done::LeftLevel(_) | Done::GivenUp(_) | Done::Held(_) | Done::Lacks(_) | Done::Laid(..) | Done::AllNear(..) | Done::SetFoot(_) | Done::Waypoint(_) | Done::Emptied(_) | Done::Owed(_) => {}
+        Done::Facing(..) => {}
     }
 }
 
@@ -342,6 +343,7 @@ fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bo
         Done::SetFoot(area) => player.story.explore.visits.stood.contains_key(area),
         Done::Waypoint(name) => player.story.waypoints.places.contains_key(name),
         Done::Owed(land) => journal::owed_in(player, host, level, land)?,
+        Done::Facing(item, low, high) => player.bridge.yaw(item)?.is_some_and(|y| y >= low as f64 && y <= high as f64),
     })
 }
 
@@ -369,13 +371,13 @@ fn stood_near(done: &Done, places: &mut Vec<&'static str>) {
 
 /// Whether an objective is done.
 pub(crate) fn done(player: &mut Player, host: &str, level: &str, o: &Objective) -> Result<bool, BridgeError> {
-    holds(player, host, level, &o.done)
+    Ok(holds(player, host, level, &o.done)? || super::gone::nobody_to_talk_to(player, o)?)
 }
 
 /// Whether an objective could be taken up: it is not done, and what it needs holds.
 pub(crate) fn open(player: &mut Player, host: &str, level: &str, o: &Objective) -> Result<bool, BridgeError> {
     // (A journey to a quest's step is no step itself: what it needs would ask for the quests again.)
-    if matches!(o.needs, Some(Done::Owed(_))) || holds(player, host, level, &o.done)? {
+    if matches!(o.needs, Some(Done::Owed(_))) || done(player, host, level, o)? {
         return Ok(false);
     }
     match o.needs {
@@ -618,6 +620,13 @@ fn held_back(player: &mut Player, host: &str, level: &str, i: usize, o: &'static
 pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>, BridgeError> {
     let found = line_now(player)?;
     if let Some((o, _)) = &found {
+        // (The pool is never stepped into without Minthara saved, the user's hard rule, 2026-12-20: "if mintharal not saved do not go into the pool". The last guard of all.)
+        if gate::pool_barred(player, o.name)? {
+            if player.story.short.insert("the pool without Minthara") {
+                log_warning!(LOG, "{}: refused, Minthara or the prison's captives are not saved or the party is short of level 8: not to the pool", o.name);
+            }
+            return Ok(None);
+        }
         if matches!(o.goal, Goal::Use(item) if item.contains("TeleporterToSCL")) && !party_at_least(player, ACT_TWO_LEVEL)? {
             log_warning!(LOG, "{}: refused, the party is below level {ACT_TWO_LEVEL}: not down into the second act", o.name);
             return Ok(None);
@@ -656,7 +665,7 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
     // (What holds the party where it is comes before all else, given up or not: the ones not given up first, in their order.)
     for left in [false, true] {
         for o in MAIN_LINE.iter().filter(|o| o.level == level && o.held) {
-            if player.story.given_up.contains_key(o.name) != left || done(player, &host, &level, o)? {
+            if player.story.given_up.contains_key(o.name) != left || done(player, &host, &level, o)? || gate::pool_barred(player, o.name)? {
                 continue;
             }
             // (Not before what it needs: the docks after the brain's end held the party on the Morphic Pool's shore, the Emperor a
@@ -697,19 +706,9 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
                 let mut places: Vec<&'static str> = crate::play::story::target(&o.goal).into_iter().collect();
                 stood_near(&o.done, &mut places);
                 if crate::play::story::explore::areas::waits(player, &level, o.name, &places)? {
-                    // (Minthara's rescue waits for the prison's level only until the first act's lands were gone over for it: past that she is gone in for
-                    // short, as she dies once the Nightsong's fate is decided without it.)
-                    if !(act2::RESCUE.contains(&o.name) && player.story.given_up.contains_key(act2::FARM_REOPENED)) {
-                        continue;
-                    }
-                    if player.story.short.insert(o.name) {
-                        log_warning!(
-                            LOG,
-                            "{}: the party is below the prison's level {} after the first act's lands were gone over for it: in short, as Minthara dies otherwise",
-                            o.name,
-                            act2::PRISON_LEVEL
-                        );
-                    }
+                    // (Minthara's rescue waits for the prison's level 8 until the pool's gate has held for her with all else gone over: only then is the prison lowered to 7,
+                    // for her steps alone (`areas::asks`). The user, 2026-12-20: "for the moonrise prison at level 7, the only sole purpose is to save teammember".)
+                    continue;
                 }
                 if o.unwatched && crate::play::story::target(&o.goal).is_some_and(|what| !player.story.loot.locks.may_pick(what)) {
                     continue;
@@ -787,8 +786,13 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
                     break;
                 }
             }
+            // (The ride and the walk down to the pool are barred as the pool is: held, and what was given up is taken up again meanwhile.)
+            if !gate::is_the_pool(o.name) && gate::pool_barred(player, o.name)? {
+                held_at = Some(gate::CLOSES[0].0);
+                break;
+            }
             // (Never into the pool without the Spear of Night: Shadowheart turns on a party that insists, for good.)
-            if o.name == gate::CLOSES[0].0 && !held(player, act2::NIGHT_SPEAR)? {
+            if gate::is_the_pool(o.name) && !held(player, act2::NIGHT_SPEAR)? {
                 if player.story.short.insert("the Spear of Night") {
                     log_warning!(LOG, "{}: held: the Spear of Night is not with the party (it is to be found again: a trader's, the camp's chest)", o.name);
                 }
@@ -821,8 +825,9 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
             // those found fruitless before they were mended, are taken up again for it; with none, no journey is made.)
             // (Once, as the journey back for the experience Moonrise's prison asks for is taken up: everything of the first act's lands is gone over
             // again, the ground explored and hunted over to the last, the quests given up taken up again.)
-            if o.name == act2::FARM_TRIP && !player.story.given_up.contains_key(act2::FARM_REOPENED) {
-                player.story.give_up(act2::FARM_REOPENED);
+            let for_the_captives = o.name == act2::CAPTIVES_TRIP;
+            if (o.name == act2::FARM_TRIP && !player.story.given_up.contains_key(act2::FARM_REOPENED)) || (for_the_captives && !player.story.given_up.contains_key(act2::CAPTIVES_REOPENED)) {
+                [act2::FARM_REOPENED, if for_the_captives { act2::CAPTIVES_REOPENED } else { act2::FARM_REOPENED }].into_iter().for_each(|mark| player.story.give_up(mark));
                 let reopened = reopen_for_experience(player);
                 log_warning!(
                     LOG,
@@ -859,8 +864,9 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
         if sweeping && matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_)) {
             continue;
         }
-        // (While a gate holds, each is taken up again a few times and no more.)
-        if held_at.is_some() && player.story.explore.visits.again.get(o.name).is_some_and(|times| *times >= AGAIN_MOST) {
+        // (While a gate holds, each is taken up again a few times and no more; a side matter likewise, gate or none: one that came to nothing twice stood
+        // the party at it half a minute each time round, 2026-12-20.)
+        if (held_at.is_some() || o.optional) && player.story.explore.visits.again.get(o.name).is_some_and(|times| *times >= AGAIN_MOST) {
             continue;
         }
         // (Never a journey made once, to another land and back: the gate has sent the party as often as it may, and a hold that took the journey up again
@@ -873,16 +879,15 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
         }
         // (The required ones first: a side matter that failed is no better the next time round, and each costs a walk and a stand.)
         let better = oldest.is_none_or(|(held, t)| (held.optional && !o.optional) || (held.optional == o.optional && when < t));
-        if better && !done(player, &host, &level, o)? {
+        // (Taken up again by no gate at all: the pool is not stepped into this way without Minthara.)
+        if better && !gate::pool_barred(player, o.name)? && !done(player, &host, &level, o)? {
             oldest = Some((o, when));
         }
     }
     if let Some((o, _)) = oldest {
         log_info!(LOG, "every objective here is done or given up: taking up {} again", o.name);
         player.story.given_up.remove(o.name);
-        if held_at.is_some() {
-            *player.story.explore.visits.again.entry(o.name).or_insert(0) += 1;
-        }
+        *player.story.explore.visits.again.entry(o.name).or_insert(0) += 1;
         return Ok(Some((o, host)));
     }
     if let Some(step) = held_at {

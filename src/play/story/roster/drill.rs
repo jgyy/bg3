@@ -47,9 +47,15 @@ pub(super) struct Drill {
     before: Vec<String>,
     /// those whose turn came to nothing, or who were trained as far as could be, at what level of the host's
     had: Vec<(String, i64)>,
+    /// those who were asked in camp as often as may be and did not come (Halsin, whose talk offers no way to join, was asked eight times in a row, the host
+    /// standing in the conversation, 2026-12-20: "wyll looking conversation ... its the halsen part"), at what level of the host's
+    declined: Vec<(String, i64)>,
     /// when it was last looked whether anybody has fallen behind
     looked: Option<Instant>,
 }
+
+/// How many levels the host gains before one who declined is asked again.
+const DECLINED_FOR: i64 = 3;
 
 /// What is to be done for the training now.
 pub(super) enum Now {
@@ -62,6 +68,17 @@ pub(super) enum Now {
 }
 
 impl Drill {
+    /// `who` was asked in camp as often as may be and did not come: not asked again until the host has gained [`DECLINED_FOR`] levels.
+    pub(super) fn declined(&mut self, who: &str, level: i64) {
+        self.declined.retain(|(w, _)| !same(w, who));
+        self.declined.push((who.to_string(), level));
+    }
+
+    /// Whether `who` declined to come along not long ago, the host being of `level`.
+    fn declined_lately(&self, who: &str, level: i64) -> bool {
+        self.declined.iter().any(|(w, at)| same(w, who) && level < at + DECLINED_FOR)
+    }
+
     /// `who` does not come, or does not make room: their turn is over, and where it is one of those who walked with the host, the
     /// whole training.
     pub(super) fn refused(&mut self, who: &str, level: i64) {
@@ -179,7 +196,11 @@ fn train(player: &mut Player, host: &str, turn: Turn, host_level: i64) -> Result
 fn next(player: &Player, host: &str, level: i64, camped: bool) -> Result<Option<(String, i64)>, BridgeError> {
     // (The camp lies where Withers stands in it; with the party there, where the host stands.)
     let Some(camp) = player.bridge.position(if camped { host } else { WITHERS })? else { return Ok(None) };
-    let who: Vec<&str> = TRAINED.iter().copied().filter(|t| !same(t, host) && !player.story.roster_of.drill.had.iter().any(|(w, at)| same(w, t) && *at >= level)).collect();
+    let who: Vec<&str> = TRAINED
+        .iter()
+        .copied()
+        .filter(|t| !same(t, host) && !player.story.roster_of.drill.had.iter().any(|(w, at)| same(w, t) && *at >= level) && !same(t, HALSIN) && !player.story.roster_of.drill.declined_lately(t, level))
+        .collect();
     let asks: Vec<serde_json::Value> = who
         .iter()
         .flat_map(|w| {
@@ -207,6 +228,16 @@ fn next(player: &Player, host: &str, level: i64, camped: bool) -> Result<Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_who_declined_is_not_asked_again_for_a_few_levels() {
+        let mut drill = Drill::default();
+        assert!(!drill.declined_lately(HALSIN, 7));
+        drill.declined(HALSIN, 7);
+        assert!(drill.declined_lately(HALSIN, 7) && drill.declined_lately(HALSIN, 9));
+        assert!(!drill.declined_lately(HALSIN, 7 + DECLINED_FOR));
+        assert!(!drill.declined_lately(KARLACH, 7));
+    }
 
     #[test]
     fn whoever_is_far_behind_is_trained_and_at_the_top_whoever_is_behind_at_all() {

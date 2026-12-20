@@ -133,6 +133,11 @@ impl Bridge {
         Ok(self.query("GetPosition", &[json!(obj), Value::Null, Value::Null, Value::Null])?.map(|a| [f(&a, 1), f(&a, 2), f(&a, 3)]))
     }
 
+    /// Which way an object is turned, in degrees about the vertical axis (as the game's `GetRotation` gives it).
+    pub fn yaw(&self, obj: &str) -> Result<Option<f64>, BridgeError> {
+        Ok(self.query("GetRotation", &[json!(obj), Value::Null, Value::Null, Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_f64)))
+    }
+
     /// Where each of `objects` is, asked in one request (a question one at a time costs a tick of the game each).
     pub fn positions(&self, objects: &[&str]) -> Result<Vec<Option<Pos>>, BridgeError> {
         let asks: Vec<Value> = objects.iter().map(|o| json!({ "query": "GetPosition", "args": [o, null, null, null] })).collect();

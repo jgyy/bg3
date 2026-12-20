@@ -730,8 +730,15 @@ impl Player {
             self.reload = true;
             return Ok(Some(Step::Acted("an imprisonment is taken back".into())));
         }
-        // (The visit for Minthara goes into the prison on purpose: no trap while one of its steps is under way.)
-        let visiting = self.story.current().is_some_and(|o| walkthrough::MOONRISE_VISIT.contains(&o.name));
+        // (The visit for Minthara goes into the prison on purpose: no trap while one of its steps is under way, nor while one of the jailbreak's is: the party was taken
+        // back by a save five times as it came down to the cells for the captives, and taken back again each time, 2026-12-20: "game should not been reverting saves
+        // over and over again".)
+        let mut visiting = self.story.current().is_some_and(|o| walkthrough::MOONRISE_VISIT.contains(&o.name) || walkthrough::is_of_the_jailbreak(o.name));
+        // (Nor while the captives are owed and the party is of the prison's level, or has it lowered: the stairs were taken for them, and the objective in hand for the
+        // moment after the level loaded was another's, "ring the pixie's bell", so the party was taken back by a save five times in a row, 2026-12-20.)
+        if !visiting && walkthrough::captives_owed(self)? {
+            visiting = self.story.given_up().contains_key(walkthrough::PRISON_LOWERED) || super::story::explore::areas::gate::grown_for_the_pool(self)?;
+        }
         if visiting || level != JAIL.0 || !super::story::explore::not_yet(self, &level, JAIL.2) {
             return Ok(None);
         }

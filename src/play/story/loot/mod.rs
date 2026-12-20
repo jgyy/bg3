@@ -117,8 +117,10 @@ const WINDOW: (&str, &str, &str) = ("ContainerWidget", "ButtonTakeAll", "CloseBt
 /// What a level's containers have in their names.
 const CACHES: [&str; 7] = ["CONT_", "Chest", "Crate", "Barrel", "Backpack", "Sack", "StrangeLoot"];
 /// What containers better left alone have in their names: bait (an ambush's chest, a mimic), and the barrels of
-/// drink, oil, water and powder (what they hold is the barrel).
-const NOT_CACHES: [&str; 12] = ["Bait", "Ambush", "Mimic", "Trap", "Barrel_Alcohol", "Barrel_Oil", "Barrel_Water", "Barrel_Gunpowder", "OilBarrel", "GoblinBarrel", "Powder", "Throwable"];
+/// drink, oil, water and powder (what they hold is the barrel), and the Selûnite shrine's sealed chest (it blows up under whoever opens it before the
+/// prayer sheet is read by it: the walkthrough's own objective opens it once its seal is off).
+const NOT_CACHES: [&str; 13] =
+    ["Bait", "Ambush", "Mimic", "Trap", "Barrel_Alcohol", "Barrel_Oil", "Barrel_Water", "Barrel_Gunpowder", "OilBarrel", "GoblinBarrel", "Powder", "Throwable", "SeluneStash"];
 /// How near a container somebody stands to be standing by it, in metres.
 const GUARD: f64 = 25.0;
 /// How many levels above the host somebody by a container is to be no match for the party.

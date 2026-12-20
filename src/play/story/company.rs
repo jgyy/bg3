@@ -56,7 +56,7 @@ pub(crate) const COMPANY: [(&str, &str); 22] = [
 /// Those who stand by the party in the last battle, or follow it for a while before, and belong to no camp: they live till then as the
 /// company does. (The user's wish, 2026-12-16: each of them follows, is a friend and lives, or a save is loaded. The strange ox had been
 /// fought and killed the day before over one answer, and nothing looked at it.)
-const ALLIES: [(&str, &str); 17] = [
+const ALLIES: [(&str, &str); 27] = [
     ("the strange ox", walkthrough::OX),
     ("Omeluum", "S_GLO_SocietyOfBrilliance_MindFlayer_1f9937ef-9207-4db6-a833-e4083d571f53"),
     ("Hope", "S_LOW_RealHope_1947e869-a95d-43c6-81f7-b4c4f90d95ce"),
@@ -77,14 +77,70 @@ const ALLIES: [(&str, &str); 17] = [
     ("the sovereign of the myconids", "S_UND_MyconidSovereign_ea0f222f-eaad-4d83-bbcd-cbae51ccf265"),
     ("Us", "S_TUT_Lab_TrappedDevourer_6ca92237-eb1e-4ed8-a1ee-18b3bef21558"),
     ("the Emperor", "S_GLO_Emperor_73d49dc5-8b8b-45dc-a98c-927bb4e3169b"),
+    // (The small folk the first two acts' quests save, among them most of the game's "Leave no one behind" list (Bex, Cal, Danis, Lakrissa,
+    // Lia) and Wulbren, whom Barcus is talked into replacing: each one the walkthrough already guards and names by its own objective, here
+    // with the rest, so that one who dies anyway, by a blow, a blast or a quest's failing, is had back by a save like all the others. Where
+    // the story itself kills them if the party is late, the death is one to let be (see [`PAST_SAVING`]). The user's wish, 2026-12-20: as
+    // many allies alive as possible.)
+    ("Nadira", NADIRA),
+    ("Findal", FINDAL),
+    ("Mirkon", MIRKON),
+    ("Lia", LIA),
+    ("Cal", CAL),
+    ("Danis", DANIS),
+    ("Bex", BEX),
+    ("Lakrissa", LAKRISSA),
+    ("Wulbren", WULBREN),
+    // (Benryn, the half-elf pinned under the beam in the burning inn of Waukeen's Rest, whom the quest "Rescue the Trapped Man" saves: he was found dead
+    // at the Rest with the flag of his freeing set, and the party walked up to his body and back for minutes, 2026-12-20. The user: "code it such that next
+    // time save him": the inn burns him if it burns down with him under the beam, so the party, once it has seen him alive, has him back by a save.)
+    ("Benryn", walkthrough::BENRYN),
 ];
+
+/// Nadira, the tiefling at the telescope on the look-out hill east of the grove's gate.
+const NADIRA: &str = "S_GLO_Stargazer_cd442e20-a6de-4497-ac51-8466433a758e";
+/// The druid Findal, whom the goblin scouts beat down in the passage under the grove.
+const FINDAL: &str = "S_DEN_ScoutCaptive_f5b5819f-1636-4f2e-82bb-709522cc399f";
+/// Mirkon, the boy the harpies sing to on the cove's shore.
+const MIRKON: &str = "S_DEN_CharmedKid_3b92c689-6024-4446-a6c9-584e9e8d77ca";
+/// Lia, Rolan's sister.
+const LIA: &str = "S_GLO_ProdigySister_44d09b0b-0568-456c-b18d-559a0a3f981d";
+/// Cal, Rolan's brother.
+const CAL: &str = "S_GLO_ProdigyBrother_d0187724-c0e2-4019-a01d-a03ee8153f1b";
+/// Danis, who waits in Moonrise's prison for Bex.
+const DANIS: &str = "S_GLO_YoungLover_01_dd9178e7-1e3f-43bc-8a38-666dfcac7d0c";
+/// Bex, who waits at the Last Light Inn for Danis.
+const BEX: &str = "S_GLO_YoungLover_02_dcf597c0-36c5-4c81-957a-6fe9fca50a68";
+/// Lakrissa, the tiefling of the grove, held in Moonrise's prison with the others.
+const LAKRISSA: &str = "S_DEN_Tiefling_010_23129d6c-8d39-4a4c-a4f6-cfc6637b597c";
+/// Wulbren Bongle, the Ironhands' leader.
+const WULBREN: &str = "S_GLO_Wulbren_2d70edbf-1a70-4047-8099-48f3e75d93bf";
+/// Set when the first act's goblin leaders are dead: the grove's peace is over, and what the story does with those still in its
+/// quests' toils is done (Act1_DEN_GoblinScouts.txt:222-243, Act1_DEN_Misc.txt:1114-1128).
+const LEADERS_DEAD: &str = "GOB_State_LeadersAreDead_a1c5b01f-4b7f-47ab-82b0-d24d9c6d8bc6";
+/// Set when the Nightsong's fate is decided: the prison below Moonrise is purged of all who are left in it (`PROC_MOO_Assault_PurgePrison`).
+const NIGHTSONG_FATE: &str = "SHA_NightsongPrison_State_NightsongFateDecided_4a61bbda-83ef-2738-e366-d3d3a4fa75e3";
+/// Set when the first of the prisoners takes the way out of the cells.
+const JAILBREAK_STARTED: &str = "MOO_Jailbreak_Event_StartedJailbreak_4f376a54-949f-433c-b079-4ec14239ee6d";
 
 /// Deaths the story brings about once a time has passed that no save after it can mend: who, the flag that tells the
 /// time has passed, and the flag that tells they were saved before it (then a death is one to take back as ever).
-const PAST_SAVING: [(&str, &str, &str); 1] = [
+const PAST_SAVING: [(&str, &str, &str); 9] = [
     // (Minthara, left in Moonrise's prison past the Nightsong's freeing, dies at the debrief after Ketheric's fall
     // (Act2_SCE_MintharaFollowUp.txt): the bot loaded save after save for her, back towards the fight with him.)
-    ("Minthara", "SHA_NightsongPrison_State_NightsongFateDecided_4a61bbda-83ef-2738-e366-d3d3a4fa75e3", "MOO_MintharaFate_State_ToCamp_4e0701b1-c16d-4017-8be6-5781c3c682f4"),
+    ("Minthara", NIGHTSONG_FATE, "MOO_MintharaFate_State_ToCamp_4e0701b1-c16d-4017-8be6-5781c3c682f4"),
+    // (The first act's folk the story kills as the goblin leaders fall, if their rescue is not done by then: Findal, unhealed, as the
+    // scouts' script moves on; Mirkon, with the harpies still alive; Nadira, with the bugbear still at her.)
+    ("Findal", LEADERS_DEAD, "DEN_GoblinScouts_State_SavedDruid_3152e5bf-5767-9b96-1997-72f4ca1b4fb5"),
+    ("Mirkon", LEADERS_DEAD, "DEN_HarpyMeal_State_HarpyEncounterOver_48fd55cd-a79a-8b4a-8dd6-901910b5d739"),
+    ("Nadira", LEADERS_DEAD, "DEN_BugbearNinja_Dead_cc673032-ad3b-484e-b2cb-57f67c901b3d"),
+    // (Whoever is left in the cells when the Nightsong's fate is decided is purged with the prison; once the jailbreak has begun, those
+    // who died in it died by the party's own failing, and are had back.)
+    ("Lia", NIGHTSONG_FATE, JAILBREAK_STARTED),
+    ("Cal", NIGHTSONG_FATE, JAILBREAK_STARTED),
+    ("Danis", NIGHTSONG_FATE, JAILBREAK_STARTED),
+    ("Lakrissa", NIGHTSONG_FATE, JAILBREAK_STARTED),
+    ("Wulbren", NIGHTSONG_FATE, JAILBREAK_STARTED),
 ];
 
 /// Whether `name`'s death is one the story made unavoidable long before (see [`PAST_SAVING`]): let be, not taken back.
@@ -205,6 +261,12 @@ pub(crate) fn id_of(name: &str) -> Option<&'static str> {
     everybody().find(|(known, _)| *known == name).map(|(_, id)| id)
 }
 
+/// Whether `who` (by name or by GUID) is one of the companions, the company or the allies: somebody the party never hunts down, whichever side the
+/// story has them on for the moment (a quest's failing turns the Grove's people on the party as readily as the Gur).
+pub(crate) fn is_ours(who: &str) -> bool {
+    everybody().any(|(_, id)| crate::bridge::osi::same(id, who))
+}
+
 /// How everybody who may join stands, asked of the game in one go (None where it does not answer for all of them (loading), or where the
 /// story is told to its end: the epilogue's party).
 pub(crate) fn look(player: &Player, host: &str) -> Result<Option<Look>, BridgeError> {
@@ -322,6 +384,8 @@ pub(crate) struct Kept {
     pub(crate) let_be: BTreeSet<&'static str>,
     /// when they were last looked at
     pub(crate) looked: Option<Instant>,
+    /// when the prison's captives were last looked at (see `Player::never_leave_the_jailed_to_die`)
+    pub(crate) jailed_looked: Option<Instant>,
 }
 
 /// What is kept of the company across runs: one who died or left while the bot was not looking is missed by the next.
@@ -419,6 +483,9 @@ pub(crate) fn report(player: &mut Player, host: &str) -> Result<(), BridgeError>
         .map(|(i, (name, _))| (*name, whereabouts(at(i, 0, 1).and_then(Value::as_i64) == Some(1), at(i, 1, 1).and_then(Value::as_i64) == Some(1), at(i, 2, 2).and_then(Value::as_f64))))
         .collect();
     log_info!(LOG, "the camp's company: {}", told(&found));
+    // (And the last battle's allies not yet won, by the game's own ledger: a line to read, the objectives are what win them.)
+    let to_win = walkthrough::allies::saving::to_win(player)?;
+    log_info!(LOG, "the allies of the last battle still to win: {}", or_none(&to_win.join(", ")));
     Ok(())
 }
 
@@ -529,5 +596,80 @@ mod tests {
         who.sort_unstable();
         who.dedup();
         assert_eq!(who.len(), COMPANY.len());
+    }
+
+    #[test]
+    fn nobody_of_the_allies_is_named_twice() {
+        let mut names: Vec<&str> = everybody().map(|(name, _)| name).collect();
+        let mut ids: Vec<&str> = everybody().map(|(_, id)| id).collect();
+        let all = names.len();
+        names.sort_unstable();
+        names.dedup();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!((names.len(), ids.len()), (all, all), "a name or a GUID twice among the companions, the company and the allies");
+    }
+
+    /// Whether `text` ends in a GUID after an underscore: how the game names a flag or a character.
+    fn guid_named(text: &str) -> bool {
+        text.len() > 37 && text.is_char_boundary(text.len() - 36) && text.as_bytes()[text.len() - 37] == b'_' && text[text.len() - 36..].chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+    }
+
+    #[test]
+    fn the_deaths_the_story_seals_name_real_ones_and_real_flags() {
+        for (name, past, saved) in PAST_SAVING {
+            assert!(id_of(name).is_some(), "{name} is none of the company");
+            assert!(guid_named(past) && guid_named(saved) && past != saved, "{name}: flags of the game are named with a GUID, and differ");
+        }
+        let mut names: Vec<&str> = PAST_SAVING.iter().map(|(name, ..)| *name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), PAST_SAVING.len(), "the first entry of a name is the one asked");
+        assert!(everybody().all(|(_, id)| guid_named(id)), "every one is named by its GUID");
+    }
+
+    /// Every source file of the crate but this one, laid end to end.
+    fn other_sources() -> String {
+        fn walk(dir: &std::path::Path, out: &mut String) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("story/company.rs") {
+                    out.push_str(&std::fs::read_to_string(&path).unwrap());
+                }
+            }
+        }
+        let mut out = String::new();
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut out);
+        out
+    }
+
+    #[test]
+    fn the_small_folk_were_found_in_the_game_by_the_walkthrough_not_made_up() {
+        let sources = other_sources();
+        for who in [NADIRA, FINDAL, MIRKON, LIA, CAL, DANIS, BEX, LAKRISSA, WULBREN] {
+            assert!(sources.contains(who), "{who} is named nowhere else: a GUID found in the game goes in with the objective or the shop that uses it");
+        }
+        for flag in [LEADERS_DEAD, NIGHTSONG_FATE, JAILBREAK_STARTED] {
+            assert!(sources.contains(flag), "{flag} is no flag the walkthrough knows");
+        }
+    }
+
+    #[test]
+    fn a_death_the_story_sealed_is_let_be_and_any_other_is_had_back() {
+        // (Findal killed by the story as the leaders fall, his healing not done, is let be; the same death before that is the party's own.)
+        let kept = Kept { alive: ["Findal", "Cal"].into(), ..Kept::default() };
+        let look = read(&told_of(&[], &["Findal", "Cal"], &[])).unwrap();
+        assert_eq!(lost(&kept, &look, None), Some(("Findal", Loss::Dead)));
+        let sealed = Kept { let_be: ["Findal", "Cal"].into(), ..kept };
+        assert_eq!(lost(&sealed, &look, None), None, "what the story sealed is let be");
+    }
+
+    #[test]
+    fn the_company_of_the_allies_is_never_hunted() {
+        assert!(is_ours(NADIRA) && is_ours(WULBREN) && is_ours(walkthrough::GALE) && is_ours(walkthrough::BOO));
+        assert!(!is_ours("S_GOB_DrowCommander_00000000-0000-0000-0000-000000000000"), "a character of the same name is another");
+        assert!(!is_ours(""));
     }
 }

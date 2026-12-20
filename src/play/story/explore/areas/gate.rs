@@ -15,10 +15,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::{camp, journal, missing, LOG};
 use crate::bridge::BridgeError;
-use crate::play::story::walkthrough::Objective;
+use crate::play::story::walkthrough::{self, Objective, MAIN_LINE, MOONRISE_VISIT, PRISON_LAST_RESORT, PRISON_LEVEL, PRISON_LOWERED, RESCUE};
 use crate::play::story::NULL_GUID;
 use crate::play::Player;
 use crate::{log_info, log_warning};
+use serde_json::{json, Value};
 
 /// The objectives that close lands behind the party for good, in the story's order, each with the lands it closes: the
 /// pool to the Shadowfell locks every waypoint of the first act (`Act2_General.txt`: `PROC_SCL_General_BlockReturnToAct1`),
@@ -90,8 +91,10 @@ const FOLLOWERS: [Follower; 4] = [
 ];
 /// The areas steps of the line bring, each with those steps: the campsites a step camps at (the others are had by the rests taken about
 /// them), and the house no walk leads into.
-const TAUGHT: [(&str, &[&str]); 4] = [
-    ("CAMP_GraniteCave", &["camp in the Whispering Depths"]),
+const TAUGHT: [(&str, &[&str]); 6] = [
+    ("CAMP_GraniteCave", &["camp in the Whispering Depths", "camp in the hag's lair"]),
+    ("UND_KuotoaVillage", &["climb down the cragged rock into the kuo-toa's cove"]),
+    ("CAMP_DungeonShar", &["camp in Grymforge"]),
     ("CAMP_DungeonAbbey", &["camp in the chapel's crypt"]),
     ("CAMP_Basement", &["camp in the toll house's cellar"]),
     ("CTY_HouseOfHope", &["promise Helsik the gauntlets for a way into the House of Hope", "unlock the room above Helsik's shop", "lay Helsik's ritual", "step into the House of Hope"]),
@@ -103,6 +106,51 @@ const NOT_HAD_HOLDS: Duration = Duration::from_secs(20);
 const RELOADS: u32 = 2;
 /// How many times a gate sends the party back to the first act's lands before it holds.
 const BACKS: u32 = 1;
+/// Whether Minthara is of the camp (or the party) now. Asked of the game each time, never from the list looked at now and then: the pool's bar rests on it.
+pub(crate) fn minthara_saved(player: &mut Player) -> Result<bool, BridgeError> {
+    let Some(minthara) = FOLLOWERS.iter().find(|f| f.dies) else { return Ok(false) };
+    for flag in minthara.had {
+        if player.bridge.flag(flag, NULL_GUID)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether the step `step` is the one into the pool to the Shadowfell, with Minthara not saved or the prison's captives not out. The user, 2026-12-20: "make a very
+/// hard code change, if mintharal not saved do not go into the pool": she is put to death at the debrief once the Nightsong's fate is decided with her in the prison,
+/// so no way, no wait, no giving-up and no last resort takes the party in without her; and "i want as many allies alive as possible": the fate decided has the cult
+/// kill every tiefling and gnome still in the cells, so nor before the jailbreak. A step that is any other is never barred.
+pub(crate) fn pool_barred(player: &mut Player, step: &str) -> Result<bool, BridgeError> {
+    if !is_the_pool(step) && !APPROACH.contains(&step) {
+        return Ok(false);
+    }
+    Ok(!minthara_saved(player)? || crate::play::story::walkthrough::captives_owed(player)? || !grown_for_the_pool(player)?)
+}
+
+/// The steps that take the party down to the pool: the ride and the walk to the Nightsong's door, barred as the pool is (the party stood about the Gauntlet of
+/// Shar, short of the level, going down and up again, 2026-12-20: "still wasting time in gauntlet of shar").
+const APPROACH: [&str; 2] = ["go back down into the Gauntlet for the Nightsong's door", "go back down to the Nightsong's door"];
+
+/// The level the party is to have before the pool, the user's rule, 2026-12-20: "just hit level 8 first then go pool cause i want to hit at least level 9 before
+/// going into act 3".
+const POOL_LEVEL: i64 = 8;
+
+/// Whether every one of the party is of the level the pool asks for.
+pub(crate) fn grown_for_the_pool(player: &mut Player) -> Result<bool, BridgeError> {
+    let members = crate::play::story::party(player)?;
+    if members.is_empty() {
+        return Ok(false);
+    }
+    let asks: Vec<Value> = members.iter().map(|m| json!({ "query": "GetLevel", "args": [m, null] })).collect();
+    Ok(player.bridge.batch(&asks)?.iter().all(|a| a.pointer("/args/1").and_then(Value::as_i64).is_some_and(|level| level >= POOL_LEVEL)))
+}
+
+/// Whether `step` is the step into the pool to the Shadowfell (the first of [`CLOSES`]).
+pub(crate) fn is_the_pool(step: &str) -> bool {
+    step == CLOSES[0].0
+}
+
 /// How often a gate that holds says so.
 const TELL_EVERY: Duration = Duration::from_secs(5 * 60);
 /// How long the newest save's name is waited for (the game's folder is in Documents: the system may be asking about it).
@@ -250,9 +298,12 @@ fn followers_owed(player: &mut Player, at: usize) -> Result<Vec<Owed>, BridgeErr
 /// The gate before the objective `o`, as the party comes to it in the land `here` (`newly`: it is only now taken up).
 pub(crate) fn check(player: &mut Player, here: &str, o: &Objective, newly: bool) -> Result<Gate, BridgeError> {
     let Some(at) = CLOSES.iter().position(|(name, _)| *name == o.name) else { return Ok(Gate::Pass) };
+    // (The pool is barred while Minthara is not saved, whatever else says pass: no map read, no follower list out of date, no count of tries.)
+    let barred = pool_barred(player, o.name)?;
+    player.story.explore.visits.pool_barred = barred && (!minthara_saved(player)? || crate::play::story::walkthrough::captives_owed(player)?);
     let all = player.travel.chart.maps.areas();
     if all.is_empty() {
-        return Ok(Gate::Pass);
+        return Ok(if barred { Gate::Hold } else { Gate::Pass });
     }
     let mut owed = followers_owed(player, at)?;
     owed.extend(journal::owed(player, here, o.name)?);
@@ -286,6 +337,12 @@ pub(crate) fn check(player: &mut Player, here: &str, o: &Objective, newly: bool)
         *sent += 1;
         if *sent > BACKS {
             gate = Gate::Hold;
+        }
+    }
+    if barred && gate == Gate::Pass {
+        gate = Gate::Hold;
+        if player.story.explore.visits.told_gate.replace(Instant::now()).is_none_or(|t| t.elapsed() > TELL_EVERY) {
+            log_warning!(LOG, "{}: held: Minthara is not saved, and the pool is not stepped into without her", o.name);
         }
     }
     match &gate {
@@ -333,13 +390,13 @@ pub(crate) fn let_pass(player: &mut Player, name: &str) {
     let Some(at) = CLOSES.iter().position(|(step, _)| *step == name) else { return };
     let lands = CLOSES[at].1;
     let all = player.travel.chart.maps.areas();
-    let visits = &mut player.story.explore.visits;
-    visits.again.clear();
-    let quests = journal::left(player, name);
+    let quests = journal::takeable(player, name).unwrap_or_else(|_| journal::left(player, name));
     if journal::held_out(player, &quests) {
         return;
     }
+    // (Not while the hold goes on: the retakes were counted for nothing, each step tried over and over to no end, 2026-12-20: "still looping".)
     let visits = &mut player.story.explore.visits;
+    visits.again.clear();
     if !std::mem::replace(&mut visits.last_try, true) {
         log_info!(LOG, "{name}: held, and nothing else is left to do here: what is not had is tried once more");
         visits.aside.clear();
@@ -348,11 +405,23 @@ pub(crate) fn let_pass(player: &mut Player, name: &str) {
     // (Who is not had too: they held the gate for good once the areas and the quests were let go, the party standing at the pool with nothing to do and the
     // two words above logged every tick, 2026-12-19: "character not moving at shar area".)
     let held: Vec<&Follower> = visits.followers.as_ref().map(|(_, missing)| missing.clone()).unwrap_or_default().into_iter().map(|i| &FOLLOWERS[i]).filter(|f| f.deadline <= at).collect();
-    // (Never who would die for it: what brings them is tried again and again instead, Minthara's rescue going in short of the prison's level once
-    // the first act's lands were gone over for it.)
-    if let Some(dying) = held.iter().find(|f| f.dies) {
-        log_warning!(LOG, "{name}: held for {}, who dies if it is gone on without: what brings them is taken up again", dying.what);
+    // (Never who would die for it: what brings them is tried again and again instead, Minthara's rescue at the prison's lowered level once all
+    // else was gone over.)
+    // (Barred by the live check too, should the list looked at now and then not hold her yet.)
+    let dying = held.iter().find(|f| f.dies).map(|f| f.what).or_else(|| (at == 0 && visits.pool_barred).then_some("Minthara or the prison's captives"));
+    if let Some(dying) = dying {
         visits.last_try = false;
+        // (All else was tried twice over by now, the first act's lands with it: the prison is lowered to level 7, once, as the last resort.)
+        reopen_the_prison_steps(player);
+        if player.story.given_up.contains_key(PRISON_LOWERED) {
+            log_warning!(LOG, "{name}: held for {dying}, who dies if it is gone on without: what brings them is taken up again");
+        } else {
+            player.story.give_up(PRISON_LOWERED);
+            log_warning!(
+                LOG,
+                "{name}: held for {dying}, who dies if it is gone on without, and all else was gone over: Moonrise's prison is lowered to level {PRISON_LAST_RESORT} (it asks {PRISON_LEVEL})"
+            );
+        }
         return;
     }
     let people = held.into_iter().map(|f| f.what.to_string());
@@ -360,6 +429,21 @@ pub(crate) fn let_pass(player: &mut Player, name: &str) {
     log_warning!(LOG, "{name}: no way to {} was found, try after try: going on without them", owed.join(", "));
     visits.let_go.extend(owed);
     visits.last_try = false;
+}
+
+/// What marks the prison's steps taken up again for the last resort (once).
+const STEPS_REOPENED: &str = "took up the prison's steps again for the last resort";
+
+/// Takes up again, once, the steps in Moonrise's prison that were given up while it asked level 8 and the party was taken back by a save at its door: the party
+/// went down at level 7 for the captives with the guards' strikes given up, spoke to Wulbren in sight of them, and he died in the fight, 2026-12-20.
+fn reopen_the_prison_steps(player: &mut Player) {
+    if player.story.given_up.contains_key(STEPS_REOPENED) {
+        return;
+    }
+    let steps = MAIN_LINE.iter().filter(|o| walkthrough::is_of_the_jailbreak(o.name) || MOONRISE_VISIT.contains(&o.name) || RESCUE.contains(&o.name));
+    let reopened = steps.filter(|o| player.story.given_up.remove(o.name).is_some()).count();
+    player.story.give_up(STEPS_REOPENED);
+    log_info!(LOG, "the prison's steps are taken up again for the last resort ({reopened} given up before)");
 }
 
 /// The time now, in seconds of the calendar.
@@ -389,6 +473,26 @@ mod tests {
         for l in AREAS.iter().filter(|l| !matches!(l.land, "END_Main" | "INT_Main_A")) {
             assert!(CLOSES.iter().any(|(_, lands)| lands.contains(&l.land)), "{}", l.name);
         }
+    }
+
+    #[test]
+    fn the_pool_is_the_first_closing_step_and_minthara_is_who_dies_if_it_is_taken_without_her() {
+        assert!(is_the_pool("step into the pool to the Shadowfell"), "the pool's step");
+        assert!(CLOSES.iter().skip(1).all(|(name, _)| !is_the_pool(name)), "no other closing step is the pool");
+        assert!(!is_the_pool("take the road to Baldur's Gate"));
+        let dying: Vec<&Follower> = FOLLOWERS.iter().filter(|f| f.dies).collect();
+        assert_eq!(dying.len(), 1, "one follower dies for the pool");
+        assert_eq!(dying[0].what, "Minthara");
+        assert_eq!(dying[0].deadline, 0, "the pool is the step she is owed before");
+        assert!(!dying[0].had.is_empty(), "the flags that tell she is saved");
+    }
+
+    #[test]
+    fn minthara_s_rescue_is_the_prison_steps_of_her_visit_and_no_other() {
+        use crate::play::story::walkthrough::{MAIN_LINE, MOONRISE_VISIT, RESCUE};
+        assert!(RESCUE.iter().all(|name| MOONRISE_VISIT.contains(name)), "the rescue is of the visit");
+        assert!(RESCUE.iter().all(|name| MAIN_LINE.iter().any(|o| o.name == *name)), "and of the line");
+        assert!(!RESCUE.contains(&MOONRISE_VISIT[0]) && !RESCUE.contains(&MOONRISE_VISIT[1]), "the gate and the hall are not the prison");
     }
 
     #[test]

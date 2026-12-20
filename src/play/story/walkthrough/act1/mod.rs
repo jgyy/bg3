@@ -4,8 +4,10 @@
 use super::*;
 
 pub(super) mod after;
+pub(crate) mod fights;
 pub(super) mod goblins;
 pub(crate) mod grove;
+pub(crate) mod quests;
 pub(super) mod side;
 
 /// Answers that pull Gale out of the portal and bring him along.
@@ -396,7 +398,7 @@ const LOCKET_QUARREL: (&str, &str) =
 /// Set once Barth has his locket back from the party.
 const LOCKET_RETURNED: &str = "DEN_Thieflings_Event_ItemReturned_6c915bf1-176e-8c98-4804-b1b841bfe6ae";
 /// Benryn, pinned under a beam in the burning inn.
-const BENRYN: &str = "S_PLA_StuckHalfElf_5fcc3167-5a0c-41e7-b44c-d629d34370cb";
+pub(crate) const BENRYN: &str = "S_PLA_StuckHalfElf_5fcc3167-5a0c-41e7-b44c-d629d34370cb";
 /// Set once the beam is off Benryn (they then make their own way out).
 const BENRYN_FREED: &str = "PLA_StuckHalfElf_State_Freed_b45d2b7b-a865-4612-8138-e19c7ae17044";
 /// The button of the side chamber in the Dank Crypt (the secret door and the skeletons), and the flag it sets.

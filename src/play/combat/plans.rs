@@ -30,6 +30,14 @@ const PLANS: &[Plan] = &[
     Plan { marks: "S_GOB_GoblinPriest_b983c336", focus: &["S_GOB_GoblinPriest_b983c336"], spare: &[] },
     // (The spectator's rays: all on it; the drow it turned to stone are left stone.)
     Plan { marks: "S_UND_PetrifiedDrow_Spectator", focus: &["S_UND_PetrifiedDrow_Spectator"], spare: &["S_UND_PetrifiedDrow_Wizard", "S_UND_PetrifiedDrow_Warrior"] },
+    // The first act's other single foes whose fights are told by one name (bg3.wiki; Act1_UND_Bulette.txt, Act1_UND_KuoToaGod.txt, Act1_FOR_OwlBear*.txt):
+    // the Underdark's bulette (it makes for monstrosities first and the hook horror hunter and the minotaur join its fight at two of its zones: down first);
+    // BOOOAL, the redcap the kuo-toa worship (three attacks a turn, cannot be knocked out; his zealots are level 2 and fall after him); the owlbear of
+    // the cave (the cub and the egg on its nest are never struck: the cub becomes the party's); Dror Ragzlin on his throne (the camp's war ends with him).
+    Plan { marks: "S_UND_Bulette_3079", focus: &["S_UND_Bulette_3079"], spare: &[] },
+    Plan { marks: "S_UND_KuoToaGod_BOOOAL", focus: &["S_UND_KuoToaGod_BOOOAL"], spare: &[] },
+    Plan { marks: "S_FOR_OwlBear_e903a41f", focus: &["S_FOR_OwlBear_e903a41f"], spare: &["S_FOR_OwlBear_Cub", "S_FOR_OwlBear_Egg"] },
+    Plan { marks: "S_GOB_GoblinKing_11337af0", focus: &["S_GOB_GoblinKing_11337af0"], spare: &[] },
     // The second act (battles-act2.md): Marcus before his flying ghouls (only his fall counts); the Harpers' waves'
     // archers and wraiths; Yurgir before his merregons; the necromancer among the Nightsong's prison's skeletons.
     Plan { marks: "S_HAV_FlamingSpy", focus: &["S_HAV_FlamingSpy", "S_HAV_FlyingGhoul"], spare: &[] },
@@ -47,6 +55,16 @@ const PLANS: &[Plan] = &[
     Plan { marks: "S_TWN_Hospital_Surgeon", focus: &["ZealousAssistant", "S_TWN_Hospital_Surgeon"], spare: &[] },
     Plan { marks: "S_TWN_Distillery_Brewer", focus: &["Brewer_Zombie", "S_TWN_Distillery_Brewer_4d9e"], spare: &[] },
     Plan { marks: "S_COL_TadpolingCentre", focus: &["TadpolingCentre_Mindflayer"], spare: &[] },
+    // The colony's top level (bg3.wiki "Death Shepherd", "Kressa Bonedaughter"): the necromancy room's Death Shepherd raises every fallen undead at half its life each
+    // round ("No Rest for the Wicked") and shields himself with Necrotic Veil, so he falls before the rest (his winged ghouls and the skeleton casters and archer
+    // after him: the raised and the zombies are the long part and are left for last); in the barracks the Mistress of Souls (Bone Chill stops healing, Fireball,
+    // Incubate Death) falls before her three skull lashers.
+    Plan {
+        marks: "S_COL_NecromancerRoom",
+        focus: &["NecromancerRoom_DeathShepherd", "NecromancerRoom_Ghoul_Flying", "NecromancerRoom_TadpoledSkeleton_Caster", "NecromancerRoom_TadpoledSkeleton_Ranger"],
+        spare: &[],
+    },
+    Plan { marks: "S_COL_Barracks", focus: &["Barracks_MistressOfSouls", "Barracks_SkullLasher"], spare: &[] },
     Plan { marks: "OliverShadow", focus: &["MomShadow", "DadShadow", "Owlbear"], spare: &["S_SCL_OliversDiary_OliverShadow"] },
     // Ptaris, grown from the egg, in the Lodge's docks: he makes an image of each of the party every round, and an image that strikes
     // makes another; they shrug off most harm and he none (the party struck at the images, never at him, and fell; bg3.wiki).
@@ -143,6 +161,19 @@ mod tests {
     }
 
     #[test]
+    fn the_colony_s_shepherd_and_mistress_fall_before_their_dead_and_lashers() {
+        let room = vec![
+            foe("S_COL_NecromancerRoom_Zombie_Greater_000_9a41"),
+            foe("S_COL_NecromancerRoom_Ghoul_Flying_001_2c0e"),
+            foe("S_COL_NecromancerRoom_DeathShepherd_000_1627bff7-5674-45f6-9da5-582521ce9296"),
+        ];
+        assert_eq!(first(&room), vec!["S_COL_NecromancerRoom_DeathShepherd_000_1627bff7-5674-45f6-9da5-582521ce9296".to_string(), "S_COL_NecromancerRoom_Ghoul_Flying_001_2c0e".to_string()]);
+        let barracks = vec![foe("S_COL_Barracks_SkullLasher_002_bc8d35c0"), foe("S_COL_Barracks_MistressOfSouls_6068a46e-bbe4-4fc6-b955-cd8886fa5542")];
+        assert_eq!(first(&barracks)[0], "S_COL_Barracks_MistressOfSouls_6068a46e-bbe4-4fc6-b955-cd8886fa5542");
+        assert_eq!(first(&barracks).len(), 2);
+    }
+
+    #[test]
     fn the_leader_of_a_known_fight_falls_first_and_the_thralls_are_left() {
         let lair = vec![foe("S_HAG_Hag_MaskedVictim1_d283"), foe("S_HAG_Hag_c457d064-83fb"), foe("HAG_Illusion_1")];
         assert_eq!(first(&lair), vec!["S_HAG_Hag_c457d064-83fb".to_string()]);
@@ -154,5 +185,18 @@ mod tests {
         assert_eq!(without_spared(alone).len(), 1);
         let queen = vec![foe("FOR_PhaseSpider_Spawn_1"), foe("S_FOR_Bottomless_Ettercap_01"), foe("S_FOR_Bottomless_SpiderQueen_e6b2")];
         assert_eq!(first(&queen), vec!["S_FOR_Bottomless_SpiderQueen_e6b2".to_string(), "S_FOR_Bottomless_Ettercap_01".to_string()]);
+    }
+
+    #[test]
+    fn the_first_acts_single_foes_fall_first_and_the_owlbears_young_are_left() {
+        let pit = vec![foe("S_UND_HookHorror_Hunter_000_7086"), foe("S_UND_Bulette_307934b5-6fb5-4fdc-a7ff-433a7ba175b3")];
+        assert_eq!(first(&pit), vec!["S_UND_Bulette_307934b5-6fb5-4fdc-a7ff-433a7ba175b3".to_string()]);
+        let cove = vec![foe("S_UND_Kuotoa_003_db745e99"), foe("S_UND_KuoToaGod_BOOOAL_abede50d-0d73")];
+        assert_eq!(first(&cove), vec!["S_UND_KuoToaGod_BOOOAL_abede50d-0d73".to_string()]);
+        let nest = vec![foe("S_FOR_OwlBear_Cub_001_c66b"), foe("S_FOR_OwlBear_e903a41f-8ef7")];
+        assert_eq!(first(&nest), vec!["S_FOR_OwlBear_e903a41f-8ef7".to_string()]);
+        assert_eq!(without_spared(nest).len(), 1, "the cub is not struck while the owlbear stands");
+        let throne = vec![foe("S_GOB_Guard_1"), foe("S_GOB_GoblinKing_11337af0-6a57")];
+        assert_eq!(first(&throne), vec!["S_GOB_GoblinKing_11337af0-6a57".to_string()]);
     }
 }

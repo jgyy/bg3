@@ -12,6 +12,7 @@ use super::combat::budget::Ledger;
 use super::menus::{self, Act};
 use super::story::company::{self, Loss};
 use super::story::explore::areas::{gate, journal};
+use super::story::walkthrough;
 use super::{Player, Step};
 use crate::bridge::osi::Pos;
 use crate::bridge::ui::Screen;
@@ -22,6 +23,10 @@ use crate::{log_info, log_warning};
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.rollback");
 
+/// How many times the save from before the pool is loaded for the prison's captives left to die.
+const JAILED_LOADS: u32 = 2;
+/// What those loads are counted under, among the loads kept for the areas and quests (persisted).
+const JAILED_KEY: &str = "the prison's captives";
 /// How soon after a save was loaded for one of the company their loss again has an older one loaded, not the same.
 const DOOMED: Duration = Duration::from_secs(60);
 /// How often a save is loaded for the same one in all before they are let be: had back each time and lost again in the same fight,
@@ -383,6 +388,9 @@ impl Player {
         if let Some(step) = self.never_die_out_of_battle()? {
             return Ok(Some(step));
         }
+        if let Some(step) = self.never_leave_the_jailed_to_die()? {
+            return Ok(Some(step));
+        }
         if self.reload || self.kept.looked.is_some_and(|t| t.elapsed() < super::LASTING_EVERY) {
             return Ok(None);
         }
@@ -445,6 +453,28 @@ impl Player {
         self.kept.alive = look.living;
         self.kept.team = look.team;
         Ok(None)
+    }
+
+    /// The prison's captives are not left to die (the user, 2026-12-20: "i want as many allies alive as possible"): where the Nightsong's fate is decided
+    /// with no jailbreak made, and the cult has killed the tieflings and the gnomes in the cells, the save from before the step into the pool is loaded, the
+    /// jailbreak being a step of the line before it. At most [`JAILED_LOADS`] times; then they are let be.
+    pub(super) fn never_leave_the_jailed_to_die(&mut self) -> Result<Option<Step>, BridgeError> {
+        if self.reload || self.state.in_combat() || self.kept.jailed_looked.is_some_and(|t| t.elapsed() < super::LASTING_EVERY) {
+            return Ok(None);
+        }
+        self.kept.jailed_looked = Some(Instant::now());
+        let Some(&(quick, number, _)) = self.story.explore.visits.before.get(gate::CLOSES[0].0) else { return Ok(None) };
+        if self.story.explore.visits.reloads.get(JAILED_KEY).is_some_and(|times| *times >= JAILED_LOADS) || !walkthrough::jailed_chance_lost(self)? {
+            return Ok(None);
+        }
+        *self.story.explore.visits.reloads.entry(JAILED_KEY.to_string()).or_insert(0) += 1;
+        log_warning!(
+            LOG,
+            "the prison's captives are dead, the jailbreak never made: going back to the save from before the step into the pool ({} {number})",
+            if quick { "quicksave" } else { "autosave" }
+        );
+        self.load_numbered(quick, number);
+        Ok(Some(Step::Acted("the prison's captives are taken back".into())))
     }
 
     /// No quest is lost for good (the user's rule, 2026-12-17: "i want all quests to be completed and coded out, or else revert save"): one

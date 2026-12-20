@@ -34,8 +34,10 @@ pub(crate) struct Quest {
 const LOOK_EVERY: Duration = Duration::from_secs(15);
 /// How many saves are loaded for one quest lost again and again before it is let be.
 const RELOADS: u32 = 4;
-/// How long a gate holds for quests whose every step was tried, all of them tried over and over meanwhile, before it lets them go.
-const HOLDS: Duration = Duration::from_secs(3 * 3600);
+/// How long a gate holds for quests whose every step was tried, all of them tried over and over meanwhile, before it lets them go. (Three hours was
+/// three hours of the party walking from the pool to the Last Light and back, 2026-12-20: "the game is wasting time roaming back and forth"; each round
+/// takes three minutes and brings what the first two did not.)
+const HOLDS: Duration = Duration::from_secs(30 * 60);
 /// What a quest's name is kept under among what the gates let go and what saves were loaded for.
 const KEPT_AS: &str = "quest:";
 
@@ -160,6 +162,22 @@ pub(crate) fn owed_in(player: &mut Player, host: &str, level: &str, land: &str) 
 pub(super) fn left(player: &Player, before: &str) -> Vec<String> {
     let visits = &player.story.explore.visits;
     quests().filter(|quest| quest.before == before && !visits.book.closed.contains_key(quest.id)).map(kept_as).filter(|name| !visits.let_go.contains(name)).collect()
+}
+
+/// The quests still open that the step `before` would close and that have a step to be taken up now ([`left`], less those whose every step waits for something that
+/// is not so yet: the prison's rescue for a party short of the prison's level, which sat the party at the pool for three hours, its given-up steps taken up
+/// again each time round and the whole cursed land walked over and over, 2026-12-20: "the game is wasting time roaming back and forth").
+pub(super) fn takeable(player: &mut Player, before: &str) -> Result<Vec<String>, BridgeError> {
+    let names = left(player, before);
+    let Some(host) = player.story.host().map(str::to_string) else { return Ok(names) };
+    let level = player.state.level.clone().unwrap_or_default();
+    let mut out = Vec::new();
+    for quest in quests().filter(|quest| quest.before == before && names.contains(&kept_as(quest))) {
+        if !steps(player, &host, &level, quest)?.is_empty() {
+            out.push(kept_as(quest));
+        }
+    }
+    Ok(out)
 }
 
 /// Whether a gate still holds for the quests `left`, everything having been tried: for a long while yet after it first did, what brings them

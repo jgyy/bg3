@@ -49,6 +49,12 @@ const DANGER: f64 = 0.5;
 const RUSH: Duration = Duration::from_millis(1500);
 /// How far from flames, in metres, the spot is that one burning or standing in ground that hurts is sent to, where there is one (they spread).
 const OFF_CLEAR: f64 = 2.5;
+/// How long a cloud that hurts keeps the ways off before the party goes through it, and for how long it then does (the clouds the party has no way round:
+/// the morgue's street lay under a poison cloud of 48 by 20 metres for minutes, the followers sent back out of its edge each time they came to cross it and
+/// the host waiting for them, 2026-12-20: "characters not moving now at the morgue").
+const CROSS: (Duration, Duration) = (Duration::from_secs(15), Duration::from_secs(45));
+/// The clouds that are gone through once they have held the party up: poison and fog, never flames, acid or the like.
+const CROSSABLE: [&str; 3] = ["SurfacePoisonCloud", "SurfaceFogCloud", "SurfaceDarknessCloud"];
 
 /// What is remembered of ground that hurts.
 #[derive(Debug, Clone, Default)]
@@ -69,6 +75,12 @@ pub(crate) struct Ground {
     pub(crate) braved: bool,
     /// when each of the party was last rushed out of such ground for the want of life
     rushed: BTreeMap<String, Instant>,
+    /// since when ground that hurts has kept the ways off without a break
+    hot_since: Option<Instant>,
+    /// the cloud that hung about the last one sent off such ground (empty where there was none)
+    cloud: String,
+    /// until when the party goes through a cloud that hurts, having been held up by it (see [`CROSS`])
+    crossing_until: Option<Instant>,
 }
 
 impl Ground {
@@ -87,6 +99,31 @@ impl Ground {
             None => self.spots.push((at, now + long)),
         }
         known.is_none()
+    }
+
+    /// Keeps count of how long ground that hurts has kept the ways off: from the first spot kept to the moment none is.
+    fn warm(&mut self) {
+        let hot = self.spots.iter().any(|(_, until)| Instant::now() < *until);
+        match (hot, self.hot_since) {
+            (true, None) => self.hot_since = Some(Instant::now()),
+            (false, Some(_)) => self.hot_since = None,
+            _ => {}
+        }
+    }
+
+    /// Whether the party goes through the cloud that held it up: begun once the ways were kept off it for [`CROSS`]`.0` (a poison cloud or the like, not
+    /// flames), and kept up for [`CROSS`]`.1`, so that it is not turned back in the middle.
+    fn crossing(&mut self) -> bool {
+        if self.crossing_until.is_some_and(|until| Instant::now() < until) {
+            return true;
+        }
+        if self.hot_since.is_some_and(|since| since.elapsed() >= CROSS.0) && CROSSABLE.contains(&self.cloud.as_str()) {
+            self.crossing_until = Some(Instant::now() + CROSS.1);
+            self.hot_since = None;
+            log_info!(LOG, "the ways were kept off a {} for {} s: the party goes through it", self.cloud, CROSS.0.as_secs());
+            return true;
+        }
+        false
     }
 
     /// Whether `who` may be sent off such ground once more, counted.
@@ -149,6 +186,12 @@ fn harmful_under(player: &Player, who: &str) -> Result<bool, BridgeError> {
     Ok(answers.iter().any(|a| a.pointer("/args/1").and_then(Value::as_str).is_some_and(|lies| !HARMLESS.contains(&lies))))
 }
 
+/// The cloud that hangs about `who` (its name; empty where there is none).
+fn cloud_about(player: &Player, who: &str) -> Result<String, BridgeError> {
+    let answers = player.bridge.batch(&[json!({ "query": "GetSurfaceCloudAt", "args": [who, null] })])?;
+    Ok(answers.first().and_then(|a| a.pointer("/args/1")).and_then(Value::as_str).unwrap_or_default().to_string())
+}
+
 /// What the names of the statues in the passage under the grove begin with (they hurl flames at whoever is in their sight, till their runes are used).
 const STATUES: &str = "S_DEN_TunnelTurret_";
 
@@ -159,7 +202,7 @@ const BRAVE: (f64, f64) = (0.45, 0.7);
 /// wall, the party stood in the burning inn's smoke two steps from the counsellor's door and planned its way until it lay there,
 /// 2026-12-18; a player runs through them.)
 fn braving(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
-    if !player.story.current().is_some_and(|o| o.braves) {
+    if !(player.story.current().is_some_and(|o| o.braves) || player.story.ground.crossing()) {
         return Ok(false);
     }
     let least = if player.story.ground.braved { BRAVE.0 } else { BRAVE.1 };
@@ -224,7 +267,9 @@ fn tread(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
         // and led it back into the flames each time.)
         let own = who == host && k < standing;
         if !own || before.get(who).is_some_and(|was| flat_distance(*was, *at) < TREAD / 2.0) {
-            news |= player.story.ground.keep_off(*at, if own { KEPT.1 } else { KEPT.0 });
+            let fresh = player.story.ground.keep_off(*at, if own { KEPT.1 } else { KEPT.0 });
+            // (Not while the cloud is gone through: the ways pay it no heed, and each new spot of it had them planned again.)
+            news |= fresh && !player.story.ground.braved;
         }
         // (One on the walk walks on out of it. One that stands is sent off.)
         let urgent = k < standing && weak[k] && player.story.ground.rushed.get(who).is_none_or(|t| t.elapsed() >= RUSH);
@@ -233,13 +278,25 @@ fn tread(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
                 player.story.ground.rushed.insert(who.clone(), Instant::now());
             }
             if let Some(to) = off_it(player, who, *at)? {
-                log_info!(LOG, "{who} stands on ground that hurts, at [{:.0}, {:.0}, {:.0}]: sent off it, to [{:.0}, {:.0}, {:.0}]", at[0], at[1], at[2], to[0], to[1], to[2]);
+                player.story.ground.cloud = cloud_about(player, who)?;
+                log_info!(
+                    LOG,
+                    "{who} stands on ground that hurts ({}), at [{:.0}, {:.0}, {:.0}]: sent off it, to [{:.0}, {:.0}, {:.0}]",
+                    if player.story.ground.cloud.is_empty() { "no cloud" } else { &player.story.ground.cloud },
+                    at[0],
+                    at[1],
+                    at[2],
+                    to[0],
+                    to[1],
+                    to[2]
+                );
                 if super::walk_to(player, who, to, "bg3bot_off")? && who == host {
                     step = Some(Step::Acted("stepping off ground that hurts".into()));
                 }
             }
         }
     }
+    player.story.ground.warm();
     if news {
         log_info!(LOG, "ground that hurts lies on the party's way: the ways go round it");
         player.travel.chart.forget_way();
@@ -471,6 +528,20 @@ pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cloud_that_held_the_party_up_is_gone_through_but_never_flames() {
+        let long_ago = Instant::now().checked_sub(CROSS.0 + Duration::from_secs(1));
+        let mut ground = Ground { hot_since: long_ago, cloud: "SurfaceFire".into(), ..Ground::default() };
+        assert!(!ground.crossing(), "flames are never gone through");
+        ground.cloud = String::new();
+        assert!(!ground.crossing(), "no cloud, no crossing");
+        ground.cloud = "SurfacePoisonCloud".into();
+        assert!(ground.crossing(), "held up for long enough by a poison cloud");
+        ground.cloud = "SurfaceFire".into();
+        assert!(ground.crossing(), "once begun, it is kept up and not turned back in the middle");
+        assert!(ground.hot_since.is_none(), "the count begins again");
+    }
 
     #[test]
     fn ground_that_hurts_is_kept_off_for_a_while() {

@@ -871,6 +871,38 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     Ok(None)
 }
 
+/// An action nothing was found to strike with, spent on what the pack holds rather than wasted: at a hard fight a scroll read on its reader (haste, a
+/// mirror image, a stoneskin ...), a caster too (its spells found no enemy in sight), else a grenade where two enemies or more stand in its burst. Wyll
+/// passed turn after turn with two Haste, two Stoneskin, two Mirror Image and three bombs in his pack, the enemy out of sight on a roof, in a fight
+/// against nineteen skeletons that he came out of at six hit points, 2026-12-20: "battle seems like losing cause help find better strategy, use more
+/// items, potions scrolls skills etc".
+pub(super) fn spare_action(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<Option<Step>, BridgeError> {
+    if t.actions == 0 || t.blows > 0 || t.silenced || foes.iter().all(|f| f.asleep) {
+        return Ok(None);
+    }
+    if !tactics::raging(player, who)? {
+        if let Some((scroll, spell, cost, hasted)) = kit::ward(player, who, foes)? {
+            log_info!(LOG, "{who} has nothing to strike at: a scroll of {spell} is read on itself");
+            cast(player, who, t, spell, &cost, who)?;
+            kit::spend(player, who, scroll)?;
+            if hasted {
+                // (Haste's second action is there the turn it is read.)
+                t.actions += 1;
+            }
+            return Ok(Some(Step::Acted(format!("read a scroll of {spell} on itself"))));
+        }
+    }
+    if let Some((grenade, spell, cost, enemy)) = kit::grenade(player, who, foes)? {
+        log_info!(LOG, "{who} has nothing to strike at: {} is thrown at {enemy}", kit::short(grenade));
+        player.combat.foes.insert(enemy.clone());
+        player.combat.strikes(player.state.round);
+        cast(player, who, t, spell, &cost, &enemy)?;
+        kit::spend(player, who, grenade)?;
+        return Ok(Some(Step::Acted(format!("threw a grenade at {enemy}"))));
+    }
+    Ok(None)
+}
+
 /// Whether `who`, its action unspent and nothing found to do with it against `foes`, goes through its turn once more: what it took for out
 /// of reach looked at afresh, and whoever is hale making for the enemy however long the way, as in a fight that stands still. Said in the
 /// log when even that comes to nothing. (Of five hundred and sixty-eight turns sixty were passed so, the party standing about a chasm's

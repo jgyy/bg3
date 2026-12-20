@@ -159,8 +159,8 @@ struct Fixtures {
     /// its ladders that are no more (burnt or broken in a fight) and its passages that are not there to be used, as of the last look at
     /// the locks
     gone: std::collections::BTreeSet<String>,
-    /// the doors that lead elsewhere found to lead nowhere for the party
-    nowhere: std::collections::BTreeSet<String>,
+    /// the doors that lead elsewhere found to lead nowhere for the party, each with when (for a while: [`passages::NOWHERE_FOR`])
+    nowhere: std::collections::BTreeMap<String, Instant>,
     /// its secret doors and walls (no hand opens them: a device somewhere does, and they may move): their names
     secrets: Vec<String>,
     /// where its traps are set off (pressure plates, the pits of gas and grease) and where creatures lie in wait (the brain's tentacles),
@@ -255,6 +255,9 @@ pub struct Chart {
     missed_jumps: Vec<(Pos, Instant, usize)>,
     /// the jump the game refused last: where to, how many times in a row, and when
     refusal: Option<((Pos, Pos), u32, Instant)>,
+    /// the level and the spots where one led was told a jump three times in vain: no jump is made about them for the rest of the run
+    /// (not let go of with the misses, and not kept across runs)
+    given_up: Vec<(String, Pos)>,
 }
 
 impl Chart {

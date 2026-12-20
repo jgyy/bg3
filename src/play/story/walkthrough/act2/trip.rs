@@ -18,8 +18,23 @@ pub(crate) const QUESTS_REOPENED: &str = "took up the first act's quests given u
 pub(crate) const FARM_TRIP: &str = "go back to the first act's lands to grow to level 8 for Minthara's prison";
 /// The mark that the first act's lands were taken up again for that journey (their exploring, hunts and quests), kept across runs.
 pub(crate) const FARM_REOPENED: &str = "took up the first act's lands again to grow for Minthara's prison";
+/// The journey back to the first act's lands for experience, made once more for the prison's captives: the jailbreak (Wulbren, the gnomes, Lia, Cal, Danis and the
+/// tieflings of the cells, who die once the Nightsong's fate is decided) is made at the prison's level, 8, and not before. The user, 2026-12-20: "moonrise prison
+/// level 8 is correct", "go act 1 clear all the quests get all exp sure can hit level 8 there", "please just grind all quests from 1-7".
+pub(crate) const CAPTIVES_TRIP: &str = "go back to the first act's lands to grow to level 8 for the prison's captives";
+/// The mark that the first act's lands were taken up again for that journey, kept across runs.
+pub(crate) const CAPTIVES_REOPENED: &str = "took up the first act's lands again to grow for the prison's captives";
 /// The level of Moonrise's prison (`MOO_MoonriseDungeon`).
 pub(crate) const PRISON_LEVEL: i64 = 8;
+/// The level the prison is lowered to as the last resort: once the gate before the Shadowfell's pool has held for Minthara with every step given up taken up
+/// again as often as it may be (the cursed lands' and the first act's hunts, exploring and quests, [`FARM`] included), and the party still short of
+/// [`PRISON_LEVEL`]. The user, 2026-12-20: "if you really farmed through all 1-7 maps and still cannot level up then lower the moonrise prison to
+/// level 7, as last resort though cause there are still act 1 and act 2 content not fully explored".
+pub(crate) const PRISON_LAST_RESORT: i64 = 7;
+/// The mark that the prison was lowered to [`PRISON_LAST_RESORT`], kept across runs as a one-time objective that never comes up.
+pub(crate) const PRISON_LOWERED: &str = "lowered Moonrise's prison to level 7 for Minthara, all else gone over";
+/// The name of the prison's area in the game's table.
+pub(crate) const PRISON_AREA: &str = "MOO_MoonriseDungeon";
 /// That journey, made once, from wherever in the cursed lands the party stands before it goes on to the Nightsong (a step of the line: it stops
 /// there till it is made). The party comes back by the line's own way back once the first act's lands hold nothing more.
 pub(in crate::play::story::walkthrough) const FARM: Objective = Objective {
@@ -38,6 +53,8 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     Objective { once: true, optional: true, needs: Some(&Done::Both(&WARDED, &INN_ENTERED)), ..plain(QUESTS_TRIP, "SCL_Main_A", Goal::Travel("Blighted Village"), Done::LeftLevel("SCL_Main_A")) },
     Objective { once: true, optional: true, needs: Some(&Done::Level(99)), ..plain(QUESTS_REOPENED, "SCL_Main_A", Goal::Hunt, Done::Level(99)) },
     Objective { once: true, optional: true, needs: Some(&Done::Level(99)), ..plain(FARM_REOPENED, "SCL_Main_A", Goal::Hunt, Done::Level(99)) },
+    Objective { once: true, optional: true, needs: Some(&Done::Level(99)), ..plain(CAPTIVES_REOPENED, "SCL_Main_A", Goal::Hunt, Done::Level(99)) },
+    Objective { once: true, optional: true, needs: Some(&Done::Level(99)), ..plain(PRISON_LOWERED, "SCL_Main_A", Goal::Hunt, Done::Level(99)) },
 ];
 
 /// The Gauntlet's steps above the Nightsong's door are done: the door is open and the Silent Library's spear had (or the library given up).

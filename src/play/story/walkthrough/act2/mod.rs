@@ -525,12 +525,10 @@ pub(super) const LINE: &[Objective] = &[
         ..plain("fight the drider's convoy for his lantern", "SCL_Main_A", Goal::Attack(DRIDER), Done::Either(&Done::Dead(DRIDER), &Done::Flag(LANTERN_GIVEN)))
     },
     Objective { prefer: PIXIE_ANSWERS, avoid: &["keep you", "stay in"], ..plain("take the drider's moonlantern and free its pixie", "SCL_Main_A", Goal::Take(MOONLANTERN), Done::Flag(PIXIE_WARD)) },
-    // (Warded, the town is walked: its House of Healing's nurse sells while the house is at peace, before the town's hunts. Never gone
-    // back to once the Nightsong is free.)
-    Objective {
-        optional: true,
-        ..plain("buy from the House of Healing's nurse", "SCL_Main_A", Goal::Shop(shops::REITHWIN), Done::Either(&Done::GivenUp("buy from the House of Healing's nurse"), &Done::Flag(NIGHTSONG_OPEN)))
-    },
+];
+
+/// The visit to Moonrise as far as the gate and the hall, the traders, and the journey back to the first act for the level of the prison.
+pub(super) const LINE_B: &[Objective] = &[
     // The visit to Moonrise, while the Nightsong is yet held: in by the front, the judgement watched, down to the prison
     // by its stairs, Minthara freed from their torturer and walked out. Nothing is struck, taken or opened that the
     // towers' own would see; if they turn on the party the save is loaded.
@@ -556,30 +554,10 @@ pub(super) const LINE: &[Objective] = &[
         ..plain("buy from Moonrise's traders", "SCL_Main_A", Goal::Shop(shops::MOONRISE), Done::Either(&Done::GivenUp("buy from Moonrise's traders"), &Done::Unset(MOONRISE_ADMITTED)))
     },
     trip::FARM,
-    Objective {
-        optional: true,
-        undo: &[MOONRISE_OUTCAST],
-        ..plain(MOONRISE_VISIT[2], "SCL_Main_A", Goal::Use(PRISON_DOOR), Done::Either(&Done::Near(MIND_TORTURER, 80.0), &Done::Either(&Done::Flag(DROW_FOLLOWING), &DROW_SETTLED)))
-    },
-    Objective {
-        optional: true,
-        rested: true,
-        prefer: &["handle this prisoner", "reshaped her", "fake obedience", "strike the guards down", "putting a stop", "come. we'd better move"],
-        avoid: &["erase her", "finish her", "wait here"],
-        guard: &[MINTHARA],
-        undo: &[DROW_PACIFIED, MOONRISE_OUTCAST],
-        ..plain(MOONRISE_VISIT[3], "SCL_Main_A", Goal::Talk(MIND_TORTURER), Done::Either(&Done::Flag(DROW_FOLLOWING), &DROW_SETTLED))
-    },
-    // (Walked, never by the map or the camp: they follow on foot only.)
-    Objective {
-        optional: true,
-        stays: true,
-        prefer: &["find your camp", "go to my camp"],
-        avoid: &["on your own", "out of my way", "kill you", "will die"],
-        guard: &[MINTHARA],
-        undo: &[MOONRISE_OUTCAST],
-        ..plain(MOONRISE_VISIT[4], "SCL_Main_A", Goal::Reach(DROW_ESCAPE, 4.0), Done::Either(&Done::Unset(DROW_FOLLOWING), &DROW_SETTLED))
-    },
+];
+
+/// The Thorm mausoleum on to the act's end.
+pub(super) const LINE_C: &[Objective] = &[
     // The mausoleum's halls lie far off on the level's map, behind its door (a way in that is no walk): the door is
     // walked up to and used. (Done only while the party is in them: gone out again, it goes back in, even with the
     // secret doors open already.)
@@ -755,6 +733,13 @@ pub(super) const LINE: &[Objective] = &[
         ..plain("buy from the hoarding merregon", "SCL_Main_A", Goal::Shop(shops::GAUNTLET), Done::Either(&Done::GivenUp("buy from the hoarding merregon"), &Done::Flag(NIGHTSONG_OPEN)))
     },
     plain("take the orthon's gem", "SCL_Main_A", Goal::Take(ORTHON_GEM), Done::Either(&Done::Held(ORTHON_GEM), &Done::Flag(NIGHTSONG_OPEN))),
+    // (His infernal plate lies with the gem, loot of his lair: the first of Karlach's two irons of this act, `side::FORGE`. Taken once the orthon is gone or beaten, never
+    // from under his eyes.)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Either(&Done::Gone(ORTHON), &Done::Flag(ORTHON_DEFEATED))),
+        ..plain("take the orthon's infernal plate", "SCL_Main_A", Goal::Take(side::ORTHON_PLATE), Done::Either(&Done::Held(side::ORTHON_PLATE), &Done::Flag(NIGHTSONG_OPEN)))
+    },
     plain("ride the disc down the Gauntlet's shaft", "SCL_Main_A", Goal::Ride(DISC_DOWN, &[DISC_CALL, DISC_CALL_BELOW]), Done::Either(&Done::Below(SHAFT_MIDWAY), &Done::Flag(NIGHTSONG_OPEN))),
     plain("open the Nightsong's door with three gems", "SCL_Main_A", Goal::Socket(LOWER_ALTAR, &UMBRAL_GEMS, 3), Done::Either(&NO_DISC, &Done::Flag(NIGHTSONG_OPEN))),
     // The Silent Library's Spear of Night, which Shadowheart was sent to bring: entering the Shadowfell without it,
@@ -886,92 +871,6 @@ pub(super) const LINE: &[Objective] = &[
     // has lost more than half his life; then he takes her down into the colony under the towers, and a hole opens
     // where he stood.
     Objective { focus: &[KETHERIC], guard: &[JAHEIRA], rested: true, ..plain("fight Ketheric on the roof of Moonrise", "SCL_Main_A", Goal::Attack(KETHERIC), KETHERIC_GONE_BELOW) },
-    // (Ketheric and his god's avatar below are the act's hardest fight: the party grows to the level Moonrise asked for
-    // first, on the smaller fights left in these lands (the user's wish, 2026-12-10: a level-7 party lost Moonrise's
-    // hall), the roof being walked down from as long as nobody has jumped.)
-    grow!("grow to level 8 before the colony", "SCL_Main_A", 8),
-    // (The hole asks whether the party is gathered and ready, and takes all of it down: no way leads back up
-    // before the towers' master is dead.)
-    Objective {
-        needs: Some(&grown!("grow to level 8 before the colony", 8)),
-        prefer: &["jump", "go down", "follow", "ready", "let's go"],
-        avoid: &["not yet", "wait", "turn back", "leave"],
-        rested: true,
-        ..plain("jump down after Ketheric into the colony", "SCL_Main_A", Goal::Use(ROOF_HOLE), Done::Either(&Done::Flag(IN_COLONY), &Done::Flag(KETHERIC_DEAD)))
-    },
-    // Act2_COL_General.txt: the colony's one device on the way is its lift (it starts at the top, the party
-    // aboard uses the control on it); then the way leads to the door of the hall where the three chosen stand.
-    // Act2_COL_KethericShowdown.txt ("Mizora Rescue: Wyll death"): with Mizora left in her pod, the hall's door kills
-    // Wyll for her pact as the party goes in (the bot loaded its save over and over at the door). She is freed first,
-    // through the pod's panel: the device on the right lets her out, the one on the left (or "annihilate") kills her,
-    // and Wyll with her. (Act2_OriginMoments_Wyll.txt, COL_MizorasRescue.)
-    Objective {
-        avoid: &["not yet", "wait", "turn back", "leave"],
-        ..plain(
-            "ride the colony's lift back up for Mizora",
-            "SCL_Main_A",
-            Goal::Ride(COLONY_LIFT, &[COLONY_LIFT_UP, COLONY_LIFT_DOWN]),
-            Done::Either(&Done::Above(COLONY_MIDWAY), &Done::Either(&MIZORA_SETTLED, &Done::Either(&Done::Flag(SHOWDOWN_BEGUN), &Done::Flag(KETHERIC_DEAD)))),
-        )
-    },
-    Objective {
-        prefer: &["device on the right and activate", "'unleash' device", "examine the device on the right", "poor thing", "let's get on with it", "smash the pod", "smash your foot"],
-        avoid: &["annihilate", "device on the left", "leave her there", "half a mind to kill", "infect you", "abi, diabole"],
-        undo: &[MIZORA_KILLED],
-        ..plain("free Mizora from her pod for Wyll", "SCL_Main_A", Goal::Use(MIZORA_POD), Done::Either(&MIZORA_SETTLED, &Done::Either(&Done::Flag(SHOWDOWN_BEGUN), &Done::Flag(KETHERIC_DEAD))))
-    },
-    // (No hunt down here, though the necromancy room's raised dead are smaller fights: the colony allows no camp, and a
-    // party that hunted them walked into Ketheric's hall with none of its eleven spell slots left.)
-    plain(
-        "ride the colony's lift down",
-        "SCL_Main_A",
-        Goal::Ride(COLONY_LIFT, &[COLONY_LIFT_UP, COLONY_LIFT_DOWN]),
-        Done::Either(&Done::Near(SHOWDOWN_DOOR, COLONY_DEPTHS), &Done::Either(&Done::Flag(SHOWDOWN_BEGUN), &Done::Flag(KETHERIC_DEAD))),
-    ),
-    // Act2_COL_KethericShowdown.txt: the door asks whether to go in, and takes in whoever stands before it. Gale
-    // is the one who speaks in the scene that follows, and is offered to end it all there with the orb in his
-    // chest: that ends the game (its credits roll over the party's graves).
-    Objective {
-        prefer: &["trust me, gale", "stand down", "condemn us", "enter", "go in", "open", "ready", "let's go"],
-        avoid: &["detonate", "orb", "do it", "blow", "explode", "sacrifice", "ignite", "end of ends", "end this together", "no other choice", "go ahead", "not yet", "wait", "leave"],
-        rested: true,
-        ..plain("go in to where Ketheric stands with the chosen", "SCL_Main_A", Goal::Use(SHOWDOWN_DOOR), Done::Either(&Done::Flag(SHOWDOWN_BEGUN), &Done::Flag(KETHERIC_DEAD)))
-    },
-    // (Ketheric, then what his god makes of him: one fight, the second the harder. The Nightsong is freed from
-    // the fight's first rounds on and fights beside the party.)
-    Objective {
-        prefer: &["trust me, gale", "stand down", "condemn us"],
-        avoid: &["detonate", "orb", "do it", "blow", "explode", "sacrifice", "ignite", "end of ends", "end this together", "no other choice", "go ahead"],
-        focus: &[KETHERIC],
-        // (The Nightsong lies in her soul cage at the fight's start: a helping hand frees her, and she fights beside the
-        // party. Left caged, the party fell four times running.)
-        guard: &[NIGHTSONG],
-        ..plain("kill Ketheric and the avatar of his god", "SCL_Main_A", Goal::Attack(KETHERIC), Done::Flag(KETHERIC_DEAD))
-    },
-    // (His stone lies on his body: taking it starts the scene that ends the act's story, and brings forth the way
-    // out of the colony.)
-    plain("take Ketheric's Netherstone", "SCL_Main_A", Goal::Take(NETHERSTONE), Done::Either(&Done::Held(NETHERSTONE), &Done::Flag(DEBRIEFED))),
-    Objective { passage: true, ..plain("leave the colony by its portal", "SCL_Main_A", Goal::Use(COLONY_PORTAL), Done::Far(SHOWDOWN_DOOR, COLONY_WIDE)) },
-    // The debrief at Last Light once the curse is lifted (Act2_SCE_*.txt): Halsin, Jaheira and Minthara (if she lives)
-    // are asked along, each when it can be, before the road is taken (there is no way back).
-    Objective {
-        optional: true,
-        prefer: RECRUIT,
-        avoid: ASKED_ALONG_AVOID,
-        ..plain("recruit Halsin", "SCL_Main_A", Goal::Talk(HALSIN), Done::Either(&Done::InParty(HALSIN), &Done::Either(&Done::Flag(HALSIN_IN_PARTY), &Done::Flag(HALSIN_ON_TEAM))))
-    },
-    Objective {
-        optional: true,
-        prefer: RECRUIT,
-        avoid: ASKED_ALONG_AVOID,
-        ..plain("recruit Jaheira", "SCL_Main_A", Goal::Talk(JAHEIRA), Done::Either(&Done::InParty(JAHEIRA), &Done::Either(&Done::Flag(JAHEIRA_IN_PARTY), &Done::Flag(JAHEIRA_ON_TEAM))))
-    },
-    Objective {
-        optional: true,
-        prefer: RECRUIT,
-        avoid: ASKED_ALONG_AVOID,
-        ..plain("recruit Minthara", "SCL_Main_A", Goal::Talk(MINTHARA), Done::Either(&Done::InParty(MINTHARA), &Done::Either(&Done::Flag(MINTHARA_IN_PARTY), &Done::Flag(MINTHARA_ON_TEAM))))
-    },
 ];
 
 /// The act's end, after the shadow curse's chain (`super::curse`): what is left to grow, and the road on.
@@ -993,8 +892,16 @@ pub(super) const EXIT: &[Objective] = &[
     BACK_FROM_PASS,
 ];
 
+mod colony;
+pub(super) mod descent;
+pub(super) mod moonrise;
+pub(super) mod prison;
+pub(super) mod side;
 pub(super) mod trip;
-pub(crate) use trip::{FARM_REOPENED, FARM_TRIP, PRISON_LEVEL, QUESTS_REOPENED, QUESTS_TRIP, RESCUE};
+pub(crate) use prison::chance_lost as jailed_chance_lost;
+pub(crate) use prison::{captives_owed, is_of_the_jailbreak};
+pub(crate) use side::QUESTS;
+pub(crate) use trip::{CAPTIVES_REOPENED, CAPTIVES_TRIP, FARM_REOPENED, FARM_TRIP, PRISON_AREA, PRISON_LAST_RESORT, PRISON_LEVEL, PRISON_LOWERED, QUESTS_REOPENED, QUESTS_TRIP, RESCUE};
 
 #[cfg(test)]
 mod tests;
