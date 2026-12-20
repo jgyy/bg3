@@ -18,7 +18,7 @@ use crate::bridge::BridgeError;
 use crate::logging::Logger;
 use crate::map::tiles::tiles;
 use crate::map::Area;
-use crate::play::story::walkthrough::{progress, Goal, MAIN_LINE, PRISON_AREA, PRISON_LAST_RESORT, PRISON_LOWERED, RESCUE};
+use crate::play::story::walkthrough::{progress, Goal, MAIN_LINE};
 use crate::play::story::{chart, travel, waypoint};
 use crate::play::{Player, Step};
 use crate::{log_info, log_warning};
@@ -421,37 +421,22 @@ fn open_to(all: &[Area], land: &str, strength: i64) -> i64 {
 /// trade on yet (the user's rule: no area is entered below its level; the story's own steps have their gates, `STAGES`), but for
 /// those a land begins with (see [`open_to`]).
 pub(crate) fn beyond(player: &Player, land: &str, at: Pos) -> bool {
-    // (Only what is being done now counts for the prison's lowered level: see [`asks`].)
-    beyond_for(player, land, at, player.story.current().map(|current| current.name))
-}
-
-/// The level `area` asks of the party for the step `by`: its own, always (the prison's is 8); but for Moonrise's prison, once the gate before the pool
-/// has held for Minthara with all else gone over (`PRISON_LOWERED`), the level 7 for the steps that save her and for no other step. The user,
-/// 2026-12-20: "for the moonrise prison at level 7, the only sole purpose is to save teammember, else default prison is level 8".
-fn asks(player: &Player, area: &Area, by: Option<&str>) -> i64 {
-    let rescue = by.is_some_and(|name| RESCUE.contains(&name) || crate::play::story::walkthrough::is_of_the_jailbreak(name));
-    match rescue && area.listed == PRISON_AREA && player.story.given_up.contains_key(PRISON_LOWERED) {
-        true => area.level.min(PRISON_LAST_RESORT),
-        false => area.level,
-    }
+    let strength = player.story.explore.visits.strength;
+    // (An area asks its own level, with no exception: Moonrise's prison's is 8 for every step in it, Minthara's rescue included. The user, 2026-12-20: "there is no need
+    // to even make any exceptions for moonrise prison level 7 at all".)
+    strength > 0 && player.travel.chart.maps.areas_read().is_some_and(|all| all.iter().any(|a| a.land == land && a.level > open_to(&all, land, strength) && a.holds(at)))
 }
 
 /// Whether `at` in `land` lies in an area above the party's level that it has not set foot in either: what is sought in one it
 /// has been in is not waited with. (Minthara, in a prison of level 8 the party had stood in at 7, waited for level 8, the pool
 /// for Minthara, and the party walked the cursed lands over meanwhile, 2026-12-15.)
-fn beyond_and_new(player: &Player, land: &str, at: Pos, by: &str) -> bool {
+fn beyond_and_new(player: &Player, land: &str, at: Pos) -> bool {
     let visits = &player.story.explore.visits;
-    beyond_for(player, land, at, Some(by))
+    beyond(player, land, at)
         && player.travel.chart.maps.areas_read().is_some_and(|all| {
             let open = open_to(&all, land, visits.strength);
-            all.iter().any(|a| a.land == land && asks(player, a, Some(by)) > open && !visits.stood.contains_key(&a.name) && a.holds(at))
+            all.iter().any(|a| a.land == land && a.level > open && !visits.stood.contains_key(&a.name) && a.holds(at))
         })
-}
-
-/// [`beyond`] for the step `by` (not always the one under way).
-fn beyond_for(player: &Player, land: &str, at: Pos, by: Option<&str>) -> bool {
-    let strength = player.story.explore.visits.strength;
-    strength > 0 && player.travel.chart.maps.areas_read().is_some_and(|all| all.iter().any(|a| a.land == land && asks(player, a, by) > open_to(&all, land, strength) && a.holds(at)))
 }
 
 /// How long a side matter found to wait for its area's level, or not to, is taken to stay so.
@@ -465,7 +450,7 @@ pub(crate) fn waits(player: &mut Player, land: &str, name: &'static str, targets
     }
     let mut waits = false;
     for target in targets {
-        if player.bridge.position(target)?.is_some_and(|at| beyond_and_new(player, land, at, name)) {
+        if player.bridge.position(target)?.is_some_and(|at| beyond_and_new(player, land, at)) {
             waits = true;
             break;
         }

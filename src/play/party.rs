@@ -73,6 +73,24 @@ pub fn turned(player: &Player, host: &str) -> Result<Option<&'static str>, Bridg
     Ok(company.iter().enumerate().find(|(i, _)| int(3 * i, 2) == Some(1) && near(3 * i + 1) && int(3 * i + 2, 1) == Some(0)).map(|(_, t)| *t))
 }
 
+/// The statuses by which an enemy takes one of the party for its own for a while (the game then calls the victim an enemy of the host): a duergar Mind Master's
+/// mastery (two turns; `Target_MindMastery_Duergar`, `IsConcentration`), a dominated person, a dominated beast, the possession of Oskar's beloved ghost. The victim
+/// is back as the fight's turns pass, or the moment the one who holds it falls.
+pub const CONTROLLING: [&str; 5] = ["MIND_MASTERY", "DOMINATE_PERSON", "DOMINATE_BEAST", "DOMINATE_MONSTER", "LOW_GHOST_POSSESSED"];
+/// How long a company's member under a [`CONTROLLING`] status is waited for before it counts as a quarrel (two turns of a fight are a minute at the longest).
+const CONTROL_HOLDS: Duration = Duration::from_secs(90);
+/// How long one of the company the game calls an enemy is waited for in a fight, with no status of control known on it, before it counts as a quarrel.
+const FIGHT_FLICKER: Duration = Duration::from_secs(30);
+/// How long after it began the wait is told of (so that it is said once, not at every look).
+const AMONG_OURSELVES_EVERY_TELL: Duration = Duration::from_secs(4);
+
+/// The status of control `mate` is under, if any.
+fn controlling_status(player: &Player, mate: &str) -> Result<Option<&'static str>, BridgeError> {
+    let asks: Vec<Value> = CONTROLLING.iter().map(|s| json!({ "query": "HasActiveStatus", "args": [mate, s, null] })).collect();
+    let answers = player.bridge.batch(&asks)?;
+    Ok(CONTROLLING.iter().zip(&answers).find(|(_, a)| a.pointer("/args/2").and_then(Value::as_i64) == Some(1)).map(|(s, _)| *s))
+}
+
 /// Statuses that last for good (nothing removes them, a rest does not): Auntie Ethel's eye, Volo's operation, the cursed tome of
 /// Tharchiate, the prisoners' curse of Cazador's palace. No character is ever left with one: the save before it is loaded.
 pub const LASTING: [&str; 12] = [
@@ -606,12 +624,51 @@ impl Player {
             Err(e) if e.busy() || matches!(e, BridgeError::Unavailable(_)) => return Ok(None),
             Err(e) => return Err(e),
         };
-        let Some(mate) = turned else { return Ok(None) };
+        let Some(mate) = turned else {
+            self.turned_since = None;
+            return Ok(None);
+        };
+        // (An enemy's mastery over one of the company is no quarrel: a duergar Mind Master's `Target_MindMastery_Duergar` (a spell of concentration, a Wisdom save against it)
+        // puts `MIND_MASTERY` on the victim for two turns, whose `FactionOverride(Source)` has the game call the victim the caster's, an enemy of the host, until it makes
+        // its one attack, is struck, or the master's concentration breaks. The save before the fight was loaded for it three times running, the same fight over each time,
+        // 2026-12-20: "game got loaded to previous save check the root cause". It is waited out, while the fight goes on and nobody of the company is struck back
+        // ([`crate::play::combat`] never has the company for a foe); only one that lasts is a quarrel.)
+        let since = match self.turned_since {
+            Some((who, at)) if who == mate => at,
+            _ => {
+                let now = Instant::now();
+                self.turned_since = Some((mate, now));
+                now
+            }
+        };
+        let controlled = match controlling_status(self, mate) {
+            Ok(status) => status,
+            Err(e) if e.busy() || matches!(e, BridgeError::Unavailable(_)) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let in_a_fight = self.state.in_combat();
+        let wait = match (controlled, in_a_fight) {
+            (Some(_), _) => Some(CONTROL_HOLDS),
+            (None, true) => Some(FIGHT_FLICKER),
+            (None, false) => None,
+        };
+        if let Some(wait) = wait.filter(|wait| since.elapsed() < *wait) {
+            if since.elapsed() < AMONG_OURSELVES_EVERY_TELL {
+                log_info!(LOG, "{mate} is called an enemy for a moment ({}): waited out, for {} s at the most", controlled.unwrap_or("in the fight"), wait.as_secs());
+            }
+            return Ok(None);
+        }
+        self.turned_since = None;
         self.falls += 1;
         if self.falls > super::SAME_SAVE_FALLS {
             self.bad_saves = (self.falls - super::SAME_SAVE_FALLS).min(super::MAX_FALLS);
         }
-        log_warning!(LOG, "{mate} has been turned against the party: none of its own is fought: loading a save ({} skipped)", self.bad_saves);
+        log_warning!(
+            LOG,
+            "{mate} has been turned against the party{}: none of its own is fought: loading a save ({} skipped)",
+            controlled.map_or(String::new(), |s| format!(" ({s} for over {} s)", CONTROL_HOLDS.as_secs())),
+            self.bad_saves
+        );
         self.reload = true;
         Ok(Some(Step::Acted("a quarrel among the party is taken back".into())))
     }
@@ -640,7 +697,7 @@ impl Player {
     /// What has gone wrong that keeps a save from being made (it is to be taken back, not kept), if anything: what the objective
     /// was after, one who may join the camp just dead or out of the company, or one of the party's own turned against it.
     pub(super) fn gone_wrong(&self, host: &str) -> Result<Option<String>, BridgeError> {
-        for flag in self.story.current().map_or(&[][..], |o| o.undo) {
+        for flag in self.story.current().filter(|o| !story::walkthrough::fought_out(self, o)).map_or(&[][..], |o| o.undo) {
             if self.state.flags.contains(*flag) || self.bridge.flag(flag, story::NULL_GUID)? {
                 return Ok(Some(format!("the flag {flag} of the objective is set")));
             }
@@ -734,10 +791,10 @@ impl Player {
         // back by a save five times as it came down to the cells for the captives, and taken back again each time, 2026-12-20: "game should not been reverting saves
         // over and over again".)
         let mut visiting = self.story.current().is_some_and(|o| walkthrough::MOONRISE_VISIT.contains(&o.name) || walkthrough::is_of_the_jailbreak(o.name));
-        // (Nor while the captives are owed and the party is of the prison's level, or has it lowered: the stairs were taken for them, and the objective in hand for the
+        // (Nor while the captives are owed and the party is of the prison's level: the stairs were taken for them, and the objective in hand for the
         // moment after the level loaded was another's, "ring the pixie's bell", so the party was taken back by a save five times in a row, 2026-12-20.)
         if !visiting && walkthrough::captives_owed(self)? {
-            visiting = self.story.given_up().contains_key(walkthrough::PRISON_LOWERED) || super::story::explore::areas::gate::grown_for_the_pool(self)?;
+            visiting = super::story::explore::areas::gate::grown_for_the_pool(self)?;
         }
         if visiting || level != JAIL.0 || !super::story::explore::not_yet(self, &level, JAIL.2) {
             return Ok(None);

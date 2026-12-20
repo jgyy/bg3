@@ -372,8 +372,10 @@ pub(crate) const TRIP: &str = "go back to the first act's lands for all they sti
 /// The journey on from the wilderness to the Mountain Pass, for what the pass and its crèche still hold, before the way
 /// back (a party of level 7 had seen 39 parts of the pass).
 pub(super) const ON_TO_THE_PASS: &str = "go on to the Mountain Pass for all it still holds";
-/// A waypoint of the Mountain Pass.
-const PASS_WAYPOINT: &str = "Trielta Crags";
+/// The waypoint of the Mountain Pass the journey lands at: before the monastery, below the cable car, where what the pass still holds is (its kobolds and
+/// gremishkas, the Abbots' stands, the crèche's gate). From Trielta Crags at the head of the trail no walk leads down: "6 prey in a row out of reach", and
+/// the stands 184 m of air away, journey after journey, 2026-12-20.
+const PASS_WAYPOINT: &str = "Rosymorn Monastery";
 /// The names of the ways back from the wilderness and from the Mountain Pass.
 pub(super) const WILDERNESS_BACK: &str = "go back to the cursed lands from the wilderness";
 /// The waypoint the ways back travel to.
@@ -901,7 +903,7 @@ pub(super) mod trip;
 pub(crate) use prison::chance_lost as jailed_chance_lost;
 pub(crate) use prison::{captives_owed, is_of_the_jailbreak};
 pub(crate) use side::QUESTS;
-pub(crate) use trip::{CAPTIVES_REOPENED, CAPTIVES_TRIP, FARM_REOPENED, FARM_TRIP, PRISON_AREA, PRISON_LAST_RESORT, PRISON_LEVEL, PRISON_LOWERED, QUESTS_REOPENED, QUESTS_TRIP, RESCUE};
+pub(crate) use trip::{CAPTIVES_REOPENED, CAPTIVES_TRIP, FARM_REOPENED, FARM_TRIP, PRISON_LEVEL, QUESTS_REOPENED, QUESTS_TRIP};
 
 #[cfg(test)]
 mod tests;

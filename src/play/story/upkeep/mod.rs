@@ -774,7 +774,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         return Ok(None);
     }
     // (Where the host goes alone, nobody walks after it, to help it up or to raise it either: who walks there dies.)
-    if !player.travel.solo || super::downed_near(player, host)? {
+    if !player.travel.solo || super::sides::downed_near(player, host)? {
         if let Some(step) = help_up(player)? {
             return Ok(Some(step));
         }

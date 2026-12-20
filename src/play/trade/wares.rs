@@ -31,6 +31,8 @@ pub(super) struct Ware {
     pub(super) stack: i64,
     /// which of the tools it is ([`kit::tool`])
     pub(super) tool: Option<usize>,
+    /// which of the puzzle's weapons it is ([`kit::arm`]): a warhammer, a battleaxe
+    pub(super) arm: Option<usize>,
 }
 
 /// The place among the wares of the one to buy for the camp (the most supplies for its worth), and its worth.
@@ -46,6 +48,7 @@ pub(super) fn choose_for(want: Want, wares: &[Ware], held: &kit::Held) -> Option
         Want::Kit => held.choose(wares),
         Want::Gear => None,
         Want::Tools => kit::choose_tool(held, wares),
+        Want::Arms => kit::choose_arm(held, wares),
     }
 }
 
@@ -96,7 +99,15 @@ pub(super) fn wares(player: &Player, trader: &str) -> Result<(Vec<String>, Vec<W
             // (A stack's worth is the whole stack's; its supplies are one's.)
             let (count, total) = (int(3), told(3, "/args/2").unwrap_or(0));
             names.push(item.clone());
-            out.push(Ware { supply: int(1), worth: a_piece(int(2), count, total), potion, kit: kit::place(template), stack: count.max(total).max(1), tool: kit::tool(template) });
+            out.push(Ware {
+                supply: int(1),
+                worth: a_piece(int(2), count, total),
+                potion,
+                kit: kit::place(template),
+                stack: count.max(total).max(1),
+                tool: kit::tool(template),
+                arm: kit::arm(template),
+            });
         }
     }
     Ok((names, out))
@@ -115,18 +126,18 @@ mod tests {
 
     #[test]
     fn the_ware_bought_is_the_one_with_the_most_supplies_for_its_worth() {
-        let gold = Ware { supply: 0, worth: 1, potion: false, kit: None, stack: 1, tool: None };
-        let potion = Ware { supply: 0, worth: 10, potion: true, kit: None, stack: 1, tool: None };
-        let pack = Ware { supply: 40, worth: 40, potion: false, kit: None, stack: 1, tool: None };
-        let feast = Ware { supply: 30, worth: 90, potion: false, kit: None, stack: 1, tool: None };
-        let apple = Ware { supply: 2, worth: 1, potion: false, kit: None, stack: 1, tool: None };
+        let gold = Ware { supply: 0, worth: 1, potion: false, kit: None, stack: 1, tool: None, arm: None };
+        let potion = Ware { supply: 0, worth: 10, potion: true, kit: None, stack: 1, tool: None, arm: None };
+        let pack = Ware { supply: 40, worth: 40, potion: false, kit: None, stack: 1, tool: None, arm: None };
+        let feast = Ware { supply: 30, worth: 90, potion: false, kit: None, stack: 1, tool: None, arm: None };
+        let apple = Ware { supply: 2, worth: 1, potion: false, kit: None, stack: 1, tool: None, arm: None };
         assert_eq!(choose(&[gold, potion, pack]), Some((2, 40)));
         assert_eq!(choose(&[feast, apple, potion, pack, pack]), Some((3, 40)), "the first of two alike");
         assert_eq!(choose(&[gold, potion, apple]), None, "nothing worth the walk");
-        let scones = Ware { supply: 10, worth: 10, potion: false, kit: None, stack: 1, tool: None };
-        let grilled = Ware { supply: 8, worth: 8, potion: false, kit: None, stack: 1, tool: None };
+        let scones = Ware { supply: 10, worth: 10, potion: false, kit: None, stack: 1, tool: None, arm: None };
+        let grilled = Ware { supply: 8, worth: 8, potion: false, kit: None, stack: 1, tool: None, arm: None };
         assert_eq!(choose(&[gold, apple, grilled, scones]), Some((2, 8)), "food, where no pack is sold: the first of two as good a buy");
-        assert_eq!(choose(&[grilled, Ware { supply: 10, worth: 8, potion: false, kit: None, stack: 1, tool: None }]), Some((1, 8)), "the one with more for the gold");
+        assert_eq!(choose(&[grilled, Ware { supply: 10, worth: 8, potion: false, kit: None, stack: 1, tool: None, arm: None }]), Some((1, 8)), "the one with more for the gold");
         assert_eq!(choose(&[scones, pack]), Some((0, 10)), "a meal as good a buy as a pack is as good");
         assert_eq!(choose(&[]), None);
     }

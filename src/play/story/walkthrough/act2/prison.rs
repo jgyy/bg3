@@ -63,10 +63,9 @@ const JAILBREAK_OVER: Done = Done::Flag(JAILBREAK_OVER_FLAG);
 /// The party is of the level the prison asks (8): the jailbreak's steps in it wait for that, as the rest of the prison's visit does, and the party grinds the first
 /// seven levels' quests for it (the user, 2026-12-20: "moonrise prison level 8 is correct", "still going moonrise prison before level 8 and reverting saves fix it.
 /// please just grind all quests from 1-7": the steps were taken at 7, the party shut in the prison pocket and a save loaded, twice).
-const PRISON_READY: Done = Done::Either(&Done::PartyLevel(super::trip::PRISON_LEVEL), &Done::GivenUp(super::trip::PRISON_LOWERED));
+const PRISON_READY: Done = Done::PartyLevel(super::trip::PRISON_LEVEL);
 
-/// Whether the objective `name` is one of the jailbreak's (and of the thanks at Last Light after it): the steps that wait for the prison's level, and that the prison's
-/// lowering to 7 as the last resort, once all else was gone over, lets be taken.
+/// Whether the objective `name` is one of the jailbreak's (and of the thanks at Last Light after it): the steps that wait for the prison's level, with no exception.
 pub(crate) fn is_of_the_jailbreak(name: &str) -> bool {
     LINE.iter().any(|o| o.name == name)
 }
@@ -110,6 +109,13 @@ const WULBREN_THANKED: &str = "HAV_WrootRequest_Event_WulbrenReward_b313886a-456
 const ROLAN_THANKED: &str = "HAV_ProdigyLament_State_ReunionDone_d71cdc91-884a-c64d-81b7-81a3b43c5270";
 /// Set once Bex gave her cookies.
 const BEX_THANKED: &str = "HAV_LoneLover_Event_GiveCookies_c5065617-08c1-a514-c509-2d00f3038b42";
+
+/// A lever of the cell block, in the middle of it: what the party's place in the prison is measured from, beside the torturers' room.
+const CELL_BLOCK: &str = "S_MOO_CellLever_002_440d8188-fa15-417c-934e-e32f2ea88de2";
+/// The party is down in the prison: about the torturers' room or in the cell block. (By the torturers' room alone, 80 m about it, the cell block's far half was not
+/// the prison: the host, sent to the second guard there, was 82 m off, sent back to the stairs, 80 m off again and sent to the guard, to and fro every two seconds,
+/// 2026-12-20: "now its just there walking back and forth".)
+const DOWN_THERE: Done = Done::Either(&Done::Near(MIND_TORTURER, 80.0), &Done::Near(CELL_BLOCK, 50.0));
 
 /// Struck down: one of those who guard the prison (`DB_MOO_Jailbreak_PendingGuards`: the warden, two guards, three of the warehouse and three scrying
 /// eyes that see every crime), each done with once dead or the jailbreak is over. Nobody leaves the prison, rests or travels meanwhile.
@@ -181,12 +187,7 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         optional: true,
         held: true,
         needs: Some(&PRISON_READY),
-        ..plain(
-            "go back down to Moonrise's prison for its captives",
-            "SCL_Main_A",
-            Goal::Use(PRISON_DOOR),
-            Done::Either(&Done::Near(MIND_TORTURER, 80.0), &Done::Either(&JAILBREAK_END, &Done::Dead(WULBREN))),
-        )
+        ..plain("go back down to Moonrise's prison for its captives", "SCL_Main_A", Goal::Use(PRISON_DOOR), Done::Either(&DOWN_THERE, &Done::Either(&JAILBREAK_END, &Done::Dead(WULBREN))))
     },
     // (She follows the party through the rest. The guards go first: a prisoner spoken to under their eyes, or a cell opened, is a crime
     // they act on, and they spot her on the way out. The torturers' fight is hers; these are the cell block's: the two guards in front of

@@ -195,7 +195,7 @@ mod tests {
 
     /// An enemy in sight at `at`, seen from the origin.
     fn foe(at: Pos, hp: i64) -> Foe {
-        Foe { name: "S_END_Courtyard_Cultist_001".into(), distance: apart([0.0; 3], at), hp, seen: true, at, asleep: false }
+        Foe { name: "S_END_Courtyard_Cultist_001".into(), distance: apart([0.0; 3], at), hp, seen: true, at, asleep: false, controller: false }
     }
 
     #[test]

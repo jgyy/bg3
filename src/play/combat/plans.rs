@@ -136,7 +136,7 @@ mod tests {
 
     /// A foe by its name.
     fn foe(name: &str) -> Foe {
-        Foe { name: name.into(), distance: 1.0, hp: 10, seen: true, at: [0.0; 3], asleep: false }
+        Foe { name: name.into(), distance: 1.0, hp: 10, seen: true, at: [0.0; 3], asleep: false, controller: false }
     }
 
     #[test]

@@ -10,6 +10,7 @@ use crate::bridge::ui::{Node, Screen};
 use crate::campaigns::Difficulty;
 
 pub(crate) mod creation;
+pub(crate) mod shown;
 pub(crate) mod tadpoles;
 
 /// One thing to do on a screen.

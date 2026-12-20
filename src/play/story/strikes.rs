@@ -89,6 +89,8 @@ pub(crate) struct Shot {
     idle: Vec<(String, String, u32)>,
     /// when the last blow at a thing was ordered
     pub(super) blow: Option<Instant>,
+    /// the thing the blows went to last, and how many it has had in a row
+    blows: Option<(String, u32)>,
     /// a spot on the way in to rubble that a burst at it does not reach: the rubble, and the spot the party backs off to before an explosive
     /// laid by it is set off
     way_in: Option<(String, Pos)>,
@@ -96,6 +98,12 @@ pub(crate) struct Shot {
     backing: Option<Instant>,
     /// since when somebody not of the party has stood in the reach of the explosive laid by the rubble
     crowded: Option<Instant>,
+    /// the rubble bombs were thrown at, how many, and when the last was
+    bombed: Option<(String, u32, Instant)>,
+    /// the bomb's throw under way: who throws it, and the events' cursor when it was ordered (the bomb leaves the pack once the game tells it thrown)
+    throwing: Option<(String, i64)>,
+    /// the bomb laid before rubble to warn off those who stand by it: the rubble, the bomb, and when it was laid
+    warned: Option<(String, String, Instant)>,
 }
 
 impl Shot {
@@ -112,6 +120,30 @@ const SHOTS: (u32, u32) = (3, 8);
 const BLOW: f64 = 10.0;
 /// How many such blows are struck in all.
 const BLOWS: u32 = 12;
+
+/// How many blows in a row a thing no blow breaks is given before it is left.
+const BLOWS_IN_VAIN: u32 = 4;
+
+/// Orders `who`'s blow at `obj` for the objective `o`. False once a thing no blow breaks (one without hit points) has had its blows: the objective is given up. (The
+/// rusted statue of the sunset, loosened by the first blast at it, was struck at for a minute more, its step done by the statue's facing alone: the user, 2026-12-20,
+/// "character standing there doing nothing".)
+pub(super) fn strike(player: &mut Player, o: &Objective, who: &str, obj: &str) -> Result<bool, BridgeError> {
+    let had = player.story.shot.blows.as_ref().filter(|(at, _)| same(at, obj)).map_or(0, |(_, n)| *n);
+    if had >= BLOWS_IN_VAIN && !player.bridge.is("IsCharacter", obj)? {
+        let whole = player.bridge.query("GetHitpoints", &[serde_json::json!(obj), serde_json::Value::Null])?.and_then(|a| a.get(1).and_then(serde_json::Value::as_i64)).unwrap_or(0);
+        if whole <= 0 {
+            log_info!(LOG, "{}: {obj} has had {had} blows and no blow breaks it: given up", o.name);
+            player.story.shot.blows = None;
+            player.story.give_up(o.name);
+            return Ok(false);
+        }
+    }
+    log_info!(LOG, "{}: {who} attacks {obj}", o.name);
+    player.bridge.attack(who, obj)?;
+    player.story.shot.blow = Some(Instant::now());
+    player.story.shot.blows = Some((obj.to_string(), had + 1));
+    Ok(true)
+}
 
 /// The harm under which a blow does nothing to `obj`, where it is such rubble (see [`DEBRIS`]).
 pub(super) fn threshold(player: &Player, obj: &str) -> Result<Option<f64>, BridgeError> {
@@ -132,6 +164,10 @@ pub(super) fn breach(player: &mut Player, o: &Objective, who: &str, obj: &str, l
         if let Some(step) = blast(player, o, who, obj)? {
             return Ok(step);
         }
+    }
+    // (Then force, which such walls and rubble take whole or twice over: the warlock's blast, which costs nothing, and a smokepowder bomb thrown at it.)
+    if let Some(step) = force(player, o, who, obj, least)? {
+        return Ok(step);
     }
     if player.story.uses.0 == o.name && player.story.used_at.is_some_and(|t| t.elapsed() < BREACH_EVERY.div_f64(player.speed.max(1.0))) {
         return Ok(Step::Waited(format!("{}: a spell is on its way", o.name)));
@@ -194,6 +230,235 @@ pub(super) fn breach(player: &mut Player, o: &Objective, who: &str, obj: &str, l
     log_info!(LOG, "{}: nobody in the party knows {BREAKER}, and nothing else it has breaks {obj}: given up", o.name);
     player.story.give_up(o.name);
     Ok(Step::Acted(format!("gave up on {}", o.name)))
+}
+
+/// The cantrip of force a cracked wall is struck with: a stone wall takes force twice over and slashing, fire and the rest not at all, piercing by half
+/// (`OBJ_Destr_Wall_Stone`: 22 points of life, and no blow under 10), so that a rapier, a greataxe and a dagger did nothing to the hidden wall of Moonrise's
+/// cellar in twelve blows (the user, 2026-12-20: "find better ways to destroy cracked wall"), where one beam of the blast, 1d10 of force doubled, breaks through.
+const FORCE: &str = "Projectile_EldritchBlast";
+/// The smokepowder bomb, and the spell of its burst: 3d4+9 of force, and to what has a threshold 6d4+18 (`Projectile_Bomb`): never under 24, more than the
+/// cave-in's 22. Thrown, as a grenade is in a fight (lying on the ground it only breaks: its template has no burst of its own).
+const BOMB: (&str, &str) = ("GRN_Bomb_A_278271f9-3fbc-4cf7-a5dc-b36527f521b2", "Projectile_Grenade_Bomb");
+/// How far its burst reaches, in metres, with room.
+const BOMB_BURST: f64 = 5.0;
+/// How far before the rubble's middle, towards whoever throws it, a bomb may burst, in metres: on the rubble's near face (the cave-in's lies six metres before
+/// its middle, where the gnomes dig at it and the ground ends).
+const BOMB_SHORT: f64 = 6.5;
+/// Up to which threshold a bomb is thrown at rubble.
+const BOMB_BREAKS: f64 = 22.0;
+/// From how far off the rubble's middle one is thrown, in metres: out of its burst's reach with room for those who stand about the thrower, and within a
+/// throw. Thrown from where the thrower stands, never with a walk up: one ordered 14 m off had the host walk up to the cave-in to throw it, the others with it,
+/// and it burst among them and the gnomes (the gnome Barcus dead, two of the party hurt, the duergar set on the party, a save loaded twice over, 2026-12-20:
+/// "make it such that allies are not killed").
+const BOMB_FROM: (f64, f64) = (13.5, 16.5);
+/// How long a bomb thrown is given to fly and burst before the rubble is looked at again.
+const BOMB_LANDS: Duration = Duration::from_secs(8);
+/// How many are thrown at one thing at most (the cave-in over Nere, 44 points of life, falls to two).
+const BOMBS: u32 = 3;
+/// How long those who stand by the rubble are given to step away once a bomb is laid before it: the gnomes who dig at the cave-in run for cover from an
+/// explosive laid there (`UND_DebrisCleaners.ann`: the story's flag of explosives set, raised by one of them lying in its trigger; "Get back - one spark and
+/// it'll blow!"), and come back to their digging when it is taken away.
+const BOMB_WARNS: Duration = Duration::from_secs(25);
+
+/// How far `p` is from where a bomb thrown from `from` at the rubble at `rubble` may burst: anywhere on the last [`BOMB_SHORT`] metres of its flight.
+fn off_the_burst(p: Pos, rubble: Pos, from: Pos) -> f64 {
+    let (dx, dz) = (from[0] - rubble[0], from[2] - rubble[2]);
+    let len = (dx * dx + dz * dz).sqrt().max(0.1);
+    let along = (((p[0] - rubble[0]) * dx + (p[2] - rubble[2]) * dz) / len).clamp(0.0, BOMB_SHORT.min(len));
+    flat_distance(p, [rubble[0] + dx / len * along, rubble[1], rubble[2] + dz / len * along])
+}
+
+/// Breaks the rubble `obj` with force, where the party has it: whoever knows [`FORCE`] casts it at a wall the weapons' threshold guards, cast after cast while
+/// it harms it; then a smokepowder bomb the party carries is thrown at it, from out of its burst's reach and with nobody in it: where somebody not of the
+/// party stands there, one bomb is laid before the rubble first, as a player warns the diggers off, and the other thrown once they are gone (never while they
+/// stay). None where neither is to be had, or neither did it.
+fn force(player: &mut Player, o: &Objective, who: &str, obj: &str, least: f64) -> Result<Option<Step>, BridgeError> {
+    let members = party(player)?;
+    if least <= BLOW && !player.story.shot.useless(FORCE, obj) {
+        let mut casters = vec![who.to_string()];
+        casters.extend(members.iter().filter(|m| !same(m, who)).cloned());
+        for caster in casters {
+            if player.bridge.has_spell(&caster, FORCE)? && player.bridge.hitpoints(&caster)? != Some(0) {
+                if let Some(step) = shoot(player, o, &caster, FORCE, obj)? {
+                    return Ok(Some(step));
+                }
+                break;
+            }
+        }
+    }
+    let thrown = player.story.shot.bombed.as_ref().filter(|(at, _, _)| same(at, obj)).map_or(0, |(_, n, _)| *n);
+    if least > BOMB_BREAKS {
+        return Ok(None);
+    }
+    let speed = player.speed.max(1.0);
+    // (Its whole flight and burst, by the clock: a second was thrown four seconds after the first, which broke the wall, 2026-12-20.)
+    if player.story.shot.bombed.as_ref().is_some_and(|(at, _, when)| same(at, obj) && when.elapsed() < BOMB_LANDS) {
+        return Ok(Some(Step::Waited(format!("{}: a bomb is on its way", o.name))));
+    }
+    let amount = |player: &Player, item: &str| -> Result<i64, BridgeError> {
+        Ok(player
+            .bridge
+            .query("GetStackAmount", &[serde_json::json!(item), serde_json::Value::Null, serde_json::Value::Null])?
+            // (The game answers with two numbers, the stack's count the second: read by the first alone, three bombs were one, and the party went to the camp for a
+            // second it already had, 2026-12-20.)
+            .map(|a| a.iter().skip(1).filter_map(serde_json::Value::as_i64).max().unwrap_or(1))
+            .unwrap_or(1)
+            .max(1))
+    };
+    let mut carried: Vec<(String, String, i64)> = Vec::new();
+    for member in &members {
+        if let Some(item) = player.bridge.item_in_inventory(BOMB.0, member)? {
+            let n = amount(player, &item)?;
+            carried.push((member.clone(), item, n));
+        }
+    }
+    // (The throw the game told of takes the bomb out of the pack, as the hand that throws it does: one it never made, out of a throw's reach, leaves it there.)
+    if let Some((by, seq)) = player.story.shot.throwing.take() {
+        let told = player.state.casts.get(crate::bridge::osi::guid(&by)).is_some_and(|casts| casts.iter().any(|c| c.seq > seq && c.spell == BOMB.1 && !c.refused));
+        if told {
+            if let Some((holder, _, _)) = carried.first() {
+                player.bridge.call("TemplateRemoveFrom", &[serde_json::json!(BOMB.0), serde_json::json!(holder), serde_json::json!(1)])?;
+            }
+            return Ok(Some(Step::Acted(format!("{}: a bomb has burst", o.name))));
+        }
+        log_info!(LOG, "{}: {by} did not throw the bomb at {obj} from where it stood: out of a throw's reach, or out of sight", o.name);
+    }
+    if thrown >= BOMBS || carried.is_empty() {
+        return Ok(None);
+    }
+    let (Some(rubble), Some(here)) = (player.bridge.position(obj)?, player.bridge.position(who)?) else { return Ok(None) };
+    // (Where it is thrown from: on the way the party came in by, a throw off the rubble's middle.)
+    let towards = match &player.story.shot.way_in {
+        Some((r, spot)) if same(r, obj) => *spot,
+        _ => here,
+    };
+    let (dx, dz) = (towards[0] - rubble[0], towards[2] - rubble[2]);
+    let len = (dx * dx + dz * dz).sqrt().max(0.1);
+    let off = len.clamp(BOMB_FROM.0 + 0.5, BOMB_FROM.1 - 0.5);
+    let from = [rubble[0] + dx / len * off, towards[1], rubble[2] + dz / len * off];
+    // (Nobody but the party where it may burst: the gnomes who dig at the cave-in and the duergar who watch them are not to be harmed.)
+    let mut bystanders = Vec::new();
+    for other in player.bridge.characters_around(obj, BOMB_SHORT + BOMB_BURST + 1.0)? {
+        if !player.bridge.in_party(&other)?
+            && !player.bridge.is("IsDead", &other)?
+            && player.bridge.on_stage(&other)?
+            && player.bridge.position(&other)?.is_some_and(|p| off_the_burst(p, rubble, from) < BOMB_BURST)
+        {
+            bystanders.push(other);
+        }
+    }
+    let back_off = |player: &mut Player, why: &str| -> Result<Step, BridgeError> {
+        if player.story.shot.backing.is_some_and(|t| t.elapsed() < BACK_EVERY.div_f64(speed)) {
+            return Ok(Step::Waited(format!("{}: {why}", o.name)));
+        }
+        log_info!(LOG, "{}: the party stands off from {obj} for a bomb thrown at it, at [{:.0}, {:.0}, {:.0}]", o.name, from[0], from[1], from[2]);
+        player.story.shot.backing = Some(Instant::now());
+        travel::walk_to(player, who, from, "BackedOff")?;
+        Ok(Step::Acted(format!("{}: {why}", o.name)))
+    };
+    if !bystanders.is_empty() {
+        let laid = player.story.shot.warned.as_ref().filter(|(at, _, _)| same(at, obj)).map(|(_, item, when)| (item.clone(), *when));
+        let Some((item, when)) = laid else {
+            // (One to lay and one to throw.)
+            if carried.iter().map(|c| c.2).sum::<i64>() < 2 {
+                // (A second one in the camp's chest is fetched with a night there: the camp's own step takes it out.)
+                let in_chest = match player.pack.chest.clone() {
+                    Some(chest) => player.bridge.inventory(&chest)?.iter().any(|item| item.contains(BOMB_KIND)),
+                    None => true,
+                };
+                let first = !player.story.upkeep.resting_called(o.name);
+                if in_chest && !player.story.holding_inn.0 && player.story.upkeep.rest_for(o.name) {
+                    if first {
+                        log_info!(
+                            LOG,
+                            "{}: {} stand where a bomb thrown at {obj} bursts, and the second bomb, to warn them off with, lies in the camp: a night there, then on with it",
+                            o.name,
+                            bystanders.join(", ")
+                        );
+                    }
+                    return Ok(Some(Step::Waited(format!("{}: to the camp for a second bomb", o.name))));
+                }
+                log_info!(LOG, "{}: no bomb is thrown at {obj}: {} stand where it bursts, and the party has no second bomb to warn them off with", o.name, bystanders.join(", "));
+                return Ok(None);
+            }
+            // (The host carries one alone up to the rubble: a stack is dropped whole.)
+            return match carried.iter().find(|c| same(&c.0, who)) {
+                None => {
+                    let (holder, item, _) = &carried[0];
+                    log_info!(LOG, "{}: {holder} hands {item} to {who}", o.name);
+                    player.bridge.call("ToInventory", &[serde_json::json!(item), serde_json::json!(who), serde_json::json!(1), serde_json::json!(0), serde_json::json!(0)])?;
+                    Ok(Some(Step::Acted(format!("{}: handed a bomb over", o.name))))
+                }
+                Some((_, item, n)) if *n > 1 => {
+                    let Some(other) = members.iter().find(|m| !same(m, who)) else { return Ok(None) };
+                    log_info!(LOG, "{}: {who} hands {} of {item} to {other}", o.name, n - 1);
+                    player.bridge.call("ToInventory", &[serde_json::json!(item), serde_json::json!(other), serde_json::json!(n - 1), serde_json::json!(0), serde_json::json!(0)])?;
+                    Ok(Some(Step::Acted(format!("{}: handed the other bombs over", o.name))))
+                }
+                Some((_, item, _)) => {
+                    if !travel::walk_up(player, who, obj, LAY.0, LAY.1, o.name)? {
+                        return Ok(Some(Step::Acted(format!("{}: carrying a bomb up", o.name))));
+                    }
+                    log_info!(LOG, "{}: {who} lays {item} before {obj}, to warn off {} who stand where a bomb thrown at it bursts", o.name, bystanders.join(", "));
+                    player.bridge.call("Drop", &[serde_json::json!(item)])?;
+                    player.story.shot.warned = Some((obj.to_string(), item.clone(), Instant::now()));
+                    player.story.shot.backing = None;
+                    Ok(Some(Step::Acted(format!("{}: laid a bomb", o.name))))
+                }
+            };
+        };
+        if when.elapsed() < BOMB_WARNS.div_f64(speed) {
+            return back_off(player, "those by the rubble step away").map(Some);
+        }
+        log_info!(LOG, "{}: {} stand by {obj} still, {item} laid before it: no bomb is thrown at it", o.name, bystanders.join(", "));
+        return Ok(None);
+    }
+    // (Everybody of the party out of its burst, and the host a throw off: it walks off from the rubble, the others after it.)
+    let mut near = false;
+    for member in &members {
+        near |= player.bridge.position(member)?.is_some_and(|p| off_the_burst(p, rubble, from) < BOMB_BURST + 0.5);
+    }
+    let away = flat_distance(here, rubble);
+    if near || !(BOMB_FROM.0..=BOMB_FROM.1).contains(&away) {
+        return back_off(player, "standing off for the throw").map(Some);
+    }
+    // (Each of the party in turn, the host first: a stronger arm throws farther.)
+    let mut throwers = vec![who.to_string()];
+    throwers.extend(members.iter().filter(|m| !same(m, who)).cloned());
+    let thrower = throwers[usize::try_from(thrown).unwrap_or(0) % throwers.len()].clone();
+    log_info!(
+        LOG,
+        "{}: {thrower} throws a smokepowder bomb at {obj} from {away:.0} m (a blow under {least:.0} does nothing to it; bomb {}; {:?} hit points)",
+        o.name,
+        thrown + 1,
+        player.bridge.hitpoints(obj)?
+    );
+    player.bridge.use_spell_here(&thrower, BOMB.1, obj)?;
+    player.story.shot.throwing = Some((thrower, player.state.cursor));
+    player.story.shot.bombed = Some((obj.to_string(), thrown + 1, Instant::now()));
+    player.story.used_at = Some(Instant::now());
+    Ok(Some(Step::Acted(format!("{}: threw a bomb", o.name))))
+}
+
+/// The flag of the cave-in over Nere cleared, and that of the first act's lands shut for good.
+const BOMBS_UNTIL: [&str; 2] = [super::walkthrough::CAVE_IN_CLEARED, "Act2_PointOfNoReturnReached_a3155f30-b8f3-4db5-ac21-d3036f4426e3"];
+/// A part of the name of every smokepowder bomb.
+pub(crate) const BOMB_KIND: &str = "GRN_Bomb_A";
+
+/// Whether the party's smokepowder bombs are kept for the cave-in over Nere, which nothing else it has breaks (two of them: one laid to warn the gnomes off,
+/// one thrown): while it stands and can be gone to, none is thrown in a fight, sold or left in the camp's chest.
+pub(crate) fn bombs_owed(player: &Player) -> Result<bool, BridgeError> {
+    for flag in BOMBS_UNTIL {
+        if player
+            .bridge
+            .query("GetFlag", &[serde_json::json!(flag), serde_json::json!("NULL_00000000-0000-0000-0000-000000000000"), serde_json::Value::Null])?
+            .and_then(|a| a.get(2).and_then(serde_json::Value::as_i64))
+            == Some(1)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The explosives that break rubble no blow of the party's harms, laid by it in this order: Philomeen's vial of runepowder (its burst harms
@@ -495,6 +760,12 @@ pub(super) fn shoot(player: &mut Player, o: &Objective, caster: &str, spell: &st
     // and casts nothing. The walk up only where the cast from here is not taken.)
     let life = player.bridge.hitpoints(obj)?;
     if !player.bridge.use_spell_here(caster, spell, obj)? {
+        // (Never the engine's own walk up in the prison of Moonrise, whose steps stay there: from the brink of its pit, with no way on to the warden, the engine
+        // walked the host into the pit for a line of sight, cast after cast, each fall a save loaded: the user, 2026-12-20, "still dropping to chasm fix it".)
+        if o.stays {
+            log_info!(LOG, "{}: {spell} is not cast at {obj} from where {caster} stands, and no walk up is left to the engine here: left", o.name);
+            return Ok(None);
+        }
         player.bridge.use_spell(caster, spell, obj)?;
     }
     player.story.shot.flying = Some((caster.to_string(), spell.to_string(), obj.to_string(), life, player.state.cursor));

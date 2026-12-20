@@ -32,6 +32,7 @@ use crate::play::{Player, Step};
 
 mod gift;
 mod kit;
+pub(crate) use kit::arms_wanted;
 mod sale;
 pub(crate) mod shops;
 pub(crate) mod tour;
@@ -126,6 +127,8 @@ enum Want {
     Gear,
     /// thieves' tools and trap disarm toolkits ([`kit::tools`])
     Tools,
+    /// a warhammer and a battleaxe for the monastery's weapons puzzle ([`kit::arms`])
+    Arms,
 }
 
 /// How far a trade has come.
@@ -197,6 +200,8 @@ pub struct Trade {
     kit_verdicts: BTreeMap<String, (Instant, bool)>,
     /// the same for the tools
     tool_verdicts: BTreeMap<String, (Instant, bool)>,
+    /// the same for a warhammer and a battleaxe
+    arm_verdicts: BTreeMap<String, (Instant, bool)>,
     /// what the party holds of a fight's kit
     held: kit::Held,
     /// how many lie in the stack of the ware picked
@@ -268,6 +273,7 @@ impl Want {
             Want::Kit => "things for a hard fight",
             Want::Gear => "better gear",
             Want::Tools => "thieves' tools and trap kits",
+            Want::Arms => "a warhammer and a battleaxe for the monastery's stands",
         }
     }
 }
@@ -280,6 +286,7 @@ fn in_hand(player: &mut Player) -> Result<i64, BridgeError> {
         Want::Kit => kit::count(player, true),
         Want::Gear => tour::holds_picked(player),
         Want::Tools => kit::tools_count(player),
+        Want::Arms => kit::arms_count(player),
     }
 }
 
@@ -388,6 +395,7 @@ fn verdicts(trade: &Trade, want: Want) -> &BTreeMap<String, (Instant, bool)> {
         Want::Potions => &trade.potion_verdicts,
         Want::Kit | Want::Gear => &trade.kit_verdicts,
         Want::Tools => &trade.tool_verdicts,
+        Want::Arms => &trade.arm_verdicts,
     }
 }
 
@@ -398,6 +406,7 @@ fn verdicts_mut(trade: &mut Trade, want: Want) -> &mut BTreeMap<String, (Instant
         Want::Potions => &mut trade.potion_verdicts,
         Want::Kit | Want::Gear => &mut trade.kit_verdicts,
         Want::Tools => &mut trade.tool_verdicts,
+        Want::Arms => &mut trade.arm_verdicts,
     }
 }
 
@@ -512,6 +521,11 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
             }
             // (The tools first: they cost a few gold, and every lock and trap on the way asks for them.)
             if let Some(step) = kit::tools(player, host, &region, purse, free)? {
+                return Ok(Some(step));
+            }
+            // (Then the weapons of the monastery's puzzle, while the first act's lands are open and the puzzle not solved: the quest of the Blood of Lathander is the
+            // largest of the experience the party is short of.)
+            if let Some(step) = kit::arms(player, host, &region, purse, free)? {
                 return Ok(Some(step));
             }
             if purse < PURSE {

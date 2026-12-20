@@ -56,6 +56,9 @@ pub struct Memory {
     /// those of them that nothing came of, each with when that was first found (seconds of the calendar)
     #[serde(default)]
     pub fruitless: BTreeMap<String, u64>,
+    /// the side matters done by coming to a place, each with when the party came to it (seconds of the calendar)
+    #[serde(default)]
+    pub came_to: BTreeMap<String, u64>,
     /// where the party fell, and its level then: kept clear of until it is stronger
     #[serde(default)]
     pub fell_at: Vec<([f64; 3], i64)>,
@@ -68,6 +71,9 @@ pub struct Memory {
     /// the tiles of ground the party has seen, by level (see `story::explore`)
     #[serde(default)]
     pub explored: BTreeMap<String, BTreeSet<[i32; 3]>>,
+    /// how near a tile the party had to come for it to count as seen, when `explored` was kept (the first act's lands are walked afresh where this is not the radius now)
+    #[serde(default)]
+    pub seen_radius: f64,
     /// where a travel to each waypoint set the party down (by the waypoint's name on the map)
     #[serde(default)]
     pub waypoints: BTreeMap<String, [f64; 3]>,
@@ -154,6 +160,8 @@ impl Player {
         self.kept.restore(&kept.company);
         self.story.restore_given_up(&kept.given_up);
         self.story.restore_fruitless(&kept.fruitless);
+        self.story.restore_came_to(&kept.came_to);
+        crate::play::story::walkthrough::act1::sweep::hunts_mended(self);
         self.travel.chasms = kept.chasms.clone();
         self.story.waypoints.places = kept.waypoints.clone();
         // (Longer stretches were no moves through a wall: scenes and journeys, kept so by an earlier watch. Nor those across the burning inn's yard: loads.)
@@ -165,6 +173,12 @@ impl Player {
             .copied()
             .collect();
         self.story.explore.seen = kept.explored.clone();
+        // (Tiles seen from farther than the radius now asked of the party count for nothing: the first act's lands are walked afresh, tile by tile, for the corners the map still shows black.)
+        if (kept.seen_radius - crate::play::story::explore::SEEN).abs() > 0.01 {
+            for land in ["WLD_Main_A", "CRE_Main_A"] {
+                self.story.explore.seen.remove(land);
+            }
+        }
         self.story.explore.stood_by = kept.shrines.clone();
         self.story.explore.visits.stood = kept.areas.clone();
         self.story.explore.visits.before = kept.saves_before.clone();
@@ -248,9 +262,11 @@ impl Player {
             company: self.kept.record(),
             given_up: self.story.given_up(),
             fruitless: self.story.fruitless_kept(),
+            came_to: self.story.came_to_kept(),
             waypoints: self.story.waypoints.places.clone(),
             walls: self.travel.walls.clone(),
             explored: self.story.explore.seen.clone(),
+            seen_radius: crate::play::story::explore::SEEN,
             read: self.story.loot.books.read.clone(),
             failed: self.story.explore.failures(),
             unreached: self.story.explore.left_for_pass(),

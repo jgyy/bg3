@@ -162,6 +162,10 @@ pub(super) fn grenade(player: &mut Player, who: &str, foes: &[Foe]) -> Result<Op
         if item.is_none() {
             continue;
         }
+        // (The smokepowder bombs are kept for the cave-in over Nere while it stands: nothing else the party has breaks it.)
+        if grenade.template.starts_with(crate::play::story::BOMB_KIND) && crate::play::story::bombs_owed(player)? {
+            continue;
+        }
         let fit: Vec<Foe> = foes.iter().filter(|e| !e.asleep && (!grenade.undead || tactics::undead(&e.name)) && super::arts::harms(grenade.spell, &e.name, foes)).cloned().collect();
         let Some(enemy) = tactics::blast_at(player, who, &fit, grenade.radius, THROW, None)? else { continue };
         if fit.iter().find(|e| e.name == enemy).is_some_and(|at| crowd(&fit, at.at, grenade.radius).0 >= grenade.crowd) {
@@ -283,7 +287,7 @@ mod tests {
         let bought: Vec<&str> = shopping().iter().map(|(t, _)| *t).collect();
         assert_eq!(bought.iter().collect::<std::collections::BTreeSet<_>>().len(), bought.len(), "nothing is on the list twice");
         assert!(bought.iter().any(|t| t.starts_with("GRN_Bomb_A")), "smokepowder bombs are bought");
-        let foe = |hp: i64| Foe { name: "ogre".into(), distance: 5.0, hp, seen: true, at: [0.0; 3], asleep: false };
+        let foe = |hp: i64| Foe { name: "ogre".into(), distance: 5.0, hp, seen: true, at: [0.0; 3], asleep: false, controller: false };
         assert!(!hard(&[foe(30), foe(30)]), "two weak ones");
         assert!(hard(&[foe(95)]), "one strong one");
         assert!(hard(&[foe(10), foe(10), foe(10), foe(10)]), "many");
@@ -291,7 +295,7 @@ mod tests {
 
     #[test]
     fn a_burst_catches_who_stands_in_it_on_its_floor() {
-        let foe = |x: f64, y: f64, hp: i64| Foe { name: "goblin".into(), distance: x, hp, seen: true, at: [x, y, 0.0], asleep: false };
+        let foe = |x: f64, y: f64, hp: i64| Foe { name: "goblin".into(), distance: x, hp, seen: true, at: [x, y, 0.0], asleep: false, controller: false };
         let foes = [foe(0.0, 0.0, 10), foe(2.0, 0.0, 20), foe(3.5, 0.0, 5), foe(1.0, 6.0, 40)];
         assert_eq!(crowd(&foes, [0.0; 3], 2.0), (2, 30), "the one beside it, not the one farther off nor the one on a ledge above");
         assert_eq!(crowd(&foes, [0.0; 3], 4.0), (3, 35));

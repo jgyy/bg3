@@ -5,7 +5,8 @@
 //! The coordinates are the in-game map's, which are the engine's east and north (checked against where the waypoints set
 //! the party down). Where a level has them, exploring walks them and not every patch of ground.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 use serde::Deserialize;
 
@@ -93,9 +94,41 @@ pub(crate) fn areas(level: &str) -> BTreeMap<(i32, i32), String> {
     points(level).into_iter().map(|Point(east, north, _, _, area)| ((east.round() as i32 + APART, north.round() as i32 + APART), area)).collect()
 }
 
+/// The kinds of a guide's places that pay in experience: a quest, a fight, a person to talk to, a secret, a lever (a puzzle). A chest, a thing lying about and a book do
+/// not, and a way in is only a way.
+const PAYING: [&str; 5] = ["quest", "fight", "npc", "secret", "lever"];
+
+/// Whether the guide's place of `level` that a spot with this `key` stands for pays in experience (see [`PAYING`]); false for ground, which is no place of the guide's.
+pub(crate) fn pays(level: &str, key: [i32; 3]) -> bool {
+    /// The places that pay, by level, by the first two numbers of their spots' keys.
+    static PAYING_PLACES: OnceLock<BTreeMap<String, BTreeSet<(i32, i32)>>> = OnceLock::new();
+    let places = PAYING_PLACES.get_or_init(|| {
+        let mut by_level: BTreeMap<String, BTreeSet<(i32, i32)>> = BTreeMap::new();
+        for text in FILES {
+            let Ok(file) = serde_json::from_str::<BTreeMap<String, Vec<Point>>>(text) else { continue };
+            for (level, points) in file {
+                let paying = points.into_iter().filter(|Point(_, _, kind, ..)| PAYING.contains(&kind.as_str()));
+                by_level.entry(level).or_default().extend(paying.map(|Point(east, north, ..)| (east.round() as i32 + APART, north.round() as i32 + APART)));
+            }
+        }
+        by_level
+    });
+    places.get(level).is_some_and(|set| set.contains(&(key[0], key[1])))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_quest_a_fight_a_person_a_secret_or_a_lever_pays_in_experience() {
+        // (Of the Mountain Pass: Blue Jay and nest (quest), the Blue Jay's stash (chest), the cable car wheel (lever), a waypoint (entrance), the broken effigy (loot).)
+        let key = |east: i32, north: i32| [east + APART, north + APART, 0];
+        assert!(pays("CRE_Main_A", key(-59, -19)) && pays("CRE_Main_A", key(-44, -74)));
+        assert!(!pays("CRE_Main_A", key(-6, -29)) && !pays("CRE_Main_A", key(-63, -147)) && !pays("CRE_Main_A", key(-17, 23)));
+        assert!(!pays("CRE_Main_A", [-22, -19, 1]), "ground is no place of the guide's");
+        assert!(!pays("NO_SUCH_LEVEL", key(-59, -19)));
+    }
 
     #[test]
     fn every_guide_file_is_read_and_each_act_has_its_places() {

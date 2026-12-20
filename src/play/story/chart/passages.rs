@@ -600,7 +600,12 @@ pub(crate) fn try_gaps(player: &mut Player, who: &str, from: Pos, to: Pos) -> Re
 
 /// Links never taken (by their name): they lead into ground the party keeps out of. (The pool to the Shadowfell is the
 /// walkthrough's to step into: it closes the first act's lands for good.)
-const KEPT_OUT: [&str; 2] = ["S_SCL_OliverPortal", "S_SHA_NightsongPrison_ShadowfellEntranceHelper"];
+///
+/// (Nor the grove's Underground Passage by its forest door or its library door, from outside: the explorer took the forest door for a way to the passage's "far stone door", and the
+/// party stood in the passage, under the statues' fire, the door out taking it nowhere three times and then barred for a ping-pong, every other place of the grove "not again for now"
+/// and the whole land left half-seen, 2026-12-20: "look at act 1 maps, so many corners all black". The passage is the walkthrough's: it goes in by the Hollow's door, still the
+/// runes and comes out by the same.)
+const KEPT_OUT: [&str; 4] = ["S_SCL_OliverPortal", "S_SHA_NightsongPrison_ShadowfellEntranceHelper", "S_DEN_TunnelFrontOut", "S_DEN_TunnelSideOut"];
 
 /// How long a passage found to lead nowhere is left out of the ways: the party's use of it may have come to nothing for what is not the passage's doing (a
 /// load just made, the others not come, the exit not yet unlocked), and was left out for good, so the sanctuary under Reithwin's square held the party

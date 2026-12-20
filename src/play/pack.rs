@@ -260,6 +260,12 @@ fn things(player: &Player, weights: &Stats, holder: &str) -> Result<Vec<Thing>, 
     }
     let per = asks.len() / items.len().max(1);
     let answers = player.bridge.batch(&asks)?;
+    // (The weapons the monastery's stands wait for are the story's own while they do: neither sold nor sent to the camp.)
+    let mut for_stands = if items.is_empty() { Vec::new() } else { crate::play::trade::arms_wanted(player)? };
+    // (And the smokepowder bombs, while the cave-in over Nere stands: nothing else the party has breaks it.)
+    if !items.is_empty() && crate::play::story::bombs_owed(player)? {
+        for_stands.push(crate::play::story::BOMB_KIND);
+    }
     for (i, item) in items.iter().enumerate() {
         let arg = |k: usize| answers.get(per * i + k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer("/args/1"));
         let yes = |k: usize| arg(k).and_then(Value::as_i64) == Some(1);
@@ -275,7 +281,7 @@ fn things(player: &Player, weights: &Stats, holder: &str) -> Result<Vec<Thing>, 
             weight,
             worn: yes(0),
             wearable: yes(1),
-            story: yes(2),
+            story: yes(2) || for_stands.iter().any(|kind| item.contains(kind)),
             junk: yes(3),
             used_up: yes(4),
             supply: arg(5).and_then(Value::as_i64).unwrap_or(0),

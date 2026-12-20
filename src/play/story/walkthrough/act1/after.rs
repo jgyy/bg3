@@ -169,6 +169,17 @@ pub(crate) const A: &[Objective] = &[
         needs: Some(&Done::Flag(CUB_ACQUIRED)),
         ..plain("rest the nights the owlbear's cub comes to the camp", "WLD_Main_A", Goal::Nights, Done::Either(&Done::Flag(CUB_FOLLOWER), &Done::Flag(CUB_LAST_NIGHT)))
     },
+    // The Blighted Village first, for the experience the party is short of: every goblin and whatever else stands in the village is fought before any
+    // errand is run or ground walked (the user, 2026-12-20: "the blighted village just kill goblins and everything there for exp").
+    Objective { optional: true, ground: Ground::Around(BLIGHTED_WAYPOINT, BLIGHTED_WIDE), ..plain(BLIGHTED_HUNT, "WLD_Main_A", Goal::Hunt, Done::GivenUp(BLIGHTED_HUNT)) },
+    // Then the spiders' depths under the village (the user, 2026-12-20: "there are underground maps below blighted village clear these too"): the well in the village's
+    // square is climbed down (dialog FOR_BottomlessWell_InteractWithWell: a coin thrown in or a look down shows there is a floor, then "Climb down the bucket rope",
+    // which sets the flag and has the story set the party down by the well's wall, Act1_FOR_BottomlessWell.txt:66-76; no walk of the map leads there, and the
+    // Matriarch stood "out of reach" for every hunt). From then on the well is a way down of its own. Down there every spider is hunted, the Matriarch with them: her
+    // death opens the dark amethyst, the thief's journal and the tome of Thay (`side::cellar`).
+    Objective { optional: true, prefer: WELL_ANSWERS, avoid: &["Leave"], ..plain(DOWN_THE_WELL, "WLD_Main_A", Goal::Use(VILLAGE_WELL), Done::Either(&Done::Flag(WELL_DESCENDED), &DEPTHS_DONE)) },
+    Objective { optional: true, needs: Some(&Done::Flag(WELL_DESCENDED)), ..plain(DOWN_AGAIN, "WLD_Main_A", Goal::Use(WELL_WAY_DOWN), Done::Either(&IN_THE_DEPTHS, &DEPTHS_DONE)) },
+    Objective { optional: true, needs: Some(&IN_THE_DEPTHS), ground: Ground::Around(WELL_EXIT, DEPTHS_WIDE), ..plain(DEPTHS_HUNT, "WLD_Main_A", Goal::Hunt, Done::GivenUp(DEPTHS_HUNT)) },
     // The way down under the temple is open by now, and others with it: the Underdark, and what was shut before, are
     // seen the guide's way before anything there is sought. (Most of the land's places left unseen lie below.)
     plain("explore the Underdark and what was shut before", "WLD_Main_A", Goal::Explore, Done::GivenUp("explore the Underdark and what was shut before")),
@@ -179,6 +190,38 @@ pub(crate) const A: &[Objective] = &[
     Objective { optional: true, ..plain("buy from the traders among the myconids", "WLD_Main_A", Goal::Shop(shops::MYCONIDS), Done::GivenUp("buy from the traders among the myconids")) },
     Objective { optional: true, ..plain("buy from the Zhentarim's trader", "WLD_Main_A", Goal::Shop(shops::ZHENTARIM), Done::GivenUp("buy from the Zhentarim's trader")) },
 ];
+
+/// The Blighted Village's waypoint shrine, the centre of its hunt.
+const BLIGHTED_WAYPOINT: &str = "S_FOR_WaypointShrine_3884f144-3777-468d-88c9-b7115f0c4f50";
+/// How far about the waypoint the village's hunt looks for its prey, in metres (the village, the farm, the ruins and the houses about it).
+const BLIGHTED_WIDE: f64 = 170.0;
+/// The hunt of the Blighted Village, taken before any other errand of the first act when the party is back for experience.
+pub(crate) const BLIGHTED_HUNT: &str = "clear the Blighted Village of its goblins and all else there";
+
+/// The well in the Blighted Village's square, about (24, 401): the way down into the Whispering Depths (Act1_FOR_BottomlessWell.txt).
+const VILLAGE_WELL: &str = "S_FOR_VillageWell_21be1469-8f1c-4934-9235-112364aa3df9";
+/// What stands in the well's place once it was climbed down: used, it sets the party down in the depths (Act1_FOR_BottomlessWell.txt:74-76, 87-88).
+const WELL_WAY_DOWN: &str = "S_FOR_VillageWell_Teleporter_695ed0cb-8afb-499b-83f4-289f0eddb23e";
+/// The climb back up inside the well, by which the party is set down in the depths, about (-476, -401).
+const WELL_EXIT: &str = "S_FOR_Bottomless_WellExit_1a2eebce-4d20-47ce-a6a9-997aa1dafe2e";
+/// Set once the well was climbed down (the dialog's "Climb down the bucket rope").
+const WELL_DESCENDED: &str = "FOR_Bottomless_Event_DescendedWell_919fd0e7-ae61-4520-b869-9b19db7b88a6";
+/// Set once the Phase Spider Matriarch is down for good.
+const MATRIARCH_DOWN: &str = "FOR_Bottomless_SpiderQueen_State_PermaDefeated_b749271f-fbee-43ec-bbc7-b1199d0f794a";
+/// How far about the well's foot the depths reach, in metres (the caves lie between (-476, -401) and (-569, -337), far from all else of the land).
+const DEPTHS_WIDE: f64 = 140.0;
+/// The party stands in the depths.
+const IN_THE_DEPTHS: Done = Done::Near(WELL_EXIT, DEPTHS_WIDE);
+/// The depths are done with: the Matriarch is dead, or their hunt was given up.
+const DEPTHS_DONE: Done = Done::Either(&Done::Flag(MATRIARCH_DOWN), &Done::GivenUp(DEPTHS_HUNT));
+/// The well's dialog: the rope is climbed down once a coin or a look has shown the floor below.
+const WELL_ANSWERS: &[&str] = &["Climb down the bucket rope", "Throw a coin into the well", "Peer into the well"];
+/// The climb down the village's well, the first time.
+pub(crate) const DOWN_THE_WELL: &str = "climb down the Blighted Village's well into the spiders' depths";
+/// The way down the well once it was climbed.
+pub(crate) const DOWN_AGAIN: &str = "go down the Blighted Village's well again";
+/// The hunt of the spiders' depths under the Blighted Village.
+pub(crate) const DEPTHS_HUNT: &str = "clear the spiders' depths under the Blighted Village";
 
 /// The cragged rock by the waterfall rift south-east of the Underdark's beach (about 70 metres from its waypoint): the climb down into the kuo-toa's
 /// cove, the area "The Festering Cove" (Act1_UND_KuoToaGod.txt:8-9, 378-398, which names it the one item the rift's trigger does not swallow).

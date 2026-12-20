@@ -36,7 +36,9 @@ static LOG: Logger = Logger::new("bg3bot.explore");
 
 /// How near a tile's spot the party has seen the tile (farther than the tiles are wide: at less, each was walked to
 /// by itself, to and fro between neighbours).
-const SEEN: f64 = 25.0;
+/// (Twenty, a tile's width, to the metre: the neighbour is seen from the middle of a tile, not from five metres off it. At twenty-five the first act's maps were left with
+/// corners all black, 2026-12-20: "look at act 1 maps, so many corners all black not explored at all".)
+pub(crate) const SEEN: f64 = 20.0;
 /// How far apart in height it may stand and still have seen it.
 const SEEN_HEIGHT: f64 = 6.0;
 /// How long a walk may get no nearer its tile before the tile is left for this pass (a way round goes the wrong way
@@ -614,9 +616,12 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         if let Some(step) = tinker(player, who, &level, from, name, Some(TOOL_NEAR))? {
             return Ok(Some(step));
         }
-        // (And a mound of dirt not far off is dug open, with the shovel the host fetches for it: no buried chest is passed.)
-        if let Some(step) = treasure::hunt(player, who, &level, from, name, Some(MOUND_NEAR))? {
-            return Ok(Some(step));
+        // (And a mound of dirt not far off is dug open, with the shovel the host fetches for it: no buried chest is passed. Not while the party grows a level: a chest
+        // is no experience, and the last pass digs.)
+        if !focus::xp_first(player, name, &level) {
+            if let Some(step) = treasure::hunt(player, who, &level, from, name, Some(MOUND_NEAR))? {
+                return Ok(Some(step));
+            }
         }
         // (Clear of what is too strong for the party yet: what it fell to, and what it cannot be expected to beat.)
         let mut dangers = travel::dangers(player, from)?;

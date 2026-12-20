@@ -9,6 +9,7 @@ pub(super) mod goblins;
 pub(crate) mod grove;
 pub(crate) mod quests;
 pub(super) mod side;
+pub(crate) mod sweep;
 
 /// Answers that pull Gale out of the portal and bring him along.
 const GALE_ANSWERS: &[&str] = &["touch the sigil", "pull", "grab", "help", "join", "come with", "travel with", "together", "with me", "stay with me", "rejoin"];
@@ -101,6 +102,8 @@ const CRECHE_WAY_OUT: &str = "S_TELEPORT_GithCrecheDungeon_453fce48-cd37-45c9-b5
 const CRECHE_WAYPOINT: &str = "S_CRE_Creche_Waypoint_b1af9325-0132-412e-b30a-c1a23d815ead";
 /// How far from its waypoint the crèche's halls reach at most (the monastery is some 1,500 m off).
 const CRECHE_WIDE: f64 = 400.0;
+/// The hunt of the crèche's halls.
+const CRECHE_HUNT: &str = "gain experience in the githyanki crèche";
 /// Whether the party is inside the crèche.
 const IN_CRECHE: Done = Done::Near(CRECHE_WAYPOINT, CRECHE_WIDE);
 /// When the party has no business at the monastery and in the crèche (any more): its hunt of the crèche is done with
@@ -274,7 +277,7 @@ const SAIL_ON: (&[&str], &[&str]) = (
 /// The cave-in Nere is trapped behind at Grymforge: struck down, never used.
 const CAVE_IN: &str = "S_UND_DuergarCamp_CaveIn_0c5b70d8-112a-4380-99c6-68e299d720b0";
 /// Set once the cave-in is gone.
-const CAVE_IN_CLEARED: &str = "UND_DuergarCamp_State_CaveInCleared_e0d8a48b-e0cf-4cc8-96bc-b637b79ce9bd";
+pub(crate) const CAVE_IN_CLEARED: &str = "UND_DuergarCamp_State_CaveInCleared_e0d8a48b-e0cf-4cc8-96bc-b637b79ce9bd";
 /// Nere, the true soul behind it.
 const NERE: &str = "S_UND_TheDrowNere_06bf05c5-216b-4eaf-91f5-8f1dd3d57f30";
 /// Elder Brithvar, who leads the duergar that would be rid of Nere.
@@ -828,10 +831,7 @@ pub(super) const EXIT_A: &[Objective] = &[
 
 /// The Mountain Pass from the crèche's hunt on, and the road down to the Shadow-Cursed Lands.
 pub(super) const EXIT_B: &[Objective] = &[
-    Objective {
-        ground: Ground::Around(CRECHE_WAYPOINT, CRECHE_WIDE),
-        ..plain("gain experience in the githyanki crèche", "CRE_Main_A", Goal::Hunt, Done::GivenUp("gain experience in the githyanki crèche"))
-    },
+    Objective { ground: Ground::Around(CRECHE_WAYPOINT, CRECHE_WIDE), ..plain(CRECHE_HUNT, "CRE_Main_A", Goal::Hunt, Done::GivenUp(CRECHE_HUNT)) },
     // The crèche's last egg, for Lady Esther (Act1b_CRE_Hatchery.txt, Act1b_CRE_Exterior.txt; bg3.wiki "Steal a Githyanki
     // Egg"): its keeper is talked into parting with it (Persuasion 18, or the lie that his kith'rak sent for it, Deception 10),
     // which ends his watch over it and the claim of theft. (The guards at the crèche's gate on the way let nobody past who says

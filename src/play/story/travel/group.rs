@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::{hop, join, regroup, strays, walk_to, Recall, FALLING_FOR, LEFT_BEHIND, RECALL_LEAST, STRAY};
+use super::{hop, regroup, step_towards, strays, walk_to, Recall, FALLING_FOR, LEFT_BEHIND, RECALL_LEAST, STRAY, TRAILING, TRAIL_LOOK};
 use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -502,6 +502,36 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
 /// was broken off, the host walked on, and back again a few seconds later, between two roofs for minutes, 2026-12-16.)
 pub(super) fn comes(recall: &Recall, stands: Pos, d: f64) -> bool {
     super::distance3(stands, recall.walked.0) > super::WALKED_OFF || recall.fetched.is_none() && d < recall.walked.2 - super::NEARER_BY
+}
+
+/// Whether a member of the party out of a fight trails behind the walking host (asked every so often).
+pub fn trailing(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
+    if yet_to_cross(player, host)? {
+        return Ok(true);
+    }
+    if let Some((_, behind)) = player.travel.trail.filter(|(at, _)| at.elapsed() < TRAIL_LOOK) {
+        return Ok(behind);
+    }
+    let behind = !strays(player, host, TRAILING, false)?.is_empty();
+    player.travel.trail = Some((Instant::now(), behind));
+    Ok(behind)
+}
+
+/// Whether the party is together: nobody of it farther from the host than a companion strays before it is called
+/// back (those in a fight are where the fight is). The party travels by the map, and goes through a door that
+/// leads elsewhere, only together (one left behind for a while counts too: one was left in the Shadowfell so).
+pub fn together(player: &mut Player, host: &str) -> bool {
+    strays(player, host, STRAY, true).map_or(true, |s| s.is_empty())
+}
+
+/// Brings `who` (a party member out of a fight) a hop nearer `ally` (one in it).
+pub fn join(player: &mut Player, who: &str, ally: &str) -> Result<bool, BridgeError> {
+    let Some(at) = player.bridge.position(ally)? else { return Ok(false) };
+    // By the map's way where the level has one (round the walls, over the gaps the ally jumped), else straight on.
+    match chart::lead(player, who, at)? {
+        Some(led) => Ok(led),
+        None => step_towards(player, who, at),
+    }
 }
 
 #[cfg(test)]

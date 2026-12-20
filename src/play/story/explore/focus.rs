@@ -37,13 +37,23 @@ pub(super) fn narrow(player: &mut Player, name: &str, land: &str, open: Vec<Tile
     let last = player.story.explore.thorough || last_pass(name, land);
     let stood = &player.story.explore.visits.stood;
     let now = super::areas::gate::now();
-    let open: Vec<Tile> = open.into_iter().filter(|t| !in_camp(t, &mine) && (last || in_any(t, &named) || !stale(t, &mine, stood, now))).collect();
+    // (And back in the first act's lands for experience, the passes before the land's last walk to what pays in it, a quest, a fight, a person, a secret, a lever; the chests,
+    // the things lying about and the bare ground wait for the last. The user, 2026-12-20: "character is just roaming around, edit it to focus more on earning exp in act 1".)
+    let pays_only = xp_first(player, name, land);
+    let open: Vec<Tile> = open.into_iter().filter(|t| !in_camp(t, &mine) && (last || in_any(t, &named) || !stale(t, &mine, stood, now)) && (!pays_only || guide::pays(land, t.key))).collect();
     let focused: Vec<Tile> = open.iter().filter(|t| in_any(t, &named)).copied().collect();
     if focused.is_empty() {
         (open, false)
     } else {
         (focused, true)
     }
+}
+
+/// Whether the pass `name` of `land` walks only to what pays in experience: the party is back in the first act's lands to grow a level. (The last pass too: it walked to chests
+/// and loot across 800 m of the map, none of which pays a point of experience, and the party sat a level short for an hour, 2026-12-20: "still roaming back and forth fix it".
+/// With the level made the passes walk it all again.)
+pub(super) fn xp_first(player: &Player, _name: &str, land: &str) -> bool {
+    crate::play::story::walkthrough::progress::farming(player, land)
 }
 
 /// Leaves the ground `focused` of the areas the pass `name` is named for aside for this pass, none of it a walk or a journey off:

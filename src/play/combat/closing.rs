@@ -804,7 +804,7 @@ mod tests {
 
     #[test]
     fn a_part_of_a_name_is_everybody_s_who_bears_it() {
-        let foe = |name: &str, hp: i64, seen: bool| Foe { name: name.into(), distance: 5.0, hp, seen, at: [0.0; 3], asleep: false };
+        let foe = |name: &str, hp: i64, seen: bool| Foe { name: name.into(), distance: 5.0, hp, seen, at: [0.0; 3], asleep: false, controller: false };
         let foes = [foe("S_LOW_Cultist_2", 40, true), foe("S_LOW_Guard_1", 5, true), foe("S_LOW_Cultist_1", 12, true), foe("S_LOW_Cultist_3", 1, false)];
         assert_eq!(wanted(&["S_LOW_Cultist", "S_LOW_Guard"], &foes), ["S_LOW_Cultist_1", "S_LOW_Cultist_2", "S_LOW_Cultist_3", "S_LOW_Guard_1"]);
         assert!(wanted(&["S_LOW_Orin"], &foes).is_empty());
@@ -812,7 +812,7 @@ mod tests {
 
     #[test]
     fn nobody_walks_out_of_an_enemy_s_reach() {
-        let foe = |distance: f64, asleep: bool| Foe { name: "ogre".into(), distance, hp: 20, seen: true, at: [distance, 0.0, 0.0], asleep };
+        let foe = |distance: f64, asleep: bool| Foe { name: "ogre".into(), distance, hp: 20, seen: true, at: [distance, 0.0, 0.0], asleep, controller: false };
         let here = [0.0, 0.0, 0.0];
         assert_eq!(free_blows(&[foe(1.5, false)], here, [-8.0, 0.0, 0.0]), 1, "away from one in reach");
         assert_eq!(free_blows(&[foe(1.5, false)], here, [1.5, 0.0, 1.5]), 0, "still beside it");

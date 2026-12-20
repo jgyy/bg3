@@ -79,7 +79,7 @@ mod tests {
 
     /// An enemy of this name.
     fn foe(name: &str) -> Foe {
-        Foe { name: name.into(), distance: 5.0, hp: 60, seen: true, at: [5.0, 0.0, 0.0], asleep: false }
+        Foe { name: name.into(), distance: 5.0, hp: 60, seen: true, at: [5.0, 0.0, 0.0], asleep: false, controller: false }
     }
 
     #[test]

@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use super::travel;
 use super::walkthrough::Ground;
+use super::walkthrough::{at_peace, BY_MAP, DEPTHS_HUNT};
 use crate::bridge::osi::{flat_distance, guid, Pos, Sighting};
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -101,6 +102,8 @@ const ALWAYS_WORTH: i64 = 4;
 const RANGED: [&str; 4] = crate::play::story::RANGED_CANTRIPS;
 /// How near its prey the host strikes at it from afar where no walk leads on, in metres (the cantrips reach eighteen).
 const SHOT_REACH: f64 = 17.0;
+/// How long the first blow at one who stands at peace is given to be struck before the next is ordered.
+const FIRST_BLOW: Duration = Duration::from_secs(4);
 /// Names of enemies never hunted: in dens no walk leads to and full of stronger ones (the Underdark, the Zhentarim's
 /// hideout, the spiders' depths under the blighted village), or people of the story whose deaths change it (the
 /// goblin camp, whose every goblin would rise at the first blow, the cast that travels the whole story: githyanki
@@ -136,6 +139,14 @@ const OUT_OF_REACH: [&str; 14] = [
 /// strong, or remembered so), and the colony's necromancy room, its raised dead no part of Ketheric's last stand (the
 /// party, down in the colony with no way back up before him, grows on them first).
 const IN_REACH: [&str; 6] = ["S_SHA_SilentLibrary_", "S_SHA_TadpoledSkeletons_", "S_SHA_Cloaker_", "S_GOB_", "S_TWN_", "S_COL_NecromancerRoom_"];
+/// The enemies fought to the last whatever their level: the goblins' camp (every goblin of it, the sleepers too, is experience the party's first act owes it, and none of them is
+/// ever an ally: the leaders' deaths end their story).
+const WIPED_OUT: [&str; 1] = ["S_GOB_"];
+/// Whether `name` is fought to the last whatever its level: the goblins' camp, those hunted though they stand at peace (see `walkthrough::at_peace`) and the
+/// spiders under the Blighted Village.
+fn to_the_last(name: &str) -> bool {
+    WIPED_OUT.iter().any(|p| name.starts_with(p)) || at_peace(name) || name.starts_with("S_FOR_Bottomless_")
+}
 /// The dens among the places out of reach: prey for the hunt the walkthrough sends among them ([`Ground::Dens`]), which
 /// weighs each group as any other (the party fell to none it was not expected to beat, and what it falls to is remembered).
 const DENS: [&str; 3] = ["S_UND_", "S_PLA_ZhentDungeon_", "S_FOR_Bottomless_"];
@@ -198,6 +209,10 @@ pub struct Hunt {
     no_way: u32,
     /// how many times the host cast at its prey from afar without a fight starting
     shots: u32,
+    /// when the first blow at one who stands at peace was last ordered
+    struck: Option<Instant>,
+    /// whether the party is back in the land for the experience it is short of: no enemy is beneath it then
+    thorough: bool,
 }
 
 impl Hunt {
@@ -272,6 +287,20 @@ impl Hunt {
         self.foes(dead).into_iter().filter(|s| !out_of_reach(&s.name) && !stone(&s.name)).collect()
     }
 
+    /// What the sightings come to, for the log where no prey is left (why a camp of goblins counts for nothing is read off it).
+    fn tally(&self, dead: &BTreeSet<String>) -> String {
+        let foes = self.foes(dead);
+        let goblins = foes.iter().filter(|s| s.name.starts_with("S_GOB_")).count();
+        format!(
+            "{} enemies seen alive ({} hunted at all, {goblins} of the goblins' camp), {} too strong, {} no walk leads to, {} left for good",
+            foes.len(),
+            self.alive(dead).len(),
+            self.too_strong.len(),
+            self.unreachable.len(),
+            self.left_for_good.len()
+        )
+    }
+
     /// Every enemy seen alive, wherever it stands. (Not one of the company or the allies, whom a quest's failing may have turned on the party: they
     /// are not hunted, and fought only in self-defence.)
     fn foes(&self, dead: &BTreeSet<String>) -> Vec<&Sighting> {
@@ -290,8 +319,11 @@ impl Hunt {
         if group.iter().any(|o| o.level > host_level + LEVELS_ABOVE || self.too_strong.contains(&o.name)) {
             return false;
         }
-        // (And one whose every member is far beneath the party teaches it nothing.)
-        if group.iter().all(|o| o.level <= host_level - LEVELS_BELOW && o.level < ALWAYS_WORTH) {
+        // (And one whose every member is far beneath the party teaches it nothing. The goblins' are fought to the last all the same, a party of level 7 walked past the
+        // camp's every group of level 3 and under, and the user doubted they were ever wiped out, 2026-12-20: "just edit code to wipe them all out".)
+        // (Nor is any beneath a party that is back for the experience it is short of: nine enemies of the Mountain Pass, of level 3 and under, were passed by on every
+        // journey there, the party 300 short of its level, 2026-12-20: "there are still other places in act 1 that can hit level 8".)
+        if !self.thorough && group.iter().all(|o| o.level <= host_level - LEVELS_BELOW && o.level < ALWAYS_WORTH && !to_the_last(&o.name)) {
             return false;
         }
         let foes: Vec<(i64, i64)> = group.iter().map(|o| (o.level, o.hp)).collect();
@@ -460,8 +492,14 @@ fn survey(player: &mut Player, who: &str, from: Pos, name: &str, ground: Ground)
         player.story.hunt.surveyed_for = Some(name.to_string());
         let around: Vec<String> = player.bridge.characters_around(who, SURVEY_RADIUS)?.into_iter().filter(|c| !crate::play::party::teammate(player, c)).collect();
         player.story.hunt.sightings = player.bridge.survey(who, &around)?;
+        // (Those at peace whom this hunt is sent after are its prey; the crèche's children and traders never are, whatever the crèche has turned to.)
+        let sought = super::walkthrough::prey_at_peace(player, name)?;
+        for s in player.story.hunt.sightings.iter_mut().filter(|s| !s.dead) {
+            s.enemy = (s.enemy || sought.iter().any(|p| s.name.starts_with(p))) && !super::walkthrough::spared(&s.name);
+        }
+        player.story.hunt.thorough = level.as_deref().is_some_and(|level| super::walkthrough::progress::farming(player, level));
         // (Only what stands on the hunt's own ground, where the walkthrough keeps it to one.)
-        player.story.hunt.dens = ground == Ground::Dens;
+        player.story.hunt.dens = ground == Ground::Dens || name == DEPTHS_HUNT;
         player.story.hunt.lairs = matches!(ground, Ground::Lair(..));
         match ground {
             Ground::Anywhere | Ground::Dens => {}
@@ -514,6 +552,16 @@ pub fn beyond(player: &mut Player, who: &str, from: Pos) -> Result<Vec<Pos>, Bri
 pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>, BridgeError> {
     let Some(from) = player.bridge.position(who)? else { return Ok(Some(Step::Waited("the host is nowhere".into()))) };
     let ground = super::walkthrough::MAIN_LINE.iter().find(|o| o.name == name).map_or(Ground::Anywhere, |o| o.ground);
+    // (The village's hunt begins in the village: from the depths under it, or wherever the sweep left the party, it goes there by the map, once.)
+    if let (true, Ground::Around(centre, reach)) = (BY_MAP.contains(&name) && !player.story.hunt.travelled_for.contains(name), ground) {
+        if let Some(c) = player.bridge.position(centre)?.filter(|c| flat_distance(from, *c) > reach && travel::together(player, who)) {
+            player.story.hunt.travelled_for.insert(name.to_string());
+            if let Some(place) = super::waypoint::leading_to(player, who, c, WALK_SHORT)?.filter(|place| super::waypoint::travel(player, place)) {
+                log_info!(LOG, "{name}: the party is far from its ground: by the map to {place}");
+                return Ok(Some(Step::Acted("fast travel".into())));
+            }
+        }
+    }
     survey(player, who, from, name, ground)?;
     let host_level = player.bridge.level(who)?.unwrap_or(1);
     let party = strength(player)?;
@@ -535,6 +583,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         let dead = &player.state.dead;
         let safe = kept.or_else(|| by_walk(hunt.fair_ones(host_level, party, dead, 1.0), from, walks));
         let Some(prey) = safe.or_else(|| by_walk(hunt.fair_ones(host_level, party, dead, hunt.bold()), from, walks)) else {
+            log_info!(LOG, "{name}: no fair prey left: {}", hunt.tally(dead));
             player.story.hunt.prey = None;
             // (Out of a pocket no walk leads from, what was found out of reach from there is looked at afresh.)
             let escape = super::waypoint::escape(player, who, name)?;
@@ -612,9 +661,10 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
                 }
                 continue;
             }
-            // (Nor prey standing where the party keeps out of: the towers of Moonrise and the road to their gate.)
+            // (Nor prey standing where the party keeps out of: the towers of Moonrise and the road to their gate. Those at peace whom the hunt is sent after are
+            // gone to wherever they stand: the crèche's guards had warned the party off their halls, and all 28 githyanki were left for it, 2026-12-20.)
             let in_level = player.state.level.clone().unwrap_or_default();
-            if super::explore::off_limits(player, &in_level, at) {
+            if !at_peace(&prey.name) && super::explore::off_limits(player, &in_level, at) {
                 log_info!(LOG, "{name}: {} stands where the party keeps out of: leaving it and those with it", prey.name);
                 let group = player.story.hunt.group(&prey);
                 player.story.hunt.unreachable.extend(group);
@@ -733,6 +783,26 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
                 return Ok(Some(Step::Acted("left prey no way leads to".into())));
             }
         }
+    } else if at_peace(&prey.name) && !player.bridge.is_enemy(who, &prey.name)? {
+        // (One at peace: the first blow is a spell cast at it, as a player's forced attack is, then the blow in hand; each given its time, an order sent again every
+        // second calls the last off: ten were sent at a goblin on a roof in fifteen seconds, none was struck, and the whole hunt was given up, 2026-12-20. One no
+        // blow comes to is left, and the next gone after.)
+        if player.story.hunt.struck.is_some_and(|t| t.elapsed() < FIRST_BLOW) {
+            return Ok(Some(Step::Waited(format!("{name}: the first blow is on its way"))));
+        }
+        player.story.hunt.struck = Some(Instant::now());
+        player.story.hunt.shots += 1;
+        if player.story.hunt.shots > SHOTS {
+            log_info!(LOG, "{name}: no blow comes to {}, who stands at peace: leaving it", prey.name);
+            player.story.hunt.left_for_good.insert(prey.name.clone());
+            player.story.hunt.prey = None;
+            return Ok(Some(Step::Acted("left prey no blow comes to".into())));
+        }
+        log_info!(LOG, "{name}: {} stands at peace: the party strikes first (blow {})", prey.name, player.story.hunt.shots);
+        match RANGED.iter().copied().find(|s| player.bridge.has_spell(who, s).unwrap_or(false)).filter(|_| player.story.hunt.shots < SHOTS) {
+            Some(spell) => player.bridge.use_spell(who, spell, &prey.name)?,
+            None => player.bridge.attack(who, &prey.name)?,
+        };
     } else if travel::reachable(player, who, &prey.name)? {
         log_info!(LOG, "{name}: attacking {}", prey.name);
         player.bridge.attack(who, &prey.name)?;
@@ -805,6 +875,14 @@ mod tests {
         assert!(kept_out.alive(&dead).is_empty(), "no other hunt goes among the towers' and the colony's own");
         let sent = Hunt { lairs: true, sightings, ..Default::default() };
         assert_eq!(sent.alive(&dead).len(), 2, "the lairs' ghoul and lasher are prey, the spiders' queen and the showdown's devourer never");
+    }
+
+    #[test]
+    fn the_goblins_are_wiped_out_however_far_beneath_the_party_they_are() {
+        let h = Hunt { sightings: vec![enemy("S_GOB_Goblin_Warrior_001", 2, 12, 0.0), enemy("S_GOB_Goblin_Archer_002", 2, 10, 4.0), enemy("S_Gnoll_far_beneath", 2, 12, 300.0)], ..Default::default() };
+        let (host_level, party, dead) = (7, (28, 280), BTreeSet::new());
+        let fair = h.fair_ones(host_level, party, &dead, 1.0);
+        assert_eq!(fair.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["S_GOB_Goblin_Warrior_001", "S_GOB_Goblin_Archer_002"], "the camp's goblins are prey, a lone gnoll of level 2 is not");
     }
 
     #[test]

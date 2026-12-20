@@ -508,8 +508,11 @@ impl Player {
         if !fresh || self.state.in_combat() || self.reload {
             return;
         }
-        if let Some(gap) = self.travel.across {
-            self.travel.chart.deadly_jump(&[gap.from, gap.landing]);
+        // (The crossing noted, or else the host's last jump, whatever the party's state was: this gap took Karlach's life three times in a day
+        // before it was barred, because no crossing was noted for two of them, 2026-12-20: "the jumping into chasm issue is still there".)
+        let gap = self.travel.across.map(|gap| [gap.from, gap.landing]).or_else(|| self.travel.chart.last_jump());
+        if let Some(gap) = gap {
+            self.travel.chart.deadly_jump(&gap);
         }
         log_warning!(LOG, "{faller} fell into a chasm out of a fight: no jump is made there again, and the last save is loaded (nothing is paid to raise them)");
         (self.bad_saves, self.reload) = (0, true);

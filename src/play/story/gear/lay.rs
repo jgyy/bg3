@@ -39,6 +39,40 @@ const TRIES: (u32, u32) = (8, 4);
 /// How long the story is given to take notice of a thing laid, and how long a step aside takes.
 const NOTICED: Duration = Duration::from_millis(1200);
 
+/// How long what the party carries of a kind is taken to be as it was looked at.
+const KIND_AGE: Duration = Duration::from_secs(20);
+
+/// The thing of the party's packs whose template is of `kind` (a part of its name: "Warhammer" is any warhammer, plain or magic), if there is one. A puzzle asks for the kind
+/// and not for the one thing the story keeps for it: the monastery's stands take any warhammer and any battleaxe (`IsEquipmentWithProficiency`, Act1b_CRE_WeaponsPuzzle.txt),
+/// and the ceremonial two lie behind a barricade and on a roof with no walk. Looked at afresh every so often only.
+pub(crate) fn kind_held(player: &mut Player, kind: &str) -> Result<Option<String>, BridgeError> {
+    if let Some((at, found)) = player.story.gear.kinds.get(kind) {
+        if at.elapsed() < KIND_AGE {
+            return Ok(found.clone());
+        }
+    }
+    let mut found = None;
+    for member in crate::play::story::party(player)? {
+        let items = player.bridge.inventory(&member)?;
+        if items.is_empty() {
+            continue;
+        }
+        let asks: Vec<Value> = items.iter().map(|item| json!({ "query": "GetTemplate", "args": [item, null] })).collect();
+        let answers = player.bridge.batch(&asks)?;
+        found = items.iter().zip(&answers).find(|(_, answer)| answer.pointer("/args/1").and_then(Value::as_str).is_some_and(|template| template.contains(kind))).map(|(item, _)| item.clone());
+        if found.is_some() {
+            break;
+        }
+    }
+    player.story.gear.kinds.insert(kind.to_string(), (Instant::now(), found.clone()));
+    Ok(found)
+}
+
+/// Forgets what the party was found to carry of each kind: a purchase or a thing laid down has changed it.
+pub(crate) fn kinds_anew(player: &mut Player) {
+    player.story.gear.kinds.clear();
+}
+
 /// The spot to step to from a place at `place`, the `k`-th try: [`CLEAR`] off, each time an eighth of the way round from the side `from`
 /// is on.
 fn aside(place: Pos, from: Pos, k: u32) -> Pos {
@@ -65,7 +99,10 @@ fn lay(player: &mut Player, who: &str, name: &str, things: &[Laid]) -> Result<Op
             return Ok(Some(Step::Waited(format!("{name}: laid"))));
         }
         let (Some(here), Some(there)) = (player.bridge.position(who)?, player.bridge.position(place)?) else { return Ok(None) };
-        let held = if tag.starts_with("S_") {
+        let held = if let Some(kind) = tag.strip_prefix('~') {
+            // (Any thing of a kind: the weapons of a puzzle that asks for the kind.)
+            kind_held(player, kind)?
+        } else if tag.starts_with("S_") {
             // (A thing of the story's own, by its name: held where one of the party carries it.)
             let owner = player.bridge.query("GetInventoryOwner", &[json!(tag), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_str).map(str::to_string));
             let party = crate::play::story::party(player)?;

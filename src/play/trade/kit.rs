@@ -53,6 +53,16 @@ const TOOL_PURSE: i64 = 40;
 /// The most one of them may be worth to be bought.
 const TOOL_DEAREST: i64 = 120;
 
+/// The weapons the monastery's stands ask for, by a part of their templates' names, and the flag each stand sets once its weapon lies in it.
+const ARMS: [(&str, &str); 2] =
+    [("Warhammer", "CRE_WeaponsPuzzle_HasWarhammer_e813343c-bd7e-41c9-b0d8-db5b9ea57dbf"), ("Battleaxe", "CRE_WeaponsPuzzle_HasBattleaxe_3049751e-9841-4b34-b8ee-8950d80bf8a9")];
+/// Set once the party has gone down to the Shadowfell: the first act's lands are shut for good, and no weapon is bought for them.
+const NO_RETURN: &str = "Act2_PointOfNoReturnReached_a3155f30-b8f3-4db5-ac21-d3036f4426e3";
+/// The least gold the party goes for them with, and the most one may be worth (a Warhammer +1 or a Battleaxe +1 is worth a hundred or so).
+const ARMS_PURSE: i64 = 250;
+/// The most one of them may be worth to be bought.
+const ARMS_DEAREST: i64 = 400;
+
 /// What the party holds of a fight's kit.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Held {
@@ -64,6 +74,8 @@ pub(super) struct Held {
     trip: Option<Instant>,
     /// how many of each of the tools ([`TOOLS`]) the party holds, and when they were counted
     tools: Option<(Instant, [i64; 2])>,
+    /// which of the puzzle's weapons ([`ARMS`]) the party lacks, and when that was looked at
+    arms: Option<(Instant, [bool; 2])>,
 }
 
 impl Held {
@@ -82,6 +94,85 @@ impl Held {
 /// The place of `template` among the tools ([`TOOLS`]).
 pub(super) fn tool(template: &str) -> Option<usize> {
     TOOLS.iter().position(|(t, _)| template.ends_with(guid(t)))
+}
+
+/// The place of `template` among the puzzle's weapons ([`ARMS`]): a part of its name tells it.
+pub(super) fn arm(template: &str) -> Option<usize> {
+    ARMS.iter().position(|(kind, _)| template.contains(kind))
+}
+
+/// Which of the puzzle's weapons the party still lacks: none is lacking once a stand has its weapon (its flag is set) or the packs hold one of the kind; none at all when the
+/// first act's lands are shut for good. Looked at afresh when it was long ago (or where `anew`).
+fn arms_lacking(player: &mut Player, anew: bool) -> Result<[bool; 2], BridgeError> {
+    if let Some((at, lacking)) = player.trade.held.arms {
+        if !anew && at.elapsed() < HELD_AGE {
+            return Ok(lacking);
+        }
+    }
+    // (Looked at afresh, the packs are too: the battleaxe just bought was not seen in them, kept as they were for a while, and the purchase was taken to have
+    // brought nothing, the trader left with the warhammer unbought, 2026-12-20.)
+    if anew {
+        crate::play::story::gear::kinds_anew(player);
+    }
+    let set = |player: &mut Player, flag: &str| -> Result<bool, BridgeError> {
+        Ok(player.bridge.query("GetFlag", &[json!(flag), json!("NULL_00000000-0000-0000-0000-000000000000"), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1))
+    };
+    let mut lacking = [false; 2];
+    if !set(player, NO_RETURN)? {
+        for (k, (kind, flag)) in ARMS.iter().enumerate() {
+            lacking[k] = !set(player, flag)? && crate::play::story::gear::kind_held(player, kind)?.is_none();
+        }
+    }
+    player.trade.held.arms = Some((Instant::now(), lacking));
+    Ok(lacking)
+}
+
+/// The kinds of weapon the monastery's stands still wait for (a part of a template's name each; none once the first act's lands are shut for good): such a weapon stays
+/// in the packs, neither sold nor sent to the camp's chest. (A battleaxe and a warhammer bought for them went to the camp's chest as spare weight within minutes, and
+/// were bought again at the next trader, three times over, 2026-12-20.)
+pub(crate) fn arms_wanted(player: &Player) -> Result<Vec<&'static str>, BridgeError> {
+    let set = |flag: &str| -> Result<bool, BridgeError> {
+        Ok(player.bridge.query("GetFlag", &[json!(flag), json!("NULL_00000000-0000-0000-0000-000000000000"), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1))
+    };
+    if set(NO_RETURN)? {
+        return Ok(Vec::new());
+    }
+    let mut wanted = Vec::new();
+    for (kind, flag) in ARMS {
+        if !set(flag)? {
+            wanted.push(kind);
+        }
+    }
+    Ok(wanted)
+}
+
+/// How many of the puzzle's weapons the party has (of the two): a purchase raises it, as it does the count of anything bought.
+pub(super) fn arms_count(player: &mut Player) -> Result<i64, BridgeError> {
+    Ok(ARMS.len() as i64 - arms_lacking(player, true)?.iter().filter(|lacking| **lacking).count() as i64)
+}
+
+/// The place among the wares of the puzzle's weapon to buy (one the party lacks, the cheapest, not too dear), and its worth.
+pub(super) fn choose_arm(held: &Held, wares: &[Ware]) -> Option<(usize, i64)> {
+    let lacking = held.arms.map(|(_, lacking)| lacking)?;
+    let fit = wares.iter().enumerate().filter(|(_, w)| w.worth > 0 && w.worth <= ARMS_DEAREST).filter_map(|(i, w)| w.arm.filter(|k| lacking[*k]).map(|k| (w.worth, k, i)));
+    fit.min().map(|(worth, _, i)| (i, worth))
+}
+
+/// Goes for a warhammer and a battleaxe when the party lacks them for the monastery's puzzle and the purse allows: at a trader passed by, or one a walk or a journey away when
+/// the party is free to go; the step, or None.
+pub(super) fn arms(player: &mut Player, host: &str, region: &str, purse: i64, free: bool) -> Result<Option<Step>, BridgeError> {
+    if purse < ARMS_PURSE {
+        return Ok(None);
+    }
+    let lacking = arms_lacking(player, false)?;
+    if !lacking.iter().any(|l| *l) {
+        return Ok(None);
+    }
+    let step = go(player, host, region, free, Want::Arms, true)?;
+    if step.is_some() {
+        log_info!(LOG, "the party lacks a warhammer ({}) and a battleaxe ({}) for the monastery's stands, and has {purse} gold", lacking[0], lacking[1]);
+    }
+    Ok(step)
 }
 
 /// How many of each of the tools the party holds, counted afresh when they were counted long ago (or where `anew`).
@@ -261,10 +352,10 @@ mod tests {
 
     #[test]
     fn the_potion_bought_is_the_best_not_too_dear() {
-        let plain = Ware { supply: 0, worth: 50, potion: true, kit: None, stack: 1, tool: None };
-        let greater = Ware { supply: 0, worth: 100, potion: true, kit: None, stack: 1, tool: None };
-        let superior = Ware { supply: 0, worth: 400, potion: true, kit: None, stack: 1, tool: None };
-        let pack = Ware { supply: 40, worth: 40, potion: false, kit: None, stack: 1, tool: None };
+        let plain = Ware { supply: 0, worth: 50, potion: true, kit: None, stack: 1, tool: None, arm: None };
+        let greater = Ware { supply: 0, worth: 100, potion: true, kit: None, stack: 1, tool: None, arm: None };
+        let superior = Ware { supply: 0, worth: 400, potion: true, kit: None, stack: 1, tool: None, arm: None };
+        let pack = Ware { supply: 40, worth: 40, potion: false, kit: None, stack: 1, tool: None, arm: None };
         assert_eq!(choose_potion(&[pack, plain, greater, superior]), Some((2, 100)));
         assert_eq!(choose_potion(&[pack, superior]), None, "none at a price for the luck of the loot");
         assert_eq!(choose_for(Want::Supplies, &[plain, pack], &Held::default()), Some((1, 40)));
@@ -273,7 +364,7 @@ mod tests {
 
     #[test]
     fn the_first_of_the_list_the_party_lacks_is_bought() {
-        let ware = |k: usize, worth: i64| Ware { supply: 0, worth, potion: false, kit: Some(k), stack: 1, tool: None };
+        let ware = |k: usize, worth: i64| Ware { supply: 0, worth, potion: false, kit: Some(k), stack: 1, tool: None, arm: None };
         let mut held = Held { each: vec![0; shopping().len()], ..Held::default() };
         assert_eq!(held.choose(&[ware(5, 40), ware(0, 300), ware(0, 200)]), Some((2, 200)), "the cheaper of two alike");
         held.each[0] = 99;
@@ -283,7 +374,7 @@ mod tests {
 
     #[test]
     fn the_tools_lacking_are_bought_and_no_more() {
-        let ware = |k: usize, worth: i64| Ware { supply: 0, worth, potion: false, kit: None, stack: 1, tool: Some(k) };
+        let ware = |k: usize, worth: i64| Ware { supply: 0, worth, potion: false, kit: None, stack: 1, tool: Some(k), arm: None };
         let wares = [ware(1, 12), ware(0, 9), ware(0, TOOL_DEAREST + 1)];
         assert_eq!(choose_tool(&Held::default(), &wares), None, "uncounted: nothing is known lacking");
         let held = |each: [i64; 2]| Held { tools: Some((Instant::now(), each)), ..Held::default() };
@@ -302,5 +393,19 @@ mod tests {
             assert!(*keep > 0 && guid(template).len() == 36, "{template}");
             assert_eq!(place(template), Some(i), "{template}");
         }
+    }
+
+    #[test]
+    fn a_warhammer_and_a_battleaxe_are_told_by_their_templates_and_the_cheapest_lacking_is_bought() {
+        assert_eq!(arm("WPN_HUM_Warhammer_A_1_0a1b2c"), Some(0));
+        assert_eq!(arm("MAG_Spellbreaker_Battleaxe_c77553e2"), Some(1));
+        assert_eq!(arm("WPN_HUM_Greataxe_A_0_ff"), None, "a greataxe is none");
+        assert_eq!(arm("MAG_Radiant_Radiating_Hammer_b76baf78"), None, "a light hammer is none");
+        let ware = |worth: i64, arm: Option<usize>| Ware { supply: 0, worth, potion: false, kit: None, stack: 1, tool: None, arm };
+        let held = Held { arms: Some((Instant::now(), [false, true])), ..Held::default() };
+        let wares = [ware(90, Some(0)), ware(300, Some(1)), ware(80, Some(1)), ware(ARMS_DEAREST + 1, Some(1))];
+        assert_eq!(choose_arm(&held, &wares), Some((2, 80)), "only the battleaxe is lacking: the cheaper of two");
+        let none = Held { arms: Some((Instant::now(), [false, false])), ..Held::default() };
+        assert_eq!(choose_arm(&none, &wares), None);
     }
 }

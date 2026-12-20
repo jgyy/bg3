@@ -349,13 +349,17 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
 }
 
 pub(crate) mod act1;
+pub(crate) use act1::after::DEPTHS_HUNT;
 pub(crate) use act1::grove::SCENES as GROVE_SCENES;
-pub(crate) use act1::BENRYN;
+pub(crate) use act1::sweep::{at_peace, fought_out, prey_at_peace, spared, BY_MAP};
+pub(crate) use act1::{BENRYN, CAVE_IN_CLEARED};
 mod act2;
 mod curse;
 mod ending;
+mod fought;
 mod gone;
-pub(crate) use act2::{captives_owed, is_of_the_jailbreak, jailed_chance_lost, MOONRISE_VISIT, PRISON_AREA, PRISON_LAST_RESORT, PRISON_LEVEL, PRISON_LOWERED, RESCUE, TRIP};
+pub(crate) use act2::{captives_owed, is_of_the_jailbreak, jailed_chance_lost, MOONRISE_VISIT, PRISON_LEVEL, TRIP};
+pub(crate) use gone::note_come_to;
 mod act3;
 pub(crate) use act3::{BANK_GUARDS, BANK_STAIRS, BANK_VAULTS, CIRCUS_ENTERED, OX, SOUTH_PASSED, ULMA};
 pub(crate) mod allies;

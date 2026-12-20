@@ -37,7 +37,7 @@ pub(in crate::play::story) use group::look_again;
 use group::{comes, left_behind};
 pub(in crate::play::story) use group::{gather, goes_alone, muster};
 pub(crate) use group::{holds_for_others, make_room, to_follow, Across};
-pub use group::{keep_chained, part, walk_up_stalled};
+pub use group::{join, keep_chained, part, together, trailing, walk_up_stalled};
 pub(crate) mod ladder;
 mod leaps;
 pub(crate) use leaps::MOST as LEAP_MOST;
@@ -148,6 +148,11 @@ const RECALL_LEAST: Duration = Duration::from_millis(900);
 const AT_THE_GAP: Duration = Duration::from_millis(450);
 /// How soon one called while another of the party is in the air is called again.
 const NEXT_JUMP: Duration = Duration::from_millis(250);
+/// How far from the host a companion called back may be, in metres, before the host walks to meet it rather than stand and wait (the party was parted for the
+/// crèche's egg, which the host took alone: it stood 46 s at the egg while three came 81 m at a walk, "it took the egg and stopped", 2026-12-20).
+const MEET_FAR: f64 = 30.0;
+/// How long a companion called back from beyond [`MEET_FAR`] is given before the host goes to meet it.
+const MEET_AFTER: Duration = Duration::from_secs(3);
 /// How long a companion called back may stand where it is before it is left there (the way back may be long and lead away from the host at first: what counts is that it walks).
 const NO_NEARER: Duration = Duration::from_secs(9);
 /// How long it may stand there before it is seen whether it stands where no walk leads from.
@@ -828,7 +833,8 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
         } else if comes(recall, stands, d) {
             recall.walked = (stands, now, d.min(recall.walked.2));
         }
-        if recall.walked.1.elapsed() > NO_NEARER || recall.since.elapsed() > LONG_WAY {
+        let far = d > MEET_FAR && recall.since.elapsed() > MEET_AFTER;
+        if recall.walked.1.elapsed() > NO_NEARER || recall.since.elapsed() > LONG_WAY || far {
             // The party stays together: one who does not come when called is gone back for by the host itself
             // (the others follow it), and only where no way leads to it either is it left for a while.
             if recall.fetched.get_or_insert(now).elapsed() < FETCH_FOR {
@@ -863,36 +869,6 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
     }
     group::goes_back(player, fetch)?;
     Ok(called)
-}
-
-/// Whether a member of the party out of a fight trails behind the walking host (asked every so often).
-pub fn trailing(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
-    if group::yet_to_cross(player, host)? {
-        return Ok(true);
-    }
-    if let Some((_, behind)) = player.travel.trail.filter(|(at, _)| at.elapsed() < TRAIL_LOOK) {
-        return Ok(behind);
-    }
-    let behind = !strays(player, host, TRAILING, false)?.is_empty();
-    player.travel.trail = Some((Instant::now(), behind));
-    Ok(behind)
-}
-
-/// Whether the party is together: nobody of it farther from the host than a companion strays before it is called
-/// back (those in a fight are where the fight is). The party travels by the map, and goes through a door that
-/// leads elsewhere, only together (one left behind for a while counts too: one was left in the Shadowfell so).
-pub fn together(player: &mut Player, host: &str) -> bool {
-    strays(player, host, STRAY, true).map_or(true, |s| s.is_empty())
-}
-
-/// Brings `who` (a party member out of a fight) a hop nearer `ally` (one in it).
-pub fn join(player: &mut Player, who: &str, ally: &str) -> Result<bool, BridgeError> {
-    let Some(at) = player.bridge.position(ally)? else { return Ok(false) };
-    // By the map's way where the level has one (round the walls, over the gaps the ally jumped), else straight on.
-    match super::chart::lead(player, who, at)? {
-        Some(led) => Ok(led),
-        None => step_towards(player, who, at),
-    }
 }
 
 /// How many looks in a row the one walking up to something may be no nearer it before it acts from where it stands.

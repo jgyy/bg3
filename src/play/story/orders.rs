@@ -1,7 +1,7 @@
 //! The orders of an objective's goal: walking up and talking, using, taking or attacking, trying one after another,
 //! exploring, hunting and travelling, one order at a time.
 
-use super::strikes::{breach, cast_on, out_of_sight, shock, shoot, stand, threshold, way_in, BLOW_EVERY, CAST_FROM, ON_THE_SPOT, STAND_NEAR, WEAPON_SHOT};
+use super::strikes::{breach, cast_on, out_of_sight, shock, shoot, stand, strike, threshold, way_in, BLOW_EVERY, CAST_FROM, ON_THE_SPOT, STAND_NEAR, WEAPON_SHOT};
 use super::*;
 use crate::bridge::osi::Pos;
 
@@ -774,11 +774,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                     player.story.give_up(o.name);
                     return Ok(Step::Acted(format!("gave up on {}", o.name)));
                 }
-                None => {
-                    log_info!(LOG, "{}: {who} attacks {obj}", o.name);
-                    player.bridge.attack(who, obj)?;
-                    player.story.shot.blow = Some(Instant::now());
-                }
+                None if !strike(player, o, who, obj)? => return Ok(Step::Acted(format!("gave up on {}", o.name))),
+                None => {}
             }
         }
     }

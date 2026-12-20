@@ -31,6 +31,7 @@ pub mod waypoint;
 
 pub use super::party::party;
 pub(crate) use orders::at_speed;
+pub(crate) use strikes::{bombs_owed, BOMB_KIND};
 
 use super::state::GameState;
 use super::{Player, Step};
@@ -220,6 +221,8 @@ pub struct Story {
     given_up: BTreeMap<&'static str, (Instant, u64)>,
     /// those of them that nothing came of (see `walkthrough::progress`), and when that was first found
     fruitless: BTreeMap<&'static str, u64>,
+    /// the side matters done by coming to a place, once the party came to it, and when (see `walkthrough::gone`)
+    came_to: BTreeMap<&'static str, u64>,
     /// the host character (GUID), once known
     pub(crate) host: Option<String>,
     /// when a dialog was last seen running (a companion joins a moment after their dialog ends)
@@ -467,7 +470,10 @@ pub(crate) fn target(goal: &Goal) -> Option<&'static str> {
         | Goal::Socket(t, ..)
         | Goal::Camp(t) => Some(t),
         Goal::UseEach(items) | Goal::Shock(&walkthrough::Struck { things: items, .. }) => items.first().copied(),
-        Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop(_) | Goal::Lay(_) => None,
+        // (The first place things are laid in: journeyed to by the map where no walk leads there. The Abbots' stands had none, and the party stood at the head of
+        // the Mountain Pass's trail, 184 m of air from them, until the step was given up, 2026-12-20.)
+        Goal::Lay(things) => things.first().map(|(_, place, _)| *place),
+        Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop(_) => None,
     }
 }
 
@@ -634,6 +640,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         if let Some(b) = was.filter(|b| b.once && won) {
             player.story.give_up(b.name);
         }
+        if let Some(b) = was.filter(|_| won) {
+            walkthrough::note_come_to(player, &host, b)?;
+        }
         // (Nor when it only flickered in between, one the party is back from: a companion stepped out of the party for
         // a moment of a scene, a flag that goes on and off. A save in the middle of such a scene is one to fall back
         // on into the same fight.)
@@ -669,7 +678,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // Who goes: the host, or past watchers whoever in the party veils itself (the veil is its caster's own, and
     // the others would only be seen), alone.
     // (A member at no hit points, not dead, lies there until a rest mends it: upkeep is looked to before the objective's own steps.)
-    if !player.state.in_combat() && someone_at_no_hp(player)? {
+    if !player.state.in_combat() && sides::someone_at_no_hp(player)? {
         if let Some(step) = upkeep::step(player, screen, &host)? {
             return Ok(step);
         }
@@ -940,27 +949,6 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         return Ok(Step::Waited(format!("{}: walking", o.name)));
     }
     order(player, &host, o)
-}
-
-/// Whether a party member lies at no hit points and is not dead (a rest is what mends it).
-fn someone_at_no_hp(player: &mut Player) -> Result<bool, BridgeError> {
-    for member in party(player)? {
-        if player.bridge.hitpoints(&member)? == Some(0) && !player.bridge.is("IsDead", &member)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// Whether a party member lies down (at no hit points, not dead) within a few metres of the host: helped up where it lies,
-/// even where the host goes alone (nobody walks anywhere for it then).
-pub(super) fn downed_near(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
-    for member in party(player)? {
-        if player.bridge.hitpoints(&member)? == Some(0) && !player.bridge.is("IsDead", &member)? && player.bridge.distance(host, &member)?.is_some_and(|d| d < 4.0) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 #[cfg(test)]

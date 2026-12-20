@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::{camp, journal, missing, LOG};
 use crate::bridge::BridgeError;
-use crate::play::story::walkthrough::{self, Objective, MAIN_LINE, MOONRISE_VISIT, PRISON_LAST_RESORT, PRISON_LEVEL, PRISON_LOWERED, RESCUE};
+use crate::play::story::walkthrough::{self, Objective, PRISON_LEVEL};
 use crate::play::story::NULL_GUID;
 use crate::play::Player;
 use crate::{log_info, log_warning};
@@ -300,7 +300,9 @@ pub(crate) fn check(player: &mut Player, here: &str, o: &Objective, newly: bool)
     let Some(at) = CLOSES.iter().position(|(name, _)| *name == o.name) else { return Ok(Gate::Pass) };
     // (The pool is barred while Minthara is not saved, whatever else says pass: no map read, no follower list out of date, no count of tries.)
     let barred = pool_barred(player, o.name)?;
-    player.story.explore.visits.pool_barred = barred && (!minthara_saved(player)? || crate::play::story::walkthrough::captives_owed(player)?);
+    // (Barred for the level too: the pool held at level 7 with Minthara saved and the captives out went through the branch below that lets the owed be gone on without, and its
+    // retakes were cleared at every tick, the two steps left taken up in turn once a second, 2026-12-20: "make the bot move".)
+    player.story.explore.visits.pool_barred = barred;
     let all = player.travel.chart.maps.areas();
     if all.is_empty() {
         return Ok(if barred { Gate::Hold } else { Gate::Pass });
@@ -394,34 +396,49 @@ pub(crate) fn let_pass(player: &mut Player, name: &str) {
     if journal::held_out(player, &quests) {
         return;
     }
-    // (Not while the hold goes on: the retakes were counted for nothing, each step tried over and over to no end, 2026-12-20: "still looping".)
+    // (Asked now: the flag the gate's check leaves is stale where the pool's step is not the one taken up, as it is not while the party stands at Last Light with
+    // two steps of no use given up and taken up in turn, 2026-12-20: "still standing there not moving".)
+    let barred_now = at == 0 && pool_barred(player, name).unwrap_or(false);
     let visits = &mut player.story.explore.visits;
+    // (Who is not had too: they held the gate for good once the areas and the quests were let go, the party standing at the pool with nothing to do and the
+    // two words above logged every tick, 2026-12-19: "character not moving at shar area".)
+    let held: Vec<&Follower> = visits.followers.as_ref().map(|(_, missing)| missing.clone()).unwrap_or_default().into_iter().map(|i| &FOLLOWERS[i]).filter(|f| f.deadline <= at).collect();
+    // (Never who would die for it, and never an exception for the prison's level: it asks 8 for every step in it. The user, 2026-12-20: "if act 1 bug fixed and all quest
+    // there completed there is no need to even make any exceptions for moonrise prison level 7 at all". The party grows to it where it stands: the hunts and the exploring of
+    // the land are taken up again now and then, and what the first act's lands still hold was gone back for by the journey made for it.)
+    // (Barred by the live check too, should the list looked at now and then not hold her yet.)
+    let dying = held.iter().find(|f| f.dies).map(|f| f.what).or_else(|| (barred_now || (at == 0 && visits.pool_barred)).then_some("the pool's level, Minthara or the prison's captives"));
+    if let Some(dying) = dying {
+        // (The retakes are counted across the whole hold, and counted afresh only as the hunts and the exploring are taken up again: cleared at every tick the two
+        // steps left, each given up on the spot, were taken up in turn once a second for as long as the party stood at Last Light, 2026-12-20: "now its looping around
+        // last light".)
+        if player.story.hunt.short_at.get(GROW_AGAIN).is_none_or(|since| since.elapsed() >= GROW_EVERY) {
+            player.story.hunt.short_at.insert(GROW_AGAIN.to_string(), Instant::now());
+            player.story.explore.visits.again.clear();
+            player.story.explore.visits.aside.clear();
+            let reopened = walkthrough::progress::reopen_for_experience(player);
+            if let Err(e) = walkthrough::act1::sweep::account_for_act_one(player) {
+                log_info!(LOG, "{name}: the first act's steps could not be counted: {e}");
+            }
+            // (And the journey to the first act's lands again, no oftener than every half hour: the quests found fruitless are tried again there, and the goblins' camp is wiped out.)
+            if player.story.hunt.short_at.get(TRIP_AGAIN).is_none_or(|since| since.elapsed() >= TRIP_EVERY) {
+                player.story.hunt.short_at.insert(TRIP_AGAIN.to_string(), Instant::now());
+                if walkthrough::progress::rearm_the_trip(player) {
+                    log_warning!(LOG, "{name}: the party is short of level {PRISON_LEVEL}: the journey back to the first act's lands is made again for what is left there");
+                }
+            }
+            log_warning!(
+                LOG,
+                "{name}: held for {dying}, who dies if it is gone on without: the party is to be of level {PRISON_LEVEL} first, with no exception: the hunts and the exploring are taken up again ({reopened} steps)"
+            );
+        }
+        return;
+    }
+    // (Not while the hold goes on: the retakes were counted for nothing, each step tried over and over to no end, 2026-12-20: "still looping".)
     visits.again.clear();
     if !std::mem::replace(&mut visits.last_try, true) {
         log_info!(LOG, "{name}: held, and nothing else is left to do here: what is not had is tried once more");
         visits.aside.clear();
-        return;
-    }
-    // (Who is not had too: they held the gate for good once the areas and the quests were let go, the party standing at the pool with nothing to do and the
-    // two words above logged every tick, 2026-12-19: "character not moving at shar area".)
-    let held: Vec<&Follower> = visits.followers.as_ref().map(|(_, missing)| missing.clone()).unwrap_or_default().into_iter().map(|i| &FOLLOWERS[i]).filter(|f| f.deadline <= at).collect();
-    // (Never who would die for it: what brings them is tried again and again instead, Minthara's rescue at the prison's lowered level once all
-    // else was gone over.)
-    // (Barred by the live check too, should the list looked at now and then not hold her yet.)
-    let dying = held.iter().find(|f| f.dies).map(|f| f.what).or_else(|| (at == 0 && visits.pool_barred).then_some("Minthara or the prison's captives"));
-    if let Some(dying) = dying {
-        visits.last_try = false;
-        // (All else was tried twice over by now, the first act's lands with it: the prison is lowered to level 7, once, as the last resort.)
-        reopen_the_prison_steps(player);
-        if player.story.given_up.contains_key(PRISON_LOWERED) {
-            log_warning!(LOG, "{name}: held for {dying}, who dies if it is gone on without: what brings them is taken up again");
-        } else {
-            player.story.give_up(PRISON_LOWERED);
-            log_warning!(
-                LOG,
-                "{name}: held for {dying}, who dies if it is gone on without, and all else was gone over: Moonrise's prison is lowered to level {PRISON_LAST_RESORT} (it asks {PRISON_LEVEL})"
-            );
-        }
         return;
     }
     let people = held.into_iter().map(|f| f.what.to_string());
@@ -431,20 +448,14 @@ pub(crate) fn let_pass(player: &mut Player, name: &str) {
     visits.last_try = false;
 }
 
-/// What marks the prison's steps taken up again for the last resort (once).
-const STEPS_REOPENED: &str = "took up the prison's steps again for the last resort";
-
-/// Takes up again, once, the steps in Moonrise's prison that were given up while it asked level 8 and the party was taken back by a save at its door: the party
-/// went down at level 7 for the captives with the guards' strikes given up, spoke to Wulbren in sight of them, and he died in the fight, 2026-12-20.
-fn reopen_the_prison_steps(player: &mut Player) {
-    if player.story.given_up.contains_key(STEPS_REOPENED) {
-        return;
-    }
-    let steps = MAIN_LINE.iter().filter(|o| walkthrough::is_of_the_jailbreak(o.name) || MOONRISE_VISIT.contains(&o.name) || RESCUE.contains(&o.name));
-    let reopened = steps.filter(|o| player.story.given_up.remove(o.name).is_some()).count();
-    player.story.give_up(STEPS_REOPENED);
-    log_info!(LOG, "the prison's steps are taken up again for the last resort ({reopened} given up before)");
-}
+/// What the hunts and the exploring taken up again while the gate holds for the prison's captives are kept under in the hunts' list of times.
+const GROW_AGAIN: &str = "grown again for the prison's captives";
+/// What the journey to the first act's lands made again for the prison's captives is kept under in the hunts' list of times.
+const TRIP_AGAIN: &str = "journeyed again to the first act's lands for the prison's captives";
+/// How long the party is let be between two such journeys.
+const TRIP_EVERY: Duration = Duration::from_secs(30 * 60);
+/// How long the party is let be between two takings up again of what it can hunt and explore, where a gate holds for the prison's captives.
+const GROW_EVERY: Duration = Duration::from_secs(4 * 60);
 
 /// The time now, in seconds of the calendar.
 pub(crate) fn now() -> u64 {
@@ -488,11 +499,10 @@ mod tests {
     }
 
     #[test]
-    fn minthara_s_rescue_is_the_prison_steps_of_her_visit_and_no_other() {
-        use crate::play::story::walkthrough::{MAIN_LINE, MOONRISE_VISIT, RESCUE};
-        assert!(RESCUE.iter().all(|name| MOONRISE_VISIT.contains(name)), "the rescue is of the visit");
-        assert!(RESCUE.iter().all(|name| MAIN_LINE.iter().any(|o| o.name == *name)), "and of the line");
-        assert!(!RESCUE.contains(&MOONRISE_VISIT[0]) && !RESCUE.contains(&MOONRISE_VISIT[1]), "the gate and the hall are not the prison");
+    fn the_prison_asks_its_own_level_for_every_step_with_no_exception() {
+        use crate::play::story::walkthrough::{MAIN_LINE, MOONRISE_VISIT, PRISON_LEVEL};
+        assert_eq!(PRISON_LEVEL, 8, "the user, 2026-12-20: no exception for Moonrise's prison, level 8 for every step in it");
+        assert!(MOONRISE_VISIT[2..=4].iter().all(|name| MAIN_LINE.iter().any(|o| o.name == *name)), "Minthara's steps are of the line");
     }
 
     #[test]

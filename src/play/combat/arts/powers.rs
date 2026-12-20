@@ -260,7 +260,7 @@ mod tests {
 
     /// An enemy of this name and these hit points, this far off.
     fn foe(name: &str, hp: i64, distance: f64) -> Foe {
-        Foe { name: name.into(), distance, hp, seen: true, at: [distance, 0.0, 0.0], asleep: false }
+        Foe { name: name.into(), distance, hp, seen: true, at: [distance, 0.0, 0.0], asleep: false, controller: false }
     }
 
     /// A cast of `spell` at the event `seq`.

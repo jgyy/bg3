@@ -39,10 +39,12 @@ const STATUE_DOOR: &str = "S_CRE_StatuePuzzle_HiddenDoor_8c79df99-d883-4e16-b23b
 const MACE: &str = "S_CRE_Abbot1_Weapon_fce42526-f518-4727-91f6-c41c234fa053";
 /// That kobold.
 const KOBOLD: &str = "S_CRE_Brewery_Kobold12_77d44b7f-d078-4b68-8b42-495a1f9e5912";
-/// The ceremonial warhammer of the eagles' nest (Act1b_CRE_WeaponsPuzzle.txt:13).
-const WARHAMMER: &str = "S_CRE_Abbot3_Weapon_4dffb833-a590-47ea-8c80-71a430b5e099";
-/// The ceremonial battleaxe, in the room a Guardian of Faith keeps (Act1b_CRE_Monastery_Misc.txt:133-205).
-const BATTLEAXE: &str = "S_CRE_Abbot4_Weapon_0698b266-b7f8-4593-9063-f1189082c6e1";
+/// Any warhammer, plain or magic (the stand takes any weapon of its kind: `IsEquipmentWithProficiency`, Act1b_CRE_WeaponsPuzzle.txt:66). The ceremonial one lies in the eagles'
+/// nest, on a roof the map has no walk to, and the party was walked to the barricaded room of the battleaxe and stood under it, 12 m below, 2026-12-20; one is bought instead
+/// (`trade::kit::arms`): Dammon's Warhammer +1 and Battleaxe +1, Talli's and Jeera's.
+const WARHAMMER: &str = "~Warhammer";
+/// Any battleaxe, plain or magic.
+const BATTLEAXE: &str = "~Battleaxe";
 /// The stands the weapons are laid in, with the flag each sets when its weapon of the right kind lies there (Act1b_CRE_WeaponsPuzzle.txt:5-8).
 const STANDS: &[Laid] = &[
     (MACE, "S_CRE_WeaponsPuzzle_Abbot1_Trigger_e6f01db1-6d5f-4c12-a194-4f4c821940ee", "CRE_WeaponsPuzzle_HasSpear_d9c14531-51c5-4796-b29b-f44b1ab384c7"),
@@ -51,6 +53,10 @@ const STANDS: &[Laid] = &[
 ];
 /// The captain of the crèche, Kith'rak Therezzyn (Act1b_CRE_ChainOfCommand.txt).
 const CAPTAIN: &str = "S_CRE_CrecheCaptain_5093da9b-237a-491f-9402-4f9da73c1565";
+/// The captain's shard, the key of her barrier: hers while she lives, on her body after.
+const SHARD: &str = "S_CRE_CaptainBarrierKey_c3270804-062d-4550-8eed-e9bc415cc9f3";
+/// The device beside the captain's barrier, which her shard is set in (Act1b_CRE_ChainOfCommand.txt:939-960).
+const BARRIER_DEVICE: &str = "S_CRE_CaptainQuartersPlanecaster_Placeholder_042cc28c-cbdd-4fe2-9e65-9f144fef1e3d";
 /// Set once the captain has lowered the barrier of her office (Act1b_CRE_ChainOfCommand.txt, `CaptainBarrierDeactivated`).
 const BARRIER_DOWN: &str = "CRE_ChainOfCommand_State_CaptainBarrierDeactivated_fdfdbc4d-1713-495e-ad74-e969cfaf2b00";
 /// Set when the captain turns on the party instead (the answer "Attack." or the refused artefact): the save before is loaded.
@@ -98,21 +104,7 @@ pub(crate) const LINE: &[Objective] = &[
         needs: Some(&Done::Both(&EGG_SETTLED, &Done::Dead(KOBOLD))),
         ..plain("take the ceremonial mace of the monastery's brewery", "CRE_Main_A", Goal::Take(MACE), Done::Either(&Done::Held(MACE), &PUZZLE_SOLVED))
     },
-    // The warhammer lies in the nest on the roof where giant eagles circle (Act1b_CRE_Monastery_Roof.txt): the party goes by the eagles' warning with the host's own
-    // word (Animal Handling, or Speak with Animals); the eagles are fought if they stoop.
-    Objective {
-        optional: true,
-        undo: &LOST,
-        needs: Some(&EGG_SETTLED),
-        ..plain("take the ceremonial warhammer of the eagles' nest", "CRE_Main_A", Goal::Take(WARHAMMER), Done::Either(&Done::Held(WARHAMMER), &PUZZLE_SOLVED))
-    },
-    // The battleaxe lies in the barricaded room (the wiki: the door is picked, DC 15, or the wall broken); the guardian wakes when it is lifted and is fought.
-    Objective {
-        optional: true,
-        undo: &LOST,
-        needs: Some(&EGG_SETTLED),
-        ..plain("take the ceremonial battleaxe of the barricaded room", "CRE_Main_A", Goal::Take(BATTLEAXE), Done::Either(&Done::Held(BATTLEAXE), &PUZZLE_SOLVED))
-    },
+    // (The warhammer and the battleaxe are any of their kinds, bought where they are sold: see `WARHAMMER`.)
     // Each laid in its stand (a wrong kind is thrown back with a sting, the right one lights its crystals): the door opens when the four stand lit.
     Objective {
         optional: true,
@@ -134,7 +126,20 @@ pub(crate) const LINE: &[Objective] = &[
         prefer: CAPTAIN_TALK.0,
         avoid: CAPTAIN_TALK.1,
         needs: Some(&CREST_HAD),
-        ..plain("show the crèche's captain the artefact the party carries", "CRE_Main_A", Goal::Talk(CAPTAIN), Done::Flag(BARRIER_DOWN))
+        ..plain("show the crèche's captain the artefact the party carries", "CRE_Main_A", Goal::Talk(CAPTAIN), Done::Either(&Done::Flag(BARRIER_DOWN), &Done::Dead(CAPTAIN)))
+    },
+    // The captain dead (the party back from the second act hunts the crèche's githyanki: the user, 2026-12-20, "at least kill the gith and complete questlines since
+    // they wont be allies anyway"), her shard is taken off her body and set in the device beside the barrier: the Inquisitor's voice answers, and the barrier falls
+    // (CRE_ChainOfCommand_BarrierDeviceDialog sets the same flag).
+    Objective {
+        optional: true,
+        needs: Some(&Done::Dead(CAPTAIN)),
+        ..plain("take the captain's shard off her body", "CRE_Main_A", Goal::Take(SHARD), Done::Either(&Done::Held(SHARD), &Done::Flag(BARRIER_DOWN)))
+    },
+    Objective {
+        optional: true,
+        needs: Some(&Done::Held(SHARD)),
+        ..plain("set the captain's shard in the device of her barrier", "CRE_Main_A", Goal::Socket(BARRIER_DEVICE, &[SHARD], 1), Done::Flag(BARRIER_DOWN))
     },
     // The statues of the hallway (Act1b_CRE_StatuePuzzle.txt:174-232): each use turns one a quarter, and the two are right when the sunrise faces the dawn
     // and the sunset the dusk. The rusted one is freed by a blow of ten harm (99-108), which also turns it the once.
@@ -199,6 +204,8 @@ mod tests {
     #[test]
     fn the_weapons_are_laid_in_their_stands_by_kind() {
         assert_eq!(STANDS.len(), 3);
-        assert!(STANDS.iter().all(|(item, stand, flag)| item.starts_with("S_CRE_Abbot") && stand.contains("WeaponsPuzzle_Abbot") && flag.starts_with("CRE_WeaponsPuzzle_Has")));
+        assert!(STANDS
+            .iter()
+            .all(|(item, stand, flag)| (item.starts_with("S_CRE_Abbot") || item.starts_with('~')) && stand.contains("WeaponsPuzzle_Abbot") && flag.starts_with("CRE_WeaponsPuzzle_Has")));
     }
 }

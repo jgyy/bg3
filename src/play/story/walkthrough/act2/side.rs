@@ -36,7 +36,12 @@ const ART: &str = "S_HAV_AncientFist_MartCullagh_378938e2-2193-49a3-a06e-8e26cc1
 /// Art awake (the lute played to him).
 /// The curse's breath is restored (Halsin's ritual is done): Art Cullagh needs no waking, his talk is "thank you, I need to rest" (`HAV_CursedFist.lsj`: the
 /// lute's line is of a Art not yet helped; the talk went on twice and came to nothing, again and again at the Last Light Inn, 2026-12-20: "still looping").
-const ART_WAKE_DONE: Done = Done::Either(&ART_AWAKE, &Done::Flag("GLO_LiftingTheCurse_State_BreathHasBeenRestored_2113b54e-a140-4aa0-97ac-219fa7b7d038"));
+const ART_WAKE_DONE: Done = Done::Either(&ART_AWAKE, &BREATH_RESTORED);
+/// The curse's breath is restored (the ritual at the lake is done, Halsin's walk to it with it).
+const BREATH_RESTORED: Done = Done::Flag("GLO_LiftingTheCurse_State_BreathHasBeenRestored_2113b54e-a140-4aa0-97ac-219fa7b7d038");
+/// Halsin is at the lake, or the ritual that sends him there is over: the talk with Art that brings him has nothing left to bring (his talk is "I need to rest", whose one answer is
+/// "Leave.": the party was walked into his room, talked to him twice and gave it up, once a second, for as long as it stood at Last Light, 2026-12-20: "not moving at all in isobel room").
+const HALSIN_AT_THE_LAKE: Done = Done::Either(&Done::Flag(HALSIN_TO_LAKE), &BREATH_RESTORED);
 /// Art Cullagh is awake.
 const ART_AWAKE: Done = Done::Flag("SCL_AncientFist_State_HasWokenUpFist_45cddb53-edf5-4a9e-9943-898f55b29af3");
 /// Halsin sent to Art's bed (told in the camp).
@@ -249,7 +254,7 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         prefer: &["calm", "a century", "thaniel", "i can work with that"],
         avoid: &["leave."],
         guard: &[ART],
-        ..plain("bring Halsin to Art Cullagh", "SCL_Main_A", Goal::Talk(ART), Done::Flag(HALSIN_TO_LAKE))
+        ..plain("bring Halsin to Art Cullagh", "SCL_Main_A", Goal::Talk(ART), HALSIN_AT_THE_LAKE)
     },
     // The battlefield: the second of Karlach's irons of this act lies at the ruined Masonry (the first is the orthon's plate), and the Harper scouts further on the
     // road to Last Light are set upon by shadows, a step of "Seek Protection" (45 experience, `Protection_HelpedHarperScouts`) that a party which walked the road

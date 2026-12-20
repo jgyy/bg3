@@ -36,6 +36,27 @@ const GOT: [&str; 6] = ["took all", "picked something up", "picked up", "looted"
 /// How the steps begin that wait on the game's own time: the dice of a trap's or a lock's roll.
 const WAITS: [&str; 2] = ["disarming a trap", "picking a lock"];
 
+/// Whether a party member lies at no hit points and is not dead (a rest is what mends it).
+pub(super) fn someone_at_no_hp(player: &mut Player) -> Result<bool, BridgeError> {
+    for member in super::party(player)? {
+        if player.bridge.hitpoints(&member)? == Some(0) && !player.bridge.is("IsDead", &member)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether a party member lies down (at no hit points, not dead) within a few metres of the host: helped up where it lies,
+/// even where the host goes alone (nobody walks anywhere for it then).
+pub(super) fn downed_near(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
+    for member in super::party(player)? {
+        if player.bridge.hitpoints(&member)? == Some(0) && !player.bridge.is("IsDead", &member)? && player.bridge.distance(host, &member)?.is_some_and(|d| d < 4.0) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// An activity's stand about one spot.
 #[derive(Debug, Clone, Copy)]
 struct Stand {

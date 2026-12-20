@@ -65,6 +65,29 @@ pub(in crate::play::story) fn in_camp(player: &mut Player, host: &str) -> Result
             }
         }
     }
+    // (A weapon the monastery's stands wait for, sent here before it was kept in the packs, is taken out again.)
+    if let Some(chest) = player.pack.chest.clone() {
+        for kind in crate::play::trade::arms_wanted(player)? {
+            if super::kind_held(player, kind)?.is_none() {
+                if let Some(item) = player.bridge.inventory(&chest)?.into_iter().find(|item| item.contains(kind)) {
+                    log_info!(LOG, "{item} is taken out of the camp's chest for the monastery's stands");
+                    player.bridge.call("ToInventory", &[json!(item), json!(host), json!(1), json!(0), json!(0)])?;
+                    super::kinds_anew(player);
+                    return Ok(Some(Step::Acted("took a weapon for the monastery's stands out of the camp's chest".into())));
+                }
+            }
+        }
+    }
+    // (So are the smokepowder bombs, every one, while the cave-in over Nere stands: it takes two, one laid to warn the gnomes off and one thrown.)
+    if let Some(chest) = player.pack.chest.clone() {
+        if super::super::bombs_owed(player)? {
+            if let Some(item) = player.bridge.inventory(&chest)?.into_iter().find(|item| item.contains(super::super::BOMB_KIND)) {
+                log_info!(LOG, "{item} is taken out of the camp's chest for the cave-in over Nere");
+                player.bridge.call("ToInventory", &[json!(item), json!(host), json!(8), json!(0), json!(0)])?;
+                return Ok(Some(Step::Acted("took a bomb for the cave-in out of the camp's chest".into())));
+            }
+        }
+    }
     let members = party(player)?;
     if player.story.gear.dressed.0 != members {
         if player.story.gear.dressed.1 >= DRESSINGS {

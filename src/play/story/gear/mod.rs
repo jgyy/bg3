@@ -50,7 +50,7 @@ use crate::play::{Player, Step};
 pub(super) use chest::in_camp;
 use chest::{hoard, take_out};
 use kinds::{load, weapons, Armour, Weapon};
-pub(crate) use lay::{lay_out, Laid};
+pub(crate) use lay::{kind_held, kinds_anew, lay_out, Laid};
 use worth::Gift;
 
 /// The game's panel of the whole party's equipment and packs, and the key that opens and closes it.
@@ -126,6 +126,8 @@ pub struct Gear {
     socketed: Option<Instant>,
     /// what is being laid where the story wants it
     laid: Option<lay::Laying>,
+    /// the party's things by kind (a part of their templates' names), each with the thing found of it and when it was looked for
+    kinds: HashMap<String, (Instant, Option<String>)>,
     /// when the gear was last checked
     checked: Option<Instant>,
     /// when what the host holds was last looked at

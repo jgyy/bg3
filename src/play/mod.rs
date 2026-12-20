@@ -12,6 +12,7 @@ pub(crate) mod dead;
 pub mod dialog;
 pub mod memory;
 pub mod menus;
+use menus::shown::{up_long_enough, POPUPS, SHOWN};
 pub mod pack;
 pub mod party;
 mod rollback;
@@ -88,22 +89,6 @@ const IDLE: Duration = Duration::from_secs(90);
 
 /// The HUD widgets that are up while the game is being played.
 const HUD: [&str; 3] = ["HotBar", "PlayerPortraits", "Minimap"];
-
-/// How long a window the bot opens or comes upon is on show before it acts in it, answers it or closes it: long enough to be seen,
-/// and well under the second the party may stand for no reason (the user's rule, 2026-12-14: a second and a half stood it 4.5 minutes of six hours).
-pub(crate) const SHOW_FOR: Duration = Duration::from_millis(600);
-/// The same of a container's window: one after another is opened after every fight.
-const SHOW_LOOT_FOR: Duration = Duration::from_millis(200);
-/// The windows that are on show first (by their widgets' names).
-const SHOWN: [&str; 8] = ["Book", "RewardPanel", "MessageBox", "GenericMessageBox", "Dialog_box", "ContainerWidget", "PartyPanel", "Trade"];
-/// Those of them that are pop-ups: answered or closed by the menus once they have been on show.
-const POPUPS: [&str; 5] = ["Book", "RewardPanel", "MessageBox", "GenericMessageBox", "Dialog_box"];
-
-/// Whether the window `name` has been up long enough to be seen, by when each window was first seen up ([`SHOW_FOR`]); a
-/// window that is not up is none to wait for.
-fn up_long_enough(windows: &std::collections::HashMap<&'static str, Instant>, name: &str) -> bool {
-    windows.get(name).is_none_or(|since| since.elapsed() >= if name == "ContainerWidget" { SHOW_LOOT_FOR } else { SHOW_FOR })
-}
 
 /// The player.
 pub struct Player {
@@ -228,6 +213,8 @@ pub struct Player {
     kept_dead: Option<Instant>,
     /// when the game was last asked whether one of the party's own has turned on it
     among_ourselves: Option<Instant>,
+    /// who of the party's own the game has called an enemy ever since, and since when (a Mind Master's mastery lasts two turns: it is waited out)
+    turned_since: Option<(&'static str, Instant)>,
     /// when the party was last looked at for a debuff that lasts for good
     lasting_checked: Option<Instant>,
     /// when the party was last looked at for being in a prison, and how many saves in a row were loaded to have it out
@@ -312,6 +299,7 @@ impl Player {
             loaded_into_fight: false,
             kept_dead: None,
             among_ourselves: None,
+            turned_since: None,
             lasting_checked: None,
             jail: (None, 0),
             mute: rollback::Mute::default(),
@@ -526,6 +514,9 @@ impl Player {
         // (In a fight, the objective the fight is fought for, though the story may still believe its talk pursued.)
         let fought = self.story.fought_for.filter(|_| self.state.in_combat()).and_then(|name| story::walkthrough::MAIN_LINE.iter().find(|o| o.name == name));
         let Some(o) = fought.filter(|o| !o.undo.is_empty()).or_else(|| self.story.current().filter(|o| !o.undo.is_empty())) else { return Ok(None) };
+        if story::walkthrough::fought_out(self, o) {
+            return Ok(None);
+        }
         let mut wrong = o.undo.iter().copied().find(|flag| self.state.flags.contains(*flag));
         if wrong.is_none() && self.undo_asked.is_none_or(|t| t.elapsed() >= UNDO_EVERY) {
             // (Set before the bot looked, or before the save was made: asked about now and then.)
@@ -587,7 +578,7 @@ impl Player {
         }
     }
 
-    /// Whether the window `name` has been up long enough to be seen ([`SHOW_FOR`]); a window that is not up is none to
+    /// Whether the window `name` has been up long enough to be seen ([`menus::shown::SHOW_FOR`]); a window that is not up is none to
     /// wait for.
     pub(crate) fn seen(&self, name: &str) -> bool {
         up_long_enough(&self.windows, name)
@@ -980,21 +971,5 @@ impl Player {
                 Ok(Step::Waited(why.into()))
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_window_is_on_show_for_a_moment_before_it_is_acted_in() {
-        let mut windows = std::collections::HashMap::new();
-        assert!(up_long_enough(&windows, "Book"), "a window that is not up is none to wait for");
-        windows.insert("Book", Instant::now());
-        assert!(!up_long_enough(&windows, "Book"), "just opened: on show");
-        windows.insert("Book", Instant::now().checked_sub(SHOW_FOR + Duration::from_millis(10)).unwrap());
-        assert!(up_long_enough(&windows, "Book"), "up long enough to be seen");
-        assert!(POPUPS.iter().all(|w| SHOWN.contains(w)) && SHOW_FOR < Duration::from_secs(1), "every pop-up is tracked, and a show is a moment");
     }
 }

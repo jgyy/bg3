@@ -199,6 +199,8 @@ pub struct Foe {
     pub at: Pos,
     /// whether it is out of the fight for now and a blow would bring it back (asleep, or an undead turned)
     pub asleep: bool,
+    /// whether it holds one of the party for its own while it concentrates (a duergar Mind Master's mastery): its fall, or a blow that breaks its concentration, ends that at once
+    pub controller: bool,
 }
 
 /// What a healing word gives, in hit points, at the levels the party plays most of the story at.
@@ -264,12 +266,13 @@ pub fn foes(player: &mut Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
         asks.push(json!({ "query": "HasActiveStatus", "args": [c, TURNED, null] }));
         asks.push(json!({ "query": "IsInCombat", "args": [c, null] }));
         asks.push(json!({ "query": "HasActiveStatus", "args": [c, "KNOCKED_OUT", null] }));
+        asks.push(json!({ "query": "HasSpell", "args": [c, CONTROLLER_SPELL, null] }));
     }
     let answers = player.bridge.batch(&asks)?;
     let arg = |k: usize, at: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.get("args")).and_then(|a| a.get(at));
     for (i, c) in around.iter().enumerate() {
-        let int = |k: usize, at: usize| arg(10 * i + k, at).and_then(Value::as_i64);
-        let num = |k: usize, at: usize| arg(10 * i + k, at).and_then(Value::as_f64);
+        let int = |k: usize, at: usize| arg(11 * i + k, at).and_then(Value::as_i64);
+        let num = |k: usize, at: usize| arg(11 * i + k, at).and_then(Value::as_f64);
         // (One knocked out is out of the fight: struck again, it would die.)
         if int(0, 2) != Some(1) || int(1, 1) == Some(1) || int(9, 2) == Some(1) {
             continue;
@@ -285,6 +288,7 @@ pub fn foes(player: &mut Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
             seen: int(3, 2) == Some(1),
             at: [x, y, z],
             asleep: int(6, 2) == Some(1) || int(7, 2) == Some(1),
+            controller: int(10, 2) == Some(1) || c.contains(CONTROLLER_NAME),
         });
     }
     // (While enemies are in the fight, those who are not, a hall away or a floor below, are left alone: a turn spent
@@ -327,6 +331,11 @@ pub fn undead(name: &str) -> bool {
     UNDEAD.iter().any(|u| name.contains(u))
 }
 
+/// The spell by which a duergar Mind Master takes one of the party for its own for two turns (`Target_MindMastery_Duergar`: a Wisdom save, `IsConcentration`).
+const CONTROLLER_SPELL: &str = "Target_MindMastery_Duergar";
+/// Part of the name of a Mind Master's template, should the game not tell its spells.
+const CONTROLLER_NAME: &str = "MindMaster";
+
 /// Whether `foe` stands where a weapon in the hand of someone at `here` strikes it.
 pub fn in_reach(here: Pos, foe: &Foe) -> bool {
     foe.distance <= MELEE_REACH && (foe.at[1] - here[1]).abs() <= MELEE_HEIGHT
@@ -340,6 +349,11 @@ pub fn target<'a>(foes: &'a [Foe], focus: &[&str], skip: &[String], reach: f64) 
     let open: Vec<&Foe> = foes.iter().filter(|e| !skip.contains(&e.name)).collect();
     if let Some(wanted) = focus.iter().find_map(|f| open.iter().find(|e| same(&e.name, f))) {
         return Some(wanted);
+    }
+    // (A controller is struck before the rest where a blow of this turn reaches it: its mastery over one of the party ends with its fall or its concentration, and the
+    // mastered one is waited out until then, a duergar Mind Master's, 2026-12-20.)
+    if let Some(master) = open.iter().filter(|e| e.controller && !e.asleep && e.seen && e.distance <= reach).min_by(|a, b| a.hp.cmp(&b.hp).then(a.distance.total_cmp(&b.distance))) {
+        return Some(master);
     }
     let awake = open.iter().any(|e| !e.asleep);
     // (One a single blow fells is struck all the same: it does not come back.)
@@ -789,7 +803,7 @@ mod tests {
 
     /// An enemy with these hit points at this distance, in sight or not.
     fn foe(name: &str, hp: i64, distance: f64, seen: bool) -> Foe {
-        Foe { name: name.into(), distance, hp, seen, at: [distance, 0.0, 0.0], asleep: false }
+        Foe { name: name.into(), distance, hp, seen, at: [distance, 0.0, 0.0], asleep: false, controller: false }
     }
 
     #[test]

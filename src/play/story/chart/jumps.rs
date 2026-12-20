@@ -869,6 +869,12 @@ impl Chart {
         }
     }
 
+    /// The jump the host made last, when it was ordered under two minutes ago: where it was made from and where it was to land (a fall that
+    /// comes of the party's crossing is laid to it when no crossing is noted).
+    pub(crate) fn last_jump(&self) -> Option<[Pos; 2]> {
+        self.jumping.filter(|j| j.since.elapsed() < Duration::from_secs(120)).map(|j| [j.from, j.landing])
+    }
+
     /// Notes that a jump between `spots` cost one of the party its life: none is made about them again, as about one the game refuses.
     pub(crate) fn deadly_jump(&mut self, spots: &[Pos]) {
         self.missed_jump(spots, false);
