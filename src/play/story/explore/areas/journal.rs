@@ -102,8 +102,10 @@ fn look(player: &mut Player, host: &str) -> Result<(), BridgeError> {
     if book.looked.is_none() {
         let left: Vec<&str> = quests().filter(|quest| !book.closed.contains_key(quest.id)).map(|quest| quest.title).collect();
         log_info!(LOG, "the journal: {} of {} quests completed, {} still open: {}", book.closed.values().filter(|won| **won).count(), quests().count(), left.len(), left.join(", "));
+        // (And beside it what Steam has of the game's achievements.)
+        player.steam.refresh();
     }
-    book.looked = Some(Instant::now());
+    player.story.explore.visits.book.looked = Some(Instant::now());
     Ok(())
 }
 

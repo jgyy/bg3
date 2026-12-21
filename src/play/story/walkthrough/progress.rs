@@ -313,7 +313,7 @@ fn same_act(a: &str, b: &str) -> bool {
 }
 
 /// Whether a done-test holds.
-fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bool, BridgeError> {
+pub(crate) fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -> Result<bool, BridgeError> {
     Ok(match *done {
         Done::LeftLevel(l) => level != l,
         Done::InParty(c) => player.bridge.in_party(c)?,

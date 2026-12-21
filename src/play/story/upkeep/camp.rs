@@ -33,6 +33,8 @@ const ON_SHOW: Duration = Duration::from_millis(900);
 const THE_CHESTS: Duration = Duration::from_secs(30);
 /// How long the chest is left once the spare things were laid in it.
 const STOWED_FOR: Duration = Duration::from_secs(240);
+/// How many unread books are taken out of the chest a night, and how long until it is looked through for more.
+const BOOKS: (usize, Duration) = (24, Duration::from_secs(600));
 
 /// How far from a host in camp one of the party stands that the camp did not gather, and how far from the host it is still apart once the
 /// camp is left, in metres.
@@ -209,6 +211,49 @@ pub(super) struct Camp {
     lain: Option<Instant>,
     /// the game of fetch with Scratch's ball (the achievement "Fetch Quest")
     fetch: Fetch,
+    /// when unread books were last taken out of the chest, and since when the host walks to it for them
+    books: (Option<Instant>, Option<Instant>),
+}
+
+/// In camp, takes the unread books out of the camp's chest, the host standing by it, a night's batch shared among the party's packs: the
+/// party reads them on its way (`loot::books`), and lays them back in at the next night's stowing. (The achievement "Bookworm": the game counts
+/// the distinct books read in its save, and a save loaded forgets those read after it was made; the books laid in the chest were never read
+/// again: 180 different ones lay there unread, the bot's count at one, Steam's at 78 of the 100, 2026-12-21.) The step, or None when there
+/// is none, the achievement is had, or the chest was looked through a moment ago.
+pub(super) fn books(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    if player.story.upkeep.camp.books.0.is_some_and(|at| at.elapsed() < BOOKS.1) || player.steam.had("Bookworm") {
+        return Ok(None);
+    }
+    let Some(chest) = player.pack.chest.clone() else { return Ok(None) };
+    let unread: Vec<String> = player
+        .bridge
+        .inventory(&chest)?
+        .into_iter()
+        .filter(|item| crate::play::story::loot::books::readable(item) && !player.story.loot.books.read.contains(crate::bridge::osi::guid(item)))
+        .take(BOOKS.0)
+        .collect();
+    if unread.is_empty() {
+        player.story.upkeep.camp.books = (Some(Instant::now()), None);
+        return Ok(None);
+    }
+    let since = *player.story.upkeep.camp.books.1.get_or_insert_with(Instant::now);
+    if since.elapsed() < WALK && !travel::walk_up(player, host, &chest, BY.0, BY.1, "the camp's chest")? {
+        return Ok(Some(Step::Acted("walking up to the camp's chest for its books".into())));
+    }
+    player.story.upkeep.camp.books = (Some(Instant::now()), None);
+    // (Not another camp's chest, from afar: see `stow`.)
+    if player.bridge.distance(host, &chest)?.is_none_or(|d| d > BY.1 + 2.0) {
+        return Ok(None);
+    }
+    let party = crate::play::story::party(player)?;
+    if party.is_empty() {
+        return Ok(None);
+    }
+    for (n, item) in unread.iter().enumerate() {
+        player.bridge.call("ToInventory", &[json!(item), json!(party[n % party.len()]), json!(1), json!(0), json!(0)])?;
+    }
+    log_info!(LOG, "{host} takes {} unread books out of the camp's chest for the party to read (the achievement \"Bookworm\")", unread.len());
+    Ok(Some(Step::Acted("took unread books out of the camp's chest".into())))
 }
 
 /// A game of fetch with Scratch's ball: how many throws were made, by whom and since when, whether the ball has left the packs since, and
@@ -258,9 +303,9 @@ pub(super) fn needs_mending(player: &mut Player) -> Result<bool, BridgeError> {
 }
 
 impl Camp {
-    /// Whether the host is on its way to the chest or to a bed, or has the chest open.
+    /// Whether the host is on its way to the chest (for its books too) or to a bed, or has the chest open.
     pub(super) fn under_way(&self) -> bool {
-        self.to_chest.is_some() || self.to_bed.is_some() || self.opened.is_some_and(|at| at.elapsed() < OPENS + ON_SHOW)
+        self.to_chest.is_some() || self.to_bed.is_some() || self.books.1.is_some() || self.opened.is_some_and(|at| at.elapsed() < OPENS + ON_SHOW)
     }
 }
 
@@ -324,7 +369,9 @@ const IN_FLIGHT: Duration = Duration::from_secs(3);
 /// (the thrower, the spell, where it lands, what is thrown). The step, or None when the game is done or given up, the ball is nowhere, or the dog
 /// is not in this camp.
 pub(super) fn fetch(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
-    if player.story.upkeep.camp.fetch.done || player.story.upkeep.camp.fetch.throws > THROWS {
+    // (Not once Steam has the achievement: the bot, started again, threw the ball four times for two minutes of the camp's night when it was had
+    // already, 2026-12-21.)
+    if player.story.upkeep.camp.fetch.done || player.story.upkeep.camp.fetch.throws > THROWS || player.steam.had("Fetch Quest") {
         return Ok(None);
     }
     let party = crate::play::story::party(player)?;

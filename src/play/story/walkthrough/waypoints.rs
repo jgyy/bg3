@@ -61,6 +61,24 @@ pub(super) const SOUTH_SPAN: Objective = waypoint!("BGO_Main_A", "S_WYR_SharessC
 /// The one in Wyrm's Rock.
 pub(super) const WYRMS_ROCK: Objective = waypoint!("BGO_Main_A", "S_WYR_WyrmRock_WaypointShrine_14b3b68b-fcfb-4e12-9601-bc9784c96026", "Wyrm's Rock");
 
+/// The Morphic Pool's way across is shut: the Emperor's cave does not let the party by yet (`Act3b_END_EmperorPreludeCave.txt`,
+/// `QRY_END_EmperorPreludeCave_CanTraverseToMorphicPool` asks for the pool unlocked, and every stone in the party's packs or Gortash's two with his pact).
+const CROSSING_SHUT: Done = Done::Either(
+    &Done::Unset("END_MorphicPool_State_UnlockedAccess_b65fedb8-ed89-4ccf-b20f-3338474bda18"),
+    &Done::Both(
+        &Done::Unset("GLO_EmperorPrelude_State_AllStonesInPartyInventory_1106e99b-273e-4d19-b3cc-7a9667cf3d53"),
+        &Done::Either(
+            &Done::Unset("WYR_KillDirectorGortash_State_AgreedToMeetInUndercity_1375d542-cf0a-49fd-927b-5c6bbce13ce4"),
+            &Done::Unset("GLO_EmperorPrelude_State_GortashPactAndBothStoneInInventory_07352366-dcc0-4424-a9df-c94512ba76c0"),
+        ),
+    ),
+);
+
+/// The waypoints not gone to while their ground turns on the party: the shrine, and what keeps it off. The Morphic Pool Dock's
+/// stands in the Emperor's cave, whose thirty cranium rats turn on a party that comes in before it can cross to the pool (the brain's quake, then all of
+/// them at once); their fight stood on an enemy's turn that never ended, and the save before it was loaded, 2026-12-21.
+pub(crate) const BARRED: [(&str, Done); 1] = [("S_LOW_Waypoint_MorphicPoolDock_a3af0ac8-dcb0-4321-b0db-8e08ce713cd9", CROSSING_SHUT)];
+
 /// Those of the Lower City and what lies under it.
 pub(super) const CITY: &[Objective] = &[
     waypoint!("CTY_Main_A", "S_LOW_Waypoint_HeapsideBarracks_1a563b67-61b2-42d0-b578-293947fdfab9", "Basilisk Gate"),
@@ -71,7 +89,10 @@ pub(super) const CITY: &[Objective] = &[
     waypoint!("CTY_Main_A", "S_LOW_CazadorsPalace_Dungeon_Waypoint_33e1d474-9343-41dd-b16e-be006160296d", "Cazador's Dungeon"),
     waypoint!("CTY_Main_A", "S_LOW_Waypoint_Cesspool_ee8328b3-fd43-4ccd-81fe-9f088e5d1c1e", "City Sewers"),
     waypoint!("CTY_Main_A", "S_LOW_Waypoint_CityBeach_b8feaab1-4913-4b3e-9f96-1901b7a8358a", "Heapside Strand"),
-    waypoint!("CTY_Main_A", "S_LOW_Waypoint_MorphicPoolDock_a3af0ac8-dcb0-4321-b0db-8e08ce713cd9", "Morphic Pool Dock"),
+    Objective {
+        done: Done::Either(&Done::Waypoint("Morphic Pool Dock"), &CROSSING_SHUT),
+        ..waypoint!("CTY_Main_A", "S_LOW_Waypoint_MorphicPoolDock_a3af0ac8-dcb0-4321-b0db-8e08ce713cd9", "Morphic Pool Dock")
+    },
     waypoint!("CTY_Main_A", "S_LOW_Waypoint_UndercityRuins_3f0b72a1-c27c-48a7-94b3-eeba2b3abfcb", "Undercity Ruins"),
 ];
 
@@ -83,7 +104,9 @@ mod tests {
     #[test]
     fn every_waypoint_of_the_game_is_gone_to_once() {
         for (shrine, name) in crate::play::story::shrines::SHRINES {
-            let found: Vec<&Objective> = MAIN_LINE.iter().filter(|o| o.done == Done::Waypoint(name)).collect();
+            // (One barred for a while is done too while its ground would turn on the party: [`BARRED`].)
+            let found: Vec<&Objective> =
+                MAIN_LINE.iter().filter(|o| o.done == Done::Waypoint(name) || matches!(o.goal, Goal::Reach(..)) && matches!(o.done, Done::Either(Done::Waypoint(n), _) if *n == name)).collect();
             assert_eq!(found.len(), 1, "{name}");
             assert!(matches!(found[0].goal, Goal::Reach(at, _) if at == shrine), "{name}");
         }

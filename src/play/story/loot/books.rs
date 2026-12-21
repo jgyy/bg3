@@ -61,7 +61,7 @@ impl Books {
 }
 
 /// Whether `item` (its name) is something to read.
-fn readable(item: &str) -> bool {
+pub(crate) fn readable(item: &str) -> bool {
     READABLE.iter().any(|w| item.contains(w)) && !NOT_READABLE.iter().any(|w| item.contains(w))
 }
 

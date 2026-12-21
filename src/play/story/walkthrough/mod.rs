@@ -388,6 +388,7 @@ mod quests;
 mod tadpoles;
 pub(crate) use tadpoles::asked_again;
 mod waypoints;
+pub(crate) use waypoints::BARRED;
 
 /// Answers that bring a companion along.
 pub(crate) const RECRUIT: &[&str] =

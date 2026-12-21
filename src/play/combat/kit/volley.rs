@@ -5,12 +5,19 @@
 //!   scrolls of fireball, an ice storm, a cone of cold, six flasks of fire and acid, and read one of magic missile, "battle seems
 //!   losing, help improve on strategy, use more items, skills, potions, throwables scrolls etc.", the user, 2026-12-20;
 //! - with an action nothing was found to strike with, a healing spell laid on whoever of the party is worst off, its caster too:
-//!   Shadowheart stood four rounds of that fight at five hit points, her action unspent each time.
+//!   Shadowheart stood four rounds of that fight at five hit points, her action unspent each time;
+//! - once a fight, by the party's strong, a small enemy beside them picked up and thrown at another (the achievement "Kill Two Birds With One
+//!   Gnome": `GLO_Achievements_Gustav.txt`, a `Throw_ImprovisedWeapon` whose thrown enemy strikes another), until Steam has it.
 
+use std::time::Instant;
+
+use serde_json::json;
+
+use super::super::budget::{Cooldown, Cost};
 use super::super::tactics::{self, Foe};
-use super::super::{can_cast, cast, Turn, LOG};
+use super::super::{book, can_cast, cast, Deed, Doing, Turn, ACTION_TIME, LOG};
 use super::{grenade, hard, scrolls, short, spend};
-use crate::bridge::osi::same;
+use crate::bridge::osi::{guid, same};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::{Player, Step};
@@ -23,11 +30,27 @@ const MEND: f64 = 0.6;
 const MEND_REACH: f64 = 6.0;
 /// The healing spell cast with such an action.
 const CURE: &str = "Target_CureWounds";
+/// The throw of a creature picked up, as the game names it.
+const IMPROVISED: &str = "Throw_ImprovisedWeapon";
+/// How a fight's spells used keep the throw tried (a throw the game refuses is given back, the spell's own mark with it: it is not tried again in
+/// that fight).
+const TRIED: &str = "Throw_ImprovisedWeapon, tried";
+/// Who of the party picks enemies up to throw them: the strong.
+const THROWERS: [&str; 2] = [crate::play::story::walkthrough::LAEZEL, crate::play::story::walkthrough::KARLACH];
+/// What the names of enemies small and light enough to be picked up hold (the game refuses the throw of one too heavy: the action is given back).
+const LIGHT: [&str; 10] = ["Rat", "Imp", "Goblin", "Kobold", "Gnome", "Mephit", "Quasit", "Spiderling", "Gremlin", "Mite"];
+/// How near the one thrown stands to the thrower, and how far off the one it is thrown at stands at most, in metres.
+const HURL: (f64, f64) = (2.0, 9.0);
+/// The achievement.
+const TWO_BIRDS: &str = "Kill Two Birds With One Gnome";
 
 /// Opens `who`'s turn at a hard fight against `foes` with a burst out of its pack, sooner than a blow or a spell of its own: a scroll
 /// (read by one in no rage and not silenced) or a grenade (a rage stops no throw) whose burst catches [`VOLLEY`] enemies or more and
 /// none of the party. The step, when one was read or thrown.
 pub(in crate::play::combat) fn open(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<Option<Step>, BridgeError> {
+    if let Some(step) = two_birds(player, who, t, foes)? {
+        return Ok(Some(step));
+    }
     if t.actions == 0 || !hard(foes) || foes.iter().filter(|e| e.seen && !e.asleep).count() < VOLLEY {
         return Ok(None);
     }
@@ -50,6 +73,47 @@ pub(in crate::play::combat) fn open(player: &mut Player, who: &str, t: &mut Turn
         return Ok(Some(Step::Acted(format!("threw a grenade at {enemy}"))));
     }
     Ok(None)
+}
+
+/// The small enemy beside `who` (one of [`THROWERS`]) it throws at another, and that other, if any: the weakest light one within reach of its hands,
+/// at the strongest other within its throw.
+fn birds<'a>(foes: &'a [Foe]) -> Option<(&'a Foe, &'a Foe)> {
+    let up = |e: &&Foe| e.seen && !e.asleep && e.hp > 0;
+    let thrown = foes.iter().filter(up).filter(|e| e.distance <= HURL.0 && LIGHT.iter().any(|kind| e.name.contains(kind))).min_by_key(|e| e.hp)?;
+    let hit = foes.iter().filter(up).filter(|e| e.name != thrown.name && e.distance <= HURL.1).max_by_key(|e| e.hp)?;
+    Some((thrown, hit))
+}
+
+/// Has `who`, one of the strong, pick up a small enemy beside it and throw it at another, once a fight, while Steam lacks the achievement
+/// [`TWO_BIRDS`]; the step, when it throws.
+fn two_birds(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<Option<Step>, BridgeError> {
+    if t.actions == 0 || !THROWERS.iter().any(|s| same(s, who)) || player.combat.used.contains(&(guid(who).to_string(), TRIED.to_string())) {
+        return Ok(None);
+    }
+    let Some((thrown, hit)) = birds(foes) else { return Ok(None) };
+    if player.steam.had(TWO_BIRDS) {
+        return Ok(None);
+    }
+    let (thrown, hit) = (thrown.name.clone(), hit.name.clone());
+    log_info!(LOG, "{who} picks {thrown} up and throws it at {hit} (the achievement \"{TWO_BIRDS}\")");
+    let cost = Cost { action: true, range: Some(HURL.1), cooldown: Cooldown::Combat, ..Cost::default() };
+    book(player, who, t, IMPROVISED, &cost)?;
+    player.combat.used.insert((guid(who).to_string(), TRIED.to_string()));
+    player.combat.foes.insert(hit.clone());
+    player.combat.strikes(player.state.round);
+    // (The game's order of a throw: where it lands, then what is thrown, as its scripts give it; from where the thrower stands.)
+    player.bridge.call("UseSpell", &[json!(who), json!(IMPROVISED), json!(hit), json!(thrown), json!(1)])?;
+    t.doing = Some(Doing {
+        since: Instant::now(),
+        seq: player.state.cursor,
+        done: None,
+        wait: ACTION_TIME,
+        charged: Some((IMPROVISED.to_string(), cost)),
+        deed: Deed::Spell(IMPROVISED.to_string()),
+        action: true,
+        at: Some(hit.clone()),
+    });
+    Ok(Some(Step::Acted(format!("threw {thrown} at {hit}"))))
 }
 
 /// Whom of `fares` (each one's name, the share of its life it has and how far off it stands) a healing spell with nothing else to
@@ -77,6 +141,20 @@ pub(in crate::play::combat) fn mend(player: &mut Player, who: &str, t: &mut Turn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An enemy of these name, life and distance, seen and awake.
+    fn foe(name: &str, hp: i64, distance: f64) -> Foe {
+        Foe { name: name.into(), distance, hp, seen: true, at: [0.0; 3], asleep: false, controller: false }
+    }
+
+    #[test]
+    fn a_small_enemy_beside_is_thrown_at_the_strongest_other() {
+        let foes = [foe("S_Goblin_A", 7, 1.5), foe("S_Goblin_B", 3, 1.2), foe("S_Ogre", 59, 6.0), foe("S_Rat_Far", 2, 8.0)];
+        let (thrown, hit) = birds(&foes).expect("a throw");
+        assert_eq!((thrown.name.as_str(), hit.name.as_str()), ("S_Goblin_B", "S_Ogre"));
+        assert!(birds(&foes[2..]).is_none(), "nothing small within the hands' reach");
+        assert!(birds(&foes[1..2]).is_none(), "nobody else to throw it at");
+    }
 
     #[test]
     fn a_spare_healing_spell_goes_to_whoever_near_is_worst_off() {

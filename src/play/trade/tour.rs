@@ -135,6 +135,14 @@ fn round(player: &mut Player, host: &str, name: &'static str, shops: &'static [&
         player.trade.stage = Stage::Idle;
     }
     if player.trade.stage != Stage::Idle {
+        // (The walk to the trader is the round's own: gone on with here too, not only by the upkeep, which lets the errand be by a deadly drop, on a
+        // ladder or alone. The host stood at the Undercity's chasm on its way to the Voiceless Penitent with nothing ordered for minutes, 2026-12-21:
+        // "characters not moving".)
+        if matches!(player.trade.stage, Stage::Going(_)) {
+            if let Some(step) = super::errand(player, host, true)? {
+                return Ok(Some(step));
+            }
+        }
         return Ok(Some(Step::Waited(format!("{name}: at the shops"))));
     }
     let purse = loot::gold(player, host)?;

@@ -102,7 +102,13 @@ fn shrines(player: &mut Player, who: &str, level: &str, from: Pos, name: &str) -
         log_info!(LOG, "{name}: {} waypoints on {level}", found.len());
         player.story.explore.shrines = Some((level.to_string(), found));
     }
-    let Some((_, all)) = player.story.explore.shrines.clone() else { return Ok(None) };
+    let Some((_, mut all)) = player.story.explore.shrines.clone() else { return Ok(None) };
+    // (Nor one whose ground would turn on the party yet: the Emperor's cave's rats before the way to the Morphic Pool is open.)
+    for (shrine, shut) in crate::play::story::walkthrough::BARRED {
+        if all.iter().any(|(id, _)| crate::bridge::osi::same(id, shrine)) && crate::play::story::walkthrough::progress::holds(player, who, level, &shut)? {
+            all.retain(|(id, _)| !crate::bridge::osi::same(id, shrine));
+        }
+    }
     // (A waypoint the map lists is one the party has found: nobody walks to it to find it again.)
     let found: Vec<String> =
         all.iter().filter(|(id, _)| crate::play::story::shrines::name_of(id).is_some_and(|shrine| player.story.waypoints.places.contains_key(shrine))).map(|(id, _)| id.clone()).collect();

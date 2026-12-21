@@ -17,6 +17,7 @@ pub mod pack;
 pub mod party;
 mod rollback;
 pub mod state;
+pub(crate) mod steam;
 pub mod story;
 pub mod talkers;
 pub mod trade;
@@ -118,6 +119,8 @@ pub struct Player {
     pub trade: trade::Trade,
     /// what the alchemy has under way
     pub alchemy: alchemy::Alchemy,
+    /// the game's Steam achievements had already
+    pub(crate) steam: steam::Achievements,
     /// the presses for the pause menu, to load a save
     pause_presses: menus::Presses,
     /// whether the game is to be started again (it takes no keys), for the supervisor
@@ -253,6 +256,7 @@ impl Player {
             travel: story::travel::Travel::default(),
             trade: trade::Trade::default(),
             alchemy: alchemy::Alchemy::default(),
+            steam: steam::Achievements::default(),
             pause_presses: menus::Presses::default(),
             restart_game: false,
             pack: pack::Pack::default(),

@@ -453,6 +453,10 @@ fn night(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     if let Some(step) = camp::stow(player, host)? {
         return Ok(Some(step));
     }
+    // (And the books in it not read in this save taken out to read, the achievement "Bookworm".)
+    if let Some(step) = camp::books(player, host)? {
+        return Ok(Some(step));
+    }
     // (And a ball thrown for Scratch to fetch, the achievement "Fetch Quest".)
     if let Some(step) = camp::fetch(player, host)? {
         return Ok(Some(step));
