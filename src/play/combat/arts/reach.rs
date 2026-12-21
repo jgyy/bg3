@@ -29,6 +29,11 @@ struct Way {
 /// The ways over, the one that costs least first.
 const WAYS: [Way; 3] =
     [Way { spell: FLIGHT, range: 18.0, takes: 0.5 }, Way { spell: "Target_MistyStep_Githyanki", range: 18.0, takes: 0.0 }, Way { spell: "Target_MistyStep", range: 18.0, takes: 0.0 }];
+/// The tadpole's rush, taken last and by those who strike with a weapon alone: nine metres at the action's cost (the game's data:
+/// `Rush_ForceTunnel`, once a short rest, which thrusts back whom it meets by four metres), where no step of the mists is left.
+pub(super) const TUNNEL: &str = "Rush_ForceTunnel";
+/// How the rush goes over.
+const RUSH: Way = Way { spell: TUNNEL, range: 9.0, takes: 0.0 };
 /// How many times one goes over in a turn at most.
 const MOST: u32 = 3;
 /// How much of its life one has left at least to go over into the enemies.
@@ -69,7 +74,12 @@ pub(in crate::play::combat) fn over(player: &mut Player, who: &str, t: &mut Turn
         return Ok(false);
     }
     let mut ways = Vec::new();
-    for way in &WAYS {
+    for way in WAYS.iter().chain(std::iter::once(&RUSH)) {
+        // (Not the way the game refused last: Astarion's force tunnel was refused three times in one turn and the turn was lost,
+        // 2026-12-21.)
+        if super::powers::refused_last(player, who, way.spell) {
+            continue;
+        }
         if let Some(cost) = can_cast(player, who, t, way.spell, 0.0)? {
             ways.push((way, cost));
         }
@@ -111,6 +121,10 @@ pub(in crate::play::combat) fn over(player: &mut Player, who: &str, t: &mut Turn
         // (What the turn has left for the flights after this one tells which foothold is the best of those on the way.)
         let left = if way.takes > 0.0 { movement / way.takes } else { way.range };
         let Some((at, beside)) = landing(player, who, from, target.at, (way.range.min(left), left))? else { continue };
+        // (Nor over where it leaves the party: the user, 2026-12-21, "i dont want party members separated during battle".)
+        if closing::strays(player, who, foes.len(), from, at)? {
+            continue;
+        }
         // (Short of it only where there is a way on from there: a misty step onto a pillar in a chasm kept Lae'zel out of a fight.)
         let flies_on = way.takes > 0.0 && apart(at, target.at) <= way.range + BESIDE.0;
         if !beside && !flies_on && story::chart::walk_length(player, who, at, target.at)?.is_none() {

@@ -306,6 +306,10 @@ pub fn ready_for_animal(player: &mut Player, members: &[String]) -> Result<Ready
 
 /// What the names of the hag and her kind hold: nobody speaks to them (see `fair`).
 const HAGS: [&str; 2] = ["S_HAG_Hag_", "S_HAG_HagAmbush_Hag"];
+/// What the name of the poltergeists in the Lower City's haunted house holds: they fling furniture at the party and hold no
+/// conversation (Act3b_LOW_OskarsBeloved.txt), so nobody speaks to them (see `fair`): the host stood five seconds for each
+/// to answer, struck all the while, 2026-12-21.
+const POLTERGEISTS: &str = "Poltergeist";
 /// How far from somebody the map's way may end for them to be got to (a perch, a ledge: the talk reaches a few metres).
 const REACHED: f64 = 6.0;
 
@@ -350,7 +354,7 @@ const RIDDLERS: [(&str, &str); 1] = [("S_UND_Automaton_5038c0f2", "UND_ArcaneTow
 fn fair(player: &Player, host: &str, who: &str, again: Duration) -> Result<bool, BridgeError> {
     // (Not the hag: her price for a favour is an eye, and the Hag-eyed debuff that stays for good.)
     // (Her own shapes alone: the woman she holds and that woman's brothers are named alike, and have quests to give.)
-    if HAGS.iter().any(|hag| who.contains(hag)) {
+    if HAGS.iter().any(|hag| who.contains(hag)) || who.contains(POLTERGEISTS) {
         return Ok(false);
     }
     for (riddler, known) in RIDDLERS {

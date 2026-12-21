@@ -50,6 +50,10 @@ const HAND_HAD: Done = Done::Either(&Done::Held(CLOWN_HAND), &CLOWN_PAID);
 const NEWBORN: &str = "S_WYR_Windmill_MF_2084666f-59fb-470f-bb68-4523cf881d17";
 /// Set when it is dead.
 const NEWBORN_DEAD: &str = "WYR_Windmill_State_MindflayerPermaDefeated_bff439da-9df0-4b19-9590-0679d80aa856";
+/// The brain it leaves, which a tadpoled character eats for a tadpole point (`Act3_WYR_Windmill.txt`: `PROC_BlockUseOfItem`, the research of 2026-12-21).
+const NEWBORN_BRAIN: &str = "S_WYR_Windmill_MF_Brain_09c288c0-bcba-45d5-bdfe-bbbc01a3dbc8";
+/// Set once somebody of the party has eaten that brain.
+const BRAIN_EATEN: &str = "WYR_Windmill_State_AteMindflayerBrain_cc9adfb3-9456-4ad1-b11c-d5f461fe779f";
 
 /// The wardrobe before the murderers' den in the flophouse: locked; unlocked, it lets whoever uses it into the den (the bloodied flower
 /// key in the party's packs fits it).
@@ -281,6 +285,12 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         prefer: &["attack the creature before it wakes up", "end its sorry existence", "attack!", "i will not let you feed"],
         avoid: &["wake the newborn", "wake it up", "wake up", "fetch you a corpse", "offer the mind flayer", "i'll see what i can do", "leave."],
         ..plain("kill the newborn mind flayer in the windmill", "BGO_Main_A", Goal::Attack(NEWBORN), Done::Either(&Done::Flag(NEWBORN_DEAD), &Done::Dead(NEWBORN)))
+    },
+    // (Killed, it is no more fed on the city's people: its brain is a point for the powers, the more as a tadpoled host eats it fresh.)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Either(&Done::Flag(NEWBORN_DEAD), &Done::Dead(NEWBORN))),
+        ..plain("eat the newborn's brain for a tadpole point", "BGO_Main_A", Goal::UseOnce(NEWBORN_BRAIN), Done::Flag(BRAIN_EATEN))
     },
     // --- Felogyr's Fireworks, in the Lower City ---
     Objective {

@@ -836,9 +836,83 @@ pub(super) fn cast_on(player: &mut Player, o: &Objective, spell: &str, obj: &str
     Ok(Step::Acted(format!("gave up on {}", o.name)))
 }
 
+/// How long a use of something the story answers to once is given to finish, before it is ordered again.
+const ONCE_FINISHES: Duration = Duration::from_secs(12);
+/// How long after it was ordered a use is no longer the one the objective is seeing out (the objective was left, and is pursued again).
+const ONCE_STALE: Duration = Duration::from_secs(90);
+/// How many times in a row a use of something the story answers to once is ordered before its objective is let go without it finished.
+const ONCE_TRIES: u32 = 5;
+
+/// What a use of something the story answers to once has come to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Once {
+    /// still under way: the character walks to the thing, or works it
+    Under,
+    /// the game told that it is over
+    Finished,
+    /// not finished in time (the character was called off it), or an old one of an earlier pursuit of the objective
+    Lost,
+}
+
+/// What a use ordered `age` ago has come to, `over` being whether the game told that it ended (a game run `speed` times as fast gives it less time).
+fn once_state(age: Duration, over: bool, speed: f64) -> Once {
+    if age >= ONCE_STALE {
+        Once::Lost
+    } else if over {
+        Once::Finished
+    } else if age >= ONCE_FINISHES.div_f64(speed.max(1.0)) {
+        Once::Lost
+    } else {
+        Once::Under
+    }
+}
+
+/// A use of something the story answers to once ([`crate::play::story::walkthrough::Goal::UseOnce`]) is seen out: the objective stays the one pursued until the game told
+/// that the use was over. It was given up as the use was ordered, and the next objective's order called the character off the thing while it
+/// still walked to it: the Murder Tribunal's button was ordered from 5 m off and the cellar door it frees used at once, the press never finished,
+/// the door answered to nothing, and the host stood at it ten minutes, 2026-12-21.
+pub(super) fn once_over(player: &mut Player, o: &Objective) -> Option<Step> {
+    if player.story.once != Some(o.name) {
+        return None;
+    }
+    let ordered = player.story.used_at?;
+    let over = player.state.use_over.is_some_and(|t| t >= ordered);
+    match once_state(ordered.elapsed(), over, player.speed) {
+        Once::Under => Some(Step::Waited(format!("{}: the use is under way", o.name))),
+        Once::Finished => {
+            log_info!(LOG, "{}: used, and the story answers to it only once: done with", o.name);
+            player.story.once = None;
+            player.story.give_up(o.name);
+            Some(Step::Acted(format!("{} used", o.name)))
+        }
+        Once::Lost => {
+            player.story.once = None;
+            if player.story.uses.0 == o.name && player.story.uses.1 >= ONCE_TRIES {
+                log_info!(LOG, "{}: used {} times and not seen out: done with", o.name, player.story.uses.1);
+                player.story.give_up(o.name);
+                return Some(Step::Acted(format!("{} used", o.name)));
+            }
+            log_info!(LOG, "{}: the use did not finish: used again", o.name);
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_use_is_seen_out_before_the_next_order_is_given() {
+        let s = Duration::from_secs;
+        assert_eq!(once_state(s(1), false, 1.0), Once::Under, "the host is still on its way to the button");
+        assert_eq!(once_state(s(1), true, 1.0), Once::Finished, "the game said it is over");
+        assert_eq!(once_state(s(13), false, 1.0), Once::Lost, "called off it: ordered again");
+        assert_eq!(once_state(s(13), false, 4.0), Once::Lost);
+        assert_eq!(once_state(s(5), false, 4.0), Once::Lost, "a fast game gives it less time");
+        assert_eq!(once_state(s(5), false, 1.0), Once::Under);
+        assert_eq!(once_state(s(120), true, 1.0), Once::Lost, "a use of an earlier pursuit is not this one's end");
+    }
 
     #[test]
     fn a_spell_that_leaves_a_thing_whole_twice_is_left_off_for_it_alone() {

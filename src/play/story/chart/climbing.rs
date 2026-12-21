@@ -12,6 +12,10 @@ use crate::play::story::travel::ladder;
 use crate::play::Player;
 use crate::{log_debug, log_info};
 
+/// How long after a climb or gap without an item was ordered a walker that has not stirred from where it stood is taken to be on none.
+const CLIMB_BEGINS: Duration = Duration::from_millis(1500);
+/// How far a walker gets from where it was ordered, to have begun a climb or gap, in metres.
+const NOT_STIRRED: f64 = 0.6;
 /// How long a climb ordered is left to end before its ladder is used again.
 const CLIMB_TIME: Duration = Duration::from_secs(5);
 /// How many times one walker is ordered over one climb or gap without an item within [`CLIMBS_WITHIN`].
@@ -23,6 +27,13 @@ const CLIMBS_WITHIN: Duration = Duration::from_secs(150);
 
 /// How long a ladder with no way on from its end is left out of the ways, beyond what one is left out for anyway.
 const NO_WAY_ON: Duration = Duration::from_secs(25 * 60);
+
+/// Whether `who` stands where it was last ordered over a climb or gap without an item, and climbs nothing: the order was not taken up.
+fn not_begun(player: &mut Player, who: &str) -> Result<bool, BridgeError> {
+    let Some(from) = player.travel.chart.climbed_from.get(guid(who)).copied() else { return Ok(false) };
+    let Some(at) = player.bridge.position(who)? else { return Ok(false) };
+    Ok(flat_distance(from, at) < NOT_STIRRED && (from[1] - at[1]).abs() < NOT_STIRRED && !player.bridge.has_status(who, ladder::CLIMBING)?)
+}
 
 /// Ends the wait on the climbs without an item `who` was ordered over of late, its walk stalled: the walker is not on its way over
 /// (a way found the next moment led it off the other way), and the next step orders it again at once (the host stood four seconds
@@ -60,8 +71,13 @@ pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name
         let climbs = &mut player.travel.chart.climbs;
         climbs.retain(|(_, _, at)| at.elapsed() < CLIMBS_WITHIN);
         let mine: Vec<Instant> = climbs.iter().filter(|(w, l, _)| same(w, who) && *l == key).map(|(_, _, at)| *at).collect();
-        if mine.last().is_some_and(|at| at.elapsed() < CLIMB_TIME) {
-            return Ok(true);
+        if let Some(ordered) = mine.last().filter(|at| at.elapsed() < CLIMB_TIME) {
+            // (An order the walker stands where it was given for, a moment on, is none under way: the engine has no path over it. It was waited
+            // five seconds for, twice, on the Knights of the Shield's secret wall, 2026-12-21.)
+            if ordered.elapsed() < CLIMB_BEGINS || !not_begun(player, who)? {
+                return Ok(true);
+            }
+            log_debug!(LOG, "{who}'s climb ordered {:.1} s ago did not begin: the walker stands where it was ordered", ordered.elapsed().as_secs_f64());
         }
         if mine.len() >= GAP_ORDERS {
             log_info!(LOG, "{name}: {who} was ordered over to [{key}] {} times of late and is no further: not again for now", mine.len());
@@ -71,6 +87,9 @@ pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name
             return Ok(false);
         }
         log_info!(LOG, "{name}: {who} takes the climb to [{key}]");
+        if let Some(at) = player.bridge.position(who)? {
+            player.travel.chart.climbed_from.insert(guid(who).to_string(), at);
+        }
         player.travel.chart.climbs.push((who.to_string(), key, Instant::now()));
         return take(player, who, ladder, far);
     }

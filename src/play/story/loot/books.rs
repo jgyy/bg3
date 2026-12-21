@@ -2,7 +2,7 @@
 //! book's window is), as a player who reads what they find does. Some set quests going, and a hundred read make a
 //! bookworm.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use crate::bridge::osi::guid;
@@ -28,8 +28,36 @@ const NOT_READABLE: [&str; 7] = ["SCROLL", "Scroll", "SCR_", "DangerousBook", "T
 pub struct Books {
     /// the books read (by GUID), kept across runs
     pub read: BTreeSet<String>,
+    /// when each was read (seconds of the calendar): the game counts distinct books in its save (the achievement "Bookworm", `DB_Achievements_BG3_Quest43_BookRead`),
+    /// so a save loaded forgets the books read after it was made, and these are to be read again
+    pub read_at: BTreeMap<String, u64>,
     /// when the packs are next looked through
     next: Option<Instant>,
+}
+
+impl Books {
+    /// Takes up the books read that were kept: those whose time was kept too. (A book kept with no time was read before times were kept, through
+    /// loads of older saves that took it from the game's count: Steam's count stood at 78 of the 100 with 191 books marked read, 2026-12-21. Those
+    /// are read again, once; a book read twice is counted once.) How many were forgotten.
+    pub fn restore(&mut self, read: &BTreeSet<String>, read_at: &BTreeMap<String, u64>) -> usize {
+        self.read_at = read_at.clone();
+        self.read = read.iter().filter(|g| read_at.contains_key(*g)).cloned().collect();
+        read.len() - self.read.len()
+    }
+
+    /// A save made at second `saved` of the calendar was loaded: the books read after it were read in another timeline, and are unread in this
+    /// one. How many were forgotten.
+    pub fn rewind(&mut self, saved: u64) -> usize {
+        if saved == 0 {
+            return 0;
+        }
+        let undone: Vec<String> = self.read_at.iter().filter(|(_, at)| **at > saved).map(|(g, _)| g.clone()).collect();
+        for g in &undone {
+            self.read.remove(g);
+            self.read_at.remove(g);
+        }
+        undone.len()
+    }
 }
 
 /// Whether `item` (its name) is something to read.
@@ -48,6 +76,7 @@ pub fn read(player: &mut Player) -> Result<Option<Step>, BridgeError> {
         if let Some(item) = unread {
             let books = &mut player.story.loot.books;
             books.read.insert(guid(&item).to_string());
+            books.read_at.insert(guid(&item).to_string(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()));
             books.next = Some(Instant::now() + BETWEEN);
             log_info!(LOG, "{member} reads {item} (book {})", books.read.len());
             player.bridge.use_item(&member, &item, "bg3bot_read")?;
@@ -61,6 +90,17 @@ pub fn read(player: &mut Player) -> Result<Option<Step>, BridgeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_save_loaded_forgets_the_books_read_after_it() {
+        let mut books = Books::default();
+        let kept: BTreeSet<String> = ["old", "early", "late"].iter().map(|s| s.to_string()).collect();
+        let times: BTreeMap<String, u64> = [("early".to_string(), 100), ("late".to_string(), 300)].into();
+        assert_eq!(books.restore(&kept, &times), 1, "the one with no time is read again");
+        assert_eq!(books.rewind(200), 1);
+        assert!(books.read.contains("early") && !books.read.contains("late") && !books.read.contains("old"));
+        assert_eq!(books.rewind(0), 0, "a save of no known time forgets nothing");
+    }
 
     #[test]
     fn books_and_letters_are_read_scrolls_never() {

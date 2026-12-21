@@ -427,6 +427,34 @@ pub(super) fn open_for(player: &mut Player, who: &str, from: Pos, to: Pos) -> Re
     try_door(player, who, &door, at, "led")
 }
 
+/// How far from a closed door in a fight's way a member is still walked up to it, in metres.
+const FIGHT_DOOR: f64 = 30.0;
+/// How near a closed door in a fight's way a member is walked before it opens it, in metres.
+const AT_THE_DOOR: f64 = 1.8;
+
+/// In a fight, the closed door that bars `who`'s walk from `from` to `to`: opened where it stands within reach, else `who` is walked up to it first (no walk is
+/// ordered through a closed door, and none had opened the Abbey's: the party stood thirty-five rounds against ranged cultists on its far side, 2026-12-21).
+/// Whether an order was given.
+pub(crate) fn open_in_the_way(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
+    if open_for(player, who, from, to)? {
+        return Ok(true);
+    }
+    let Some(door) = closed_door(player, from, to)? else { return Ok(false) };
+    let Some(at) = player.travel.chart.fixtures.doors.iter().find(|(d, _)| *d == door).map(|(_, at)| *at) else { return Ok(false) };
+    let d = flat_distance(from, at);
+    if d <= super::DOOR_REACH || d > FIGHT_DOOR || player.travel.chart.shut.contains_key(&door) {
+        return Ok(false);
+    }
+    let k = (d - AT_THE_DOOR) / d;
+    let near = [from[0] + (at[0] - from[0]) * k, from[1], from[2] + (at[2] - from[2]) * k];
+    let Some(spot) = player.bridge.valid_position(near, 2.0, who)?.filter(|p| (p[1] - from[1]).abs() < 4.0) else { return Ok(false) };
+    if !crate::play::story::travel::walkable(player, who, from, spot)? {
+        return Ok(false);
+    }
+    log_info!(LOG, "{who} walks up to the closed door {door} ({d:.0} m off), in the way of the fight");
+    crate::play::story::travel::walk_to(player, who, spot, "bg3bot_close_in")
+}
+
 /// Waits for the keeper of the gate `door` to open it; false once nobody has in [`KEEPER`] (the way then goes round).
 fn wait_for_keeper(player: &mut Player, door: &str, at: Pos, name: &str) -> bool {
     let waited = player.travel.chart.tries.get(door).map(|(_, since)| since.elapsed());

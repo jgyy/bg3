@@ -163,7 +163,12 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     let check = w.texts().into_iter().take(3).collect::<Vec<_>>().join(" / ");
     // (What the roll is for is kept: a talk taken back is begun again ready for it, a thing tried again by the best at it.)
     checks::note(player, &w.texts());
-    if let Some(step) = bonus(player, w, &check)? {
+    // (The window's measure over the canvas's, as the level-up screens' clicks are given in: told by the game, not guessed from clicks that
+    // went unheard. One slow roll, Guidance being cast first, turned the guess round the whole ladder, and the next rolls were clicked wide of
+    // the die, 2026-12-21: "dice not rolling".)
+    let measured = crate::play::story::levels::canvas_scale(player, screen)?;
+    let scale = measured.unwrap_or_else(|| CLICK_SCALES[player.story.click_scale % CLICK_SCALES.len()]);
+    if let Some(step) = bonus(player, w, &check, scale)? {
         return Ok(Some(step));
     }
     // Dice that do not roll for the clicking are another's to roll: the game shows a check to whoever of the party
@@ -184,20 +189,20 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     // (Nor do they roll for a click that lands elsewhere: with the game drawn smaller than the screen it fills, a
     // lower step of the graphics ladder, the game reads the mouse in the screen's measure, not its own. The
     // click is tried in each measure the ladder has, and the one that rolled is kept.)
-    if player.story.rolls > SCALE_AFTER {
+    if measured.is_none() && player.story.rolls > SCALE_AFTER {
         player.story.click_scale = (player.story.click_scale + 1) % CLICK_SCALES.len();
         player.story.rolls = 1;
     }
     // (A die the pointer does not roll is clicked by its element once in each round of the scales: one roll took fourteen clicks and 25 s at a trap's
     // disarming, 2026-12-19: "now stuck at dice roll".)
     if player.story.rolls == SCALE_AFTER {
-        if let Some(die) = w.named("d20").or_else(|| w.named("DiceImg")) {
+        if let Some(die) = w.named("d20").or_else(|| w.named("DiceImg")).filter(|d| d.is_button()) {
             player.bridge.ui_act(&json!({ "click": { "id": die.id } }))?;
             player.story.dice = Some((Instant::now(), DICE_PACE.1));
             return Ok(Some(Step::Acted("clicked the die by its element".into())));
         }
     }
-    let scale = CLICK_SCALES[player.story.click_scale % CLICK_SCALES.len()];
+    let scale = if measured.is_some() { scale } else { CLICK_SCALES[player.story.click_scale % CLICK_SCALES.len()] };
     log_info!(LOG, "rolling the dice: {check}");
     let offered: Vec<String> = w.walk().into_iter().filter(|n| n.is_button()).map(|n| format!("{}{:?}", n.name, n.texts())).collect();
     log_debug!(LOG, "the roll's screen: {:?}; its buttons: {offered:?}", w.texts());
@@ -276,19 +281,23 @@ fn again(player: &mut Player, w: &Node) -> Result<Option<Step>, BridgeError> {
 /// The most steps that go into adding bonuses to one roll (the deck opened, a few bonuses clicked, the deck closed).
 const BONUS_STEPS: u8 = 8;
 
-/// Adds the bonuses the roll's "Add Bonus" deck offers that are worth it ([`checks::wanted`]: what costs nothing, Guidance; on a
-/// talk what a rest brings back, Bardic Inspiration and the like), as a player does before rolling: the deck opened, each bonus
+/// Adds every bonus the roll's "Add Bonus" deck offers ([`checks::wanted`]: Guidance, Bardic Inspiration, Dark One's Own Luck and the
+/// like, on every roll: the user, 2026-12-21, "for dice rolls always add bonus"), as a player does before rolling: the deck opened, each bonus
 /// clicked once by the mouse (its list's own selection adds nothing), the deck closed. The step, or None once there is nothing more
 /// to add. (Each is clicked once: clicked again half a second later, before the window showed it taken, Guidance was taken off
 /// again, and Shadowheart's Deception went without it, 2026-12-18.)
-fn bonus(player: &mut Player, w: &Node, check: &str) -> Result<Option<Step>, BridgeError> {
+fn bonus(player: &mut Player, w: &Node, check: &str, scale: f64) -> Result<Option<Step>, BridgeError> {
+    // (Whether the roll is a hard one is told once, by the bonus it had before any was added: an item is used up only on such a roll.)
+    if player.story.boost.deck(check).hard.is_none() {
+        let hard = checks::hard(&w.texts());
+        player.story.boost.deck(check).hard = Some(hard);
+    }
     let deck = player.story.boost.deck(check).clone();
     if deck.steps >= BONUS_STEPS {
         return Ok(None);
     }
     let close = w.walk().into_iter().find(|n| n.name == "CloseBoostListButton");
     let (step, click) = if let Some(close) = close {
-        let talk = player.state.in_dialog() && !crate::play::story::loot::rolls_under_way(player);
         let kept = checks::advantage_kept(player, checks::Check::read(&w.texts()))?;
         let chosen: Vec<&str> = w.named("selectedboostmodlist").map(Node::texts).unwrap_or_default();
         let mut next = None;
@@ -296,7 +305,9 @@ fn bonus(player: &mut Player, w: &Node, check: &str) -> Result<Option<Step>, Bri
             if deck.clicked.contains(&name) || chosen.contains(&name.as_str()) {
                 continue;
             }
-            match (checks::wanted(&name, talk, kept), at) {
+            // (A scroll, a potion: used up, so only on a roll that is no safe one, and not where an advantage is held already: it would add nothing.)
+            let known = if checks::consumed(&name) { Some(deck.hard == Some(true) && !kept) } else { checks::wanted(&name, kept) };
+            match (known, at) {
                 (Some(true), Some(at)) => {
                     next = Some((name, at));
                     break;
@@ -331,7 +342,6 @@ fn bonus(player: &mut Player, w: &Node, check: &str) -> Result<Option<Step>, Bri
             player.bridge.ui_act(&json!({ "click": { "id": id } }))?;
         }
         Err([x, y]) => {
-            let scale = CLICK_SCALES[player.story.click_scale % CLICK_SCALES.len()];
             let (x, y) = ((x * scale).round() as i64, (y * scale).round() as i64);
             player.bridge.input(&json!([{ "move": [x - 8, y - 8] }, { "wait": HOVER }, { "move": [x, y] }, { "wait": HOVER }, { "click": [x, y] }]))?;
         }
@@ -517,9 +527,21 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     if let Some(other) = not_again(&offered, &picked, i, wished == Some(i)) {
         i = other;
     }
+    // An answer that hangs on a civil skill check goes to the skill the speaker is best at (Persuasion over a Religion that adds a fifth of it).
+    if wished != Some(i) {
+        if let Some(host) = player.story.host().map(str::to_string) {
+            if let Some(better) = checks::easiest(player, &host, &texts, i, &picked, &avoid)? {
+                log_info!(LOG, "{host} is better at the check of {:?} than at that of {:?}: the one answered", texts[better], texts[i]);
+                i = better;
+            }
+        }
+    }
     picked.push(i);
     player.story.menu = Some(Menu::answered(texts, picked, now, player.story.menu.take()));
     let pick = &offered[i];
+    if player.story.current().is_some_and(|o| o.prefer.iter().any(|p| pick.text.to_lowercase().contains(&p.to_lowercase()))) {
+        player.story.own_answer = Some(now);
+    }
     log_info!(LOG, "answering: {:?} (of {:?})", pick.text, offered.iter().map(|a| a.text.as_str()).collect::<Vec<_>>());
     if let Some(talk) = player.state.dialogs.iter().rev().find(|(_, d)| !idle_chat(d)).map(|(id, _)| *id) {
         super::story::explore::limits::heed(player, talk)?;

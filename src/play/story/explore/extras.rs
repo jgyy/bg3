@@ -188,3 +188,14 @@ pub(super) fn extras(player: &mut Player, who: &str, level: &str, from: Pos, nam
     }
     tinker(player, who, level, from, name, None)
 }
+
+/// Brings the party to `place` by the map where it is together; whether the journey was begun. What is walked from there
+/// is searched afresh the next time: ways close (a lock left alone, a jump that failed).
+pub(super) fn bring(player: &mut Player, who: &str, place: &str) -> bool {
+    if !(crate::play::story::travel::together(player, who) && crate::play::story::waypoint::travel(player, place)) {
+        return false;
+    }
+    player.story.explore.brought.insert(place.to_string(), Instant::now());
+    player.story.waypoints.forget_walks();
+    true
+}

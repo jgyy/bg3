@@ -20,6 +20,8 @@ const CASTS_KEPT: usize = 8;
 const SILENCED: &str = "SILENCED";
 /// The status of what stands in the middle of a sphere of silence, laid on it by whoever keeps the sphere in mind.
 const SILENCES_ABOUT: &str = "SILENCED_AURA";
+/// The status of one who took in the Astral-touched tadpole (`TAD_PARTIAL_CEREMORPH`): the powers screen holds six tadpoles more for them.
+pub(crate) const HALF_ILLITHID: &str = "TAD_PARTIAL_CEREMORPH";
 /// What the statuses that take a character out of a fight have in their names (it cannot act, or not as it would).
 const DISABLING: [&str; 12] = ["PARALY", "STUN", "HOLD_", "SLEEP", "HYPNO", "DOMINAT", "PETRIF", "BANISH", "INCAPACIT", "FRIGHTEN", "CONFUS", "COMMAND_"];
 
@@ -122,6 +124,9 @@ pub struct GameState {
     pub climbs: BTreeMap<String, (String, u32, std::time::Instant)>,
     /// until when blows are not counted: the party has just left what struck it
     pub unhurt_until: Option<std::time::Instant>,
+    /// who struck one of the party in the running fight (their full names, until the fight ends): whoever strikes is a foe, whatever
+    /// the bot was told of it (see `combat::plans::bystander`)
+    pub strikers: std::collections::BTreeSet<String>,
 }
 
 /// How long a blow out of a fight counts.
@@ -220,6 +225,7 @@ impl GameState {
                 if self.combats.is_empty() {
                     self.turns.clear();
                     self.disabled.clear();
+                    self.strikers.clear();
                     self.round = 0;
                 }
             }
@@ -232,6 +238,10 @@ impl GameState {
                 }
                 if status == SILENCES_ABOUT {
                     self.spheres.insert(whom.to_string(), by.to_string());
+                }
+                // (Half a mind flayer: the Emperor's gift brings six points of its own to spend, see `menus::tadpoles`.)
+                if status == HALF_ILLITHID {
+                    self.tadpole_found = Some(whom.to_string());
                 }
                 let pair = (whom.to_string(), by.to_string());
                 if !self.combats.is_empty() && whom != by && !by.starts_with("00000000") && DISABLING.iter().any(|d| status.contains(d)) && !self.disabled.contains(&pair) {
@@ -287,6 +297,11 @@ impl GameState {
                 // (Told in the log, whatever did it: what harmed the party out of a fight was nowhere to be read afterwards.)
                 if e.i(4) > 0 && !self.in_combat() && self.ours(struck) && fresh(e.ms) {
                     log_info!(LOG, "{struck} is hurt out of a fight: {} points of {}, by {by} with {} ({})", e.i(4), e.s(3), e.s(2), e.s(5));
+                }
+                // (Whoever hurts the party in a fight is a foe, be it of the lot the bot was told to leave be: Cazador's spawn in the ritual room, held
+                // in its runes, struck the party's own down while the four of them ended turn after turn for want of an enemy in sight, 2026-12-21.)
+                if e.i(4) > 0 && self.in_combat() && self.ours(struck) && !self.ours(by) && !by.is_empty() && !by.starts_with("NULL_") {
+                    self.strikers.insert(by.to_string());
                 }
                 // (A blow that hurts, struck anew: not the ticks of a bleeding that goes along wherever the party goes,
                 // which sent it fleeing from three harmless places one after another.)
@@ -561,6 +576,16 @@ mod tests {
         assert_eq!(s.rolls["bg3bot_pick"], (9, "S_Chest_1".to_string(), false), "the newest answer");
         s.apply(&ev(10, "RollResult", &[json!("LOW_SomeRoll"), json!("Tav"), json!("S_Door"), json!(1), json!(0), json!(0)]));
         assert_eq!(s.rolls.len(), 1, "the story's own rolls are none of the bot's");
+    }
+
+    #[test]
+    fn one_turned_half_illithid_has_tadpoles_to_spend() {
+        let (karlach, none) = ("S_Player_Karlach_2c76687d-93a2-477b-8b18-8a14b549304c", "00000000-0000-0000-0000-000000000000");
+        let mut s = GameState::default();
+        s.apply(&ev(1, "StatusApplied", &[json!(karlach), json!("BLESS"), json!(none), json!(1)]));
+        assert_eq!(s.tadpole_found, None, "another status is none of it");
+        s.apply(&ev(2, "StatusApplied", &[json!(karlach), json!("TAD_PARTIAL_CEREMORPH"), json!(none), json!(2)]));
+        assert!(s.tadpole_found.is_some_and(|who| who.contains("2c76687d")), "the powers screen is to be gone through for them");
     }
 
     #[test]

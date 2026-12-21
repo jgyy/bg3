@@ -270,6 +270,9 @@ pub struct Objective {
     /// whether a check of the host's lies ahead (a talk that turns on one roll): the cleric's guidance is kept on
     /// it while it walks there
     pub guided: bool,
+    /// how many times a roll lost in its talk is taken back by loading the save (0: the usual few), and a talk is then lost only when its own
+    /// answers were given, not another's a companion had pending: the Emperor's gift is asked until it is won
+    pub retries: u32,
     /// whether it is a side matter: left sooner when nothing comes of it (see `story::orders::patience`), rather
     /// than the story waiting half an hour for it
     pub optional: bool,
@@ -308,6 +311,9 @@ pub struct Objective {
     /// lines on the ground no way of the party's crosses while it is pursued, at whatever height (the bounds of ground the story punishes
     /// the party for leaving: Moonrise's towers while its prisoners flee, whom the cult kills once the party is out of them)
     pub fenced: &'static [crate::map::barrier::Line],
+    /// where the fights met while pursuing it are first fought from: against a crowd the party falls back to this spot in the opening rounds (a one-wide
+    /// corridor behind a door, a stair's head), and the enemies come to it a few at a time, as a player pulls a hall's two dozen
+    pub stage: Option<crate::bridge::osi::Pos>,
 }
 
 /// An objective with nothing wished for in dialogs or fights.
@@ -339,6 +345,7 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
         unwatched: false,
         unseen: &[],
         guided: false,
+        retries: 0,
         optional: false,
         stays: false,
         sleepless: false,
@@ -352,6 +359,7 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
         stalls: false,
         bare: false,
         fenced: &[],
+        stage: None,
     }
 }
 
@@ -378,6 +386,7 @@ pub(crate) mod interlude;
 pub mod progress;
 mod quests;
 mod tadpoles;
+pub(crate) use tadpoles::asked_again;
 mod waypoints;
 
 /// Answers that bring a companion along.
@@ -418,9 +427,10 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 71] = [
+const PARTS: [&[Objective]; 77] = [
     act1::LINE,
     act1::grove::LINE,
+    tadpoles::ACT1,
     act1::WILDS,
     act1::goblins::LINE,
     act1::grove::BACK,
@@ -449,6 +459,7 @@ const PARTS: [&[Objective]; 71] = [
     act1::side::creche::LINE,
     act1::side::lathander::LINE,
     act1::EXIT_B,
+    tadpoles::ACT2,
     act2::trip::LINE,
     act2::LINE,
     act2::side::LINE,
@@ -466,14 +477,18 @@ const PARTS: [&[Objective]; 71] = [
     tadpoles::SHORE,
     interlude::LINE,
     tadpoles::RIVINGTON,
+    tadpoles::BEACH,
     tadpoles::CITY,
     act3::LINE,
     tadpoles::LINE,
+    allies::errands::CITY,
+    allies::errands::CARRION_LINE,
     act3::LAST,
     quests::HEART,
     quests::PALE_ELF,
     quests::HIGH_HARPER,
     waypoints::CITY,
+    tadpoles::IRON,
     act3::THRONE,
     allies::DUKE,
     allies::TOWER,

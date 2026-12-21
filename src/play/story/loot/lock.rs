@@ -64,6 +64,8 @@ const BETWEEN: Duration = Duration::from_secs(1);
 const LEAST_BETWEEN: Duration = Duration::from_millis(250);
 /// How long a roll asked for is waited on before it counts as lost.
 const ANSWER: Duration = Duration::from_secs(20);
+/// How long a set of tools handed over is waited for to turn up in the new pack.
+const HANDING: Duration = Duration::from_secs(4);
 
 /// How far from a lock one of the party may stand to be called to it, and how near it is picked from, in metres.
 const HAND: (f64, f64) = (20.0, 3.5);
@@ -114,6 +116,8 @@ pub struct Locks {
     fogged: Option<Fog>,
     /// the doors being broken down: how many volleys each has taken, and its hit points before the first
     battered: HashMap<String, (u32, i64)>,
+    /// when a set of tools was last handed from one pack to another (the game moves it a moment later)
+    handed: Option<Instant>,
 }
 
 /// A fog of the party's own.
@@ -263,6 +267,7 @@ pub(crate) fn fetch(player: &mut Player, template: &str, to: &str) -> Result<boo
         let Some(item) = found.and_then(|a| a.get(2).and_then(Value::as_str).map(str::to_string)) else { continue };
         if player.bridge.call("ToInventory", &[json!(item), json!(to), json!(1), json!(0), json!(0)])? {
             log_info!(LOG, "{member} hands {item} to {to}");
+            player.story.loot.locks.handed = Some(Instant::now());
             return Ok(true);
         }
     }
@@ -715,6 +720,10 @@ fn roll(player: &mut Player, who: &str, what: &str) -> Result<Picked, BridgeErro
         None => {}
     }
     if !equipped(player, who)? {
+        // (A set handed over a moment ago is not in the pack yet: the Abbey's door was given up as one that stays shut, the party standing out a fight behind it, 2026-12-21.)
+        if player.story.loot.locks.handed.is_some_and(|at| at.elapsed() < HANDING) {
+            return Ok(Picked::Underway);
+        }
         return Ok(Picked::No("nobody holds thieves' tools"));
     }
     if let Some(coming) = comes_to(player, who, what)? {

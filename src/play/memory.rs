@@ -80,6 +80,9 @@ pub struct Memory {
     /// the books read (see `story::loot::books`)
     #[serde(default)]
     pub read: BTreeSet<String>,
+    /// when each of them was read, in seconds of the calendar
+    #[serde(default)]
+    pub read_at: BTreeMap<String, u64>,
     /// the tiles of ground no walk got the party to, by level, and how many times (see `story::explore`)
     #[serde(default)]
     pub failed: BTreeMap<String, Vec<([i32; 3], u32)>>,
@@ -189,7 +192,10 @@ impl Player {
         self.story.talkers.restore(&kept.chatted);
         self.travel.chart.restore_jumps(&kept.failed_jumps, &kept.refused_jumps);
         self.travel.chart.tired.extend(kept.tired_climbs.iter().map(|key| (key.clone(), std::time::Instant::now())));
-        self.story.loot.books.read = kept.read.clone();
+        let forgotten = self.story.loot.books.restore(&kept.read, &kept.read_at);
+        if forgotten > 0 {
+            log_info!(LOG, "{forgotten} books marked read before their times were kept are to be read again (the game counts those of the save it holds)");
+        }
         self.story.hunt.too_strong = kept.too_strong.clone();
         self.story.hunt.fell_at = kept.fell_at.clone();
         self.story.hunt.fell_in = kept.fell_in.clone();
@@ -268,6 +274,7 @@ impl Player {
             explored: self.story.explore.seen.clone(),
             seen_radius: crate::play::story::explore::SEEN,
             read: self.story.loot.books.read.clone(),
+            read_at: self.story.loot.books.read_at.clone(),
             failed: self.story.explore.failures(),
             unreached: self.story.explore.left_for_pass(),
             failed_jumps,

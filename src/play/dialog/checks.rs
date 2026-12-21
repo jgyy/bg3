@@ -275,29 +275,6 @@ pub(crate) fn ranked(player: &Player, members: &[String], check: Check) -> Resul
     Ok(hands)
 }
 
-/// The chance that a d20 and `bonus` meet `dc` (a 1 always loses and a 20 always wins), the better of two dice where `advantage`.
-pub(crate) fn chance(bonus: f64, dc: i64, advantage: bool) -> f64 {
-    let one = ((21.0 - (dc as f64 - bonus)) / 20.0).clamp(0.05, 0.95);
-    if advantage {
-        1.0 - (1.0 - one).powi(2)
-    } else {
-        one
-    }
-}
-
-/// The difficulty taken for a check none was seen of (bg3.wiki "Difficulty Class": a medium one).
-const MEDIUM: i64 = 15;
-/// What Guidance adds on the average.
-const GUIDED: f64 = 2.5;
-/// The chance of a guided roll under which advantage is worth a spell slot.
-const SURE_ENOUGH: f64 = 0.85;
-
-/// Whether advantage on a check `bonus` is added to, against `dc` (None: not seen), is worth a spell slot: the roll, guided, is not
-/// sure enough without it.
-pub(crate) fn worth_advantage(bonus: i64, dc: Option<i64>) -> bool {
-    chance(bonus as f64 + GUIDED, dc.unwrap_or(MEDIUM), false) < SURE_ENOUGH
-}
-
 /// What a buff before a check gives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Gives {
@@ -380,16 +357,73 @@ const BONUSES: [(&str, Spend, bool); 10] = [
     ("Luck", Spend::Rest, false),
 ];
 
-/// Whether the deck's bonus `name` is to be added: what costs nothing always (but not one held in mind where an advantage cast
-/// before the check is `kept` by a caster's mind: a second spell held ends the first), what a rest brings back on a `talk`'s check
-/// alone (a talk is had once; a lock is tried again). None for a bonus not known (told in the log, to be taught).
-pub(crate) fn wanted(name: &str, talk: bool, kept: bool) -> Option<bool> {
+/// Whether the deck's bonus `name` is to be added: every bonus the roll offers, on every roll (the user, 2026-12-21: "for dice rolls always add
+/// bonus"), but one held in mind where an advantage cast before the check is `kept` by a caster's mind (a second spell held ends the first).
+/// None for a bonus not known (told in the log, to be taught).
+pub(crate) fn wanted(name: &str, kept: bool) -> Option<bool> {
     let name = name.trim().to_lowercase();
-    let (_, spend, minded) = BONUSES.iter().find(|(n, ..)| name.starts_with(&n.to_lowercase()))?;
-    Some(match spend {
-        Spend::Free => !(kept && *minded),
-        Spend::Rest => talk,
-    })
+    let (_, _, minded) = BONUSES.iter().find(|(n, ..)| name.starts_with(&n.to_lowercase()))?;
+    Some(!(kept && *minded))
+}
+
+/// What a bonus of the roll's deck names when it is an item used up on the roll (the deck offers "Scroll of Charm Person" on a Charisma check: advantage; the
+/// party's merchants sell them).
+const CONSUMED: [&str; 4] = ["scroll of ", "potion of ", "elixir of ", "oil of "];
+
+/// Whether the deck's bonus `name` is an item that is used up.
+pub(crate) fn consumed(name: &str) -> bool {
+    let name = name.trim().to_lowercase();
+    CONSUMED.iter().any(|c| name.starts_with(c))
+}
+
+/// How often a roll must be met by the dice and the bonuses it holds before it is called safe (and no item is spent on it).
+const SAFE: f64 = 0.75;
+
+/// Whether the roll the window shows (its texts) is no safe one: its difficulty, against a d20 and the middle of the bonus's range ("2~5"), is
+/// met less often than three in four. A window that tells no difficulty is hard (the roll may be one that matters). The user, 2026-12-21: "use
+/// scrolls skills potions etc anything helps", after Shadowheart's parents were lost to a Religion check of 20 with 2 to 5 to add.
+pub(crate) fn hard(texts: &[&str]) -> bool {
+    let Some(dc) = difficulty(texts) else { return true };
+    let adds = texts
+        .iter()
+        .find_map(|t| {
+            let (lo, hi) = t.trim().split_once('~')?;
+            Some((lo.trim().parse::<f64>().ok()? + hi.trim().parse::<f64>().ok()?) / 2.0)
+        })
+        .unwrap_or(0.0);
+    let chance = ((21.0 - (dc as f64 - adds)) / 20.0).clamp(0.05, 0.95);
+    chance < SAFE
+}
+
+/// The skill the screen names `shown` (any case), as an answer's tag does.
+pub(crate) fn skill_named(shown: &str) -> Option<Skill> {
+    SKILLS.iter().find(|(_, _, name, _)| name.eq_ignore_ascii_case(shown.trim())).map(|(skill, ..)| *skill)
+}
+
+/// How many more the die must be given by another answer's skill than by the one chosen for it to be taken instead.
+const EASIER: i64 = 2;
+
+/// The answer, among those that hang on a civil skill check ([`super::answers::civil_check`]), that `who` is best at, where it adds [`EASIER`] more to
+/// the die than the answer `pick` does; None where `pick` is not one of them or is as good. (A talk sets one difficulty to its answers of a kind.
+/// Answers already `taken` or with a word the objective wants `avoid`ed are not given. The user, 2026-12-21: Wyll's Religion adds 1 and his Persuasion
+/// five times that, and the parents died on the Religion.)
+pub(crate) fn easiest(player: &Player, who: &str, texts: &[String], pick: usize, taken: &[usize], avoid: &[&str]) -> Result<Option<usize>, BridgeError> {
+    let skill_of = |i: usize| texts.get(i).and_then(|t| super::answers::civil_check(t)).and_then(|tag| skill_named(&tag));
+    let Some(own) = skill_of(pick) else { return Ok(None) };
+    let own_adds = modifier(player, who, Check::Skill(own))?.unwrap_or(0);
+    let mut best = (pick, own_adds);
+    for (i, text) in texts.iter().enumerate() {
+        let lower = text.to_lowercase();
+        if i == pick || taken.contains(&i) || avoid.iter().any(|a| lower.contains(&a.to_lowercase())) {
+            continue;
+        }
+        let Some(skill) = skill_of(i) else { continue };
+        let adds = modifier(player, who, Check::Skill(skill))?.unwrap_or(0);
+        if adds > best.1 {
+            best = (i, adds);
+        }
+    }
+    Ok((best.0 != pick && best.1 >= own_adds + EASIER).then_some(best.0))
 }
 
 /// The bonuses the roll's window `w` offers in its open deck (each member's list): each one's name, and where it is clicked (None
@@ -441,6 +475,8 @@ pub(crate) struct Deck {
     pub(crate) clicked: Vec<String>,
     /// how many steps went into it
     pub(crate) steps: u8,
+    /// whether the roll was no safe one when its deck was first looked at (None: not yet): an item is used up on it only then
+    pub(crate) hard: Option<bool>,
 }
 
 /// What the checks remember.
@@ -552,7 +588,7 @@ pub(crate) fn spare(left: f64, full: f64) -> bool {
 
 /// Readies the party for the checks `ahead`, as a player does before a roll that matters: the next of their buffs ([`buffs_for`])
 /// not on yet is cast by a member who knows it, stands within reach, holds no other buff in mind for a check, and has what it costs
-/// (a slot only where the check `matters`, its chance guided is short of sure, a slot of its own level is left beyond the one kept,
+/// (a slot only where the check `matters`, which is every talk's (the user, 2026-12-21: "for dice rolls always add bonus"), a slot of its own level is left beyond the one kept,
 /// and the caster keeps most of its slots). The step, or None when nothing is (left) to cast; a buff cast a moment ago is waited for.
 pub(crate) fn prepare(player: &mut Player, ahead: &Ahead) -> Result<Option<Step>, BridgeError> {
     if player.state.in_combat() || player.state.in_dialog() || ahead.checks.is_empty() {
@@ -568,7 +604,7 @@ pub(crate) fn prepare(player: &mut Player, ahead: &Ahead) -> Result<Option<Step>
     let members = crate::play::story::party(player)?;
     let companions = player.story.companions();
     let mut weighed: Vec<Buff> = Vec::new();
-    for &(check, dc) in ahead.checks {
+    for &(check, _) in ahead.checks {
         // (What the check has of a kind already, a die or advantage, is not given twice: advantage does not stack, and Resistance and
         // Bless would be one caster's two spells held in mind, the second ending the first.)
         let mut given: Vec<Gives> = Vec::new();
@@ -592,9 +628,6 @@ pub(crate) fn prepare(player: &mut Player, ahead: &Ahead) -> Result<Option<Step>
             weighed.push(buff);
             let casts: Vec<&Cast> = player.story.boost.cast.iter().filter(|c| c.occasion == ahead.occasion && c.buff == buff).collect();
             if casts.len() >= CASTS || casts.last().is_some_and(|c| c.at.elapsed() < AGAIN) {
-                continue;
-            }
-            if buff.slot && buff.gives == Gives::Advantage && !worth_advantage(modifier(player, ahead.roller, check)?.unwrap_or(0), dc) {
                 continue;
             }
             if let Some(step) = cast(player, ahead, buff, on, &members)? {
@@ -664,7 +697,7 @@ pub(crate) fn advantage_kept(player: &Player, check: Option<Check>) -> Result<bo
 /// the camera stays on it, and a talk is shown only to the one who began it.
 pub(crate) fn before_talk(player: &mut Player, who: &str, npc: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
     let checks = player.story.boost.expected(o);
-    let ahead = Ahead { occasion: o.name, roller: who, checks: &checks, other: Some(npc), matters: o.guided || !o.undo.is_empty() };
+    let ahead = Ahead { occasion: o.name, roller: who, checks: &checks, other: Some(npc), matters: true };
     prepare(player, &ahead)
 }
 
@@ -752,14 +785,7 @@ mod tests {
     }
 
     #[test]
-    fn advantage_is_bought_only_where_the_roll_is_not_sure_enough() {
-        assert!((chance(0.0, 11, false) - 0.5).abs() < 1e-9);
-        assert!((chance(0.0, 11, true) - 0.75).abs() < 1e-9);
-        assert_eq!(chance(30.0, 10, false), 0.95, "a 1 always loses");
-        assert_eq!(chance(-10.0, 30, false), 0.05, "a 20 always wins");
-        assert!(!worth_advantage(9, Some(15)), "Wyll's Persuasion against a medium check: guided, sure enough");
-        assert!(worth_advantage(9, Some(20)), "against a hard one: not");
-        assert!(worth_advantage(1, None), "Wyll's Investigation against what is not seen yet");
+    fn a_buff_s_slots_are_spared_for_the_fights() {
         assert!(spare(9.0, 9.0) && spare(7.0, 10.0) && !spare(6.0, 10.0) && !spare(0.0, 0.0));
     }
 
@@ -777,14 +803,22 @@ mod tests {
     }
 
     #[test]
-    fn the_deck_s_free_bonuses_go_on_every_roll_and_the_rest_s_on_talks() {
-        assert_eq!(wanted("Guidance", false, false), Some(true));
-        assert_eq!(wanted("Guidance", true, true), Some(false), "it would end the advantage held in mind");
-        assert_eq!(wanted("Bardic Inspiration", true, true), Some(true));
-        assert_eq!(wanted("Bardic Inspiration", false, false), Some(false), "a lock is tried again");
-        assert_eq!(wanted("Dark One's Own Luck", true, false), Some(true));
-        assert_eq!(wanted("Luck Point", true, false), Some(true));
-        assert_eq!(wanted("Something New", true, false), None);
+    fn every_bonus_the_deck_offers_goes_on_every_roll() {
+        assert_eq!(wanted("Guidance", false), Some(true));
+        assert_eq!(wanted("Guidance", true), Some(false), "it would end the advantage held in mind");
+        assert_eq!(wanted("Bardic Inspiration", true), Some(true), "what a rest brings back, on a lock's roll as on a talk's");
+        assert_eq!(wanted("Bardic Inspiration", false), Some(true));
+        assert_eq!(wanted("Dark One's Own Luck", false), Some(true));
+        assert_eq!(wanted("Luck Point", false), Some(true));
+        assert_eq!(wanted("Something New", false), None);
+        assert!(consumed("Scroll of Charm Person") && consumed(" Potion of Speed") && !consumed("Guidance"));
+        let religion = ["Religion", "Intelligence Check", "Total Bonus", "2~5", "+1", "Intelligence", "+1d4", "Guidance", "20"];
+        assert!(hard(&religion), "20 to meet with 2 to 5 to add is no safe roll");
+        let persuasion = ["Persuasion", "Charisma Check", "Total Bonus", "15~18", "+4", "Charisma", "+5", "Favourable Beginnings", "15"];
+        assert!(!hard(&persuasion), "15 with 15 to 18 to add cannot fail but by a 1");
+        assert_eq!(skill_named("religion"), Some(Skill::Religion));
+        assert_eq!(skill_named("Animal Handling"), Some(Skill::AnimalHandling));
+        assert_eq!(skill_named("barbarian"), None);
     }
 
     #[test]

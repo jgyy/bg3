@@ -55,6 +55,8 @@ use worth::Gift;
 
 /// The game's panel of the whole party's equipment and packs, and the key that opens and closes it.
 const PANEL: (&str, &str) = ("PartyPanel", "tab");
+/// How long the panel is given to close, the party standing, once its key was pressed.
+const PANEL_SETTLE: Duration = Duration::from_millis(900);
 /// How long the panel is given to close before its key is pressed again.
 const PANEL_WAIT: Duration = Duration::from_secs(3);
 /// How many times the panel's key is pressed to close it before it is left up.
@@ -322,7 +324,13 @@ pub fn panel(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result<
         player.bridge.input(&json!([{ "key": PANEL.1 }]))?;
         return Ok(Some(Step::Acted("closed the party's panel".into())));
     }
-    Ok(Some(Step::Waited("the party's panel is closing".into())))
+    // (The key was pressed a moment ago: the panel is given that moment to close. One still up after it is gone on under, as the game lets the party
+    // walk with it up, and its key pressed again at [`PANEL_WAIT`]: the party stood eighteen seconds, six presses of three, at one that did not close,
+    // 2026-12-21.)
+    if gear.closing.is_some_and(|t| t.elapsed() < PANEL_SETTLE) {
+        return Ok(Some(Step::Waited("the party's panel is closing".into())));
+    }
+    Ok(None)
 }
 
 impl Gear {
@@ -827,8 +835,10 @@ pub fn socket(player: &mut Player, who: &str, name: &str, altar: &str, gems: &[&
     // (The tower's generator is told itself as what it becomes (`SetCanInteract` on it), and its script does not take the bloom out of the world.)
     let generator = altar.contains("ArcaneTower_Generator");
     player.bridge.raise("Combined", &[json!(altar), json!(gem(0)), json!(gem(1)), json!(gem(2)), json!(null), json!(who), json!(if generator { altar } else { gem(0) })])?;
-    // (The story takes the first gem out of the world itself; the others went into the altar with it.)
-    for (gem, _) in held.iter().skip(usize::from(!generator)) {
+    // (The story takes the first gem out of the world itself; the others went into the altar with it. Not the skeleton's script: the forsaken skull stayed in the
+    // pack, and the sewers' headless ghost followed whoever carried it, 2026-12-21.)
+    let kept = if altar.contains("ForsakenSkeleton") { 0 } else { usize::from(!generator) };
+    for (gem, _) in held.iter().skip(kept) {
         player.bridge.call("RequestDelete", &[json!(gem)])?;
     }
     player.story.gear.socketed = Some(Instant::now());

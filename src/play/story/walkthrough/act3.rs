@@ -53,7 +53,7 @@ const PRESS_JAMMED: &str = "LOW_BaldursMouth_State_PrinterJammed_f1e28436-528e-4
 /// (Act3b_LOW_BloodMerchantExplosive.txt): with one broken its door unlocks, and the key to the laboratory's hatch lies within.
 const DRAUGHTS_BOARDS: [&str; 2] = ["S_LOW_BloodMerchant_Barricade_000_f211d987-614c-4511-b88b-9a70e88741cd", "S_LOW_BloodMerchant_Barricade_001_0b35a759-2c9d-4540-a0df-2c10790bfb2b"];
 /// Either is broken.
-const DRAUGHTS_OPEN: Done = Done::Either(&Done::Destroyed(DRAUGHTS_BOARDS[0]), &Done::Destroyed(DRAUGHTS_BOARDS[1]));
+pub(super) const DRAUGHTS_OPEN: Done = Done::Either(&Done::Destroyed(DRAUGHTS_BOARDS[0]), &Done::Destroyed(DRAUGHTS_BOARDS[1]));
 /// The boards over the door of Franc Peartree's house, which the Flaming Fist have nailed shut (Act3b_LOW_SerialKiller_General.txt).
 const PEARTREE_BOARDS: &str = "S_LOW_SerialKiller_PeartreeBarricade_021bcbd0-4d19-47c0-8b5e-38e2ec1bdb25";
 /// Clotilde, who leads the Bhaalists in wait in Bloomridge Park (Act3b_LOW_Park.txt).
@@ -106,6 +106,9 @@ const GRIEF_BENCH: &str = "S_LOW_GriefBench_a282c6af-9767-4022-8a20-7cd3f6ac4754
 const GRIEF_WALL: &str = "S_LOW_SecretDoor_309650e9-6013-449e-a487-6d6d348d82bd";
 /// The door behind it, down to the Cloister of Sombre Embrace.
 const TO_CLOISTER: &str = "S_DOOR_Invisible_A_ToGrotto_fb614206-fede-4849-969c-a2f71ab33c6a";
+/// Where the Cloister's fight is fought from: the corridor behind the hall's round door (the stair comes down from the door at (-312, 51, -1611) and the
+/// corridor runs west along z = -1650 to the door at x = -358, 13 m on).
+const CLOISTER_STAGE: crate::bridge::osi::Pos = [-345.0, 36.0, -1650.0];
 /// Viconia DeVir, in her hall there (Act3b_LOW_SharGrotto.txt).
 const VICONIA: &str = "S_LOW_Viconia_b1ea974d-96fb-47ca-b6d9-9c85fcb69313";
 /// Shadowheart was given up to her: she is lost for good.
@@ -285,6 +288,13 @@ pub(super) const TOWER_PORTAL: &str = "S_LOW_PortalToRamazith_74a258c4-774f-49d2
 pub(super) const LORROAKAN: &str = "S_LOW_Lorroakan_a9d4b71d-b0ef-429e-8210-6dc8be986ee9";
 /// The portal back from the tower to the shop.
 pub(super) const TOWER_EXIT: &str = "S_LOW_PortalToShop_46d33205-1dc4-43a8-8153-3bb95bc1e3ec";
+/// One of the two fishers on the docks who lost kin to the beast (Act3b_LOW_BellyOfTheBeast.txt): what they say is the quest's second
+/// step, and the warehouse is entered for its third only after it (`EnteredWarehouse` fires only once `TalkedToFisherman` is set).
+const FISHER: &str = "S_LOW_FisherBrother_092b641b-7cac-4fc5-81e2-ef9f21186e67";
+/// The hatch into the dock warehouse's basement, inside the warehouse.
+const DOCK_HATCH: &str = "S_LOW_DockHatch_74ac4192-3b5b-47b8-9c0d-3e8aa7d6eb06";
+/// The quest of the waveservants' revenge in the journal.
+const WAVESERVANTS: &str = "LOW_AvengeWaveservant";
 /// Redhammer the Deviser, by the submersible under Flymm Cargo (Act3b_LOW_BellyOfTheBeast.txt).
 const REDHAMMER: &str = "S_GLO_Beastmaster_d999308c-8a20-4c31-b9e2-f89ff3ee1cd1";
 /// He will take the party down.
@@ -589,8 +599,10 @@ pub const LAST: &[Objective] = &[
     // Act3b_LOW_MurderTribunal.txt: the tombstone shop's painting bars the button that opens the way down; the cellar
     // door asks the word of passage ("Sicarius").
     plain("take down the tombstone shop's painting", "CTY_Main_A", Goal::Take(PAINTING), Done::Either(&Done::Held(PAINTING), &Done::Flag(CELLAR_OPEN))),
-    // (Pressed once: the script answers one press, and the host stands some 7 m from the door it opens.)
-    plain("press the button behind the painting", "CTY_Main_A", Goal::UseOnce(BOOKCASE_BUTTON), Done::Either(&Done::Near(CELLAR_DOOR, 3.0), &Done::Flag(CELLAR_OPEN))),
+    // (Pressed once, and seen out: the script answers one press, and what the press finishes is what lets the cellar door be used at all
+    // (`SetCanInteract` on it): the next objective's order, given while the host still walked to the button, called it off, and the host
+    // stood at a door that answered to nothing for ten minutes, 2026-12-21. Not done by standing near the door, as it was: the host was.)
+    plain("press the button behind the painting", "CTY_Main_A", Goal::UseOnce(BOOKCASE_BUTTON), Done::Flag(CELLAR_OPEN)),
     Objective { prefer: &["sicarius"], ..plain("give the cellar door the word of passage", "CTY_Main_A", Goal::Use(CELLAR_DOOR), Done::Flag(CELLAR_OPEN)) },
     grow!("grow to level 11 for the Murder Tribunal", "CTY_Main_A", 11),
     // (What lies at level 11 is walked into as the level is had: the sewers, the Mermaid's cellar, the cloister, the vaults.)
@@ -653,7 +665,14 @@ pub const LAST: &[Objective] = &[
         avoid: &["keep back", "attack"],
         ..plain("sit down in the Mapping Room", "CTY_Main_A", Goal::Use(GRIEF_BENCH), Done::Either(&Done::Opened(GRIEF_WALL), &IN_CLOISTER))
     },
-    Objective { optional: true, ..plain("go down into the Cloister of Sombre Embrace", "CTY_Main_A", Goal::Use(TO_CLOISTER), IN_CLOISTER) },
+    // (The cloister is gone down into with the fight to be fought: Viconia speaks as she sees the party, and the rest follows.)
+    Objective {
+        optional: true,
+        // (A long rest first, and the death ward and a helper laid on before the stairs: the hall below is the party's hardest fight so far.)
+        rested: true,
+        needs: Some(&grown!("grow to level 12 for Bhaal's temple", 12)),
+        ..plain("go down into the Cloister of Sombre Embrace", "CTY_Main_A", Goal::Use(TO_CLOISTER), IN_CLOISTER)
+    },
     // (Nocturne sells while the cloister is at peace: before Viconia is fought.)
     Objective {
         optional: true,
@@ -666,6 +685,13 @@ pub const LAST: &[Objective] = &[
         focus: &["S_LOW_GrottoCheckpointGuard", "S_LOW_ViconiaCultist_000", "S_LOW_OptionalCultist", "S_LOW_GrottoSentry"],
         undo: &[SOLD],
         with: &[SHADOWHEART],
+        rested: true,
+        // (The fight is begun by Viconia's word, at the hall's door, and every cultist of the hall turns on the party at once. It is fought from the
+        // corridor behind the round door, a one-wide way of forty metres, the foes coming through to it a few at a time: bg3.wiki "Viconia DeVir/Combat".)
+        stage: Some(CLOISTER_STAGE),
+        // (Not before the twelfth level: the cloister's two dozen, the Justiciar and Viconia herself at the eleventh took the whole party
+        // down in five minutes, 2026-12-21. Experience is had elsewhere first, and the potions, scrolls and grenades are bought.)
+        needs: Some(&grown!("grow to level 12 for Bhaal's temple", 12)),
         ..plain("fight Viconia for Shadowheart", "CTY_Main_A", Goal::Reach(VICONIA, 8.0), VICONIA_DONE)
     },
     // Act3b_LOW_SharGrotto.txt, bg3.wiki "Daughter of Darkness": behind Viconia's hall lies the Threshold of Loss (locked, no blow
@@ -679,6 +705,7 @@ pub const LAST: &[Objective] = &[
         prefer: &["do not lose your parents", "not again", "save them", "save your parents", "should save"],
         avoid: &["do as your father", "as he asks", "let them go", "set them free", "free yourself", "your choice", "up to you", "attack", "kill"],
         undo: &[PARENTS_DEAD, PARENTS_FELLED],
+        needs: Some(&VICONIA_DONE),
         ..plain("free Shadowheart's parents from the Chamber of Loss", "CTY_Main_A", Goal::Talk(HER_FATHER), Done::Either(&Done::Flag(PARENTS_DONE), &Done::Dead(HER_FATHER)))
     },
     // Act3b_LOW_BhaalTemple.txt: Orin speaks as she sees the party; the fight follows. Her chanting reapers make her
@@ -734,6 +761,8 @@ pub const THRONE: &[Objective] = &[
     // to by the submersible under Flymm Cargo (before the Foundry, a switch of which takes it away unvisited). Docked, the party
     // stands in it; the countdown to its ruin starts only down the ladder, and the wheel takes the party straight back.
     plain("look into the cellars by Gortash's people", "CTY_Main_A", Goal::Explore, Done::GivenUp("look into the cellars by Gortash's people")),
+    Objective { optional: true, ..plain("hear the fisher about the Waveservants", "CTY_Main_A", Goal::Talk(FISHER), Done::Step(WAVESERVANTS, "TalkedToFisherman")) },
+    Objective { optional: true, ..plain("go into the dock warehouse again", "CTY_Main_A", Goal::Reach(DOCK_HATCH, 2.5), Done::Step(WAVESERVANTS, "EnteredWarehouse")) },
     Objective {
         optional: true,
         prefer: &["gold", "pay", "take us", "iron throne", "submersible"],

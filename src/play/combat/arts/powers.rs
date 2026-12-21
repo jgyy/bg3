@@ -5,6 +5,9 @@
 //!   strong enemy laid open to every kind of harm (perilous stakes), its guard and its will broken (imperil); a crowd frightened out
 //!   of its aim (stage fright) or thrown off (repulsor); the concentrated blast, where the mind it empties held nothing but a
 //!   guidance and the cantrip the action would go to does less;
+//!   and, where the party stands gathered in a fight of many, the sphere in which no action costs ([`SANCTUARY`]); a warlock of the fifth level
+//!   takes the overload up at once, its beams each carrying the die (2026-12-21, "make sure every party member have the codes to utilise illithid powers during battle");
+//!   (the Displacer Beast is left alone on purpose: it is a polymorph that blocks every spell, `TAD_DISPLACER_BEAST` of the game's data);
 //! - where nothing is within reach this turn ([`idle`]): the mind's overload (a die of psychic harm more with every blow for ten
 //!   turns), the thralls' shield on whoever is hurt most, a guidance taken up for that blast to feed on.
 //!
@@ -35,6 +38,14 @@ pub(super) const REPULSOR: &str = "Shout_Repulsor";
 pub(super) const OVERLOAD: &str = "Shout_TAD_PsionicOverload";
 /// A shield of ten hit points that stuns those about it when it breaks.
 pub(super) const SHIELD: &str = "Target_TAD_ShieldOfThralls";
+/// A sphere of three metres on the ground for three turns, in which whoever of the party stands acts at no cost of action or bonus action
+/// (the status `TAD_MIND_SANCTUARY` of the game's data: `ActionResourceConsumeMultiplier(ActionPoint,0,0)`), once a rest.
+pub(super) const SANCTUARY: &str = "Target_TAD_MindSanctuary";
+/// Three dice of four of life for an ally within eighteen metres, who is not downed for three turns (the game's `SURVIVAL_INSTINCT`): what
+/// Omeluum gives for the tadpole's story, once a short rest.
+pub(super) const INSTINCT: &str = "Target_SurvivalInstinct";
+/// The status it leaves.
+const INSTINCT_STATUS: &str = "SURVIVAL_INSTINCT";
 /// An enemy's wits taken, and life with them.
 pub(super) const ABSORB: &str = "Target_TAD_AbsorbIntellect";
 /// Three dice of psychic harm that miss nobody, at one within nine metres, from one who keeps a spell in mind: which ends with it.
@@ -55,6 +66,14 @@ const REACH: f64 = 9.0;
 const CROWD: f64 = 6.0;
 /// How many make a crowd.
 const MANY: usize = 3;
+/// How far the instinct reaches (less a step), and the share of its life below which an ally is given it.
+const INSTINCT_AT: (f64, f64) = (17.0, 0.5);
+/// The radius of the sanctuary about its caster, in metres.
+const SANCTUARY_RADIUS: f64 = 3.0;
+/// How many of the party (the caster among them) stand in the sanctuary at the least, and how many enemies make a fight it is cast for.
+const SANCTUARY_WORTH: (usize, usize) = (2, 3);
+/// How many enemies make a fight long enough for a warlock to spend an action on the overload (its beams carry the die: two or three a turn).
+const LONG_FIGHT: usize = 3;
 /// How far off a crowd is frightened.
 const FAR: f64 = 18.0;
 /// How much of its life another has left at most to be given half of one's own.
@@ -139,7 +158,7 @@ fn guiding(player: &mut Player, who: &str) -> Result<bool, BridgeError> {
 
 /// Whether the game refused `who` the last `spell` it is known to have been ordered (among its last few casts): not ordered again
 /// while that is remembered, whatever the reason was (a turn went by on each try).
-fn refused_last(player: &Player, who: &str, spell: &str) -> bool {
+pub(in crate::play::combat) fn refused_last(player: &Player, who: &str, spell: &str) -> bool {
     player.state.casts.get(guid(who)).and_then(|casts| casts.iter().rev().find(|c| c.spell == spell)).is_some_and(|c| c.refused)
 }
 
@@ -159,6 +178,22 @@ fn blasts_now(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], hp: i64) -
     Ok(worth(hp, t.silenced, plain) && blasts::best(player, who, t, foes)?.is_none())
 }
 
+/// Whom of the party the instinct is given: the one worst hurt of those alive within its reach, with less than half their life left (each one's
+/// share of it and how far off they stand, or None where that is not known).
+fn eased(states: &[Option<(f64, f64)>]) -> Option<usize> {
+    states
+        .iter()
+        .enumerate()
+        .filter_map(|(at, s)| s.filter(|(share, apart)| *share > 0.0 && *share < INSTINCT_AT.1 && *apart <= INSTINCT_AT.0).map(|(share, _)| (at, share)))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(at, _)| at)
+}
+
+/// Whether `apart` (how far each friend of the caster stands from it, in metres) puts enough of the party, the caster counted, within the sanctuary.
+fn gathered(apart: &[f64]) -> bool {
+    1 + apart.iter().filter(|d| **d <= SANCTUARY_RADIUS).count() >= SANCTUARY_WORTH.0
+}
+
 /// The power `who` uses before any blow, whom on and what it costs, if one is worth the action now.
 pub(in crate::play::combat) fn first(player: &mut Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<(&'static str, String, Cost)>, BridgeError> {
     if let Some(cost) = can_cast(player, who, t, TRANSFUSE, 0.0)? {
@@ -170,6 +205,20 @@ pub(in crate::play::combat) fn first(player: &mut Player, who: &str, t: &Turn, f
             let dying = members.iter().zip(&states).filter(|(m, _)| !same(m, who)).find(|(_, s)| s.is_some_and(|(share, d, _)| share <= DYING && d <= REACH));
             if let Some((ally, _)) = dying {
                 return Ok(Some((TRANSFUSE, ally.clone(), cost)));
+            }
+        }
+    }
+    // (Before it comes to the half of one's life given up: the ally is eased and cannot fall for three turns.)
+    if let Some(cost) = can_cast(player, who, t, INSTINCT, 0.0)? {
+        if !refused_last(player, who, INSTINCT) {
+            let members = story::party(player)?;
+            let names: Vec<&str> = members.iter().map(String::as_str).collect();
+            let states = tactics::healths(player, who, &names)?;
+            let hurt: Vec<Option<(f64, f64)>> = states.iter().map(|s| s.map(|(share, apart, _)| (share, apart))).collect();
+            if let Some(ally) = eased(&hurt).map(|at| members[at].clone()) {
+                if !player.bridge.has_status(&ally, INSTINCT_STATUS)? {
+                    return Ok(Some((INSTINCT, ally, cost)));
+                }
             }
         }
     }
@@ -193,6 +242,23 @@ pub(in crate::play::combat) fn first(player: &mut Player, who: &str, t: &Turn, f
             let here = player.bridge.position(who)?.unwrap_or_default();
             if tactics::friends(player, who, foes)?.iter().filter(|f| flat_distance(**f, here) <= CROWD).count() <= 1 {
                 return Ok(Some((REPULSOR, who.to_string(), cost)));
+            }
+        }
+    }
+    // (The party gathered, and a fight of many: the sphere about the caster, in which the action of each costs nothing.)
+    if foes.iter().filter(|e| e.seen && !e.asleep).count() >= SANCTUARY_WORTH.1 && !refused_last(player, who, SANCTUARY) {
+        if let Some(cost) = can_cast(player, who, t, SANCTUARY, 0.0)? {
+            let here = player.bridge.position(who)?.unwrap_or_default();
+            if gathered(&tactics::friends(player, who, foes)?.iter().map(|f| flat_distance(*f, here)).collect::<Vec<f64>>()) {
+                return Ok(Some((SANCTUARY, who.to_string(), cost)));
+            }
+        }
+    }
+    // (A warlock's beams each carry the overload's die: two or three a turn from the fifth level, in a fight of many.)
+    if t.knows.as_ref().is_some_and(|known| known.contains(&ELDRITCH)) && foes.iter().filter(|e| !e.asleep).count() >= LONG_FIGHT && player.bridge.level(who)?.unwrap_or(1) >= 5 {
+        if let Some(cost) = can_cast(player, who, t, OVERLOAD, 0.0)? {
+            if !player.bridge.has_status(who, STATUS.0)? && !refused_last(player, who, OVERLOAD) {
+                return Ok(Some((OVERLOAD, who.to_string(), cost)));
             }
         }
     }
@@ -280,6 +346,22 @@ mod tests {
         assert!(worth(7, false, Some(cantrip_harm(12, true, false))), "what it is all but sure to fell");
         assert!(worth(40, true, Some(cantrip_harm(12, true, false))), "silenced: the cantrip takes words");
         assert!(!worth(40, false, None) && worth(5, false, None), "who strikes with a weapon blasts only what falls to it");
+    }
+
+    #[test]
+    fn the_instinct_goes_to_the_worst_hurt_within_its_reach() {
+        assert_eq!(eased(&[Some((0.9, 0.0)), Some((0.4, 5.0)), Some((0.2, 8.0)), None]), Some(2), "the worst hurt");
+        assert_eq!(eased(&[Some((0.9, 0.0)), Some((0.6, 3.0))]), None, "nobody is hurt enough");
+        assert_eq!(eased(&[Some((0.2, 30.0)), Some((0.45, 16.0))]), Some(1), "the one out of reach is passed by");
+        assert_eq!(eased(&[Some((0.0, 2.0))]), None, "one already down is for the others' healing");
+    }
+
+    #[test]
+    fn the_sanctuary_is_cast_where_the_party_is_gathered_about_the_caster() {
+        assert!(gathered(&[2.0]), "the caster and one beside it");
+        assert!(gathered(&[10.0, 2.5, 3.0]));
+        assert!(!gathered(&[]), "the caster alone");
+        assert!(!gathered(&[3.5, 8.0]), "the others out of the sphere");
     }
 
     #[test]

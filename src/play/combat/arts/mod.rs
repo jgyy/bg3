@@ -45,7 +45,7 @@ pub(super) use shield::{strip, DARTS_SCROLL};
 pub(super) use throne::{Rescue, LEVEL as THRONE};
 
 /// Every one of these spells and powers, to be asked about with the others once a turn.
-pub(super) const SPELLS: [&str; 17] = [
+pub(super) const SPELLS: [&str; 20] = [
     reach::FLIGHT,
     "Target_MistyStep_Githyanki",
     "Target_MistyStep",
@@ -59,6 +59,9 @@ pub(super) const SPELLS: [&str; 17] = [
     powers::FRIGHT,
     powers::REPULSOR,
     powers::OVERLOAD,
+    powers::SANCTUARY,
+    powers::INSTINCT,
+    reach::TUNNEL,
     powers::SHIELD,
     powers::ABSORB,
     throne::DASHES[1],
@@ -87,6 +90,9 @@ pub(super) fn free_of_cost(player: &mut Player, who: &str, cost: &Cost) -> Resul
         return Ok(false);
     }
     player.combat.ledger.spent.entry(guid(who).to_string()).or_default().insert(FREECAST.to_string(), 1);
+    // (A passive that is toggled on for the next cast: the power was written down and never used before.)
+    crate::log_info!(super::LOG, "{who} turns Freecast on for what it casts next");
+    player.bridge.call("TogglePassive", &[json!(who), json!(FREECAST)])?;
     Ok(true)
 }
 

@@ -41,7 +41,7 @@ use crate::map::LevelMap;
 use crate::play::story::walkthrough::Goal;
 use crate::play::Player;
 use crate::{log_debug, log_info, log_warning};
-pub(crate) use doors::{barred, closed_door, doors_along, opening, round};
+pub(crate) use doors::{barred, closed_door, doors_along, open_in_the_way, opening, round};
 use doors::{closed, farthest_clear, in_height, open_for, shut_bars, try_door};
 pub(crate) use jumps::{across_a_drop, floats, jumping, leap, leap_to, off_a_perch, one_ground, over_a_gap, refused, Boost, Stretch};
 pub(super) use jumps::{in_company, in_the_air};
@@ -228,6 +228,8 @@ pub struct Chart {
     jumping: Option<jumps::Jumping>,
     /// the ladders taken of late: who took which, and when
     climbs: Vec<(String, String, Instant)>,
+    /// where each walker stood as it was last ordered over a climb or gap without an item (by its guid)
+    climbed_from: HashMap<String, Pos>,
     /// who must not see the host on the walk under way (none: nobody)
     pub watchers: Vec<Watcher>,
     /// whether the walk past them no longer waits for a watcher to look away (where being seen costs a point of damage and the

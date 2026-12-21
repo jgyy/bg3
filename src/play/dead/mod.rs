@@ -21,6 +21,7 @@ use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
 use crate::play::combat::budget::{self, Cost};
+use crate::play::story::walkthrough::Objective;
 use crate::play::{story, Player, Step};
 
 pub(crate) use bodies::Body;
@@ -322,6 +323,30 @@ pub(crate) fn cast(player: &mut Player, body: &str) -> Result<Option<(String, &'
     player.combat.ledger.charge(&caster, &cost, way);
     player.bridge.use_spell(&caster, way, body)?;
     Ok(Some((caster, way, cost)))
+}
+
+/// How long a body asked by the spell is given to begin to answer before the spell is cast again.
+const ASKED_AGAIN: Duration = Duration::from_secs(8);
+/// How many times a body is asked by the spell for one objective before it is given up (it answers five questions ever).
+const TIMES_ASKED: u32 = 3;
+
+/// The body the objective asks was asked by the spell and the talk did not bring the objective about: the spell is cast again, a few
+/// times, while no question was asked (one asked, the story tags the body spoken and the spell takes it no more: given up then).
+/// (Art Cullagh's body, left after one question of its five, was then talked to every four seconds for a minute: nothing answered.)
+pub(crate) fn ask_the_dead(player: &mut Player, o: &Objective) -> Result<Step, BridgeError> {
+    if player.story.asked_to_talk.is_some_and(|t| t.elapsed() < ASKED_AGAIN) {
+        return Ok(Step::Waited(format!("{}: the body is asked", o.name)));
+    }
+    let times = if player.story.talks.0 == o.name { player.story.talks.1 + 1 } else { 1 };
+    player.story.talks = (o.name, times);
+    let spoken = o.guard.iter().map(|body| player.bridge.tagged(body, SPOKEN)).collect::<Result<Vec<bool>, _>>()?.contains(&true);
+    if times >= TIMES_ASKED || spoken {
+        log_info!(LOG, "{}: the body was asked {times} times (spoken to: {spoken}) and nothing came of it: given up", o.name);
+        player.story.give_up_for_nothing(o.name);
+        return Ok(Step::Acted(format!("gave up on {}", o.name)));
+    }
+    player.story.warded.retain(|(name, spell, _)| *name != o.name || *spell != RITUAL);
+    Ok(Step::Acted(format!("{}: the body is asked again", o.name)))
 }
 
 #[cfg(test)]

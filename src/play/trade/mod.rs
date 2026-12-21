@@ -586,8 +586,15 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
     };
     // (A trip under way is given up when the objective leaves the party no longer free to go, and the trader is no longer
     // by the way.)
+    // (And not begun again at once: the way to a trader 11 m off led round the other side, 61 m of it, its first step took the party past the
+    // limit, and the errand was dropped and begun anew at the next step the container errand took the party back, every three seconds,
+    // 2026-12-21: "character is looping around".)
     if !free && d > PASSING {
+        log_info!(LOG, "no trade: {trader} is {d:.0} m off and the party not free to go: left alone for a while");
         player.trade.stage = Stage::Idle;
+        player.trade.with = None;
+        player.trade.place = None;
+        player.trade.left = Some(Instant::now());
         return Ok(None);
     }
     if d <= REACH {

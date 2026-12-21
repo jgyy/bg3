@@ -56,7 +56,7 @@ pub(crate) const COMPANY: [(&str, &str); 22] = [
 /// Those who stand by the party in the last battle, or follow it for a while before, and belong to no camp: they live till then as the
 /// company does. (The user's wish, 2026-12-16: each of them follows, is a friend and lives, or a save is loaded. The strange ox had been
 /// fought and killed the day before over one answer, and nothing looked at it.)
-const ALLIES: [(&str, &str); 27] = [
+const ALLIES: [(&str, &str); 31] = [
     ("the strange ox", walkthrough::OX),
     ("Omeluum", "S_GLO_SocietyOfBrilliance_MindFlayer_1f9937ef-9207-4db6-a833-e4083d571f53"),
     ("Hope", "S_LOW_RealHope_1947e869-a95d-43c6-81f7-b4c4f90d95ce"),
@@ -95,6 +95,12 @@ const ALLIES: [(&str, &str); 27] = [
     // at the Rest with the flag of his freeing set, and the party walked up to his body and back for minutes, 2026-12-20. The user: "code it such that next
     // time save him": the inn burns him if it burns down with him under the beam, so the party, once it has seen him alive, has him back by a save.)
     ("Benryn", walkthrough::BENRYN),
+    // (The four of the achievement "Leave No One Behind" (GLO_Achievements_Gustav.txt, Quest24: fifteen tieflings, none dead at the credits) that no other line here
+    // names: the grove's second leader, its two trainees and the tiefling of the hill.)
+    ("the grove's second leader", "S_DEN_BackupLeader_b304e07d-019c-4ec6-b5ea-c4ccb29ed892"),
+    ("the grove's first trainee", "S_DEN_Trainee_001_1f839ad2-2bcb-47d2-8de9-db7a1fb5d67f"),
+    ("the grove's second trainee", "S_DEN_Trainee_002_bd7f31a6-98e8-46cd-97be-4347fa45d387"),
+    ("the tiefling of the hill", "S_DEN_Tiefling_011_77439e86-3f60-4456-bd55-931e2f45654f"),
 ];
 
 /// Nadira, the tiefling at the telescope on the look-out hill east of the grove's gate.

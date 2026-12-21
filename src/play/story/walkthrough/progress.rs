@@ -35,7 +35,7 @@ pub(super) const NEXT_HOLDS: Duration = Duration::from_secs(60);
 /// Whether the story flag `flag` is set, for the world or on the host (what a talk or a find tells the one who had it:
 /// the squirrel's friendship is the host's). A flag found set is kept as if its setting had been heard, one found not
 /// set is taken to be so for a moment: not asked about again at every step.
-fn flag_set(player: &mut Player, host: &str, flag: &str) -> Result<bool, BridgeError> {
+pub(crate) fn flag_set(player: &mut Player, host: &str, flag: &str) -> Result<bool, BridgeError> {
     if player.state.flags.contains(flag) {
         return Ok(true);
     }

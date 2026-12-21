@@ -3,6 +3,8 @@
 //! to. The enemies are named by (parts of) their story names; the sources are the story's scripts and bg3.wiki.
 
 use super::tactics::Foe;
+use crate::bridge::BridgeError;
+use crate::play::Player;
 
 /// A hard fight's plan.
 struct Plan {
@@ -73,15 +75,42 @@ const PLANS: &[Plan] = &[
     // party is within 55 m, and his death sends the dozen and more who lie in wait about him away (Act3b_LOW_BhaalApproach.txt,
     // bg3.wiki). (The party traded shots with his cultists over the chasm, never with him, and was cut down, 2026-12-16.)
     Plan { marks: "S_LOW_UndercityRuins_Cultist_Sniper", focus: &["S_LOW_UndercityRuins_Cultist_Sniper"], spare: &[] },
+    // The House of Grief's cloister (Act3b_LOW_SharGrotto.txt, bg3.wiki "Viconia DeVir/Combat"): the sentry and the fidelians cast darkness, the
+    // Justiciar and the crusaders hold the strength, the trainees are chaff; Viconia is immortal while Shadowheart is by (she is "defeated" at one
+    // hit point), so she is left for last, however many blows she is struck at.
+    Plan {
+        marks: "S_LOW_Viconia_b1ea974d",
+        focus: &["S_LOW_GrottoSentry", "S_LOW_SwayedDarkJusticiar", "S_LOW_ViconiaCultist", "S_LOW_OptionalCultist", "S_LOW_LossDoorGuard", "S_LOW_GrottoCheckpointGuard"],
+        spare: &[],
+    },
+    // Orin in Bhaal's temple (Act3_GEN_OrinsAbduction.txt, bg3.wiki "Orin/Combat"): the achievement "First Blood" is killing her while her six reapers still
+    // chant, so they are left alone (not struck, not silenced, not pushed) until she has fallen; her stripped shield (`arts::shield`) and the Death's Heads
+    // are what stands between.
+    Plan { marks: "S_GLO_Orin_bf24e0ec", focus: &["S_GLO_Orin_bf24e0ec"], spare: &["S_LOW_BhaalTemple_Reaper_"] },
+    // Ansur in the Wyrmway's sanctum (Act3_WYR_Wyrmway.txt): the dragon himself first, his skeletons after ([`without_ansur`] leaves him be a while).
+    Plan { marks: ANSUR, focus: &[ANSUR], spare: &[] },
 ];
+
+/// The part of Ansur's name that tells the fight in the Wyrmway's sanctum (the skeletal dragon).
+const ANSUR: &str = "S_WYR_SkeletalDragon_67770922";
+/// The status Ansur flies under: the achievement "Crash Landing" is his being knocked out of it (`DRAGON_SKELETAL_FLIGHTSTATE_INTERRUPTED`, applied
+/// when the flight state ends by an incapacitation, a stun, a fall prone, or his death: GLO_Achievements_Gustav.txt, Quest40).
+const ALOFT: &str = "DRAGON_SKELETAL_FLIGHTSTATE";
+/// The share of his hit points Ansur is left at, on the ground, before the party leaves him be to take wing.
+const LEFT_ON_THE_GROUND: f64 = 0.3;
+/// For how many rounds he is left be, at most, before he is struck down all the same (the story must go on).
+const WAITS: i64 = 10;
+/// What the fight's ledger holds once Ansur has been left be: the round it began in follows.
+const LEFT_BE: &str = "left be from round ";
 
 /// Parts of the names of those the game calls enemies in a fight they have no part in, who are not struck even when nobody else is
 /// left: Cazador's other spawn, held in the runes of his ritual (the story keeps them from fighting, and they go free after it).
 const BYSTANDERS: [&str; 2] = ["S_WYR_VampireSpawns_", "S_LOW_CazadorsPalace_RitualRoom_Spawn_"];
 
-/// Whether `name` is one of the [`BYSTANDERS`].
-pub(super) fn bystander(name: &str) -> bool {
-    BYSTANDERS.iter().any(|part| name.contains(part))
+/// Whether `name` is one of the [`BYSTANDERS`]: not once any of its lot has struck one of the party (`strikers`, by their full names: the
+/// spawn in the ritual room went for the party at the camp's night, and the party, finding no enemy in sight, ended its turns while they struck).
+pub(super) fn bystander(name: &str, strikers: &std::collections::BTreeSet<String>) -> bool {
+    BYSTANDERS.iter().any(|part| name.contains(part) && !strikers.iter().any(|s| s.contains(part)))
 }
 
 /// The plan of the fight these enemies are in, if it has one.
@@ -109,11 +138,16 @@ pub(super) fn first(foes: &[Foe]) -> Vec<String> {
 /// bg3.wiki/wiki/Steel_Watcher_(creature)).
 const BURSTS: [&str; 2] = ["SteelWatch", "DockWatchers"];
 
+/// Whether the enemy `name` bursts where it falls (see [`BURSTS`]).
+pub(super) fn bursts(name: &str) -> bool {
+    BURSTS.iter().any(|part| name.contains(part))
+}
+
 /// `foes` without those whom one who fights hand to hand (`beside`) leaves to the others while anybody else stands: whoever bursts
 /// where it falls. (Struck down in the first round with the whole party about it, one at the Counting House took 241 hit points off
 /// the four, more than all its guards together, 2026-12-16.)
 pub(super) fn without_bursting(foes: Vec<Foe>, beside: bool) -> Vec<Foe> {
-    let bursts = |f: &Foe| BURSTS.iter().any(|part| f.name.contains(part));
+    let bursts = |f: &Foe| bursts(&f.name);
     if !beside || foes.iter().all(bursts) {
         return foes;
     }
@@ -130,6 +164,32 @@ pub(super) fn without_spared(foes: Vec<Foe>) -> Vec<Foe> {
     foes.into_iter().filter(|f| !spared(f)).collect()
 }
 
+/// `foes` without Ansur while he stands on the ground at three tenths of his life or less, for up to [`WAITS`] rounds: the achievement "Crash Landing" is his being knocked
+/// out of the air (or struck down there), which only a dragon that takes wing can be, and killed on the ground he never does (bg3.wiki, guides: "do not kill him
+/// before he flies"). While he is aloft every blow of the party goes at him. (Where he is the only enemy left he is left be all the same: the party strikes nobody.)
+pub(super) fn without_ansur(player: &mut Player, foes: Vec<Foe>) -> Result<Vec<Foe>, BridgeError> {
+    let Some(ansur) = foes.iter().find(|f| f.name.contains(ANSUR)).map(|f| f.name.clone()) else { return Ok(foes) };
+    if player.bridge.has_status(&ansur, ALOFT)? {
+        return Ok(foes);
+    }
+    let (Some(hp), Some(max)) = (player.bridge.hitpoints(&ansur)?, player.bridge.max_hitpoints(&ansur)?) else { return Ok(foes) };
+    if max <= 0 || hp as f64 > max as f64 * LEFT_ON_THE_GROUND {
+        return Ok(foes);
+    }
+    let round = player.state.round;
+    let since = player.combat.used.iter().find(|(who, _)| *who == ansur).and_then(|(_, what)| what.strip_prefix(LEFT_BE)?.parse::<i64>().ok());
+    let since = since.unwrap_or_else(|| {
+        player.combat.used.insert((ansur.clone(), format!("{LEFT_BE}{round}")));
+        round
+    });
+    if round - since >= WAITS {
+        return Ok(foes);
+    }
+    // (Nothing struck at him is a round the party has not stood idle in: it is not walked off from.)
+    player.combat.strikes(round);
+    Ok(foes.into_iter().filter(|f| f.name != ansur).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,6 +197,12 @@ mod tests {
     /// A foe by its name.
     fn foe(name: &str) -> Foe {
         Foe { name: name.into(), distance: 1.0, hp: 10, seen: true, at: [0.0; 3], asleep: false, controller: false }
+    }
+
+    #[test]
+    fn ansur_falls_first_in_his_sanctum() {
+        let sanctum = vec![foe("S_WYR_SkeletonDragon_Minion_001_aa"), foe("S_WYR_SkeletalDragon_67770922-5e0a-40c5-b3f0-67e8eb50493a")];
+        assert_eq!(first(&sanctum), vec!["S_WYR_SkeletalDragon_67770922-5e0a-40c5-b3f0-67e8eb50493a".to_string()]);
     }
 
     #[test]
@@ -148,8 +214,16 @@ mod tests {
 
     #[test]
     fn cazador_s_other_spawn_are_nobody_s_foes() {
-        assert!(bystander("S_WYR_VampireSpawns_Petra_6fb6e85e-ccd0-42ef-a37d-1e256a433f3b") && bystander("S_LOW_CazadorsPalace_RitualRoom_Spawn_003_52ed"));
-        assert!(!bystander("S_GLO_Cazador_2f1880e6") && !bystander("S_LOW_CazadorsPalace_RitualRoom_Ghast_01_0692"));
+        let none = std::collections::BTreeSet::new();
+        assert!(bystander("S_WYR_VampireSpawns_Petra_6fb6e85e-ccd0-42ef-a37d-1e256a433f3b", &none) && bystander("S_LOW_CazadorsPalace_RitualRoom_Spawn_003_52ed", &none));
+        assert!(!bystander("S_GLO_Cazador_2f1880e6", &none) && !bystander("S_LOW_CazadorsPalace_RitualRoom_Ghast_01_0692", &none));
+    }
+
+    #[test]
+    fn the_spawn_that_strike_are_foes_all_of_them() {
+        let struck = std::collections::BTreeSet::from(["S_LOW_CazadorsPalace_RitualRoom_Spawn_001_062ff971".to_string()]);
+        assert!(!bystander("S_LOW_CazadorsPalace_RitualRoom_Spawn_001_062ff971", &struck) && !bystander("S_LOW_CazadorsPalace_RitualRoom_Spawn_004_a4dc", &struck));
+        assert!(bystander("S_WYR_VampireSpawns_Petra_6fb6e85e", &struck));
     }
 
     #[test]

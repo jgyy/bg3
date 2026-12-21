@@ -9,6 +9,8 @@ use crate::play::story::walkthrough::{Done, Goal};
 const HURT_CASTER: f64 = 0.5;
 /// The party's non-lethal blows: a passive toggled for the whole party, and the status it gives while on.
 const NON_LETHAL: (&str, &str) = ("NonLethal", "NON_LETHAL");
+/// The passive that kills the weak with a blow, on by itself until the non-lethal toggle (of its group) turns it off.
+const CULL: &str = "TAD_CullTheWeak";
 
 /// How long a toggle of the party's blows is given to show before the party's blows are looked at again.
 const TOGGLES: std::time::Duration = std::time::Duration::from_secs(3);
@@ -29,6 +31,19 @@ pub(super) fn mind_the_blows(player: &mut Player, objective: Option<&'static Obj
         let members = story::party(player)?;
         player.combat.sparing = objective.is_some_and(|o| !o.knock_out.is_empty()) || members.first().map(|host| kept_alive_about(player, host)).transpose()?.unwrap_or(false);
         let wanted = player.combat.sparing;
+        // (Cull the Weak is of the toggle's own group: the non-lethal blows turn it off, and turning them off does not turn it on again.)
+        if wanted {
+            for member in &members {
+                if !player.story.culls_off.contains(member) && player.bridge.has_passive(member, CULL)? {
+                    player.story.culls_off.push(member.clone());
+                }
+            }
+        } else if let Some(at) = player.story.culls_off.iter().position(|m| members.contains(m)) {
+            let member = player.story.culls_off.remove(at);
+            log_info!(LOG, "{member} takes Cull the Weak up again, the blows being lethal once more");
+            player.bridge.call("TogglePassive", &[json!(member), json!(CULL)])?;
+            return Ok(true);
+        }
         for member in members {
             if player.bridge.hitpoints(&member)?.is_none_or(|hp| hp <= 0) || player.bridge.has_status(&member, NON_LETHAL.1)? == wanted {
                 continue;
@@ -466,6 +481,13 @@ pub(super) fn free(player: &mut Player, who: &str, t: &mut Turn, guard: &[&'stat
 
 /// Spends `who`'s action (or goes on with the attack it was spent on); None when there is nothing to spend it on.
 pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64, objective: Option<&'static Objective>, focus: &[&str]) -> Result<Option<Step>, BridgeError> {
+    if t.blows == 0 {
+        tactics::situation(player, who, foes)?;
+    }
+    // (A Steel Watcher that has begun to burst: out of its reach first, before any blow.)
+    if t.blows == 0 && closing::out_of_the_burst(player, who, t, movement)? {
+        return Ok(Some(Step::Acted("walked out of a burst".into())));
+    }
     // (A summon's blows are not the party's, and kill all the same: it leaves those to be knocked out alone.)
     let spare = to_shoot_at(foes, objective);
     let foes = if spare.len() < foes.len() && !story::party(player)?.iter().any(|member| crate::bridge::osi::same(member, who)) { &spare[..] } else { foes };
@@ -505,9 +527,6 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             log_info!(LOG, "{who} keeps its sanctuary: no blow on the way, for {}", o.name);
             return Ok(None);
         }
-    }
-    if whole && withdraw(player, who, t, foes, movement)? {
-        return Ok(Some(Step::Acted("walked off from a fight nothing can be struck in".into())));
     }
     if whole {
         // (A place or a thing to break is only made for and struck: past that, or with no way there, the member fights on.)
@@ -802,8 +821,18 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             break;
         }
     }
-    // No enemy the weapon gets to this turn: a power that readies it, or shields one of the party, for the blows to come.
-    if whole && !caster && !only_spared {
+    // (Walked off from only where no walk nearer an enemy was to be had: where the way is open, as it was once the Abbey's door was picked, the stalemate closes in. It was the
+    // other way about, every member walking off in one turn and towards the cultists in the next, fifty rounds, 2026-12-21.)
+    if whole && withdraw(player, who, t, foes, movement)? {
+        return Ok(Some(Step::Acted("walked off from a fight nothing can be struck in".into())));
+    }
+    // No enemy the weapon gets to this turn: a power that readies it, or shields one of the party, for the blows to come. (Not where
+    // a shot reaches one in sight: the action goes to the shot below, not to a power on oneself: Astarion overloaded himself with a
+    // crossbow in hand and a cultist five metres off, and the party fell, 2026-12-21.)
+    let shootable = !caster
+        && objective.is_none_or(|o| o.knock_out.is_empty())
+        && tactics::ranged(player, who, t, true)?.is_some_and(|(_, cost)| afar.iter().any(|e| e.seen && e.distance <= cost.range.unwrap_or(SPELL_RANGE).min(SPELL_RANGE)));
+    if whole && !caster && !only_spared && !shootable {
         if let Some(step) = idle(player, who, t, foes)? {
             return Ok(Some(step));
         }

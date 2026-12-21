@@ -655,7 +655,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
         }
     }
     // (A known fight's plan holds whatever brought the fight on.)
-    let foes = plans::without_bursting(plans::without_spared(foes), !tactics::caster(who));
+    let foes = plans::without_bursting(plans::without_ansur(player, plans::without_spared(foes))?, !tactics::caster(who));
     player.combat.spared = foes.iter().filter(|f| acting::spared(objective, &f.name)).map(|f| f.at).collect();
     let foes: Vec<Foe> = foes.into_iter().filter(|f| !acting::won_over(objective, &f.name)).collect();
     let mut focus = first_down(player, objective, &foes)?;
@@ -691,23 +691,23 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     // (Not where the story's objective is pursued in this fight: the Emperor, eleven metres from the crown, went over a gap after the
     // fight instead of casting at it, 2026-12-17.)
     let free = t.blows == 0 && !objective.is_some_and(|o| under_fire(o, &foes, player.state.round));
-    if free && arts::over(player, who, t, &foes, focus, movement)? {
-        return Ok(Some(Step::Acted("went over to an enemy no walk gets to".into())));
+    if free && (closing::regroup(player, who, t, &foes, movement)? || arts::over(player, who, t, &foes, focus, movement)?) {
+        return Ok(Some(Step::Acted("went back to the party or over to an enemy no walk gets to".into())));
     }
     // (Cut off from the fight, no enemy within reach and a gap between: over it first, before the bonus action the jump takes is spent.)
     if free && !t.no_leap && !foes.iter().any(|e| e.seen && e.distance <= reach) && closing::rejoin(player, who, t, &foes, movement)? {
         return Ok(Some(Step::Acted("made for the fight over a gap".into())));
     }
-    if !t.surge_seen {
+    // (Looked at once the enemy is in reach, not once at the turn's start: Lae'zel, out of reach then, walked up and swung ten times in a lost
+    // fight with the surge unspent, 2026-12-21.)
+    if !t.surge_seen && foes.iter().any(|e| e.seen && e.distance <= reach) {
         t.surge_seen = true;
-        if foes.iter().any(|e| e.seen && e.distance <= reach) {
-            // A fighter's action surge (a second action this turn), once the enemy is in reach of its blows.
-            if let Some(cost) = can_cast(player, who, t, SURGE, 0.0)? {
-                log_info!(LOG, "{who} surges: a second action this turn");
-                t.actions += 1;
-                cast(player, who, t, SURGE, &cost, who)?;
-                return Ok(Some(Step::Acted("surged".into())));
-            }
+        // A fighter's action surge (a second action this turn).
+        if let Some(cost) = can_cast(player, who, t, SURGE, 0.0)? {
+            log_info!(LOG, "{who} surges: a second action this turn");
+            t.actions += 1;
+            cast(player, who, t, SURGE, &cost, who)?;
+            return Ok(Some(Step::Acted("surged".into())));
         }
     }
     if t.bonus > 0 && t.blows == 0 {

@@ -295,6 +295,9 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             }
         }
         Goal::Use(item) | Goal::UseOnce(item) => {
+            if let Some(step) = super::strikes::once_over(player, o) {
+                return Ok(step);
+            }
             // What the party carries is used out of the pack of whoever has it (a bell rung, a potion drunk).
             let holder = player.bridge.query("GetInventoryOwner", &[serde_json::json!(item), serde_json::Value::Null])?.and_then(|a| a.get(1).and_then(serde_json::Value::as_str).map(str::to_string));
             if let Some(holder) = holder.filter(|h| !h.is_empty() && !h.starts_with("NULL_")) {
@@ -370,6 +373,9 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 player.story.give_up_for_nothing(o.name);
                 return Ok(Step::Acted(format!("gave up on {}", o.name)));
             }
+            if super::walkthrough::asked_again(player, o, npc)? {
+                return Ok(Step::Acted(format!("{}: asked again", o.name)));
+            }
             let d = player.bridge.distance(who, npc)?.unwrap_or(f64::MAX);
             // (What the objective wants cast before the talk is cast from a few steps off, then the host walks
             // right up.)
@@ -378,7 +384,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                     return Ok(step);
                 }
                 if o.wards.contains(&ASK_THE_DEAD) {
-                    return ask_the_dead(player, o);
+                    return crate::play::dead::ask_the_dead(player, o);
                 }
                 if let Some(step) = crate::play::dialog::checks::before_talk(player, who, npc, o)? {
                     return Ok(step);
@@ -409,7 +415,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 if player.story.asked_to_talk.is_some_and(|t| t.elapsed() < TALK_BEGINS) {
                     return Ok(Step::Waited(format!("{}: asked to talk", o.name)));
                 }
-                if rolled(o) && player.story.talks == (o.name, 1) && player.undone < ROLLED_AGAIN {
+                if rolled(o) && lost(player, o) && player.story.talks == (o.name, 1) && player.undone < if o.retries > 0 { o.retries } else { ROLLED_AGAIN } {
                     // (The talk is over and the roll was lost: whoever it was with says no more.)
                     player.undone += 1;
                     player.story.talks = ("", 0);
@@ -419,7 +425,13 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 }
                 // (An optional talk that does not bring the objective about is not asked for ever: a squirrel only one who
                 // speaks with animals befriends was talked to for eight minutes.)
-                let tries = if o.optional { TALK_TRIES } else { MAIN_TALK_TRIES };
+                let tries = if !o.optional {
+                    MAIN_TALK_TRIES
+                } else if player.story.talk_began() {
+                    OPEN_TALK_TRIES
+                } else {
+                    TALK_TRIES
+                };
                 if player.story.talks.0 == o.name && player.story.talks.1 >= tries {
                     log_info!(LOG, "{}: talked to {tries} times and nothing came of it: given up", o.name);
                     player.story.give_up_for_nothing(o.name);
@@ -640,7 +652,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             if let Some(step) = explore::areas::order(player, who, o.name)? {
                 return Ok(step);
             }
-            if !explore::focus::only(o.name) && super::walkthrough::progress::gone_over(player, o.level) {
+            if !explore::focus::only(o.name) && (super::levels::capped(player)? || super::walkthrough::progress::gone_over(player, o.level)) {
                 log_info!(LOG, "{}: back here only for the areas not set foot in: none is left that a way leads into", o.name);
             } else {
                 if let Some(step) = explore::order(player, who, o.name)? {
@@ -658,7 +670,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             player.story.give_up(o.name);
         }
         Goal::Hunt => {
-            if !super::walkthrough::progress::revisiting(player, o.level) || super::walkthrough::progress::farming(player, o.level) {
+            if !super::levels::capped(player)? && (!super::walkthrough::progress::revisiting(player, o.level) || super::walkthrough::progress::farming(player, o.level)) {
                 if let Some(step) = hunt::order(player, who, o.name)? {
                     return Ok(step);
                 }
@@ -773,8 +785,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                     if player.story.shot.useless(spell, obj) {
                         return Ok(Step::Acted(format!("{}: {spell} left off", o.name)));
                     }
-                    player.story.give_up(o.name);
-                    return Ok(Step::Acted(format!("gave up on {}", o.name)));
+                    // (Whole after its casts: struck by hand, not given up: the jar of Carrion's heart, left as it was by three casts, 2026-12-21.)
+                    return Ok(Step::Acted(if strike(player, o, who, obj)? { format!("{}: struck by hand", o.name) } else { format!("gave up on {}", o.name) }));
                 }
                 None if !strike(player, o, who, obj)? => return Ok(Step::Acted(format!("gave up on {}", o.name))),
                 None => {}
@@ -868,14 +880,13 @@ fn stalled(player: &mut Player, o: &Objective) -> Option<Step> {
     Some(Step::Acted(format!("{}: taken back", o.name)))
 }
 
-/// The objective's item was used: one used only once ([`Goal::UseOnce`]) is done with, whatever came of it.
+/// The objective's item was used: one used only once ([`Goal::UseOnce`]) is done with once the use is over (see [`strikes::once_over`]).
 fn used(player: &mut Player, o: &Objective) {
     let times = if player.story.uses.0 == o.name { player.story.uses.1 + 1 } else { 1 };
     player.story.uses = (o.name, times);
     player.story.used_at = Some(Instant::now());
     if matches!(o.goal, Goal::UseOnce(_)) {
-        log_info!(LOG, "{}: used, and the story answers to it only once: done with", o.name);
-        player.story.give_up(o.name);
+        player.story.once = Some(o.name);
     } else if o.optional && times >= USE_TRIES {
         log_info!(LOG, "{}: used {times} times and nothing came of it: given up", o.name);
         player.story.give_up_for_nothing(o.name);
@@ -892,6 +903,9 @@ const WALL_ANSWERS: Duration = Duration::from_secs(12);
 /// How many talks an optional objective is given to come about (one that has nothing to say yet answers none: each
 /// try stands the party a while).
 const TALK_TRIES: u32 = 2;
+/// How many an optional one is where the last try opened a conversation: a companion has several pending to have before the hub is shown (Karlach's
+/// engine, then the gift asked in it, 2026-12-21), and each try has one.
+const OPEN_TALK_TRIES: u32 = 6;
 /// How many a main one is (Cora Highberry thanked the party for five minutes on end, what was wanted of her long done, 2026-12-16).
 const MAIN_TALK_TRIES: u32 = 12;
 /// How long a conversation asked for is given to begin before it is asked for again.
@@ -902,6 +916,16 @@ const TALK_BEGINS: Duration = Duration::from_secs(4);
 /// times over, 2026-12-19: "the character kept on looping in grymforge".)
 const ROLLED_AGAIN: u32 = 3;
 
+/// Whether the talk of the objective `o`, over without bringing it about, lost its roll: a conversation was had (where `retries` is asked for, the one the
+/// objective is for).
+fn lost(player: &Player, o: &Objective) -> bool {
+    if o.retries > 0 {
+        player.story.talk_entered()
+    } else {
+        player.story.talk_began()
+    }
+}
+
 /// Whether the objective is a talk that turns on a roll of the host's, and is lost for good with it (the hatchery's keeper
 /// speaks no more of the egg to whoever failed to move him).
 fn rolled(o: &Objective) -> bool {
@@ -911,30 +935,6 @@ fn rolled(o: &Objective) -> bool {
 /// The spell that is itself the talk with a body: no body answers one who walks up and speaks to it. (Cast by the cheapest way of the
 /// whole party's, `dead::WAYS`: the cleric's is a ritual out of a fight, its action alone, no slot spent nor written down.)
 const ASK_THE_DEAD: &str = crate::play::dead::RITUAL;
-/// How long a body asked by the spell is given to begin to answer before the spell is cast again.
-const DEAD_ANSWER: Duration = Duration::from_secs(8);
-/// How many times a body is asked by the spell for one objective before it is given up (it answers five questions ever).
-const DEAD_ASKED: u32 = 3;
-
-/// The body the objective asks was asked by the spell and the talk did not bring the objective about: the spell is cast again, a few
-/// times, while no question was asked (one asked, the story tags the body spoken and the spell takes it no more: given up then).
-/// (Art Cullagh's body, left after one question of its five, was then talked to every four seconds for a minute: nothing answered.)
-fn ask_the_dead(player: &mut Player, o: &Objective) -> Result<Step, BridgeError> {
-    if player.story.asked_to_talk.is_some_and(|t| t.elapsed() < DEAD_ANSWER) {
-        return Ok(Step::Waited(format!("{}: the body is asked", o.name)));
-    }
-    let times = if player.story.talks.0 == o.name { player.story.talks.1 + 1 } else { 1 };
-    player.story.talks = (o.name, times);
-    let spoken = o.guard.iter().map(|body| player.bridge.tagged(body, crate::play::dead::SPOKEN)).collect::<Result<Vec<bool>, _>>()?.contains(&true);
-    if times >= DEAD_ASKED || spoken {
-        log_info!(LOG, "{}: the body was asked {times} times (spoken to: {spoken}) and nothing came of it: given up", o.name);
-        player.story.give_up_for_nothing(o.name);
-        return Ok(Step::Acted(format!("gave up on {}", o.name)));
-    }
-    player.story.warded.retain(|(name, spell, _)| *name != o.name || *spell != ASK_THE_DEAD);
-    Ok(Step::Acted(format!("{}: the body is asked again", o.name)))
-}
-
 /// Casts the next of the objective's wards on those it wants kept alive, before the talk that brings the fight on:
 /// each spell once on each, by a party member who knows it and has what it costs (written down as in a fight: the
 /// story's calls charge nothing). The step, or None when all are cast or beyond the party's means.

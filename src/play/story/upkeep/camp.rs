@@ -207,6 +207,22 @@ pub(super) struct Camp {
     to_bed: Option<(String, Instant)>,
     /// when the host last lay down on a bed
     lain: Option<Instant>,
+    /// the game of fetch with Scratch's ball (the achievement "Fetch Quest")
+    fetch: Fetch,
+}
+
+/// A game of fetch with Scratch's ball: how many throws were made, by whom and since when, whether the ball has left the packs since, and
+/// whether the dog brought it back.
+#[derive(Debug, Clone, Default)]
+struct Fetch {
+    /// the throws made
+    throws: u32,
+    /// who threw the last, and when
+    thrown: Option<(String, Instant)>,
+    /// whether the ball was seen out of every pack since the last throw
+    out: bool,
+    /// whether the dog brought the ball back to a pack
+    done: bool,
 }
 
 /// The share of its hit points under which a member makes a night's rest worth the camp's supplies, and the share of their spell slots
@@ -289,6 +305,72 @@ pub(super) fn stow(player: &mut Player, host: &str) -> Result<Option<Step>, Brid
     player.bridge.climb(host, &chest, "bg3bot_chest")?;
     (player.story.upkeep.camp.opened, player.story.upkeep.camp.laid) = (Some(Instant::now()), None);
     Ok(Some(Step::Acted("opened the camp's chest".into())))
+}
+
+/// The template of Scratch's ball (the story's own is `S_FOR_Courier_Ball`).
+const BALL: &str = "LOOT_Toy_Ball_Small_530fd43f-4587-47ec-868d-e9120d6610f8";
+/// How many throws are made at most for the game of fetch.
+const THROWS: u32 = 4;
+/// How long the dog is given to bring a ball thrown back before it is thrown again.
+const FETCHING: Duration = Duration::from_secs(30);
+/// How far from the host the dog is looked for, in metres: in the camp it stands in.
+const DOG_NEAR: f64 = 60.0;
+/// How long after a throw the ball is looked for in the packs again (it is in flight for a moment).
+const IN_FLIGHT: Duration = Duration::from_secs(3);
+
+/// In camp, plays fetch with Scratch, as a player does: whoever carries his ball throws it at the camp's chest, and the dog (the story's
+/// `PROC_FOR_CourierDog_StartFetching` is begun by the throw) brings it back (the achievement "Fetch Quest": "play fetch with Scratch"; the user,
+/// 2026-12-21: "help focus on getting next steam achievements"). The throw is the game's own `Throw_Throw`, ordered as its scripts order it
+/// (the thrower, the spell, where it lands, what is thrown). The step, or None when the game is done or given up, the ball is nowhere, or the dog
+/// is not in this camp.
+pub(super) fn fetch(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    if player.story.upkeep.camp.fetch.done || player.story.upkeep.camp.fetch.throws > THROWS {
+        return Ok(None);
+    }
+    let party = crate::play::story::party(player)?;
+    let asked: Vec<(&str, &str)> = party.iter().map(|m| (BALL, m.as_str())).collect();
+    let carried = player.bridge.items_in_inventories(&asked)?;
+    let held = party.iter().zip(carried).find_map(|(who, item)| item.map(|item| (who.clone(), item)));
+    if let Some((by, at)) = player.story.upkeep.camp.fetch.thrown.clone() {
+        let throw = &mut player.story.upkeep.camp.fetch;
+        if at.elapsed() < IN_FLIGHT {
+            return Ok(Some(Step::Waited("the ball is in the air".into())));
+        }
+        if held.is_none() {
+            throw.out = true;
+        }
+        if held.is_some() && throw.out {
+            throw.done = true;
+            throw.thrown = None;
+            log_info!(LOG, "Scratch brought the ball back to {by}: the game of fetch is played (the achievement \"Fetch Quest\")");
+            return Ok(None);
+        }
+        if at.elapsed() < FETCHING {
+            return Ok(Some(Step::Waited("Scratch is fetching the ball".into())));
+        }
+        log_info!(LOG, "Scratch did not bring the ball back in {} s: {}", FETCHING.as_secs(), if held.is_some() { "thrown again" } else { "it lies out of the packs: no more throws" });
+        throw.thrown = None;
+        throw.out = false;
+        if held.is_none() {
+            throw.throws = THROWS + 1;
+            return Ok(None);
+        }
+    }
+    let Some((thrower, ball)) = held else { return Ok(None) };
+    let Some(chest) = player.pack.chest.clone() else { return Ok(None) };
+    if player.bridge.is("IsDead", crate::play::story::walkthrough::SCRATCH)? || player.bridge.distance(host, crate::play::story::walkthrough::SCRATCH)?.is_none_or(|d| d > DOG_NEAR) {
+        return Ok(None);
+    }
+    if player.bridge.distance(host, &chest)?.is_none_or(|d| d > IN_CAMP) {
+        return Ok(None);
+    }
+    log_info!(LOG, "{thrower} throws Scratch's ball at the camp's chest ({chest}) for the dog to fetch");
+    player.bridge.call("UseSpell", &[json!(thrower), json!("Throw_Throw"), json!(chest), json!(ball), json!(0)])?;
+    let throw = &mut player.story.upkeep.camp.fetch;
+    throw.throws += 1;
+    throw.thrown = Some((thrower, Instant::now()));
+    throw.out = false;
+    Ok(Some(Step::Acted("threw Scratch's ball".into())))
 }
 
 /// What is to be done with a container's window that is up.

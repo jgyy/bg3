@@ -157,12 +157,35 @@ const THREATS: &[&str] = &["attack", "kill", "draw your weapon", "strike first"]
 /// Answers that talk a stand-off down, best first.
 const CALMING: &[&str] = &["[persuasion]", "no threat", "[deception]", "[insight]"];
 
+/// The skills whose answers are no lie and no threat (a lie can turn a talk, an intimidation is a quarrel): one of them may stand in for another by what the
+/// speaker adds to the die ([`super::checks::easiest`]).
+const CIVIL_SKILLS: &[&str] = &["persuasion", "insight", "history", "arcana", "religion", "nature", "medicine", "performance", "animal handling", "survival", "investigation", "perception"];
+
+/// The skill the one tag of an answer names (`[RELIGION] ...`), where it is a civil one: None for an answer with no tag, with two (a class's and a skill's),
+/// with a lie's or a threat's, or one that picks a quarrel.
+pub(crate) fn civil_check(text: &str) -> Option<String> {
+    let lower = text.to_lowercase();
+    let mut tags = Vec::new();
+    let mut rest = lower.as_str();
+    while let Some(open) = rest.find('[') {
+        let Some(close) = rest[open..].find(']') else { break };
+        tags.push(&rest[open + 1..open + close]);
+        rest = &rest[open + close + 1..];
+    }
+    match tags.as_slice() {
+        [one] if CIVIL_SKILLS.contains(one) && !PROVOKING.iter().chain(THREATS).any(|w| lower.contains(w)) => Some((*one).to_string()),
+        _ => None,
+    }
+}
+
 /// What is always worth doing where it is offered: kindness to an animal (a dog won so comes to camp), a strange
 /// voice heard out.
 pub(super) const KINDNESS: &[&str] = &["pet him", "pet her", "pet the", "reach out to pet", "you mean no harm", "[animal handling]", "[speak with animals]"];
 /// Astarion's hunger at night: the answers that let him drink from the avatar (the achievement "Just a Nibble"; the bite is a
-/// hurt that passes with a rest, no lasting debuff).
-pub(super) const BLOOD: &[&str] = &["drink from me", "feed on me", "bite me", "let him bite", "let him drink", "you may bite", "you can bite"];
+/// hurt that passes with a rest, no lasting debuff), and Shadowheart's night orchid, offered once a party pack holds one (the achievement "To Bloom in Darkest
+/// Night": the give option of her in-party talk sets `ORI_Shadowheart_State_NightsongPoint_GaveNightOrchid`).
+pub(super) const BLOOD: &[&str] =
+    &["drink from me", "feed on me", "bite me", "let him bite", "let him drink", "you may bite", "you can bite", "night orchid", "give her the orchid", "give shadowheart the orchid"];
 /// An invitation to the party's camp, offered to somebody who is no companion (a rescued prisoner, a stray, an ally): the more of them
 /// the camp holds, the better. (Never "stay in camp", which would leave a companion behind: see `NEVER`.)
 pub(super) const CAMP_INVITES: &[&str] = &[
@@ -187,7 +210,7 @@ pub(super) const CAMP_INVITES: &[&str] = &[
 /// Scenes with a way of their own to win or avoid a fight, by a part of the dialog's name: what to say, and what
 /// never to say. (The gnoll flind turned on its own pack; the ogres cowed by the Absolute's brand; the githyanki
 /// patrol played along with; the lich queen knelt to; no companion given to the fish god.)
-pub(super) const SCENES: [(&str, &[&str], &[&str]); 28] = [
+pub(super) const SCENES: [(&str, &[&str], &[&str]); 30] = [
     // The two tieflings who caged Lae'zel by the crash site (`CHA_LaeZelRecruitment_TieflingsScene`, which starts by itself as they spot the party): lied to
     // that she is dangerous and best left to the party, they walk off alive (`TieflingsLeaveAlone`), and she is let down after. Never attacked, and the cage
     // never shot down for them to kill her (the user, 2026-12-20: "when freeing laezel in act 1, try to avoid killing the 2 tieflings who trapped her").
@@ -226,14 +249,28 @@ pub(super) const SCENES: [(&str, &[&str], &[&str]); 28] = [
         ],
         &["see if this devil bleeds", "the devil dies", "too much at stake", "i can't believe it", "devilish trickery", "won't explain myself to a devil", "i'll be back", "go it alone"],
     ),
-    // (Mizora's pact renewed for his father's life: broken, she sets the spiderlings on the duke at the Iron Throne.)
+    // (Wyll's pact with Mizora is broken: the achievement "Loophole", the user's word 2026-12-21, "break the pact option 1, if need to revert save do so".
+    // She then sets the spiderlings on the duke at the Iron Throne, where he is kept alive (bg3.wiki "Mizora"); the pact renewed for his life is what was
+    // chosen before.)
     (
         "MizorasPact",
-        &["won't let you take my father", "bring back my father", "take my soul, not his"],
-        &["break the pact", "let my father die", "take my father's soul", "then break it already", "then break it now", "let them have him", "remain silent"],
+        &["break the pact", "then break it already", "then break it now"],
+        &["won't let you take my father", "bring back my father", "take my soul, not his", "let my father die", "take my father's soul", "let them have him", "remain silent"],
     ),
     ("MizorasCapture", &["i'm on my way", "make sure it's done", "free zariel's asset"], &[]),
     ("WYR_MeetingMizora", &[], &["let him die for all i care", "better stay that way"]),
+    // (The amulet's ghost in Grymforge (Act1_UND_MonkAmulet.txt): no roll, no penalty, and "Return you where?" sets the flag the crypt of the third act asks for
+    // (`UND_MonkAmulet_Event_OfferedQuest`); it is stowed in the pack, not worn (worn it spends the wearer's wisdom, step by step) and never dropped or
+    // discarded.)
+    ("UND_MonkAmulet", &["give in to the laughter", "return you where", "stow the amulet"], &["drop the amulet", "discard the amulet", "equip the amulet", "fight the urge"]),
+    // (Shirra's crypt in Wyrm's Crossing (Act3_WYR_SentientAmulet.txt): the madness borne, the first check passed by the parasite (wisdom against 2), the
+    // second by the mind or the body; never the refusals, which turn the ghost against the party with Shirra and three greater zombies, nor the two that
+    // give the wisdom up on purpose.)
+    (
+        "WYR_SentientAmulet_Zombie",
+        &["bear the madness", "call on the parasite", "muster your senses", "hold firm", "call on your wits", "steel yourself", "rally the tadpole"],
+        &["i don't want to inherit", "i want no part", "accept the inevitable", "relax your mind"],
+    ),
     // (The strange ox, wherever it is met: told to come out of hiding it fought, and was killed, 2026-12-15. It stands by the party in the
     // last battle if its secret is kept and it is carried into the city.)
     ("DevilishOx", &["is safe with me", "fine. i'll help you", "yes. thank you"], &["coming out of hiding", "show you incapable", "is that a threat", "tear the creature", "homicidal", "attack"]),
@@ -514,6 +551,15 @@ mod tests {
     /// Answers with these texts.
     fn offered(texts: &[&str]) -> Vec<Answer> {
         texts.iter().enumerate().map(|(i, t)| Answer { id: i as i64, text: t.to_string() }).collect()
+    }
+
+    #[test]
+    fn only_a_civil_skill_s_answer_stands_in_for_another() {
+        assert_eq!(civil_check("1. [RELIGION] You have great faith and great resolve - all of you. Trust in that. You need not say goodbye here."), Some("religion".into()));
+        assert_eq!(civil_check("2. [PERSUASION] You can endure it together, as a family. This is what you've been looking for - don't deny yourself."), Some("persuasion".into()));
+        assert_eq!(civil_check("2. [BARBARIAN] [INTIMIDATION] NO. KISS MY FOOT."), None);
+        assert_eq!(civil_check("3. [DECEPTION] I am a friend."), None);
+        assert_eq!(civil_check("4. Leave."), None);
     }
 
     #[test]

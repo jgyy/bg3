@@ -13,9 +13,10 @@ use serde_json::{json, Value};
 
 use super::budget::Cost;
 use super::classes;
-use super::{can_cast, Turn};
+use super::{can_cast, Turn, LOG};
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
+use crate::log_info;
 use crate::play::{story, Player};
 
 /// How far around a character enemies are looked for (an enemy may have run off; the party walks after it).
@@ -68,6 +69,17 @@ const SLEEP: &str = "Target_Sleep";
 const HALT: &str = "Target_Command_Halt";
 /// How many hit points an enemy has at least to be worth blinding (a giant skeleton of 49 strikes twice a round).
 const BLIND_WORTH: i64 = 40;
+/// The haste spell: a second action each turn, double the metres and two points of armour for whoever it is laid on, for as long as its caster keeps
+/// their mind on it (a striker hasted turns two attacks into three, and four with a surge).
+const HASTE: &str = "Target_Haste";
+/// A cleric's mass healing word: a bonus action that heals everybody of the party within reach at once.
+const MASS_WORD: &str = "Shout_HealingWord_Mass";
+/// How many of the party are in need for the mass healing word to be cast, rather than a healing word for one.
+const MASS_NEEDY: usize = 2;
+/// A warlock's or wizard's hold monster: whoever fails its save is held, loses its turns, and takes every blow beside it as a critical one.
+const HOLD_MONSTER: &str = "Target_HoldMonster";
+/// How much life one enemy has at least to be worth a hold monster.
+const HOLD_MONSTER_WORTH: i64 = 80;
 /// A cleric's bless: its two best strikers hit more often for the whole fight.
 pub const BLESS: &str = "Target_Bless";
 /// A cleric's spirit guardians (radiant), and the status of a cleric they surround.
@@ -141,7 +153,7 @@ const HUMANOIDS: [&str; 9] = ["Gith", "Bandit", "Cultist", "Drow", "Duergar", "Z
 /// The shot with the bow or crossbow carried (a character has it while it carries one).
 pub const SHOT: &str = "Projectile_MainHandAttack";
 /// Every spell and action the choices below may make: which of them a party member knows is asked once a turn.
-const SPELLS: [&str; 40] = [
+const SPELLS: [&str; 43] = [
     HEAL,
     SHOT,
     RECKLESS,
@@ -182,6 +194,9 @@ const SPELLS: [&str; 40] = [
     "Target_Blindness",
     "Target_Command_Halt",
     "Target_CureWounds",
+    MASS_WORD,
+    HOLD_MONSTER,
+    HASTE,
 ];
 
 /// An enemy in a fight, as one party member sees it.
@@ -246,7 +261,7 @@ pub fn foes(player: &mut Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
         .filter(|c| {
             !same(c, who)
                 && !c.contains(GUARDIAN_OF_FAITH)
-                && !super::plans::bystander(c)
+                && !super::plans::bystander(c, &player.state.strikers)
                 && !guarded.iter().any(|g| same(g, c))
                 && !player.state.dead.contains(guid(c))
                 && !crate::play::party::company(player, c)
@@ -396,6 +411,35 @@ pub(super) fn healths(player: &Player, who: &str, names: &[&str]) -> Result<Vec<
         .collect())
 }
 
+/// Writes down how a fight stands as `who`'s turn begins: the enemies (all, in sight, within eighteen metres, within five) and the party's hit points
+/// (each member's share, the lowest, how many are down). What a lost fight is read from afterwards: was the party outnumbered where it stood, who
+/// went down first, and what the turns were spent on.
+pub(super) fn situation(player: &mut Player, who: &str, foes: &[Foe]) -> Result<(), BridgeError> {
+    // (Once a round for each member, however many times its turn is gone through.)
+    if !player.combat.used.insert((guid(who).to_string(), format!("situation:{}", player.state.round))) {
+        return Ok(());
+    }
+    let members = story::party(player)?;
+    let names: Vec<&str> = members.iter().map(String::as_str).collect();
+    let shares: Vec<f64> = healths(player, who, &names)?.into_iter().flatten().map(|(share, ..)| share).collect();
+    let down = shares.iter().filter(|s| **s <= 0.0).count();
+    let lowest = shares.iter().copied().fold(1.0, f64::min);
+    let within = |m: f64| foes.iter().filter(|e| e.distance <= m).count();
+    log_info!(
+        LOG,
+        "{who}'s turn, round {}: {} enemies ({} in sight, {} within 18 m, {} within 5 m); the party {} of {} up, the lowest at {:.0}%",
+        player.state.round,
+        foes.len(),
+        foes.iter().filter(|e| e.seen).count(),
+        within(18.0),
+        within(5.0),
+        shares.len() - down,
+        shares.len(),
+        100.0 * lowest
+    );
+    Ok(())
+}
+
 /// An ally fighting beside the party (not of it: the Harpers storming Moonrise) at `low` of its life or less, the one nearest death
 /// first, within a healing word's reach.
 pub(super) fn ally_in_need(player: &Player, who: &str, low: f64) -> Result<Option<String>, BridgeError> {
@@ -513,6 +557,16 @@ fn lend(player: &mut Player, who: &str) -> Result<Option<(String, String)>, Brid
 /// can follow it (an enemy within `reach`), a spiritual weapon when the fight is worth its slot, a second wind.
 pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reach: f64, guard: &[&str]) -> Result<Option<Bonus>, BridgeError> {
     let own = health(player, who)?;
+    // (Two of the party or more in need, one mass healing word for them all, where it is known: Shadowheart cast none of her three
+    // healing spells through a lost fight in which three of the four were down, 2026-12-21.)
+    if let Some(cost) = can_cast(player, who, t, MASS_WORD, 0.0)? {
+        let members = story::party(player)?;
+        let names: Vec<&str> = members.iter().map(String::as_str).collect();
+        let needy = healths(player, who, &names)?.into_iter().flatten().filter(|(share, d, _)| *share <= LOW && *d <= HEAL_RANGE).count();
+        if needy >= MASS_NEEDY {
+            return Ok(Some(Bonus::Spell(MASS_WORD, who.to_string(), cost)));
+        }
+    }
     if let Some(cost) = can_cast(player, who, t, "Target_HealingWord", 0.0)? {
         let mut worst: Option<(f64, String)> = None;
         // (The healer itself sooner than the others: with it down, nobody is healed.)
@@ -540,6 +594,13 @@ pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reac
         // (Nobody of the party needing it: an ally beside it, down or nearly.)
         if let Some(ally) = ally_in_need(player, who, ALLY_LOW)? {
             return Ok(Some(Bonus::Spell("Target_HealingWord", ally, cost)));
+        }
+    }
+    // (A second wind before a potion: it costs no potion, and comes back with a short rest. Lae'zel drank potions through a lost fight with
+    // it unused, 2026-12-21.)
+    if t.bonus > 0 && own.is_some_and(|share| share < 0.5) {
+        if let Some(cost) = can_cast(player, who, t, "Shout_SecondWind", 0.0)? {
+            return Ok(Some(Bonus::Spell("Shout_SecondWind", who.to_string(), cost)));
         }
     }
     // (Outnumbered badly, a potion is drunk sooner: a few blows in one round take more than the last of it.)
@@ -717,6 +778,27 @@ pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], focus: &[
             return Ok(Some((GUARDIANS, who.to_string(), cost)));
         }
     }
+    // Against a crowd, the party's best striker (the one with the most life, in reach of the caster) is hasted, once a fight by each caster who knows it:
+    // a whole action more each turn does more than anything else a caster has for a crowd of weak foes (the cloister's two dozen).
+    let hasted = (guid(who).to_string(), HASTE.to_string());
+    if !sparing && foes.len() >= BLESS_CROWD && !player.combat.used.contains(&hasted) {
+        if let Some(cost) = can_cast(player, who, t, HASTE, 1.0)? {
+            let members = story::party(player)?;
+            let names: Vec<&str> = members.iter().map(String::as_str).collect();
+            let states = healths(player, who, &names)?;
+            let best = members
+                .iter()
+                .zip(states)
+                .filter(|(m, _)| !caster(m) && !same(m, who))
+                .filter_map(|(m, state)| state.map(|s| (m, s)))
+                .filter(|(_, (share, d, _))| *share > 0.0 && *d <= SPELL_RANGE)
+                .max_by(|a, b| (a.1).2.total_cmp(&(b.1).2));
+            if let Some((target, _)) = best {
+                player.combat.used.insert(hasted);
+                return Ok(Some((HASTE, target.clone(), cost)));
+            }
+        }
+    }
     // Against a crowd, the party's strikers are blessed first (once a fight: its two targets are whoever leads
     // the party and, by the caster's own hand, the fighter beside them, see `super::cast`).
     let blessed = (guid(who).to_string(), BLESS.to_string());
@@ -774,6 +856,17 @@ pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], focus: &[
             if let Some((_, enemy)) = strongest {
                 player.combat.held.insert(guid(who).to_string());
                 return Ok(Some(("Target_HoldPerson", enemy.name.clone(), cost)));
+            }
+        }
+    }
+    // A hold monster on the heavy hitter of a fight (not the undead, which no hold takes): once a fight by each who knows it, and not
+    // while a spell of the mind is kept up (`can_cast` sees to that).
+    let held = (guid(who).to_string(), HOLD_MONSTER.to_string());
+    if !sparing && !player.combat.used.contains(&held) {
+        if let Some(enemy) = near.iter().filter(|e| e.hp >= HOLD_MONSTER_WORTH && !undead(&e.name) && !e.asleep).max_by_key(|e| e.hp) {
+            if let Some(cost) = can_cast(player, who, t, HOLD_MONSTER, 0.0)? {
+                player.combat.used.insert(held);
+                return Ok(Some((HOLD_MONSTER, enemy.name.clone(), cost)));
             }
         }
     }

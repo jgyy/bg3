@@ -24,6 +24,7 @@ mod roster;
 pub mod shrines;
 mod sides;
 mod strikes;
+mod talk;
 pub mod travel;
 pub mod upkeep;
 pub mod walkthrough;
@@ -33,7 +34,6 @@ pub use super::party::party;
 pub(crate) use orders::at_speed;
 pub(crate) use strikes::{bombs_owed, BOMB_KIND};
 
-use super::state::GameState;
 use super::{Player, Step};
 use crate::bridge::osi::{flat_distance, same};
 use crate::bridge::ui::Screen;
@@ -207,14 +207,20 @@ pub struct Story {
     uses: (&'static str, u32),
     /// when the objective's item was last used
     used_at: Option<Instant>,
+    /// the objective whose item, one the story answers to once, was used and whose use is not seen out yet (see [`strikes::once_over`])
+    once: Option<&'static str>,
     /// the casts from afar at things (see [`strikes::shoot`])
     pub(crate) shot: strikes::Shot,
     /// since when the party gathers before a wall that opens for a moment (see [`strikes`])
     gathers_since: Option<Instant>,
     /// the talks asked for of an objective: its name and how many
-    talks: (&'static str, u32),
+    pub(crate) talks: (&'static str, u32),
     /// when the objective's talk was last asked for
-    asked_to_talk: Option<Instant>,
+    pub(crate) asked_to_talk: Option<Instant>,
+    /// when an answer of the objective's own wishes was last given in a talk
+    pub(crate) own_answer: Option<Instant>,
+    /// who of the party had Cull the Weak turned off by the non-lethal blows' toggle (the same group), to have it turned on again
+    pub(crate) culls_off: Vec<String>,
     /// the stand by the objective's target (see `orders::stalled`)
     stand: orders::Stand,
     /// objectives given up, and when (as the bot's clock tells it, and as the calendar does: the second is kept across runs)
@@ -418,30 +424,6 @@ impl Story {
     pub fn companions(&self) -> Vec<String> {
         let walking = super::party::walking_with(self.host().unwrap_or_default());
         walking.iter().map(|c| c.to_string()).chain(self.roster.iter().filter(|r| !walking.iter().any(|w| same(w, r))).cloned()).collect()
-    }
-
-    /// The answers the walkthrough wants picked (texts to prefer) and avoided, for the dialog running now.
-    pub fn dialog_wishes(&self, _state: &GameState) -> (Vec<&'static str>, Vec<&'static str>) {
-        let mut avoid = ALWAYS_AVOID.to_vec();
-        if let Some(wished) = self.errand {
-            // An errand (a companion to raise) has its own answers to look for.
-            return (wished.to_vec(), avoid);
-        }
-        let mut prefer = match self.current() {
-            Some(o) => {
-                avoid.extend_from_slice(o.avoid);
-                o.prefer.to_vec()
-            }
-            None => Vec::new(),
-        };
-        prefer.extend_from_slice(ALWAYS_PREFER);
-        (prefer, avoid)
-    }
-
-    /// Whether the conversations met now are the objective's own (a companion to recruit, someone to talk to, an
-    /// errand's): those are seen through; any other is left when a way out is offered.
-    pub fn in_talks(&self) -> bool {
-        self.errand.is_some() || self.current().is_some_and(|o| matches!(o.goal, Goal::Talk(_) | Goal::Take(_)) || matches!(o.done, Done::InParty(_)))
     }
 }
 
@@ -878,7 +860,11 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                 Some((name, was, since, seen)) if name == o.name && crate::bridge::osi::flat_distance(was, at) < STOOD_NEAR && seen.elapsed() < STOOD_GAP => {
                     // (A talk or a blow at a door is no standing still: the clock starts afresh as it ends. The kid Meli's talk ran ten seconds, and the
                     // objective was given up in the five after it, before its next step was ordered, 2026-12-18.)
-                    let since = if player.state.in_dialog() || player.story.used_at.is_some_and(|t| t.elapsed() < STOOD_FOR / 2) { Instant::now() } else { since };
+                    let since = if player.state.in_dialog() || player.story.dialog_seen.is_some_and(|d| d > seen) || player.story.used_at.is_some_and(|t| t.elapsed() < STOOD_FOR / 2) {
+                        Instant::now()
+                    } else {
+                        since
+                    };
                     player.story.stood = Some((name, was, since, Instant::now()));
                     // (Not for what the story cannot go on without, for long: felt out, and the host may stand while scenes play.)
                     // (A talk or a wait that holds the party is no side matter: the counsellor's last talk was given up after 17 s, and she burnt.)
@@ -924,6 +910,10 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     }
     let after_upkeep = began.elapsed();
     if !player.state.in_combat() && !player.state.in_dialog() && !player.travel.solo {
+        // (A use the story answers to once is seen out first: a walk to a sack called the host off the button, 2026-12-21.)
+        if let Some(step) = strikes::once_over(player, o) {
+            return Ok(step);
+        }
         crate::play::party::leave_turns(player, &host)?;
         if let Some(step) = sides::step(player, &host, o, began)? {
             return Ok(step);
@@ -954,6 +944,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::play::state::GameState;
 
     #[test]
     fn a_button_pressed_after_the_save_loaded_is_pressed_again() {

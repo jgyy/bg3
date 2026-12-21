@@ -6,8 +6,8 @@ use serde_json::json;
 
 use super::LOG;
 use crate::bridge::BridgeError;
-use crate::log_info;
 use crate::play::{Player, Step};
+use crate::{log_info, log_warning};
 
 /// The status of a character that is down (and can be helped up).
 const DOWNED: &str = "DOWNED";
@@ -20,12 +20,85 @@ const HELP_TRIES: u32 = 8;
 const HELP_LEFT: Duration = Duration::from_secs(5 * 60);
 /// How near a downed party member the helper walks before helping (Help is a touch).
 const HELP_REACH: f64 = 2.0;
+/// How far apart the helper and the fallen are at most for a walk to bring them together, in metres (a camp lies off its level's map, hundreds of metres from any ground of it).
+const FAR_APART: f64 = 300.0;
+
+/// How much of its life a member helped up is healed to at least before the game is saved and the party goes on.
+const HELPED_UP: f64 = 0.35;
+/// How many potions and spells at most go on the members helped up before the party goes on as it is.
+const HELPED_MENDS: u32 = 6;
+/// How soon after a help up a member found down again counts as laid down again (by what lies about them).
+const DOWN_AGAIN: Duration = Duration::from_secs(90);
+/// How far about a member laid down again the living enemies and the ground that hurts are looked for, in metres.
+const DOWN_LOOK: f64 = 40.0;
+/// The healing spells cast out of a fight, the one that mends most first.
+const HEALS: [&str; 2] = ["Target_CureWounds", "Target_HealingWord"];
+
+/// Heals `member` (at `hp` of `max`) out of a fight: a potion it carries, or a healing spell of whoever of `party` knows one and has a
+/// slot for it (`spells` casts at most for the objective `name`, counted with the potions when `count_potions`). The step, or None
+/// where nothing is left to heal with. (Used before a hard fight no rest can be had for, and after a help up.)
+pub(super) fn mend(
+    player: &mut Player,
+    party: &[String],
+    member: &str,
+    (hp, max): (i64, i64),
+    (name, limit): (&'static str, u32),
+    why: &str,
+    count_potions: bool,
+) -> Result<Option<Step>, BridgeError> {
+    let spent = player.story.upkeep.patch_casts.filter(|(of, _)| *of == name).map_or(0, |(_, casts)| casts);
+    let asked: Vec<(&str, &str)> = crate::play::combat::tactics::POTIONS.iter().map(|potion| (*potion, member)).collect();
+    if !count_potions || spent < limit {
+        if let Some(potion) = player.bridge.items_in_inventories(&asked)?.into_iter().flatten().next() {
+            log_info!(LOG, "{member} drinks a healing potion {why} ({hp}/{max})");
+            player.bridge.use_item(member, &potion, "bg3bot_drink")?;
+            player.story.upkeep.patched = Some(Instant::now());
+            if count_potions {
+                player.story.upkeep.patch_casts = Some((name, spent + 1));
+            }
+            return Ok(Some(Step::Acted("drank a potion".into())));
+        }
+    }
+    if spent >= limit {
+        return Ok(None);
+    }
+    player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
+    for (spell, healer) in HEALS.iter().flat_map(|spell| party.iter().map(move |healer| (*spell, healer))) {
+        if !player.bridge.has_spell(healer, spell)? {
+            continue;
+        }
+        let cost = player.combat.costs.of(spell);
+        let Some(paid) = crate::play::combat::budget::payable(player, healer, spell, &cost, 0.0)? else { continue };
+        log_info!(LOG, "{healer} casts {spell} on {member} {why} ({hp}/{max})");
+        player.combat.ledger.charge(healer, &paid, spell);
+        player.bridge.use_spell(healer, spell, member)?;
+        player.story.upkeep.patched = Some(Instant::now());
+        player.story.upkeep.patch_casts = Some((name, spent + 1));
+        return Ok(Some(Step::Acted(format!("cast {spell}"))));
+    }
+    Ok(None)
+}
+
+/// Says what lies about `down`, found down again within [`DOWN_AGAIN`] of being helped up: the living enemies near, and whether the
+/// ground that hurts is under them. (Nothing told why Shadowheart fell again and again, 2026-12-21.)
+fn down_again(player: &mut Player, down: &str) -> Result<(), BridgeError> {
+    let mut foes = Vec::new();
+    for other in player.bridge.characters_around(down, DOWN_LOOK)? {
+        if !player.bridge.is("IsDead", &other)? && player.bridge.is_enemy(down, &other)? {
+            foes.push(format!("{other} ({:.0} m)", player.bridge.distance(down, &other)?.unwrap_or(-1.0)));
+        }
+    }
+    let burning = ["BURNING", "POISONED", "BLEEDING", "ACID"].into_iter().filter(|s| player.bridge.has_status(down, s).unwrap_or(false)).collect::<Vec<_>>();
+    log_warning!(LOG, "{down} is down again within {} s of being helped up: enemies near {foes:?}, statuses {burning:?}", DOWN_AGAIN.as_secs());
+    Ok(())
+}
 
 /// Helps a downed party member up, as a player does out of a fight (a living member walks over and uses Help); once
 /// nobody is down, the game is saved if a fight's save waited for it. The step, or None when nobody is down.
 pub(super) fn help_up(player: &mut Player) -> Result<Option<Step>, BridgeError> {
     let mut down = None;
     let mut able = Vec::new();
+    let mut hurt: Option<(String, i64, i64)> = None;
     for member in crate::play::story::party(player)? {
         // (The dead are not helped up: they are raised, by a scroll or by Withers.)
         if player.bridge.is("IsDead", &member)? {
@@ -35,11 +108,27 @@ pub(super) fn help_up(player: &mut Player) -> Result<Option<Step>, BridgeError> 
             // (Down, not merely at no hit points: the story's own damage can leave a character standing with
             // none, whom no helping hand does anything for: a rest does. And one down may have one, given it by a scene.)
             Some(..=1) if player.bridge.has_status(&member, DOWNED)? => down = down.or(Some(member)),
-            Some(hp) if hp > 0 => able.push(member),
+            Some(hp) if hp > 0 => {
+                // (One got up has a point or a few: the next scratch lays them down again. Shadowheart was helped up four times in a minute, 2026-12-21.)
+                if let Some(max) = player.bridge.max_hitpoints(&member)?.filter(|max| *max > 0 && (hp as f64) < HELPED_UP * *max as f64) {
+                    if hurt.as_ref().is_none_or(|(_, h, m)| (hp as f64 / max as f64) < *h as f64 / *m as f64) {
+                        hurt = Some((member.clone(), hp, max));
+                    }
+                }
+                able.push(member);
+            }
             _ => {}
         }
     }
     let Some(down) = down else {
+        if let (true, Some((member, hp, max))) = (player.story.upkeep.helped, hurt) {
+            if player.story.upkeep.patched.is_some_and(|t| t.elapsed() < super::PATCH_TIME) {
+                return Ok(Some(Step::Waited(format!("{member} is healed after the help up"))));
+            }
+            if let Some(step) = mend(player, &able, &member, (hp, max), ("helped up", HELPED_MENDS), "after the help up", true)? {
+                return Ok(Some(step));
+            }
+        }
         if std::mem::take(&mut player.story.upkeep.helped) {
             log_info!(LOG, "everybody is up: saving the game (quicksave)");
             player.save()?;
@@ -58,6 +147,20 @@ pub(super) fn help_up(player: &mut Player) -> Result<Option<Step>, BridgeError> 
     let Some((_, helper)) = helper else { return Ok(None) };
     if player.story.upkeep.last_help.is_some_and(|t| t.elapsed() < crate::play::story::at_speed(player, HELP_EVERY_GAME)) {
         return Ok(Some(Step::Waited(format!("{helper} helps {down} up"))));
+    }
+    // (One of them in the camp and the fallen out in the world, or the other way about: no walk leads from the one to the other, and the help
+    // is asked for in vain; it is left to a rest, or to the camp's being left. Forty tries were made so, 2026-12-21.)
+    if player.bridge.distance(&helper, &down)?.is_none_or(|d| d > FAR_APART) {
+        let fallen = &mut player.story.upkeep.fallen;
+        if fallen.2.is_none_or(|since| since.elapsed() >= HELP_LEFT) {
+            log_info!(LOG, "{down} lies out of the helper {helper}'s reach (not on the same ground): left to a rest for a while");
+            *fallen = (down, 0, Some(Instant::now()));
+        }
+        return Ok(None);
+    }
+    let again = player.story.upkeep.helped_at.get(&down).is_some_and(|t| t.elapsed() < DOWN_AGAIN);
+    if again {
+        down_again(player, &down)?;
     }
     let fallen = &mut player.story.upkeep.fallen;
     if fallen.0 != down {
@@ -84,6 +187,7 @@ pub(super) fn help_up(player: &mut Player) -> Result<Option<Step>, BridgeError> 
         log_info!(LOG, "no walk of the map's to {down}: the help is asked for from where {helper} stands");
     }
     log_info!(LOG, "{helper} helps {down} up");
+    player.story.upkeep.helped_at.insert(down.clone(), Instant::now());
     player.bridge.call("UseSpell", &[json!(helper), json!("Target_Help"), json!(down), json!(down), json!(0)])?;
     Ok(Some(Step::Acted("helped a downed ally up".into())))
 }

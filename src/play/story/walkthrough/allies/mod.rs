@@ -6,6 +6,7 @@ use super::act3::{LORROAKAN, TOWER_EXIT, TOWER_PORTAL};
 use super::{plain, Done, Goal, Objective, SHADOWHEART, WYLL};
 
 pub(super) mod cellars;
+pub(super) mod errands;
 pub(super) mod florrick;
 pub(super) mod foundry;
 pub(super) mod gale;

@@ -309,6 +309,11 @@ fn to_camp(player: &mut Player, screen: &Screen, o: &Objective, next: &Change) -
     if player.story.roster_of.visit.is_some_and(|t| t.elapsed() < VISIT_EVERY) {
         return Ok(Some(Step::Waited(format!("{}: on the way to camp", o.name))));
     }
+    // (Not with somebody lying down in the world: the party that goes to camp leaves them there, and the helping hand, asked for from camp, reaches nobody.
+    // Two of the four were left so after the fight in Gortash's office, and the other two tried forty times to help them, 2026-12-21.)
+    if super::sides::someone_at_no_hp(player)? {
+        return Ok(None);
+    }
     if screen.named("GoToCampItem").is_none_or(|n| n.enabled == Some(false)) || !upkeep::click(player, screen, "GoToCampItem")? {
         return Ok(None);
     }

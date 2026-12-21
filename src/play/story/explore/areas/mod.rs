@@ -153,7 +153,7 @@ impl Visits {
 /// under Wyrm's Rock once Gortash is crowned and the fortress lets the party walk it; the cellars his people keep once the pact
 /// with him is made (a slip there before it is a fight with them), and the Foundry after the Iron Throne, which a switch in it takes
 /// away unvisited.
-const AFTER: [(&str, &str); 8] = [
+const AFTER: [(&str, &str); 9] = [
     ("UND_", "break the moonstone of the Selûnite outpost"),
     ("WYR_WyrmsRock", "see Gortash crowned"),
     ("WYR_AnsurDungeon", "see Gortash crowned"),
@@ -162,6 +162,9 @@ const AFTER: [(&str, &str); 8] = [
     ("CTY_FireWorks", "go back to Wyrm's Rock for Gortash"),
     ("CTY_SteelWatch", "go back to Wyrm's Rock for Gortash"),
     ("CTY_SteelWatch", "take the submersible to the Iron Throne"),
+    // (The game's level is the eleventh, but its two dozen, the Justiciar and Viconia took the whole party down there at that level,
+    // 2026-12-21: the cloister is walked into at the twelfth.)
+    ("CTY_SharranGrotto", "grow to level 12 for Bhaal's temple"),
 ];
 
 /// The starts of the names of the areas not to be walked into yet: those whose objective of [`AFTER`] is neither done nor

@@ -71,7 +71,8 @@ screen, and do one thing:
   since, 2026-12-16; after three times the stage is entered short, with a warning in the log),
   **exploring** each level before the story goes on (`explore`): where a guide's places are known (`story/guide/`:
   chests, people, quests, secrets, books, levers and ways in from bg3.wiki, by their in-game map coordinates), those are
-  walked to first, then every part of the walkable ground not seen on the way. The nearest unseen by the walk first, one area of a guide
+  walked to first, then every part of the walkable ground not seen on the way (not once every one of the party stands at level 12, the top: the ground earns nothing then, and neither does a hunt for
+  stragglers, so only a guide's places and the areas not yet set foot in are gone to). The nearest unseen by the walk first, one area of a guide
   finished before the next, none more than 350 m off by every way, clear of what is too strong yet; loose things
   worth carrying, food and gold and the like, are picked up on the way, `loot/loose`; a pass that has found little new
   ground for a quarter of an hour, or whose last three walks brought none, is left for a later one (the quest markers,
@@ -251,7 +252,9 @@ one at death's door beside a healer is healed by touch; one killed is raised in 
 revivify and gets to the body (each member carries one). Nobody walks out of an able enemy's reach (its free blow),
 and a Guardian of Faith is never walked up to. Where the walkthrough wants someone or something kept whole (Halsin and
 his portal), the enemies within five metres of it are struck first, nobody walks farther than nine metres from it,
-and no fireball or grenade bursts over it.
+and no fireball or grenade bursts over it. The party stays together (`combat/closing/party.rs`): nobody walks, dashes or
+flies to a spot more than twelve metres (ten against a crowd) from every other member who is up, and one that stands
+more than three metres beyond that is walked back along the map's way (a dash first where one turn does not bring it back).
 
 **Area spells, and what a slot is spent on** (`combat/blasts.rs`, `combat/tactics.rs`). Every spell that hurts more than one at a
 throw is weighed by what it takes off those it catches, less a little for its slot: fireball, shatter, lightning bolt, ice
@@ -561,15 +564,18 @@ beside its logs (`bot.log`, `bridge.log`, `game.log`).
 ## Steam achievements
 
 Finishing one playthrough comes first; achievements the bot can earn without risking it are added as it goes (each is
-earned whether or not the account has it already).
+earned whether or not the account has it already). What the account holds is read from Steam's own cache, without a network
+call: `python3 -I ~/Library/Application\ Support/bg3bot/probes/achievements.py` (the cache is written now and then, so a
+run's newest unlocks show a while late).
 
 | Status | Achievements |
 |---|---|
 | Come with the story | Descent From Avernus, The Plot Thickens, The City Awaits, All's Well That Ends Well, Hero of the Forgotten Realms, Roleplayer, Bedrolls and Breakfast, Repairing the Weave (Gale kept alive) |
-| Done by the bot | Bookworm (every book and letter carried is read) |
-| Partly | You Have Two Hands for a Reason (the dog is befriended; the owlbear cub needs its cave reached), Leave No One Behind (the child Arabella is saved; the other tieflings are not yet looked after) |
-| Not yet | Expand Your Mind, Dig for Victory, No Penny Required, Escapologist, Homebrewer, Rude Crude and Full of Attitude, Forged in Blood and Fire, A Grym Fate, Pest Control (these three need the Underdark), Under Lock and Key, She Cannot Be Caged!, Taking Blood, Mind Blown, Kill Two Birds With One Gnome, Busker, Action Surge, Fists of Fury, Non-Invasive Procedure, Penny Pincher, No Free Lunches, Fancy Footwork, First Blood, Interfectorem Draconis, Crash Landing, Bottoms Up, Shove Off, Punch Drunk, Fetch Quest, The Lich-Queen's Wrath, To Bloom in Darkest Night, Hot Date, Just a Nibble, Loophole |
-| Another run (evil, Dark Urge, other ending, Tactician or Honour, or against how this one is played) | Absolute Power Corrupts, Sins of the Father, Ceremorphosis, Murder in Baldur's Gate, Embrace Your Urge, Critical Hit, Foehammer, Devil's in the Details (its devil is left in the prologue), Outsourcing (no hirelings), Jack-of-all-Trades (needs multiclassing) |
+| Done by the bot | Bookworm's reading (every book and letter carried is read: the count is not yet 100 in the game's save, see below), Just a Nibble (Astarion's bite), Action Surge (Lae'zel surges), Fists of Fury, Shove Off, Punch Drunk, Bottoms Up, No Penny Required (Detect Thoughts) and the other fights' and deeds' ones the account already holds (2026-12-20: 32 of 54) |
+| Coded for Act 3 (First Blood and Fetch Quest unlocked live on 2026-12-21, the rest not seen yet) | First Blood (Orin is struck first while her six reapers chant: they are spared, her shield stripped by magic missiles, `combat/plans.rs`), Loophole (Wyll's pact is broken at Mizora's camp visit, by the user's word, `dialog/answers.rs`; the duke is then kept alive at the Iron Throne), Fetch Quest (a camp night errand: whoever carries Scratch's Ball throws it at the camp's chest with `Throw_Throw`, as the story's own scripts do, and waits for the dog to bring it back, `story/upkeep/camp.rs`), Crash Landing (Ansur is left be on the ground at three tenths of his life, for ten rounds at most, and struck down while he flies: `combat/plans.rs::without_ansur`), Leave No One Behind (all fifteen of the achievement's tieflings are in the company guard, `story/company.rs`), To Bloom in Darkest Night (night orchids are picked up, `loot/loose.rs`, and the give answer of Shadowheart's camp talk is preferred, `dialog/answers.rs`) |
+| Earnable in Act 3, not coded yet (audit of 2026-12-21) | Bookworm (the game counts distinct books in the savegame, so reads made before a load are lost: 78 of 100 in Steam's cache), Outsourcing (hire a hireling at Withers once, `PROC_Hirelings_Hire`), Kill Two Birds With One Gnome (`Throw_ImprovisedWeapon` at an enemy with another enemy as the object), Busker (an instrument from Quirkilious and 100 coins of tips from `Bard_Perform_*`), Mind Blown (the Emperor's romance: the old hideout under the Elfsong, a long rest there), Hot Date (a Karlach date, if her romance is open to Wyll) |
+| Missed in the first two acts (an old save only) | A Grym Fate, Forged in Blood and Fire, Rude Crude and Full of Attitude, She Cannot Be Caged! |
+| Another run (evil, Dark Urge, other ending, Tactician or Honour, or against how this one is played) | Sins of the Father, Ceremorphosis, Murder in Baldur's Gate, Embrace Your Urge, Critical Hit, Foehammer; Ceremorphosis (the brain's mind flayer ending) and Murder in Baldur's Gate (Sarevok's baptism) would cost the best ending or a life, so they wait for the user's word |
 
 ## Running
 

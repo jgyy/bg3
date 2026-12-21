@@ -33,7 +33,7 @@ const STEPPED_OFF: f64 = 0.8;
 /// across; a stair that leads elsewhere sets its user down far off).
 pub(crate) const WALKED_OFF: f64 = 8.0;
 /// The status the engine gives a character while it climbs.
-const CLIMBING: &str = "CLIMBING";
+pub(crate) const CLIMBING: &str = "CLIMBING";
 /// How long a climb ordered is given to begin, at the game's own speed (its climber walks up to the first rung): one not
 /// begun by then the game did not take up.
 const BEGINS_IN: Duration = Duration::from_secs(3);

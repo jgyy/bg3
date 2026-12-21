@@ -24,7 +24,7 @@ mod tinker;
 mod treasure;
 mod walled;
 
-use extras::{extras, quests};
+use extras::{bring, extras, quests};
 pub(crate) use limits::{barred, guarded, not_yet, off_limits};
 use limits::{closed_off, within, within_flat};
 use report::{clusters, picture};
@@ -187,8 +187,10 @@ pub struct Explorer {
     failed: BTreeMap<String, BTreeMap<[i32; 3], u32>>,
     /// the tile walked to now, the nearest the walk got to it, and when it got that near
     going: Option<(Tile, f64, Instant)>,
-    /// how long the walk to it has taken (interruptions aside)
+    /// how long the walk to it has taken (interruptions aside), and how long a walk the tile was chosen for
     taken: Duration,
+    /// the walk the tile was chosen for, in metres (the map's way is asked again once the walk is under way)
+    estimate: f64,
     /// when the walk was last looked at
     looked: Option<Instant>,
     /// where the host last moved from, and when
@@ -520,6 +522,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         },
     };
     if player.story.explore.tiles.as_ref().is_none_or(|(of, _)| *of != level) {
+        let capped = super::levels::capped(player)?;
         let Some(map) = player.travel.chart.maps.of(&level) else {
             log_warning!(LOG, "{name}: no map of {level}: it cannot be explored");
             return Ok(None);
@@ -529,7 +532,9 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         // everything is touched, the ground alone.)
         let guided = if super::loot::touch::everything_on(&level) { Vec::new() } else { guide::spots(&level, &map.grid) };
         let places = guided.len();
-        let all: Vec<Tile> = guided.into_iter().chain(tiles(&map.grid)).collect();
+        // (Every one of the party at the top level: the guide's places only, where the ground earns nothing. The Lower City's plain ground, a thousand parts of it, was roamed over
+        // for experience nobody could be given any more, 2026-12-21.)
+        let all: Vec<Tile> = guided.into_iter().chain(if capped { Vec::new() } else { tiles(&map.grid) }).collect();
         log_info!(LOG, "{name}: {} spots of {level} to see ({places} of a guide, then {} parts of its ground)", all.len(), all.len() - places);
         player.story.explore.take_up(&level, all);
     }
@@ -589,6 +594,11 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         let left = player.travel.chart.left(&format!("explore {:?}", tile.key), from);
         if player.story.explore.seen.get(&level).is_some_and(|s| s.contains(&tile.key)) {
             player.story.explore.going = None;
+        } else if let Some(d) = left.filter(|d| best == f64::MAX && *d > TRIP.max(3.0 * player.story.explore.estimate + 100.0) && !super::loot::touch::everything_on(&level)) {
+            // (The walk the tile was chosen for was a short one and the map's way is far longer, round doors and drops the first search did not know: not walked for minutes
+            // before the patience runs out, 2026-12-21: 176 m chosen, 2,655 m by the way, left after two minutes and forty seconds.)
+            log_info!(LOG, "{name}: the map's way to {:?} is {d:.0} m, not the {:.0} m it was chosen for: left for now", tile.spot, player.story.explore.estimate);
+            player.story.explore.leave(&level, tile.key);
         } else if let Some(d) = left.filter(|d| *d < best - 2.0 && player.story.explore.taken < TILE_TIME) {
             player.story.explore.going = Some((tile, d, Instant::now()));
         } else if player.travel.chart.short().is_some_and(|short| short > NO_ROUTE_SHORT) {
@@ -763,7 +773,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         let what = guide::name(&level, tile.key).unwrap_or_else(|| "the ground".to_string());
         log_info!(LOG, "{name}: on to {what} at [{:.0}, {:.0}, {:.0}] ({walk:.0} m walk; {seen} seen, {} to go)", tile.spot[0], tile.spot[1], tile.spot[2], open.len());
         player.story.explore.going = Some((tile, f64::MAX, Instant::now()));
-        player.story.explore.taken = Duration::ZERO;
+        (player.story.explore.taken, player.story.explore.estimate) = (Duration::ZERO, walk);
     }
     let Some((tile, _, _)) = player.story.explore.going else { return Ok(Some(Step::Acted(format!("{name}: looking for the way on")))) };
     let towards = format!("explore {:?}", tile.key);
@@ -782,17 +792,6 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         }
     }
     Ok(Some(Step::Acted(format!("{name}: exploring"))))
-}
-
-/// Brings the party to `place` by the map where it is together; whether the journey was begun. What is walked from there
-/// is searched afresh the next time: ways close (a lock left alone, a jump that failed).
-fn bring(player: &mut Player, who: &str, place: &str) -> bool {
-    if !(super::travel::together(player, who) && super::waypoint::travel(player, place)) {
-        return false;
-    }
-    player.story.explore.brought.insert(place.to_string(), Instant::now());
-    player.story.waypoints.forget_walks();
-    true
 }
 
 /// The tile of `open` the shortest walk leads to (`walks` in the same order), with that walk.

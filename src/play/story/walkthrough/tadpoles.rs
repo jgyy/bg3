@@ -13,6 +13,10 @@
 //! Every word is the game's own, out of each companion's talk (read with `probes/dialog.py`).
 
 use super::*;
+use crate::logging::Logger;
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.story");
 
 /// The specimen on the desk in the Lodge's upper floor.
 const LODGE: &str = "S_LOW_TheLodge_TadpoleJar_095cd8f1-4b14-4121-b672-94802ffd7c90";
@@ -22,6 +26,10 @@ const SUNDRIES: &str = "UNI_TadpolePowerJar_002_a27e968b-2214-48c9-a4c9-b7a2d58c
 const MERMAID: &str = "UNI_TadpolePowerJar_000_e3e9cb2a-4618-44a6-aeae-489ea71c07bc";
 /// The one on a table of the Steel Watch's laboratory, under its foundry.
 const LABORATORY: &str = "S_LOW_LabRoomTadpole_1921681c-3d59-4384-96fd-396d1a55a2d5";
+/// Set as the party steps into the hag's cellar under the Blushing Mermaid, a level-11 place behind its own quest (Act3b_LOW_BlushingMermaid.txt:
+/// the party-progress trigger of the "haggy cellar"). The jar by the cauldron is not walked to before: with no way on towards it, the step came
+/// back every minute and a half and dropped out again, 2026-12-21.
+const MERMAID_CELLAR: Done = Done::Flag("LOW_BlushingMermaid_State_EnteredHagCellar_NoHagReveal_42a4b333-0d02-4397-b232-9d35aa1ccccd");
 /// A wooden trunk on the ship by the foundry's docks: an illusion, gone as soon as a hand is laid on it.
 const TRUNK: &str = "S_LOW_TadpoleTransport_SolidCrate01_9c036c50-d32e-4e32-8ccd-eaec2dac7620";
 /// What it hides: Ketheric's shipment to Gortash, six specimens in a nursery that no blow may hit (all in it break with it).
@@ -37,6 +45,8 @@ const GORTASH: &str = "S_GLO_Gortash_b878a854-f790-4999-95c4-3f20f00f65ac";
 
 /// The object flag of one who has agreed to the Emperor's tadpole.
 const EVOLVES: &str = "GLO_Daisy_State_AstralIndividualAccepted_9c5367df-18c8-4450-9156-b818b9b94975";
+/// The status of one who has taken the gift in.
+const HALF_ILLITHID: &str = crate::play::state::HALF_ILLITHID;
 /// The story's flag of the gift handed to the party.
 const RECEIVED: &str = "GLO_Tadpole_State_ReceivedAstralTadpole_390b8985-7256-42c0-a205-62e5f275d55d";
 /// The gift itself, by its kind: whichever thing of the party's packs is one.
@@ -86,27 +96,16 @@ const LET_BE: &[&str] = &[
     "weakest moment",
 ];
 
-/// Declares when a companion is done with the gift: agreed to it, out of the party, the gift not there, or the asking given up in any of the three lands
-/// (asked in one, they are not asked again in the next: each refusal costs their regard for the host).
+/// The global flag set once the gift has been destroyed (stomped on, crushed): nobody can have it, and the save before it is the way back.
+const DESTROYED: &str = "GLO_Tadpole_Event_AstralTouchedTadpoleDestroyed_7c43d181-2bb0-ed4d-5fed-c19752617955";
+
+/// Declares when a companion is done with the Emperor's gift: agreed to it and took it in, or the gift is not there to be shared. (Not "given up in an
+/// earlier land": a talk that opened no conversation, as the three at the astral shore did on 2026-12-21, is no refusal, and a
+/// companion left without the gift for it was never asked again, the user's wish of that day: "get every single party member to be half illithid".)
 macro_rules! shared {
     ($done:ident, $who:ident, $nick:literal) => {
         #[doc = concat!("When ", $nick, " is done with the Emperor's gift.")]
-        const $done: Done = Done::Either(
-            &Done::On(EVOLVES, $who),
-            &Done::Either(
-                &Done::Apart($who),
-                &Done::Either(
-                    &NO_GIFT,
-                    &Done::Either(
-                        &Done::GivenUp(concat!("share the Emperor's gift with ", $nick, " on the astral shore")),
-                        &Done::Either(
-                            &Done::GivenUp(concat!("share the Emperor's gift with ", $nick, " at Rivington")),
-                            &Done::GivenUp(concat!("share the Emperor's gift with ", $nick, " in the city")),
-                        ),
-                    ),
-                ),
-            ),
-        );
+        const $done: Done = Done::Either(&Done::Both(&Done::On(EVOLVES, $who), &Done::Status(HALF_ILLITHID, $who)), &NO_GIFT);
     };
 }
 shared!(ASTARION_DONE, ASTARION, "Astarion");
@@ -117,32 +116,154 @@ shared!(SHADOWHEART_DONE, SHADOWHEART, "Shadowheart");
 shared!(MINSC_DONE, MINSC, "Minsc");
 shared!(MINTHARA_DONE, MINTHARA, "Minthara");
 
-/// The steps that share the gift with the companions of the party in the land `$level`, named by `$place` (Halsin and Jaheira carry no tadpole).
+/// The step that shares the gift with the companion `$who` (`$nick` in the log) in the land `$level`, named by `$place`: where `$fetch` is true
+/// they are fetched from camp by the roster if they are not of the party ([`Objective::with`]); where it is false (the astral shore, from which
+/// nobody is fetched from camp) one who is not of the party is done with for now.
+macro_rules! member {
+    ($level:expr, $place:literal, $fetch:tt, $nick:literal, $who:ident, $done:ident) => {
+        gift(concat!("share the Emperor's gift with ", $nick, $place), $level, $who, if $fetch { $done } else { Done::Either(&$done, &Done::Apart($who)) }, if $fetch { &[$who] } else { &[] })
+    };
+}
+
+/// The steps that share the gift with the companions in the land `$level`, named by `$place`, in the order of the party's usual wishes.
+/// (Halsin and Jaheira carry no tadpole.) After the astral shore each companion is fetched from camp where they are not of the party, so that every
+/// one of them is asked in the land where the party is, whoever walks with the host.
 macro_rules! sharing {
-    ($level:expr, $place:literal) => {
+    ($level:expr, $place:literal, $fetch:tt) => {
         &[
-            gift(concat!("share the Emperor's gift with ", "Karlach", $place), $level, KARLACH, KARLACH_DONE),
-            gift(concat!("share the Emperor's gift with ", "Astarion", $place), $level, ASTARION, ASTARION_DONE),
-            gift(concat!("share the Emperor's gift with ", "Gale", $place), $level, GALE, GALE_DONE),
-            gift(concat!("share the Emperor's gift with ", "Shadowheart", $place), $level, SHADOWHEART, SHADOWHEART_DONE),
-            gift(concat!("share the Emperor's gift with ", "Lae'zel", $place), $level, LAEZEL, LAEZEL_DONE),
-            gift(concat!("share the Emperor's gift with ", "Minthara", $place), $level, MINTHARA, MINTHARA_DONE),
-            gift(concat!("share the Emperor's gift with ", "Minsc", $place), $level, MINSC, MINSC_DONE),
+            member!($level, $place, $fetch, "Karlach", KARLACH, KARLACH_DONE),
+            member!($level, $place, $fetch, "Astarion", ASTARION, ASTARION_DONE),
+            member!($level, $place, $fetch, "Gale", GALE, GALE_DONE),
+            member!($level, $place, $fetch, "Shadowheart", SHADOWHEART, SHADOWHEART_DONE),
+            member!($level, $place, $fetch, "Lae'zel", LAEZEL, LAEZEL_DONE),
+            member!($level, $place, $fetch, "Minthara", MINTHARA, MINTHARA_DONE),
+            member!($level, $place, $fetch, "Minsc", MINSC, MINSC_DONE),
         ]
     };
 }
 
-/// The step that talks the companion `who` into the Emperor's gift.
-const fn gift(name: &'static str, level: &'static str, who: &'static str, done: Done) -> Objective {
-    Objective { optional: true, prefer: EVOLVE, avoid: LET_BE, ..plain(name, level, Goal::Talk(who), done) }
+/// The step that talks the companion `who` into the Emperor's gift: a talk that turns on a roll (a lost one is taken back by loading the save
+/// made beside them, so that the companion's regard is not spent for nothing), with the cleric's guidance on it; `with` is who is fetched
+/// from camp for it.
+const fn gift(name: &'static str, level: &'static str, who: &'static str, done: Done, with: &'static [&'static str]) -> Objective {
+    Objective { optional: true, guided: true, retries: 12, undo: &[DESTROYED], prefer: EVOLVE, avoid: LET_BE, with, ..plain(name, level, Goal::Talk(who), done) }
 }
 
 /// The gift shared on the astral shore, as soon as it is in the pack: before the way back is taken.
-pub const SHORE: &[Objective] = sharing!(interlude::INTERLUDE, " on the astral shore");
-/// And with whoever comes into the party after: at Rivington and Wyrm's Crossing.
-pub const RIVINGTON: &[Objective] = sharing!("BGO_Main_A", " at Rivington");
-/// And in the Lower City.
-pub const CITY: &[Objective] = sharing!("CTY_Main_A", " in the city");
+pub const SHORE: &[Objective] = sharing!(interlude::INTERLUDE, " on the astral shore", false);
+/// And with every companion, fetched from camp where need be, at Rivington and Wyrm's Crossing.
+pub const RIVINGTON: &[Objective] = sharing!("BGO_Main_A", " at Rivington", true);
+/// And in the Lower City, for whoever was still not asked, or not won over.
+pub const CITY: &[Objective] = sharing!("CTY_Main_A", " in the city", true);
+
+/// The three parasites of the smugglers on Rivington's beach, taken as soon as the party is there: the first long rest after the beach's fight
+/// begins takes them out of the ship's booth and off the barrel (`PROC_WYR_Smugglers_ClearCave`, `Act3_WYR_SmugglersCave.txt`; the research of
+/// 2026-12-21), so they come before the rest of the third act, whose rests would lose them.
+pub const BEACH: &[Objective] = &[jar("take the smugglers' parasite at Rivington's beach", "BGO_Main_A", SMUGGLERS), jars("take the parasites aboard the smugglers' ship", "BGO_Main_A", SHIP_STORE)];
+
+// --- What the earlier steps left lying (the audit of 2026-12-18 and the user's wish of 2026-12-21, "help code all of it out"): bodies that
+// hold a parasite only once they are searched, and jars nobody passed by. Each step is of its own land: the line takes up only those of the
+// land the party stands in, so one of the first act is taken on a journey back for experience, as the others are.
+
+/// The parasite on a shelf of the Emerald Grove's druid library (a story item: nothing picks it up in passing).
+const LIBRARY_JAR: &str = "UNI_TadpolePowerJar_000_828c2d73-e7e9-404b-a10a-f637a2243091";
+/// Edowin, the priest of the conquering god, who falls outside the owlbear cave.
+const EDOWIN: &str = "S_FOR_PriestConqueringGod_003_21507c79-dfea-421a-b149-4b5646d3941d";
+/// The flind of the gnolls' cave on the Risen Road.
+const FLIND: &str = "S_PLA_ConflictedFlind_Boss_34464430-fed8-4f50-86d5-bd35846920a0";
+/// Nere, the drow of Grymforge who has to be stood against for the gnomes.
+const NERE: &str = "S_UND_TheDrowNere_06bf05c5-216b-4eaf-91f5-8f1dd3d57f30";
+/// The three parasites on the githyanki infirmary's shelves.
+const CRECHE_JAR_0: &str = "UNI_TadpolePowerJar_000_57fb4c9e-a764-42da-83a2-34c932f02991";
+/// The second.
+const CRECHE_JAR_1: &str = "UNI_TadpolePowerJar_001_19428f57-4a23-433d-bb51-9a7d996a5fe9";
+/// The third.
+const CRECHE_JAR_2: &str = "UNI_TadpolePowerJar_002_1bbf5e35-7876-49ca-8562-e1f5db300611";
+/// Marcus, the Flaming Fist's spy at Last Light.
+const MARCUS: &str = "S_HAV_FlamingSpy_acb1dd9e-952b-4281-8e30-ec6f671493a6";
+/// The two guards of Moonrise's front steps.
+const MALIK: &str = "S_MOO_EntranceGuard_001_b302d246-59ff-48ee-8247-0e3bcfd4b38e";
+/// The other.
+const MERIM: &str = "S_MOO_EntranceGuard_002_2ab30cea-d3f1-4aa4-8c83-b8b700ef0048";
+/// Z'rell, the executioner of Moonrise's hall.
+const ZRELL: &str = "S_MOO_Executioner_8e75eb3b-7551-485e-8f98-2bf2e51d3e84";
+/// Linsella, the gnoll master of Moonrise's kitchen.
+const LINSELLA: &str = "S_MOO_Kitchen_GnollMaster_627dfc1c-56e1-4e56-9920-56e381e72c53";
+/// Krizt, the patroller of Moonrise's docks.
+const KRIZT: &str = "S_MOO_DockPatroller_002_e7e5e250-5f80-4424-9c25-287d79142a1b";
+/// The Zhentarim's vat on Moonrise's docks, with two parasites in it that no hand opens: it is carried off or broken.
+const DOCK_VAT: &str = "S_MOO_DockVat_000_f503073f-8373-483e-8955-f8b05a627a4f";
+/// The colony's brine pool in the tadpoling centre, whose depths give up a parasite to one who looks well (a check of Perception, once for each).
+const BRINE_POOL: &str = "S_COL_BrinePool_Interact_68ba6c98-9e45-4521-b2ab-19b75fe03d69";
+/// What the pool gives up.
+const BRINE_JAR: &str = "S_COL_TadpolingCentre_TadpolePowerJar_dac897b8-1c53-49c5-aef3-b6017fe75fd5";
+/// Set once the pool is empty.
+const BRINE_EMPTY: &str = "COL_TadpolingCentre_State_BrinePoolEmpty_af7d6534-ab6e-46eb-9de6-ecf5235993cd";
+/// The parasite in the sixth vault of the Counting House.
+const VAULT_JAR: &str = "S_LOW_CountingHouse_Vault6_TadpolePowerJar_109299f7-b47d-450d-91bb-e73bec3e59fe";
+/// The one in the laboratory under Crimson Draughts.
+const DRAUGHTS_JAR: &str = "UNI_TadpolePowerJar_b5692f60-e101-443d-8420-c47c9de93b7f";
+/// The one in Omeluum's room aboard the Iron Throne.
+const IRON_JAR: &str = "S_IRN_OmeluumRoom_TadpoleJar_99df584a-fec1-443b-b2da-273304ab9c30";
+/// Avery Sonshal, the fireworks house's keeper.
+const AVERY: &str = "S_LOW_FireworksHouse_AverySonshal_21359690-36ec-43d3-bfed-98c24f523fc7";
+/// Churg Elvek, who stirs up the docks.
+const CHURG: &str = "S_LOW_VoloFate_Agitator_e896b270-21cd-4d5c-8b99-be87929f77f0";
+/// Edenosa Cracklewall of Bloomridge Park.
+const EDENOSA: &str = "S_LOW_Park_Edenosa_Cracklewall_980f2182-100a-4c30-9965-5bbae804a511";
+
+/// The step that searches the body of `$body` for the parasite it holds, once it lies dead: a dead character struck at is opened as a
+/// click on it does, and its parasite taken first into the host's own pack ([`crate::play::story::loot::window`]); the step is done once
+/// that window was worked through (a body that had been searched in passing is shut at once). (The story puts the parasite in a True Soul's
+/// pack only on the request to loot it, so a body unlooted looked empty: `Done::Emptied` would have been done at the start.)
+macro_rules! search {
+    ($name:literal, $level:literal, $body:ident) => {
+        Objective { optional: true, needs: Some(&Done::Dead($body)), ..plain($name, $level, Goal::Attack($body), Done::GivenUp($name)) }
+    };
+}
+
+/// The step that takes the parasite `$jar` where it lies (as [`jar`] does, but written out for a macro's const context), once `$needs` is
+/// done where there is one: a jar in a vault or under boards cannot be reached before.
+macro_rules! found {
+    ($name:literal, $level:literal, $jar:ident) => {
+        jar($name, $level, $jar)
+    };
+    ($name:literal, $level:literal, $jar:ident, $needs:expr) => {
+        Objective { needs: Some($needs), ..jar($name, $level, $jar) }
+    };
+}
+
+/// The first act's: the library's jar, and the bodies of Edowin, Flind and Nere.
+pub const ACT1: &[Objective] = &[
+    found!("take the parasite from the druids' library", "WLD_Main_A", LIBRARY_JAR),
+    search!("search Edowin's body for a parasite", "WLD_Main_A", EDOWIN),
+    search!("search the flind's body for a parasite", "WLD_Main_A", FLIND),
+    search!("search Nere's body for a parasite", "WLD_Main_A", NERE),
+    found!("take the first parasite from the githyanki infirmary", "CRE_Main_A", CRECHE_JAR_0),
+    found!("take the second parasite from the githyanki infirmary", "CRE_Main_A", CRECHE_JAR_1),
+    found!("take the third parasite from the githyanki infirmary", "CRE_Main_A", CRECHE_JAR_2),
+];
+
+/// The second act's: the bodies of Marcus, Moonrise's guards, its executioner, the kitchen's gnoll master and the docks' patroller, the
+/// Zhentarim's vat, and the colony's brine pool with what it gives up.
+pub const ACT2: &[Objective] = &[
+    search!("search Marcus's body for a parasite", "SCL_Main_A", MARCUS),
+    search!("search Malik's body for a parasite", "SCL_Main_A", MALIK),
+    search!("search Merim's body for a parasite", "SCL_Main_A", MERIM),
+    search!("search Z'rell's body for a parasite", "SCL_Main_A", ZRELL),
+    search!("search Linsella's body for a parasite", "SCL_Main_A", LINSELLA),
+    search!("search Krizt's body for a parasite", "SCL_Main_A", KRIZT),
+    // (Broken in the sight of the dock guards it turns them hostile: carried off, as the line's other crates are.)
+    found!("take the Zhentarim's vat from Moonrise's docks", "SCL_Main_A", DOCK_VAT),
+    Objective {
+        optional: true,
+        needs: Some(&Done::There(BRINE_JAR)),
+        ..plain("look into the colony's brine pool", "SCL_Main_A", Goal::Use(BRINE_POOL), Done::Either(&Done::Flag(BRINE_EMPTY), &Done::Destroyed(BRINE_JAR)))
+    },
+];
+
+/// The Iron Throne's: the parasite in Omeluum's room, before the captives are let out (the climb back up is the timed one).
+pub const IRON: &[Objective] = &[found!("take the parasite from Omeluum's room aboard the Iron Throne", "IRN_Main_A", IRON_JAR)];
 
 /// The step that takes up the specimen `jar` where it lies.
 const fn jar(name: &'static str, level: &'static str, jar: &'static str) -> Objective {
@@ -162,10 +283,66 @@ pub const LINE: &[Objective] = &[
     Objective { needs: Some(&Done::There(NURSERY)), ..jars("take the parasites of the foundry's shipment", "CTY_Main_A", NURSERY) },
     jar("take the parasite from the Lodge", "CTY_Main_A", LODGE),
     jar("take the parasite from Sorcerous Sundries", "CTY_Main_A", SUNDRIES),
-    jar("take the parasite from the Mermaid's cellar", "CTY_Main_A", MERMAID),
+    found!("take the parasite from the Mermaid's cellar", "CTY_Main_A", MERMAID, &MERMAID_CELLAR),
     Objective { needs: Some(&super::allies::foundry::KEEPER_DEAD), ..jar("take the parasite from the Steel Watch's laboratory", "CTY_Main_A", LABORATORY) },
-    jar("take the smugglers' parasite at Rivington's beach", "BGO_Main_A", SMUGGLERS),
-    jars("take the parasites aboard the smugglers' ship", "BGO_Main_A", SHIP_STORE),
     // (His rooms are guarded ground while he lives: with him dead nobody is left to mind.)
     Objective { needs: Some(&Done::Dead(GORTASH)), ..jars("take the parasite out of Gortash's chest", "BGO_Main_A", GORTASH_CHEST) },
+    // (The Counting House's sixth vault, under the key the head clerk gives; the blood merchant's laboratory, with its boards broken.)
+    found!("take the parasite from the Counting House's sixth vault", "CTY_Main_A", VAULT_JAR, &Done::Flag(super::act3::BANK_VAULTS)),
+    found!("take the parasite from the laboratory under Crimson Draughts", "CTY_Main_A", DRAUGHTS_JAR, &super::act3::DRAUGHTS_OPEN),
+    search!("search Avery's body for a parasite", "CTY_Main_A", AVERY),
+    search!("search Churg Elvek's body for a parasite", "CTY_Main_A", CHURG),
+    search!("search Edenosa's body for a parasite", "CTY_Main_A", EDENOSA),
 ];
+
+/// Whether `who` agreed to the Emperor's gift (the step `o`) and did not take it in, and so is to be asked again: the story calls the Emperor a
+/// moment after the agreement and does not call twice, so a conversation begun in that moment (Gale's, as the party was put together again) left
+/// Minthara agreed and unchanged (2026-12-21). Her agreement is taken back, which brings the topic back to her hub.
+pub(crate) fn asked_again(player: &mut crate::play::Player, o: &Objective, who: &str) -> Result<bool, crate::bridge::BridgeError> {
+    if o.prefer != EVOLVE || !player.bridge.flag(EVOLVES, who)? || player.bridge.has_status(who, HALF_ILLITHID)? {
+        return Ok(false);
+    }
+    crate::log_info!(LOG, "{}: {who} agreed and the Emperor's call never came: asked again", o.name);
+    // (The built-in takes the story's two numbers: `ClearFlag/3` is none, found out on the live game, 2026-12-21.)
+    player.bridge.call("ClearFlag", &[serde_json::json!(EVOLVES), serde_json::json!(who), serde_json::json!(0), serde_json::json!(0)])?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_companion_is_done_with_the_gift_once_it_is_taken_in_and_not_only_agreed_to() {
+        for done in [ASTARION_DONE, GALE_DONE, KARLACH_DONE, LAEZEL_DONE, SHADOWHEART_DONE, MINSC_DONE, MINTHARA_DONE] {
+            assert!(
+                matches!(done, Done::Either(Done::Both(Done::On(EVOLVES, a), Done::Status(HALF_ILLITHID, b)), _) if a == b),
+                "agreement alone left Minthara unchanged when the Emperor's call met another talk: {done:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_body_is_searched_only_once_it_is_dead_and_a_jar_taken_only_once_it_is_seen() {
+        let mut searches = 0;
+        for o in ACT1.iter().chain(ACT2).chain(IRON).chain(LINE) {
+            match (o.goal, o.needs) {
+                (Goal::Attack(body), Some(Done::Dead(dead))) => {
+                    assert_eq!(*dead, body, "{}: the body it waits for is the body it searches", o.name);
+                    assert_eq!(o.done, Done::GivenUp(o.name), "{}: done once the body's window was worked through", o.name);
+                    searches += 1;
+                }
+                (Goal::Attack(_), _) => panic!("{}: a body is never struck at while it lives", o.name),
+                _ => {}
+            }
+        }
+        assert!(searches >= 10, "the bodies of Edowin, the flind, Nere, Marcus, Moonrise's five, Avery, Churg Elvek and Edenosa");
+    }
+
+    #[test]
+    fn every_step_of_the_gift_is_a_talk_with_the_save_taken_back_on_a_lost_roll() {
+        for o in SHORE.iter().chain(RIVINGTON).chain(CITY) {
+            assert!(o.guided && o.retries > 0 && o.undo == [DESTROYED] && o.prefer == EVOLVE, "{}", o.name);
+        }
+    }
+}

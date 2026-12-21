@@ -1,6 +1,8 @@
 //! A fight's walking: a party member's walk nearer an enemy (as far as its turn's movement goes, along a line it can
 //! walk), a cleric's walks to where its turning of the undead counts, and who is struck down first.
 
+mod party;
+
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -14,6 +16,7 @@ use crate::play::story::travel::harm::{heard, spheres};
 use crate::play::story::upkeep::REVIVIFY_SCROLL;
 use crate::play::story::walkthrough::Objective;
 use crate::play::{story, Player, Step};
+pub(super) use party::{regroup, strays};
 
 /// A walk nearer an enemy.
 #[derive(Debug, Clone, PartialEq)]
@@ -48,6 +51,9 @@ const CUT_OFF: f64 = 10.0;
 /// the party in the fight. Whether a walk to the gap's edge or the jump was ordered. (Two of the party stood through six rounds
 /// against Orpheus's royal guard on the rock behind, their turns ended one after another, while the host was cut down.)
 pub(super) fn rejoin(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64) -> Result<bool, BridgeError> {
+    if stage(player, who, t, foes, movement, false)? {
+        return Ok(true);
+    }
     let mut to = foes.iter().filter(|e| !e.asleep).min_by(|a, b| a.distance.total_cmp(&b.distance)).map(|e| (e.name.clone(), e.at));
     if to.is_none() {
         let mut nearest = f64::MAX;
@@ -70,6 +76,50 @@ pub(super) fn rejoin(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe],
     };
     t.no_leap = !went;
     Ok(went)
+}
+
+/// How many enemies make a crowd worth falling back for, when the objective names a spot to fight it from (see [`stage`]).
+const STAGE_CROWD: usize = 5;
+/// Up to which round of a fight the party falls back to the objective's staging spot.
+const STAGE_ROUNDS: i64 = 3;
+/// How near its staging spot a member is taken to be there, in metres.
+const STAGED: f64 = 4.0;
+
+/// Walks `who` back to the objective's staging spot (`Objective::stage`) in the opening rounds of a fight against a crowd, by the map's way, a dash
+/// first where the way is longer than the turn's metres and an action is left: the hall's two dozen then come at the party through a one-wide
+/// corridor a few at a time, as a player pulls them, and the party's walls and blasts have a line to fall on (the cloister's hall, fought in its open
+/// middle at the eleventh level, took the whole party down twice, 2026-12-21). Not for one with an enemy in its weapon's reach (it would draw the free
+/// blow for nothing, and strikes instead). Whether a step was ordered.
+pub(super) fn stage(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64, hurt: bool) -> Result<bool, BridgeError> {
+    let Some(spot) = t.objective.flatten().and_then(|o| o.stage) else { return Ok(false) };
+    // (One hurt falls back in any round, enemy in reach or none: it disengaged first, see `party::ebb`.)
+    if foes.len() < STAGE_CROWD || (player.state.round > STAGE_ROUNDS && !hurt) || t.walks >= MAX_WALKS || (!hurt && foes.iter().any(|e| e.seen && e.distance <= tactics::MELEE_REACH)) {
+        return Ok(false);
+    }
+    let Some(from) = player.bridge.position(who)? else { return Ok(false) };
+    if flat_distance(from, spot) <= STAGED {
+        return Ok(false);
+    }
+    let walk = movement - 0.2;
+    let way = story::chart::walks_to(player, who, from, &[spot])?.and_then(|ways| ways.first().copied().flatten());
+    let Some(way) = way else {
+        log_info!(LOG, "{who} cannot fall back to the staging spot {:.0} m off: no way of the map leads there", flat_distance(from, spot));
+        return Ok(false);
+    };
+    if way > walk && !t.dashed && t.actions > 0 {
+        if let Some((dash, cost)) = super::arts::dash(player, who, t)? {
+            t.dashed = true;
+            log_info!(LOG, "{who} dashes, falling back to the staging spot ({way:.0} m to it)");
+            cast(player, who, t, dash, &cost, who)?;
+            return Ok(true);
+        }
+    }
+    let Some(at) = story::chart::approach(player, who, spot, walk.max(LEAST_WALK))? else { return Ok(false) };
+    if steps_out(player, who, t, from, at)? {
+        log_info!(LOG, "{who} falls back to the staging spot ({way:.0} m to it, {walk:.0} m of it now): {} enemies in the fight", foes.len());
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 /// How much higher than one who would leap after it a foe may stand before it is taken to stand on a roof, in metres.
@@ -244,7 +294,13 @@ pub(super) fn walk_nearer(player: &mut Player, who: &str, t: &mut Turn, towards:
         None => story::travel::walk_to(player, who, at, "bg3bot_close_in")?,
     };
     if !ordered {
-        // (A closed door between the two: not walked through.)
+        // (A closed door between the two: not walked through, but opened, the member walked up to it first where it stands off: the party stood thirty-five rounds against
+        // ranged cultists behind the Abbey's door, 2026-12-21.)
+        if story::chart::open_in_the_way(player, who, from, at)? {
+            t.walks += 1;
+            t.closing = Some(Closing { since: Instant::now(), from, last: from, moved: Instant::now(), towards: towards.to_string() });
+            return Ok(true);
+        }
         t.out_of_reach.push(towards.to_string());
         return Ok(false);
     }
@@ -293,7 +349,7 @@ fn refused(player: &mut Player, who: &str, t: &Turn, towards: &str, from: Pos, a
     // (Nor away from the party: a fight is the party's, not each one's. The user, 2026-12-20: "i dont want battle to be separated".)
     if !t.closing_in {
         let allies = standing(player, who)?;
-        if leaves_the_party(&allies, from, at) {
+        if party::leaves_the_party(&allies, from, at, party::leash(foes.len())) {
             return Ok(Some("it would leave the party"));
         }
     }
@@ -306,16 +362,6 @@ fn refused(player: &mut Player, who: &str, t: &Turn, towards: &str, from: Pos, a
     // after turn between the elementals, none quite within its reach and each within theirs, 2026-12-16.)
     let pays = usize::from(t.actions > 0 && !tactics::caster(who) && tactics::health(player, who)?.is_some_and(|share| share >= HALE));
     Ok((free_blows(&foes, from, at) > pays).then_some("an enemy on the way would strike"))
-}
-
-/// How far from every one of the party's other members a member does not walk in a fight, in metres (height counted: a floor off is far).
-const PARTY_LEASH: f64 = 30.0;
-
-/// Whether a walk from `from` to `at` leaves the walker farther than [`PARTY_LEASH`] from every one of `allies` (those standing and able),
-/// and farther than it stands from the nearest now: a walk back to them is none that leaves them. Nobody to leave: it does not.
-fn leaves_the_party(allies: &[Pos], from: Pos, at: Pos) -> bool {
-    let nearest = |p: Pos| allies.iter().map(|a| (flat_distance(*a, p).powi(2) + (a[1] - p[1]).powi(2)).sqrt()).fold(f64::MAX, f64::min);
-    !allies.is_empty() && nearest(at) > PARTY_LEASH && nearest(at) > nearest(from)
 }
 
 /// Whether a dash towards `towards` at `to` would buy a walk the walker does not make: up to `want` metres of it, the
@@ -362,6 +408,69 @@ pub(super) fn withdraw(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe
     t.walks += 1;
     t.closing = Some(Closing { since: Instant::now(), from, last: from, moved: Instant::now(), towards: String::new() });
     Ok(true)
+}
+
+/// The statuses of a Steel Watcher that has begun to burst, and how far its burst reaches, in metres (the game's `STEELWATCHER_*_SELFDESTRUCT_BEGIN`
+/// and `Projectile_SteelWatcher_*_SelfDestructExplosion`: a biped's four dice of twelve and twenty-six of fire over five metres, a titan's twelve and
+/// seventy-eight over ten, at the end of its next turn, and the biped is not to be struck meanwhile).
+const BURSTING: [(&str, f64); 2] = [("STEELWATCHER_BIPED_SELFDESTRUCT_BEGIN", 5.0), ("STEELWATCHER_QUADRUPED_SELFDESTRUCT_BEGIN", 10.0)];
+/// How much farther than the burst reaches one stands to be clear of it, in metres.
+const CLEAR_OF_IT: f64 = 1.5;
+/// How far off a spot out of a burst is looked for, in metres.
+const OUT_OF_BURST: f64 = 16.0;
+
+/// Whether `at` lies within one of the `bursts` (where each stands, and how far it reaches, margin included).
+fn caught(bursts: &[(Pos, f64)], at: Pos) -> bool {
+    bursts.iter().any(|(centre, reach)| flat_distance(*centre, at) < *reach)
+}
+
+/// Walks `who` out of the reach of a Steel Watcher that has begun to burst (it explodes at the end of its next turn, the party's blows hardly
+/// matter to it meanwhile), by the shortest walk of the map to ground clear of every such burst, a dash first where the walk is longer than
+/// its metres and an action is left. (The last Watcher of a fight was struck by hand to its end, and its burst took forty-two hit points off Lae'zel and
+/// twenty-two off Wyll, 2026-12-21.) Whether a step was ordered.
+pub(super) fn out_of_the_burst(player: &mut Player, who: &str, t: &mut Turn, movement: f64) -> Result<bool, BridgeError> {
+    if t.walks >= MAX_WALKS || !player.combat.foes.iter().any(|name| plans::bursts(name)) {
+        return Ok(false);
+    }
+    let Some(from) = player.bridge.position(who)? else { return Ok(false) };
+    let mut bursts = Vec::new();
+    for foe in tactics::foes(player, who)?.iter().filter(|f| plans::bursts(&f.name)) {
+        for (status, reach) in BURSTING {
+            if player.bridge.has_status(&foe.name, status)? {
+                bursts.push((foe.at, reach + CLEAR_OF_IT));
+            }
+        }
+    }
+    if !caught(&bursts, from) {
+        return Ok(false);
+    }
+    let walk = movement - 0.2;
+    let out: Vec<Pos> = story::chart::footholds(player, from, OUT_OF_BURST).into_iter().filter(|p| !caught(&bursts, *p)).collect();
+    let ways = story::chart::walks_to(player, who, from, &out)?.unwrap_or_default();
+    let mut spots: Vec<(f64, Pos)> = out.iter().zip(&ways).filter_map(|(p, way)| way.map(|way| (way, *p))).collect();
+    spots.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let Some((way, spot)) = spots.first().copied() else {
+        log_info!(LOG, "{who} stands in the burst of a Steel Watcher and finds no ground clear of it within {OUT_OF_BURST:.0} m");
+        return Ok(false);
+    };
+    if way > walk && !t.dashed && t.actions > 0 {
+        if let Some((dash, cost)) = super::arts::dash(player, who, t)? {
+            t.dashed = true;
+            log_info!(LOG, "{who} dashes, out of a Steel Watcher's burst ({way:.0} m to clear ground)");
+            cast(player, who, t, dash, &cost, who)?;
+            return Ok(true);
+        }
+    }
+    let Some(at) = story::chart::approach(player, who, spot, walk.max(LEAST_WALK))? else {
+        log_info!(LOG, "{who} stands in the burst of a Steel Watcher: no step of {walk:.0} m towards the clear ground {way:.0} m off");
+        return Ok(false);
+    };
+    if steps_out(player, who, t, from, at)? {
+        log_info!(LOG, "{who} walks out of a Steel Watcher's burst ({way:.0} m to clear ground, {walk:.0} m of it now)");
+        return Ok(true);
+    }
+    log_info!(LOG, "{who} stands in the burst of a Steel Watcher: the step of {walk:.0} m towards the clear ground {way:.0} m off was not ordered");
+    Ok(false)
 }
 
 /// How far off a spot out of the silence is looked for, in metres.
@@ -782,20 +891,17 @@ pub(super) fn take_bonus(player: &mut Player, who: &str, t: &mut Turn, bonus: Bo
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
-    fn a_walk_that_takes_a_member_far_from_all_the_others_leaves_the_party() {
-        let allies = [[0.0, 0.0, 0.0], [5.0, 0.0, 3.0]];
-        // (Near them, or walking back to them: not leaving.)
-        assert!(!leaves_the_party(&allies, [10.0, 0.0, 0.0], [20.0, 0.0, 0.0]));
-        assert!(!leaves_the_party(&allies, [60.0, 0.0, 0.0], [45.0, 0.0, 0.0]));
-        // (Out of reach of them all: leaving. A floor far above counts as far.)
-        assert!(leaves_the_party(&allies, [10.0, 0.0, 0.0], [45.0, 0.0, 0.0]));
-        assert!(leaves_the_party(&allies, [10.0, 0.0, 0.0], [10.0, 40.0, 0.0]));
-        // (Alone: nobody to leave.)
-        assert!(!leaves_the_party(&[], [0.0; 3], [100.0, 0.0, 0.0]));
+    fn a_spot_is_caught_by_a_burst_within_its_reach_and_its_margin() {
+        let bursts = [([0.0, 0.0, 0.0], 6.5), ([20.0, 0.0, 0.0], 11.5)];
+        assert!(caught(&bursts, [6.0, 0.0, 0.0]), "within the biped's five metres and a step");
+        assert!(!caught(&bursts, [6.6, 0.0, 0.0]), "clear of it");
+        assert!(caught(&bursts, [9.0, 3.0, 0.0]) == caught(&bursts, [9.0, 0.0, 3.0]), "height is no distance");
+        assert!(caught(&bursts, [10.0, 0.0, 0.0]), "within the titan's ten and a step, which reaches the other way");
+        assert!(!caught(&[], [0.0; 3]), "nothing bursts");
     }
+
+    use super::*;
 
     #[test]
     fn a_member_that_took_a_ladder_keeps_to_its_floor_a_few_rounds_while_enemies_stand_on_it() {

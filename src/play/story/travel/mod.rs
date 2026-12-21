@@ -82,6 +82,8 @@ const DANGER_BERTH: f64 = 25.0;
 const DANGER_FAR: f64 = 300.0;
 /// How near a dead end (or a spot already stood on, for a step around) a hop may not end.
 const DEAD_END: f64 = 4.0;
+/// How near the walker the ground is, whatever dead end it lies by: it must be able to walk away from where it stands.
+const WALKER_BERTH: f64 = 3.0;
 /// How near the end of the walk under way a new walk's end is the same spot (nothing new is ordered).
 pub(crate) const SAME_SPOT: f64 = 1.0;
 /// How often the log is told where the walking goes.
@@ -581,7 +583,9 @@ fn plan_with(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<(Opti
     let d = flat_distance(from, to);
     let (steps, fine) = {
         let t = &player.travel;
-        let bad = |p: Pos| t.near_chasm(p) || t.dead_ends.iter().any(|e| flat_distance(*e, p) < DEAD_END);
+        // (The ground by the walker is never ruled out for a dead end: stood within the berth of one, the walker had no ground to start from, "a way of 0 spots", and
+        // stood in the House of Grief for a quarter of a minute, 2026-12-21.)
+        let bad = |p: Pos| t.near_chasm(p) || (flat_distance(from, p) > WALKER_BERTH && t.dead_ends.iter().any(|e| flat_distance(*e, p) < DEAD_END));
         let mut steps = None;
         if d > FINE_NEAR {
             let ground = super::path::survey(&player.bridge, who, super::path::COARSE, from, from, to[1], &bad)?;

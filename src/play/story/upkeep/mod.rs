@@ -12,6 +12,7 @@
 mod beds;
 pub(crate) mod camp;
 mod day;
+mod nights;
 mod raising;
 mod stations;
 
@@ -172,6 +173,8 @@ pub struct Upkeep {
     last_help: Option<Instant>,
     /// whether someone was helped up since the last save (the save waits until all are up)
     helped: bool,
+    /// when each member was last helped up
+    helped_at: std::collections::BTreeMap<String, Instant>,
     /// who was last gone to, how many times, and since when they are left to other means
     fallen: (String, u32, Option<Instant>),
     /// the objective the party last rested for before pursuing it (a hard fight is gone into rested, once)
@@ -180,6 +183,8 @@ pub struct Upkeep {
     resting_for: Option<&'static str>,
     /// the objective that called for a rest itself, what it needs spent (lightning for a wall), and how many times
     rests_for: Option<(&'static str, u32)>,
+    /// how many nights were slept for the scenes the story owes (see [`nights`]), by name
+    nights: std::collections::HashMap<&'static str, u32>,
     /// when the party last healed itself before a hard fight
     patched: Option<Instant>,
     /// the objective whose hard fight healing spells were cast before, and how many
@@ -322,6 +327,10 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
     if starved {
         return Ok(None);
     }
+    // (A night the story owes a scene is slept for as soon as the camp has the supplies.)
+    if nights::sleep_for(player, host)? {
+        return Ok(Some(Rest::Long));
+    }
     // A night to spare is spent on going into a hunt's fights fresh: with the casters' spell slots spent (hit points a short rest or
     // [`HURT`] see to: a member under four fifths of them took the party to camp after nearly every fight, three long rests in half
     // an hour, "going back to camp doing nothing", the user, 2026-12-18). (And those the party fell to worn are worth another try
@@ -442,6 +451,10 @@ fn night(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     // a while means somebody is to be spoken to first.
     // (What the party has no use for is laid in the camp's chest first, the host standing by it.)
     if let Some(step) = camp::stow(player, host)? {
+        return Ok(Some(step));
+    }
+    // (And a ball thrown for Scratch to fetch, the achievement "Fetch Quest".)
+    if let Some(step) = camp::fetch(player, host)? {
         return Ok(Some(step));
     }
     // (And what the camp's own traders sell is looked over: Volo's ring, the gnome's kits.)
@@ -624,8 +637,6 @@ const PATCH_TIME: Duration = Duration::from_secs(3);
 const PATCH_SPELLS: u32 = 3;
 /// How many healing spells at most are cast for the burning inn, where nothing else gives the party its life back.
 const PATCH_SPELLS_INN: u32 = 10;
-/// The healing spells cast out of a fight, the one that mends most first.
-const HEALS: [&str; 2] = ["Target_CureWounds", "Target_HealingWord"];
 
 /// Heals the party before a hard fight no rest can be had for: a member short of [`PATCHED`] drinks a potion it carries,
 /// or is healed by whoever knows how. (The roof of Moonrise was gone up to near death, the game barring a long rest
@@ -645,31 +656,9 @@ fn patch_up(player: &mut Player) -> Result<Option<Step>, BridgeError> {
         if player.story.upkeep.patched.is_some_and(|t| t.elapsed() < PATCH_TIME) {
             return Ok(Some(Step::Waited("healing up before a hard fight".into())));
         }
-        let asked: Vec<(&str, &str)> = crate::play::combat::tactics::POTIONS.iter().map(|potion| (*potion, member.as_str())).collect();
-        if let Some(potion) = player.bridge.items_in_inventories(&asked)?.into_iter().flatten().next() {
-            log_info!(LOG, "{member} drinks a healing potion before the fight ahead ({hp}/{max})");
-            player.bridge.use_item(member, &potion, "bg3bot_drink")?;
-            player.story.upkeep.patched = Some(Instant::now());
-            return Ok(Some(Step::Acted("drank a potion".into())));
-        }
         let name = player.story.current().map_or("", |o| o.name);
-        let spent = player.story.upkeep.patch_casts.filter(|(of, _)| *of == name).map_or(0, |(_, casts)| casts);
-        if spent >= if inn { PATCH_SPELLS_INN } else { PATCH_SPELLS } {
-            continue;
-        }
-        player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
-        for (spell, healer) in HEALS.iter().flat_map(|spell| party.iter().map(move |healer| (*spell, healer))) {
-            if !player.bridge.has_spell(healer, spell)? {
-                continue;
-            }
-            let cost = player.combat.costs.of(spell);
-            let Some(paid) = crate::play::combat::budget::payable(player, healer, spell, &cost, 0.0)? else { continue };
-            log_info!(LOG, "{healer} casts {spell} on {member} before the fight ahead ({hp}/{max})");
-            player.combat.ledger.charge(healer, &paid, spell);
-            player.bridge.use_spell(healer, spell, member)?;
-            player.story.upkeep.patched = Some(Instant::now());
-            player.story.upkeep.patch_casts = Some((name, spent + 1));
-            return Ok(Some(Step::Acted(format!("cast {spell}"))));
+        if let Some(step) = raising::mend(player, &party, member, (hp, max), (name, if inn { PATCH_SPELLS_INN } else { PATCH_SPELLS }), "before the fight ahead", false)? {
+            return Ok(Some(step));
         }
     }
     Ok(None)

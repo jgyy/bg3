@@ -396,9 +396,15 @@ fn spell_of(player: &Player, icon: &Node) -> Result<Option<(i64, usize)>, Bridge
 
 /// How the window's mouse coordinates go for the screen's: those are the UI canvas's, which may be drawn smaller.
 fn scale(player: &Player, screen: &Screen) -> Result<f64, BridgeError> {
+    Ok(canvas_scale(player, screen)?.unwrap_or(1.0))
+}
+
+/// The window's width over the canvas's, as much as the game tells of them (None when either is not told): what a point of the screen is
+/// multiplied by for the mouse.
+pub(crate) fn canvas_scale(player: &Player, screen: &Screen) -> Result<Option<f64>, BridgeError> {
     Ok(match (player.bridge.sdl_window()?, screen.walk().first().and_then(|n| n.rect)) {
-        (Some([width, _]), Some([_, _, canvas, _])) if canvas > 0.0 => width / canvas,
-        _ => 1.0,
+        (Some([width, _]), Some([_, _, canvas, _])) if canvas > 0.0 => Some(width / canvas),
+        _ => None,
     })
 }
 
@@ -495,6 +501,22 @@ fn feat(player: &mut Player, window: &Node) -> Result<Option<Step>, BridgeError>
     log_info!(LOG, "taking the feat {:?} in the level-up screen (the list has {:?} selected)", row.text.as_deref().unwrap_or_default(), list.selected);
     player.bridge.ui_act(&json!({ "select": { "id": list.id, "index": index } }))?;
     Ok(Some(Step::Acted("took a feat".into())))
+}
+
+/// The highest level a character reaches in the game.
+pub(crate) const TOP_LEVEL: i64 = 12;
+
+/// Whether every one of the party stands at [`TOP_LEVEL`]: no enemy struck down and no ground walked brings anything then, and a
+/// level's plain ground is not roamed for it, nor its stragglers hunted (the places the story and the user's rules want, areas,
+/// quests, chests and fights of a guide, still are).
+pub(crate) fn capped(player: &mut Player) -> Result<bool, BridgeError> {
+    let party = crate::play::party::party(player)?;
+    for member in &party {
+        if player.bridge.level(member)?.is_none_or(|level| level < TOP_LEVEL) {
+            return Ok(false);
+        }
+    }
+    Ok(!party.is_empty())
 }
 
 #[cfg(test)]

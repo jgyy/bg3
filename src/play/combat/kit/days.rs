@@ -7,7 +7,9 @@
 //! - a potion of angelic slumber or reprieve drunk by a caster most of whose spell slots are spent (two turns asleep,
 //!   then a long rest's or a short rest's worth is back: a night in camp saved);
 //! - before a hard fight, a scroll that calls a helper to fight beside the party until the next long rest read by
-//!   whoever carries it: an elemental, an azer, a quasit (one of each a day).
+//!   whoever carries it: an elemental, an azer, a quasit (one of each a day);
+//! - before a hard fight, a cleric's death ward laid on two of the party (the host first): whoever it is laid on who falls
+//!   in the fight stands up again at one hit point, once.
 
 use serde_json::json;
 
@@ -45,6 +47,11 @@ const HELPERS: [(&str, &str, &str); 3] = [
 /// The scroll of disguise self, the spell of the choice it gives that makes a gnome of whoever reads it (small enough for a hole in a
 /// wall), the status it leaves, and what it is written down under until the next long rest.
 const GNOME: (&str, &str, &str, &str) = ("LOOT_SCROLL_DisguiseSelf_b3376ca4-393c-4191-aa67-a02c94d6a236", "Shout_DisguiseSelf_Gnome_Female", "DISGUISE_SELF_GNOME_FEMALE", "kit:gnome");
+/// The cleric's death ward (a spell of the fourth level, a touch, that lasts until the next long rest), the status it leaves, and what it is written
+/// down under until the next long rest.
+const DEATH_WARD: (&str, &str, &str) = ("Target_DeathWard", "DEATH_WARD", "kit:death-ward");
+/// How many of the party a death ward is laid on before a hard fight (the slots are the cleric's healing too).
+const WARDED: usize = 2;
 /// How far from its caller a helper is called to stand, in metres, and how many spots about it are tried.
 const CALLED: (f64, u32) = (2.5, 8);
 
@@ -171,6 +178,35 @@ fn helpers(player: &mut Player, members: &[String]) -> Result<Option<String>, Br
     Ok(None)
 }
 
+/// Has one of `members` who knows the death ward lay it on the next of the party that has none, up to [`WARDED`] of them since the last long rest
+/// (the host first: those that follow in the order of the party); what was done, if anything.
+fn death_ward(player: &mut Player, members: &[String]) -> Result<Option<String>, BridgeError> {
+    let (spell, status, key) = DEATH_WARD;
+    if members.iter().filter(|m| player.combat.ledger.spent(m, key) > 0).count() >= WARDED {
+        return Ok(None);
+    }
+    player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
+    for target in members {
+        if player.combat.ledger.spent(target, key) > 0 || player.bridge.has_status(target, status)? {
+            continue;
+        }
+        for caster in members {
+            if !player.bridge.has_spell(caster, spell)? {
+                continue;
+            }
+            let cost = player.combat.costs.of(spell);
+            let Some(paid) = budget::payable(player, caster, spell, &cost, 0.5)? else { continue };
+            player.combat.ledger.charge(caster, &paid, spell);
+            player.bridge.use_spell(caster, spell, target)?;
+            player.combat.ledger.spent.entry(guid(target).to_string()).or_default().insert(key.to_string(), 1);
+            return Ok(Some(format!("{caster} casts {spell} on {target} before the hard fight ahead")));
+        }
+        // (Nobody knows it, or can pay for it now: not asked again for the next member.)
+        return Ok(None);
+    }
+    Ok(None)
+}
+
 /// Has `reader` read a scroll of theirs that calls a helper (one of [`HELPERS`]), to a free spot beside them; whether there was one.
 fn call(player: &mut Player, reader: &str, (template, spell, key): (&str, &str, &str)) -> Result<bool, BridgeError> {
     let Some(here) = player.bridge.position(reader)? else { return Ok(false) };
@@ -232,6 +268,9 @@ pub(crate) fn days(player: &mut Player, members: &[String], hard: bool) -> Resul
         return Ok(Some(done));
     }
     if hard {
+        if let Some(done) = death_ward(player, members)? {
+            return Ok(Some(done));
+        }
         return helpers(player, members);
     }
     Ok(None)

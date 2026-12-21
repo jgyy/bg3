@@ -765,6 +765,10 @@ impl Player {
             if load {
                 self.story.rewind_once_used(saved);
                 self.story.explore.visits.rewind(saved);
+                let unread = self.story.loot.books.rewind(saved);
+                if unread > 0 {
+                    log_info!(LOG, "{unread} books read since that save was made are unread in it: to be read again");
+                }
             }
             // (What the loaded save holds is looked at afresh: nobody left it since the last look.)
             if load {
