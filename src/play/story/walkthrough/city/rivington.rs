@@ -55,6 +55,15 @@ const NEWBORN_BRAIN: &str = "S_WYR_Windmill_MF_Brain_09c288c0-bcba-45d5-bdfe-bbb
 /// Set once somebody of the party has eaten that brain.
 const BRAIN_EATEN: &str = "WYR_Windmill_State_AteMindflayerBrain_cc9adfb3-9456-4ad1-b11c-d5f461fe779f";
 
+/// The ladder up to the flophouse's top floor, where the wardrobe stands (bg3.wiki, Fraygo's Flophouse: "a ladder at X: -12 Y: 87"
+/// from the second floor; a wooden one of three metres, its foot at (-10.6, 47.6, 86.7)).
+const FLOPHOUSE_LADDER: &str = "S_TOOL_Ladder_Flophouse_d7b1fe58-d5f2-4337-8f1e-5e95a75526fb";
+/// A height between the flophouse's second floor (46.9 m) and its top floor (50.9 m, the wardrobe's and the den's).
+const TOP_FLOOR: f64 = 50.0;
+/// The host stands on the flophouse's top floor, by the wardrobe. (The level's ground holds that floor, with the ladder's landing joined
+/// to the wardrobe's room; walked to from the floor under it, the map's way ended under the wardrobe, on a bed's top four metres below
+/// it, and the host stood there a quarter of a minute, the den never come to, 2026-12-21: "characters not moving fix it".)
+const ON_TOP_FLOOR: Done = Done::Both(&Done::Above(TOP_FLOOR), &Done::Near(DEN_WARDROBE, 16.0));
 /// The wardrobe before the murderers' den in the flophouse: locked; unlocked, it lets whoever uses it into the den (the bloodied flower
 /// key in the party's packs fits it).
 const DEN_WARDROBE: &str = "S_WYR_Flophouse_SecretWardrobe_9da01dcb-0501-4125-9855-ce69ecc86df3";
@@ -163,8 +172,25 @@ macro_rules! banite {
 /// Over the bridge, then what is left of it in the Lower City.
 pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     // --- The flophouse and the Caress, by the bridge ---
-    Objective { optional: true, ..plain("go through the wardrobe in the flophouse", "BGO_Main_A", Goal::Use(DEN_WARDROBE), Done::Either(&Done::Flag(DEN_SEEN), &Done::Flag(FFION_FOUND))) },
-    Objective { optional: true, ..plain("look under the bed in the flophouse's den", "BGO_Main_A", Goal::Attack(KILLERS_BED), Done::Either(&Done::Flag(FFION_FOUND), &Done::Destroyed(KILLERS_BED))) },
+    // (Up the ladder first, as a player goes: the wardrobe's own room is the top floor's, and only from there is the wardrobe walked up to.
+    // The bloodied flower key the Shifters under the Open Hand carried opens it; used, it sets the party down in the den, the linked
+    // with whoever uses it (Act3_WYR_SerialKiller_Flophouse.txt).)
+    Objective {
+        optional: true,
+        ..plain("climb the flophouse's ladder to its top floor", "BGO_Main_A", Goal::Use(FLOPHOUSE_LADDER), Done::Either(&ON_TOP_FLOOR, &Done::Either(&Done::Flag(DEN_SEEN), &Done::Flag(FFION_FOUND))))
+    },
+    Objective {
+        optional: true,
+        needs: Some(&ON_TOP_FLOOR),
+        ..plain("go through the wardrobe in the flophouse", "BGO_Main_A", Goal::Use(DEN_WARDROBE), Done::Either(&Done::Flag(DEN_SEEN), &Done::Flag(FFION_FOUND)))
+    },
+    // (Only from inside the den, which the wardrobe lets the party into: from the room under it the bed was struck at through the floor, by
+    // spells and by hand, for half a minute, nothing touched, 2026-12-21: "characters not moving fix it".)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Flag(DEN_SEEN)),
+        ..plain("look under the bed in the flophouse's den", "BGO_Main_A", Goal::Attack(KILLERS_BED), Done::Either(&Done::Flag(FFION_FOUND), &Done::Destroyed(KILLERS_BED)))
+    },
     Objective {
         optional: true,
         passage: true,
@@ -352,14 +378,9 @@ pub(crate) const QUESTS: &[Quest] = &[
         ],
     },
     // (Who killed the priest is long known; Valeria told of it, or sent on to Devella, closes it.)
-    Quest {
-        id: "WYR_OpenHandMurder",
-        title: "Solve the Open Hand Temple Murders",
-        before: THE_BOAT,
-        by: &["break Valeria's chain", "send Valeria on her way"],
-    },
+    Quest { id: "WYR_OpenHandMurder", title: "Solve the Open Hand Temple Murders", before: THE_BOAT, by: &["break Valeria's chain", "send Valeria on her way"] },
     // (Fed or sent off hunting, the newborn closes it too, at the price of the city's people: neither counts.)
-    Quest { id: "WYR_Windmill", title: "Feed the Mind Flayer", before: THE_BOAT, by: &["kill the newborn mind flayer in the windmill"] },
+    Quest { id: "WYR_Windmill", title: "Feed the Mind Flayer", before: THE_BOAT, by: &["kill the newborn mind flayer in the windmill", "eat the newborn's brain for a tadpole point"] },
     Quest {
         id: "WYR_Donations",
         title: "Investigate the Suspicious Toys",
@@ -389,15 +410,10 @@ pub(crate) const QUESTS: &[Quest] = &[
         id: "WYR_RedDwarfMother",
         title: "Find the 'Stern Librarian' Ffion",
         before: THE_BOAT,
-        by: &["go through the wardrobe in the flophouse", "look under the bed in the flophouse's den", "tell Mamzell what became of Ffion"],
+        by: &["climb the flophouse's ladder to its top floor", "go through the wardrobe in the flophouse", "look under the bed in the flophouse's den", "tell Mamzell what became of Ffion"],
     },
     // (Wulbren left alive, his head unfetched, ends it: "NoHead".)
-    Quest {
-        id: "WYR_GnomeHeads",
-        title: "Deal with the Gnomes",
-        before: THE_BOAT,
-        by: &["take Manip Falcäo's task", "make peace between the Gondians and the Ironhands"],
-    },
+    Quest { id: "WYR_GnomeHeads", title: "Deal with the Gnomes", before: THE_BOAT, by: &["take Manip Falcäo's task", "make peace between the Gondians and the Ironhands"] },
     Quest {
         id: "LOW_Foundry",
         title: "Avenge the Ironhands",

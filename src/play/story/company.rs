@@ -186,6 +186,11 @@ const TEAM: [(&str, &str); 10] = [
     ("Minsc", "GLO_Origin_PartOfTheTeam_Minsc_3510cd49-7ff6-475c-829b-d4d68a07b085"),
 ];
 
+/// Whether `name` is one of the ten companions (the company's [`TEAM`]).
+pub(crate) fn of_the_ten(name: &str) -> bool {
+    TEAM.iter().any(|(who, _)| *who == name)
+}
+
 /// Those Orin may take from the third act's camp, each with the story flag that tells she did (Act3_GEN_OrinsAbduction.txt). It is
 /// the story's own turn, at a night's rest once Gortash has spoken, and every save after it holds it again: whom she holds is had back
 /// in her temple, not by a load. (Halsin's taking was answered with one older save after another, 2026-12-15.)

@@ -77,7 +77,7 @@ pub(in crate::play::combat) fn open(player: &mut Player, who: &str, t: &mut Turn
 
 /// The small enemy beside `who` (one of [`THROWERS`]) it throws at another, and that other, if any: the weakest light one within reach of its hands,
 /// at the strongest other within its throw.
-fn birds<'a>(foes: &'a [Foe]) -> Option<(&'a Foe, &'a Foe)> {
+fn birds(foes: &[Foe]) -> Option<(&Foe, &Foe)> {
     let up = |e: &&Foe| e.seen && !e.asleep && e.hp > 0;
     let thrown = foes.iter().filter(up).filter(|e| e.distance <= HURL.0 && LIGHT.iter().any(|kind| e.name.contains(kind))).min_by_key(|e| e.hp)?;
     let hit = foes.iter().filter(up).filter(|e| e.name != thrown.name && e.distance <= HURL.1).max_by_key(|e| e.hp)?;

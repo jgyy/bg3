@@ -490,8 +490,23 @@ pub const STAYS: &[&str] = &[
 
 /// Answers on the `NEVER` list that an objective may still wish for, picked only where its `prefer` names one verbatim: Omeluum's draught
 /// against the tadpole (dialog `UND_MyconidCircle_SocietyOfBrilliance_MindFlayer`, "Drink the potion."), which shares its words with the
-/// goblin priestess's sleeping draught that `NEVER` refuses.
-pub(super) const DESPITE_NEVER: &[&str] = &["drink the potion"];
+/// goblin priestess's sleeping draught that `NEVER` refuses. And Withers' hirelings, hired once and let go at once for the achievement
+/// "Outsourcing" ([`crate::play::story::upkeep::hire`]), with the companion swap's lines that have one make room for the hireling.
+pub(super) const DESPITE_NEVER: &[&str] = &[
+    "drink the potion",
+    "i would like to talk about hirelings",
+    "recruit a hireling",
+    "dismiss a hireling",
+    "i'll leave lae'zel behind",
+    "i'll give gale a break",
+    "karlach can stay here",
+    "you can swap out with minsc",
+    "let jaheira stay behind for now",
+    "halsin will stay here",
+    "minthara will stay back",
+    "i'll replace astarion",
+    "have them take shadowheart's place",
+];
 
 /// Which answer to pick (an index into `offered`), given the walkthrough's wishes (texts to prefer, texts to avoid).
 pub fn choose(offered: &[Answer], prefer: &[&str], avoid: &[&str]) -> Option<usize> {

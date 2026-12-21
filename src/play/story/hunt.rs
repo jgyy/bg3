@@ -139,6 +139,8 @@ const OUT_OF_REACH: [&str; 14] = [
 /// strong, or remembered so), and the colony's necromancy room, its raised dead no part of Ketheric's last stand (the
 /// party, down in the colony with no way back up before him, grows on them first).
 const IN_REACH: [&str; 6] = ["S_SHA_SilentLibrary_", "S_SHA_TadpoledSkeletons_", "S_SHA_Cloaker_", "S_GOB_", "S_TWN_", "S_COL_NecromancerRoom_"];
+/// How many of the enemies seen alive are named where no prey is left (who they are tells why none was fair).
+const TALLIED: usize = 10;
 /// The enemies fought to the last whatever their level: the goblins' camp (every goblin of it, the sleepers too, is experience the party's first act owes it, and none of them is
 /// ever an ally: the leaders' deaths end their story).
 const WIPED_OUT: [&str; 1] = ["S_GOB_"];
@@ -292,12 +294,13 @@ impl Hunt {
         let foes = self.foes(dead);
         let goblins = foes.iter().filter(|s| s.name.starts_with("S_GOB_")).count();
         format!(
-            "{} enemies seen alive ({} hunted at all, {goblins} of the goblins' camp), {} too strong, {} no walk leads to, {} left for good",
+            "{} enemies seen alive ({} hunted at all, {goblins} of the goblins' camp), {} too strong, {} no walk leads to, {} left for good: {}",
             foes.len(),
             self.alive(dead).len(),
             self.too_strong.len(),
             self.unreachable.len(),
-            self.left_for_good.len()
+            self.left_for_good.len(),
+            foes.iter().take(TALLIED).map(|s| format!("{} (level {})", s.name, s.level)).collect::<Vec<_>>().join(", ")
         )
     }
 
@@ -497,7 +500,9 @@ fn survey(player: &mut Player, who: &str, from: Pos, name: &str, ground: Ground)
         for s in player.story.hunt.sightings.iter_mut().filter(|s| !s.dead) {
             s.enemy = (s.enemy || sought.iter().any(|p| s.name.starts_with(p))) && !super::walkthrough::spared(&s.name);
         }
-        player.story.hunt.thorough = level.as_deref().is_some_and(|level| super::walkthrough::progress::farming(player, level));
+        // (And while the party is short of a gate's level with nothing else left: every group is fought then, however far beneath it. Three
+        // enemies of Wyrm's Rock were passed by as beneath a party of level 9 short of the Lower City's 10, 2026-12-21.)
+        player.story.hunt.thorough = level.as_deref().is_some_and(|level| super::walkthrough::progress::farming(player, level)) || short_here(player, level.as_deref());
         // (Only what stands on the hunt's own ground, where the walkthrough keeps it to one.)
         player.story.hunt.dens = ground == Ground::Dens || name == DEPTHS_HUNT;
         player.story.hunt.lairs = matches!(ground, Ground::Lair(..));
@@ -523,6 +528,11 @@ fn survey(player: &mut Player, who: &str, from: Pos, name: &str, ground: Ground)
         player.story.hunt.prey = None;
     }
     Ok(())
+}
+
+/// Whether the party stands short of the level a gate of `level` (the land it is in) asks, with all given up there taken up again for it.
+fn short_here(player: &Player, level: Option<&str>) -> bool {
+    player.story.hunt.short.keys().any(|gate| super::walkthrough::MAIN_LINE.iter().any(|m| m.name == gate && Some(m.level) == level))
 }
 
 /// The party's levels and its hit points, both summed.

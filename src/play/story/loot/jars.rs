@@ -86,6 +86,19 @@ pub(crate) fn out_of(player: &mut Player, who: &str, holder: &str, name: &str) -
     Ok(Step::Acted(format!("{name}: {left} to take")))
 }
 
+/// Who or what holds `item`: a character's pack, or the chest or body it lies in; none when it lies about. (`GetInventoryOwner` names
+/// only a character: of a letter in a chest nobody owns it said nothing, the letter was walked up to as if it lay about, its distance
+/// was none, and the host stood by Arfur's chest a quarter of a minute, 2026-12-21. The chest itself is the direct owner.)
+pub(crate) fn holder(player: &mut Player, item: &str) -> Result<Option<String>, BridgeError> {
+    for query in ["GetInventoryOwner", "GetDirectInventoryOwner"] {
+        let named = player.bridge.query(query, &[json!(item), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_str).map(str::to_string));
+        if let Some(named) = named.filter(|h| !h.is_empty() && !h.starts_with("NULL_")) {
+            return Ok(Some(named));
+        }
+    }
+    Ok(None)
+}
+
 /// Has `who` walk up to `item` and pick it up: one of the parasites that belongs to somebody only while nobody looks (the step while
 /// that is waited for; None while it is walked to and once it is picked up). Everything else is picked up as it lies.
 pub(crate) fn pick_up(player: &mut Player, who: &str, item: &str, name: &str) -> Result<Option<Step>, BridgeError> {

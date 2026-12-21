@@ -435,7 +435,10 @@ impl Player {
             if company::past_saving(self, name)? {
                 log_warning!(LOG, "{name} died as the story had it since a time long past (no later save would have them back): let be");
                 self.kept.let_be.insert(name);
-            } else if self.kept.arrived.is_some_and(|(at, fought)| !fought && at.elapsed() < ARRIVING) {
+            } else if self.kept.arrived.is_some_and(|(at, fought)| !fought && at.elapsed() < ARRIVING) && !company::of_the_ten(name) {
+                // (Not one of the ten companions: Jaheira, left in camp as the party first came to the Lower City, read dead there, her leaving for
+                // good the arrival's own script (GLO_Companion_Jaheira.txt), and was let be, 2026-12-21; a save of the way, the walkthrough taking
+                // her along, has her back.)
                 // (Voss read dead in the scene that brings the party to Rivington, ten seconds into the land: the last save was loaded, an older
                 // one after it, each from the camp of the road, where he reads alive, and each led back to the same scene, 2026-12-20.)
                 log_warning!(LOG, "{name} reads dead as the party arrives in this land, with no fight fought in it: nothing done here took them, and no save of the way here has them back: let be");

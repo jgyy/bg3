@@ -650,6 +650,7 @@ impl Player {
             just_did: self.last_act.as_ref().filter(|(_, t)| t.elapsed() < Duration::from_secs(10)).map(|(a, _)| a.why()),
             larder_short: self.trade.larder_short(),
             sparing: self.story.upkeep.sparing,
+            hiring: story::upkeep::hire::hiring(self),
         };
         if menus::game_over(&screen) && !screen.has_widget("LoadGame") {
             // The party fell: on from the last quicksave, by its key where that works on this screen.

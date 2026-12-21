@@ -84,6 +84,8 @@ pub struct Context {
     /// whether the night about to be slept mends nothing the party lacks (it is slept for the story's sake): the partial rest takes
     /// none of the camp's supplies, and the night passes all the same
     pub sparing: bool,
+    /// whether a hireling was asked of Withers (the achievement "Outsourcing"): his hireling screen is answered, not closed
+    pub hiring: bool,
 }
 
 /// Why the camp's supplies are chosen (the act after it starts the rest).
@@ -346,7 +348,30 @@ pub fn decide(screen: &Screen, context: &Context) -> Option<Act> {
     if screen.has_widget("CharacterCreation") {
         return character_creation(screen);
     }
+    if screen.has_widget("Henchmen") {
+        return henchmen(screen, context.hiring);
+    }
     None
+}
+
+/// Why a hireling is chosen on Withers' screen.
+const HIRING: &str = "choosing a hireling (the achievement \"Outsourcing\")";
+
+/// Withers' hireling screen (`Mods/MainUI/GUI/Pages/Henchmen.xaml`): where the bot asked for a hireling, the first class there is to have
+/// is chosen in its list (`presetOrigins`; a class hired already is greyed out) and the hiring finished (`FinishButton`, once the choice
+/// makes the character whole); where it did not, the screen is closed.
+fn henchmen(screen: &Screen, hiring: bool) -> Option<Act> {
+    if !hiring {
+        return Some(Act::Key { key: "escape", why: "closing Withers' hireling screen (no hireling is wanted)" });
+    }
+    if let Some(list) = screen.named("presetOrigins").filter(|l| l.selected.is_none_or(|s| s < 0)) {
+        let items: Vec<&Node> = list.walk().into_iter().filter(|n| n.kind.ends_with("ListBoxItem")).collect();
+        let index = items.iter().position(|n| n.enabled != Some(false)).unwrap_or(0) as i64;
+        if list.count.is_none_or(|c| c > index) {
+            return Some(Act::Select { id: list.id, index, why: HIRING });
+        }
+    }
+    click(screen.button("FinishButton"), "hiring the hireling chosen").or(Some(Act::Wait { why: "the hireling screen is not ready" }))
 }
 
 /// Whether the screen shows the game over (the whole party fell).
@@ -633,6 +658,18 @@ pub(crate) mod tests {
         let confirmed = screen("ReactionDecisionPopup", json!([reckless, button(63, "AcceptReactButton", "Confirm", true), button(61, "DoNotReactButton", "Do Not React", true)]));
         let picked = Context { just_did: Some(TAKING_A_REACTION), ..Context::default() };
         assert_eq!(decide(&confirmed, &picked), Some(Act::Click { id: 63, why: "confirming the reaction taken" }));
+    }
+
+    #[test]
+    fn a_hireling_asked_for_is_chosen_and_hired_and_the_screen_is_closed_otherwise() {
+        let item = |id: i64, enabled: bool| json!({"id": id, "type": "ListBoxItem", "enabled": enabled});
+        let list = |selected: i64| json!({"id": 70, "type": "ListBox", "name": "presetOrigins", "selected": selected, "count": 2, "children": [item(71, false), item(72, true)]});
+        let hiring = Context { hiring: true, ..Context::default() };
+        let fresh = screen("Henchmen", json!([list(-1), button(80, "FinishButton", "Finish", false)]));
+        assert_eq!(decide(&fresh, &hiring), Some(Act::Select { id: 70, index: 1, why: HIRING }), "the first class not hired already");
+        let chosen = screen("Henchmen", json!([list(1), button(80, "FinishButton", "Finish", true)]));
+        assert_eq!(decide(&chosen, &hiring), Some(Act::Click { id: 80, why: "hiring the hireling chosen" }));
+        assert!(matches!(decide(&chosen, &Context::default()), Some(Act::Key { key: "escape", .. })), "a hireling nobody asked for is not hired");
     }
 
     #[test]

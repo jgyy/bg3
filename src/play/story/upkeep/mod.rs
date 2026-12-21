@@ -12,6 +12,7 @@
 mod beds;
 pub(crate) mod camp;
 mod day;
+pub(crate) mod hire;
 mod nights;
 mod raising;
 mod stations;
@@ -214,6 +215,8 @@ pub struct Upkeep {
     rest_said: Option<(String, Instant)>,
     /// the restoration stations used and walked to
     stations: stations::Stations,
+    /// the hireling hired of Withers and let go (the achievement "Outsourcing")
+    hire: hire::Hire,
 }
 
 impl Upkeep {
@@ -459,6 +462,10 @@ fn night(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     }
     // (And a ball thrown for Scratch to fetch, the achievement "Fetch Quest".)
     if let Some(step) = camp::fetch(player, host)? {
+        return Ok(Some(step));
+    }
+    // (And a hireling hired of Withers, and let go again, the achievement "Outsourcing".)
+    if let Some(step) = hire::step(player, host)? {
         return Ok(Some(step));
     }
     // (And what the camp's own traders sell is looked over: Volo's ring, the gnome's kits.)

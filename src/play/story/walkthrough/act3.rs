@@ -164,6 +164,36 @@ const TO_LOWER_CITY: &str = "S_WYR_LevelSwapTeleporter_Heapside_e10905f8-7b12-49
 const TO_WYRMS_ROCK: &str = "S_CTY_LevelSwapTeleporter_WYR_a5d1397a-db63-4b9d-bbe3-4b1b056260e2";
 /// Orin's stone was taken.
 const ORIN_STONE: &str = "GLO_EmperorPrelude_State_OrinStoneCollected_3e629422-74fd-49d0-9e15-d078f6a9c02c";
+/// What the Lower City waits on: the party at level 10, or its hunt in Rivington given up. Given up short of the level, everything given up on this
+/// map is taken up again, round after round, and the crossing is never made short (`progress::taken_up_again`, [`INTO_THE_CITY`]): the user,
+/// 2026-12-21, "level 9 so close, farm the exp in level 9 map only for level 9 to 10". (A gate of the level alone stood the line still, and its
+/// hunt was taken up again and given up once a second for minutes, nothing else done.)
+const TEN_FOR_THE_CITY: Done = grown!("grow to level 10 for the Lower City", 10);
+/// The crossings into the Lower City, never made short of the level the city asks (see [`TEN_FOR_THE_CITY`]).
+pub(super) const INTO_THE_CITY: [&str; 2] = ["go on into the Lower City with Jaheira", "go on into the Lower City"];
+/// Entharl Danthelon, of the Dancing Axe on Wyrm's Crossing, who keeps the way down to the Harpers in his cellar (Act3_WYR_Danthelon.txt).
+const DANTHELON: &str = "S_WYR_Danthelon_3570c049-effb-4839-aaae-c628b5d01456";
+/// The key he gives to the cellar's door.
+const AXE_KEY: &str = "S_WYR_DoorToDoppelgangersKey_f678f361-79d5-4f12-8f49-4917b55786a1";
+/// Geraldus, the one true Harper left down there among the doppelgangers that took the others' places.
+const REAL_HARPER: &str = "S_WYR_Axe_RealHarper_76b789cf-7d4f-431a-abba-90b12de21ec7";
+/// The four doppelganger assassins (level 8 each).
+const AXE_ASSASSINS: &[&str] = &[
+    "S_WYR_Axe_DoppelgangerAssassin_001_7867564d-583d-4558-a927-1508ea61cf75",
+    "S_WYR_Axe_DoppelgangerAssassin_002_ba5b21ad-bcc4-407c-85a3-f0448a7094b5",
+    "S_WYR_Axe_DoppelgangerAssassin_003_b3ebb78f-2102-496a-b277-27ac214a88ca",
+    "S_WYR_Axe_DoppelgangerAssassin_004_d2d5409c-4196-42b1-b641-b32db6ac04e7",
+];
+/// Set when all four are beaten for good (`DB_GLO_DefeatCounter_AllPermaDefeatedGlobalFlag("WYR_Axe_Assassins")`).
+const AXE_ASSASSINS_DEAD: Done = Done::Flag("WYR_Axe_State_DoppelgangersDead_416b80ee-d87d-4980-90e4-bee004151544");
+/// The party has the cellar's key, was told of the Harpers there, or is past them.
+const AXE_KEY_HAD: Done = Done::Either(&Done::Held(AXE_KEY), &Done::Either(&Done::Flag("WYR_Axe_HasKey_fad39b1f-fcac-4453-bafe-916f7e831cc7"), &AXE_ASSASSINS_DEAD));
+/// Jaheira stays of the company as the party first comes to the Lower City whatever party she is in (GLO_Companion_Jaheira.txt): recruited for
+/// good, or told of the Harpers at Danthelon's Dancing Axe, in camp or in her own talk in the party.
+const JAHEIRA_STAYS: Done = Done::Either(
+    &Done::Flag("GLO_Jaheira_State_HasBeenRecruited_3a6e5580-d551-4cbb-add9-3e97f92fb371"),
+    &Done::Either(&Done::Flag("GLO_Jaheira_Knows_HarpersAtDanthelon_3d66ab2d-7997-3a14-8fcc-9291a8802c5c"), &Done::Flag("Jaheira_InParty_SpokeOfDanthelonAttack_14ca0fbc-65b8-42ef-8ca7-25fc288a9da8")),
+);
 /// The tombstone shop's painting that bars the button behind it.
 const PAINTING: &str = "S_LOW_MurderTribunal_Bookcase_Painting_7eedb33f-b33e-477b-84e9-6159c3b15e86";
 /// The button behind it.
@@ -422,14 +452,53 @@ pub(super) const LINE: &[Objective] = &[
     Objective { optional: true, ground: Ground::In(&["WYR_WyrmsCrossing"]), ..plain(CROSSING_HUNT, "BGO_Main_A", Goal::Hunt, Done::GivenUp(CROSSING_HUNT)) },
     plain(ROCK_WALK, "BGO_Main_A", Goal::Explore, Done::Either(&Done::GivenUp(ROCK_WALK), &Done::Flag(ALERT))),
     Objective { optional: true, ground: Ground::In(&["WYR_WyrmsRock"]), ..plain(ROCK_HUNT, "BGO_Main_A", Goal::Hunt, Done::Either(&Done::GivenUp(ROCK_HUNT), &Done::Flag(ALERT))) },
+    // Act3_WYR_Danthelon.txt, Act3_WYR_Danthelon_Jah.txt: Jaheira's Harpers wait in the cellar of Danthelon's Dancing Axe, three of the four
+    // doppelgangers that killed and replaced them; only Geraldus is true. Danthelon gives the key to Jaheira's company ("Here's the key."),
+    // the party goes down with her, and the false Harpers' talk ends in the fight ("Strike while Jaheira has them distracted."): four
+    // assassins of level 8, worth some 800 experience to a party of level 9, all of it before the Lower City (bg3.wiki, Danthelon's Dancing
+    // Axe: the back door's lock is never picked, or the meeting never happens). The user, 2026-12-21: "still level 9.... surely have more
+    // places quests etc to earn that extra bit of exp fix it". Talking of the Harpers there also keeps her of the company at the crossing.
+    Objective {
+        optional: true,
+        with: &[JAHEIRA],
+        prefer: &["elsewhere, but she trusts me", "that's none of your concern", "jaheira sent me", "jaheira's right. business first", "negotiations"],
+        avoid: &["trade", "wares", "stock", "selling", "let's see what you have"],
+        ..plain("ask Danthelon for the key to the Harpers' cellar", "BGO_Main_A", Goal::Talk(DANTHELON), AXE_KEY_HAD)
+    },
+    Objective {
+        optional: true,
+        needs: Some(&AXE_KEY_HAD),
+        with: &[JAHEIRA],
+        rested: true,
+        prefer: &["strike while jaheira has them distracted", "strike before the doppelgangers do", "remain silent and wait for jaheira's signal", "geraldus is the only harper here", "and you are"],
+        avoid: &["i come in her stead", "you can report to me", "flirt with your harpers"],
+        focus: AXE_ASSASSINS,
+        guard: &[REAL_HARPER],
+        ..plain("unmask the false Harpers in Danthelon's cellar", "BGO_Main_A", Goal::Reach(REAL_HARPER, 4.0), AXE_ASSASSINS_DEAD)
+    },
+];
+
+/// The crossing into the Lower City and the act's line beyond it. (Rivington's own quests are laid between [`LINE`] and this, in the main
+/// line: they are done before the crossing, the experience they give with them. Laid after it, they waited for the journey back over
+/// the bridge, and the party stood about at level 9 with every one of them open, 2026-12-21.)
+pub(super) const ACROSS: &[Objective] = &[
     super::waypoints::RIVINGTON,
     super::waypoints::SOUTH_SPAN,
     // (Wyrm's Rock's is gone to from its north side, once the party is back from the city: `allies::florrick`.)
     grow!("grow to level 10 for the Lower City", "BGO_Main_A", 10),
+    // (GLO_Companion_Jaheira.txt: at the party's first arrival in the Lower City, Jaheira, of the company but never recruited for good, out of the
+    // party and never told of the Harpers at Danthelon's Dancing Axe, leaves the company for good and lies dead in the sewers by Minsc's hideout,
+    // the "Stone Lord" whose recruiting needs her; she waited in camp as the party crossed, 2026-12-21, and Minsc was never had either. The user:
+    // "these 2 companions are not in camp help do code fix". So the city is gone into with her in the party; without her in camp (another run's
+    // company) this is given up and the crossing below is made as it is. Done for good once made: her leaving is the first arrival's alone.)
     Objective {
-        needs: Some(&grown!("grow to level 10 for the Lower City", 10)),
-        ..plain("go on into the Lower City", "BGO_Main_A", Goal::Use(TO_LOWER_CITY), Done::Either(&Done::LeftLevel("BGO_Main_A"), &Done::Flag(ORIN_STONE)))
+        needs: Some(&TEN_FOR_THE_CITY),
+        optional: true,
+        once: true,
+        with: &[JAHEIRA],
+        ..plain("go on into the Lower City with Jaheira", "BGO_Main_A", Goal::Use(TO_LOWER_CITY), Done::Either(&Done::LeftLevel("BGO_Main_A"), &Done::Either(&Done::Flag(ORIN_STONE), &JAHEIRA_STAYS)))
     },
+    Objective { needs: Some(&TEN_FOR_THE_CITY), ..plain("go on into the Lower City", "BGO_Main_A", Goal::Use(TO_LOWER_CITY), Done::Either(&Done::LeftLevel("BGO_Main_A"), &Done::Flag(ORIN_STONE))) },
     // Act3b_Camp.txt: the city's camp is the alley by the water until the Elfsong's upper floor is rented, and never again after:
     // both are camped in, in that order. (The rent is 200 gold; each answer that haggles is a roll that makes it 300.)
     Objective { optional: true, ..plain("camp in the Lower City's alley", "CTY_Main_A", Goal::Camp(HEAPSIDE_WAYPOINT), Done::Either(&Done::SetFoot("CMP_Slums"), &Done::Flag(ELFSONG_RENTED))) },

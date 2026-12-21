@@ -147,15 +147,11 @@ fn taken_up_again(player: &mut Player, o: &Objective, level_asked: i64) -> Resul
     let again: Vec<&'static Objective> = MAIN_LINE
         .iter()
         .filter(|m| same_act(m.level, o.level) && !m.once && short_retaken(m) && !player.story.fruitless.contains_key(m.name))
-        .filter(|m| {
-            !m.optional
-                || matches!(m.goal, Goal::Hunt | Goal::Explore)
-                || (at_the_pass && trip_due)
-                || player.story.given_up.get(m.name).is_none_or(|(_, at)| now.saturating_sub(*at) >= SIDE_REST.as_secs())
-        })
+        .filter(|m| retaken(m) || (at_the_pass && trip_due) || player.story.given_up.get(m.name).is_none_or(|(_, at)| now.saturating_sub(*at) >= SIDE_REST.as_secs()))
         .collect();
-    // (At the pass the rounds go on as long as the party is short: no round gives the way down, whatever [`SHORT_TRIES`] says.)
-    let held_out = at_the_pass;
+    // (At the pass the rounds go on as long as the party is short: no round gives the way down, whatever [`SHORT_TRIES`] says. Nor the
+    // Lower City: its level is farmed in the lands before it, the user, 2026-12-21: "farm the exp in level 9 map only for level 9 to 10".)
+    let held_out = at_the_pass || super::act3::INTO_THE_CITY.contains(&o.name);
     let times = player.story.hunt.short.entry(o.name.to_string()).or_insert(0);
     if *times >= SHORT_TRIES && near && !held_out {
         return Ok(false);
@@ -220,9 +216,10 @@ pub(super) fn retaken(o: &Objective) -> bool {
 pub(crate) const SHORT_AT_THE_PASS: &str = "came to the road down short of its level";
 
 /// Whether a step given up is taken up again when the party is short of a gate's level: what [`retaken`] takes up, and the act's quests
-/// besides, but for shopping (a trader the party has nothing to buy from was walked to across the land).
+/// besides, but for shopping (a trader the party has nothing to buy from was walked to across the land; the required rounds of Rivington's and Wyrm's
+/// Crossing's traders were walked again for nothing, the party short of the Lower City's level, 2026-12-21: "so much walking around not taking exp").
 fn short_retaken(o: &Objective) -> bool {
-    retaken(o) || !matches!(o.goal, Goal::Shop(_))
+    !matches!(o.goal, Goal::Shop(_))
 }
 
 /// The quests of the first act that nothing is to be had of a second time: the inn burnt, the locket a child's, the duergar elder's offer spent.

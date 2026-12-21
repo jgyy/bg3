@@ -299,8 +299,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 return Ok(step);
             }
             // What the party carries is used out of the pack of whoever has it (a bell rung, a potion drunk).
-            let holder = player.bridge.query("GetInventoryOwner", &[serde_json::json!(item), serde_json::Value::Null])?.and_then(|a| a.get(1).and_then(serde_json::Value::as_str).map(str::to_string));
-            if let Some(holder) = holder.filter(|h| !h.is_empty() && !h.starts_with("NULL_")) {
+            if let Some(holder) = super::loot::jars::holder(player, item)? {
                 if player.bridge.in_party(&holder)? {
                     if player.state.in_dialog() || player.story.dialog_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(6)) {
                         return Ok(Step::Waited("a dialog is running or just ended".into()));
@@ -560,8 +559,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
         Goal::Specimens(holder) => return super::loot::jars::out_of(player, who, holder, o.name),
         Goal::Take(item) => {
             // Where it is: lying in the world, or in something (a body, a chest), which is walked up to instead.
-            let holder = player.bridge.query("GetInventoryOwner", &[serde_json::json!(item), serde_json::Value::Null])?.and_then(|a| a.get(1).and_then(serde_json::Value::as_str).map(str::to_string));
-            let holder = holder.filter(|h| !h.is_empty() && !h.starts_with("NULL_"));
+            let holder = super::loot::jars::holder(player, item)?;
             // (A shadow that watches the item is waited out: the party seen by it is sent back to the start of its walk.)
             // (The Soft-Step key is saved for before it is walked to: a game lost on the way (a graphics crash) would lose it.)
             if item.starts_with(SOFT_STEP_KEY_PREFIX) && player.story.saved_for != Some(o.name) {

@@ -428,7 +428,7 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 77] = [
+const PARTS: [&[Objective]; 81] = [
     act1::LINE,
     act1::grove::LINE,
     tadpoles::ACT1,
@@ -480,7 +480,10 @@ const PARTS: [&[Objective]; 77] = [
     tadpoles::RIVINGTON,
     tadpoles::BEACH,
     tadpoles::CITY,
+    city::rivington::GNOMES,
     act3::LINE,
+    city::rivington::LINE,
+    act3::ACROSS,
     tadpoles::LINE,
     allies::errands::CITY,
     allies::errands::CARRION_LINE,
@@ -502,6 +505,7 @@ const PARTS: [&[Objective]; 77] = [
     city::wyrmway::LINE,
     city::wyrmway::CHOICE,
     act3::GORTASH_FALL,
+    city::rivington::CITY,
     city::TRIP,
     act3::END,
     ending::LINE,
@@ -537,7 +541,7 @@ const fn joined() -> [Objective; COUNT] {
 static WHOLE: [Objective; COUNT] = joined();
 
 /// The quests of the journal the line completes, act by act.
-pub(crate) const QUESTS: [&[Quest]; 3] = [act2::QUESTS, city::QUESTS, act1::quests::QUESTS];
+pub(crate) const QUESTS: [&[Quest]; 4] = [act2::QUESTS, city::QUESTS, city::rivington::QUESTS, act1::quests::QUESTS];
 
 /// The main line, in order.
 pub static MAIN_LINE: &[Objective] = &WHOLE;
@@ -607,6 +611,19 @@ mod tests {
             let hunt = MAIN_LINE[..at].iter().find(|o| o.name == left).unwrap_or_else(|| panic!("{name}: its hunt comes before it"));
             assert!(hunt.goal == Goal::Hunt && hunt.done == Done::PartyLevel(level) && hunt.level == stage.level, "{name}: a hunt grows to it first");
         }
+    }
+
+    #[test]
+    fn jaheira_goes_into_the_city_with_the_party() {
+        // (Left in camp at the first arrival in the Lower City she leaves the company for good: GLO_Companion_Jaheira.txt.)
+        let at = |name: &str| MAIN_LINE.iter().position(|o| o.name == name).unwrap_or_else(|| panic!("{name}: in the line"));
+        let (with, plain) = (at("go on into the Lower City with Jaheira"), at("go on into the Lower City"));
+        assert!(with < plain, "the crossing with her is tried first");
+        let o = &MAIN_LINE[with];
+        assert!(o.with == [JAHEIRA] && o.optional && o.once && o.goal == MAIN_LINE[plain].goal, "with her, or given up for the crossing as it is");
+        assert!(crate::play::story::company::of_the_ten("Jaheira") && !crate::play::story::company::of_the_ten("Voss"));
+        // (Both crossings are held while the party is short of the city's level: a name that left the line would let one through short.)
+        assert_eq!(act3::INTO_THE_CITY, [MAIN_LINE[with].name, MAIN_LINE[plain].name]);
     }
 
     #[test]
