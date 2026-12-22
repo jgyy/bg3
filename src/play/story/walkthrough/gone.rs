@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{Done, Goal, Objective, MAIN_LINE};
+use super::{Done, Goal, Objective};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
@@ -69,6 +69,6 @@ impl crate::play::story::Story {
 
     /// Takes over the places a run before this one came to.
     pub fn restore_came_to(&mut self, kept: &BTreeMap<String, u64>) {
-        self.came_to = kept.iter().filter_map(|(name, at)| MAIN_LINE.iter().find(|o| o.name == name).map(|o| (o.name, *at))).collect();
+        self.came_to = kept.iter().filter_map(|(name, at)| super::branches::step_named(name).map(|o| (o.name, *at))).collect();
     }
 }

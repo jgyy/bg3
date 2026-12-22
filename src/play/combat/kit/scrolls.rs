@@ -178,7 +178,9 @@ const HEIGHT: f64 = 3.0;
 /// (its reader has no shot of its own).
 pub(in crate::play::combat) fn pick(player: &mut Player, who: &str, foes: &[Foe], focus: &[&str], cantrips: bool) -> Result<Option<(&'static str, &'static str, Cost, String)>, BridgeError> {
     let near: Vec<&Foe> = foes.iter().filter(|e| e.seen && !e.asleep && e.distance <= REACH).collect();
-    if near.is_empty() || !(cantrips || near.iter().any(|e| e.hp >= WORTH)) {
+    // (In the last land any enemy is worth any of them: see [`super::all_out`].)
+    let free = super::all_out(player);
+    if near.is_empty() || !(cantrips || free || near.iter().any(|e| e.hp >= WORTH)) {
         return Ok(None);
     }
     let carried = player.bridge.items_in_inventories(&SCROLLS.iter().map(|s| (s.template, who)).collect::<Vec<_>>())?;
@@ -195,8 +197,8 @@ pub(in crate::play::combat) fn pick(player: &mut Player, who: &str, foes: &[Foe]
         let cost = Cost { action: true, range: Some(scroll.range), concentration: scroll.concentration, cooldown: Cooldown::None, ..Cost::default() };
         let fit: Vec<Foe> = foes.iter().filter(|e| !e.asleep && fits(scroll, &e.name) && super::super::arts::harms(scroll.spell, &e.name, foes)).cloned().collect();
         let enemy = match scroll.shape {
-            Shape::Burst(radius) => tactics::blast_at(player, who, &fit, radius, scroll.range, None)?,
-            Shape::One => single(scroll, &fit, focus, &[]),
+            Shape::Burst(radius) => tactics::blast_at(player, who, &fit, radius, scroll.range, free.then_some(1))?,
+            Shape::One => single(scroll, &fit, focus, &[], free),
             Shape::Splash(_) | Shape::Cone(_) | Shape::Line(..) => {
                 if around.is_none() {
                     let Some(here) = player.bridge.position(who)? else { return Ok(None) };
@@ -206,9 +208,9 @@ pub(in crate::play::combat) fn pick(player: &mut Player, who: &str, foes: &[Foe]
                 // (Its reader is one of the friends: it stands in no cone of its own.)
                 let others: Vec<Pos> = friends.iter().filter(|f| flat_distance(**f, *here) > 0.3).copied().collect();
                 if matches!(scroll.shape, Shape::Splash(_)) {
-                    single(scroll, &fit, focus, &others)
+                    single(scroll, &fit, focus, &others, free)
                 } else {
-                    swept(scroll.shape, *here, &fit, &others)
+                    swept(scroll.shape, *here, &fit, &others, if free { 1 } else { 2 })
                 }
             }
         };
@@ -245,9 +247,10 @@ fn fits(scroll: &Scroll, name: &str) -> bool {
 }
 
 /// The enemy a scroll of one enemy is read at: in sight and reach and worth it, the one the party focuses first, else
-/// the one with the most life; for one that splashes, none of the `friends` within its splash.
-fn single(scroll: &Scroll, foes: &[Foe], focus: &[&str], friends: &[Pos]) -> Option<String> {
-    let least = if scroll.cantrip {
+/// the one with the most life (whatever life it has, where the party keeps nothing back: `free`); for one that splashes, none of the
+/// `friends` within its splash.
+fn single(scroll: &Scroll, foes: &[Foe], focus: &[&str], friends: &[Pos], free: bool) -> Option<String> {
+    let least = if scroll.cantrip || free {
         1
     } else if PRECIOUS.contains(&scroll.spell) {
         PRECIOUS_WORTH
@@ -281,8 +284,8 @@ fn struck(shape: Shape, here: Pos, towards: Pos, at: Pos, spare: f64) -> bool {
 }
 
 /// The enemy a cone or a line from `here` is aimed at: the one in sight and within it that lines up the most enemies
-/// (two or more) with none of the `friends` in it or beside it; None when there is none.
-fn swept(shape: Shape, here: Pos, foes: &[Foe], friends: &[Pos]) -> Option<String> {
+/// (`least` or more) with none of the `friends` in it or beside it; None when there is none.
+fn swept(shape: Shape, here: Pos, foes: &[Foe], friends: &[Pos], least: usize) -> Option<String> {
     let length = match shape {
         Shape::Cone(length) | Shape::Line(length, _) => length.min(REACH),
         _ => return None,
@@ -290,7 +293,7 @@ fn swept(shape: Shape, here: Pos, foes: &[Foe], friends: &[Pos]) -> Option<Strin
     let mut best: Option<(usize, i64, &Foe)> = None;
     for enemy in foes.iter().filter(|e| e.seen && e.distance <= length) {
         let caught: Vec<&Foe> = foes.iter().filter(|o| struck(shape, here, enemy.at, o.at, 0.0)).collect();
-        if caught.len() < 2 || friends.iter().any(|f| struck(shape, here, enemy.at, *f, CLEAR)) {
+        if caught.len() < least || friends.iter().any(|f| struck(shape, here, enemy.at, *f, CLEAR)) {
             continue;
         }
         let life: i64 = caught.iter().map(|o| o.hp).sum();
@@ -330,10 +333,10 @@ mod tests {
     fn a_cone_is_aimed_where_it_catches_enemies_and_none_of_the_party() {
         let cone = Shape::Cone(9.0);
         let foes = [foe("a", 30, 5.0, 0.0), foe("b", 30, 6.0, 1.0), foe("c", 30, -6.0, 0.0)];
-        assert!(swept(cone, [0.0; 3], &foes, &[]).is_some(), "two enemies before the reader");
-        assert_eq!(swept(cone, [0.0; 3], &foes, &[[4.0, 0.0, 0.5]]), None, "one of the party stands among them");
-        assert!(swept(cone, [0.0; 3], &foes, &[[-3.0, 0.0, 0.0]]).is_some(), "one of the party behind the reader is clear of it");
-        assert_eq!(swept(cone, [0.0; 3], &foes[1..], &[]), None, "one enemy is no crowd");
+        assert!(swept(cone, [0.0; 3], &foes, &[], 2).is_some(), "two enemies before the reader");
+        assert_eq!(swept(cone, [0.0; 3], &foes, &[[4.0, 0.0, 0.5]], 2), None, "one of the party stands among them");
+        assert!(swept(cone, [0.0; 3], &foes, &[[-3.0, 0.0, 0.0]], 2).is_some(), "one of the party behind the reader is clear of it");
+        assert_eq!(swept(cone, [0.0; 3], &foes[1..], &[], 2), None, "one enemy is no crowd");
         assert!(!struck(cone, [0.0; 3], [5.0, 0.0, 0.0], [5.0, 0.0, 4.0], 0.0), "wide of a cone of sixty degrees");
         assert!(!struck(cone, [0.0; 3], [5.0, 0.0, 0.0], [5.0, 6.0, 0.0], 0.0), "on a ledge far above it");
     }
@@ -345,7 +348,7 @@ mod tests {
         assert!(!struck(line, [0.0; 3], [5.0, 0.0, 0.0], [15.0, 0.0, 1.5], 0.0), "beside the line");
         assert!(struck(line, [0.0; 3], [5.0, 0.0, 0.0], [15.0, 0.0, 1.5], CLEAR), "too near it for one of the party");
         let foes = [foe("a", 30, 5.0, 0.0), foe("b", 30, 12.0, 0.5)];
-        assert_eq!(swept(line, [0.0; 3], &foes, &[]).as_deref(), Some("a"));
+        assert_eq!(swept(line, [0.0; 3], &foes, &[], 2).as_deref(), Some("a"));
     }
 
     #[test]
@@ -355,14 +358,14 @@ mod tests {
         let hold = SCROLLS.iter().find(|s| s.spell == "Target_HoldMonster").copied().unwrap();
         let knife = SCROLLS.iter().find(|s| s.spell == "Projectile_IceKnife").copied().unwrap();
         let foes = [foe("rat", 8, 5.0, 0.0), foe("ogre", 30, 9.0, 0.0), foe("Skeleton", 60, 10.0, 0.0)];
-        assert_eq!(single(&bolt, &foes[..1], &[], &[]).as_deref(), Some("rat"), "a cantrip at anything");
-        assert_eq!(single(&ray, &foes[..1], &[], &[]), None, "no scroll for a rat");
-        assert_eq!(single(&ray, &foes, &["ogre"], &[]).as_deref(), Some("ogre"), "the one the party focuses");
-        assert_eq!(single(&ray, &foes, &[], &[]).as_deref(), Some("Skeleton"), "else the one with the most life");
-        assert_eq!(single(&hold, &foes, &[], &[]), None, "a dear one at nobody weak");
-        assert_eq!(single(&hold, &[foe("ogre", 30, 9.0, 0.0), foe("Dragon", 120, 10.0, 0.0)], &[], &[]).as_deref(), Some("Dragon"), "at one with much life");
+        assert_eq!(single(&bolt, &foes[..1], &[], &[], false).as_deref(), Some("rat"), "a cantrip at anything");
+        assert_eq!(single(&ray, &foes[..1], &[], &[], false), None, "no scroll for a rat");
+        assert_eq!(single(&ray, &foes, &["ogre"], &[], false).as_deref(), Some("ogre"), "the one the party focuses");
+        assert_eq!(single(&ray, &foes, &[], &[], false).as_deref(), Some("Skeleton"), "else the one with the most life");
+        assert_eq!(single(&hold, &foes, &[], &[], false), None, "a dear one at nobody weak");
+        assert_eq!(single(&hold, &[foe("ogre", 30, 9.0, 0.0), foe("Dragon", 120, 10.0, 0.0)], &[], &[], false).as_deref(), Some("Dragon"), "at one with much life");
         assert!(!fits(&hold, "Skeleton") && fits(&hold, "ogre"), "the undead are not held");
-        assert_eq!(single(&knife, &foes[1..2], &[], &[[10.0, 0.0, 0.0]]), None, "one of the party within the splash");
-        assert_eq!(single(&knife, &foes[1..2], &[], &[[15.0, 0.0, 0.0]]).as_deref(), Some("ogre"));
+        assert_eq!(single(&knife, &foes[1..2], &[], &[[10.0, 0.0, 0.0]], false), None, "one of the party within the splash");
+        assert_eq!(single(&knife, &foes[1..2], &[], &[[15.0, 0.0, 0.0]], false).as_deref(), Some("ogre"));
     }
 }

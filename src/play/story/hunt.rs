@@ -496,9 +496,9 @@ fn survey(player: &mut Player, who: &str, from: Pos, name: &str, ground: Ground)
         let around: Vec<String> = player.bridge.characters_around(who, SURVEY_RADIUS)?.into_iter().filter(|c| !crate::play::party::teammate(player, c)).collect();
         player.story.hunt.sightings = player.bridge.survey(who, &around)?;
         // (Those at peace whom this hunt is sent after are its prey; the crèche's children and traders never are, whatever the crèche has turned to.)
-        let sought = super::walkthrough::prey_at_peace(player, name)?;
+        let (sought, friends) = (super::walkthrough::prey_at_peace(player, name)?, super::walkthrough::branches::spares(player));
         for s in player.story.hunt.sightings.iter_mut().filter(|s| !s.dead) {
-            s.enemy = (s.enemy || sought.iter().any(|p| s.name.starts_with(p))) && !super::walkthrough::spared(&s.name);
+            s.enemy = (s.enemy || sought.iter().any(|p| s.name.starts_with(p))) && !super::walkthrough::spared(&s.name) && !friends.iter().any(|p| s.name.starts_with(p));
         }
         // (And while the party is short of a gate's level with nothing else left: every group is fought then, however far beneath it. Three
         // enemies of Wyrm's Rock were passed by as beneath a party of level 9 short of the Lower City's 10, 2026-12-21.)

@@ -1,7 +1,7 @@
 //! The orders of an objective's goal: walking up and talking, using, taking or attacking, trying one after another,
 //! exploring, hunting and travelling, one order at a time.
 
-use super::strikes::{breach, cast_on, out_of_sight, shock, shoot, stand, strike, threshold, way_in, BLOW_EVERY, CAST_FROM, ON_THE_SPOT, STAND_NEAR, WEAPON_SHOT};
+use super::strikes::{breach, cast_on, out_of_sight, shock, shoot, stand, strike, threshold, too_far, way_in, BLOW_EVERY, CAST_FROM, ON_THE_SPOT, STAND_NEAR, WEAPON_SHOT};
 use super::*;
 use crate::bridge::osi::Pos;
 
@@ -164,7 +164,7 @@ const IN_CAMP: &str = "CAMP_GLO_State_InCamp_161b7223-039d-4ebe-986f-1dcd9a66733
 /// there with Thaniel after his portal), the party goes to camp, where whoever has something to say is heard (see
 /// `upkeep`), at most [`CAMP_TALKS`] times; else the objective is left.
 pub(super) fn no_walk(player: &mut Player, screen: &Screen, host: &str, o: &Objective, bound: &str) -> Result<Step, BridgeError> {
-    let companion = crate::play::party::camp_candidates(host).iter().any(|c| same(c, bound)) || player.bridge.flag(IN_CAMP, bound)?;
+    let companion = crate::play::party::camp_candidates(host, player.story.lead).iter().any(|c| same(c, bound)) || player.bridge.flag(IN_CAMP, bound)?;
     let far = player.bridge.distance(host, bound)?.is_none_or(|d| d > IN_CAMP_FAR);
     let tries = player.story.camp_talks.iter().filter(|n| **n == o.name).count();
     if companion && far && tries < CAMP_TALKS && !player.bridge.in_party(bound)? && !player.state.in_camp(host) && upkeep::click(player, screen, "GoToCampItem")? {
@@ -175,9 +175,9 @@ pub(super) fn no_walk(player: &mut Player, screen: &Screen, host: &str, o: &Obje
         return Ok(Step::Acted(format!("{}: to camp", o.name)));
     }
     // (A way the story has just opened is not there at once: Wyrm's Rock's drawbridge was still on its way down when the way
-    // over it was asked for, and the coronation was given up two seconds after the party had been let in to it.)
-    let opens = at_speed(player, WAY_OPENS_GAME);
-    if !o.optional && player.story.current.is_some_and(|(name, since)| name == o.name && since.elapsed() < opens) {
+    // over it was asked for, and the coronation was given up two seconds after the party had been let in to it; so was the Adamantine Forge as its rubble fell.)
+    let opens = at_speed(player, WAY_OPENS_GAME) / if o.optional { 4 } else { 1 };
+    if (!o.optional || o.needs.is_some()) && player.story.current.is_some_and(|(name, since)| name == o.name && since.elapsed() < opens) {
         chart::passages::gaps_anew(player);
         player.travel.forget_ways();
         player.story.waypoints.forget_walks();
@@ -301,8 +301,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             // What the party carries is used out of the pack of whoever has it (a bell rung, a potion drunk).
             if let Some(holder) = super::loot::jars::holder(player, item)? {
                 if player.bridge.in_party(&holder)? {
-                    if player.state.in_dialog() || player.story.dialog_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(6)) {
-                        return Ok(Step::Waited("a dialog is running or just ended".into()));
+                    if let Some(step) = super::strikes::not_again(player, o) {
+                        return Ok(step);
                     }
                     log_info!(LOG, "{}: {holder} uses {item} out of its pack", o.name);
                     if !crate::play::combat::kit::read_out(player, &holder, item)? {
@@ -312,6 +312,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                     used(player, o);
                     return Ok(Step::Acted(o.name.to_string()));
                 }
+                // (In a pack or a chest: taken out first. The thief's journal was "used" there from 200 m off for 15 s, nothing done, 2026-12-22.)
+                return ordered(player, who, &Objective { goal: Goal::Take(item), ..*o });
             }
             if o.anyone {
                 if let Some((step, now)) = travel::by_nearest(player, who, item, o.name)? {
@@ -350,6 +352,9 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 let answers = if o.name.contains("wall") { WALL_ANSWERS } else { USE_ANSWERS };
                 if player.story.uses.0 == o.name && player.story.used_at.is_some_and(|t| t.elapsed() < answers) {
                     return Ok(Step::Waited(format!("{}: used", o.name)));
+                }
+                if super::sides::used_in_vain(player, o) {
+                    return Ok(Step::Acted(format!("gave up on {}", o.name)));
                 }
                 log_info!(LOG, "{}: {who} uses {item}", o.name);
                 // (The brain stem asks the same before the party climbs it to the last battle: it was declined twice, 2026-12-17.)
@@ -722,7 +727,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 return Ok(Step::Acted(format!("{}: searching {obj}", o.name)));
             }
         }
-        Goal::Attack(obj) if player.bridge.distance(who, obj)?.unwrap_or(f64::MAX) > ATTACK_RANGE => {
+        Goal::Attack(obj) if too_far(player, who, obj)? => {
             // (What the objective wants cast before the fight is cast as the party comes near, short of where the
             // enemy sees it.)
             if player.bridge.distance(who, obj)?.unwrap_or(f64::MAX) < WARD_RANGE {
@@ -888,14 +893,9 @@ fn used(player: &mut Player, o: &Objective) {
     player.story.used_at = Some(Instant::now());
     if matches!(o.goal, Goal::UseOnce(_)) {
         player.story.once = Some(o.name);
-    } else if o.optional && times >= USE_TRIES {
-        log_info!(LOG, "{}: used {times} times and nothing came of it: given up", o.name);
-        player.story.give_up_for_nothing(o.name);
     }
 }
 
-/// How many uses of an optional objective's item, with the objective not done after them, are all it is given.
-const USE_TRIES: u32 = 4;
 /// How long what an objective used is given to answer before it is used again.
 const USE_ANSWERS: Duration = Duration::from_secs(4);
 /// How long a wall's button is given to slide the wall: a wall moves for longer than a door swings, and a press again

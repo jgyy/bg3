@@ -64,6 +64,13 @@ pub(super) fn beyond(player: &Player, p: Pos) -> bool {
     player.travel.across.is_some_and(|gap| gap.since.elapsed() < ACROSS_FOR && gap.beyond(p))
 }
 
+/// Whether the host is on its way back for `member`, `d` metres off, who has not stirred from where it was called, `stands`: it is with
+/// the party once the host is beside it. (Taken for one who follows from twelve metres on, Karlach stood below a ledge of the hag's
+/// grounds while the host turned back for her and round again every ten seconds, for five minutes, 2026-12-22.)
+pub(super) fn gone_for(player: &Player, member: &str, stands: Pos, d: f64) -> bool {
+    d > BESIDE && player.travel.recalls.get(member).is_some_and(|r| r.fetched.is_some() && super::distance3(stands, r.walked.0) <= super::A_STEP)
+}
+
 /// Whether `member` was left where it stands for a while (it could not be brought back).
 pub(super) fn left_behind(player: &Player, member: &str) -> bool {
     player.travel.recalls.get(member).is_some_and(|r| r.left.is_some_and(|t| t.elapsed() < LEFT_BEHIND))

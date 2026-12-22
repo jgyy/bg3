@@ -40,6 +40,10 @@ const MARKS: [(&str, &str, &str); 3] = [
     ("Target_Hex_Wisdom", "Target_Hex_Reapply_Wisdom", "HEX_OWNER"),
     ("Target_HuntersMark", "Target_HuntersMark_Reapply", "HUNTERS_MARK_OWNER"),
 ];
+/// The wings a worn thing gives with a shout, and their status.
+const WINGS: (&str, &str) = ("Shout_MAG_Shout_Fly", "FLY");
+/// How far off the nearest enemy is for them to be taken, in metres.
+const WINGS_FROM: f64 = 9.0;
 /// A bard's inspirations (a college's own first).
 const INSPIRATIONS: [&str; 2] = ["Target_BardicInspiration_Combat", "Target_BardicInspiration"];
 /// A rogue's sneak attack.
@@ -50,11 +54,16 @@ const SMITE: &str = "Target_Smite_Divine";
 const STUNS: [&str; 2] = ["Target_StunningStrike_Unarmed", "Target_StunningStrike"];
 /// A battle master's trip.
 const TRIP: &str = "Target_TripAttack";
+/// A mind flayer's tentacles (the Emperor's): two dice of ten, and whom they catch is stunned for a turn on a throw lost.
+const TENTACLES: &str = "Target_Tentacles_MindFlayer";
 /// The strikes made with the bonus action after the action's, best first (a way of the open hand's own flurry before the
 /// plain one, a flurry before the single free blow, then the other hand's).
 const FOLLOW_UPS: [&str; 4] = ["Target_OpenHandTechnique_Knock", "Target_FlurryOfBlows", "Target_UnarmedStrike_Monk", "Target_OffhandAttack"];
 /// Every one of the above, to be asked about with the other spells.
-pub(super) const SPELLS: [&str; 17] = [
+pub(super) const SPELLS: [&str; 20] = [
+    WINGS.0,
+    super::BOWS_HASTE.0,
+    TENTACLES,
     "Target_Hex_Dexterity",
     "Target_Hex_Reapply_Dexterity",
     "Target_Hex_Wisdom",
@@ -97,6 +106,14 @@ impl Laid {
 /// The class's bonus action at the turn's start, if it has one to take: a mark laid on the strongest enemy (or moved
 /// on from one fallen), an inspiration for whoever strikes hardest.
 pub(super) fn open(player: &mut Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<Bonus>, BridgeError> {
+    // (Wings where the enemies are a flight off, for ten turns.)
+    if foes.iter().any(|e| !e.asleep) && !foes.iter().any(|e| !e.asleep && e.distance <= WINGS_FROM) {
+        if let Some(cost) = can_cast(player, who, t, WINGS.0, 0.0)? {
+            if !player.bridge.has_status(who, WINGS.1)? {
+                return Ok(Some(Bonus::Spell(WINGS.0, who.to_string(), cost)));
+            }
+        }
+    }
     let strongest = foes.iter().filter(|e| e.seen).max_by_key(|e| e.hp);
     if let Some(enemy) = strongest {
         let last = player.combat.laid.marked.get(guid(who)).cloned();
@@ -134,6 +151,9 @@ pub(super) fn blow(player: &mut Player, who: &str, t: &Turn, enemy: &Foe) -> Res
         if !t.used.iter().any(|u| u == SNEAK) && flanked(player, who, enemy)? {
             return Ok(Some((SNEAK, cost)));
         }
+    }
+    if let Some(cost) = can_cast(player, who, t, TENTACLES, 0.0)? {
+        return Ok(Some((TENTACLES, cost)));
     }
     if enemy.hp < WORTH {
         return Ok(None);
@@ -182,7 +202,7 @@ mod tests {
 
     #[test]
     fn every_move_is_among_the_spells_asked_about() {
-        let moves = MARKS.iter().flat_map(|(mark, moved, _)| [*mark, *moved]).chain(INSPIRATIONS).chain(STUNS).chain(FOLLOW_UPS).chain([SNEAK, SMITE, TRIP]);
+        let moves = MARKS.iter().flat_map(|(mark, moved, _)| [*mark, *moved]).chain(INSPIRATIONS).chain(STUNS).chain(FOLLOW_UPS).chain([SNEAK, SMITE, TRIP, TENTACLES]);
         for spell in moves {
             assert!(SPELLS.contains(&spell), "{spell} is never learnt of: it would never be used");
         }

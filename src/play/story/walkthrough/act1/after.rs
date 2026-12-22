@@ -20,6 +20,12 @@ const PHILOMEEN: &str = "S_GLO_HiddenGnome_6cacd488-c479-47a9-9a39-1cfb2bf6836e"
 /// The vial of runepowder she spares (Act1_UND_PanicRoom.txt:10-11): the explosive that breaks the cave-in over Nere (bg3.wiki, Free True
 /// Soul Nere: the cave-in takes harm of force, bludgeoning and piercing alone, none under 22 a blow, and an explosive's twice over).
 const RUNEPOWDER_VIAL: &str = "S_UND_Runepowder_Vial_9e5ca2ed-e305-44b7-a65f-35d39fe5fa2a";
+/// The hidden button high on the wall of Grymforge's old refectory (behind the locked iron doors across the water from the boats; a Perception check shows it), and the
+/// secret door it opens in that wall: the corridor behind it, with two more iron doors, is the way to her (primagames.com, "How to find Philomeen's hiding spot";
+/// Act1_UND_KethericCity_Environment.txt:81-89, its other button on the inner side).
+const REFECTORY: (&str, &str) = ("S_UND_KethericCity_NightFall_Button_001_b3fcc599-93c9-44e7-8eb3-1bdf49c0aa77", "S_UND_KethericCity_NightFall_SecretDoor_7a557400-ca26-4421-ab48-8a99c59ae81f");
+/// Her errand is over: the vial had, she herself saved, or nothing left for it to break.
+const POWDER_OVER: Done = Done::Either(&Done::Held(RUNEPOWDER_VIAL), &Done::Either(&Done::Flag(PHILOMEEN_SAVED), &Done::Either(&Done::Flag(CAVE_IN_CLEARED), &GNOMES_SETTLED)));
 /// The button that slides open the wall of the hidden smokepowder stash in Grymforge's lower docks (bg3.wiki, Find the Explosives: a Perception
 /// check shows it; the wall is already open in the live save, 2026-12-19), and the wall.
 const STASH_BUTTON: &str = "S_UND_KethericCity_SmokepowderStash_Button_001_1439b1b5-52fc-49d8-bfcd-9c2acda01108";
@@ -231,8 +237,10 @@ const COVE_EXIT: &str = "S_UND_KuoToa_LairExitLadder_119bb3a7-f319-418c-bd21-eb7
 /// Where the climb sets the party down in the cove, far from the altar where the kuo-toa's priest and the voice of their god are (the cove's box is some
 /// 120 metres by 160; the altar at about (-421, 284)).
 const COVE_LANDING: &str = "S_UND_KuoToa_LairFallEntranceTrigger_9f26ec07-c5d4-40c9-bfba-b6fbe0855bde";
-/// How far from that landing the party is when it is out of the cove: the cove lies far from the beach in the level's own coordinates.
-const COVE_OUT: f64 = 250.0;
+/// How far from that landing the party is when it is out of the cove: the cove lies far from the beach in the level's own coordinates, but Grymforge begins 114 metres
+/// from it. (At 250 the far shore, 230 off, was taken for the cove: the party that had just crossed the lake went to look for BOOOAL there, found itself in a pocket, left by the
+/// map, and gave Grymforge's errands up one after another, 2026-12-22.)
+pub(crate) const COVE_OUT: f64 = 105.0;
 /// Grymforge's waypoint by the docks (the duergar's shrine).
 const GRYMFORGE_WAYPOINT: &str = "S_UND_Duergar_WaypointShrine_c0199c79-f849-4bdd-ba3b-8886c9b1572e";
 /// The dark lake and Grymforge as far as its traders (the duergar sell while they are at peace with the party).
@@ -294,6 +302,9 @@ pub(crate) const B2: &[Objective] = &[
         undo: &[MUTINEERS_SKIRMISH],
         ..plain("take up the duergar elder's offer", "WLD_Main_A", Goal::Talk(BRITHVAR), Done::Either(&Done::Flag(MUTINY_AGREED), &GNOMES_SETTLED))
     },
+    // (The way to her goes by the secret door. With none known the party was ordered across the shelves beside it, which no walk leads over, and the engine set it down
+    // behind them: the user, 2026-12-22, "characters teleporting through bookshelf fix it".)
+    Objective { optional: true, ..plain("press the hidden button in Grymforge's old refectory", "WLD_Main_A", Goal::UseOnce(REFECTORY.0), Done::Either(&Done::Opened(REFECTORY.1), &POWDER_OVER)) },
     // Philomeen and her runepowder (bg3.wiki, Find the Explosives; dialog UND_PanicRoom_HiddenGnome): the way the game gives to break the cave-in
     // over Nere, which no spell of this party's harms (thunder was cast at it and given up, 2026-12-18). She is talked down and spares a vial.
     // (Laying the vial at the cave-in and setting it off is not done yet: the party has no throw, and a blow struck beside it is the striker's
@@ -304,12 +315,7 @@ pub(crate) const B2: &[Objective] = &[
         prefer: PHILOMEEN_HEARD.0,
         avoid: PHILOMEEN_HEARD.1,
         undo: &[PHILOMEEN_BLOWN],
-        ..plain(
-            "talk the runaway gnome Philomeen out of her runepowder",
-            "WLD_Main_A",
-            Goal::Talk(PHILOMEEN),
-            Done::Either(&Done::Held(RUNEPOWDER_VIAL), &Done::Either(&Done::Flag(PHILOMEEN_SAVED), &Done::Either(&Done::Flag(CAVE_IN_CLEARED), &GNOMES_SETTLED))),
-        )
+        ..plain("talk the runaway gnome Philomeen out of her runepowder", "WLD_Main_A", Goal::Talk(PHILOMEEN), POWDER_OVER)
     },
     // Find the Explosives, the way that needs nobody's leave (bg3.wiki; the explorer found the stash and its wall stands open): the satchels lie free
     // behind it, two of them, and the party's `strikes::blast` lays one at the rubble.

@@ -131,7 +131,7 @@ const JAILBREAK_STARTED: &str = "MOO_Jailbreak_Event_StartedJailbreak_4f376a54-9
 
 /// Deaths the story brings about once a time has passed that no save after it can mend: who, the flag that tells the
 /// time has passed, and the flag that tells they were saved before it (then a death is one to take back as ever).
-const PAST_SAVING: [(&str, &str, &str); 9] = [
+const PAST_SAVING: [(&str, &str, &str); 10] = [
     // (Minthara, left in Moonrise's prison past the Nightsong's freeing, dies at the debrief after Ketheric's fall
     // (Act2_SCE_MintharaFollowUp.txt): the bot loaded save after save for her, back towards the fight with him.)
     ("Minthara", NIGHTSONG_FATE, "MOO_MintharaFate_State_ToCamp_4e0701b1-c16d-4017-8be6-5781c3c682f4"),
@@ -147,10 +147,21 @@ const PAST_SAVING: [(&str, &str, &str); 9] = [
     ("Danis", NIGHTSONG_FATE, JAILBREAK_STARTED),
     ("Lakrissa", NIGHTSONG_FATE, JAILBREAK_STARTED),
     ("Wulbren", NIGHTSONG_FATE, JAILBREAK_STARTED),
+    // (Alfira, dead by the Dark Urge's own hands as it slept: the story's doing, on whichever night it falls, unless another bard came in her place
+    // (Act1_ORI_DarkUrge.txt).)
+    ("Alfira", "ORI_DarkUrge_State_MurderedAlfiraOrAlternativeInSleep_1b2a9aa5-7cc1-42d3-98d1-a254d612c37a", "ORI_DarkUrge_MurderOfAlfira_Alternative_1904d9ba-7d71-4f02-8c3c-cd57d7e0606d"),
 ];
 
 /// Whether `name`'s death is one the story made unavoidable long before (see [`PAST_SAVING`]): let be, not taken back.
+/// (And whoever parts from the Dark Urge once it has taken its father's gift, see `walkthrough::urge`: some leave for it, and two come to kill it. One who
+/// falls at its side then is had back as ever.)
 pub(crate) fn past_saving(player: &Player, name: &str) -> Result<bool, BridgeError> {
+    if walkthrough::urge::look(player)?.accepted {
+        let fell = id_of(name).map_or(Ok(false), |id| player.bridge.is("IsDead", id))?;
+        if !fell || ["Jaheira", "Minsc"].contains(&name) {
+            return Ok(true);
+        }
+    }
     for (who, past, saved) in PAST_SAVING {
         if who == name {
             return Ok(player.bridge.flag(past, super::NULL_GUID)? && !player.bridge.flag(saved, super::NULL_GUID)?);
@@ -185,6 +196,12 @@ const TEAM: [(&str, &str); 10] = [
     ("Minthara", "GLO_Origin_PartOfTheTeam_Minthara_fa0e4e0b-08f9-4094-bfed-5205481c683c"),
     ("Minsc", "GLO_Origin_PartOfTheTeam_Minsc_3510cd49-7ff6-475c-829b-d4d68a07b085"),
 ];
+
+/// Whether the companion `who` is of the party's company now, along or waiting in its camp.
+pub(crate) fn of_the_team(player: &Player, who: &str) -> Result<bool, BridgeError> {
+    let flag = TEAM.iter().find(|(name, _)| id_of(name).is_some_and(|id| crate::bridge::osi::same(id, who))).map(|(_, flag)| *flag);
+    flag.map_or(Ok(false), |flag| player.bridge.flag(flag, super::NULL_GUID))
+}
 
 /// Whether `name` is one of the ten companions (the company's [`TEAM`]).
 pub(crate) fn of_the_ten(name: &str) -> bool {
@@ -222,8 +239,12 @@ const FATES: [(&str, &str); 5] = [
 ];
 
 /// The brain is destroyed: from then on the company parts by the story's own doing (the docks, the epilogue), and nobody is had back for it.
-const BRAIN_GONE: [&str; 2] =
-    ["END_FinalDecisions_Event_PlayerDestroyedBrain_86f3e51d-873b-204d-7328-0c982f83e623", "END_FinalDecisions_Event_EmperorDestroyedBrain_30d7e102-fff0-6988-70ce-9ef85112b7e9"];
+/// (Or it is claimed, in Bhaal's name: the companions part from that host, or die by it.)
+const BRAIN_GONE: [&str; 3] = [
+    "END_FinalDecisions_Event_PlayerDestroyedBrain_86f3e51d-873b-204d-7328-0c982f83e623",
+    "END_FinalDecisions_Event_EmperorDestroyedBrain_30d7e102-fff0-6988-70ce-9ef85112b7e9",
+    "END_BrainBattle_Event_EvilFinalDecision_71617aed-6f56-ad38-5657-189de2628cc8",
+];
 
 /// The approval at which a companion leaves for good, or comes to blows (_GLO_Shared_Origins.txt, `ORI_StartLeaveDialog`).
 const LEAVES_AT: i64 = -50;

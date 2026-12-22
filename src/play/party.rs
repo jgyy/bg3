@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use super::story::walkthrough::urge::Lead;
 use super::story::{self, company, host, walkthrough};
 use super::{Player, Step};
 use crate::bridge::osi::same;
@@ -54,8 +55,18 @@ pub fn teammate(player: &Player, who: &str) -> bool {
 /// whatever the game says for a moment. (Whoever else the game counts among the party, a follower asked along for a quest, is a
 /// [`teammate`] but may turn on it: Glut, asked along to see the duergar dead, refused his war on Spaw's circle and set on the party,
 /// and the party, taking him for one of its own, ended turn after turn "with no enemy in sight" while he killed it, 2026-12-19.)
+///
+/// (Jaheira and Minsc come for the Dark Urge once it has taken its father's gift, and are fought then: see `walkthrough::urge`.)
 pub fn company(player: &Player, who: &str) -> bool {
+    if parted(player, who) {
+        return false;
+    }
     TEAM.iter().chain(TO_JOIN.iter()).chain(PETS.iter()).any(|t| same(t, who)) || player.story.host().is_some_and(|h| same(h, who))
+}
+
+/// Whether `who` is one of the two who come to kill the Dark Urge that has taken its father's gift, whatever is said to them.
+fn parted(player: &Player, who: &str) -> bool {
+    player.story.lead.accepted && [walkthrough::JAHEIRA, walkthrough::MINSC].iter().any(|t| same(t, who))
 }
 
 /// One of the company the host now sees as an enemy, if any (a quarrel in camp that came to blows: nothing the
@@ -63,7 +74,7 @@ pub fn company(player: &Player, who: &str) -> bool {
 pub fn turned(player: &Player, host: &str) -> Result<Option<&'static str>, BridgeError> {
     // (Only one who stands in the host's own level, alive: the game calls whoever it has not placed yet an enemy.)
     // (Minthara and Minsc, met as enemies, from the day they are of the company.)
-    let company: Vec<&'static str> = TEAM.iter().chain(TO_JOIN.iter()).copied().chain(company::joined_late(&player.kept)).collect();
+    let company: Vec<&'static str> = TEAM.iter().chain(TO_JOIN.iter()).copied().chain(company::joined_late(&player.kept)).filter(|t| !parted(player, t)).collect();
     let asks: Vec<Value> = company
         .iter()
         .flat_map(|t| [json!({ "query": "IsEnemy", "args": [host, t, null] }), json!({ "query": "GetDistanceTo", "args": [host, t, null] }), json!({ "query": "IsDead", "args": [t, null] })])
@@ -149,14 +160,18 @@ const STAND_INS: [&str; 3] = [walkthrough::KARLACH, walkthrough::ASTARION, walkt
 
 /// The three who walk with `host`: the walkthrough's companions, with another in the host's own place where the host
 /// is one of them.
-pub(crate) fn walking_with(host: &str) -> Vec<&'static str> {
-    COMPANIONS.iter().chain(STAND_INS.iter()).copied().filter(|c| !same(c, host)).take(COMPANIONS.len()).collect()
+///
+/// (The Dark Urge walks with Karlach in Gale's place: her courtship is what it is after, and she thinks better only of a host she walks with. After the first
+/// act's goblins she stood at 17 with a host she had walked with for half of it, and asks nobody below 20, 2026-12-22.)
+pub(crate) fn walking_with(host: &str, lead: Lead) -> Vec<&'static str> {
+    let apart = |c: &&str| lead.urge && same(c, walkthrough::GALE);
+    COMPANIONS.iter().chain(STAND_INS.iter()).copied().filter(|c| !same(c, host) && !apart(c)).take(COMPANIONS.len()).collect()
 }
 
 /// The companions a camp asks along to fill the party: the three who walk with the host, then the others the walkthrough
 /// recruits (Gale is never asked: he is left in camp).
-pub(crate) fn camp_candidates(host: &str) -> Vec<&'static str> {
-    let mut out = walking_with(host);
+pub(crate) fn camp_candidates(host: &str, lead: Lead) -> Vec<&'static str> {
+    let mut out = walking_with(host, lead);
     for c in [walkthrough::WYLL, walkthrough::ASTARION, walkthrough::KARLACH, walkthrough::HALSIN, walkthrough::JAHEIRA] {
         if !out.iter().any(|o| same(o, c)) {
             out.push(c);
@@ -184,6 +199,7 @@ fn muster(player: &mut Player, host: &str) -> Result<(), BridgeError> {
         return Ok(());
     }
     player.story.roster_asked = Some(Instant::now());
+    player.story.lead = walkthrough::urge::look(player)?;
     let known = player.story.companions();
     let players = player.bridge.players()?;
     if !players.is_empty() && !players.iter().any(|c| same(c, host)) {
@@ -887,8 +903,11 @@ mod tests {
 
     #[test]
     fn an_origin_s_host_is_not_counted_twice_and_another_walks_in_its_place() {
-        assert_eq!(walking_with("ad589514-3a4f-52c5-5d6f-a2f002b6a086"), COMPANIONS.to_vec(), "a character of the player's own");
-        assert_eq!(walking_with(walkthrough::GALE), vec![walkthrough::SHADOWHEART, walkthrough::LAEZEL, walkthrough::KARLACH]);
-        assert_eq!(walking_with(walkthrough::KARLACH), COMPANIONS.to_vec(), "a stand-in as host takes nobody's place");
+        let any = Lead::default();
+        let own = "ad589514-3a4f-52c5-5d6f-a2f002b6a086";
+        assert_eq!(walking_with(own, any), COMPANIONS.to_vec(), "a character of the player's own");
+        assert_eq!(walking_with(own, Lead { urge: true, ..any }), vec![walkthrough::SHADOWHEART, walkthrough::LAEZEL, walkthrough::KARLACH], "the Dark Urge courts her");
+        assert_eq!(walking_with(walkthrough::GALE, any), vec![walkthrough::SHADOWHEART, walkthrough::LAEZEL, walkthrough::KARLACH]);
+        assert_eq!(walking_with(walkthrough::KARLACH, any), COMPANIONS.to_vec(), "a stand-in as host takes nobody's place");
     }
 }

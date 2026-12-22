@@ -391,6 +391,11 @@ pub(crate) const LINE: &[Objective] = &[
         needs: Some(&Done::Step("GLO_Tadpole", "ToldAboutRing")),
         ..plain("ask Omeluum for the Ring of Mind-Shielding", "WLD_Main_A", Goal::Talk(OMELUUM), Done::Either(&Done::Held(RING_OF_MIND_SHIELDING), &Done::Step("GLO_Tadpole", "GotTheRing")))
     },
+];
+
+/// Nere's head carried to Spaw: after all that Grymforge holds. (Taken off the body, it was brought to the colony by the map in the middle of the looting, and every
+/// step left at Grymforge was given up one by one, no way leading back: 2026-12-22.)
+pub(crate) const HEAD: &[Objective] = &[
     // Nere's head, which the patch of `act1::after` has the party take off his body at Grymforge (Act1_UND_MyconidRevenge.txt:5-12): carried
     // to Spaw once it is held (the journal's UND_MyconidRevenge "Rewarded", 60 experience at level 4; BG3_Act1_SavegamePatches.txt:429).
     Objective {

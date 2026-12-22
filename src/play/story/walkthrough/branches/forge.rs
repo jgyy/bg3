@@ -4,7 +4,7 @@
 //! The run left the forge unused: this is played on a branch, from before the pool to the Shadowfell, which closes the first act's lands.
 
 use super::super::{plain, Done, Gap, Goal, Objective, LAEZEL};
-use super::{Branch, BEFORE_THE_POOL};
+use super::{Branch, Leg, BEFORE_THE_POOL};
 
 /// Steam's own name of "Forged in Blood and Fire": something was made in the forge.
 const FORGED: &str = "BG3_Quest20";
@@ -33,22 +33,24 @@ pub(super) const FORGE: Branch = Branch {
     name: "forge",
     achievement: FORGED,
     from: BEFORE_THE_POOL,
-    way: &[Objective { once: true, ..plain("go to Grymforge for its forge", "SCL_Main_A", Goal::Travel("Underdark - Grymforge"), Done::LeftLevel("SCL_Main_A")) }],
-    by: &[],
-    says: &[],
-    line: &[
-        Objective { optional: true, with: &[LAEZEL], ..plain("cross to the Ancient Forge's waypoint", "WLD_Main_A", Goal::Vanish(&ANCIENT_FORGE), Done::Waypoint(ANCIENT_FORGE.waypoint)) },
-        Objective {
-            optional: true,
-            once: true,
-            needs: Some(&Done::Waypoint(ANCIENT_FORGE.waypoint)),
-            ..plain("go to the Ancient Forge by the map", "WLD_Main_A", Goal::Travel(ANCIENT_FORGE.waypoint), Done::Either(&Done::AllNear(ANCIENT_FORGE.shrine, 25.0), &MOULD))
-        },
-        Objective { optional: true, ..plain("take the mace's mould in Grymforge", "WLD_Main_A", Goal::Take(MACE_MOULD), MOULD) },
-        Objective { optional: true, ..plain("strike ore from the vein by the mould", "WLD_Main_A", Goal::Attack(VEINS[0]), Done::Either(&ORE, &Done::Destroyed(VEINS[0]))) },
-        Objective { optional: true, needs: Some(&Done::Destroyed(VEINS[0])), ..plain("pick up the ore of the vein by the mould", "WLD_Main_A", Goal::Take(ORE_KIND), ORE) },
-        Objective { optional: true, ..plain("strike ore from the vein by the forge", "WLD_Main_A", Goal::Attack(VEINS[1]), Done::Either(&ORE, &Done::Destroyed(VEINS[1]))) },
-        Objective { optional: true, needs: Some(&Done::Destroyed(VEINS[1])), ..plain("pick up the ore of the vein by the forge", "WLD_Main_A", Goal::Take(ORE_KIND), ORE) },
-        Objective { optional: true, needs: Some(&ORE), ..plain("work the Adamantine Forge", "WLD_Main_A", Goal::Forge, Done::Had(FORGED)) },
+    legs: &[
+        Leg::Own(&[Objective { once: true, ..plain("go to Grymforge for its forge", "SCL_Main_A", Goal::Travel("Underdark - Grymforge"), Done::LeftLevel("SCL_Main_A")) }]),
+        Leg::Own(&[
+            Objective { optional: true, with: &[LAEZEL], ..plain("cross to the Ancient Forge's waypoint", "WLD_Main_A", Goal::Vanish(&ANCIENT_FORGE), Done::Waypoint(ANCIENT_FORGE.waypoint)) },
+            Objective {
+                optional: true,
+                once: true,
+                needs: Some(&Done::Waypoint(ANCIENT_FORGE.waypoint)),
+                ..plain("go to the Ancient Forge by the map", "WLD_Main_A", Goal::Travel(ANCIENT_FORGE.waypoint), Done::Either(&Done::AllNear(ANCIENT_FORGE.shrine, 25.0), &MOULD))
+            },
+            Objective { optional: true, ..plain("take the mace's mould in Grymforge", "WLD_Main_A", Goal::Take(MACE_MOULD), MOULD) },
+            Objective { optional: true, ..plain("strike ore from the vein by the mould", "WLD_Main_A", Goal::Attack(VEINS[0]), Done::Either(&ORE, &Done::Destroyed(VEINS[0]))) },
+            Objective { optional: true, needs: Some(&Done::Destroyed(VEINS[0])), ..plain("pick up the ore of the vein by the mould", "WLD_Main_A", Goal::Take(ORE_KIND), ORE) },
+            Objective { optional: true, ..plain("strike ore from the vein by the forge", "WLD_Main_A", Goal::Attack(VEINS[1]), Done::Either(&ORE, &Done::Destroyed(VEINS[1]))) },
+            Objective { optional: true, needs: Some(&Done::Destroyed(VEINS[1])), ..plain("pick up the ore of the vein by the forge", "WLD_Main_A", Goal::Take(ORE_KIND), ORE) },
+            Objective { optional: true, needs: Some(&ORE), ..plain("work the Adamantine Forge", "WLD_Main_A", Goal::Forge, Done::Had(FORGED)) },
+        ]),
     ],
+    says: &[],
+    spares: &[],
 };

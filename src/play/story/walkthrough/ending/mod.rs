@@ -37,7 +37,7 @@ const NAUTILOID_LEFT: &str = "END_HighHallInterior_State_NautiloidLeft_ed57695e-
 /// The brain stem to climb.
 const BRAIN_STEM: &str = "S_END_BrainStemClimb_3270ca2c-67ef-40d3-a980-8eeb580ece75";
 /// The party fights atop the brain.
-const ATOP: &str = "END_General_State_CurrentlyInBrainBattle_0d7205b2-0d55-4540-8737-543253873cd6";
+pub(crate) const ATOP: &str = "END_General_State_CurrentlyInBrainBattle_0d7205b2-0d55-4540-8737-543253873cd6";
 /// The crown the mind flayer must dominate.
 const CROWN: &str = "S_END_Crown_704f1e91-8d56-4772-98d8-54c5d8a6af20";
 /// Its compulsion, cast on the crown and held until the caster's next turn (the Emperor has it once given the stones).
@@ -72,7 +72,7 @@ const STONES_ASTRAY: &[&str] = &[
     "END_IllithidOptions_Event_VlaakithPathLaezelBetrayed_9d571d9a-fe2c-41eb-9e2c-2667364f8404",
 ];
 /// Set when somebody takes the brain for their own instead of ending it.
-const BRAIN_RULED: &str = "END_BrainBattle_Event_EvilFinalDecision_71617aed-6f56-ad38-5657-189de2628cc8";
+pub(in crate::play::story::walkthrough) const BRAIN_RULED: &str = "END_BrainBattle_Event_EvilFinalDecision_71617aed-6f56-ad38-5657-189de2628cc8";
 /// Set when Lae'zel holds to her queen on the docks, by a roll of 30 lost or an answer that lets her go.
 const LAEZEL_TO_HER_QUEEN: &str = "END_GameFinale_State_LaezelVlaakithPath_7acb346a-df49-8719-aa2a-124a1c04791f";
 /// Set when she leaves Faerûn, whoever for.
@@ -146,15 +146,25 @@ pub(super) const LINE: &[Objective] = &[
     // Hall); it ends once one of the party stands in the safe room. Fought, it was lost at the foot of the statue, 2026-12-17.)
     // (Used, it is shoved: a Strength check, which topples it when passed (Act3c_END_HighHallInterior.txt). Blows at it took nothing
     // off it in the fight.)
+    // (Each use one roll, of anybody beside it: it is shoved until it falls.)
     Objective {
         optional: true,
         in_combat: Some(HALL_FIGHT),
+        retries: 24,
         ..plain(TOPPLE_STATUE, "END_Main", Goal::Use(FALLING_STATUE), Done::Either(&Done::Destroyed(FALLING_STATUE), &Done::Flag(NAUTILOID_LEFT)))
     },
+    // (Nothing to do once the statue lies: given up as it fell, it left this one to be done, which no fight pursues, and the party stood its
+    // ground among the mind flayers with the way up open before it, 2026-12-22.)
     Objective {
         optional: true,
         needs: Some(&Done::GivenUp(TOPPLE_STATUE)),
-        ..plain("break the High Hall's blocking door", "END_Main", Goal::Attack(BLOCKING_DOOR), Done::Either(&Done::Destroyed(BLOCKING_DOOR), &Done::Flag(NAUTILOID_LEFT)))
+        in_combat: Some(HALL_FIGHT),
+        ..plain(
+            "break the High Hall's blocking door",
+            "END_Main",
+            Goal::Attack(BLOCKING_DOOR),
+            Done::Either(&Done::Either(&Done::Destroyed(BLOCKING_DOOR), &Done::Destroyed(FALLING_STATUE)), &Done::Flag(NAUTILOID_LEFT)),
+        )
     },
     Objective { in_combat: Some(HALL_FIGHT), ..plain("fight through to the High Hall", "END_Main", Goal::Reach(NAUTILOID_ROOM, 4.0), Done::Flag(NAUTILOID_LEFT)) },
     Objective { rested: true, ..plain("climb the brain stem", "END_Main", Goal::Use(BRAIN_STEM), Done::Flag(ATOP)) },

@@ -10,13 +10,13 @@ use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::combat::budget::Cost;
 use crate::play::combat::tactics::{self, Foe, MELEE_REACH};
-use crate::play::combat::{can_cast, cast, closing, Turn, LOG};
+use crate::play::combat::{can_cast, cast, closing, mind, Turn, LOG};
 use crate::play::{story, Player};
 
 /// The tadpole's power of flight.
 pub(super) const FLIGHT: &str = "Projectile_TAD_Levitate";
 
-/// A way over: the spell, how far it goes, and how many of the turn's metres each metre of it takes.
+/// A way over: the spell, how far it goes, and what it takes of the turn's metres.
 struct Way {
     /// the spell
     spell: &'static str,
@@ -24,16 +24,60 @@ struct Way {
     range: f64,
     /// what a metre of it takes of the turn's metres
     takes: f64,
+    /// what it takes of the turn's metres however far it goes
+    flat: f64,
 }
 
-/// The ways over, the one that costs least first.
-const WAYS: [Way; 3] =
-    [Way { spell: FLIGHT, range: 18.0, takes: 0.5 }, Way { spell: "Target_MistyStep_Githyanki", range: 18.0, takes: 0.0 }, Way { spell: "Target_MistyStep", range: 18.0, takes: 0.0 }];
+/// The way over by `spell`, eighteen metres at most, that takes this much of the turn's metres for each of its own and this much at once.
+const fn way(spell: &'static str, takes: f64, flat: f64) -> Way {
+    Way { spell, range: 18.0, takes, flat }
+}
+
+impl Way {
+    /// How much of the turn's metres `far` metres of it take.
+    fn price(&self, far: f64) -> f64 {
+        self.flat + self.takes * far
+    }
+
+    /// Whether it takes any of the turn's metres.
+    fn walks(&self) -> bool {
+        self.takes > 0.0 || self.flat > 0.0
+    }
+
+    /// How far it gets one in all with `movement` metres left of the turn's.
+    fn far(&self, movement: f64) -> f64 {
+        if self.flat > 0.0 {
+            return self.range * (movement / self.flat).floor();
+        }
+        if self.takes > 0.0 {
+            movement / self.takes
+        } else {
+            self.range
+        }
+    }
+}
+
+/// The ways over, the one that costs least first: the tadpole's flight, wings (the Nightsong's own, a shout's from a cuirass), a mind flayer's
+/// levitation (the Emperor's once a turn, a player's own as often as its metres last), and the steps through the mists. (The Nightsong and the
+/// Emperor stood at the foot of the brain's ridges turn after turn, "on a roof" all that was above them, their wings unknown, 2026-12-22.)
+const WAYS: [Way; 8] = [
+    way(FLIGHT, 0.5, 0.0),
+    way("Projectile_Fly", 0.5, 0.0),
+    way("Projectile_Fly_Spell", 0.5, 0.0),
+    way("Projectile_Levitate_Mindflayer_Player", 0.0, 4.0),
+    way("Projectile_Levitate_Mindflayer", 0.0, 4.0),
+    way("Target_MistyStep_Githyanki", 0.0, 0.0),
+    way("Target_UNI_MistyStep_NightWalkers", 0.0, 0.0),
+    way("Target_MistyStep", 0.0, 0.0),
+];
+/// The ways' spells, for what a turn asks the game about (see [`tactics::known`]).
+pub(in crate::play::combat) const WINGS: [&str; 5] =
+    ["Projectile_Fly", "Projectile_Fly_Spell", "Projectile_Levitate_Mindflayer_Player", "Projectile_Levitate_Mindflayer", "Target_UNI_MistyStep_NightWalkers"];
 /// The tadpole's rush, taken last and by those who strike with a weapon alone: nine metres at the action's cost (the game's data:
 /// `Rush_ForceTunnel`, once a short rest, which thrusts back whom it meets by four metres), where no step of the mists is left.
 pub(super) const TUNNEL: &str = "Rush_ForceTunnel";
 /// How the rush goes over.
-const RUSH: Way = Way { spell: TUNNEL, range: 9.0, takes: 0.0 };
+const RUSH: Way = Way { spell: TUNNEL, range: 9.0, takes: 0.0, flat: 0.0 };
 /// How many times one goes over in a turn at most.
 const MOST: u32 = 3;
 /// How much of its life one has left at least to go over into the enemies.
@@ -77,7 +121,9 @@ pub(in crate::play::combat) fn over(player: &mut Player, who: &str, t: &mut Turn
     for way in WAYS.iter().chain(std::iter::once(&RUSH)) {
         // (Not the way the game refused last: Astarion's force tunnel was refused three times in one turn and the turn was lost,
         // 2026-12-21.)
-        if super::powers::refused_last(player, who, way.spell) {
+        // (Nor the rush in the brain's mind: it takes the action, and Tav, sixteen metres from the brain, spent two of the five rounds on it
+        // to stand nine metres off, 2026-12-22.)
+        if super::powers::refused_last(player, who, way.spell) || way.spell == TUNNEL && mind::inside(foes) {
             continue;
         }
         if let Some(cost) = can_cast(player, who, t, way.spell, 0.0)? {
@@ -106,8 +152,8 @@ pub(in crate::play::combat) fn over(player: &mut Player, who: &str, t: &mut Turn
     for (way, cost) in ways {
         // (All the way to the fight's leader with a dash's metres added, where it is not without: the dash first. Not for one the next
         // turn's walk gets to: Tav dashed at one four metres off, its blows of the turn gone for it, 2026-12-17.)
-        if leader.is_some() && way.takes > 0.0 && !t.dashed && t.actions > 0 && d > NEXT_WALK {
-            let wants = whole_way(player, from, target.at, way.range).map(|metres| metres * way.takes);
+        if leader.is_some() && way.walks() && !t.dashed && t.actions > 0 && d > NEXT_WALK {
+            let wants = whole_way(player, from, target.at, way.range).map(|metres| way.price(metres));
             if wants.is_some_and(|wants| wants > movement && wants <= 2.0 * movement) {
                 if let Some((dash, cost)) = super::dash(player, who, t)? {
                     // (Where the metres it buys make the way one to walk, they are walked: `play` runs on with them.)
@@ -119,14 +165,14 @@ pub(in crate::play::combat) fn over(player: &mut Player, who: &str, t: &mut Turn
             }
         }
         // (What the turn has left for the flights after this one tells which foothold is the best of those on the way.)
-        let left = if way.takes > 0.0 { movement / way.takes } else { way.range };
+        let left = way.far(movement);
         let Some((at, beside)) = landing(player, who, from, target.at, (way.range.min(left), left))? else { continue };
         // (Nor over where it leaves the party: the user, 2026-12-21, "i dont want party members separated during battle".)
-        if closing::strays(player, who, foes.len(), from, at)? {
+        if !mind::inside(foes) && closing::strays(player, who, foes.len(), from, at)? {
             continue;
         }
         // (Short of it only where there is a way on from there: a misty step onto a pillar in a chasm kept Lae'zel out of a fight.)
-        let flies_on = way.takes > 0.0 && apart(at, target.at) <= way.range + BESIDE.0;
+        let flies_on = way.walks() && apart(at, target.at) <= way.range + BESIDE.0;
         if !beside && !flies_on {
             let (on, afoot) = (story::chart::walk_length(player, who, at, target.at)?, story::chart::walk_length(player, who, from, target.at)?);
             if !worth_landing(on, afoot) {
@@ -157,15 +203,15 @@ fn worth_landing(on: Option<f64>, afoot: Option<f64>) -> bool {
 /// Orders `who` over by `way` at `cost`, from the first of `stretch` to the second, and keeps count of the metres it takes.
 fn go(player: &mut Player, who: &str, t: &mut Turn, way: &Way, cost: &Cost, (from, at): (Pos, Pos)) -> Result<(), BridgeError> {
     t.flights += 1;
-    if way.takes > 0.0 {
-        t.flight = Some((from, player.bridge.resource(who, "Movement", 0)?.unwrap_or(0.0), apart(from, at) * way.takes));
+    if way.walks() {
+        t.flight = Some((from, player.bridge.resource(who, "Movement", 0)?.unwrap_or(0.0), way.price(apart(from, at))));
     }
     cast_at(player, who, t, way.spell, cost, at)
 }
 
 /// How many metres `who` gets over this turn beside those it walks, its action kept (a step through the mists, while it has one).
 pub(in crate::play::combat) fn stride(player: &Player, who: &str, t: &Turn) -> Result<f64, BridgeError> {
-    for way in WAYS.iter().filter(|way| way.takes == 0.0) {
+    for way in WAYS.iter().filter(|way| !way.walks()) {
         if t.flights < MOST && can_cast(player, who, t, way.spell, 0.0)?.is_some() {
             return Ok(way.range);
         }
@@ -180,7 +226,7 @@ pub(in crate::play::combat) fn over_to(player: &mut Player, who: &str, t: &mut T
     // (The mists first: they take none of the metres the rest of the way is walked with.)
     for way in WAYS.iter().rev() {
         let Some(cost) = can_cast(player, who, t, way.spell, 0.0)? else { continue };
-        let left = if way.takes > 0.0 { movement / way.takes } else { way.range };
+        let left = way.far(movement);
         let Some((at, _)) = landing(player, who, from, to, (way.range.min(left), left))? else { continue };
         log_info!(LOG, "{who} goes over with {}, to {kept} ({:.0} m away, landing {:.0} m from it)", way.spell, apart(from, to), apart(at, to));
         go(player, who, t, way, &cost, (from, at))?;

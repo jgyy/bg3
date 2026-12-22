@@ -31,6 +31,7 @@ mod closing;
 pub(crate) mod defeat;
 mod ending;
 pub(crate) mod kit;
+mod mind;
 mod plans;
 pub mod tactics;
 
@@ -112,6 +113,9 @@ const STRIKE_IN: Duration = Duration::from_secs(10);
 const MAX_REFUSED: u32 = 5;
 /// A fighter's action surge.
 const SURGE: &str = "Shout_ActionSurge";
+/// The haste of the longbow Gontr Mael, once a long rest, and its status: five turns of a second action each, the action it takes given
+/// back at once (its blessing hung on Tav's back unused through two lost tries of the last battle, 2026-12-22).
+const BOWS_HASTE: (&str, &str) = ("Shout_MAG_Victory_Longbow_Haste", "MAG_CELESTIAL_HASTE");
 /// The blow with the weapon in hand.
 const SWING: &str = "Target_MainHandAttack";
 /// How many ways the bot knows to order a blow (tried one after another as the game refuses them).
@@ -518,10 +522,20 @@ fn begun(player: &Player, who: &str) -> Result<Turn, BridgeError> {
     if player.bridge.has_passive(who, "FastHands")? {
         t.bonus += 1;
     }
-    if player.bridge.has_status(who, "HASTE")? || player.bridge.has_status(who, kit::SPEEDY)? {
+    if hasted(player, who)? {
         t.actions += 1;
     }
     Ok(t)
+}
+
+/// Whether `who` has a second action each turn from a haste of any kind.
+fn hasted(player: &Player, who: &str) -> Result<bool, BridgeError> {
+    for haste in ["HASTE", kit::SPEEDY, BOWS_HASTE.1] {
+        if player.bridge.has_status(who, haste)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Acts for one party member whose turn runs; the step, or None when this member needs nothing now.
@@ -704,7 +718,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     // (Not where the story's objective is pursued in this fight: the Emperor, eleven metres from the crown, went over a gap after the
     // fight instead of casting at it, 2026-12-17.)
     let free = t.blows == 0 && !objective.is_some_and(|o| under_fire(o, &foes, player.state.round));
-    if free && (closing::regroup(player, who, t, &foes, movement)? || arts::over(player, who, t, &foes, focus, movement)?) {
+    if free && (!mind::inside(&foes) && closing::regroup(player, who, t, &foes, movement)? || arts::over(player, who, t, &foes, focus, movement)?) {
         return Ok(Some(Step::Acted("went back to the party or over to an enemy no walk gets to".into())));
     }
     // (Cut off from the fight, no enemy within reach and a gap between: over it first, before the bonus action the jump takes is spent.)
@@ -723,16 +737,32 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
             return Ok(Some(Step::Acted("surged".into())));
         }
     }
+    if t.blows == 0 && t.actions > 0 && kit::hard(&foes) {
+        if let Some(cost) = can_cast(player, who, t, BOWS_HASTE.0, 0.0)? {
+            if !hasted(player, who)? {
+                log_info!(LOG, "{who} takes its bow's haste: a second action, this turn and the next four");
+                cast(player, who, t, BOWS_HASTE.0, &cost, who)?;
+                t.actions += 1;
+                return Ok(Some(Step::Acted("took its bow's haste".into())));
+            }
+        }
+    }
     if t.bonus > 0 && t.blows == 0 {
         // (A spiritual weapon's blows kill: it is not set on those to be knocked out.)
         if let Some(bonus) = tactics::bonus_before(player, who, t, &to_shoot_at(&foes, objective), reach, guard)? {
             return take_bonus(player, who, t, bonus).map(Some);
         }
     }
+    if let Some(step) = mind::strike(player, who, t, &foes)? {
+        return Ok(Some(step));
+    }
     if t.actions > 0 || t.blows > 0 {
         if let Some(step) = act(player, who, t, &foes, movement, objective, focus)? {
             return Ok(Some(step));
         }
+    }
+    if let Some(step) = mind::off_the_orb(player, who, t, &foes, movement)? {
+        return Ok(Some(step));
     }
     if t.dashed && !t.ran_on {
         // The dash's metres: walked towards the enemy the weapon is for (struck next turn).

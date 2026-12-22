@@ -17,8 +17,8 @@ use super::upkeep::busk;
 use super::{gear, loot, Goal, Objective, Player, Step, Story};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
-use crate::log_warning;
 use crate::logging::Logger;
+use crate::{log_info, log_warning};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.sides");
@@ -270,9 +270,23 @@ pub(super) fn step(player: &mut Player, host: &str, o: &Objective, began: Instan
     Ok(None)
 }
 
+/// How many uses of an optional objective's item, with the objective not done after them, are all it is given.
+const USE_TRIES: u32 = 4;
+
+/// Gives a side matter up whose item was used as often as it is given (its `retries`, where one use is a roll) and left it undone. Asked before
+/// the next use, not as the last is ordered: Tav's fourth shove felled the High Hall's statue, given up that very moment, 2026-12-22.
+pub(super) fn used_in_vain(player: &mut Player, o: &Objective) -> bool {
+    let vain = o.optional && !matches!(o.goal, Goal::UseOnce(_)) && player.story.uses.0 == o.name && player.story.uses.1 >= if o.retries > 0 { o.retries } else { USE_TRIES };
+    if vain {
+        log_info!(LOG, "{}: used {} times and nothing came of it: given up", o.name, player.story.uses.1);
+        player.story.give_up_for_nothing(o.name);
+    }
+    vain
+}
+
 #[cfg(test)]
 mod tests {
-    use super::super::MAIN_LINE;
+    use super::super::walkthrough::MAIN_LINE;
     use super::*;
 
     /// A quarter of a second on from `t`, `n` times.

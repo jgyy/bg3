@@ -313,7 +313,7 @@ enum Eyes {
 /// into only once the pact with Gortash is made: with its guards' backs turned its fence was picked on the way to a chest by the
 /// water, and a Steel Watcher fought for it, 2026-12-16. The objective is the first that goes in: held until a later one, its front door was
 /// kept shut to the party sent through it, which stood before it, 2026-12-16.)
-const HELD: [(&str, &str, &str); 1] = [("Foundry", "CTY_Main_A", "free the Foundry's workroom")];
+const HELD: [(&str, &str, &str); 1] = [("Foundry", "CTY_Main_A", "pick the gate in the Foundry's fence")];
 
 /// Why `what` is not to be picked just now, if it is not: it is a chest of somebody's (what is taken from it is stolen),
 /// or somebody who is neither of the party nor its enemy could see `seen` (the picker, or the lock before anybody stands
@@ -364,7 +364,8 @@ pub(super) fn looked_at(player: &mut Player, what: &str, who: &str) -> Result<bo
 
 /// Who about `what` could see `seen`, or hear what is done there, whoever it belongs to.
 fn onlookers(player: &mut Player, what: &str, seen: &str) -> Result<Eyes, BridgeError> {
-    let party = crate::play::story::party(player)?;
+    // (The party's own summons tell nobody: its deva "saw" the warehouse's lock, and the four stood shut in behind it, 2026-12-22.)
+    let party = player.bridge.players()?;
     let host = player.story.host().map_or_else(|| seen.to_string(), str::to_string);
     let around: Vec<String> = player.bridge.characters_around(what, WITNESS)?.into_iter().filter(|c| !party.iter().any(|m| same(m, c))).collect();
     let asks: Vec<Value> = around

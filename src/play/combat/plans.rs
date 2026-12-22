@@ -21,6 +21,9 @@ struct Plan {
     spare: &'static [&'static str],
 }
 
+/// What Mizora sets on Duke Ravengard in the Iron Throne.
+const SPIDERLING: &str = "S_IRN_Mizora_Spiderling";
+
 /// The plans, by the enemy that tells each fight.
 const PLANS: &[Plan] = &[
     // (The phase spiders' matriarch hatches more from the eggs about her: she falls first, her ettercaps after.)
@@ -71,6 +74,11 @@ const PLANS: &[Plan] = &[
         focus: &["NecromancerRoom_DeathShepherd", "NecromancerRoom_Ghoul_Flying", "NecromancerRoom_TadpoledSkeleton_Caster", "NecromancerRoom_TadpoledSkeleton_Ranger"],
         spare: &[],
     },
+    // (Mizora's spiderlings in the Iron Throne burst where they fall, for 3d6 of fire on all about them, and go for the duke alone: never struck
+    // down beside him.)
+    Plan { marks: SPIDERLING, focus: &["S_IRN_Guard_"], spare: &[SPIDERLING] },
+    // (The brain in its own mind, and its hit proxies: see `super::mind`. Its helper cannot die.)
+    Plan { marks: "S_END_MindBrain", focus: &["S_END_MindBrain", "S_END_Netherbrain_HitboxProxy"], spare: &["S_END_MindBattleHelper"] },
     Plan { marks: "S_COL_Barracks", focus: &["Barracks_MistressOfSouls", "Barracks_SkullLasher"], spare: &[] },
     Plan { marks: "OliverShadow", focus: &["MomShadow", "DadShadow", "Owlbear"], spare: &["S_SCL_OliversDiary_OliverShadow"] },
     // Ptaris, grown from the egg, in the Lodge's docks: he makes an image of each of the party every round, and an image that strikes

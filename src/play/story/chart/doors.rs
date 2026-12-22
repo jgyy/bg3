@@ -201,6 +201,7 @@ fn openable(player: &mut Player, door: &str, judge: bool) -> Result<Option<bool>
     // (The key's holder is asked about only as the door is judged: asked of every shut door at each survey, one request
     // each, a load stood the party half a minute.)
     let open = key_held(player, door)?
+        || UNDER_FOG.iter().any(|d| same(d, door))
         || ((lock::equipped(player, &host)? || lock::breakable(player, door)?) && lock::forbidden_hidden(player, door, door)?.is_none() && !lock::watched_over(player, door, ONLOOKERS)?);
     player.travel.chart.survey.openable.insert(door.to_string(), (Instant::now(), open));
     Ok(Some(open))
@@ -288,6 +289,11 @@ fn same_side(leaf: barrier::Line, a: Pos, b: Pos) -> bool {
     let side = |p: Pos| (leaf[1][0] - leaf[0][0]) * (p[2] - leaf[0][2]) - (leaf[1][2] - leaf[0][2]) * (p[0] - leaf[0][0]);
     side(a) * side(b) > 0.0
 }
+
+/// The locked doors somebody always looks at that a way goes through all the same: their lock is picked under a fog of the party's own
+/// ([`super::passages::out_of_sight`]). Priestess Gut's chapel, before which her trader's guard stands for good, is the way to the moon disks for a
+/// party her tribe lets pass (taken to stand shut, the party left the temple again by the map, 2026-12-22).
+const UNDER_FOG: [&str; 1] = ["S_GOB_GoblinPriest_ChapelDoor_965b910b-f20f-4ea7-8756-4b2ff6b9a702"];
 
 /// What the name of a door with fire behind it holds (it bursts out at whoever opens it).
 const BACKDRAFT: &str = "_DoorSurge_";
@@ -377,7 +383,13 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
                 log_info!(LOG, "{name}: the lock of {door} is open");
                 picked = true;
             }
-            Picked::No(why) => log_info!(LOG, "{name}: the lock of {door} is not picked: {why}"),
+            Picked::No(why) => {
+                if super::passages::out_of_sight(player, who, door, why, name)? {
+                    player.travel.chart.tries.insert(door.to_string(), (tries, Instant::now()));
+                    return Ok(true);
+                }
+                log_info!(LOG, "{name}: the lock of {door} is not picked: {why}");
+            }
         }
     }
     tries += 1;
@@ -712,12 +724,17 @@ const WORKS_ONE: [&str; 5] = ["button", "lever", "mechanism", "book_", "key"];
 /// What stands by a door and is named for it, the word coming after the door's.
 const STANDS_BY_ONE: [&str; 8] = ["blackboard", "sign", "guard", "note", "plaque", "painting", "helper", "trigger"];
 
+/// What a name has in it that is a door's or a gate's. (The Lower City's three warehouses have theirs called `S_DOR_WarehouseA` and so on: the
+/// way led on through the locked front of the dock warehouse, the engine set the host down behind it, and those chained to it went the long
+/// way round by the sewers, a kilometre off, while it waited at the hatch inside, 2026-12-22: "party is split".)
+const CALLED: [&str; 3] = ["door", "gate", "_dor_"];
+
 /// Whether what is called `name` is a door or a gate, by that name. (Not the blackboard by the door of Danthelon's Dancing Axe: the
 /// host went to open it three times over, six seconds, and looked for another way to where no door stood in its way. Nor all that
 /// is named for Baldur's Gate.)
 pub(super) fn is_called_one(name: &str) -> bool {
     let name = name.to_ascii_lowercase().replace("baldursgate", "").replace("baldurs_gate", "");
-    let Some(at) = ["door", "gate"].iter().filter_map(|word| name.rfind(word)).max() else { return false };
+    let Some(at) = CALLED.iter().filter_map(|word| name.rfind(word)).max() else { return false };
     !WORKS_ONE.iter().any(|word| name.contains(word)) && !STANDS_BY_ONE.iter().any(|word| name[at..].contains(word))
 }
 
@@ -760,12 +777,19 @@ mod tests {
 
     #[test]
     fn what_stands_by_a_door_is_none() {
-        for door in ["S_DOOR_WyrmRock_GroundPassage_D", "DOOR_Double_Medium_Village_Gate_A_000", "S_DEN_Gate", "S_HAG_HagLair_VictimSign_Door", "S_LOW_BaldursGate_CryptDoor"] {
+        for door in ["S_DOOR_WyrmRock_GroundPassage_D", "DOOR_Double_Medium_Village_Gate_A_000", "S_DEN_Gate", "S_HAG_HagLair_VictimSign_Door", "S_LOW_BaldursGate_CryptDoor", "S_DOR_WarehouseA"] {
             assert!(is_called_one(door), "{door}");
         }
-        for other in
-            ["S_WYR_DanthelonDancingAxeDoorBlackboard", "S_LOW_AtelierDoorNote", "S_LOW_FoundryGate_WarningPlaque01", "S_LOW_BaldursGateEmptyStallSign", "S_MOO_DoorButton", "BOOK_Door", "S_Wall"]
-        {
+        for other in [
+            "S_WYR_DanthelonDancingAxeDoorBlackboard",
+            "S_LOW_AtelierDoorNote",
+            "S_LOW_FoundryGate_WarningPlaque01",
+            "S_LOW_BaldursGateEmptyStallSign",
+            "S_MOO_DoorButton",
+            "BOOK_Door",
+            "S_Wall",
+            "S_LOW_Dorian",
+        ] {
             assert!(!is_called_one(other), "{other}");
         }
     }

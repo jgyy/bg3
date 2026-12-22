@@ -39,13 +39,15 @@ pub(super) use elements::{harmed, harms};
 pub(super) use fuses::Fuses;
 pub(super) use hush::hush;
 pub(super) use plea::plea;
-pub(super) use powers::{first, idle};
-pub(super) use reach::{metres, over, over_to, stride};
+pub(super) use powers::{feast, first, idle};
+pub(super) use reach::{metres, over, over_to, stride, WINGS};
 pub(super) use shield::{strip, DARTS_SCROLL};
 pub(super) use throne::{Rescue, LEVEL as THRONE};
 
 /// Every one of these spells and powers, to be asked about with the others once a turn.
-pub(super) const SPELLS: [&str; 20] = [
+pub(super) const SPELLS: [&str; 23] = [
+    powers::MEALS[0],
+    powers::MEALS[1],
     reach::FLIGHT,
     "Target_MistyStep_Githyanki",
     "Target_MistyStep",
@@ -66,6 +68,7 @@ pub(super) const SPELLS: [&str; 20] = [
     powers::ABSORB,
     throne::DASHES[1],
     throne::WARD.0,
+    throne::FIREPROOF.0,
 ];
 
 /// The dash `who` can take now and what it costs: its own, or the one the game gives those it plays for the party (the Emperor has only

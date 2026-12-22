@@ -52,7 +52,13 @@ const REFUSING: [(&str, Pos); 3] = [
 ];
 /// Jumps the host was seen to make (take-off, landing; 2026-12-18 22:34:35: the gap from the hag lair's platform down to its gallery): no
 /// refusal, miss or "pocket" ban of the party's own holds against the spots about them, whatever memory.json keeps.
-const PROVEN: [(&str, Pos); 2] = [("WLD_Main_A", [-289.9, 20.7, 588.5]), ("WLD_Main_A", [-292.25, 18.66, 590.25])];
+const PROVEN: [(&str, Pos); 3] = [
+    ("WLD_Main_A", [-289.9, 20.7, 588.5]),
+    ("WLD_Main_A", [-292.25, 18.66, 590.25]),
+    // (Up the ledges to the forest door of the passage under the grove, 1.6 m each: refused the host once, for good, and the party stood
+    // under them with the goblin Sazza, one of the four on the first ledge already, 2026-12-22.)
+    ("WLD_Main_A", [-431.75, 17.5, -226.25]),
+];
 /// How near a jump seen made a spot lies to be one of its own, in metres.
 const PROVEN_NEAR: f64 = 2.0;
 
@@ -142,6 +148,14 @@ fn gather(player: &mut Player, who: &str, door: &str, forced: bool) -> Result<bo
         }
     }
     Ok(false)
+}
+
+impl Chart {
+    /// Whether the host stands at such a door for the others to come, no longer than it waits there at the most: that is no standing about.
+    /// (The way down to the submersible was given up after a quarter of a minute of it, 2026-12-22.)
+    pub(crate) fn waits_for_party(&self) -> bool {
+        self.waiting.as_ref().is_some_and(|(_, since)| since.elapsed() < WAITED * 2)
+    }
 }
 
 /// How near where a passage comes out one who went through it by itself is through, in metres (height counted).
@@ -340,8 +354,9 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
         locked.extend(doors.iter().zip(&answers).filter(|(_, a)| a.pointer("/args/1").and_then(Value::as_i64) == Some(1)).map(|(d, _)| d.clone()));
         player.travel.chart.fixtures.keyed = keyed(player, &locked)?;
         // (A ladder of wood burns: the one up to the Stone Lord's valves went with the first fireball thrown at their guards, and was
-        // walked to and ordered up again and again, 2026-12-16.)
-        let ladders: Vec<String> = player.travel.chart.fixtures.links.iter().filter(|l| !l.one_way && !l.item.is_empty()).map(|l| l.item.clone()).collect();
+        // walked to and ordered up again and again, 2026-12-16. A leap is no thing of the game's: asked after by its name it was "destroyed", and
+        // none of the jumps the router is told of was taken from that day on, 2026-12-22.)
+        let ladders: Vec<String> = player.travel.chart.fixtures.links.iter().filter(|l| !l.one_way && !l.item.is_empty() && l.item != LEAP).map(|l| l.item.clone()).collect();
         let asks: Vec<Value> = ladders.iter().map(|l| json!({ "query": "IsDestroyed", "args": [l, null] })).collect();
         let answers = player.bridge.batch(&asks)?;
         player.travel.chart.fixtures.gone = ladders.into_iter().zip(&answers).filter(|(_, a)| a.pointer("/args/1").and_then(Value::as_i64) == Some(1)).map(|(l, _)| l).collect();
@@ -556,6 +571,10 @@ const TRIAL_AGAIN: Duration = Duration::from_secs(10);
 const TRIAL_GAP: f64 = 6.0;
 /// How much nearer the target the way over them must end than the map's own for them to be tried, in metres.
 const TRIAL_GAIN: f64 = 10.0;
+/// The one level they are tried on: the last battle's, whose planks they are. (Elsewhere the ground the game does not name is what stands on it: a walker ordered over a
+/// bookshelf of Grymforge's old refectory has no path, and the engine set it down on the other side, each of the four after the other, time after time, 2026-12-22: "characters
+/// teleporting through bookshelf". The way round is the walkthrough's to know, or there is none.)
+const TRIAL_LAND: &str = "END_Main";
 
 /// Whether the climb or gap `link` was crossed in vain of late (see [`super::climb`]).
 fn worn_out(player: &Player, link: &Link) -> bool {
@@ -567,6 +586,9 @@ fn worn_out(player: &Player, link: &Link) -> bool {
 /// ground on the planks of the Morphic Pool's path up from the boat, which its walkers cross all the same: the party stood at the
 /// landing, the end of the game undone, 2026-12-17.)
 pub(crate) fn try_gaps(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
+    if player.travel.chart.fixtures.level != TRIAL_LAND {
+        return Ok(false);
+    }
     if let Some((at, tried)) = &player.travel.chart.fixtures.trial {
         if at.elapsed() < TRIAL_AGAIN {
             return Ok(!tried.is_empty());
@@ -706,13 +728,8 @@ pub(super) fn unlock(player: &mut Player, who: &str, door: &str, name: &str) -> 
             None
         }
         Picked::No(why) => {
-            // (Somebody looks on: they are given a moment to pass by, or a fog is called up before them, as at nailed up boards. The
-            // hatch in the fireworks shop was left at the first customer's glance, each time the party came for it, 2026-12-17.)
-            if why == lock::SEEN && !player.story.loot.locks.hidden(door, player.speed) {
-                let by = player.story.loot.locks.picker(door).unwrap_or_else(|| who.to_string());
-                if lock::unseen(player, &by, door, name)?.is_none() || player.story.loot.locks.may_pick(door) {
-                    return Ok(Some(true));
-                }
+            if out_of_sight(player, who, door, why, name)? {
+                return Ok(Some(true));
             }
             log_info!(LOG, "{name}: the lock of {door} is not picked ({why}): the way round it");
             if player.story.loot.locks.may_pick(door) {
@@ -722,6 +739,17 @@ pub(super) fn unlock(player: &mut Player, who: &str, door: &str, name: &str) -> 
             Some(false)
         }
     })
+}
+
+/// Whether the lock of `door`, not picked for `why`, is waited for all the same. (Somebody looks on: they are given a moment to pass by, or a fog
+/// is called up before them, as at nailed up boards. The hatch in the fireworks shop was left at the first customer's glance, each time the
+/// party came for it, 2026-12-17; and Gut's chapel, a door on a walk and not a passage, at her trader's guard's, 2026-12-22.)
+pub(super) fn out_of_sight(player: &mut Player, who: &str, door: &str, why: &str, name: &str) -> Result<bool, BridgeError> {
+    if why != lock::SEEN || player.story.loot.locks.hidden(door, player.speed) {
+        return Ok(false);
+    }
+    let by = player.story.loot.locks.picker(door).unwrap_or_else(|| who.to_string());
+    Ok(lock::unseen(player, &by, door, name)?.is_none() || player.story.loot.locks.may_pick(door))
 }
 
 #[cfg(test)]
@@ -756,6 +784,16 @@ mod tests {
         let (out, back) = (link("out", [0.0, -2.0, 4.0], [200.2, 5.0, 0.2]), link("back", [200.2, 5.0, 0.2], [4.2, -2.0, 4.2]));
         let more = used_from_landings(&grid, &[out, back.clone()]);
         assert_eq!(more.iter().map(|l| (l.item.as_str(), l.low)).collect::<Vec<_>>(), [("out", back.high)]);
+    }
+
+    #[test]
+    fn a_wait_for_the_party_at_a_door_ends() {
+        let mut chart = Chart::default();
+        assert!(!chart.waits_for_party());
+        chart.waiting = Some(("hatch".to_string(), Instant::now()));
+        assert!(chart.waits_for_party());
+        chart.waiting = Instant::now().checked_sub(WAITED * 2).map(|since| ("hatch".to_string(), since));
+        assert!(!chart.waits_for_party(), "a door that does not open is given up on all the same");
     }
 
     #[test]

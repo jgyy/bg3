@@ -536,7 +536,8 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
             }
             let have = supplies(player)?;
             // (Before the sweep of the traders' wares, which is long: the party goes shopping short of two nights' worth only.)
-            if have >= STOCK {
+            // (A side branch is over within a few nights: it is not turned back for what the run's larder wants, seven nights in hand, 2026-12-22.)
+            if have >= if player.branches.under.is_some() { JOURNEY + NIGHT } else { STOCK } {
                 return kit::errand(player, host, &region, purse, free);
             }
             player.trade.want = Want::Supplies;

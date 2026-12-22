@@ -16,14 +16,14 @@ use serde_json::json;
 use super::super::budget::{Cooldown, Cost};
 use super::super::tactics::{self, Foe};
 use super::super::{book, can_cast, cast, Deed, Doing, Turn, ACTION_TIME, LOG};
-use super::{grenade, hard, scrolls, short, spend};
+use super::{all_out, grenade, hard, scrolls, short, spend};
 use crate::bridge::osi::{guid, same};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::{Player, Step};
 
-/// How many enemies a burst out of the pack catches at least to come before a turn's blows.
-const VOLLEY: usize = 3;
+/// How many enemies a burst out of the pack catches at least to come before a turn's blows, and how many in the last land.
+const VOLLEY: (usize, usize) = (3, 2);
 /// The share of its life one of the party has at the most to be healed with an action nothing else was found for.
 const MEND: f64 = 0.6;
 /// How far off the one healed stands at the most, in metres (the spell is laid on by touch: the engine walks its caster up).
@@ -51,11 +51,12 @@ pub(in crate::play::combat) fn open(player: &mut Player, who: &str, t: &mut Turn
     if let Some(step) = two_birds(player, who, t, foes)? {
         return Ok(Some(step));
     }
-    if t.actions == 0 || !hard(foes) || foes.iter().filter(|e| e.seen && !e.asleep).count() < VOLLEY {
+    let (free, least) = if all_out(player) { (true, VOLLEY.1) } else { (false, VOLLEY.0) };
+    if t.actions == 0 || !(free || hard(foes)) || foes.iter().filter(|e| e.seen && !e.asleep).count() < least {
         return Ok(None);
     }
     if !t.silenced && !tactics::raging(player, who)? {
-        if let Some((scroll, spell, cost, enemy)) = scrolls::burst(player, who, foes, VOLLEY)? {
+        if let Some((scroll, spell, cost, enemy)) = scrolls::burst(player, who, foes, least)? {
             log_info!(LOG, "{who} opens with a scroll of {spell} at {enemy} and those about it");
             player.combat.foes.insert(enemy.clone());
             player.combat.strikes(player.state.round);
@@ -64,7 +65,7 @@ pub(in crate::play::combat) fn open(player: &mut Player, who: &str, t: &mut Turn
             return Ok(Some(Step::Acted(format!("read a scroll at {enemy}"))));
         }
     }
-    if let Some((thrown, spell, cost, enemy)) = grenade(player, who, foes, VOLLEY)? {
+    if let Some((thrown, spell, cost, enemy)) = grenade(player, who, foes, least)? {
         log_info!(LOG, "{who} opens with {} thrown at {enemy} and those about it", short(thrown));
         player.combat.foes.insert(enemy.clone());
         player.combat.strikes(player.state.round);

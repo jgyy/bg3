@@ -559,7 +559,7 @@ const NEWS: [(&str, &str, &str); 3] = [
 /// Walks up to whoever in camp is owed news that is due and not yet told, and talks to them; the step, or None when nothing is
 /// owed (or they are not in camp, or the walk up to them leads nowhere: left for this night).
 fn tell_news(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
-    for (who, due, told) in NEWS {
+    for (who, due, told) in NEWS.into_iter().chain(crate::play::story::walkthrough::urge::courted(player, host)?) {
         if player.story.upkeep.talked.iter().any(|t| t == who) || !player.bridge.flag(due, super::NULL_GUID)? || player.bridge.flag(told, super::NULL_GUID)? {
             continue;
         }
@@ -921,7 +921,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         // before the camp is left: walked up to and talked to, the answers that bring it along looked for.
         // (Nor while the roster swaps one for another: Wyll was asked into the place Jaheira had just been given.)
         let full = super::party(player)?.len() >= FULL_PARTY || super::roster::sees_to_it(player, host);
-        for c in crate::play::party::camp_candidates(host) {
+        for c in crate::play::party::camp_candidates(host, player.story.lead) {
             // (Gale was parted at the Mountain Pass road's gap: he is not asked along again.)
             if player.bridge.in_party(c)? || !player.bridge.distance(host, c)?.is_some_and(|d| d < CAMP) || player.bridge.is("IsDead", c)? || same(c, GALE) || full {
                 continue;

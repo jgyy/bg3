@@ -139,7 +139,14 @@ pub(crate) const LINE: &[Objective] = &[
     },
     // Back up again (the first room is all that the visit is for, and no camp is to be had from the lair while Ethel lives and is there: the
     // wiki). A party of level 5 stays: the fight below is gone about at once, and what that takes is not walked out of and into again.
-    Objective { optional: true, passage: true, ..plain("come back up from the hag's lair", "WLD_Main_A", Goal::Use(LAIR_UP), Done::Either(&Done::Far(LAIR_UP, OUT_OF_LAIR), &Done::PartyLevel(5))) },
+    // (`once`: the lair lies under the wild country's own map, less than 300 m from the ground before the goblins' temple. The party went to and fro
+    // there between this step and the next, every three seconds, 2026-12-22.)
+    Objective {
+        optional: true,
+        passage: true,
+        once: true,
+        ..plain("come back up from the hag's lair", "WLD_Main_A", Goal::Use(LAIR_UP), Done::Either(&Done::Far(LAIR_UP, OUT_OF_LAIR), &Done::PartyLevel(5)))
+    },
     // The second part: the fight, for a party of level 5. Down again (rested before, if worn: nothing of the lair allows a camp), unless the party
     // came at level 5 and never left.
     Objective {
@@ -242,7 +249,14 @@ pub(crate) const LINE: &[Objective] = &[
         ..plain("take the wand of Mayrina's husband from the hag's workshop", "WLD_Main_A", Goal::Take(WAND), Done::Either(&Done::Held(WAND), &HUSBAND_ENDED))
     },
     // Up out of the lair for good, the party gathered by the portal.
-    Objective { optional: true, passage: true, ..plain("leave the hag's lair for the teahouse", "WLD_Main_A", Goal::Use(LAIR_UP), Done::Far(LAIR_UP, OUT_OF_LAIR)) },
+    // (Only for a party of level 5, which goes down for the fight, and `once`: as the way up above.)
+    Objective {
+        optional: true,
+        passage: true,
+        once: true,
+        needs: Some(&Done::PartyLevel(5)),
+        ..plain("leave the hag's lair for the teahouse", "WLD_Main_A", Goal::Use(LAIR_UP), Done::Far(LAIR_UP, OUT_OF_LAIR))
+    },
     // At her husband's grave behind the teahouse (the wiki: X -69, Y 224) Mayrina waits with his coffin (Act1_HAG_HagSpawn.txt:189-272): spoken to with
     // the wand in the pack, her talk offers its use, and "Here's the wand. Good luck to you and Connor." sends the two to Baldur's Gate for a cure, the
     // journal's "LeftHusband" (60 experience at level 4). The wand is not pointed at anybody else, and no blow is struck.

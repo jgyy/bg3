@@ -65,7 +65,9 @@ struct Blast {
 const SPELL: Blast = Blast { spell: "", shape: Shape::Ball(0.0), level: 0, hurt: 0.0, more: 0.0, sculpted: true, lightning: false, daze: 0.0, choosy: false };
 
 /// The spells, with the game's data for each (`Spell_Projectile.txt`, `Spell_Target.txt`, `Spell_Zone.txt`).
-const BLASTS: [Blast; 9] = [
+const BLASTS: [Blast; 11] = [
+    // (The Emperor's own, once a short rest and at no slot.)
+    Blast { spell: "Projectile_END_Emperor_ChainLightning", shape: Shape::Chain(3, 18.0), hurt: 45.0, lightning: true, ..SPELL },
     Blast { spell: "Projectile_ChainLightning", shape: Shape::Chain(3, 18.0), level: 6, hurt: 45.0, lightning: true, ..SPELL },
     Blast { spell: "Zone_ConeOfCold", shape: Shape::Cone(9.0, 60.0), level: 5, hurt: 36.0, more: 4.5, ..SPELL },
     Blast { spell: "Target_FlameStrike", shape: Shape::Ball(3.0), level: 5, hurt: 35.0, more: 3.5, ..SPELL },
@@ -75,10 +77,13 @@ const BLASTS: [Blast; 9] = [
     Blast { spell: "Target_Shatter", shape: Shape::Ball(3.0), level: 2, hurt: 13.5, more: 4.5, ..SPELL },
     // (The tadpole's: the mind blast stuns for a turn, the black hole draws them together and slows them, for the next blast.)
     Blast { spell: "Zone_TAD_MindBlast", shape: Shape::Cone(14.0, 60.0), hurt: 20.0, daze: 12.0, choosy: true, ..SPELL },
+    // (The Emperor's own, once a short rest: he never threw it, 2026-12-22. Those it stuns are a mind flayer's to feed on: `arts::feast`.)
+    Blast { spell: "Zone_END_Emperor_MindBlast", shape: Shape::Cone(12.0, 60.0), hurt: 23.0, daze: 12.0, choosy: true, ..SPELL },
     Blast { spell: "Target_TAD_BlackHole", shape: Shape::Ball(9.0), daze: 9.0, choosy: true, ..SPELL },
 ];
 /// The spells' names, for what a turn asks the game about (see [`tactics::known`]).
-pub(super) const NAMES: [&str; 9] = [
+pub(super) const NAMES: [&str; 11] = [
+    "Projectile_END_Emperor_ChainLightning",
     "Projectile_ChainLightning",
     "Zone_ConeOfCold",
     "Target_FlameStrike",
@@ -87,6 +92,7 @@ pub(super) const NAMES: [&str; 9] = [
     "Zone_LightningBolt",
     "Target_Shatter",
     "Zone_TAD_MindBlast",
+    "Zone_END_Emperor_MindBlast",
     "Target_TAD_BlackHole",
 ];
 /// The passive of a wizard whose blasts leave his friends whole.
@@ -107,6 +113,8 @@ const BLOWS: f64 = 45.0;
 const DEAR_CATCH: usize = 3;
 /// How many hit points one enemy alone has at least to be worth a blast, and a dear one.
 const ALONE: (i64, i64) = (40, 100);
+/// The same for any blast where no slot is kept back.
+const WEAK: i64 = 15;
 /// How wide of a line's or a cone's edge one counts as caught still, in metres (a body is no point).
 const BODY: f64 = 0.3;
 /// Names of those made of steel: lightning does them twice the harm (the Steel Watch: bg3.wiki/wiki/Steel_Watcher_(creature)).
@@ -175,15 +183,16 @@ impl Blast {
 }
 
 /// Whom `blast` is worth throwing at from `from`, out of a slot of level `slot`, with what that comes to: each enemy in sight and in
-/// range where it catches two or more, or one with life enough; `clear` tells whether it harms nobody else there.
-fn aims<'a>(blast: &Blast, from: Pos, foes: &'a [Foe], slot: i64) -> Vec<(f64, &'a Foe)> {
-    let worth_a_dear_slot = |caught: &[&Foe]| slot < DEAR || foes.len() >= DEAR_FIGHT || caught.len() >= DEAR_CATCH || caught.iter().any(|f| f.hp >= ALONE.1);
+/// range where it catches two or more, or one with life enough (with `free` no slot is kept back: see `kit::all_out`); `clear` tells whether it harms nobody else there.
+fn aims<'a>(blast: &Blast, from: Pos, foes: &'a [Foe], slot: i64, free: bool) -> Vec<(f64, &'a Foe)> {
+    let (price, alone) = if free { (0.0, WEAK) } else { (PRICE, ALONE.0) };
+    let worth_a_dear_slot = |caught: &[&Foe]| free || slot < DEAR || foes.len() >= DEAR_FIGHT || caught.len() >= DEAR_CATCH || caught.iter().any(|f| f.hp >= ALONE.1);
     foes.iter()
         .filter(|f| f.seen && !f.asleep && f.distance <= blast.range())
         .filter_map(|aim| {
             let caught = blast.catches(from, aim, foes);
-            let enough = caught.len() >= 2 || caught.iter().any(|f| f.hp >= ALONE.0);
-            (enough && worth_a_dear_slot(&caught)).then(|| (blast.takes(&caught, slot) - PRICE * slot as f64, aim))
+            let enough = caught.len() >= 2 || caught.iter().any(|f| f.hp >= alone);
+            (enough && worth_a_dear_slot(&caught)).then(|| (blast.takes(&caught, slot) - price * slot as f64, aim))
         })
         .collect()
 }
@@ -196,11 +205,12 @@ pub(super) fn best(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result
         return Ok(None);
     }
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
+    let free = super::kit::all_out(player);
     let mut found: Vec<(f64, &Foe, &Blast, Cost)> = Vec::new();
     for blast in &BLASTS {
         let Some(cost) = can_cast(player, who, t, blast.spell, 0.0)? else { continue };
         let slot = cost.slot.unwrap_or(blast.level);
-        found.extend(aims(blast, from, foes, slot).into_iter().map(|(worth, aim)| (worth, aim, blast, cost.clone())));
+        found.extend(aims(blast, from, foes, slot, free).into_iter().map(|(worth, aim)| (worth, aim, blast, cost.clone())));
     }
     // (One with an enemy within its weapon's reach this turn strikes it, unless the blast does more than its blows.)
     if !tactics::caster(who) && foes.iter().any(|e| e.seen && !e.asleep && e.distance <= WALK + tactics::MELEE_REACH) {
@@ -293,13 +303,13 @@ mod tests {
     #[test]
     fn a_dear_slot_is_kept_for_what_is_worth_it() {
         let two = vec![foe("S_Guard_1", 60, [5.0, 0.0, 0.0]), foe("S_Guard_2", 60, [6.0, 0.0, 0.0])];
-        assert!(aims(&blast("Zone_ConeOfCold"), [0.0; 3], &two, 5).is_empty(), "two in a small fight");
-        assert_eq!(aims(&blast("Projectile_Fireball"), [0.0; 3], &two, 3).len(), 2);
+        assert!(aims(&blast("Zone_ConeOfCold"), [0.0; 3], &two, 5, false).is_empty(), "two in a small fight");
+        assert_eq!(aims(&blast("Projectile_Fireball"), [0.0; 3], &two, 3, false).len(), 2);
         let five: Vec<Foe> = (0..5).map(|k| foe(&format!("S_Guard_{k}"), 60, [5.0 + f64::from(k) / 2.0, 0.0, 0.0])).collect();
-        let cone = aims(&blast("Zone_ConeOfCold"), [0.0; 3], &five, 5);
-        assert!(cone.iter().any(|(worth, _)| *worth > aims(&blast("Projectile_Fireball"), [0.0; 3], &five, 3)[0].0), "five in the cone: the dearer does more");
+        let cone = aims(&blast("Zone_ConeOfCold"), [0.0; 3], &five, 5, false);
+        assert!(cone.iter().any(|(worth, _)| *worth > aims(&blast("Projectile_Fireball"), [0.0; 3], &five, 3, false)[0].0), "five in the cone: the dearer does more");
         let lone = vec![foe("S_Rat", 12, [5.0, 0.0, 0.0])];
-        assert!(aims(&blast("Projectile_Fireball"), [0.0; 3], &lone, 3).is_empty(), "a rat is worth none");
+        assert!(aims(&blast("Projectile_Fireball"), [0.0; 3], &lone, 3, false).is_empty(), "a rat is worth none");
     }
 
     #[test]

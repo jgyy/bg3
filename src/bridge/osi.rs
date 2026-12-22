@@ -204,6 +204,16 @@ impl Bridge {
         Ok(())
     }
 
+    /// Has `who` jump to `to` from where it stands; `afresh`, what it was told before and has not done is dropped first. (An order the game
+    /// could not carry out stays at the head of the character's queue, and nothing after it is heard: Karlach, walked off as she was
+    /// about to jump, was told to jump sixty times over in five minutes and never did, 2026-12-22.)
+    pub fn jump_to(&self, who: &str, to: Pos, afresh: bool) -> Result<bool, BridgeError> {
+        if afresh {
+            self.call_unchanging("PurgeOsirisQueue", &[json!(who), json!(1)])?;
+        }
+        self.call("UseSpellAtPosition", &[json!(who), json!("Projectile_Jump"), json!(to[0]), json!(to[1]), json!(to[2]), json!(0)])
+    }
+
     /// Whether a story flag is set (`obj` is the flag's owner; NULL GUID for global flags).
     pub fn flag(&self, flag: &str, obj: &str) -> Result<bool, BridgeError> {
         Ok(self.query("GetFlag", &[json!(flag), json!(obj), Value::Null])?.is_some_and(|a| n(&a, 2) != 0))

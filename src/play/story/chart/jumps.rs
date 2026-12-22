@@ -587,8 +587,9 @@ fn next_stretch(legs: &[Leg], from: Pos, reach: f64) -> Option<Stretch> {
 const WORTH_A_LEAP: f64 = 4.0;
 
 /// The next stretch of the map's way over a gap from `who` to `to` (a drop no fall of which hurts among the gaps), `reach` metres
-/// of walking at most: how one cut off from a fight gets to it. None where the way takes no jump next, or leads hardly nearer.
-pub(crate) fn over_a_gap(player: &mut Player, who: &str, to: Pos, reach: f64) -> Result<Option<Stretch>, BridgeError> {
+/// of walking at most (none for one no walk to the edge has moved: it jumps from where it stands). None where the way takes no jump next, or
+/// leads hardly nearer.
+pub(crate) fn over_a_gap(player: &mut Player, who: &str, to: Pos, reach: f64, stuck: bool) -> Result<Option<Stretch>, BridgeError> {
     let Some(map) = super::ready(player, who)? else { return Ok(None) };
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
     let (off, jumps) = (super::kept_off(player, &map.grid), leap(player, who)?);
@@ -596,7 +597,8 @@ pub(crate) fn over_a_gap(player: &mut Player, who: &str, to: Pos, reach: f64) ->
     if way.short + WORTH_A_LEAP > super::apart(from, to) {
         return Ok(None);
     }
-    Ok(next_stretch(&way.legs, from, reach))
+    let walks = if stuck { way.legs.iter().take_while(|leg| matches!(leg, Leg::Walk(_))).count() } else { 0 };
+    Ok(next_stretch(&way.legs[walks..], from, reach))
 }
 
 /// Has `who` jump to `landing` from where it stands (see [`jump`]); where it lands, when the jump was ordered.
@@ -776,7 +778,7 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         }
         player.travel.falling = Some(Instant::now());
     }
-    let ordered = player.bridge.call("UseSpellAtPosition", &[json!(who), json!("Projectile_Jump"), json!(spot[0]), json!(spot[1]), json!(spot[2]), json!(0)])?;
+    let ordered = player.bridge.jump_to(who, spot, tries > 0 && !host_leads)?;
     // (Noted for the ones led, whose jumps came to nothing again and again, the game saying nothing.)
     if !host_leads {
         log_debug!(LOG, "{who}: Projectile_Jump ordered from {from:?} to {spot:?} ({:.1} m; it jumps {reach:.1} m; try {}; {} jumps in the list)", flat_distance(from, spot), tries + 1, missed.len());

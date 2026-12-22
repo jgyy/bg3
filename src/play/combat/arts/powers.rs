@@ -16,14 +16,24 @@
 //! ten of an eldritch blast that hits two times in three. A warlock of the fourth level keeps nothing in mind worth more than that
 //! but a hex, and a guidance costs no slot: the blast is fed guidances alone.)
 
+use serde_json::{json, Value};
+
 use crate::bridge::osi::{flat_distance, guid, same};
 use crate::bridge::BridgeError;
+use crate::log_info;
 use crate::play::combat::budget::Cost;
 use crate::play::combat::tactics::{self, Foe};
-use crate::play::combat::{blasts, can_cast, Turn};
+use crate::play::combat::{blasts, can_cast, cast, closing, Turn, BESIDE, LOG};
 use crate::play::state::Cast;
-use crate::play::{story, Player};
+use crate::play::{story, Player, Step};
 
+/// A mind flayer's meal, by the game's data: that of one of the party who has become one (five dice of ten and fifty more), and that of the
+/// Emperor and his kind (ten dice of ten). Either gives six dice of six of life back and is had once a turn, off one who cannot help it.
+pub(super) const MEALS: [&str; 2] = ["Target_ExtractBrain_Player_Mindflayer", "Target_ExtractBrain_Mindflayer"];
+/// What has one lie open to it, by the game's groups of statuses: to one of the party the first four, to the others the first alone.
+const HELPLESS: [&str; 4] = ["SG_Stunned", "SG_Unconscious", "SG_Prone", "SG_Sleeping"];
+/// About what the meal takes, in hit points: of one with fewer the rest is wasted.
+const MEAL: i64 = 65;
 /// Half of one's own life given to another.
 pub(super) const TRANSFUSE: &str = "Target_TAD_TransfuseHealth";
 /// An enemy laid open to every kind of harm for three turns.
@@ -194,6 +204,43 @@ fn gathered(apart: &[f64]) -> bool {
     1 + apart.iter().filter(|d| **d <= SANCTUARY_RADIUS).count() >= SANCTUARY_WORTH.0
 }
 
+/// Whom of the `helpless` a mind flayer feeds on: the one the meal takes the most of, the nearest of those alike.
+fn meal<'a>(helpless: &[&'a Foe]) -> Option<&'a Foe> {
+    helpless.iter().copied().max_by(|a, b| a.hp.min(MEAL).cmp(&b.hp.min(MEAL)).then(b.distance.total_cmp(&a.distance)))
+}
+
+/// Has `who`, a mind flayer, feed on one of `foes` who lies stunned (or prone, to one of the party who has become one), walking up to it
+/// first within the turn's `movement`; the step, or None where nobody lies so within reach. (A Tav who had become one struck its way through
+/// the High Hall with a barbarian's axe, some thirty hit points a turn, beside those the cleric and the monk had laid out, and the Emperor
+/// likewise: nothing here knew of it, 2026-12-22.)
+pub(in crate::play::combat) fn feast(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64) -> Result<Option<Step>, BridgeError> {
+    for (spell, groups) in [(MEALS[0], &HELPLESS[..]), (MEALS[1], &HELPLESS[..1])] {
+        let Some(cost) = can_cast(player, who, t, spell, 0.0)? else { continue };
+        if refused_last(player, who, spell) {
+            continue;
+        }
+        let near: Vec<&Foe> = foes.iter().filter(|e| e.seen && e.distance <= movement + tactics::MELEE_REACH && !t.out_of_reach.contains(&e.name)).collect();
+        let asks: Vec<Value> = near.iter().flat_map(|e| groups.iter().map(|g| json!({ "query": "HasActiveStatusWithGroup", "args": [e.name, g, null] }))).collect();
+        let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
+        let lies = |at: usize| answers.iter().skip(at * groups.len()).take(groups.len()).any(|a| a.pointer("/args/2").and_then(Value::as_i64) == Some(1));
+        let helpless: Vec<&Foe> = near.iter().enumerate().filter(|(at, _)| lies(*at)).map(|(_, e)| *e).collect();
+        let Some(prey) = meal(&helpless) else { continue };
+        if prey.distance > 2.0 * BESIDE && !t.stepped.contains(&prey.name) {
+            t.stepped.push(prey.name.clone());
+            if closing::walk_nearer(player, who, t, &prey.name, prey.at, prey.distance, BESIDE, movement)? {
+                return Ok(Some(Step::Acted(format!("walked up to {}, who lies helpless", prey.name))));
+            }
+        }
+        if prey.distance > tactics::MELEE_REACH {
+            continue;
+        }
+        log_info!(LOG, "{who} feeds on {}, who lies helpless ({} hit points)", prey.name, prey.hp);
+        cast(player, who, t, spell, &cost, &prey.name)?;
+        return Ok(Some(Step::Acted(format!("fed on {}", prey.name))));
+    }
+    Ok(None)
+}
+
 /// The power `who` uses before any blow, whom on and what it costs, if one is worth the action now.
 pub(in crate::play::combat) fn first(player: &mut Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<(&'static str, String, Cost)>, BridgeError> {
     if let Some(cost) = can_cast(player, who, t, TRANSFUSE, 0.0)? {
@@ -346,6 +393,15 @@ mod tests {
         assert!(worth(7, false, Some(cantrip_harm(12, true, false))), "what it is all but sure to fell");
         assert!(worth(40, true, Some(cantrip_harm(12, true, false))), "silenced: the cantrip takes words");
         assert!(!worth(40, false, None) && worth(5, false, None), "who strikes with a weapon blasts only what falls to it");
+    }
+
+    #[test]
+    fn a_mind_flayer_feeds_where_the_meal_takes_the_most() {
+        let foes = [foe("goblin", 9, 1.0), foe("guard", 70, 8.0), foe("patrol", 90, 4.0)];
+        let all: Vec<&Foe> = foes.iter().collect();
+        assert_eq!(meal(&all).map(|e| e.name.as_str()), Some("patrol"), "either gives a whole meal: the nearer");
+        assert_eq!(meal(&all[..2]).map(|e| e.name.as_str()), Some("guard"), "a goblin is a waste of it");
+        assert_eq!(meal(&[]), None);
     }
 
     #[test]

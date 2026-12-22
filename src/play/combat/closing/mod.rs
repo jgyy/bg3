@@ -1,6 +1,7 @@
 //! A fight's walking: a party member's walk nearer an enemy (as far as its turn's movement goes, along a line it can
 //! walk), a cleric's walks to where its turning of the undead counts, and who is struck down first.
 
+mod goal;
 mod party;
 
 use std::time::{Duration, Instant};
@@ -16,6 +17,7 @@ use crate::play::story::travel::harm::{heard, spheres};
 use crate::play::story::upkeep::REVIVIFY_SCROLL;
 use crate::play::story::walkthrough::Objective;
 use crate::play::{story, Player, Step};
+pub(super) use goal::{casts_there, go_through, make_for};
 pub(super) use party::{join_fight, regroup, spread, strays, Ground};
 
 /// A walk nearer an enemy.
@@ -135,7 +137,10 @@ pub(super) fn leap_nearer(player: &mut Player, who: &str, t: &mut Turn, towards:
         log_info!(LOG, "{who} does not leap up after {towards}: it stands {:.0} m higher, on a roof", to[1] - from[1]);
         return Ok(false);
     }
-    let Some(stretch) = story::chart::over_a_gap(player, who, to, movement - 0.2)? else { return Ok(false) };
+    // (A walk to the edge that brought one no step nearer is not ordered again: four of them each spent the turns of the wizard, the cleric
+    // and the Emperor in the brain's mind, on its platforms' very edges, 2026-12-22.)
+    let stuck = t.walks > 0 && t.out_of_reach.iter().any(|far| far == towards);
+    let Some(stretch) = story::chart::over_a_gap(player, who, to, movement - 0.2, stuck)? else { return Ok(false) };
     let (story::chart::Stretch::Walk(at) | story::chart::Stretch::Jump(at)) = stretch;
     if let Some(why) = refused(player, who, t, towards, from, at)? {
         log_info!(LOG, "{who} does not cross the gap towards {towards}: {why}");
@@ -172,6 +177,9 @@ pub(super) fn under_fire(o: &Objective, foes: &[Foe], round: i64) -> bool {
     (round >= o.after_round || spared) && o.in_combat.is_some_and(|enemy| enemy.is_empty() || foes.iter().any(|f| f.name.contains(enemy)))
 }
 
+/// How long one ordered to walk is given to take its first step, by the clock.
+const STARTS: Duration = Duration::from_millis(500);
+
 /// Goes on with `who`'s walk nearer an enemy; whether it is still walking.
 pub(super) fn walking(player: &mut Player, who: &str, t: &mut Turn) -> Result<bool, BridgeError> {
     let Some(c) = t.closing.as_mut() else { return Ok(false) };
@@ -182,7 +190,9 @@ pub(super) fn walking(player: &mut Player, who: &str, t: &mut Turn) -> Result<bo
         c.moved = Instant::now();
         return Ok(true);
     }
-    if c.moved.elapsed() < paced(player, STOOD) && c.since.elapsed() < paced(player, WALK_TIME) {
+    // (One just ordered off takes a moment to start, however fast the game runs.)
+    let starts = if c.moved == c.since { STARTS } else { Duration::ZERO };
+    if c.moved.elapsed() < paced(player, STOOD).max(starts) && c.since.elapsed() < paced(player, WALK_TIME) {
         return Ok(true);
     }
     if flat_distance(c.from, at) < WALKED && !t.stepped.contains(&c.towards) {
@@ -341,7 +351,7 @@ fn refused(player: &mut Player, who: &str, t: &Turn, towards: &str, from: Pos, a
         return Ok(Some("it would leave whom it guards"));
     }
     // (Nor away from the party, after an enemy: a fight is the party's, not each one's. The user, 2026-12-20: "i dont want battle to be separated".)
-    if foes.iter().any(|e| e.name == towards) && party::leaves(player, who, from, at, foes.len(), t.closing_in)? {
+    if !super::mind::inside(&foes) && foes.iter().any(|e| e.name == towards) && party::leaves(player, who, from, at, foes.len(), t.closing_in)? {
         return Ok(Some("it would leave the party"));
     }
     // (One free blow is a fair price for the fight's leader, struck at by one who is hale: the whole party shot at Cazador from
@@ -377,7 +387,7 @@ const WAYS_OFF: u32 = 8;
 pub(super) fn withdraw(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64) -> Result<bool, BridgeError> {
     let walk = movement - 0.2;
     let Some(foe) = foes.iter().min_by(|a, b| a.distance.total_cmp(&b.distance)).map(|f| f.at) else { return Ok(false) };
-    if player.state.round < player.combat.last_struck() + WITHDRAW_AFTER || walk < LEAST_WALK || t.walks >= MAX_WALKS {
+    if super::mind::inside(foes) || player.state.round < player.combat.last_struck() + WITHDRAW_AFTER || walk < LEAST_WALK || t.walks >= MAX_WALKS {
         return Ok(false);
     }
     let Some(from) = player.bridge.position(who)? else { return Ok(false) };
@@ -535,7 +545,7 @@ pub(super) fn out_of_silence(player: &mut Player, who: &str, t: &mut Turn, movem
 }
 
 /// Orders the walk of `who` from `from` to `at`, out of a silence; whether it was ordered.
-fn steps_out(player: &mut Player, who: &str, t: &mut Turn, from: Pos, at: Pos) -> Result<bool, BridgeError> {
+pub(super) fn steps_out(player: &mut Player, who: &str, t: &mut Turn, from: Pos, at: Pos) -> Result<bool, BridgeError> {
     if flat_distance(from, at) < LEAST_WALK || !story::travel::walk_to(player, who, at, "bg3bot_close_in")? {
         return Ok(false);
     }

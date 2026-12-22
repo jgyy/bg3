@@ -221,6 +221,8 @@ const TEMPLE_DOORS: &str = "S_LOW_BhaalTemple_MainDoors_a0774eb3-06c6-40ca-90c8-
 const TEMPLE_OPEN: &str = "LOW_BhaalTemple_Event_OpenedMainDoor_6f6497c1-6254-46ad-a3e9-46fcd0909b83";
 /// Set once Orin's captive is killed (whom she took from the party's camp).
 const ORIN_KILLED_THE_CAPTIVE: &str = "LOW_BhaalTemple_State_KilledVictim_ba91f332-45d5-483c-b460-dfec2e6d87e9";
+/// What is taken back in Orin's temple: the captive killed; and for the Dark Urge (nobody else has these two set) the duel lost, or its father refused.
+const LOST_IN_THE_TEMPLE: &[&str] = &[ORIN_KILLED_THE_CAPTIVE, super::urge::BEATEN_BY_ORIN, super::urge::FATHER_REFUSED];
 /// The altar her captive lies locked to.
 const ALTAR: &str = "S_LOW_BhaalTemple_TempleAltar_64b08f01-5e3f-4ca2-9603-4e8c85c80e8e";
 /// Its key, which she carries.
@@ -233,6 +235,9 @@ const CAPTIVE_THANKS: &str = "LOW_BhaalTemple_State_SpokenToAbducteePostCombat_8
 const THRONE_LEVER: &str = "S_IRN_TortureRoom_Lever_43ca0f6b-e3ea-4c8b-ac68-479a7f6490c4";
 /// The party killed Duke Ravengard.
 const DUKE_KILLED: &str = "IRN_Ravengard_State_KilledByPlayer_289b160c-1225-4b86-9cc8-ddbd00fb1ef9";
+/// Set as one of the party sees him lie dead there while the Throne still stands, whoever killed him (Mizora's spiderlings did, 2026-12-22, and
+/// the story went on without him). Not set where he was dead before.
+const DUKE_SEEN_DEAD: &str = "GLO_Ravengard_State_SeenDeadRavengardDuringIRN_43cea123-9650-46f3-99d4-64c6d284ef1f";
 /// Gortash is dead.
 const GORTASH_DEAD: Done = Done::Flag("GLO_Gortash_State_PermaDefeated_74dd56ff-7e00-42a6-a0f3-0d122f364769");
 /// He fell without Karlach: her scene is lost.
@@ -818,10 +823,10 @@ pub const LAST: &[Objective] = &[
     Objective {
         needs: Some(&grown!("grow to level 12 for Bhaal's temple", 12)),
         rested: true,
-        undo: &[ORIN_KILLED_THE_CAPTIVE],
+        undo: LOST_IN_THE_TEMPLE,
         ..plain("go to Orin in her temple", "CTY_Main_A", Goal::Reach(ORIN, 5.0), Done::Either(&Done::Flag(ORIN_FIGHT), &ORIN_BEATEN))
     },
-    Objective { focus: &[ORIN], undo: &[ORIN_KILLED_THE_CAPTIVE], ..plain("kill Orin", "CTY_Main_A", Goal::Attack(ORIN), ORIN_BEATEN) },
+    Objective { focus: &[ORIN], undo: LOST_IN_THE_TEMPLE, ..plain("kill Orin", "CTY_Main_A", Goal::Attack(ORIN), ORIN_BEATEN) },
     plain("take Orin's stone", "CTY_Main_A", Goal::Take(ORIN_DAGGER), Done::Flag(ORIN_STONE)),
     // Act3b_LOW_BhaalTemple.txt: the last of the party to walk out of the temple while the altar is still locked has the captive killed
     // (the camp's one whom Orin took: Halsin here). So the altar is unlocked, and the captive spoken to, before anybody leaves.
@@ -869,7 +874,7 @@ pub const THRONE: &[Objective] = &[
     Objective {
         held: true,
         with: &[WYLL],
-        undo: &[DUKE_KILLED],
+        undo: &[DUKE_KILLED, DUKE_SEEN_DEAD],
         prefer: &["hostages", "gondian", "get out", "free", "go"],
         avoid: &["attack", "leave you", "not my problem"],
         ..plain("let the Iron Throne's captives out", "IRN_Main_A", Goal::Reach(THRONE_LEVER, 3.0), Done::LeftLevel("IRN_Main_A"))
@@ -880,9 +885,12 @@ pub const THRONE: &[Objective] = &[
         avoid: &["turn back", "return", "leave"],
         ..plain("take the submersible back up", "IRN_Main_A", Goal::Use(SUB_WHEEL), Done::LeftLevel("IRN_Main_A"))
     },
+    // (Hurried: there is nothing to do in there and the ladder is the only way out. As a mere passage it was past once a later step had been
+    // given up, and with an older save loaded the party stood in the submersible for good, 2026-12-22.)
     Objective {
         optional: true,
         passage: true,
+        hurried: true,
         prefer: &["your son is a hero", "go to our camp", "help the foundry workers", "i saved these hostages"],
         avoid: &["he's all yours", "attack"],
         ..plain("climb out of the submersible", "CTY_Main_A", Goal::Use(SUB_LADDER), Done::Far(SUB_LADDER, 60.0))

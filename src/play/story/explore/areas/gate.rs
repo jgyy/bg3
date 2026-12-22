@@ -224,6 +224,20 @@ pub(crate) fn highest() -> Option<(u64, u64)> {
     told.recv_timeout(SAVE_WAIT).ok().flatten()
 }
 
+/// The saves of the game's folder made since `at` (seconds of the calendar), of whichever campaign: a quicksave or not, and the number. (By the
+/// saves' own files: one put back out of the copies kept was made when it was made.)
+pub(crate) fn made_since(at: u64) -> Vec<(bool, u64)> {
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let since = UNIX_EPOCH + Duration::from_secs(at);
+        let dir = crate::base::game_home().join("PlayerProfiles/Public/Savegames/Story");
+        let within = |e: &std::fs::DirEntry| std::fs::read_dir(e.path()).ok().into_iter().flatten().flatten().filter_map(|f| f.metadata().ok()?.modified().ok()).max();
+        let entries = std::fs::read_dir(dir).ok().into_iter().flatten().flatten();
+        let _ = tell.send(entries.filter(|e| within(e).is_some_and(|made| made >= since)).filter_map(|e| save_of(&e.file_name().to_string_lossy())).collect());
+    });
+    told.recv_timeout(SAVE_WAIT).unwrap_or_default()
+}
+
 /// When the save of this kind and number was made (seconds of the calendar; 0 where the game's folder does not tell).
 pub(crate) fn made(quick: bool, number: u64) -> u64 {
     let (tell, told) = std::sync::mpsc::channel();

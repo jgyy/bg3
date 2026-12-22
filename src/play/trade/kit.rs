@@ -162,7 +162,8 @@ pub(super) fn choose_arm(held: &Held, wares: &[Ware]) -> Option<(usize, i64)> {
 /// Goes for a warhammer and a battleaxe when the party lacks them for the monastery's puzzle and the purse allows: at a trader passed by, or one a walk or a journey away when
 /// the party is free to go; the step, or None.
 pub(super) fn arms(player: &mut Player, host: &str, region: &str, purse: i64, free: bool) -> Result<Option<Step>, BridgeError> {
-    if purse < ARMS_PURSE {
+    // (Not on a side branch, which does not come to the monastery for them.)
+    if purse < ARMS_PURSE || player.branches.under.is_some() {
         return Ok(None);
     }
     let lacking = arms_lacking(player, false)?;

@@ -517,9 +517,12 @@ pub const STAYS: &[&str] = &[
 /// Answers on the `NEVER` list that an objective may still wish for, picked only where its `prefer` names one verbatim: Omeluum's draught
 /// against the tadpole (dialog `UND_MyconidCircle_SocietyOfBrilliance_MindFlayer`, "Drink the potion."), which shares its words with the
 /// goblin priestess's sleeping draught that `NEVER` refuses. And Withers' hirelings, hired once and let go at once for the achievement
-/// "Outsourcing" ([`crate::play::story::upkeep::hire`]), with the companion swap's lines that have one make room for the hireling.
+/// "Outsourcing" ([`crate::play::story::upkeep::hire`]), with the companion swap's lines that have one make room for the hireling. And the
+/// Emperor's night, on the side branch for "Mind Blown" only.
 pub(super) const DESPITE_NEVER: &[&str] = &[
     "drink the potion",
+    "lean in towards it",
+    "take its tentacle",
     "i would like to talk about hirelings",
     "recruit a hireling",
     "dismiss a hireling",

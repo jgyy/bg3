@@ -97,7 +97,7 @@ pub(in crate::play::story) fn near_a_climb(at: Pos) -> bool {
 
 /// The jumps the router does not plan of itself (a ledge higher than its own jumps go, a gap over what the map takes for
 /// deep water): the level and the two spots, seen jumped between in the game where nothing else is said.
-pub(super) const LEAPS: [(&str, Pos, Pos); 4] = [
+pub(super) const LEAPS: [(&str, Pos, Pos); 5] = [
     // (The platform in the colony under Moonrise where the portal out of it opens.)
     ("SCL_Main_A", [869.25, -52.65, -36.25], [869.25, -49.3, -32.25]),
     // (The sunken floor of the colony's Necrotic Laboratory, where Mol's eyepatch lies, 2.3 m under the walkway round it: the router jumped the
@@ -112,6 +112,10 @@ pub(super) const LEAPS: [(&str, Pos, Pos); 4] = [
     // into Lair"). Read off the game's ground and the wiki's telling of 2026-12-15: the party found no way in before.)
     ("WLD_Main_A", [71.25, 17.7, -238.25], [73.75, 15.9, -238.25]),
     ("WLD_Main_A", [75.75, 15.9, -238.25], [77.75, 17.0, -238.25]),
+    // (From the grove's prison, past the caged goblin, onto the ledge with the hidden door of the passage under it: 4.03 m across, 1.3 m down,
+    // three centimetres past what the router jumps with others linked, and the party stood before it for two minutes, 2026-12-22;
+    // bg3.wiki/wiki/Underground_Passage: "jump onto the small ledge to the east".)
+    ("WLD_Main_A", [194.25, 21.46, 606.25], [198.25, 20.2, 606.75]),
 ];
 
 /// The jumps down over deep water, which the router will not plan of itself (one who comes up short drowns), each well
@@ -144,12 +148,15 @@ pub(super) const CROSSINGS: [(&str, Pos, Pos); 2] = [
 
 /// The gates and doors whose ground the level's grid leaves out (they stand on it, shut, in the game's files): the
 /// level, the gate, and the two spots either side of it between which a character walks while it stands open.
-pub(super) const GATES: [(&str, &str, Pos, Pos); 9] = [
+pub(super) const GATES: [(&str, &str, Pos, Pos); 10] = [
     // (The hidden cave door of the myconids' refuge, Spaw's "guardian gate": the story destroys it once Spaw has told of the reward
     // (`UND_MyconidCircle_Event_RevealHiddenCave`, Act1_UND_MyconidCircle.txt:559-575), and a destroyed door has no position to ask for, so no
     // doorway was made of it and the map's ground ended 16 m short of the refuge, 2026-12-19. The corridor is 1.5 m wide: its sill and the hall
     // behind, read off the engine's ground.)
     ("WLD_Main_A", "S_UND_MyconidCircle_HiddenCaveDoor_95edc590-7d30-41bc-8625-932b122bde86", [54.75, 43.3, -87.25], [54.25, 43.3, -84.25]),
+    // (The bookcase of the apothecary's cellar, slid open by the lever behind the crates: two metres of no ground under it, read off the grid. The way to the
+    // ornate mirror was planned through the lab's own secret door instead, which stays shut from this side, and the mirror was left, 2026-12-22.)
+    ("WLD_Main_A", "S_FOR_MovingBookCase_eb1fa168-7b0e-4d17-9d54-03b74365ac84", [-695.25, 0.0, -352.75], [-695.25, 0.0, -350.75]),
     // (The crumbling statue on the High Hall's south stair: once it is destroyed (shoved over, a Strength check, when used) it lies
     // as a way up the wall beside it, seven metres, which neither grid of the hall has; its foot and the stair above it as the map
     // has them (each the end of the map's way from below and from above), 2026-12-17.)

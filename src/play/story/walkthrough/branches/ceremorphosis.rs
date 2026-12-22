@@ -6,7 +6,7 @@
 use super::super::ending::party::EPILOGUE;
 use super::super::ending::{DESTROYED, EMPEROR, LEFT_PRISM, PRISM_EXIT};
 use super::super::{plain, Done, Goal, Objective, WITHERS};
-use super::Branch;
+use super::{Branch, Leg};
 
 /// The achievement's name with Steam.
 const CEREMORPHOSIS: &str = "BG3_Quest08";
@@ -26,27 +26,45 @@ pub(super) const CEREMORPH: Branch = Branch {
     name: "ceremorphosis",
     achievement: CEREMORPHOSIS,
     from: IN_THE_PRISM,
-    way: &[
-        Objective {
-            needs: Some(&IN_PRISM),
-            avoid: &["free orpheus", "attack", "kill you", "never trust you", "put the tadpole away", "do it later"],
-            undo: SPOILT,
-            ..plain("become a mind flayer in the astral prism", "END_Main", Goal::Talk(EMPEROR), TURNED)
-        },
-        Objective { needs: Some(&WAY_OUT), ..plain("leave the astral prism as a mind flayer", "END_Main", Goal::Use(PRISM_EXIT), Done::Flag(LEFT_PRISM)) },
-    ],
-    by: &[
-        "confront the Netherbrain",
-        "buy from the last trader among the allies",
-        "walk out past the gathered allies",
-        "topple the crumbling statue on the High Hall's stair",
-        "break the High Hall's blocking door",
-        "fight through to the High Hall",
-        "climb the brain stem",
-        "dominate the crown atop the brain",
-        "go into the brain's mind",
-        "destroy the brain",
-        "look in on the party",
+    legs: &[
+        Leg::Own(&[
+            Objective {
+                needs: Some(&IN_PRISM),
+                avoid: &["free orpheus", "attack", "kill you", "never trust you", "put the tadpole away", "do it later"],
+                undo: SPOILT,
+                ..plain("become a mind flayer in the astral prism", "END_Main", Goal::Talk(EMPEROR), TURNED)
+            },
+            Objective { needs: Some(&WAY_OUT), ..plain("leave the astral prism as a mind flayer", "END_Main", Goal::Use(PRISM_EXIT), Done::Flag(LEFT_PRISM)) },
+        ]),
+        Leg::Main(&[
+            "confront the Netherbrain",
+            "buy from the last trader among the allies",
+            "walk out past the gathered allies",
+            "topple the crumbling statue on the High Hall's stair",
+            "break the High Hall's blocking door",
+            "fight through to the High Hall",
+            "climb the brain stem",
+            "dominate the crown atop the brain",
+            "go into the brain's mind",
+            "destroy the brain",
+            "look in on the party",
+        ]),
+        Leg::Own(&[
+            // (Whoever leaves on the docks leaves this campaign only: nothing there is taken back.)
+            Objective {
+                needs: Some(&DESTROYED),
+                held: true,
+                sleepless: true,
+                prefer: &["thank you", "celebration"],
+                avoid: &["part ways", "goodbye", "kill yourself", "take your own life"],
+                ..plain("see the docks through as a mind flayer", "END_Main", Goal::Talk(EMPEROR), Done::LeftLevel("END_Main"))
+            },
+            Objective {
+                prefer: &["caught up with everyone", "what comes next"],
+                avoid: &["leave.", "return to the party", "come with you", "kill", "end my life"],
+                ..plain("end the party with Withers as a mind flayer", EPILOGUE, Goal::Talk(WITHERS), Done::Had(CEREMORPHOSIS))
+            },
+        ]),
     ],
     says: &[
         "make me a mind flayer",
@@ -62,22 +80,7 @@ pub(super) const CEREMORPH: Branch = Branch {
         "i want it to be me, not you",
         "live on, soldier",
     ],
-    line: &[
-        // (Whoever leaves on the docks leaves this campaign only: nothing there is taken back.)
-        Objective {
-            needs: Some(&DESTROYED),
-            held: true,
-            sleepless: true,
-            prefer: &["thank you", "celebration"],
-            avoid: &["part ways", "goodbye", "kill yourself", "take your own life"],
-            ..plain("see the docks through as a mind flayer", "END_Main", Goal::Talk(EMPEROR), Done::LeftLevel("END_Main"))
-        },
-        Objective {
-            prefer: &["caught up with everyone", "what comes next"],
-            avoid: &["leave.", "return to the party", "come with you", "kill", "end my life"],
-            ..plain("end the party with Withers as a mind flayer", EPILOGUE, Goal::Talk(WITHERS), Done::Had(CEREMORPHOSIS))
-        },
-    ],
+    spares: &[],
 };
 
 #[cfg(test)]
@@ -88,7 +91,7 @@ mod tests {
     /// What is said of `texts` on the branch, in the talk of its first step.
     fn said<'a>(texts: &[&'a str]) -> Option<&'a str> {
         let offered: Vec<Answer> = texts.iter().zip(0..).map(|(t, id)| Answer { id, text: t.to_string() }).collect();
-        choose(&offered, CEREMORPH.says, CEREMORPH.way[0].avoid).map(|i| texts[i])
+        choose(&offered, CEREMORPH.says, CEREMORPH.legs[0].own()[0].avoid).map(|i| texts[i])
     }
 
     #[test]

@@ -827,7 +827,7 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
         // following once it is near, which walked it back from the trap's edge each time.)
         // (Nor one on the far side of the gap the host has just jumped, however near.)
         let at_the_gap = group::beyond(player, stands);
-        let held_back = d > ACROSS_NEAR && player.story.loot.traps.between(stands, at) || at_the_gap;
+        let held_back = d > ACROSS_NEAR && player.story.loot.traps.between(stands, at) || at_the_gap || group::gone_for(player, &member, stands, d);
         if d <= TRAILING && (together || d <= LINK_NEAR) && !held_back {
             player.travel.recalls.remove(&member);
             continue;

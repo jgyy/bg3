@@ -4,6 +4,7 @@
 use super::{plain, Done, Goal, Objective, Quest};
 
 pub(super) mod rivington;
+pub(crate) mod urge;
 pub(super) mod valeria;
 pub(super) mod wyrmway;
 

@@ -568,14 +568,29 @@ earned whether or not the account has it already). What the account holds is rea
 call: `python3 -I ~/Library/Application\ Support/bg3bot/probes/achievements.py` (the cache is written now and then, so a
 run's newest unlocks show a while late).
 
+46 of 54 are had (2026-12-22). What a run can no longer have is had on a *side branch*: `bg3bot branch NAME` saves the run, loads a
+save kept from before, goes through the branch's few steps and takes the run up again where it was
+(`src/play/story/walkthrough/branches/`).
+
 | Status | Achievements |
 |---|---|
-| Come with the story | Descent From Avernus, The Plot Thickens, The City Awaits, All's Well That Ends Well, Hero of the Forgotten Realms, Roleplayer, Bedrolls and Breakfast, Repairing the Weave (Gale kept alive) |
-| Done by the bot | Bookworm's reading (every book and letter carried is read: the count is not yet 100 in the game's save, see below), Just a Nibble (Astarion's bite), Action Surge (Lae'zel surges), Fists of Fury, Shove Off, Punch Drunk, Bottoms Up, No Penny Required (Detect Thoughts) and the other fights' and deeds' ones the account already holds (2026-12-20: 32 of 54) |
-| Coded for Act 3 (First Blood and Fetch Quest unlocked live on 2026-12-21, the rest not seen yet) | First Blood (Orin is struck first while her six reapers chant: they are spared, her shield stripped by magic missiles, `combat/plans.rs`), Loophole (Wyll's pact is broken at Mizora's camp visit, by the user's word, `dialog/answers.rs`; the duke is then kept alive at the Iron Throne), Fetch Quest (a camp night errand: whoever carries Scratch's Ball throws it at the camp's chest with `Throw_Throw`, as the story's own scripts do, and waits for the dog to bring it back, `story/upkeep/camp.rs`), Crash Landing (Ansur is left be on the ground at three tenths of his life, for ten rounds at most, and struck down while he flies: `combat/plans.rs::without_ansur`), Leave No One Behind (all fifteen of the achievement's tieflings are in the company guard, `story/company.rs`), To Bloom in Darkest Night (night orchids are picked up, `loot/loose.rs`, and the give answer of Shadowheart's camp talk is preferred, `dialog/answers.rs`) |
-| Earnable in Act 3, not coded yet (audit of 2026-12-21) | Bookworm (the game counts distinct books in the savegame, so reads made before a load are lost: 78 of 100 in Steam's cache), Outsourcing (hire a hireling at Withers once, `PROC_Hirelings_Hire`), Kill Two Birds With One Gnome (`Throw_ImprovisedWeapon` at an enemy with another enemy as the object), Busker (an instrument from Quirkilious and 100 coins of tips from `Bard_Perform_*`), Mind Blown (the Emperor's romance: the old hideout under the Elfsong, a long rest there), Hot Date (a Karlach date, if her romance is open to Wyll) |
-| Missed in the first two acts (an old save only) | A Grym Fate, Forged in Blood and Fire, Rude Crude and Full of Attitude, She Cannot Be Caged! |
-| Another run (evil, Dark Urge, other ending, Tactician or Honour, or against how this one is played) | Sins of the Father, Ceremorphosis, Murder in Baldur's Gate, Embrace Your Urge, Critical Hit, Foehammer; Ceremorphosis (the brain's mind flayer ending) and Murder in Baldur's Gate (Sarevok's baptism) would cost the best ending or a life, so they wait for the user's word |
+| Had by a side branch | Rude Crude and Full of Attitude (`shovel`), Murder in Baldur's Gate (`assassin`), A Grym Fate and Forged in Blood and Fire (`forge`), Mind Blown (`emperor`), To Bloom in Darkest Night (`orchid`), Ceremorphosis (`ceremorphosis`) |
+| Under way | She Cannot Be Caged! (`sazza`, from the last quicksave before the goblins' temple: Sazza is let out of the grove, spoken for before the drow and set free in Moonrise's hall) |
+| Come with the end of this run | Crash Landing (Ansur is left be on the ground at three tenths of his life, for ten rounds at most, and struck down while he flies: `combat/plans.rs::without_ansur`), Leave No One Behind (all fifteen of the achievement's tieflings are in the company guard, `story/company.rs`) |
+| One run led by the Dark Urge on Tactician | Critical Hit, Hot Date (Karlach's), Embrace Your Urge, Sins of the Father: coded, played in no run yet (below) |
+| Not to be promised | Foehammer (Honour mode: a single save, so that a lost fight or a death cannot be taken back) |
+
+**The Dark Urge's run.** `bg3bot run --new-game --origin durge --difficulty tactician` begins it (the difficulty is never changed by the bot, which is what
+Critical Hit asks for). What it does otherwise than any other lead is told by the game's own tag of the character
+(`src/play/story/walkthrough/city/urge.rs`, `src/play/dialog/urge.rs`):
+
+- Karlach walks with the party in Gale's place, is asked for the night of the tieflings' celebration, and nobody else's advances are taken up.
+- Mended by Dammon a second time, she is waited for at the camp in the cursed lands for the night that makes the two partners, and in the Lower City
+  for the night at the town (Hot Date), before Orin is gone to.
+- The urge is held until then: Isobel and whoever the butler names live. Alfira does not, whatever is said: the story kills her in the host's sleep.
+- Orin asks for a duel, which the others break as they join it: her temple fights too then, and the gift is not lost by it. The duel lost, or the
+  father refused, a save is loaded. His gift is taken (Embrace Your Urge), for which Jaheira and
+  Minsc turn on the host for good, and the brain is claimed in his name (Sins of the Father), which rolls the credits with no docks and no party after.
 
 ## Running
 

@@ -445,15 +445,15 @@ fn way_back(player: &Player, level: &str, first: &Objective) -> Option<&'static 
 /// foot in, and nothing else. It goes there and back; the ground is not explored, hunted over and foraged once more.
 /// (The user, 2026-12-15: "dont keep on roaming around wilderness doing nothing".)
 pub(crate) fn revisiting(player: &Player, level: &str) -> bool {
-    matches!(level, "WLD_Main_A" | "CRE_Main_A") && player.story.given_up.contains_key(act2::TRIP)
+    // (Not on a side branch: the mark is the run's own, and the branch's older save has its prey yet.)
+    player.branches.under.is_none() && matches!(level, "WLD_Main_A" | "CRE_Main_A") && player.story.given_up.contains_key(act2::TRIP)
 }
 
 /// Whether the party is back in `level`, one of the first act's lands, for the experience they still hold (see `act2::FARM`): it goes to the
 /// quests not done and the enemies still standing, and to the areas not set foot in; the ground walked already is not walked again (the user,
 /// 2026-12-19: "when goign back act 1, focus only on going to places where quest is not complete or still have exp to farm").
 pub(crate) fn farming(player: &Player, level: &str) -> bool {
-    // (The cursed lands as well, where the party stands when the journey is taken up: their ground not seen yet first, the user, 2026-12-19: "act 2
-    // level 6 and 7 places surely there are areas to farm for exp focus on that".)
+    // (The cursed lands too, where the journey is taken up: the user, 2026-12-19: "act 2 level 6 and 7 places surely there are areas to farm for exp".)
     (revisiting(player, level) || level == "SCL_Main_A") && player.story.given_up.contains_key(act2::FARM_REOPENED)
 }
 

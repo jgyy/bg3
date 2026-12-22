@@ -42,7 +42,7 @@ use crate::logging::Logger;
 use crate::{log_debug, log_info, log_warning};
 use walkthrough::interlude;
 use walkthrough::progress::done;
-use walkthrough::{Done, Goal, Ground, Objective, MAIN_LINE};
+use walkthrough::{Done, Goal, Ground, Objective};
 
 pub use orders::order;
 pub use walkthrough::progress::{fought_for, match_the_fight, objective_now, recall};
@@ -55,7 +55,7 @@ const HIDE: &str = "Shout_Hide";
 /// The status of a character who is hidden.
 const SNEAKING: &str = "SNEAKING";
 /// The statuses of a character nobody sees (by a spell, by a potion).
-const INVISIBLE: [&str; 3] = ["INVISIBLE", "INVISIBILITY", "POTION_OF_INVISIBILITY"];
+pub(crate) const INVISIBLE: [&str; 3] = ["INVISIBLE", "INVISIBILITY", "POTION_OF_INVISIBILITY"];
 /// The spell that veils its caster and those near it (their hiding is all but sure).
 const VEIL: &str = "Shout_PassWithoutTrace";
 /// The status of one the veil covers, and of the veil's caster.
@@ -231,6 +231,8 @@ pub struct Story {
     came_to: BTreeMap<&'static str, u64>,
     /// the host character (GUID), once known
     pub(crate) host: Option<String>,
+    /// what is known of it as the campaign's lead (see `walkthrough::urge`)
+    pub(crate) lead: walkthrough::urge::Lead,
     /// when a dialog was last seen running (a companion joins a moment after their dialog ends)
     pub dialog_seen: Option<Instant>,
     /// the party's upkeep (levels, rests)
@@ -398,7 +400,7 @@ impl Story {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         for (name, at) in kept {
             let age = Duration::from_secs(now.saturating_sub(*at));
-            let Some(o) = MAIN_LINE.iter().find(|o| o.name == name) else { continue };
+            let Some(o) = walkthrough::branches::step_named(name) else { continue };
             // (A journey made, a one-time objective, stays done for good: a bot started again must not set out on it afresh.)
             // (An exploring or a hunt given up is one done with, not one that failed: it is not taken up again for the hours gone by,
             // which sent the bot back over lands it had seen.)
@@ -422,7 +424,7 @@ impl Story {
     /// Everybody who may be in the party beside the host: the walkthrough's companions, then whoever else the game
     /// was seen to count among it.
     pub fn companions(&self) -> Vec<String> {
-        let walking = super::party::walking_with(self.host().unwrap_or_default());
+        let walking = super::party::walking_with(self.host().unwrap_or_default(), self.lead);
         walking.iter().map(|c| c.to_string()).chain(self.roster.iter().filter(|r| !walking.iter().any(|w| same(w, r))).cloned()).collect()
     }
 }
@@ -869,18 +871,20 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         if let Some(at) = player.bridge.position(&host)? {
             match player.story.stood {
                 Some((name, was, since, seen)) if name == o.name && crate::bridge::osi::flat_distance(was, at) < STOOD_NEAR && seen.elapsed() < STOOD_GAP => {
+                    // (Not for what the story cannot go on without, for long: felt out, and the host may stand while scenes play.)
+                    // (A talk or a wait that holds the party is no side matter: the counsellor's last talk was given up after 17 s, and she burnt.)
+                    let minor = !(o.stays && matches!(o.goal, Goal::Talk(_) | Goal::Reach(..) | Goal::Stand(..)))
+                        && (o.optional || (matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Take(_)) && o.unseen.is_empty()));
                     // (A talk or a blow at a door is no standing still: the clock starts afresh as it ends. The kid Meli's talk ran ten seconds, and the
                     // objective was given up in the five after it, before its next step was ordered, 2026-12-18.)
-                    let since = if player.state.in_dialog() || player.story.dialog_seen.is_some_and(|d| d > seen) || player.story.used_at.is_some_and(|t| t.elapsed() < STOOD_FOR / 2) {
+                    // (Nor is waiting for the others at a door that leads elsewhere, which ends by itself.)
+                    let gathers = minor && player.travel.chart.waits_for_party();
+                    let since = if gathers || player.state.in_dialog() || player.story.dialog_seen.is_some_and(|d| d > seen) || player.story.used_at.is_some_and(|t| t.elapsed() < STOOD_FOR / 2) {
                         Instant::now()
                     } else {
                         since
                     };
                     player.story.stood = Some((name, was, since, Instant::now()));
-                    // (Not for what the story cannot go on without, for long: felt out, and the host may stand while scenes play.)
-                    // (A talk or a wait that holds the party is no side matter: the counsellor's last talk was given up after 17 s, and she burnt.)
-                    let minor = !(o.stays && matches!(o.goal, Goal::Talk(_) | Goal::Reach(..) | Goal::Stand(..)))
-                        && (o.optional || (matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Take(_)) && o.unseen.is_empty()));
                     // (Nor for the nights an objective rests: the host stands by design, until the upkeep asks for the next.)
                     let waited = minor && since.elapsed() > STOOD_FOR || since.elapsed() > STOOD_LONG;
                     // (Nor for one stood by on purpose till it is out of a fire: given up, the counsellor burnt, 2026-12-17; nor by the forge, which waits for all.)

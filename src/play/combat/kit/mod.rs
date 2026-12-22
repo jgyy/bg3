@@ -21,6 +21,7 @@
 //! from its thrower (`Projectile_POTIONS`: `TargetRadius` 1), so no story call throws it from afar: a downed member is
 //! helped up by hand.)
 
+mod arrows;
 mod days;
 mod elixirs;
 mod scrolls;
@@ -31,15 +32,27 @@ use serde_json::json;
 
 use super::budget::{Cooldown, Cost};
 use super::tactics::{self, Bonus, Foe};
+use super::LOG;
 use crate::bridge::osi::guid;
 use crate::bridge::BridgeError;
 use crate::play::Player;
 
+pub(crate) use arrows::arrows;
+pub(super) use arrows::nock;
 pub(crate) use days::{days, read_out, small};
 pub(crate) use elixirs::elixirs;
 pub(super) use scrolls::pick;
 pub(super) use volley::{mend, open};
 pub(super) use wards::read as ward;
+
+/// The last land of the game: nothing is worth keeping once the party is in it.
+const LAST_LAND: &str = "END_Main";
+
+/// Whether the party keeps nothing back any more: in the last land every scroll, bomb, arrow, potion and spell slot is spent as soon as it
+/// tells at all, whatever the fight ("its already closing in final battle just spam all the finite items resources", the user, 2026-12-22).
+pub(super) fn all_out(player: &Player) -> bool {
+    player.state.level.as_deref() == Some(LAST_LAND)
+}
 
 /// The templates of the scrolls read in a fight, at enemies or on oneself (handed round to those who read them: see
 /// `crate::play::pack`).
@@ -61,7 +74,7 @@ pub(crate) fn shopping() -> &'static [(&'static str, i64)] {
         list.extend(elixirs::shopping());
         list.extend(GRENADES.iter().filter(|g| !g.undead && g.crowd <= 2).map(|g| (g.template, 3)));
         list.extend(days::shopping());
-        list.extend(COATINGS[..6].iter().map(|(t, _)| (*t, 1)));
+        list.extend(COATINGS[1..7].iter().map(|(t, _)| (*t, 1)));
         list
     })
 }
@@ -80,7 +93,9 @@ pub(crate) const SPEED: &str = "CONS_Potion_Speed_ad9f3f24-d755-48b6-aa7b-c34da0
 pub(super) const SPEEDY: &str = "POTION_OF_SPEED";
 /// The weapon coatings, best first, and whether each is a poison (nothing to the undead): the toxins by the harm they
 /// add to a blow, the poisons that take a turn from who fails against them, then the oils.
-const COATINGS: [(&str, bool); 16] = [
+const COATINGS: [(&str, bool); 17] = [
+    // (Karabasan's: whoever fails against it is paralysed, and struck by nothing but telling blows.)
+    ("LOW_Poison_Paralytic_KarabasansGift_ac9e04d9-c43c-45f2-9922-a17675ef98b5", true),
     ("CONS_Poison_Purple_Worm_56e531e9-78e4-430b-bc98-611c1b1ccd08", true),
     ("CONS_Poison_Wyvern_eca393b0-3f8e-4862-814b-9e236a0d4129", true),
     ("CONS_Poison_Serpent_Venom_b0385b93-f525-4740-8126-471a76fa31a2", true),
@@ -150,7 +165,9 @@ const THROW: f64 = 9.0;
 /// one, and two enemies or more (its crowd, or `least` where that is more) stand within its burst (the undead, for holy water) with
 /// none of the party or of those standing by (a thrown flask is no spell: one in a rage throws it as well).
 pub(super) fn grenade(player: &mut Player, who: &str, foes: &[Foe], least: usize) -> Result<Option<(&'static str, &'static str, Cost, String)>, BridgeError> {
-    if foes.iter().filter(|e| e.seen && e.distance <= THROW + 4.0).count() < 2 {
+    // (In the last land one enemy is enough: see [`all_out`].)
+    let free = all_out(player);
+    if foes.iter().filter(|e| e.seen && e.distance <= THROW + 4.0).count() < if free { 1 } else { 2 } {
         return Ok(None);
     }
     let carried = player.bridge.items_in_inventories(&GRENADES.iter().map(|g| (g.template, who)).collect::<Vec<_>>())?;
@@ -159,12 +176,12 @@ pub(super) fn grenade(player: &mut Player, who: &str, foes: &[Foe], least: usize
             continue;
         }
         // (The smokepowder bombs are kept for the cave-in over Nere while it stands: nothing else the party has breaks it.)
-        if grenade.template.starts_with(crate::play::story::BOMB_KIND) && crate::play::story::bombs_owed(player)? {
+        if !free && grenade.template.starts_with(crate::play::story::BOMB_KIND) && crate::play::story::bombs_owed(player)? {
             continue;
         }
         let fit: Vec<Foe> = foes.iter().filter(|e| !e.asleep && (!grenade.undead || tactics::undead(&e.name)) && super::arts::harms(grenade.spell, &e.name, foes)).cloned().collect();
-        let Some(enemy) = tactics::blast_at(player, who, &fit, grenade.radius, THROW, None)? else { continue };
-        if fit.iter().find(|e| e.name == enemy).is_some_and(|at| crowd(&fit, at.at, grenade.radius).0 >= grenade.crowd.max(least)) {
+        let Some(enemy) = tactics::blast_at(player, who, &fit, grenade.radius, THROW, free.then_some(1))? else { continue };
+        if fit.iter().find(|e| e.name == enemy).is_some_and(|at| crowd(&fit, at.at, grenade.radius).0 >= if free { least.max(1) } else { grenade.crowd.max(least) }) {
             let cost = Cost { action: true, range: Some(THROW), cooldown: Cooldown::None, ..Cost::default() };
             return Ok(Some((grenade.template, grenade.spell, cost, enemy)));
         }
@@ -197,7 +214,7 @@ pub(super) fn hard(foes: &[Foe]) -> bool {
 /// half its life. The casters then keep their spell slots and cast a cantrip: every slot spent on goblins is a night's rest, forty
 /// of the camp's supplies, before the next hard fight (a cleric went into each of three with none left, 2026-12-18).
 pub(super) fn easy(player: &mut Player, foes: &[Foe]) -> Result<bool, BridgeError> {
-    if hard(foes) {
+    if hard(foes) || all_out(player) {
         return Ok(false);
     }
     for member in crate::play::story::party(player)? {
@@ -226,7 +243,8 @@ pub(super) fn bonus(player: &mut Player, who: &str, foes: &[Foe], before: bool) 
     // (A caster drinks one it holds as well: its second action is a second spell. They are handed to those who fight
     // with weapons first, see `crate::play::pack`.)
     let speed = (guid(who).to_string(), "kit:speed".to_string());
-    if before && hard(foes) && !player.combat.used.contains(&speed) && !player.bridge.has_status(who, SPEEDY)? && !player.bridge.has_status(who, "HASTE")? {
+    let free = all_out(player);
+    if before && (free || hard(foes) && !player.combat.used.contains(&speed)) && !player.bridge.has_status(who, SPEEDY)? && !player.bridge.has_status(who, "HASTE")? {
         if let Some(item) = player.bridge.items_in_inventories(&[(SPEED, who)])?.into_iter().flatten().next() {
             player.combat.used.insert(speed);
             return Ok(Some(Bonus::Use(item, "a potion of speed", true)));
@@ -275,7 +293,7 @@ mod tests {
         for (coating, _) in &COATINGS {
             assert_eq!(short(coating).len() + 37, coating.len(), "{coating}");
         }
-        assert!(COATINGS.iter().take_while(|(_, poison)| *poison).count() == 8 && COATINGS[8..].iter().all(|(_, poison)| !poison), "the poisons first, then the oils");
+        assert!(COATINGS.iter().take_while(|(_, poison)| *poison).count() == 9 && COATINGS[9..].iter().all(|(_, poison)| !poison), "the poisons first, then the oils");
         for g in &GRENADES {
             assert!(g.spell.contains('_') && g.radius > 0.0 && g.crowd >= 2 && short(g.template).len() + 37 == g.template.len(), "{}", g.template);
         }

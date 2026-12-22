@@ -395,6 +395,7 @@ mod ending;
 mod fought;
 mod gone;
 pub(crate) use act2::{captives_owed, is_of_the_jailbreak, jailed_chance_lost, MOONRISE_VISIT, PRISON_LEVEL, TRIP};
+pub(crate) use ending::ATOP;
 pub(crate) use gone::note_come_to;
 mod act3;
 pub(crate) use act3::{BANK_GUARDS, BANK_STAIRS, BANK_VAULTS, CIRCUS_ENTERED, OX, SOUTH_PASSED, ULMA};
@@ -403,7 +404,7 @@ pub mod branches;
 mod city;
 pub(crate) use crate::play::story::explore::areas::journal::Quest;
 pub(crate) use crate::play::trade::shops;
-pub(crate) use city::BACK_OVER_THE_BRIDGE;
+pub(crate) use city::{urge, BACK_OVER_THE_BRIDGE};
 pub(crate) mod interlude;
 pub mod progress;
 mod quests;
@@ -450,7 +451,7 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 85] = [
+const PARTS: [&[Objective]; 88] = [
     act1::LINE,
     act1::grove::LINE,
     tadpoles::ACT1,
@@ -468,6 +469,7 @@ const PARTS: [&[Objective]; 85] = [
     act1::after::B2,
     act1::side::forge::LINE,
     act1::side::hidden::deep::LINE,
+    act1::side::underdark::HEAD,
     act1::after::C1,
     act1::side::cellar::LINE,
     act1::side::boosters::LINE,
@@ -494,6 +496,7 @@ const PARTS: [&[Objective]; 85] = [
     act2::descent::LAB,
     act2::descent::LINE_E,
     act2::side::FORGE,
+    urge::FIRE,
     curse::LINE,
     waypoints::SHADOWS,
     act2::EXIT,
@@ -512,6 +515,7 @@ const PARTS: [&[Objective]; 85] = [
     allies::errands::CARRION_LINE,
     act3::TRIBUNAL,
     act3::SEWERS,
+    urge::TOWN,
     quests::HIGH_HARPER,
     quests::BUSKING,
     act3::LAST,

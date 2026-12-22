@@ -24,6 +24,10 @@ const TOOBIN_TOLD: &str = "LOW_SteelWatchFoundry_State_ReportedToToobin_f23820a0
 const TOOBIN_FOLLOWS: &str = "LOW_SteelWatchFoundry_State_FundangoFollower_a3021d6d-9cc1-3545-54f3-53a35d44d89b";
 /// Set when he stands at the switchboard.
 const TOOBIN_READY: Done = Done::Flag("LOW_SteelWatchFoundry_State_FundangoBySwitchBoard_d4ba6a0d-8233-4fdc-999b-8c75d598a375");
+/// The gate in the fence about the Foundry's yard, locked till the workers walk out (a hard lock, 20).
+const FENCE_GATE: &str = "S_LOW_FoundryFenceGateFront_2a65f70a-40a1-42e2-bff1-100c3a7fc506";
+/// The Foundry's front door behind it, locked as long.
+const FRONT_DOOR: &str = "S_LOW_FoundryFrontDoor_98556121-7aba-4b50-9336-e183b9906650";
 /// The Security Office's door, behind the workroom.
 const FOUNDRY_OFFICE: &str = "S_LOW_SecurityOfficeDoor02_49fe647b-5f63-4511-8e77-3ff3b199a17d";
 /// The key to the control centre, on the leader of the Banites below.
@@ -46,6 +50,14 @@ const FOUNDRY_LOST: &[&str] = &[COLLARS_BURNT, GONDIANS_DEAD, TOOBIN_DEAD];
 
 /// The Foundry, from the workroom to its end.
 pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
+    // (Both are picked, as players do while the watcher before them is round the corner; a lock is only picked where the step is done by its
+    // opening. Without these the way to the workroom ended 36 m short of it, behind them, 2026-12-21.)
+    Objective {
+        needs: Some(&THRONE_GONE),
+        optional: true,
+        ..plain("pick the gate in the Foundry's fence", "CTY_Main_A", Goal::Use(FENCE_GATE), Done::Either(&Done::Opened(FENCE_GATE), &WORKROOM_FREE))
+    },
+    Objective { needs: Some(&THRONE_GONE), optional: true, ..plain("pick the Foundry's front door", "CTY_Main_A", Goal::Use(FRONT_DOOR), Done::Either(&Done::Opened(FRONT_DOOR), &WORKROOM_FREE)) },
     Objective {
         needs: Some(&THRONE_GONE),
         rested: true,

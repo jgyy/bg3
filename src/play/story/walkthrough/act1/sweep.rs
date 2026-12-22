@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use super::super::ending::BRAIN_RULED;
 use super::super::progress::{act_of, done, open};
 use super::super::{Goal, Objective, MAIN_LINE};
 use crate::bridge::BridgeError;
@@ -126,9 +127,10 @@ pub(crate) fn prey_at_peace(player: &mut Player, hunt: &str) -> Result<&'static 
 
 /// Whether what the step `o` is taken back for is the party's own doing now: a step of the Mountain Pass once the party is back there from the second act, the
 /// crèche's githyanki its prey. (The fight with the captain, a loss on the first visit, is sought on this one: held to be one still, it would have had the save
-/// from before it loaded as soon as a step of the Blood of Lathander was taken up.)
+/// from before it loaded as soon as a step of the Blood of Lathander was taken up.) So is the brain claimed by the Dark Urge that has taken its father's gift: it is what
+/// that campaign ends in, and the save from before it is not loaded.
 pub(crate) fn fought_out(player: &Player, o: &Objective) -> bool {
-    o.level == "CRE_Main_A" && super::super::progress::revisiting(player, o.level)
+    o.level == "CRE_Main_A" && super::super::progress::revisiting(player, o.level) || player.story.lead.accepted && o.undo.contains(&BRAIN_RULED)
 }
 
 /// Takes up again, as a run begins, the first act's hunts given up before the hunts were last mended: given up by the code of before (the Blighted Village's over one

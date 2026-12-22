@@ -563,16 +563,22 @@ impl Player {
         // (Nor under a film or a loading screen, where the last look found no HUD: each question waited four seconds for an answer
         // that never came, and the film played on, unskipped, meanwhile.)
         if self.no_hud_since.is_none() {
-            if let Err(e) = party::foresee(self) {
-                log_debug!(LOG, "nothing asked ahead: {e}");
+            // (Nothing answers in the main menu a branch's credits led back to: every step ended here, before the menu on the screen was
+            // looked at, until the bot was started anew, 2026-12-22.)
+            match party::foresee(self) {
+                Err(e) => log_debug!(LOG, "nothing asked ahead: {e}"),
+                Ok(_) => {
+                    self.check_fight()?;
+                    combat::blasts::call_off(self)?;
+                }
             }
-            self.check_fight()?;
-            combat::blasts::call_off(self)?;
         }
         let screen = Screen::new(self.bridge.ui()?);
         // (Not where a new playthrough is asked for or made: the last one's credits, still among the bridge's events, ended the next
         // one again at once, its creation screen and the question over it left standing, 2026-12-17.)
-        if self.state.credits && (self.new_game || screen.has_widget("CharacterCreation")) {
+        // (Nor where a save is still to be loaded: started anew after a branch's credits, before the run was loaded back, the bot took them for
+        // the run's own, wrote the playthrough down as complete and the branch's last save as the place to go back to, 2026-12-22.)
+        if self.state.credits && (self.new_game || self.reload || screen.has_widget("CharacterCreation")) {
             self.state.credits = false;
         }
         if self.state.credits {

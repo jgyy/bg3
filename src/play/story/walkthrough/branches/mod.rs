@@ -5,7 +5,10 @@
 
 mod assassin;
 mod ceremorphosis;
+mod emperor;
 mod forge;
+mod orchid;
+mod sazza;
 
 use std::time::{Duration, Instant};
 
@@ -41,14 +44,47 @@ pub(crate) struct Branch {
     pub(crate) achievement: &'static str,
     /// the save it begins at: a quicksave or not, and its number
     from: (bool, u64),
-    /// the way there: a step of its own first
-    way: &'static [Objective],
-    /// the steps of the main line it leans on, by their names, in order
-    by: &'static [&'static str],
+    /// its steps, leg by leg, in order
+    legs: &'static [Leg],
     /// what is said in its talks, best first, before anything the talk's own scene or the steps would have said
     says: &'static [&'static str],
-    /// its own last steps
-    line: &'static [Objective],
+    /// whom no hunt goes for on it, by how their names begin: those it needs alive, or at peace
+    spares: &'static [&'static str],
+}
+
+/// A leg of a side branch.
+enum Leg {
+    /// steps of the branch's own
+    Own(&'static [Objective]),
+    /// steps of the main line it leans on, by their names, in order
+    Main(&'static [&'static str]),
+    /// stretches of the main line (each from the step of the first name to that of the second), gone through only until the party is of the
+    /// level: the user's rule holds on a branch as well, "MUST BE LEVEL 6+ before entering act 2" (2026-12-19)
+    Grow(i64, &'static [(&'static str, &'static str)]),
+}
+
+impl Leg {
+    /// The steps of its own, if it is one of those.
+    fn own(&self) -> &'static [Objective] {
+        match self {
+            Leg::Own(steps) => steps,
+            Leg::Main(_) | Leg::Grow(..) => &[],
+        }
+    }
+
+    /// Its steps, in order: its own, or those of the main line. (Of a stretch to grow on, what brings little or no experience is left out: the
+    /// walks through every corner, ten minutes of which brought next to nothing in the crèche, 2026-12-22, the shops, the camps, the nights.)
+    fn steps(&self) -> Vec<&'static Objective> {
+        let at = |name: &str| MAIN_LINE.iter().position(|o| o.name == name);
+        match self {
+            Leg::Own(steps) => steps.iter().collect(),
+            Leg::Main(names) => names.iter().filter_map(|name| at(name).and_then(|i| MAIN_LINE.get(i))).collect(),
+            Leg::Grow(_, stretches) => {
+                let whole = stretches.iter().filter_map(|(from, to)| MAIN_LINE.get(at(from)?..=at(to)?)).flatten();
+                whole.filter(|o| !matches!(o.goal, Goal::Explore | Goal::Shop(_) | Goal::Camp(_) | Goal::Nights)).collect()
+            }
+        }
+    }
 }
 
 /// The branch under way, as it is kept on disk.
@@ -63,9 +99,10 @@ pub struct Under {
     /// whether the run's credits had rolled already (nothing is left to go back for but the next branch)
     #[serde(default)]
     pub after_credits: bool,
-    /// the highest numbers of a quicksave and of an autosave as it was begun: every save after them is the branch's own
+    /// when it was begun (seconds of the calendar): every save made since is the branch's own. (Not told by the saves' numbers: each campaign
+    /// counts its own, and the first campaign's are lower than the run's.)
     #[serde(default)]
-    pub before: Option<(u64, u64)>,
+    pub begun: u64,
 }
 
 /// What the player knows of its side branches.
@@ -105,23 +142,26 @@ const SHOVELS_SCROLL: &str = "S_FOR_Scroll_SummonQuasit_becf4188-27e5-47aa-ba24-
 const RUDE_CRUDE: &str = "BG3_Quest19";
 
 /// The branches, in the order they are gone through.
-pub(crate) const BRANCHES: &[Branch] = &[SHOVEL, assassin::ASSASSIN, forge::FORGE, ceremorphosis::CEREMORPH];
+pub(crate) const BRANCHES: &[Branch] = &[SHOVEL, assassin::ASSASSIN, forge::FORGE, emperor::EMPEROR, orchid::ORCHIDS_GIFT, ceremorphosis::CEREMORPH, sazza::CAGED];
 
 /// Shovel the quasit, out of the first act.
 const SHOVEL: Branch = Branch {
     name: "shovel",
     achievement: RUDE_CRUDE,
     from: BEFORE_THE_POOL,
-    way: &[Objective { once: true, ..plain("go to the Blighted Village for Shovel", "SCL_Main_A", Goal::Travel("Blighted Village"), Done::LeftLevel("SCL_Main_A")) }],
-    by: &["go down into the apothecary's cellar", "pull the wall lever behind the crates in the apothecary's cellar"],
-    says: &[],
-    line: &[
-        Objective {
-            optional: true,
-            ..plain("take Shovel's scroll in the apothecary's cellar", "WLD_Main_A", Goal::Take(SHOVELS_SCROLL), Done::Either(&Done::Held(SHOVELS_SCROLL), &Done::Had(RUDE_CRUDE)))
-        },
-        Objective { optional: true, needs: Some(&Done::Held(SHOVELS_SCROLL)), ..plain("call Shovel", "WLD_Main_A", Goal::Use(SHOVELS_SCROLL), Done::Had(RUDE_CRUDE)) },
+    legs: &[
+        Leg::Own(&[Objective { once: true, ..plain("go to the Blighted Village for Shovel", "SCL_Main_A", Goal::Travel("Blighted Village"), Done::LeftLevel("SCL_Main_A")) }]),
+        Leg::Main(&["go down into the apothecary's cellar", "pull the wall lever behind the crates in the apothecary's cellar"]),
+        Leg::Own(&[
+            Objective {
+                optional: true,
+                ..plain("take Shovel's scroll in the apothecary's cellar", "WLD_Main_A", Goal::Take(SHOVELS_SCROLL), Done::Either(&Done::Held(SHOVELS_SCROLL), &Done::Had(RUDE_CRUDE)))
+            },
+            Objective { optional: true, needs: Some(&Done::Held(SHOVELS_SCROLL)), ..plain("call Shovel", "WLD_Main_A", Goal::Use(SHOVELS_SCROLL), Done::Had(RUDE_CRUDE)) },
+        ]),
     ],
+    says: &[],
+    spares: &[],
 };
 
 /// The branch of this name.
@@ -129,21 +169,19 @@ fn named(name: &str) -> Option<&'static Branch> {
     BRANCHES.iter().find(|b| b.name == name)
 }
 
+/// Whom no hunt goes for on the branch under way, if one is.
+pub(crate) fn spares(player: &Player) -> &'static [&'static str] {
+    player.branches.under.as_ref().and_then(|under| named(&under.name)).map_or(&[], |branch| branch.spares)
+}
+
 /// Every step of every side branch.
 pub(super) fn steps() -> impl Iterator<Item = &'static Objective> {
-    BRANCHES.iter().flat_map(|b| b.way.iter().chain(b.line))
+    BRANCHES.iter().flat_map(|b| b.legs).flat_map(Leg::own)
 }
 
 /// The step of this name: of the main line, or of a side branch.
 pub(crate) fn step_named(name: &str) -> Option<&'static Objective> {
     MAIN_LINE.iter().find(|o| o.name == name).or_else(|| steps().find(|o| o.name == name))
-}
-
-impl Branch {
-    /// Its steps, in order: its way there, those of the main line, its own.
-    fn steps(&self) -> impl Iterator<Item = &'static Objective> {
-        self.way.iter().chain(self.by.iter().filter_map(|name| MAIN_LINE.iter().find(|o| o.name == *name))).chain(self.line)
-    }
 }
 
 /// The step of the branch under way to pursue now; the outer None where no branch is.
@@ -156,16 +194,23 @@ pub(super) fn now(player: &mut Player) -> Result<Option<Option<(&'static Objecti
     let Some(host) = host(player)? else { return Ok(Some(None)) };
     let Some(level) = level(player, &host)? else { return Ok(Some(None)) };
     if !player.steam.had(branch.achievement) {
-        for o in branch.steps().filter(|o| o.level == level) {
-            if player.story.given_up.contains_key(o.name) || done(player, &host, &level, o)? {
-                continue;
+        for leg in branch.legs {
+            if let Leg::Grow(grown, _) = leg {
+                if holds(player, &host, &level, &Done::PartyLevel(*grown))? {
+                    continue;
+                }
             }
-            if match o.needs {
-                Some(need) => holds(player, &host, &level, need)?,
-                None => true,
-            } {
-                player.branches.idle_since = None;
-                return Ok(Some(Some((o, host))));
+            for o in leg.steps().into_iter().filter(|o| o.level == level) {
+                if player.story.given_up.contains_key(o.name) || done(player, &host, &level, o)? {
+                    continue;
+                }
+                if match o.needs {
+                    Some(need) => holds(player, &host, &level, need)?,
+                    None => true,
+                } {
+                    player.branches.idle_since = None;
+                    return Ok(Some(Some((o, host))));
+                }
             }
         }
     }
@@ -230,13 +275,13 @@ pub(crate) fn leave(player: &mut Player, after_credits: bool) -> Result<(), Brid
 /// Saves the branch under way as soon as it is loaded: until it has a quicksave of its own the newest is still the run's, and whoever
 /// falls there would load that one by its key, in another campaign even.
 fn save_first(player: &mut Player) -> Result<(), BridgeError> {
-    let Some((quick, _)) = player.branches.under.as_ref().and_then(|under| under.before) else { return Ok(()) };
+    let Some(begun) = player.branches.under.as_ref().map(|under| under.begun).filter(|begun| *begun > 0) else { return Ok(()) };
     let quiet = !player.reload && player.state.level.is_some() && player.state.dialogs.is_empty() && !player.state.in_combat();
     if !quiet || player.branches.first_saved.is_some_and(|at| at.elapsed() < SAVE_TAKES) {
         return Ok(());
     }
     player.branches.first_saved = Some(Instant::now());
-    if gate::highest().is_some_and(|(newest, _)| newest <= quick) {
+    if !gate::made_since(begun).iter().any(|(quick, _)| *quick) {
         log_info!(LOG, "the side branch has no save of its own yet: saving the game (quicksave)");
         return player.save();
     }
@@ -263,7 +308,6 @@ pub(crate) fn begin(player: &mut Player, asked: &str, after_credits: bool) -> bo
     if let Some((quick, number)) = back {
         chores::keep_for_good(&player.chores, quick, number);
     }
-    let before = gate::highest();
     player.remember();
     if !player.memory.as_ref().is_some_and(|(path, kept)| kept.save(&laid_by(path))) {
         log_warning!(LOG, "the side branch \"{name}\" is not begun: what is known of the run could not be laid by");
@@ -275,7 +319,7 @@ pub(crate) fn begin(player: &mut Player, asked: &str, after_credits: bool) -> bo
         return false;
     }
     log_info!(LOG, "the run is left at {back:?} for the side branch \"{name}\" ({}): it is taken up again afterwards", branch.achievement);
-    player.branches.under = Some(Under { name: name.to_string(), back, after_credits, before });
+    player.branches.under = Some(Under { name: name.to_string(), back, after_credits, begun: gate::now() });
     player.branches.first_saved = None;
     player.branches.idle_since = None;
     player.state.credits = false;
@@ -302,8 +346,8 @@ pub(crate) fn end(player: &mut Player) -> bool {
     }
     // (Its saves are never the run's: the key that loads the newest would take one of them, from another campaign even. And a bot started again
     // before the run is saved goes on with the run's campaign, not with the one played last.)
-    if let (Some(before), Some(highest)) = (under.before, gate::highest()) {
-        player.lay_newer(before, highest);
+    if under.begun > 0 {
+        player.lay_these(gate::made_since(under.begun));
     }
     if let (Some(dir), Some(id)) = (player.state_dir.as_deref(), player.campaign.id.as_deref()) {
         if let Err(e) = campaigns::ask(dir, id) {
@@ -329,8 +373,18 @@ mod tests {
     fn every_branch_leads_to_its_achievement() {
         for b in BRANCHES {
             assert!(b.achievement.starts_with("BG3_Quest"), "{}: Steam's own name", b.name);
-            assert_eq!(b.steps().count(), b.way.len() + b.by.len() + b.line.len(), "{}: every step it leans on is of the main line", b.name);
-            assert!(b.line.last().is_some_and(|o| o.done == Done::Had(b.achievement)), "{}: the last step is done once it is had", b.name);
+            for leg in b.legs {
+                let there = |name: &str| MAIN_LINE.iter().any(|o| o.name == name);
+                match leg {
+                    Leg::Own(steps) => assert!(!steps.is_empty(), "{}: a leg of its own has steps", b.name),
+                    Leg::Main(names) => assert_eq!(leg.steps().len(), names.len(), "{}: every step it leans on is of the main line", b.name),
+                    Leg::Grow(_, stretches) => {
+                        assert!(stretches.iter().all(|(from, to)| there(from) && there(to)), "{}: both ends of a stretch are of the main line", b.name);
+                        assert!(stretches.iter().all(|stretch| !Leg::Grow(1, std::slice::from_ref(stretch)).steps().is_empty()), "{}: in the line's order", b.name);
+                    }
+                }
+            }
+            assert!(b.legs.last().and_then(|leg| leg.own().last()).is_some_and(|o| o.done == Done::Had(b.achievement)), "{}: the last step is done once it is had", b.name);
             assert_eq!(named(b.name).map(|found| found.achievement), Some(b.achievement), "{}: a name of its own", b.name);
         }
     }
@@ -341,13 +395,12 @@ mod tests {
         assert_eq!(step_named("kill Orin").map(|o| o.level), Some("CTY_Main_A"));
         assert!(step_named("no such step").is_none());
         // (Given up on a branch, a step is not to be taken for one of the run's.)
-        let own = || BRANCHES.iter().flat_map(|b| b.way.iter().chain(b.line));
-        assert!(own().all(|o| MAIN_LINE.iter().all(|m| m.name != o.name)));
+        assert!(steps().all(|o| MAIN_LINE.iter().all(|m| m.name != o.name)));
     }
 
     #[test]
     fn the_branch_under_way_is_kept_on_disk() {
-        let under = Under { name: "shovel".into(), back: Some((true, 1250)), after_credits: false, before: Some((1250, 300)) };
+        let under = Under { name: "shovel".into(), back: Some((true, 1250)), after_credits: false, begun: 1_797_925_276 };
         let text = serde_json::to_string(&under).expect("written");
         assert_eq!(serde_json::from_str::<Under>(&text).expect("read"), under);
         assert_eq!(serde_json::from_str::<Under>("{}").expect("read"), Under::default(), "missing fields are none");

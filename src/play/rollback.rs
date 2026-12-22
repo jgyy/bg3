@@ -316,10 +316,9 @@ impl Player {
         log_info!(LOG, "the save asked for is loaded: {laid} after it are laid aside");
     }
 
-    /// Lays aside every save after those of the numbers `before` (a quicksave's, an autosave's) up to `highest`: a side branch's own.
-    pub(crate) fn lay_newer(&mut self, before: (u64, u64), highest: (u64, u64)) {
-        self.aside.saves.extend((before.0 + 1..=highest.0).map(|number| (true, number)));
-        self.aside.saves.extend((before.1 + 1..=highest.1).map(|number| (false, number)));
+    /// Lays these saves aside: a side branch's own.
+    pub(crate) fn lay_these(&mut self, saves: Vec<(bool, u64)>) {
+        self.aside.saves.extend(saves);
     }
 
     /// The game is being saved after one before the newest was played on from: the ones between are laid aside, and what the party had
@@ -484,6 +483,12 @@ impl Player {
                 return Ok(None);
             }
             self.kept.leaving = None;
+            // (One the story takes, or sends away, by what the walkthrough itself was after is let be: the Dark Urge's father accepted.)
+            if company::past_saving(self, name)? {
+                log_warning!(LOG, "{name} is lost ({how:?}) by the story's own doing (no save would have them back): let be");
+                self.kept.let_be.insert(name);
+                return Ok(None);
+            }
             let times = self.kept.times.entry(name).or_default();
             *times += 1;
             let times = *times;
@@ -511,9 +516,10 @@ impl Player {
 
     /// The prison's captives are not left to die (the user, 2026-12-20: "i want as many allies alive as possible"): where the Nightsong's fate is decided
     /// with no jailbreak made, and the cult has killed the tieflings and the gnomes in the cells, the save from before the step into the pool is loaded, the
-    /// jailbreak being a step of the line before it. At most [`JAILED_LOADS`] times; then they are let be.
+    /// jailbreak being a step of the line before it. At most [`JAILED_LOADS`] times; then they are let be. (Never on a side branch: the first campaign's
+    /// captives were dead, and the run's save was loaded over the branch begun a moment before, 2026-12-22.)
     pub(super) fn never_leave_the_jailed_to_die(&mut self) -> Result<Option<Step>, BridgeError> {
-        if self.reload || self.state.in_combat() || self.kept.jailed_looked.is_some_and(|t| t.elapsed() < super::LASTING_EVERY) {
+        if self.reload || self.branches.under.is_some() || self.state.in_combat() || self.kept.jailed_looked.is_some_and(|t| t.elapsed() < super::LASTING_EVERY) {
             return Ok(None);
         }
         self.kept.jailed_looked = Some(Instant::now());
@@ -536,7 +542,7 @@ impl Player {
     /// the party is on the astral shore with his scene yet to come, the newest save is kept as the one from before it; with the gift found eaten, that save is
     /// loaded, at most [`GIFT`]`.1` times (`dialog::allies` has the words that open the mind to it instead).
     pub(super) fn never_eat_the_gift(&mut self) -> Result<Option<Step>, BridgeError> {
-        if self.reload || self.state.in_combat() || self.state.in_dialog() || self.kept.gift_looked.is_some_and(|t| t.elapsed() < super::LASTING_EVERY) {
+        if self.reload || self.branches.under.is_some() || self.state.in_combat() || self.state.in_dialog() || self.kept.gift_looked.is_some_and(|t| t.elapsed() < super::LASTING_EVERY) {
             return Ok(None);
         }
         self.kept.gift_looked = Some(Instant::now());
@@ -588,6 +594,13 @@ impl Player {
         self.travel.fell(at);
         // (Not for a fall the bot reads of as it starts: that one is long over, raised or loaded back from.)
         if !fresh || self.state.in_combat() || self.reload {
+            return;
+        }
+        // (Nor in the last battle, whatever the bot has read of it so far: the brain's orbs break the platforms its fighters stand on, and all
+        // who fell rise once it is dead. Started anew in the midst of it, the bot took Shadowheart's fall for a jump gone wrong, and the
+        // load ended a fight that was being won, 2026-12-22.)
+        if self.bridge.flag(walkthrough::ATOP, super::story::NULL_GUID).unwrap_or(false) {
+            log_info!(LOG, "{faller} fell in the last battle: fought on without them");
             return;
         }
         // (The crossing noted, or else the host's last jump, whatever the party's state was: this gap took Karlach's life three times in a day

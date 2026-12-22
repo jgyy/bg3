@@ -37,9 +37,9 @@ use super::super::*;
 const ALTAR_TALK: &str = "S_UND_KuoToaGod_SpeakWithBOOOALTrigger_52658a25-6c89-45a2-ad12-f713b41cadf6";
 /// Where the climb down sets the party in the cove (the same trigger as `after::COVE_LANDING`).
 const LANDING: &str = "S_UND_KuoToa_LairFallEntranceTrigger_9f26ec07-c5d4-40c9-bfba-b6fbe0855bde";
-/// How far from that landing the party is out of the cove (the cove lies far from the beach in the level's own coordinates, as in `after`): an objective
-/// of the cove is done with for a party that is not in it, so that a climb given up does not leave a walk the ground does not lead.
-const OUT: f64 = 250.0;
+/// How far from that landing the party is out of the cove (see there): an objective of the cove is done with for a party that is not in it, so that a climb given up does
+/// not leave a walk the ground does not lead.
+const OUT: f64 = super::super::after::COVE_OUT;
 /// Set when BOOOAL is perma-defeated (Act1_UND_KuoToaGod.txt:297-300): he is dead, by whichever way the fight went.
 const USURPED: &str = "UND_KuoToaGod_State_UsurpedBOOOAL_215b8fc4-936f-4de1-a186-dfe5b88fec0a";
 /// Set when the party's speaker was made BOOOAL's Chosen: nobody fights, and BOOOAL leaves.

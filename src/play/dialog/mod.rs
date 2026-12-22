@@ -9,6 +9,7 @@ mod allies;
 mod answers;
 pub(crate) mod checks;
 mod finale;
+mod urge;
 
 use std::time::{Duration, Instant};
 
@@ -485,6 +486,11 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     for (_, wished, never) in
         SCENES.iter().chain(finale::scenes()).chain(allies::SCENES).chain(&crate::play::story::walkthrough::GROVE_SCENES).filter(|(mark, _, _)| player.state.dialogs.values().any(|d| d.contains(mark)))
     {
+        prefer.splice(0..0, wished.iter().copied());
+        avoid.extend_from_slice(never);
+    }
+    // (And the Dark Urge's own talks, heard before any other's: they are told only where it leads the campaign.)
+    for (_, wished, never) in urge::scenes(player)?.iter().filter(|(mark, _, _)| player.state.dialogs.values().any(|d| d.contains(mark))) {
         prefer.splice(0..0, wished.iter().copied());
         avoid.extend_from_slice(never);
     }

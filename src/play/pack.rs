@@ -686,6 +686,7 @@ pub fn tidy(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         || share(player, &members, &strikers, &[crate::play::combat::kit::SPEED], "a potion of speed")?
         || share(player, &members, &strikers, &crate::play::combat::kit::coatings(), "a weapon coating")?
         || even(player, &members, &strikers, &grenades, "a grenade")?
+        || even(player, &members, &strikers, &crate::play::combat::kit::arrows(), "a special arrow")?
     {
         // (The next who has none at the next look, soon.)
         player.pack.looked = Some(Instant::now() - LOOK_EVERY + Duration::from_secs(1));

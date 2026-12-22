@@ -585,9 +585,11 @@ fn not_now(player: &mut Player, place: &str) -> bool {
 /// Whether a journey to `place` would take the party back to the waypoint it left by the map a moment ago ([`owed::BACK_AFTER`]),
 /// for what may wait: exploring, hunting, shopping, a side matter not given leave. (The goblins' camp was left for the Overgrown
 /// Ruins and travelled back to a minute and a half later, for unseen ground of the exploring, 2026-12-18.) The main story, a journey
-/// the walkthrough asks for and a side matter given leave for its journey go back all the same.
+/// the walkthrough asks for and a side matter given leave for its journey go back all the same; so does whatever a side branch goes on with (none of
+/// its steps is owed a journey, and one refused was given up: ten of Grymforge's in a minute and a half, 2026-12-22).
 fn back_too_soon(player: &Player, place: &str) -> bool {
-    player.story.waypoints.owed.just_left(place)
+    player.branches.under.is_none()
+        && player.story.waypoints.owed.just_left(place)
         && !player
             .story
             .current()
@@ -655,7 +657,9 @@ pub(super) fn for_objective(player: &mut Player, host: &str, o: &super::walkthro
         log_info!(LOG, "{}: owed a journey by the map for half an hour: made now", o.name);
     }
     // (Not while the burning inn holds the party: its objectives are taken up whatever is owed.)
-    if owed::may_wait(o) && !player.story.waypoints.owed.released(o.name) && !player.story.holding_inn.0 {
+    // (Nor on a side branch, whose steps are taken in their order: nothing nearer is done meanwhile, and the party stood by a well for a minute
+    // and a half, 2026-12-22.)
+    if player.branches.under.is_none() && owed::may_wait(o) && !player.story.waypoints.owed.released(o.name) && !player.story.holding_inn.0 {
         if player.story.waypoints.owed.mark(o.name, place) {
             log_info!(LOG, "{}: {bound} is a journey away (by {place}): owed, what lies near goes first", o.name);
         }

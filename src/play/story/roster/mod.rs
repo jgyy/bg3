@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use super::walkthrough::progress::done;
-use super::walkthrough::{GALE, LAEZEL, MAIN_LINE, RECRUIT, SHADOWHEART};
+use super::walkthrough::{GALE, KARLACH, LAEZEL, MAIN_LINE, RECRUIT, SHADOWHEART};
 use super::{travel, upkeep, Objective, Player, Step};
 use crate::bridge::osi::same;
 use crate::bridge::ui::Screen;
@@ -122,7 +122,7 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
     if !camped {
         player.story.roster_of.arrived = None;
     }
-    let usual = walking_with(host);
+    let usual = walking_with(host, player.story.lead);
     if let Some(step) = answered(player, o)? {
         return Ok(Some(step));
     }
@@ -165,6 +165,8 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
     let wanted: &[&str] = match o.with {
         [] if !trained.is_empty() => &trained,
         [] if camped && HAD_BACK_IN.contains(&o.level) => &usual,
+        // (The one the Dark Urge courts walks with it from the first camp she stands in, see `party::walking_with`.)
+        [] if camped && player.story.lead.urge && super::company::of_the_team(player, KARLACH)? => &[KARLACH],
         [] => return fill(player, screen, host, o),
         with => with,
     };
@@ -274,7 +276,7 @@ fn fill(player: &mut Player, screen: &Screen, host: &str, o: &Objective) -> Resu
         return Ok(None);
     }
     let mut waiting = None;
-    for c in crate::play::party::camp_candidates(host) {
+    for c in crate::play::party::camp_candidates(host, player.story.lead) {
         if !player.bridge.in_party(c)? && !player.bridge.is("IsDead", c)? {
             waiting = Some(c);
             break;
@@ -294,7 +296,7 @@ fn fill(player: &mut Player, screen: &Screen, host: &str, o: &Objective) -> Resu
 /// for anybody: they stay till then. (Astarion was left in camp for Gale between two locks of his, and fetched again for the second, a
 /// journey to camp and back each time, 2026-12-17.)
 fn wanted_soon(player: &mut Player, host: &str, party: &[String], o: &Objective) -> Result<bool, BridgeError> {
-    let usual = walking_with(host);
+    let usual = walking_with(host, player.story.lead);
     let guests: Vec<&String> = party.iter().filter(|m| !same(m, host) && !usual.iter().any(|u| same(u, m))).collect();
     if guests.is_empty() {
         return Ok(false);

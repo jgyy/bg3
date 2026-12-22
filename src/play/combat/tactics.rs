@@ -316,7 +316,14 @@ pub fn foes(player: &mut Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
 
 /// Which of the spells and actions the choices here may make `who` knows.
 pub fn known(player: &Player, who: &str) -> Result<Vec<&'static str>, BridgeError> {
-    let all = SPELLS.iter().chain(&classes::SPELLS).chain(&super::blasts::NAMES).chain(&super::arts::SPELLS).chain(super::arts::calls(player.state.level.as_deref()));
+    let all = SPELLS
+        .iter()
+        .chain(&classes::SPELLS)
+        .chain(&super::blasts::NAMES)
+        .chain(&super::arts::SPELLS)
+        .chain(&super::arts::WINGS)
+        .chain(&super::mind::SPELLS)
+        .chain(super::arts::calls(player.state.level.as_deref()));
     let asks: Vec<Value> = all.clone().map(|spell| json!({ "query": "HasSpell", "args": [who, spell, null] })).collect();
     let answers = player.bridge.batch(&asks)?;
     Ok(all.zip(&answers).filter(|(_, a)| a.get("args").and_then(|a| a.get(2)).and_then(Value::as_i64) == Some(1)).map(|(spell, _)| *spell).collect())
@@ -606,7 +613,7 @@ pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reac
         }
     }
     // (Outnumbered badly, a potion is drunk sooner: a few blows in one round take more than the last of it.)
-    let drink = if foes.len() >= OUTNUMBERED { DRINK_OUTNUMBERED } else { DRINK };
+    let drink = if foes.len() >= OUTNUMBERED || super::kit::all_out(player) { DRINK_OUTNUMBERED } else { DRINK };
     if t.bonus > 0 && own.is_some_and(|share| share <= drink) {
         let asked: Vec<(&str, &str)> = POTIONS.iter().map(|p| (*p, who)).collect();
         if let Some(item) = player.bridge.items_in_inventories(&asked)?.into_iter().flatten().next() {

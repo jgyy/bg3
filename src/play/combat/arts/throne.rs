@@ -8,6 +8,12 @@
 //! of eight let out, five were struck down on the way while the party walked home past them (2026-12-16), and eight of the thirteen
 //! have to live for the Gondians to stand by the party at the end.
 //!
+//! Where Wyll has broken his pact, Mizora comes for the duke the moment he is out of his cell's room (Act3i_OriginMoments_Wyll.txt): he is
+//! made to kneel, and six spiderlings appear about him that burst for 3d6 of fire each, which no ward keeps off. He has some thirty hit
+//! points, and nobody was with him (2026-12-22). So whoever can heal him and shield him from fire takes his wing, lets him out first and
+//! sees him home, and he drinks a potion of invisibility before he sets out: the spiderlings strike at nobody but him, and at him only
+//! where they see him; his dash does not end it.
+//!
 //! (Fought as any other fight the party would stand by the ladder striking at the guards until the sea came in.)
 
 use std::collections::BTreeMap;
@@ -75,6 +81,22 @@ pub(super) const WARD: (&str, &str) = ("Target_Sanctuary", "SANCTUARY");
 const WARD_REACH: f64 = 17.0;
 /// The share of his hit points below which the duke is healed on his way.
 const DUKE_WORN: f64 = 0.5;
+/// The wing the duke's cell is in.
+const DUKES_WING: usize = 1;
+/// How many metres farther than another cell of its wing the duke's may lie to be opened first all the same: his way home is the longest.
+const DUKE_FIRST: f64 = 12.0;
+/// What halves the fire that bursts about the duke, and its mark (kept in mind by who cast it, at arm's length).
+pub(super) const FIREPROOF: (&str, &str) = ("Target_ProtectionFromEnergy_Fire", "PROTECTION_FROM_ENERGY_FIRE");
+/// How near the duke that is laid on him, in metres.
+const ARMS_LENGTH: f64 = 1.5;
+/// How far from the duke who sees him home may walk, in metres: its healing reaches him from there, the bursts about him do not reach it.
+const BY_HIM: f64 = 9.0;
+/// What hides the duke.
+const HIDING: &str = "CONS_Potion_Invisible_A_809d5026-4896-4b3a-986e-95da58da77e2";
+/// Set as Mizora has come for the duke: she comes once.
+const MIZORA_CAME: &str = "IRN_Wyll_Event_MizoraAppearedToKillRavengard_3775e048-e7ec-48c2-a5cb-83acdd8c72dc";
+/// How many rounds Mizora's word keeps the duke on his knees.
+const KNEELS: i64 = 1;
 /// How long after a lever was worked its door is given to open (a second pull would shut it again).
 const OPENS: Duration = Duration::from_secs(12);
 
@@ -212,7 +234,16 @@ fn open(player: &Player, cell: &Cell) -> Result<bool, BridgeError> {
     })
 }
 
-/// The wing `who` takes: the party is told off to them once, the swiftest to the farthest.
+/// Who takes which wing of `swift` (the party, the swiftest first): each the next, but `guard`, who can keep the duke alive, his.
+fn told_off(mut swift: Vec<String>, guard: Option<&str>) -> Vec<String> {
+    if let Some(at) = guard.and_then(|guard| swift.iter().position(|member| member == guard)) {
+        let guard = swift.remove(at);
+        swift.insert(DUKES_WING.min(swift.len()), guard);
+    }
+    swift
+}
+
+/// The wing `who` takes: the party is told off to them once, the swiftest to the farthest, and whoever can shield the duke to his.
 fn wing(player: &mut Player, who: &str) -> Result<Option<usize>, BridgeError> {
     if player.combat.rescue.wings.is_empty() {
         let mut swift: Vec<(f64, String)> = Vec::new();
@@ -221,7 +252,15 @@ fn wing(player: &mut Player, who: &str) -> Result<Option<usize>, BridgeError> {
             swift.push((player.bridge.resource(&member, "Movement", 0)?.unwrap_or(0.0) * flies, member));
         }
         swift.sort_by(|a, b| b.0.total_cmp(&a.0));
-        for (wing, (metres, member)) in swift.into_iter().enumerate() {
+        let mut guard = None;
+        for (_, member) in &swift {
+            if guard.is_none() && player.bridge.has_spell(member, FIREPROOF.0)? {
+                guard = Some(member.clone());
+            }
+        }
+        let paces: BTreeMap<String, f64> = swift.iter().map(|(metres, member)| (member.clone(), *metres)).collect();
+        for (wing, member) in told_off(swift.into_iter().map(|(_, member)| member).collect(), guard.as_deref()).into_iter().enumerate() {
+            let metres = paces.get(&member).copied().unwrap_or(SLOWEST);
             log_info!(LOG, "{member} ({metres:.0} m a turn) takes the Throne's {} wing", ["west", "east", "south", "middle"].get(wing).unwrap_or(&"no"));
             player.combat.rescue.paces.insert(member.clone(), metres);
             player.combat.rescue.wings.insert(member, wing);
@@ -264,7 +303,7 @@ fn next(player: &mut Player, who: &str, t: &Turn, mine: usize, (here, wheel): (P
         }
     }
     let (pace, stride) = (pace(player, who), reach::stride(player, who, t)?);
-    let mut best: Option<(bool, f64, Cell, Pos)> = None;
+    let mut best: Option<(bool, f64, Cell, Pos, f64)> = None;
     for cell in CELLS {
         if (cell.wing != mine && !fallen.contains(&cell.wing)) || player.combat.rescue.pulled.get(cell.at()).is_some_and(|t| t.elapsed() < OPENS) || open(player, &cell)? {
             continue;
@@ -277,12 +316,12 @@ fn next(player: &mut Player, who: &str, t: &Turn, mine: usize, (here, wheel): (P
             log_info!(LOG, "{who}: {} cannot be let out and be back in time ({there:.0} m there, {back:.0} m back, {left} rounds)", cell.of);
             continue;
         }
-        let other = cell.wing != mine;
-        if best.as_ref().is_none_or(|(o, d, ..)| (other, there) < (*o, *d)) {
-            best = Some((other, there, cell, at));
+        let (other, counts) = (cell.wing != mine, if cell.inmates.contains(&DUKE) { there - DUKE_FIRST } else { there });
+        if best.as_ref().is_none_or(|(o, d, ..)| (other, counts) < (*o, *d)) {
+            best = Some((other, counts, cell, at, there));
         }
     }
-    Ok(best.map(|(_, there, cell, at)| (cell, at, there)))
+    Ok(best.map(|(_, _, cell, at, there)| (cell, at, there)))
 }
 
 /// Takes `who` on towards `to` (`what`), `far` metres by the map's way: the dash first, where `hurry` has it, then the turn's walk along that way, up and
@@ -430,6 +469,85 @@ fn quicken(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>,
     Ok(Some(Step::Acted("drank a potion of speed".into())))
 }
 
+/// Has the duke drink a potion of invisibility before he sets out, and again where he is seen on the way: his own bonus action, the potion out
+/// of whoever's pack has one. The step taken, if any.
+fn hide(player: &mut Player, t: &mut Turn) -> Result<Option<Step>, BridgeError> {
+    if t.bonus == 0 || t.used.iter().any(|u| u == HIDING) || hidden(player)? {
+        return Ok(None);
+    }
+    if let Some(potion) = player.bridge.items_in_inventories(&[(HIDING, DUKE)])?.into_iter().flatten().next() {
+        log_info!(LOG, "the duke drinks a potion of invisibility: nobody is to see him go home");
+        t.used.push(HIDING.to_string());
+        t.bonus = t.bonus.saturating_sub(1);
+        player.bridge.use_item(DUKE, &potion, "bg3bot_kit")?;
+        t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
+        return Ok(Some(Step::Acted("the duke drank a potion of invisibility".into())));
+    }
+    if t.used.iter().any(|u| u == tactics::LENT) {
+        return Ok(None);
+    }
+    let party = story::party(player)?;
+    let asked: Vec<(&str, &str)> = party.iter().map(|member| (HIDING, member.as_str())).collect();
+    let Some(potion) = player.bridge.items_in_inventories(&asked)?.into_iter().flatten().next() else { return Ok(None) };
+    log_info!(LOG, "the duke is handed a potion of invisibility");
+    t.used.push(tactics::LENT.to_string());
+    player.bridge.call("ToInventory", &[json!(potion), json!(DUKE), json!(1), json!(0), json!(0)])?;
+    Ok(Some(Step::Acted("the duke was handed a potion of invisibility".into())))
+}
+
+/// Whether nobody sees the duke.
+fn hidden(player: &Player) -> Result<bool, BridgeError> {
+    for mark in story::INVISIBLE {
+        if player.bridge.has_status(DUKE, mark)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether the duke, `far` metres from the submersible with `left` rounds to go, waits in his cell for a shield he has not got yet (`safe`: he has
+/// one): only while he is home in time all the same, a round on his knees counted.
+fn duke_waits(safe: bool, far: f64, left: i64, pace: f64) -> bool {
+    !safe && rounds_for(far, pace) + KNEELS + SPARE < left
+}
+
+/// Has `who`, whose wing is the duke's, see him home once his cell is open: the fire is kept off him first, at arm's length, and then it walks no
+/// farther from him than its healing reaches, for as long as there is time (`far`: its own way to the submersible). None where he is safe, or dead,
+/// or it is time to go.
+fn see_home(player: &mut Player, who: &str, t: &mut Turn, movement: f64, far: f64, left: i64) -> Result<Option<Step>, BridgeError> {
+    let Some(cell) = CELLS.iter().find(|cell| cell.inmates.contains(&DUKE)) else { return Ok(None) };
+    if rounds_for(far, pace(player, who)) + SPARE >= left {
+        return Ok(None);
+    }
+    if !open(player, cell)? {
+        // (The door takes a moment to open: who has just worked its lever does not walk off meanwhile.)
+        let opens = player.combat.rescue.pulled.get(cell.at()).is_some_and(|at| at.elapsed() < OPENS);
+        return Ok(opens.then(|| Step::Waited("the duke's door opens".into())));
+    }
+    let Some((_, d, _)) = tactics::healths(player, who, &[DUKE])?.into_iter().flatten().next() else { return Ok(None) };
+    let Some(at) = player.bridge.position(DUKE)?.filter(|at| at[1] < DOCK) else { return Ok(None) };
+    if !player.bridge.has_status(DUKE, FIREPROOF.1)? {
+        if let Some(cost) = can_cast(player, who, t, FIREPROOF.0, 0.0)? {
+            if d > ARMS_LENGTH {
+                if let Some(step) = go(player, who, t, "the duke, to keep the fire off him", at, d, movement, false)? {
+                    return Ok(Some(step));
+                }
+            } else {
+                log_info!(LOG, "{who} keeps the fire off the duke");
+                cast(player, who, t, FIREPROOF.0, &cost, DUKE)?;
+                return Ok(Some(Step::Acted("kept the fire off the duke".into())));
+            }
+        }
+    }
+    if d > BY_HIM {
+        if let Some(step) = go(player, who, t, "the duke, to see him home", at, d, movement, d > movement + BY_HIM)? {
+            return Ok(Some(step));
+        }
+    }
+    (t.walks, t.no_leap) = (MAX_WALKS, true);
+    Ok(None)
+}
+
 /// Plays `who`'s part in the Throne's rescue this turn. None where the rescue has nothing for it now (another level, its walk done): it fights from where
 /// it stands.
 pub(super) fn rescue(player: &mut Player, who: &str, t: &mut Turn, movement: f64) -> Result<Option<Step>, BridgeError> {
@@ -483,6 +601,8 @@ pub(super) fn rescue(player: &mut Player, who: &str, t: &mut Turn, movement: f64
             t.used.push(WHEEL.to_string());
             t.ready = None;
             player.bridge.use_item(who, WHEEL, "bg3bot_use")?;
+            // (The game asks whether it is to leave: answered no, the last round ran out with the party sitting in it, 2026-12-22.)
+            player.asked = Some(Instant::now());
             t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
             return Ok(Some(Step::Acted("turned the submersible's wheel".into())));
         }
@@ -490,6 +610,24 @@ pub(super) fn rescue(player: &mut Player, who: &str, t: &mut Turn, movement: f64
     } else {
         // (Nothing left to open: home, once it is time. Until then it fights for the freed, whom nobody else guards.)
         let far = story::chart::walk_length(player, who, here, wheel)?.unwrap_or_else(|| flat_distance(here, wheel) * 1.3);
+        if duke {
+            if let Some(step) = hide(player, t)? {
+                return Ok(Some(step));
+            }
+            let safe = hidden(player)? || player.bridge.has_status(DUKE, FIREPROOF.1)? || player.bridge.flag(MIZORA_CAME, story::NULL_GUID)?;
+            if duke_waits(safe, far, left, pace(player, who)) {
+                t.ready = Some(" (kept in his cell till he is shielded)");
+                (t.walks, t.no_leap) = (MAX_WALKS, true);
+                return Ok(None);
+            }
+        } else if mine == Some(DUKES_WING) && !late {
+            if let Some(step) = see_home(player, who, t, movement, far, left)? {
+                return Ok(Some(step));
+            }
+            if t.walks >= MAX_WALKS {
+                return Ok(None);
+            }
+        }
         let hurry = late || duke || time_to_go(far, left, pace(player, who));
         if !hurry {
             return Ok(None);
@@ -531,6 +669,23 @@ mod tests {
         assert_eq!(most_in_need(&[(duke, Some((0.9, 5.0)), false), (other, Some((0.1, 5.0)), false)]), Some(0));
         assert_eq!(most_in_need(&[(duke, Some((0.9, 5.0)), true), (other, Some((0.8, 5.0)), false), (other, Some((0.3, 12.0)), false)]), Some(2));
         assert_eq!(most_in_need(&[(duke, Some((0.2, 40.0)), false), (other, None, false), (other, Some((0.0, 2.0)), false)]), None, "out of reach, dead and down");
+    }
+
+    #[test]
+    fn who_can_shield_the_duke_takes_his_wing() {
+        let party = |names: [&str; 4]| names.map(str::to_string).to_vec();
+        assert_eq!(told_off(party(["astarion", "wyll", "shadowheart", "laezel"]), Some("shadowheart")), party(["astarion", "shadowheart", "wyll", "laezel"]));
+        assert_eq!(told_off(party(["shadowheart", "astarion", "wyll", "laezel"]), Some("shadowheart")), party(["astarion", "shadowheart", "wyll", "laezel"]));
+        assert_eq!(told_off(party(["astarion", "wyll", "karlach", "laezel"]), None), party(["astarion", "wyll", "karlach", "laezel"]), "nobody can: by their pace");
+        assert_eq!(told_off(vec!["shadowheart".into()], Some("shadowheart")), ["shadowheart"], "alone it takes what there is");
+        assert!(CELLS.iter().any(|c| c.wing == DUKES_WING && c.inmates.contains(&DUKE)));
+    }
+
+    #[test]
+    fn the_duke_waits_for_a_shield_only_while_there_is_time() {
+        assert!(duke_waits(false, 60.0, 7, 9.0), "let out in the second round");
+        assert!(!duke_waits(false, 60.0, 6, 9.0), "later he goes as he is");
+        assert!(!duke_waits(true, 60.0, 7, 9.0), "nor once he is shielded");
     }
 
     #[test]

@@ -7,7 +7,8 @@ use super::*;
 const GOBLIN_LEADERS: [&str; 3] =
     ["S_GOB_GoblinPriest_b983c336-9a14-4e9b-adb9-4689e7e0afa9", "S_GOB_GoblinKing_11337af0-6a57-426b-a820-c4b00923dd54", "S_GOB_DrowCommander_25721313-0c15-4935-8176-9f134385451b"];
 /// The door of the goblins' temple in their camp's yard, and the door inside that leads back out.
-const TEMPLE_DOORS: (&str, &str) = ("S_GOB_ThroneRoom_Door_Entrance_bf8a7b29-383d-4344-bbe6-b72f10c1ba50", "S_GOB_ThroneRoom_Door_Exit_7cfeb44e-e17e-44ea-b42e-b2a4a4fca58c");
+pub(in crate::play::story::walkthrough) const TEMPLE_DOORS: (&str, &str) =
+    ("S_GOB_ThroneRoom_Door_Entrance_bf8a7b29-383d-4344-bbe6-b72f10c1ba50", "S_GOB_ThroneRoom_Door_Exit_7cfeb44e-e17e-44ea-b42e-b2a4a4fca58c");
 /// How far from its inner door the temple reaches (its halls lie a land away from the camp on the level's map).
 const TEMPLE_WIDE: f64 = 250.0;
 /// Volo's guard in the goblin camp's sanctum, the cage door, and the flags of his freeing.
@@ -51,7 +52,7 @@ const MOON_TURNS: &[&str] = &[MOON_DISKS[0], MOON_DISKS[0], MOON_DISKS[1], MOON_
 /// door however the disks stand. Locked once a disk is turned, its lock picked (bg3.wiki, Destructoid: DC 15).
 const MOON_SCONCE: &str = "S_GOB_TempleAccess_SconceHolder_c9efc370-7ed3-4c2e-a9b3-f2b5fc159b70";
 /// Set once the disks stand right and the door opens: the way down to the Underdark.
-const MOONS_SET: &str = "GOB_TempleAccess_Event_PuzzleSolved_e48a7760-a5b2-4f2e-9e9c-52645d772bd3";
+pub(in crate::play::story::walkthrough) const MOONS_SET: &str = "GOB_TempleAccess_Event_PuzzleSolved_e48a7760-a5b2-4f2e-9e9c-52645d772bd3";
 /// Whether he has left the goblin camp, and whether he is back at the grove.
 const HALSIN_LEAVES: &str = "GOB_WolfPens_Event_HalsinLeavesGoblinCamp_a247e755-d8a0-4938-d122-d8ad9f48a674";
 /// Whether he is back at the grove.
