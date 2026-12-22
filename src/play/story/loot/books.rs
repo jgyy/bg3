@@ -1,20 +1,25 @@
-//! Reading: every book, note and letter the party carries is opened once, and closed again (by the menus, as any
-//! book's window is), as a player who reads what they find does. Some set quests going, and a hundred read make a
-//! bookworm.
+//! Reading: every book, note and letter the party carries is opened once, out of the party's packs, which are opened first (the user, 2026-12-22:
+//! "whenever character reads letter at least open inventory first"), and closed again (by the menus, as any book's window is), as a player who reads
+//! what they find does. Some set quests going, and a hundred read make a bookworm.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use crate::bridge::osi::guid;
 use crate::bridge::BridgeError;
-use crate::log_info;
 use crate::logging::Logger;
+use crate::play::pack::PACKS;
 use crate::play::{Player, Step};
+use crate::{log_debug, log_info};
 
 /// This module's logger.
 const LOG: Logger = Logger::new("bg3bot.books");
 /// How long between two books taken out to read (the window comes up, is looked at and closed).
 const BETWEEN: Duration = Duration::from_secs(5);
+/// How many books are read one after another while the packs are open: the party stands for it.
+const AT_ONCE: u32 = 4;
+/// How long a book is given to come up once it was taken out of the pack.
+const COMES_UP: Duration = Duration::from_millis(1500);
 /// How long after all carried was read the packs are looked through again.
 const LOOK_AGAIN: Duration = Duration::from_secs(60);
 /// What the names of things to be read hold. (A treasure map too: read, the Masons' Guild's shows the hidden wall in Moonrise's cellar and
@@ -33,6 +38,21 @@ pub struct Books {
     pub read_at: BTreeMap<String, u64>,
     /// when the packs are next looked through
     next: Option<Instant>,
+    /// the reading under way, out of the open packs
+    reading: Option<Reading>,
+}
+
+/// Books being read out of the party's packs, which are opened for it.
+#[derive(Debug, Clone)]
+struct Reading {
+    /// when the packs' key was pressed
+    opened: Instant,
+    /// when the last book was taken out (None: none yet)
+    taken: Option<Instant>,
+    /// whether that one's window was seen up
+    shown: bool,
+    /// how many were taken out
+    count: u32,
 }
 
 impl Books {
@@ -65,26 +85,68 @@ pub(crate) fn readable(item: &str) -> bool {
     READABLE.iter().any(|w| item.contains(w)) && !NOT_READABLE.iter().any(|w| item.contains(w))
 }
 
-/// Takes out the next unread book of the party's, one at a time; None when there is none to read now.
+/// The next unread book the party carries, and who carries it.
+fn unread(player: &mut Player) -> Result<Option<(String, String)>, BridgeError> {
+    for member in crate::play::story::party(player)? {
+        let read = &player.story.loot.books.read;
+        if let Some(item) = player.bridge.inventory(&member)?.into_iter().find(|item| readable(item) && !read.contains(guid(item))) {
+            return Ok(Some((member, item)));
+        }
+    }
+    Ok(None)
+}
+
+/// Opens the party's packs where one of them holds an unread book: [`out_of_the_packs`] reads it once they are on show. None when there is none to
+/// read now.
 pub fn read(player: &mut Player) -> Result<Option<Step>, BridgeError> {
-    // (Not while the party's panel is up for a change of equipment: the book would open over it.)
+    // (Not while the party's panel is up for a change of equipment: it is closed first.)
     if player.story.loot.books.next.is_some_and(|at| Instant::now() < at) || player.story.gear.panel_up {
         return Ok(None);
     }
-    for member in crate::play::story::party(player)? {
-        let unread = player.bridge.inventory(&member)?.into_iter().find(|item| readable(item) && !player.story.loot.books.read.contains(guid(item)));
-        if let Some(item) = unread {
-            let books = &mut player.story.loot.books;
-            books.read.insert(guid(&item).to_string());
-            books.read_at.insert(guid(&item).to_string(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()));
-            books.next = Some(Instant::now() + BETWEEN);
-            log_info!(LOG, "{member} reads {item} (book {})", books.read.len());
-            player.bridge.use_item(&member, &item, "bg3bot_read")?;
-            return Ok(Some(Step::Acted(format!("read {item}"))));
-        }
+    let Some((member, item)) = unread(player)? else {
+        player.story.loot.books.next = Some(Instant::now() + LOOK_AGAIN);
+        return Ok(None);
+    };
+    log_debug!(LOG, "{member} opens the packs to read {item}");
+    player.bridge.input(&serde_json::json!([{ "key": PACKS.0 }]))?;
+    player.story.loot.books.reading = Some(Reading { opened: Instant::now(), taken: None, shown: false, count: 0 });
+    Ok(Some(Step::Acted(format!("opened the party's packs to read {item}"))))
+}
+
+/// Reads the unread books out of the party's packs once their panel is up (`up`) and was on show for a moment, or did not come up in time: one after
+/// another, each once the window of the one before (`book`: it is up) was closed, [`AT_ONCE`] at the most. The step; None when no reading is under way,
+/// a book is on show (the menus close it), or the last was read: whoever closes the game's panels closes the packs then.
+pub(crate) fn out_of_the_packs(player: &mut Player, up: bool, book: bool) -> Result<Option<Step>, BridgeError> {
+    let Some(mut reading) = player.story.loot.books.reading.take() else { return Ok(None) };
+    // (A fight or a talk that began meanwhile comes first.)
+    if player.state.in_combat() || player.state.in_dialog() {
+        return Ok(None);
     }
-    player.story.loot.books.next = Some(Instant::now() + LOOK_AGAIN);
-    Ok(None)
+    if book {
+        reading.shown = true;
+        player.story.loot.books.reading = Some(reading);
+        return Ok(None);
+    }
+    if reading.taken.is_none() && reading.opened.elapsed() < if up { PACKS.1 } else { PACKS.2 } {
+        player.story.loot.books.reading = Some(reading);
+        return Ok(Some(Step::Waited("the party's packs open for a book to read".into())));
+    }
+    if !reading.shown && reading.taken.is_some_and(|at| at.elapsed() < COMES_UP) {
+        player.story.loot.books.reading = Some(reading);
+        return Ok(Some(Step::Waited("the book is taken out of the pack".into())));
+    }
+    player.story.loot.books.next = Some(Instant::now() + BETWEEN);
+    if reading.count >= AT_ONCE {
+        return Ok(None);
+    }
+    let Some((member, item)) = unread(player)? else { return Ok(None) };
+    let books = &mut player.story.loot.books;
+    books.read.insert(guid(&item).to_string());
+    books.read_at.insert(guid(&item).to_string(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()));
+    log_info!(LOG, "{member} reads {item} (book {}), the packs {}", books.read.len(), if up { "open" } else { "not come up" });
+    books.reading = Some(Reading { taken: Some(Instant::now()), shown: false, count: reading.count + 1, ..reading });
+    player.bridge.use_item(&member, &item, "bg3bot_read")?;
+    Ok(Some(Step::Acted(format!("read {item}"))))
 }
 
 #[cfg(test)]

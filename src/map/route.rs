@@ -278,7 +278,7 @@ const BAR_HEIGHT: f64 = 2.5;
 pub fn route_for(grid: &Grid, from: Pos, to: Pos, links: &[Link], avoid: Avoid, leap: f64) -> Option<Route> {
     // (A danger by the target is walked up to.)
     let danger: Vec<Pos> = avoid.danger.iter().copied().filter(|d| distance(*d, to) > DANGER_BERTH).collect();
-    let (reached, start, best) = search(grid, from, Some(to), links, Avoid { danger: &danger, ..avoid }, leap)?;
+    let (reached, start, best) = search(grid, from, Some(to), links, Avoid { danger: &danger, ..avoid }, leap, f32::INFINITY)?;
     let mut legs = Vec::new();
     let mut at = best.0;
     while at != start {
@@ -337,7 +337,13 @@ impl Costs {
 /// How far the walk is from `from` to every cell it reaches (links and jumps with it), for a walker that jumps `leap`
 /// metres at most.
 pub fn costs(grid: &Grid, from: Pos, links: &[Link], avoid: Avoid, leap: f64) -> Option<Costs> {
-    let (reached, ..) = search(grid, from, None, links, Avoid { danger: &[], ..avoid }, leap)?;
+    costs_within(grid, from, links, avoid, leap, f64::INFINITY)
+}
+
+/// [`costs`], of the cells no more than `most` metres of walk off alone: a search that far takes a moment, where one of a whole level takes most
+/// of a second.
+pub fn costs_within(grid: &Grid, from: Pos, links: &[Link], avoid: Avoid, leap: f64, most: f64) -> Option<Costs> {
+    let (reached, ..) = search(grid, from, None, links, Avoid { danger: &[], ..avoid }, leap, most as f32)?;
     Some(Costs(reached.cost))
 }
 
@@ -457,8 +463,8 @@ const AROUND: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -
 const BESIDE: [(usize, usize); 8] = [(0, 0), (1, 1), (2, 2), (3, 3), (0, 2), (0, 3), (1, 2), (1, 3)];
 
 /// The search of the walks from `from`: towards `to` (and no farther than it takes to get there), or, with none,
-/// all of them. What was reached, where it started, and the cell nearest `to` with how near it is.
-fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid, leap: f64) -> Option<(Reached, Node, (Node, f64))> {
+/// all of them, as far as `most` metres off. What was reached, where it started, and the cell nearest `to` with how near it is.
+fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid, leap: f64, most: f32) -> Option<(Reached, Node, (Node, f64))> {
     let leap = leap.min(MAX_JUMP);
     let over_drop = avoid.drop_leap.map_or(leap, |most| most.min(leap));
     let company = FOLLOWER_COST * f32::from(avoid.company);
@@ -559,7 +565,7 @@ fn search(grid: &Grid, from: Pos, to: Option<Pos>, links: &[Link], avoid: Avoid,
         let about = if bars.is_empty() { &[][..] } else { bars.get(&(node.0 >> BAR_BLOCK, node.1 >> BAR_BLOCK)).map_or(&[][..], Vec::as_slice) };
         for &(n, step, how) in &next {
             let c = cost + step;
-            if reached.cost(n.number) <= c {
+            if reached.cost(n.number) <= c || c > most {
                 continue;
             }
             // (Nothing is stepped or jumped through a door that stays shut; a ladder or a door used is no such step.)

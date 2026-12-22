@@ -119,6 +119,8 @@ const WEIGH_EVERY: Duration = Duration::from_secs(30);
 const CROWDED_LEFT: Duration = Duration::from_secs(90);
 /// How many looks in a row a member may stay laden with nothing left to send before it is left so for a while.
 const TRIES: u32 = 4;
+/// How many kilograms, or else how many things, are to go to the camp at least for the packs to be opened for one who is not laden.
+const WORTH_OPENING: (f64, usize) = (5.0, 15);
 /// How long a member that stays laden whatever is sent is left so.
 const LEFT_LADEN: Duration = Duration::from_secs(600);
 /// How often the party is looked at for the laden before it loots, in seconds' length.
@@ -131,7 +133,7 @@ pub struct Pack {
     looked: Option<Instant>,
     /// what things weigh, once read from the game's data
     weights: Option<Stats>,
-    /// the camp's chest, once something sent there was seen in it
+    /// the camp's chest, once the game named it or something sent there was seen in it (kept across runs)
     pub(crate) chest: Option<String>,
     /// the thing last sent to the camp (where it went tells which chest is the camp's)
     sent: Option<String>,
@@ -164,7 +166,7 @@ struct Ditch {
 
 /// The key that opens the game's panel of the party's packs, how long the panel is on show before the things go and after they have
 /// gone, and how long it is given to come up before they go without it.
-const PACKS: (&str, Duration, Duration) = ("tab", Duration::from_millis(450), Duration::from_millis(1500));
+pub(crate) const PACKS: (&str, Duration, Duration) = ("tab", Duration::from_millis(450), Duration::from_millis(1500));
 
 /// One thing in a pack.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -635,10 +637,21 @@ pub(crate) fn learn_chest(player: &mut Player, sent: &str) -> Result<(), BridgeE
     };
     let Some(holder) = named(player, "GetDirectInventoryOwner", sent)?.filter(|h| !h.is_empty()) else { return Ok(()) };
     if named(player, "GetTemplate", &holder)?.is_some_and(|kind| kind.contains("CampChest")) {
-        log_info!(LOG, "the camp's chest is {holder}");
-        player.pack.chest = Some(holder);
+        player.state.camp_chest = Some(holder);
     }
+    heed_chest(player);
     Ok(())
+}
+
+/// Takes over the camp's chest the game named, where it is not the one known. (Forgotten at every start of the bot until something was sent there
+/// again, the 1,300 supplies in it were none: with 32 in the packs a trader was gone to and a pack of them bought, 2026-12-22.)
+pub(crate) fn heed_chest(player: &mut Player) {
+    let Some(named) = player.state.camp_chest.take() else { return };
+    let same = player.pack.chest.as_deref().is_some_and(|known| crate::bridge::osi::same(known, &named));
+    if !same {
+        log_info!(LOG, "the camp's chest is {named}");
+        player.pack.chest = Some(named);
+    }
 }
 
 /// Keeps the packs light and the potions shared out; the step, or None when there is nothing to do. Out of fights
@@ -656,7 +669,8 @@ pub fn tidy(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         return Ok(None);
     }
     player.pack.looked = Some(Instant::now());
-    if let Some(sent) = player.pack.sent.take().filter(|_| player.pack.chest.is_none()) {
+    heed_chest(player);
+    if let Some(sent) = player.pack.sent.take() {
         // (Where the thing last sent went is the camp's chest: what it holds feeds the camp as a pack does.)
         learn_chest(player, &sent)?;
     }
@@ -708,6 +722,13 @@ pub fn relieve(player: &mut Player) -> Result<Option<Step>, BridgeError> {
     shed(player, &members)
 }
 
+/// Whether the packs are opened to send things of these weights to the camp for one who is heavy, but not laden: where it lightens them, or
+/// where the odds and ends have come to a heap. (Over the soft limit with arms to sell, Wyll had the packs opened and closed every five seconds
+/// for one letter or one empty bottle of no weight, 2026-12-22.)
+fn worth_opening(loads: &[f64]) -> bool {
+    loads.iter().sum::<f64>() >= WORTH_OPENING.0 || loads.len() >= WORTH_OPENING.1
+}
+
 /// Sends the spare things of the laden (and of those over their soft limit) to the camp's chest: the step, or None where nobody has anything to send.
 fn shed(player: &mut Player, members: &[String]) -> Result<Option<Step>, BridgeError> {
     let weights = weights(player);
@@ -745,6 +766,9 @@ fn shed(player: &mut Player, members: &[String]) -> Result<Option<Step>, BridgeE
                 freed += thing.load();
                 spare.push(thing.clone());
             }
+        }
+        if !laden && !worth_opening(&spare.iter().map(Thing::load).collect::<Vec<_>>()) {
+            continue;
         }
         if spare.is_empty() {
             if laden {
@@ -817,6 +841,12 @@ pub(crate) fn ditch(player: &mut Player, up: bool) -> Result<Option<Step>, Bridg
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_packs_are_not_opened_for_a_letter() {
+        assert!(!worth_opening(&[]) && !worth_opening(&[0.0]) && !worth_opening(&[0.1; 6]));
+        assert!(worth_opening(&[7.5]) && worth_opening(&[0.0; 15]));
+    }
 
     #[test]
     fn potions_and_flasks_are_evened_out_among_those_who_use_them() {

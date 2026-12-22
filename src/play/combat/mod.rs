@@ -24,7 +24,7 @@
 
 mod acting;
 mod arts;
-mod blasts;
+pub(crate) mod blasts;
 pub mod budget;
 mod classes;
 mod closing;
@@ -197,6 +197,8 @@ pub struct Turn {
     out_of_reach: Vec<String>,
     /// whether a way over a gap was looked for this turn and none found
     no_leap: bool,
+    /// where the member stood when it was last sent back to the party this turn
+    sent_from: Option<crate::bridge::osi::Pos>,
     /// how many times the member went over to an enemy by a flight or a step through the mists this turn (see [`arts`])
     flights: u32,
     /// the flight under way: from where, the metres the turn had left, and how many of them it takes
@@ -291,6 +293,10 @@ pub struct Combat {
     pub foes: BTreeSet<String>,
     /// the round of the fight in which the party last struck at an enemy (see [`Combat::stalemate`])
     struck: i64,
+    /// the ground each of the party gets to in a turn or two, by who it is (see `closing::party`)
+    grounds: BTreeMap<String, closing::Ground>,
+    /// those of the party who found no way back to it, and in which round last: the others go to them
+    parted: BTreeMap<String, i64>,
     /// who was found around the fight, when, and around where (looked for afresh after a moment: each look costs the game's story
     /// a pass or two, and every member's every decision asks)
     around: Option<(Instant, crate::bridge::osi::Pos, Vec<String>)>,
@@ -339,6 +345,8 @@ pub struct Combat {
     pub blows_toggled: Option<Instant>,
     /// whether the party's blows are to spare now (somebody is to be knocked out), as last looked
     pub sparing: bool,
+    /// when the party was last looked at for guardians still about it with no fight on
+    pub(super) called_off: Option<Instant>,
     /// those yet to draw their melee weapons in a fight someone is to be knocked out of, and how many steps the first
     /// has taken at it
     to_draw: Option<(Vec<String>, u32)>,
@@ -363,6 +371,8 @@ impl Combat {
         self.ending = None;
         self.summoned.clear();
         self.guarded.clear();
+        self.grounds.clear();
+        self.parted.clear();
         self.held.clear();
         self.turned.clear();
         self.used.clear();
@@ -688,6 +698,9 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
             return Ok(None);
         }
     }
+    if t.blows == 0 && plans::valve(player, who, t, &foes, movement)? {
+        return Ok(Some(Step::Acted("turned the forge's valve".into())));
+    }
     // (Not where the story's objective is pursued in this fight: the Emperor, eleven metres from the crown, went over a gap after the
     // fight instead of casting at it, 2026-12-17.)
     let free = t.blows == 0 && !objective.is_some_and(|o| under_fire(o, &foes, player.state.round));
@@ -759,70 +772,6 @@ pub(super) fn against(player: &mut Player, who: &str) -> Result<Vec<String>, Bri
     tactics::foes(player, who).map(|foes| named(&foes))
 }
 
-/// Brings party members who are out of the fight to an ally who is in it (a fight split from the party stalls: the
-/// game waits on turns no one in reach can take); whether any was sent.
-fn join_fight(player: &mut Player) -> Result<bool, BridgeError> {
-    let members = story::party(player)?;
-    let mut fighting = None;
-    let mut idle = Vec::new();
-    for m in members {
-        if player.bridge.is("IsInCombat", &m)? {
-            fighting.get_or_insert(m);
-        } else if !player.bridge.is("IsDead", &m)? {
-            idle.push(m);
-        }
-    }
-    let Some(ally) = fighting else { return Ok(false) };
-    let mut sent = false;
-    for m in idle {
-        if player.combat.called_in.get(&m).is_some_and(|t| t.elapsed() < STRIKE_IN) || player.bridge.hitpoints(&m)? == Some(0) || player.combat.heedless.contains(&m) {
-            continue;
-        }
-        // (Told of now and then, led on at every look: a hop each ten seconds left the host to fight three rounds alone, the
-        // others thirty metres behind it.)
-        let told = player.combat.joining.get(&m).is_some_and(|t| t.elapsed() < STRIKE_IN);
-        if !told {
-            player.combat.joining.insert(m.clone(), Instant::now());
-        }
-        // Near enough to strike: a blow brings the member into the fight (walking up to it may not).
-        let foes = acting::to_shoot_at(&tactics::foes(player, &m)?, player.story.current());
-        if let Some(enemy) = foes.iter().filter(|e| e.seen && e.distance <= SPELL_RANGE).min_by(|a, b| a.distance.total_cmp(&b.distance)) {
-            let knows = tactics::known(player, &m)?;
-            let outside = Turn { actions: 1, knows: Some(knows), ..Turn::default() };
-            if let Some((spell, _)) = tactics::ranged(player, &m, &outside, true)? {
-                log_info!(LOG, "{m} joins the fight: {spell} at {}", enemy.name);
-                player.combat.called_in.insert(m.clone(), Instant::now());
-                player.bridge.use_spell(&m, spell, &enemy.name)?;
-                sent = true;
-                continue;
-            }
-        }
-        // (A land away, no: camp brings them back; 250 m off, yes (two set 130 m off by a door stood as the host fought on, 2026-12-17). A hatch
-        // or a door away goes through it: the host stood in the Elfsong's kitchen while the other three fought in the cellar under it.)
-        let (stands, fights) = (player.bridge.position(&m)?, player.bridge.position(&ally)?);
-        let next_door = stands.zip(fights).is_some_and(|(stands, fights)| story::chart::through_a_passage(player, stands, fights));
-        if player.bridge.distance(&m, &ally)?.is_some_and(|d| d > 6.0 && (d < 250.0 || next_door)) {
-            if !told {
-                // (One who stands where it stood when sent ten seconds before heeds no walk: Mizora, of the party at the last battle,
-                // was sent every ten seconds for minutes and never took a step, 2026-12-17.)
-                let unmoved = stands.zip(player.combat.joined_from.get(&m).copied()).is_some_and(|(now, then)| crate::bridge::osi::flat_distance(now, then) < 0.5);
-                if unmoved {
-                    log_info!(LOG, "{m} heeds no walk to the fight: let be till it ends");
-                    player.combat.heedless.insert(m.clone());
-                    continue;
-                }
-                if let Some(stands) = stands {
-                    player.combat.joined_from.insert(m.clone(), stands);
-                }
-                log_info!(LOG, "{m} joins the fight by {ally}");
-            }
-            story::travel::join(player, &m, &ally)?;
-            sent = true;
-        }
-    }
-    Ok(sent)
-}
-
 /// Whether a character in a fight is the party's to play: a party member, or a summon of the party's (a cleric's
 /// spiritual weapon: its turn is the party's to take, and the fight waits on it). Asked of the game once a fight.
 fn ours(player: &mut Player, who: &str) -> Result<bool, BridgeError> {
@@ -880,7 +829,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         if let (Some(host), Some(land)) = (story::host(player)?, player.state.level.clone()) {
             story::explore::areas::note(player, &host, &land)?;
         }
-        if join_fight(player)? {
+        if closing::join_fight(player)? {
             return Ok(Some(Step::Acted("brought the party to the fight".into())));
         }
     }

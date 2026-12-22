@@ -124,6 +124,17 @@ const NEVER: &[&str] = &[
     ". do it, gale",
     "i'll become a mind flayer",
     "i'll become illithid",
+    // (A deed owned up to before whoever asks about it: their questions, `NGB_Interrogation*` of the game's, leave the cells and a fight after it
+    // and nothing else, where the answer next to it talks the party out. The first one offered, "I confess - it was me.", was given for a few
+    // boards broken in the Lower City, and nine minutes were loaded back, 2026-12-22.)
+    "i confess - it was me",
+    "i confess, it was me",
+    "all right, i confess",
+    "yes, it was me",
+    "you got me. it was",
+    "it was me - i'm the killer",
+    "i'm the culprit",
+    "confess to disarming",
 ];
 /// What the answers that set the party's own against each other say.
 pub(super) const SPLITS: &[&str] = &["side with shadowheart", "side with lae'zel", "side with gale", "side with astarion", "side with wyll", "side with karlach", "'s defence"];
@@ -183,9 +194,23 @@ pub(crate) fn civil_check(text: &str) -> Option<String> {
 pub(super) const KINDNESS: &[&str] = &["pet him", "pet her", "pet the", "reach out to pet", "you mean no harm", "[animal handling]", "[speak with animals]"];
 /// Astarion's hunger at night: the answers that let him drink from the avatar (the achievement "Just a Nibble"; the bite is a
 /// hurt that passes with a rest, no lasting debuff), and Shadowheart's night orchid, offered once a party pack holds one (the achievement "To Bloom in Darkest
-/// Night": the give option of her in-party talk sets `ORI_Shadowheart_State_NightsongPoint_GaveNightOrchid`).
-pub(super) const BLOOD: &[&str] =
-    &["drink from me", "feed on me", "bite me", "let him bite", "let him drink", "you may bite", "you can bite", "night orchid", "give her the orchid", "give shadowheart the orchid"];
+/// Night": the give option of her in-party talk sets `ORI_Shadowheart_State_NightsongPoint_GaveNightOrchid`). It is offered only to who was told of her
+/// favourite flower while she still served Shar, so she is asked about herself before that ends (in the second run nobody had, 2026-12-22).
+pub(super) const BLOOD: &[&str] = &[
+    "drink from me",
+    "feed on me",
+    "bite me",
+    "let him bite",
+    "let him drink",
+    "you may bite",
+    "you can bite",
+    "night orchid",
+    "give her the orchid",
+    "give shadowheart the orchid",
+    "get to know you more, shadowheart",
+    "about yourself besides shar",
+    "i have one right here",
+];
 /// An invitation to the party's camp, offered to somebody who is no companion (a rescued prisoner, a stray, an ally): the more of them
 /// the camp holds, the better. (Never "stay in camp", which would leave a companion behind: see `NEVER`.)
 pub(super) const CAMP_INVITES: &[&str] = &[
@@ -408,6 +433,7 @@ pub(super) const SURRENDERS: &[&str] = &[
     "come quietly",
     "go quietly",
     "come along quietly",
+    "serve my time",
 ];
 /// Answers that take up arms, beside those that begin with "attack".
 const TO_ARMS: &[&str] = &["attack]", "ready yourself for a fight", "ready yourself for battle", "draw your weapon", "resist arrest"];
@@ -508,6 +534,34 @@ pub(super) const DESPITE_NEVER: &[&str] = &[
     "have them take shadowheart's place",
 ];
 
+/// Words that end a talk without being one of the ways out looked for ([`WAYS_OUT`]): no news for a passed check to have opened.
+const FAREWELLS: &[&str] = &["goodbye", "farewell", "i'll be back", "be back soon", "talk about something else"];
+
+/// What an answer says, without its number in the list.
+fn unnumbered(text: &str) -> &str {
+    text.split_once(". ").filter(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())).map_or(text, |(_, said)| said)
+}
+
+/// The first answer of `offered` a passed check has opened: one that none of those offered `before` said, civil, and no way out of the talk.
+pub(super) fn opened(offered: &[Answer], before: &[&str], avoid: &[&str]) -> Option<usize> {
+    let (known, out): (Vec<&str>, _) = (before.iter().map(|t| unnumbered(t)).collect(), way_out(offered));
+    offered.iter().enumerate().position(|(i, a)| {
+        let text = a.text.to_lowercase();
+        let holds = |words: &[&str]| words.iter().any(|w| text.contains(&w.to_lowercase()));
+        let refused = holds(FAREWELLS)
+            || holds(PARTING)
+            || holds(STAYS)
+            || holds(SURRENDERS)
+            || holds(NEVER)
+            || holds(PROVOKING)
+            || holds(avoid)
+            || blow(&text)
+            || priced(&text)
+            || text.ends_with("(end conversation)");
+        out != Some(i) && !known.contains(&unnumbered(&a.text)) && !refused
+    })
+}
+
 /// Which answer to pick (an index into `offered`), given the walkthrough's wishes (texts to prefer, texts to avoid).
 pub fn choose(offered: &[Answer], prefer: &[&str], avoid: &[&str]) -> Option<usize> {
     if offered.is_empty() {
@@ -575,6 +629,30 @@ mod tests {
         assert_eq!(civil_check("2. [BARBARIAN] [INTIMIDATION] NO. KISS MY FOOT."), None);
         assert_eq!(civil_check("3. [DECEPTION] I am a friend."), None);
         assert_eq!(civil_check("4. Leave."), None);
+    }
+
+    #[test]
+    fn what_a_passed_check_opened_is_heard_out_before_the_talk_is_left() {
+        let hub = ["1. [PERSUASION] You can trust me.", "2. What do you sell?", "3. Leave."];
+        let after = offered(&["1. What do you sell?", "2. Tell me where the key is.", "3. Leave."]);
+        assert_eq!(opened(&after, &hub, &[]), Some(1), "the new one, whatever number the old ones have now");
+        assert_eq!(opened(&offered(&["1. What do you sell?", "2. Leave."]), &hub, &[]), None, "nothing new: the talk is left as ever");
+        let rough = offered(&["1. Attack.", "2. Goodbye."]);
+        assert_eq!(opened(&rough, &hub, &[]), None, "no blow, and the way out is no news");
+        assert_eq!(opened(&offered(&["1. Remain in the camp.", "2. I'll be back soon."]), &hub, &[]), None, "nobody is sent away for it");
+        assert_eq!(opened(&after, &hub, &["the key"]), None, "nor what the walkthrough avoids");
+    }
+
+    #[test]
+    fn nobody_owns_up_to_a_deed_while_there_is_talking_left() {
+        for asked in [
+            ["1. I confess - it was me.", "2. Try to talk your way out of it.", "3. Maybe a little gold would smooth this over? (670)"],
+            ["1. You're in luck. I'm the culprit.", "2. Try and talk your way out of this.", "3. Maybe we can come to an arrangement. (640)"],
+            ["1. Yes, it was me. What are you going to do about it?", "2. Talk your way out of it.", "3. Attack."],
+        ] {
+            assert_eq!(choose(&offered(&asked), &[], &[]), Some(1), "{asked:?}");
+        }
+        assert!(dead_end(&offered(&["1. Fine. I'll serve my time.", "2. Attack."]), &[]), "a cell by another name");
     }
 
     #[test]

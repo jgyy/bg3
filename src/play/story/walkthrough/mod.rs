@@ -34,6 +34,10 @@ pub enum Goal {
     UseEach(&'static [&'static str]),
     /// strike things with lightning that open a wall for a moment, and go through it at once
     Shock(&'static Struck),
+    /// work the Adamantine Forge: mould and ore set in, the platform down, the lava in, Grym beaten, the hammer brought down
+    Forge,
+    /// have whoever of the party can step through the mists do so over a gap nobody walks round, and find the waypoint beyond it
+    Vanish(&'static Gap),
     /// hunt the enemies the party can beat, for their experience (see [`super::hunt`])
     Hunt,
     /// travel to a waypoint the party has found, by the map (its name there), whatever region it is in
@@ -50,6 +54,8 @@ pub enum Goal {
     Lay(&'static [crate::play::story::gear::Laid]),
     /// walk every part of the level the party can get to (see [`super::explore`])
     Explore,
+    /// go through the streets with Withers' bard, who plays to whoever stands about (see [`super::upkeep::busk`])
+    Busk,
     /// rest a night in camp, and another, until the objective is done (what the story brings only as the party sleeps: the
     /// owlbear's cub comes to the camp over three nights and more)
     Nights,
@@ -72,6 +78,19 @@ pub struct Struck {
     pub before: crate::bridge::osi::Pos,
     /// the spot it goes to behind it
     pub beyond: crate::bridge::osi::Pos,
+}
+
+/// A gap with a waypoint beyond it (see [`super::strikes`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Gap {
+    /// the waypoint's shrine
+    pub shrine: &'static str,
+    /// the waypoint's name on the map
+    pub waypoint: &'static str,
+    /// the spot the one who crosses does so from
+    pub from: crate::bridge::osi::Pos,
+    /// the spots beyond it they may come to, tried one after the other (the shrine is walked to from there)
+    pub spots: &'static [crate::bridge::osi::Pos],
 }
 
 /// When an objective is done.
@@ -136,6 +155,8 @@ pub enum Done {
     SetFoot(&'static str),
     /// the party has found the waypoint of this name on the map
     Waypoint(&'static str),
+    /// Steam has the achievement of this name (its English name)
+    Had(&'static str),
     /// a quest of the journal still open has a step to be taken in this land (see [`super::explore::areas::journal`])
     Owed(&'static str),
     /// an item (a statue on its plinth) is turned about its upright axis to a heading between two angles, in degrees (the item, the lowest, the highest)
@@ -378,6 +399,7 @@ pub(crate) use gone::note_come_to;
 mod act3;
 pub(crate) use act3::{BANK_GUARDS, BANK_STAIRS, BANK_VAULTS, CIRCUS_ENTERED, OX, SOUTH_PASSED, ULMA};
 pub(crate) mod allies;
+pub mod branches;
 mod city;
 pub(crate) use crate::play::story::explore::areas::journal::Quest;
 pub(crate) use crate::play::trade::shops;
@@ -428,7 +450,7 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 81] = [
+const PARTS: [&[Objective]; 85] = [
     act1::LINE,
     act1::grove::LINE,
     tadpoles::ACT1,
@@ -485,12 +507,16 @@ const PARTS: [&[Objective]; 81] = [
     city::rivington::LINE,
     act3::ACROSS,
     tadpoles::LINE,
+    act3::SHOPS_ON,
     allies::errands::CITY,
     allies::errands::CARRION_LINE,
+    act3::TRIBUNAL,
+    act3::SEWERS,
+    quests::HIGH_HARPER,
+    quests::BUSKING,
     act3::LAST,
     quests::HEART,
     quests::PALE_ELF,
-    quests::HIGH_HARPER,
     waypoints::CITY,
     tadpoles::IRON,
     act3::THRONE,
@@ -546,18 +572,18 @@ pub(crate) const QUESTS: [&[Quest]; 4] = [act2::QUESTS, city::QUESTS, city::rivi
 /// The main line, in order.
 pub static MAIN_LINE: &[Objective] = &WHOLE;
 
-/// Whether the main line needs `item` as it is: a thing it takes, uses, sets somewhere or looks for in the party's
-/// packs.
+/// Whether the main line, or a side branch, needs `item` as it is: a thing it takes, uses, sets somewhere or looks for in the party's
+/// packs. (The forge's mould, of 6 kg, went to the camp's chest and was fetched out of it three times in two minutes, 2026-12-22.)
 pub(crate) fn needed(item: &str) -> bool {
     /// Whether a condition looks for the item.
     fn looked_for(done: &Done, item: &str) -> bool {
         match done {
-            Done::Held(i) | Done::Lacks(i) => same(i, item),
+            Done::Held(i) | Done::Lacks(i) => i.strip_prefix('~').map_or_else(|| same(i, item), |kind| item.contains(kind)),
             Done::Either(a, b) | Done::Both(a, b) => looked_for(a, item) || looked_for(b, item),
             _ => false,
         }
     }
-    MAIN_LINE.iter().any(|o| {
+    MAIN_LINE.iter().chain(branches::steps()).any(|o| {
         looked_for(&o.done, item)
             || match o.goal {
                 Goal::Take(t) | Goal::Use(t) | Goal::UseOnce(t) => same(t, item),
@@ -627,6 +653,29 @@ mod tests {
     }
 
     #[test]
+    fn what_pays_in_the_lower_city_comes_before_its_cellars_are_looked_into() {
+        let at = |name: &str| MAIN_LINE.iter().position(|o| o.name == name).unwrap_or_else(|| panic!("{name}: in the line"));
+        let explored = at("explore the Lower City");
+        for paid in [
+            "kill Sarevok at the Murder Tribunal",
+            "stop the Bhaalists who shoot at refugees",
+            "fight the guards of the sluice gate",
+            "knock out the Stone Lord",
+            "stand by the Guild against the Zhentarim",
+        ] {
+            assert!(at(paid) < explored, "{paid}");
+        }
+        // (At the twelfth level none of it is walked for its experience: the story and the achievements are what is left.)
+        for roamed in MAIN_LINE.iter().filter(|o| o.level == "CTY_Main_A" && matches!(o.goal, Goal::Explore | Goal::Hunt) && !matches!(o.done, Done::Level(_) | Done::PartyLevel(_))) {
+            assert!(matches!(roamed.done, Done::Either(&Done::Level(12) | &Done::PartyLevel(_), _)), "{}", roamed.name);
+        }
+        let coins = at("play in the streets for a hundred coins");
+        assert!(coins > at("ask Minsc along") && coins < explored, "the bard has the place of none who is needed");
+        // (What asks for the twelfth level comes after: by then it is had.)
+        assert!(at("fight Viconia for Shadowheart") > explored && at("open Bhaal's temple with the amulet") > explored);
+    }
+
+    #[test]
     fn what_the_story_needs_is_known() {
         assert!(needed("S_SHA_NightSpear_b2454f89-dc53-48a6-a8cd-92c7a380a6a8"), "the Spear of Night");
         assert!(!needed("WPN_Longsword_00000000-0000-0000-0000-000000000000"));
@@ -658,12 +707,13 @@ mod tests {
                 | Goal::TryEach(t)
                 | Goal::Ride(t, _)
                 | Goal::Socket(t, ..)
+                | Goal::Vanish(&Gap { shrine: t, .. })
                 | Goal::Camp(t) => t,
                 Goal::UseEach(items) | Goal::Shock(&Struck { things: items, .. }) => {
                     assert!(!items.is_empty() && items.iter().all(|t| t.len() > 36 && t.as_bytes()[t.len() - 37] == b'_'), "{}", o.name);
                     continue;
                 }
-                Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop(_) | Goal::Lay(_) => continue,
+                Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop(_) | Goal::Forge | Goal::Lay(_) | Goal::Busk => continue,
             };
             assert!(target.len() > 36 && target.as_bytes()[target.len() - 37] == b'_', "{}: {target}", o.name);
         }

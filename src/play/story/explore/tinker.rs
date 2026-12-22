@@ -190,6 +190,12 @@ pub(super) fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, nam
     Ok(Some(Step::Acted(format!("{name}: used something"))))
 }
 
+/// Whether `id` is none to be tried once as the party comes by: it is of what is left alone, or the walkthrough works it.
+pub(crate) fn let_be(id: &str) -> bool {
+    let name = id.to_lowercase();
+    LEFT_ALONE.iter().any(|l| name.contains(l)) || the_line_s(id)
+}
+
 /// Whether an objective of the story's line uses `id`, or rides or tries it: the walkthrough works it, at its time and as often as it
 /// must. (The apothecary cellar's wall lever, pulled by its objective at 19:46, was tried by the exploring at 21:10, which shut the
 /// bookcase again, 2026-12-18.)

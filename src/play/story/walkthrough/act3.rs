@@ -210,7 +210,7 @@ const PAST_KNIGHT: Done = Done::Either(
     &Done::Flag("LOW_MurderTribunal_State_DeathKnightsDefeated_e7cf2480-e981-45bd-80f1-740661f49ed9"),
 );
 /// Sarevok, judge of the tribunal.
-const SAREVOK: &str = "S_LOW_MurderTribunal_Sarevok_ae9f784a-ea64-4297-95a7-8377e85231b6";
+pub(super) const SAREVOK: &str = "S_LOW_MurderTribunal_Sarevok_ae9f784a-ea64-4297-95a7-8377e85231b6";
 /// Sarevok is dead.
 pub(super) const SAREVOK_DEAD: &str = "LOW_MurderTribunal_Sarevok_State_Dead_e9d30711-af25-4ba9-813e-cc7c131b17b6";
 /// His amulet, the temple's only key.
@@ -525,6 +525,10 @@ pub(super) const ACROSS: &[Objective] = &[
         avoid: &["go ahead", "burn him", "guilty", "leave"],
         ..plain("free Volo from the mob at the docks", "CTY_Main_A", Goal::Talk(VOLO), Done::Either(&Done::Flag(VOLO_AT_CAMP), &Done::Dead(VOLO)))
     },
+];
+
+/// The Lower City from its shops on, once the parasites that lie ready in it are gathered ([`super::tadpoles::LINE`]).
+pub(super) const SHOPS_ON: &[Objective] = &[
     // (The city's shops on coming to it: Sorcerous Sundries' gear is sold only until Lorroakan is met in his tower, Carrion's until his
     // jars are broken, and what the party wears is for the city's fights.)
     plain("buy from the Lower City's shops", "CTY_Main_A", Goal::Shop(shops::LOWER_CITY), Done::GivenUp("buy from the Lower City's shops")),
@@ -632,13 +636,10 @@ pub(super) const ACROSS: &[Objective] = &[
     },
 ];
 
-/// The rest of the story: the Lower City, what lies under it, and the brain.
-pub const LAST: &[Objective] = &[
-    // The Lower City, before the story goes under it. (With Astarion: its cellars lie behind locks of 20, which he opens and the host,
-    // with 1 to the roll, does not: four of them were owed still when all else in the city was done, 2026-12-17.)
-    Objective { with: &[ASTARION], ..plain("explore the Lower City", "CTY_Main_A", Goal::Explore, Done::GivenUp("explore the Lower City")) },
-    // (Every enemy left in it, for its experience.)
-    plain("hunt down what is left in the Lower City", "CTY_Main_A", Goal::Hunt, Done::GivenUp("hunt down what is left in the Lower City")),
+/// The murders and the court of those behind them. (Before the exploring, like [`SEWERS`] and Minsc's rescue: they pay, and a cellar looked into does not. The
+/// party made two thousand of the seven it was short of the twelfth level by in half an hour of cellars three hundred metres apart, 2026-12-22, the user: "roaming
+/// around not getting much exp fix it".)
+pub const TRIBUNAL: &[Objective] = &[
     // Act3b_LOW_SerialKiller_*.txt, Act3b_LOW_MurderTribunal.txt: the cellar door under the tombstone shop is the story's
     // to lock (no pick opens it) and asks the word of passage, known only from Orin's note in the pack of her killer
     // Dolor: he is found out at Cora Highberry's wine festival (her drink is poisoned), struck down, and the note taken
@@ -674,8 +675,6 @@ pub const LAST: &[Objective] = &[
     plain("press the button behind the painting", "CTY_Main_A", Goal::UseOnce(BOOKCASE_BUTTON), Done::Flag(CELLAR_OPEN)),
     Objective { prefer: &["sicarius"], ..plain("give the cellar door the word of passage", "CTY_Main_A", Goal::Use(CELLAR_DOOR), Done::Flag(CELLAR_OPEN)) },
     grow!("grow to level 11 for the Murder Tribunal", "CTY_Main_A", 11),
-    // (What lies at level 11 is walked into as the level is had: the sewers, the Mermaid's cellar, the cloister, the vaults.)
-    Objective { with: &[ASTARION], ..plain("look into the Lower City's depths", "CTY_Main_A", Goal::Explore, Done::GivenUp("look into the Lower City's depths")) },
     Objective {
         needs: Some(&grown!("grow to level 11 for the Murder Tribunal", 11)),
         // (Only a victim's hand lets the party in; "Let me pass." starts the fight. Fought instead, the courtroom's door
@@ -694,6 +693,10 @@ pub const LAST: &[Objective] = &[
         ..plain("kill Sarevok at the Murder Tribunal", "CTY_Main_A", Goal::Attack(SAREVOK), Done::Flag(SAREVOK_DEAD))
     },
     plain("take Sarevok's amulet", "CTY_Main_A", Goal::Take(AMULET), Done::Either(&Done::Held(AMULET), &Done::Flag(TEMPLE_OPEN))),
+];
+
+/// What pays in the sewers.
+pub const SEWERS: &[Objective] = &[
     // What pays at level 11, in the sewers (each waits for the level its area has, `areas::waits`).
     // Act3b_LOW_SewerBoosters.txt: one answer that he believes lets the party pass, and pays for him and all his grease.
     Objective {
@@ -719,6 +722,21 @@ pub const LAST: &[Objective] = &[
         focus: &["S_LOW_MinscHideout_SluiceGuard"],
         ..plain("fight the guards of the sluice gate", "CTY_Main_A", Goal::Reach(SLUICE_GUARDS[0], 6.0), Done::Both(&Done::Dead(SLUICE_GUARDS[0]), &Done::Dead(SLUICE_GUARDS[1])))
     },
+];
+
+/// The party has the last level there is: nothing is gained any more by looking about or by hunting.
+const FULL_GROWN: Done = Done::Level(12);
+
+/// The rest of the story: the Lower City, what lies under it, and the brain.
+pub const LAST: &[Objective] = &[
+    // The Lower City, before the story goes under it, for as long as there is experience to be had of it. (At the twelfth level there is none: the
+    // user, 2026-12-22, "now all level 12 focus on finishing the playthrough and getting all steam achievements".) (With Astarion: its cellars lie behind locks of 20, which he opens and the host,
+    // with 1 to the roll, does not: four of them were owed still when all else in the city was done, 2026-12-17.)
+    Objective { with: &[ASTARION], ..plain("explore the Lower City", "CTY_Main_A", Goal::Explore, Done::Either(&FULL_GROWN, &Done::GivenUp("explore the Lower City"))) },
+    // (Every enemy left in it, for its experience.)
+    plain("hunt down what is left in the Lower City", "CTY_Main_A", Goal::Hunt, Done::Either(&FULL_GROWN, &Done::GivenUp("hunt down what is left in the Lower City"))),
+    // (What lies at level 11 is walked into as the level is had: the sewers, the Mermaid's cellar, the cloister, the vaults.)
+    Objective { with: &[ASTARION], ..plain("look into the Lower City's depths", "CTY_Main_A", Goal::Explore, Done::Either(&FULL_GROWN, &Done::GivenUp("look into the Lower City's depths"))) },
     // Act3b_LOW_HouseOfGrief.txt: with Shadowheart along nothing is paid and nothing rolled for; her likeness speaks to Shadowheart on the
     // bench, and the wall opens. Below all of the cloister fight for Viconia, twenty of them: the last of the level's deeds.
     Objective {
@@ -780,8 +798,6 @@ pub const LAST: &[Objective] = &[
     // Act3b_LOW_BhaalTemple.txt: Orin speaks as she sees the party; the fight follows. Her chanting reapers make her
     // unstoppable while they chant.
     grow!("grow to level 12 for Bhaal's temple", "CTY_Main_A", 12),
-    // (And at level 12: Cazador's palace, the undercity.)
-    Objective { with: &[ASTARION], ..plain("look into the Lower City's deepest places", "CTY_Main_A", Goal::Explore, Done::GivenUp("look into the Lower City's deepest places")) },
     // (Not before: the undercity about its doors is held by patrols of seven and more, of level 12. Gone to straight from the
     // tribunal at level 10, the party was cut down there, 2026-12-16.)
     Objective {
@@ -829,7 +845,7 @@ pub const THRONE: &[Objective] = &[
     // Act3b_LOW_BellyOfTheBeast.txt, Act3i_IRN_IronThrone.txt: the Iron Throne is gone
     // to by the submersible under Flymm Cargo (before the Foundry, a switch of which takes it away unvisited). Docked, the party
     // stands in it; the countdown to its ruin starts only down the ladder, and the wheel takes the party straight back.
-    plain("look into the cellars by Gortash's people", "CTY_Main_A", Goal::Explore, Done::GivenUp("look into the cellars by Gortash's people")),
+    plain("look into the cellars by Gortash's people", "CTY_Main_A", Goal::Explore, Done::Either(&FULL_GROWN, &Done::GivenUp("look into the cellars by Gortash's people"))),
     Objective { optional: true, ..plain("hear the fisher about the Waveservants", "CTY_Main_A", Goal::Talk(FISHER), Done::Step(WAVESERVANTS, "TalkedToFisherman")) },
     Objective { optional: true, ..plain("go into the dock warehouse again", "CTY_Main_A", Goal::Reach(DOCK_HATCH, 2.5), Done::Step(WAVESERVANTS, "EnteredWarehouse")) },
     Objective {
@@ -875,7 +891,6 @@ pub const THRONE: &[Objective] = &[
 
 /// Gortash, once the Throne and the Foundry are gone.
 pub const GORTASH_FALL: &[Objective] = &[
-    plain("look into the Steel Watch's foundry", "CTY_Main_A", Goal::Explore, Done::GivenUp("look into the Steel Watch's foundry")),
     // Act3_WYR_KillDirectorGortash.txt: no pact. Every answer he takes leads to the fight once the Throne or the Foundry is gone, and what
     // he did to Karlach is settled where she stands by: his body, looted with her there, has her say it (GLO_Origin_Karlach_PostEA.txt).
     Objective { with: &[KARLACH], ..plain("go back to Wyrm's Rock for Gortash", "CTY_Main_A", Goal::Use(TO_WYRMS_ROCK), Done::Either(&Done::LeftLevel("CTY_Main_A"), &GORTASH_DEAD)) },

@@ -73,6 +73,9 @@ const HAND: (f64, f64) = (20.0, 3.5);
 const SURER: i64 = 3;
 /// How long one called to a lock is waited for, in the game's time, before the host picks it itself.
 const CALLED: Duration = Duration::from_secs(20);
+/// How long between two looks at somebody waited for is the longest that counts to their time (a second and a half goes by between two of them where
+/// the walk is begun anew each time).
+const BETWEEN_LOOKS: Duration = Duration::from_secs(3);
 
 /// How long whoever was found to pick a lock is kept to for it.
 const HAND_KEPT: Duration = Duration::from_secs(60);
@@ -112,6 +115,10 @@ pub struct Locks {
     watched: Option<(String, Instant)>,
     /// who picks the lock under way: the lock, who, and since when
     hand: Option<(String, String, Instant)>,
+    /// when that one, called and not there yet, was last waited for
+    awaited: Option<Instant>,
+    /// who was last seen to look on, and for how long they have stood there
+    onlooker: Option<Onlooker>,
     /// the fog the party called up last
     fogged: Option<Fog>,
     /// the doors being broken down: how many volleys each has taken, and its hit points before the first
@@ -350,6 +357,11 @@ fn eyes(player: &mut Player, what: &str, seen: &str) -> Result<Eyes, BridgeError
     onlookers(player, what, seen)
 }
 
+/// Whether somebody about `what` could see `who` at it, or hear them.
+pub(super) fn looked_at(player: &mut Player, what: &str, who: &str) -> Result<bool, BridgeError> {
+    Ok(onlookers(player, what, who)? != Eyes::None)
+}
+
 /// Who about `what` could see `seen`, or hear what is done there, whoever it belongs to.
 fn onlookers(player: &mut Player, what: &str, seen: &str) -> Result<Eyes, BridgeError> {
     let party = crate::play::story::party(player)?;
@@ -373,11 +385,40 @@ fn onlookers(player: &mut Player, what: &str, seen: &str) -> Result<Eyes, Bridge
         return Ok(Eyes::None);
     }
     let at = player.bridge.position(what)?;
-    let Some((i, eyes)) = witnessed(&player.bridge.batch(&asks)?, at) else { return Ok(Eyes::None) };
+    let answers = player.bridge.batch(&asks)?;
+    let Some((i, eyes)) = witnessed(&answers, at) else { return Ok(Eyes::None) };
+    let place = answers.get(i * WITNESS_ASKS + 5).and_then(|a| a.get("args")).and_then(Value::as_array).and_then(|a| Some([a.get(1)?.as_f64()?, a.get(2)?.as_f64()?, a.get(3)?.as_f64()?]));
+    let before = player.story.loot.locks.onlooker.take();
+    player.story.loot.locks.onlooker = place.map(|place| Onlooker::noted(before, &around[i], place, Instant::now()));
     let how = if eyes == Eyes::Behind { "stands with its back to it" } else { "could see it picked" };
     log_debug!(LOG, "{what}: {} {how}", around[i]);
     Ok(eyes)
 }
+
+/// Somebody who looks on at a lock.
+#[derive(Debug, Clone)]
+struct Onlooker {
+    /// who it is
+    who: String,
+    /// where they stood when first seen there
+    at: Pos,
+    /// since when they have stood there
+    since: Instant,
+    /// when they were last looked at
+    looked: Instant,
+}
+
+impl Onlooker {
+    /// Notes that `who` looks on from `at` at `now`: they have stood there for as long as they are the one seen, look after look, at the same spot.
+    fn noted(before: Option<Onlooker>, who: &str, at: Pos, now: Instant) -> Onlooker {
+        let stood = before.filter(|b| b.who == who && flat_distance(b.at, at) < 0.6 && now.saturating_duration_since(b.looked) <= BETWEEN_LOOKS);
+        stood.map_or_else(|| Onlooker { who: who.to_string(), at, since: now, looked: now }, |b| Onlooker { looked: now, ..b })
+    }
+}
+
+/// How long somebody who looks on stands in one spot to be taken for one who stays there: they are no passer-by to be waited for. (The jeweller at the
+/// counter of the shop, ten seconds before the music shop's hatch, 2026-12-22.)
+const STAYS: Duration = Duration::from_secs(3);
 
 /// How long the party stands before boards for whoever looks that way to pass by, and how near them the others strike along.
 const PASSERS_BY: (Duration, f64) = (Duration::from_secs(10), 15.0);
@@ -465,7 +506,8 @@ pub(crate) fn unseen(player: &mut Player, host: &str, what: &str, name: &str) ->
         if since.elapsed() >= FOG_AFTER && call_up_fog(player, host, what, name)? {
             return Ok(Some(Step::Acted(format!("{name}: calling up a fog"))));
         }
-        if since.elapsed() < PASSERS_BY.0 {
+        let stays = player.story.loot.locks.onlooker.as_ref().is_some_and(|o| o.since.elapsed() >= STAYS);
+        if since.elapsed() < PASSERS_BY.0 && !stays {
             travel::look_again(player);
             return Ok(Some(Step::Waited(format!("{name}: somebody looks this way: in a moment"))));
         }
@@ -656,6 +698,17 @@ pub(crate) fn pick(player: &mut Player, who: &str, what: &str) -> Result<Picked,
     Ok(picked)
 }
 
+/// Notes that whoever was called to a lock or a trap (`hand`: what to, who, since when) is waited for at `now`, and calls them anew where nobody
+/// waited a moment ago (`awaited`: the last look): what came in between, a talk or a roll, was no time to come in. (Called just before a talk of
+/// forty seconds, Astarion was done without the moment it was over, and Wyll failed at the apothecary's hatch four times, 2026-12-22.)
+pub(super) fn waited_for(hand: &mut Option<(String, String, Instant)>, awaited: &mut Option<Instant>, now: Instant) {
+    if awaited.replace(now).is_none_or(|last| now.saturating_duration_since(last) > BETWEEN_LOOKS) {
+        if let Some((.., since)) = hand {
+            *since = now;
+        }
+    }
+}
+
 /// Has `who`, called to the lock of `what`, come up to it: how the picking stands meanwhile, None once they stand at it (or it is the
 /// host, who does). One who does not come in time is done without.
 fn comes_to(player: &mut Player, who: &str, what: &str) -> Result<Option<Picked>, BridgeError> {
@@ -666,6 +719,8 @@ fn comes_to(player: &mut Player, who: &str, what: &str) -> Result<Option<Picked>
         player.story.loot.locks.called_anew();
         return Ok(None);
     }
+    let locks = &mut player.story.loot.locks;
+    waited_for(&mut locks.hand, &mut locks.awaited, Instant::now());
     let since = player.story.loot.locks.hand.as_ref().map_or_else(Instant::now, |(.., since)| *since);
     if since.elapsed() >= CALLED.div_f64(player.speed.max(1.0)).max(LEAST_BETWEEN) {
         log_info!(LOG, "{who} does not come to the lock of {what}: the host picks it");
@@ -687,6 +742,26 @@ fn hides(cloud: &str) -> bool {
     FOG_NAMES.iter().any(|name| cloud.contains(name))
 }
 
+/// The spells that hold a door locked until whoever cast them is dead or its lock is picked (`Boosts "Lock()"`, `RemoveEvents
+/// "OnLockpickingSucceeded"` in the game's data).
+const SEALS: [&str; 3] = ["ARCANE_LOCK", "LOW_BHAALCULTIST_BLOCKEDDOOR", "LOW_CAZADORSPALACE_SINISTERDOOR_ARCANE_LOCK"];
+
+/// No one, as the game's story names it: whoever cast the spell.
+const NOBODY: &str = "NULL_00000000-0000-0000-0000-000000000000";
+
+/// Ends the spells that hold `what` locked, its lock picked: the game does so for a lock picked by a click on it, not for one the story
+/// unlocks. (The door on the way to Bhaal's temple, sealed by the Farslayer, was picked three times over and stayed locked, and the party
+/// was held to be trapped before it, 2026-12-22.)
+fn unseal(player: &mut Player, what: &str) -> Result<(), BridgeError> {
+    for seal in SEALS {
+        if player.bridge.has_status(what, seal)? {
+            log_info!(LOG, "the spell {seal} on {what} ends with its lock picked");
+            player.bridge.call("RemoveStatus", &[json!(what), json!(seal), json!(NOBODY)])?;
+        }
+    }
+    Ok(())
+}
+
 /// The next of the rolls for the lock of `what` (see [`pick`]).
 fn roll(player: &mut Player, who: &str, what: &str) -> Result<Picked, BridgeError> {
     if !player.bridge.is("IsLocked", what)? {
@@ -701,6 +776,7 @@ fn roll(player: &mut Player, who: &str, what: &str) -> Result<Picked, BridgeErro
             Some(true) => {
                 log_info!(LOG, "{who} picked the lock of {what}");
                 player.bridge.call("Unlock", &[json!(what), json!(who)])?;
+                unseal(player, what)?;
                 player.story.loot.locks.tries.remove(what);
                 return Ok(Picked::Open);
             }
@@ -758,6 +834,32 @@ fn roll(player: &mut Player, who: &str, what: &str) -> Result<Picked, BridgeErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shopkeeper_at_the_counter_is_no_passer_by() {
+        let t = Instant::now();
+        let at = |s: f64| t + Duration::from_secs_f64(s);
+        let first = Onlooker::noted(None, "jeweller", [0.0; 3], at(0.0));
+        let still = Onlooker::noted(Some(first.clone()), "jeweller", [0.2, 0.0, 0.0], at(1.2));
+        assert_eq!(still.since, at(0.0));
+        assert_eq!(Onlooker::noted(Some(still.clone()), "jeweller", [3.0, 0.0, 0.0], at(2.0)).since, at(2.0), "one who walks on");
+        assert_eq!(Onlooker::noted(Some(still.clone()), "citizen", [0.2, 0.0, 0.0], at(2.0)).since, at(2.0), "another");
+        assert_eq!(Onlooker::noted(Some(still), "jeweller", [0.2, 0.0, 0.0], at(60.0)).since, at(60.0), "seen there an hour ago, and now");
+    }
+
+    #[test]
+    fn a_talk_in_between_is_no_time_to_come_to_a_lock_in() {
+        let t = Instant::now();
+        let at = |s: f64| t + Duration::from_secs_f64(s);
+        let (mut hand, mut awaited) = (Some(("hatch".to_string(), "Astarion".to_string(), t)), None);
+        let mut look = |s: f64| {
+            waited_for(&mut hand, &mut awaited, at(s));
+            hand.as_ref().map(|(.., since)| *since)
+        };
+        look(0.2);
+        assert_eq!(look(1.0), Some(at(0.2)), "waited for all the while");
+        assert_eq!(look(41.0), Some(at(41.0)), "called anew after the talk");
+    }
 
     #[test]
     fn whoever_has_a_much_surer_hand_picks_the_lock() {

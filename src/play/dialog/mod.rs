@@ -21,7 +21,7 @@ use crate::bridge::BridgeError;
 use crate::logging::Logger;
 use crate::{log_debug, log_info};
 pub use answers::{choose, PARTING, STAYS};
-use answers::{dead_end, idle_chat, not_again, priced, way_out, ARREST_TALK, BACK_OFF, BLOOD, CAMP_INVITES, KINDNESS, NEWS, PRESS_ON, PROMISES, SCENES, SPLITS, SURRENDERS};
+use answers::{dead_end, idle_chat, not_again, opened, priced, way_out, ARREST_TALK, BACK_OFF, BLOOD, CAMP_INVITES, KINDNESS, NEWS, PRESS_ON, PROMISES, SCENES, SPLITS, SURRENDERS};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.dialog");
@@ -90,6 +90,11 @@ impl Menu {
         earlier.retain(|(said, _, at)| *said != texts && now.duration_since(*at) < SAME_MENU);
         earlier.drain(..earlier.len().saturating_sub(EARLIER));
         Menu { texts, picked, at: now, seen: now, gone: false, unheard: 0, earlier }
+    }
+
+    /// What the answers offered of late said, the last and those before them.
+    fn offered_before(&self) -> Vec<&str> {
+        self.texts.iter().chain(self.earlier.iter().flat_map(|(texts, ..)| texts)).map(String::as_str).collect()
     }
 
     /// Notes that the answers are off the screen: shown again, they have come back.
@@ -483,6 +488,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         prefer.splice(0..0, wished.iter().copied());
         avoid.extend_from_slice(never);
     }
+    // (A side branch goes its own way through the talks of the story, its saves loaded back after it.)
+    prefer.splice(0..0, super::story::walkthrough::branches::says(player).iter().copied());
     if player.state.dialogs.values().any(|d| d.contains(ARREST_TALK)) {
         prefer.splice(0..0, BACK_OFF.iter().copied());
         avoid.extend_from_slice(PRESS_ON);
@@ -523,7 +530,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     let wished = choose(&offered, &prefer, &avoid).filter(|&i| prefer.iter().any(|p| offered[i].text.to_lowercase().contains(&p.to_lowercase())));
     // (Held up by guards a second time, the bribe is paid.)
     let bribe = dead_end(&offered, &prefer).then(|| offered.iter().position(|a| priced(&a.text))).flatten();
-    let pick = wished.or(bribe).or_else(|| if chatting || !player.story.in_talks() { way_out(&offered) } else { None });
+    // (A check passed in this talk has opened something: that is heard out before the talk is left. The user, 2026-12-22.)
+    let opened = if player.state.passed_in_talk() { opened(&offered, &player.story.menu.as_ref().map_or_else(Vec::new, Menu::offered_before), &avoid) } else { None };
+    let pick = wished.or(bribe).or(opened).or_else(|| if chatting || !player.story.in_talks() { way_out(&offered) } else { None });
     let Some(mut i) = pick.or_else(|| choose(&offered, &prefer, &avoid)) else { return Ok(Step::Waited("no answer to pick".into())) };
     let mut picked = picked;
     if let Some(other) = not_again(&offered, &picked, i, wished == Some(i)) {
@@ -567,6 +576,9 @@ fn talk_gone_wrong(player: &mut Player, offered: &[Answer], prefer: &[&str]) -> 
     let only_jail = offered.iter().all(|a| SURRENDERS.iter().any(|w| a.text.to_lowercase().contains(w)));
     if !player.story.dead_ends.insert(talk.clone()) && !only_jail {
         return Ok(None);
+    }
+    if let Some((deed, left)) = only_jail.then(|| player.story.caught()).flatten() {
+        log_info!(LOG, "the party was caught for \"{deed}\"{}", if left { " again: it is left" } else { "" });
     }
     log_info!(LOG, "{talk}: nothing left but {:?}: taken back, the last save is loaded", offered.iter().map(|a| a.text.as_str()).collect::<Vec<_>>());
     player.story.talkers.never_again();

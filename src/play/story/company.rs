@@ -518,6 +518,14 @@ pub(crate) fn report(player: &mut Player, host: &str) -> Result<(), BridgeError>
     Ok(())
 }
 
+impl super::Story {
+    /// Takes up again what was given up within the last `within` for having gone wrong (what has something to take it back for): an older save is being loaded.
+    pub(crate) fn try_anew(&mut self, within: Duration) {
+        let wrong = |name: &str| super::walkthrough::MAIN_LINE.iter().any(|o| o.name == name && !o.undo.is_empty());
+        self.given_up.retain(|name, (at, _)| at.elapsed() >= within || !wrong(name));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -588,7 +588,10 @@ fn not_now(player: &mut Player, place: &str) -> bool {
 /// the walkthrough asks for and a side matter given leave for its journey go back all the same.
 fn back_too_soon(player: &Player, place: &str) -> bool {
     player.story.waypoints.owed.just_left(place)
-        && !player.story.current().is_some_and(|o| main_story(o) || matches!(o.goal, super::walkthrough::Goal::Travel(_)) || player.story.waypoints.owed.released(o.name))
+        && !player
+            .story
+            .current()
+            .is_some_and(|o| main_story(o) || matches!(o.goal, super::walkthrough::Goal::Travel(_) | super::walkthrough::Goal::Busk) || player.story.waypoints.owed.released(o.name))
 }
 
 /// Starts a fast travel to the waypoint named `place` on the map (in whatever region: a journey the walkthrough asks

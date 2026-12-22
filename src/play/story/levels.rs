@@ -106,6 +106,14 @@ const ABILITY_PANEL: &str = "abilitySelection";
 const MARTIAL: [&str; 6] = ["Barbarian", "Fighter", "Monk", "Paladin", "Ranger", "Rogue"];
 /// The feat tab, shown while a feat is due.
 const FEAT_TAB: &str = "featTab";
+/// The tab of the skills a level has taken up (a bard's expertise at the third and the tenth): it tells no count of what is still to be chosen.
+const SKILLS_TAB: &str = "abilityTab";
+/// The button that opens the list of the skills in that tab.
+const SKILLS_LIST: &str = "editSkillsButton";
+/// The column of that list a level's expertise is ticked in.
+const EXPERTISE: &str = "selectableExpertiseCheckboxes";
+/// The skills one is made an expert in, best first, as the game names them: what the party's talks and the bard's playing are rolled by.
+const EXPERT: [&str; 8] = ["Performance", "Persuasion", "SleightOfHand", "Deception", "Stealth", "Perception", "Intimidation", "Insight"];
 /// The list of feats in it.
 const FEATS: &str = "featsList";
 
@@ -132,6 +140,10 @@ pub struct Levels {
     ticked: u32,
     /// when a tab was last clicked (a click again before its list is built starts it over)
     tab_clicked: Option<Instant>,
+    /// the level whose tab of skills was opened, as the screen's title tells it
+    skills_of: Option<String>,
+    /// the boxes of its list ticked so far
+    experts: Vec<i64>,
 }
 
 impl Levels {
@@ -227,6 +239,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             return Ok(Some(step));
         }
         if let Some(step) = feat(player, window)? {
+            return Ok(Some(step));
+        }
+        if let Some(step) = skills(player, window)? {
             return Ok(Some(step));
         }
     }
@@ -448,6 +463,55 @@ fn ability(player: &mut Player, window: &Node) -> Result<Option<Step>, BridgeErr
         return Ok(Some(Step::Acted("spent an ability point".into())));
     }
     Ok(None)
+}
+
+/// Makes the choice behind the tab of skills, where the level cannot be taken and nothing with a count is left to choose: the tab is opened, then the list
+/// of the skills by its button, and there as many as the level asks for are ticked in the column of the expertise (`CharacterLevelUp.xaml` and
+/// `CCLib_k.xaml` of the game's files). (Withers' bard stood at the ninth level: the tenth asks for two skills to be an expert in, 2026-12-22. The user:
+/// "level it up to 12 then for that bard".)
+fn skills(player: &mut Player, window: &Node) -> Result<Option<Step>, BridgeError> {
+    if accept(window).is_some() || open_choice(window).is_some() || window.named(FEAT_TAB).is_some_and(|_| window.named(FEATS).is_none()) {
+        return Ok(None);
+    }
+    let of = title(window);
+    let drawn = |n: &&Node| n.rect.is_some_and(|r| r[2] > 0.0 && r[3] > 0.0);
+    if let Some(column) = window.all_named(EXPERTISE).into_iter().find(drawn) {
+        return expert(player, column);
+    }
+    if player.story.levels.skills_of == of {
+        let Some(at) = window.all_named(SKILLS_LIST).into_iter().find(drawn).and_then(Node::centre) else { return Ok(None) };
+        return click_tab(player, at, "the list of skills").map(Some);
+    }
+    let Some(at) = window.named(SKILLS_TAB).and_then(|tab| tab.named("mainTab").unwrap_or(tab).centre()) else { return Ok(None) };
+    let step = click_tab(player, at, "the tab of skills")?;
+    if matches!(step, Step::Acted(_)) {
+        (player.story.levels.skills_of, player.story.levels.experts) = (of, Vec::new());
+    }
+    Ok(Some(step))
+}
+
+/// Ticks one more skill of the expertise's `column`, the wished ones ([`EXPERT`]) first; None when none is left to tick (the level is to be taken then).
+fn expert(player: &mut Player, column: &Node) -> Result<Option<Step>, BridgeError> {
+    let mut open: Vec<(usize, String, i64, [f64; 2])> = Vec::new();
+    for each in column.all_named("checkBox") {
+        let Some(at) = each.centre().filter(|_| !player.story.levels.experts.contains(&each.id)) else { continue };
+        let data = player.bridge.ui_data(each.id)?;
+        let is = |name: &str| data.value(name).and_then(serde_json::Value::as_bool);
+        if is("Selected") == Some(true) || is("Enabled") == Some(false) {
+            continue;
+        }
+        let words: Vec<String> = data.properties.iter().filter_map(|p| p.value.as_str()).map(|v| v.replace(' ', "")).collect();
+        let rank = EXPERT.iter().position(|skill| words.iter().any(|w| w.eq_ignore_ascii_case(skill)));
+        open.push((rank.unwrap_or(EXPERT.len()), rank.map_or_else(|| format!("a skill ({})", words.join(", ")), |r| EXPERT[r].to_string()), each.id, at));
+    }
+    open.sort_by_key(|(rank, _, id, _)| (*rank, *id));
+    let Some((_, name, id, at)) = open.into_iter().next() else { return Ok(None) };
+    let (x, y) = (at[0].round() as i32, at[1].round() as i32);
+    log_info!(LOG, "an expert in {name} from now on, chosen in the level-up screen with a click at [{x}, {y}]");
+    player.bridge.input(&json!([{ "move": [x - 4, y - 4] }, { "wait": 2 }, { "move": [x, y] }, { "wait": 2 }, { "click": [x, y] }]))?;
+    player.story.levels.experts.push(id);
+    player.story.levels.changed = Some(Instant::now());
+    Ok(Some(Step::Acted("chose what the level asks".into())))
 }
 
 /// The items of a list, in order (those its panel holds: a tab's own sub-tabs are not among them).

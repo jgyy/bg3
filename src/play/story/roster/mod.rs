@@ -126,6 +126,32 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
     if let Some(step) = answered(player, o)? {
         return Ok(Some(step));
     }
+    // (Withers' bard: hired where the party is in camp anyway, left in peace while it plays in the streets, and let go once it has played.)
+    if camped {
+        if let Some(step) = upkeep::hire::step(player, host)? {
+            return Ok(Some(step));
+        }
+    } else if upkeep::busk::sent_off(player, o)? {
+        let step = to_camp(player, screen, o, &Change::Out(upkeep::busk::BARD.to_string()))?;
+        if matches!(step, Some(Step::Acted(_))) {
+            upkeep::busk::travelled(player);
+        }
+        if step.is_some() {
+            return Ok(step);
+        }
+    }
+    if !camped && upkeep::busk::sent_for(player, o)? {
+        let step = to_camp(player, screen, o, &Change::In(upkeep::busk::BARD.to_string()))?;
+        if matches!(step, Some(Step::Acted(_))) {
+            upkeep::busk::fetching(player);
+        }
+        if step.is_some() {
+            return Ok(step);
+        }
+    }
+    if upkeep::busk::on(player, o)? {
+        return Ok(None);
+    }
     let trained = if o.with.is_empty() {
         match drill::now(player, host, o, camped)? {
             drill::Now::Step(step) => return Ok(Some(step)),

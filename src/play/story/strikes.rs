@@ -2,7 +2,9 @@
 
 use std::time::{Duration, Instant};
 
-use super::walkthrough::{Objective, Struck};
+use serde_json::json;
+
+use super::walkthrough::{Gap, Objective, Struck};
 use super::{party, travel, LOG};
 use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
@@ -717,6 +719,75 @@ pub(super) fn shock(player: &mut Player, who: &str, o: &Objective, struck: &Stru
     player.story.uses = (o.name, times + 1);
     player.story.used_at = Some(Instant::now());
     Ok(Step::Acted(format!("{}: cast {order}", o.name)))
+}
+
+/// The spells that take one through the mists to a spot in sight.
+const THROUGH_MISTS: [&str; 2] = ["Target_MistyStep_Githyanki", "Target_MistyStep"];
+/// How near the spot a gap is crossed from the host, and the one who crosses, stand first, in metres.
+const BRINK: (f64, f64) = (3.0, 4.0);
+/// How near the spot beyond the gap one has crossed it, in metres.
+const CROSSED: f64 = 4.0;
+/// How long a step through the mists is given, and how many are made.
+const MISTS: (Duration, i64) = (Duration::from_secs(6), 4);
+
+/// Has whoever of the party can step through the mists do so over a gap nobody walks round, to the waypoint beyond it: found by one, it
+/// is there for all to travel to by the map. (The Ancient Forge of Grymforge, else come to by two platforms and their four levers.)
+pub(super) fn vanish(player: &mut Player, who: &str, o: &Objective, gap: &Gap) -> Result<Step, BridgeError> {
+    let members = party(player)?;
+    for member in &members {
+        if player.bridge.distance(member, gap.shrine)?.is_some_and(|d| d < CROSSED) {
+            log_info!(LOG, "{}: {member} is across and by the shrine: {} is found", o.name, gap.waypoint);
+            let at = player.bridge.position(member)?.unwrap_or(gap.spots[0]);
+            player.story.waypoints.places.insert(gap.waypoint.to_string(), at);
+            return Ok(Step::Acted(format!("{}: across", o.name)));
+        }
+        let at = player.bridge.position(member)?;
+        if at.is_some_and(|at| gap.spots.iter().any(|spot| flat_distance(at, *spot) < flat_distance(at, gap.from))) {
+            if let Some(shrine) = player.bridge.position(gap.shrine)? {
+                send(player, std::slice::from_ref(member), shrine, CROSSED - 1.0)?;
+            }
+            return Ok(Step::Acted(format!("{}: {member} walks on to the shrine", o.name)));
+        }
+    }
+    if player.story.used_at.is_some_and(|t| t.elapsed() < MISTS.0) && player.story.uses.0 == o.name {
+        return Ok(Step::Waited(format!("{}: a step through the mists is under way", o.name)));
+    }
+    let Some(here) = player.bridge.position(who)? else { return Ok(Step::Waited("the host is nowhere".into())) };
+    if flat_distance(here, gap.from) > BRINK.0 {
+        travel::walking(player, who)?;
+        if super::chart::hop(player, who, here, gap.from, gap.shrine, o.name)? != Some(true) && flat_distance(here, gap.from) < travel::HOP {
+            travel::walk_to(player, who, gap.from, "bg3bot_gap")?;
+        }
+        return Ok(Step::Acted(format!("{}: on the way to the gap", o.name)));
+    }
+    let times = if player.story.uses.0 == o.name { player.story.uses.1 } else { 0 };
+    player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
+    let mut able = None;
+    for member in &members {
+        for spell in THROUGH_MISTS {
+            if able.is_none() && player.bridge.has_spell(member, spell)? && player.bridge.hitpoints(member)? != Some(0) {
+                let base = player.combat.costs.of(spell);
+                able = budget::payable(player, member, spell, &base, 0.0)?.map(|paid| (member.clone(), spell, paid));
+            }
+        }
+    }
+    let Some((member, spell, paid)) = able.filter(|_| i64::from(times) < MISTS.1) else {
+        log_info!(LOG, "{}: nobody of the party steps through the mists there ({times} tries): given up", o.name);
+        player.story.give_up(o.name);
+        return Ok(Step::Acted(format!("gave up on {}", o.name)));
+    };
+    if send(player, std::slice::from_ref(&member), gap.from, BRINK.1)? > 0 && !player.story.gathers_since.get_or_insert_with(Instant::now).elapsed().gt(&GATHERS) {
+        return Ok(Step::Waited(format!("{}: {member} comes up to the gap", o.name)));
+    }
+    player.story.gathers_since = None;
+    let order = player.combat.costs.ordered(spell, paid.slot);
+    let spot = gap.spots[usize::try_from(times).unwrap_or(0) % gap.spots.len()];
+    log_info!(LOG, "{}: {member} casts {order} over the gap to {spot:.1?} (try {})", o.name, times + 1);
+    player.combat.ledger.charge(&member, &paid, spell);
+    player.bridge.call("UseSpellAtPosition", &[json!(member), json!(order), json!(spot[0]), json!(spot[1]), json!(spot[2]), json!(0)])?;
+    player.story.uses = (o.name, times + 1);
+    player.story.used_at = Some(Instant::now());
+    Ok(Step::Acted(format!("{}: through the mists", o.name)))
 }
 
 /// Has `caster` cast `spell` from afar at `obj` for the objective, one cast at a time: the step, or None where the casts are to be left

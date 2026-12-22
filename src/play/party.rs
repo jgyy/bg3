@@ -21,6 +21,7 @@ use super::{Player, Step};
 use crate::bridge::osi::same;
 use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
+use crate::campaigns::Pick;
 use crate::logging::Logger;
 use crate::{log_info, log_warning};
 
@@ -763,6 +764,10 @@ impl Player {
         }
         walkthrough::progress::rewind_to(self, super::story::explore::areas::gate::made(quick, number));
         self.exact_save = Some((quick, number));
+        // (It may be another campaign's, whose saves the list keeps closed.)
+        if self.campaign.pick.as_ref().and_then(Pick::save) != self.exact_save {
+            self.campaign.pick = Some(Pick::to((quick, number)));
+        }
         self.reload = true;
     }
 

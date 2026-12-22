@@ -65,12 +65,6 @@ const SAME_SAVE_FALLS: i64 = 2;
 
 /// How long a dialog the events tell of may stay off the screen before it counts as over.
 const STALE_DIALOG: Duration = Duration::from_secs(15);
-/// How soon after a load a wrong outcome found set means the save itself holds it.
-const UNDO_FRESH: Duration = Duration::from_secs(20);
-/// How often the flags that tell an objective went wrong are asked about.
-const UNDO_EVERY: Duration = Duration::from_secs(5);
-/// How many times a save is loaded to take one objective back.
-const MAX_UNDO: u32 = 10;
 /// A dialog not on screen for this long may be shown to another party member (`Player::shown_elsewhere` asks the game who speaks: a second and a half of it was standing).
 const DIALOG_ELSEWHERE: Duration = Duration::from_millis(700);
 /// How often the party is asked who of it is in a conversation.
@@ -121,6 +115,8 @@ pub struct Player {
     pub alchemy: alchemy::Alchemy,
     /// the game's Steam achievements had already
     pub(crate) steam: steam::Achievements,
+    /// the side branches played for the achievements the run missed
+    pub(crate) branches: story::walkthrough::branches::Branches,
     /// the presses for the pause menu, to load a save
     pause_presses: menus::Presses,
     /// whether the game is to be started again (it takes no keys), for the supervisor
@@ -172,6 +168,8 @@ pub struct Player {
     loaded_at: Option<Instant>,
     /// how many times a save was loaded to take back the objective pursued now
     undone: u32,
+    /// whether what the last of them were loaded for was seen to happen (else it was found so, from who knows when)
+    undone_seen: bool,
     /// when the flags that tell an objective went wrong were last asked about
     undo_asked: Option<Instant>,
     /// when a key was last pressed to unstick the game, and how many so far
@@ -257,6 +255,7 @@ impl Player {
             trade: trade::Trade::default(),
             alchemy: alchemy::Alchemy::default(),
             steam: steam::Achievements::default(),
+            branches: Default::default(),
             pause_presses: menus::Presses::default(),
             restart_game: false,
             pack: pack::Pack::default(),
@@ -283,6 +282,7 @@ impl Player {
             dialog_sought: None,
             loaded_at: None,
             undone: 0,
+            undone_seen: false,
             undo_asked: None,
             last_nudge: None,
             nudges: 0,
@@ -510,41 +510,6 @@ impl Player {
         Ok(())
     }
 
-    /// What the objective was after went wrong beyond mending (one of its `undo` flags is set: a roll failed and a
-    /// talk became a fight): taken back, as a player loads the save before it. Where the save itself holds the wrong
-    /// outcome (the flag is found set right after a load), or after [`MAX_UNDO`] tries, the objective is given up and
-    /// the story goes on without it. The step, or None when nothing went wrong.
-    pub(crate) fn undo(&mut self) -> Result<Option<Step>, BridgeError> {
-        // (In a fight, the objective the fight is fought for, though the story may still believe its talk pursued.)
-        let fought = self.story.fought_for.filter(|_| self.state.in_combat()).and_then(|name| story::walkthrough::MAIN_LINE.iter().find(|o| o.name == name));
-        let Some(o) = fought.filter(|o| !o.undo.is_empty()).or_else(|| self.story.current().filter(|o| !o.undo.is_empty())) else { return Ok(None) };
-        if story::walkthrough::fought_out(self, o) {
-            return Ok(None);
-        }
-        let mut wrong = o.undo.iter().copied().find(|flag| self.state.flags.contains(*flag));
-        if wrong.is_none() && self.undo_asked.is_none_or(|t| t.elapsed() >= UNDO_EVERY) {
-            // (Set before the bot looked, or before the save was made: asked about now and then.)
-            self.undo_asked = Some(Instant::now());
-            for flag in o.undo {
-                if self.bridge.flag(flag, story::NULL_GUID)? {
-                    wrong = Some(flag);
-                    break;
-                }
-            }
-        }
-        let Some(flag) = wrong else { return Ok(None) };
-        if self.loaded_at.is_some_and(|t| t.elapsed() < UNDO_FRESH) || self.undone >= MAX_UNDO {
-            log_info!(LOG, "{flag} is set, and no save at hand takes it back ({} loaded for it): {} is given up", self.undone, o.name);
-            self.story.give_up(o.name);
-            self.undone = 0;
-            return Ok(None);
-        }
-        self.undone += 1;
-        log_info!(LOG, "{flag} is set: {} went wrong: loading the last save (try {})", o.name, self.undone + 1);
-        self.reload = true;
-        Ok(Some(Step::Acted(format!("{}: taken back", o.name))))
-    }
-
     /// A conversation the events tell of that the screen does not show may be a companion's: somebody spoke to it in
     /// passing, and the game shows a conversation only to the one in it (meanwhile that companion cannot move, and
     /// the party can leave for nowhere). The player clicks that companion's portrait: so does the bot, and answers.
@@ -595,10 +560,15 @@ impl Player {
         self.combat.rested(self.state.short_rests, self.state.long_rests);
         self.remember();
         // (A story that is paused, loading or over answers nothing: whoever asks next finds that out for itself.)
-        if let Err(e) = party::foresee(self) {
-            log_debug!(LOG, "nothing asked ahead: {e}");
+        // (Nor under a film or a loading screen, where the last look found no HUD: each question waited four seconds for an answer
+        // that never came, and the film played on, unskipped, meanwhile.)
+        if self.no_hud_since.is_none() {
+            if let Err(e) = party::foresee(self) {
+                log_debug!(LOG, "nothing asked ahead: {e}");
+            }
+            self.check_fight()?;
+            combat::blasts::call_off(self)?;
         }
-        self.check_fight()?;
         let screen = Screen::new(self.bridge.ui()?);
         // (Not where a new playthrough is asked for or made: the last one's credits, still among the bridge's events, ended the next
         // one again at once, its creation screen and the question over it left standing, 2026-12-17.)

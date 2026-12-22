@@ -24,8 +24,18 @@ pub(crate) struct Treasure {
     digs: dig::Digs,
 }
 
+/// Whether `name` (in lower case) is one of the game's mounds of dirt.
+pub(crate) fn is_mound(name: &str) -> bool {
+    mounds::MOUNDS.iter().any(|(mound, _)| crate::bridge::osi::same(mound, name))
+}
+
+/// Has the mounds the party has noticed asked for anew: one more was noticed a moment ago.
+pub(crate) fn look_anew(player: &mut Player) {
+    player.story.explore.treasure.digs.look_anew();
+}
+
 /// Goes after the treasure of the level that takes a walk and a tool of its own: what is within `near` metres as the party explores,
 /// all that is left once the level's ground is seen (None). The step, or None where nothing is left to go after.
-pub(super) fn hunt(player: &mut Player, who: &str, level: &str, from: Pos, name: &str, near: Option<f64>) -> Result<Option<Step>, BridgeError> {
+pub(crate) fn hunt(player: &mut Player, who: &str, level: &str, from: Pos, name: &str, near: Option<f64>) -> Result<Option<Step>, BridgeError> {
     dig::dig(player, who, level, from, name, near)
 }

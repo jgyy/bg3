@@ -47,7 +47,7 @@ const GROUPS: [&str; 4] = ["PotionsList", "ElixirsList", "GrenadesList", "Coatin
 /// What a recipe's name starts with to be brewed before all others.
 const FIRST: &str = "Potion of Healing";
 /// Other windows the panel is never opened over.
-const BUSY: [&str; 7] = ["Dialogue", "Dialog_box", "Trade", "ContainerInventory", "LevelUp", "Book", "Reward"];
+const BUSY: [&str; 7] = ["Dialogue", "Dialog_box", "Trade", crate::play::story::upkeep::camp::CHEST_PANEL, "LevelUp", "Book", "Reward"];
 
 /// How far the alchemy has come.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

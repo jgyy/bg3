@@ -20,6 +20,10 @@
 //! drained with every hit). Those to be cast come after: each opens the way to the next ring, and each power had makes the
 //! culling reach further. A host who took in the Astral-touched tadpole has the outer ring open too: the expertise in what is
 //! said in talks, the spell undone, and the cast that costs nothing (which the shield of thralls leads to).
+//!
+//! The game itself says how many are to spend: a count on the button by the small map ([`badge`]). While it shows any, the screen is
+//! due, whatever the bot heard of (a save loaded from before the spending brings them back with no word of it: one lay unspent so on
+//! 2026-12-22, with the look every two hours all there was; the user: "make use of available tadpole").
 
 use std::time::{Duration, Instant};
 
@@ -41,6 +45,12 @@ const EVERY: Duration = Duration::from_secs(2 * 60 * 60);
 /// How long after the last specimen was picked up the screen is opened for them all (body after body looted, each with one, it was
 /// opened four times in twenty seconds).
 const GATHERED: Duration = Duration::from_secs(45);
+/// The HUD's widget with the button of the powers, and the count on it of the tadpoles to spend (nothing shown at none).
+const BADGE: (&str, &str) = ("Minimap", "TadpoleCount");
+/// How long the count is seen on the HUD before the screen is opened for it.
+const NOTICED: Duration = Duration::from_secs(4);
+/// How long after the screen was last opened it is opened again for the same count, where it was not gone through to the end.
+const AGAIN: Duration = Duration::from_secs(3 * 60);
 /// The key that opens the screen (the game's `UIToggleTadpoleTree`).
 const KEY: &str = "b";
 /// The screen's widget.
@@ -63,7 +73,7 @@ const AT_MOST: Duration = Duration::from_secs(120);
 /// Set once the dream's visitor has opened the powers to the party (`DB_GLO_TadpoleTreeEnabled`).
 const TREE_UNLOCKED: &str = "GLO_Tadpole_State_TreeUnlocked_f7691d3d-345b-4984-8eed-6f238a9f84be";
 /// Other windows the screen is never opened over.
-const BUSY: [&str; 9] = ["Dialogue", "Dialog_box", "Trade", "ContainerInventory", "LevelUp", "Book", "Reward", "JournalMap", "CharacterPanel"];
+const BUSY: [&str; 9] = ["Dialogue", "Dialog_box", "Trade", crate::play::story::upkeep::camp::CHEST_PANEL, "LevelUp", "Book", "Reward", "JournalMap", "CharacterPanel"];
 
 /// The powers in the order they are wished for, by the game's names for them (a passive's `PassiveName`, a spell's
 /// `PrototypeID`; bg3.wiki/wiki/Illithid_powers): Favourable Beginnings, Cull the Weak (which needs Concentrated Blast), Luck of
@@ -146,6 +156,10 @@ pub struct Tadpoles {
     unlocked: u32,
     /// whose powers the screen showed as the last portrait was clicked (its name plate)
     shown: Option<String>,
+    /// since when the HUD has shown tadpoles to spend
+    noticed: Option<Instant>,
+    /// how many nobody of the party had a power on offer for when the screen was last gone through, and who the party was
+    left: Option<(u32, Vec<String>)>,
 }
 
 /// The game's name for the power a button of the screen shows.
@@ -179,14 +193,33 @@ fn to_spend(screen: &Node) -> u32 {
     screen.named("TadpoleCountTxt").and_then(|n| n.text.as_deref()).and_then(|t| t.trim().trim_start_matches('x').parse().ok()).unwrap_or(0)
 }
 
+/// How many tadpoles the HUD says are to spend.
+fn badge(screen: &Screen) -> u32 {
+    screen.widget(BADGE.0).and_then(|w| w.named(BADGE.1)).and_then(|n| n.text.as_deref()).and_then(|t| t.trim().trim_start_matches('x').parse().ok()).unwrap_or(0)
+}
+
+/// The host and the companions, by name.
+fn party(player: &Player) -> Vec<String> {
+    let mut all: Vec<String> = player.story.host().into_iter().map(str::to_string).chain(player.story.companions().iter().map(|c| c.to_string())).collect();
+    all.sort_unstable();
+    all
+}
+
+/// Whether the screen is opened for the `count` the HUD has shown for `seen`: not where that many were `left` over with the same
+/// party, nor again within [`AGAIN`] of its last opening (`opened` ago).
+fn called_for(count: u32, seen: Duration, left: bool, opened: Option<Duration>) -> bool {
+    count > 0 && !left && seen >= NOTICED && opened.is_none_or(|ago| ago >= AGAIN)
+}
+
 /// Of the powers on offer (their places among the screen's buttons), the one most wished for: by [`WISHED`], then any other.
 fn choose(names: &[String], offered: &[usize]) -> Option<usize> {
     let rank = |at: &usize| names.get(*at).and_then(|name| WISHED.iter().position(|w| w == name)).unwrap_or(WISHED.len());
     offered.iter().copied().min_by_key(|at| (rank(at), *at))
 }
 
-/// Whether the tadpoles are to be seen to now: a specimen was picked up, or the screen has not been gone through for long.
-fn due(player: &mut Player) -> bool {
+/// Whether the tadpoles are to be seen to now: a specimen was picked up, the HUD shows some to spend, or the screen has not been gone
+/// through for long.
+fn due(player: &mut Player, screen: &Screen) -> bool {
     // (What the game told of before the bot was started is told again at its start: a specimen of then was gone through for then.
     // One old pick-up opened the screen after every start, with nothing to spend.)
     if player.story.tadpoles.began.is_none() {
@@ -206,6 +239,17 @@ fn due(player: &mut Player) -> bool {
     if player.story.tadpoles.found.is_some_and(|t| t.elapsed() >= GATHERED) {
         player.story.tadpoles.found = None;
         return true;
+    }
+    let count = badge(screen);
+    if count == 0 {
+        (player.story.tadpoles.noticed, player.story.tadpoles.left) = (None, None);
+    } else if player.story.tadpoles.found.is_none() {
+        let seen = player.story.tadpoles.noticed.get_or_insert_with(Instant::now).elapsed();
+        let left = player.story.tadpoles.left.as_ref().is_some_and(|(n, who)| *n == count && *who == party(player));
+        if called_for(count, seen, left, player.story.tadpoles.gone_through.map(|t| t.elapsed())) {
+            log_info!(LOG, "the HUD shows {count} tadpoles to spend: to the Illithid Powers screen");
+            return true;
+        }
     }
     // (Not for the bot's being started again: that opened the screen with nothing to spend four times in half an hour.)
     player.story.tadpoles.gone_through.unwrap_or(began).elapsed() >= EVERY
@@ -233,7 +277,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             // lost: pressed as the fade lifted, the screen did not open three times in an evening, each waited on for six
             // seconds, and the tadpoles were left half an hour more.)
             let deaf = super::faded(screen) || player.story.waypoints.busy() || player.saved_at.is_some_and(|t| t.elapsed() < crate::play::story::waypoint::AFTER_SAVE);
-            if !free || deaf || !due(player) {
+            if !free || deaf || !due(player, screen) {
                 return Ok(None);
             }
             let host = player.story.host.clone().unwrap_or_default();
@@ -284,6 +328,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                     return Ok(Some(Step::Waited("another round of the party's tadpoles".into())));
                 }
                 let unlocked = player.story.tadpoles.unlocked;
+                player.story.tadpoles.left = Some((to_spend(&tree), party(player)));
                 return close(player, &tree, &format!("everybody seen to, {unlocked} powers unlocked"));
             };
             match clicked {
@@ -409,6 +454,7 @@ fn close(player: &mut Player, tree: &Node, why: &str) -> Result<Option<Step>, Br
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bridge::ui::View;
 
     /// A screen with these powers' buttons (each on offer or not) and this count shown.
     fn tree(count: Option<&str>) -> Node {
@@ -421,6 +467,21 @@ mod tests {
         assert_eq!(to_spend(&tree(Some("x3"))), 3);
         assert_eq!(to_spend(&tree(Some("x12"))), 12);
         assert_eq!(to_spend(&tree(None)), 0, "nothing shown: none");
+    }
+
+    #[test]
+    fn the_count_on_the_hud_calls_for_the_screen_once() {
+        let hud = |count: &str| {
+            let text = Node { name: "TadpoleCount".into(), kind: "TextBlock".into(), text: Some(count.into()), ..Node::default() };
+            Screen::new(vec![View { view: 1, tree: Node { name: "Minimap".into(), kind: "ls.UIWidget".into(), children: vec![text], ..Node::default() } }])
+        };
+        assert_eq!((badge(&hud("1")), badge(&hud("12")), badge(&hud(""))), (1, 12, 0), "as the live game shows it, 2026-12-22");
+        let secs = Duration::from_secs;
+        assert!(called_for(1, secs(5), false, None), "one brought back by a load is spent, with no word of it");
+        assert!(!called_for(1, secs(1), false, None), "not for a flicker");
+        assert!(!called_for(0, secs(60), false, None), "none shown: nothing to spend");
+        assert!(!called_for(2, secs(60), true, Some(secs(3600))), "nobody has a power on offer for them: not opened over and over");
+        assert!(!called_for(1, secs(60), false, Some(secs(30))) && called_for(1, secs(60), false, Some(AGAIN)), "a screen that did not open is tried again, a while after");
     }
 
     #[test]

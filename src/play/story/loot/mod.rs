@@ -15,6 +15,7 @@
 //! a hunt is what it is at (a party with nothing to eat rests by halves, and loses the fights after).
 
 pub(crate) mod books;
+pub(crate) mod finds;
 mod food;
 pub(crate) mod jars;
 pub(crate) mod lock;
@@ -215,8 +216,6 @@ pub struct Loot {
     took: Option<Instant>,
     /// whether it was pressed once more since, the window having stayed open
     took_again: bool,
-    /// when the camp chest's panel was last asked to close, and whether by the escape key
-    chest_closing: Option<(Instant, bool)>,
     /// the bodies whose window did not come up when opened, each once for every time: opened again before they are left
     unopened: Vec<String>,
     /// when the game was last asked for the party's belongings in a prison's chest
@@ -237,6 +236,8 @@ pub struct Loot {
     deferred: Vec<(String, Instant)>,
     /// the books read
     pub(crate) books: books::Books,
+    /// what passed checks have shown
+    finds: finds::Finds,
     /// the choices already clicked in the reward window open
     chosen: Vec<i64>,
     /// when a choice was last clicked there
@@ -290,6 +291,7 @@ impl Loot {
         self.emptied.clear();
         self.round.clear();
         self.traps = traps::Traps::default();
+        self.finds = finds::Finds::default();
         self.foraging = None;
         self.belongings_asked = None;
         self.belongings = None;
@@ -435,12 +437,9 @@ pub(crate) fn open_body(player: &mut Player, who: &str, body: &str) -> Result<bo
 /// Works the game's window of a container or a body opened: its Take All is pressed (the window closes of itself);
 /// one that stays open has it pressed once more and is closed. The step, or None when no such window is up.
 pub fn window(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result<Option<Step>, BridgeError> {
-    // (In camp only: what other containers open in is their own window, below.)
-    let in_camp = player.story.host().is_some_and(|host| player.state.in_camp(host));
-    if let Some(panel) = screen.widget(CHEST_PANEL).filter(|_| in_camp) {
-        return chest_panel(player, panel).map(Some);
+    if let Some(step) = super::upkeep::camp::chest_panel(player, screen)? {
+        return Ok(Some(step));
     }
-    player.story.loot.chest_closing = None;
     let Some(shown) = screen.widget(WINDOW.0) else { return Ok(None) };
     // (What it holds is on show before it is taken: a player looks at it.)
     if !player.seen(WINDOW.0) {
@@ -488,39 +487,6 @@ pub fn window(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result
         }
     }
     Ok(Some(Step::Waited("a container's window is open".into())))
-}
-
-/// The panel the camp's chest opens in: the chest's things beside the party's packs, not a container's own window (the bot looked for
-/// that one only, and the chest's panel stayed up until the party left camp, 2026-12-18: "in camp when character open the treasure
-/// chest the window dont close at all until out of camp").
-const CHEST_PANEL: &str = "ContainerInventory";
-/// How long a close of the chest's panel is given before it is asked again (by the escape key, from the second time).
-const CHEST_CLOSES: Duration = Duration::from_millis(1500);
-
-/// Works the camp chest's panel: the things the party has no use for are laid in while it is up (see `upkeep::camp::window`), then it
-/// is closed, by its close button, else the escape key.
-fn chest_panel(player: &mut Player, panel: &crate::bridge::ui::Node) -> Result<Step, BridgeError> {
-    match super::upkeep::camp::window(player)? {
-        super::upkeep::camp::Window::Held(step) => return Ok(step),
-        super::upkeep::camp::Window::Other | super::upkeep::camp::Window::Close => {}
-    }
-    if player.story.loot.chest_closing.is_some_and(|(t, _)| t.elapsed() < CHEST_CLOSES) {
-        return Ok(Step::Waited("the camp chest's panel closes".into()));
-    }
-    let tried = player.story.loot.chest_closing.is_some();
-    let close = panel.walk().into_iter().find(|n| n.is_button() && n.enabled != Some(false) && n.name.to_lowercase().contains("close")).map(|n| n.id);
-    match close.filter(|_| !tried) {
-        Some(id) => {
-            player.bridge.ui_act(&json!({ "click": { "id": id } }))?;
-            player.story.loot.chest_closing = Some((Instant::now(), false));
-        }
-        None => {
-            log_info!(LOG, "the camp chest's panel stays up: closing it with the escape key");
-            player.bridge.input(&json!([{ "key": "escape" }]))?;
-            player.story.loot.chest_closing = Some((Instant::now(), true));
-        }
-    }
-    Ok(Step::Acted("closed the camp chest's panel".into()))
 }
 
 /// The window a quest or an act gives its reward in, when it asks which of its things to take (its Accept stays shut

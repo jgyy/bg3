@@ -208,6 +208,8 @@ pub(in crate::play::story) fn muster(player: &mut Player, host: &str, what: &str
 
 /// How often the companions near the host are looked at to be chained to its group.
 const CHAIN_EVERY: Duration = Duration::from_secs(2);
+/// How often the party is looked at in a fight to be chained together.
+const CHAIN_IN_FIGHTS: Duration = Duration::from_millis(500);
 /// How soon the story looks again where it waits on something and nothing was ordered: a wait is over within a
 /// moment of what it waits for, not at the next of the looks an order under way is given.
 const LOOK_AGAIN: Duration = Duration::from_millis(800);
@@ -230,25 +232,45 @@ const FETCH_BY_MAP: Duration = Duration::from_secs(40);
 
 /// Keeps the party chained together in a fight as well: whoever a jump or a door had unlinked before it began stood a portrait apart from the
 /// others for the whole of it (the user, 2026-12-20: "combine party members during battle"). Every member alive that is not in the host's
-/// group is attached to it now and then (the engine links from near only, so one far off is linked once it has come up); not while a long
-/// jump down is made, nor one that goes through a passage by itself, nor where the host is to go on alone.
+/// group is attached to it at once (the engine links from near only, so one far off is linked once it has come up). Whoever is in the fight is,
+/// whatever parted them before it: a long jump, after which nobody was linked for a minute, or an errand the host goes on alone or unseen (the user,
+/// 2026-12-22: "when i say dont split party i meant dont unchain the party"). One still out of the fight follows its leader's jumps where it is
+/// linked, so it is left out of the chain where it always was.
 pub fn keep_chained_in_fights(player: &mut Player) -> Result<(), BridgeError> {
-    if player.travel.chain_looked.is_some_and(|t| t.elapsed() < CHAIN_EVERY) || player.travel.falling.is_some_and(|t| t.elapsed() < FALLING_FOR) {
+    if player.travel.chain_looked.is_some_and(|t| t.elapsed() < CHAIN_IN_FIGHTS) {
         return Ok(());
     }
     player.travel.chain_looked = Some(Instant::now());
-    if player.travel.solo || player.story.current().is_some_and(|o| !o.unseen.is_empty() || o.apart) {
-        return Ok(());
-    }
+    let loose = player.travel.solo || player.travel.falling.is_some_and(|t| t.elapsed() < FALLING_FOR) || player.story.current().is_some_and(|o| !o.unseen.is_empty() || o.apart);
     let Some(host) = crate::play::story::host(player)? else { return Ok(()) };
+    let hosts_fight = player.bridge.is("IsInCombat", &host)?;
+    // (A fight begun since the last look: its own tellings.)
+    if !player.fighting_since.is_some_and(|since| player.travel.chained_told.is_some_and(|told| told >= since)) {
+        player.travel.chained_in.clear();
+        player.travel.chained_told = Some(Instant::now());
+    }
     for member in party(player)? {
-        if same(&member, &host) || player.bridge.hitpoints(&member)?.is_none_or(|hp| hp <= 0) || linked(player, &member, &host)? || chart::passing(player, &member)? {
+        if same(&member, &host) || linked(player, &member, &host)? || player.bridge.hitpoints(&member)?.is_none_or(|hp| hp <= 0) {
+            continue;
+        }
+        // (Nor one on its way through a door by itself, for the moment it takes: the door would carry along all who are linked to it.)
+        let fights = player.bridge.is("IsInCombat", &member)?;
+        if chart::passing(player, &member)? || !chained_in_fight(hosts_fight && fights, loose) {
             continue;
         }
         player.bridge.call("AttachToPartyGroup", &[serde_json::json!(member), serde_json::json!(host)])?;
-        crate::log_debug!(LOG, "{member} is chained to the party in the fight");
+        // (Told once a fight: one too far off to be linked is asked for at every look.)
+        if player.travel.chained_in.insert(member.clone()) {
+            log_info!(LOG, "{member} is chained to the party in the fight");
+        }
     }
     Ok(())
+}
+
+/// Whether a member found unlinked in a fight is chained to the host: one that is in the fight with it (`both_fight`) always, any other unless
+/// something has the two apart for now (`loose`).
+fn chained_in_fight(both_fight: bool, loose: bool) -> bool {
+    both_fight || !loose
 }
 
 /// Keeps the party chained together (the user: all four, always; they follow the host by themselves then): every companion
@@ -594,6 +616,13 @@ mod tests {
         recall.fetched = Some(now);
         assert!(!comes(&recall, ledge, 9.0), "nearer by the host's own walk");
         assert!(comes(&recall, [70.0, 46.0, 3.2], 9.0), "it has walked off itself");
+    }
+
+    #[test]
+    fn whoever_is_in_the_fight_is_chained_whatever_parted_them() {
+        assert!(chained_in_fight(true, true), "a long jump just before it, or an errand for one");
+        assert!(chained_in_fight(true, false) && chained_in_fight(false, false));
+        assert!(!chained_in_fight(false, true), "one still up on the ledge would jump after its leader");
     }
 
     #[test]

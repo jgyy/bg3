@@ -2,8 +2,13 @@
 //! A fight is told by who stands in it, so a lair walked into while exploring is fought as well as one the story leads
 //! to. The enemies are named by (parts of) their story names; the sources are the story's scripts and bg3.wiki.
 
+use std::time::Instant;
+
 use super::tactics::Foe;
+use super::LOG;
 use crate::bridge::BridgeError;
+use crate::log_info;
+use crate::play::story::gear::forge::{GRYM, VALVE};
 use crate::play::Player;
 
 /// A hard fight's plan.
@@ -188,6 +193,27 @@ pub(super) fn without_ansur(player: &mut Player, foes: Vec<Foe>) -> Result<Vec<F
     // (Nothing struck at him is a round the party has not stood idle in: it is not walked off from.)
     player.combat.strikes(round);
     Ok(foes.into_iter().filter(|f| f.name != ansur).collect())
+}
+
+/// The status Grym glows with while the lava has him hot: without it nothing harms him.
+const GLOWING: &str = "UND_ADAMANTINEGOLEM_SUPERHEATED";
+/// The game's flag on a lever that is not to be moved now.
+const BLOCKED: &str = "GLO_Lever_State_Blocked_473cad6c-a161-43ca-b1ed-8f9d4cb5ea57";
+/// How far beyond its walk one still gets to the valve, in metres.
+const BY_THE_VALVE: f64 = 2.5;
+
+/// Has `who` let the lava in again where Grym, the Adamantine Forge's guardian, has cooled: he takes harm only while he glows. (Struck
+/// nine rounds long with 40 of his 210 hit points left, he took none, the valve two metres off, 2026-12-22.)
+pub(super) fn valve(player: &mut Player, who: &str, t: &mut super::Turn, foes: &[Foe], movement: f64) -> Result<bool, BridgeError> {
+    let cold = foes.iter().any(|f| crate::bridge::osi::same(&f.name, GRYM)) && t.actions > 0 && !player.bridge.has_status(GRYM, GLOWING)?;
+    if !cold || player.bridge.flag(BLOCKED, VALVE)? || !player.bridge.distance(who, VALVE)?.is_some_and(|d| d <= movement + BY_THE_VALVE) {
+        return Ok(false);
+    }
+    log_info!(LOG, "{who} turns the valve: Grym has cooled, and only the lava makes him one to harm");
+    player.bridge.use_item(who, VALVE, "bg3bot_valve")?;
+    t.actions -= 1;
+    t.doing = Some(super::Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: super::QUIET_TIME, charged: None, deed: super::Deed::Quiet, action: false, at: None });
+    Ok(true)
 }
 
 #[cfg(test)]

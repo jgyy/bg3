@@ -293,7 +293,14 @@ pub(crate) fn ask(state_dir: &Path, id: &str) -> std::io::Result<()> {
 /// campaign it goes on with: the one asked for, else the one played last, which the game's main menu continues. (With a new one
 /// asked for (`new_game`), what it remembers stays until that one begins.)
 pub(crate) fn settle(state_dir: &Path, new_game: bool, difficulty: Difficulty) -> Now {
-    let kept = Memory::load(&Memory::path(state_dir)).campaign;
+    let memory = Memory::load(&Memory::path(state_dir));
+    let kept = memory.campaign;
+    // (A side branch may be another campaign's: what is known of it and of the way back to the run is in the memory at hand, and nothing in the
+    // game's list is put aside meanwhile.)
+    if let Some(under) = memory.branch.filter(|_| !new_game) {
+        log_info!(LOG, "the side branch \"{}\" is under way: the bot goes on with it", under.name);
+        return Now { id: kept, difficulty, pick: None };
+    }
     let wish = std::fs::read_to_string(wish_file(state_dir)).ok();
     let _ = std::fs::remove_file(wish_file(state_dir));
     let Some(campaigns) = tidied(state_dir) else {
@@ -348,6 +355,11 @@ impl Pick {
     fn of(campaign: &Campaign) -> Option<Pick> {
         let newest: Vec<_> = campaign.saves.iter().filter_map(|s| s.number).take(Self::KNOWN_BY).collect();
         (!newest.is_empty()).then_some(Pick { newest, at: 0, looked: 0 })
+    }
+
+    /// The way to the campaign that holds `save`, whichever it is.
+    pub(crate) fn to(save: (bool, u64)) -> Pick {
+        Pick { newest: vec![save], at: 0, looked: 0 }
     }
 
     /// The save to load of it.

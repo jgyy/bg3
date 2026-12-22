@@ -2,7 +2,8 @@
 //! with what goes wrong around it.
 //!
 //! - **Battery**: below 30% the game is saved (F5, quicksave) and stopped; play resumes at 90% (see [`super::power`]).
-//! - **Crash**: the game's crash reporter is closed and the game started again; it goes on from the latest save.
+//! - **Crash**: the game's crash reporter is closed and the game started again; it goes on from the latest save. What the
+//!   game crashes at twice within the hour is put off ([`super::launch::crashes`]).
 //! - **Hang**: a game that draws no frame for [`HANG`] is stopped and started again.
 //! - **Sound**: muted while the game is not on screen, full volume when it is (see [`super::audio`]).
 //! - **Frame rate**: measured at 1x speed now and then while playing (see [`super::framerate`]); under 30 frames a
@@ -14,22 +15,25 @@
 //! Only one game ever runs: the bot starts one only when no `bg3` process exists, and a stop waits until none is left.
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::audio::Muter;
 use super::framerate::Meter;
+use super::launch::crashes::{self, Crashes, TOO_MANY};
 use super::launch::steam;
 use super::launch::{self, Launcher};
 use super::power::{self, Gate};
 use super::settings;
-use crate::base::{sleep, stopped, Interrupted};
+use crate::base::{home, sleep, stopped, Interrupted};
 use crate::bridge::{Bridge, BridgeError};
 use crate::campaigns::Difficulty;
 use crate::logging::Logger;
+use crate::play::memory::Memory;
 use crate::play::menus::creation::Character;
+use crate::play::story::walkthrough::branches;
 use crate::play::{Player, Step};
 use crate::{log_debug, log_error, log_info, log_warning};
 
@@ -56,6 +60,8 @@ const SAVE_TIME: Duration = Duration::from_secs(8);
 const SLOW_STEP: Duration = Duration::from_millis(400);
 /// How often Steam is looked at while the game runs.
 const STEAM_EVERY: Duration = Duration::from_secs(20);
+/// How long before the game was found gone the system's report of its crash may have been written.
+const REPORT_AHEAD: Duration = Duration::from_secs(60);
 /// How often the log sums up how the steps went (how many, how long, how much each asked).
 const CADENCE_EVERY: Duration = Duration::from_secs(60);
 /// The most of the game's time a frame may cover, in seconds: with more, the game's client falls behind the walk of
@@ -117,14 +123,18 @@ pub struct Supervisor {
     /// whether the graphics ladder's step changed since the game started: the game is saved and started again at
     /// the next quiet moment (it reads its settings as it starts)
     regrade: bool,
-    /// the process whose bridge last answered
+    /// the process whose bridge last answered (none once the bot itself stopped the game)
     answered: Option<i64>,
+    /// when the game was found gone with nothing left of it, until it is told whether it crashed or was closed
+    vanished: Option<SystemTime>,
     /// how the steps of the minute went
     cadence: Cadence,
     /// the watch for the party standing with nothing done
     idle: super::idle::Watch,
     /// the watch on Steam beside the game
     steam: SteamWatch,
+    /// what the party was at when the game crashed
+    crashes: Crashes,
 }
 
 /// The watch on Steam while the game runs: a Steam that quit is started again, and the game after it (it reaches Steam,
@@ -301,6 +311,29 @@ fn take_load(state_dir: &std::path::Path) -> Option<Asked> {
     asked(&line)
 }
 
+/// The file by which `bg3bot branch` asks the bot to go through a side branch, by its name.
+fn branch_file(state_dir: &std::path::Path) -> PathBuf {
+    state_dir.join("branch")
+}
+
+/// Asks the bot of `state_dir` to go through the side branch `name` for its achievement (the running one at once, else the next).
+pub(crate) fn ask_branch(state_dir: &std::path::Path, name: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(state_dir)?;
+    std::fs::write(branch_file(state_dir), format!("{name}\n"))
+}
+
+/// Whether a side branch is asked for in `state_dir`, or under way: it is played though the run's credits have rolled.
+pub(crate) fn branch_waits(state_dir: &std::path::Path) -> bool {
+    branch_file(state_dir).exists() || Memory::load(&Memory::path(state_dir)).branch.is_some()
+}
+
+/// The side branch asked for in `state_dir`, taken (once).
+fn take_branch(state_dir: &std::path::Path) -> Option<String> {
+    let name = std::fs::read_to_string(branch_file(state_dir)).ok()?;
+    let _ = std::fs::remove_file(branch_file(state_dir));
+    Some(name.trim().to_string()).filter(|name| !name.is_empty())
+}
+
 /// The graphics ladder's step kept in the state folder (0 when none).
 pub fn ladder_step(state_dir: &std::path::Path) -> i64 {
     std::fs::read_to_string(ladder_file(state_dir)).ok().and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(0).clamp(-settings::BOOSTS, settings::STEPS)
@@ -371,9 +404,11 @@ impl Supervisor {
             fps_now: None,
             regrade: false,
             answered: None,
+            vanished: None,
             cadence: Cadence::default(),
             idle: Default::default(),
             steam: SteamWatch::default(),
+            crashes: Crashes::default(),
         }
     }
 
@@ -431,6 +466,34 @@ impl Supervisor {
         }
     }
 
+    /// Takes in a crash of the game: what the party was at is told, and put off where the game crashed at it before within the hour.
+    fn crashed(&mut self) {
+        let Some(at) = self.player.story.at_work() else { return };
+        let times = self.crashes.note(at, Instant::now());
+        log_warning!(LOG, "the party was at \"{at}\" when the game crashed (crash {times} at it within the hour)");
+        if times >= TOO_MANY && self.player.story.put_off_crashing(at) {
+            log_warning!(LOG, "\"{at}\" is put off: the game is not crashed at it a third time");
+        }
+    }
+
+    /// Stops the game for a reason of the bot's own.
+    fn stop_game(&mut self, limit: Duration) {
+        launch::stop_game(limit);
+        self.answered = None;
+    }
+
+    /// Tells how a game that vanished ended, now that the next one runs: a crash where the system wrote a report of one, else closed by
+    /// somebody (it was force-quit from Activity Monitor, and started again without a word, 2026-12-22: "game closed fix it").
+    fn tell_the_end(&mut self) {
+        let Some(at) = self.vanished.take() else { return };
+        if crashes::reported(&home().join(crashes::REPORTS), at - REPORT_AHEAD) {
+            log_warning!(LOG, "the game had crashed (the system has a report of it): it was started again");
+            self.crashed();
+        } else {
+            log_warning!(LOG, "the game had been closed from outside the bot (quit or force-quit; no crash report): it was started again. `bg3bot stop` keeps it closed");
+        }
+    }
+
     /// Starts the game unless one runs, then waits for the bridge.
     fn ensure_game(&mut self) -> Result<bool, Interrupted> {
         if let Ok(ping) = self.player.bridge.ping() {
@@ -445,13 +508,18 @@ impl Supervisor {
         // reset kills it so, with its launcher still standing.)
         let gone = |pid: Option<i64>| pid.is_some_and(|pid| !launch::alive(pid as i32));
         let answered = self.answered.take();
-        if gone(answered) && !launch::game_pids().is_empty() {
+        let nothing_left = launch::game_pids().is_empty();
+        if gone(answered) && !nothing_left {
             log_warning!(LOG, "the game's process is gone (it crashed): stopping what is left of it and starting it again");
+            self.crashed();
             launch::stop_game(Duration::from_secs(20));
         }
         if launch::close_crash_reporter() {
             log_warning!(LOG, "the game crashed: closing its crash reporter and starting it again");
+            self.crashed();
             launch::stop_game(Duration::from_secs(20));
+        } else if gone(answered) && nothing_left {
+            self.vanished = Some(SystemTime::now());
         }
         if self.opts.no_launch {
             sleep(Duration::from_secs(5))?;
@@ -482,6 +550,7 @@ impl Supervisor {
             if let Ok(ping) = self.player.bridge.ping() {
                 log_info!(LOG, "the bridge answers");
                 self.answered = Some(ping.pid);
+                self.tell_the_end();
                 self.player.bridge.story_heard();
                 return Ok(true);
             }
@@ -520,12 +589,22 @@ impl Supervisor {
         }
         sleep(SAVE_TIME)?;
         self.player.save_written();
-        launch::stop_game(Duration::from_secs(20));
+        self.stop_game(Duration::from_secs(20));
         self.regrade = false;
         self.steam.restart = false;
         self.frames = None;
         self.meter.forget(Instant::now());
         Ok(true)
+    }
+
+    /// Begins the next side branch, the run's credits having rolled: an achievement it missed is had from an older save. Whether one is begun.
+    fn another_branch(&mut self) -> bool {
+        while let Some(name) = branches::next(&mut self.player) {
+            if branches::begin(&mut self.player, name, true) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Looks at Steam now and then while the game runs: a Steam that quit is started again (in the background); once
@@ -560,7 +639,7 @@ impl Supervisor {
                 let _ = self.player.bridge.input(&json!([{ "key": "f5" }]));
                 sleep(Duration::from_secs(8))?;
             }
-            launch::stop_game(Duration::from_secs(30));
+            self.stop_game(Duration::from_secs(30));
         }
         sleep(Duration::from_secs(60))
     }
@@ -590,7 +669,7 @@ impl Supervisor {
             Some((n, at)) if n == sdl.frame => {
                 if at.elapsed() > HANG && !self.opts.no_launch {
                     log_warning!(LOG, "no frame drawn for {}s: restarting the game", HANG.as_secs());
-                    launch::stop_game(Duration::from_secs(20));
+                    self.stop_game(Duration::from_secs(20));
                     self.frames = None;
                 }
             }
@@ -647,7 +726,7 @@ impl Supervisor {
             // (Frames drawn, and the story's thread dead: nothing the bot asks is ever answered, and no frame count shows it.)
             if !self.opts.no_launch && self.player.bridge.story_silence() > STORY_HANG {
                 log_warning!(LOG, "the game's story has answered nothing for {} s: restarting the game", STORY_HANG.as_secs());
-                launch::stop_game(Duration::from_secs(20));
+                self.stop_game(Duration::from_secs(20));
                 self.frames = None;
                 self.player.bridge.story_heard();
                 continue;
@@ -661,10 +740,19 @@ impl Supervisor {
                 Some(Asked::Numbered(quick, number)) => self.player.load_numbered(quick, number),
                 None => {}
             }
+            if let Some(name) = take_branch(&self.opts.launcher.state_dir) {
+                branches::want(&mut self.player, &name);
+            }
+            if let Err(e) = branches::leave(&mut self.player, finished(&self.opts.launcher.state_dir)) {
+                log_debug!(LOG, "the run is not saved for the side branch yet: {e}");
+            }
+            if branches::over(&mut self.player) && branches::end(&mut self.player) && !self.another_branch() {
+                return Ok(Step::Finished);
+            }
             let (began, _, _) = (Instant::now(), self.player.bridge.take_tally(), self.player.bridge.take_spent());
             let step = self.player.step();
             if std::mem::take(&mut self.player.restart_game) && !self.opts.no_launch {
-                launch::stop_game(Duration::from_secs(20));
+                self.stop_game(Duration::from_secs(20));
                 self.frames = None;
             }
             let took = began.elapsed();
@@ -692,9 +780,18 @@ impl Supervisor {
             }
             match step {
                 Ok(Step::Finished) => {
+                    // (A side branch's credits are not the run's: it is gone on with from where it was left.)
+                    if self.player.branches.under.is_some() {
+                        branches::rolled(&mut self.player);
+                        sleep(self.opts.pace)?;
+                        continue;
+                    }
                     log_info!(LOG, "the credits rolled: the playthrough is complete");
                     if let Err(e) = note_finished(&self.opts.launcher.state_dir) {
                         log_info!(LOG, "that could not be written down: a bot started again plays on from the last save ({e})");
+                    }
+                    if self.another_branch() {
+                        continue;
                     }
                     return Ok(Step::Finished);
                 }
@@ -726,6 +823,10 @@ mod tests {
         note_finished(dir.path()).expect("written down");
         ask_new_game(dir.path(), &Wish::default()).expect("asked");
         assert!(!finished(dir.path()), "a new game is asked for");
+        assert!(!branch_waits(dir.path()), "no side branch");
+        ask_branch(dir.path(), "shovel").expect("asked");
+        assert!(branch_waits(dir.path()));
+        assert_eq!((take_branch(dir.path()).as_deref(), take_branch(dir.path())), (Some("shovel"), None), "taken once");
     }
 
     #[test]

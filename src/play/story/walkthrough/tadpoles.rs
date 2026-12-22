@@ -275,7 +275,8 @@ const fn jars(name: &'static str, level: &'static str, holder: &'static str) -> 
     Objective { optional: true, unwatched: true, ..plain(name, level, Goal::Specimens(holder), Done::Emptied(holder)) }
 }
 
-/// The parasites of the third act, gathered before the Lower City is gone through: every fight after it has their powers.
+/// The parasites of the third act, gathered before the Lower City is gone through, its shops too: every fight after it has their powers.
+/// (Behind the shops and a dozen errands, the six of the foundry's ship were walked away from at 25 m, 2026-12-22.)
 pub const LINE: &[Objective] = &[
     // Act3b_LOW_Boosters.txt: a trunk is used, never struck (the blow goes through it into the nursery). Its two Steel Watchers fell
     // in the fight for Volo on these docks.

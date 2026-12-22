@@ -433,3 +433,8 @@ pub(super) const HIGH_HARPER: &[Objective] = &[
         ..plain("bring Jaheira home to her children", "CTY_Main_A", Goal::Talk(RION), Done::Flag(MET_FAMILY))
     },
 ];
+
+/// The street music, for the achievement "Busker". (Of its own, once Minsc is had: tied to the city's exploring before, it would have gone with that at the
+/// twelfth level, and hired by the way the bard took the place Jaheira was needed in, 2026-12-22.)
+pub(super) const BUSKING: &[Objective] =
+    &[Objective { optional: true, needs: Some(&Done::Level(12)), ..plain("play in the streets for a hundred coins", "CTY_Main_A", Goal::Busk, Done::Had(crate::play::story::upkeep::busk::BUSKER)) }];

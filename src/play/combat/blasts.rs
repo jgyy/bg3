@@ -9,12 +9,21 @@
 //! he did 353 of the party's 792, most of it in two turns, with a chain lightning and a cone of cold never cast (2026-12-16;
 //! bg3.wiki/wiki/Chain_Lightning, /Cone_of_Cold, /Sculpt_Spells).
 
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
 use super::budget::Cost;
 use super::tactics::{self, Foe, MELEE_HEIGHT, SPELL_RANGE};
 use super::{can_cast, Turn};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
-use crate::play::Player;
+use crate::log_info;
+use crate::logging::Logger;
+use crate::play::{story, Player};
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.combat");
 
 /// What a spell's hurt covers, in metres.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -215,6 +224,27 @@ pub(super) fn best(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result
         !kept.iter().any(|at| blast.shape.covers(from, aim.at, *at, tactics::CLEAR_OF_BLAST))
     };
     Ok(found.into_iter().find(|(_, aim, blast, _)| clear(aim, blast)).map(|(_, aim, blast, cost)| (blast.spell, aim.name.clone(), cost)))
+}
+
+/// How often the party is looked at for spirit guardians out of a fight.
+const CALLS_OFF_EVERY: Duration = Duration::from_secs(1);
+
+/// Ends the spirit guardians still about anybody of the party with no fight on, as a player gives up a concentration: they burn whoever is no friend within
+/// three metres of the cleric, a bystander, or one just knocked out. (The Stone Lord lay beaten and alive, Shadowheart walked up to him, and he was dead for
+/// good; the save made as the fight was won had them burning still, and he died of them again, 2026-12-22.)
+pub(crate) fn call_off(player: &mut Player) -> Result<(), BridgeError> {
+    if player.state.in_combat() || player.combat.called_off.is_some_and(|at| at.elapsed() < CALLS_OFF_EVERY) {
+        return Ok(());
+    }
+    player.combat.called_off = Some(Instant::now());
+    let burning: Vec<(String, &str)> = story::party(player)?.into_iter().flat_map(|member| tactics::GUARDED.map(|status| (member.clone(), status))).collect();
+    let asks: Vec<Value> = burning.iter().map(|(member, status)| json!({ "query": "HasActiveStatus", "args": [member, status, null] })).collect();
+    let answers = player.bridge.batch(&asks)?;
+    for ((member, status), _) in burning.iter().zip(&answers).filter(|(_, a)| a.pointer("/args/2").and_then(Value::as_i64) == Some(1)) {
+        log_info!(LOG, "no fight is on: {member} lets go of the guardians about it ({status})");
+        player.bridge.call("RemoveStatus", &[json!(member), json!(status), json!(member)])?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

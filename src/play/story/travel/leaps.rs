@@ -37,10 +37,12 @@ const RUN: f64 = 6.5;
 const ABOUT: f64 = 4.0;
 
 /// Unlinks every member of the party from every other, as before a long way down or over deep water: a linked member
-/// follows the leader's jump from wherever it stands, and one chained to another linked again comes along with it.
+/// follows the leader's jump from wherever it stands, and one chained to another linked again comes along with it. (Not those in a fight with the
+/// host: there each moves in its own turn and nobody follows, and the user wants the party chained in battle, 2026-12-22.)
 pub(crate) fn scatter(player: &mut Player, host: &str) -> Result<(), BridgeError> {
+    let hosts_fight = player.bridge.is("IsInCombat", host)?;
     for member in crate::play::story::party(player)? {
-        if !same(&member, host) {
+        if !same(&member, host) && !(hosts_fight && player.bridge.is("IsInCombat", &member)?) {
             player.bridge.call("DetachFromPartyGroup", &[json!(member)])?;
         }
     }

@@ -44,6 +44,8 @@ const HELPERS: [(&str, &str, &str); 3] = [
     ("LOOT_SCROLL_ConjureMinorElemental_a30864e5-06f0-4d14-9ea4-cb6870c0ddfe", "Target_ConjureElementals_Minor_Azer", "kit:azer"),
     ("LOOT_SCROLL_SummonQuasit_f912ea9b-0e2f-45b4-b12d-fa6ec89dc758", "Target_Summon_Quasit", "kit:quasit"),
 ];
+/// The scroll that calls Shovel, the quasit of the apothecary's cellar: read for an objective alone.
+const SHOVEL: (&str, &str, &str) = ("QUEST_FOR_SCROLL_SummonQuasit_6b881dce-b87f-4c3c-aa98-7ba4b07c009b", "Target_FOR_ThayanCellar_SummonQuasit", "kit:shovel");
 /// The scroll of disguise self, the spell of the choice it gives that makes a gnome of whoever reads it (small enough for a hole in a
 /// wall), the status it leaves, and what it is written down under until the next long rest.
 const GNOME: (&str, &str, &str, &str) = ("LOOT_SCROLL_DisguiseSelf_b3376ca4-393c-4191-aa67-a02c94d6a236", "Shout_DisguiseSelf_Gnome_Female", "DISGUISE_SELF_GNOME_FEMALE", "kit:gnome");
@@ -245,11 +247,12 @@ pub(crate) fn small(player: &mut Player, members: &[String], who: &str) -> Resul
 }
 
 /// Where `item`, out of `reader`'s own pack, is a scroll that calls a helper, has them read it: whether it was one, and was read. (An
-/// objective's: the quasit that takes the party's place in the djinni's lamp.)
+/// objective's: the quasit that takes the party's place in the djinni's lamp, and Shovel, whose scroll the story's own use of an item does not
+/// read, 2026-12-22.)
 pub(crate) fn read_out(player: &mut Player, reader: &str, item: &str) -> Result<bool, BridgeError> {
     let template = player.bridge.query("GetTemplate", &[json!(item), serde_json::Value::Null])?;
     let template = template.as_ref().and_then(|a| a.get(1)).and_then(serde_json::Value::as_str).unwrap_or_default();
-    match HELPERS.iter().find(|(of, ..)| same(of, template)) {
+    match HELPERS.iter().chain([&SHOVEL]).find(|(of, ..)| same(of, template)) {
         Some(helper) => call(player, reader, *helper),
         None => Ok(false),
     }

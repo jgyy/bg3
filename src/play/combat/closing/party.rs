@@ -1,13 +1,18 @@
-//! The party kept together in a fight: no member walks off from the others, and one that stands far from all of them is called back. (The user,
-//! 2026-12-20: "i dont want battle to be separated"; 2026-12-21: "i dont want party members separated during battle fix it thanks": the leash was
-//! thirty metres, and what stood beyond it was never called back.)
+//! The party kept together in a fight: no member goes farther from the others than the leash, as they would have to come after it (a gap, a
+//! platform, a wall between parts them, however near they stand), and a party that stands in more than one group gathers at one of them. (The user,
+//! 2026-12-20: "i dont want battle to be separated"; 2026-12-21: "i dont want party members separated during battle fix it thanks"; 2026-12-22: "i
+//! dont want party to be split during battle". The leash was thirty metres at first; then it was held to by the straight line to any one other, so
+//! that two pairs parted freely, and nobody was called back where the walkthrough had somebody guarded.)
 
-use super::{beside, free_blows, stage, standing, steps_out};
-use crate::bridge::osi::{flat_distance, Pos};
+use std::time::{Duration, Instant};
+
+use super::{beside, free_blows, leap_nearer, stage, steps_out, ITS_REACH};
+use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::combat::tactics::Foe;
-use crate::play::combat::{arts, can_cast, cast, tactics, Turn, LEAST_WALK, LOG, MAX_WALKS};
+use crate::play::combat::{acting, arts, can_cast, cast, tactics, Turn, LEAST_WALK, LOG, MAX_WALKS, SPELL_RANGE, STRIKE_IN};
+use crate::play::story::chart::Walks;
 use crate::play::{story, Player};
 
 /// How far from every one of the party's other members a member does not walk in a fight, in metres (height counted: a floor off is far).
@@ -20,6 +25,23 @@ const CROWD_LEASH: f64 = 10.0;
 const CROWD: usize = 8;
 /// How much farther than the leash a member stands from the others before it is called back, in metres (a step beyond is no straying).
 const SLACK: f64 = 3.0;
+/// What a metre of the way another has to walk or jump to a member counts for beside a metre of the straight line between them: round a table is no
+/// parting, round the house is one.
+const WAY_COUNTS: f64 = 0.6;
+/// How long a way to a member is looked for, in metres: whoever has farther to go stands apart from it, however near it looks.
+const FARTHEST: f64 = 25.0;
+/// What is added to how far one is that no way of [`FARTHEST`] metres leads to: over a chasm, up on a platform, behind a wall.
+const PARTED: f64 = 100.0;
+/// How many times the leash one goes from the others where the fight stands still, its enemies out of everybody's reach.
+const LOOSE: f64 = 2.0;
+/// How long the ground a member gets to is remembered while it stands still: a door opened meanwhile leads on.
+const GROUND_AGE: Duration = Duration::from_secs(20);
+/// How far a member moved is still where it was, in metres.
+const SAME_SPOT: f64 = 0.5;
+/// How near an enemy comes to whom the walkthrough has guarded before the party keeps by them, in metres, and how far above or below them at most.
+const THREATENED: (f64, f64) = (18.0, 4.0);
+/// What is noted of a turn in which nothing led back to the party: it is not looked for again.
+const NO_WAY_BACK: &str = "no way back to the party";
 
 /// The party leash in a fight against `foes` enemies: [`CROWD_LEASH`] against a crowd, else [`PARTY_LEASH`].
 pub(super) fn leash(foes: usize) -> f64 {
@@ -30,21 +52,152 @@ pub(super) fn leash(foes: usize) -> f64 {
     }
 }
 
-/// The nearest of `allies` to `p` and how far it is (height counted).
-fn nearest(allies: &[Pos], p: Pos) -> Option<(f64, Pos)> {
-    allies.iter().map(|a| ((flat_distance(*a, p).powi(2) + (a[1] - p[1]).powi(2)).sqrt(), *a)).min_by(|a, b| a.0.total_cmp(&b.0))
+/// The ground one of the party gets to: from where, when it was looked at, and the walks (None where the map tells nothing).
+#[derive(Debug, Clone)]
+pub(in crate::play::combat) struct Ground {
+    /// where the member stood
+    from: Pos,
+    /// when it was looked at
+    since: Instant,
+    /// its walks and jumps, [`FARTHEST`] metres of them
+    walks: Option<Walks>,
 }
 
-/// Whether a walk from `from` to `at` leaves the walker farther than `leash` from every one of `allies` (those standing and able),
-/// and farther than it stands from the nearest now: a walk back to them is none that leaves them. Nobody to leave: it does not.
-pub(super) fn leaves_the_party(allies: &[Pos], from: Pos, at: Pos, leash: f64) -> bool {
-    let far = |p: Pos| nearest(allies, p).map_or(0.0, |(d, _)| d);
-    !allies.is_empty() && far(at) > leash && far(at) > far(from)
+/// One of the party that is on its feet.
+struct Fellow {
+    /// who
+    name: String,
+    /// where it stands
+    at: Pos,
+    /// its walks and jumps from there
+    walks: Option<Walks>,
 }
 
-/// Whether a move of `who`'s from `from` to `at` (a flight, a leap, a step through the air) leaves the party in a fight against `foes` enemies.
+impl Fellow {
+    /// How far this one is from `spot`: the straight line, or the way it has to go where that is much longer. One that no way leads to is
+    /// [`PARTED`] from it. (Lae'zel flew ten metres to a wizard on his platform, forty-four by the way the others had to walk, and fought there
+    /// alone, 2026-12-22.)
+    fn apart(&self, spot: Pos) -> f64 {
+        let straight = span(self.at, spot);
+        match self.walks.as_ref().filter(|walks| walks.knows(spot)) {
+            Some(walks) => walks.to(&[spot]).first().copied().flatten().map_or(PARTED + straight, |way| straight.max(way * WAY_COUNTS)),
+            None => straight,
+        }
+    }
+}
+
+/// The metres between two spots, height counted.
+fn span(a: Pos, b: Pos) -> f64 {
+    (flat_distance(a, b).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+}
+
+/// Those of the party on their feet, with the ground each gets to.
+fn fellows(player: &mut Player) -> Result<Vec<Fellow>, BridgeError> {
+    let mut out = Vec::new();
+    for name in story::party(player)? {
+        if player.bridge.hitpoints(&name)?.is_none_or(|hp| hp <= 0) {
+            continue;
+        }
+        let Some(at) = player.bridge.position(&name)? else { continue };
+        let known = player.combat.grounds.get(&name).filter(|g| span(g.from, at) < SAME_SPOT && g.since.elapsed() < GROUND_AGE).map(|g| g.walks.clone());
+        let walks = match known {
+            Some(walks) => walks,
+            None => {
+                let walks = story::chart::walks_within(player, &name, at, FARTHEST)?;
+                player.combat.grounds.insert(name.clone(), Ground { from: at, since: Instant::now(), walks: walks.clone() });
+                walks
+            }
+        };
+        out.push(Fellow { name, at, walks });
+    }
+    Ok(out)
+}
+
+/// How far one is from the party whose others are `apart` metres off, each: from the farthest of the nearer half of them. With everybody within
+/// the leash of half the others no two groups can part (of four, a pair here and a pair there: each has but one by it, not two). For a summon,
+/// from the nearest of them.
+fn from_the_party(mut apart: Vec<f64>, summon: bool) -> f64 {
+    apart.sort_by(f64::total_cmp);
+    let near = if summon { 1 } else { apart.len().div_ceil(2) };
+    apart.get(near.saturating_sub(1)).copied().unwrap_or(0.0)
+}
+
+/// Whether one now `now` metres from the party is a leaver at `then` metres: beyond `leash`, and farther than it stands (a walk back to them is
+/// none that leaves them).
+fn strayed(now: f64, then: f64, leash: f64) -> bool {
+    then > leash && then > now
+}
+
+/// Whether a move of `who`'s from `from` to `at` leaves the party in a fight against `foes` enemies. Where the fight stands still (`loose`) the
+/// straight line alone counts, and twice as much of it: somebody has to get to the enemies that are left.
+pub(super) fn leaves(player: &mut Player, who: &str, from: Pos, at: Pos, foes: usize, loose: bool) -> Result<bool, BridgeError> {
+    let (others, own): (Vec<Fellow>, Vec<Fellow>) = fellows(player)?.into_iter().partition(|f| !same(&f.name, who));
+    let far = |spot: Pos| from_the_party(others.iter().map(|f| if loose { span(f.at, spot) } else { f.apart(spot) }).collect(), own.is_empty());
+    Ok(strayed(far(from), far(at), leash(foes) * if loose { LOOSE } else { 1.0 }))
+}
+
+/// Whether a move of `who`'s through the air (a flight, a step through the mists) leaves the party.
 pub(in crate::play::combat) fn strays(player: &mut Player, who: &str, foes: usize, from: Pos, at: Pos) -> Result<bool, BridgeError> {
-    Ok(leaves_the_party(&standing(player, who)?, from, at, leash(foes)))
+    let loose = player.combat.stalemate(player.state.round);
+    leaves(player, who, from, at, foes, loose)
+}
+
+/// Where those stand whom the walkthrough has the party guard and an enemy threatens: nobody is stood by for whom there is nothing to fear. (Three
+/// of the party kept to a circle round two customers, on the floors below Felogyr's top one and twenty metres off, while the fourth fought its
+/// household alone, 2026-12-22.)
+pub(super) fn watched(player: &mut Player, foes: &[Foe]) -> Result<Vec<Pos>, BridgeError> {
+    let mut out = Vec::new();
+    for kept in player.combat.guarded.clone() {
+        out.extend(player.bridge.position(kept)?.filter(|at| threatened(*at, foes)));
+    }
+    Ok(out)
+}
+
+/// Whether one of `foes` able to strike is near enough to `at` to threaten whoever stands there.
+fn threatened(at: Pos, foes: &[Foe]) -> bool {
+    foes.iter().any(|e| !e.asleep && e.hp > 0 && flat_distance(e.at, at) <= THREATENED.0 && (e.at[1] - at[1]).abs() <= THREATENED.1)
+}
+
+/// The groups the party stands in, a number for each of its `count` members: those `joined` two by two, or by way of others, stand in one.
+fn bands(count: usize, joined: impl Fn(usize, usize) -> bool) -> Vec<usize> {
+    let mut band: Vec<usize> = (0..count).collect();
+    for a in 0..count {
+        for b in a + 1..count {
+            if band[a] != band[b] && joined(a, b) {
+                let (stays, goes) = (band[a], band[b]);
+                band.iter_mut().filter(|n| **n == goes).for_each(|n| *n = stays);
+            }
+        }
+    }
+    band
+}
+
+/// The group of `bands` the others gather at, one and the same for everybody, that no two pass each other on the way: one with somebody `held` by
+/// an enemy in reach (it cannot come), then the largest, then the one nearest an enemy (`near`, how far each member's nearest is).
+fn home(bands: &[usize], held: &[bool], near: &[f64]) -> usize {
+    let of = |band: usize| (0..bands.len()).filter(move |i| bands[*i] == band);
+    let nearest = |band: usize| of(band).map(|i| near[i]).fold(f64::INFINITY, f64::min);
+    let rank = |a: usize, b: usize| {
+        let (held_a, held_b) = (of(a).any(|i| held[i]), of(b).any(|i| held[i]));
+        held_a.cmp(&held_b).then(of(a).count().cmp(&of(b).count())).then(nearest(b).total_cmp(&nearest(a))).then(b.cmp(&a))
+    };
+    bands.iter().copied().max_by(|a, b| rank(*a, *b)).unwrap_or(0)
+}
+
+/// The groups `party` stands in, in a fight against `foes` enemies.
+fn groups(party: &[Fellow], foes: usize) -> Vec<usize> {
+    let most = leash(foes) + SLACK;
+    bands(party.len(), |a, b| party[a].apart(party[b].at).min(party[b].apart(party[a].at)) <= most)
+}
+
+/// How the party stands in a fight against `foes` enemies, for the log: how far apart the farthest two of it are, and in how many groups it is.
+pub(in crate::play::combat) fn spread(player: &mut Player, foes: usize) -> Result<String, BridgeError> {
+    let party = fellows(player)?;
+    let widest = party.iter().flat_map(|a| party.iter().map(|b| span(a.at, b.at))).fold(0.0, f64::max);
+    let mut groups = groups(&party, foes);
+    groups.sort_unstable();
+    groups.dedup();
+    Ok(format!("{widest:.0} m across, {}", if groups.len() > 1 { format!("PARTED in {} groups", groups.len()) } else { "together".into() }))
 }
 
 /// The share of its hit points at or under which a member is hurt: it leaves the fight's front ([`ebb`]).
@@ -90,74 +243,209 @@ fn ebb(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64
     Ok(false)
 }
 
-/// The nearest of `allies` and its distance, where `from` stands beyond the leash and its slack from every one of them (None where it does not, or
-/// nobody else is standing).
-fn adrift(allies: &[Pos], from: Pos, leash: f64) -> Option<(f64, Pos)> {
-    nearest(allies, from).filter(|(d, _)| *d > leash + SLACK)
-}
-
-/// Calls `who` back to the party when it stands beyond the leash and its slack from every other member able to stand: the map's way towards the
-/// nearest of them, as far as its turn's movement goes (a dash first where that does not bring it back within the leash and an action is left).
-/// Not for one with an enemy in its reach (the walk would draw its free blow, it strikes), one whose walk passes an able enemy, nor where the
-/// walkthrough has the fight guard somebody (the guard stands by them wherever they are). Whether a step was ordered.
+/// Gathers a party that stands in more than one group ([`bands`]) at one of them ([`home`]): `who`, of another, goes to the nearest of that one, by
+/// the map's way (a dash first where its turn's metres do not get it there and an action is left), over the gap between, or through the air. Not one
+/// with an enemy in its reach (the walk would draw its free blow, it strikes, and the others come to it), one whose walk passes an able enemy, nor
+/// where the fight stands still or an enemy threatens somebody the party guards. Whether something was ordered.
 pub(in crate::play::combat) fn regroup(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64) -> Result<bool, BridgeError> {
     if ebb(player, who, t, foes, movement)? {
         return Ok(true);
     }
     let walk = movement - 0.2;
-    if t.freeing || t.walks >= MAX_WALKS || walk < LEAST_WALK || foes.iter().any(beside) || !player.combat.guarded.is_empty() {
+    let stale = player.combat.stalemate(player.state.round);
+    if t.freeing || stale || t.walks >= MAX_WALKS || walk < LEAST_WALK || foes.iter().any(beside) || t.used.iter().any(|u| u == NO_WAY_BACK) || !watched(player, foes)?.is_empty() {
         return Ok(false);
     }
-    let Some(from) = player.bridge.position(who)? else { return Ok(false) };
-    let leash = leash(foes.len());
-    let Some((apart, ally)) = adrift(&standing(player, who)?, from, leash) else { return Ok(false) };
-    if apart - walk > leash && !t.dashed && t.actions > 0 {
-        if let Some((dash, cost)) = arts::dash(player, who, t)? {
-            t.dashed = true;
-            log_info!(LOG, "{who} dashes back to the party ({apart:.0} m from the nearest of them, the leash is {leash:.0})");
-            cast(player, who, t, dash, &cost, who)?;
-            return Ok(true);
+    let party = fellows(player)?;
+    let Some(own) = party.iter().position(|f| same(&f.name, who)) else { return Ok(false) };
+    let groups = groups(&party, foes.len());
+    let able = |f: &Fellow| foes.iter().filter(|e| !e.asleep && e.hp > 0).map(|e| span(e.at, f.at)).fold(f64::INFINITY, f64::min);
+    let near: Vec<f64> = party.iter().map(able).collect();
+    let (round, parted) = (player.state.round, &player.combat.parted);
+    let held: Vec<bool> = party.iter().zip(&near).map(|(f, d)| *d <= ITS_REACH || parted.get(&f.name).is_some_and(|at| round - at <= 1)).collect();
+    let home = home(&groups, &held, &near);
+    if groups[own] == home {
+        return Ok(false);
+    }
+    let from = party[own].at;
+    let Some(ally) = party.iter().zip(&groups).filter(|(_, group)| **group == home).map(|(f, _)| f).min_by(|a, b| span(a.at, from).total_cmp(&span(b.at, from))) else { return Ok(false) };
+    let (far, count) = (span(ally.at, from), groups.iter().filter(|g| **g == groups[own]).count());
+    let name = party[own].name.clone();
+    match return_to(player, who, t, foes, (from, ally), walk, count == 1)? {
+        None => {
+            log_info!(LOG, "{who} goes back to the party, to {} ({far:.0} m off; the leash is {:.0})", ally.name, leash(foes.len()));
+            Ok(true)
+        }
+        Some(why) => {
+            // (The others come to it then, this round or the next: Wyll, set down by Volo's cart as the talk before the fight ended, stood there
+            // for three rounds with the other three twenty-four metres off, 2026-12-22.)
+            t.used.push(NO_WAY_BACK.to_string());
+            player.combat.parted.insert(name, player.state.round);
+            log_info!(LOG, "{who} is parted from the party ({far:.0} m from {}) and does not get back this turn: {why}; the others come to it", ally.name);
+            Ok(false)
         }
     }
-    let Some(at) = story::chart::approach(player, who, ally, walk)? else { return Ok(false) };
-    if free_blows(foes, from, at) > 0 || !steps_out(player, who, t, from, at)? {
-        return Ok(false);
+}
+
+/// Sends `who` from the first of `stretch` to the one of the party at its other end, `walk` metres of the way this turn: see [`regroup`]. One off
+/// by itself (`lone`) dashes for it. Why nothing was ordered, where nothing was.
+fn return_to(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], (from, ally): (Pos, &Fellow), walk: f64, lone: bool) -> Result<Option<&'static str>, BridgeError> {
+    // (Sent this turn and not a step taken: something the map does not know holds it.)
+    if t.sent_from.is_some_and(|was| span(was, from) < LEAST_WALK) {
+        return Ok(Some("it was sent and took no step"));
     }
-    log_info!(LOG, "{who} falls back to the party ({apart:.0} m from the nearest of them, the leash is {leash:.0}; {walk:.0} m of the way now)");
-    Ok(true)
+    if let Some(at) = story::chart::approach(player, who, ally.at, walk)?.filter(|at| flat_distance(from, *at) >= LEAST_WALK) {
+        if free_blows(foes, from, at) > 0 {
+            return Ok(Some("an enemy on the way would strike"));
+        }
+        if lone && span(from, ally.at) - walk > leash(foes.len()) && !t.dashed && t.actions > 0 {
+            if let Some((dash, cost)) = arts::dash(player, who, t)? {
+                t.dashed = true;
+                cast(player, who, t, dash, &cost, who)?;
+                return Ok(None);
+            }
+        }
+        t.sent_from = Some(from);
+        return Ok((!steps_out(player, who, t, from, at)?).then_some("the walk was not taken up"));
+    }
+    // (Over the gap, a jump or its edge; else through the air, by who can.)
+    if leap_nearer(player, who, t, &ally.name, ally.at, walk + 0.2)? || arts::over_to(player, who, t, &ally.name, ally.at, walk + 0.2)? {
+        return Ok(None);
+    }
+    Ok(Some("no walk, jump or flight leads there"))
+}
+
+/// Brings party members who are out of the fight to an ally who is in it (a fight split from the party stalls: the
+/// game waits on turns no one in reach can take); whether any was sent.
+pub(in crate::play::combat) fn join_fight(player: &mut Player) -> Result<bool, BridgeError> {
+    let members = story::party(player)?;
+    let mut fighting = None;
+    let mut idle = Vec::new();
+    for m in members {
+        if player.bridge.is("IsInCombat", &m)? {
+            fighting.get_or_insert(m);
+        } else if !player.bridge.is("IsDead", &m)? {
+            idle.push(m);
+        }
+    }
+    let Some(ally) = fighting else { return Ok(false) };
+    let mut sent = false;
+    for m in idle {
+        if player.combat.called_in.get(&m).is_some_and(|t| t.elapsed() < STRIKE_IN) || player.bridge.hitpoints(&m)? == Some(0) || player.combat.heedless.contains(&m) {
+            continue;
+        }
+        // (Told of now and then, led on at every look: a hop each ten seconds left the host to fight three rounds alone, the
+        // others thirty metres behind it.)
+        let told = player.combat.joining.get(&m).is_some_and(|t| t.elapsed() < STRIKE_IN);
+        if !told {
+            player.combat.joining.insert(m.clone(), Instant::now());
+        }
+        // Near enough to strike: a blow brings the member into the fight (walking up to it may not).
+        let foes = acting::to_shoot_at(&tactics::foes(player, &m)?, player.story.current());
+        if let Some(enemy) = foes.iter().filter(|e| e.seen && e.distance <= SPELL_RANGE).min_by(|a, b| a.distance.total_cmp(&b.distance)) {
+            let knows = tactics::known(player, &m)?;
+            let outside = Turn { actions: 1, knows: Some(knows), ..Turn::default() };
+            if let Some((spell, _)) = tactics::ranged(player, &m, &outside, true)? {
+                log_info!(LOG, "{m} joins the fight: {spell} at {}", enemy.name);
+                player.combat.called_in.insert(m.clone(), Instant::now());
+                player.bridge.use_spell(&m, spell, &enemy.name)?;
+                sent = true;
+                continue;
+            }
+        }
+        // (A land away, no: camp brings them back; 250 m off, yes (two set 130 m off by a door stood as the host fought on, 2026-12-17). A hatch
+        // or a door away goes through it: the host stood in the Elfsong's kitchen while the other three fought in the cellar under it.)
+        let (stands, fights) = (player.bridge.position(&m)?, player.bridge.position(&ally)?);
+        let next_door = stands.zip(fights).is_some_and(|(stands, fights)| story::chart::through_a_passage(player, stands, fights));
+        if player.bridge.distance(&m, &ally)?.is_some_and(|d| d > 6.0 && (d < 250.0 || next_door)) {
+            if !told {
+                // (One who stands where it stood when sent ten seconds before heeds no walk: Mizora, of the party at the last battle,
+                // was sent every ten seconds for minutes and never took a step, 2026-12-17.)
+                let unmoved = stands.zip(player.combat.joined_from.get(&m).copied()).is_some_and(|(now, then)| crate::bridge::osi::flat_distance(now, then) < 0.5);
+                if unmoved {
+                    log_info!(LOG, "{m} heeds no walk to the fight: let be till it ends");
+                    player.combat.heedless.insert(m.clone());
+                    continue;
+                }
+                if let Some(stands) = stands {
+                    player.combat.joined_from.insert(m.clone(), stands);
+                }
+                log_info!(LOG, "{m} joins the fight by {ally}");
+            }
+            story::travel::join(player, &m, &ally)?;
+            sent = true;
+        }
+    }
+    Ok(sent)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_walk_that_takes_a_member_far_from_all_the_others_leaves_the_party() {
-        let allies = [[0.0, 0.0, 0.0], [5.0, 0.0, 3.0]];
-        // (Near them, or walking back to them: not leaving.)
-        let few = leash(2);
-        assert!(!leaves_the_party(&allies, [10.0, 0.0, 0.0], [14.0, 0.0, 0.0], few));
-        assert!(!leaves_the_party(&allies, [60.0, 0.0, 0.0], [45.0, 0.0, 0.0], few));
-        // (Out of reach of them all: leaving. A floor far above counts as far.)
-        assert!(leaves_the_party(&allies, [10.0, 0.0, 0.0], [45.0, 0.0, 0.0], few));
-        assert!(leaves_the_party(&allies, [10.0, 0.0, 0.0], [10.0, 40.0, 0.0], few));
-        // (Alone: nobody to leave.)
-        assert!(!leaves_the_party(&[], [0.0; 3], [100.0, 0.0, 0.0], few));
-        // (Against a crowd the leash is shorter: seventeen metres off the rest is leaving, where against two it is not.)
-        assert!(!leaves_the_party(&allies, [10.0, 0.0, 0.0], [16.0, 0.0, 6.0], leash(2)));
-        assert!(leaves_the_party(&allies, [10.0, 0.0, 0.0], [18.0, 0.0, 6.0], leash(CROWD)));
-        assert!(!leaves_the_party(&allies, [10.0, 0.0, 0.0], [16.0, 0.0, 6.0], leash(2)));
+    /// One of the party at `at`, with no map to tell its walks by.
+    fn fellow(at: Pos) -> Fellow {
+        Fellow { name: String::new(), at, walks: None }
+    }
+
+    /// An enemy able to strike at `at`.
+    fn foe(at: Pos) -> Foe {
+        Foe { name: "ogre".into(), distance: 9.0, hp: 20, seen: true, at, asleep: false, controller: false }
     }
 
     #[test]
-    fn a_member_beyond_the_leash_and_its_slack_is_adrift_and_makes_for_the_nearest() {
-        let allies = [[0.0, 0.0, 0.0], [30.0, 0.0, 0.0]];
-        assert_eq!(adrift(&allies, [8.0, 0.0, 0.0], PARTY_LEASH), None, "near the first");
-        assert_eq!(adrift(&allies, [PARTY_LEASH + SLACK, 0.0, 0.0], PARTY_LEASH), None, "at the slack's edge: not straying yet");
-        assert_eq!(adrift(&allies, [0.0, 0.0, 20.0], PARTY_LEASH).map(|(_, a)| a), Some([0.0; 3]), "off at one side: the nearest is the first");
-        assert_eq!(adrift(&allies, [30.0, 0.0, 25.0], PARTY_LEASH).map(|(_, a)| a), Some([30.0, 0.0, 0.0]), "off at the other");
-        assert_eq!(adrift(&[], [100.0, 0.0, 0.0], PARTY_LEASH), None, "alone: nobody to go back to");
-        assert!(adrift(&allies, [0.0, 0.0, 14.0], CROWD_LEASH).is_some(), "the crowd's leash is shorter");
-        assert!(adrift(&allies, [0.0, 0.0, 14.0], PARTY_LEASH).is_none());
+    fn a_member_keeps_near_half_of_the_others_and_not_just_one() {
+        assert_eq!(from_the_party(vec![40.0, 5.0, 30.0], false), 30.0, "of four: two of the others, so that no two pairs part");
+        assert_eq!(from_the_party(vec![40.0, 5.0, 8.0], false), 8.0);
+        assert_eq!(from_the_party(vec![40.0, 5.0], false), 5.0, "of three: one of the others");
+        assert_eq!(from_the_party(vec![40.0, 5.0, 30.0], true), 5.0, "a summon keeps near anybody");
+        assert_eq!(from_the_party(vec![], false), 0.0, "alone: nobody to leave");
+    }
+
+    #[test]
+    fn a_walk_beyond_the_leash_strays_but_one_back_does_not() {
+        let few = leash(2);
+        assert!(!strayed(5.0, few, few), "at its end");
+        assert!(strayed(5.0, few + 1.0, few));
+        assert!(!strayed(60.0, 45.0, few), "on its way back");
+        assert!(strayed(5.0, PARTED + 4.0, few), "over a chasm, however near");
+        assert!(strayed(9.0, 11.0, leash(CROWD)) && !strayed(9.0, 11.0, few), "a crowd's leash is shorter");
+        assert!((fellow([0.0, 0.0, 0.0]).apart([10.0, 0.0, 40.0]) - 1700f64.sqrt()).abs() < 1e-9, "with no map, the straight line");
+        assert!((fellow([0.0, 0.0, 0.0]).apart([0.0, 40.0, 0.0]) - 40.0).abs() < 1e-9, "a floor far above counts as far");
+    }
+
+    #[test]
+    fn two_pairs_are_two_groups_and_a_chain_is_one() {
+        let count = |spots: &[Pos], foes: usize| {
+            let party: Vec<Fellow> = spots.iter().map(|at| fellow(*at)).collect();
+            let mut groups = groups(&party, foes);
+            groups.sort_unstable();
+            groups.dedup();
+            groups.len()
+        };
+        assert_eq!(count(&[[0.0; 3], [3.0, 0.0, 0.0], [30.0, 0.0, 0.0], [33.0, 0.0, 0.0]], 2), 2);
+        assert_eq!(count(&[[0.0; 3], [14.0, 0.0, 0.0], [28.0, 0.0, 0.0]], 2), 1);
+        assert_eq!(count(&[[0.0; 3], [14.0, 0.0, 0.0], [28.0, 0.0, 0.0]], CROWD), 3, "a crowd's leash is shorter");
+        assert_eq!(count(&[], 2), 0);
+    }
+
+    #[test]
+    fn the_party_gathers_at_one_group_the_same_for_everybody() {
+        // (The three call the one back; held by an enemy, it is come to.)
+        assert_eq!(home(&[0, 0, 0, 3], &[false; 4], &[20.0, 20.0, 20.0, 5.0]), 0);
+        assert_eq!(home(&[0, 0, 0, 3], &[false, false, false, true], &[20.0, 20.0, 20.0, 1.5]), 3);
+        assert_eq!(home(&[0, 0, 0, 3], &[true, false, false, true], &[1.5, 20.0, 20.0, 1.5]), 0, "both held: the larger");
+        // (Two pairs: the one nearer the enemies, and with nothing between them the first.)
+        assert_eq!(home(&[0, 0, 2, 2], &[false; 4], &[20.0, 18.0, 9.0, 12.0]), 2);
+        assert_eq!(home(&[0, 0, 2, 2], &[false; 4], &[f64::INFINITY; 4]), 0);
+    }
+
+    #[test]
+    fn nobody_is_guarded_from_enemies_on_another_floor_or_far_off() {
+        let customer = [19.25, 19.0, -107.25];
+        assert!(!threatened(customer, &[foe([-2.0, 23.6, -113.5])]), "the wizard on the top floor");
+        assert!(!threatened(customer, &[foe([19.0, 29.0, -107.0])]), "right above it");
+        assert!(threatened(customer, &[foe([10.0, 19.0, -107.0])]));
+        assert!(!threatened(customer, &[]));
     }
 }

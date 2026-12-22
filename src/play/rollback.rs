@@ -32,6 +32,16 @@ const GIFT: (&str, u32) = ("the Emperor's gift", 2);
 const JAILED_LOADS: u32 = 2;
 /// What those loads are counted under, among the loads kept for the areas and quests (persisted).
 const JAILED_KEY: &str = "the prison's captives";
+/// How soon after a load a wrong outcome found set means the save itself holds it.
+const UNDO_FRESH: Duration = Duration::from_secs(20);
+/// How often the flags that tell an objective went wrong are asked about.
+const UNDO_EVERY: Duration = Duration::from_secs(5);
+/// How many times a save is loaded to take one objective back.
+const MAX_UNDO: u32 = 10;
+/// How many saves older than the last are loaded where that one holds what went wrong as well.
+const OLDER_SAVES: u32 = 3;
+/// For how many loads to have one of the company back an objective given up for going wrong is tried anew, and how lately that must have been.
+const TRIED_ANEW: (usize, Duration) = (2, Duration::from_secs(600));
 /// How soon after a save was loaded for one of the company their loss again has an older one loaded, not the same.
 const DOOMED: Duration = Duration::from_secs(60);
 /// How long after the party is first seen in a land one of the company found dead there, no fight fought in it yet, is not the land's doing: the
@@ -121,6 +131,16 @@ impl Aside {
         self.passed.push(save);
         self.doomed += 1;
         Some((save, self.lay()))
+    }
+
+    /// Forgets the saves laid aside whose numbers the game gives out anew, `highest` being the highest quicksave's and autosave's in its folder:
+    /// those above are there no more, and the next saves made bear their numbers. How many there were. (A timeline up to quicksave 1199 was moved
+    /// out of the folder, the game counted on from 1118, and every quicksave of the new timeline was taken for one laid aside: each load
+    /// went past them all to the last autosave, 2026-12-22.)
+    fn renumbered(&mut self, highest: (u64, u64)) -> usize {
+        let before = self.saves.len();
+        self.saves.retain(|(quick, number)| *number <= if *quick { highest.0 } else { highest.1 });
+        before - self.saves.len()
     }
 
     /// The game is saved again: those passed are of a timeline laid aside. How many there were.
@@ -296,6 +316,12 @@ impl Player {
         log_info!(LOG, "the save asked for is loaded: {laid} after it are laid aside");
     }
 
+    /// Lays aside every save after those of the numbers `before` (a quicksave's, an autosave's) up to `highest`: a side branch's own.
+    pub(crate) fn lay_newer(&mut self, before: (u64, u64), highest: (u64, u64)) {
+        self.aside.saves.extend((before.0 + 1..=highest.0).map(|number| (true, number)));
+        self.aside.saves.extend((before.1 + 1..=highest.1).map(|number| (false, number)));
+    }
+
     /// The game is being saved after one before the newest was played on from: the ones between are laid aside, and what the party had
     /// spent at each of them with them.
     pub(super) fn lay_aside(&mut self) {
@@ -303,6 +329,10 @@ impl Player {
         let laid = self.aside.lay();
         if laid > 0 {
             log_info!(LOG, "{laid} saves of the timeline gone back from are laid aside: never loaded any more");
+        }
+        let anew = gate::highest().map_or(0, |highest| self.aside.renumbered(highest));
+        if anew > 0 {
+            log_info!(LOG, "{anew} saves laid aside are in the game's folder no more: their numbers are the next saves' own");
         }
         for _ in 0..std::mem::take(&mut self.aside.back) {
             self.saved_ledger = self.saved_history.pop().unwrap_or_default();
@@ -402,7 +432,8 @@ impl Player {
         if let Some(step) = self.never_eat_the_gift()? {
             return Ok(Some(step));
         }
-        if self.reload || self.kept.looked.is_some_and(|t| t.elapsed() < super::LASTING_EVERY) {
+        // (Who falls on a side branch is alive in the run, which is loaded again after it: Valeria is the murder god's offering on one.)
+        if self.reload || self.branches.under.is_some() || self.kept.looked.is_some_and(|t| t.elapsed() < super::LASTING_EVERY) {
             return Ok(None);
         }
         self.kept.looked = Some(Instant::now());
@@ -531,7 +562,7 @@ impl Player {
     /// No quest is lost for good (the user's rule, 2026-12-17: "i want all quests to be completed and coded out, or else revert save"): one
     /// that closes otherwise than it is to has the last save loaded, an older one each time it is lost again.
     pub(super) fn never_lose_a_quest(&mut self) -> Result<Option<Step>, BridgeError> {
-        if self.reload || self.state.in_combat() {
+        if self.reload || self.branches.under.is_some() || self.state.in_combat() {
             return Ok(None);
         }
         let Some(lost) = journal::lost(self)? else { return Ok(None) };
@@ -569,11 +600,61 @@ impl Player {
         (self.bad_saves, self.reload) = (0, true);
     }
 
+    /// What the objective was after went wrong beyond mending (one of its `undo` flags is set: a roll failed and a
+    /// talk became a fight): taken back, as a player loads the save before it. Where the saves themselves hold the wrong
+    /// outcome (the flag is found set right after a load, of [`OLDER_SAVES`] older ones too where it was seen to happen), or after [`MAX_UNDO`] tries, the objective is given up and
+    /// the story goes on without it. The step, or None when nothing went wrong.
+    pub(crate) fn undo(&mut self) -> Result<Option<Step>, BridgeError> {
+        // (In a fight, the objective the fight is fought for, though the story may still believe its talk pursued.)
+        let fought = self.story.fought_for.filter(|_| self.state.in_combat()).and_then(|name| walkthrough::MAIN_LINE.iter().find(|o| o.name == name));
+        let Some(o) = fought.filter(|o| !o.undo.is_empty()).or_else(|| self.story.current().filter(|o| !o.undo.is_empty())) else { return Ok(None) };
+        if walkthrough::fought_out(self, o) {
+            return Ok(None);
+        }
+        let mut wrong = o.undo.iter().copied().find(|flag| self.state.flags.contains(*flag));
+        if wrong.is_none() && self.undo_asked.is_none_or(|t| t.elapsed() >= UNDO_EVERY) {
+            // (Set before the bot looked, or before the save was made: asked about now and then.)
+            self.undo_asked = Some(Instant::now());
+            for flag in o.undo {
+                if self.bridge.flag(flag, super::story::NULL_GUID)? {
+                    wrong = Some(flag);
+                    break;
+                }
+            }
+        }
+        let Some(flag) = wrong else { return Ok(None) };
+        let fresh = self.loaded_at.is_some_and(|t| t.elapsed() < UNDO_FRESH);
+        if !fresh {
+            self.undone_seen = self.state.flags.contains(flag);
+        }
+        // (What was seen to happen is not in the saves from before it: older ones are loaded. The save made as the Stone Lord's fight was won had the guardians
+        // that killed him burning still: it brought back the same death, he was given up on for good, and the party went off to look into cellars, 2026-12-22.)
+        let older = fresh && self.undone_seen && self.undone <= OLDER_SAVES;
+        if fresh && !older || self.undone >= MAX_UNDO {
+            log_info!(LOG, "{flag} is set, and no save at hand takes it back ({} loaded for it): {} is given up", self.undone, o.name);
+            self.story.give_up(o.name);
+            self.undone = 0;
+            return Ok(None);
+        }
+        self.undone += 1;
+        log_info!(LOG, "{flag} is set: {} went wrong: loading the last save (try {})", o.name, self.undone + 1);
+        if older {
+            self.bad_saves = i64::from(self.undone) - 1;
+            log_info!(LOG, "the last save holds it too: {} skipped", self.bad_saves);
+        }
+        self.reload = true;
+        Ok(Some(Step::Acted(format!("{}: taken back", o.name))))
+    }
+
     /// Loads the save that stands at `step` of [`company::STEPS_BACK`] to have `name` back.
     fn load_for(&mut self, name: &'static str, step: usize) -> Step {
         let back = company::STEPS_BACK.get(step).or(company::STEPS_BACK.last()).copied().unwrap_or(0);
         log_warning!(LOG, "{name} is lost: loading a save to have them back ({back} skipped)");
         self.kept.lost = Some((name, step));
+        // (What went wrong and was given up a moment ago is tried again from the older save, the first times.)
+        if step < TRIED_ANEW.0 {
+            self.story.try_anew(TRIED_ANEW.1);
+        }
         self.bad_saves = back;
         self.reload = true;
         Step::Acted("a death is taken back".into())
@@ -583,6 +664,14 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_the_game_gives_out_anew_is_laid_aside_no_more() {
+        let mut aside = Aside { saves: [(true, 992), (true, 1117), (true, 1118), (true, 1199), (false, 260), (false, 300)].into(), ..Aside::default() };
+        assert_eq!(aside.renumbered((1117, 264)), 3, "the next quicksave is 1118, the next autosave 265");
+        assert_eq!(aside.saves, [(true, 992), (true, 1117), (false, 260)].into(), "those still in the folder stay laid aside");
+        assert_eq!(aside.renumbered((1118, 265)), 0);
+    }
 
     #[test]
     fn a_silence_that_outlasts_its_spell_is_told_from_one_that_holds() {

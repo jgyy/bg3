@@ -411,7 +411,7 @@ impl Story {
     /// The objective pursued now, if any.
     pub fn current(&self) -> Option<&'static Objective> {
         let name = self.current.as_ref()?.0;
-        MAIN_LINE.iter().find(|o| o.name == name)
+        walkthrough::branches::step_named(name)
     }
 
     /// The host character (GUID), once known.
@@ -438,6 +438,8 @@ pub fn host(player: &mut Player) -> Result<Option<String>, BridgeError> {
 /// The target of a goal (a hunt's changes as it goes).
 pub(crate) fn target(goal: &Goal) -> Option<&'static str> {
     match *goal {
+        // (One of a kind, not a thing by its name: it lies where it fell, see `loot::jars::fallen`.)
+        Goal::Take(kind) if kind.starts_with('~') => None,
         Goal::Use(t)
         | Goal::UseOnce(t)
         | Goal::Talk(t)
@@ -450,12 +452,13 @@ pub(crate) fn target(goal: &Goal) -> Option<&'static str> {
         | Goal::TryEach(t)
         | Goal::Ride(t, _)
         | Goal::Socket(t, ..)
+        | Goal::Vanish(&walkthrough::Gap { shrine: t, .. })
         | Goal::Camp(t) => Some(t),
         Goal::UseEach(items) | Goal::Shock(&walkthrough::Struck { things: items, .. }) => items.first().copied(),
         // (The first place things are laid in: journeyed to by the map where no walk leads there. The Abbots' stands had none, and the party stood at the head of
         // the Mountain Pass's trail, 184 m of air from them, until the step was given up, 2026-12-20.)
         Goal::Lay(things) => things.first().map(|(_, place, _)| *place),
-        Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop(_) => None,
+        Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop(_) | Goal::Busk | Goal::Forge => None,
     }
 }
 
@@ -613,7 +616,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         let before = player.story.current.replace((o.name, Instant::now()));
         // (Kept when the one before is done; not when it was only left, a hunt with no prey: nothing is won then,
         // and the hunts of a level take turns every few seconds when none has prey.)
-        let was = before.and_then(|(name, _)| MAIN_LINE.iter().find(|b| b.name == name));
+        let was = before.and_then(|(name, _)| walkthrough::branches::step_named(name));
         let won = match was {
             Some(b) => done(player, &host, o.level, b)?,
             None => false,
@@ -628,7 +631,13 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         // (Nor when it only flickered in between, one the party is back from: a companion stepped out of the party for
         // a moment of a scene, a flag that goes on and off. A save in the middle of such a scene is one to fall back
         // on into the same fight.)
-        let flickered = player.story.previous == Some(o.name);
+        // (Nor where it was a deed nobody was to see: whoever heard it comes asking within the minute, and the save to go back to is one from
+        // before it.)
+        let deed = was.filter(|b| b.unwatched);
+        if let Some(b) = deed {
+            player.story.sides.did_unseen(b.name);
+        }
+        let flickered = player.story.previous == Some(o.name) || deed.is_some();
         player.story.previous = before.map(|(name, _)| name);
         if won && !o.unsaved && !flickered && player.saved_at.is_none_or(|t| t.elapsed() >= upkeep::OBJECTIVE_SAVES) {
             // An objective was done: keep it (quicksave), so that a fall later costs little.
@@ -671,9 +680,11 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     }
     let goer = if o.unseen.is_empty() { host.clone() } else { stalker(player, &host)? };
     travel::goes_alone(player, &host, o, target(&o.goal))?;
-    if !o.unseen.is_empty() || (o.apart && player.travel.solo) {
+    if player.state.in_combat() {
+        // (In a fight the party stays chained: `travel::keep_chained_in_fights`.)
+    } else if !o.unseen.is_empty() || (o.apart && player.travel.solo) {
         travel::part(player, &host)?;
-    } else if !player.state.in_combat() && !player.state.in_camp(&host) {
+    } else if !player.state.in_camp(&host) {
         travel::keep_chained(player, &host)?;
     }
     if !o.unseen.is_empty() && !player.state.in_combat() && !player.state.in_dialog() && player.story.hid.is_none_or(|t| t.elapsed() >= HIDE_EVERY) {
@@ -872,8 +883,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                         && (o.optional || (matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Take(_)) && o.unseen.is_empty()));
                     // (Nor for the nights an objective rests: the host stands by design, until the upkeep asks for the next.)
                     let waited = minor && since.elapsed() > STOOD_FOR || since.elapsed() > STOOD_LONG;
-                    // (Nor for one stood by on purpose till it is out of a fire: given up, the counsellor burnt, 2026-12-17.)
-                    let by_design = o.goal == Goal::Nights || o.stays && matches!(o.goal, Goal::Reach(..) | Goal::Stand(..));
+                    // (Nor for one stood by on purpose till it is out of a fire: given up, the counsellor burnt, 2026-12-17; nor by the forge, which waits for all.)
+                    let by_design = matches!(o.goal, Goal::Nights | Goal::Forge) || o.stays && matches!(o.goal, Goal::Reach(..) | Goal::Stand(..));
                     if waited && !by_design && !player.state.in_combat() && !player.state.in_dialog() && !player.state.in_camp(&host) {
                         if let Some(step) = waypoint::escape(player, &host, o.name)? {
                             player.story.stood = None;

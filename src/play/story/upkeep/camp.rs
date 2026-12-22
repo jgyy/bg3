@@ -26,7 +26,7 @@ const WALK: Duration = Duration::from_secs(10);
 /// How long after lying down on a bed the day is ended as its button ends it instead, where no night's sleep came of the bed.
 const BED_AGAIN: Duration = Duration::from_secs(30);
 /// How long the chest's window is given to come up once the chest was opened, before the things are laid in it without the window.
-const OPENS: Duration = Duration::from_secs(4);
+const OPENS: Duration = Duration::from_secs(3);
 /// How long the chest's window stays on show with the things laid in it before it is closed.
 const ON_SHOW: Duration = Duration::from_millis(900);
 /// How long after the chest was opened a container's window up in camp is taken for the chest's (and never emptied).
@@ -211,49 +211,37 @@ pub(super) struct Camp {
     lain: Option<Instant>,
     /// the game of fetch with Scratch's ball (the achievement "Fetch Quest")
     fetch: Fetch,
-    /// when unread books were last taken out of the chest, and since when the host walks to it for them
-    books: (Option<Instant>, Option<Instant>),
+    /// when unread books were last taken out of the chest
+    books: Option<Instant>,
+    /// when the chest's panel was last asked to close, and whether by the escape key
+    closing: Option<(Instant, bool)>,
 }
 
-/// In camp, takes the unread books out of the camp's chest, the host standing by it, a night's batch shared among the party's packs: the
-/// party reads them on its way (`loot::books`), and lays them back in at the next night's stowing. (The achievement "Bookworm": the game counts
-/// the distinct books read in its save, and a save loaded forgets those read after it was made; the books laid in the chest were never read
-/// again: 180 different ones lay there unread, the bot's count at one, Steam's at 78 of the 100, 2026-12-21.) The step, or None when there
-/// is none, the achievement is had, or the chest was looked through a moment ago.
-pub(super) fn books(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
-    if player.story.upkeep.camp.books.0.is_some_and(|at| at.elapsed() < BOOKS.1) || player.steam.had("Bookworm") {
-        return Ok(None);
+/// The books in `chest` the party has not read, a night's batch of them: they are read on the way (`loot::books`) and laid back in at the next
+/// night's stowing. (The achievement "Bookworm": the game counts the distinct books read in its save, and a save loaded forgets those read after it
+/// was made; the books laid in the chest were never read again: 180 different ones lay there unread, the bot's count at one, Steam's at 78 of the
+/// 100, 2026-12-21.) None where the achievement is had, or the chest was looked through a moment ago.
+fn unread(player: &mut Player, chest: &str) -> Result<Vec<String>, BridgeError> {
+    if player.story.upkeep.camp.books.is_some_and(|at| at.elapsed() < BOOKS.1) || player.steam.had("Bookworm") {
+        return Ok(Vec::new());
     }
-    let Some(chest) = player.pack.chest.clone() else { return Ok(None) };
-    let unread: Vec<String> = player
-        .bridge
-        .inventory(&chest)?
-        .into_iter()
-        .filter(|item| crate::play::story::loot::books::readable(item) && !player.story.loot.books.read.contains(crate::bridge::osi::guid(item)))
-        .take(BOOKS.0)
-        .collect();
-    if unread.is_empty() {
-        player.story.upkeep.camp.books = (Some(Instant::now()), None);
-        return Ok(None);
+    let read = &player.story.loot.books.read;
+    let unread = |item: &String| crate::play::story::loot::books::readable(item) && !read.contains(crate::bridge::osi::guid(item));
+    Ok(player.bridge.inventory(chest)?.into_iter().filter(unread).take(BOOKS.0).collect())
+}
+
+/// Does what the chest was opened for: the things the party has no use for are laid in it, and its unread books taken out, shared among the party's
+/// packs. What was done, for the log.
+fn fill(player: &mut Player, chest: &str) -> Result<String, BridgeError> {
+    let laid = crate::play::pack::stow(player, chest)?;
+    let (unread, party) = (unread(player, chest)?, crate::play::story::party(player)?);
+    if !party.is_empty() {
+        for (n, item) in unread.iter().enumerate() {
+            player.bridge.call("ToInventory", &[json!(item), json!(party[n % party.len()]), json!(1), json!(0), json!(0)])?;
+        }
     }
-    let since = *player.story.upkeep.camp.books.1.get_or_insert_with(Instant::now);
-    if since.elapsed() < WALK && !travel::walk_up(player, host, &chest, BY.0, BY.1, "the camp's chest")? {
-        return Ok(Some(Step::Acted("walking up to the camp's chest for its books".into())));
-    }
-    player.story.upkeep.camp.books = (Some(Instant::now()), None);
-    // (Not another camp's chest, from afar: see `stow`.)
-    if player.bridge.distance(host, &chest)?.is_none_or(|d| d > BY.1 + 2.0) {
-        return Ok(None);
-    }
-    let party = crate::play::story::party(player)?;
-    if party.is_empty() {
-        return Ok(None);
-    }
-    for (n, item) in unread.iter().enumerate() {
-        player.bridge.call("ToInventory", &[json!(item), json!(party[n % party.len()]), json!(1), json!(0), json!(0)])?;
-    }
-    log_info!(LOG, "{host} takes {} unread books out of the camp's chest for the party to read (the achievement \"Bookworm\")", unread.len());
-    Ok(Some(Step::Acted("took unread books out of the camp's chest".into())))
+    player.story.upkeep.camp.books = Some(Instant::now());
+    Ok(format!("lays {laid} things the party has no use for in the camp's chest and takes {} unread books out of it", unread.len()))
 }
 
 /// A game of fetch with Scratch's ball: how many throws were made, by whom and since when, whether the ball has left the packs since, and
@@ -303,9 +291,9 @@ pub(super) fn needs_mending(player: &mut Player) -> Result<bool, BridgeError> {
 }
 
 impl Camp {
-    /// Whether the host is on its way to the chest (for its books too) or to a bed, or has the chest open.
+    /// Whether the host is on its way to the chest or to a bed, or has the chest open.
     pub(super) fn under_way(&self) -> bool {
-        self.to_chest.is_some() || self.to_bed.is_some() || self.books.1.is_some() || self.opened.is_some_and(|at| at.elapsed() < OPENS + ON_SHOW)
+        self.to_chest.is_some() || self.to_bed.is_some() || self.opened.is_some_and(|at| at.elapsed() < OPENS + ON_SHOW)
     }
 }
 
@@ -319,16 +307,17 @@ pub(super) fn stow(player: &mut Player, host: &str) -> Result<Option<Step>, Brid
     }
     let Some(chest) = player.pack.chest.clone() else { return Ok(None) };
     if let Some(opened) = player.story.upkeep.camp.opened.filter(|at| at.elapsed() < THE_CHESTS) {
-        // (Its window is seen to as the game's windows are, see [`window`]; where none came up, the things are laid in all the same.)
+        // (Its window is seen to as the game's windows are, see [`window`]; where none came up, the things are laid in all the same. It is told to open
+        // once only: told a second time a second later it was shut again, a quarter of a second after the game had it open, 2026-12-22.)
         if opened.elapsed() < OPENS || player.story.upkeep.camp.laid.is_some() {
             return Ok(Some(Step::Waited("the camp's chest is open".into())));
         }
-        let laid = crate::play::pack::stow(player, &chest)?;
-        log_info!(LOG, "{host} lays {laid} things the party has no use for in the camp's chest, standing by it (its window did not come up)");
+        let (did, screen) = (fill(player, &chest)?, crate::bridge::ui::Screen::new(player.bridge.ui()?));
+        log_info!(LOG, "{host} {did}, standing by it (its window did not come up: {} are up)", screen.widgets().join(", "));
         (player.story.upkeep.camp.to_chest, player.story.upkeep.camp.stowed) = (None, Some(Instant::now()));
         return Ok(Some(Step::Acted("laid the spare things in the camp's chest".into())));
     }
-    if !crate::play::pack::has_spare(player)? {
+    if !crate::play::pack::has_spare(player)? && unread(player, &chest)?.is_empty() {
         player.story.upkeep.camp.stowed = Some(Instant::now());
         return Ok(None);
     }
@@ -348,7 +337,8 @@ pub(super) fn stow(player: &mut Player, host: &str) -> Result<Option<Step>, Brid
     player.bridge.stand_still(host)?;
     player.travel.walk = None;
     player.bridge.climb(host, &chest, "bg3bot_chest")?;
-    (player.story.upkeep.camp.opened, player.story.upkeep.camp.laid) = (Some(Instant::now()), None);
+    let camp = &mut player.story.upkeep.camp;
+    (camp.opened, camp.laid, camp.closing) = (Some(Instant::now()), None, None);
     Ok(Some(Step::Acted("opened the camp's chest".into())))
 }
 
@@ -443,8 +433,10 @@ pub(crate) fn window(player: &mut Player) -> Result<Window, BridgeError> {
     let Some(laid) = player.story.upkeep.camp.laid else {
         let (Some(chest), Some(host)) = (player.pack.chest.clone(), player.story.host().map(str::to_string)) else { return Ok(Window::Close) };
         // (Laid in already, where the window was slow to come up.)
-        let count = if player.story.upkeep.camp.stowed.is_some_and(|at| at.elapsed() < THE_CHESTS) { 0 } else { crate::play::pack::stow(player, &chest)? };
-        log_info!(LOG, "{host} lays {count} things the party has no use for in the camp's chest, its window open");
+        if player.story.upkeep.camp.stowed.is_none_or(|at| at.elapsed() >= THE_CHESTS) {
+            let (after, did) = (player.story.upkeep.camp.opened.map_or(0.0, |at| at.elapsed().as_secs_f64()), fill(player, &chest)?);
+            log_info!(LOG, "{host} {did}, its window open {after:.1} s after it was told to");
+        }
         player.story.upkeep.camp.laid = Some(Instant::now());
         return Ok(Window::Held(Step::Acted("laid the spare things in the open chest".into())));
     };
@@ -453,6 +445,46 @@ pub(crate) fn window(player: &mut Player) -> Result<Window, BridgeError> {
     }
     (player.story.upkeep.camp.to_chest, player.story.upkeep.camp.stowed) = (None, Some(Instant::now()));
     Ok(Window::Close)
+}
+
+/// The panel the camp's chest opens in, the camp's companions and its chests (`Pages/CompanionsPanel.xaml`, its `TravellerChestPage`), not a
+/// container's own window: up a twentieth of a second after the order (measured 2026-12-22). (The bot looked for `ContainerInventory`, which is a state
+/// of the game's UI and no window's name: the panel stayed up until the party left camp, 2026-12-18: "in camp when character open the treasure chest
+/// the window dont close at all until out of camp".)
+pub(crate) const CHEST_PANEL: &str = "CompanionsPanel";
+/// The HUD's button that opens and closes that panel (`Pages/PlayerPortraits.xaml`), the chest with it. (The panel's own close button has no name.)
+const CHEST_TOGGLE: &str = "ToggleCampCompanionButton";
+/// How long a close of the chest's panel is given before it is asked again (by the escape key, from the second time).
+const CHEST_CLOSES: Duration = Duration::from_millis(1500);
+
+/// Works the camp chest's panel, where it is up: what the chest was opened for is done while it is on show (see [`window`]), then it is closed, by the
+/// HUD's button for it, else the escape key. (Wherever the party is taken to be: the camp the minimap alone told of was none to the events, and the panel
+/// was not seen to, 2026-12-22: "in camp once open menu for the storage chest once done close the window".)
+pub(crate) fn chest_panel(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result<Option<Step>, BridgeError> {
+    if !screen.has_widget(CHEST_PANEL) {
+        player.story.upkeep.camp.closing = None;
+        return Ok(None);
+    }
+    if let Window::Held(step) = window(player)? {
+        return Ok(Some(step));
+    }
+    let closing = player.story.upkeep.camp.closing;
+    if closing.is_some_and(|(at, _)| at.elapsed() < CHEST_CLOSES) {
+        return Ok(Some(Step::Waited("the camp chest's panel closes".into())));
+    }
+    let by_key = match screen.button(CHEST_TOGGLE).map(|n| n.id).filter(|_| closing.is_none()) {
+        Some(id) => {
+            player.bridge.ui_act(&json!({ "click": { "id": id } }))?;
+            false
+        }
+        None => {
+            player.bridge.input(&json!([{ "key": "escape" }]))?;
+            true
+        }
+    };
+    log_info!(LOG, "closing the camp chest's panel{}", if by_key { " with the escape key" } else { "" });
+    player.story.upkeep.camp.closing = Some((Instant::now(), by_key));
+    Ok(Some(Step::Acted("closed the camp chest's panel".into())))
 }
 
 /// The bed of the camp the party is in that lies nearest `from`, of those on the stage (a bedroll by day, a bed by night).

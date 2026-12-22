@@ -13,11 +13,11 @@ const GALE_GOES_ALONE: &str = "END_BrainBattle_Event_GaleAscendsTheStalkAlone_21
 /// Where the brain is confronted.
 const CONFRONT: &str = "S_END_NetherbrainConfrontBox_6f265a52-a652-4762-99ba-4c1a9f8b4c06";
 /// The Emperor.
-const EMPEROR: &str = "S_GLO_Emperor_73d49dc5-8b8b-45dc-a98c-927bb4e3169b";
+pub(in crate::play::story::walkthrough) const EMPEROR: &str = "S_GLO_Emperor_73d49dc5-8b8b-45dc-a98c-927bb4e3169b";
 /// The way out of the prism once the stones are given.
-const PRISM_EXIT: &str = "S_END_ResolutionExitPortal_Illithid_2a62d420-290b-47e5-a224-71b5cda70f50";
+pub(in crate::play::story::walkthrough) const PRISM_EXIT: &str = "S_END_ResolutionExitPortal_Illithid_2a62d420-290b-47e5-a224-71b5cda70f50";
 /// The party left the astral prism.
-const LEFT_PRISM: &str = "END_IllithidOptions_State_LeftAstralPrism_db4fa8cd-9901-bda6-b5ee-b341075c02ce";
+pub(in crate::play::story::walkthrough) const LEFT_PRISM: &str = "END_IllithidOptions_State_LeftAstralPrism_db4fa8cd-9901-bda6-b5ee-b341075c02ce";
 /// Where the allies' house is left.
 const ALLIES_EXIT: &str = "S_END_AlliesExitArea_d70ddde8-3aa6-4167-b9d7-eeea5d7f0fc8";
 /// The room behind the High Hall, where the nautiloid is.
@@ -51,7 +51,7 @@ const BRAIN_FIGHT: &str = "BrainBattle";
 /// The brain within.
 const MIND_BRAIN: &str = "S_END_MindBrain_f8bb04a3-22e5-41b0-aed7-5dcf852343d1";
 /// The brain was destroyed.
-const DESTROYED: Done = Done::Either(
+pub(in crate::play::story::walkthrough) const DESTROYED: Done = Done::Either(
     &Done::Flag("END_FinalDecisions_Event_PlayerDestroyedBrain_86f3e51d-873b-204d-7328-0c982f83e623"),
     &Done::Flag("END_FinalDecisions_Event_EmperorDestroyedBrain_30d7e102-fff0-6988-70ce-9ef85112b7e9"),
 );

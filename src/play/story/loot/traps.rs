@@ -33,6 +33,10 @@ const ROLL: &str = "bg3bot_disarm";
 pub(super) const REACHES: (f64, f64) = (8.0, 12.0);
 /// How far apart in height a trap is still on the host's floor.
 const SAME_FLOOR: f64 = 4.0;
+/// How far above or below the host a trap is that it goes to in passing: on its floor, not at the bottom of a ditch beside it. (The host jumped three metres down
+/// into the sewers' drained basin after a gas vent it had no business with, the others could not follow, and the party stood apart, calling one
+/// another, before the Bhaalists' fight, 2026-12-22.)
+const IN_PASSING: f64 = 1.5;
 /// How near the host walks up to a trap, and how near it may be to reach it: never onto it.
 const STAND_OFF: (f64, f64) = (3.5, 5.0);
 /// How near the walks come to what sets a trap off, in metres, by its kind: to a tripwire (from end to end), a plate, a mine (its weight's
@@ -70,6 +74,8 @@ const TRIES: u32 = 4;
 const ANSWER: Duration = Duration::from_secs(20);
 /// How long the walk up to one may take before it is left.
 const WALK_TIME: Duration = Duration::from_secs(30);
+/// How long it may where the trap bars the party's way: it may lie hundreds of metres off.
+const FAR_WALK: Duration = Duration::from_secs(180);
 /// How much surer than the host's another's hand must be for them to be called to a trap (as to a lock).
 const SURER: i64 = 3;
 /// How far from a trap one of the party may stand to be called to it, in metres.
@@ -99,12 +105,16 @@ pub(crate) struct Traps {
     tries: BTreeMap<String, u32>,
     /// those given up on: kept off, not walked to
     left: BTreeSet<String>,
+    /// the one that bars the party's way, and the objective it does it to: gone up to from however far while that is pursued
+    bars: Option<(String, &'static str)>,
     /// the one walked up to now, and since when
     going: Option<(String, Instant)>,
     /// the roll in the air: the trap, the newest event when it was asked for, and when
     asked: Option<(String, i64, Instant)>,
     /// who disarms the trap the host came to, and since when they were called to it
     hand: Option<(String, String, Instant)>,
+    /// when that one, called and not there yet, was last waited for
+    awaited: Option<Instant>,
 }
 
 impl Traps {
@@ -120,6 +130,34 @@ impl Traps {
             let (template, yaw) = self.shapes.get(name).map_or(("", 0.0), |(template, yaw)| (template.as_str(), *yaw));
             sets_off(name, template, *at, yaw)
         })
+    }
+
+    /// The spotted, armed trap that bars a way ending at `end`, by what sets it off lying within `near` metres of there on that floor: one the party can
+    /// go up to and disarm (none it let be, or lost its rolls against).
+    pub(crate) fn barring(&self, end: Pos, near: f64) -> Option<&str> {
+        let bars = |(name, at): &&(String, Pos)| {
+            let (template, yaw) = self.shapes.get(name).map_or(("", 0.0), |(template, yaw)| (template.as_str(), *yaw));
+            !let_be(name)
+                && !self.left.contains(name)
+                && !self.waits(name)
+                && sets_off(name, template, *at, yaw).iter().any(|(spot, _)| flat_distance(*spot, end) <= near && (spot[1] - end[1]).abs() <= SAME_FLOOR)
+        };
+        self.armed.iter().filter(bars).min_by(|a, b| flat_distance(a.1, end).total_cmp(&flat_distance(b.1, end))).map(|(name, _)| name.as_str())
+    }
+
+    /// Notes that `trap` bars the party's way: it is gone up to and disarmed next, from however far. (The Guild's two wires across the corridor to the sewers
+    /// ended every way to the Bhaalists there forty-six metres short; a trap was disarmed only where the host came within twelve metres of it by chance, and
+    /// the fight was given up on after fourteen seconds, 2026-12-22.)
+    pub(crate) fn bar(&mut self, trap: &str, objective: &'static str) {
+        if !self.in_the_way(trap) {
+            log_info!(LOG, "{trap} bars the way: it is gone up to, to be disarmed");
+        }
+        self.bars = Some((trap.to_string(), objective));
+    }
+
+    /// Whether `trap` lies across the party's way (see [`Traps::bar`]).
+    fn in_the_way(&self, trap: &str) -> bool {
+        self.bars.as_ref().is_some_and(|(bars, _)| bars == trap)
     }
 
     /// Whether `trap` is let be for now: no walk got to it a moment ago.
@@ -350,6 +388,8 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
         return Ok(Some(step));
     }
     let Some(here) = player.bridge.position(host)? else { return Ok(None) };
+    let pursued = player.story.current().map(|o| o.name);
+    player.story.loot.traps.bars.take_if(|(_, objective)| Some(*objective) != pursued);
     // (One left because no walk got to it is taken up again from where the host stands in reach of it: come to from its
     // other side, the morgue's gas vent stood armed between the host and the three who would not cross it.)
     let in_hand: Vec<String> = player
@@ -381,11 +421,12 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
     }
     let traps = &player.story.loot.traps;
     let open = |(name, at): &&(String, Pos)| {
-        !let_be(name) && !traps.left.contains(name) && !traps.waits(name) && flat_distance(*at, here) <= reach && (reach == f64::MAX || (at[1] - here[1]).abs() <= SAME_FLOOR)
+        !let_be(name) && !traps.left.contains(name) && !traps.waits(name) && flat_distance(*at, here) <= reach && (reach == f64::MAX || (at[1] - here[1]).abs() <= IN_PASSING)
     };
     // (The one walked to stays the one: the nearest changes as the walk goes.)
     let kept = traps.going.as_ref().and_then(|(going, _)| traps.armed.iter().find(|t| t.0 == *going && !traps.left.contains(going)));
-    let nearest = kept.or_else(|| traps.armed.iter().filter(open).min_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here))));
+    let barring = traps.armed.iter().find(|(name, _)| traps.in_the_way(name) && !traps.left.contains(name) && !traps.waits(name));
+    let nearest = kept.or(barring).or_else(|| traps.armed.iter().filter(open).min_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here))));
     let Some((trap, at)) = nearest.cloned() else { return Ok(None) };
     // (A kit in another's pack is handed over, as a player drags it across: to whoever disarms the trap, once that is known. Before,
     // it stays where it is: handed to the host first, it went back and forth between the host and the rogue at every trap.)
@@ -413,7 +454,8 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
     }
     match &player.story.loot.traps.going {
         Some((going, since)) if *going == trap => {
-            if since.elapsed() > WALK_TIME || travel::walk_up_stalled(player, host, &trap) {
+            let far = if player.story.loot.traps.in_the_way(&trap) { FAR_WALK } else { WALK_TIME };
+            if since.elapsed() > far || travel::walk_up_stalled(player, host, &trap) {
                 // (Tried again in a while: a wire behind a locked door was left for good after a second, and walked through once the
                 // door was open, 2026-12-16.)
                 if player.story.loot.traps.unreached(&trap) {
@@ -424,7 +466,12 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
         }
         _ => {
             // (No long way round for one, and none where the map's way ends well short of it.)
-            if chart::way_there(player, host, here, at)?.is_some_and(|(short, long)| short > STAND_OFF.1 || (reach < f64::MAX && long > 2.0 * d + 10.0)) {
+            let barring = player.story.loot.traps.in_the_way(&trap);
+            if chart::way_there(player, host, here, at)?.is_some_and(|(short, long)| short > STAND_OFF.1 || (reach < f64::MAX && !barring && long > 2.0 * d + 10.0)) {
+                // (No way to it from here: let be for a while, or it would be asked after at every step.)
+                if barring && player.story.loot.traps.unreached(&trap) {
+                    leave(player, "no walk gets to it");
+                }
                 // (In passing it is only passed by: the sweep after exploring may come to it another way.)
                 if reach == f64::MAX {
                     leave(player, "no walk gets to it");
@@ -488,6 +535,8 @@ fn comes_to(player: &mut Player, host: &str, by: &str, trap: &str, at: Pos) -> R
     if there.is_some_and(|p| flat_distance(p, at) <= STAND_OFF.1 && (p[1] - at[1]).abs() <= SAME_FLOOR) && !travel::behind_a_door(player, by, trap)? {
         return Ok(None);
     }
+    let traps = &mut player.story.loot.traps;
+    super::lock::waited_for(&mut traps.hand, &mut traps.awaited, Instant::now());
     let since = player.story.loot.traps.hand.as_ref().map_or_else(Instant::now, |(.., since)| *since);
     if there.is_none() || since.elapsed() >= CALLED.0.div_f64(player.speed.max(1.0)).max(CALLED.1) {
         log_info!(LOG, "{by} does not come to {trap}: the host disarms it");
@@ -506,6 +555,17 @@ mod tests {
     /// An answer of the game's with `value` as its second argument.
     fn is(value: i64) -> Value {
         json!({ "ok": true, "args": ["x", value] })
+    }
+
+    #[test]
+    fn a_spotted_wire_at_the_end_of_a_way_bars_it() {
+        let wire = "S_SewersGuildTraps_Tripwire_03_b32ff9eb-83fe-4f8b-a0f9-f1f39691f097".to_string();
+        let mut traps = Traps { armed: vec![(wire.clone(), [-53.2, 23.0, 789.4])], ..Traps::default() };
+        assert_eq!(traps.barring([-57.0, 22.1, 787.5], 6.0), Some(wire.as_str()));
+        assert_eq!(traps.barring([-80.0, 22.1, 787.5], 6.0), None, "the way ends elsewhere");
+        assert_eq!(traps.barring([-57.0, 31.0, 787.5], 6.0), None, "a floor above");
+        traps.left.insert(wire);
+        assert_eq!(traps.barring([-57.0, 22.1, 787.5], 6.0), None, "its rolls are lost");
     }
 
     #[test]

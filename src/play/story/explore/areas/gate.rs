@@ -211,6 +211,19 @@ fn newest(wanted: fn(bool) -> bool) -> Option<Save> {
     told.recv_timeout(SAVE_WAIT).ok().flatten()
 }
 
+/// The highest numbers of a quicksave and of an autosave in the game's folder: the next ones it makes are one more. None where the folder is
+/// not to be read, or holds none of either kind.
+pub(crate) fn highest() -> Option<(u64, u64)> {
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let dir = crate::base::game_home().join("PlayerProfiles/Public/Savegames/Story");
+        let saves: Vec<(bool, u64)> = std::fs::read_dir(dir).ok().into_iter().flatten().flatten().filter_map(|e| save_of(&e.file_name().to_string_lossy())).collect();
+        let most = |kind: bool| saves.iter().filter(|(quick, _)| *quick == kind).map(|(_, number)| *number).max();
+        let _ = tell.send(most(true).zip(most(false)));
+    });
+    told.recv_timeout(SAVE_WAIT).ok().flatten()
+}
+
 /// When the save of this kind and number was made (seconds of the calendar; 0 where the game's folder does not tell).
 pub(crate) fn made(quick: bool, number: u64) -> u64 {
     let (tell, told) = std::sync::mpsc::channel();
@@ -309,8 +322,12 @@ pub(crate) fn check(player: &mut Player, here: &str, o: &Objective, newly: bool)
     }
     let mut owed = followers_owed(player, at)?;
     owed.extend(journal::owed(player, here, o.name)?);
+    // (None once the party has the last level there is: the areas are gone into for their experience. The user, 2026-12-22: "now all level 12 focus on finishing the
+    // playthrough and getting all steam achievements".)
+    let grown = crate::play::story::levels::capped(player)?;
     let visits = &player.story.explore.visits;
-    for l in missing(&all, &visits.stood, CLOSES[at].1).into_iter().filter(|l| !visits.let_go.contains(l.name)) {
+    let areas = if grown { Vec::new() } else { missing(&all, &visits.stood, CLOSES[at].1) };
+    for l in areas.into_iter().filter(|l| !visits.let_go.contains(l.name)) {
         let bounds: Vec<_> = all.iter().filter(|a| a.listed == l.name).collect();
         let campsite = bounds.iter().all(|a| camp(a));
         let brought_by = TAUGHT.iter().find(|(name, _)| *name == l.name).map(|(_, by)| *by).unwrap_or_default();

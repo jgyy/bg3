@@ -90,6 +90,13 @@ pub(crate) struct Digs {
     noticed: Option<(Instant, BTreeSet<String>)>,
 }
 
+impl Digs {
+    /// Forgets which mounds were noticed as last asked.
+    pub(super) fn look_anew(&mut self) {
+        self.noticed = None;
+    }
+}
+
 /// How long what the game said of the mounds noticed is taken to hold.
 const NOTICED_AGE: Duration = Duration::from_secs(20);
 

@@ -1,0 +1,355 @@
+//! Side branches of the playthrough: Steam's achievements the run itself cannot have any more (the first act's, missed there). Once the
+//! credits have rolled, or when `bg3bot branch NAME` asks for one, a save kept from before is loaded, its few steps are gone through, and
+//! the run is taken up again from the save it was left at, with all the bot had learnt of it: what is done on a branch, and who falls
+//! there, is not true of the run.
+
+mod assassin;
+mod ceremorphosis;
+mod forge;
+
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+use super::progress::{done, holds, level};
+use super::{plain, Done, Goal, Objective, MAIN_LINE};
+use crate::bridge::BridgeError;
+use crate::campaigns;
+use crate::logging::Logger;
+use crate::play::memory::Memory;
+use crate::play::story::explore::areas::gate;
+use crate::play::story::host;
+use crate::play::{chores, Player};
+use crate::{log_info, log_warning};
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.story");
+
+/// How long the run's save is waited for before it is asked for again (none is made in a fight, a talk or a tight spot).
+const SAVE_TAKES: Duration = Duration::from_secs(10);
+/// How long the game is given to write a save out once its folder is there.
+const WRITTEN: Duration = Duration::from_secs(3);
+
+/// How long nothing of a branch is left to do before it is over (the land it begins in is still loading, or a step's flag is on its way).
+const NOTHING_LEFT: Duration = Duration::from_secs(45);
+
+/// A side branch: an achievement, the save it is had from, and the steps that lead to it.
+pub(crate) struct Branch {
+    /// its name, for the command line and the log
+    pub(crate) name: &'static str,
+    /// the achievement's name with Steam
+    pub(crate) achievement: &'static str,
+    /// the save it begins at: a quicksave or not, and its number
+    from: (bool, u64),
+    /// the way there: a step of its own first
+    way: &'static [Objective],
+    /// the steps of the main line it leans on, by their names, in order
+    by: &'static [&'static str],
+    /// what is said in its talks, best first, before anything the talk's own scene or the steps would have said
+    says: &'static [&'static str],
+    /// its own last steps
+    line: &'static [Objective],
+}
+
+/// The branch under way, as it is kept on disk.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Under {
+    /// the branch's name
+    #[serde(default)]
+    pub name: String,
+    /// the save the run was left at: a quicksave or not, and its number
+    #[serde(default)]
+    pub back: Option<(bool, u64)>,
+    /// whether the run's credits had rolled already (nothing is left to go back for but the next branch)
+    #[serde(default)]
+    pub after_credits: bool,
+    /// the highest numbers of a quicksave and of an autosave as it was begun: every save after them is the branch's own
+    #[serde(default)]
+    pub before: Option<(u64, u64)>,
+}
+
+/// What the player knows of its side branches.
+#[derive(Debug, Default)]
+pub(crate) struct Branches {
+    /// the one under way
+    pub(crate) under: Option<Under>,
+    /// those gone through already, whatever came of them, by name
+    pub(crate) run: std::collections::BTreeSet<String>,
+    /// since when nothing of the one under way is left to do
+    idle_since: Option<Instant>,
+    /// the one asked for while the run goes on
+    wanted: Option<Wanted>,
+    /// when the branch was last told to be saved where it begins
+    first_saved: Option<Instant>,
+}
+
+/// A branch asked for while the run goes on: it is left for as soon as the run is saved where it stands.
+#[derive(Debug, Clone)]
+struct Wanted {
+    /// the branch's name
+    name: String,
+    /// when the run was last told to be saved for it, and the newest save there was then
+    saving: Option<(Instant, Option<(bool, u64)>)>,
+    /// since when a newer save is there
+    saved: Option<Instant>,
+}
+
+/// The last quicksave before the pool of the second act, the first act's lands still open by the map (2026-12-20, `saves-aside/gates`: the
+/// one the gate of "step into the pool to the Shadowfell" kept; the pool closes them).
+const BEFORE_THE_POOL: (bool, u64) = (true, 931);
+
+/// The scroll that calls Shovel, the quasit the achievement asks for, on a table in the apothecary's cellar at (-685, -1, -346). (Its spell
+/// is `Target_FOR_ThayanCellar_SummonQuasit`; the scroll in the djinni's lamp calls another quasit, which does not count.)
+const SHOVELS_SCROLL: &str = "S_FOR_Scroll_SummonQuasit_becf4188-27e5-47aa-ba24-70b074343bd4";
+/// "Rude, Crude, and Full of Attitude": Shovel was found and summoned.
+const RUDE_CRUDE: &str = "BG3_Quest19";
+
+/// The branches, in the order they are gone through.
+pub(crate) const BRANCHES: &[Branch] = &[SHOVEL, assassin::ASSASSIN, forge::FORGE, ceremorphosis::CEREMORPH];
+
+/// Shovel the quasit, out of the first act.
+const SHOVEL: Branch = Branch {
+    name: "shovel",
+    achievement: RUDE_CRUDE,
+    from: BEFORE_THE_POOL,
+    way: &[Objective { once: true, ..plain("go to the Blighted Village for Shovel", "SCL_Main_A", Goal::Travel("Blighted Village"), Done::LeftLevel("SCL_Main_A")) }],
+    by: &["go down into the apothecary's cellar", "pull the wall lever behind the crates in the apothecary's cellar"],
+    says: &[],
+    line: &[
+        Objective {
+            optional: true,
+            ..plain("take Shovel's scroll in the apothecary's cellar", "WLD_Main_A", Goal::Take(SHOVELS_SCROLL), Done::Either(&Done::Held(SHOVELS_SCROLL), &Done::Had(RUDE_CRUDE)))
+        },
+        Objective { optional: true, needs: Some(&Done::Held(SHOVELS_SCROLL)), ..plain("call Shovel", "WLD_Main_A", Goal::Use(SHOVELS_SCROLL), Done::Had(RUDE_CRUDE)) },
+    ],
+};
+
+/// The branch of this name.
+fn named(name: &str) -> Option<&'static Branch> {
+    BRANCHES.iter().find(|b| b.name == name)
+}
+
+/// Every step of every side branch.
+pub(super) fn steps() -> impl Iterator<Item = &'static Objective> {
+    BRANCHES.iter().flat_map(|b| b.way.iter().chain(b.line))
+}
+
+/// The step of this name: of the main line, or of a side branch.
+pub(crate) fn step_named(name: &str) -> Option<&'static Objective> {
+    MAIN_LINE.iter().find(|o| o.name == name).or_else(|| steps().find(|o| o.name == name))
+}
+
+impl Branch {
+    /// Its steps, in order: its way there, those of the main line, its own.
+    fn steps(&self) -> impl Iterator<Item = &'static Objective> {
+        self.way.iter().chain(self.by.iter().filter_map(|name| MAIN_LINE.iter().find(|o| o.name == *name))).chain(self.line)
+    }
+}
+
+/// The step of the branch under way to pursue now; the outer None where no branch is.
+pub(super) fn now(player: &mut Player) -> Result<Option<Option<(&'static Objective, String)>>, BridgeError> {
+    let Some(branch) = player.branches.under.as_ref().and_then(|under| named(&under.name)) else { return Ok(None) };
+    // (Not before its save is loaded: nothing of it can be done in the game it is begun from.)
+    if player.reload {
+        return Ok(Some(None));
+    }
+    let Some(host) = host(player)? else { return Ok(Some(None)) };
+    let Some(level) = level(player, &host)? else { return Ok(Some(None)) };
+    if !player.steam.had(branch.achievement) {
+        for o in branch.steps().filter(|o| o.level == level) {
+            if player.story.given_up.contains_key(o.name) || done(player, &host, &level, o)? {
+                continue;
+            }
+            if match o.needs {
+                Some(need) => holds(player, &host, &level, need)?,
+                None => true,
+            } {
+                player.branches.idle_since = None;
+                return Ok(Some(Some((o, host))));
+            }
+        }
+    }
+    player.branches.idle_since.get_or_insert_with(Instant::now);
+    Ok(Some(None))
+}
+
+/// What is said first in the talks of the branch under way.
+pub(crate) fn says(player: &Player) -> &'static [&'static str] {
+    player.branches.under.as_ref().and_then(|under| named(&under.name)).map_or(&[], |b| b.says)
+}
+
+/// Whether the branch under way is over: its achievement is had, or nothing of it is left to do.
+pub(crate) fn over(player: &mut Player) -> bool {
+    let Some(branch) = player.branches.under.as_ref().and_then(|under| named(&under.name)) else { return player.branches.under.is_some() };
+    !player.reload && (player.steam.had(branch.achievement) || player.branches.idle_since.is_some_and(|t| t.elapsed() >= NOTHING_LEFT))
+}
+
+/// The credits roll on the branch under way: nothing of it is left to do, and it is [`over`] once Steam tells of the achievement given with
+/// them, or a while after.
+pub(crate) fn rolled(player: &mut Player) {
+    player.branches.idle_since.get_or_insert_with(Instant::now);
+}
+
+/// The next branch to go through once the credits have rolled: its achievement is not had, and it was not gone through before.
+pub(crate) fn next(player: &mut Player) -> Option<&'static str> {
+    BRANCHES.iter().find(|b| !player.branches.run.contains(b.name) && !player.steam.had(b.achievement)).map(|b| b.name)
+}
+
+/// Notes that the branch of this name is asked for: [`leave`] goes to it.
+pub(crate) fn want(player: &mut Player, name: &str) {
+    log_info!(LOG, "the side branch \"{name}\" is asked for: the run is saved first, where it stands");
+    player.branches.wanted = Some(Wanted { name: name.to_string(), saving: None, saved: None });
+}
+
+/// Goes to the branch asked for, if one is: at once where the run's credits have rolled, else at a quiet moment, the run saved.
+pub(crate) fn leave(player: &mut Player, after_credits: bool) -> Result<(), BridgeError> {
+    save_first(player)?;
+    let Some(mut wanted) = player.branches.wanted.take() else { return Ok(()) };
+    if after_credits || wanted.saved.is_some_and(|at| at.elapsed() >= WRITTEN) {
+        begin(player, &wanted.name, after_credits);
+        return Ok(());
+    }
+    if wanted.saved.is_none() {
+        match wanted.saving {
+            Some((at, _)) if at.elapsed() < Duration::from_secs(1) => {}
+            Some((_, before)) if chores::newest() != before => wanted.saved = Some(Instant::now()),
+            Some((at, _)) if at.elapsed() < SAVE_TAKES => {}
+            _ => {
+                if !player.reload && player.state.level.is_some() && player.state.dialogs.is_empty() && !player.state.in_combat() {
+                    wanted.saving = Some((Instant::now(), chores::newest()));
+                    player.branches.wanted = Some(wanted);
+                    return player.save();
+                }
+            }
+        }
+    }
+    player.branches.wanted = Some(wanted);
+    Ok(())
+}
+
+/// Saves the branch under way as soon as it is loaded: until it has a quicksave of its own the newest is still the run's, and whoever
+/// falls there would load that one by its key, in another campaign even.
+fn save_first(player: &mut Player) -> Result<(), BridgeError> {
+    let Some((quick, _)) = player.branches.under.as_ref().and_then(|under| under.before) else { return Ok(()) };
+    let quiet = !player.reload && player.state.level.is_some() && player.state.dialogs.is_empty() && !player.state.in_combat();
+    if !quiet || player.branches.first_saved.is_some_and(|at| at.elapsed() < SAVE_TAKES) {
+        return Ok(());
+    }
+    player.branches.first_saved = Some(Instant::now());
+    if gate::highest().is_some_and(|(newest, _)| newest <= quick) {
+        log_info!(LOG, "the side branch has no save of its own yet: saving the game (quicksave)");
+        return player.save();
+    }
+    Ok(())
+}
+
+/// Leaves the run for the branch of this name: what the bot has learnt of the run is laid by, and the branch's save is to be loaded.
+/// Whether it is begun.
+pub(crate) fn begin(player: &mut Player, asked: &str, after_credits: bool) -> bool {
+    // (The number of a quicksave after the name: one made on an earlier try, to begin at instead.)
+    let mut words = asked.split_whitespace();
+    let name = words.next().unwrap_or_default();
+    let from = words.next().and_then(|n| n.parse().ok()).map(|n| (true, n));
+    let Some(branch) = named(name) else {
+        log_warning!(LOG, "no side branch is called \"{name}\": there are {}", BRANCHES.iter().map(|b| b.name).collect::<Vec<_>>().join(", "));
+        return false;
+    };
+    if player.branches.under.is_some() {
+        log_warning!(LOG, "the side branch \"{name}\" is not begun: another one is under way");
+        return false;
+    }
+    player.branches.run.insert(name.to_string());
+    let back = chores::newest();
+    if let Some((quick, number)) = back {
+        chores::keep_for_good(&player.chores, quick, number);
+    }
+    let before = gate::highest();
+    player.remember();
+    if !player.memory.as_ref().is_some_and(|(path, kept)| kept.save(&laid_by(path))) {
+        log_warning!(LOG, "the side branch \"{name}\" is not begun: what is known of the run could not be laid by");
+        return false;
+    }
+    let (quick, number) = from.unwrap_or(branch.from);
+    player.load_numbered(quick, number);
+    if !player.reload {
+        return false;
+    }
+    log_info!(LOG, "the run is left at {back:?} for the side branch \"{name}\" ({}): it is taken up again afterwards", branch.achievement);
+    player.branches.under = Some(Under { name: name.to_string(), back, after_credits, before });
+    player.branches.first_saved = None;
+    player.branches.idle_since = None;
+    player.state.credits = false;
+    // (Who is of the company there is another matter: nobody met since is missed, and no older save is loaded to have them back.)
+    player.kept = Default::default();
+    true
+}
+
+/// Ends the branch under way: what was learnt of the run is taken up again, and the save it was left at is to be loaded, unless its
+/// credits had rolled. Whether they had.
+pub(crate) fn end(player: &mut Player) -> bool {
+    let Some(under) = player.branches.under.take() else { return false };
+    let got = named(&under.name).is_some_and(|b| player.steam.had(b.achievement));
+    log_info!(LOG, "the side branch \"{}\" is over: its achievement is {}", under.name, if got { "had" } else { "not had" });
+    player.branches.idle_since = None;
+    // (Those that rolled were the branch's.)
+    player.state.credits = false;
+    if let Some(kept) = player.memory.as_ref().map(|(path, _)| Memory::load(&laid_by(path))) {
+        player.story = Default::default();
+        player.combat = Default::default();
+        player.kept = Default::default();
+        player.take_up(&kept);
+        player.branches.under = None;
+    }
+    // (Its saves are never the run's: the key that loads the newest would take one of them, from another campaign even. And a bot started again
+    // before the run is saved goes on with the run's campaign, not with the one played last.)
+    if let (Some(before), Some(highest)) = (under.before, gate::highest()) {
+        player.lay_newer(before, highest);
+    }
+    if let (Some(dir), Some(id)) = (player.state_dir.as_deref(), player.campaign.id.as_deref()) {
+        if let Err(e) = campaigns::ask(dir, id) {
+            log_warning!(LOG, "the run's campaign is not written down for the next start: {e}");
+        }
+    }
+    if let (false, Some((quick, number))) = (under.after_credits, under.back) {
+        player.load_numbered(quick, number);
+    }
+    under.after_credits
+}
+
+/// Where what is known of the run is laid by while a branch is gone through, for the memory kept at `path`.
+fn laid_by(path: &std::path::Path) -> std::path::PathBuf {
+    path.with_file_name("memory-run.json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_branch_leads_to_its_achievement() {
+        for b in BRANCHES {
+            assert!(b.achievement.starts_with("BG3_Quest"), "{}: Steam's own name", b.name);
+            assert_eq!(b.steps().count(), b.way.len() + b.by.len() + b.line.len(), "{}: every step it leans on is of the main line", b.name);
+            assert!(b.line.last().is_some_and(|o| o.done == Done::Had(b.achievement)), "{}: the last step is done once it is had", b.name);
+            assert_eq!(named(b.name).map(|found| found.achievement), Some(b.achievement), "{}: a name of its own", b.name);
+        }
+    }
+
+    #[test]
+    fn a_step_is_found_by_its_name_wherever_it_belongs() {
+        assert_eq!(step_named("call Shovel").map(|o| o.level), Some("WLD_Main_A"));
+        assert_eq!(step_named("kill Orin").map(|o| o.level), Some("CTY_Main_A"));
+        assert!(step_named("no such step").is_none());
+        // (Given up on a branch, a step is not to be taken for one of the run's.)
+        let own = || BRANCHES.iter().flat_map(|b| b.way.iter().chain(b.line));
+        assert!(own().all(|o| MAIN_LINE.iter().all(|m| m.name != o.name)));
+    }
+
+    #[test]
+    fn the_branch_under_way_is_kept_on_disk() {
+        let under = Under { name: "shovel".into(), back: Some((true, 1250)), after_credits: false, before: Some((1250, 300)) };
+        let text = serde_json::to_string(&under).expect("written");
+        assert_eq!(serde_json::from_str::<Under>(&text).expect("read"), under);
+        assert_eq!(serde_json::from_str::<Under>("{}").expect("read"), Under::default(), "missing fields are none");
+    }
+}

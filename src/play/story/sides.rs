@@ -6,11 +6,15 @@
 //! twenty tries one after another (2026-12-16). So whatever an activity says it does, the time it keeps the host about one spot
 //! with nothing got is counted here, and one that has held it for [`HELD`] sits out for a while, longer each time it
 //! does so again.
+//!
+//! What the game crashed at twice within the hour is left the same way ([`super::Story::put_off_crashing`]), and so is a deed nobody was to
+//! see that the party was caught for twice, each time with a cell or a fight all that was left ([`super::Story::caught`]).
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use super::{gear, loot, Goal, Objective, Player, Step};
+use super::upkeep::busk;
+use super::{gear, loot, Goal, Objective, Player, Step, Story};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::log_warning;
@@ -31,6 +35,8 @@ const COUNTED: Duration = Duration::from_millis(1500);
 const OVER: Duration = Duration::from_secs(6);
 /// How long an activity sits out the first time (twice as long each time after), and the longest.
 const BENCH: (Duration, Duration) = (Duration::from_secs(60), Duration::from_secs(16 * 60));
+/// How long an activity sits out at which the game crashed again and again.
+const CRASHING: Duration = Duration::from_secs(60 * 60);
 /// How the steps that got something begin: a stand is counted anew from each.
 const GOT: [&str; 6] = ["took all", "picked something up", "picked up", "looted", "emptied a container", "read "];
 /// How the steps begin that wait on the game's own time: the dice of a trap's or a lock's roll.
@@ -70,6 +76,9 @@ struct Stand {
     steps: u32,
 }
 
+/// How long after a deed done unseen a guard who asks is taken to ask about it, and how many times the party is caught for one before it is left.
+const DEED: (Duration, u32) = (Duration::from_secs(150), 2);
+
 /// What the guard remembers.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Sides {
@@ -77,12 +86,25 @@ pub(super) struct Sides {
     stands: BTreeMap<&'static str, Stand>,
     /// the activities that sit out: until when, and how many times each has sat out
     benched: BTreeMap<&'static str, (Instant, u32)>,
+    /// the activity the party's last step was one of, if it was
+    at: Option<&'static str>,
+    /// the activities the game crashed at again and again: until when each sits out, whatever is loaded meanwhile
+    crashing: BTreeMap<&'static str, Instant>,
+    /// the last deed done that nobody was to see, and when
+    deed: Option<(&'static str, Instant)>,
+    /// how many times the party was caught for each deed, whatever is loaded meanwhile
+    caught: BTreeMap<&'static str, u32>,
 }
 
 impl Sides {
+    /// Notes that the objective `name`, a deed nobody was to see, is done.
+    pub(super) fn did_unseen(&mut self, name: &'static str) {
+        self.deed = Some((name, Instant::now()));
+    }
+
     /// Whether the activity `name` sits out at `now`.
     fn sits_out(&self, name: &str, now: Instant) -> bool {
-        self.benched.get(name).is_some_and(|(until, _)| now < *until)
+        self.benched.get(name).is_some_and(|(until, _)| now < *until) || self.crashing.get(name).is_some_and(|until| now < *until)
     }
 
     /// Takes in a step of the activity `name`, which said `said` with the host at `at`: how long it sits out from now, if it
@@ -109,9 +131,43 @@ impl Sides {
         Some(out)
     }
 
-    /// Forgets every stand and who sits out (a game loaded).
+    /// Forgets every stand and who sits out (a game loaded), but for what the game crashed at and what the party was caught for: a load follows both.
     pub(super) fn loaded(&mut self) {
-        *self = Sides::default();
+        *self = Sides { crashing: std::mem::take(&mut self.crashing), caught: std::mem::take(&mut self.caught), ..Sides::default() };
+    }
+}
+
+impl Story {
+    /// What the party is at: the activity by the way its last step was one of, else the objective pursued.
+    pub(crate) fn at_work(&self) -> Option<&'static str> {
+        self.sides.at.or(self.current.as_ref().map(|(name, _)| *name))
+    }
+
+    /// Takes in that the party was caught, a cell or a fight all that was left: what for (the deed under way or done a moment ago, None where
+    /// there was none), and whether it is given up, for it was caught for it before.
+    pub(crate) fn caught(&mut self) -> Option<(&'static str, bool)> {
+        let under_way = self.current().filter(|o| o.unwatched).map(|o| o.name);
+        let deed = under_way.or_else(|| self.sides.deed.filter(|(_, at)| at.elapsed() < DEED.0).map(|(name, _)| name))?;
+        let times = self.sides.caught.entry(deed).or_insert(0);
+        *times += 1;
+        let left = *times >= DEED.1;
+        if left {
+            self.give_up(deed);
+        }
+        Some((deed, left))
+    }
+
+    /// Puts off `name`, at which the game crashed again and again: an activity by the way sits out an hour, a side objective or a round of
+    /// shops is given up. Whether it was (the story cannot go on without the others).
+    pub(crate) fn put_off_crashing(&mut self, name: &'static str) -> bool {
+        match super::walkthrough::branches::step_named(name) {
+            Some(o) if !o.optional && !matches!(o.goal, Goal::Shop(_)) => return false,
+            Some(o) => self.give_up(o.name),
+            None => {
+                self.sides.crashing.insert(name, Instant::now() + CRASHING);
+            }
+        }
+        true
     }
 }
 
@@ -121,6 +177,7 @@ fn guarded(player: &mut Player, host: &str, name: &'static str, activity: impl F
         return Ok(None);
     }
     let Some(step) = activity(player)? else { return Ok(None) };
+    player.story.sides.at = Some(name);
     if let (Step::Acted(said) | Step::Waited(said), Some(at)) = (&step, player.bridge.position(host)?) {
         if let Some(out) = player.story.sides.took(name, said, at, Instant::now()) {
             log_warning!(LOG, "{name} held the party about [{:.0}, {:.0}, {:.0}] for nothing (\"{said}\"): left for {} s", at[0], at[1], at[2], out.as_secs());
@@ -134,9 +191,16 @@ fn guarded(player: &mut Player, host: &str, name: &'static str, activity: impl F
 /// Sees to the party by the way, out of fights and talks: the first of its activities that has something to do, if one
 /// has (`began`: when this pass began).
 pub(super) fn step(player: &mut Player, host: &str, o: &Objective, began: Instant) -> Result<Option<Step>, BridgeError> {
+    player.story.sides.at = None;
     // (Whoever of the party wears the "!" is heard before anything else, where the objective under way can wait for it.)
     let free = o.unseen.is_empty() && !o.unsaved && o.wards.is_empty();
     if free {
+        // (A performance in the streets is played to its end, its coins and all, before anything else calls the party away.)
+        if player.story.upkeep.busk.under_way() {
+            if let Some(step) = busk::step(player, host, o)? {
+                return Ok(Some(step));
+            }
+        }
         if let Some(step) = guarded(player, host, "hearing the party", |p| crate::play::talkers::mates(p, host))? {
             return Ok(Some(step));
         }
@@ -156,6 +220,12 @@ pub(super) fn step(player: &mut Player, host: &str, o: &Objective, began: Instan
     }
     if let Some(step) = guarded(player, host, "looting", |p| loot::step(p, host))? {
         return Ok(Some(step));
+    }
+    // (What a check of the party's has just shown, where it stands: made use of before the way goes on past it.)
+    if free {
+        if let Some(step) = guarded(player, host, "what was noticed", |p| loot::finds::step(p, host, o))? {
+            return Ok(Some(step));
+        }
     }
     if let Some(step) = guarded(player, host, "fetching the party's belongings", |p| loot::belongings(p, host))? {
         return Ok(Some(step));
@@ -186,6 +256,12 @@ pub(super) fn step(player: &mut Player, host: &str, o: &Objective, began: Instan
     if let Some(step) = guarded(player, host, "foraging", |p| loot::keep(p, host, o))? {
         return Ok(Some(step));
     }
+    // (The bard hired for it plays to the next group: the achievement "Busker".)
+    if free {
+        if let Some(step) = busk::step(player, host, o)? {
+            return Ok(Some(step));
+        }
+    }
     // (Whoever has something to say is heard, where the objective under way is none that must not wait.)
     if free {
         let roaming = matches!(o.goal, Goal::Explore | Goal::Hunt);
@@ -196,6 +272,7 @@ pub(super) fn step(player: &mut Player, host: &str, o: &Objective, began: Instan
 
 #[cfg(test)]
 mod tests {
+    use super::super::MAIN_LINE;
     use super::*;
 
     /// A quarter of a second on from `t`, `n` times.
@@ -222,6 +299,37 @@ mod tests {
         let said = ["opening a container", "opening a container", "took all from the open container"];
         assert!((0..200).all(|n| sides.took("foraging", said[n as usize % 3], [0.0; 3], later(t, n)).is_none()), "chest after chest on one spot");
         assert!((0..200).all(|n| sides.took("traps", "disarming a trap", [0.0; 3], later(t, n)).is_none()), "the dice take their time");
+    }
+
+    #[test]
+    fn what_the_game_crashed_at_is_put_off_through_the_load_after_it() {
+        let mut story = Story::default();
+        assert_eq!(story.at_work(), None);
+        let shops = "buy from the Lower City's shops";
+        story.current = Some((shops, Instant::now()));
+        assert_eq!(story.at_work(), Some(shops), "the objective, with nothing by the way");
+        story.sides.at = Some("foraging");
+        assert_eq!(story.at_work(), Some("foraging"));
+        assert!(story.put_off_crashing("foraging") && story.put_off_crashing(shops));
+        story.loaded();
+        assert!(story.sides.sits_out("foraging", Instant::now()) && !story.sides.sits_out("looting", Instant::now()), "the load after the crash changes nothing");
+        assert!(story.given_up().contains_key(shops), "a round of shops is done with");
+        let must = MAIN_LINE.iter().find(|o| !o.optional && !matches!(o.goal, Goal::Shop(_))).expect("the line has steps it cannot do without");
+        assert!(!story.put_off_crashing(must.name), "the story cannot go on without it");
+    }
+
+    #[test]
+    fn a_deed_the_party_is_caught_for_twice_is_left() {
+        let mut story = Story::default();
+        assert_eq!(story.caught(), None, "nothing was done");
+        let deed = MAIN_LINE.iter().find(|o| o.unwatched && o.optional).expect("there are deeds nobody is to see").name;
+        story.sides.did_unseen(deed);
+        assert_eq!(story.caught(), Some((deed, false)));
+        story.loaded();
+        assert_eq!(story.caught(), None, "the save is from before it");
+        story.sides.did_unseen(deed);
+        assert_eq!(story.caught(), Some((deed, true)), "the load does not make it a first time again");
+        assert!(story.given_up().contains_key(deed));
     }
 
     #[test]

@@ -10,6 +10,7 @@
 //! is talked to, then the day is ended); the party wakes in camp and leaves it by the same menu's camp item.
 
 mod beds;
+pub(crate) mod busk;
 pub(crate) mod camp;
 mod day;
 pub(crate) mod hire;
@@ -217,12 +218,14 @@ pub struct Upkeep {
     stations: stations::Stations,
     /// the hireling hired of Withers and let go (the achievement "Outsourcing")
     hire: hire::Hire,
+    /// the bard's playing in the streets (the achievement "Busker")
+    pub(crate) busk: busk::Busk,
 }
 
 impl Upkeep {
     /// Forgets what was under way (a game loaded: a rest asked for, a night's talks, a raising are gone with it).
     pub fn loaded(&mut self) {
-        *self = Upkeep { last_level_up: self.last_level_up, day_refused: std::mem::take(&mut self.day_refused), ..Upkeep::default() };
+        *self = Upkeep { last_level_up: self.last_level_up, day_refused: std::mem::take(&mut self.day_refused), busk: self.busk.loaded(), ..Upkeep::default() };
     }
     /// Lets the party rest once more for the objective `name` (what it rested for is spent again); whether it had rested.
     pub(crate) fn rest_again(&mut self, name: &str) -> bool {
@@ -452,12 +455,9 @@ fn night(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     }
     // The day's end, asked for when the night begins and again after each talk; an asking that brings no sleep in
     // a while means somebody is to be spoken to first.
-    // (What the party has no use for is laid in the camp's chest first, the host standing by it.)
+    // (What the party has no use for is laid in the camp's chest first, the host standing by it, and the books in it not read in this save taken
+    // out to read, the achievement "Bookworm".)
     if let Some(step) = camp::stow(player, host)? {
-        return Ok(Some(step));
-    }
-    // (And the books in it not read in this save taken out to read, the achievement "Bookworm".)
-    if let Some(step) = camp::books(player, host)? {
         return Ok(Some(step));
     }
     // (And a ball thrown for Scratch to fetch, the achievement "Fetch Quest".)

@@ -14,9 +14,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{LOG, TALK_AT_MOST, WALK_PACE, WITHERS};
+use super::{busk, LOG, TALK_AT_MOST, WALK_PACE, WITHERS};
 use crate::bridge::BridgeError;
 use crate::log_info;
+use crate::play::menus::Hiring;
 use crate::play::story::travel;
 use crate::play::{Player, Step};
 
@@ -64,8 +65,10 @@ pub(crate) const TO_HIRE: &[&str] = &[ABOUT, "recruit a hireling", BENCH[0], BEN
 pub(crate) const TO_DISMISS: &[&str] = &[ABOUT, "dismiss a hireling", "i would like to dismiss"];
 
 /// How much gold the party keeps besides the hireling's price, at least, for the camp's supplies and the shops (a hireling costs
-/// some hundreds).
+/// some hundreds); less for the bard, whose achievement is worth more than one more night's shopping.
 const GOLD_AT_LEAST: i64 = 600;
+/// How much gold the party has at least for the bard to be hired.
+const GOLD_FOR_THE_BARD: i64 = 300;
 /// How many times Withers is asked for a hireling, and to let one go, in a run.
 const ASKS: u32 = 3;
 /// How long a talk with Withers is given to bring the hireling (or take it away) before it is asked again.
@@ -88,6 +91,8 @@ pub(crate) struct Hire {
     pub(crate) chosen: bool,
     /// the looks spent walking up to Withers
     walks: u32,
+    /// whether it is the bard who was asked for last (the achievement "Busker")
+    bard: bool,
 }
 
 /// The hirelings of the party now (none, nearly always).
@@ -112,9 +117,14 @@ fn present(player: &mut Player) -> Result<bool, BridgeError> {
 
 /// Whether the hireling screen, where it comes up, is one the bot asked for (a hireling is to be chosen in it): the hiring is asked of
 /// Withers and not yet seen through.
-pub(crate) fn hiring(player: &Player) -> bool {
+pub(crate) fn hiring(player: &Player) -> Hiring {
     let h = &player.story.upkeep.hire;
-    !h.chosen && (player.story.errand == Some(TO_HIRE) || h.hires > 0 && h.asked.is_some_and(|t| t.elapsed() < ANSWERED_IN))
+    let ours = !h.chosen && (player.story.errand == Some(TO_HIRE) || h.hires > 0 && h.asked.is_some_and(|t| t.elapsed() < ANSWERED_IN));
+    match (ours, h.bard) {
+        (false, _) => Hiring::Nobody,
+        (true, false) => Hiring::Anybody,
+        (true, true) => Hiring::TheBard,
+    }
 }
 
 /// Whether the errand with Withers is ours and was seen through: the hireling came, or went. (Seen through, the talk is left: his
@@ -142,13 +152,26 @@ pub(crate) fn steer(player: &mut Player) -> Result<(), BridgeError> {
     Ok(())
 }
 
-/// In camp, by night: hires a hireling of Withers while Steam lacks the achievement and the party can spare the gold, then lets it go
-/// again. The step, or None when there is nothing to do (the achievement had and no hireling about, Withers not in this camp, no gold
-/// to spare, asked [`ASKS`] times already).
-pub(super) fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
-    let h = &player.story.upkeep.hire;
-    if h.hires == 0 && player.steam.had(OUTSOURCING) || h.hires >= ASKS && h.dismissals >= ASKS {
+/// In camp: hires a hireling of Withers while Steam lacks the achievement and the party can spare the gold, then lets it go again; and the
+/// bard, kept for as long as it plays in the streets for the achievement "Busker" ([`busk`]). The step, or None when there is nothing to do
+/// (the achievements had and no hireling about, Withers not in this camp, no gold to spare, asked [`ASKS`] times already).
+pub(crate) fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    // (On the first pass of a run nothing is taken up yet that could tell whether the bard is wanted.)
+    if player.story.current().is_none() {
         return Ok(None);
+    }
+    let played = busk::wanted(player);
+    let along = in_party(player)?;
+    if played && along.contains(&busk::BARD) {
+        return Ok(None);
+    }
+    let h = &player.story.upkeep.hire;
+    if !played && along.is_empty() && h.hires == 0 && player.steam.had(OUTSOURCING) || h.hires >= ASKS && h.dismissals >= ASKS {
+        return Ok(None);
+    }
+    if played && player.story.upkeep.hire.bard && !along.is_empty() {
+        log_info!(LOG, "the hireling who came is {along:?}, not the bard: let go again, and nobody plays in the streets");
+        player.story.upkeep.busk.give_up();
     }
     match seen_through(player)? {
         Some(false) if player.story.upkeep.hire.asked.is_some_and(|t| t.elapsed() < ANSWERED_IN) => return Ok(Some(Step::Waited("Withers is asked about hirelings".into()))),
@@ -164,11 +187,11 @@ pub(super) fn step(player: &mut Player, host: &str) -> Result<Option<Step>, Brid
         TO_DISMISS
     } else {
         let h = &player.story.upkeep.hire;
-        if h.chosen || h.hires >= ASKS || player.steam.had(OUTSOURCING) {
+        if h.hires >= ASKS || !played && (h.chosen || player.steam.had(OUTSOURCING)) {
             return Ok(None);
         }
         let gold = player.bridge.query("PartyGetGold", &[json!(host), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).unwrap_or(0);
-        if gold < GOLD_AT_LEAST {
+        if gold < if played { GOLD_FOR_THE_BARD } else { GOLD_AT_LEAST } {
             return Ok(None);
         }
         TO_HIRE
@@ -192,10 +215,15 @@ pub(super) fn step(player: &mut Player, host: &str) -> Result<Option<Step>, Brid
     h.asked = Some(Instant::now());
     if wanted == TO_HIRE {
         h.hires += 1;
-        log_info!(LOG, "asking Withers for a hireling (the achievement \"{OUTSOURCING}\"), to be let go again at once");
+        (h.chosen, h.bard) = (false, played);
+        if played {
+            log_info!(LOG, "asking Withers for his bard (the achievement \"{}\"), to be let go again once it has played for its hundred coins", busk::BUSKER);
+        } else {
+            log_info!(LOG, "asking Withers for a hireling (the achievement \"{OUTSOURCING}\"), to be let go again at once");
+        }
     } else {
         h.dismissals += 1;
-        log_info!(LOG, "asking Withers to let the hireling go (the achievement \"{OUTSOURCING}\" came with the hiring)");
+        log_info!(LOG, "asking Withers to let the hireling go (it was hired for an achievement, and has played its part)");
     }
     player.story.errand = Some(wanted);
     player.asked = Some(Instant::now());

@@ -16,6 +16,8 @@ static LOG: Logger = Logger::new("bg3bot.state");
 
 /// How many of a character's last spells and attacks are kept.
 const CASTS_KEPT: usize = 8;
+/// How many of the things that fell out of others are remembered.
+const FALLEN_KEPT: usize = 60;
 /// The status of one who stands in a sphere of silence (the spell's: no word is spoken in it, and no spell with words cast).
 const SILENCED: &str = "SILENCED";
 /// The status of what stands in the middle of a sphere of silence, laid on it by whoever keeps the sphere in mind.
@@ -69,6 +71,20 @@ pub struct GameState {
     /// who or what a tadpole specimen last came into the hold of (one of the party, or a body the story put it on), until the
     /// Illithid Powers screen is thought of
     pub tadpole_found: Option<String>,
+    /// what fell out of things broken and bodies, the latest last (the ore of a vein lies where it fell)
+    pub fallen: Vec<String>,
+    /// what the party's passed checks have shown, and who noticed each, until it is seen to (see `story::loot::finds`)
+    pub finds: Vec<(String, String)>,
+    /// the coins listeners have tossed a performer of the party's (see `story::upkeep::busk`)
+    pub coins: u32,
+    /// how the game judged the performance under way, once it has
+    pub judged: Option<bool>,
+    /// who came to listen to it
+    pub listeners: BTreeSet<String>,
+    /// the camp's chest, as the game last named it (at every load, and where the party's camp is another), until the packs' keeper takes it over
+    pub camp_chest: Option<String>,
+    /// the talks running in which one of the party passed a check (their resources)
+    pub passed: BTreeSet<String>,
     /// a movie (cutscene) started and has not finished
     pub movie: bool,
     /// characters in camp (GUIDs): sent there by a rest, back with the camp's way out
@@ -214,6 +230,7 @@ impl GameState {
             }
             "DialogEnded" => {
                 self.dialogs.remove(&e.i(1));
+                self.passed.remove(e.s(0));
             }
             "CombatStarted" => {
                 self.fight_events += 1;
@@ -336,6 +353,11 @@ impl GameState {
                     self.short_rest.remove(guid(e.s(0)));
                 }
             }
+            "CastedSpell" if e.s(1) == "Projectile_GEB_Perform_TossCoin" => self.coins += 1,
+            "OnCrimeInvestigatorSwitchedState" if e.s(3) == "Confronting" => {
+                self.listeners.insert(e.s(1).to_string());
+            }
+            "RollResult" if e.s(0) == "CRIME_MusicalPerformance_PerformanceCheck" => self.judged = Some(e.i(3) == 1),
             "CastedSpell" | "CastSpellFailed" => {
                 let kept = self.casts.entry(guid(e.s(0)).to_string()).or_default();
                 kept.push(Cast { seq: e.seq, spell: e.s(1).to_string(), refused: e.name == "CastSpellFailed" });
@@ -369,6 +391,18 @@ impl GameState {
             "RollResult" if e.s(0).starts_with("bg3bot_") => {
                 self.rolls.insert(e.s(0).to_string(), (e.seq, e.s(2).to_string(), e.i(3) == 1));
             }
+            // (What is hidden is rolled for by the game itself as one of the party comes near it: passed, the thing is there to be used.)
+            "RollResult" if e.s(0).ends_with("HiddenItemCheck") && e.i(3) == 1 && self.ours(e.s(1)) => self.found(e.s(1), e.s(2)),
+            "DualEntityEvent" if e.s(2) == "PUZZLE_DiscoveredHiddenItem" && self.ours(e.s(0)) => self.found(e.s(0), e.s(1)),
+            "UserCampChestChanged" if e.s(1).contains("CampChest") => self.camp_chest = Some(e.s(1).to_string()),
+            "DialogRollResult" if e.i(1) == 1 && self.ours(e.s(0)) => {
+                self.passed.insert(e.s(2).to_string());
+            }
+            "DroppedBy" => {
+                self.fallen.push(e.s(0).to_string());
+                let over = self.fallen.len().saturating_sub(FALLEN_KEPT);
+                self.fallen.drain(..over);
+            }
             // (A tadpole specimen come into a pack: it is one to spend from then on, see `menus::tadpoles`.)
             "TemplateAddedTo" if e.s(0).contains("TadpolePowerJar") => self.tadpole_found = Some(e.s(2).to_string()),
             // (A deed of somebody's background: a point of inspiration for the whole party, four at most, spent on failed rolls by
@@ -381,6 +415,18 @@ impl GameState {
             "MovieFinished" | "MoviePlaylistFinished" => self.movie = false,
             _ => {}
         }
+    }
+
+    /// Notes that `who` of the party found `what`, once.
+    fn found(&mut self, who: &str, what: &str) {
+        if !what.is_empty() && !what.starts_with("NULL_") && !self.finds.iter().any(|(_, w)| guid(w) == guid(what)) {
+            self.finds.push((who.to_string(), what.to_string()));
+        }
+    }
+
+    /// Whether one of the party has passed a check in a talk that runs now.
+    pub fn passed_in_talk(&self) -> bool {
+        self.dialogs.values().any(|d| self.passed.contains(d))
     }
 
     /// Takes in events, oldest first (those already read are skipped).
@@ -632,6 +678,53 @@ mod tests {
         assert_eq!(s.disabled, [("58a69333-40bf-8358-1d17-fff240d7fb12".to_string(), ghast.to_string())]);
         s.apply(&ev(7, "CombatEnded", &[json!("Combat_1")]));
         assert!(s.disabled.is_empty());
+    }
+
+    #[test]
+    fn what_a_passed_check_shows_is_kept_until_it_is_seen_to() {
+        let (gale, plank) = ("S_Player_Gale_ad9af97d-75da-406a-ae13-7071c563f604", "S_LOW_DocksMiniboosters_LoosePlank_48c2156e-a6f1-4ad2-b4eb-5c1b87e2e237");
+        let mut s = GameState::default();
+        let rolled = |seq, who: &str, won: i64| ev(seq, "RollResult", &[json!("GLO_CONST_HiddenItemCheck"), json!(who), json!(plank), json!(won), json!(0), json!(0)]);
+        s.apply_all(&[rolled(1, gale, 0), rolled(2, "S_LOW_Fisher_f306cae3-65b2-4312-b52c-2bc53aa79fde", 1)]);
+        assert!(s.finds.is_empty(), "a failed check, and another's");
+        s.apply_all(&[rolled(3, gale, 1), ev(4, "DualEntityEvent", &[json!(gale), json!(plank), json!("PUZZLE_DiscoveredHiddenItem")])]);
+        assert_eq!(s.finds, [(gale.to_string(), plank.to_string())], "told twice, kept once");
+    }
+
+    #[test]
+    fn a_performance_is_listened_to_judged_and_paid_for() {
+        let (bard, one) = ("S_GLO_Hirelings_Bard_4d3c9cb3-ca34-46ba-9c81-44081270bfde", "S_LOW_Elfsong_Patron_004_6c8278f3-21ca-439b-0000-000000000000");
+        let mut s = GameState::default();
+        s.apply_all(&[
+            ev(1, "OnCrimeInvestigatorSwitchedState", &[json!(77), json!(one), json!("Idle"), json!("Confronting")]),
+            ev(2, "RollResult", &[json!("CRIME_MusicalPerformance_PerformanceCheck"), json!(bard), json!(bard), json!(1), json!(0), json!(0)]),
+            ev(3, "OnCrimeInvestigatorSwitchedState", &[json!(77), json!(one), json!("Confronting"), json!("Idle")]),
+            ev(4, "CastedSpell", &[json!(one), json!("Projectile_GEB_Perform_TossCoin"), json!("Projectile"), json!("None"), json!(9)]),
+        ]);
+        assert_eq!((s.listeners.len(), s.judged, s.coins), (1, Some(true), 1));
+    }
+
+    #[test]
+    fn the_game_names_the_camps_chest_at_every_load() {
+        let mut s = GameState::default();
+        s.apply_all(&[ev(1, "UserCampChestChanged", &[json!(65537), json!("NULL_00000000-0000-0000-0000-000000000000")])]);
+        assert_eq!(s.camp_chest, None);
+        let chest = "CONT_PlayerCampChest_A_427587bd-8efc-11cc-a2e8-875cd2b2c52e";
+        s.apply_all(&[ev(2, "UserCampChestChanged", &[json!(65537), json!(chest)])]);
+        assert_eq!(s.camp_chest.as_deref(), Some(chest));
+    }
+
+    #[test]
+    fn a_check_passed_in_a_talk_counts_while_that_talk_runs() {
+        let (wyll, talk) = ("S_Player_Wyll_c774d764-4a17-48dc-b470-32ace9ce447d", "GLO_SteelWatcher_e1768e5c-37f4-2803-840b-28fd0677cf9e");
+        let mut s = GameState::default();
+        let rolled = |seq, won: i64| ev(seq, "DialogRollResult", &[json!(wyll), json!(won), json!(talk), json!(0), json!(0)]);
+        s.apply_all(&[ev(1, "DialogStarted", &[json!(talk), json!(16890)]), rolled(2, 0)]);
+        assert!(!s.passed_in_talk());
+        s.apply(&rolled(3, 1));
+        assert!(s.passed_in_talk());
+        s.apply(&ev(4, "DialogEnded", &[json!(talk), json!(16890)]));
+        assert!(!s.passed_in_talk() && s.passed.is_empty(), "the next talk begins afresh");
     }
 
     #[test]

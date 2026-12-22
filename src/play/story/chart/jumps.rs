@@ -633,6 +633,10 @@ pub(crate) fn off_a_perch(player: &mut Player, who: &str, to: Pos) -> Result<boo
     Ok(jumps)
 }
 
+/// How near where its last jump was ordered from a walker still stands there, in metres: another landing is tried from there. (Told to
+/// jump, a walker steps up to the brink first: the forge's ledge was refused twice over with one and the same landing, 2026-12-22.)
+const SAME_STAND: f64 = 1.5;
+
 /// Whether a long jump was made a moment ago (the next waits: two in the air may knock one off).
 pub(in crate::play::story) fn in_the_air(player: &Player) -> bool {
     player.travel.falling.is_some_and(|t| t.elapsed() < FALL_PACE.div_f64(player.speed.max(1.0)))
@@ -670,7 +674,7 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     if let Some(last) = player.travel.chart.ordered.get(&key).filter(|o| !host_leads_now(player, who) && o.vain(from) > 0 && o.at.elapsed() < LED_SETTLE) {
         return Ok(last.spots.last().copied());
     }
-    if let Some(last) = player.travel.chart.ordered.get(&key).filter(|o| flat_distance(o.from, from) < 0.5 && (o.from[1] - from[1]).abs() < 0.5) {
+    if let Some(last) = player.travel.chart.ordered.get(&key).filter(|o| flat_distance(o.from, from) < SAME_STAND && (o.from[1] - from[1]).abs() < SAME_STAND) {
         if last.at.elapsed() < JUMP_SETTLE.div_f64(player.speed.max(1.0)) {
             return Ok(last.spots.last().copied());
         }
@@ -828,7 +832,7 @@ fn farther(grid: &Grid, from: Pos, to: Pos) -> Pos {
 }
 
 /// How many times the game refuses a jump before it is held to be none.
-const REFUSALS: u32 = 3;
+pub(super) const REFUSALS: u32 = 5;
 /// How near the landings of two jumps refused are one jump, in metres (it is ordered again onto a spot beside the first), or the
 /// spots they were ordered from.
 const SAME_JUMP: f64 = 2.0;
@@ -893,12 +897,10 @@ impl Chart {
 
     /// Takes up the spots kept of jumps that failed (as if they had just failed again), and of those refused.
     pub(crate) fn restore_jumps(&mut self, failed: &[Pos], refused: &[Pos]) {
-        for spot in failed {
-            self.missed_jumps.push((*spot, Instant::now(), 2));
-        }
-        for spot in refused {
-            self.missed_jumps.push((*spot, Instant::now(), NO_JUMP_AGE.len()));
-        }
+        // (Afresh, each once: taken up beside those known already, they were twice as many after every side branch, half a million, 2026-12-22.)
+        let mut known = std::collections::HashSet::new();
+        let all = failed.iter().map(|spot| (*spot, 2)).chain(refused.iter().map(|spot| (*spot, NO_JUMP_AGE.len())));
+        self.missed_jumps = all.filter(|(spot, _)| known.insert(spot.map(f64::to_bits))).map(|(spot, times)| (spot, Instant::now(), times)).collect();
     }
 }
 

@@ -140,6 +140,8 @@ fn copy_newest(from: &Path, into: &Path, most: usize) -> std::io::Result<()> {
 
 /// Where, among the saves laid aside, those from before the story's points of no return are kept for good.
 const FOR_GOOD: &str = "gates";
+/// Where those put by by hand are.
+const BY_HAND: &str = "kept";
 /// How long a save is given to be copied back into the game's folder.
 const PUT_BACK: Duration = Duration::from_secs(10);
 
@@ -183,11 +185,23 @@ pub(crate) fn keep_for_good(chores: &Chores, quick: bool, number: u64) {
     });
 }
 
+/// The newest save of the game's folder: a quicksave or not, and its number.
+pub(crate) fn newest() -> Option<(bool, u64)> {
+    let story = crate::base::game_home().join("PlayerProfiles/Public/Savegames/Story");
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let found = by_age(&story).ok().and_then(|folders| folders.iter().rev().find_map(|p| gate::save_of(&p.file_name()?.to_string_lossy())));
+        let _ = tell.send(found);
+    });
+    told.recv_timeout(PUT_BACK).ok().flatten()
+}
+
 /// Puts the save of this kind and number back into the game's folder out of the copies kept, where the game has dropped it. Whether it is
 /// there to be loaded.
 pub(crate) fn put_back(chores: &Chores, quick: bool, number: u64) -> bool {
     let story = crate::base::game_home().join("PlayerProfiles/Public/Savegames/Story");
-    let copies: Vec<PathBuf> = chores.saves.iter().flat_map(|kept| [kept.parent().map(|aside| aside.join(FOR_GOOD)), Some(kept.clone())]).flatten().collect();
+    let copies: Vec<PathBuf> =
+        chores.saves.iter().flat_map(|kept| [kept.parent().map(|aside| aside.join(FOR_GOOD)), kept.parent().map(|aside| aside.join(BY_HAND)), Some(kept.clone())]).flatten().collect();
     let (tell, told) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let there = folder_of(&story, quick, number).is_some();

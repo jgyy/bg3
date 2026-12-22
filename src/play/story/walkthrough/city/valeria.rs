@@ -4,7 +4,7 @@ use super::super::act3::SAREVOK_DEAD;
 use super::super::{plain, Done, Goal, Objective};
 
 /// Valeria, the hollyphant of the Fist, hung up in the Murder Tribunal.
-const VALERIA: &str = "S_GLO_HollyphantDetective_acf70307-3bb9-4b91-b894-fa2120916f58";
+pub(in crate::play::story::walkthrough) const VALERIA: &str = "S_GLO_HollyphantDetective_acf70307-3bb9-4b91-b894-fa2120916f58";
 /// Her chain.
 const VALERIAS_CHAIN: &str = "S_LOW_MurderTribunal_Baptism_Chain01_ef46f601-3e37-442e-8ed4-b835873ac45f";
 /// Set when she is out of it.

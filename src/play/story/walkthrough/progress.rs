@@ -76,7 +76,17 @@ fn asks(player: &Player, host: &str, done: &Done, out: &mut Vec<(&'static str, V
         Done::Status(status, who) => out.push(("HasActiveStatus", vec![json!(who), json!(status), Value::Null])),
         Done::Step(quest, step) => out.push(("QuestUpdateIsUnlocked", vec![json!(host), json!(quest), json!(step), Value::Null])),
         Done::Below(_) | Done::Above(_) => out.push(("GetPosition", vec![json!(host), Value::Null, Value::Null, Value::Null])),
-        Done::LeftLevel(_) | Done::GivenUp(_) | Done::Held(_) | Done::Lacks(_) | Done::Laid(..) | Done::AllNear(..) | Done::SetFoot(_) | Done::Waypoint(_) | Done::Emptied(_) | Done::Owed(_) => {}
+        Done::LeftLevel(_)
+        | Done::GivenUp(_)
+        | Done::Held(_)
+        | Done::Lacks(_)
+        | Done::Laid(..)
+        | Done::AllNear(..)
+        | Done::SetFoot(_)
+        | Done::Waypoint(_)
+        | Done::Emptied(_)
+        | Done::Owed(_)
+        | Done::Had(_) => {}
         Done::Facing(..) => {}
     }
 }
@@ -357,14 +367,19 @@ pub(crate) fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -
         Done::Emptied(holder) => crate::play::story::loot::jars::held(player, holder)? == 0,
         Done::SetFoot(area) => player.story.explore.visits.stood.contains_key(area),
         Done::Waypoint(name) => player.story.waypoints.places.contains_key(name),
+        Done::Had(achievement) => player.steam.had(achievement),
         Done::Owed(land) => journal::owed_in(player, host, level, land)?,
         Done::Facing(item, low, high) => player.bridge.yaw(item)?.is_some_and(|y| y >= low as f64 && y <= high as f64),
     })
 }
 
-/// Whether every member of the party is at least level `n`.
+/// What the names of Withers' hirelings hold.
+const HIRELING: &str = "_Hirelings_";
+
+/// Whether every member of the party is at least level `n`, but for a hireling, who is there for an errand. (Withers' bard, three levels short, had the party
+/// of the twelfth level grow to the eleventh again, 2026-12-22.)
 fn party_at_least(player: &mut Player, n: i64) -> Result<bool, BridgeError> {
-    let members = crate::play::story::party(player)?;
+    let members: Vec<String> = crate::play::story::party(player)?.into_iter().filter(|m| !m.contains(HIRELING)).collect();
     let asks: Vec<Value> = members.iter().map(|m| json!({ "query": "GetLevel", "args": [m, null] })).collect();
     if asks.is_empty() {
         return Ok(false);
@@ -638,7 +653,7 @@ fn held_back(player: &mut Player, host: &str, level: &str, i: usize, o: &'static
 /// the user's absolute rule, 2026-12-19: "MUST BE LEVEL 6+ before entering act 2". (The line's own gate holds it back already; this is
 /// the last guard, for any objective that gets by it.)
 pub fn objective_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>, BridgeError> {
-    let found = line_now(player)?;
+    let found = if let Some(step) = super::branches::now(player)? { step } else { line_now(player)? };
     if let Some((o, _)) = &found {
         // (The pool is never stepped into without Minthara saved, the user's hard rule, 2026-12-20: "if mintharal not saved do not go into the pool". The last guard of all.)
         if gate::pool_barred(player, o.name)? {

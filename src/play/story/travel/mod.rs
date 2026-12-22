@@ -303,6 +303,10 @@ pub struct Travel {
     /// when one last jumped down a long way: meanwhile nobody is linked to another (a linked one follows the leader's
     /// jump, and may fall short of its ground)
     pub(crate) falling: Option<Instant>,
+    /// whom the log told of as chained to the party in the fight under way
+    chained_in: std::collections::BTreeSet<String>,
+    /// since when that is kept
+    chained_told: Option<Instant>,
     /// when the companions were last looked at to be chained to the host's group
     chain_looked: Option<Instant>,
     /// the companion the host goes back for (it did not come when called)

@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use super::os::game;
 
+pub(crate) mod crashes;
 pub(crate) mod steam;
 use crate::base::home;
 use crate::logging::Logger;

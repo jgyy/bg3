@@ -85,7 +85,7 @@ pub struct Context {
     /// none of the camp's supplies, and the night passes all the same
     pub sparing: bool,
     /// whether a hireling was asked of Withers (the achievement "Outsourcing"): his hireling screen is answered, not closed
-    pub hiring: bool,
+    pub hiring: Hiring,
 }
 
 /// Why the camp's supplies are chosen (the act after it starts the rest).
@@ -340,6 +340,12 @@ pub fn decide(screen: &Screen, context: &Context) -> Option<Act> {
         if context.new_game {
             return click(screen.button("NewGameButton"), "starting a new playthrough").or(Some(Act::Wait { why: "the main menu is not ready" }));
         }
+        // (An older save or another campaign's, as after a side branch's credits: "Continue" would go on with the one played last.)
+        if context.reload && (context.exact.is_some() || context.saves_back > 0) {
+            if let Some(act) = click(screen.button("LoadGameButton"), "loading a save from the main menu") {
+                return Some(act);
+            }
+        }
         return main_menu(screen);
     }
     if screen.has_widget("DMSettings") {
@@ -357,12 +363,34 @@ pub fn decide(screen: &Screen, context: &Context) -> Option<Act> {
 /// Why a hireling is chosen on Withers' screen.
 const HIRING: &str = "choosing a hireling (the achievement \"Outsourcing\")";
 
+/// Why the bard is chosen there.
+const HIRING_THE_BARD: &str = "choosing Withers' bard (the achievement \"Busker\")";
+/// Where the bard stands in the list, whose classes go by the alphabet: after the barbarian, who came as the first of it (2026-12-21).
+const BARD_AT: i64 = 1;
+
+/// Who is to be hired on Withers' hireling screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Hiring {
+    /// nobody: the bot asked for none
+    #[default]
+    Nobody,
+    /// the first class there is to have
+    Anybody,
+    /// the bard
+    TheBard,
+}
+
 /// Withers' hireling screen (`Mods/MainUI/GUI/Pages/Henchmen.xaml`): where the bot asked for a hireling, the first class there is to have
 /// is chosen in its list (`presetOrigins`; a class hired already is greyed out) and the hiring finished (`FinishButton`, once the choice
 /// makes the character whole); where it did not, the screen is closed.
-fn henchmen(screen: &Screen, hiring: bool) -> Option<Act> {
-    if !hiring {
+fn henchmen(screen: &Screen, hiring: Hiring) -> Option<Act> {
+    if hiring == Hiring::Nobody {
         return Some(Act::Key { key: "escape", why: "closing Withers' hireling screen (no hireling is wanted)" });
+    }
+    if hiring == Hiring::TheBard {
+        if let Some(list) = screen.named("presetOrigins").filter(|l| l.selected != Some(BARD_AT)) {
+            return Some(Act::Select { id: list.id, index: BARD_AT, why: HIRING_THE_BARD });
+        }
     }
     if let Some(list) = screen.named("presetOrigins").filter(|l| l.selected.is_none_or(|s| s < 0)) {
         let items: Vec<&Node> = list.walk().into_iter().filter(|n| n.kind.ends_with("ListBoxItem")).collect();
@@ -573,6 +601,11 @@ pub(crate) mod tests {
         assert_eq!(decide(&fresh, &Context::default()), Some(Act::Click { id: 10, why: "starting a new game" }));
         let saved = screen("MainMenu", json!([button(9, "ContinueButton", "Continue", true), button(10, "NewGameButton", "New Game", true)]));
         assert_eq!(decide(&saved, &Context::default()), Some(Act::Click { id: 9, why: "continuing the latest save" }));
+        // (A side branch's credits rolled: the run is loaded by its save's number, not gone on with from the last save, the branch's.)
+        let after = screen("MainMenu", json!([button(9, "ContinueButton", "Continue", true), button(11, "LoadGameButton", "Load Game", true)]));
+        let back = Context { reload: true, exact: Some((true, 1291)), ..Context::default() };
+        assert_eq!(decide(&after, &back), Some(Act::Click { id: 11, why: "loading a save from the main menu" }));
+        assert_eq!(decide(&after, &Context { reload: true, ..Context::default() }), Some(Act::Click { id: 9, why: "continuing the latest save" }));
     }
 
     #[test]
@@ -664,11 +697,14 @@ pub(crate) mod tests {
     fn a_hireling_asked_for_is_chosen_and_hired_and_the_screen_is_closed_otherwise() {
         let item = |id: i64, enabled: bool| json!({"id": id, "type": "ListBoxItem", "enabled": enabled});
         let list = |selected: i64| json!({"id": 70, "type": "ListBox", "name": "presetOrigins", "selected": selected, "count": 2, "children": [item(71, false), item(72, true)]});
-        let hiring = Context { hiring: true, ..Context::default() };
+        let hiring = Context { hiring: Hiring::Anybody, ..Context::default() };
         let fresh = screen("Henchmen", json!([list(-1), button(80, "FinishButton", "Finish", false)]));
         assert_eq!(decide(&fresh, &hiring), Some(Act::Select { id: 70, index: 1, why: HIRING }), "the first class not hired already");
         let chosen = screen("Henchmen", json!([list(1), button(80, "FinishButton", "Finish", true)]));
         assert_eq!(decide(&chosen, &hiring), Some(Act::Click { id: 80, why: "hiring the hireling chosen" }));
+        let bard = Context { hiring: Hiring::TheBard, ..Context::default() };
+        assert_eq!(decide(&fresh, &bard), Some(Act::Select { id: 70, index: BARD_AT, why: HIRING_THE_BARD }));
+        assert_eq!(decide(&chosen, &bard), Some(Act::Click { id: 80, why: "hiring the hireling chosen" }));
         assert!(matches!(decide(&chosen, &Context::default()), Some(Act::Key { key: "escape", .. })), "a hireling nobody asked for is not hired");
     }
 

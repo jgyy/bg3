@@ -453,7 +453,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
         Goal::Reach(obj, near) => {
             // (Already by them: waited with them (one led out of a burning house), not ordered to walk where one stands.)
             if player.bridge.distance(who, obj)?.is_some_and(|d| d <= near) {
-                return Ok(stalled(player, o).unwrap_or_else(|| Step::Waited(format!("{}: by them", o.name))));
+                return super::talk::by_them(player, who, o, obj);
             }
             travel::hop(player, who, obj, o.name)?;
         }
@@ -557,6 +557,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
         }
         Goal::Lay(things) => return gear::lay_out(player, who, o.name, things),
         Goal::Specimens(holder) => return super::loot::jars::out_of(player, who, holder, o.name),
+        Goal::Take(kind) if kind.starts_with('~') => return super::loot::jars::fallen(player, who, &kind[1..], o),
         Goal::Take(item) => {
             // Where it is: lying in the world, or in something (a body, a chest), which is walked up to instead.
             let holder = super::loot::jars::holder(player, item)?;
@@ -633,8 +634,9 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 false => Step::Waited(format!("{}: the travel to {place} is under way or was refused", o.name)),
             });
         }
-        // (The nights are the upkeep's to rest: nothing is ordered meanwhile. No more than a few: what they do not bring, more
-        // do not either, and each is forty of the camp's supplies.)
+        Goal::Busk => return upkeep::busk::idle(player, o),
+        Goal::Forge => return gear::forge::work(player, who, o),
+        // (The nights are the upkeep's to rest: nothing is ordered meanwhile. No more than a few: each is forty of the camp's supplies.)
         Goal::Nights => {
             let rested = u32::try_from(player.state.rests_ended).unwrap_or(0);
             if player.story.uses.0 != o.name {
@@ -677,6 +679,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             player.story.give_up(o.name);
         }
         Goal::Shock(struck) => return shock(player, who, o, struck),
+        Goal::Vanish(gap) => return super::strikes::vanish(player, who, o, gap),
         Goal::Cast(spell, obj) => {
             if travel::walk_up(player, who, obj, CAST_FROM, CAST_FROM, o.name)? {
                 return cast_on(player, o, spell, obj);
@@ -819,7 +822,7 @@ pub(super) fn patience(o: &Objective) -> Duration {
     match o.goal {
         Goal::Hunt if matches!(o.done, Done::PartyLevel(_)) => GROW_TIME,
         Goal::Hunt | Goal::Shop(_) => HUNT_TIME,
-        Goal::Explore => EXPLORE_TIME,
+        Goal::Explore | Goal::Busk | Goal::Forge => EXPLORE_TIME,
         Goal::Nights => NIGHTS_TIME,
         _ if o.optional => OPTIONAL_TIME,
         _ => GIVE_UP,
@@ -843,14 +846,14 @@ const STALL_LOADS: u32 = 4;
 #[derive(Debug, Clone, Default)]
 pub(super) struct Stand {
     /// when it began, and when it was last looked at
-    seen: Option<(Instant, Instant)>,
+    pub(super) seen: Option<(Instant, Instant)>,
     /// how many saves were loaded for stalls of one objective, and its name
     loads: (&'static str, u32),
 }
 
 /// The party stands by the target of `o`: where the story may stall there and nothing has come of the stand for a while, a save
 /// from before it is loaded, one further back from the second time on. The step, or None where the stand goes on.
-fn stalled(player: &mut Player, o: &Objective) -> Option<Step> {
+pub(super) fn stalled(player: &mut Player, o: &Objective) -> Option<Step> {
     let now = Instant::now();
     let since = player.story.stand.seen.filter(|(_, last)| last.elapsed() < SAME_STAND).map_or(now, |(since, _)| since);
     player.story.stand.seen = Some((since, now));
@@ -985,7 +988,7 @@ const SOCKET_SHORT_FOR: Duration = Duration::from_secs(30);
 const SHADOW_PATIENCE: Duration = Duration::from_secs(25);
 
 /// The step while the item to take cannot be had: a wait, and once it has lasted [`TAKE_PATIENCE`], the objective given up.
-fn waiting_for_it(player: &mut Player, o: &Objective, why: &str) -> Step {
+pub(super) fn waiting_for_it(player: &mut Player, o: &Objective, why: &str) -> Step {
     // (A shadow that watches the thing passes by in time, as a trial's guard does: the party waits, hidden, for it.)
     let watched = why == "a shadow watches it";
     if !watched && player.story.current.is_some_and(|(name, since)| name == o.name && since.elapsed() > if o.optional { SPARE_PATIENCE } else { TAKE_PATIENCE }) {

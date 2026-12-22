@@ -29,6 +29,7 @@
 
 pub(crate) mod bare;
 mod chest;
+pub(crate) mod forge;
 mod kinds;
 mod lay;
 pub(in crate::play) mod market;
@@ -129,7 +130,9 @@ pub struct Gear {
     /// what is being laid where the story wants it
     laid: Option<lay::Laying>,
     /// the party's things by kind (a part of their templates' names), each with the thing found of it and when it was looked for
-    kinds: HashMap<String, (Instant, Option<String>)>,
+    pub(super) kinds: HashMap<String, (Instant, Option<String>)>,
+    /// what is known of the Adamantine Forge
+    forge: forge::Forge,
     /// when the gear was last checked
     checked: Option<Instant>,
     /// when what the host holds was last looked at
@@ -302,6 +305,10 @@ fn numbers(player: &Player, query: &str, items: &[String]) -> Result<Vec<Option<
 pub fn panel(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result<Option<Step>, BridgeError> {
     // (But for what is sent to the camp's chest out of the packs: those are opened for it, and closed here once the things have gone.)
     if let Some(step) = crate::play::pack::ditch(player, screen.has_widget(PANEL.0))? {
+        return Ok(Some(step));
+    }
+    // (And for what is read out of them.)
+    if let Some(step) = super::loot::books::out_of_the_packs(player, screen.has_widget(PANEL.0), screen.has_widget("Book"))? {
         return Ok(Some(step));
     }
     // (A window opened over it takes no key: it is closed first, by the menus' own handling of it.)

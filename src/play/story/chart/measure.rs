@@ -230,6 +230,11 @@ impl Walks {
         spots.iter().map(|s| self.map.grid.nearest(*s, THERE).and_then(|n| self.costs.get(&self.map.grid, n)).map(f64::from)).collect()
     }
 
+    /// Whether the map holds ground at `spot` (what stands off it is told nothing of).
+    pub(crate) fn knows(&self, spot: Pos) -> bool {
+        self.map.grid.nearest(spot, THERE).is_some()
+    }
+
     /// How far `spot` stands from the nearest ground the walks reach, when that is within `reach` metres of it (None where no
     /// ground the walks reach lies so near: an island, a cellar behind a door that is no walk). What one search answers for every
     /// enemy about, where the way's end for each was a search of its own, most of a second each (six prey out of reach stood the
@@ -260,6 +265,16 @@ pub fn walks_from_each(player: &mut Player, who: &str, froms: &[Pos]) -> Result<
         searches.into_iter().map(|search| search.join().ok().flatten()).collect()
     });
     Ok(found.into_iter().map(|costs| costs.map(|costs| Walks { map: map.clone(), costs: Arc::new(costs) })).collect())
+}
+
+/// The walks and jumps `who` makes itself from `from`, `most` metres of them at most (None when the level has no map or it stands off it).
+pub(crate) fn walks_within(player: &mut Player, who: &str, from: Pos, most: f64) -> Result<Option<Walks>, BridgeError> {
+    let Some(map) = ready(player, who)? else { return Ok(None) };
+    let (jumps, links, no_jump) = (leap(player, who)?, usable(player)?, player.travel.chart.no_jumps());
+    let (shut, bars) = (kept_off(player, &map.grid), super::shut_bars(player, &map.grid));
+    let avoid = Avoid { shut: &shut, no_jump: &no_jump, bars: &bars, ..Avoid::default() };
+    let costs = crate::map::route::costs_within(&map.grid, from, &links, avoid, jumps, most);
+    Ok(costs.map(|costs| Walks { map: map.clone(), costs: Arc::new(costs) }))
 }
 
 /// A level's map and every way of it ([`every_way`]).
@@ -391,6 +406,14 @@ pub(super) fn past_traps(player: &mut Player, who: &str, map: &Arc<LevelMap>, (f
     let end = found.legs.last().map_or(from, |leg| match leg {
         Leg::Walk(p) | Leg::Use(_, p) | Leg::Jump(p) => *p,
     });
+    // (A trap the party has spotted is disarmed, side matter or not, where it is what cuts the way.)
+    if let (Some(trap), Some(objective)) = (player.story.loot.traps.barring(end, TRAP_NEAR_END).map(str::to_string), player.story.current().map(|o| o.name)) {
+        let own: Vec<Kept> = player.story.loot.traps.spots().collect();
+        let off: Vec<Kept> = kept_off(player, &map.grid).into_iter().filter(|spot| !own.contains(spot)).collect();
+        if way_to(player, who, map, from, to, &off, danger, reach)?.is_some_and(|past| worth_the_traps(found.short, past.short)) {
+            player.story.loot.traps.bar(&trap, objective);
+        }
+    }
     // (No side matter goes past a trap. Ground that burns is nothing it is given up for: it burns out.)
     let traps = if line { trap_spots(player) } else { player.story.ground.spots().collect() };
     if !traps.iter().any(|(spot, _)| flat_distance(*spot, end) <= TRAP_NEAR_END) {

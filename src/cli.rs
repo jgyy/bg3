@@ -57,6 +57,15 @@ pub enum Command {
         #[arg(long)]
         autosave: Option<u64>,
     },
+    /// Have the bot go through a side branch for an achievement the run missed (an older save is loaded for it, and the run
+    /// taken up again afterwards), or list them
+    Branch {
+        /// the branch's name (none: they are listed)
+        name: Option<String>,
+        /// the number of the quicksave to begin it at, one made on an earlier try at it (default: the branch's own)
+        #[arg(long)]
+        from: Option<u64>,
+    },
     /// The campaigns of the game's Load list, by difficulty and main character (one is kept for each main character at each
     /// difficulty: eight at each at most)
     Campaigns,
@@ -360,7 +369,7 @@ pub fn main(args: Vec<String>) -> i32 {
                 eprintln!("could not ask for a new playthrough: {e}");
                 return 1;
             }
-            if supervisor::finished(&state_dir) {
+            if supervisor::finished(&state_dir) && !supervisor::branch_waits(&state_dir) {
                 println!("The playthrough is complete: nothing is left to play. (`run --new-game` begins another, `load` goes back to a save.)");
                 return 0;
             }
@@ -403,6 +412,7 @@ pub fn main(args: Vec<String>) -> i32 {
             };
             load(&state_dir, asked)
         }
+        Command::Branch { name, from } => branch(&state_dir, name.as_deref(), from),
         Command::Campaigns => {
             println!("{}", campaigns::overview(&campaigns::all(&campaigns::saves_dir())));
             0
@@ -535,6 +545,30 @@ fn load(state_dir: &std::path::Path, asked: supervisor::Asked) -> i32 {
     }
 }
 
+/// `bg3bot branch`: asks the bot of `state_dir` for the side branch `name`, begun at the quicksave `from` where one is named, or lists
+/// them; the exit code.
+fn branch(state_dir: &std::path::Path, name: Option<&str>, from: Option<u64>) -> i32 {
+    let all = crate::play::story::walkthrough::branches::BRANCHES;
+    let Some(name) = name else {
+        all.iter().for_each(|b| println!("{} ({})", b.name, b.achievement));
+        return 0;
+    };
+    if !all.iter().any(|b| b.name == name) {
+        eprintln!("no side branch is called \"{name}\"");
+        return 1;
+    }
+    match supervisor::ask_branch(state_dir, &from.map_or_else(|| name.to_string(), |n| format!("{name} {n}"))) {
+        Ok(()) => {
+            println!("the bot is asked to go through the side branch \"{name}\"");
+            0
+        }
+        Err(e) => {
+            eprintln!("could not ask for it in {}: {e}", state_dir.display());
+            1
+        }
+    }
+}
+
 /// `bg3bot stop`: the bot first (it would start the game again), then the game.
 fn stop(state_dir: &Path) -> i32 {
     match service::stop_if_active() {
@@ -641,6 +675,8 @@ mod tests {
         assert!(matches!(c.command, Some(Command::Service(ServiceAction::Restart))));
         let c = Cli::try_parse_from(["bg3bot", "load", "1"]).unwrap();
         assert!(matches!(c.command, Some(Command::Load { back: 1, quicksave: None, autosave: None })));
+        let c = Cli::try_parse_from(["bg3bot", "branch", "shovel"]).unwrap();
+        assert!(matches!(c.command, Some(Command::Branch { name: Some(name), from: None }) if name == "shovel"));
         let c = Cli::try_parse_from(["bg3bot", "osi", "query", "GetPosition", "S_x", "_", "_", "_"]).unwrap();
         assert!(matches!(c.command, Some(Command::Osi { .. })));
     }

@@ -314,6 +314,7 @@ pub fn supplies(player: &mut Player) -> Result<i64, BridgeError> {
         }
     }
     let (mut total, mut holders) = (0, story::party(player)?);
+    super::pack::heed_chest(player);
     // (What was sent to the camp's chest feeds a night's rest as well as what is carried.)
     holders.extend(player.pack.chest.clone());
     for _ in 0..3 {
@@ -632,15 +633,20 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
     Ok(Some(Step::Acted("walking to a trader".into())))
 }
 
-/// Writes the whole of the game's UI as the bridge reads it into the state folder (`screens/trade-<time>.json`).
-fn note_screen(player: &Player) {
+/// Writes the whole of the game's UI as the bridge reads it into the state folder (`screens/<what>-<time>.json`).
+pub(crate) fn note_screen(player: &Player, what: &str) {
     let Some(dir) = player.state_dir.as_ref().map(|d| d.join("screens")) else { return };
     let Ok(tree) = player.bridge.post("/ui/tree", &json!({ "all": true })) else { return };
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    let file = dir.join(format!("trade-{at}.json"));
+    let file = dir.join(format!("{what}-{at}.json"));
     if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(&file, tree.to_string()).is_ok() {
-        log_info!(LOG, "the trade's screen is written to {}", file.display());
+        log_info!(LOG, "the {what}'s screen is written to {}", file.display());
     }
+}
+
+/// How many of the screen's dots make one of the UI's, which the mouse is read in.
+pub(crate) fn screen_scale(screen: &Screen) -> f64 {
+    sale::scale(screen)
 }
 
 /// Clicks a button of the trade's window; whether it was there to click.
@@ -719,7 +725,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             // (The screen with the sale balanced is written down once for each trade: what the trader's purse comes to is read from it.)
             if since.elapsed() > Duration::from_millis(600) && !player.trade.dumped {
                 player.trade.dumped = true;
-                note_screen(player);
+                note_screen(player, "trade");
             }
             if since.elapsed() > Duration::from_secs(1) && button("BarterBtn").is_some_and(|b| b.enabled != Some(false)) {
                 // (Never bartered on with a thing in the offer that was not put there: it is taken back out first.)
@@ -762,7 +768,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             // is to be sold is put, is learnt from it.)
             if !player.trade.dumped {
                 player.trade.dumped = true;
-                note_screen(player);
+                note_screen(player, "trade");
             }
             let touring = tour::touring(player);
             let (items, wares) = wares(player, &trader)?;

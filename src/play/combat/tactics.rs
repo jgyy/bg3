@@ -86,7 +86,7 @@ pub const BLESS: &str = "Target_Bless";
 pub const GUARDIANS: &str = "Shout_SpiritGuardians_Radiant";
 /// The statuses of a cleric its spirit guardians surround, by the slot they were called from (the third level's, then the higher
 /// ones': called from a higher one, the cleric stood back from the enemies as if it had none).
-const GUARDED: [&str; 4] = ["SPIRIT_GUARDIANS_RADIANT_AURA", "SPIRIT_GUARDIANS_RADIANT_AURA_4", "SPIRIT_GUARDIANS_RADIANT_AURA_5", "SPIRIT_GUARDIANS_RADIANT_AURA_6"];
+pub(super) const GUARDED: [&str; 4] = ["SPIRIT_GUARDIANS_RADIANT_AURA", "SPIRIT_GUARDIANS_RADIANT_AURA_4", "SPIRIT_GUARDIANS_RADIANT_AURA_5", "SPIRIT_GUARDIANS_RADIANT_AURA_6"];
 /// The highest slot the guardians are called from (above it, the slot is kept for [`HEAL`]).
 const GUARDIANS_SLOT: i64 = 5;
 /// A cleric's great healing: seventy hit points at a word, from afar.
@@ -425,9 +425,10 @@ pub(super) fn situation(player: &mut Player, who: &str, foes: &[Foe]) -> Result<
     let down = shares.iter().filter(|s| **s <= 0.0).count();
     let lowest = shares.iter().copied().fold(1.0, f64::min);
     let within = |m: f64| foes.iter().filter(|e| e.distance <= m).count();
+    let stands = super::closing::spread(player, foes.len())?;
     log_info!(
         LOG,
-        "{who}'s turn, round {}: {} enemies ({} in sight, {} within 18 m, {} within 5 m); the party {} of {} up, the lowest at {:.0}%",
+        "{who}'s turn, round {}: {} enemies ({} in sight, {} within 18 m, {} within 5 m); the party {} of {} up, the lowest at {:.0}%, {}",
         player.state.round,
         foes.len(),
         foes.iter().filter(|e| e.seen).count(),
@@ -435,7 +436,8 @@ pub(super) fn situation(player: &mut Player, who: &str, foes: &[Foe]) -> Result<
         within(5.0),
         shares.len() - down,
         shares.len(),
-        100.0 * lowest
+        100.0 * lowest,
+        stands
     );
     Ok(())
 }
@@ -745,7 +747,9 @@ pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], focus: &[
     // turn, they wear down all who close in, every turn. (Moonrise's hall was lost twice with a halt cast each turn on
     // its two leaders and the guardians called in the fourth round, or never.)
     let guarded = (guid(who).to_string(), GUARDIANS.to_string());
-    if !sparing && foes.len() >= GUARDIANS_MELEE && !player.combat.used.contains(&guarded) {
+    // (Never where somebody is to be left alive: they burn whoever comes near, down or not, and the Stone Lord died of them twice, knocked out, 2026-12-22.)
+    let burns = player.combat.sparing;
+    if !sparing && !burns && foes.len() >= GUARDIANS_MELEE && !player.combat.used.contains(&guarded) {
         if let Some(cost) = can_cast(player, who, t, GUARDIANS, 0.0)? {
             // (Against many from the highest slot it is worth: a die more for each level, on each enemy, every turn.)
             let cost = if foes.len() >= GUARDIANS_MELEE { super::budget::dearest(player, who, &cost, GUARDIANS_SLOT)? } else { cost };
@@ -770,7 +774,7 @@ pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], focus: &[
     // A cleric of the fifth level calls its spirit guardians against more than one enemy (once a fight): they wear
     // down every enemy within three metres of it, turn after turn, and the cleric then keeps among the enemies
     // (see `super`). They take its whole mind: no blessing beside them.
-    if !sparing && foes.len() >= GUARDIANS_CROWD && !player.combat.used.contains(&guarded) {
+    if !sparing && !burns && foes.len() >= GUARDIANS_CROWD && !player.combat.used.contains(&guarded) {
         if let Some(cost) = can_cast(player, who, t, GUARDIANS, 0.0)? {
             // (Against many from the highest slot it is worth: a die more for each level, on each enemy, every turn.)
             let cost = if foes.len() >= GUARDIANS_MELEE { super::budget::dearest(player, who, &cost, GUARDIANS_SLOT)? } else { cost };

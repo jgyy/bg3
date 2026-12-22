@@ -20,8 +20,8 @@ mod extras;
 pub(super) mod focus;
 pub(crate) mod limits;
 mod report;
-mod tinker;
-mod treasure;
+pub(crate) mod tinker;
+pub(crate) mod treasure;
 mod walled;
 
 use extras::{bring, extras, quests};

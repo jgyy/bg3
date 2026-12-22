@@ -13,7 +13,7 @@ use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
 use crate::play::story::travel;
-use crate::play::story::walkthrough::{Goal, MAIN_LINE};
+use crate::play::story::walkthrough::{Goal, Objective, MAIN_LINE};
 use crate::play::{Player, Step};
 
 /// The logger of this module.
@@ -113,6 +113,18 @@ pub(crate) fn pick_up(player: &mut Player, who: &str, item: &str, name: &str) ->
     log_info!(LOG, "{name}: {who} picks up {item}");
     player.bridge.call("Pickup", &[json!(who), json!(item), json!("bg3bot_take"), json!(1)])?;
     Ok(None)
+}
+
+/// Has `who` pick up a thing of a `kind` that fell out of something the party broke (a vein's ore), for the objective.
+pub(crate) fn fallen(player: &mut Player, who: &str, kind: &str, o: &Objective) -> Result<Step, BridgeError> {
+    let fell: Vec<String> = player.state.fallen.iter().rev().filter(|thing| thing.contains(kind)).cloned().collect();
+    for thing in fell {
+        if player.bridge.is("IsOnStage", &thing)? && holder(player, &thing)?.is_none() {
+            player.story.gear.kinds.remove(kind);
+            return Ok(pick_up(player, who, &thing, o.name)?.unwrap_or_else(|| Step::Acted(format!("{}: picked up where it fell", o.name))));
+        }
+    }
+    Ok(super::super::orders::waiting_for_it(player, o, "nothing of the kind lies about"))
 }
 
 #[cfg(test)]

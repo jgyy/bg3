@@ -127,8 +127,11 @@ pub(in crate::play::combat) fn over(player: &mut Player, who: &str, t: &mut Turn
         }
         // (Short of it only where there is a way on from there: a misty step onto a pillar in a chasm kept Lae'zel out of a fight.)
         let flies_on = way.takes > 0.0 && apart(at, target.at) <= way.range + BESIDE.0;
-        if !beside && !flies_on && story::chart::walk_length(player, who, at, target.at)?.is_none() {
-            continue;
+        if !beside && !flies_on {
+            let (on, afoot) = (story::chart::walk_length(player, who, at, target.at)?, story::chart::walk_length(player, who, from, target.at)?);
+            if !worth_landing(on, afoot) {
+                continue;
+            }
         }
         // (Short of it, and not for the fight's leader, only where the others are near enough to have its back.)
         if !beside && leader.is_none() && closing::alone(player, who, foes, at)? {
@@ -139,6 +142,16 @@ pub(in crate::play::combat) fn over(player: &mut Player, who: &str, t: &mut Turn
         return Ok(true);
     }
     Ok(false)
+}
+
+/// Whether a landing short of the enemy is worth it: a way leads on from it (`on` metres), and it is a good deal shorter than the one there
+/// is from where one stands (`afoot`). (Judged by the straight line alone, Lae'zel flew eight metres east towards a sniper on the Undercity's
+/// roofs whom the walk leads to by a door in the west: the party gathered to her, walked west again, and so on for ten rounds, 2026-12-22.)
+fn worth_landing(on: Option<f64>, afoot: Option<f64>) -> bool {
+    match (on, afoot) {
+        (Some(on), Some(afoot)) => on + NEARER <= afoot,
+        (on, _) => on.is_some(),
+    }
 }
 
 /// Orders `who` over by `way` at `cost`, from the first of `stretch` to the second, and keeps count of the metres it takes.
@@ -169,7 +182,7 @@ pub(in crate::play::combat) fn over_to(player: &mut Player, who: &str, t: &mut T
         let Some(cost) = can_cast(player, who, t, way.spell, 0.0)? else { continue };
         let left = if way.takes > 0.0 { movement / way.takes } else { way.range };
         let Some((at, _)) = landing(player, who, from, to, (way.range.min(left), left))? else { continue };
-        log_info!(LOG, "{who} goes over with {}, to free {kept} ({:.0} m away, landing {:.0} m from it)", way.spell, apart(from, to), apart(at, to));
+        log_info!(LOG, "{who} goes over with {}, to {kept} ({:.0} m away, landing {:.0} m from it)", way.spell, apart(from, to), apart(at, to));
         go(player, who, t, way, &cost, (from, at))?;
         return Ok(true);
     }
@@ -238,6 +251,15 @@ fn sides(to: Pos, back: f64) -> Vec<Pos> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_landing_short_of_the_enemy_shortens_the_walk() {
+        assert!(worth_landing(Some(30.0), Some(48.0)));
+        assert!(!worth_landing(Some(72.0), Some(60.0)), "nearer in a straight line only: the walk leads the other way");
+        assert!(!worth_landing(Some(57.0), Some(60.0)), "hardly shorter");
+        assert!(worth_landing(Some(30.0), None), "over what cuts one off");
+        assert!(!worth_landing(None, Some(60.0)), "a dead end");
+    }
 
     #[test]
     fn one_lands_on_the_side_it_comes_from_first() {

@@ -107,17 +107,16 @@ fn gather(player: &mut Player, who: &str, door: &str, forced: bool) -> Result<bo
         return Ok(true);
     }
     let lagging = crate::play::story::travel::strays(player, who, BESIDE_DOOR, false)?;
-    if lagging.is_empty() {
-        player.travel.chart.waiting = None;
-        // (Chained to the host, as a player drags the portraits together: a door carries those linked to its user, and only those.)
-        if forced {
-            for member in crate::play::story::party(player)? {
-                if !same(&member, who) && !crate::play::story::travel::linked(player, &member, who)? {
-                    log_info!(LOG, "chaining {member} to the party before {door} is used");
-                    player.bridge.call("AttachToPartyGroup", &[json!(member), json!(who)])?;
-                }
-            }
+    // (Chained to the host, as a player drags the portraits together: a door carries those linked to its user, and only those. Astarion stood by the
+    // portal to Ramazith's Tower unlinked, and the three others fought Lorroakan without him, five kilometres off, 2026-12-22.)
+    let mut loose = Vec::new();
+    for member in crate::play::story::party(player)? {
+        if !same(&member, who) && !crate::play::story::travel::linked(player, &member, who)? {
+            loose.push(member);
         }
+    }
+    if lagging.is_empty() && loose.is_empty() {
+        player.travel.chart.waiting = None;
         return Ok(true);
     }
     let since = match &player.travel.chart.waiting {
@@ -129,8 +128,13 @@ fn gather(player: &mut Player, who: &str, door: &str, forced: bool) -> Result<bo
             now
         }
     };
-    if since.elapsed() >= WAITED {
+    // (Who lags is carried through with the rest where it is linked: nobody unlinked is left behind for want of a moment more.)
+    if since.elapsed() >= WAITED && (loose.is_empty() || since.elapsed() >= WAITED * 2) {
         return Ok(true);
+    }
+    for member in loose {
+        log_info!(LOG, "chaining {member} to the party before {door} is used");
+        player.bridge.call("AttachToPartyGroup", &[json!(member), json!(who)])?;
     }
     if let Some(here) = player.bridge.position(who)? {
         for member in lagging {

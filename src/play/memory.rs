@@ -47,6 +47,9 @@ pub struct Memory {
     /// the saves of a timeline gone back from, never loaded any more: a quicksave or not, and its number (see `play::rollback`)
     #[serde(default)]
     pub saves_aside: BTreeSet<(bool, u64)>,
+    /// the camp's chest, which feeds the party's nights as its packs do (see `pack::heed_chest`)
+    #[serde(default)]
+    pub camp_chest: Option<String>,
     /// how the party's company stood at the last look (see `story::company`)
     #[serde(default)]
     pub company: super::story::company::Record,
@@ -123,6 +126,12 @@ pub struct Memory {
     /// up to which level each land's areas were open to the party when it was last explored
     #[serde(default)]
     pub areas_opened: BTreeMap<String, i64>,
+    /// the side branch under way for an achievement, if one is (see `story::walkthrough::branches`)
+    #[serde(default)]
+    pub branch: Option<super::story::walkthrough::branches::Under>,
+    /// the side branches gone through already, by name
+    #[serde(default)]
+    pub branches_run: BTreeSet<String>,
 }
 
 impl Memory {
@@ -142,12 +151,14 @@ impl Memory {
         }
     }
 
-    /// Writes it to `path` (a failure is logged: the bot plays on without it).
-    pub fn save(&self, path: &Path) {
+    /// Writes it to `path` (a failure is logged: the bot plays on without it). Whether it is written.
+    pub fn save(&self, path: &Path) -> bool {
         let written = serde_json::to_string_pretty(self).map_err(|e| e.to_string()).and_then(|text| std::fs::write(path, text + "\n").map_err(|e| e.to_string()));
         if let Err(e) = written {
             log_warning!(LOG, "could not keep the memory in {}: {e}", path.display());
+            return false;
         }
+        true
     }
 }
 
@@ -160,6 +171,7 @@ impl Player {
         self.save_floor = kept.save_floor;
         self.skipped_saves = kept.skipped_saves;
         self.aside.saves = kept.saves_aside.clone();
+        self.pack.chest = kept.camp_chest.clone();
         self.kept.restore(&kept.company);
         self.story.restore_given_up(&kept.given_up);
         self.story.restore_fruitless(&kept.fruitless);
@@ -200,6 +212,8 @@ impl Player {
         self.story.hunt.fell_at = kept.fell_at.clone();
         self.story.hunt.fell_in = kept.fell_in.clone();
         self.combat.ledger = kept.spent.clone();
+        self.branches.under = kept.branch.clone();
+        self.branches.run.extend(kept.branches_run.iter().cloned());
         // (Blows struck just before the bot started are told to it as it starts: they are none to flee from.)
         self.state.forget_hurts();
     }
@@ -265,6 +279,7 @@ impl Player {
             save_floor: self.save_floor,
             skipped_saves: self.skipped_saves,
             saves_aside: self.aside.saves.clone(),
+            camp_chest: self.pack.chest.clone(),
             company: self.kept.record(),
             given_up: self.story.given_up(),
             fruitless: self.story.fruitless_kept(),
@@ -287,6 +302,8 @@ impl Player {
             area_reloads: self.story.explore.visits.reloads.clone(),
             areas_let_go: self.story.explore.visits.let_go.clone(),
             areas_opened: self.story.explore.visits.opened.clone(),
+            branch: self.branches.under.clone(),
+            branches_run: self.branches.run.clone(),
         };
         if now != *kept {
             now.save(path);

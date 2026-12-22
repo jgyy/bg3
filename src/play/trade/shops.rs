@@ -353,7 +353,12 @@ const SHUNNED: &[&str] = &[CYREL, GANDREL, SILFY, SKITTLE, ABAZIGAL];
 
 /// The traders gone to only about their own stall: who, on which level, where, and how far about it. Auntie Ethel away from hers in the
 /// grove is the hag at her teahouse, whose door opens on her scene.
-const HOMES: &[(&str, &str, Pos, f64)] = &[(ETHEL, "WLD_Main_A", [193.0, 20.0, 546.0], 40.0)];
+const HOMES: &[(&str, &str, Pos, f64)] = &[
+    (ETHEL, "WLD_Main_A", [193.0, 20.0, 546.0], 40.0),
+    // (Rolan at Sorcerous Sundries: up in Ramazith's Tower he stands beside Lorroakan. A shopping round walked in on him there, and the fight for Dame
+    // Aylin began, 2026-12-22.)
+    (ROLAN, "CTY_Main_A", [10.0, 30.0, -80.0], 300.0),
+];
 
 /// Whether any of `list` is `who`.
 fn among(list: &[&str], who: &str) -> bool {
@@ -459,5 +464,7 @@ mod tests {
         assert!(astray(ETHEL, "WLD_Main_A", [-419.2, -8.4, 558.2]), "where the live game had her once her scene in the wetlands was over, 2026-12-18");
         assert!(!astray(ETHEL, "CTY_Main_A", [-40.0, 0.0, 260.0]), "the third act's Blushing Mermaid");
         assert!(!astray(DAMMON, "WLD_Main_A", [-40.0, 0.0, 260.0]));
+        assert!(astray(ROLAN, "CTY_Main_A", [4966.8, 0.1, 705.8]), "up in Lorroakan's tower");
+        assert!(!astray(ROLAN, "CTY_Main_A", [5.0, 24.0, -95.0]), "at the counter");
     }
 }
