@@ -240,7 +240,7 @@ pub(in crate::play::combat) fn over_to(player: &mut Player, who: &str, t: &mut T
 fn stones(player: &Player, from: Pos, to: Pos, far: f64, left: f64) -> Vec<Pos> {
     let d = apart(from, to);
     let low = from[1].min(to[1]) - DOWN;
-    let mut stones: Vec<Pos> = story::chart::footholds(player, from, far).into_iter().filter(|s| s[1] >= low && apart(*s, to) <= d - NEARER).collect();
+    let mut stones: Vec<Pos> = story::chart::footholds(player, from, far, story::chart::FOOTHOLDS).into_iter().filter(|s| s[1] >= low && apart(*s, to) <= d - NEARER).collect();
     let key = |s: &Pos| {
         let rest = apart(*s, to);
         (rest > far + BESIDE.0 || apart(from, *s) + rest > left, rest)

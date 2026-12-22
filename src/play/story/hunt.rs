@@ -398,7 +398,9 @@ impl Hunt {
 /// 1.3 km up through the goblins' temple and across the land above; the party walked it off and on, 2026-12-18: "characters are still
 /// wasting time going back and forth".)
 pub(crate) fn detour(player: &mut Player, target: &str, name: &str, from: Pos, to: Pos) -> bool {
-    let errand = player.story.current().filter(|o| o.name == name && o.optional && !o.passage).filter(|o| {
+    // (Nor where somebody is led out: Counsellor Florrick, freed from her cell, was led no step of her way out for its 2 km, was taken along to Gortash and
+    // died there, 2026-12-23.)
+    let errand = player.story.current().filter(|o| o.name == name && o.optional && !o.passage && o.guard.is_empty()).filter(|o| {
         use super::walkthrough::Goal;
         matches!(o.goal, Goal::Take(_) | Goal::Use(_) | Goal::UseOnce(_) | Goal::Talk(_) | Goal::Reach(..) | Goal::Specimens(_))
     });

@@ -265,7 +265,7 @@ const MENDS: (f64, f64, f64) = (0.8, 0.6, 0.3);
 /// Whether a night slept now mends something the party lacks: somebody's hit points, the casters' spell slots, or what the objective
 /// pursued has spent and called a rest for. Where it does not, the night is slept as a partial rest, with none of the camp's supplies.
 pub(super) fn needs_mending(player: &mut Player) -> Result<bool, BridgeError> {
-    if player.story.upkeep.resting_for.is_some() {
+    if player.story.upkeep.whole || player.story.upkeep.resting_for.is_some() {
         return Ok(true);
     }
     let (mut left, mut full) = (0.0, 0.0);

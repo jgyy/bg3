@@ -351,8 +351,11 @@ fn read(answers: &[Value]) -> Option<Look> {
         over: brain.contains(&true),
         ..Look::default()
     };
-    for ((name, _), asked) in everybody().zip(standing.chunks(2)) {
-        if !answered(&asked[0]) || asked.get(1).and_then(|a| number(a, 2)) == Some(1) {
+    for (i, ((name, _), asked)) in everybody().zip(standing.chunks(2)).enumerate() {
+        // (The party's own members are raised again. An ally who goes along with it for a while is not: the story counts them dead at once.
+        // Counsellor Florrick, freed and taken along to Gortash, fell there, and no save was loaded for her, 2026-12-23.)
+        let member = i < COMPANIONS.len() + COMPANY.len() && asked.get(1).and_then(|a| number(a, 2)) == Some(1);
+        if !answered(&asked[0]) || member {
             continue;
         }
         if number(&asked[0], 1) == Some(1) {
@@ -615,6 +618,19 @@ mod tests {
         let kept = Kept { alive: ["the strange ox"].into(), ..Kept::default() };
         assert_eq!(lost(&kept, &look, None), Some(("the strange ox", Loss::Dead)), "seen alive, and dead now");
         assert_eq!(lost(&Kept::default(), &look, None), None, "dead since before it was looked at");
+    }
+
+    #[test]
+    fn an_ally_who_falls_in_the_party_is_lost_and_a_companion_is_raised() {
+        let before = TEAM.len() + TAKEN.len() + FATES.len() + BRAIN_GONE.len();
+        let fallen = |who: &str| {
+            let mut answers = told_of(&[], &[who], &[]);
+            let at = before + 2 * everybody().position(|(name, _)| name == who).unwrap() + 1;
+            answers[at] = serde_json::json!({ "ok": true, "args": ["", 0, 1] });
+            read(&answers).unwrap().dead
+        };
+        assert_eq!(fallen("Counsellor Florrick"), ["Counsellor Florrick"]);
+        assert!(fallen("Minsc").is_empty());
     }
 
     #[test]

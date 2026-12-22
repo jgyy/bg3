@@ -36,6 +36,10 @@ const JAILED_KEY: &str = "the prison's captives";
 const UNDO_FRESH: Duration = Duration::from_secs(20);
 /// How often the flags that tell an objective went wrong are asked about.
 const UNDO_EVERY: Duration = Duration::from_secs(5);
+/// How often the fight with Ansur is fought anew at most for him to fall out of the air.
+const LANDINGS: u32 = 4;
+/// How long after his defeat the game is given to tell that his flight was broken.
+const TOLD_LATE: Duration = Duration::from_secs(3);
 /// How many times a save is loaded to take one objective back.
 const MAX_UNDO: u32 = 10;
 /// How many saves older than the last are loaded where that one holds what went wrong as well.
@@ -611,6 +615,28 @@ impl Player {
         }
         log_warning!(LOG, "{faller} fell into a chasm out of a fight: no jump is made there again, and the last save is loaded (nothing is paid to raise them)");
         (self.bad_saves, self.reload) = (0, true);
+    }
+
+    /// Whether Ansur is beaten without having been struck out of the air, the achievement for that not had, and his fight is to be fought anew.
+    pub(super) fn grounded(&self) -> bool {
+        self.landings.0 < LANDINGS && !self.state.crashed && self.state.flags.contains(walkthrough::allies::ANSUR_FELL) && !self.steam.known("Crash Landing")
+    }
+
+    /// Takes the fight with Ansur back where he fell on the ground: "Crash Landing" is his being knocked out of the air, and he falls but once in a
+    /// playthrough. The save made before the fight is loaded, [`LANDINGS`] times at most; the story goes on after that. None where nothing is to be taken back.
+    pub(super) fn fell_on_the_ground(&mut self) -> Option<Step> {
+        if self.reload || !self.grounded() {
+            self.landings.1 = None;
+            return None;
+        }
+        // (What broke his flight may be told a moment after his death is.)
+        if self.landings.1.get_or_insert_with(Instant::now).elapsed() < TOLD_LATE {
+            return Some(Step::Waited("whether the dragon fell out of the air is told in a moment".into()));
+        }
+        self.landings = (self.landings.0 + 1, None);
+        log_warning!(LOG, "Ansur fell on the ground, not out of the air: loading the save before his fight for \"Crash Landing\" (try {})", self.landings.0 + 1);
+        (self.bad_saves, self.reload) = (0, true);
+        Some(Step::Acted("the dragon's fall is taken back".into()))
     }
 
     /// What the objective was after went wrong beyond mending (one of its `undo` flags is set: a roll failed and a

@@ -170,6 +170,8 @@ pub struct Player {
     undone: u32,
     /// whether what the last of them were loaded for was seen to happen (else it was found so, from who knows when)
     undone_seen: bool,
+    /// how often Ansur's fight was fought anew for his fall out of the air, and since when he lies fallen on the ground instead
+    landings: (u32, Option<Instant>),
     /// when the flags that tell an objective went wrong were last asked about
     undo_asked: Option<Instant>,
     /// when a key was last pressed to unstick the game, and how many so far
@@ -283,6 +285,7 @@ impl Player {
             loaded_at: None,
             undone: 0,
             undone_seen: false,
+            landings: (0, None),
             undo_asked: None,
             last_nudge: None,
             nudges: 0,
@@ -398,6 +401,9 @@ impl Player {
             }
             // (Nor with one dead, mid-trial, mid-talk, with a lasting debuff on somebody, alight, in ground that hurts or parted from the party by a door: the save is gone back to.)
             if party::lasting_debuff(self, &host)?.is_some() || story::travel::harm::in_harm(self)? || !story::travel::strays(self, &host, 80.0, true)?.is_empty() {
+                // (Owed: Grym's fight was won with the lava still running, and the win stood in no save for four minutes, 2026-12-22.)
+                log_info!(LOG, "no save here (harm about, a lasting ill or somebody astray): it is made once that is over");
+                self.saved_at = Instant::now().checked_sub(story::upkeep::SAVE_EVERY);
                 return Ok(());
             }
             let mut carried = self.story.current().is_some_and(|o| o.unsaved);
@@ -839,6 +845,9 @@ impl Player {
                     self.save()?;
                 }
             }
+        }
+        if let Some(step) = self.fell_on_the_ground() {
+            return Ok(step);
         }
         if let Some(step) = self.undo()? {
             return Ok(step);

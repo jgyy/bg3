@@ -568,15 +568,14 @@ earned whether or not the account has it already). What the account holds is rea
 call: `python3 -I ~/Library/Application\ Support/bg3bot/probes/achievements.py` (the cache is written now and then, so a
 run's newest unlocks show a while late).
 
-46 of 54 are had (2026-12-22). What a run can no longer have is had on a *side branch*: `bg3bot branch NAME` saves the run, loads a
+47 of 54 are had (2026-12-22). What a run can no longer have is had on a *side branch*: `bg3bot branch NAME` saves the run, loads a
 save kept from before, goes through the branch's few steps and takes the run up again where it was
 (`src/play/story/walkthrough/branches/`).
 
 | Status | Achievements |
 |---|---|
-| Had by a side branch | Rude Crude and Full of Attitude (`shovel`), Murder in Baldur's Gate (`assassin`), A Grym Fate and Forged in Blood and Fire (`forge`), Mind Blown (`emperor`), To Bloom in Darkest Night (`orchid`), Ceremorphosis (`ceremorphosis`) |
-| Under way | She Cannot Be Caged! (`sazza`, from the last quicksave before the goblins' temple: Sazza is let out of the grove, spoken for before the drow and set free in Moonrise's hall) |
-| Come with the end of this run | Crash Landing (Ansur is left be on the ground at three tenths of his life, for ten rounds at most, and struck down while he flies: `combat/plans.rs::without_ansur`), Leave No One Behind (all fifteen of the achievement's tieflings are in the company guard, `story/company.rs`) |
+| Had by a side branch | Rude Crude and Full of Attitude (`shovel`), Murder in Baldur's Gate (`assassin`), A Grym Fate and Forged in Blood and Fire (`forge`), Mind Blown (`emperor`), To Bloom in Darkest Night (`orchid`), Ceremorphosis (`ceremorphosis`), She Cannot Be Caged! (`sazza`: Sazza is let out of the grove, spoken for before the drow, the party grown to level 6 at the Adamantine Forge and in Rosymorn's brewery, and she is set free in Moonrise's hall) |
+| Come with the end of this run | Crash Landing (Ansur is left be on the ground at three tenths of his life, for ten rounds at most, and struck down while he flies, which only his death or a stun ends, prone and paralysed he cannot be: `combat/plans.rs::without_ansur`; fallen on the ground instead, his fight is fought anew from the save before it, four times at most: `rollback.rs::fell_on_the_ground`), Leave No One Behind (all fifteen of the achievement's tieflings are in the company guard, `story/company.rs`) |
 | One run led by the Dark Urge on Tactician | Critical Hit, Hot Date (Karlach's), Embrace Your Urge, Sins of the Father: coded, played in no run yet (below) |
 | Not to be promised | Foehammer (Honour mode: a single save, so that a lost fight or a death cannot be taken back) |
 

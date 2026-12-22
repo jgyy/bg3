@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 use super::chart::{watchers, Watcher};
 use super::walkthrough::Objective;
 use super::{Done, Goal, Story, ALWAYS_AVOID, ALWAYS_PREFER, LOG};
-use crate::bridge::osi::Pos;
+use crate::bridge::osi::{same, Pos};
+use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::state::GameState;
@@ -48,6 +49,68 @@ pub(super) fn by_them(player: &mut Player, who: &str, o: &Objective, obj: &str) 
         }
     }
     Ok(Step::Waited(format!("{}: by them", o.name)))
+}
+
+/// How often the party goes to camp for one objective's talk with somebody waiting there.
+const CAMP_TALKS: usize = 2;
+/// How far off somebody out of the party stands to be taken as waiting in camp (each level's camp lies off its map, hundreds of metres
+/// from any ground of it), in metres.
+const IN_CAMP_FAR: f64 = 300.0;
+/// Set on everybody who is in the party's camp (the duke, Dame Aylin, as well as the companions).
+const IN_CAMP: &str = "CAMP_GLO_State_InCamp_161b7223-039d-4ebe-986f-1dcd9a66733f";
+/// How near in camp the one the party came to hear stands to be walked up to, in metres.
+const CAMP_NEAR: f64 = 60.0;
+/// How near a talk is begun from, in metres.
+const TALK_FROM: f64 = 4.5;
+
+/// How often the party went to camp for `o`, or talked to whom it is about there.
+fn heard(player: &Player, o: &Objective) -> usize {
+    player.story.camp_talks.iter().filter(|n| **n == o.name).count()
+}
+
+/// Where `bound`, the objective's target, waits in camp and the party is not there: to camp, where they are talked to ([`in_camp`]), at most
+/// [`CAMP_TALKS`] times. The step, if the way there was taken.
+pub(super) fn to_camp(player: &mut Player, screen: &Screen, host: &str, o: &Objective, bound: &str) -> Result<Option<Step>, BridgeError> {
+    if heard(player, o) >= CAMP_TALKS || player.state.in_camp(host) || player.bridge.distance(host, bound)?.is_some_and(|d| d <= IN_CAMP_FAR) {
+        return Ok(None);
+    }
+    let companion = crate::play::party::camp_candidates(host, player.story.lead).iter().any(|c| same(c, bound));
+    if !(companion || player.bridge.flag(IN_CAMP, bound)?) || player.bridge.in_party(bound)? || !super::upkeep::click(player, screen, "GoToCampItem")? {
+        return Ok(None);
+    }
+    log_info!(LOG, "{}: {bound} waits in camp: to camp, to hear them", o.name);
+    player.story.camp_talks.push(o.name);
+    player.story.camp_visit = Some(Instant::now());
+    player.travel.walk = None;
+    Ok(Some(Step::Acted(format!("{}: to camp", o.name))))
+}
+
+/// [`to_camp`] for a talk, before any way to them is looked for from here. (There is none to a camp, and a side matter no way leads to is
+/// left at once: the duke was never heard out, and the way to the wyrm under the city, which hangs on his word, never taken up, 2026-12-22.)
+pub(super) fn waits_in_camp(player: &mut Player, screen: &Screen, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
+    let Goal::Talk(target) = o.goal else { return Ok(None) };
+    if player.state.in_combat() || player.state.in_dialog() {
+        return Ok(None);
+    }
+    to_camp(player, screen, host, o, target)
+}
+
+/// In camp, the one the objective is to talk to is walked up to and talked to where they are there, whether or not they show they have
+/// something to say (Halsin back from his portal showed nothing, and the party left camp unheard), and whatever the party came to camp
+/// for: at most [`CAMP_TALKS`] talks for the objective. The step, if one was taken.
+pub(super) fn in_camp(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    let Some(o) = player.story.current() else { return Ok(None) };
+    let Goal::Talk(target) = o.goal else { return Ok(None) };
+    if heard(player, o) > CAMP_TALKS * 2 || player.state.in_dialog() || !player.bridge.distance(host, target)?.is_some_and(|d| d < CAMP_NEAR) {
+        return Ok(None);
+    }
+    if !super::travel::walk_up(player, host, target, super::TALK_NEAR, TALK_FROM, o.name)? {
+        return Ok(Some(Step::Acted(format!("{}: walking up to {target} in camp", o.name))));
+    }
+    log_info!(LOG, "{}: talking to {target} in camp", o.name);
+    player.story.camp_talks.push(o.name);
+    player.bridge.talk(target, host)?;
+    Ok(Some(Step::Acted(format!("{}: talked to {target} in camp", o.name))))
 }
 
 impl Story {

@@ -242,8 +242,11 @@ const CALLS_OFF_EVERY: Duration = Duration::from_secs(1);
 /// Ends the spirit guardians still about anybody of the party with no fight on, as a player gives up a concentration: they burn whoever is no friend within
 /// three metres of the cleric, a bystander, or one just knocked out. (The Stone Lord lay beaten and alive, Shadowheart walked up to him, and he was dead for
 /// good; the save made as the fight was won had them burning still, and he died of them again, 2026-12-22.)
+///
+/// (Nobody is asked about before a host is known: on the splash screen and in the main menu no story answers, and the refusal ended every step of
+/// a game just started before the "Press any key" on its screen was read, 2026-12-22.)
 pub(crate) fn call_off(player: &mut Player) -> Result<(), BridgeError> {
-    if player.state.in_combat() || player.combat.called_off.is_some_and(|at| at.elapsed() < CALLS_OFF_EVERY) {
+    if player.story.host().is_none() || player.state.in_combat() || player.combat.called_off.is_some_and(|at| at.elapsed() < CALLS_OFF_EVERY) {
         return Ok(());
     }
     player.combat.called_off = Some(Instant::now());

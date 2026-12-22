@@ -683,7 +683,13 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     player.combat.spared = foes.iter().filter(|f| acting::spared(objective, &f.name)).map(|f| f.at).collect();
     let foes: Vec<Foe> = foes.into_iter().filter(|f| !acting::won_over(objective, &f.name)).collect();
     let mut focus = first_down(player, objective, &foes)?;
-    let movement = arts::metres(player, who, t)?;
+    // (Against Grym each keeps its post, dry ground in the lava, and works the forge.)
+    let posted = plans::hammered(objective, &foes);
+    if posted && t.blows == 0 && (plans::hammer(player, who, t, &foes)? || plans::valve(player, who, t, &foes, 1.0, true)?) {
+        return Ok(Some(Step::Acted("worked the forge against Grym".into())));
+    }
+    let foes = if posted { plans::drawn(player, who, foes)? } else { foes };
+    let movement = if posted { 0.0 } else { arts::metres(player, who, t)? };
     let reach = if tactics::caster(who) { SPELL_RANGE } else { movement + MELEE_REACH };
     // (The one the party struck at last is struck at again where this one gets to it: seven goblins each struck once all stand.)
     if let Some(struck) = player.combat.last_target.clone().filter(|struck| foes.iter().any(|f| f.name == *struck && f.seen && f.distance <= reach && !f.asleep)) {
@@ -712,12 +718,12 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
             return Ok(None);
         }
     }
-    if t.blows == 0 && plans::valve(player, who, t, &foes, movement)? {
+    if t.blows == 0 && plans::valve(player, who, t, &foes, movement, false)? {
         return Ok(Some(Step::Acted("turned the forge's valve".into())));
     }
     // (Not where the story's objective is pursued in this fight: the Emperor, eleven metres from the crown, went over a gap after the
     // fight instead of casting at it, 2026-12-17.)
-    let free = t.blows == 0 && !objective.is_some_and(|o| under_fire(o, &foes, player.state.round));
+    let free = t.blows == 0 && !posted && !objective.is_some_and(|o| under_fire(o, &foes, player.state.round));
     if free && (!mind::inside(&foes) && closing::regroup(player, who, t, &foes, movement)? || arts::over(player, who, t, &foes, focus, movement)?) {
         return Ok(Some(Step::Acted("went back to the party or over to an enemy no walk gets to".into())));
     }
@@ -894,6 +900,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         }
     } else {
         player.combat.hud_turn = None;
+    }
+    if let Some(step) = if party_turn { crate::play::pack::in_battle(player)? } else { None } {
+        return Ok(Some(step));
     }
     if !party_turn && confirm(player)? {
         return Ok(Some(Step::Acted("looked at the turns ended".into())));

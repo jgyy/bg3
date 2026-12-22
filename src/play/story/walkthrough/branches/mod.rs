@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use super::progress::{done, holds, level};
+use super::progress::{done, holds, level, ACT_TWO_LEVEL};
 use super::{plain, Done, Goal, Objective, MAIN_LINE};
 use crate::bridge::BridgeError;
 use crate::campaigns;
@@ -202,6 +202,14 @@ pub(super) fn now(player: &mut Player) -> Result<Option<Option<(&'static Objecti
             }
             for o in leg.steps().into_iter().filter(|o| o.level == level) {
                 if player.story.given_up.contains_key(o.name) || done(player, &host, &level, o)? {
+                    continue;
+                }
+                // (The road down to the second act is not taken short of its level. Held back only after it was chosen, it had the party stand before
+                // it for as long as the bot ran, 2026-12-22: with nothing else left the branch is over.)
+                if matches!(o.goal, Goal::Use(road) if road.contains("TeleporterToSCL")) && !holds(player, &host, &level, &Done::PartyLevel(ACT_TWO_LEVEL))? {
+                    if player.story.short.insert(branch.name) {
+                        log_warning!(LOG, "{}: the party is below level {ACT_TWO_LEVEL}, and nothing is left on the branch to grow on", o.name);
+                    }
                     continue;
                 }
                 if match o.needs {

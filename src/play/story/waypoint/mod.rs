@@ -829,20 +829,27 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                 player.bridge.input(&json!([{ "key": "escape" }]))?;
             }
             player.story.waypoints.stage = Stage::Idle;
-            if let Some(at) = now.filter(|_| moved || !open) {
+            // (The map closes on the click, too, where somebody of the party speaks up against the journey: Glut, asked whether the party leaves the
+            // Underdark, was told that it stays, and the myconids' colony was held for Grymforge's waypoint from then on, 2026-12-22.)
+            let elsewhere = !moved
+                && now.is_some_and(|at| {
+                    player.state.level.as_deref().and_then(|level| player.story.shrines.place(level, &name)).is_some_and(|shrine| crate::bridge::osi::flat_distance(shrine, at) >= TRAVELLED)
+                });
+            let refused = open || elsewhere;
+            if let Some(at) = now.filter(|_| moved || !refused) {
                 // (Where the party stands after a travel is where its waypoint is.)
                 player.story.waypoints.places.insert(name.clone(), at);
                 player.story.waypoints.missing.remove(&name);
             }
             if let (Some(a), Some(b)) = (was, now) {
-                if crate::bridge::osi::flat_distance(a, b) < TRAVELLED && !open {
+                if crate::bridge::osi::flat_distance(a, b) < TRAVELLED && !refused {
                     // The map closed on the click and the party stands where it stood: at that waypoint already.
                     // (It stays among those tried: the next travel is to another.)
                     log_info!(LOG, "the party stood at {name} already");
                     return Ok(Some(Step::Acted("stood at the waypoint already".into())));
                 }
                 if crate::bridge::osi::flat_distance(a, b) < TRAVELLED {
-                    // The game refused (enemies about, a fight): the party stands where it was; tried again later.
+                    // The game refused (enemies about, a fight), or one of the party did: it stands where it was; tried again later.
                     log_info!(LOG, "the travel to {name} did not happen: trying again in a minute");
                     player.story.waypoints.tried.retain(|t| *t != name);
                     player.story.waypoints.refused = Some(Instant::now());

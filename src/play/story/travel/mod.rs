@@ -41,7 +41,7 @@ pub use group::{join, keep_chained, keep_chained_in_fights, part, together, trai
 pub(crate) mod ladder;
 mod leaps;
 pub(crate) use leaps::MOST as LEAP_MOST;
-pub(crate) use leaps::{leave_behind, scatter};
+pub(crate) use leaps::{came_back, leave_behind, over, scatter, sent_over};
 mod ride;
 
 pub use cut_off::{by_nearest, look_afresh, still_cut_off, stranded};
@@ -814,7 +814,7 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
         // (Linked again as soon as it is on the host's own ledge: only one still up on a ledge above is left unlinked,
         // which would jump after the host from where it stands.)
         let here = !falling || matches!(player.bridge.position(&member)?, Some(p) if on_the_ledge(player, host, p, at)?);
-        if !together && d <= STRAY && here && !super::chart::passing(player, &member)? && !super::chart::across_a_drop(player, &member, host)? {
+        if !together && d <= STRAY && here && !leaps::over(player, &member) && !super::chart::passing(player, &member)? && !super::chart::across_a_drop(player, &member, host)? {
             // (The engine links none from afar: then it is called nearer first.)
             player.bridge.call("AttachToPartyGroup", &[serde_json::json!(member), serde_json::json!(host)])?;
             together = linked(player, &member, host)?;

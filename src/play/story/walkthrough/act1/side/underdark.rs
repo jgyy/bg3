@@ -412,7 +412,7 @@ pub(crate) const HEAD: &[Objective] = &[
 /// UND_MyconidCircle_BroodingSovereign).
 const GLUT: &str = "S_UND_Myconid_BroodingSovereign_82af0858-d739-4c9d-84c8-5e6760e22e46";
 /// Set while Glut follows the party ("Invite Glut to your party.": `AddPartyFollower`, BroodingMyconid.txt:166-169).
-const GLUT_FOLLOWS: &str = "UND_MyconidCircle_BroodingSovereign_State_InParty_a2571718-2bbd-48f7-8ea6-d3ef4c5b5210";
+pub(in crate::play::story::walkthrough) const GLUT_FOLLOWS: &str = "UND_MyconidCircle_BroodingSovereign_State_InParty_a2571718-2bbd-48f7-8ea6-d3ef4c5b5210";
 /// Set once Glut has seen the lone duergar dead (BroodingMyconid.txt:436-517: Gekh's body before his eyes, or within 20 m of it).
 const GLUT_SAW_DUERGAR: &str = "UND_MyconidCircle_BroodingSovereign_State_SawDuergar_3ed49391-a703-466c-819e-1c1a5c10c6d9";
 /// Set when his war on Spaw is refused (the journal's UND_BroodingSovereign "RefusedCircle", its experience): he grows and turns on

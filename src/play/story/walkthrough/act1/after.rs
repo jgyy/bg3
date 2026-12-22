@@ -240,7 +240,12 @@ const COVE_LANDING: &str = "S_UND_KuoToa_LairFallEntranceTrigger_9f26ec07-c5d4-4
 /// How far from that landing the party is when it is out of the cove: the cove lies far from the beach in the level's own coordinates, but Grymforge begins 114 metres
 /// from it. (At 250 the far shore, 230 off, was taken for the cove: the party that had just crossed the lake went to look for BOOOAL there, found itself in a pocket, left by the
 /// map, and gave Grymforge's errands up one after another, 2026-12-22.)
-pub(crate) const COVE_OUT: f64 = 105.0;
+const COVE_OUT: f64 = 105.0;
+/// The height the whole cove lies above, in metres (its altar at 4, its landing at 10): the Adamantine Forge's platform is within [`COVE_OUT`] of the landing too, at -6
+/// and let down at -21. (Taken for the cove as the lever let the party down, it had them taken away by the map with Grym to be called, 2026-12-22.)
+pub(crate) const COVE_FLOOR: f64 = -3.0;
+/// Whether the party is out of the cove.
+pub(crate) const OUT_OF_COVE: Done = Done::Either(&Done::Far(COVE_LANDING, COVE_OUT), &Done::Below(COVE_FLOOR));
 /// Grymforge's waypoint by the docks (the duergar's shrine).
 const GRYMFORGE_WAYPOINT: &str = "S_UND_Duergar_WaypointShrine_c0199c79-f849-4bdd-ba3b-8886c9b1572e";
 /// The dark lake and Grymforge as far as its traders (the duergar sell while they are at peace with the party).
@@ -257,8 +262,8 @@ pub(crate) const B1: &[Objective] = &[
     Objective {
         optional: true,
         passage: true,
-        needs: Some(&Done::Near(COVE_LANDING, COVE_OUT)),
-        ..plain("climb back up out of the kuo-toa's cove", "WLD_Main_A", Goal::Use(COVE_EXIT), Done::Far(COVE_LANDING, COVE_OUT))
+        needs: Some(&Done::Both(&Done::Near(COVE_LANDING, COVE_OUT), &Done::Above(COVE_FLOOR))),
+        ..plain("climb back up out of the kuo-toa's cove", "WLD_Main_A", Goal::Use(COVE_EXIT), OUT_OF_COVE)
     },
     // The dark lake's raft (Act1_UND_EbonLake.txt, UND_DarkLake_Boat): the far shore, the duergar's camp and Grymforge behind
     // it, is come to by no walk. The raft is boarded at the cave's shore and sailed out; the duergar's patrol meets it on

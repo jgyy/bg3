@@ -52,12 +52,19 @@ const REFUSING: [(&str, Pos); 3] = [
 ];
 /// Jumps the host was seen to make (take-off, landing; 2026-12-18 22:34:35: the gap from the hag lair's platform down to its gallery): no
 /// refusal, miss or "pocket" ban of the party's own holds against the spots about them, whatever memory.json keeps.
-const PROVEN: [(&str, Pos); 3] = [
+const PROVEN: [(&str, Pos); 6] = [
     ("WLD_Main_A", [-289.9, 20.7, 588.5]),
     ("WLD_Main_A", [-292.25, 18.66, 590.25]),
     // (Up the ledges to the forest door of the passage under the grove, 1.6 m each: refused the host once, for good, and the party stood
     // under them with the goblin Sazza, one of the four on the first ledge already, 2026-12-22.)
     ("WLD_Main_A", [-431.75, 17.5, -226.25]),
+    // (Down the last ledge before the Adamantine Forge, 2.7 m: refused to one spot and made to the next each time, by all four, and shut for the run
+    // for the three orders the others took, 2026-12-22.)
+    ("WLD_Main_A", [-585.75, 8.68, 257.25]),
+    ("WLD_Main_A", [-583.0, 6.02, 254.75]),
+    // (Up from the path under Rosymorn Monastery onto its brewery's terrace, 1.7 m: refused the host once in an earlier run, and as a refusal kept
+    // in memory.json counts anew from every start of the bot, the brewery and its kobolds were shut for good, 2026-12-22.)
+    ("CRE_Main_A", [63.75, 10.68, 32.25]),
 ];
 /// How near a jump seen made a spot lies to be one of its own, in metres.
 const PROVEN_NEAR: f64 = 2.0;

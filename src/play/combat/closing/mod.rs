@@ -446,7 +446,7 @@ pub(super) fn out_of_the_burst(player: &mut Player, who: &str, t: &mut Turn, mov
         return Ok(false);
     }
     let walk = movement - 0.2;
-    let out: Vec<Pos> = story::chart::footholds(player, from, OUT_OF_BURST).into_iter().filter(|p| !caught(&bursts, *p)).collect();
+    let out: Vec<Pos> = story::chart::footholds(player, from, OUT_OF_BURST, story::chart::FOOTHOLDS).into_iter().filter(|p| !caught(&bursts, *p)).collect();
     let ways = story::chart::walks_to(player, who, from, &out)?.unwrap_or_default();
     let mut spots: Vec<(f64, Pos)> = out.iter().zip(&ways).filter_map(|(p, way)| way.map(|way| (way, *p))).collect();
     spots.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -503,7 +503,7 @@ pub(super) fn out_of_silence(player: &mut Player, who: &str, t: &mut Turn, movem
     if !caster && nearest(from) <= movement + tactics::MELEE_REACH {
         return Ok(false);
     }
-    let out: Vec<Pos> = story::chart::footholds(player, from, OUT_OF_IT).into_iter().filter(|p| heard(&spheres, *p)).collect();
+    let out: Vec<Pos> = story::chart::footholds(player, from, OUT_OF_IT, story::chart::FOOTHOLDS).into_iter().filter(|p| heard(&spheres, *p)).collect();
     let ways = story::chart::walks_to(player, who, from, &out)?.unwrap_or_default();
     let mut spots: Vec<(f64, f64, Pos)> =
         out.iter().zip(&ways).filter_map(|(p, way)| way.map(|way| (way + A_BLOW_COSTS * free_blows(&foes, from, *p) as f64 + if caster { 0.0 } else { nearest(*p) }, way, *p))).collect();

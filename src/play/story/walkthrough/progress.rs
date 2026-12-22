@@ -119,7 +119,7 @@ fn asked_level(need: &Done) -> Option<i64> {
 const SHORT_TRIES: u32 = 12;
 
 /// The level the party must be at to go down into the second act.
-const ACT_TWO_LEVEL: i64 = 6;
+pub(super) const ACT_TWO_LEVEL: i64 = 6;
 /// How lately a journey to a waypoint counts as the one made for the side matter now found cut off.
 const JOURNEY_LATELY: Duration = Duration::from_secs(120);
 /// How often, while it is held, the party goes back to the wild country for what it still holds.

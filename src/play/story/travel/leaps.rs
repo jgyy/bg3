@@ -57,6 +57,31 @@ pub(crate) fn leave_behind(player: &mut Player, who: &str) {
     player.travel.recalls.insert(who.to_string(), recall);
 }
 
+/// How long one sent over a gap by itself is let be there.
+const OVER_FOR: Duration = Duration::from_secs(90);
+
+/// Has `who` go over a gap by itself: unlinked from the others, and neither linked again nor called back until it [`came_back`] (linked, it
+/// follows the leader back over what it has just jumped).
+pub(crate) fn sent_over(player: &mut Player, who: &str) -> Result<(), BridgeError> {
+    player.bridge.call("DetachFromPartyGroup", &[json!(who)])?;
+    leave_behind(player, who);
+    player.travel.seen.over.retain(|(of, _)| !same(of, who));
+    player.travel.seen.over.push((who.to_string(), Instant::now()));
+    Ok(())
+}
+
+/// Whether `who` is over a gap by itself now.
+pub(crate) fn over(player: &Player, who: &str) -> bool {
+    player.travel.seen.over.iter().any(|(of, since)| same(of, who) && since.elapsed() < OVER_FOR)
+}
+
+/// Whoever was sent over a gap by itself is one of the party again: linked and called as the others are.
+pub(crate) fn came_back(player: &mut Player) {
+    for (who, _) in std::mem::take(&mut player.travel.seen.over) {
+        player.travel.recalls.remove(&who);
+    }
+}
+
 /// What the watch remembers: where each member was last seen, and when.
 #[derive(Debug, Clone, Default)]
 pub struct Seen {
@@ -64,11 +89,32 @@ pub struct Seen {
     last: BTreeMap<String, (Pos, Instant)>,
     /// when the party was last looked at
     looked: Option<Instant>,
+    /// those sent over a gap, or to a post, by themselves, and when (see [`sent_over`])
+    over: Vec<(String, Instant)>,
 }
 
 /// Whether a move of `jump` metres (height counted) in `seconds` of the bot's time, at the game's clock `speed`, is more than a run.
 pub(crate) fn too_much_for_a_run(jump: f64, seconds: f64, speed: f64) -> bool {
     (LEAST..=MOST).contains(&jump) && jump > RUN * speed.max(1.0) * seconds + 3.0
+}
+
+/// The least a move too short to be no run is, in metres, to be looked at for what it went through.
+const SHORT: f64 = 1.5;
+/// How much farther than a run comes to the way round may have led, in metres.
+const ROUND: f64 = 3.0;
+
+/// What a move from `from` to `to` in `seconds` went through that nobody walks through: a closed door, or a wall (no ground of the map's leads
+/// there on foot as near as a run comes in that time). None where a walk may have made it.
+fn went_through(player: &Player, from: Pos, to: Pos, seconds: f64) -> Result<Option<String>, BridgeError> {
+    if flat_distance(from, to) < SHORT || (to[1] - from[1]).abs() > SHORT {
+        return Ok(None);
+    }
+    if let Some(what) = chart::barred(player, from, to)? {
+        return Ok(Some(what));
+    }
+    let most = RUN * player.speed.max(1.0) * seconds + ROUND;
+    let walled = chart::clear(player, from, to) == Some(false) && chart::afoot(player, from, to, most) == Some(false);
+    Ok(walled.then(|| "a wall".to_string()))
 }
 
 /// Looks at where the party's members are, and tells of any that was moved at once since the last look.
@@ -88,7 +134,26 @@ pub(crate) fn watch(player: &mut Player) -> Result<(), BridgeError> {
         let jump = (flat_distance(at, from).powi(2) + (at[1] - from[1]).powi(2)).sqrt();
         let clock_changed = player.speed_changed.is_some_and(|t| t > when);
         // (Nor a move through a door that leads elsewhere: a player's character is brought so too.)
-        if quiet || clock_changed || seconds > LOOK_GAP || !too_much_for_a_run(jump, seconds, player.speed) || chart::through_a_passage(player, from, at) {
+        if quiet || clock_changed || seconds > LOOK_GAP || chart::through_a_passage(player, from, at) {
+            continue;
+        }
+        // (A shorter one is told of where a door or a wall stood in its way: a member that follows through one is not seen by its pace, and the
+        // user saw it, 2026-12-22: "party members went thru walls". Not in a fight, where they fly and step through the mist.)
+        if !too_much_for_a_run(jump, seconds, player.speed) {
+            if !player.state.in_combat() && !chart::floats(player, &member)? {
+                if let Some(what) = went_through(player, from, at, seconds)? {
+                    log_warning!(
+                        LOG,
+                        "{member} went {jump:.0} m in {seconds:.1} s through {what}: from [{:.1}, {:.1}, {:.1}] to [{:.1}, {:.1}, {:.1}]",
+                        from[0],
+                        from[1],
+                        from[2],
+                        at[0],
+                        at[1],
+                        at[2]
+                    );
+                }
+            }
             continue;
         }
         // (Nor a jump of one no fall hurts, down or across the astral plane's rocks: a companion's is seen as a move at

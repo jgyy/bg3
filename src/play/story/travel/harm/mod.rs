@@ -10,6 +10,8 @@
 //! stands in it, bg3.wiki/wiki/Surfaces and /Clouds): the game is asked of the way ahead and of where each of the party stands
 //! whether it is dangerous for them. The way goes round what is, and who stands in it is sent off it at once.
 
+pub(crate) mod lava;
+
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -400,7 +402,7 @@ fn unhush(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> 
         if !player.bridge.silenced(&who)? {
             continue;
         }
-        let out: Vec<Pos> = crate::play::story::chart::footholds(player, from, OUT_OF_IT.0).into_iter().filter(|p| heard(&spheres, *p)).collect();
+        let out: Vec<Pos> = crate::play::story::chart::footholds(player, from, OUT_OF_IT.0, crate::play::story::chart::FOOTHOLDS).into_iter().filter(|p| heard(&spheres, *p)).collect();
         let ways = crate::play::story::chart::walks_to(player, &who, from, &out)?.unwrap_or_default();
         let nearest = out.iter().zip(&ways).filter_map(|(p, way)| way.map(|way| (way, *p))).min_by(|a, b| a.0.total_cmp(&b.0));
         let Some((way, to)) = nearest else { continue };
@@ -440,6 +442,7 @@ pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str)
         player.story.ground.braved = braves;
         player.travel.chart.forget_way();
     }
+    lava::look(player, host)?;
     if let Some(step) = tread(player, host)? {
         return Ok(Some(step));
     }

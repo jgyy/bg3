@@ -16,7 +16,7 @@ const VOLO_GUARD: &str = "S_GOB_VoloGuard_c25f0e79-b9f7-453c-8138-964bca267d93";
 /// Volo himself, who recites on the stage of the goblins' yard until he is heard out, then sits in his cage in the sanctum.
 const VOLO: &str = "S_GLO_Volo_2af25a85-5b9a-4794-85d3-0bd4c4d262fa";
 /// Set once Volo was led off the stage to his cage.
-const VOLO_CAGED: &str = "GOB_VoloBallad_State_InCage_a48a226c-9789-4d13-2771-0daa94f112b7";
+pub(in crate::play::story::walkthrough) const VOLO_CAGED: &str = "GOB_VoloBallad_State_InCage_a48a226c-9789-4d13-2771-0daa94f112b7";
 /// Set while Volo recites on the yard's stage: he is brought there once the party first walks into the camp
 /// (Act1_GOB_VoloBallad.txt:49-94); before, he is at the grove, with a talk of his own.
 const VOLO_ON_STAGE: &str = "GOB_VoloBallad_State_OnStage_0bc1d7d7-9129-4c6e-188d-054640cea3b9";
@@ -36,9 +36,9 @@ const PENANCE_OVER: Done = Done::Either(&Done::Flag(PENANCE.1), &Done::Flag(LEAD
 /// The door of Volo's cage.
 const VOLO_CAGE: &str = "S_GOB_VoloBallad_CageDoor_e370ae71-e10a-4a6c-9635-94783ae772cd";
 /// Set once the guard gave Volo over to the party.
-const VOLO_GIVEN: &str = "GOB_VoloBallad_State_GuardGaveVoloToPlayers_e1041faa-5c24-bb66-92e9-4826f46d7e90";
+pub(in crate::play::story::walkthrough) const VOLO_GIVEN: &str = "GOB_VoloBallad_State_GuardGaveVoloToPlayers_e1041faa-5c24-bb66-92e9-4826f46d7e90";
 /// Set once Volo is out of his cage.
-const VOLO_ESCAPED: &str = "GOB_VoloBallad_State_VoloEscaped_13ae819f-b0b7-434d-9ebb-cee412b1a407";
+pub(in crate::play::story::walkthrough) const VOLO_ESCAPED: &str = "GOB_VoloBallad_State_VoloEscaped_13ae819f-b0b7-434d-9ebb-cee412b1a407";
 /// The moon disks of the defiled temple's puzzle (Act1_GOB_TempleAccess.txt): two rows of two.
 const MOON_DISKS: [&str; 4] = [
     "S_GOB_TempleAccess_Disk11_a8bd8016-7cc5-4a5a-92de-15613aebc266",

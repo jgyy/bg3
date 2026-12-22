@@ -87,15 +87,30 @@ pub(crate) fn ask(player: &mut Player) -> Result<(), BridgeError> {
             SHRINES.iter().flat_map(|(item, _)| [json!({ "query": "GetRegion", "args": [item, null] }), json!({ "query": "GetPosition", "args": [item, null, null, null] })]).collect();
         let answers = player.bridge.batch(&asks)?;
         let args = |k: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.get("args")).and_then(Value::as_array);
-        let here = SHRINES
+        let here: Vec<(&'static str, Pos)> = SHRINES
             .iter()
             .enumerate()
             .filter(|(i, _)| args(2 * i).and_then(|a| a.get(1)).and_then(Value::as_str) == Some(level.as_str()))
             .filter_map(|(i, (_, name))| args(2 * i + 1).and_then(|a| Some((*name, [a.get(1)?.as_f64()?, a.get(2)?.as_f64()?, a.get(3)?.as_f64()?]))))
             .collect();
+        set_right(&mut player.story.waypoints.places, &here);
         player.story.shrines.found = Some((level, here));
     }
     Ok(())
+}
+
+/// How far from its shrine a waypoint is held to be, in metres, for that to be wrong.
+const ASTRAY: f64 = 60.0;
+
+/// Sets the `places` waypoints are held to be at right by where their shrines stand (`here`). (A journey that never was had left Grymforge's
+/// waypoint, in the memory kept, in the myconids' colony seven hundred metres off, 2026-12-22.)
+fn set_right(places: &mut std::collections::BTreeMap<String, Pos>, here: &[(&'static str, Pos)]) {
+    for (name, shrine) in here {
+        if let Some(at) = places.get_mut(*name).filter(|at| flat_distance(**at, *shrine) > ASTRAY) {
+            log_info!(LOG, "the waypoint {name} is at {shrine:.0?}, not at {at:.0?}");
+            *at = *shrine;
+        }
+    }
 }
 
 /// Notes the waypoint the host stands by, if any, as one the map can take the party back to.
@@ -115,6 +130,18 @@ pub(crate) fn learn(player: &mut Player, host: &str) -> Result<(), BridgeError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_waypoint_held_to_be_elsewhere_is_set_right_by_its_shrine() {
+        let (colony, grymforge, by_it) = ([55.0, 40.0, -109.0], [-640.0, 5.0, 380.0], [-645.75, 5.1, 383.25]);
+        let mut places = std::collections::BTreeMap::from([("Underdark - Grymforge".to_string(), colony)]);
+        set_right(&mut places, &[("Underdark - Grymforge", grymforge), ("Underdark - Beach", colony)]);
+        assert_eq!(places["Underdark - Grymforge"], grymforge);
+        assert_eq!(places.len(), 1, "one not found yet stays unknown");
+        places.insert("Underdark - Grymforge".into(), by_it);
+        set_right(&mut places, &[("Underdark - Grymforge", grymforge)]);
+        assert_eq!(places["Underdark - Grymforge"], by_it, "where the party was set down is left");
+    }
 
     #[test]
     fn every_shrine_is_named_by_a_guid_and_has_a_name_of_its_own() {

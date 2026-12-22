@@ -368,7 +368,7 @@ const TRAP_GAIN: f64 = 6.0;
 const TRAP_NEAR_END: f64 = 6.0;
 
 /// The spots of the traps the ways keep off: those of the level's files (the plates and pits that set traps off), what sets off each
-/// armed trap, and the ground that hurts now.
+/// armed trap, and the ground that hurts now. (Lava is none of these: no way goes past it for want of another.)
 pub(super) fn trap_spots(player: &Player) -> Vec<Kept> {
     player.travel.chart.fixtures.traps.iter().copied().chain(player.story.loot.traps.spots()).chain(player.story.ground.spots()).collect()
 }
@@ -514,6 +514,22 @@ impl Chart {
 /// How near a spot the map's ground must lie to be the ground there, in metres.
 const SNAP: f64 = 0.75;
 
+/// Whether the map's ground leads from `from` to `to` on foot, never farther than `most` metres from `from` on the way; None where it has no
+/// ground at one of them, or a ladder, a climb or a gap stands by both.
+pub(crate) fn afoot(player: &Player, from: Pos, to: Pos, most: f64) -> Option<bool> {
+    let (fixtures, reach) = (&player.travel.chart.fixtures, flat_distance(from, to) + LINK_BY);
+    let grid = &player.travel.chart.maps.peek(&fixtures.level)?.grid;
+    let by = |l: &Link| [l.low, l.high].iter().all(|end| flat_distance(*end, from).min(flat_distance(*end, to)) <= LINK_BY) && flat_distance(l.low, l.high) <= reach + LINK_BY;
+    let here = |at: Pos| grid.nearest(at, SNAP * 2.0).is_some();
+    if !here(from) || !here(to) || fixtures.links.iter().chain(&fixtures.gaps.0).any(by) {
+        return None;
+    }
+    Some(crate::map::route::joined_within(grid, from, to, most))
+}
+
+/// How near a ladder's or a gap's ends one stands to have come by it, in metres.
+const LINK_BY: f64 = 4.0;
+
 /// The spot of the map's ground at `at`, on its floor and away from the deadly spaces: None where there is none (off a ship's side,
 /// through a hole in its deck). ([`super::clear`] looks for the ground farther about: of a spot over the water beside the docks' ship
 /// it told the deck's, and one sent there drowned, 2026-12-16.)
@@ -523,13 +539,13 @@ pub(crate) fn ground(player: &Player, at: Pos) -> Option<Pos> {
     (flat_distance(spot, at) <= SNAP && (spot[1] - at[1]).abs() <= SNAP && !grid.perilous(spot)).then_some(spot)
 }
 
-/// The map's ground within `reach` metres of `from` (height and all), away from its deadly spaces, one spot of it every two metres or
-/// so: where one could set foot who does not walk there.
-pub(crate) fn footholds(player: &Player, from: Pos, reach: f64) -> Vec<Pos> {
+/// The map's ground within `reach` metres of `from` (height and all), away from its deadly spaces, one spot of it every `every` metres:
+/// where one could set foot who does not walk there.
+pub(crate) fn footholds(player: &Player, from: Pos, reach: f64, every: f64) -> Vec<Pos> {
     let Some(map) = player.travel.chart.maps.peek(&player.travel.chart.fixtures.level) else { return Vec::new() };
     let (east, north) = crate::map::grid::place_of(from[0], from[2]);
     let span = (reach / crate::map::grid::CELL).ceil() as i32;
-    let step = (FOOTHOLDS / crate::map::grid::CELL).round().max(1.0) as usize;
+    let step = (every / crate::map::grid::CELL).round().max(1.0) as usize;
     let mut found = Vec::new();
     for de in (-span..=span).step_by(step) {
         for dn in (-span..=span).step_by(step) {
@@ -546,7 +562,7 @@ pub(crate) fn footholds(player: &Player, from: Pos, reach: f64) -> Vec<Pos> {
 }
 
 /// How far apart the footholds told of lie, in metres.
-const FOOTHOLDS: f64 = 1.5;
+pub(crate) const FOOTHOLDS: f64 = 1.5;
 
 /// How many of the walk's cells at the head of `legs` the walker at `from` stands on already (each within
 /// [`CELL_REACHED`] of it, on its floor).

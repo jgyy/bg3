@@ -390,8 +390,8 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
         player.travel.chart.jumping = None;
         return false;
     }
-    // (Ordered again of a walker at rest, not one of 35 was made.)
-    if refused && still_walking && player.travel.chart.once_more(jump.from, jump.landing) {
+    // (Of a walker at rest not one of 35 was made, ordered again to the same spot; told no, it is ordered to another beside it: made 1 m on.)
+    if refused && (still_walking || told) && player.travel.chart.once_more(jump.from, jump.landing) {
         log_info!(LOG, "{name}: the game refused the jump to {:?}: ordered again from where {who} stands", jump.landing);
         player.travel.chart.jumping = None;
         return false;
@@ -608,9 +608,9 @@ pub(crate) fn leap_to(player: &mut Player, who: &str, landing: Pos) -> Result<Op
 }
 
 /// The spot of `way` (a way that ends by one standing at `from`) to jump to from there: the last of it far enough for a jump, no
-/// farther than `reach` and not above the jumper.
-fn off_to(way: &[Pos], from: Pos, reach: f64) -> Option<Pos> {
-    way.iter().rev().copied().find(|p| (SHORT_JUMP..=reach).contains(&flat_distance(*p, from)) && p[1] <= from[1] + 0.5)
+/// farther than `reach`, not above the jumper and no more than `deep` below (two leapt 15 m after the forge's platform and lay down, 2026-12-22).
+fn off_to(way: &[Pos], from: Pos, reach: f64, deep: f64) -> Option<Pos> {
+    way.iter().rev().copied().find(|p| (SHORT_JUMP..=reach).contains(&flat_distance(*p, from)) && (-0.5..=deep).contains(&(from[1] - p[1])))
 }
 
 /// Has `who`, called and not moving from where it stands, jump to the way that leads there from `to`, the host's place; whether a
@@ -619,7 +619,7 @@ fn off_to(way: &[Pos], from: Pos, reach: f64) -> Option<Pos> {
 pub(crate) fn off_a_perch(player: &mut Player, who: &str, to: Pos) -> Result<bool, BridgeError> {
     let Some(map) = super::ready(player, who)? else { return Ok(false) };
     let Some(from) = player.bridge.position(who)? else { return Ok(false) };
-    let reach = leap(player, who)?;
+    let (reach, deep) = (leap(player, who)?, if floats(player, who)? { f64::MAX } else { LONG_FALL });
     let off = super::kept_off(player, &map.grid);
     // (Only where its own way leads nowhere: one who has a way to walk is led by it.)
     if super::way_to(player, who, &map, from, to, &off, &[], reach)?.is_some_and(|way| way.short <= super::LED_SHORT) {
@@ -627,7 +627,7 @@ pub(crate) fn off_a_perch(player: &mut Player, who: &str, to: Pos) -> Result<boo
     }
     let Some(way) = super::way_to(player, who, &map, to, from, &off, &[], reach)? else { return Ok(false) };
     let spots: Vec<Pos> = way.legs.iter().map(super::end).collect();
-    let Some(landing) = off_to(&spots, from, reach) else { return Ok(false) };
+    let Some(landing) = off_to(&spots, from, reach, deep) else { return Ok(false) };
     let jumps = jump(player, &map.grid, who, landing)?.is_some();
     if jumps {
         log_info!(LOG, "{who} stands where no walk leads from, [{:.1}, {:.1}, {:.1}]: it jumps off to {landing:?}", from[0], from[1], from[2]);
@@ -677,7 +677,8 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         return Ok(last.spots.last().copied());
     }
     if let Some(last) = player.travel.chart.ordered.get(&key).filter(|o| flat_distance(o.from, from) < SAME_STAND && (o.from[1] - from[1]).abs() < SAME_STAND) {
-        if last.at.elapsed() < JUMP_SETTLE.div_f64(player.speed.max(1.0)) {
+        // (One the game has said no to is settled.)
+        if last.at.elapsed() < JUMP_SETTLE.div_f64(player.speed.max(1.0)) && player.state.outcome(who, last.seq, |spell| spell == "Projectile_Jump") != Some(true) {
             return Ok(last.spots.last().copied());
         }
         if last.at.elapsed() < MISSED_AGE {
@@ -772,6 +773,7 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         }
         return Ok(None);
     }
+    let Some(spot) = travel::harm::lava::landing(player, who, spot, falls::around(grid, landing, from, reach + slack))? else { return Ok(None) };
     if long {
         if let Some(host) = player.story.host.clone() {
             travel::scatter(player, &host)?;
@@ -921,9 +923,9 @@ mod tests {
     #[test]
     fn one_on_a_table_jumps_to_the_way_that_ends_by_it() {
         let way = [[6.0, 38.0, 0.0], [3.0, 38.0, 0.0], [2.0, 38.0, 0.0], [1.0, 38.0, 0.0]];
-        assert_eq!(off_to(&way, [0.0, 39.0, 0.0], 4.5), Some([2.0, 38.0, 0.0]), "the nearest that is a jump");
-        assert_eq!(off_to(&way[..1], [0.0, 39.0, 0.0], 4.5), None, "too far");
-        assert_eq!(off_to(&way, [0.0, 36.0, 0.0], 4.5), None, "not up");
+        assert_eq!(off_to(&way, [0.0, 39.0, 0.0], 4.5, LONG_FALL), Some([2.0, 38.0, 0.0]), "the nearest that is a jump");
+        assert_eq!(off_to(&way[..1], [0.0, 39.0, 0.0], 4.5, LONG_FALL), None, "too far");
+        assert_eq!([36.0, 54.0].map(|y| off_to(&way, [0.0, y, 0.0], 4.5, LONG_FALL)), [None, None], "neither up nor a long way down");
     }
 
     #[test]

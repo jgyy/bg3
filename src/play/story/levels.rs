@@ -147,6 +147,13 @@ pub struct Levels {
 }
 
 impl Levels {
+    /// Whether a level-up screen was worked, or opened, later than `seen`.
+    pub(super) fn worked_after(&self, seen: Instant) -> bool {
+        self.acted.is_some_and(|at| at > seen)
+    }
+}
+
+impl Levels {
     /// Whether a level-up screen is up (nobody walks then: the game may run at its fastest).
     pub fn up(&self) -> bool {
         self.screen.is_some()

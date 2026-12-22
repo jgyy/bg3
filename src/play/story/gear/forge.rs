@@ -9,13 +9,14 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::lay::kind_held;
-use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::ui::{Node, Screen};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
-use crate::play::story::walkthrough::Objective;
-use crate::play::story::{party, travel};
+use crate::play::story::loot::jars;
+use crate::play::story::walkthrough::{Done, Goal, Objective};
+use crate::play::story::{orders, party, travel};
 use crate::play::{Player, Step};
 
 /// The logger of this module.
@@ -39,7 +40,7 @@ const SOCKETS: [Socket; 2] = [
     Socket { of: "S_UND_AdamantineForge_Forge_7a42a62c-0352-4f94-bf72-b3809cc83a1d", kind: "Ore_Mithral", flag: "UND_AdamantineForge_State_MithralMolten_778a4084-d401-4faf-8d62-4bae36a47354" },
 ];
 /// The lever of the hammer, on the platform; the forge filled, it lets the platform down first.
-const HAMMER: &str = "S_UND_AdamantineForge_Lever_21e51504-13c0-49c2-93aa-dbc113503297";
+pub(crate) const HAMMER: &str = "S_UND_AdamantineForge_Lever_21e51504-13c0-49c2-93aa-dbc113503297";
 /// The valve that lets the lava in, on the floor below, and wakes Grym at its first turn.
 pub(crate) const VALVE: &str = "S_UND_AdamantineForge_LavaValve_1e41fc87-86c8-415c-8090-2b79230f4ce6";
 /// Grym, the forge's guardian.
@@ -48,6 +49,10 @@ pub(crate) const GRYM: &str = "S_UND_KethericCity_AdamantineGolem_2a5997fc-5f2a-
 const CALLED: &str = "UND_AdamantineForge_State_GolemSpawned_15052ed5-27d1-497c-bb70-bf19512f4943";
 /// The story's flag that something was cast.
 const CAST: &str = "UND_AdamantineForge_State_HaveCrafted_2c8b9abc-a25e-fa36-c97d-1b26c5ecb8f0";
+/// What marks the name of whatever the forge casts.
+const CASTING: &str = "_Adamantine_A_";
+/// What burns on the platform for as long as the lava runs there.
+const LAVA: &str = "S_UND_AdamantineForge_LavaVFXHelper_5836d1be-829e-420e-b571-a7e4ab451bd2";
 /// Whoever stands on the platform.
 const ON_PLATFORM: &str = "S_UND_AdamantineForge_OnPlatform_15a707a4-30b1-4c09-950d-203b8a0276cf";
 /// The height under which the hammer's lever is with the platform down, in metres (up it hangs at -6.5).
@@ -56,10 +61,30 @@ const DOWN: f64 = -12.0;
 const SHORE: Pos = [-565.0, -5.6, 239.0];
 /// How near the forge the engine's own walking takes over from the map's, and how near a part of it is worked from, in metres.
 const NEAR: (f64, f64) = (17.0, 3.2);
+/// The waypoint a way leads to the forge from.
+const WAYPOINT: &str = "Underdark - Ancient Forge";
+/// How far from it the party is that finds no way on, in metres, to go by the map: Grymforge's own waypoint lies across the lava from the forge,
+/// and set down there the party stood five minutes (2026-12-22).
+const CUT_OFF: f64 = 60.0;
 /// How long a part of the forge is given to do what it was worked for before it is worked again (the platform takes a dozen seconds).
 const TAKES: Duration = Duration::from_secs(16);
 /// How long the platform's fall or a scene is waited for the others to be on it.
 const ABOARD: Duration = Duration::from_secs(20);
+/// Where the hammer comes down, on the anvil: an island of three metres in the lava.
+pub(crate) const ANVIL: Pos = [-556.0, -19.8, 230.0];
+/// Where those stand who fight Grym with the hammer, dry ground all of it while the lava runs: the one who draws him on the anvil itself, the others
+/// on the dais of the lever, eight metres south of it. (Mapped with the lava let in, 2026-12-22. He comes within three metres of whoever hit
+/// him last: drawn to the dais's edge he stopped five metres from the anvil, beyond the hammer's blow, and from the dais he was out of
+/// bowshot by the valve, where he struck down the one who had turned it. Drawn to this end of the anvil he stops at its other, in the lava.)
+const POSTS: [Pos; 4] = [[-556.0, -19.8, 229.2], [-556.0, -20.0, 222.0], [-558.0, -20.0, 220.2], [-554.0, -20.0, 220.2]];
+/// How near its post one stands on it, in metres, and how long the posts are waited for to be taken.
+const POSTED: (f64, Duration) = (0.8, Duration::from_secs(25));
+/// The height under which one stands on the forge's own ground, and how far from its shore that reaches, in metres.
+const GROUND: (f64, f64) = (0.0, 60.0);
+/// How often the others are called up to the host there, and how near it they stand, in metres.
+const CALLS: Duration = Duration::from_secs(3);
+/// See [`CALLS`].
+const BESIDE: f64 = 7.0;
 /// How many times one part of the forge is worked before it is given up.
 const WORKED_MOST: u32 = 6;
 /// How long a window or a thing in it is waited for.
@@ -78,6 +103,10 @@ pub(crate) struct Forge {
     times: std::collections::HashMap<&'static str, u32>,
     /// since when the others are waited for on the platform
     aboard: Option<Instant>,
+    /// when the others were last called up to the host (see [`sees_to`])
+    called: Option<Instant>,
+    /// since when the posts for Grym's fight are being taken
+    posting: Option<Instant>,
 }
 
 /// Works the forge for the objective, one thing at a time, from what the story says of it.
@@ -90,6 +119,9 @@ pub(crate) fn work(player: &mut Player, who: &str, o: &Objective) -> Result<Step
     }
     // (Its flags of what is in it are cleared with the casting.)
     if player.bridge.flag(CAST, NOBODY)? {
+        if hammered(o) && player.bridge.is("IsDead", GRYM)? {
+            return fetch(player, o);
+        }
         return Ok(Step::Waited(format!("{}: something is cast: Steam's word of it is on its way", o.name)));
     }
     for socket in &SOCKETS {
@@ -110,7 +142,7 @@ pub(crate) fn work(player: &mut Player, who: &str, o: &Objective) -> Result<Step
         return pull(player, who, o, HAMMER);
     }
     if !player.bridge.flag(CALLED, NOBODY)? {
-        return pull(player, who, o, VALVE);
+        return if hammered(o) { post(player, who, o) } else { pull(player, who, o, VALVE) };
     }
     if !player.bridge.is("IsDead", GRYM)? {
         // (The fight is the fighters'; between its end and the next turn nothing is worked.)
@@ -119,9 +151,130 @@ pub(crate) fn work(player: &mut Player, who: &str, o: &Objective) -> Result<Step
     pull(player, who, o, HAMMER)
 }
 
-/// Whether the platform is down.
+/// Has whoever of the party stands nearest pick up what was cast, off the anvil: the journal pays for that, not for the casting. Nobody walks to
+/// it while the lava runs.
+fn fetch(player: &mut Player, o: &Objective) -> Result<Step, BridgeError> {
+    let cast: Vec<String> = player.state.fallen.iter().rev().filter(|thing| thing.contains(CASTING)).cloned().collect();
+    for thing in cast {
+        if !player.bridge.is("IsOnStage", &thing)? || jars::holder(player, &thing)?.is_some() {
+            continue;
+        }
+        let Some(at) = player.bridge.position(&thing)? else { continue };
+        let mut nearest: Option<(f64, String)> = None;
+        for member in party(player)? {
+            let Some(d) = player.bridge.position(&member)?.filter(|here| (here[1] - at[1]).abs() < 4.0).map(|here| flat_distance(here, at)) else { continue };
+            if d < travel::MAX_ORDER && nearest.as_ref().is_none_or(|(least, _)| d < *least) {
+                nearest = Some((d, member));
+            }
+        }
+        let Some((away, who)) = nearest else { continue };
+        if away > NEAR.1 && player.bridge.has_status(LAVA, "BURNING_LAVA")? {
+            return Ok(Step::Waited(format!("{}: the lava still runs about the anvil", o.name)));
+        }
+        log_info!(LOG, "{}: {who} picks {thing} up off the anvil, {away:.1} m away", o.name);
+        player.bridge.call("Pickup", &[json!(who), json!(thing), json!("bg3bot_take"), json!(1)])?;
+        player.story.gear.forge.worked = Some((CASTING, Instant::now()));
+        return Ok(Step::Acted(format!("{}: picked up off the anvil", o.name)));
+    }
+    Ok(orders::waiting_for_it(player, o, "nothing that was cast lies about"))
+}
+
+/// Whether Grym may be felled with the forge's own hammer in `o`'s fight: not where the achievement of beating him without it is after.
+pub(crate) fn hammered(o: &Objective) -> bool {
+    o.goal == Goal::Forge && !matches!(o.done, Done::Had(_))
+}
+
+/// Has the party take its posts for Grym's fight, and then the valve turned by the one sent to it. (He goes for whoever hit him last, and
+/// harm comes to him only while he glows with the lava he has walked through: met at the valve by all four at the fifth level, he took two to
+/// eight a blow and killed them in ten rounds. The hammer does 12d8 and 15, twice over while he glows, to whatever is within three metres of
+/// the anvil: two of its blows are his 210 hit points, 2026-12-22.)
+fn post(player: &mut Player, host: &str, o: &Objective) -> Result<Step, BridgeError> {
+    let mut others = Vec::new();
+    for member in party(player)?.into_iter().filter(|member| !same(member, host)) {
+        others.push((player.bridge.hitpoints(&member)?.unwrap_or(0), member));
+    }
+    others.sort();
+    // (The hardiest draws Grym on, the next turns the valve, by which he comes out.)
+    let drawer = others.pop().map(|(_, member)| member);
+    let Some((_, warden)) = others.pop() else { return pull(player, host, o, VALVE) };
+    let since = *player.story.gear.forge.posting.get_or_insert_with(|| {
+        log_info!(LOG, "{}: the party takes its posts for Grym: {warden} by the valve, the others by the hammer's lever", o.name);
+        Instant::now()
+    });
+    // (Each keeps the post: linked, the one on the anvil ran back to the host while the valve was turned.)
+    for member in others.iter().map(|(_, member)| member).chain(&drawer).chain([&warden]) {
+        if !travel::over(player, member) {
+            travel::sent_over(player, member)?;
+        }
+    }
+    let order = player.story.gear.forge.called.is_none_or(|t| t.elapsed() >= CALLS);
+    let mut away = 0;
+    let standing = drawer.into_iter().chain([host.to_string()]).chain(others.into_iter().map(|(_, member)| member));
+    for (member, spot) in standing.zip(POSTS) {
+        if player.bridge.position(&member)?.is_some_and(|at| flat_distance(at, spot) > POSTED.0 && at[1] < DOWN) {
+            away += 1;
+            if order {
+                player.bridge.move_to(&member, spot, "Run", "bg3bot_forge")?;
+            }
+        }
+    }
+    if order {
+        player.story.gear.forge.called = Some(Instant::now());
+    }
+    let by_it = come(player, &warden, o, VALVE)?;
+    if (away > 0 || !by_it) && since.elapsed() < POSTED.1 {
+        return Ok(Step::Waited(format!("{}: taking the posts for Grym", o.name)));
+    }
+    player.story.gear.forge.posting = None;
+    pull(player, &warden, o, VALVE)
+}
+
+/// The heights its lever hangs at while the platform rests, up and down, in metres.
+const RESTS: (f64, f64) = (-6.9, -19.9);
+
+/// Whether the platform is down, and at rest there. (Told to walk while it still sank, three of the party ended eight metres under it, where
+/// nobody saw the fight above them, 2026-12-22.)
 fn level_is_down(player: &Player) -> Result<bool, BridgeError> {
-    Ok(player.bridge.position(HAMMER)?.is_some_and(|at| at[1] < DOWN))
+    Ok(player.bridge.position(HAMMER)?.is_some_and(|at| at[1] < RESTS.1))
+}
+
+/// Whether the platform is on its way up or down: nobody on it is told to walk.
+fn moving(player: &Player) -> Result<bool, BridgeError> {
+    Ok(player.bridge.position(HAMMER)?.is_some_and(|at| (RESTS.1..RESTS.0).contains(&at[1])))
+}
+
+/// Whether the host works the forge for `o` from its own ground, and the others are seen to there: called up to the host as the engine walks, now
+/// and then. (The level's map has no ground of the stair and the platform: whoever stood on them was held to be cut off, and the party taken away
+/// by the map to be together, four metres apart, 2026-12-22.)
+pub(crate) fn sees_to(player: &mut Player, host: &str, o: &Objective) -> Result<bool, BridgeError> {
+    if o.goal != Goal::Forge {
+        return Ok(false);
+    }
+    let Some(here) = player.bridge.position(host)?.filter(|at| at[1] < GROUND.0 && flat_distance(*at, SHORE) < GROUND.1) else { return Ok(false) };
+    // (Down on the platform each has a post of its own.)
+    if hammered(o) && here[1] < DOWN || moving(player)? {
+        return Ok(true);
+    }
+    let mut off = Vec::new();
+    for member in party(player)? {
+        let Some(at) = player.bridge.position(&member)?.filter(|_| !same(&member, host)) else { continue };
+        // (One yet to come down the ledges is waited for as everywhere else.)
+        // (Nor is one called from farther than the engine walks, or from another height than the platform's: it would be set down here at once.)
+        if at[1] > GROUND.0 || flat_distance(at, here) > travel::MAX_ORDER {
+            return Ok(false);
+        }
+        if flat_distance(at, here) > BESIDE && (at[1] < DOWN) == (here[1] < DOWN) {
+            off.push((member, at));
+        }
+    }
+    if !off.is_empty() && player.story.gear.forge.called.is_none_or(|t| t.elapsed() >= CALLS) {
+        player.story.gear.forge.called = Some(Instant::now());
+        for (member, at) in off {
+            let spot = valid_by(player, &member, here, at)?;
+            player.bridge.move_to(&member, spot, "Run", "bg3bot_forge")?;
+        }
+    }
+    Ok(true)
 }
 
 /// Calls the others onto the platform before it goes down; None once they are on it, or were waited for long enough.
@@ -157,9 +310,21 @@ fn come(player: &mut Player, who: &str, o: &Objective, part: &str) -> Result<boo
     if !below && flat_distance(here, at) > NEAR.0 && flat_distance(here, SHORE) > 2.0 {
         // (To the last of the map's ground, not to the forge itself: no way with a drop in it is taken that ends this far short.)
         travel::walking(player, who)?;
-        if crate::play::story::chart::hop(player, who, here, SHORE, part, o.name)? != Some(true) && flat_distance(here, SHORE) < travel::HOP {
-            travel::walk_to(player, who, SHORE, "bg3bot_forge")?;
+        if crate::play::story::chart::hop(player, who, here, SHORE, part, o.name)? != Some(true) {
+            if flat_distance(here, SHORE) < travel::HOP {
+                travel::walk_to(player, who, SHORE, "bg3bot_forge")?;
+            } else if flat_distance(here, SHORE) > CUT_OFF {
+                // (No way on from here: by the map, to its own waypoint.)
+                let off = crate::play::story::waypoint::travel(player, WAYPOINT);
+                log_info!(LOG, "{}: cut off from the forge, {:.0} m from its shore: {}", o.name, flat_distance(here, SHORE), if off { "by the map" } else { "no journey now" });
+            }
         }
+        return Ok(false);
+    }
+    if here[1] > DOWN && at[1] < DOWN {
+        // (Sent there all the same the host was set down below at once, unhurt, and the others leapt after, 2026-12-22.)
+        log_info!(LOG, "{}: the platform is down and {who} is not on it: no walk leads to {part}, given up", o.name);
+        player.story.give_up(o.name);
         return Ok(false);
     }
     let spot = valid_by(player, who, at, here)?;
@@ -244,6 +409,15 @@ fn set(player: &mut Player, who: &str, o: &Objective, socket: &Socket) -> Result
     let screen = Screen::new(player.bridge.ui()?);
     let to = screen.widget(WINDOW).and_then(|w| w.named("Slot")).and_then(Node::centre);
     log_info!(LOG, "{}: {thing} is on show at {from:?}, the window's free place at {to:?}", o.name);
+    // (Only the first rows of a pack are on show, and the host carried eighty-five things: a companion, with a handful, holds it for the next try.)
+    if from.is_none() {
+        let others: Vec<String> = party(player)?.into_iter().filter(|member| !same(member, who)).collect();
+        let turn = player.story.gear.forge.times.get(socket.of).copied().unwrap_or(0) as usize;
+        if let Some(holder) = others.get(turn % others.len().max(1)) {
+            log_info!(LOG, "{}: {thing} lies too far down a full pack: {holder} is handed it", o.name);
+            player.bridge.call("ToInventory", &[json!(thing), json!(holder), json!(1), json!(0), json!(0)])?;
+        }
+    }
     if let (Some(from), Some(to)) = (from, to) {
         let scale = crate::play::trade::screen_scale(&screen);
         let dot = |[x, y]: [f64; 2]| [(x * scale).round() as i64, (y * scale).round() as i64];

@@ -719,6 +719,9 @@ impl Player {
                 return Ok(Some(format!("the flag {flag} of the objective is set")));
             }
         }
+        if self.grounded() {
+            return Ok(Some("Ansur fell on the ground, and is to fall out of the air".into()));
+        }
         // (Who has left is told only in the land they were last looked at in: see `Kept::land`.)
         let lost = company::look(self, host)?.and_then(|look| company::lost(&self.kept, &look, self.parting()));
         if let Some((name, how)) = lost.filter(|(_, how)| *how != company::Loss::Left || self.kept.land == self.state.level) {

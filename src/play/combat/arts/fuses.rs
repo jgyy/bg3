@@ -89,6 +89,24 @@ fn best(hands: &[Hand]) -> Option<usize> {
     of(true).max_by(|(_, a), (_, b)| a.odds.total_cmp(&b.odds).then(b.far.total_cmp(&a.far))).or_else(|| of(false).min_by(|(_, a), (_, b)| a.far.total_cmp(&b.far))).map(|(i, _)| i)
 }
 
+/// Who takes which switch apart, of the `hands` each has (one entry for each of the party, in the same order; None for one who is down): the one the
+/// fewest get to in time is seen to first, and nobody has two while another is free. (Two dropped in one round and both were Lae'zel's: Astarion and
+/// Wyll fought on, and the second burnt the Gondians, 2026-12-22.)
+fn share(hands: &[Vec<Option<Hand>>]) -> Vec<Option<usize>> {
+    let timely = |of: &[Option<Hand>]| of.iter().flatten().filter(|h| h.has > 0 && h.takes <= h.has).count();
+    let mut order: Vec<usize> = (0..hands.len()).collect();
+    order.sort_by_key(|i| timely(&hands[*i]));
+    let mut given = vec![None; hands.len()];
+    for i in order {
+        let pick = |busy: &[Option<usize>]| {
+            let free: Vec<(usize, Hand)> = hands[i].iter().enumerate().filter(|(who, _)| !busy.contains(&Some(*who))).filter_map(|(who, hand)| Some((who, (*hand)?))).collect();
+            best(&free.iter().map(|(_, hand)| *hand).collect::<Vec<_>>()).map(|k| free[k].0)
+        };
+        given[i] = pick(&given).or_else(|| pick(&[]));
+    }
+    given
+}
+
 /// The switches that are lit now: in the fight, as things of their own.
 fn lit(player: &mut Player) -> Result<Vec<&'static str>, BridgeError> {
     let asks: Vec<Value> = SWITCHES.iter().map(|switch| json!({ "query": "IsInCombat", "args": [switch, null] })).collect();
@@ -143,18 +161,16 @@ pub(super) fn snuff(player: &mut Player, who: &str, t: &mut Turn, movement: f64)
     if !party.iter().any(|member| same(member, who)) {
         return Ok(None);
     }
+    let mut switches = Vec::new();
     for switch in lit {
         let (Some([x, y, z]), Some(since)) = (player.bridge.position(switch)?, player.combat.fuses.lit.get(switch).copied()) else { continue };
         let at = [x, y - HOVERS, z];
-        let mut hands = Vec::new();
-        for member in &party {
-            if let Some(hand) = hand(player, who, member, at, since)? {
-                hands.push((member.clone(), hand));
-            }
-        }
-        let chosen = best(&hands.iter().map(|(_, hand)| *hand).collect::<Vec<_>>());
-        let Some((_, mine)) = chosen.map(|i| &hands[i]).filter(|(member, _)| same(member, who)) else { continue };
-        let mine = *mine;
+        let hands = party.iter().map(|member| hand(player, who, member, at, since)).collect::<Result<Vec<_>, _>>()?;
+        switches.push((switch, at, hands));
+    }
+    let given = share(&switches.iter().map(|(.., hands)| hands.clone()).collect::<Vec<_>>());
+    for ((switch, at, hands), chosen) in switches.into_iter().zip(given) {
+        let Some(mine) = chosen.filter(|i| same(&party[*i], who)).and_then(|i| hands[i]) else { continue };
         if player.bridge.distance(who, switch)?.is_some_and(|d| d <= AT_HAND) {
             log_info!(LOG, "{who} takes {switch} apart ({:.0}% likely)", 100.0 * mine.odds);
             player.combat.fuses.in_hand = Some((switch, Instant::now()));
@@ -185,6 +201,15 @@ mod tests {
         assert_eq!(best(&[hand(10, 40.0, 0.0, 1), hand(10, 30.0, 0.0, 1)]), Some(1), "nobody is in time: the nearest tries");
         assert_eq!(best(&[hand(20, 3.0, 0.0, 0), tav]), Some(1), "one with no turn left is none to wait for");
         assert_eq!(best(&[]), None);
+    }
+
+    #[test]
+    fn two_lit_at_once_are_two_peoples() {
+        let hand = |far: f64, has: i64| Some(Hand { odds: 1.0, takes: turns_for(far, 0.0), has, far });
+        let (near, by_one) = (vec![hand(3.0, 1), hand(12.0, 1), None], vec![hand(5.0, 1), hand(40.0, 1), None]);
+        assert_eq!(share(&[near.clone(), by_one.clone()]), [Some(1), Some(0)], "the one only the first gets to is theirs");
+        assert_eq!(share(std::slice::from_ref(&near)), [Some(0)], "one alone goes to the nearest");
+        assert_eq!(share(&[vec![hand(3.0, 1), None], vec![hand(5.0, 1), None]]), [Some(0), Some(0)], "nobody else stands: both are theirs");
     }
 
     #[test]

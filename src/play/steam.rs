@@ -205,6 +205,11 @@ impl Achievements {
         self.had = had;
     }
 
+    /// [`Self::had`] as last read, the caches left alone.
+    pub(crate) fn known(&self, name: &str) -> bool {
+        self.had.contains(&name.to_lowercase())
+    }
+
     /// Whether the achievement of this name (its English name, "Fetch Quest", or Steam's, `BG3_Quest28`, case ignored) is had
     /// already. False where Steam's caches cannot be read: the errand for it is run.
     pub(crate) fn had(&mut self, name: &str) -> bool {

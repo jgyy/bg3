@@ -87,6 +87,8 @@ pub(crate) struct Visits {
     sought: Option<&'static str>,
     /// when the party's place was last looked at
     looked: Option<Instant>,
+    /// where the host stood then
+    spot: Option<Pos>,
     /// when the count was last told
     told: Option<Instant>,
     /// the area walked into now: its name, the spot of its ground walked to, the least of the way left so far and when
@@ -488,15 +490,27 @@ fn reopened(player: &mut Player, all: &[Area], land: &str, level: i64) {
     }
 }
 
+/// How far from where it was last looked at the host must stand to have been brought there, not to have walked, in metres.
+const BROUGHT_FROM: f64 = 60.0;
+
+/// Whether the host, now at `at`, was brought there since it was last looked at, `spot`.
+fn brought(spot: Option<Pos>, at: Option<Pos>) -> bool {
+    spot.zip(at).is_some_and(|(spot, at)| flat_distance(spot, at) > BROUGHT_FROM)
+}
+
 /// Looks at where the party stands (`host`, in `land`), now and then, and keeps the areas it stands in for the first time.
 pub(crate) fn note(player: &mut Player, host: &str, land: &str) -> Result<(), BridgeError> {
     // (At once where a door or a hatch has just set it down elsewhere: the Elfsong's cellar was come down to four times over, and left
     // before the next look, as a place never come to.)
+    // (And at once wherever a gate brought it that tells of no such move: the House of Hope's, 2026-12-22.)
     let moved = player.state.moved_at.get(guid(host)).copied();
-    if player.story.explore.visits.looked.is_some_and(|t| t.elapsed() < LOOK_EVERY && moved.is_none_or(|m| m < t)) {
+    let at = player.bridge.position(host)?;
+    let brought = brought(player.story.explore.visits.spot, at);
+    if !brought && player.story.explore.visits.looked.is_some_and(|t| t.elapsed() < LOOK_EVERY && moved.is_none_or(|m| m < t)) {
         return Ok(());
     }
     player.story.explore.visits.looked = Some(Instant::now());
+    player.story.explore.visits.spot = at;
     super::limits::look_for_ruins(player, land)?;
     let all = player.travel.chart.maps.areas();
     if all.is_empty() {
@@ -508,7 +522,7 @@ pub(crate) fn note(player: &mut Player, host: &str, land: &str) -> Result<(), Br
         log_info!(LOG, "the ground seen so far lies in {} areas: taken as set foot in ({})", before.len(), before.join(", "));
         player.story.explore.visits.stood.extend(before.into_iter().map(|name| (name, (0, 0))));
     }
-    let Some(at) = player.bridge.position(host)? else { return Ok(()) };
+    let Some(at) = at else { return Ok(()) };
     let level = player.bridge.level(host)?.unwrap_or(0);
     player.story.explore.visits.strength = level;
     reopened(player, &all, land, level);
@@ -564,6 +578,12 @@ mod tests {
     fn area(land: &str, name: &str, listed: &str, level: i64, (x, z, half): (f64, f64, f64)) -> Area {
         let ground = vec![[x - half, z - half], [x + half, z - half], [x + half, z + half], [x - half, z + half]];
         Area { land: land.into(), name: name.into(), listed: listed.into(), level, zone: Zone { ground, low: 0.0, high: 20.0 } }
+    }
+
+    #[test]
+    fn a_gate_brings_and_a_walk_does_not() {
+        assert!(brought(Some([6.0, 30.0, -70.0]), Some([-7010.0, 5.0, 300.0])));
+        assert!(!brought(Some([6.0, 30.0, -70.0]), Some([14.0, 30.0, -62.0])) && !brought(None, Some([0.0; 3])));
     }
 
     #[test]

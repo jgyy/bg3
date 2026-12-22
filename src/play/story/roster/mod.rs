@@ -228,6 +228,10 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
         return Ok(Some(Step::Acted(format!("walking up to {who} in camp"))));
     }
     let wishes = if matches!(next, Change::Out(_)) { STAYS } else { RECRUIT };
+    // (What they carry of the story's stays with the party.)
+    if wishes == STAYS {
+        crate::play::pack::take_back(player, &who, host)?;
+    }
     log_info!(LOG, "{}: {who} is asked to {}", o.name, if wishes == STAYS { "stay in camp" } else { "come along" });
     player.story.roster_of.asks.insert(who.clone(), asked + 1);
     player.story.roster_of.asked = Some((next, Instant::now()));

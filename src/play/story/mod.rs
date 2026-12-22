@@ -207,6 +207,8 @@ pub struct Story {
     uses: (&'static str, u32),
     /// when the objective's item was last used
     used_at: Option<Instant>,
+    /// the step through the mists ordered last over a gap: who, the spell, what it cost, the spell as ordered, and the newest event read then
+    mists: Option<(String, &'static str, crate::play::combat::budget::Cost, String, i64)>,
     /// the objective whose item, one the story answers to once, was used and whose use is not seen out yet (see [`strikes::once_over`])
     once: Option<&'static str>,
     /// the casts from afar at things (see [`strikes::shoot`])
@@ -251,6 +253,8 @@ pub struct Story {
     pub harmed: Vec<(crate::bridge::osi::Pos, Instant)>,
     /// the ground that hurts whoever treads on it now
     pub(crate) ground: travel::harm::Ground,
+    /// the lava about the party
+    pub(crate) lava: travel::harm::lava::Lava,
 
     /// Gale's hunger for magic, and what was done about it
     pub(crate) hunger: crate::play::party::Hunger,
@@ -783,6 +787,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     if let Some(step) = waypoint::step(player, screen)? {
         return Ok(step);
     }
+    if let Some(step) = talk::waits_in_camp(player, screen, &host, o)? {
+        return Ok(step);
+    }
     // (A long walk is begun from the waypoint nearest its end, a hunt's to its prey too, one kept to no part of the
     // level, and a side matter no walk comes near is left.)
     if !player.travel.solo && !o.stays && o.unseen.is_empty() && o.level != interlude::INTERLUDE && !player.state.in_combat() {
@@ -877,13 +884,11 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                         && (o.optional || (matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Take(_)) && o.unseen.is_empty()));
                     // (A talk or a blow at a door is no standing still: the clock starts afresh as it ends. The kid Meli's talk ran ten seconds, and the
                     // objective was given up in the five after it, before its next step was ordered, 2026-12-18.)
-                    // (Nor is waiting for the others at a door that leads elsewhere, which ends by itself.)
-                    let gathers = minor && player.travel.chart.waits_for_party();
-                    let since = if gathers || player.state.in_dialog() || player.story.dialog_seen.is_some_and(|d| d > seen) || player.story.used_at.is_some_and(|t| t.elapsed() < STOOD_FOR / 2) {
-                        Instant::now()
-                    } else {
-                        since
-                    };
+                    // (Nor is waiting for the others at a door that leads elsewhere, which ends by itself; nor taking a level: 15 s of its screens, and the
+                    // hunt was given up with two of the party still short of theirs, 2026-12-22.)
+                    let talked = player.state.in_dialog() || player.story.dialog_seen.is_some_and(|d| d > seen) || player.story.used_at.is_some_and(|t| t.elapsed() < STOOD_FOR / 2);
+                    let busy = talked || player.story.levels.worked_after(seen) || minor && player.travel.chart.waits_for_party();
+                    let since = if busy { Instant::now() } else { since };
                     player.story.stood = Some((name, was, since, Instant::now()));
                     // (Nor for the nights an objective rests: the host stands by design, until the upkeep asks for the next.)
                     let waited = minor && since.elapsed() > STOOD_FOR || since.elapsed() > STOOD_LONG;

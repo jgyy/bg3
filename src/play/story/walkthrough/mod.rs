@@ -87,8 +87,11 @@ pub struct Gap {
     pub shrine: &'static str,
     /// the waypoint's name on the map
     pub waypoint: &'static str,
-    /// the spot the one who crosses does so from
+    /// the spot the party gathers at before it, and the one who crosses does so from where there is no `stone`
     pub from: crate::bridge::osi::Pos,
+    /// a stepping stone in it, where it is wider than a step through the mists: the edge the one who crosses jumps from, where on it they land,
+    /// and the spots of it the step is tried from, each once (the first to the first of `spots`, and so on)
+    pub stone: Option<(crate::bridge::osi::Pos, crate::bridge::osi::Pos, &'static [crate::bridge::osi::Pos])>,
     /// the spots beyond it they may come to, tried one after the other (the shrine is walked to from there)
     pub spots: &'static [crate::bridge::osi::Pos],
 }
@@ -528,12 +531,13 @@ const PARTS: [&[Objective]; 88] = [
     allies::TOWER,
     allies::florrick::LINE,
     allies::foundry::LINE,
+    // (Before the cellars, the House of Hope and the rest: Ansur is an achievement, "Crash Landing", and those come first (the user, 2026-12-22).)
+    city::wyrmway::LINE,
+    city::wyrmway::CHOICE,
     allies::cellars::LINE,
     allies::hope::LINE,
     allies::gale::LINE,
     city::valeria::LINE,
-    city::wyrmway::LINE,
-    city::wyrmway::CHOICE,
     act3::GORTASH_FALL,
     city::rivington::CITY,
     city::TRIP,

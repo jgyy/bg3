@@ -289,7 +289,7 @@ pub fn keep_chained(player: &mut Player, host: &str) -> Result<(), BridgeError> 
     }
     player.travel.chain_looked = Some(Instant::now());
     for member in party(player)? {
-        if same(&member, host) || player.bridge.is("IsInCombat", &member)? || linked(player, &member, host)? {
+        if same(&member, host) || super::leaps::over(player, &member) || player.bridge.is("IsInCombat", &member)? || linked(player, &member, host)? {
             continue;
         }
         if player.bridge.distance(&member, host)?.is_some_and(|d| d <= STRAY) && !chart::passing(player, &member)? && !chart::across_a_drop(player, &member, host)? {
@@ -477,8 +477,8 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
     if player.travel.solo || !o.unseen.is_empty() || player.state.in_camp(host) || player.story.gather_held.is_some_and(|t| t.elapsed() < GATHER_HOLD) {
         return Ok(None);
     }
-    // (Nor on a ladder, nor at the end of one just climbed: those who follow take it after the host once it walks on.)
-    if super::ladder::in_the_way(player, host)? {
+    // (Nor on a ladder, nor at the end of one just climbed: those who follow take it after the host once it walks on. By the forge its own step calls them.)
+    if super::ladder::in_the_way(player, host)? || crate::play::story::gear::forge::sees_to(player, host, o)? {
         return Ok(None);
     }
     // (A trap the party has spotted holds back those who follow: they walk through none they have seen. The host, across it

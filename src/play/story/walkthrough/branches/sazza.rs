@@ -5,10 +5,10 @@
 //!
 //! She dies with the last of the three goblin chiefs, so none of them is struck at; and nobody is led to the grove against its people.
 
-use super::super::act1::goblins::MOONS_SET;
+use super::super::act1::goblins::{MOONS_SET, VOLO_ESCAPED, VOLO_GIVEN};
 use super::super::act2::MOONRISE_VISIT;
-use super::super::{plain, Done, Goal, Objective, WYLL};
-use super::{Branch, Leg};
+use super::super::{plain, Done, Goal, Ground, Objective, WYLL};
+use super::{forge, Branch, Leg};
 
 /// Steam's own name of the achievement.
 const NEVER_CAGED: &str = "BG3_Quest22";
@@ -53,6 +53,8 @@ const EXECUTED: &str = "GOB_CapturedGoblin_State_Executed_5505345c-482d-cfc5-3a2
 
 /// The doors of the goblins' temple: in the camp's yard, and inside.
 const TEMPLE: (&str, &str) = super::super::act1::goblins::TEMPLE_DOORS;
+/// Volo sits in his cage there, his guard talked round.
+const VOLO_WAITS: Done = Done::Both(&Done::Flag(VOLO_GIVEN), &Done::Unset(VOLO_ESCAPED));
 /// How wide the temple lies about its inner door, in metres.
 const TEMPLE_WIDE: f64 = 250.0;
 /// The road to the Mountain Pass, and the trail from there down to the cursed lands.
@@ -61,6 +63,10 @@ const ROADS: (&str, &str) = ("S_PLA_TeleporterToCrecheFromPlains_016525f4-0ddd-4
 const JUDGEMENT_HALL: &str = "S_MOO_ExecutionArea_12abecc1-49d4-4253-a435-01d82d00abda";
 /// The door behind the temple's moon disks stands open: the way down to the Underdark.
 const WAY_UNDER: Done = Done::Flag(MOONS_SET);
+/// The drow wizard the Underdark's Spectator turned to stone, about (119, 53, -245): it falls on whoever comes among its statues unhidden.
+const STONE_WIZARD: &str = "S_UND_PetrifiedDrow_Wizard_1f86d2de-db96-4662-a360-6ba5ad902fd7";
+/// The Spectator, off the stage until then.
+const SPECTATOR: &str = "S_UND_PetrifiedDrow_Spectator_39ff8241-fadd-4fbe-ab89-fc5a8b7638a0";
 /// The level the party is of before it goes down into the second act's lands.
 const GROWN: i64 = 6;
 /// What a talk about her never says: the words that have her shot, eaten or judged, that lead her tribe to the grove, or that turn her tribe or
@@ -86,6 +92,31 @@ const NEVER: &[&str] = &[
     "split yourselves",
     "fight me",
     "fair chance",
+];
+
+/// The terrace before the brewery of Rosymorn Monastery, about (56, 12, 27) (Act1b_CRE_Brewery.txt: whoever comes there has its door opened).
+const BREWERY_TERRACE: &str = "S_CRE_Brewery_OutsideArea_c05675f3-a998-4b4b-85de-54db6275599e";
+/// The brewery's door.
+const BREWERY_DOOR: &str = "S_CRE_Brewery_Door_2f50441d-c475-4f60-8480-0dbc222ad071";
+/// The monastery's waypoint.
+const MONASTERY: (&str, &str) = ("Rosymorn Monastery", "S_CRE_Monastery_Waypoint_78747efb-8756-4c83-b526-b0792dab9945");
+/// The brewery's drunk kobolds, for the experience that is still short.
+const BREWERY: &[Objective] = &[
+    Objective {
+        optional: true,
+        once: true,
+        ..plain("go to Rosymorn Monastery by the map for its brewery", "CRE_Main_A", Goal::Travel(MONASTERY.0), Done::Either(&Done::AllNear(MONASTERY.1, 60.0), &Done::PartyLevel(GROWN)))
+    },
+    Objective {
+        optional: true,
+        ..plain("come to the door of the monastery's brewery", "CRE_Main_A", Goal::Reach(BREWERY_TERRACE, 2.0), Done::Either(&Done::Opened(BREWERY_DOOR), &Done::PartyLevel(GROWN)))
+    },
+    Objective {
+        optional: true,
+        needs: Some(&Done::Opened(BREWERY_DOOR)),
+        ground: Ground::Around(BREWERY_TERRACE, 30.0),
+        ..plain("hunt down the drunk kobolds of the monastery's brewery", "CRE_Main_A", Goal::Hunt, Done::PartyLevel(GROWN))
+    },
 ];
 
 /// The branch.
@@ -184,9 +215,42 @@ pub(super) const CAGED: Branch = Branch {
                 // (The outpost's statues shoot at whoever comes near: harmed at its gate, the party left for the surface by the map, 2026-12-22.)
                 ("find the waypoint Underdark - Selûnite Outpost", "find the waypoint Underdark - Selûnite Outpost"),
                 ("break the moonstone of the Selûnite outpost", "break the moonstone of the Selûnite outpost"),
-                ("hunt down what the Underdark and the dens hold", "explore what is left of the wild country"),
+                ("hunt down what the Underdark and the dens hold", "send Barcus to the camp"),
             ],
         ),
+        // (The two richest fights left below, before the last side matters of the surface: read prayer sheets and looked-into burrows brought a few
+        // dozen, half a kilometre's walk each, 2026-12-22.)
+        Leg::Own(&[Objective {
+            optional: true,
+            rested: true,
+            focus: &[SPECTATOR],
+            ..plain("walk in among the Spectator's statues", "WLD_Main_A", Goal::Reach(STONE_WIZARD, 4.0), Done::Either(&Done::Dead(SPECTATOR), &Done::PartyLevel(GROWN)))
+        }]),
+        Leg::Own(forge::GROWTH),
+        // (Volo, whom his guard gave up to the party when Sazza was brought in, still waits in his cage: told to go to the camp he is worth 120, and
+        // some more once he is talked with there.)
+        Leg::Own(&[Objective {
+            optional: true,
+            passage: true,
+            once: true,
+            needs: Some(&VOLO_WAITS),
+            ..plain(
+                "go back into the goblins' temple for Volo",
+                "WLD_Main_A",
+                Goal::Use(TEMPLE.0),
+                Done::Either(&Done::Near(TEMPLE.1, TEMPLE_WIDE), &Done::Either(&Done::Flag(VOLO_ESCAPED), &Done::PartyLevel(GROWN))),
+            )
+        }]),
+        Leg::Grow(GROWN, &[("go to Volo's cage", "see Volo out of his cage")]),
+        // (He slips away to the camp once the party is out of the hall.)
+        Leg::Own(&[Objective {
+            optional: true,
+            passage: true,
+            once: true,
+            needs: Some(&Done::Near(TEMPLE.1, TEMPLE_WIDE)),
+            ..plain("leave the goblins' temple, Volo freed", "WLD_Main_A", Goal::Use(TEMPLE.1), Done::Far(TEMPLE.1, TEMPLE_WIDE))
+        }]),
+        Leg::Grow(GROWN, &[("hear the herdmaster out about his rothe and the rubble", "explore what is left of the wild country")]),
         Leg::Own(&[Objective {
             needs: Some(&SPARED),
             prefer: &["play along"],
@@ -195,6 +259,10 @@ pub(super) const CAGED: Branch = Branch {
         // (Gone to first, the pass being on the way: the monastery, the crèche under it. It is not explored: its githyanki are nobody's enemies, and
         // ten minutes among them brought next to nothing, 2026-12-22. The undead on the trail above are fought.)
         Leg::Grow(GROWN, &[("free the cable car's lever", "gain experience in the githyanki crèche")]),
+        // (Twelve kobolds lie drunk in the monastery's brewery, eight hit points and 75 of experience each: more than the rest of the pass together. The
+        // hunt stopped at its wall and cast through the stone, 2026-12-22: the door is round the corner, over the terrace by the cliff path, and one of
+        // them opens it when somebody stands before it.)
+        Leg::Own(BREWERY),
         Leg::Main(&["come out of the githyanki crèche before the road down", "ride the cable car back up to the trail"]),
         Leg::Grow(GROWN, &[("hunt down what is left in the Mountain Pass", "hunt down what is left in the Mountain Pass")]),
         Leg::Own(&[
@@ -207,6 +275,12 @@ pub(super) const CAGED: Branch = Branch {
                     Goal::Travel("Blighted Village"),
                     Done::Either(&Done::LeftLevel("CRE_Main_A"), &Done::PartyLevel(GROWN)),
                 )
+            },
+            // (And for the forge below, the richest of what is left there.)
+            Objective {
+                once: true,
+                optional: true,
+                ..plain("go back to Grymforge to grow at its forge", "CRE_Main_A", Goal::Travel("Underdark - Grymforge"), Done::Either(&Done::LeftLevel("CRE_Main_A"), &Done::PartyLevel(GROWN)))
             },
             Objective { rested: true, ..plain("go down to the cursed lands for Sazza's judgement", "CRE_Main_A", Goal::Use(ROADS.1), Done::LeftLevel("CRE_Main_A")) },
         ]),

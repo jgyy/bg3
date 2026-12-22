@@ -22,6 +22,8 @@ const FALLEN_KEPT: usize = 60;
 const SILENCED: &str = "SILENCED";
 /// The status of what stands in the middle of a sphere of silence, laid on it by whoever keeps the sphere in mind.
 const SILENCES_ABOUT: &str = "SILENCED_AURA";
+/// What the game lays on the dragon Ansur as his flight is broken, by his death or a stun: the achievement "Crash Landing" is given for it.
+const OUT_OF_THE_AIR: &str = "DRAGON_SKELETAL_FLIGHTSTATE_INTERRUPTED";
 /// The status of one who took in the Astral-touched tadpole (`TAD_PARTIAL_CEREMORPH`): the powers screen holds six tadpoles more for them.
 pub(crate) const HALF_ILLITHID: &str = "TAD_PARTIAL_CEREMORPH";
 /// What the statuses that take a character out of a fight have in their names (it cannot act, or not as it would).
@@ -71,6 +73,8 @@ pub struct GameState {
     /// who or what a tadpole specimen last came into the hold of (one of the party, or a body the story put it on), until the
     /// Illithid Powers screen is thought of
     pub tadpole_found: Option<String>,
+    /// whether the dragon Ansur was knocked out of the air (see [`OUT_OF_THE_AIR`])
+    pub crashed: bool,
     /// what fell out of things broken and bodies, the latest last (the ore of a vein lies where it fell)
     pub fallen: Vec<String>,
     /// what the party's passed checks have shown, and who noticed each, until it is seen to (see `story::loot::finds`)
@@ -256,6 +260,9 @@ impl GameState {
                 if status == SILENCES_ABOUT {
                     self.spheres.insert(whom.to_string(), by.to_string());
                 }
+                if status == OUT_OF_THE_AIR {
+                    self.crashed = true;
+                }
                 // (Half a mind flayer: the Emperor's gift brings six points of its own to spend, see `menus::tadpoles`.)
                 if status == HALF_ILLITHID {
                     self.tadpole_found = Some(whom.to_string());
@@ -398,11 +405,9 @@ impl GameState {
             "DialogRollResult" if e.i(1) == 1 && self.ours(e.s(0)) => {
                 self.passed.insert(e.s(2).to_string());
             }
-            "DroppedBy" => {
-                self.fallen.push(e.s(0).to_string());
-                let over = self.fallen.len().saturating_sub(FALLEN_KEPT);
-                self.fallen.drain(..over);
-            }
+            "DroppedBy" => self.fell(e.s(0)),
+            // (What the Adamantine Forge has cast lies on its anvil.)
+            "ItemEnteredTrigger" if e.s(1).contains("AdamantineForge_SpawnBoxTrigger") => self.fell(e.s(0)),
             // (A tadpole specimen come into a pack: it is one to spend from then on, see `menus::tadpoles`.)
             "TemplateAddedTo" if e.s(0).contains("TadpolePowerJar") => self.tadpole_found = Some(e.s(2).to_string()),
             // (A deed of somebody's background: a point of inspiration for the whole party, four at most, spent on failed rolls by
@@ -415,6 +420,13 @@ impl GameState {
             "MovieFinished" | "MoviePlaylistFinished" => self.movie = false,
             _ => {}
         }
+    }
+
+    /// Notes that `what` lies about for the party to take.
+    fn fell(&mut self, what: &str) {
+        self.fallen.push(what.to_string());
+        let over = self.fallen.len().saturating_sub(FALLEN_KEPT);
+        self.fallen.drain(..over);
     }
 
     /// Notes that `who` of the party found `what`, once.
@@ -630,6 +642,9 @@ mod tests {
         let mut s = GameState::default();
         s.apply(&ev(1, "StatusApplied", &[json!(karlach), json!("BLESS"), json!(none), json!(1)]));
         assert_eq!(s.tadpole_found, None, "another status is none of it");
+        assert!(!s.crashed);
+        s.apply(&ev(3, "StatusApplied", &[json!("S_WYR_SkeletalDragon_67770922-5e0a-40c5-b3f0-67e8eb50493a"), json!(OUT_OF_THE_AIR), json!(none), json!(3)]));
+        assert!(s.crashed, "Ansur was struck out of the air");
         s.apply(&ev(2, "StatusApplied", &[json!(karlach), json!("TAD_PARTIAL_CEREMORPH"), json!(none), json!(2)]));
         assert!(s.tadpole_found.is_some_and(|who| who.contains("2c76687d")), "the powers screen is to be gone through for them");
     }

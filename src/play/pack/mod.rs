@@ -31,11 +31,14 @@ use crate::logging::Logger;
 use crate::map::stats::{self, Stats};
 use crate::{log_debug, log_info, log_warning};
 
+mod loads;
+
+use loads::{carried, held_weight, laden, lend, soft_limit, unladen, BAGS_DEEP};
+pub(crate) use loads::{in_battle, jump_share, take_back};
+
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.pack");
 
-/// The statuses of one who carries too much, the lightest first.
-pub(crate) const LADEN: [&str; 3] = ["ENCUMBERED_LIGHT", "ENCUMBERED_HEAVY", "ENCUMBERED_MAX"];
 /// How often the party is looked at for who is laden.
 const LOOK_EVERY: Duration = Duration::from_secs(8);
 /// How long the host is let stand at most to drink an elixir (about one second and a half, as a rule).
@@ -105,14 +108,6 @@ const ONE_OF: &str = "Torch";
 const FOUND_BAGS: [&str; 2] = ["Backpack", "CONT_Bag"];
 /// What an empty bag is worth at most, in gold: one that holds something is worth what that is.
 const EMPTY: i64 = 1;
-/// What a character may carry, in kilograms, before the game's first weight status, as a share of its capacity (40 kg and
-/// 10 kg for each point of Strength; the guides put the first status at 70% of it and the second at 90%: a barbarian was
-/// laden at 153 kg with Strength 17, whose 70% is 147). Spare things go to the camp's chest from this share on, before the
-/// status comes and the walk turns into a stroll.
-const SOFT_SHARE: f64 = 0.5;
-/// The Strength counted at most: a potion of giant strength lifts it for a day, and what was loaded under it is still
-/// carried when it ends.
-const STRENGTH_COUNTED: i64 = 17;
 /// How often the party's loads are weighed (their things are asked about one by one).
 const WEIGH_EVERY: Duration = Duration::from_secs(30);
 /// How long a member over its soft limit with nothing to send is left be.
@@ -149,6 +144,8 @@ pub struct Pack {
     crowd: Vec<String>,
     /// when the laden were last looked for ahead of the looting (see [`relieve`])
     relieved: Option<Instant>,
+    /// when they were last looked for in a fight (see [`in_battle`])
+    fought: Option<Instant>,
     /// what is on its way to the camp's chest, the party's panel opened for it (see [`ditch`])
     ditch: Option<Ditch>,
 }
@@ -426,54 +423,6 @@ pub fn audit(player: &mut Player) -> Result<Vec<String>, BridgeError> {
     Ok(out)
 }
 
-/// What `holder` carries in all, in kilograms: the weight of each thing in its pack and the size of each stack.
-fn carried(player: &Player, weights: &Stats, holder: &str) -> Result<f64, BridgeError> {
-    held_weight(player, weights, holder, BAGS_DEEP)
-}
-
-/// How deep bags in bags are weighed (a pouch in a sack in a pack).
-const BAGS_DEEP: u32 = 2;
-
-/// What all that `holder` (a character or a bag) holds weighs, in kilograms, what lies in its bags with it down to `deep` bags in.
-/// (What a bag holds weighs on its carrier: the camp's supply sack held food worth 630 gold, never weighed, and Wyll stayed laden
-/// for a quarter of an hour at "30 kg" while things of no weight went off one by one, 2026-12-19: "be more active in clearing encumbered
-/// status".)
-fn held_weight(player: &Player, weights: &Stats, holder: &str, deep: u32) -> Result<f64, BridgeError> {
-    let mut total = 0.0;
-    let items = player.bridge.inventory(holder)?;
-    let asks: Vec<Value> = items
-        .iter()
-        .flat_map(|i| [json!({ "query": "GetStatString", "args": [i, null] }), json!({ "query": "GetStackAmount", "args": [i, null, null] }), json!({ "query": "IsContainer", "args": [i, null] })])
-        .collect();
-    let answers = player.bridge.batch(&asks)?;
-    for (item, three) in items.iter().zip(answers.chunks(3)) {
-        let stat = three.first().and_then(|a| a.pointer("/args/1")).and_then(Value::as_str);
-        let weight = stat.and_then(|stat| weights.field(stat, "Weight")).and_then(|w| w.parse::<f64>().ok()).unwrap_or(UNKNOWN);
-        total += weight * three.get(1).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64).unwrap_or(1).max(1) as f64;
-        if deep > 0 && three.get(2).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64) == Some(1) {
-            total += held_weight(player, weights, item, deep - 1)?;
-        }
-    }
-    Ok(total)
-}
-
-/// How much `who` may carry before the game's first weight status, in kilograms, with a little to spare: its capacity (40 kg and 10 kg for each
-/// point of Strength as it is now, a drain of the Shadow-Cursed Lands' shadows counted) times [`UNLADEN_SHARE`].
-fn unladen(player: &Player, who: &str) -> Result<f64, BridgeError> {
-    let strength = player.bridge.query("GetAbility", &[json!(who), json!("Strength"), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)).unwrap_or(10);
-    Ok(UNLADEN_SHARE * (40.0 + 10.0 * strength.clamp(0, STRENGTH_COUNTED) as f64))
-}
-
-/// The share of its capacity a laden member is brought down to: under the game's first weight status (80% of it, bg3.wiki "Carrying capacity";
-/// 70% in older guides), with room for what is picked up next.
-const UNLADEN_SHARE: f64 = 0.6;
-
-/// How much `who` may carry before spare things are sent to the camp: [`SOFT_SHARE`] of its capacity.
-fn soft_limit(player: &Player, who: &str) -> Result<f64, BridgeError> {
-    let strength = player.bridge.query("GetAbility", &[json!(who), json!("Strength"), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)).unwrap_or(10);
-    Ok(SOFT_SHARE * (40.0 + 10.0 * strength.clamp(6, STRENGTH_COUNTED) as f64))
-}
-
 /// Who of `members` carries more than [`soft_limit`] (not yet laden, as the game counts it): weighed afresh once in
 /// [`WEIGH_EVERY`]; the same ones in between, until they are seen to.
 fn crowded(player: &mut Player, weights: &Stats, members: &[String]) -> Result<Vec<String>, BridgeError> {
@@ -491,29 +440,6 @@ fn crowded(player: &mut Player, weights: &Stats, members: &[String]) -> Result<V
     }
     player.pack.crowd.clone_from(&out);
     Ok(out)
-}
-
-/// Who of `members` is laden, asked of the game in one go.
-fn laden(player: &Player, members: &[String]) -> Result<Vec<String>, BridgeError> {
-    let asks: Vec<Value> = members.iter().flat_map(|m| LADEN.iter().map(move |status| json!({ "query": "HasActiveStatus", "args": [m, status, null] }))).collect();
-    let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
-    let has = |k: usize| answers.get(k).and_then(|a| a.pointer("/args/2")).and_then(Value::as_i64) == Some(1);
-    Ok(members.iter().enumerate().filter(|(i, _)| (0..LADEN.len()).any(|s| has(LADEN.len() * i + s))).map(|(_, m)| m.clone()).collect())
-}
-
-/// How much of its reach a jumper keeps under what it carries: all of it, half when laden, none when laden heavily
-/// (the game's own rule: a player's Jump is greyed out then).
-pub(crate) fn jump_share(player: &Player, who: &str) -> Result<f64, BridgeError> {
-    let asks: Vec<Value> = LADEN.iter().map(|status| json!({ "query": "HasActiveStatus", "args": [who, status, null] })).collect();
-    let answers = player.bridge.batch(&asks)?;
-    let has = |k: usize| answers.get(k).and_then(|a| a.pointer("/args/2")).and_then(Value::as_i64) == Some(1);
-    Ok(if has(1) || has(2) {
-        0.0
-    } else if has(0) {
-        0.5
-    } else {
-        1.0
-    })
 }
 
 /// Hands one of `templates` (healing potions, revivify scrolls, a fighter's kit: `what` in the log) to each of `takers`
@@ -743,6 +669,10 @@ fn shed(player: &mut Player, members: &[String]) -> Result<Option<Step>, BridgeE
     }
     if crowd.is_empty() && player.pack.left.is_some_and(|t| t.elapsed() < LEFT_LADEN) {
         return Ok(None);
+    }
+    // (First the strong take over what must stay with the party.)
+    if let Some(step) = lend(player, members, false)? {
+        return Ok(Some(step));
     }
     // What each of them sends: all that is spare where it is laden; before that what a trader would not give much for, and
     // not the plain arms and armour that wait to be sold.

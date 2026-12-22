@@ -79,6 +79,14 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     },
     Objective { optional: true, needs: Some(&PROMISED), undo: SHOP_LOST, ..plain("lay Helsik's ritual", "CTY_Main_A", Goal::Lay(RITUAL), Done::Either(&GATE_OPEN, &SEEN)) },
     Objective { optional: true, needs: Some(&GATE_OPEN), undo: &[ALARM], ..plain("step into the House of Hope", "CTY_Main_A", Goal::Use(GATE), SEEN) },
-    // (At once, before all else: nothing in there is touched, nobody spoken to.)
-    Objective { hurried: true, held: true, passage: true, undo: &[ALARM], ..plain("step back out of the House of Hope", "CTY_Main_A", Goal::Use(GATE_BACK), Done::Far(GATE_BACK, 500.0)) },
+    // (At once, before all else: nothing in there is touched, nobody spoken to. But not before the house counts as seen: ordered out as the
+    // gate set the party down, it was owed the way in still, and went in and out twice over, 2026-12-22: "characters going back and forth hells".)
+    Objective {
+        needs: Some(&SEEN),
+        hurried: true,
+        held: true,
+        passage: true,
+        undo: &[ALARM],
+        ..plain("step back out of the House of Hope", "CTY_Main_A", Goal::Use(GATE_BACK), Done::Far(GATE_BACK, 500.0))
+    },
 ];

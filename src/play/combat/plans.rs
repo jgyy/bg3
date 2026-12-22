@@ -6,9 +6,11 @@ use std::time::Instant;
 
 use super::tactics::Foe;
 use super::LOG;
+use crate::bridge::osi::{flat_distance, same};
 use crate::bridge::BridgeError;
 use crate::log_info;
-use crate::play::story::gear::forge::{GRYM, VALVE};
+use crate::play::story::gear::forge::{self, ANVIL, GRYM, HAMMER, VALVE};
+use crate::play::story::walkthrough::Objective;
 use crate::play::Player;
 
 /// A hard fight's plan.
@@ -211,17 +213,102 @@ const BLOCKED: &str = "GLO_Lever_State_Blocked_473cad6c-a161-43ca-b1ed-8f9d4cb5e
 const BY_THE_VALVE: f64 = 2.5;
 
 /// Has `who` let the lava in again where Grym, the Adamantine Forge's guardian, has cooled: he takes harm only while he glows. (Struck
-/// nine rounds long with 40 of his 210 hit points left, he took none, the valve two metres off, 2026-12-22.)
-pub(super) fn valve(player: &mut Player, who: &str, t: &mut super::Turn, foes: &[Foe], movement: f64) -> Result<bool, BridgeError> {
-    let cold = foes.iter().any(|f| crate::bridge::osi::same(&f.name, GRYM)) && t.actions > 0 && !player.bridge.has_status(GRYM, GLOWING)?;
-    if !cold || player.bridge.flag(BLOCKED, VALVE)? || !player.bridge.distance(who, VALVE)?.is_some_and(|d| d <= movement + BY_THE_VALVE) {
+/// nine rounds long with 40 of his 210 hit points left, he took none, the valve two metres off, 2026-12-22.) Where the hammer is meant for him
+/// it is let in every round (`kept`): it runs for two, and he glows only if a turn of his begins in it. (Let run dry while he glowed, it had him
+/// cooled on the anvil's dry island for the nine rounds in which he killed the party, 2026-12-22.)
+pub(super) fn valve(player: &mut Player, who: &str, t: &mut super::Turn, foes: &[Foe], movement: f64, kept: bool) -> Result<bool, BridgeError> {
+    let wanted = stands(foes) && t.actions > 0 && (kept || !player.bridge.has_status(GRYM, GLOWING)?);
+    if !wanted || !player.bridge.distance(who, VALVE)?.is_some_and(|d| d <= movement + BY_THE_VALVE) || !works(player, who, t, VALVE)? {
         return Ok(false);
     }
-    log_info!(LOG, "{who} turns the valve: Grym has cooled, and only the lava makes him one to harm");
-    player.bridge.use_item(who, VALVE, "bg3bot_valve")?;
+    log_info!(LOG, "{who} turns the valve: only the lava makes Grym one to harm");
+    Ok(true)
+}
+
+/// Whether Grym is among `foes`.
+fn stands(foes: &[Foe]) -> bool {
+    foes.iter().any(|f| same(&f.name, GRYM))
+}
+
+/// Has `who` work `part` of the forge (its valve or its lever), once a round, whoever does it: whether it was free to be worked. (All four
+/// turned the valve in one and the same moment, round after round, and had no action left for a blow, 2026-12-22.)
+fn works(player: &mut Player, who: &str, t: &mut super::Turn, part: &str) -> Result<bool, BridgeError> {
+    let once = (part.to_string(), player.state.round.to_string());
+    if player.combat.used.contains(&once) || player.bridge.flag(BLOCKED, part)? {
+        return Ok(false);
+    }
+    player.combat.used.insert(once);
+    player.bridge.use_item(who, part, "bg3bot_forge")?;
     t.actions -= 1;
     t.doing = Some(super::Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: super::QUIET_TIME, charged: None, deed: super::Deed::Quiet, action: false, at: None });
     Ok(true)
+}
+
+/// How near the anvil Grym stands under the hammer, and how far from it one of the party is safe, in metres (the blow reaches three: at 4.4 it
+/// hit the cogwheels and not him).
+const UNDER: (f64, f64) = (3.4, 4.5);
+/// The hit points with which one of the party lives through the hammer's blow (12d8 and 15, blunt), raging and not: rage takes half of it.
+const LIVES: (i64, i64) = (50, 100);
+/// The hit points of Grym's the hammer takes with hardly a doubt while he glows: 54 at the least, 138 as a rule.
+const ENDS: i64 = 90;
+/// The height over which one stands on dry ground while the lava runs, in metres: its bed lies at -21, the anvil's island and the daises at -20.
+const DRY: f64 = -20.5;
+/// How near its lever one stands who brings the hammer down, in metres.
+const BY_THE_LEVER: f64 = 5.0;
+
+/// Whether the fight for `objective` against `foes` is Grym's, with the hammer to be used on him.
+pub(super) fn hammered(objective: Option<&Objective>, foes: &[Foe]) -> bool {
+    objective.is_some_and(forge::hammered) && stands(foes)
+}
+
+/// Has `who` bring the forge's hammer down on Grym where he glows and stands under it, nobody of the party by him whom it would fell.
+pub(super) fn hammer(player: &mut Player, who: &str, t: &mut super::Turn, foes: &[Foe]) -> Result<bool, BridgeError> {
+    // (The party draws him on or waits for him: it is not walked off from.)
+    player.combat.strikes(player.state.round);
+    // (Halted, he would not come.)
+    if let Some(knows) = &mut t.knows {
+        knows.retain(|spell| !spell.contains("Command_Halt"));
+    }
+    let Some(off) = foes.iter().find(|f| same(&f.name, GRYM)).map(|f| flat_distance(f.at, ANVIL)) else { return Ok(false) };
+    if t.actions == 0 || off > UNDER.0 || !player.bridge.has_status(GRYM, GLOWING)? || !player.bridge.distance(who, HAMMER)?.is_some_and(|d| d <= BY_THE_LEVER) {
+        return Ok(false);
+    }
+    // (Whoever it fells with the blow that ends the fight is helped up after it.)
+    let last = player.bridge.hitpoints(GRYM)?.is_some_and(|hp| hp <= ENDS);
+    for member in crate::play::story::party(player)? {
+        if !last && player.bridge.position(&member)?.is_some_and(|at| flat_distance(at, ANVIL) < UNDER.1) {
+            let needs = if super::tactics::raging(player, &member)? { LIVES.0 } else { LIVES.1 };
+            if player.bridge.hitpoints(&member)?.is_some_and(|hp| hp < needs) {
+                return Ok(false);
+            }
+        }
+    }
+    let works = works(player, who, t, HAMMER)?;
+    if works {
+        log_info!(LOG, "{who} brings the hammer down on Grym, {off:.1} m from the anvil's middle, with {} hit points left", player.bridge.hitpoints(GRYM)?.unwrap_or(0));
+    }
+    Ok(works)
+}
+
+/// `foes` for `who` in that fight: Grym goes for whoever hit him last, so only one strikes at him: whoever stands nearest the anvil, to whom he
+/// comes under the hammer; and where he has cooled on dry ground the next nearest, on the lever's dais, on the way to whom he is in the lava again.
+pub(super) fn drawn(player: &mut Player, who: &str, foes: Vec<Foe>) -> Result<Vec<Foe>, BridgeError> {
+    let mut standing: Vec<(f64, String)> = Vec::new();
+    for member in crate::play::story::party(player)? {
+        let Some(off) = player.bridge.position(&member)?.map(|at| flat_distance(at, ANVIL)) else { continue };
+        if player.bridge.hitpoints(&member)?.is_some_and(|hp| hp > 0) {
+            standing.push((off, member));
+        }
+    }
+    standing.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let dry = foes.iter().any(|f| same(&f.name, GRYM) && f.at[1] > DRY) && !player.bridge.has_status(GRYM, GLOWING)?;
+    let draws = draws(&standing, dry).is_none_or(|member| same(member, who));
+    Ok(foes.into_iter().filter(|f| draws || !same(&f.name, GRYM)).collect())
+}
+
+/// Who of those `standing`, the nearest to the anvil first, draws Grym on; `dry`: he has cooled, and no lava about him.
+fn draws(standing: &[(f64, String)], dry: bool) -> Option<&String> {
+    standing.get(usize::from(dry && standing.len() > 1)).map(|(_, member)| member)
 }
 
 #[cfg(test)]
@@ -231,6 +318,15 @@ mod tests {
     /// A foe by its name.
     fn foe(name: &str) -> Foe {
         Foe { name: name.into(), distance: 1.0, hp: 10, seen: true, at: [0.0; 3], asleep: false, controller: false }
+    }
+
+    #[test]
+    fn grym_is_drawn_to_the_anvil_and_off_its_dry_island() {
+        let standing = [(0.8, "Karlach".to_string()), (8.0, "Wyll".to_string())];
+        assert_eq!(draws(&standing, false).map(String::as_str), Some("Karlach"));
+        assert_eq!(draws(&standing, true).map(String::as_str), Some("Wyll"), "through the lava");
+        assert_eq!(draws(&standing[..1], true).map(String::as_str), Some("Karlach"), "nobody else is left");
+        assert_eq!(draws(&[], true), None);
     }
 
     #[test]

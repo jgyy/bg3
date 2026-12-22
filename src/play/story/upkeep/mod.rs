@@ -212,6 +212,8 @@ pub struct Upkeep {
     /// whether the night about to be slept mends nothing the party lacks: slept as a partial rest, the camp's supplies kept (see
     /// [`camp::needs_mending`])
     pub(crate) sparing: bool,
+    /// whether the night asked for was called for by an objective that has spent what only a whole one brings back
+    whole: bool,
     /// why a rest was last called for, and when that was told (told once, not at every look)
     rest_said: Option<(String, Instant)>,
     /// the restoration stations used and walked to
@@ -691,7 +693,7 @@ pub(crate) const OBJECTIVE_SAVES: Duration = Duration::from_secs(60);
 
 /// How long the party goes on at most before it saves (the graphics driver of the integrated GPU resets now and then,
 /// and takes the game with it).
-const SAVE_EVERY: Duration = Duration::from_secs(5 * 60);
+pub(crate) const SAVE_EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// How far from anything too strong for the party, or from where it fell, a save along the way is made: one made by
 /// such a place leads straight back into it.
@@ -878,12 +880,15 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         if clicked {
             // (The rest stops whoever walks: no stall of the walk's way.)
             player.travel.walk = None;
+            // (Asked before the call for it is let go: Lae'zel's step through the mists, which only a whole night brings back, was slept for in part,
+            // and the party stood by the lava for a second night, 2026-12-22.)
+            player.story.upkeep.whole = rest == Rest::Long && player.story.upkeep.resting_for.is_some();
+            player.story.upkeep.sparing = rest == Rest::Long && !camp::needs_mending(player)?;
             if rest == Rest::Long {
                 if let Some(name) = player.story.upkeep.resting_for.take() {
                     player.story.upkeep.rested_for = Some(name);
                 }
             }
-            player.story.upkeep.sparing = rest == Rest::Long && !camp::needs_mending(player)?;
             log_info!(LOG, "asking for a {} rest", if rest == Rest::Short { "short" } else { "long" });
             return Ok(Some(Step::Acted(format!("asked for a {} rest", if rest == Rest::Short { "short" } else { "long" }))));
         }
@@ -949,7 +954,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         }
         // (Whoever in camp has something to say is heard before the camp is left, and the camp's other people and animals
         // are spoken to once.)
-        if let Some(step) = crate::play::talkers::step(player, host, true)?.map_or_else(|| super::orders::camp_talk(player, host), |s| Ok(Some(s)))? {
+        if let Some(step) = crate::play::talkers::step(player, host, true)?.map_or_else(|| super::talk::in_camp(player, host), |s| Ok(Some(s)))? {
             return Ok(Some(step));
         }
         if crate::play::talkers::settling(player) {
