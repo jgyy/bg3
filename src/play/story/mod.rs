@@ -257,7 +257,7 @@ pub struct Story {
     pub(crate) lava: travel::harm::lava::Lava,
 
     /// Gale's hunger for magic, and what was done about it
-    pub(crate) hunger: crate::play::party::Hunger,
+    pub(crate) hunger: crate::play::hunger::Hunger,
     /// the tadpoles found, and their spending in the Illithid Powers screen
     pub(crate) tadpoles: crate::play::menus::tadpoles::Tadpoles,
     /// the hunt for experience
@@ -922,7 +922,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         player.bridge.control(&host)?;
     }
     let before_upkeep = began.elapsed();
-    if let Some(step) = crate::play::party::feed_the_hungry(player, &host)? {
+    if let Some(step) = crate::play::hunger::feed_the_hungry(player, &host)? {
         return Ok(step);
     }
     if let Some(step) = upkeep::step(player, screen, &host)? {

@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -178,6 +179,60 @@ fn read(folder: &Path) -> Option<(String, Option<Place>, u64)> {
     Some((meta.text("GameSessionID")?, place, at))
 }
 
+/// Whose saves are looked up: every campaign numbers its own from one on, and those of all of them lie in one folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum Whose {
+    /// anybody's (no campaign is known to be played, or a side branch goes through another's)
+    #[default]
+    Anybodys,
+    /// those of the campaign of this id
+    Of(String),
+    /// nobody's: the campaign played has no save yet
+    Nobodys,
+}
+
+impl Whose {
+    /// Whether a save is one of these, `of` telling the campaign it is of.
+    fn holds(&self, of: impl FnOnce() -> Option<String>) -> bool {
+        match self {
+            Whose::Anybodys => true,
+            Whose::Nobodys => false,
+            Whose::Of(id) => of().is_none_or(|of| of == *id),
+        }
+    }
+}
+
+/// Whose saves are looked up now.
+static WHOSE: Mutex<Whose> = Mutex::new(Whose::Anybodys);
+/// The campaign's id of each save folder read so far, by the folder's name (it never changes).
+static IDS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+/// From now on the saves looked up are `whose`.
+pub(crate) fn look_among(whose: Whose) {
+    let mut now = WHOSE.lock().unwrap_or_else(PoisonError::into_inner);
+    if *now != whose {
+        *now = whose;
+    }
+}
+
+/// The id of the campaign the save in `folder` is of (None where it cannot be read: one still being written).
+pub(crate) fn id_of(folder: &Path) -> Option<String> {
+    let name = folder.file_name()?.to_string_lossy().into_owned();
+    if let Some(id) = IDS.lock().unwrap_or_else(PoisonError::into_inner).get(&name) {
+        return Some(id.clone());
+    }
+    let id = read(folder)?.0;
+    IDS.lock().unwrap_or_else(PoisonError::into_inner).insert(name, id.clone());
+    Some(id)
+}
+
+/// Whether the save in `folder` is one of those looked up now. (By its number alone the new campaign's quicksave 99 was Wyll's, kept from his first act: found as
+/// the Dark Urge's run began, 2026-12-23. One that cannot be read is taken for the campaign's own, as every save was before.)
+pub(crate) fn ours(folder: &Path) -> bool {
+    let whose = WHOSE.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    whose.holds(|| id_of(folder))
+}
+
 /// The game's folder of saves.
 pub(crate) fn saves_dir() -> PathBuf {
     crate::base::game_home().join("PlayerProfiles/Public/Savegames/Story")
@@ -276,11 +331,59 @@ pub(crate) struct Now {
     pub(crate) difficulty: Difficulty,
     /// the one to go over to, until it is loaded
     pub(crate) pick: Option<Pick>,
+    /// when the one played began (seconds of the calendar), where the bot began it and its first save has not told its id yet
+    pub(crate) begun: Option<u64>,
+    /// when its first save was last looked for
+    looked: Option<std::time::Instant>,
+}
+
+/// How often the first save of a campaign begun is looked for.
+const FIRST_SAVE_LOOK: Duration = Duration::from_secs(5);
+
+/// How long after a campaign was begun the main menu may still be on screen for it.
+const BEGINS: u64 = 60;
+
+impl Now {
+    /// Whether the one played was begun a while ago and has no save: seen from the main menu, nothing is left of it.
+    pub(crate) fn lost_unsaved(&self) -> bool {
+        self.id.is_none() && self.begun.is_some_and(|at| crate::play::story::explore::areas::gate::now().saturating_sub(at) > BEGINS)
+    }
+
+    /// Has the saves looked up be those of the campaign played, or anybody's while a side `branch` is under way. A campaign the bot has begun is known by its first save.
+    pub(crate) fn told(&mut self, branch: bool) {
+        if let Some(begun) = self.begun.filter(|_| self.id.is_none() && self.looked.is_none_or(|t| t.elapsed() >= FIRST_SAVE_LOOK)) {
+            self.looked = Some(std::time::Instant::now());
+            self.id = first_since(&saves_dir(), begun);
+            if let Some(id) = &self.id {
+                log_info!(LOG, "the new playthrough has its first save: its campaign is {id}");
+                self.begun = None;
+            }
+        }
+        look_among(match &self.id {
+            _ if branch => Whose::Anybodys,
+            Some(id) => Whose::Of(id.clone()),
+            None if self.begun.is_some() => Whose::Nobodys,
+            None => Whose::Anybodys,
+        });
+    }
+}
+
+/// The id of the campaign the newest save in `dir` made since `begun` is of.
+fn first_since(dir: &Path, begun: u64) -> Option<String> {
+    let made = |p: &Path| p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs());
+    let folders = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir());
+    let (_, newest) = folders.filter_map(|p| Some((made(&p).filter(|at| *at >= begun)?, p))).max()?;
+    id_of(&newest)
 }
 
 /// The file by which the command line asks the bot to go on with a campaign: its id.
 fn wish_file(state_dir: &Path) -> PathBuf {
     state_dir.join("campaign")
+}
+
+/// Whether the campaign begun at `begun` has no save yet, `newest` being the one of the game's list played last.
+fn unsaved(newest: Option<&Campaign>, begun: u64) -> bool {
+    newest.is_none_or(|n| n.last() < begun)
 }
 
 /// Asks the bot that runs next in `state_dir` to go on with the campaign `id`.
@@ -299,17 +402,22 @@ pub(crate) fn settle(state_dir: &Path, new_game: bool, difficulty: Difficulty) -
     // game's list is put aside meanwhile.)
     if let Some(under) = memory.branch.filter(|_| !new_game) {
         log_info!(LOG, "the side branch \"{}\" is under way: the bot goes on with it", under.name);
-        return Now { id: kept, difficulty, pick: None };
+        return Now { id: kept, difficulty, ..Now::default() };
     }
     let wish = std::fs::read_to_string(wish_file(state_dir)).ok();
     let _ = std::fs::remove_file(wish_file(state_dir));
     let Some(campaigns) = tidied(state_dir) else {
         log_warning!(LOG, "the saves took more than {} s to read: the bot goes on with the one the game continues", READ_WAIT.as_secs());
-        return Now { id: kept, difficulty, pick: None };
+        return Now { id: kept, difficulty, begun: memory.begun, ..Now::default() };
     };
     let newest = campaigns.first();
+    // (One begun a moment ago has no save yet: the newest is the one before's, and its memory was all but taken up for the Dark Urge's on the creation screen, 2026-12-23.)
+    if let Some(begun) = memory.begun.filter(|begun| !new_game && wish.is_none() && kept.is_none() && unsaved(newest, *begun)) {
+        log_info!(LOG, "the playthrough begun has no save yet: it is gone on with");
+        return Now { id: None, difficulty, begun: Some(begun), ..Now::default() };
+    }
     let wanted = wish.and_then(|id| campaigns.iter().find(|c| c.id == id.trim())).or(newest).filter(|_| !new_game);
-    let Some(wanted) = wanted else { return Now { id: kept, difficulty, pick: None } };
+    let Some(wanted) = wanted else { return Now { id: kept, difficulty, ..Now::default() } };
     log_info!(LOG, "the campaign played is {} ({} saves), of {} in the game's list", wanted.title(), wanted.saves.len(), campaigns.len());
     // (What is remembered of no campaign by name is that of the one at hand, unless what was known of that one is laid by.)
     if kept.as_ref() != Some(&wanted.id) && (kept.is_some() || laid_by(state_dir, &wanted.id).exists()) {
@@ -319,7 +427,7 @@ pub(crate) fn settle(state_dir: &Path, new_game: bool, difficulty: Difficulty) -
         }
     }
     let pick = newest.filter(|n| n.id != wanted.id).and_then(|_| Pick::of(wanted));
-    Now { id: Some(wanted.id.clone()), difficulty, pick }
+    Now { id: Some(wanted.id.clone()), difficulty, pick, ..Now::default() }
 }
 
 /// The way to a campaign in the game's Load list, which lists them by when they were played last, the first with its saves laid out
@@ -480,6 +588,27 @@ mod tests {
         assert_eq!(start(there(), Difficulty::Explorer, "Wyll", false), Start::New, "another main character");
         assert_eq!(start(there(), Difficulty::Explorer, CUSTOM, false), Start::GoOn(there().remove(0)));
         assert_eq!(start(there(), Difficulty::Explorer, CUSTOM, true), Start::Over(there().remove(0)));
+    }
+
+    #[test]
+    fn a_campaign_begun_is_not_taken_for_the_one_before_it() {
+        let wyll = campaign("wyll", Difficulty::Explorer, "Wyll", 100);
+        assert!(unsaved(Some(&wyll), 101) && unsaved(None, 101), "the newest save is the campaign's before");
+        assert!(!unsaved(Some(&campaign("urge", Difficulty::Explorer, "The Dark Urge", 130)), 101), "its first save tells it");
+        let long_ago = crate::play::story::explore::areas::gate::now() - 2 * BEGINS;
+        assert!(Now { begun: Some(long_ago), ..Now::default() }.lost_unsaved());
+        assert!(!Now { begun: Some(long_ago), id: Some("urge".into()), ..Now::default() }.lost_unsaved(), "it has a save to be continued by");
+        assert!(!Now { begun: Some(long_ago + 2 * BEGINS), ..Now::default() }.lost_unsaved(), "it is only just begun");
+        assert!(!Now::default().lost_unsaved());
+    }
+
+    #[test]
+    fn a_save_is_looked_up_among_those_of_the_campaign_played() {
+        let of = |id: &'static str| move || Some(id.to_string());
+        assert!(Whose::Of("urge".into()).holds(of("urge")) && !Whose::Of("urge".into()).holds(of("wyll")), "both have a quicksave 99");
+        assert!(Whose::Of("urge".into()).holds(|| None), "one still being written is its own");
+        assert!(!Whose::Nobodys.holds(of("wyll")), "a campaign with no save yet has none to load");
+        assert!(Whose::Anybodys.holds(of("wyll")));
     }
 
     #[test]

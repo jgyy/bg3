@@ -100,6 +100,12 @@ const SCENES: &[Scene] = &[
         &["pull away", "i want none of it", "i'm ending this here", "none of the above", "get out of here, mizora", "i don't want any part of this"],
         &["show me more", "i can take it", "give it to me", "outstretched wings", "i'm ready", "gorge on", "tentative sip", "give in to", "bask in"],
     ),
+    // (The talks that hold nothing but the Urge's own answers, see `super::urge_only`: the way out of the cruelty is taken.)
+    ("MintharaFate_Torture", &["reach out, try to comfort her"], &["shatter her mind", "make her nothing"]),
+    ("MOO_Execution", &["put aside your torments. free them"], &["split yourselves open", "blood pools", "beg! choke", "with my own hands", "i smell a massacre"]),
+    ("Torturers_Torture", &["swim out of this spiral of cruelty"], &["beg for mercy", "pulverize", "caress his thighs", "best day of your miserable life"]),
+    ("YouthTraining_Teacher", &["try to stop yourself"], &["shred him", "a pathetic death"]),
+    ("Drider_CaravanStart", &["stop ogling the butcher", "stand down, drider"], &["admire the grace"]),
     // (The night itself, her engine still too hot to touch: one kiss is what makes them a couple in the story's book.)
     (
         "BurningUpForYou",
@@ -195,12 +201,30 @@ const SCENES: &[Scene] = &[
             "don't think i can",
         ],
     ),
+    // (Her fear of those who hunt her, told at a camp left with them alive: turned away she goes for good. "I always take care of my people." is worth 10 of her approval.)
+    (
+        "PaladinsOfTyrAndEngine",
+        &[
+            "i already took care of those paladins",
+            "make sure they can't hurt anyone",
+            "if it's that important to you",
+            "i always take care of my people",
+            "how the hells did you get an infernal engine",
+            "i met someone who might be able to help",
+            "wonder if they meant dammon",
+            "there are some tieflings holed up",
+            "i'll keep an eye out",
+        ],
+        &["we have important things to do", "not a priority", "go it alone", "leave."],
+    ),
     // (In between: "Of course I do." is worth 10 of her approval, and what she is owed is told her.)
     (
         "Karlach_InParty",
         &[
             "i still can't touch you, though",
             "of course i do",
+            "i always take care of my people",
+            "you do have real friends now",
             "i'd love to spar",
             "i'd like to try cooling you down",
             "so happy for you. for both of us",

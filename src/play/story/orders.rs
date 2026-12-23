@@ -1,7 +1,8 @@
 //! The orders of an objective's goal: walking up and talking, using, taking or attacking, trying one after another,
 //! exploring, hunting and travelling, one order at a time.
 
-use super::strikes::{breach, cast_on, out_of_sight, shock, shoot, stand, strike, threshold, too_far, way_in, BLOW_EVERY, ON_THE_SPOT, STAND_NEAR, WEAPON_SHOT};
+use super::strikes::blows::strike;
+use super::strikes::{breach, cast_on, out_of_sight, shock, shoot, stand, threshold, too_far, way_in, BLOW_EVERY, ON_THE_SPOT, STAND_NEAR, WEAPON_SHOT};
 use super::*;
 use crate::bridge::osi::Pos;
 
@@ -219,6 +220,9 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
         return Ok(Step::Waited(format!("{}: not to the pool yet (Minthara, the captives, level 8)", o.name)));
     }
     player.story.last_order = Some(Instant::now());
+    if let Some(step) = super::strikes::beam::back_out(player, who, o)? {
+        return Ok(step);
+    }
     // (Fast travel barred where the party stands, and what is pursued far off: out from under the bar first.)
     if let Some(step) = waypoint::out_from_under(player, who, o)? {
         return Ok(step);
@@ -332,6 +336,9 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             }
         }
         Goal::Talk(npc) => {
+            if let Some(step) = super::strikes::beam::step(player, o, who, npc)? {
+                return Ok(step);
+            }
             if player.state.in_dialog() || player.story.dialog_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(6)) {
                 return Ok(Step::Waited("a dialog is running or just ended".into()));
             }
@@ -620,15 +627,24 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             return Ok(Step::Waited(format!("{}: a night's rest is asked for", o.name)));
         }
         Goal::Explore => {
-            // (The game's areas not set foot in first, the nearest first: the user's rule of 2026-12-14. Then the ground.)
+            // (A land gone over: the game's areas not set foot in, and no more. The first time over it the ground comes first, its places in the order of the shortest walk
+            // through them: that sets foot in its areas one after another, and each gone to first was a march over the land and back again for all that lay between, three hundred
+            // and eighty metres to the owlbear's cave as the first of them, "a lot of back and forth fix it", the user, 2026-12-23. What areas the ground leaves come last.)
+            let gone_over = !explore::focus::only(o.name) && (super::levels::capped(player)? || super::walkthrough::progress::gone_over(player, o.level));
+            let ground = !gone_over && !player.story.explore.visits.under_way();
+            if ground {
+                if let Some(step) = explore::order(player, who, o.name)? {
+                    return Ok(step);
+                }
+            }
             if let Some(step) = explore::areas::order(player, who, o.name)? {
                 return Ok(step);
             }
-            if !explore::focus::only(o.name) && (super::levels::capped(player)? || super::walkthrough::progress::gone_over(player, o.level)) {
+            if gone_over {
                 log_info!(LOG, "{}: back here only for the areas not set foot in: none is left that a way leads into", o.name);
             } else {
-                if let Some(step) = explore::order(player, who, o.name)? {
-                    return Ok(step);
+                if !ground {
+                    return Ok(Step::Acted(format!("{}: on over its ground", o.name)));
                 }
                 let (seen, all, unreached) = player.story.explore.coverage(o.level).unwrap_or_default();
                 log_info!(LOG, "{}: all of it seen that a walk leads to ({seen} of its {all} spots; {unreached} no walk got to)", o.name);

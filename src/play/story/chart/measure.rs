@@ -269,12 +269,20 @@ pub fn walks_from_each(player: &mut Player, who: &str, froms: &[Pos]) -> Result<
 
 /// The walks and jumps `who` makes itself from `from`, `most` metres of them at most (None when the level has no map or it stands off it).
 pub(crate) fn walks_within(player: &mut Player, who: &str, from: Pos, most: f64) -> Result<Option<Walks>, BridgeError> {
-    let Some(map) = ready(player, who)? else { return Ok(None) };
+    Ok(walks_within_each(player, who, &[from], most)?.pop().flatten())
+}
+
+/// [`walks_within`] from each of `froms`, searched side by side.
+pub(crate) fn walks_within_each(player: &mut Player, who: &str, froms: &[Pos], most: f64) -> Result<Vec<Option<Walks>>, BridgeError> {
+    let Some(map) = ready(player, who)? else { return Ok(vec![None; froms.len()]) };
     let (jumps, links, no_jump) = (leap(player, who)?, usable(player)?, player.travel.chart.no_jumps());
     let (shut, bars) = (kept_off(player, &map.grid), super::shut_bars(player, &map.grid));
-    let avoid = Avoid { shut: &shut, no_jump: &no_jump, bars: &bars, ..Avoid::default() };
-    let costs = crate::map::route::costs_within(&map.grid, from, &links, avoid, jumps, most);
-    Ok(costs.map(|costs| Walks { map: map.clone(), costs: Arc::new(costs) }))
+    let found: Vec<Option<Costs>> = std::thread::scope(|scope| {
+        let (grid, links, avoid) = (&map.grid, &links, Avoid { shut: &shut, no_jump: &no_jump, bars: &bars, ..Avoid::default() });
+        let searches: Vec<_> = froms.iter().map(|&from| scope.spawn(move || crate::map::route::costs_within(grid, from, links, avoid, jumps, most))).collect();
+        searches.into_iter().map(|search| search.join().ok().flatten()).collect()
+    });
+    Ok(found.into_iter().map(|costs| costs.map(|costs| Walks { map: map.clone(), costs: Arc::new(costs) })).collect())
 }
 
 /// A level's map and every way of it ([`every_way`]).
@@ -313,13 +321,25 @@ pub fn cramped(player: &mut Player, who: &str, from: Pos) -> Result<bool, Bridge
     Ok(super::super::waypoint::round_trip(player, who, from, &walks)? == Some(false))
 }
 
-/// How much of a way's stretches is left to walk from `from`: from the one nearest it on.
+/// How much of a way's stretches is left to walk from `from`: from the one nearest it on. A door that leads elsewhere counts as the search for ways counts it, however far
+/// off it sets its user down. (Counted as far as it leads, the village 187 m from the spiders' depths by the ladder out of them was "1,037 m, not the 187 m it was chosen
+/// for", and a dozen stops above were left one after another, 2026-12-23.)
 pub(super) fn left_of(from: Pos, legs: &[Leg]) -> f64 {
     let spot = |leg: &Leg| match leg {
         Leg::Walk(p) | Leg::Use(_, p) | Leg::Jump(p) => *p,
     };
     let here = (0..legs.len()).min_by(|&a, &b| super::apart(spot(&legs[a]), from).total_cmp(&super::apart(spot(&legs[b]), from)));
-    here.map_or(0.0, |here| length(from, &legs[here..]))
+    let mut last = from;
+    let stretch = |leg: &Leg| {
+        let d = flat_distance(last, spot(leg));
+        last = spot(leg);
+        if matches!(leg, Leg::Use(..)) {
+            d.min(f64::from(crate::map::route::PASSAGE_COST))
+        } else {
+            d
+        }
+    };
+    here.map_or(0.0, |here| legs[here..].iter().map(stretch).sum())
 }
 
 /// The length of a way's stretches, walked from `from`.
@@ -699,6 +719,7 @@ mod tests {
         let on = left_of([19.0, 0.0, 0.0], &legs);
         let through = left_of([901.0, 0.0, 0.0], &legs);
         assert!(on < start && through < on, "{start} {on} {through}");
+        assert!(start < 120.0, "{start}: the door leads 880 m off, which nobody walks");
         assert_eq!(left_of([0.0, 0.0, 0.0], &[]), 0.0);
     }
 

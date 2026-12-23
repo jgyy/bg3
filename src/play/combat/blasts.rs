@@ -65,7 +65,7 @@ struct Blast {
 const SPELL: Blast = Blast { spell: "", shape: Shape::Ball(0.0), level: 0, hurt: 0.0, more: 0.0, sculpted: true, lightning: false, daze: 0.0, choosy: false };
 
 /// The spells, with the game's data for each (`Spell_Projectile.txt`, `Spell_Target.txt`, `Spell_Zone.txt`).
-const BLASTS: [Blast; 11] = [
+const BLASTS: [Blast; 12] = [
     // (The Emperor's own, once a short rest and at no slot.)
     Blast { spell: "Projectile_END_Emperor_ChainLightning", shape: Shape::Chain(3, 18.0), hurt: 45.0, lightning: true, ..SPELL },
     Blast { spell: "Projectile_ChainLightning", shape: Shape::Chain(3, 18.0), level: 6, hurt: 45.0, lightning: true, ..SPELL },
@@ -80,9 +80,11 @@ const BLASTS: [Blast; 11] = [
     // (The Emperor's own, once a short rest: he never threw it, 2026-12-22. Those it stuns are a mind flayer's to feed on: `arts::feast`.)
     Blast { spell: "Zone_END_Emperor_MindBlast", shape: Shape::Cone(12.0, 60.0), hurt: 23.0, daze: 12.0, choosy: true, ..SPELL },
     Blast { spell: "Target_TAD_BlackHole", shape: Shape::Ball(9.0), daze: 9.0, choosy: true, ..SPELL },
+    // (The white dragonborn's breath, the Dark Urge's own, once a short rest and at no slot: 2d6, a die more from the sixth level and another from the eleventh.)
+    Blast { spell: "Zone_BreathWeapon_Cold", shape: Shape::Cone(5.0, 60.0), hurt: 7.0, sculpted: false, ..SPELL },
 ];
 /// The spells' names, for what a turn asks the game about (see [`tactics::known`]).
-pub(super) const NAMES: [&str; 11] = [
+pub(super) const NAMES: [&str; 12] = [
     "Projectile_END_Emperor_ChainLightning",
     "Projectile_ChainLightning",
     "Zone_ConeOfCold",
@@ -94,6 +96,7 @@ pub(super) const NAMES: [&str; 11] = [
     "Zone_TAD_MindBlast",
     "Zone_END_Emperor_MindBlast",
     "Target_TAD_BlackHole",
+    "Zone_BreathWeapon_Cold",
 ];
 /// The passive of a wizard whose blasts leave his friends whole.
 const SCULPTED: &str = "SculptSpells";

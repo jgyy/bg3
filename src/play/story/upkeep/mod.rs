@@ -96,8 +96,10 @@ const REST_TIMEOUT: Duration = Duration::from_secs(300);
 /// How long after asking to leave camp it is not asked again (the party is moved out over a few seconds: three, seen 2026-12-18; a scene
 /// that took the click left the party standing in camp twenty seconds at a time, twice over, when this was twenty).
 const LEAVE_EVERY: Duration = Duration::from_secs(6);
-/// The companions whose spells the fights lean on.
-pub(crate) const CASTERS: [&str; 2] = [GALE, SHADOWHEART];
+/// Whether `who` is one of those whose spells the fights lean on (the Dark Urge among them, where it leads).
+pub(crate) fn casts(who: &str) -> bool {
+    [GALE, SHADOWHEART].iter().any(|c| crate::bridge::osi::same(c, who)) || super::walkthrough::urge::sorcerer(who)
+}
 /// The flag the camp sets for its night (talks around the fire, then sleep).
 const NIGHT: &str = "GLO_CAMP_State_NightMode_fb53edc2-9a89-4ad2-af83-20b5fe425cdd";
 /// Answers that ask Withers to raise the fallen.
@@ -305,7 +307,7 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
                 player.story.upkeep.at_none.up(&member);
             }
         }
-        if CASTERS.iter().any(|c| crate::bridge::osi::same(c, &member)) {
+        if casts(&member) {
             // (What the casters have left by the bot's own books: the engine charges the story's calls nothing.)
             let (has, rested) = crate::play::combat::budget::slots(player, &member)?;
             left += has;
@@ -856,10 +858,13 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
             if let Some(step) = super::waypoint::out_to_rest(player, host)? {
                 return Ok(Some(step));
             }
-            // (Where the game lets nobody leave for camp, a trial under way, none is asked for: the party goes on as it is.)
-            if player.story.upkeep.last_rest.is_none() {
-                log_info!(LOG, "no way to camp from here: no long rest for now");
+            // (Greyed out for a conversation just over, it is lit again in a moment: taken for no way to camp, no rest was asked for in a minute and a half, and the
+            // party left the camp it came to meanwhile for the goblins at the gate, its cleric without a spell slot, 2026-12-23.)
+            if player.story.dialog_seen.is_some_and(|t| t.elapsed() < SETTLED) {
+                return Ok(None);
             }
+            // (Where the game lets nobody leave for camp, a trial under way, none is asked for: the party goes on as it is.)
+            log_info!(LOG, "no way to camp from here: no long rest for now");
             player.story.upkeep.last_rest = Some(Instant::now());
             player.story.upkeep.long = false;
             player.story.upkeep.breather = false;

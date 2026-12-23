@@ -12,6 +12,7 @@ use crate::log_info;
 use crate::map::grid::{place_of, Grid, CELL};
 use crate::map::{barrier, LevelMap};
 use crate::play::story::loot::lock::{self, Picked};
+use crate::play::story::Goal;
 use crate::play::Player;
 
 /// How many blows a jammed door is given before the way goes round it.
@@ -103,6 +104,8 @@ pub(super) struct Survey {
     barred: BTreeSet<String>,
     /// whether each locked one asked about may be opened unseen, and when that was found
     openable: BTreeMap<String, (Instant, bool)>,
+    /// the door the story has the party break down, as of the last step
+    attacked: Option<&'static str>,
 }
 
 impl Survey {
@@ -112,10 +115,39 @@ impl Survey {
     }
 }
 
+/// Opens the ways through a door the story had broken down, at the first step of what comes after it: the gap it stood in is asked of the game anew, and the door
+/// of fire behind it, kept off till now, is no bar on the way to the one it burns for. (Benryn lay three metres behind the door just broken, under his beam, and
+/// the party went a hundred and eighteen metres round to him: he burned sixteen seconds after the door fell, four times over: "i think someone ally died fix
+/// it", the user, 2026-12-23.)
+fn broken_through(player: &mut Player) {
+    let goal = player.story.current().map(|o| o.goal);
+    let attacked = match goal {
+        Some(Goal::Attack(door)) if is_called_one(door) => Some(door),
+        _ => None,
+    };
+    let before = std::mem::replace(&mut player.travel.chart.survey.attacked, attacked);
+    if before.is_none() || before == attacked {
+        return;
+    }
+    let target = goal.as_ref().and_then(crate::play::story::target).unwrap_or_default().to_string();
+    player.travel.chart.shut.retain(|id, _| !burns_for(id, &target));
+    if let Some(door) = before {
+        player.travel.chart.shut.remove(door);
+    }
+    super::passages::gaps_anew(player);
+    player.travel.chart.way = None;
+}
+
+/// Whether `door` is one with fire behind it that burns for `target`: it is named for them.
+fn burns_for(door: &str, target: &str) -> bool {
+    door.split_once(BACKDRAFT).is_some_and(|(owner, _)| !owner.is_empty() && target.starts_with(owner))
+}
+
 /// Asks the game how the level's doors stand, now and then, and keeps the ways off those that stay shut before a step
 /// is taken towards them: a secret door or wall that is closed, and a locked door that cannot be opened unseen. Ways
 /// planned through them cost the party walks of a hundred metres and more to a shut door and back again.
 pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
+    broken_through(player);
     if player.travel.chart.survey.due.is_some_and(|due| Instant::now() < due) {
         return Ok(());
     }
@@ -176,6 +208,11 @@ pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
         // dropped for each, as they were judged one after another, was found afresh every few seconds.)
         // (But one that ends short of its target: the door found open may be what it ended at. The host stood before the open door of Tolna's
         // office for a quarter of a minute by a way found while it was shut, and gave the vault behind it up, 2026-12-17.)
+        // (And the gap a door stood in is a way only once the game is asked of it again: before Nettie's library, its door opened a moment after the gaps were asked about, the
+        // party paced for half a minute and gave her oath up, 2026-12-23.)
+        if before.difference(&player.travel.chart.survey.barred).next().is_some() {
+            super::passages::gaps_anew(player);
+        }
         let falls_short = player.travel.chart.way.as_ref().is_some_and(|way| way.short > FALLS_SHORT);
         if falls_short || player.travel.chart.survey.barred.difference(&before).next().is_some() {
             player.travel.chart.way = None;
@@ -312,8 +349,7 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
     }
     // (Nor a door with fire behind it, that bursts out at whoever opens it: Benryn's in the burning inn threw Wyll back in flames on the
     // way to the counsellor, 2026-12-17; it is opened only on the way to him.)
-    let owner = door.split(BACKDRAFT).next().unwrap_or_default();
-    let for_it = player.story.current().and_then(|o| crate::play::story::target(&o.goal)).is_some_and(|t| !owner.is_empty() && t.starts_with(owner));
+    let for_it = player.story.current().and_then(|o| crate::play::story::target(&o.goal)).is_some_and(|t| burns_for(door, t));
     if door.contains(BACKDRAFT) && !for_it {
         log_info!(LOG, "{name}: {door} has fire behind it: going another way");
         player.travel.chart.shut.insert(door.to_string(), (at, Instant::now()));
@@ -396,13 +432,12 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
     player.travel.chart.tries.insert(door.to_string(), (tries, Instant::now()));
     // (One a fire or a blow has jammed gives way to blows, not to a hand: struck instead, once a hand's try has failed
     // (the party went round the burning inn and back between tries, half a minute each).)
-    if tries > 1 && tries <= DOOR_TRIES + DOOR_BLOWS && !player.bridge.is("IsLocked", door)? && damaged(player, door)? {
-        log_info!(LOG, "{name}: the door {door} is jammed: {who} strikes it");
-        player.bridge.attack(who, door)?;
+    let jammed = tries > 1 && tries <= DOOR_TRIES + DOOR_BLOWS && !player.bridge.is("IsLocked", door)? && damaged(player, door)?;
+    if jammed && crate::play::story::strikes::blows::round(player, who, door, name)? {
         return Ok(true);
     }
     // (A secret door is no door to a hand: a device somewhere opens it, or nothing does.)
-    if tries > DOOR_TRIES || door.contains(SECRET_DOOR) || (!picked && player.bridge.is("IsLocked", door)?) {
+    if jammed || tries > DOOR_TRIES || door.contains(SECRET_DOOR) || (!picked && player.bridge.is("IsLocked", door)?) {
         // Locked, or the story's to open.
         log_info!(LOG, "{name}: the door {door} stays shut: going another way");
         player.travel.chart.tries.remove(door);
@@ -677,9 +712,33 @@ pub(crate) fn opening(player: &Player) -> bool {
     player.travel.chart.tries.values().any(|(_, at)| at.elapsed() < swings)
 }
 
+/// How near the door it lies behind a fire that bursts out is, in metres.
+const BURSTS_BY: f64 = 3.0;
+
+/// Whether `door` is a fire behind a door ([`BACKDRAFT`]) that bars no way: the way is to whom it burns for, or the door it lay behind is open or gone, and it has
+/// burst. (No hand opens it: the host used Benryn's twice over, four seconds of the sixteen he had, 2026-12-23.)
+fn spent(player: &mut Player, door: &str) -> Result<bool, BridgeError> {
+    if !door.contains(BACKDRAFT) {
+        return Ok(false);
+    }
+    if player.story.current().and_then(|o| crate::play::story::target(&o.goal)).is_some_and(|t| burns_for(door, t)) {
+        return Ok(true);
+    }
+    let doors = &player.travel.chart.fixtures.doors;
+    let Some(at) = doors.iter().find(|(d, _)| d == door).map(|(_, at)| *at) else { return Ok(false) };
+    let before = doors.iter().filter(|(d, _)| !d.contains(BACKDRAFT)).map(|(d, spot)| (d, flat_distance(*spot, at))).filter(|(_, off)| *off <= BURSTS_BY);
+    match before.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(d, _)| d.clone()) {
+        Some(front) => Ok(!closed(player, &front)?),
+        None => Ok(false),
+    }
+}
+
 /// Whether a door is closed (one seen open a moment ago is not asked about again).
 pub(super) fn closed(player: &mut Player, door: &str) -> Result<bool, BridgeError> {
     if player.travel.chart.open.get(door).is_some_and(|t| t.elapsed() < DOOR_AGE) {
+        return Ok(false);
+    }
+    if spent(player, door)? {
         return Ok(false);
     }
     // (One the story has taken away is no door in the way: a gate that stands in for another later on. Nor is one

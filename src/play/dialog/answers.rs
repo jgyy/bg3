@@ -565,6 +565,17 @@ pub(super) fn opened(offered: &[Answer], before: &[&str], avoid: &[&str]) -> Opt
     })
 }
 
+/// Whether `text` (in lower case) is an answer not given without a wish for it: one never given, a blow, one that costs gold, one of those to `avoid`, or the end of the talk.
+fn avoided(text: &str, avoid: &[&str]) -> bool {
+    let never = SURRENDERS.iter().chain(NEVER).any(|n| text.contains(n));
+    never || blow(text) || priced(text) || avoid.iter().any(|a| text.contains(&a.to_lowercase())) || text.ends_with("(end conversation)")
+}
+
+/// Whether `text` (in lower case) is a civil answer: not [`avoided`], and picking no quarrel.
+pub(super) fn civil(text: &str, avoid: &[&str]) -> bool {
+    !avoided(text, avoid) && !PROVOKING.iter().any(|w| text.contains(w))
+}
+
 /// Which answer to pick (an index into `offered`), given the walkthrough's wishes (texts to prefer, texts to avoid).
 pub fn choose(offered: &[Answer], prefer: &[&str], avoid: &[&str]) -> Option<usize> {
     if offered.is_empty() {
@@ -585,7 +596,7 @@ pub fn choose(offered: &[Answer], prefer: &[&str], avoid: &[&str]) -> Option<usi
     // bot once struck at Withers in its own camp.)
     // (An answer that costs gold, "Perhaps some gold would make up for it? (790)": the camp's supplies are bought with that
     // gold, and a bribe at Moonrise's gate once took all the party had.)
-    let avoided = |t: &String| never(t) || blow(t) || priced(t) || avoid.iter().any(|a| t.contains(&a.to_lowercase())) || t.ends_with("(end conversation)");
+    let avoided = |t: &String| avoided(t, avoid);
     // A stand-off (an answer offered would start a fight): talked down, by whichever answer does that best.
     if lower.iter().any(|t| THREATS.iter().any(|w| t.contains(w))) {
         if let Some(i) = CALMING.iter().find_map(|c| lower.iter().position(|t| t.contains(c) && !avoided(t))) {
@@ -593,8 +604,7 @@ pub fn choose(offered: &[Answer], prefer: &[&str], avoid: &[&str]) -> Option<usi
         }
     }
     // (A civil answer; else the way out; only with neither one that picks a quarrel.)
-    let provoking = |t: &String| PROVOKING.iter().any(|w| t.contains(w));
-    let civil = |t: &String| !avoided(t) && !provoking(t);
+    let civil = |t: &String| civil(t, avoid);
     lower
         .iter()
         .position(civil)

@@ -145,10 +145,10 @@ const BY_HAND: &str = "kept";
 /// How long a save is given to be copied back into the game's folder.
 const PUT_BACK: Duration = Duration::from_secs(10);
 
-/// The folder of the save of this kind and number in `dir`, the newest where there are several.
+/// The folder of the save of this kind and number in `dir`, the newest where there are several, of the campaign played ([`crate::campaigns::ours`]).
 fn folder_of(dir: &Path, quick: bool, number: u64) -> Option<PathBuf> {
     let named = |p: &PathBuf| p.file_name().is_some_and(|name| gate::save_of(&name.to_string_lossy()) == Some((quick, number)));
-    by_age(dir).ok()?.into_iter().rfind(named)
+    by_age(dir).ok()?.into_iter().rfind(|p| named(p) && crate::campaigns::ours(p))
 }
 
 /// Copies the save folder `save` into `into`, unless it is there.
@@ -190,7 +190,7 @@ pub(crate) fn newest() -> Option<(bool, u64)> {
     let story = crate::base::game_home().join("PlayerProfiles/Public/Savegames/Story");
     let (tell, told) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let found = by_age(&story).ok().and_then(|folders| folders.iter().rev().find_map(|p| gate::save_of(&p.file_name()?.to_string_lossy())));
+        let found = by_age(&story).ok().and_then(|folders| folders.iter().rev().filter(|p| crate::campaigns::ours(p)).find_map(|p| gate::save_of(&p.file_name()?.to_string_lossy())));
         let _ = tell.send(found);
     });
     told.recv_timeout(PUT_BACK).ok().flatten()

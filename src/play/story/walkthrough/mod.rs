@@ -162,6 +162,8 @@ pub enum Done {
     Had(&'static str),
     /// a quest of the journal still open has a step to be taken in this land (see [`super::explore::areas::journal`])
     Owed(&'static str),
+    /// a companion the lead of the campaign courts thinks this well of it (their approval; held to be so where the lead courts nobody, see `urge::liked`)
+    Liked(&'static str, i64),
     /// an item (a statue on its plinth) is turned about its upright axis to a heading between two angles, in degrees (the item, the lowest, the highest)
     Facing(&'static str, i64, i64),
 }
@@ -391,7 +393,7 @@ pub(crate) mod act1;
 pub(crate) use act1::after::DEPTHS_HUNT;
 pub(crate) use act1::grove::SCENES as GROVE_SCENES;
 pub(crate) use act1::sweep::{at_peace, fought_out, prey_at_peace, spared, BY_MAP};
-pub(crate) use act1::{BENRYN, CAVE_IN_CLEARED};
+pub(crate) use act1::{BENRYN, CAVE_IN_CLEARED, INN_DOOR};
 mod act2;
 mod curse;
 mod ending;

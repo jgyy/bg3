@@ -255,12 +255,12 @@ const DROW_DOWN: Done = Done::Either(&Done::Dead(CHIEFS.1), &Done::Either(&Done:
 /// The infernal iron in the war chief's hoard behind his throne room, in the treasure pile at about (298, 46, 72).
 const HOARD_IRON: &str = "S_ORI_InfernalMetal_001_5f4022b2-848a-4e91-8697-85863f5136c8";
 /// Set on every player while one of them (or the camp's chest) holds infernal iron (GLO_Origin_Karlach_PostEA.txt).
-const HAS_IRON: &str = "GLO_ForgingOfTheHeart_State_HasInfernalMetal_A_0fb4e5c9-f164-4804-88fe-69fc4e88fec1";
+pub(super) const HAS_IRON: &str = "GLO_ForgingOfTheHeart_State_HasInfernalMetal_A_0fb4e5c9-f164-4804-88fe-69fc4e88fec1";
 /// Set once Dammon has mended Karlach's engine the first time, and (the first unset again) the second time.
 const HEART: (&str, &str) =
     ("GLO_ForgingOfTheHeart_State_KarlachUpgraded_a818e2f5-9e0c-4ab3-8c1e-00765d3b892f", "GLO_ForgingOfTheHeart_State_KarlachSecondUpgrade_f6dc0de4-1089-43c0-b392-306a9a44387c");
 /// Karlach's engine has been mended, the first time at least.
-const HEART_MENDED: Done = Done::Either(&Done::Flag(HEART.0), &Done::Flag(HEART.1));
+pub(super) const HEART_MENDED: Done = Done::Either(&Done::Flag(HEART.0), &Done::Flag(HEART.1));
 
 /// Dammon, the tieflings' smith, at the Hollow's forge, about (177, 19, 563).
 const DAMMON: &str = "S_DEN_Weaponsmith_e2ad06ec-8034-479a-9f69-b86faea6dc79";

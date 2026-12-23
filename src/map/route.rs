@@ -36,7 +36,7 @@ const CLIMB_COST: f32 = 4.0;
 /// What a door, a hatch or a ladder that sets its user down elsewhere costs, in metres: it carries the whole party off at once, which to
 /// whoever watches is a teleport, so it is taken where no walk of about that length leads there. (At a climb's 4 m the party was whisked
 /// up the Elfsong's ladder onto the roofs and down its hatch again for a barrel or to cut a corner, ten times in a day, 2026-12-16.)
-const PASSAGE_COST: f32 = 60.0;
+pub const PASSAGE_COST: f32 = 60.0;
 /// How far around a spot to keep off (a door that stays shut, a jump that failed) no cell is walked or landed on.
 pub const KEEP_OFF: f64 = 1.5;
 /// A spot no cell near is walked or landed on, and how near one comes to it at most, in metres.

@@ -74,7 +74,8 @@ pub(super) fn to_camp(player: &mut Player, screen: &Screen, host: &str, o: &Obje
     if heard(player, o) >= CAMP_TALKS || player.state.in_camp(host) || player.bridge.distance(host, bound)?.is_some_and(|d| d <= IN_CAMP_FAR) {
         return Ok(None);
     }
-    let companion = crate::play::party::camp_candidates(host, player.story.lead).iter().any(|c| same(c, bound));
+    // (One not asked along yet is met where they stand, however far that is.)
+    let companion = crate::play::party::camp_candidates(host, player.story.lead).iter().any(|c| same(c, bound)) && super::company::of_the_team(player, bound)?;
     if !(companion || player.bridge.flag(IN_CAMP, bound)?) || player.bridge.in_party(bound)? || !super::upkeep::click(player, screen, "GoToCampItem")? {
         return Ok(None);
     }

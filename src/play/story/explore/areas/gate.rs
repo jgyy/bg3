@@ -15,6 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::{camp, journal, missing, LOG};
 use crate::bridge::BridgeError;
+use crate::campaigns::ours;
 use crate::play::story::walkthrough::{self, Objective, PRISON_LEVEL};
 use crate::play::story::NULL_GUID;
 use crate::play::Player;
@@ -202,6 +203,7 @@ fn newest(wanted: fn(bool) -> bool) -> Option<Save> {
         let newest = std::fs::read_dir(dir).ok().and_then(|entries| {
             entries
                 .flatten()
+                .filter(|e| ours(&e.path()))
                 .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.file_name().to_string_lossy().into_owned())))
                 .filter(|(_, name)| save_of(name).is_some_and(|(quick, _)| wanted(quick)))
                 .max()
@@ -217,7 +219,7 @@ pub(crate) fn highest() -> Option<(u64, u64)> {
     let (tell, told) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let dir = crate::base::game_home().join("PlayerProfiles/Public/Savegames/Story");
-        let saves: Vec<(bool, u64)> = std::fs::read_dir(dir).ok().into_iter().flatten().flatten().filter_map(|e| save_of(&e.file_name().to_string_lossy())).collect();
+        let saves: Vec<(bool, u64)> = std::fs::read_dir(dir).ok().into_iter().flatten().flatten().filter(|e| ours(&e.path())).filter_map(|e| save_of(&e.file_name().to_string_lossy())).collect();
         let most = |kind: bool| saves.iter().filter(|(quick, _)| *quick == kind).map(|(_, number)| *number).max();
         let _ = tell.send(most(true).zip(most(false)));
     });
@@ -246,7 +248,7 @@ pub(crate) fn newest_first() -> Vec<(bool, u64)> {
         let dir = crate::base::game_home().join("PlayerProfiles/Public/Savegames/Story");
         let within = |e: &std::fs::DirEntry| std::fs::read_dir(e.path()).ok().into_iter().flatten().flatten().filter_map(|f| f.metadata().ok()?.modified().ok()).max();
         let entries = std::fs::read_dir(dir).ok().into_iter().flatten().flatten();
-        let mut saves: Vec<_> = entries.filter_map(|e| Some((within(&e)?, save_of(&e.file_name().to_string_lossy())?))).collect();
+        let mut saves: Vec<_> = entries.filter(|e| ours(&e.path())).filter_map(|e| Some((within(&e)?, save_of(&e.file_name().to_string_lossy())?))).collect();
         saves.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
         let _ = tell.send(saves.into_iter().map(|(_, save)| save).collect());
     });
@@ -261,7 +263,7 @@ pub(crate) fn made(quick: bool, number: u64) -> u64 {
         let entries = std::fs::read_dir(dir).ok().into_iter().flatten().flatten();
         // (By the save's files, not its folder: a folder put back out of the copies kept is as new as its copying.)
         let within = |e: std::fs::DirEntry| std::fs::read_dir(e.path()).ok().into_iter().flatten().flatten().filter_map(|f| f.metadata().ok()?.modified().ok()).max();
-        let found = entries.filter(|e| save_of(&e.file_name().to_string_lossy()) == Some((quick, number))).filter_map(within).max();
+        let found = entries.filter(|e| save_of(&e.file_name().to_string_lossy()) == Some((quick, number)) && ours(&e.path())).filter_map(within).max();
         let _ = tell.send(found.and_then(|at| at.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs()));
     });
     told.recv_timeout(SAVE_WAIT).unwrap_or(0)

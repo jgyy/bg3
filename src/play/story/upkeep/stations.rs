@@ -15,7 +15,7 @@ use crate::play::combat::budget;
 use crate::play::story::travel;
 use crate::play::{Player, Step};
 
-use super::{CASTERS, LOG};
+use super::{casts, LOG};
 
 /// The stations: the nautiloid's resting stations (TUT_Misc.txt), the colony's (Act2_COL_General.txt) and the High Hall's two pods
 /// (Act3c_END_Misc.txt, the story's own spelling).
@@ -154,7 +154,7 @@ fn needs_it(player: &mut Player) -> Result<bool, BridgeError> {
                 return Ok(true);
             }
         }
-        if CASTERS.iter().any(|c| crate::bridge::osi::same(c, &member)) {
+        if casts(&member) {
             let (has, rested) = budget::slots(player, &member)?;
             left += has;
             full += rested;

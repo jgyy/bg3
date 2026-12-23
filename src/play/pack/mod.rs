@@ -370,9 +370,15 @@ pub(crate) fn has_spare(player: &mut Player) -> Result<bool, BridgeError> {
 /// over: how many.
 pub(crate) fn stow(player: &mut Player, chest: &str) -> Result<usize, BridgeError> {
     let weights = weights(player);
-    let mut laid = 0;
-    for member in story::party(player)? {
+    let (mut laid, party) = (0, story::party(player)?);
+    // (One artefact stays in the packs for a Gale who walks along: he may hunger days from here, and with nothing to give him he is sent to camp.)
+    let mut for_gale = party.iter().any(|member| crate::bridge::osi::same(member, story::walkthrough::GALE));
+    for member in party {
         for thing in things(player, &weights, &member)?.into_iter().filter(Thing::spare) {
+            if for_gale && crate::play::hunger::a_meal(&thing.item) {
+                for_gale = false;
+                continue;
+            }
             player.bridge.call("ToInventory", &[json!(thing.item), json!(chest), json!(thing.amount.max(1)), json!(0), json!(0)])?;
             laid += 1;
         }

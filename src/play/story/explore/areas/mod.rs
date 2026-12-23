@@ -440,7 +440,7 @@ fn beyond_and_new(player: &Player, land: &str, at: Pos) -> bool {
     beyond(player, land, at)
         && player.travel.chart.maps.areas_read().is_some_and(|all| {
             let open = open_to(&all, land, visits.strength);
-            all.iter().any(|a| a.land == land && a.level > open && !visits.stood.contains_key(&a.name) && a.holds(at))
+            all.iter().any(|a| a.land == land && a.level > open && (!visits.stood.contains_key(&a.name) || crate::map::asks_more(a)) && a.holds(at))
         })
 }
 
@@ -519,7 +519,10 @@ pub(crate) fn note(player: &mut Player, host: &str, land: &str) -> Result<(), Br
     if player.story.explore.visits.stood.is_empty() {
         // (The first look ever: what the party had seen of each land tells where it has been.)
         let before: Vec<String> = seen_before(&all, &player.story.explore.seen, &player.story.explore.visits.stood).iter().map(|a| a.name.clone()).collect();
-        log_info!(LOG, "the ground seen so far lies in {} areas: taken as set foot in ({})", before.len(), before.join(", "));
+        // (Of a land that has no areas, the prologue's ship, there is nothing to tell each time it is looked at.)
+        if !before.is_empty() {
+            log_info!(LOG, "the ground seen so far lies in {} areas: taken as set foot in ({})", before.len(), before.join(", "));
+        }
         player.story.explore.visits.stood.extend(before.into_iter().map(|name| (name, (0, 0))));
     }
     let Some(at) = at else { return Ok(()) };

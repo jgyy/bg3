@@ -1,5 +1,7 @@
 //! Where a thing or somebody is struck from: what is hit from one spot only, and who is not in sight from here.
 
+pub(super) mod beam;
+pub(super) mod blows;
 mod powder;
 
 use std::time::{Duration, Instant};
@@ -97,8 +99,8 @@ pub(crate) struct Shot {
     idle: Vec<(String, String, u32)>,
     /// when the last blow at a thing was ordered
     pub(super) blow: Option<Instant>,
-    /// the thing the blows went to last, and how many it has had in a row
-    blows: Option<(String, u32)>,
+    /// the thing the blows went to last, the hit points it had then, and how many rounds of them in a row have left it with those
+    blows: Option<(String, Option<i64>, u32)>,
     /// a spot on the way in to rubble that a burst at it does not reach: the rubble, and the spot the party backs off to before an explosive
     /// laid by it is set off
     way_in: Option<(String, Pos)>,
@@ -142,30 +144,6 @@ const SHOTS: (u32, u32) = (3, 8);
 const BLOW: f64 = 10.0;
 /// How many such blows are struck in all.
 const BLOWS: u32 = 12;
-
-/// How many blows in a row a thing no blow breaks is given before it is left.
-const BLOWS_IN_VAIN: u32 = 4;
-
-/// Orders `who`'s blow at `obj` for the objective `o`. False once a thing no blow breaks (one without hit points) has had its blows: the objective is given up. (The
-/// rusted statue of the sunset, loosened by the first blast at it, was struck at for a minute more, its step done by the statue's facing alone: the user, 2026-12-20,
-/// "character standing there doing nothing".)
-pub(super) fn strike(player: &mut Player, o: &Objective, who: &str, obj: &str) -> Result<bool, BridgeError> {
-    let had = player.story.shot.blows.as_ref().filter(|(at, _)| same(at, obj)).map_or(0, |(_, n)| *n);
-    if had >= BLOWS_IN_VAIN && !player.bridge.is("IsCharacter", obj)? {
-        let whole = player.bridge.query("GetHitpoints", &[serde_json::json!(obj), serde_json::Value::Null])?.and_then(|a| a.get(1).and_then(serde_json::Value::as_i64)).unwrap_or(0);
-        if whole <= 0 {
-            log_info!(LOG, "{}: {obj} has had {had} blows and no blow breaks it: given up", o.name);
-            player.story.shot.blows = None;
-            player.story.give_up(o.name);
-            return Ok(false);
-        }
-    }
-    log_info!(LOG, "{}: {who} attacks {obj}", o.name);
-    player.bridge.attack(who, obj)?;
-    player.story.shot.blow = Some(Instant::now());
-    player.story.shot.blows = Some((obj.to_string(), had + 1));
-    Ok(true)
-}
 
 /// The harm under which a blow does nothing to `obj`, where it is such rubble (see [`DEBRIS`]).
 pub(super) fn threshold(player: &Player, obj: &str) -> Result<Option<f64>, BridgeError> {
@@ -246,8 +224,10 @@ pub(super) fn breach(player: &mut Player, o: &Objective, who: &str, obj: &str, l
     let members = party(player)?;
     if weapons && !members.is_empty() {
         let member = &members[usize::try_from(blows).unwrap_or(0) % members.len()];
-        log_info!(LOG, "{}: {member} strikes at {obj} (a blow under {least:.0} does nothing to it; blow {})", o.name, blows + 1);
-        player.bridge.attack(member, obj)?;
+        if !blows::round(player, member, obj, o.name)? {
+            player.story.give_up(o.name);
+            return Ok(Step::Acted(format!("gave up on {}", o.name)));
+        }
         player.story.uses = (o.name, blows + 1);
         player.story.used_at = Some(Instant::now());
         return Ok(Step::Acted(format!("{}: struck at it", o.name)));
@@ -744,6 +724,8 @@ pub(super) fn shoot(player: &mut Player, o: &Objective, caster: &str, spell: &st
         // was left alive so, the cells opened under his eyes, and Wulbren died of him, 2026-12-20.)
         if times >= SHOTS.1 || life.is_none() || (life == whole && !player.bridge.is("IsCharacter", obj)?) {
             log_info!(LOG, "{}: {times} casts at {obj} and it is whole still ({life:?} of {whole:?}): no more are cast", o.name);
+            // (Of no use from now on: said and tried once, not before each blow.)
+            player.story.shot.idle.push((spell.to_string(), obj.to_string(), 2 * IN_VAIN));
             return Ok(None);
         }
     }

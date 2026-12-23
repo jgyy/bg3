@@ -181,6 +181,15 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
             Done::Either(&Done::Dead(GOBLIN_LEADERS[2]), &Done::Either(&Done::Status("KNOCKED_OUT", GOBLIN_LEADERS[2]), &Done::Flag(LEADERS_DEAD))),
         )
     },
+    // (With all three dead the tieflings ask the party to their feast, on the next night in camp, and Karlach asks for the night there of a host she thinks well of, 20 at
+    // least: the achievement "Hot Date" begins with it and with nothing else. Short of that she is talked with before the last of them falls, about what she is owed. Done at
+    // once for any lead but the Dark Urge.)
+    Objective {
+        optional: true,
+        with: &[KARLACH],
+        needs: Some(&Done::Both(&Done::Dead(GOBLIN_LEADERS[0]), &Done::Either(&Done::Dead(GOBLIN_LEADERS[2]), &Done::Status("KNOCKED_OUT", GOBLIN_LEADERS[2])))),
+        ..plain("win Karlach over before the last of the goblins' leaders falls", "WLD_Main_A", Goal::Talk(KARLACH), Done::Either(&Done::Liked(KARLACH, 20), &Done::Flag(LEADERS_DEAD)))
+    },
     // (The war chief last: with him down the checkpoint's guards, the backup, the worg pens and the scrying eyes turn on
     // the party (Act1_GOB_BattleStations.txt), and the drow is better struck with them still looking on.)
     Objective {

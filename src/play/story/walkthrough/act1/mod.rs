@@ -7,6 +7,7 @@ pub(super) mod after;
 pub(crate) mod fights;
 pub(super) mod goblins;
 pub(crate) mod grove;
+pub(crate) mod nearest;
 pub(crate) mod quests;
 pub(super) mod side;
 pub(crate) mod sweep;
@@ -83,6 +84,10 @@ const COMPANY_AVOID: &[&str] = &[
     "not team up",
     "i'll be back",
     "watch her carefully",
+    "ending you",
+    "you're finished",
+    "on your own",
+    "not getting involved",
 ];
 /// The flag set once all three are dead.
 const LEADERS_DEAD: &str = "GOB_State_LeadersAreDead_a1c5b01f-4b7f-47ab-82b0-d24d9c6d8bc6";
@@ -193,8 +198,8 @@ const HAS_INN_KEY: Done = Done::Held(INN_KEY);
 const INN_BARREL: &str = "S_PLA_ObstructionBoulder_37482bca-5618-4877-a70f-82f0cdb6ceb3";
 /// The jammed door between the halves of the burning inn's upper floor.
 const DESIRE_DOOR2: &str = "S_PLA_TavernInvestigation_DesireDoor2_e6b2f9ca-a59b-4842-8c1b-1b6499b884f7";
-/// The jammed door on the way upstairs in the burning inn.
-const INN_DOOR: &str = "S_PLA_TavernInvestigation_RoomDoor3_9fff6aeb-8bd1-43bd-b215-ef218729e0b1";
+/// The burnt door of the room Benryn lies in, in the south.
+pub(crate) const INN_DOOR: &str = "S_PLA_TavernInvestigation_RoomDoor3_9fff6aeb-8bd1-43bd-b215-ef218729e0b1";
 /// Whether the counsellor was got out, or the inn burnt down. (Not the flag of their being out, which goes on and
 /// off as they walk about.)
 const INN_OVER: Done =
@@ -443,7 +448,9 @@ const ARABELLA_DIED: &str = "DEN_ShadowDruid_State_KidDied_5b5de896-e733-47ae-81
 const KARLACH_HOSTILE: &str = "PLA_KarlachRecruitment_Event_KarlachHostile_cb16919b-08da-485c-a9df-7911ba1572d1";
 /// The latter.
 const KARLACH_LEFT_HOSTILE: &str = "ORI_WyllConfrontation_State_KarlachLeftHostile_7571e7ce-ed9c-4495-a8c7-1bba1fc01c74";
-/// The helm's weak devils (a blow each, and their experience).
+/// Whom the helm's fight is fought against for their experience, in order: the weak devils (a blow each), then Commander Zhalk while the mind flayer is at him (on
+/// Explorer he has 105 hit points of his 150, bg3.wiki/wiki/Commander_Zhalk), and the mind flayer, who turns on the party as soon as he has fallen
+/// (TUT_Helm.txt).
 const HELM_DEVILS: &[&str] = &[
     "S_TUT_Helm_Devil_000_1650c758-c9c2-d487-387d-22a269fd7918",
     "S_TUT_Helm_Devil_001_8262153a-b469-d119-2041-8316e0648ae0",
@@ -451,6 +458,8 @@ const HELM_DEVILS: &[&str] = &[
     "S_TUT_Helm_DevilBackUp_001_c6b3a323-d7cf-4b02-8a21-fefeaf3e7a0a",
     "S_TUT_Helm_DevilBackUp_002_4afad8cc-436e-4d16-8b33-7e59a470d4a8",
     "S_TUT_Helm_DevilBackUp_003_a73bd45a-99b6-4486-a280-846ddd586b78",
+    "S_TUT_Helm_Devil_005_ed103005-fd71-457d-ae6c-39654bbd8f2e",
+    "S_TUT_Helm_MindFlayer_22a400ec-5f01-4659-82e1-aed0b203c846",
 ];
 
 /// The stretch's beginning, in order: the Nautiloid, the company, the grove's gate and the child the druids hold.
@@ -462,8 +471,9 @@ pub(super) const LINE: &[Objective] = &[
         stays: true,
         // (Once out, the brain asks to come along: "All right, let's go." Never a bare "help": it picked "I helped you once, but
         // that's all I can do", which turns the brain away, kills it by the story, and sent the party back to the same roll for ever.)
-        prefer: &["prise", "extraction", "let's go", "free", "pull", "remove"],
-        avoid: &["destroy", "break", "kill", "mutilate", "crush", "stab", "leave", "attack", "i helped you once", "not with you"],
+        // (The Dark Urge alone may "imagine a brain full of holes" once it is out: the first answer offered, it crippled the brain, 2026-12-23.)
+        prefer: &["prise", "extraction", "spare the creature", "let's go", "free", "pull", "remove"],
+        avoid: &["destroy", "break", "kill", "mutilate", "crush", "stab", "leave", "attack", "full of holes", "i helped you once", "not with you"],
         // (A roll failed and the brain damaged: taken back. Not `TUT_Lab_State_TryKillBrain`: it is set when the brain comes out
         // whole too, the body it leaves dying of it.)
         undo: &["TUT_Lab_State_LobotomizedBrain_d303b55f-b9b1-4acc-b052-26622a337867"],
@@ -520,12 +530,12 @@ pub(super) const LINE: &[Objective] = &[
     // The Nautiloid (TUT_Helm.txt): using the helm's control panel (the transponder) starts the crash.
     Objective {
         in_combat: Some("TUT_Helm"),
-        // (The weak devils are fought for their experience; Zhalk and the cambions that come later strike a party
-        // of level 1 down, so with only they left, or from the 11th round (the ship crashes as the 16th begins), the
-        // transponder is made for.)
+        // (All but the two cambions are fought for their experience, the user's wish, 2026-12-23: "eat up all possible exp there": the devils, Zhalk and the mind
+        // flayer are 58 points of the hundred a party of level 1 lacks for the second. The cambions struck Us down that day with all of that won: with only they
+        // left, or from the 11th round (the ship crashes as the 16th begins), the transponder is made for.)
         focus: HELM_DEVILS,
         after_round: 11,
-        spare: &["TUT_Helm_Devil_005", "TUT_Helm_BackUpCambion"],
+        spare: &["TUT_Helm_BackUpCambion", "Helm_Dead_"],
         ..plain("use the Nautiloid's transponder", "TUT_Avernus_C", Goal::Use("S_TUT_Helm_ControlPanel_bcbba417-6403-40a6-aef6-6785d585df2a"), Done::LeftLevel("TUT_Avernus_C"))
     },
     // The crash site (WLD_Main_A): three companions for a party of four.
@@ -556,12 +566,15 @@ pub(super) const LINE: &[Objective] = &[
     Objective { prefer: COMPANY, avoid: COMPANY_AVOID, ..plain("recruit Astarion", "WLD_Main_A", Goal::Talk(ASTARION), Done::Flag(ON_THE_TEAM[0])) },
     // Act1_DEN_RaidingParty.txt: goblins raid the Emerald Grove's gate as the party comes near; driving them off is the
     // first real fight (the experience is needed: Act 2 is meant for level 5).
-    plain(
-        "drive the goblin raid off the grove's gate",
-        "WLD_Main_A",
-        Goal::Reach("S_DEN_ApproachingGatesVB_211654fb-d641-4d84-a8f6-52b32de8320a", 4.0),
-        Done::Flag("DEN_RaidingParty_Quest_GoblinRaidOver_98712d90-c46b-20c4-c4df-02c0117e85a5"),
-    ),
+    Objective {
+        rested: true,
+        ..plain(
+            "drive the goblin raid off the grove's gate",
+            "WLD_Main_A",
+            Goal::Reach("S_DEN_ApproachingGatesVB_211654fb-d641-4d84-a8f6-52b32de8320a", 4.0),
+            Done::Flag("DEN_RaidingParty_Quest_GoblinRaidOver_98712d90-c46b-20c4-c4df-02c0117e85a5"),
+        )
+    },
     // Act1_DEN_WyllRecruitment.txt: after the fight at the gate Wyll stands inside the grove, by the tieflings'
     // cave, and is asked along there. Before Karlach, and before the Mountain Pass: he leaves the grove for good
     // when she is recruited first, and when the pass is entered without him.
@@ -625,12 +638,28 @@ pub(super) const WILDS: &[Objective] = &[
         braves: true,
         ..plain("take the innkeeper's key to the counsellor's door", "WLD_Main_A", Goal::Take(INN_KEY), Done::Either(&HAS_INN_KEY, &INN_OVER))
     },
+    // Benryn, the half-elf pinned under a beam in the same inn (Act1_PLA_TavernInvestigation_Surroundings.txt): the inn's end is his, as it is the counsellor's.
+    // Before the counsellor: whichever door of his room gives way first sets it on fire (`PROC_PLA_Tavern_StartCollapse`), and he, five hit points in all, is
+    // dead a quarter of a minute later ("i think someone ally died fix it", the user, 2026-12-23). By the burnt door in the south, struck down by all: he lies
+    // three metres behind it ([`super::super::strikes::beam`]), and once it is down (`Door3Destroyed`) he makes his own way out, by a passage with no fire in it. Freed by
+    // the door in the north he asks to be led, and burned to death following the party through the flames. At the game's own pace till he is out.
+    Objective {
+        optional: true,
+        stays: true,
+        braves: true,
+        ..plain("break down the burnt door before Benryn", "WLD_Main_A", Goal::Attack(INN_DOOR), Done::Either(&Done::Destroyed(INN_DOOR), &Done::Either(&Done::Flag(BENRYN_FREED), &INN_OVER)))
+    },
     Objective {
         optional: true,
         alone: true,
         stays: true,
         braves: true,
-        ..plain("break into the burning inn's upstairs", "WLD_Main_A", Goal::Attack(INN_DOOR), Done::Either(&Done::Destroyed(INN_DOOR), &INN_OVER))
+        hurried: true,
+        prefer: &["lift the wreckage", "grip the wreckage", "the door's that way", "on your own", "lift", "pull", "help", "free"],
+        avoid: &["leave", "abandon", "kill", "ignore", "pretend"],
+        // (Done once the beam is off. By where the host stood near the spot Benryn runs to, it came and went with each step
+        // of the walk after the counsellor, and the party turned back and forth between the two.)
+        ..plain("free Benryn from the beam in the burning inn", "WLD_Main_A", Goal::Talk(BENRYN), Done::Either(&Done::Flag(BENRYN_FREED), &INN_OVER))
     },
     // The door, used with the key in the pack, unlocks (the door's talk, with its rolls, is for those without one).
     Objective {
@@ -661,19 +690,6 @@ pub(super) const WILDS: &[Objective] = &[
         stays: true,
         braves: true,
         ..plain("break down the counsellor's door", "WLD_Main_A", Goal::Attack(FLORRICK_DOOR), Done::Either(&Done::Destroyed(FLORRICK_DOOR), &INN_OVER))
-    },
-    // Benryn, the half-elf pinned under a beam in the same inn (Act1_PLA_TavernInvestigation_Surroundings.txt): the
-    // inn's end is his, as it is the counsellor's. Freed by the beam's lift, then led out.
-    Objective {
-        optional: true,
-        alone: true,
-        stays: true,
-        braves: true,
-        prefer: &["follow me", "come on", "lift", "pull", "help", "free"],
-        avoid: &["leave him", "abandon", "kill", "ignore"],
-        // (Done once the beam is off. By where the host stood near the spot Benryn runs to, it came and went with each step
-        // of the walk after the counsellor, and the party turned back and forth between the two.)
-        ..plain("free Benryn from the beam in the burning inn", "WLD_Main_A", Goal::Talk(BENRYN), Done::Either(&Done::Flag(BENRYN_FREED), &INN_OVER))
     },
     // (The counsellor is out once past the entrance; the host stays by them till then.)
     // (Spoken to, not stood by: the talk once they are out is what sets the inn over, and the host stood ten metres off in the fire, with no way to them, 2026-12-18.)

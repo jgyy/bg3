@@ -13,6 +13,7 @@ pub mod dialog;
 pub mod memory;
 pub mod menus;
 use menus::shown::{up_long_enough, POPUPS, SHOWN};
+pub mod hunger;
 pub mod pack;
 pub mod party;
 mod rollback;
@@ -147,7 +148,7 @@ pub struct Player {
     /// the character asked for the next playthrough's creation
     pub(crate) character: menus::creation::Character,
     /// the campaign played
-    campaign: crate::campaigns::Now,
+    pub(crate) campaign: crate::campaigns::Now,
     /// how many times faster than normal the game runs now
     pub speed: f64,
     /// when the game's speed last changed (a run at the quicker clock read at the slower one looks like a leap)
@@ -531,6 +532,11 @@ impl Player {
         }
         self.dialog_sought = Some(Instant::now());
         let selected = self.bridge.host_character()?.unwrap_or_default();
+        // (Not away from one who speaks, its lines hidden by a scene: Wyll's talk of Karlach lost the lead to Shadowheart, who was in none of it, and stood empty for
+        // a minute: "now game is stuck fix it", the user, 2026-12-23.)
+        if self.bridge.speaks_in(&selected)?.is_some_and(|instance| self.state.dialogs.contains_key(&instance)) {
+            return Ok(None);
+        }
         for member in story::party(self)? {
             if crate::bridge::osi::same(&member, &selected) {
                 continue;
@@ -599,7 +605,8 @@ impl Player {
         // A conversation (played as a scene), the window for a gift it asks for, or a film: the story's own pace.
         self.cutscene = screen.has_widget("Dialogue") || screen.has_widget("Donate") || self.state.movie;
         // (A check's dice are the conversation's too: while they roll the screen shows them, and no line.)
-        if screen.has_widget("Dialogue") || screen.has_widget("ActiveRoll") || !self.state.in_dialog() {
+        // (And the window for a gift is: with control handed to and fro behind it, it listed the things of whoever was selected, 2026-12-23.)
+        if ["Dialogue", "ActiveRoll", "Donate"].iter().any(|w| screen.has_widget(w)) || !self.state.in_dialog() {
             self.dialog_unshown = None;
         } else if let Some(step) = self.shown_elsewhere()? {
             return Ok(step);
@@ -653,7 +660,7 @@ impl Player {
                 return Ok(step);
             }
         }
-        if let Some(step) = party::feed(self, &screen)? {
+        if let Some(step) = hunger::feed(self, &screen)? {
             return Ok(step);
         }
         if let Some(step) = story::loot::window(self, &screen)? {
@@ -758,6 +765,7 @@ impl Player {
             if load {
                 self.story.rewind_once_used(saved);
                 self.story.explore.visits.rewind(saved);
+                self.story.loot.finds.rewind(saved);
                 let unread = self.story.loot.books.rewind(saved);
                 if unread > 0 {
                     log_info!(LOG, "{unread} books read since that save was made are unread in it: to be read again");

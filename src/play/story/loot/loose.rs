@@ -28,6 +28,8 @@ const GEAR_WORTH: i64 = 30;
 /// How long the host may walk towards one thing before it is left (a thing a few steps off that takes longer lies
 /// somewhere awkward, and is not worth more).
 const PATIENCE: Duration = Duration::from_secs(15);
+/// How many metres off a thing is for each second more it is walked towards.
+const PACE: f64 = 2.0;
 /// How long a walk to a thing may get no nearer it before the thing is left.
 const NO_NEARER: Duration = Duration::from_secs(6);
 /// How many things are asked about in one go.
@@ -85,6 +87,26 @@ pub(super) struct Loose {
 }
 
 impl Loose {
+    /// Whether `thing` was picked up or left for good.
+    pub(super) fn done(&self, thing: &String) -> bool {
+        self.done.contains(thing)
+    }
+
+    /// Leaves `thing` for good.
+    pub(super) fn leave(&mut self, thing: &str) {
+        self.done.push(thing.to_string());
+    }
+
+    /// Whether something is walked to.
+    pub(super) fn under_way(&self) -> bool {
+        self.going.is_some()
+    }
+
+    /// Has `thing` walked to and picked up next.
+    pub(super) fn make_for(&mut self, thing: &str) {
+        (self.going, self.best) = (Some((thing.to_string(), Instant::now())), None);
+    }
+
     /// Forgets which things were picked up or left (see `Loot::look_again`).
     pub(super) fn forget_done(&mut self) {
         self.done.clear();
@@ -187,7 +209,7 @@ fn worth(player: &mut Player, lying: &[String], everything: bool) -> Result<Vec<
 }
 
 /// The things of the level worth picking up, asked of the game once a level.
-fn things(player: &mut Player) -> Result<Vec<Thing>, BridgeError> {
+pub(super) fn things(player: &mut Player) -> Result<Vec<Thing>, BridgeError> {
     let (level, names) = crate::play::story::chart::objects_named(player, &[""]);
     if level.is_empty() {
         return Ok(Vec::new());
@@ -309,7 +331,7 @@ pub(super) fn pick(player: &mut Player, host: &str, reach: Reach, food_reach: f6
         done(player, thing);
         return Ok(None);
     }
-    if since.elapsed() > PATIENCE || !travel::hop(player, host, &thing, "pick up")? {
+    if since.elapsed() > PATIENCE + Duration::from_secs_f64(d / PACE) || !travel::hop(player, host, &thing, "pick up")? {
         log_info!(LOG, "leaving {thing} ({d:.0} m off): no quick way to it");
         done(player, thing);
         return Ok(None);

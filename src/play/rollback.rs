@@ -72,6 +72,9 @@ const STUCK_AGAIN: u32 = 3;
 /// How often a save is loaded for the same one in all before they are let be: had back each time and lost again in the same fight,
 /// Volo was loaded back for four times in seven minutes, and nothing would have ended it.
 const LOST_TIMES: u32 = 14;
+/// The same for one of the ten companions, who are to be with the party to its end whatever it takes ("make sure no party members leave party or die
+/// permanently", the user, 2026-12-23).
+const LOST_TIMES_OF_THE_TEN: u32 = 60;
 /// How long the game may bar its pause menu before the newest save is loaded by its key, to reach the older one from there.
 const BARRED: Duration = Duration::from_secs(3);
 /// How many saves laid aside are remembered (the game's list holds fewer).
@@ -339,6 +342,11 @@ impl Player {
     /// before it was saved again, the timeline gone back from was played on (2026-12-23: back to quicksave 1431 for the counsellor's life, and the
     /// next morning on from the autosave she had been led to her death from). The newest save not laid aside is asked for by its number then.
     pub(super) fn never_continue_one_aside(&mut self, screen: &Screen) {
+        // (Nor is another campaign's gone on with where the one begun was closed before its first save: it is begun again.)
+        if screen.has_widget("MainMenu") && !["DMSettings", "CharacterCreation", "LoadGame"].iter().any(|w| screen.has_widget(w)) && self.campaign.lost_unsaved() {
+            log_info!(LOG, "the playthrough begun was closed before its first save: it is begun again");
+            self.new_game = true;
+        }
         if !screen.has_widget("MainMenu") || screen.has_widget("LoadGame") || self.reload || self.new_game || self.branches.under.is_some() || self.aside.saves.is_empty() {
             return;
         }
@@ -519,6 +527,11 @@ impl Player {
         self.kept.looked = Some(Instant::now());
         let Some(host) = self.story.host().map(str::to_string) else { return Ok(None) };
         let Some(look) = company::look(self, &host)? else { return Ok(None) };
+        if look.approvals != self.kept.approvals {
+            let told: Vec<String> = look.approvals.iter().filter(|now| !self.kept.approvals.contains(now)).map(|(name, rating)| format!("{name} {rating}")).collect();
+            log_info!(LOG, "what they think of the host now: {}", told.join(", "));
+            self.kept.approvals.clone_from(&look.approvals);
+        }
         // (Another land than at the last look: nobody has left the company by the party's journey.)
         if self.kept.land != self.state.level {
             self.kept.land.clone_from(&self.state.level);
@@ -533,6 +546,10 @@ impl Player {
             if company::still_lost(&self.kept, &look, name) {
                 if step + 1 < company::STEPS_BACK.len() {
                     return Ok(Some(self.load_for(name, step + 1)));
+                }
+                // (One of the ten is looked for in the oldest of them again: the saves made since are laid aside with each load.)
+                if company::of_the_ten(name) && *self.kept.times.entry(name).and_modify(|times| *times += 1).or_insert(1) <= LOST_TIMES_OF_THE_TEN {
+                    return Ok(Some(self.load_for(name, step)));
                 }
                 log_warning!(LOG, "{name} is lost in every save gone back to: let be");
                 self.kept.let_be.insert(name);
@@ -573,7 +590,8 @@ impl Player {
             let times = self.kept.times.entry(name).or_default();
             *times += 1;
             let times = *times;
-            if times <= LOST_TIMES {
+            let most = if company::of_the_ten(name) { LOST_TIMES_OF_THE_TEN } else { LOST_TIMES };
+            if times <= most {
                 log_warning!(LOG, "{name} of the company is lost ({how:?}), for the {times}. time");
                 // (Lost within moments of the load: the save was made with it on its way. Volo burned as the fight for him was won, and
                 // the save made of it had him die two seconds in.)
@@ -586,7 +604,7 @@ impl Player {
                 }
                 return Ok(Some(self.load_for(name, company::first_step(times, doomed))));
             }
-            log_warning!(LOG, "{name} was had back {LOST_TIMES} times and lost again each time: let be");
+            log_warning!(LOG, "{name} was had back {most} times and lost again each time: let be");
             self.kept.let_be.insert(name);
         }
         self.kept.leaving = None;

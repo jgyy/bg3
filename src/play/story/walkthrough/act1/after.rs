@@ -1,6 +1,7 @@
 //! The first act's stretch after the goblin camp's fall: the owlbear's cub, the Underdark and Grymforge, the wild country's last
 //! corners. It is cut where the side quests of `side` belong, each in the land it is done in.
 
+use super::grove::{HAS_IRON, HEART_MENDED};
 use super::*;
 
 /// Set once the story has brought the cub, sent out of its cave, to the goblins' camp in the chicken's place (Act1_GOB_ChickenChase.txt:
@@ -394,6 +395,9 @@ const MASTERWORK_JOURNAL: &str = "S_FOR_MasterworkJournal_cee097d0-630e-494d-839
 /// The apprentice's plans of the masterwork weapon, in that house's cellar: they tell of the Sussur bark (a Nature check of 15).
 const MASTERWORK_PLANS: &str = "S_FOR_MasterworkPlans_e2496600-f704-4160-be88-8cb38f001d0f";
 
+/// The infernal iron in a locked chest of the same cellar, at about (-434, 16, -369).
+const CELLAR_IRON: &str = "S_ORI_InfernalMetal_002_e9ad4534-e879-4a61-971e-ef6466889672";
+
 /// The masterwork cellar's key, and the masterwork's journal and plans.
 pub(crate) const C1: &[Objective] = &[
     // (What was too strong before the goblins fell, and what opened since.)
@@ -416,6 +420,9 @@ pub(crate) const C1: &[Objective] = &[
     // for: the weapon is left unmade, the quest open (it is one of Act 1's side journal entries that need no closing).
     Objective { optional: true, ..plain("take the blacksmith Highcliff's journal", "WLD_Main_A", Goal::Take(MASTERWORK_JOURNAL), Done::Held(MASTERWORK_JOURNAL)) },
     Objective { optional: true, ..plain("take the blacksmith's apprentice's plans from the cellar", "WLD_Main_A", Goal::Take(MASTERWORK_PLANS), Done::Held(MASTERWORK_PLANS)) },
+    // The infernal iron in the locked chest of that cellar, the one piece to be had before the goblins fall: Dammon mends Karlach's engine with it while the grove stands as it
+    // is ("Absolutely - let's see what he can do." is worth 10 of her approval, and what she says of it after 10 more).
+    Objective { optional: true, ..plain("take the infernal iron from the smith's cellar", "WLD_Main_A", Goal::Take(CELLAR_IRON), Done::Either(&Done::Flag(HAS_IRON), &HEART_MENDED)) },
 ];
 
 /// The wild country's last corners, its camps, and the last hunt.

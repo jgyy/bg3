@@ -275,7 +275,7 @@ pub(super) fn needs_mending(player: &mut Player) -> Result<bool, BridgeError> {
                 return Ok(true);
             }
         }
-        if super::CASTERS.iter().any(|c| crate::bridge::osi::same(c, &member)) {
+        if super::casts(&member) {
             let (has, rested) = crate::play::combat::budget::slots(player, &member)?;
             if rested > 0.0 && has < MENDS.2 * rested {
                 return Ok(true);

@@ -6,8 +6,14 @@
 //! Orin, the father's gift, and the brain claimed for him. With the gift taken the story itself takes from the party whoever will not have it
 //! (LOW_BhaalTemple_PostBattleDarkUrge_Acceptance: Jaheira and Minsc come back with the Harpers to kill the host, whatever is said), and no save has them back.
 
+use std::sync::{Mutex, PoisonError};
+
+use serde_json::{json, Value};
+
+use super::super::progress::{done, open};
 use super::super::quests::HEART_TWO;
-use super::super::{plain, Done, Goal, Objective, KARLACH};
+use super::super::{plain, Done, Goal, Objective, KARLACH, MAIN_LINE};
+use crate::bridge::osi::guid;
 use crate::bridge::BridgeError;
 use crate::play::Player;
 
@@ -48,9 +54,19 @@ pub(crate) fn leads(player: &Player) -> Result<bool, BridgeError> {
     }
 }
 
+/// Who the Dark Urge is, by their id, where one leads the campaign under way.
+static URGE: Mutex<Option<String>> = Mutex::new(None);
+
+/// Whether `who` is the Dark Urge leading the campaign under way: a sorcerer, as the game makes it. (Told by the companions' names alone who casts, it was taken
+/// for one who fights with a weapon, and shot its crossbow through every fight of the prologue, no spell cast, 2026-12-23.)
+pub(crate) fn sorcerer(who: &str) -> bool {
+    URGE.lock().unwrap_or_else(PoisonError::into_inner).as_deref().is_some_and(|urge| urge == guid(who))
+}
+
 /// What there is to know of the lead now.
 pub(crate) fn look(player: &Player) -> Result<Lead, BridgeError> {
     let urge = leads(player)?;
+    *URGE.lock().unwrap_or_else(PoisonError::into_inner) = player.story.host().filter(|_| urge).map(|host| guid(host).to_string());
     Ok(Lead { urge, accepted: urge && player.bridge.flag(FATHER_ACCEPTED, crate::play::story::NULL_GUID)? })
 }
 
@@ -58,6 +74,39 @@ pub(crate) fn look(player: &Player) -> Result<Lead, BridgeError> {
 /// the nights the tieflings' celebration may fall on, until the two are courting (only there does she ask). None for any other lead.
 pub(crate) fn courted(player: &Player, host: &str) -> Result<Option<(&'static str, &'static str, &'static str)>, BridgeError> {
     Ok(if player.story.lead.urge && !player.bridge.flag(COURTING, host)? { Some((KARLACH, INVITED, TIEFLINGS_GONE)) } else { None })
+}
+
+/// Whether `who`, whom the Dark Urge courts, thinks at least this well of it: held to be so where it leads no campaign, and once the two are courting.
+pub(in crate::play::story::walkthrough) fn liked(player: &Player, host: &str, who: &str, least: i64) -> Result<bool, BridgeError> {
+    if !player.story.lead.urge || player.bridge.flag(COURTING, host)? {
+        return Ok(true);
+    }
+    let rating = player.bridge.query("GetApprovalRating", &[json!(who), json!(host), Value::Null])?;
+    Ok(rating.and_then(|a| a.get(2).and_then(Value::as_i64)).is_some_and(|rating| rating >= least))
+}
+
+/// The first act's steps that bring Karlach into the party, in their order.
+const TO_HER: [&str; 2] = ["strike down the false paladins at the tollhouse", "recruit Karlach"];
+
+/// What a campaign the Dark Urge leads does in the wild country before anything else once the party is strong enough for it: the way to Karlach. (She asks for the night of
+/// the tieflings' feast only of a host she thinks well of, 20 at least, and what she thinks is made of what is said and done with her by. Left to the nearest-first order
+/// she came along once the grove and the goblins' road were all talked through, and "Hot Date" would have hung on what was left, 2026-12-23. "make sure this round focus
+/// on all remaining steam achievements", the user.) A quest's step under way is ended first; only the roaming is left for it.
+pub(in crate::play::story::walkthrough) fn pressing(player: &mut Player, host: &str, level: &str) -> Result<Option<&'static Objective>, BridgeError> {
+    if level != "WLD_Main_A" || !player.story.lead.urge {
+        return Ok(None);
+    }
+    if player.story.current().is_some_and(|o| !matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_)) && !TO_HER.contains(&o.name)) {
+        return Ok(None);
+    }
+    for name in TO_HER {
+        let Some(step) = MAIN_LINE.iter().find(|o| o.name == name) else { continue };
+        if player.story.given_up.contains_key(name) || done(player, host, level, step)? {
+            continue;
+        }
+        return Ok(if open(player, host, level, step)? { Some(step) } else { None });
+    }
+    Ok(None)
 }
 
 /// The night by the fire in the cursed lands, Karlach's engine mended for good: done at once for whoever is not courting her.
@@ -73,12 +122,17 @@ pub(in crate::play::story::walkthrough) const TOWN: &[Objective] =
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::MAIN_LINE;
     use super::*;
 
     /// Where the step of this name stands in the main line.
     fn at(name: &str) -> usize {
         MAIN_LINE.iter().position(|o| o.name == name).unwrap_or_else(|| panic!("{name}: in the line"))
+    }
+
+    #[test]
+    fn the_way_to_karlach_is_two_steps_of_the_line() {
+        assert!(at(TO_HER[0]) < at(TO_HER[1]));
+        assert!(TO_HER.iter().all(|name| MAIN_LINE[at(name)].level == "WLD_Main_A"));
     }
 
     #[test]

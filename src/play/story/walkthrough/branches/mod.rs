@@ -322,6 +322,8 @@ pub(crate) fn begin(player: &mut Player, asked: &str, after_credits: bool) -> bo
         return false;
     }
     let (quick, number) = from.unwrap_or(branch.from);
+    // (It may be begun at a save of another campaign.)
+    campaigns::look_among(campaigns::Whose::Anybodys);
     player.load_numbered(quick, number);
     if !player.reload {
         return false;

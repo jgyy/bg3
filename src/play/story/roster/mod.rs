@@ -87,6 +87,8 @@ pub(super) struct Roster {
     far: Option<(String, Instant)>,
     /// the training of those who stay in camp
     drill: drill::Drill,
+    /// when the party last went to camp to fetch the one the Dark Urge courts
+    fetched: Option<Instant>,
     /// the last journey to camp made to fill a party short of four: when, how many in a row brought nobody, and how big the party was
     filled: Option<(Instant, u32, usize)>,
 }
@@ -170,13 +172,14 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
         Vec::new()
     };
     let trained: Vec<&str> = trained.iter().map(String::as_str).collect();
+    let courted = player.story.lead.urge && super::company::of_the_team(player, KARLACH)?;
     let wanted: &[&str] = match o.with {
         [] if !trained.is_empty() => &trained,
         // (In the camp the party rests in before the boat, never a journey of its own.)
         [] if camped && o.name == THE_BOAT && super::company::of_the_team(player, KARLACH)? => &brain,
         [] if camped && HAD_BACK_IN.contains(&o.level) => &usual,
-        // (The one the Dark Urge courts walks with it from the first camp she stands in, see `party::walking_with`.)
-        [] if camped && player.story.lead.urge && super::company::of_the_team(player, KARLACH)? => &[KARLACH],
+        // (The one the Dark Urge courts walks with it from the day she joins, see `party::walking_with`: she is fetched from camp, not met there by chance.)
+        [] if courted && (camped || fetches_her(player, host, o)?) => &[KARLACH],
         [] => return fill(player, screen, host, o),
         with => with,
     };
@@ -192,9 +195,13 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
         return Ok(None);
     };
     if !camped {
-        return to_camp(player, screen, o, &next);
+        let step = to_camp(player, screen, o, &next)?;
+        if o.with.is_empty() && matches!(step, Some(Step::Acted(_))) {
+            player.story.roster_of.fetched = Some(Instant::now());
+        }
+        return Ok(step);
     }
-    if o.with.is_empty() && trained.is_empty() && wanted_soon(player, host, &party, o)? {
+    if o.with.is_empty() && trained.is_empty() && !courted && wanted_soon(player, host, &party, o)? {
         return Ok(None);
     }
     let arrived = *player.story.roster_of.arrived.get_or_insert_with(Instant::now);
@@ -255,6 +262,9 @@ fn fill_wait(fruitless: u32) -> Duration {
     FILL_BACKOFF * 2u32.pow(fruitless.min(FILL_MOST.ilog2()))
 }
 
+/// How long after a journey to camp for the one the Dark Urge courts the next is made, where she did not come along.
+const FETCH_EVERY: Duration = Duration::from_secs(10 * 60);
+
 /// How long after a journey to camp to fill a party short of four the party takes no rest there.
 const FILL_VISIT: Duration = Duration::from_secs(3 * 60);
 
@@ -273,7 +283,7 @@ impl Roster {
 /// happens, and at once when the party's size has changed since (somebody fell, or came). (The party walked on three strong for
 /// hours, a long rest in camp every quarter of an hour the only way to a fourth, 2026-12-18.)
 fn fill(player: &mut Player, screen: &Screen, host: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
-    if player.state.in_camp(host) || player.story.holding_inn.0 || o.stays || !o.unseen.is_empty() || o.level == super::walkthrough::interlude::INTERLUDE || player.travel.solo {
+    if player.state.in_camp(host) || !may_leave(player, o) {
         return Ok(None);
     }
     let size = super::party(player)?.len();
@@ -290,8 +300,10 @@ fn fill(player: &mut Player, screen: &Screen, host: &str, o: &Objective) -> Resu
         return Ok(None);
     }
     let mut waiting = None;
+    // (Only those of the company wait in camp. Shadowheart lay on the beach, not asked along yet: the party left it for camp as it woke there, which the story
+    // takes for having left her for dead. She was at the grove's gate 340 m off when it came back, and the Dark Urge fell alone to the first two devourers, 2026-12-23.)
     for c in crate::play::party::camp_candidates(host, player.story.lead) {
-        if !player.bridge.in_party(c)? && !player.bridge.is("IsDead", c)? {
+        if super::company::of_the_team(player, c)? && !player.bridge.in_party(c)? && !player.bridge.is("IsDead", c)? {
             waiting = Some(c);
             break;
         }
@@ -304,6 +316,21 @@ fn fill(player: &mut Player, screen: &Screen, host: &str, o: &Objective) -> Resu
         player.story.roster_of.filled = Some((Instant::now(), fruitless, size));
     }
     Ok(step)
+}
+
+/// Whether the party may leave `o` for a journey to camp: not in the middle of what is lost once it leaves, nor where it goes on alone or unseen.
+fn may_leave(player: &Player, o: &Objective) -> bool {
+    !(player.story.holding_inn.0 || o.stays || !o.unseen.is_empty() || o.level == super::walkthrough::interlude::INTERLUDE || player.travel.solo)
+}
+
+/// Whether Karlach, whom the Dark Urge courts, is to be fetched from camp now: she waits there, out of the party. (She thinks better only of a host she walks
+/// with, and has the first act alone to come to 20 of approval, or there is no night with her at the feast, and no "Hot Date".)
+fn fetches_her(player: &mut Player, host: &str, o: &Objective) -> Result<bool, BridgeError> {
+    let visiting = player.story.roster_of.visit.is_some_and(|t| t.elapsed() < VISIT_EVERY);
+    if !may_leave(player, o) || (!visiting && player.story.roster_of.fetched.is_some_and(|t| t.elapsed() < FETCH_EVERY)) {
+        return Ok(false);
+    }
+    Ok(!player.bridge.in_party(KARLACH)? && !player.bridge.is("IsDead", KARLACH)? && !upkeep::lingering(player, host)?)
 }
 
 /// Whether somebody of `party` who does not walk with `host` otherwise is needed by one of the next few objectives after `o` that ask

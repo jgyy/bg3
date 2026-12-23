@@ -110,7 +110,7 @@ const HELP_TIME: Duration = Duration::from_secs(10);
 
 /// How much clear of a blast the party and the bystanders stand.
 pub(super) const CLEAR_OF_BLAST: f64 = 1.0;
-/// The companions who fight from afar (Gale the wizard, Shadowheart the cleric, Wyll the warlock).
+/// The companions who fight from afar (Gale the wizard, Shadowheart the cleric, Wyll the warlock); the Dark Urge, a sorcerer, does too.
 const CASTERS: [&str; 3] = ["ad9af97d-75da-406a-ae13-7071c563f604", "3ed74f06-3c60-42dc-83f6-f034cb47c679", "c774d764-4a17-48dc-b470-32ace9ce447d"];
 /// Ranged cantrips, best first: cast by casters, and by anyone whose enemy is out of reach.
 const CANTRIPS: [&str; 8] =
@@ -333,7 +333,7 @@ pub fn known(player: &Player, who: &str) -> Result<Vec<&'static str>, BridgeErro
 
 /// Whether `who` fights from afar.
 pub fn caster(who: &str) -> bool {
-    CASTERS.contains(&guid(who))
+    CASTERS.contains(&guid(who)) || crate::play::story::walkthrough::urge::sorcerer(who)
 }
 
 /// Parts of the names of those who throw off whatever was laid on them as their turn begins (Ptaris and his images: "Psionic
@@ -470,9 +470,10 @@ pub(super) fn ally_in_need(player: &Player, who: &str, low: f64) -> Result<Optio
 
 /// The names the soldiers called into the last battle bear (Act3c_END_AllyAbilities.txt): a scroll raises none of them (one was read over
 /// a Flaming Fist atop the brain in vain, 2026-12-17), and the company's allies bear none of these.
-/// (Nor the intellect devourers the Emperor sends into the intermezzo's camp, left behind there with the camp as the party takes the portal: two scrolls
+/// (Nor the dead that lay about the Nautiloid's helm before its fight: two scrolls each time it was fought, 2026-12-23. Nor the intellect devourers the Emperor sends into the intermezzo's camp, left behind there with the camp as the party takes the portal: two scrolls
 /// were read over two of them, 2026-12-20.)
-const CALLED_IN: [&str; 6] = ["S_END_", "S_LOW_Guildhall_Zhent_Mercenary", "S_LOW_Guildhall_Bodyguard", "S_MOO_AssaultHarper", "S_HAV_HavenOutcasts_", "Intellect_Devourer_"];
+const CALLED_IN: [&str; 8] =
+    ["Helm_Dead_", "Helm_MindFlayer_Dead", "S_END_", "S_LOW_Guildhall_Zhent_Mercenary", "S_LOW_Guildhall_Bodyguard", "S_MOO_AssaultHarper", "S_HAV_HavenOutcasts_", "Intellect_Devourer_"];
 
 /// The allies who fought beside the party (not of it, and none of the summoned, who go when they fall) and lie dead in this fight,
 /// nearest `who` first: a scroll of revivify is read over them as over the party's own.

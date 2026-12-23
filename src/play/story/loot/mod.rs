@@ -14,6 +14,7 @@
 //! walked up to and emptied the same way: the ones near the host's way as it goes, and all within a long walk when
 //! a hunt is what it is at (a party with nothing to eat rests by halves, and loses the fights after).
 
+pub(crate) mod about;
 pub(crate) mod books;
 pub(crate) mod finds;
 mod food;
@@ -237,7 +238,7 @@ pub struct Loot {
     /// the books read
     pub(crate) books: books::Books,
     /// what passed checks have shown
-    finds: finds::Finds,
+    pub(crate) finds: finds::Finds,
     /// the choices already clicked in the reward window open
     chosen: Vec<i64>,
     /// when a choice was last clicked there
@@ -291,7 +292,7 @@ impl Loot {
         self.emptied.clear();
         self.round.clear();
         self.traps = traps::Traps::default();
-        self.finds = finds::Finds::default();
+        self.finds.loaded();
         self.foraging = None;
         self.belongings_asked = None;
         self.belongings = None;

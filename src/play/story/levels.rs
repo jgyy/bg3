@@ -12,9 +12,9 @@ use serde_json::json;
 
 use crate::bridge::ui::{Node, Screen};
 use crate::bridge::BridgeError;
-use crate::log_info;
 use crate::logging::Logger;
 use crate::play::{Player, Step};
+use crate::{log_debug, log_info};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.levels");
@@ -70,8 +70,13 @@ const SCHOOLS: [&str; 8] = ["Evocation", "Abjuration", "Transmutation", "Illusio
 /// What is ticked first in a choice made by ticking: a battle master's attacks (none asks a reaction of the player
 /// at each blow), a warlock's pact and invocations (Wyll the hero: the tome, its cantrips fixed and nothing to summon or bind; the
 /// tongue of beasts at will from the first, and of the dead from the ninth level, as the player asked; a liar's and a persuader's
-/// tongue for his talks, bg3.wiki, Warlock), a hunter's ways.
-const PICKS: [&str; 18] = [
+/// tongue for his talks, bg3.wiki, Warlock), a hunter's ways, a sorcerer's metamagic (a second spell a turn, a second target; bg3.wiki, Metamagic. The Dark Urge's
+/// second level took the first two of the list, 2026-12-23: Careful, for blasts it had none of, and Distant).
+const PICKS: [&str; 22] = [
+    "Metamagic: Quickened Spell",
+    "Metamagic: Twinned Spell",
+    "Metamagic: Heightened Spell",
+    "Metamagic: Distant Spell",
     "Pact of the Tome",
     "Trip Attack",
     "Menacing Attack",
@@ -90,6 +95,34 @@ const PICKS: [&str; 18] = [
     "Multiattack Defence",
     "Whirlwind Attack",
     "Uncanny Dodge",
+];
+/// The spells worth most of what a level offers, best first, by their names without spaces ([`plain`]): those the bot's fights make the most of (`combat::blasts`,
+/// `combat::tactics`). A spell told by none of them goes by its school.
+const WISHED_SPELLS: [&str; 24] = [
+    "chainlightning",
+    "disintegrate",
+    "coneofcold",
+    "holdmonster",
+    "icestorm",
+    "blight",
+    "fireball",
+    "lightningbolt",
+    "haste",
+    "scorchingray",
+    "shatter",
+    "holdperson",
+    "mistystep",
+    "mirrorimage",
+    "magicmissile",
+    "chromaticorb",
+    "magearmour",
+    "magearmor",
+    "shield",
+    "thunderwave",
+    "burninghands",
+    "firebolt",
+    "rayoffrost",
+    "chilltouch",
 ];
 /// The data class of a spell on offer.
 const SPELL: &str = "VMCharacterCreationSpell";
@@ -365,22 +398,23 @@ fn choose(player: &mut Player, window: &Node) -> Result<Option<Step>, BridgeErro
     }
     let all = Screen::new(player.bridge.ui_all()?);
     let Some(drawn) = all.widgets().into_iter().find(|w| w.contains(WIDGET)).and_then(|w| all.widget(w)) else { return Ok(None) };
-    let mut offered: Vec<(i64, usize, i64)> = Vec::new();
+    let mut offered: Vec<Offer> = Vec::new();
     for icon in drawn.all_named(ICON).into_iter().filter(|n| n.is_button()) {
-        if let Some((level, school)) = spell_of(player, icon)? {
-            offered.push((-level, school, icon.id));
+        if let Some((level, wish, school)) = spell_of(player, icon)? {
+            offered.push((-level, wish, school, icon.id));
         }
     }
     offered.sort_unstable();
-    let chosen: Vec<(i64, usize, i64)> = offered.into_iter().take(missing as usize).collect();
+    let chosen: Vec<Offer> = offered.into_iter().take(missing as usize).collect();
     if chosen.is_empty() {
         if player.story.levels.tab_clicked.is_some_and(|t| t.elapsed() < TAB_BUILDS) {
             return Ok(Some(Step::Waited("a tab of the level-up screen builds its list".into())));
         }
         return tick(player, &all, drawn, missing);
     }
-    for (level, school, id) in &chosen {
-        log_info!(LOG, "choosing a level {} {} spell in the level-up screen", -level, SCHOOLS.get(*school).unwrap_or(&"other"));
+    for (level, wish, school, id) in &chosen {
+        let (school, wish) = (SCHOOLS.get(*school).unwrap_or(&"other"), WISHED_SPELLS.get(*wish).unwrap_or(&"none wished for by name"));
+        log_info!(LOG, "choosing a level {} {school} spell in the level-up screen ({wish})", -level);
         player.bridge.ui_act(&json!({ "click": { "id": id } }))?;
         std::thread::sleep(CHOSEN);
     }
@@ -421,15 +455,27 @@ fn ticks(root: &Node) -> Vec<(String, [f64; 2], bool)> {
         .collect()
 }
 
-/// The level and the school's rank (in [`SCHOOLS`]) of the spell `icon` offers, from its data (on a part of the icon
-/// drawn by its template).
-fn spell_of(player: &Player, icon: &Node) -> Result<Option<(i64, usize)>, BridgeError> {
+/// A spell on offer, as the choice sorts them: its level below zero, its ranks in [`WISHED_SPELLS`] and in [`SCHOOLS`], and its icon.
+type Offer = (i64, usize, usize, i64);
+
+/// The name of a spell with nothing but its letters, in lower case, whether told as the game shows it ("Scorching Ray") or as its data calls it
+/// ("Projectile_ScorchingRay").
+fn plain(name: &str) -> String {
+    let bare = ["Target_", "Projectile_", "Zone_", "Shout_"].iter().find_map(|kind| name.strip_prefix(kind)).unwrap_or(name);
+    bare.chars().filter(|c| c.is_ascii_alphabetic()).collect::<String>().to_lowercase()
+}
+
+/// The level of the spell `icon` offers and its ranks in [`WISHED_SPELLS`] and in [`SCHOOLS`], from its data (on a part of the icon drawn by its template).
+fn spell_of(player: &Player, icon: &Node) -> Result<Option<(i64, usize, usize)>, BridgeError> {
     for part in icon.walk().into_iter().filter(|n| n.kind == "Control") {
         let data = player.bridge.ui_data(part.id)?;
         if data.class.ends_with(SPELL) {
             let level = data.value("Level").and_then(serde_json::Value::as_i64).unwrap_or(0);
             let school = data.value("SpellSchool").and_then(serde_json::Value::as_str).and_then(|s| SCHOOLS.iter().position(|k| *k == s)).unwrap_or(SCHOOLS.len());
-            return Ok(Some((level, school)));
+            log_debug!(LOG, "a spell on offer: {:?}", data.properties.iter().filter(|p| !p.value.is_null()).map(|p| format!("{}={}", p.name, p.value)).collect::<Vec<_>>());
+            let told = data.properties.iter().filter_map(|p| p.value.as_str()).map(plain);
+            let wish = told.filter_map(|name| WISHED_SPELLS.iter().position(|w| *w == name)).min().unwrap_or(WISHED_SPELLS.len());
+            return Ok(Some((level, wish, school)));
         }
     }
     Ok(None)
@@ -695,6 +741,14 @@ mod tests {
         assert_eq!(favourites("Rogue")[0], "Dexterity");
         assert_eq!(favourites("Warlock")[0], "Charisma");
         assert_eq!(favourites("")[0], "Strength", "unknown: the martial's");
+    }
+
+    #[test]
+    fn a_spell_is_known_by_its_shown_name_and_by_its_data_s() {
+        assert_eq!((plain("Scorching Ray"), plain("Projectile_ScorchingRay")), ("scorchingray".to_string(), "scorchingray".to_string()));
+        assert!(WISHED_SPELLS.iter().all(|w| plain(w) == *w), "wished for as they are looked up");
+        let rank = |name: &str| WISHED_SPELLS.iter().position(|w| *w == plain(name));
+        assert!(rank("Projectile_Fireball") < rank("Target_Haste") && rank("Zone_GustOfWind").is_none(), "a sorcerer's fifth level, and the third's trap");
     }
 
     #[test]

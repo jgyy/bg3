@@ -3,7 +3,7 @@
 //! spells to prepare) is filled with the game's own recommendation, and the default flow proceeds from there.
 //!
 //! The element names are the creation screen's own (its XAML, `Mods/MainUI/GUI/Pages/CharacterCreation.xaml`); which
-//! race, class and background there are comes from the game's data. Not yet run against a live creation screen.
+//! race, class and background there are comes from the game's data. Run live on 2026-12-23 (the Dark Urge as a warlock).
 
 use serde::{Deserialize, Serialize};
 
@@ -99,6 +99,17 @@ const DEITY_TAB: (i64, &str) = (5, "deityListBox");
 const BACKGROUND_TAB: (i64, &str) = (6, "backgroundListBox");
 /// The ability scores' tab.
 const ABILITY_TAB: i64 = 7;
+/// The tabs by their elements' names, each with its place in the list of tabs. (A tab the character has no use for, a deity's for whoever is no cleric, is
+/// not laid out at all: counted by the ones in sight, the background was looked for a place too early.)
+const TAB_NAMES: [(&str, i64); 7] = [
+    ("originTab", ORIGIN_TAB),
+    ("raceTab", RACE_TAB.0),
+    ("subRaceTab", SUBRACE_TAB.0),
+    ("classTab", CLASS_TAB.0),
+    ("subClassTab", SUBCLASS_TAB.0),
+    ("backgroundTab", BACKGROUND_TAB.0),
+    ("abilityTab", ABILITY_TAB),
+];
 /// The buttons that take up a spell offered.
 const TAKE_SPELL: [&str; 2] = ["SelectAvailableSpell", "SelectSelectableSpell"];
 
@@ -166,9 +177,32 @@ fn text_of<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
     node.walk().into_iter().find(|n| n.name == name).and_then(|n| n.texts().first().copied())
 }
 
-/// The items of a list, in order (the creation screen's grids lay all of theirs out).
+/// The items of a list, in order (the creation screen's grids lay all of theirs out). The tabs are items by their kind; the tiles of the other lists are
+/// borders named so. (With the first alone looked for, the class list held nothing, and the bot went to and fro between two tabs, 2026-12-23.)
 fn items(list: &Node) -> Vec<&Node> {
-    list.walk().into_iter().filter(|n| n.kind.ends_with("ListBoxItem")).collect()
+    let of = |tell: fn(&Node) -> bool| list.walk().into_iter().filter(|n| tell(n)).collect::<Vec<_>>();
+    let tabs = of(|n| n.kind.ends_with("ListBoxItem"));
+    if tabs.is_empty() {
+        of(|n| n.kind.ends_with("Border") && n.name == "Border")
+    } else {
+        tabs
+    }
+}
+
+/// The place of a tab in the list of tabs, by its name, else by where it stands among those laid out.
+fn place_of(tab: &Node, nth: usize) -> i64 {
+    TAB_NAMES.iter().find(|(name, _)| *name == tab.name).map_or(nth as i64, |(_, at)| *at)
+}
+
+/// What the tab at this place says is chosen (nothing where it is not laid out).
+fn chosen_in(tabs: &Node, place: i64) -> &str {
+    items(tabs).into_iter().enumerate().find(|(nth, tab)| place_of(tab, *nth) == place).and_then(|(_, tab)| text_of(tab, "selection")).unwrap_or_default()
+}
+
+/// Whether a tab or a tile that says `shown` means `want`: the same name, or one holding the other ("Life Domain" and "Life", "The Fiend" and "Fiend").
+fn means(shown: &str, want: &str) -> bool {
+    let (shown, want) = (shown.to_lowercase(), want.to_lowercase());
+    named([shown.as_str()], &want).is_some() || !shown.is_empty() && (shown.starts_with(&want) || want.ends_with(&shown))
 }
 
 /// The one thing to do on the creation screen for the character asked for; None where the screen's default flow goes
@@ -188,16 +222,13 @@ pub(crate) fn step(screen: &Screen, wanted: &Character) -> Option<Act> {
         }
     }
     let tabs = w.named("gameplayTabs")?;
-    let tab_items = items(tabs);
     if let Some(act) = wanted.origin.as_deref().and_then(|origin| pick_origin(w, tabs, origin)) {
         return Some(act);
     }
     let wishes = [(RACE_TAB, &wanted.race), (SUBRACE_TAB, &wanted.subrace), (CLASS_TAB, &wanted.class), (SUBCLASS_TAB, &wanted.subclass), (BACKGROUND_TAB, &wanted.background)];
     for ((index, list), want) in wishes {
         let Some(want) = want else { continue };
-        let chosen = tab_items.get(index as usize).and_then(|t| text_of(t, "selection")).unwrap_or_default();
-        // (A subclass's tab names it in full, its tile in short: "Life Domain", "Life".)
-        if named([chosen], want).is_some() || chosen.to_lowercase().starts_with(&want.to_lowercase()) {
+        if means(chosen_in(tabs, index), want) {
             continue;
         }
         if tabs.selected != Some(index) {
@@ -205,10 +236,17 @@ pub(crate) fn step(screen: &Screen, wanted: &Character) -> Option<Act> {
         }
         let Some(list) = w.named(list) else { return Some(Act::Wait { why: "the creation tab is opening" }) };
         let labels: Vec<String> = items(list).iter().map(|i| text_of(i, "label").or_else(|| i.texts().first().copied()).unwrap_or_default().to_string()).collect();
-        match labels.iter().position(|l| named([l.as_str()], want).is_some()) {
+        let exact = labels.iter().position(|l| named([l.as_str()], want).is_some());
+        match exact.or_else(|| labels.iter().position(|l| means(l, want))) {
             Some(i) if list.selected != Some(i as i64) => return Some(Act::Select { id: list.id, index: i as i64, why: "choosing what was asked for the character" }),
-            Some(_) => {}
-            None => log_warning!(LOG, "the creation screen offers no {want:?} (it offers {labels:?}): left as proposed"),
+            // (The tab says so a moment later.)
+            Some(_) => return Some(Act::Wait { why: "the choice is being taken up" }),
+            None if labels.is_empty() => return Some(Act::Wait { why: "the creation tab is opening" }),
+            // (What comes after it goes by it, a subclass by its class: none of it is gone on to, or the two tabs are opened in turn for good.)
+            None => {
+                log_warning!(LOG, "the creation screen offers no {want:?} (it offers {labels:?}): the rest is left as proposed");
+                break;
+            }
         }
     }
     complete(w, tabs)
@@ -218,7 +256,7 @@ pub(crate) fn step(screen: &Screen, wanted: &Character) -> Option<Act> {
 /// companions' tiles are portraits that may bear no name: those are gone through one after another until the tab says the
 /// one wanted is chosen.
 fn pick_origin(w: &Node, tabs: &Node, want: &str) -> Option<Act> {
-    let chosen = items(tabs).get(ORIGIN_TAB as usize).and_then(|t| text_of(t, "selection")).unwrap_or_default();
+    let chosen = chosen_in(tabs, ORIGIN_TAB);
     if named([chosen], want).is_some() {
         return None;
     }
@@ -259,7 +297,7 @@ fn pick_origin(w: &Node, tabs: &Node, want: &str) -> Option<Act> {
 
 /// Fills a tab still pending with the game's own recommendation; None when none is.
 fn complete(w: &Node, tabs: &Node) -> Option<Act> {
-    let pending = items(tabs).iter().position(|t| t.walk().into_iter().any(|n| n.name == "cross"))? as i64;
+    let pending = items(tabs).into_iter().enumerate().find(|(_, t)| t.walk().into_iter().any(|n| n.name == "cross")).map(|(nth, t)| place_of(t, nth))?;
     if tabs.selected != Some(pending) {
         return Some(Act::Select { id: tabs.id, index: pending, why: "opening a tab with choices pending" });
     }
@@ -354,7 +392,57 @@ mod tests {
         assert_eq!(step(&class, &wanted), Some(Act::Select { id: 60, index: 1, why: "choosing what was asked for the character" }));
         let done = screen(json!([tabs(3, "Drow", "Bard", "Sage", None)]));
         assert_eq!(step(&done, &wanted), None, "all as asked: the default flow proceeds");
+        let waits = screen(json!([tabs(3, "Drow", "Barbarian", "Sage", None), list("classList", &[])]));
+        assert_eq!(step(&waits, &wanted).map(|a| a.why()), Some("the creation tab is opening"), "a list not laid out yet offers nothing yet");
         let pending = screen(json!([tabs(7, "Drow", "Bard", "Sage", Some(7)), {"id": 70, "type": "ls.LSButton", "name": "Recommend", "enabled": true}]));
         assert_eq!(step(&pending, &wanted), Some(Act::Click { id: 70, why: "taking the recommended ability scores" }));
+    }
+
+    /// A tab of this name that says `chosen`.
+    fn named_tab(id: i64, name: &str, chosen: &str) -> Value {
+        json!({"id": id, "type": "ListBoxItem", "name": name, "children": [{"id": id + 1, "type": "TextBlock", "name": "selection", "text": chosen}]})
+    }
+
+    /// The tabs as the live screen lays them out for a Dark Urge of this class and subclass: no deity's among them.
+    fn live_tabs(selected: i64, class: &str, subclass: &str) -> Value {
+        let named = [("originTab", "The Dark Urge"), ("raceTab", "Dragonborn"), ("subRaceTab", "White Dragonborn"), ("classTab", class), ("subClassTab", subclass), ("backgroundTab", "Haunted One")];
+        let items: Vec<Value> = named.iter().enumerate().map(|(i, (name, chosen))| named_tab(100 + 10 * i as i64, name, chosen)).collect();
+        json!({"id": 50, "type": "ListBox", "name": "gameplayTabs", "selected": selected, "count": 9, "children": items})
+    }
+
+    /// A list of tiles as the live screen has them, borders with a label each.
+    fn tiles(name: &str, selected: i64, labels: &[&str]) -> Value {
+        let items: Vec<Value> = labels
+            .iter()
+            .enumerate()
+            .map(|(i, l)| json!({"id": 200 + i, "type": "Border", "name": "Border", "children": [{"id": 300 + i, "type": "TextBlock", "name": "label", "text": l}]}))
+            .collect();
+        json!({"id": 60, "type": "ListBox", "name": name, "selected": selected, "count": labels.len(), "children": [{"id": 61, "type": "WrapPanel", "children": items}]})
+    }
+
+    #[test]
+    fn the_urge_is_made_a_warlock_on_the_live_screen() {
+        let wanted = Character { origin: Some("durge".into()), class: Some("warlock".into()), subclass: Some("the fiend".into()), ..Character::default() }.checked().expect("known");
+        let class = screen(json!([live_tabs(3, "Sorcerer", "Storm Sorcery"), tiles("classList", 9, &["Barbarian", "Rogue", "Sorcerer", "Warlock", "Wizard"])]));
+        assert_eq!(step(&class, &wanted), Some(Act::Select { id: 60, index: 3, why: "choosing what was asked for the character" }), "the tiles are borders");
+        let subclass = screen(json!([live_tabs(3, "Warlock", "The Archfey"), tiles("classList", 3, &["Warlock"])]));
+        assert_eq!(step(&subclass, &wanted), Some(Act::Select { id: 50, index: 4, why: "opening a tab of the character's creation" }));
+        let offered = screen(json!([live_tabs(4, "Warlock", "The Archfey"), tiles("SubclassesList", 0, &["Archfey", "Fiend"])]));
+        assert_eq!(step(&offered, &wanted), Some(Act::Select { id: 60, index: 1, why: "choosing what was asked for the character" }), "its tile's name is short");
+        assert_eq!(step(&screen(json!([live_tabs(4, "Warlock", "The Fiend")])), &wanted), None, "all as asked");
+    }
+
+    #[test]
+    fn a_choice_that_is_not_offered_has_no_two_tabs_opened_in_turn() {
+        let wanted = Character { class: Some("Warlock".into()), subclass: Some("The Fiend".into()), ..Character::default() };
+        let none = screen(json!([live_tabs(3, "Sorcerer", "Storm Sorcery"), tiles("classList", 1, &["Rogue", "Sorcerer"])]));
+        assert_eq!(step(&none, &wanted), None, "the class left as proposed, its subclass too");
+    }
+
+    #[test]
+    fn a_tab_is_known_by_its_name_where_one_before_it_is_not_laid_out() {
+        let live = screen(json!([live_tabs(6, "Warlock", "The Fiend")]));
+        let tabs = live.widget("CharacterCreation").and_then(|w| w.named("gameplayTabs")).expect("laid out");
+        assert_eq!((chosen_in(tabs, BACKGROUND_TAB.0), chosen_in(tabs, DEITY_TAB.0)), ("Haunted One", ""));
     }
 }

@@ -19,6 +19,8 @@ use crate::log_info;
 use crate::play::story::NULL_GUID;
 use crate::play::Player;
 
+/// The objective whose coming opens the Nautiloid's helm to the party.
+const HELM: &str = "use the Nautiloid's transponder";
 /// The objective whose coming opens Cazador's palace to the party.
 const CAZADORS: &str = "look into the cellars by Gortash's people";
 
@@ -26,7 +28,10 @@ const CAZADORS: &str = "look into the cellars by Gortash's people";
 /// metres), and the objective whose coming lifts it. Moonrise Towers is the Absolute's fortress: its guards turn on
 /// trespassers (a fight the party at the level it has then cannot win: the first run fell there again and again), and
 /// storming it is an objective of its own.
-pub(super) const OFF_LIMITS: [(&str, [f64; 6], &str); 11] = [
+pub(super) const OFF_LIMITS: [(&str, [f64; 6], &str); 12] = [
+    // (The Nautiloid's helm, west of its door at [-22, -389]: the last fight begins as it is walked into, and the ship crashes with it. The explorer
+    // went for ground beyond that door with nineteen parts of the ship not seen yet, and nothing leads back to them, 2026-12-23.)
+    ("TUT_Avernus_C", [-300.0, -23.0, -460.0, -368.0, -1.0e9, 1.0e9], HELM),
     ("SCL_Main_A", [-260.0, -40.0, -310.0, -95.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
     // (The road to the towers' gate, where an army's guards take the party and a scene sets it down in the prison pocket far to the
     // east, its belongings taken and the only way out a portal that kills: the explorer went in at about [-282, -20] on 2026-12-07. Its east
@@ -186,6 +191,14 @@ pub(crate) fn heed(player: &mut Player, talk: i64) -> Result<(), BridgeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_helm_is_no_ground_to_explore_and_the_rooms_beside_it_are() {
+        let helm: Vec<[f64; 6]> = OFF_LIMITS.iter().filter(|(level, _, _)| *level == "TUT_Avernus_C").map(|(_, boxed, _)| *boxed).collect();
+        assert!(within(&helm, [-86.0, 18.0, -390.0]) && within(&helm, [-82.4, 18.1, -389.0]), "its floor and its console");
+        assert!(!within(&helm, [-10.0, 19.0, -390.0]) && !within(&helm, [-32.0, 18.0, -353.0]), "the way to its door and the chamber of the pods");
+        assert!(super::super::super::walkthrough::MAIN_LINE.iter().any(|o| o.name == HELM), "it opens again");
+    }
 
     #[test]
     fn guarded_ground_is_kept_out_of_once_warned_off() {

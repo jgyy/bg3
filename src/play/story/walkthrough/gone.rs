@@ -1,16 +1,17 @@
 //! Steps done with whatever their own test says: a talk whose speaker is dead or the host (nobody is there to talk to), and a side matter done by coming to a place, once the
-//! party came to it.
+//! party came to it. And the other way about, a step found not done again: held off a moment, as what tells it done may flicker.
 
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use super::allies::{hope, ANSUR_DOWN};
-use super::progress::holds;
-use super::{Done, Goal, Objective};
+use super::progress::{done, holds};
+use super::{Done, Goal, Objective, MAIN_LINE};
 use crate::bridge::osi::same;
 use crate::bridge::BridgeError;
-use crate::log_info;
 use crate::logging::Logger;
 use crate::play::Player;
+use crate::{log_debug, log_info};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.story");
@@ -25,6 +26,47 @@ pub(super) fn nobody_to_talk_to(player: &Player, o: &Objective) -> Result<bool, 
         Goal::Talk(who) => Ok(player.story.host.as_deref().is_some_and(|host| same(host, who)) || player.bridge.is("IsDead", who)?),
         _ => Ok(false),
     }
+}
+
+/// How long an objective before the one pursued, done when that one was taken up, must be found not done before the party turns
+/// back to it.
+const REOPEN_HOLDS: Duration = Duration::from_secs(5);
+
+/// The objective pursued, kept on where `o`, at `i` of the line and before it, was done when it was taken up and is found not done
+/// only a moment: what tells it done may flicker. (In the Wyrmway the host's step onto the sanctum's teleporter read as being out of
+/// the Wyrmway for a moment: back to its torches the party went, and through the teleporter again, and so on until it was given
+/// up, Ansur with it, 2026-12-17.)
+pub(super) fn held_back(player: &mut Player, host: &str, level: &str, i: usize, o: &'static Objective) -> Result<Option<&'static Objective>, BridgeError> {
+    let cur = player.story.current().filter(|cur| cur.name != o.name && cur.level == level && !player.story.given_up.contains_key(cur.name));
+    let Some(cur) = cur.filter(|cur| MAIN_LINE.iter().position(|m| m.name == cur.name).is_some_and(|j| j > i)) else {
+        player.story.reopened = None;
+        return Ok(None);
+    };
+    // (An objective that waits for its journey by the map does nothing while it is kept on: the party stood still for as long as an
+    // earlier objective was found not done, 2026-12-19: "characters are not moving". It goes on meanwhile only if it does something.)
+    if player.story.waypoints.owed.owes(cur.name) {
+        player.story.reopened = None;
+        return Ok(None);
+    }
+    // (The hold is timed for the one kept on, not for the earlier objective found not done: two of them found not done by turns
+    // restarted it at every step, and it never ran out.)
+    let since = match player.story.reopened {
+        Some((name, since)) if name == cur.name => since,
+        _ => {
+            player.story.reopened = Some((cur.name, Instant::now()));
+            Instant::now()
+        }
+    };
+    if done(player, host, level, cur)? {
+        player.story.reopened = None;
+        return Ok(None);
+    }
+    // (Not started again once it ran out: only a quiet spell, with no earlier objective found not done, starts the next one.)
+    if since.elapsed() >= REOPEN_HOLDS {
+        return Ok(None);
+    }
+    log_debug!(LOG, "{}: found not done again a moment ago: {} goes on meanwhile", o.name, cur.name);
+    Ok(Some(cur))
 }
 
 /// What is let be while the party is on its way to the end of the story: the city's side matters, but for the steps of the quests still open.

@@ -86,6 +86,7 @@ fn asks(player: &Player, host: &str, done: &Done, out: &mut Vec<(&'static str, V
         | Done::Waypoint(_)
         | Done::Emptied(_)
         | Done::Owed(_)
+        | Done::Liked(..)
         | Done::Had(_) => {}
         Done::Facing(..) => {}
     }
@@ -369,6 +370,7 @@ pub(crate) fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -
         Done::Waypoint(name) => player.story.waypoints.places.contains_key(name),
         Done::Had(achievement) => player.steam.had(achievement),
         Done::Owed(land) => journal::owed_in(player, host, level, land)?,
+        Done::Liked(who, least) => super::urge::liked(player, host, who, least)?,
         Done::Facing(item, low, high) => player.bridge.yaw(item)?.is_some_and(|y| y >= low as f64 && y <= high as f64),
     })
 }
@@ -608,47 +610,6 @@ fn given_up_beyond(player: &Player, level: &str, i: usize) -> bool {
     MAIN_LINE.iter().skip(i + 1).any(|o| o.level == level && player.story.given_up.contains_key(o.name))
 }
 
-/// How long an objective before the one pursued, done when that one was taken up, must be found not done before the party turns
-/// back to it.
-const REOPEN_HOLDS: Duration = Duration::from_secs(5);
-
-/// The objective pursued, kept on where `o`, at `i` of the line and before it, was done when it was taken up and is found not done
-/// only a moment: what tells it done may flicker. (In the Wyrmway the host's step onto the sanctum's teleporter read as being out of
-/// the Wyrmway for a moment: back to its torches the party went, and through the teleporter again, and so on until it was given
-/// up, Ansur with it, 2026-12-17.)
-fn held_back(player: &mut Player, host: &str, level: &str, i: usize, o: &'static Objective) -> Result<Option<&'static Objective>, BridgeError> {
-    let cur = player.story.current().filter(|cur| cur.name != o.name && cur.level == level && !player.story.given_up.contains_key(cur.name));
-    let Some(cur) = cur.filter(|cur| MAIN_LINE.iter().position(|m| m.name == cur.name).is_some_and(|j| j > i)) else {
-        player.story.reopened = None;
-        return Ok(None);
-    };
-    // (An objective that waits for its journey by the map does nothing while it is kept on: the party stood still for as long as an
-    // earlier objective was found not done, 2026-12-19: "characters are not moving". It goes on meanwhile only if it does something.)
-    if player.story.waypoints.owed.owes(cur.name) {
-        player.story.reopened = None;
-        return Ok(None);
-    }
-    // (The hold is timed for the one kept on, not for the earlier objective found not done: two of them found not done by turns
-    // restarted it at every step, and it never ran out.)
-    let since = match player.story.reopened {
-        Some((name, since)) if name == cur.name => since,
-        _ => {
-            player.story.reopened = Some((cur.name, Instant::now()));
-            Instant::now()
-        }
-    };
-    if done(player, host, level, cur)? {
-        player.story.reopened = None;
-        return Ok(None);
-    }
-    // (Not started again once it ran out: only a quiet spell, with no earlier objective found not done, starts the next one.)
-    if since.elapsed() >= REOPEN_HOLDS {
-        return Ok(None);
-    }
-    log_debug!(LOG, "{}: found not done again a moment ago: {} goes on meanwhile", o.name, cur.name);
-    Ok(Some(cur))
-}
-
 /// The objective the party is to pursue now: [`line_now`]'s, but never one that goes down into the second act short of the sixth level,
 /// the user's absolute rule, 2026-12-19: "MUST BE LEVEL 6+ before entering act 2". (The line's own gate holds it back already; this is
 /// the last guard, for any objective that gets by it.)
@@ -720,6 +681,9 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
             }
         }
     }
+    if let Some(step) = super::urge::pressing(player, &host, &level)? {
+        return Ok(Some((step, host)));
+    }
     let mut held_at: Option<&'static str> = None;
     // (The first side matter of the line owed a journey by the map: `waypoint::owed`.)
     let mut owed_first: Option<&'static Objective> = None;
@@ -750,8 +714,18 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
             // it went on, and straight back in.)
             let past = o.passage && !o.hurried && (player.story.furthest.get(o.level).is_some_and(|&reached| reached > i) || given_up_beyond(player, o.level, i));
             if !past && !player.story.given_up.contains_key(o.name) && !done(player, &host, &level, o)? {
-                if let Some(cur) = held_back(player, &host, &level, i, o)? {
+                if let Some(cur) = super::gone::held_back(player, &host, &level, i, o)? {
                     return Ok(Some((cur, host)));
+                }
+                // (The first act's side matters, the first time over its land: gathered up to the main story's next step, and the nearest of them done first.)
+                if !skim && !candidates.is_empty() && !super::act1::nearest::gathers(player, o) {
+                    if o.optional {
+                        continue;
+                    }
+                    if let Some(step) = super::act1::nearest::before(player, &host, &candidates, o)? {
+                        return Ok(Some((step, host)));
+                    }
+                    candidates.clear();
                 }
                 // (A side matter whose place lies in an area above the party's level waits: none is entered below its level. So does
                 // one that only leads there, done by standing near something of that area: the stairs down to Moonrise's prison
@@ -905,9 +879,12 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
                     }
                     return Ok(None);
                 }
-                if skim {
+                if skim || super::act1::nearest::gathers(player, o) {
                     candidates.push((i, o));
                     continue;
+                }
+                if let Some(step) = super::act1::nearest::by_the_way(player, &host, o)? {
+                    return Ok(Some((step, host)));
                 }
                 let reached = player.story.furthest.entry(o.level).or_insert(i);
                 *reached = (*reached).max(i);
@@ -919,6 +896,9 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
             let reached = player.story.furthest.entry(o.level).or_insert(i);
             *reached = (*reached).max(i);
             return Ok(Some((o, host)));
+        }
+        if !candidates.is_empty() {
+            return Ok(Some((super::act1::nearest::nearest(player, &host, &candidates)?.0, host)));
         }
         // (No side matter near is left, and some are owed a journey (Grymforge's: the forge, the gnomes, the masks, the cave-in): the journey is made now and
         // they are finished there, not left behind the explorings of the whole line. The user, 2026-12-20: "grymforge have quests there not completed just finish it all".)

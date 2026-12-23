@@ -86,6 +86,9 @@ pub struct Memory {
     /// when each of them was read, in seconds of the calendar
     #[serde(default)]
     pub read_at: BTreeMap<String, u64>,
+    /// what passed checks showed and was seen to, and when, in seconds of the calendar (see `story::loot::finds`)
+    #[serde(default)]
+    pub finds: BTreeMap<String, u64>,
     /// the tiles of ground no walk got the party to, by level, and how many times (see `story::explore`)
     #[serde(default)]
     pub failed: BTreeMap<String, Vec<([i32; 3], u32)>>,
@@ -123,6 +126,9 @@ pub struct Memory {
     /// the id of the campaign all this is of (see `crate::campaigns`)
     #[serde(default)]
     pub campaign: Option<String>,
+    /// when that campaign was begun (seconds of the calendar), while it has no save to tell its id
+    #[serde(default)]
+    pub begun: Option<u64>,
     /// up to which level each land's areas were open to the party when it was last explored
     #[serde(default)]
     pub areas_opened: BTreeMap<String, i64>,
@@ -229,6 +235,7 @@ impl Player {
         self.story.talkers.restore(&kept.chatted);
         self.travel.chart.restore_jumps(&kept.failed_jumps, &kept.refused_jumps);
         self.travel.chart.tired.extend(kept.tired_climbs.iter().map(|key| (key.clone(), std::time::Instant::now())));
+        self.story.loot.finds.seen_to.clone_from(&kept.finds);
         let forgotten = self.story.loot.books.restore(&kept.read, &kept.read_at);
         if forgotten > 0 {
             log_info!(LOG, "{forgotten} books marked read before their times were kept are to be read again (the game counts those of the save it holds)");
@@ -259,6 +266,9 @@ impl Player {
         self.saved_epochs = (0, Vec::new());
         self.save_floor = (0, 0);
         (self.aside, self.kept) = (Default::default(), Default::default());
+        // (Which things were made in the campaign before, Gortash's gloves, are none of this one's.)
+        self.state.made.clear();
+        self.campaign.begun = Some(super::story::explore::areas::gate::now());
         self.falls = 0;
         self.bad_saves = 0;
     }
@@ -293,6 +303,7 @@ impl Player {
         let Some((path, kept)) = &mut self.memory else { return };
         let now = Memory {
             campaign: self.campaign.id.clone(),
+            begun: self.campaign.begun,
             chasms: self.travel.chasms.clone(),
             too_strong: self.story.hunt.too_strong.clone(),
             fell_at: self.story.hunt.fell_at.clone(),
@@ -315,6 +326,7 @@ impl Player {
             seen_radius: crate::play::story::explore::SEEN,
             read: self.story.loot.books.read.clone(),
             read_at: self.story.loot.books.read_at.clone(),
+            finds: self.story.loot.finds.seen_to.clone(),
             failed: self.story.explore.failures(),
             unreached: self.story.explore.left_for_pass(),
             failed_jumps,

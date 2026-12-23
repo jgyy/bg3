@@ -266,6 +266,8 @@ pub(crate) struct Look {
     pub(crate) fated: Vec<&'static str>,
     /// those of the company who think so ill of the host that they are about to leave (see [`LEAVES_AT`])
     pub(crate) estranged: Vec<&'static str>,
+    /// what each of the company thinks of the host
+    pub(crate) approvals: Vec<(&'static str, i64)>,
     /// whether the brain is destroyed (see [`BRAIN_GONE`])
     pub(crate) over: bool,
 }
@@ -364,6 +366,8 @@ fn read(answers: &[Value]) -> Option<Look> {
             look.living.insert(name);
         }
     }
+    let rated = TEAM.iter().zip(approvals).filter(|((name, _), a)| answered(a) && look.team.contains(name));
+    look.approvals = rated.filter_map(|((name, _), a)| Some((*name, number(a, 2)?))).collect();
     let ill = TEAM.iter().zip(approvals).filter(|(_, a)| answered(a) && number(a, 2).is_some_and(|approval| approval <= LEAVES_AT));
     look.estranged = ill.map(|((name, _), _)| *name).filter(|name| look.team.contains(name)).collect();
     Some(look)
@@ -411,6 +415,8 @@ pub(crate) fn departed(kept: &Kept, team: &BTreeSet<&'static str>, parting: Opti
 pub(crate) struct Kept {
     /// those seen alive at the last look
     pub(crate) alive: BTreeSet<&'static str>,
+    /// what each of the company thought of the host then
+    pub(crate) approvals: Vec<(&'static str, i64)>,
     /// the origin companions of the company at the last look (forgotten when a save is loaded)
     pub(crate) team: BTreeSet<&'static str>,
     /// the land the company was last looked at in: who is of it is taken afresh in another (Halsin, a guest of the camp in the

@@ -144,7 +144,9 @@ pub(super) fn now(player: &mut Player, host: &str, o: &Objective, camped: bool) 
         }
         if player.story.roster_of.drill.before.is_empty() {
             let members = super::super::party(player)?;
-            player.story.roster_of.drill.before = members.into_iter().filter(|m| !same(m, host)).collect();
+            // (Nor is Gale had back by a Dark Urge, who walks with Karlach in his place: he was asked along again hungry, and denied a third time, 2026-12-23.)
+            let urge = player.story.lead.urge;
+            player.story.roster_of.drill.before = members.into_iter().filter(|m| !same(m, host) && !(urge && same(m, GALE))).collect();
         }
         log_info!(LOG, "{who} is of level {has} in camp, the host of {level}: to be trained and fitted out");
         let with = company(&who, &player.story.roster_of.drill.before);

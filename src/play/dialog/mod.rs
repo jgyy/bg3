@@ -9,7 +9,9 @@ mod allies;
 mod answers;
 pub(crate) mod checks;
 mod finale;
+mod pleasing;
 mod urge;
+mod urge_only;
 
 use std::time::{Duration, Instant};
 
@@ -429,6 +431,27 @@ fn shown(known: Option<Line>, words: String, now: Instant) -> (Line, Duration) {
     (Line { words, since, seen: now }, now.duration_since(since))
 }
 
+/// How long a conversation may show no words at all before the bot looks whether the one selected is in it.
+const WORDLESS: Duration = Duration::from_secs(3);
+
+/// Selects the party member who is in a conversation, where the one selected is in none: its window shows no words and takes no key from anybody else (a talk
+/// of Wyll's with the lead stood empty for a minute, Shadowheart selected: "now game is stuck fix it", the user, 2026-12-23). The step, or None.
+fn to_the_speaker(player: &mut Player) -> Result<Option<Step>, BridgeError> {
+    let selected = player.bridge.host_character()?.unwrap_or_default();
+    if player.bridge.speaks_in(&selected)?.is_some() {
+        return Ok(None);
+    }
+    for member in crate::play::story::party(player)? {
+        if !crate::bridge::osi::same(&member, &selected) && player.bridge.speaks_in(&member)?.is_some() {
+            log_info!(LOG, "the conversation on the screen shows no words, and {selected} is not in it: selecting {member}, who is");
+            player.bridge.control(&member)?;
+            player.story.line = None;
+            return Ok(Some(Step::Acted("selected the party member somebody speaks to".into())));
+        }
+    }
+    Ok(None)
+}
+
 /// How often a playing line is skipped (Space): one a second, as the player asked (2026-12-16), so that each can be seen.
 pub(super) const SKIP_EVERY: Duration = Duration::from_secs(1);
 
@@ -440,6 +463,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
             menu.left();
         }
         let line = screen.widget("Dialogue").and_then(|w| w.named("TextBodyContainer")).and_then(|n| n.first_text()).unwrap_or_default().to_string();
+        let wordless = line.is_empty();
         let (kept, lasted) = shown(player.story.line.take(), line, Instant::now());
         if lasted >= STUCK_LINE && !player.reload {
             log_info!(LOG, "the conversation has shown the same line for {} s and takes no key: loading the last save", lasted.as_secs());
@@ -457,6 +481,11 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         let skippable = screen.widget("Dialogue").is_some_and(|w| w.named("SkipDialoguePrompt").is_some());
         if skippable && player.story.last_skip.is_none_or(|t| t.elapsed() >= SKIP_EVERY) {
             player.story.last_skip = Some(Instant::now());
+            if wordless && lasted >= WORDLESS {
+                if let Some(step) = to_the_speaker(player)? {
+                    return Ok(step);
+                }
+            }
             player.bridge.input(&json!([{ "key": "space" }]))?;
             return Ok(Step::Acted("skipped a dialog line".into()));
         }
@@ -500,6 +529,10 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         prefer.splice(0..0, BACK_OFF.iter().copied());
         avoid.extend_from_slice(PRESS_ON);
     }
+    // (What nobody but the Dark Urge is offered is held back from it, but for what these wish for.)
+    let offered = if crate::play::story::walkthrough::urge::leads(player)? { urge_only::held_back(offered, &prefer, &avoid) } else { offered };
+    // (And with Karlach by, whom it courts, what she likes to hear is said.)
+    let offered = if player.story.lead.urge && player.bridge.in_party(crate::play::story::walkthrough::KARLACH)? { pleasing::liked_first(offered) } else { offered };
     prefer.extend(KINDNESS);
     prefer.extend(BLOOD);
     prefer.extend(PROMISES);

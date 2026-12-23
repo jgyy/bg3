@@ -739,9 +739,16 @@ impl Supervisor {
             if (self.regrade || self.steam.restart) && self.restart_quietly()? {
                 continue;
             }
+            self.player.campaign.told(self.player.branches.under.is_some());
             match take_load(&self.opts.launcher.state_dir) {
                 Some(Asked::Back(back)) => self.player.load_back(back),
-                Some(Asked::Numbered(quick, number)) => self.player.load_numbered(quick, number),
+                Some(Asked::Numbered(quick, number)) => {
+                    // (Asked for by hand it may be another campaign's, where the one played has none of that number.)
+                    if !crate::play::chores::put_back(&self.player.chores, quick, number) {
+                        crate::campaigns::look_among(crate::campaigns::Whose::Anybodys);
+                    }
+                    self.player.load_numbered(quick, number);
+                }
                 None => {}
             }
             if let Some(name) = take_branch(&self.opts.launcher.state_dir) {

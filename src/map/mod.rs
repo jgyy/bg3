@@ -201,6 +201,16 @@ pub fn areas(game_dir: &Path) -> Vec<Area> {
     found
 }
 
+/// The areas whose foes ask more of the party than the game's table tells, by their entries there, and the level they are entered at: the Whispering Depths, where the phase
+/// spiders' matriarch and her brood wait, stand in the table at 3 like the village above them. (A party of level 3 met twelve of them there, half of it down by the sixth
+/// round, 2026-12-23.)
+const ASK_MORE: [(&str, i64); 1] = [("FOR_Bottomless", 5)];
+
+/// Whether the area is one that asks more than the game's table tells ([`ASK_MORE`]): it waits for its level though the party has been in it.
+pub fn asks_more(area: &Area) -> bool {
+    ASK_MORE.iter().any(|(name, _)| *name == area.listed)
+}
+
 /// The maps read so far, by level: each is read once, when the party first walks the level.
 #[derive(Debug, Clone, Default)]
 pub struct Maps {
@@ -247,7 +257,11 @@ impl Maps {
         if let Some(known) = &self.areas {
             return known.clone();
         }
-        let found = Arc::new(self.game_dir.as_deref().map(areas).unwrap_or_default());
+        let mut found = self.game_dir.as_deref().map(areas).unwrap_or_default();
+        for area in &mut found {
+            area.level = ASK_MORE.iter().find(|(name, _)| *name == area.listed).map_or(area.level, |(_, level)| area.level.max(*level));
+        }
+        let found = Arc::new(found);
         if !found.is_empty() {
             log_info!(LOG, "{} areas with a level of their own in the game's files", found.len());
         }

@@ -343,7 +343,7 @@ pub(crate) fn rest_once_drained(player: &mut Player) -> Result<(), BridgeError> 
     let Some(name) = player.story.current().filter(|o| o.rested).map(|o| o.name) else { return Ok(()) };
     let (mut left, mut full) = (0.0, 0.0);
     for member in crate::play::story::party(player)? {
-        if crate::play::story::upkeep::CASTERS.iter().any(|c| crate::bridge::osi::same(c, &member)) {
+        if crate::play::story::upkeep::casts(&member) {
             let (has, rested) = slots(player, &member)?;
             (left, full) = (left + has, full + rested);
         }

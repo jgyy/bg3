@@ -33,6 +33,10 @@ const TAKEN_BACK_MOST: u32 = 6;
 
 /// Below this much gold the party sells what it has no use for at any trader it comes to, whatever that is worth.
 const SELL_BELOW: i64 = 400;
+/// How much more of the game's worth there must be to sell than metres to the trader, for a party short of gold to go there for it. (Two hundred gold on it, the party
+/// walked 374 m back to the grove from the village it had just come to, for four things that brought 50 gold, and out again: "character kept going back and forth fix
+/// it", the user, 2026-12-23. What is not sold now is sold where the way leads by a trader.)
+const WORTH_A_METRE: f64 = 2.0;
 /// What the things the party has no use for must be worth together, in gold, for it to go to a trader for them (passing by
 /// one, it sells them whatever they are worth): a pack full of spare arms, armour and read books is dead weight, and a
 /// purse of a thousand gold is no reason to carry it about. (A merchant pays a fraction of what the game's data says a thing
@@ -163,7 +167,8 @@ pub(super) fn begin(player: &mut Player, host: &str, region: &str, purse: i64, f
     }
     // (Short of gold anything is sold; with gold, what is worth the walk to a trader, or what a trader passed by takes.)
     let worth_it = worth >= SELL_WORTH && (purse < RICH || beside(here, at, ABOUT));
-    if !(passing || purse < SELL_BELOW || worth_it) {
+    let short_of_gold = purse < SELL_BELOW && worth as f64 >= WORTH_A_METRE * flat_distance(here, at);
+    if !(passing || short_of_gold || worth_it) {
         return Ok(None);
     }
     let place = match waypoint::reach(player, host, &trader, true)? {

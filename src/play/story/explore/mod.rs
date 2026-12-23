@@ -21,6 +21,7 @@ pub(super) mod focus;
 pub(crate) mod limits;
 mod report;
 pub(crate) mod tinker;
+mod tour;
 pub(crate) mod treasure;
 mod walled;
 
@@ -104,26 +105,13 @@ const GROUP: f64 = 40.0;
 /// The longest walk made for a group, in metres (a land's width: left at 450 m, a party come back to the first act's lands
 /// by the map found 375 unseen places a walk led to and called them all scattered, the Underdark among them).
 const FAR_TRIP: f64 = 1500.0;
-/// The unseen ground the nearest-first walk takes up: none more than this far off by any way (the rest is left for a later pass,
-/// so the party does not cross the map for one tile and back for the next).
-const NEAREST_CAP: f64 = 350.0;
 /// How far short of a tile the map's way may end (from where the walker stands) before the tile is left at once.
 const NO_ROUTE_SHORT: f64 = 200.0;
 /// What a walk is counted as at least when a group's worth is weighed against it, in metres.
 const NO_TRIP: f64 = 60.0;
-/// How many times nearer than the next of a guide's places unseen ground must be to be walked to first.
-const SWEEP: f64 = 2.0;
-/// How much shorter, at least, the walk to a guide's place elsewhere must be for the area toured to be left for it.
-const ELSEWHERE: f64 = 50.0;
-/// How much farther than unseen ground the next of a guide's places may be and still be walked to first, in metres: a
-/// longer walk past ground not yet seen is a walk back for it later.
-const PAST_UNSEEN: f64 = 45.0;
 /// Where a guide tells what a level holds, how far at most the walk is to a lone patch of bare ground: it is swept in
 /// passing. Rafters, pit floors and ledges walked to one by one, up to 190 m off, was roaming about doing nothing.
 const GROUND_TRIP: f64 = 40.0;
-/// How much farther, in metres, the walks to two of the guide's places may differ and still be as near as one another (the
-/// guide's order then says which is first).
-const TIE: f64 = 10.0;
 /// How many places of bare ground are worth a journey what one of a guide's places is.
 const GROUND_PER_PLACE: usize = 4;
 /// The fewest places of a guide a stretch must bring (they stand farther apart than tiles of ground): under one a minute,
@@ -215,6 +203,10 @@ pub struct Explorer {
     pub(crate) stood_by: BTreeMap<String, BTreeSet<String>>,
     /// whether every pass walks to all the ground left of its land, the bare ground of long-visited areas too (the party short of a gate's level)
     pub(crate) thorough: bool,
+    /// which quest steps lie near the party's way (see `walkthrough::act1::nearest`)
+    pub(crate) nearness: super::walkthrough::act1::nearest::Nearness,
+    /// the walks between the places of the tour (see [`tour`])
+    between: tour::Between,
     /// what of a level no walk could ever come to (see [`walled`])
     walled: walled::Walled,
     /// the waypoint walked to now, and since when
@@ -402,49 +394,6 @@ impl Explorer {
         self.areas.get(&(key[0], key[1])).map(String::as_str)
     }
 
-    /// The spot of `open` (their walks in `walks`) to go to next: the nearest by the walk of the area toured, else of the
-    /// guide's places; but unseen ground much nearer than that is swept on the way, not left to be come back for.
-    fn next_of_tour(&self, open: &[Tile], walks: &[Option<f64>], whole: &[Option<f64>]) -> Option<(Tile, f64)> {
-        // (The guide's places first, the nearest by the walk and not the next of the guide's own order: that order wanders
-        // from one part of a land to another and back, and followed to the letter it walked the party 200 and 300 metres
-        // between places of the same two or three areas, over and over. The area toured is finished before the next is
-        // begun unless a place elsewhere is much nearer; the guide's order only settles between places about as far.)
-        let on_route: Vec<(usize, Tile, f64)> = open
-            .iter()
-            .zip(whole)
-            .filter_map(|(t, walk)| {
-                let at = self.route.get(&(t.key[0], t.key[1]))?;
-                let walk = walk.filter(|walk| *walk <= FAR_TRIP && !self.unreached.1.contains(&t.key))?;
-                Some((*at, *t, walk))
-            })
-            .collect();
-        let nearest_place = |keep: &dyn Fn(&Tile) -> bool| on_route.iter().filter(|(_, t, _)| keep(t)).min_by_key(|(at, _, walk)| ((walk / TIE).floor() as i64, *at)).copied();
-        let here = nearest_place(&|t| self.area.is_some() && self.area_of(t.key) == self.area.as_deref());
-        let any = nearest_place(&|_| true);
-        let pick = match (here, any) {
-            (Some(here), Some(any)) if here.2 - any.2 > ELSEWHERE => Some(any),
-            (here, any) => here.or(any),
-        };
-        if let Some((_, tile, walk)) = pick {
-            return Some((tile, walk));
-        }
-        let swept = |t: &Tile, walk: f64| self.route.is_empty() || guide::guided(t.key) || walk <= GROUND_TRIP;
-        let walks: &[Option<f64>] = &open.iter().zip(walks).map(|(t, w)| w.filter(|w| swept(t, *w))).collect::<Vec<_>>();
-        let only = |keep: &dyn Fn(&Tile) -> bool| -> Vec<Option<f64>> { open.iter().zip(walks).map(|(t, w)| w.filter(|_| keep(t))).collect() };
-        let here = only(&|t| self.area.is_some() && self.area_of(t.key) == self.area.as_deref());
-        // (What is left of an area may lie right across the map from the party: walked to there and back, it was the to
-        // and fro the player saw. A place much nearer comes first, and the rest of the area when it is the nearer one.)
-        let place = match (nearest(open, &here), nearest(open, &only(&|t| guide::guided(t.key)))) {
-            (Some(here), Some(other)) if here.1 - other.1 > ELSEWHERE => Some(other),
-            (here, other) => here.or(other),
-        };
-        let ground = nearest(open, &only(&|t| !guide::guided(t.key) && self.area_of(t.key).is_none()));
-        match (place, ground) {
-            (Some(place), Some(ground)) if ground.1 * SWEEP < place.1 || place.1 - ground.1 > PAST_UNSEEN => Some(ground),
-            (place, ground) => place.or(ground).or_else(|| nearest(open, walks)),
-        }
-    }
-
     /// Leaves every spot of the area of `key` for this pass (the way into it drops where nothing leads back).
     fn set_aside_area(&mut self, level: &str, key: [i32; 3]) {
         self.set_aside(level, key);
@@ -614,6 +563,10 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         }
     }
     if player.story.explore.going.is_none() {
+        // (What the tour chose to go after is gone after to its end.)
+        if let Some(step) = super::loot::about::follow(player, who)? {
+            return Ok(Some(step));
+        }
         // (No more roaming after ground that does not come: what is left to do about the level, and then it is done.)
         if player.story.explore.spent_out() {
             return extras(player, who, &level, from, name);
@@ -642,6 +595,11 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         let closed = closed_off(player, &level);
         let open: Vec<Tile> = player.story.explore.unseen(&level, &dangers, &fell, &closed).into_iter().filter(|t| !areas::beyond(player, &level, t.spot)).collect();
         let (open, focused) = focus::narrow(player, name, &level, open);
+        // (Ground, chests, things lying about and levers in one tour; for experience alone the ground that pays, and nothing on the way.)
+        let mut planned = if focus::xp_first(player, name, &level) { None } else { tour::next(player, who, name, &level, from, &open, (&dangers, &closed))? };
+        if let Some(tour::Next::Errand(what)) = planned {
+            return Ok(Some(Step::Acted(what)));
+        }
         if open.is_empty() {
             let step = extras(player, who, &level, from, name)?;
             return Ok(step.or_else(|| look_again(player, &level, name)));
@@ -661,7 +619,8 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         let mut chosen = None;
         let mut tried = 0;
         while tried < CANDIDATES {
-            let Some((tile, walk)) = player.story.explore.next_of_tour(&open, &walks, &whole) else { break };
+            let planned = planned.take().and_then(|next| if let tour::Next::Ground(tile, walk) = next { Some((tile, walk)) } else { None });
+            let Some((tile, walk)) = planned.or_else(|| player.story.explore.next_of_tour(&open, &walks, &whole)) else { break };
             tried += 1;
             match super::chart::short_of(player, who, from, tile.spot)? {
                 Some(short) if short > TILE_SHORT => {
@@ -794,11 +753,6 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
     Ok(Some(Step::Acted(format!("{name}: exploring"))))
 }
 
-/// The tile of `open` the shortest walk leads to (`walks` in the same order), with that walk.
-fn nearest(open: &[Tile], walks: &[Option<f64>]) -> Option<(Tile, f64)> {
-    open.iter().zip(walks).filter_map(|(t, w)| w.filter(|w| *w <= NEAREST_CAP).map(|w| (*t, w))).min_by(|a, b| a.1.total_cmp(&b.1))
-}
-
 /// Of the unseen `spots`, the one to journey to when none is a short walk off: that of the largest group for the walk to
 /// it, walked from here (`walked`) or from a waypoint (`by_map`: its name and the walk). With it the waypoint to go by,
 /// where that saves much. Only what a walk leads to counts, a guide's place (`places` says which are) for more than bare
@@ -875,7 +829,7 @@ mod tests {
 
     #[test]
     fn ground_in_a_closed_off_box_is_no_ground_to_explore() {
-        let boxes = [limits::OFF_LIMITS[0].1];
+        let boxes: Vec<_> = limits::OFF_LIMITS.iter().find(|(of, _, _)| *of == "SCL_Main_A").map(|(_, b, _)| *b).into_iter().collect();
         assert!(within(&boxes, [-150.0, 22.0, -190.0]), "inside Moonrise Towers");
         assert!(!within(&boxes, [-150.0, 22.0, -60.0]), "on the road outside");
         assert!(!within(&[], [-150.0, 22.0, -190.0]), "no box, no ground closed off");
@@ -886,49 +840,6 @@ mod tests {
         assert!(!within_flat(&gauntlet, [-766.0, 0.0, -727.0]), "a marker whose height is not known is not shut out by a box of some heights");
         let explorer = Explorer { tiles: Some(("A".into(), vec![tile(0, 0.0), tile(1, 0.0)])), ..Explorer::default() };
         assert_eq!(explorer.unseen("A", &[], &[], &[[0.0, 20.0, 0.0, 20.0, -1.0e9, 1.0e9]]).iter().map(|t| t.key).collect::<Vec<_>>(), vec![[1, 0, 0]], "the tile in the box is left out");
-    }
-
-    #[test]
-    fn a_tour_finishes_its_area_before_the_next() {
-        let mut explorer = Explorer { tiles: Some(("A".into(), vec![tile(0, 0.0), tile(1, 0.0), tile(2, 0.0)])), ..Explorer::default() };
-        explorer.areas = [((0, 0), "village".to_string()), ((1, 0), "cliffs".to_string()), ((2, 0), "village".to_string())].into();
-        let open = [tile(0, 0.0), tile(1, 0.0), tile(2, 0.0)];
-        let walks = [Some(100.0), Some(20.0), Some(150.0)];
-        assert_eq!(explorer.next_of_tour(&open, &walks, &walks).map(|(t, _)| t.key), Some([1, 0, 0]), "no area yet: the nearest");
-        explorer.area = Some("village".into());
-        assert_eq!(explorer.next_of_tour(&open, &walks, &walks).map(|(t, _)| t.key), Some([0, 0, 0]), "the village first");
-        assert_eq!(explorer.next_of_tour(&open, &[None, Some(20.0), None], &[None, Some(20.0), None]).map(|(t, _)| t.key), Some([1, 0, 0]), "nothing of it reached: the nearest");
-        explorer.set_aside_area("A", [0, 0, 0]);
-        assert!(explorer.unreached.1.contains(&[2, 0, 0]), "the area is left together");
-    }
-
-    #[test]
-    fn a_guide_s_places_come_first_and_ground_much_nearer_is_swept_on_the_way() {
-        let place = Tile { key: [100_001, 100_001, 0], spot: [500.0, 0.0, 10.0] };
-        assert!(guide::guided(place.key) && !guide::guided(tile(0, 0.0).key));
-        let explorer = Explorer::default();
-        let open = [tile(0, 0.0), place];
-        assert_eq!(explorer.next_of_tour(&open, &[Some(30.0), Some(50.0)], &[Some(30.0), Some(50.0)]).map(|(t, _)| t.key), Some(place.key), "the guide's place, though a little farther");
-        assert_eq!(explorer.next_of_tour(&open, &[Some(20.0), Some(300.0)], &[Some(20.0), Some(300.0)]).map(|(t, _)| t.key), Some([0, 0, 0]), "ground at hand before a long walk");
-        assert_eq!(
-            explorer.next_of_tour(&open, &[Some(90.0), Some(150.0)], &[Some(90.0), Some(150.0)]).map(|(t, _)| t.key),
-            Some([0, 0, 0]),
-            "nor sixty metres past unseen ground, though not twice as far"
-        );
-        assert_eq!(explorer.next_of_tour(&open, &[Some(300.0), None], &[Some(300.0), None]).map(|(t, _)| t.key), Some([0, 0, 0]), "then every part of the ground");
-        let other = Tile { key: [100_002, 100_001, 0], spot: [600.0, 0.0, 10.0] };
-        let mut touring = Explorer { area: Some("far".into()), ..Explorer::default() };
-        touring.areas = [((100_001, 100_001), "far".to_string())].into();
-        assert_eq!(touring.next_of_tour(&[place, other], &[Some(170.0), Some(30.0)], &[Some(170.0), Some(30.0)]).map(|(t, _)| t.key), Some(other.key), "not across the map for the area's leftover");
-        assert_eq!(touring.next_of_tour(&[place, other], &[Some(70.0), Some(30.0)], &[Some(70.0), Some(30.0)]).map(|(t, _)| t.key), Some(place.key), "a little farther is still the area's");
-    }
-
-    #[test]
-    fn bare_ground_far_off_is_not_walked_to_where_a_guide_tells_of_the_level() {
-        let explorer = Explorer { route: [((100_001, 100_001), 0)].into(), ..Explorer::default() };
-        let open = [tile(0, 0.0)];
-        assert_eq!(explorer.next_of_tour(&open, &[Some(30.0)], &[Some(30.0)]).map(|(t, _)| t.key), Some([0, 0, 0]), "swept in passing");
-        assert_eq!(explorer.next_of_tour(&open, &[Some(90.0)], &[Some(90.0)]), None, "no trip of its own");
     }
 
     #[test]
@@ -950,41 +861,13 @@ mod tests {
     }
 
     #[test]
-    fn the_guide_s_places_are_walked_to_nearest_first_and_its_order_settles_ties() {
-        let place = |n: i32| Tile { key: [100_001 + n, 100_001, 0], spot: [500.0 + f64::from(n), 0.0, 10.0] };
-        let explorer = Explorer { route: (0..8).map(|n| ((100_001 + n, 100_001), n as usize)).collect(), ..Explorer::default() };
-        let open: Vec<Tile> = (0..8).rev().map(place).collect();
-        // (The walks in the order of `open`: the last of the route first.)
-        let walks = |far: [f64; 8]| far.iter().rev().map(|w| Some(*w)).collect::<Vec<_>>();
-        let pick = |far: [f64; 8]| explorer.next_of_tour(&open, &walks(far), &walks(far)).map(|(t, _)| t.key[0] - 100_001);
-        assert_eq!(pick([200.0, 90.0, 300.0, 300.0, 300.0, 300.0, 70.0, 65.0]), Some(7), "the nearest, whatever its place in the guide's order");
-        assert_eq!(pick([200.0, 90.0, 50.0, 300.0, 30.0, 300.0, 70.0, 65.0]), Some(4));
-        assert_eq!(pick([200.0, 55.0, 52.0, 300.0, 300.0, 300.0, 300.0, 300.0]), Some(1), "about as near: the guide's order");
-        assert_eq!(pick([200.0, 66.0, 52.0, 300.0, 300.0, 300.0, 300.0, 300.0]), Some(2), "a step nearer than that: the nearer");
-        let gone = [None, Some(10.0)];
-        assert_eq!(explorer.next_of_tour(&[place(0), place(1)], &gone, &gone).map(|(t, _)| t.key), Some(place(1).key), "what no walk leads to is passed over");
-    }
-
-    #[test]
-    fn the_area_toured_is_finished_before_the_next_unless_a_place_elsewhere_is_much_nearer() {
-        let place = |n: i32| Tile { key: [100_001 + n, 100_001, 0], spot: [500.0 + f64::from(n), 0.0, 10.0] };
-        let mut explorer = Explorer { route: (0..2).map(|n| ((100_001 + n, 100_001), n as usize)).collect(), area: Some("village".into()), ..Explorer::default() };
-        explorer.areas = [((100_001, 100_001), "village".to_string()), ((100_002, 100_001), "forest".to_string())].into();
-        let open = [place(0), place(1)];
-        let pick = |village: f64, forest: f64| explorer.next_of_tour(&open, &[Some(village), Some(forest)], &[Some(village), Some(forest)]).map(|(t, _)| t.key[0] - 100_001);
-        assert_eq!(pick(60.0, 20.0), Some(0), "forty metres nearer elsewhere: the area first");
-        assert_eq!(pick(80.0, 20.0), Some(1), "sixty metres nearer elsewhere: the area is left for it");
-        assert_eq!(pick(300.0, 290.0), Some(0), "about as near: the area toured");
-    }
-
-    #[test]
     fn the_unseen_ground_the_shortest_walk_leads_to_is_walked_next() {
         let mut explorer = Explorer { tiles: Some(("A".into(), vec![tile(0, 0.0), tile(1, 0.0), tile(2, 0.0), tile(3, 0.0), tile(1, 12.0)])), ..Explorer::default() };
         explorer.look("A", [10.0, 0.0, 10.0]);
         let open = explorer.unseen("A", &[], &[], &[]);
         assert_eq!(open.iter().map(|t| t.key).collect::<Vec<_>>(), vec![[2, 0, 0], [3, 0, 0], [1, 0, 2]], "the neighbour is seen from here, the floor above is not");
-        assert_eq!(nearest(&open, &[None, Some(50.0), Some(60.0)]).map(|(t, _)| t.key), Some([3, 0, 0]), "by the walk, not the crow's flight");
-        assert_eq!(nearest(&open, &[None; 3]), None);
+        assert_eq!(tour::nearest(&open, &[None, Some(50.0), Some(60.0)]).map(|(t, _)| t.key), Some([3, 0, 0]), "by the walk, not the crow's flight");
+        assert_eq!(tour::nearest(&open, &[None; 3]), None);
         let open = explorer.unseen("A", &[[70.0, 0.0, 10.0]], &[], &[]);
         assert_eq!(open.iter().map(|t| t.key).collect::<Vec<_>>(), vec![[1, 0, 2]], "clear of what is too strong");
         explorer.unreached.1.insert([1, 0, 2]);

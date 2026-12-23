@@ -13,8 +13,8 @@
 //! What belongs to somebody is only touched while nobody looks; where somebody does, it is come back to a while later, and left after a
 //! few times. Nobody stands about for it.
 
-use std::collections::BTreeSet;
-use std::time::{Duration, Instant};
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
@@ -108,12 +108,27 @@ pub(crate) struct Finds {
     open: Vec<Find>,
     /// the GUIDs of every find ever taken in: each is seen to once
     known: BTreeSet<String>,
+    /// the GUIDs of those done with, and when, in seconds of the calendar: kept across the bot's runs (the game tells them all again to each: the beam by the grove was
+    /// walked back to and used a second time, 2026-12-23)
+    pub(crate) seen_to: BTreeMap<String, u64>,
 }
 
 impl Finds {
+    /// A save was loaded: what was seen to is told by [`Finds::rewind`], the rest is taken in anew.
+    pub(super) fn loaded(&mut self) {
+        *self = Finds { seen_to: std::mem::take(&mut self.seen_to), ..Finds::default() };
+    }
+
+    /// The save loaded was made at second `saved` of the calendar: what was seen to after it is there to be seen to again.
+    pub(crate) fn rewind(&mut self, saved: u64) {
+        if saved > 0 {
+            self.seen_to.retain(|_, at| *at <= saved);
+        }
+    }
+
     /// Takes in that `what` was found; whether that is news.
     fn add(&mut self, what: &str) -> bool {
-        if !self.known.insert(guid(what).to_string()) {
+        if !self.known.insert(guid(what).to_string()) || self.seen_to.contains_key(guid(what)) {
             return false;
         }
         self.open.push(Find { what: what.to_string(), since: None, left: None });
@@ -125,6 +140,7 @@ impl Finds {
     /// `what` is done with.
     fn done(&mut self, what: &str) {
         self.open.retain(|f| f.what != what);
+        self.seen_to.insert(guid(what).to_string(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()));
     }
 
     /// Leaves `what` for a while from `now`; false once it was left often enough, and is done with.
@@ -357,5 +373,12 @@ mod tests {
         assert_eq!(finds.due(now + LATER.0), ["bust"]);
         assert!(finds.put_off("bust", now) && !finds.put_off("bust", now), "the third time it is left for good");
         assert!(finds.due(now + LATER.0).is_empty() && !finds.add("plank"));
+        let mut next_run = Finds { seen_to: finds.seen_to.clone(), ..Finds::default() };
+        assert!(!next_run.add("plank") && next_run.add("lever"), "the next run knows what was seen to");
+        next_run.loaded();
+        assert!(!next_run.add("plank") && next_run.add("lever"), "and after a load, of a save made since");
+        next_run.rewind(1);
+        next_run.loaded();
+        assert!(next_run.add("plank"), "an older one has it there again");
     }
 }
