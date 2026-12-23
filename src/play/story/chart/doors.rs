@@ -183,7 +183,9 @@ pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
         let at = [x, y, z];
         let flag = |k: usize| said(first + k, 1) == Some(1.0);
         let closed = !flag(1) && !flag(3) && said(first + 4, 1) != Some(0.0) && !slid_from(player, door, at);
-        let secret = door.contains(SECRET_DOOR) || player.travel.chart.fixtures.secrets.contains(door);
+        // (The hag's gnarled door with them: locked, it was held for one to be picked, and the party walked 530 m to its foot to be told that only its own talk
+        // opens it, 2026-12-23.)
+        let secret = door.contains(SECRET_DOOR) || door.contains(TALKING_DOOR) || player.travel.chart.fixtures.secrets.contains(door);
         let mut locked_to_us = || -> Result<bool, BridgeError> {
             let judged = openable(player, door, began.elapsed() < JUDGING)?;
             unjudged |= judged.is_none();

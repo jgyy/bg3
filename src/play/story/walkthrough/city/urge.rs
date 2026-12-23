@@ -10,11 +10,16 @@ use std::sync::{Mutex, PoisonError};
 
 use serde_json::{json, Value};
 
-use super::super::progress::{done, open};
+use super::super::act1::side::{boosters, cellar, hidden, zhent};
+use super::super::act1::{LEADERS_DEAD, ZEVLOR};
+use super::super::act2;
+use super::super::interlude::INTERLUDE;
+use super::super::progress::{done, open, party_at_least, ACT_TWO_LEVEL};
 use super::super::quests::HEART_TWO;
 use super::super::{plain, Done, Goal, Objective, KARLACH, MAIN_LINE};
-use crate::bridge::osi::guid;
+use crate::bridge::osi::{flat_distance, guid};
 use crate::bridge::BridgeError;
+use crate::play::story::{explore::areas, target};
 use crate::play::Player;
 
 /// The tag the game puts on whoever plays the Dark Urge, whatever shape they are in (GLO_Origin_DarkUrge.txt: `DB_ORI_DarkUrge`).
@@ -27,7 +32,7 @@ pub(in crate::play::story::walkthrough) const FATHER_REFUSED: &str = "ORI_DarkUr
 pub(in crate::play::story::walkthrough) const BEATEN_BY_ORIN: &str = "LOW_BhaalTemple_State_DUDefeatedByOrin_a09d2272-853e-4d46-a7de-27c8f2f9895c";
 
 /// Set on the host once Karlach and it are courting.
-const COURTING: &str = "ORI_State_DatingKarlach_f24c3f3e-7287-4908-84bf-ba314921f5ee";
+pub(in crate::play::story::walkthrough) const COURTING: &str = "ORI_State_DatingKarlach_f24c3f3e-7287-4908-84bf-ba314921f5ee";
 /// Set on the host once they are partners.
 const PARTNERS: &str = "ORI_State_PartneredWithKarlach_d9ff60fa-0af9-45d7-99b4-bd7c3f80ed12";
 /// Set on the host once they went out to the town: "Hot Date".
@@ -85,28 +90,222 @@ pub(in crate::play::story::walkthrough) fn liked(player: &Player, host: &str, wh
     Ok(rating.and_then(|a| a.get(2).and_then(Value::as_i64)).is_some_and(|rating| rating >= least))
 }
 
-/// The first act's steps that bring Karlach into the party, in their order.
-const TO_HER: [&str; 2] = ["strike down the false paladins at the tollhouse", "recruit Karlach"];
+/// The first act's steps that bring Karlach into the party and win her over, in their order: 20 of her approval are in the infernal iron of the Blighted Village's cellar,
+/// brought to Dammon with her there and talked of with her afterwards, and he is in the grove only until the tieflings' feast.
+const TO_HER: [&str; 5] = [
+    "strike down the false paladins at the tollhouse",
+    "recruit Karlach",
+    "take the masterwork cellar's key",
+    "take the infernal iron from the smith's cellar",
+    "have Dammon mend Karlach's engine in the grove",
+];
+/// The first act's steps from there to the night she asks for, in their order: Volo out of his cage, the goblins' three leaders, the druid they hold, the grove's thanks (Zevlor's
+/// talk is what readies the tieflings' feast: no night before it is one), and the night itself.
+const TO_THE_FEAST: [&str; 13] = [
+    "hear Volo out on the goblins' stage",
+    "enter the goblins' temple",
+    "talk Volo's guard into giving him up",
+    "go to Volo's cage",
+    "see Volo out of his cage",
+    "strike down the goblins' priestess",
+    "strike down the drow who leads the goblins",
+    "win Karlach over before the last of the goblins' leaders falls",
+    "strike down the goblins' war chief",
+    "free the druid Halsin",
+    "leave the goblins' temple",
+    "be asked to the tieflings' feast",
+    "sleep for the night of the tieflings' feast",
+];
+/// The iron for the second mending of her engine, at Last Light, which the nights with her hang on: fetched before the first act's side matters once she is courted.
+const FOR_HER_HEART: &str = "take the infernal iron out of the war chief's hoard";
+/// How far off the place of a quest's step under way must be for it to be left for the way to Karlach, in metres.
+const NOT_BEGUN: f64 = 150.0;
 
 /// What a campaign the Dark Urge leads does in the wild country before anything else once the party is strong enough for it: the way to Karlach. (She asks for the night of
 /// the tieflings' feast only of a host she thinks well of, 20 at least, and what she thinks is made of what is said and done with her by. Left to the nearest-first order
 /// she came along once the grove and the goblins' road were all talked through, and "Hot Date" would have hung on what was left, 2026-12-23. "make sure this round focus
-/// on all remaining steam achievements", the user.) A quest's step under way is ended first; only the roaming is left for it.
+/// on all remaining steam achievements", the user.) A quest's step under way is ended first; the roaming is left for it, and so is a side matter still a long walk off (with
+/// Karlach in the party and her iron two minutes away, the party set out on the 800 m down to the Underdark's outpost).
 pub(in crate::play::story::walkthrough) fn pressing(player: &mut Player, host: &str, level: &str) -> Result<Option<&'static Objective>, BridgeError> {
     if level != "WLD_Main_A" || !player.story.lead.urge {
         return Ok(None);
     }
-    if player.story.current().is_some_and(|o| !matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_)) && !TO_HER.contains(&o.name)) {
-        return Ok(None);
+    if let Some(under_way) = player.story.current() {
+        if !TO_HER.contains(&under_way.name) && !TO_THE_FEAST.contains(&under_way.name) && under_way.name != FOR_HER_HEART && !may_be_left(player, host, under_way)? {
+            return Ok(None);
+        }
     }
     for name in TO_HER {
         let Some(step) = MAIN_LINE.iter().find(|o| o.name == name) else { continue };
         if player.story.given_up.contains_key(name) || done(player, host, level, step)? {
             continue;
         }
-        return Ok(if open(player, host, level, step)? { Some(step) } else { None });
+        // (No place is gone to below its level, for her neither.)
+        let places: Vec<&'static str> = target(&step.goal).into_iter().collect();
+        let waits = areas::waits(player, level, step.name, &places)?;
+        return Ok(if !waits && open(player, host, level, step)? { Some(step) } else { None });
+    }
+    if let Some(step) = to_the_feast(player, host, level)? {
+        return Ok(Some(step));
+    }
+    let iron = MAIN_LINE.iter().find(|o| o.name == FOR_HER_HEART).filter(|_| !player.story.given_up.contains_key(FOR_HER_HEART));
+    let Some(iron) = iron else { return Ok(None) };
+    let owed = player.bridge.flag(COURTING, host)? && !done(player, host, level, iron)? && open(player, host, level, iron)?;
+    Ok(owed.then_some(iron))
+}
+
+/// Whether the campaign goes by the step `o`: a Dark Urge's explores no land for its own sake, "character is wasting time walking around help focus on hot date achievements" (the
+/// user, 2026-12-23, with 380 places of the wild country to go). The quests and their fights take it everywhere that counts, and have the experience. (But for the night
+/// between the second act and the third, whose one walk leads to the campfire, and for one taken up for want of anything else: it goes on.)
+pub(in crate::play::story) fn goes_by(player: &Player, o: &Objective) -> bool {
+    let under_way = player.story.current().is_some_and(|current| current.name == o.name);
+    player.story.lead.urge
+        && !under_way
+        && (roams(o) || for_its_own_sake(o) || TRIPS_BACK.contains(&o.name) || LITTLE.contains(&o.name) || LET_BE.iter().any(|line| line.iter().any(|m| m.name == o.name)))
+}
+
+/// Whether `o` is a place of the first act gone to for nothing but to have been there: another camp's ground, or a waypoint no quest is near (1,242 m on foot to the Whispering Depths, to
+/// camp there, 2026-12-23). The two on the way to Grymforge are found: the party goes back and forth by them.
+fn for_its_own_sake(o: &Objective) -> bool {
+    o.level == "WLD_Main_A" && (matches!(o.goal, Goal::Camp(_)) || matches!(o.done, Done::Waypoint(name) if !["Underdark - Beach", "Underdark - Grymforge"].contains(&name)))
+}
+
+/// The journeys back from the cursed lands to the first act's, for its quests left and its areas not seen: what is left there was gone by on purpose (set out on the
+/// moment the Last Light Inn was entered, with Dammon thirty metres off and the iron for Karlach's heart in hand, 2026-12-23).
+const TRIPS_BACK: [&str; 2] = [act2::QUESTS_TRIP, act2::TRIP];
+
+/// Errands of the Underdark that take the party across it and back for next to no experience. The blooms and the Arcane Tower they open above all: whoever carries one stands in an
+/// antimagic field, and nobody about can cast (`pack::blooms`; "there is antimagic field debuff fix it", the user, 2026-12-23).
+const LITTLE: [&str; 17] = [
+    "take a Sussur bloom from the tree in Dread Hollow",
+    "take another Sussur bloom from the tree in Dread Hollow",
+    "feed the Arcane Tower's generator a Sussur bloom",
+    "pick the Tongue of Madness at the Arcane Tower",
+    "pick the Tongue of Madness on the Arcane Tower's top floor",
+    "pick the Timmask spore at the Arcane Tower",
+    "pick the Timmask spore on the Arcane Tower's top floor",
+    "read the play on the Arcane Tower's upper floor",
+    "answer the Arcane Tower's automaton with the play's line",
+    "hear Derryth Bonecloak out on her husband",
+    "tell Derryth Bonecloak that Baelen is dead",
+    "have Blurg send for Omeluum, the mind flayer of the Society",
+    "let Omeluum search the tadpole",
+    "give Omeluum his mushrooms and drink his draught",
+    "ask Omeluum for the Ring of Mind-Shielding",
+    "camp in Grymforge",
+    "take the Dark Justiciar's diary in Grymforge",
+];
+
+/// What of the first act is done though the party has the level to leave it: the steps that bring an ally to the camp, or keep one alive (the gnomes under Nere's rubble, Barcus among them).
+const FOR_ALLIES: [&str; 13] = [
+    "sail out on the Underdark's dark lake",
+    "sail on to the duergar's shore",
+    "take up the duergar elder's offer",
+    "press the hidden button in Grymforge's old refectory",
+    "talk the runaway gnome Philomeen out of her runepowder",
+    "take the first satchel of smokepowder",
+    "take the second satchel of smokepowder",
+    "break the cave-in over Nere",
+    "stand against Nere for the gnomes",
+    "have the gnomes set free",
+    "send Barcus to the camp",
+    "ask the owlbear's cub to the camp from the goblins' pen",
+    "rest the nights the owlbear's cub comes to the camp",
+];
+
+/// Whether the party a Dark Urge leads has all the level the first act is to give it: the sixth, which is the way down's gate and no more is stayed for ("if really clear act 1
+/// 100% can even hit level 7, let the ceiling be 6 for now", the user, 2026-12-23).
+pub(in crate::play::story::walkthrough) fn enough(player: &mut Player, level: &str) -> Result<bool, BridgeError> {
+    Ok(player.story.lead.urge && FIRST_ACT.contains(&level) && party_at_least(player, ACT_TWO_LEVEL)?)
+}
+
+/// The first act's lands.
+const FIRST_ACT: [&str; 2] = ["WLD_Main_A", "CRE_Main_A"];
+
+/// Whether `o` is left once the party has [`enough`]: the side matters, the hunts and the shops, but for what is under way and what an ally hangs on.
+pub(in crate::play::story::walkthrough) fn left(player: &Player, o: &Objective) -> bool {
+    if matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_)) {
+        return true;
+    }
+    let under_way = player.story.current().is_some_and(|current| current.name == o.name);
+    o.optional && !under_way && !o.passage && !o.stays && !FOR_ALLIES.contains(&o.name)
+}
+
+/// The first act's errands that bring neither an ally nor experience to speak of: caches, books and trinkets a walk away each.
+const LET_BE: [&[Objective]; 6] = [boosters::LINE, cellar::LINE, zhent::LINE, hidden::forest::LINE, hidden::deep::LINE, hidden::deep::REPORT];
+
+/// Whether the step `o` is a walk over a land for what is unseen of it, and nothing in the story hangs on it.
+fn roams(o: &Objective) -> bool {
+    o.goal == Goal::Explore && o.level != INTERLUDE
+}
+
+/// The next step to the night of the tieflings' feast, until she is courted or they are gone. (Her engine mended, the party went on by the nearest-first order: over the land for
+/// what was unseen, half a kilometre to the hag's door and back, and from the goblins' own yard back to the grove's traders. "character is wasting time walking around help focus
+/// on hot date achievements", the user, 2026-12-23.) A side matter not open yet, or that waits for its area's level, holds up nothing.
+fn to_the_feast(player: &mut Player, host: &str, level: &str) -> Result<Option<&'static Objective>, BridgeError> {
+    if player.bridge.flag(TIEFLINGS_GONE, crate::play::story::NULL_GUID)? || player.bridge.flag(COURTING, host)? {
+        return Ok(None);
+    }
+    for name in TO_THE_FEAST {
+        let Some(step) = MAIN_LINE.iter().find(|o| o.name == name) else { continue };
+        if player.story.given_up.contains_key(name) || done(player, host, level, step)? {
+            continue;
+        }
+        let places: Vec<&'static str> = target(&step.goal).into_iter().collect();
+        if !areas::waits(player, level, step.name, &places)? && open(player, host, level, step)? {
+            return Ok(Some(step));
+        }
+        if !step.optional {
+            return Ok(None);
+        }
     }
     Ok(None)
+}
+
+/// Whether the step under way may be left for the way to Karlach: the roaming always, a side matter while the party is far from where it is done.
+fn may_be_left(player: &Player, host: &str, step: &Objective) -> Result<bool, BridgeError> {
+    if matches!(step.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_)) {
+        return Ok(true);
+    }
+    if !step.optional || step.stays || step.passage {
+        return Ok(false);
+    }
+    let Some(what) = target(&step.goal) else { return Ok(false) };
+    let far = match (player.bridge.position(host)?, player.bridge.position(what)?) {
+        (Some(from), Some(at)) => flat_distance(from, at) > NOT_BEGUN,
+        _ => false,
+    };
+    Ok(far)
+}
+
+/// The feast the tieflings give in the party's camp for the goblins' end (Act1_CAMP_GoblinHuntCelebration.txt: a night that comes only once their leader has spoken of it), where
+/// Karlach asks the one she likes for the night. Slept for before anything else is done, by the Dark Urge alone ([`liked`]: more than she can think of anybody, but where she is
+/// courted, or the lead is another): the tieflings take the road the morning after, and with them gone and nothing said the save before is loaded.
+pub(in crate::play::story::walkthrough) const FEAST: &[Objective] = &[
+    Objective {
+        optional: true,
+        prefer: &["reward", "thank", "accept", "celebrat"],
+        needs: Some(&Done::Flag(LEADERS_DEAD)),
+        ..plain(
+            "be asked to the tieflings' feast",
+            "WLD_Main_A",
+            Goal::Talk(ZEVLOR),
+            Done::Either(&Done::Either(&Done::Flag(INVITED), &Done::Flag(TIEFLINGS_GONE)), &Done::Liked(KARLACH, MORE_THAN_ANY)),
+        )
+    },
+    Objective {
+        optional: true,
+        needs: Some(&Done::Flag(INVITED)),
+        undo: &[TIEFLINGS_GONE],
+        ..plain("sleep for the night of the tieflings' feast", "WLD_Main_A", Goal::Nights, Done::Liked(KARLACH, MORE_THAN_ANY))
+    },
+];
+/// More than anybody is ever thought of (a hundred at the most).
+const MORE_THAN_ANY: i64 = 101;
+
+/// Whether the step `o` is the night of the feast, had as it should be: she is courted, and the tieflings may go.
+pub(in crate::play::story::walkthrough) fn feasted(player: &Player, o: &Objective) -> bool {
+    o.undo.contains(&TIEFLINGS_GONE) && player.story.host().is_some_and(|host| player.bridge.flag(COURTING, host).unwrap_or(false))
 }
 
 /// The night by the fire in the cursed lands, Karlach's engine mended for good: done at once for whoever is not courting her.
@@ -130,21 +329,70 @@ mod tests {
     }
 
     #[test]
-    fn the_way_to_karlach_is_two_steps_of_the_line() {
-        assert!(at(TO_HER[0]) < at(TO_HER[1]));
+    fn the_way_to_karlach_is_steps_of_the_line() {
         assert!(TO_HER.iter().all(|name| MAIN_LINE[at(name)].level == "WLD_Main_A"));
+        assert!(at(TO_HER[0]) < at(TO_HER[1]), "the paladins fall before she is asked along");
+        assert!(TO_HER[2..].iter().all(|name| MAIN_LINE[at(name)].optional), "the story does not wait for the iron");
+    }
+
+    #[test]
+    fn the_way_to_the_feast_is_steps_of_the_line_and_no_roaming() {
+        assert!(TO_THE_FEAST.windows(2).all(|pair| at(pair[0]) < at(pair[1])), "in the line's order");
+        for name in TO_THE_FEAST {
+            let step = &MAIN_LINE[at(name)];
+            assert!(step.level == "WLD_Main_A" && !matches!(step.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_)), "{name}");
+        }
+        let night = &MAIN_LINE[at("sleep for the night of the tieflings' feast")];
+        assert!(night.goal == Goal::Nights && night.undo == [TIEFLINGS_GONE], "missed, it is slept again from the save before");
+        assert!(FEAST.iter().all(|o| o.optional), "the story of another lead does not wait for it");
+    }
+
+    #[test]
+    fn the_iron_for_the_second_mending_is_fetched_though_the_first_is_done() {
+        let iron = &MAIN_LINE[at(FOR_HER_HEART)];
+        assert!(iron.level == "WLD_Main_A" && iron.optional && at(FOR_HER_HEART) < at("have Dammon finish Karlach's engine at Last Light"));
+        let Done::Either(&Done::Flag(held), &Done::Flag(second)) = iron.done else { panic!("done with iron in hand, or with no more use for it") };
+        assert!(held.contains("HasInfernalMetal") && second.contains("KarlachSecondUpgrade"), "not with the first mending");
+    }
+
+    #[test]
+    fn what_is_let_be_and_what_is_done_for_the_allies_are_side_matters_of_the_line() {
+        for name in LITTLE.iter().chain(&FOR_ALLIES) {
+            assert!(MAIN_LINE[at(name)].optional && MAIN_LINE[at(name)].level == "WLD_Main_A", "{name}");
+        }
+        assert!(!FOR_ALLIES.iter().any(|name| LITTLE.contains(name)));
+    }
+
+    #[test]
+    fn no_step_waits_for_the_roaming_that_is_left_out() {
+        let left_out: Vec<&str> = MAIN_LINE.iter().filter(|o| roams(o) || for_its_own_sake(o)).chain(LET_BE.into_iter().flatten()).map(|o| o.name).chain(LITTLE).collect();
+        assert!(left_out.contains(&"explore the wild country") && left_out.contains(&"explore the shadow-cursed lands"));
+        for o in MAIN_LINE {
+            assert!(!matches!(o.needs, Some(Done::GivenUp(name)) if left_out.contains(name)), "{}: would never be come to", o.name);
+        }
     }
 
     #[test]
     fn karlach_is_mended_then_a_partner_then_taken_out_all_before_orin() {
         let order = [
-            "have Dammon finish Karlach's engine at Last Light",
+            "enter the Last Light Inn",
+            "have Dammon finish Karlach's engine before all else at Last Light",
             "sleep for Karlach's night by the fire",
+            "ask Isobel for her blessing",
+            "have Dammon finish Karlach's engine at Last Light",
             "take the road to Baldur's Gate",
             "take Karlach out to the town",
             "go to Orin in her temple",
         ];
         assert!(order.windows(2).all(|pair| at(pair[0]) < at(pair[1])), "in this order");
+    }
+
+    #[test]
+    fn no_journey_back_to_the_first_act_is_made_for_what_was_gone_by() {
+        for name in TRIPS_BACK {
+            assert!(MAIN_LINE[at(name)].level == "SCL_Main_A" && matches!(MAIN_LINE[at(name)].goal, Goal::Travel(_)), "{name}");
+            assert!(!MAIN_LINE.iter().any(|o| o.name != name && matches!(o.needs, Some(Done::GivenUp(of)) if of == &name)), "{name}: nothing waits for it");
+        }
     }
 
     #[test]

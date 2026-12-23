@@ -830,6 +830,7 @@ impl Player {
             self.travel.chart.forget_climbs();
             let host = self.story.host().map(str::to_string);
             if let Some(host) = host {
+                story::travel::harm::outlived(self)?;
                 let alive = self.bridge.hitpoints(&host)?.is_some_and(|hp| hp > 0);
                 let unraisable = story::upkeep::unraisable(self, &host)?;
                 let downed = self.downed()?;

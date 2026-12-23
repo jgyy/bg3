@@ -353,6 +353,13 @@ fn force(player: &mut Player, o: &Objective, who: &str, obj: &str, least: f64) -
         log_info!(LOG, "{}: the party stands off from {obj} for a bomb thrown at it, at [{:.0}, {:.0}, {:.0}]", o.name, from[0], from[1], from[2]);
         player.story.shot.backing = Some(Instant::now());
         travel::walk_to(player, who, from, "BackedOff")?;
+        // (And whoever of the party stands in the burst: the host stood where the throw is made, a companion by the rubble before the forge, and the host alone was sent
+        // there again and again till the rubble was given up, 2026-12-23.)
+        for member in members.iter().filter(|m| !same(m, who)) {
+            if player.bridge.position(member)?.is_some_and(|p| off_the_burst(p, rubble, from) < BOMB_BURST + 0.5) {
+                travel::walk_to(player, member, from, "BackedOff")?;
+            }
+        }
         Ok(Step::Acted(format!("{}: {why}", o.name)))
     };
     if !bystanders.is_empty() {

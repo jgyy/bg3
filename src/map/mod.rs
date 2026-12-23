@@ -154,6 +154,13 @@ impl Area {
     pub fn holds(&self, at: crate::bridge::osi::Pos) -> bool {
         at[1] >= self.zone.low && at[1] <= self.zone.high && self.zone.over(at[0], at[2])
     }
+
+    /// The level the spot `at` inside asks for: the area's, but for the ground its foes do not come to ([`ASKS_NO_MORE`]).
+    pub fn level_at(&self, at: crate::bridge::osi::Pos) -> i64 {
+        let [x, _, z] = at;
+        let spared = ASKS_NO_MORE.iter().find(|(name, _, [west, south, east, north])| *name == self.listed && x >= *west && x <= *east && z >= *south && z <= *north);
+        spared.map_or(self.level, |(_, level, _)| self.level.min(*level))
+    }
 }
 
 /// Reads every area with a level of its own, of every land, from the packages of the game in `game_dir`: the game's
@@ -205,6 +212,10 @@ pub fn areas(game_dir: &Path) -> Vec<Area> {
 /// spiders' matriarch and her brood wait, stand in the table at 3 like the village above them. (A party of level 3 met twelve of them there, half of it down by the sixth
 /// round, 2026-12-23.)
 const ASK_MORE: [(&str, i64); 1] = [("FOR_Bottomless", 5)];
+
+/// The ground of those areas that their foes do not come to, by the area's entry, with the level the table gives it and its corners (west, south, east, north): the Blighted Village
+/// smith's forge cellar, walled off from the spiders. (The infernal iron in it is Karlach's heart, and waited with the spiders for level 5, 2026-12-23.)
+const ASKS_NO_MORE: [(&str, i64, [f64; 4]); 1] = [("FOR_Bottomless", 3, [-450.0, -415.0, -420.0, -355.0])];
 
 /// Whether the area is one that asks more than the game's table tells ([`ASK_MORE`]): it waits for its level though the party has been in it.
 pub fn asks_more(area: &Area) -> bool {
@@ -273,6 +284,14 @@ impl Maps {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_smith_s_cellar_asks_less_than_the_spiders() {
+        let lair = Area { land: "WLD_Main_A".into(), name: "Lair".into(), listed: "FOR_Bottomless".into(), level: 5, zone: zones::tests::square(-500.0, -380.0, 120.0, -50.0, 50.0) };
+        let (iron, brood) = ([-434.0, 15.7, -368.8], [-549.0, 0.0, -375.0]);
+        assert!(lair.holds(iron) && lair.holds(brood));
+        assert_eq!((lair.level_at(iron), lair.level_at(brood)), (3, 5));
+    }
 
     #[test]
     fn a_level_s_map_comes_from_the_mod_and_the_package_that_count() {

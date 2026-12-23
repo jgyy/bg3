@@ -807,11 +807,13 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     Objective { optional: true, needs: Some(&Done::Both(&IN_TEMPLE, &DROW_DOWN)), ..plain("read the drow's war map", "WLD_Main_A", Goal::UseOnce(WAR_MAP.0), Done::There(WAR_MAP.1)) },
     // (The Hellion's Heart (GLO_Origin_Karlach_PostEA.txt; bg3.wiki/wiki/Infernal_Iron): of the first act's three pieces of
     // infernal iron this is the one that is nobody's once the war chief is dead. The second is in the Blighted Village smith's
-    // cellar, behind a lock; the third in the Zhentarim's vault, theirs.)
+    // cellar, behind a lock; the third in the Zhentarim's vault, theirs. Mended once already, her engine takes this one at Last Light:
+    // left lying for the first mending's sake, it would have left the Dark Urge's party without any for the second, 2026-12-23. One who
+    // courts her comes back to the temple for it.)
     Objective {
         optional: true,
-        needs: Some(&Done::Both(&IN_TEMPLE, &Done::Dead(CHIEFS.0))),
-        ..plain("take the infernal iron out of the war chief's hoard", "WLD_Main_A", Goal::Take(HOARD_IRON), Done::Either(&Done::Flag(HAS_IRON), &HEART_MENDED))
+        needs: Some(&Done::Both(&Done::Dead(CHIEFS.0), &Done::Either(&IN_TEMPLE, &Done::Flag(crate::play::story::walkthrough::urge::COURTING)))),
+        ..plain("take the infernal iron out of the war chief's hoard", "WLD_Main_A", Goal::Take(HOARD_IRON), Done::Either(&Done::Flag(HAS_IRON), &Done::Flag(HEART.1)))
     },
 ];
 

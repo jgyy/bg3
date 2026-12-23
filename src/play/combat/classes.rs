@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use super::budget::Cost;
 use super::tactics::{self, Bonus, Foe};
-use super::{can_cast, Turn};
+use super::{can_cast, moves, Turn};
 use crate::bridge::osi::{guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::play::{story, Player};
@@ -147,7 +147,7 @@ pub(super) fn open(player: &mut Player, who: &str, t: &Turn, foes: &[Foe]) -> Re
             return Ok(Some(Bonus::Spell(spell, ally, cost)));
         }
     }
-    Ok(None)
+    moves::bonus(player, who, t, foes)
 }
 
 /// The blow of the class's own to strike `enemy` with in place of a plain one, if any.
@@ -161,7 +161,8 @@ pub(super) fn blow(player: &mut Player, who: &str, t: &Turn, enemy: &Foe) -> Res
         return Ok(Some((TENTACLES, cost)));
     }
     if enemy.hp < WORTH {
-        return Ok(None);
+        // (Its weapon's own, or whatever else it knows that takes no slot.)
+        return moves::blow(player, who, t, enemy, false);
     }
     if let Some(cost) = can_cast(player, who, t, SMITE, 0.0)? {
         return Ok(Some((SMITE, cost)));
@@ -178,7 +179,7 @@ pub(super) fn blow(player: &mut Player, who: &str, t: &Turn, enemy: &Foe) -> Res
             return Ok(Some((TRIP, cost)));
         }
     }
-    Ok(None)
+    moves::blow(player, who, t, enemy, true)
 }
 
 /// Whether one of the party other than `who` stands beside `enemy`.
@@ -201,7 +202,7 @@ pub(super) fn follow_up(player: &Player, who: &str, t: &Turn, foes: &[Foe], focu
             return Ok(Some(Bonus::Spell(spell, enemy.name.clone(), cost)));
         }
     }
-    Ok(None)
+    moves::follow_up(player, who, t, enemy)
 }
 
 #[cfg(test)]

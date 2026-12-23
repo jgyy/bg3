@@ -429,7 +429,7 @@ pub(crate) fn beyond(player: &Player, land: &str, at: Pos) -> bool {
     let strength = player.story.explore.visits.strength;
     // (An area asks its own level, with no exception: Moonrise's prison's is 8 for every step in it, Minthara's rescue included. The user, 2026-12-20: "there is no need
     // to even make any exceptions for moonrise prison level 7 at all".)
-    strength > 0 && player.travel.chart.maps.areas_read().is_some_and(|all| all.iter().any(|a| a.land == land && a.level > open_to(&all, land, strength) && a.holds(at)))
+    strength > 0 && player.travel.chart.maps.areas_read().is_some_and(|all| all.iter().any(|a| a.land == land && a.level_at(at) > open_to(&all, land, strength) && a.holds(at)))
 }
 
 /// Whether `at` in `land` lies in an area above the party's level that it has not set foot in either: what is sought in one it
@@ -440,7 +440,7 @@ fn beyond_and_new(player: &Player, land: &str, at: Pos) -> bool {
     beyond(player, land, at)
         && player.travel.chart.maps.areas_read().is_some_and(|all| {
             let open = open_to(&all, land, visits.strength);
-            all.iter().any(|a| a.land == land && a.level > open && (!visits.stood.contains_key(&a.name) || crate::map::asks_more(a)) && a.holds(at))
+            all.iter().any(|a| a.land == land && a.level_at(at) > open && (!visits.stood.contains_key(&a.name) || crate::map::asks_more(a)) && a.holds(at))
         })
 }
 

@@ -1,0 +1,606 @@
+//! Every other skill of a class, a race, a feat, a weapon or a worn thing, used by what the game's own data say it does.
+//!
+//! The rest of the fight's code names the skills it knows best (a rage, a bless, a fireball) and when each is for. A party can come by a thousand
+//! more: a halberd's cleave, a battle master's menace, a cleric's inflicted wounds. Named one by one most never were, and of what the Dark Urge's party knew at
+//! its fourth level two in three went unused (2026-12-23; the user: "make sure every single class race etc all the skills fully coded"). So each is read from
+//! the data once ([`read`]), what it lays is weighed ([`worth`]), and in a turn the best of those the member knows takes the place of the plain blow, shot or
+//! cantrip where it does more than that by more than it costs. What is known only to the code by name is left to it ([`named`]).
+//!
+//! The areas are chosen among the [blasts], which know whom a burst must not catch; everything else here.
+
+mod read;
+mod worth;
+
+use std::path::Path;
+use std::sync::OnceLock;
+use std::time::Instant;
+
+use serde_json::{json, Value};
+
+use super::budget::{self, Cooldown, Cost};
+use super::tactics::{self, Bonus, Foe, MELEE_REACH, SPELL_RANGE};
+use super::{arts, blasts, can_cast, cast, classes, kit, mind, Deed, Doing, Turn, ACTION_TIME};
+use crate::bridge::osi::{guid, same, Pos};
+use crate::bridge::BridgeError;
+use crate::log_info;
+use crate::logging::Logger;
+use crate::map::stats::{self, Stats};
+use crate::play::{story, Player, Step};
+use read::{Ask, Kind, Move};
+use worth::LANDS;
+
+/// The logger of this module.
+static LOG: Logger = Logger::new("bg3bot.moves");
+
+/// The files of the game's data that describe statuses.
+const STATUS_FILES: [&str; 11] = [
+    "Status_BOOST.txt",
+    "Status_DEACTIVATED.txt",
+    "Status_DOWNED.txt",
+    "Status_EFFECT.txt",
+    "Status_FEAR.txt",
+    "Status_HEAL.txt",
+    "Status_INCAPACITATED.txt",
+    "Status_INVISIBLE.txt",
+    "Status_KNOCKED_DOWN.txt",
+    "Status_POLYMORPHED.txt",
+    "Status_SNEAKING.txt",
+];
+/// The skills the data tell enough of, once read.
+static BOOK: OnceLock<Vec<Move>> = OnceLock::new();
+/// How much more than the plain blow, shot or cantrip a skill does at least to take its place, in hit points.
+const MORE: f64 = 1.0;
+/// What one level of a spell slot is worth, one of a class's own few things (a superiority die, a point of ki), and one use between short and between long rests.
+const PRICES: (f64, f64, f64, f64) = (2.5, 2.0, 0.5, 3.0);
+/// What an enemy's fall is worth beside the hit points it had left.
+const FALLS: f64 = 3.0;
+/// Up to which round of a fight a turn's action goes on readying oneself or calling somebody up.
+const EARLY: i64 = 3;
+/// What a shield or a help is worth at least for one to keep one's mind on it: the mind is free for one thing.
+const MINDED: f64 = 8.0;
+/// The share of its life one of the party has at most to be healed with an action, and how many of them make a healing for all.
+const NEEDY: (f64, usize) = (0.3, 2);
+/// How far off an enemy is at least to be run at, in metres, and how far above or below at most.
+const RUN_AT: (f64, f64) = (4.0, 1.5);
+/// How many times the game may refuse a skill in a fight before it is left for the rest of it.
+const REFUSALS: usize = 2;
+/// What makes a spell slot of a sorcerer's points, the highest first.
+const SLOTS_MADE: [&str; 3] = ["Shout_CreateSpellSlot_3", "Shout_CreateSpellSlot_2", "Shout_CreateSpellSlot_1"];
+/// The sorcerer's art of casting with the bonus action: its passive, what it takes, and how many of those.
+const QUICKENED: (&str, &str, usize) = ("Metamagic_Quickened", "SorceryPoint", 3);
+/// How far before its caller whoever is called up stands, in metres.
+const CALLED: f64 = 2.5;
+
+/// Reads what the skills of the game in `game_dir` do, the first time it is asked: `spells` are their data.
+pub(super) fn learn(game_dir: Option<&Path>, spells: &Stats) {
+    BOOK.get_or_init(|| {
+        let statuses = game_dir.map(|dir| stats::read(dir, &STATUS_FILES)).unwrap_or_default();
+        let book: Vec<Move> = spells.names().filter_map(|name| read::read(spells, &statuses, name).ok()).collect();
+        log_info!(LOG, "{} skills can be told what they do from the game's data", book.len());
+        book
+    });
+}
+
+/// The skills the bot can use by what the data say, for a turn to ask which of them its member knows.
+pub(super) fn names() -> impl Iterator<Item = &'static str> + Clone {
+    book().filter(|m| !named(&m.spell)).map(|m| m.spell.as_str()).chain(SLOTS_MADE)
+}
+
+/// The skills the data tell enough of.
+fn book() -> impl Iterator<Item = &'static Move> + Clone {
+    BOOK.get().into_iter().flatten()
+}
+
+/// Whether the code knows the skill by name, and when it is for: it is left to that.
+fn named(spell: &str) -> bool {
+    [&tactics::SPELLS[..], &classes::SPELLS, &blasts::NAMES, &arts::SPELLS, &arts::WINGS, &mind::SPELLS].iter().any(|list| list.contains(&spell))
+}
+
+/// Whether `spell` is one used by what the data say of it.
+fn ours(spell: &str) -> bool {
+    !named(spell) && book().any(|m| m.spell == spell)
+}
+
+/// Whether `spell` is cast (no blow of the weapon's: the extra attack does not follow it, and one in a rage cannot).
+pub(super) fn is_cast(spell: &str) -> bool {
+    book().any(|m| m.spell == spell && m.cast)
+}
+
+/// What a refusal of `spell` by `who` is written down as.
+fn refusal(who: &str, spell: &str, time: usize) -> (String, String) {
+    (guid(who).to_string(), format!("refused {time}:{spell}"))
+}
+
+/// Takes note that the game refused `who` one of the skills used by the data; whether it was one (the plain ones are ordered next: nobody is
+/// left alone for it, nor walked up to). Refused twice in a fight, it is left till the next.
+pub(super) fn refused(player: &mut Player, who: &str, doing: &Doing) -> bool {
+    let Some((spell, _)) = doing.charged.as_ref().filter(|(spell, _)| ours(spell)) else { return false };
+    let time = (0..REFUSALS).find(|time| !player.combat.used.contains(&refusal(who, spell, *time))).unwrap_or(0);
+    player.combat.used.insert(refusal(who, spell, time));
+    true
+}
+
+/// The skills `who` knows that `wanted` picks and that it can pay for now, with what each costs.
+fn payable(player: &Player, who: &str, t: &Turn, wanted: impl Fn(&Move) -> bool) -> Result<Vec<(&'static Move, Cost)>, BridgeError> {
+    let Some(knows) = &t.knows else { return Ok(Vec::new()) };
+    let mut out = Vec::new();
+    let mut raging = None;
+    for found in book().filter(|m| wanted(m) && knows.contains(&m.spell.as_str()) && !named(&m.spell)) {
+        if player.combat.used.contains(&refusal(who, &found.spell, REFUSALS - 1)) {
+            continue;
+        }
+        let Some(cost) = can_cast(player, who, t, &found.spell, 0.0)? else { continue };
+        if found.cast && *raging.get_or_insert(tactics::raging(player, who)?) || !meets(player, who, &found.needs, None)? {
+            continue;
+        }
+        out.push((found, cost));
+    }
+    Ok(out)
+}
+
+/// Whether `who` (with `hp` hit points, where that is known) is one a skill's `asks` allow. What the bot cannot tell of an enemy, it takes to be missing.
+fn meets(player: &Player, who: &str, asks: &[Ask], hp: Option<i64>) -> Result<bool, BridgeError> {
+    for ask in asks {
+        let met = match ask {
+            Ask::With(status) => bears(player, who, status)?,
+            Ask::Without(status) => !bears(player, who, status)?,
+            Ask::Sort(sort, wanted) => {
+                let is = match sort.as_str() {
+                    "UNDEAD" => tactics::undead(who),
+                    "HUMANOID" => tactics::humanoid(who),
+                    _ => false,
+                };
+                is == *wanted
+            }
+            Ask::AtMost(most) => hp.is_none_or(|hp| hp <= *most),
+        };
+        if !met {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether `who` has the status on, or one of the group where a group is named (`SG_Prone`).
+fn bears(player: &Player, who: &str, status: &str) -> Result<bool, BridgeError> {
+    if !status.starts_with("SG_") {
+        return player.bridge.has_status(who, status);
+    }
+    let answer = player.bridge.query("HasActiveStatusWithGroup", &[json!(who), json!(status), Value::Null])?;
+    Ok(answer.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1))
+}
+
+/// What a skill costs, in hit points' worth.
+fn price(cost: &Cost) -> f64 {
+    let (slot, own, short, long) = PRICES;
+    let rests = match cost.cooldown {
+        Cooldown::ShortRest => short,
+        Cooldown::LongRest => long,
+        _ => 0.0,
+    };
+    slot * cost.slot.unwrap_or(0) as f64 + own * cost.other.len() as f64 + rests
+}
+
+/// What a plain blow of `who` does where it lands, about: more with every level.
+fn blow_of(player: &Player, who: &str) -> Result<f64, BridgeError> {
+    Ok(5.0 + player.bridge.level(who)?.unwrap_or(1) as f64)
+}
+
+/// What `skill` does to an enemy with `hp` hit points on the whole, a plain blow doing `blow`: what it takes off it (never more than it has), and what it
+/// lays on it where that is not on it yet (`fresh`) and it still stands.
+fn does(skill: &Move, blow: f64, hp: i64, fresh: bool) -> f64 {
+    let whole = skill.weapon * blow + skill.hurt;
+    let has = hp as f64;
+    // (What is laid is worth no more than the enemy is; one that falls to it does nothing more at all.)
+    let laid = if whole >= has {
+        FALLS
+    } else if fresh {
+        skill.laid.min(has)
+    } else {
+        0.0
+    };
+    skill.chance * (whole.min(has) + laid) + skill.own
+}
+
+/// The best of `skills` against `enemy`: what it does less its price, itself and its cost.
+fn best(player: &Player, skills: Vec<(&'static Move, Cost)>, blow: f64, enemy: &Foe) -> Result<Option<(f64, &'static Move, Cost)>, BridgeError> {
+    let mut found: Option<(f64, &'static Move, Cost)> = None;
+    for (skill, cost) in skills {
+        if !meets(player, &enemy.name, &skill.asks, Some(enemy.hp))? {
+            continue;
+        }
+        let fresh = match &skill.status {
+            Some(status) => !player.bridge.has_status(&enemy.name, status)?,
+            None => true,
+        };
+        let worth = does(skill, blow, enemy.hp, fresh) - price(&cost);
+        if found.as_ref().is_none_or(|(w, ..)| worth > *w) {
+            found = Some((worth, skill, cost));
+        }
+    }
+    Ok(found)
+}
+
+/// The blow to strike `enemy`, in reach of the weapon, with in place of a plain one: a weapon's own (a cleave, a topple), a class's (a manoeuvre, a smite) or a
+/// spell by touch, where it does more. (`kind` is a blow's or a shot's; a slot is spent on those worth one: `spend`.)
+fn instead(player: &Player, who: &str, t: &Turn, enemy: &Foe, shot: bool, bonus: bool, spend: bool) -> Result<Option<(&'static str, Cost)>, BridgeError> {
+    let blow = blow_of(player, who)?;
+    let mut skills = payable(player, who, t, |m| if shot { m.kind == Kind::Shot } else { m.kind == Kind::Blow || matches!(m.kind, Kind::Bolt(range) if range <= MELEE_REACH) })?;
+    skills.retain(|(_, cost)| cost.bonus == bonus && cost.action != bonus && (spend || cost.slot.is_none()));
+    let Some((worth, skill, cost)) = best(player, skills, blow, enemy)? else { return Ok(None) };
+    // (With the bonus action nothing is given up; a spell in place of the blow gives up the extra attack's too.)
+    let blows = if bonus { 0.0 } else { 1.0 + if skill.cast { f64::from(t.extra.unwrap_or(0)) } else { 0.0 } };
+    Ok((worth >= blows * LANDS * blow.min(enemy.hp as f64) + MORE).then_some((skill.spell.as_str(), cost)))
+}
+
+/// The blow in place of a plain one at `enemy`, in reach (see [`instead`]).
+pub(super) fn blow(player: &Player, who: &str, t: &Turn, enemy: &Foe, spend: bool) -> Result<Option<(&'static str, Cost)>, BridgeError> {
+    instead(player, who, t, enemy, false, false, spend)
+}
+
+/// The shot in place of a plain one at `enemy`, in range (see [`instead`]).
+pub(super) fn shot(player: &Player, who: &str, t: &Turn, enemy: &Foe) -> Result<Option<(&'static str, Cost)>, BridgeError> {
+    instead(player, who, t, enemy, true, false, true)
+}
+
+/// The strike made with the bonus action at `enemy`, in reach (a pommel's, a boot's).
+pub(super) fn follow_up(player: &Player, who: &str, t: &Turn, enemy: &Foe) -> Result<Option<Bonus>, BridgeError> {
+    Ok(instead(player, who, t, enemy, false, true, true)?.map(|(spell, cost)| Bonus::Spell(spell, enemy.name.clone(), cost)))
+}
+
+/// The spell to aim at one of `foes` in place of `plain`, the one the caster would cast at `focus` or the weakest: which, at whom, at what cost. (No slot is
+/// spent where the caster is `thrifty`.)
+fn aimed(player: &Player, who: &str, t: &Turn, foes: &[Foe], focus: &[&str], plain: Option<&str>, thrifty: bool) -> Result<Option<(&'static str, String, Cost)>, BridgeError> {
+    let blow = blow_of(player, who)?;
+    let mut skills = payable(player, who, t, |m| matches!(m.kind, Kind::Bolt(_)))?;
+    skills.retain(|(_, cost)| cost.action && !cost.bonus && !(thrifty && cost.slot.is_some()));
+    let mut found: Option<(f64, &'static Move, String, Cost)> = None;
+    for enemy in foes.iter().filter(|e| e.seen && !e.asleep) {
+        let near: Vec<(&'static Move, Cost)> =
+            skills.iter().filter(|(m, _)| matches!(m.kind, Kind::Bolt(range) if enemy.distance <= range.max(MELEE_REACH)) && arts::harms(&m.spell, &enemy.name, foes)).cloned().collect();
+        let Some((worth, skill, cost)) = best(player, near, blow, enemy)? else { continue };
+        // (Struck where the others strike, by preference.)
+        let worth = worth + if focus.contains(&enemy.name.as_str()) { MORE * 2.0 } else { 0.0 };
+        if found.as_ref().is_none_or(|(w, ..)| worth > *w) {
+            found = Some((worth, skill, enemy.name.clone(), cost));
+        }
+    }
+    let target = tactics::target(foes, focus, &t.out_of_reach, SPELL_RANGE);
+    let plainly = plain.and_then(|spell| book().find(|m| m.spell == spell)).zip(target).map_or(0.0, |(m, enemy)| does(m, blow, enemy.hp, true) - price(&player.combat.costs.of(&m.spell)));
+    // (One whose spell the data tell nothing of does a cantrip's harm at the least.)
+    let plainly = if plain.is_some() { plainly.max(LANDS * 5.5) } else { 0.0 };
+    Ok(found.filter(|(worth, ..)| *worth >= plainly + MORE).map(|(_, skill, target, cost)| (skill.spell.as_str(), target, cost)))
+}
+
+/// Has `who`, a caster, cast a spell the code does not name at one of `foes` where that does more than `plain` (see [`aimed`]).
+pub(super) fn bolt(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], focus: &[&str], plain: Option<&str>, thrifty: bool) -> Result<Option<Step>, BridgeError> {
+    let Some((spell, target, cost)) = aimed(player, who, t, foes, focus, plain, thrifty)? else { return Ok(None) };
+    log_info!(LOG, "{who} casts {spell} at {target}");
+    player.combat.foes.insert(target.clone());
+    player.combat.last_target = Some(target.clone());
+    player.combat.strikes(player.state.round);
+    cast(player, who, t, spell, &cost, &target)?;
+    Ok(Some(Step::Acted(format!("cast {spell} at {target}"))))
+}
+
+/// The areas `who` knows and can pay for, for the [blasts] to be chosen among.
+pub(super) fn areas(player: &Player, who: &str, t: &Turn) -> Result<Vec<(blasts::Blast, Cost)>, BridgeError> {
+    let skills = payable(player, who, t, |m| matches!(m.kind, Kind::Ball(_) | Kind::Around(_) | Kind::Cone(..) | Kind::Line(..)))?;
+    let blow = blow_of(player, who)?;
+    Ok(skills
+        .into_iter()
+        .filter(|(_, cost)| cost.action && !cost.bonus)
+        .filter_map(|(m, cost)| {
+            let shape = match m.kind {
+                Kind::Ball(radius) => blasts::Shape::Ball(radius),
+                Kind::Around(radius) => blasts::Shape::Around(radius),
+                Kind::Cone(long, degrees) => blasts::Shape::Cone(long, degrees),
+                Kind::Line(long, wide) => blasts::Shape::Line(long, wide),
+                _ => return None,
+            };
+            Some((blasts::Blast::of(&m.spell, shape, m.hurt + m.weapon * blow, m.chance * m.laid, (m.choosy, m.sculpted), m.apart), cost))
+        })
+        .collect())
+}
+
+/// What is written down where `who` used `spell` on `target` in this fight: a shield or a help is laid once.
+fn laid_once(who: &str, spell: &str, target: &str) -> (String, String) {
+    (guid(who).to_string(), format!("laid:{spell}:{}", guid(target)))
+}
+
+/// The help or shield `who` lays now on itself or one of the party, for the bonus action or (with `action`) for the turn's: which, on whom, at what cost.
+fn help(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], action: bool, movement: f64) -> Result<Option<(&'static Move, String, Cost)>, BridgeError> {
+    let near = foes.iter().filter(|e| e.seen && !e.asleep).map(|e| e.distance).fold(f64::MAX, f64::min);
+    if near > SPELL_RANGE {
+        return Ok(None);
+    }
+    let given_up = if action { blow_of(player, who)? } else { 0.0 };
+    let mut skills = payable(player, who, t, |m| matches!(m.kind, Kind::Ready | Kind::Lend(_)))?;
+    skills.retain(|(m, cost)| {
+        let own_time = if action { cost.action } else { !cost.action };
+        // (Metres given for it are given by one who needs none more this turn.)
+        let metres = m.metres <= 0.0 || near <= MELEE_REACH && movement >= m.metres;
+        own_time && metres && m.laid >= price(cost) + given_up + MORE && (!cost.concentration || m.laid >= MINDED)
+    });
+    skills.sort_by(|(a, x), (b, y)| (b.laid - price(y)).total_cmp(&(a.laid - price(x))));
+    let mut party = story::party(player)?;
+    // (Those who stand in front first.)
+    party.sort_by_key(|m| tactics::caster(m));
+    for (skill, cost) in skills {
+        let range = if let Kind::Lend(range) = skill.kind { range.max(MELEE_REACH) } else { 0.0 };
+        for ally in party.iter().filter(|m| range > 0.0 || same(m, who)) {
+            let far = !same(ally, who) && player.bridge.distance(who, ally)?.is_none_or(|d| d > range);
+            if far || player.combat.used.contains(&laid_once(who, &skill.spell, ally)) || player.bridge.hitpoints(ally)?.is_none_or(|hp| hp <= 0) {
+                continue;
+            }
+            let on = match &skill.status {
+                Some(status) => player.bridge.has_status(ally, status)?,
+                None => false,
+            };
+            if !on && meets(player, ally, &skill.asks, None)? {
+                return Ok(Some((skill, ally.clone(), cost)));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The healing `who` gives now, for the bonus action or (with `action`) for the turn's: to one of the party near falling, or to all where more are.
+fn healing(player: &mut Player, who: &str, t: &Turn, action: bool) -> Result<Option<(&'static Move, String, Cost)>, BridgeError> {
+    let mut skills = payable(player, who, t, |m| matches!(m.kind, Kind::Mend(_) | Kind::MendAll(_)))?;
+    skills.retain(|(_, cost)| cost.action == action);
+    if skills.is_empty() {
+        return Ok(None);
+    }
+    let party = story::party(player)?;
+    let names: Vec<&str> = party.iter().map(String::as_str).collect();
+    let needy: Vec<(f64, &str, f64)> = names
+        .iter()
+        .zip(tactics::healths(player, who, &names)?)
+        .filter_map(|(name, state)| state.map(|(share, d, _)| (share, *name, if same(name, who) { 0.0 } else { d })))
+        .filter(|(share, ..)| *share <= NEEDY.0)
+        .collect();
+    skills.sort_by(|(a, _), (b, _)| b.hurt.total_cmp(&a.hurt));
+    for (skill, cost) in skills {
+        match skill.kind {
+            Kind::MendAll(radius) if needy.iter().filter(|(_, _, d)| *d <= radius).count() >= NEEDY.1 => return Ok(Some((skill, who.to_string(), cost))),
+            Kind::Mend(range) => {
+                let worst = needy.iter().filter(|(_, name, d)| same(name, who) || range > 0.0 && *d <= range.max(MELEE_REACH)).min_by(|a, b| a.0.total_cmp(&b.0));
+                if let Some((_, name, _)) = worst {
+                    return Ok(Some((skill, name.to_string(), cost)));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+/// The curse or vow laid on one of `foes` for the bonus action, before the blows: the strongest in range.
+fn curse(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<(&'static Move, String, Cost)>, BridgeError> {
+    let blow = blow_of(player, who)?;
+    let mut skills = payable(player, who, t, |m| matches!(m.kind, Kind::Bolt(range) if range > MELEE_REACH))?;
+    skills.retain(|(_, cost)| cost.bonus && !cost.action);
+    let mut found: Option<(f64, &'static Move, String, Cost)> = None;
+    for enemy in foes.iter().filter(|e| e.seen && !e.asleep) {
+        let near = skills.iter().filter(|(m, _)| matches!(m.kind, Kind::Bolt(range) if enemy.distance <= range)).cloned().collect();
+        if let Some((worth, skill, cost)) = best(player, near, blow, enemy)?.filter(|(worth, ..)| *worth >= MORE && found.as_ref().is_none_or(|(w, ..)| worth > w)) {
+            found = Some((worth, skill, enemy.name.clone(), cost));
+        }
+    }
+    Ok(found.map(|(_, skill, target, cost)| (skill, target, cost)))
+}
+
+/// The slot a sorcerer makes of its points where none is left at a hard fight: the highest it can pay for.
+fn slot_of_points(player: &Player, who: &str, t: &Turn) -> Result<Option<(&'static str, Cost)>, BridgeError> {
+    if !t.knows.as_ref().is_some_and(|knows| SLOTS_MADE.iter().any(|spell| knows.contains(spell))) || budget::slots(player, who)?.0 >= 1.0 {
+        return Ok(None);
+    }
+    for spell in SLOTS_MADE {
+        if let Some(cost) = can_cast(player, who, t, spell, 0.0)? {
+            return Ok(Some((spell, cost)));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether `who` casts once more this turn with its bonus action, as a sorcerer who quickens a spell does (three of its points): with its action spent, an enemy in sight
+/// and a fight worth it. The points are written down and the action is there again, for a spell. (The Dark Urge knew how from its third level and never had, 2026-12-23.)
+pub(super) fn quicken(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<bool, BridgeError> {
+    let worth_it = t.bonus > 0 && t.actions == 0 && t.blows == 0 && !t.silenced && !t.dashed && tactics::caster(who) && foes.iter().any(|e| e.seen && !e.asleep && e.distance <= SPELL_RANGE);
+    if !worth_it || kit::easy(player, foes)? || budget::slots(player, who)?.0 < 1.0 || !player.bridge.has_passive(who, QUICKENED.0)? {
+        return Ok(false);
+    }
+    let price = Cost { bonus: true, other: vec![QUICKENED.1.to_string(); QUICKENED.2], ..Cost::default() };
+    if budget::payable(player, who, QUICKENED.0, &price, 0.0)?.is_none() {
+        return Ok(false);
+    }
+    log_info!(LOG, "{who} quickens its next spell: a second one this turn");
+    player.combat.ledger.charge(who, &price, QUICKENED.0);
+    (t.bonus, t.actions) = (t.bonus - 1, t.actions + 1);
+    Ok(true)
+}
+
+/// What `who` does with its bonus action, or with nothing but a die or some metres, before it strikes: heals, or shields and readies where the fight is hard.
+pub(super) fn bonus(player: &mut Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<Bonus>, BridgeError> {
+    if kit::hard(foes) {
+        if let Some((spell, cost)) = slot_of_points(player, who, t)? {
+            return Ok(Some(Bonus::Spell(spell, who.to_string(), cost)));
+        }
+        if let Some((skill, target, cost)) = curse(player, who, t, foes)? {
+            return Ok(Some(Bonus::Spell(&skill.spell, target, cost)));
+        }
+    }
+    let found = match healing(player, who, t, false)? {
+        Some(found) => Some(found),
+        // (A spiritual weapon to be called yet comes first: it is worth more than any of these.)
+        None if kit::hard(foes) && (player.combat.summoned.contains(guid(who)) || can_cast(player, who, t, "Target_SpiritualWeapon", 0.0)?.is_none()) => help(player, who, t, foes, false, 0.0)?,
+        None => None,
+    };
+    Ok(found.map(|(skill, ally, cost)| {
+        player.combat.used.insert(laid_once(who, &skill.spell, &ally));
+        Bonus::Spell(&skill.spell, ally, cost)
+    }))
+}
+
+/// What `who` does with its action before it strikes, where it is worth more than the strike: heals one near falling; at a hard fight, in its first rounds, calls
+/// somebody up, or shields and readies itself or another; or runs at an enemy its walk does not get to.
+pub(super) fn open(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], focus: &[&str], movement: f64) -> Result<Option<Step>, BridgeError> {
+    if let Some((skill, ally, cost)) = healing(player, who, t, true)? {
+        log_info!(LOG, "{who} heals {ally} with {}", skill.spell);
+        cast(player, who, t, &skill.spell, &cost, &ally)?;
+        return Ok(Some(Step::Acted(format!("healed {ally}"))));
+    }
+    if kit::hard(foes) && player.state.round <= EARLY {
+        if let Some(step) = call(player, who, t, foes)? {
+            return Ok(Some(step));
+        }
+        for action in [false, true] {
+            let Some((skill, ally, cost)) = help(player, who, t, foes, action, movement)? else { continue };
+            // (Of those that take no action only what takes no bonus action either: that one was thought of before.)
+            if !action && cost.bonus {
+                continue;
+            }
+            log_info!(LOG, "{who} uses {} on {ally}", skill.spell);
+            player.combat.used.insert(laid_once(who, &skill.spell, &ally));
+            // (The game takes no metres for what the story's call has a character do: they are counted here.)
+            t.flown += skill.metres;
+            cast(player, who, t, &skill.spell, &cost, &ally)?;
+            return Ok(Some(Step::Acted(format!("used {}", skill.spell))));
+        }
+    }
+    rush(player, who, t, foes, focus, movement)
+}
+
+/// Has `who` call somebody up to fight, once a fight: at a spot before it, towards the nearest enemy.
+fn call(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<Option<Step>, BridgeError> {
+    let called = (guid(who).to_string(), "called".to_string());
+    if player.combat.used.contains(&called) {
+        return Ok(None);
+    }
+    let Some((skill, cost)) = payable(player, who, t, |m| m.kind == Kind::Call)?.into_iter().filter(|(_, cost)| cost.action).max_by_key(|(_, cost)| cost.slot) else { return Ok(None) };
+    let near = foes.iter().filter(|e| e.seen).min_by(|a, b| a.distance.total_cmp(&b.distance));
+    let (Some(from), Some(enemy)) = (player.bridge.position(who)?, near) else { return Ok(None) };
+    let at = before(from, enemy.at);
+    player.combat.used.insert(called);
+    log_info!(LOG, "{who} calls somebody up with {}", skill.spell);
+    super::book(player, who, t, &skill.spell, &cost)?;
+    let order = player.combat.costs.ordered(&skill.spell, cost.slot);
+    player.bridge.call("UseSpellAtPosition", &[json!(who), json!(order), json!(at[0]), json!(at[1]), json!(at[2]), json!(1)])?;
+    let charged = Some((skill.spell.clone(), cost.clone()));
+    t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: ACTION_TIME, charged, deed: Deed::Spell(order), action: cost.action, at: None });
+    Ok(Some(Step::Acted(format!("called somebody up with {}", skill.spell))))
+}
+
+/// The spot a step before `from` on the way to `to`.
+fn before(from: Pos, to: Pos) -> Pos {
+    let (east, north) = (to[0] - from[0], to[2] - from[2]);
+    let long = east.hypot(north).max(0.1);
+    let step = CALLED.min(long / 2.0);
+    [from[0] + east / long * step, from[1], from[2] + north / long * step]
+}
+
+/// Has `who` run at an enemy its walk does not get to this turn and strike it at the run's end.
+fn rush(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], focus: &[&str], movement: f64) -> Result<Option<Step>, BridgeError> {
+    if tactics::caster(who) || foes.iter().any(|e| e.distance <= movement + MELEE_REACH) {
+        return Ok(None);
+    }
+    let Some(here) = player.bridge.position(who)? else { return Ok(None) };
+    let blow = blow_of(player, who)?;
+    for (skill, cost) in payable(player, who, t, |m| matches!(m.kind, Kind::Rush(_)))? {
+        let Kind::Rush(range) = skill.kind else { continue };
+        let within: Vec<Foe> = foes.iter().filter(|e| e.seen && !e.asleep && (RUN_AT.0..=range).contains(&e.distance) && (e.at[1] - here[1]).abs() <= RUN_AT.1).cloned().collect();
+        let Some(enemy) = tactics::target(&within, focus, &t.out_of_reach, range).filter(|_| does(skill, blow, i64::MAX, true) > price(&cost)) else { continue };
+        log_info!(LOG, "{who} runs at {} with {}", enemy.name, skill.spell);
+        player.combat.foes.insert(enemy.name.clone());
+        player.combat.last_target = Some(enemy.name.clone());
+        player.combat.strikes(player.state.round);
+        cast(player, who, t, &skill.spell, &cost, &enemy.name)?;
+        return Ok(Some(Step::Acted(format!("ran at {}", enemy.name))));
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A blow with so much hurt beside the weapon's, laying something worth so much.
+    fn skill(hurt: f64, weapon: f64, laid: f64) -> Move {
+        Move {
+            spell: "Target_Try".into(),
+            kind: Kind::Blow,
+            hurt,
+            weapon,
+            laid,
+            own: 0.0,
+            status: None,
+            chance: LANDS,
+            asks: Vec::new(),
+            needs: Vec::new(),
+            choosy: false,
+            apart: false,
+            sculpted: false,
+            cast: false,
+            metres: 0.0,
+        }
+    }
+
+    #[test]
+    fn a_skill_does_no_more_than_its_enemy_has_left_and_lays_nothing_on_the_fallen() {
+        assert_eq!(does(&skill(4.0, 1.0, 5.0), 10.0, 100, true), LANDS * 19.0);
+        assert_eq!(does(&skill(4.0, 1.0, 5.0), 10.0, 100, false), LANDS * 14.0, "what is on it already is not laid again");
+        assert_eq!(does(&skill(4.0, 1.0, 5.0), 10.0, 6, true), LANDS * (6.0 + FALLS));
+    }
+
+    #[test]
+    fn a_slot_a_die_and_a_rest_have_their_price() {
+        let free = Cost::action();
+        assert_eq!(price(&free), 0.0);
+        let dear = Cost { slot: Some(2), other: vec!["KiPoint".into()], cooldown: Cooldown::LongRest, ..Cost::action() };
+        assert!(price(&dear) > 2.0 * PRICES.0);
+    }
+
+    #[test]
+    fn whoever_is_called_stands_a_step_before_the_caller() {
+        assert_eq!(before([0.0, 1.0, 0.0], [10.0, 5.0, 0.0]), [CALLED, 1.0, 0.0]);
+        assert_eq!(before([0.0, 0.0, 0.0], [0.0, 0.0, 2.0]), [0.0, 0.0, 1.0], "no farther than half the way to one close by");
+    }
+
+    /// The skills of the game on this computer, each with what it is read as; printed for a look with `--nocapture`. Skipped where the game is not installed.
+    #[test]
+    fn the_game_s_own_skills_are_read() {
+        let dir = crate::host::launch::default_game_dir();
+        if !dir.exists() {
+            return;
+        }
+        let spells = super::super::budget::spells(&dir);
+        let statuses = stats::read(&dir, &STATUS_FILES);
+        let found = |name: &str| read::read(&spells, &statuses, name);
+        let mut told = 0;
+        for name in spells.names() {
+            match found(name) {
+                Ok(m) => {
+                    told += 1;
+                    println!(
+                        "{:?} | {name} | hurt {:.1} weapon {} laid {:.1} own {:.1} {:?} chance {} asks {:?} needs {:?} metres {}",
+                        m.kind, m.hurt, m.weapon, m.laid, m.own, m.status, m.chance, m.asks, m.needs, m.metres
+                    );
+                }
+                Err(why) => println!("LEFT | {name} | {why}"),
+            }
+        }
+        assert!(told > 500, "{told} skills told");
+        let kind = |name: &str| found(name).map(|m| m.kind);
+        assert_eq!(kind("Target_InflictWounds"), Ok(Kind::Bolt(1.5)));
+        assert_eq!(kind("Target_Topple"), Ok(Kind::Blow));
+        assert_eq!(kind("Shout_Blur"), Ok(Kind::Ready));
+        assert!(matches!(kind("Target_ShieldOfFaith"), Ok(Kind::Lend(_))));
+        assert!(matches!(kind("Zone_Thunderwave"), Ok(Kind::Line(..) | Kind::Cone(..))));
+        assert!(matches!(kind("Zone_BreathWeapon_Acid"), Ok(Kind::Line(..) | Kind::Cone(..))), "a breath is no gift to oneself");
+        assert!(matches!(kind("Target_Web"), Ok(Kind::Ball(_))));
+        assert!(found("Projectile_MagicMissile").is_ok_and(|m| m.hurt == 10.5), "three darts");
+        assert!(found("Target_PommelStrike").is_ok_and(|m| m.asks.is_empty()), "what only the game's own fighters are bound by is not asked");
+        assert!(kind("Target_Counterspell").is_err() && kind("Target_GaseousForm").is_err() && kind("Shout_Hide_BonusAction").is_err());
+    }
+}

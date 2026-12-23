@@ -31,6 +31,7 @@ use crate::logging::Logger;
 use crate::map::stats::{self, Stats};
 use crate::{log_debug, log_info, log_warning};
 
+pub(crate) mod blooms;
 mod loads;
 
 use loads::{carried, held_weight, laden, lend, soft_limit, unladen, BAGS_DEEP};
@@ -586,6 +587,9 @@ pub(crate) fn heed_chest(player: &mut Player) {
     }
 }
 
+/// Glut, the brooding sovereign of the myconids, who goes along for a while and is fought at the end of it.
+const TURNS_ON_US: &str = "S_UND_Myconid_BroodingSovereign";
+
 /// Keeps the packs light and the potions shared out; the step, or None when there is nothing to do. Out of fights
 /// and talks only (the caller sees to that), and once the party's gear is seen to (what is worth wearing is worn
 /// before the rest is sent off).
@@ -606,7 +610,12 @@ pub fn tidy(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         // (Where the thing last sent went is the camp's chest: what it holds feeds the camp as a pack does.)
         learn_chest(player, &sent)?;
     }
-    let members = story::party(player)?;
+    let mut members = story::party(player)?;
+    if let Some(step) = blooms::lay_down(player, &members)? {
+        return Ok(Some(step));
+    }
+    // (Nothing is handed to one who goes along only to turn on the party: Glut was given its scroll of revivify, its potions and its grenades, one by one, 2026-12-23.)
+    members.retain(|m| !m.starts_with(TURNS_ON_US));
     // (Those who fight with weapons are handed a potion of speed, a weapon coating and a grenade each: see `combat::kit`.)
     let strikers: Vec<String> = members.iter().filter(|m| !crate::play::combat::tactics::caster(m)).cloned().collect();
     // (The smokepowder bombs stay where they are while the cave-in over Nere stands: `story::strikes` hands those round itself.)

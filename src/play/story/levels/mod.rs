@@ -6,6 +6,8 @@
 //! chosen (a wizard came to level 4 so with the six spells it began with, and nobody had its feat). A screen asking
 //! for something the bot cannot choose is written down in the state folder and closed, its level left for later.
 
+mod offered;
+
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -96,7 +98,7 @@ const PICKS: [&str; 22] = [
     "Whirlwind Attack",
     "Uncanny Dodge",
 ];
-/// The spells worth most of what a level offers, best first, by their names without spaces ([`plain`]): those the bot's fights make the most of (`combat::blasts`,
+/// The spells worth most of what a level offers, best first, by their names' letters ([`offered::names`]): those the bot's fights make the most of (`combat::blasts`,
 /// `combat::tactics`). A spell told by none of them goes by its school.
 const WISHED_SPELLS: [&str; 24] = [
     "chainlightning",
@@ -398,12 +400,18 @@ fn choose(player: &mut Player, window: &Node) -> Result<Option<Step>, BridgeErro
     }
     let all = Screen::new(player.bridge.ui_all()?);
     let Some(drawn) = all.widgets().into_iter().find(|w| w.contains(WIDGET)).and_then(|w| all.widget(w)) else { return Ok(None) };
-    let mut offered: Vec<Offer> = Vec::new();
+    let mut shown: Vec<(i64, String, i64)> = Vec::new();
     for icon in drawn.all_named(ICON).into_iter().filter(|n| n.is_button()) {
-        if let Some((level, wish, school)) = spell_of(player, icon)? {
-            offered.push((-level, wish, school, icon.id));
+        if let Some((level, school)) = spell_of(player, icon)? {
+            shown.push((level, school, icon.id));
         }
     }
+    let class = CLASSES.into_iter().find(|class| of_class(drawn, class)).unwrap_or_default();
+    let names = offered::names(class, &shown.iter().map(|(level, school, _)| (*level, school.clone())).collect::<Vec<_>>());
+    log_debug!(LOG, "the spells on offer to a {class}: {:?}", shown.iter().zip(&names).map(|((level, school, _), name)| format!("{level} {}", name.unwrap_or(school))).collect::<Vec<_>>());
+    let wish = |name: Option<&str>| name.and_then(|name| WISHED_SPELLS.iter().position(|w| *w == name)).unwrap_or(WISHED_SPELLS.len());
+    let rank = |school: &str| SCHOOLS.iter().position(|k| *k == school).unwrap_or(SCHOOLS.len());
+    let mut offered: Vec<Offer> = shown.iter().zip(names).map(|((level, school, id), name)| (-level, wish(name), rank(school), *id)).collect();
     offered.sort_unstable();
     let chosen: Vec<Offer> = offered.into_iter().take(missing as usize).collect();
     if chosen.is_empty() {
@@ -458,27 +466,25 @@ fn ticks(root: &Node) -> Vec<(String, [f64; 2], bool)> {
 /// A spell on offer, as the choice sorts them: its level below zero, its ranks in [`WISHED_SPELLS`] and in [`SCHOOLS`], and its icon.
 type Offer = (i64, usize, usize, i64);
 
-/// The name of a spell with nothing but its letters, in lower case, whether told as the game shows it ("Scorching Ray") or as its data calls it
-/// ("Projectile_ScorchingRay").
-fn plain(name: &str) -> String {
-    let bare = ["Target_", "Projectile_", "Zone_", "Shout_"].iter().find_map(|kind| name.strip_prefix(kind)).unwrap_or(name);
-    bare.chars().filter(|c| c.is_ascii_alphabetic()).collect::<String>().to_lowercase()
-}
-
-/// The level of the spell `icon` offers and its ranks in [`WISHED_SPELLS`] and in [`SCHOOLS`], from its data (on a part of the icon drawn by its template).
-fn spell_of(player: &Player, icon: &Node) -> Result<Option<(i64, usize, usize)>, BridgeError> {
+/// The level and the school of the spell `icon` offers, from its data (on a part of the icon drawn by its template), which tell no more of it: its name is found by
+/// [`offered::names`].
+fn spell_of(player: &Player, icon: &Node) -> Result<Option<(i64, String)>, BridgeError> {
     for part in icon.walk().into_iter().filter(|n| n.kind == "Control") {
         let data = player.bridge.ui_data(part.id)?;
         if data.class.ends_with(SPELL) {
             let level = data.value("Level").and_then(serde_json::Value::as_i64).unwrap_or(0);
-            let school = data.value("SpellSchool").and_then(serde_json::Value::as_str).and_then(|s| SCHOOLS.iter().position(|k| *k == s)).unwrap_or(SCHOOLS.len());
-            log_debug!(LOG, "a spell on offer: {:?}", data.properties.iter().filter(|p| !p.value.is_null()).map(|p| format!("{}={}", p.name, p.value)).collect::<Vec<_>>());
-            let told = data.properties.iter().filter_map(|p| p.value.as_str()).map(plain);
-            let wish = told.filter_map(|name| WISHED_SPELLS.iter().position(|w| *w == name)).min().unwrap_or(WISHED_SPELLS.len());
-            return Ok(Some((level, wish, school)));
+            return Ok(Some((level, data.value("SpellSchool").and_then(serde_json::Value::as_str).unwrap_or_default().to_string())));
         }
     }
     Ok(None)
+}
+
+/// The classes whose spells are told by name.
+const CLASSES: [&str; 3] = ["Sorcerer", "Wizard", "Warlock"];
+
+/// Whether the level taken in the screen `window` is one of `class` ("Level 5 Sorcerer").
+fn of_class(window: &Node, class: &str) -> bool {
+    window.walk().into_iter().filter_map(|n| n.text.as_deref()).any(|t| t.starts_with("Level ") && t.trim_end().ends_with(class))
 }
 
 /// How the window's mouse coordinates go for the screen's: those are the UI canvas's, which may be drawn smaller.
@@ -744,11 +750,11 @@ mod tests {
     }
 
     #[test]
-    fn a_spell_is_known_by_its_shown_name_and_by_its_data_s() {
-        assert_eq!((plain("Scorching Ray"), plain("Projectile_ScorchingRay")), ("scorchingray".to_string(), "scorchingray".to_string()));
-        assert!(WISHED_SPELLS.iter().all(|w| plain(w) == *w), "wished for as they are looked up");
-        let rank = |name: &str| WISHED_SPELLS.iter().position(|w| *w == plain(name));
-        assert!(rank("Projectile_Fireball") < rank("Target_Haste") && rank("Zone_GustOfWind").is_none(), "a sorcerer's fifth level, and the third's trap");
+    fn a_spell_wished_for_goes_by_its_name() {
+        let rank = |name: &str| WISHED_SPELLS.iter().position(|w| *w == name);
+        assert!(rank("fireball") < rank("lightningbolt") && rank("shatter").is_some());
+        assert_eq!(rank("daylight"), None, "what lights a room wins no fight");
+        assert!(WISHED_SPELLS.iter().all(|w| w.chars().all(|c| c.is_ascii_lowercase())), "wished for as the lists have them");
     }
 
     #[test]

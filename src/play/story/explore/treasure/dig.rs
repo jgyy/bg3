@@ -8,7 +8,7 @@
 //! is fetched by the host, who carries it from then on (the pack never sends it to the camp nor sells it). The chest dug up is the
 //! looting's from there: emptied, its lock picked or broken, its trap made safe, like any other.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -18,9 +18,9 @@ use super::super::{areas, closed_off, within, CLEAR, LOG};
 use super::mounds::MOUNDS;
 use crate::bridge::osi::{flat_distance, guid, Pos};
 use crate::bridge::BridgeError;
-use crate::log_info;
 use crate::play::story::{chart, travel};
 use crate::play::{Player, Step};
+use crate::{log_debug, log_info};
 
 /// The game's tag of whatever digs.
 const SHOVEL: &str = "SHOVEL_e2db698a-0705-43f4-9674-06fff1fd1e67";
@@ -76,6 +76,8 @@ pub(crate) struct Digs {
     mounds: Option<(String, Vec<Mound>)>,
     /// the mounds done with: dug open, not noticed by the party, or with no walk to them
     done: BTreeSet<String>,
+    /// those a long way round leads to from where the party stood, and when that was found: not gone to for a while as the party explores
+    later: BTreeMap<String, Instant>,
     /// the mound walked to now
     going: Option<Going>,
     /// whether the party holds a shovel, and when that was asked
@@ -215,6 +217,9 @@ fn short_walk(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<bool
 /// How many times [`WALK_TIME`] the walk to a mound the party has noticed may take (it may lie across the land).
 const FAR_WALK: u32 = 5;
 
+/// How long a mound a long way round leads to is let be as the party explores.
+const LATER: Duration = Duration::from_secs(5 * 60);
+
 /// Whether the map's way from `from` ends by `to`, however long it is.
 fn reaches(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
     Ok(chart::way_there(player, who, from, to)?.is_some_and(|(short, _)| short <= SHORT))
@@ -279,7 +284,8 @@ pub(in super::super) fn dig(player: &mut Player, who: &str, level: &str, from: P
         all.iter()
             .filter(|(id, _, at)| {
                 let floor = noticed.contains(id) || (at[1] - from[1]).abs() <= FLOOR;
-                !done.contains(id) && flat_distance(*at, from) <= reach(id) && floor && safe(player, level, &dangers, &closed, *at)
+                let later = near.is_some() && player.story.explore.treasure.digs.later.get(id).is_some_and(|since| since.elapsed() < LATER);
+                !done.contains(id) && !later && flat_distance(*at, from) <= reach(id) && floor && safe(player, level, &dangers, &closed, *at)
             })
             .min_by(|a, b| flat_distance(a.2, from).total_cmp(&flat_distance(b.2, from)))
     });
@@ -290,6 +296,14 @@ pub(in super::super) fn dig(player: &mut Player, who: &str, level: &str, from: P
     };
     let far = noticed.contains(&id) && flat_distance(at, from) > MOUND_NEAR;
     if busy.as_ref() != Some(&id) {
+        // (One noticed is gone to by a long way only once the land is seen: the cellar of the apothecary lay "96 m off" the Toll House's, and the way between
+        // them is 376 m by two hatches. The party climbed out for it with six crates of the Toll House's left about it, gave the mound up on the road, and
+        // went down again for the crates, 2026-12-23.)
+        if far && near.is_some() && !short_walk(player, who, from, at)? {
+            log_debug!(LOG, "{name}: the mound {id} is a long way round from here: later");
+            player.story.explore.treasure.digs.later.insert(id, Instant::now());
+            return Ok(None);
+        }
         if !(if far { reaches(player, who, from, at)? } else { short_walk(player, who, from, at)? }) {
             log_info!(LOG, "{name}: no short walk leads to the mound {id}: left");
             leave(player, id);

@@ -303,10 +303,69 @@ pub fn keep_chained(player: &mut Player, host: &str) -> Result<(), BridgeError> 
 /// How many looks in a row the one walking up to something may be no nearer it before no way is taken to lead there.
 const NO_WAY_LOOKS: u32 = 6;
 
+/// How far a walker has gone since the last look for it to be on its way, in metres.
+const STIRRED: f64 = 0.25;
+/// How far one walks round about without coming nearer before that counts as getting no nearer, in metres.
+const ROUND_ABOUT: f64 = 60.0;
+/// How near a spot it stood at before the walker comes for it to be going to and fro, in metres.
+const BACK_AT: f64 = 0.6;
+
+/// The walk up to something.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Nearing {
+    /// who walks up to what (`who>what`)
+    key: String,
+    /// the nearest it got, in metres
+    best: f64,
+    /// how many looks in a row it has been no nearer
+    pub(super) looks: u32,
+    /// where it stood at the last look
+    at: Pos,
+    /// how far it has walked since it was at its nearest, in metres
+    round: f64,
+    /// the spots it was seen at since then, the last one last
+    stood: Vec<Pos>,
+}
+
+impl Nearing {
+    /// The next look, the walker at `at` and `d` metres from what it goes up to. (One on its way round something gets no nearer for a while: the look is not
+    /// held against it. Six metres from an orb and twenty-two by the way, whose first steps led off from it, the host left it after a second, 2026-12-23.)
+    /// (But one back where it has stood is on no way round: before the cave-in over Nere the map's way ended at one spot and the engine's at another two metres off, and the
+    /// host went from the one to the other twenty seconds long, a bomb in hand: "now walking back and forrth fix it", the user, 2026-12-23.)
+    fn next(&self, d: f64, at: Pos) -> Self {
+        let apart = |a: Pos| flat_distance(a, at) + (a[1] - at[1]).abs();
+        let gone = apart(self.at);
+        // (Not the last two: whoever walks slowly is still by those.)
+        let back = self.stood.iter().rev().skip(2).any(|spot| apart(*spot) <= BACK_AT);
+        let (looks, round) = match () {
+            () if d < self.best - 0.3 => (0, 0.0),
+            () if gone >= STIRRED && !back && self.round + gone <= ROUND_ABOUT => (self.looks, self.round + gone),
+            () => (self.looks + 1, self.round),
+        };
+        let mut stood = if d < self.best - 0.3 { Vec::new() } else { self.stood.clone() };
+        if gone >= STIRRED {
+            stood.push(at);
+        }
+        Self { key: self.key.clone(), best: d.min(self.best), looks, at, round, stood }
+    }
+}
+
+/// Takes a look at the walk of `who` up to `target`, `d` metres off: how many looks in a row it has been no nearer.
+pub(super) fn looked(player: &mut Player, who: &str, target: &str, d: f64) -> Result<u32, BridgeError> {
+    let (key, at) = (format!("{who}>{target}"), player.bridge.position(who)?.unwrap_or_default());
+    let next = match player.travel.nearing.take().filter(|n| n.key == key) {
+        Some(before) => before.next(d, at),
+        None => Nearing { key, best: d, looks: 0, at, round: 0.0, stood: vec![at] },
+    };
+    let looks = next.looks;
+    player.travel.nearing = Some(next);
+    Ok(looks)
+}
+
 /// Whether the walk up of `who` to `target` has got no nearer for `NO_WAY_LOOKS` looks in a row: no way leads there.
 pub fn walk_up_stalled(player: &Player, who: &str, target: &str) -> bool {
     let key = format!("{who}>{target}");
-    matches!(&player.travel.nearing, Some((k, _, looks)) if *k == key && *looks >= NO_WAY_LOOKS)
+    player.travel.nearing.as_ref().is_some_and(|n| n.key == key && n.looks >= NO_WAY_LOOKS)
 }
 
 /// How near the end of an errand that only one may go on the host parts from the others, in metres, and how far from it they are together
@@ -613,6 +672,17 @@ pub fn join(player: &mut Player, who: &str, ally: &str) -> Result<bool, BridgeEr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_way_round_something_is_not_held_against_the_walker() {
+        let start = Nearing { key: "host>orb".into(), best: 6.0, looks: 0, at: [0.0; 3], round: 0.0, stood: vec![[0.0; 3]] };
+        let round = (1..=20).fold(start.clone(), |n, i| n.next(7.0, [f64::from(i), 0.0, 0.0]));
+        assert_eq!(round.looks, 0, "twenty metres round about");
+        assert_eq!((0..6).fold(round, |n, _| n.next(7.0, [20.0, 0.0, 0.0])).looks, 6, "stood still, no nearer");
+        let to_and_fro = (1..=10).fold(start.clone(), |n, i| n.next(7.0, [f64::from(i % 2), 0.0, 0.0]));
+        assert!(to_and_fro.looks >= NO_WAY_LOOKS, "to and fro is soon told from a way round: {}", to_and_fro.looks);
+        assert_eq!(start.next(5.0, [1.0, 0.0, 0.0]).best, 5.0);
+    }
 
     #[test]
     fn the_host_s_own_steps_back_are_not_the_companion_s_coming() {

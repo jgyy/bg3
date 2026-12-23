@@ -314,8 +314,8 @@ pub struct Travel {
     /// when the walking last told the log where it goes (walks are ordered several a second: the log hears of one
     /// now and then)
     said: Option<Instant>,
-    /// who walks up to what (`who>what`), the nearest it got, and how many looks it has been no nearer
-    nearing: Option<(String, f64, u32)>,
+    /// the walk up to something under way
+    nearing: Option<group::Nearing>,
     /// how many hops in a row found no way on, the map's way ending far short of the target
     stranded: u32,
     /// when the ways tried were last forgotten for being cut off (no waypoint leads on)
@@ -909,13 +909,7 @@ pub fn walk_up(player: &mut Player, who: &str, target: &str, near: f64, far: f64
         player.travel.nearing = None;
         return Ok(true);
     }
-    let key = format!("{who}>{target}");
-    let (best, looks) = match &player.travel.nearing {
-        Some((k, best, looks)) if *k == key => (*best, *looks),
-        _ => (f64::MAX, 0),
-    };
-    let looks = if d < best - 0.3 { 0 } else { looks + 1 };
-    player.travel.nearing = Some((key, d.min(best), looks));
+    let looks = group::looked(player, who, target, d)?;
     if d <= far && looks >= NO_NEARER_LOOKS && !behind_a_door(player, who, target)? {
         return Ok(true);
     }
@@ -929,8 +923,8 @@ pub fn walk_up(player: &mut Player, who: &str, target: &str, near: f64, far: f64
     };
     // (A walk that could not even be ordered, a locked door in its way, is soon taken for none.)
     if !walks {
-        if let Some((_, _, looks)) = player.travel.nearing.as_mut() {
-            *looks += 2;
+        if let Some(nearing) = player.travel.nearing.as_mut() {
+            nearing.looks += 2;
         }
     }
     // (No way on at all, and near enough to reach out: from here, then.)

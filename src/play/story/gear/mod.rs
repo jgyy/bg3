@@ -185,9 +185,10 @@ fn modifier(player: &Player, who: &str, ability: &str) -> Result<i64, BridgeErro
     Ok((int(player, "GetAbility", &[json!(who), json!(ability), Value::Null], 2)?.unwrap_or(10) - 10).div_euclid(2))
 }
 
-/// Whether `item` is a torch.
+/// Whether `item` is a torch, one a hand can hold. (Nere's broken moonlantern bears the tag too: it was "lit" every three seconds, the
+/// true torch further down the pack, and the lead died of the shadow curse four times over, 2026-12-23.)
 fn torch(player: &Player, item: &str) -> Result<bool, BridgeError> {
-    Ok(int(player, "IsTagged", &[json!(item), json!(TORCH), Value::Null], 2)? == Some(1))
+    Ok(int(player, "IsTagged", &[json!(item), json!(TORCH), Value::Null], 2)? == Some(1) && int(player, "IsEquipable", &[json!(item), Value::Null], 1)? == Some(1))
 }
 
 /// Keeps a lit torch in the host's hand while the party walks the shadow-cursed lands unwarded, and the best weapon

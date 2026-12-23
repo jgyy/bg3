@@ -3,13 +3,17 @@
 
 use std::time::{Duration, Instant};
 
+use serde_json::{json, Value};
+
 use super::doors::{closed, try_door};
 use super::jumps::TAKEN_UP;
 use super::ladders::GATES;
-use super::{passages, take, LOG};
+use super::{jumps, passages, take, LOG};
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
-use crate::play::story::travel::ladder;
+use crate::map::falls;
+use crate::map::grid::Grid;
+use crate::play::story::travel::{self, ladder};
 use crate::play::Player;
 use crate::{log_debug, log_info};
 
@@ -178,7 +182,35 @@ pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name
     passages::by_itself(player, who, ladder, far)?;
     let foot = player.bridge.position(who)?.unwrap_or_default();
     ladder::note(player, who, ladder, foot, far[1], name);
+    if player.story.host().is_some_and(|host| same(host, who)) {
+        player.arrival.order(foot, far, Instant::now());
+    }
     take(player, who, ladder, far)
+}
+
+/// How far apart the ground under a jump's line is asked about, in metres; how many such spots in a row with none make the jump one
+/// over a chasm.
+const CHASM: (f64, usize) = (0.5, 3);
+
+/// Whether a jump of `who` from `from` to `to` goes over a chasm: a stretch of its line under which the game has no ground to stand
+/// on at any height, so that who comes up short there is dead on the spot, as in deep water. Those linked to a leader jump after it
+/// of themselves, from wherever they stand, and come up short: Lae'zel went into the bog's deep water so twice within ten minutes,
+/// a third of a second after Wyll had jumped its 4.3 m and before the bot had told her anything (2026-12-18). So such a jump is made
+/// as one over deep water is: the others unlinked first, then led to its lip and over one at a time.
+pub(super) fn over_a_chasm(player: &Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
+    let length = flat_distance(from, to);
+    let spots = (length / CHASM.0).floor() as usize;
+    if spots <= CHASM.1 {
+        return Ok(false);
+    }
+    let asks: Vec<Value> = (1..spots)
+        .map(|i| {
+            let along = i as f64 * CHASM.0 / length;
+            json!({ "query": "FindValidPosition", "args": [from[0] + (to[0] - from[0]) * along, from[1], from[2] + (to[2] - from[2]) * along, CHASM.0 * 0.8, who, 0, null, null, null] })
+        })
+        .collect();
+    let ground: Vec<bool> = player.bridge.batch(&asks)?.iter().map(|a| a.get("ok").and_then(Value::as_bool) == Some(true) && a.get("args").is_some_and(Value::is_array)).collect();
+    Ok(falls::bare_stretch(&ground) >= CHASM.1)
 }
 
 impl super::Chart {
@@ -187,6 +219,32 @@ impl super::Chart {
         self.climbs.clear();
     }
 }
+
+/// The jump of one led, from where it stands: ordered when the landing is within what it jumps (the game refuses a jump from
+/// farther: three followers stood a metre and more behind the lip of a 4 m gap, a metre short of their 4.5 m, were told to jump
+/// three times each, and were sent 500 m round while the host waited across, 2026-12-19), else it is led to the `lip` first.
+pub(super) fn jump_led(player: &mut Player, grid: &Grid, who: &str, from: Pos, landing: Pos, lip: Option<Pos>) -> Result<Option<bool>, BridgeError> {
+    let reach = jumps::leap(player, who)?;
+    let drop = from[1] - landing[1];
+    let allowed = if drop > 1.0 && jumps::floats(player, who)? { falls::reach_down(reach, drop) } else { reach };
+    let apart = flat_distance(from, landing);
+    if let Some(lip) = lip.filter(|lip| apart > allowed && flat_distance(*lip, landing) + LIP_GAIN < apart) {
+        log_debug!(LOG, "{who} stands {apart:.1} m from the landing, and jumps {allowed:.1}: led to the lip first");
+        return travel::walk_to(player, who, lip, "bg3bot_walk").map(Some);
+    }
+    if jumps::jump(player, grid, who, landing)?.is_some() {
+        return Ok(Some(true));
+    }
+    // (Every free spot too far from where it stands: from the lip itself more are in reach.)
+    let nearer = lip.filter(|lip| flat_distance(*lip, from) > LIP_GAIN * 2.0 && flat_distance(*lip, landing) + LIP_GAIN < apart && !jumps::awaits_a_boost(player, who));
+    match nearer {
+        Some(lip) => travel::walk_to(player, who, lip, "bg3bot_walk").map(Some),
+        None => Ok(Some(false)),
+    }
+}
+
+/// How much nearer the landing the lip of a jump must be than where the follower stands for it to be led there, in metres.
+const LIP_GAIN: f64 = 0.2;
 
 #[cfg(test)]
 mod tests {

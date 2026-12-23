@@ -124,6 +124,11 @@ fn stands_by(player: &mut Player, host: &str, done: &Done) -> Result<bool, Bridg
 /// next. (Such a step was done only while the host stood there: the spot the Masons' map marks, 3 m wide, was walked to, left for the exploring as the wall behind it
 /// had been given up, found not done 15 m off and walked to again, every four seconds for as long as the bot ran, 2026-12-20: "the game is looping too fix it".)
 pub(crate) fn note_come_to(player: &mut Player, host: &str, o: &'static Objective) -> Result<(), BridgeError> {
+    // (What was struck down is gone, and with it what it did to the ground about: the turrets of the Selûnite outpost silent, the ways kept off the ground they had
+    // swept for ten minutes more, and a dozen of the Underdark's quests were put off as a journey away, 2026-12-23.)
+    if matches!(o.goal, Goal::Attack(_)) {
+        crate::play::story::travel::harm::safe_again(player);
+    }
     if o.optional && !o.stays && !o.held && !player.story.came_to.contains_key(o.name) && stands_by(player, host, &o.done)? {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         player.story.came_to.insert(o.name, now);

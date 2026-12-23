@@ -94,6 +94,8 @@ const LONG_JUMP: (&str, f64) = ("LONG_JUMP", 3.0);
 /// How near the one a jump spell is for its caster stands (it is cast by touch: from farther, the engine would walk the
 /// caster there, across the very gap).
 const TOUCH_NEAR: f64 = 6.0;
+/// How far above or below at most.
+const LEVEL_WITH: f64 = 1.5;
 /// How long a jump spell is given to take before it is cast again.
 const SPELL_TAKES: Duration = Duration::from_secs(8);
 /// How often a jump spell that did not take is cast on one before it is given up.
@@ -152,6 +154,11 @@ fn caster(player: &mut Player, weak: &str) -> Result<Option<(String, &'static st
     Ok(best.map(|(_, member, spell, paid)| (member, spell, paid)))
 }
 
+/// Whether a jump spell was cast on `who` a moment ago, and has yet to take.
+pub(super) fn awaits_a_boost(player: &Player, who: &str) -> bool {
+    player.travel.boosted.as_ref().is_some_and(|b| same(&b.on, who) && b.at.elapsed() < SPELL_TAKES)
+}
+
 /// Casts on `weak` a spell that triples its jump, by a member standing near it: whether one is cast or still awaited.
 fn boost(player: &mut Player, weak: &str) -> Result<bool, BridgeError> {
     let mut tries = 0;
@@ -176,7 +183,10 @@ fn boost(player: &mut Player, weak: &str) -> Result<bool, BridgeError> {
         return Ok(false);
     }
     let Some((member, spell, paid)) = caster(player, weak)? else { return Ok(false) };
-    if !same(&member, weak) && !player.bridge.distance(&member, weak)?.is_some_and(|d| d <= TOUCH_NEAR) {
+    // (Nor by one on another ledge: Lae'zel, over the edge already, was to touch Shadowheart three metres above, and the party stood eight seconds, 2026-12-23.)
+    let level_with = |a: Option<Pos>, b: Option<Pos>| a.zip(b).is_some_and(|(a, b)| (a[1] - b[1]).abs() <= LEVEL_WITH);
+    let near = player.bridge.distance(&member, weak)?.is_some_and(|d| d <= TOUCH_NEAR) && level_with(player.bridge.position(&member)?, player.bridge.position(weak)?);
+    if !same(&member, weak) && !near {
         return Ok(false);
     }
     log_info!(LOG, "{member} casts {spell} on {weak}, who cannot make the jump alone");
@@ -472,9 +482,16 @@ fn host_leads_now(player: &Player, who: &str) -> bool {
 }
 
 impl Ordered {
+    /// Whether the walker, at `at` now, has come down on the spot it was told to jump to. (A hop up a step lands so near where it began that the hop down
+    /// again was taken for the same one, yet to be made: "made" to where the host stood, it did not land, and the step was held to be ground nothing leads
+    /// out of. The party left the necromancer's cellar by the map from a ledge a metre high, and walked four hundred metres back, 2026-12-23.)
+    fn landed(&self, at: Pos) -> bool {
+        self.spots.last().is_some_and(|spot| super::apart(at, *spot) <= made(self.from, *spot))
+    }
+
     /// How many jumps ordered of a walker came to nothing so far, where it stands at `from` now: none where it has got away.
     fn vain(&self, from: Pos) -> u32 {
-        if flat_distance(self.from, from) <= SAME_PLACE && (self.from[1] - from[1]).abs() < 1.0 && self.at.elapsed() < MISSED_AGE {
+        if !self.landed(from) && flat_distance(self.from, from) <= SAME_PLACE && (self.from[1] - from[1]).abs() < 1.0 && self.at.elapsed() < MISSED_AGE {
             self.tries
         } else {
             0
@@ -676,7 +693,7 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     if let Some(last) = player.travel.chart.ordered.get(&key).filter(|o| !host_leads_now(player, who) && o.vain(from) > 0 && o.at.elapsed() < LED_SETTLE) {
         return Ok(last.spots.last().copied());
     }
-    if let Some(last) = player.travel.chart.ordered.get(&key).filter(|o| flat_distance(o.from, from) < SAME_STAND && (o.from[1] - from[1]).abs() < SAME_STAND) {
+    if let Some(last) = player.travel.chart.ordered.get(&key).filter(|o| !o.landed(from) && flat_distance(o.from, from) < SAME_STAND && (o.from[1] - from[1]).abs() < SAME_STAND) {
         // (One the game has said no to is settled.)
         if last.at.elapsed() < JUMP_SETTLE.div_f64(player.speed.max(1.0)) && player.state.outcome(who, last.seq, |spell| spell == "Projectile_Jump") != Some(true) {
             return Ok(last.spots.last().copied());
@@ -693,7 +710,7 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     let charted = DROPS.iter().any(|d| d.0 == level && flat_distance(d.2, landing) < LANDED)
         || CROSSINGS.iter().any(|c| c.0 == level && [c.1, c.2].iter().any(|end| flat_distance(*end, landing) < LANDED) && flat_distance(from, landing) > SHORT_JUMP * 2.0);
     // (And over a chasm no list has: the game itself is asked what lies under the jump.)
-    let chasm = !charted && over_a_chasm(player, who, from, landing)?;
+    let chasm = !charted && super::climbing::over_a_chasm(player, who, from, landing)?;
     let over_water = charted || chasm;
     if over_water && in_the_air(player) {
         return Ok(None);
@@ -728,10 +745,12 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         let room = if long && !over_water { falls::CROWDED } else { TAKEN };
         // (Over deep water as near the take-off as it can be: the farther, the likelier it falls short.)
         spot = if over_water {
-            falls::free_near(grid, landing, &taken, from, reach, TAKEN)
+            falls::free_near(grid, landing, &taken, from, (SHORT_JUMP, reach), TAKEN)
         } else {
             let clear = |p: &Pos| taken.iter().all(|t| (t[1] - p[1]).abs() > 2.0 || flat_distance(*t, *p) > room);
-            Some(falls::landing(grid, landing, &taken)).filter(|s| flat_distance(from, *s) <= reach + slack && clear(s)).unwrap_or_else(|| falls::free_near(grid, landing, &taken, from, reach, room))
+            // (Nor too near for a jump: pushed on to one the game makes, it was the host's own spot, and Karlach was told to jump there three times, 2026-12-23.)
+            let fits = |s: &Pos| (SHORT_JUMP..=reach + slack).contains(&flat_distance(from, *s)) && clear(s);
+            Some(falls::landing(grid, landing, &taken)).filter(fits).unwrap_or_else(|| falls::free_near(grid, landing, &taken, from, (SHORT_JUMP, reach), room))
         };
         if !missed.is_empty() {
             log_info!(LOG, "{who} did not jump to {landing:?}: to {spot:?} instead");
@@ -793,34 +812,10 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     Ok(ordered.then_some(spot))
 }
 
-/// How far apart the ground under a jump's line is asked about, in metres; how many such spots in a row with none make the jump one
-/// over a chasm; and how near a spot the game's ground is to be for the spot to be ground.
-const CHASM: (f64, usize) = (0.5, 3);
 /// How near a spot the game has ground for one to land on it, in metres.
 const ON_GROUND: f64 = 0.3;
 /// How many spots about a landing over a chasm the game is asked for ground at.
 const GROUND_ASKED: usize = 8;
-
-/// Whether a jump of `who` from `from` to `to` goes over a chasm: a stretch of its line under which the game has no ground to stand
-/// on at any height, so that who comes up short there is dead on the spot, as in deep water. Those linked to a leader jump after it
-/// of themselves, from wherever they stand, and come up short: Lae'zel went into the bog's deep water so twice within ten minutes,
-/// a third of a second after Wyll had jumped its 4.3 m and before the bot had told her anything (2026-12-18). So such a jump is made
-/// as one over deep water is: the others unlinked first, then led to its lip and over one at a time.
-fn over_a_chasm(player: &Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
-    let length = flat_distance(from, to);
-    let spots = (length / CHASM.0).floor() as usize;
-    if spots <= CHASM.1 {
-        return Ok(false);
-    }
-    let asks: Vec<Value> = (1..spots)
-        .map(|i| {
-            let along = i as f64 * CHASM.0 / length;
-            json!({ "query": "FindValidPosition", "args": [from[0] + (to[0] - from[0]) * along, from[1], from[2] + (to[2] - from[2]) * along, CHASM.0 * 0.8, who, 0, null, null, null] })
-        })
-        .collect();
-    let ground: Vec<bool> = player.bridge.batch(&asks)?.iter().map(|a| a.get("ok").and_then(Value::as_bool) == Some(true) && a.get("args").is_some_and(Value::is_array)).collect();
-    Ok(falls::bare_stretch(&ground) >= CHASM.1)
-}
 
 /// The ground [`SHORT_JUMP`] from `from` in the direction of `to`, on the floor `to` is on: a jump so short the game
 /// refuses it is made to a spot farther along; `to` where the ground does not go on that far.
@@ -933,6 +928,8 @@ mod tests {
         let told = Ordered { from: [79.8, 47.8, 3.2], spots: vec![[77.75, 45.9, 4.25]], at: Instant::now(), tries: 3, seq: 0 };
         assert_eq!(told.vain([80.8, 47.3, 3.8]), 3, "walked about for a better spot");
         assert_eq!(told.vain([77.75, 45.9, 4.25]), 0, "down where it was told to jump to");
+        let up = Ordered { from: [-662.25, 0.08, -342.75], spots: vec![[-662.25, 1.1, -343.75]], at: Instant::now(), tries: 1, seq: 0 };
+        assert!(up.landed([-662.25, 1.1, -343.75]) && !up.landed(up.from), "up a step a metre high");
     }
 
     #[test]

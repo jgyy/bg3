@@ -173,6 +173,9 @@ pub fn prepare(launcher: &Launcher) -> Result<(), LaunchError> {
     Ok(())
 }
 
+/// What is given back to the system once the game is stopped for good: nothing on Linux.
+pub fn give_back() {}
+
 /// The environment the game runs with.
 pub fn environment(launcher: &Launcher) -> Vec<(String, String)> {
     let mut env = vec![

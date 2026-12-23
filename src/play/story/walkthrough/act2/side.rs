@@ -335,6 +335,17 @@ pub(in crate::play::story::walkthrough) const FORGE: &[Objective] = &[
     },
 ];
 
+/// The same second mending, made before anything else at the inn where the iron is in hand already and a night has passed since the first: Isobel's blessing, next in the
+/// line, brings Marcus down on the inn, and Dammon stands in its yard (the user, 2026-12-23: "help focus on hot date achievements").
+pub(super) const MEND_FIRST: Objective = Objective {
+    optional: true,
+    with: &[KARLACH],
+    needs: Some(&Done::Both(&Done::Flag(HEART_READY), &HAVE_IRON)),
+    prefer: HEART_YES,
+    avoid: HEART_NO,
+    ..plain("have Dammon finish Karlach's engine before all else at Last Light", "SCL_Main_A", Goal::Talk(DAMMON), Done::Either(&Done::Flag(HEART_TWO), &Done::Dead(DAMMON)))
+};
+
 /// The second act's quests the walkthrough keeps track of (see `explore::areas::journal`): the steps that bring each about, and the step of the line that takes its
 /// chance away. The prisoners' two are lost with the Nightsong's freeing (the Shadowfell's pool, `Act2_HAV_Journal.txt`), the town's two with the road to
 /// Baldur's Gate; the others close of themselves, tracked for the loss of them only.

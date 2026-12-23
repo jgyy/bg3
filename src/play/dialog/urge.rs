@@ -291,6 +291,9 @@ const SCENES: &[Scene] = &[
             "it's really all right",
         ],
         &[
+            // (Told of a bad dream and left to sleep, the one beside it is dead in the morning.)
+            "bad dream",
+            "go back to sleep",
             "surrender to the urge",
             "consider it done",
             "kill him",
@@ -476,6 +479,11 @@ mod tests {
             said("CAMP_DarkUrge_SparedIsobel_SD_1", &["Surrender to the Urge. Do your worst.", "[WISDOM] Resist. Wake her up."]),
             Some("[WISDOM] Resist. Wake her up."),
             "the dearest one lives"
+        );
+        assert_eq!(
+            said("CAMP_DarkUrge_SparedIsobel_SD_1", &["Oh... sorry. I just had a bad dream. Go back to sleep.", "You are in a lot of danger. We need to act fast."]),
+            Some("You are in a lot of danger. We need to act fast."),
+            "left to sleep, she is dead in the morning"
         );
         assert_eq!(
             said("LOW_BhaalTemple_OM_OrinDarkUrge_AOM_0abe133f", &["Kill him. He is nothing to me.", "Gortash is dead. Halsin is not yours to kill."]),

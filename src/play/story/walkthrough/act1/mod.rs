@@ -90,7 +90,7 @@ const COMPANY_AVOID: &[&str] = &[
     "not getting involved",
 ];
 /// The flag set once all three are dead.
-const LEADERS_DEAD: &str = "GOB_State_LeadersAreDead_a1c5b01f-4b7f-47ab-82b0-d24d9c6d8bc6";
+pub(in crate::play::story::walkthrough) const LEADERS_DEAD: &str = "GOB_State_LeadersAreDead_a1c5b01f-4b7f-47ab-82b0-d24d9c6d8bc6";
 /// The three who hunt Karlach from the tollhouse, calling themselves paladins of Tyr (Act1_PLA_KarlachRecruitment.txt).
 const FALSE_PALADINS: [&str; 3] =
     ["S_PLA_Refugee_001_a43d1d6c-d397-4d2d-adb4-ead3b10cb189", "S_PLA_Refugee_002_97ae38c5-550d-4585-9f9e-a0494ecb863a", "S_PLA_Refugee_003_bf6a657e-091c-43e5-b18a-a2ca7ca7e511"];
@@ -436,7 +436,7 @@ const JERGAL_LID: &str = "S_CHA_TrappedTomb_Lid_Artefact_0a4e73ea-a217-4a23-8c4e
 /// Set once Jergal was spoken to.
 const JERGAL_SPOKEN: &str = "CHA_Crypt_State_SpokeToJergal_6bae2cfe-cb72-45c6-b828-823bcfa8546a";
 /// Zevlor, the tieflings' leader: the goblin hunt's reward is handed over in his talk (`Act1_DEN_TieflingRefugees.txt`).
-const ZEVLOR: &str = "S_DEN_TieflingLeader_475200ee-cc3c-4dbe-84b1-1820c02ea26a";
+pub(in crate::play::story::walkthrough) const ZEVLOR: &str = "S_DEN_TieflingLeader_475200ee-cc3c-4dbe-84b1-1820c02ea26a";
 /// Set once the reward for the goblin hunt was offered.
 const HUNT_REWARD_OFFERED: &str = "DEN_TieflingRefugees_Quest_HuntRewardOffered_96430a31-db3e-976c-5369-896db4aa3bea";
 /// Set where Withers was met, and the flag he carries while he is in the camp: he walks out of his tomb as soon as the party sets

@@ -278,3 +278,40 @@ fn the_harper_scouts_are_helped_on_the_road_after_the_battlefield() {
     let help = &MAIN_LINE[at("help the Harper scouts against the shadows")];
     assert_eq!(help.guard.len(), 4, "all four scouts are kept alive: one fallen turns the rest on the party for good");
 }
+
+#[test]
+fn the_drider_is_cowed_by_a_sorcerer_and_the_convoy_not_joined() {
+    use crate::play::dialog::{choose, Answer};
+    let pick = |texts: &[&'static str]| {
+        let offered: Vec<Answer> = texts.iter().enumerate().map(|(i, t)| Answer { id: i as i64, text: t.to_string() }).collect();
+        choose(&offered, DRIDER_ANSWERS, DRIDER_AVOID).map(|i| texts[i])
+    };
+    // (As the Dark Urge was offered them, 2026-12-23.)
+    let threat = "1. [SORCERER] [INTIMIDATION] That lantern is mine - by order of the Absolute. Drop it, or I'll boil your brain inside your skull.";
+    assert_eq!(pick(&[threat, "3. Or I could kill you and take that light.", "2. Thank you - let's go."]), Some(threat));
+    let sent_off = "[INTIMIDATION] The Absolute wants you to go. Now!";
+    assert_eq!(pick(&["[SORCERER] [DECEPTION] (Wave hands.) There - you now carry the blessing of the Absolute. You'll be safe.", sent_off, "Attack the drider."]), Some(sent_off));
+    for name in ["meet the drider's convoy on the road", "talk the drider out of his lantern"] {
+        assert!(MAIN_LINE[at(name)].undo.contains(&CONVOY_JOINED), "{name}: joined, it is taken back");
+    }
+}
+
+#[test]
+fn the_pixie_is_let_out_and_never_crushed() {
+    use crate::play::dialog::{choose, Answer};
+    let pick = |texts: &[&'static str]| {
+        let offered: Vec<Answer> = texts.iter().enumerate().map(|(i, t)| Answer { id: i as i64, text: t.to_string() }).collect();
+        choose(&offered, PIXIE_ANSWERS, PIXIE_AVOID).map(|i| texts[i])
+    };
+    // (As the Dark Urge was offered them, 2026-12-23.)
+    assert_eq!(
+        pick(&["5. Release the pixie.", "1. Who are you?", "2. You're fuel for the lantern? How does that work?", "6. Ignore the pixie. You'll be needing this lamp."]),
+        Some("5. Release the pixie.")
+    );
+    let ask = "2. Refuse to crush her. Ask her for help against the shadow curse.";
+    let kill = "1. A beautiful thing it would be, to end a life in this first moment of freedom.";
+    assert_eq!(pick(&[kill, ask, "3. What's on offer?", "4. Nothing - my help doesn't come with strings attached."]), Some(ask));
+    assert_ne!(pick(&[kill, "3. What's on offer?"]), Some(kill));
+    let taken = MAIN_LINE.iter().filter(|o| o.prefer == PIXIE_ANSWERS);
+    assert!(taken.clone().count() == 3 && taken.clone().all(|o| o.undo == PIXIE_DEAD), "a pixie killed is taken back");
+}

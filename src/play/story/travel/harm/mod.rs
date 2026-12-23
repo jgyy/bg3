@@ -12,7 +12,7 @@
 
 pub(crate) mod lava;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -83,6 +83,38 @@ pub(crate) struct Ground {
     cloud: String,
     /// until when the party goes through a cloud that hurts, having been held up by it (see [`CROSS`])
     crossing_until: Option<Instant>,
+    /// who harmed the party at each of the places kept clear of (`Story::harmed`)
+    by: Vec<(Pos, BTreeSet<String>)>,
+}
+
+/// Forgets the places kept clear of for what harmed the party there, where all that did is dead or destroyed: called once a fight is won. (The bulette broke out of the ground
+/// under the party, a blow before the fight; it fell, and the one way on to the myconids, over that spot, stayed shut: the party went off by the map, 2026-12-23.)
+pub(crate) fn outlived(player: &mut Player) -> Result<(), BridgeError> {
+    let mut gone: Vec<Pos> = Vec::new();
+    for (at, by) in player.story.ground.by.clone() {
+        let mut over = !by.is_empty();
+        for what in &by {
+            over = over && (player.bridge.is("IsDead", what)? || player.bridge.is("IsDestroyed", what)?);
+        }
+        if over {
+            gone.push(at);
+        }
+    }
+    for at in gone {
+        log_info!(LOG, "what harmed the party about [{:.0}, {:.0}, {:.0}] is no more: the ways go there again", at[0], at[1], at[2]);
+        player.story.ground.by.retain(|(spot, _)| *spot != at);
+        player.story.harmed.retain(|(spot, _)| *spot != at);
+        player.travel.chart.forget_way();
+    }
+    Ok(())
+}
+
+/// Forgets every place kept clear of, what harmed the party there having been put an end to by a step of the story.
+pub(in crate::play::story) fn safe_again(player: &mut Player) {
+    player.story.harmed.clear();
+    player.story.ground.by.clear();
+    player.story.ground.spots.clear();
+    player.travel.chart.forget_way();
 }
 
 impl Ground {
@@ -375,7 +407,7 @@ const OUT_OF_IT: (f64, Duration) = (16.0, Duration::from_secs(3));
 /// Where the spheres of silence stand: what the game told of, whoever keeps them in mind.
 pub(crate) fn spheres(player: &Player) -> Result<Vec<Pos>, BridgeError> {
     let silencing = player.state.silences.values().flat_map(|of| of.values());
-    let known: std::collections::BTreeSet<&String> = player.state.spheres.keys().chain(silencing).collect();
+    let known: BTreeSet<&String> = player.state.spheres.keys().chain(silencing).collect();
     let mut out = Vec::new();
     for sphere in known {
         out.extend(player.bridge.position(sphere)?);
@@ -512,6 +544,8 @@ pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str)
     let again = player.story.harmed.iter().any(|(spot, since)| flat_distance(*spot, at) <= AGAIN.0 && since.elapsed() < AGAIN.1);
     player.story.harmed.retain(|(spot, _)| flat_distance(*spot, at) > 6.0);
     player.story.harmed.push((at, Instant::now()));
+    player.story.ground.by.retain(|(spot, _)| flat_distance(*spot, at) > 6.0);
+    player.story.ground.by.push((at, by));
     player.story.explore.skip_current(level);
     player.state.forget_hurts();
     // (Back the way it came, to the last spot of its walk well clear of here.)

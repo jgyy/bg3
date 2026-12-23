@@ -20,6 +20,12 @@ const TAKEN: (f64, f64) = (60.0, 9.0);
 const LOOKED: Duration = Duration::from_secs(5);
 /// How long nothing is ordered or saved where the party was just taken: the screen turns black a moment after, and shows the place when it is ready.
 const ARRIVES: Duration = Duration::from_millis(1500);
+/// How far a way through something leads, flat and in height, that takes its user there in a moment: no ladder goes so far across, nor so high.
+const PASSAGE: (f64, f64) = (25.0, 20.0);
+/// How near the end of one just ordered the host has come through it, flat and in height.
+const THROUGH: (f64, f64) = (10.0, 4.0);
+/// How long nothing else is ordered after one was, the host not through it yet: its walk to the hatch, and the moment before the screen turns black.
+const GOES: Duration = Duration::from_millis(2500);
 
 /// How long after one fade that never lifted the next is taken to be of the same passage tried again.
 const IN_A_ROW: Duration = Duration::from_secs(600);
@@ -31,6 +37,10 @@ pub(crate) struct Arrival {
     seen: Option<(Pos, Instant)>,
     /// when it was last taken elsewhere
     taken: Option<Instant>,
+    /// where the passage ordered last leads, and when it was ordered
+    ordered: Option<(Pos, Instant)>,
+    /// whether the host has come through that one
+    through: bool,
     /// how many times the game was asked to lift the fade of the passage under way
     pub(crate) lifted: u32,
     /// how many passages in a row ended under a fade that never lifted, and when the last did
@@ -41,12 +51,25 @@ impl Arrival {
     /// Notes that the host stands at `at` now; whether it was taken there a moment ago.
     fn at(&mut self, at: Pos, now: Instant) -> bool {
         let away = |from: Pos| flat_distance(from, at) > TAKEN.0 || (from[1] - at[1]).abs() > TAKEN.1;
-        if self.seen.is_some_and(|(from, when)| now.duration_since(when) < LOOKED && away(from)) {
+        let under_way = self.ordered.filter(|(_, when)| !self.through && now.duration_since(*when) < GOES);
+        let through = under_way.is_some_and(|(to, _)| flat_distance(to, at) < THROUGH.0 && (to[1] - at[1]).abs() < THROUGH.1);
+        if through || self.seen.is_some_and(|(from, when)| now.duration_since(when) < LOOKED && away(from)) {
             self.taken = Some(now);
+            self.through = true;
             self.lifted = 0;
         }
         self.seen = Some((at, now));
-        self.taken.is_some_and(|taken| now.duration_since(taken) < ARRIVES)
+        self.taken.is_some_and(|taken| now.duration_since(taken) < ARRIVES) || (under_way.is_some() && !self.through)
+    }
+
+    /// Notes that the host, standing at `from`, was ordered through something that leads to `to`: where that is no ladder but takes it there in a moment,
+    /// nothing else is ordered until it is through. (The hatch to the Toll House's basement and the ladder out of it: a container opened and a walk ordered
+    /// a tenth of a second after each, the party just through and the look as the step began too early to see it. The screen stayed black both times,
+    /// 2026-12-23, 16:49 and 16:51.)
+    pub(crate) fn order(&mut self, from: Pos, to: Pos, now: Instant) {
+        if flat_distance(from, to) > PASSAGE.0 || (from[1] - to[1]).abs() > PASSAGE.1 {
+            (self.ordered, self.through, self.lifted) = (Some((to, now)), false, 0);
+        }
     }
 
     /// Notes one more fade that never lifted; how many there were in a row.
@@ -56,9 +79,9 @@ impl Arrival {
         times
     }
 
-    /// Whether the host was taken elsewhere within the last `span`.
+    /// Whether the host was taken elsewhere, or ordered through a passage, within the last `span`.
     pub(crate) fn within(&self, span: Duration) -> bool {
-        self.taken.is_some_and(|taken| taken.elapsed() < span)
+        self.taken.into_iter().chain(self.ordered.map(|(_, when)| when)).any(|when| when.elapsed() < span)
     }
 }
 
@@ -203,5 +226,22 @@ mod tests {
         assert!(arrival.at([-6456.3, -51.6, 2920.2], at(1800)));
         assert!(!arrival.at([-6456.3, -51.6, 2920.2], at(2200)), "arrived");
         assert!(!arrival.at([-6300.0, -51.6, 2920.2], at(60_000)), "a look too old to tell by");
+    }
+
+    #[test]
+    fn nothing_is_ordered_between_a_hatch_and_its_other_end() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let (hatch, basement) = ([107.25, 38.9, 557.75], [-668.5, 0.3, -414.75]);
+        let mut arrival = Arrival::default();
+        arrival.order(hatch, basement, at(0));
+        assert!(arrival.at(hatch, at(100)), "ordered, and not taken down yet");
+        assert!(arrival.at(basement, at(200)), "down, the screen not black yet");
+        assert!(arrival.at(basement, at(1500)));
+        assert!(!arrival.at(basement, at(1800)), "arrived");
+        arrival.order(hatch, basement, at(10_000));
+        assert!(!arrival.at(hatch, at(13_000)), "an order the game dropped is not waited for");
+        arrival.order([-41.0, 8.0, -356.5], [-41.0, 18.0, -355.0], at(20_000));
+        assert!(!arrival.at([-41.0, 9.0, -356.5], at(20_100)), "a ladder: its climber is seen to by the climb");
     }
 }

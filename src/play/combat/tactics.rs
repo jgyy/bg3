@@ -154,7 +154,7 @@ const HUMANOIDS: [&str; 9] = ["Gith", "Bandit", "Cultist", "Drow", "Duergar", "Z
 /// The shot with the bow or crossbow carried (a character has it while it carries one).
 pub const SHOT: &str = "Projectile_MainHandAttack";
 /// Every spell and action the choices below may make: which of them a party member knows is asked once a turn.
-const SPELLS: [&str; 44] = [
+pub(super) const SPELLS: [&str; 44] = [
     HEAL,
     super::kit::LIGHTNING_WARD.0,
     SHOT,
@@ -308,8 +308,7 @@ pub fn foes(player: &mut Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
             controller: int(10, 2) == Some(1) || c.contains(CONTROLLER_NAME),
         });
     }
-    // (While enemies are in the fight, those who are not, a hall away or a floor below, are left alone: a turn spent
-    // running at them is a turn the fight's own enemies have free.)
+    // (While enemies are in the fight, those who are not, a hall away or a floor below, are left alone: a turn spent running at them is a turn the fight's own enemies have free.)
     if !fighting.is_empty() {
         out.retain(|f| fighting.contains(&f.name));
     }
@@ -325,10 +324,12 @@ pub fn known(player: &Player, who: &str) -> Result<Vec<&'static str>, BridgeErro
         .chain(&super::arts::SPELLS)
         .chain(&super::arts::WINGS)
         .chain(&super::mind::SPELLS)
-        .chain(super::arts::calls(player.state.level.as_deref()));
+        .chain(super::arts::calls(player.state.level.as_deref()))
+        .copied()
+        .chain(super::moves::names());
     let asks: Vec<Value> = all.clone().map(|spell| json!({ "query": "HasSpell", "args": [who, spell, null] })).collect();
     let answers = player.bridge.batch(&asks)?;
-    Ok(all.zip(&answers).filter(|(_, a)| a.get("args").and_then(|a| a.get(2)).and_then(Value::as_i64) == Some(1)).map(|(spell, _)| *spell).collect())
+    Ok(all.zip(&answers).filter(|(_, a)| a.get("args").and_then(|a| a.get(2)).and_then(Value::as_i64) == Some(1)).map(|(spell, _)| spell).collect())
 }
 
 /// Whether `who` fights from afar.

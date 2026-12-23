@@ -119,9 +119,14 @@ impl Loose {
 /// lance brings the monastery and the crèche down within a few turns.)
 const NEVER_TAKEN: [&str; 2] = ["SilvanusIdol", "S_CRE_BloodOfLathander_e26f0c19"];
 
+/// Whether a thing of this name is left where it lies whatever it is worth (a Sussur bloom among them: nobody casts about it).
+fn never(name: &str) -> bool {
+    NEVER_TAKEN.iter().any(|w| name.contains(w)) || crate::play::pack::blooms::is_one(name)
+}
+
 /// Whether a thing of this name, worth, supply value and weight is worth picking up.
 fn wanted(name: &str, worth: i64, supply: i64, worn: bool, weight: f64) -> bool {
-    if NEVER_TAKEN.iter().any(|w| name.contains(w)) {
+    if never(name) {
         return false;
     }
     if KEPT.iter().any(|w| name.contains(w)) {
@@ -196,7 +201,7 @@ fn worth(player: &mut Player, lying: &[String], everything: bool) -> Result<Vec<
         let weight = arg(at(7), 1).and_then(Value::as_str).and_then(|stat| weights.field(stat, "Weight")).and_then(|w| w.parse().ok()).unwrap_or(0.0);
         // (A container is emptied where it stands, a story's thing is the story's to hand out.)
         // (Where everything is touched, whatever can be carried is, junk and all.)
-        let kept = wanted(n, int(1), int(2), int(3) == 1, weight) || (everything && weight <= GEAR_WEIGHS && !n.to_lowercase().contains("explosive"));
+        let kept = wanted(n, int(1), int(2), int(3) == 1, weight) || (everything && !never(n) && weight <= GEAR_WEIGHS && !n.to_lowercase().contains("explosive"));
         if !nobody(at(0)) || int(4) == 1 || int(5) == 1 || !kept {
             continue;
         }
@@ -267,7 +272,7 @@ pub(super) fn pick(player: &mut Player, host: &str, reach: Reach, food_reach: f6
     };
     let all = things(player)?;
     let (state, round) = (&player.story.loot.loose, &player.story.loot.round);
-    let here_and_now = |n: &String| reach == Reach::All || !round.contains(n);
+    let here_and_now = |n: &String| (reach == Reach::All || !round.contains(n)) && !player.story.loot.is_put_off(n);
     let underway = state.going.as_ref().map(|(t, _)| t.clone()).filter(|t| !state.done.contains(t) && all.iter().any(|(n, _, _)| n == t));
     let by_distance = |a: &&Thing, b: &&Thing| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here));
     // (While the larder is not full, food is walked to from farther off than anything else (see `food::reach`): the nearest of it first.)
@@ -293,7 +298,8 @@ pub(super) fn pick(player: &mut Player, host: &str, reach: Reach, food_reach: f6
     };
     let new = player.story.loot.loose.going.as_ref().is_none_or(|(t, _)| *t != thing);
     if new && guarded(player, host, &thing)? {
-        done(player, thing);
+        player.story.loot.put_off(&thing);
+        player.story.loot.loose.going = None;
         return Ok(None);
     }
     if new && d > REACH && (!near_enough(player, host, &thing, food_wanted, reach != Reach::All)? || out_of_reach(player, host, &thing)?) {
@@ -359,6 +365,7 @@ mod tests {
     fn food_keys_and_what_is_worth_something_are_picked_up() {
         assert!(wanted("S_CONS_Food_Cheese", 0, 4, false, 0.5), "food for the camp");
         assert!(!wanted("S_DEN_SilvanusIdol_a841", 500, 0, false, 1.0), "never the grove's idol");
+        assert!(!wanted("S_UND_SussurFlower_001_bc63faa4-22d4-4103-a37f-302a95ce563c", 500, 0, false, 0.1), "nor a bloom that lets nobody cast");
         assert!(!wanted("S_CRE_BloodOfLathander_e26f0c19-6185-43a7-b7f7-7155b936c59c", 900, 0, true, 2.0), "nor the monastery's mace");
         assert!(wanted("S_TUT_PodKey", 0, 0, false, 0.1) && wanted("BOOK_Diary", 1, 0, false, 0.5), "keys and books whatever their worth");
         assert!(wanted("GEN_Gem_Ruby", 40, 0, false, 0.1));

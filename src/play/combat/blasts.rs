@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::budget::Cost;
+use super::budget::{Cooldown, Cost};
 use super::tactics::{self, Foe, MELEE_HEIGHT, SPELL_RANGE};
 use super::{can_cast, Turn};
 use crate::bridge::osi::{flat_distance, Pos};
@@ -27,9 +27,11 @@ static LOG: Logger = Logger::new("bg3bot.combat");
 
 /// What a spell's hurt covers, in metres.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Shape {
+pub(super) enum Shape {
     /// everybody within so far of the one aimed at
     Ball(f64),
+    /// everybody within so far of the one who casts
+    Around(f64),
     /// everybody on a line from the caster towards the one aimed at: how long, how wide
     Line(f64, f64),
     /// everybody in a cone from the caster towards the one aimed at: how long, how many degrees across
@@ -40,7 +42,7 @@ enum Shape {
 
 /// A spell that hurts more than one.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Blast {
+pub(super) struct Blast {
     /// the spell
     spell: &'static str,
     /// what it covers
@@ -59,10 +61,12 @@ struct Blast {
     daze: f64,
     /// whether it harms enemies alone, whoever throws it (a power of the tadpole's, no spell)
     choosy: bool,
+    /// whether it lies on the ground for turns: none of the party's own is to stand near, not only out of it
+    apart: bool,
 }
 
 /// A spell of a wizard's or a cleric's: the usual one, which hurts whoever stands in it.
-const SPELL: Blast = Blast { spell: "", shape: Shape::Ball(0.0), level: 0, hurt: 0.0, more: 0.0, sculpted: true, lightning: false, daze: 0.0, choosy: false };
+const SPELL: Blast = Blast { spell: "", shape: Shape::Ball(0.0), level: 0, hurt: 0.0, more: 0.0, sculpted: true, lightning: false, daze: 0.0, choosy: false, apart: false };
 
 /// The spells, with the game's data for each (`Spell_Projectile.txt`, `Spell_Target.txt`, `Spell_Zone.txt`).
 const BLASTS: [Blast; 12] = [
@@ -102,6 +106,10 @@ pub(super) const NAMES: [&str; 12] = [
 const SCULPTED: &str = "SculptSpells";
 /// What share of a blast's hurt is done on the whole: half of those it catches save, for half.
 const DONE: f64 = 0.75;
+/// How far from what stays on the ground (a web, a cloud) the party's own stand, in metres: the next steps are not to lead into it.
+const APART: f64 = 5.0;
+/// The level at which blows are worth so much (see [`BLOWS`]).
+const BLOWS_AT: f64 = 12.0;
 /// What a slot is worth for each of its levels, in hit points: the dearer of two blasts that do much the same is kept.
 const PRICE: f64 = 4.0;
 /// The level from which a slot is kept for a fight or a catch worth it.
@@ -112,6 +120,8 @@ const DEAR_FIGHT: usize = 5;
 const WALK: f64 = 9.0;
 /// What the blows of one who fights with a weapon are worth a turn, in hit points: a blast it throws in their place does more.
 const BLOWS: f64 = 45.0;
+/// What a plain blow is worth beside the level of who strikes it.
+const BLOW: f64 = 1.0;
 /// How many caught at once are worth a dear slot in any fight.
 const DEAR_CATCH: usize = 3;
 /// How many hit points one enemy alone has at least to be worth a blast, and a dear one.
@@ -128,6 +138,7 @@ impl Shape {
     fn covers(self, from: Pos, aim: Pos, at: Pos, slack: f64) -> bool {
         match self {
             Shape::Ball(radius) => flat_distance(aim, at) <= radius + slack && (aim[1] - at[1]).abs() <= MELEE_HEIGHT,
+            Shape::Around(radius) => flat_distance(from, at) <= radius + slack && (from[1] - at[1]).abs() <= MELEE_HEIGHT,
             Shape::Chain(..) => false,
             Shape::Line(length, width) => ahead(from, aim, at).is_some_and(|(on, off)| on <= length + slack && off <= width / 2.0 + BODY + slack),
             Shape::Cone(length, degrees) => ahead(from, aim, at).is_some_and(|(on, off)| on.hypot(off) <= length + slack && off <= on * (degrees / 2.0).to_radians().tan() + BODY + slack),
@@ -157,6 +168,11 @@ fn ahead(from: Pos, aim: Pos, at: Pos) -> Option<(f64, f64)> {
 }
 
 impl Blast {
+    /// One read from the game's data (see `super::moves`): its shape, what it does to each, what it lays on each, whether it spares the party's own and an evoker's friends, and whether it stays on the ground.
+    pub(super) fn of(spell: &'static str, shape: Shape, hurt: f64, daze: f64, (choosy, sculpted): (bool, bool), apart: bool) -> Blast {
+        Blast { spell, shape, hurt, daze, choosy, sculpted, apart, ..SPELL }
+    }
+
     /// Those of `foes` it catches thrown at `aim` from `from`.
     fn catches<'a>(&self, from: Pos, aim: &'a Foe, foes: &'a [Foe]) -> Vec<&'a Foe> {
         // (One proof against it is as good as not there.)
@@ -179,7 +195,7 @@ impl Blast {
     /// How far off it is aimed from at most.
     fn range(&self) -> f64 {
         match self.shape {
-            Shape::Cone(length, _) => length,
+            Shape::Cone(length, _) | Shape::Around(length) => length,
             _ => SPELL_RANGE,
         }
     }
@@ -209,15 +225,23 @@ pub(super) fn best(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result
     }
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
     let free = super::kit::all_out(player);
-    let mut found: Vec<(f64, &Foe, &Blast, Cost)> = Vec::new();
+    let mut found: Vec<(f64, &Foe, Blast, Cost)> = Vec::new();
     for blast in &BLASTS {
         let Some(cost) = can_cast(player, who, t, blast.spell, 0.0)? else { continue };
         let slot = cost.slot.unwrap_or(blast.level);
-        found.extend(aims(blast, from, foes, slot, free).into_iter().map(|(worth, aim)| (worth, aim, blast, cost.clone())));
+        found.extend(aims(blast, from, foes, slot, free).into_iter().map(|(worth, aim)| (worth, aim, *blast, cost.clone())));
+    }
+    // (And whatever else the caster knows that falls on more than one.)
+    for (blast, cost) in super::moves::areas(player, who, t)? {
+        found.extend(aims(&blast, from, foes, cost.slot.unwrap_or(0), free).into_iter().map(|(worth, aim)| (worth, aim, blast, cost.clone())));
     }
     // (One with an enemy within its weapon's reach this turn strikes it, unless the blast does more than its blows.)
     if !tactics::caster(who) && foes.iter().any(|e| e.seen && !e.asleep && e.distance <= WALK + tactics::MELEE_REACH) {
-        found.retain(|(worth, ..)| *worth > BLOWS);
+        // (One of the weapon's own, a cleave, is a blow itself: it has only to do more than the plain one.)
+        let level = player.bridge.level(who)?.unwrap_or(1) as f64;
+        found.retain(|(worth, _, blast, cost)| {
+            *worth > if cost.slot.is_none() && blast.level == 0 && cost.cooldown == Cooldown::ShortRest { level + BLOW } else { BLOWS * (level / BLOWS_AT).min(1.0) }
+        });
     }
     if found.is_empty() {
         return Ok(None);
@@ -234,9 +258,12 @@ pub(super) fn best(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result
             return true;
         }
         let kept = if art && blast.sculpted { &others } else { &everybody };
-        !kept.iter().any(|at| blast.shape.covers(from, aim.at, *at, tactics::CLEAR_OF_BLAST))
+        !kept.iter().any(|at| blast.shape.covers(from, aim.at, *at, if blast.apart { APART } else { tactics::CLEAR_OF_BLAST }))
     };
-    Ok(found.into_iter().find(|(_, aim, blast, _)| clear(aim, blast)).map(|(_, aim, blast, cost)| (blast.spell, aim.name.clone(), cost)))
+    Ok(found
+        .into_iter()
+        .find(|(_, aim, blast, _)| clear(aim, blast))
+        .map(|(_, aim, blast, cost)| (blast.spell, if matches!(blast.shape, Shape::Around(_)) { who.to_string() } else { aim.name.clone() }, cost)))
 }
 
 /// How often the party is looked at for spirit guardians out of a fight.

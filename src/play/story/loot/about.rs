@@ -25,22 +25,26 @@ pub(crate) fn to_be_had(player: &mut Player, host: &str) -> Result<Vec<(Had, Str
     let picks = lock::equipped(player, host)?;
     let lying = loose::things(player)?;
     let loot = &player.story.loot;
-    let open = |n: &String| !loot.emptied.contains(n) && !loot.traps.bites(n) && (picks || !loot.locked.contains(n)) && !loot.deferred.iter().any(|(d, _)| d == n);
+    let open = |n: &String| !loot.emptied.contains(n) && !loot.traps.bites(n) && (picks || !loot.locked.contains(n)) && !loot.is_put_off(n);
     let containers = containers.into_iter().filter(|(n, _)| open(n)).map(|(n, at)| (Had::Cache, n, at));
-    let lying = lying.into_iter().filter(|(n, _, _)| !loot.loose.done(n)).map(|(n, at, _)| (Had::Loose, n, at));
+    let lying = lying.into_iter().filter(|(n, _, _)| !loot.loose.done(n) && !loot.is_put_off(n)).map(|(n, at, _)| (Had::Loose, n, at));
     Ok(containers.chain(lying).collect())
 }
 
-/// Goes after `thing`, at `at`, from now on (the looting walks there and takes it): whether it does. Where somebody the party is no match for stands by it, or the
-/// way there leads nowhere back, it is left for good.
+/// Goes after `thing`, at `at`, from now on (the looting walks there and takes it): whether it does. Where the way there leads nowhere back it is left for good, and
+/// for a while where somebody stands by it. (A dozen things about the chapel's bandits were left for good eight seconds before the bandits were dead, 2026-12-23.)
 pub(crate) fn go_after(player: &mut Player, host: &str, kind: Had, thing: &str, at: Pos) -> Result<bool, BridgeError> {
     let Some(from) = player.bridge.position(host)? else { return Ok(false) };
-    let left = guarded(player, host, thing)? || story::chart::comes_back(player, host, from, at)? == Some(false);
+    if guarded(player, host, thing)? {
+        player.story.loot.put_off(thing);
+        return Ok(false);
+    }
+    let left = story::chart::comes_back(player, host, from, at)? == Some(false);
     let locked = kind == Had::Cache && player.story.loot.locked.iter().any(|l| l == thing) && player.bridge.is("IsLocked", thing)?;
     if locked {
         if let Some(why) = lock::forbidden_hidden(player, thing, thing)? {
             log_info!(LOG, "leaving {thing}, locked: {why}");
-            player.story.loot.deferred.push((thing.to_string(), Instant::now()));
+            player.story.loot.put_off(thing);
             return Ok(false);
         }
     }

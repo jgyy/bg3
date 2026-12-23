@@ -190,7 +190,7 @@ impl Traps {
         if length < 0.5 {
             return false;
         }
-        self.armed.iter().filter(|(name, _)| !is_box(name)).any(|(_, at)| {
+        self.armed.iter().filter(|(name, _)| !is_box(name) && !gone_round(name)).any(|(_, at)| {
             let t = (((at[0] - a[0]) * along[0] + (at[2] - a[2]) * along[1]) / (length * length)).clamp(0.0, 1.0);
             let nearest = [a[0] + t * along[0], at[1], a[2] + t * along[1]];
             flat_distance(*at, nearest) <= ACROSS && (at[1] - a[1]).abs().min((at[1] - b[1]).abs()) <= SAME_FLOOR
@@ -342,6 +342,16 @@ fn sorted(all: &[String], answers: &[Value]) -> (Lying, Lying) {
 const LET_BE: [&str; 7] =
     ["S_Hatchery_", "S_Gaspit_GithPheomone", "S_CRE_Hatchery", "S_CRE_PUZ_Trap_TeleportGlyph_Hatchery", "S_WYR_PUZ_Gortash", "PUZ_Trap_Gortash", "S_LOW_BasiliskGate_FlorrickExecution"];
 
+/// Traps that lie by the dozen in open ground and do next to nothing (by the start of their names): gone round, disarmed only where one bars the way, and
+/// nobody is held back by them. The spikes in the hag's wetlands, two points of damage at a tread: twelve were gone up to one after the other, five to
+/// nineteen metres apart, with twenty rolls, two short rests and two and a half minutes, and some stood armed again a moment after (2026-12-23).
+const GONE_ROUND: [&str; 1] = ["S_HAG_SpikeTrap"];
+
+/// Whether the trap is one of [`GONE_ROUND`].
+fn gone_round(trap: &str) -> bool {
+    GONE_ROUND.iter().any(|start| trap.starts_with(start))
+}
+
 /// Whether the trap is one of [`LET_BE`].
 fn let_be(trap: &str) -> bool {
     LET_BE.iter().any(|start| trap.starts_with(start))
@@ -421,7 +431,7 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
     }
     let traps = &player.story.loot.traps;
     let open = |(name, at): &&(String, Pos)| {
-        !let_be(name) && !traps.left.contains(name) && !traps.waits(name) && flat_distance(*at, here) <= reach && (reach == f64::MAX || (at[1] - here[1]).abs() <= IN_PASSING)
+        !let_be(name) && !gone_round(name) && !traps.left.contains(name) && !traps.waits(name) && flat_distance(*at, here) <= reach && (reach == f64::MAX || (at[1] - here[1]).abs() <= IN_PASSING)
     };
     // (The one walked to stays the one: the nearest changes as the walk goes.)
     let kept = traps.going.as_ref().and_then(|(going, _)| traps.armed.iter().find(|t| t.0 == *going && !traps.left.contains(going)));
@@ -589,6 +599,10 @@ mod tests {
         assert!(!traps.between([32.8, 24.3, -985.2], [28.0, 24.3, -985.0]), "both on one side of it");
         assert!(!traps.between([32.8, 34.3, -985.2], [41.75, 34.25, -984.25]), "a floor above it");
         assert!(!traps.between([-3.0, 24.0, 0.0], [3.0, 24.0, 0.0]), "a trapped chest holds nobody back");
+        let spikes = Traps { armed: vec![("S_HAG_SpikeTrap_007_x".into(), [0.0; 3])], ..Traps::default() };
+        assert!(!spikes.between([-3.0, 0.0, 0.0], [3.0, 0.0, 0.0]), "nor do the wetlands' spikes");
+        assert_eq!(spikes.spots().count(), 1, "which the walks go round all the same");
+        assert!(spikes.barring([1.0, 0.0, 0.0], 3.0).is_some(), "and one that bars the way is disarmed");
     }
 
     #[test]

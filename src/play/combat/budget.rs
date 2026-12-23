@@ -70,7 +70,7 @@ pub struct Cost {
     pub slot: Option<i64>,
     /// whether that slot is a warlock's own
     pub pact: bool,
-    /// what else it takes (a rage, a channel divinity), by the game's names
+    /// what else it takes (a rage, a channel divinity), by the game's names, each as often as it is taken
     pub other: Vec<String>,
     /// how often it may be used
     pub cooldown: Cooldown,
@@ -103,7 +103,11 @@ impl Cost {
                 Some("BonusActionPoint") => cost.bonus = true,
                 // (`SpellSlotsGroup:1:1:2`: one slot of level 2.)
                 Some("SpellSlotsGroup") | Some("SpellSlot") => cost.slot = words.next_back().and_then(|level| level.parse().ok()),
-                Some(name) if !name.is_empty() && !NOT_KEPT.contains(&name) => cost.other.push(name.to_string()),
+                // (`SorceryPoint:3`: three of them, each written down.)
+                Some(name) if !name.is_empty() && !NOT_KEPT.contains(&name) => {
+                    let many = words.next().and_then(|many| many.parse::<usize>().ok()).unwrap_or(1).max(1);
+                    cost.other.extend(std::iter::repeat_n(name.to_string(), many));
+                }
                 _ => {}
             }
         }
@@ -138,6 +142,11 @@ impl Cost {
 /// Of a spell that opens a choice, the one taken: thunder is resisted least, and leaves no surface behind.
 const PREFERRED: &str = "_Thunder";
 
+/// The data of the spells of the game in `game_dir`.
+pub(super) fn spells(game_dir: &Path) -> Stats {
+    stats::read(game_dir, &SPELL_FILES)
+}
+
 /// What the game's spells cost, read from its data when first asked.
 #[derive(Debug, Clone, Default)]
 pub struct Costs {
@@ -149,8 +158,9 @@ impl Costs {
     /// Reads the game's data from `game_dir`, the first time it is asked.
     pub fn load(&mut self, game_dir: Option<&Path>) {
         if self.stats.is_none() {
-            let read = game_dir.map(|dir| stats::read(dir, &SPELL_FILES)).unwrap_or_default();
+            let read = game_dir.map(spells).unwrap_or_default();
             log_info!(LOG, "{} spells and actions in the game's data", read.len());
+            super::moves::learn(game_dir, &read);
             self.stats = Some(read);
         }
     }
@@ -295,7 +305,7 @@ pub fn payable(player: &Player, who: &str, spell: &str, cost: &Cost, keep: f64) 
     }
     for name in &cost.other {
         let has = player.bridge.resource(who, name, 0)?.unwrap_or(0.0);
-        if has - f64::from(ledger.spent(who, name)) < 1.0 {
+        if has - f64::from(ledger.spent(who, name)) < cost.other.iter().filter(|other| *other == name).count() as f64 {
             return Ok(None);
         }
     }

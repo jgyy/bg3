@@ -17,6 +17,8 @@ use crate::play::story::walkthrough::progress::revisiting;
 
 /// How many places of a stretch are put in order at a time (every order of them is weighed: twice the work for each one more).
 const STRETCH_OF: usize = 12;
+/// How many things that are not gone after once looked at are passed over in one step.
+const PASSED_OVER: usize = 12;
 /// How near one another two places are one stop, in metres, and how far apart in height at most.
 const ONE_STOP: (f64, f64) = (8.0, 3.0);
 /// How far beyond the farthest of the stretch the walks between its places are looked for, in metres.
@@ -187,25 +189,32 @@ pub(super) fn next(player: &mut Player, who: &str, name: &str, level: &str, from
     };
     let mut places: Vec<Place> = stops.into_iter().zip(walks).filter_map(|((stop, at), walk)| walk.filter(|walk| taken(&stop, *walk)).map(|walk| Place { stop, at, walk })).collect();
     places.sort_by(|a, b| a.walk.total_cmp(&b.walk));
-    let (stops, beyond) = stretch(&places);
-    let between = between(player, who, level, &stops)?;
-    let first: Vec<f64> = stops.iter().map(|s| s.walk).collect();
-    let after: Vec<f64> = stops.iter().map(|s| beyond.iter().map(|b| flat_distance(s.at, b.at)).min_by(f64::total_cmp).unwrap_or(0.0)).collect();
-    let Some(place) = first_of(&first, &between, &after).map(|i| stops[i].clone()) else { return Ok(None) };
-    Ok(Some(match place.stop {
-        Stop::Ground(tile) => Next::Ground(tile, place.walk),
-        Stop::Thing(kind, thing) => {
-            if go_after(player, who, kind, &thing, place.at)? {
-                log_info!(LOG, "{name}: on to {thing} ({:.0} m walk), next of the {} stops about", place.walk, stops_told(stops.len(), beyond.len()));
+    // (What is not gone after once it is looked at, somebody standing by it, is passed over there and then: a step for each was eight seconds of standing before
+    // the chapel's dozen, 2026-12-23.)
+    for _ in 0..PASSED_OVER {
+        let (stops, beyond) = stretch(&places);
+        let between = between(player, who, level, &stops)?;
+        let first: Vec<f64> = stops.iter().map(|s| s.walk).collect();
+        let after: Vec<f64> = stops.iter().map(|s| beyond.iter().map(|b| flat_distance(s.at, b.at)).min_by(f64::total_cmp).unwrap_or(0.0)).collect();
+        let Some(place) = first_of(&first, &between, &after).map(|i| stops[i].clone()) else { return Ok(None) };
+        let about = stops_told(stops.len(), beyond.len());
+        match &place.stop {
+            Stop::Ground(tile) => return Ok(Some(Next::Ground(*tile, place.walk))),
+            Stop::Thing(kind, thing) => {
+                if go_after(player, who, *kind, thing, place.at)? {
+                    log_info!(LOG, "{name}: on to {thing} ({:.0} m walk), next of the {about} stops about", place.walk);
+                    return Ok(Some(Next::Errand(format!("{name}: after something on the way"))));
+                }
             }
-            Next::Errand(format!("{name}: after something on the way"))
+            Stop::Tool(id) => {
+                log_info!(LOG, "{name}: on to {id} ({:.0} m walk), to try it, next of the {about} stops about", place.walk);
+                player.story.explore.tool = Some((id.clone(), Instant::now()));
+                return Ok(Some(Next::Errand(format!("{name}: on to something to try"))));
+            }
         }
-        Stop::Tool(id) => {
-            log_info!(LOG, "{name}: on to {id} ({:.0} m walk), to try it, next of the {} stops about", place.walk, stops_told(stops.len(), beyond.len()));
-            player.story.explore.tool = Some((id, Instant::now()));
-            Next::Errand(format!("{name}: on to something to try"))
-        }
-    }))
+        places.retain(|p| *p != place);
+    }
+    Ok(Some(Next::Errand(format!("{name}: after something on the way"))))
 }
 
 /// How many stops there are, told with how many places lie beyond them.

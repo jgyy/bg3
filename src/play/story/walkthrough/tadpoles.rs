@@ -247,12 +247,15 @@ macro_rules! search {
 
 /// The step that takes the parasite `$jar` where it lies (as [`jar`] does, but written out for a macro's const context), once `$needs` is
 /// done where there is one: a jar in a vault or under boards cannot be reached before.
+///
+/// One in the party's hands is taken: before the dream's visitor has spoken it is carried, and used up only then. (Undone until it was used up, the
+/// library's was given up on in every area the party set foot in: it "stood" there, in the host's own pack. Five seconds each time, 2026-12-23.)
 macro_rules! found {
     ($name:literal, $level:literal, $jar:ident) => {
-        jar($name, $level, $jar)
+        Objective { done: Done::Either(&Done::Destroyed($jar), &Done::Held($jar)), ..jar($name, $level, $jar) }
     };
     ($name:literal, $level:literal, $jar:ident, $needs:expr) => {
-        Objective { needs: Some($needs), ..jar($name, $level, $jar) }
+        Objective { needs: Some($needs), done: Done::Either(&Done::Destroyed($jar), &Done::Held($jar)), ..jar($name, $level, $jar) }
     };
 }
 
@@ -277,7 +280,8 @@ pub const ACT2: &[Objective] = &[
     search!("search Linsella's body for a parasite", "SCL_Main_A", LINSELLA),
     search!("search Krizt's body for a parasite", "SCL_Main_A", KRIZT),
     // (Broken in the sight of the dock guards it turns them hostile: carried off, as the line's other crates are.)
-    found!("take the Zhentarim's vat from Moonrise's docks", "SCL_Main_A", DOCK_VAT),
+    // (Done when it is broken, not when it is held: the two parasites in it are had no other way.)
+    jar("take the Zhentarim's vat from Moonrise's docks", "SCL_Main_A", DOCK_VAT),
     Objective {
         optional: true,
         needs: Some(&Done::There(BRINE_JAR)),

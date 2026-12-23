@@ -29,6 +29,8 @@ const NEVER: &[&str] = &[
     "sign the contract",
     "bear the madness",
     "carve the symbols",
+    // (The pixie of the moonlantern crushed as she is let out.)
+    "to end a life in this first moment",
     "begin the ritual",
     "she's all yours",
     "offer memories",

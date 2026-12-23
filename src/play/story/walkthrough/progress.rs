@@ -380,7 +380,7 @@ const HIRELING: &str = "_Hirelings_";
 
 /// Whether every member of the party is at least level `n`, but for a hireling, who is there for an errand. (Withers' bard, three levels short, had the party
 /// of the twelfth level grow to the eleventh again, 2026-12-22.)
-fn party_at_least(player: &mut Player, n: i64) -> Result<bool, BridgeError> {
+pub(super) fn party_at_least(player: &mut Player, n: i64) -> Result<bool, BridgeError> {
     let members: Vec<String> = crate::play::story::party(player)?.into_iter().filter(|m| !m.contains(HIRELING)).collect();
     let asks: Vec<Value> = members.iter().map(|m| json!({ "query": "GetLevel", "args": [m, null] })).collect();
     if asks.is_empty() {
@@ -587,7 +587,9 @@ pub(crate) fn rewind_to(player: &mut Player, made: u64) {
         return;
     }
     let before = player.story.given_up.len();
-    // (Not what nothing came of, unless the save is from long before that was found: it comes to nothing in that game too.)
+    // (Not a side matter nothing came of, unless the save is from long before that was found: it comes to nothing in that game too. A step the story
+    // needs is tried again: the drider's talk, lost by one bad answer, was passed over on the way down after the load, 2026-12-23.)
+    player.story.fruitless.retain(|name, first| *first <= made || MAIN_LINE.iter().any(|o| o.name == *name && o.optional));
     let fruitless = player.story.fruitless.clone();
     // (Nor the journeys to the first act's lands: each load of an older save made them due again, and the party went back and forth between the acts after
     // every load of an afternoon, 2026-12-19: "kept on spamming waypoint back and forth act 1 and 2".)
@@ -685,6 +687,7 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
         return Ok(Some((step, host)));
     }
     let mut held_at: Option<&'static str> = None;
+    let enough = super::urge::enough(player, &level)?;
     // (The first side matter of the line owed a journey by the map: `waypoint::owed`.)
     let mut owed_first: Option<&'static Objective> = None;
     // (The first act's quests swept before the way down: the quests only, no exploring, hunting or shopping on the way. The user, 2026-12-19: "i dont
@@ -695,7 +698,8 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
     // (Back in the first act's lands for experience, the quests come first: the line is gone through once for the side matters not done, none of the exploring, hunting or shopping
     // before them, and only where none is left again for all of it. The explorings that stand earlier in the line held every quest behind them for the half hour a pass took, the party
     // walking the lands with the quests undone, 2026-12-20: "can just go straight to finishing act 1 quests grab the exp quick?")
-    let skims: &[bool] = if farming(player, &level) { &[true, false] } else { &[false] };
+    // (A Dark Urge's too: from the feast it went 280 m for one goblin of the first level, "character is wasting time walking around", the user, 2026-12-23.)
+    let skims: &[bool] = if farming(player, &level) || player.story.lead.urge && level == "WLD_Main_A" { &[true, false] } else { &[false] };
     // (The side matters that can be taken up now, in the first pass: the nearest is taken first, not the first of the line, which wanders the whole map, 2026-12-20: "still roaming back and forth".)
     let homeward = super::gone::homeward(player, &host, &level)?;
     let mut candidates: Vec<(usize, &'static Objective)> = Vec::new();
@@ -703,6 +707,9 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
         owed_first = None;
         held_at = None;
         for (i, o) in MAIN_LINE.iter().enumerate().filter(|(_, o)| o.level == level && !homeward.lets_be(o)) {
+            if super::urge::goes_by(player, o) || enough && super::urge::left(player, o) {
+                continue;
+            }
             if skim && !super::act1::sweep::FIRST.contains(&o.name) && (!o.optional || matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_) | Goal::Travel(_))) {
                 continue;
             }
@@ -746,7 +753,7 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
                     // Grymforge to explore it, and was off to the goblins' camp a minute later for the owlbear's cub, 2026-12-18.)
                     if player.story.waypoints.owed.owes(o.name) {
                         if o.needs.map_or(Ok(true), |need| holds(player, &host, &level, need))? {
-                            owed_first.get_or_insert(o);
+                            owed_first = player.story.waypoints.owed.busier(owed_first, o);
                         }
                         continue;
                     }
@@ -835,7 +842,7 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
                 // (Once, at the road down to the second act, with the level made: all the first act's quests given up are taken up again, the party
                 // back to the wild country for them, before it goes down for good. The user, 2026-12-19: "there are quite a few quests in act 1 not
                 // completed, go online research edit code focus on completing them all".)
-                if matches!(o.goal, Goal::Use(item) if item.contains("TeleporterToSCL")) && !player.story.given_up.contains_key(SWEPT_ACT_ONE) {
+                if matches!(o.goal, Goal::Use(item) if item.contains("TeleporterToSCL")) && !enough && !player.story.given_up.contains_key(SWEPT_ACT_ONE) {
                     player.story.give_up(SWEPT_ACT_ONE);
                     let again: Vec<&'static Objective> =
                         MAIN_LINE.iter().filter(|m| same_act(m.level, o.level) && !m.once && short_retaken(m) && !player.story.fruitless.contains_key(m.name)).collect();
@@ -915,7 +922,11 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
     let mut oldest: Option<(&'static Objective, Instant)> = None;
     for o in MAIN_LINE.iter().filter(|o| o.level == level) {
         let Some(&(when, _)) = player.story.given_up.get(o.name) else { continue };
-        if sweeping && matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_)) {
+        // (With no quest and no prey left, and the party short of the second act's level, a Dark Urge explores after all.)
+        if enough && super::urge::left(player, o)
+            || super::urge::goes_by(player, o) && (o.goal != Goal::Explore || party_at_least(player, ACT_TWO_LEVEL)?)
+            || sweeping && matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_))
+        {
             continue;
         }
         // (While a gate holds, each is taken up again a few times and no more; a side matter likewise, gate or none: one that came to nothing twice stood

@@ -467,6 +467,9 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
         if let Some(step) = kit::open(player, who, t, &afar)? {
             return Ok(Some(step));
         }
+        if let Some(step) = moves::open(player, who, t, &afar, focus, movement)? {
+            return Ok(Some(step));
+        }
     }
     let caster = tactics::caster(who);
     // (A fighter with an enemy beside it strikes one beside it: walking off would draw its free blow, and a bow drawn
@@ -493,7 +496,13 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
         // From afar: where the enemy is in sight and in range, else from nearer, else at another that is.
         // (In a fight that is easy a cantrip: the slots are kept for the hard ones.)
         let thrifty = kit::easy(player, foes)?;
-        if let Some((spell, cost)) = tactics::ranged(player, who, t, thrifty)? {
+        let plain = tactics::ranged(player, who, t, thrifty)?;
+        if afar.len() == foes.len() {
+            if let Some(step) = moves::bolt(player, who, t, &afar, focus, plain.as_ref().map(|(spell, _)| *spell), thrifty)? {
+                return Ok(Some(step));
+            }
+        }
+        if let Some((spell, cost)) = plain {
             let afar = arts::harmed(spell, &afar, foes);
             let range = cost.range.unwrap_or(SPELL_RANGE).min(SPELL_RANGE);
             let Some(enemy) = tactics::target(&afar, focus, &t.out_of_reach, range) else { return Ok(None) };
@@ -591,7 +600,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
                 let extra = classes::extra_blows(player, who, t)?;
                 t.used.push(spell.to_string());
                 cast(player, who, t, spell, &cost, &enemy.name)?;
-                t.blows = extra;
+                t.blows = if moves::is_cast(spell) { 0 } else { extra };
                 return Ok(Some(Step::Acted(format!("struck at {}", enemy.name))));
             }
         }
@@ -744,7 +753,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
         if again {
             t.actions -= 1;
         }
-        if let Some((spell, cost)) = shot {
+        if let Some((spell, mut cost)) = shot {
             let range = cost.range.unwrap_or(SPELL_RANGE).min(SPELL_RANGE);
             let in_range: Vec<Foe> = afar.iter().filter(|e| e.seen && e.distance <= range).cloned().collect();
             if let Some(enemy) = tactics::target(&in_range, focus, &[], range) {
@@ -754,6 +763,12 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
                 log_info!(LOG, "{who} casts {spell} at {} (out of its weapon's reach)", enemy.name);
                 let extra = if whole && spell == tactics::SHOT { classes::extra_blows(player, who, t)? } else { 0 };
                 let spell = kit::nock(player, who, spell, enemy, foes)?;
+                // (With no arrow for it: a shot of the bow's own or the archer's, in place of the action's plain one.)
+                let own = if whole && spell == tactics::SHOT { moves::shot(player, who, t, enemy)? } else { None };
+                let spell = own.map_or(spell, |(own, paid)| {
+                    cost = paid;
+                    own
+                });
                 cast(player, who, t, spell, &cost, &enemy.name)?;
                 t.blows = extra;
                 if let Some(doing) = t.doing.as_mut().filter(|_| again) {

@@ -222,8 +222,13 @@ fn muster(player: &mut Player, host: &str) -> Result<(), BridgeError> {
 /// Leaves the turn-based mode the game forces on the party (as the shadow curse first touches it, or the dead girl's in Szarr
 /// Palace), as a player leaves it: in it every walk ends after a few metres. The party's summons leave it too: one of them left in
 /// it holds all the others there, with no step of movement ever given back (Shadowheart's deva held the party in the palace's
-/// cursed room until it was sent out of the mode itself).
+/// cursed room until it was sent out of the mode itself). Nothing in a fight, a conversation, or while one goes on alone.
+/// (Asked before the party is gathered: the curse's first touch held all four with the host 15 m ahead of the others, and it was
+/// sent back for them for a minute, in vain, 2026-12-23.)
 pub(crate) fn leave_turns(player: &mut Player, host: &str) -> Result<(), BridgeError> {
+    if player.state.in_combat() || player.state.in_dialog() || player.travel.solo {
+        return Ok(());
+    }
     let mut held = Vec::new();
     for member in party(player)? {
         if player.bridge.is("IsInForceTurnBasedMode", &member)? {

@@ -10,7 +10,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use super::super::progress::{done, farming, open};
-use super::super::{Goal, Objective, MAIN_LINE};
+use super::super::{urge, Goal, Objective, MAIN_LINE};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -34,8 +34,12 @@ const WORTH_LEAVING: f64 = 200.0;
 /// How long the finding that all of them are farther holds, and how long a choice made does while it is not taken up.
 const HOLDS: Duration = Duration::from_secs(20);
 
+/// The step that ends the beams at the Selûnite outpost, which every way down into the Underdark comes out at, and how far about it, in metres, it goes before all else. (The
+/// party went by it for the myconids' trader: shot at, it left by the map, and that quest was given up and eleven more put off, 2026-12-23.)
+const BEAMS: (&str, f64) = ("break the moonstone of the Selûnite outpost", 100.0);
+
 /// The steps that build on another done elsewhere, which no flag of the story asks for: each with the one it comes after.
-const AFTER: [(&str, &str); 15] = [
+const AFTER: [(&str, &str); 16] = [
     ("go down Doni's hatch", "ask Doni for the Dragon's Lair"),
     ("meet Mol in the children's hideout", "go down Doni's hatch"),
     ("take the story the rescued boy wrote", "meet Mol in the children's hideout"),
@@ -52,6 +56,9 @@ const AFTER: [(&str, &str); 15] = [
     ("take the infernal iron from the smith's cellar", "take the masterwork cellar's key"),
     ("unmask BOOOAL at the kuo-toa's altar and put the false god down", "climb down the cragged rock into the kuo-toa's cove"),
     ("sail on to the duergar's shore", "sail out on the Underdark's dark lake"),
+    // (The elder's duergar fight Nere at the party's side once his offer is taken; with the rubble the nearer of the two it was broken first, and four of the party stood against Nere's
+    // men and the elder's, eleven of them, 2026-12-23.)
+    ("break the cave-in over Nere", "take up the duergar elder's offer"),
 ];
 
 /// What was found of the steps about, kept from one look to the next.
@@ -105,6 +112,12 @@ fn builds_on(player: &mut Player, host: &str, o: &Objective) -> Result<bool, Bri
 /// Where no walk leads to any, the first the line names.
 pub(in crate::play::story::walkthrough) fn nearest(player: &mut Player, host: &str, candidates: &[(usize, &'static Objective)]) -> Result<(&'static Objective, f64), BridgeError> {
     let among = |name: &str| candidates.iter().find(|(_, o)| o.name == name).map(|(_, o)| *o);
+    if let Some(beams) = among(BEAMS.0) {
+        let what: Vec<&str> = [host].into_iter().chain(target(&beams.goal)).collect();
+        if matches!(player.bridge.positions(&what)?[..], [Some(from), Some(at)] if flat_distance(from, at) <= BEAMS.1) {
+            return Ok((beams, 0.0));
+        }
+    }
     let chosen = player.story.explore.nearness.chosen.filter(|(_, at)| at.elapsed() < HOLDS).map(|(name, _)| name);
     if let Some(same) = player.story.current().and_then(|o| among(o.name)).or_else(|| chosen.and_then(among)) {
         return Ok((same, 0.0));
@@ -163,7 +176,7 @@ pub(in crate::play::story::walkthrough) fn by_the_way(player: &mut Player, host:
     }
     nearness.looked = Some(Instant::now());
     let Some(from) = player.bridge.position(host)? else { return Ok(None) };
-    let wanted = |o: &&'static Objective| going.is_none_or(|name| name == o.name) && gathers(player, o) && !o.passage && !matches!(o.goal, Goal::Shop(_));
+    let wanted = |o: &&'static Objective| going.is_none_or(|name| name == o.name) && gathers(player, o) && !urge::goes_by(player, o) && !o.passage && !matches!(o.goal, Goal::Shop(_));
     let steps: Vec<&'static Objective> =
         MAIN_LINE.iter().filter(wanted).filter(|o| !player.story.given_up.contains_key(o.name) && !player.story.fruitless.contains_key(o.name) && !player.story.waypoints.owed.owes(o.name)).collect();
     let mut about: Vec<(&'static Objective, Pos)> = Vec::new();
@@ -203,6 +216,12 @@ mod tests {
             assert!(MAIN_LINE[at(step)].level == LAND && MAIN_LINE[at(step)].optional, "{step}: a side matter of the land");
             assert!(at(before) < at(step), "{step}: named after {before}");
         }
+    }
+
+    #[test]
+    fn the_beams_over_the_way_down_are_a_step_with_a_place() {
+        let step = MAIN_LINE.iter().find(|o| o.name == BEAMS.0).expect("in the line");
+        assert!(step.level == LAND && step.optional && target(&step.goal).is_some());
     }
 
     #[test]

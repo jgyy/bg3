@@ -67,12 +67,16 @@ const TOWER_ON: Done = Done::Flag(TOWER_POWER);
 /// The Sussur blooms the generator is fed: two of the tree in Dread Hollow, on the upper level beside the way to the tower, about (-37, 36, -160) and
 /// (-16, 35, -119), and the two in the garden below the tower, about (-77, 1, -280) and (-82, 2, -282). A bloom carried shuts the turrets down about it
 /// (bg3.wiki, Arcane Turret: held by a nearby character, or placed), which the way to the garden needs: it runs by the railing's breach, 8 m from a turret.
-const BLOOMS: [&str; 4] = [
+pub(crate) const BLOOMS: [&str; 4] = [
     "S_UND_SussurFlower_000_bed936c2-370c-461b-aa97-d8f1e8a6492f",
     "S_UND_SussurFlower_001_bc63faa4-22d4-4103-a37f-302a95ce563c",
     "S_UND_SussurFlower_004_6bc6f49f-8c1c-47ef-8563-d6149068a50f",
     "S_UND_SussurFlower_005_6599d878-8486-4610-9106-aec025395688",
 ];
+/// The steps that take a bloom along, and the one it is for: the blooms are laid down again where that one is not to be done (`pack::blooms`).
+pub(crate) const TAKEN_BY: [&str; 2] = ["take a Sussur bloom from the tree in Dread Hollow", "take another Sussur bloom from the tree in Dread Hollow"];
+/// See [`TAKEN_BY`].
+pub(crate) const FOR_THE_TOWER: &str = "feed the Arcane Tower's generator a Sussur bloom";
 /// A bloom is in a pack.
 const BLOOM_HELD: Done = Done::Either(&Done::Either(&Done::Held(BLOOMS[0]), &Done::Held(BLOOMS[1])), &Done::Either(&Done::Held(BLOOMS[2]), &Done::Held(BLOOMS[3])));
 /// What the tower's mushrooms, its play and its automaton need: Omeluum's asking, and the tower's power (the lifts to the upper floors are dead, and the

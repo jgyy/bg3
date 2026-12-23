@@ -29,6 +29,10 @@ const ARTEFACT: &str = "ORI_GALE_CONSUMABLEARTEFACT_7b96246c-54ba-43ea-b01d-4e0b
 const FED: Duration = Duration::from_secs(30);
 /// How long the gift's window is given to list what may go, and at the longest, before it is closed on nothing.
 const FILLS: (Duration, Duration) = (Duration::from_secs(3), Duration::from_secs(8));
+/// How long the window is given to go by itself once the gift is given.
+const GOES: Duration = Duration::from_secs(3);
+/// How long a click on an artefact is given to pick it before it is clicked again, and how long it is tried after the window came up.
+const PICKS: (Duration, Duration) = (Duration::from_millis(900), Duration::from_secs(12));
 
 /// The only things Gale is given: the uncommon artefacts, by their template's name. He is tagged to eat many more,
 /// rarer gear among them (the Blood of Lathander of the first act too), and none of that is his.
@@ -200,23 +204,23 @@ fn a_meal_is_spare(player: &mut Player, host: &str) -> Result<bool, BridgeError>
 /// A cell of the gift's window.
 #[derive(Debug, Clone, PartialEq)]
 struct Cell {
-    /// the list it is in (each owner's things are a list of their own)
-    list: i64,
-    /// its place in that list
-    at: usize,
-    /// whether it is the one picked there
+    /// where it is on the screen
+    at: Option<[f64; 2]>,
+    /// whether it is the one picked in its list (each owner's things are a list of their own)
     picked: bool,
     /// the item it holds
     item: String,
 }
 
-/// The cells of the gift's `window` that hold something, as their data tells (`held`).
+/// The cells of the gift's `window` that hold something, as their data tells (`held`), each under the name the game gives it. (The list's own items around them have
+/// no name, and what has none is left out of the tree the bot reads: looked for by their kind there was never a cell in the window, and Gale was denied a second
+/// time so, 2026-12-23 17:26.)
 fn cells(window: &Node, held: &HashMap<i64, Held>) -> Vec<Cell> {
     let mut out = Vec::new();
     for list in window.all_named("Inventory") {
-        for (at, cell) in list.walk().into_iter().filter(|n| n.kind.contains("ListBoxItem")).enumerate() {
-            if let Some(item) = cell.walk().iter().find_map(|n| held.get(&n.id)).map(|h| h.item.clone()).filter(|item| !item.is_empty()) {
-                out.push(Cell { list: list.id, at, picked: list.selected == Some(at as i64), item });
+        for (nth, cell) in list.all_named("CellRoot").into_iter().enumerate() {
+            if let Some(item) = held.get(&cell.id).map(|h| h.item.clone()).filter(|item| !item.is_empty()) {
+                out.push(Cell { at: cell.centre(), picked: list.selected == Some(nth as i64), item });
             }
         }
     }
@@ -240,7 +244,11 @@ pub fn feed(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         player.bridge.ui_act(&json!({ "click": { "id": button.id } }))?;
         Ok(true)
     };
-    if player.story.fed.is_some_and(|t| t.elapsed() < FED) {
+    if let Some(fed) = player.story.fed.filter(|t| t.elapsed() < FED) {
+        // (The gift closes the window itself: closed by the bot before that, it would be closed on nothing.)
+        if fed.elapsed() < GOES {
+            return Ok(Some(Step::Waited("the gift is given".into())));
+        }
         click(player, "CloseBtn")?;
         return Ok(Some(Step::Acted("closed the gift's window".into())));
     }
@@ -249,10 +257,19 @@ pub fn feed(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     let cells = cells(window, &player.bridge.cells_held()?);
     let listed: Vec<String> = cells.iter().map(|c| c.item.clone()).collect();
     let spare = meals(player, &listed)?.into_iter().find(|meal| !meal.held);
+    let offered = spare.is_some();
     if let Some(cell) = spare.and_then(|meal| cells.into_iter().nth(meal.at)) {
         if !cell.picked {
-            if since.elapsed() < FILLS.1 {
-                player.bridge.ui_act(&json!({ "select": { "id": cell.list, "index": cell.at } }))?;
+            // (By the mouse, as a player picks it: the window lets go at once of whatever is picked in a list the mouse is not over.)
+            if let Some([x, y]) = cell.at.filter(|_| since.elapsed() < PICKS.1) {
+                if player.story.hunger.clicked.is_some_and(|t| t.elapsed() < PICKS.0) {
+                    return Ok(Some(Step::Waited("the gift is being picked".into())));
+                }
+                player.story.hunger.clicked = Some(Instant::now());
+                let scale = super::trade::screen_scale(player, screen)?;
+                let dot = |x: f64, y: f64| [(x * scale).round() as i64, (y * scale).round() as i64];
+                log_info!(LOG, "{} lies in the gift's window at [{x:.0}, {y:.0}]: picked", cell.item);
+                player.bridge.input(&json!([{ "move": dot(x - 8.0, y - 8.0) }, { "wait": 2 }, { "move": dot(x, y) }, { "wait": 2 }, { "click": dot(x, y) }]))?;
                 return Ok(Some(Step::Acted("picked an artefact to give".into())));
             }
         } else if click(player, "DonateBtn")? {
@@ -266,7 +283,12 @@ pub fn feed(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     }
     // (The list fills a moment after the window is up, and what was just taken to hand comes into it then.)
     let readied = player.story.readied.is_some_and(|t| t.elapsed() < FILLS.0);
-    if since.elapsed() < if listed.is_empty() || readied { FILLS.1 } else { FILLS.0 } {
+    let given = match () {
+        () if offered => PICKS.1,
+        () if listed.is_empty() || readied => FILLS.1,
+        () => FILLS.0,
+    };
+    if since.elapsed() < given {
         return Ok(Some(Step::Waited("the gift is being picked".into())));
     }
     log_warning!(LOG, "nothing is given ({} artefacts in the window: {}): closing it", listed.len(), listed.join(", "));
@@ -278,6 +300,9 @@ pub fn feed(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         return Ok(Some(Step::Acted("Gale is not denied a third time".into())));
     }
     player.story.fed = Some(Instant::now());
+    // (The talk goes on with the same offer, and "a suitable artefact" would bring the window up again, to be closed on nothing again.)
+    player.story.errand = Some(PUT_OFF);
+    player.story.hunger.wishes = Some(PUT_OFF);
     click(player, "CloseBtn")?;
     Ok(Some(Step::Acted("closed the gift's window".into())))
 }
@@ -313,11 +338,17 @@ const HUNGER: [&str; 3] = ["ORI_GALE_BOMB1", "ORI_GALE_BOMB2", "ORI_GALE_BOMB3"]
 const DENIED: [&str; 2] = ["ORI_Gale_Event_DeniedMagicItemOnce_c5b5bce1-0342-7eb0-f185-dc736ea565c4", "ddd52028-42a3-51d7-7181-5ea35aaa129c"];
 /// What is said to a hungry Gale: the answer that brings up the gift, and the gift itself.
 const FEEDING: &[&str] = &["magical artefact you'll be interested in", "give gale a magic artefact"];
+/// What is said where the gift's window was closed on nothing, and he asks again in the same talk.
+const PUT_OFF: &[&str] = &["you must be patient, gale", "when i'm ready, and not before"];
 /// What is said to a Gale nothing can be given: he waits in camp, and the camp is asked for another to walk in his place.
 /// (And what he is told when he asks whether that is meant: "never mind" kept him, and he was asked again and again, 2026-12-17.)
 const BENCHING: &[&str] = &["remain in the camp", "travel together again"];
 /// How often Gale is looked at for his hunger.
 const HUNGER_LOOK: Duration = Duration::from_secs(40);
+/// How often in camp, where the party stays a minute at a time.
+const CAMP_LOOK: Duration = Duration::from_secs(8);
+/// How long a talk asked of him in camp is given to begin before the camp's other errands go on.
+const BEGINS: Duration = Duration::from_secs(4);
 /// How many talks in a row are asked of him for it before he is let be for a while (nothing came of them).
 const HUNGER_TALKS: u32 = 3;
 /// How long he is let be then.
@@ -341,6 +372,8 @@ pub struct Hunger {
     told: Option<Instant>,
     /// since when the gift's window is up
     window: Option<Instant>,
+    /// when an artefact was last clicked in it
+    clicked: Option<Instant>,
     /// whether the window was last closed on nothing: he is not offered a gift again in this run, but told to wait in camp
     barred: bool,
 }
@@ -356,7 +389,8 @@ fn hunger_stage(active: [bool; 3]) -> Option<usize> {
 /// asks by himself only now and then, and walked about hungry for hours with artefacts to spare in the host's pack.) The
 /// step, or None when there is nothing to do about it now.
 pub fn feed_the_hungry(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
-    if player.state.in_combat() || player.state.in_dialog() || player.story.hunger.looked.is_some_and(|t| t.elapsed() < HUNGER_LOOK) {
+    let every = if player.state.in_camp(host) { CAMP_LOOK } else { HUNGER_LOOK };
+    if player.state.in_combat() || player.state.in_dialog() || player.story.hunger.looked.is_some_and(|t| t.elapsed() < every) {
         return Ok(None);
     }
     player.story.hunger.looked = Some(Instant::now());
@@ -370,6 +404,10 @@ pub fn feed_the_hungry(player: &mut Player, host: &str) -> Result<Option<Step>, 
         if player.story.errand == Some(wished) {
             player.story.errand = None;
         }
+    }
+    // (Fed a moment ago: a window that comes up now is closed on nothing, and that is a denial.)
+    if player.story.fed.is_some_and(|t| t.elapsed() < FED) {
+        return Ok(None);
     }
     let gale = walkthrough::GALE;
     // (One left in camp is fed there too, in passing: his hunger grows on, whoever walks with the host. Whether he is there is told by how far off he
@@ -430,6 +468,19 @@ pub fn feed_the_hungry(player: &mut Player, host: &str) -> Result<Option<Step>, 
     Ok(Some(Step::Acted("spoke to Gale about his hunger".into())))
 }
 
+/// Feeds a hungry Gale while the party is in camp, whether he walks with it or waits there, before the camp's other errands. (In camp nothing of what the party is
+/// seen to on the road is come to: he waited there hungry through three visits on 2026-12-23, an artefact for him in the lead's pack.)
+pub(crate) fn fed_in_camp(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    if !player.state.in_camp(host) || player.state.resting || player.state.in_combat() || player.state.in_dialog() {
+        return Ok(None);
+    }
+    let begun = |asked: Instant| player.story.dialog_seen.is_some_and(|seen| seen > asked);
+    if player.story.hunger.talks.1.is_some_and(|asked| asked.elapsed() < BEGINS && !begun(asked)) {
+        return Ok(Some(Step::Waited("Gale is spoken to".into())));
+    }
+    feed_the_hungry(player, host)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -462,6 +513,14 @@ mod tests {
         assert_eq!(choose(&talk, FEEDING, &[]), Some(0));
         assert_eq!(choose(&gift, FEEDING, &[]), Some(0));
         assert_eq!(choose(&talk, BENCHING, &[]), Some(3), "left in camp only where that is wished for");
+        // (What he was answered after a window closed on nothing at 17:26:47 on 2026-12-23: the first of these, and the window came up again.)
+        let again = offered(&[
+            "1. Give Gale a suitable artefact.",
+            "2. I'll give you the item you need when I'm ready, and not before.",
+            "3. [PERSUASION] You must be patient, Gale. I will help, but I can't do it right now.",
+            "4. I'm not giving you anything. Not now, not ever.",
+        ]);
+        assert_eq!(choose(&again, PUT_OFF, &[]), Some(2));
         assert_ne!(choose(&talk, &[], &[]), Some(3), "never sent away otherwise");
     }
 
@@ -475,15 +534,23 @@ mod tests {
 
     #[test]
     fn the_gift_s_window_is_read_cell_by_cell() {
+        // (As the bot reads it: the grid's items, which have no name, are not in the tree, the cells in them are.)
         let node = |id: i64, kind: &str, name: &str, selected: Option<i64>, children: Vec<Node>| Node { id, kind: kind.into(), name: name.into(), selected, children, ..Node::default() };
-        let cell = |id: i64| node(id, "ListBoxItem", "", None, vec![node(id + 100, "ls.LSEntityObject", "CellRoot", None, vec![])]);
-        let window = node(1, "ls.UIWidget", "Donate", None, vec![node(2, "ListBox", "Inventory", None, vec![cell(10), cell(11)]), node(3, "ListBox", "Inventory", Some(1), vec![cell(20), cell(21)])]);
+        let cell = |id: i64| Node { rect: Some([806.0, 395.0, 51.0, 51.0]), ..node(id, "ls.LSEntityObject", "CellRoot", None, vec![node(id + 100, "ContentPresenter", "Presenter", None, vec![])]) };
+        let grid = |cells: Vec<Node>| vec![node(9, "ls.LSGrid", "ContainerGrid", None, cells)];
+        let window = node(
+            1,
+            "ls.UIWidget",
+            "Donate",
+            None,
+            vec![node(2, "ListBox", "Inventory", None, grid(vec![cell(10), cell(11)])), node(3, "ListBox", "Inventory", Some(1), grid(vec![cell(20), cell(21)]))],
+        );
         let holds = |item: &str| Held { item: item.into(), ..Held::default() };
-        let held = HashMap::from([(111, holds("locket")), (120, holds("")), (121, holds("robe"))]);
-        let seen = cells(&window, &held);
+        let held = HashMap::from([(11, holds("locket")), (20, holds("")), (21, holds("robe"))]);
+        let at = Some([831.5, 420.5]);
         assert_eq!(
-            seen,
-            [Cell { list: 2, at: 1, picked: false, item: "locket".into() }, Cell { list: 3, at: 1, picked: true, item: "robe".into() }],
+            cells(&window, &held),
+            [Cell { at, picked: false, item: "locket".into() }, Cell { at, picked: true, item: "robe".into() }],
             "an empty cell is none, and each list counts for itself"
         );
         assert!(cells(&window, &HashMap::new()).is_empty(), "not filled yet");

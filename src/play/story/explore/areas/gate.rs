@@ -357,7 +357,8 @@ pub(crate) fn check(player: &mut Player, here: &str, o: &Objective, newly: bool)
     // playthrough and getting all steam achievements".)
     let grown = crate::play::story::levels::capped(player)?;
     let visits = &player.story.explore.visits;
-    let areas = if grown { Vec::new() } else { missing(&all, &visits.stood, CLOSES[at].1) };
+    // (Nor for a Dark Urge, which roams no land for the sake of having seen it: `urge::goes_by`.)
+    let areas = if grown || player.story.lead.urge { Vec::new() } else { missing(&all, &visits.stood, CLOSES[at].1) };
     for l in areas.into_iter().filter(|l| !visits.let_go.contains(l.name)) {
         let bounds: Vec<_> = all.iter().filter(|a| a.listed == l.name).collect();
         let campsite = bounds.iter().all(|a| camp(a));

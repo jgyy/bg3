@@ -1,6 +1,6 @@
 //! The answers the game offers to nobody but the Dark Urge, held back unless a scene or the walkthrough wishes for one.
 //!
-//! They stand among the others with nothing to tell them by (a sorcerer's says "[SORCERER]", the Urge's says nothing), many of them first, where the bot answers with the
+//! They stand among the others with nothing to tell them by (a sorcerer's says `[SORCERER]`, the Urge's says nothing), many of them first, where the bot answers with the
 //! first civil one: played through the choices of all the game's dialogues that hold one (394, 2026-12-23), it would have taken the Urge's in 155 ("Imagine hacking the
 //! grabby paw off"). Karlach thinks less of a host who does, and the way to her night, and to a father refused, goes by the others.
 //!

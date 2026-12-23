@@ -329,7 +329,8 @@ impl Player {
         if black > lift + LIFT_EVERY * self.arrival.lifted && self.arrival.lifted < LIFTS {
             if let Some(host) = self.story.host().map(str::to_string) {
                 self.arrival.lifted += 1;
-                let taken = self.bridge.call("ClearScreenFade", &[json!(host), json!(0.5), json!(""), json!(0)])?;
+                // (Three arguments, as the game's own story has it: called with four the game had refused it every time it was needed.)
+                let taken = self.bridge.call("ClearScreenFade", &[json!(host), json!(0.5), json!("")])?;
                 log_info!(LOG, "the screen is black for {:.0} s now: the game is asked to lift its fade (taken: {taken})", black.as_secs_f64());
                 return Ok(Some(Step::Acted("asked for the fade to be lifted".into())));
             }

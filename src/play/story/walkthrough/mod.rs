@@ -392,6 +392,7 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
 pub(crate) mod act1;
 pub(crate) use act1::after::DEPTHS_HUNT;
 pub(crate) use act1::grove::SCENES as GROVE_SCENES;
+pub(crate) use act1::side::underdark::{BLOOMS, FOR_THE_TOWER, TAKEN_BY};
 pub(crate) use act1::sweep::{at_peace, fought_out, prey_at_peace, spared, BY_MAP};
 pub(crate) use act1::{BENRYN, CAVE_IN_CLEARED, INN_DOOR};
 mod act2;
@@ -463,6 +464,7 @@ const PARTS: [&[Objective]; 89] = [
     act1::WILDS,
     act1::goblins::LINE,
     act1::grove::BACK,
+    city::urge::FEAST,
     act1::after::A,
     act1::fights::bulette::LINE,
     act1::fights::sword::LINE,
@@ -501,7 +503,6 @@ const PARTS: [&[Objective]; 89] = [
     act2::descent::LAB,
     act2::descent::LINE_E,
     act2::side::FORGE,
-    urge::FIRE,
     curse::LINE,
     waypoints::SHADOWS,
     act2::EXIT,

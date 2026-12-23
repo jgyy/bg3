@@ -90,15 +90,14 @@ const UNREACHABLE_GIVE_UP: u32 = 6;
 const NO_WAY: u32 = 3;
 /// How many levels above the host an enemy may be (higher, its blows fell a party member each).
 const LEVELS_ABOVE: i64 = 3;
-/// How many levels below the host a whole group is to be worth no walk (a level 1 gremishka in the rafters is worth
-/// a hundredth of what a party of level 4 needs for its next level, and took minutes to be found out of reach).
+/// How many levels below the host a whole group is to be worth no walk (a level 1 gremishka has a hundredth of what level 5 takes, and took minutes).
 const LEVELS_BELOW: i64 = 3;
-/// The level from which an enemy is worth a walk however far above it the party stands (40 experience and more a head
-/// by the game's table: a party of level 7 come back to the first act's lands for what it left there passed by every
-/// group of level 4, the Underdark's among them, as beneath it).
+/// The level from which an enemy is worth a walk however far above it the party stands (40 experience and more a head by the game's table: a party of
+/// level 7 back in the first act's lands passed by every group of level 4 as beneath it).
 const ALWAYS_WORTH: i64 = 4;
-/// Cantrips that strike from afar, best first (the warlock's blast among them: without it Wyll, the host, had none, and stood before
-/// sleeping goblins on a ledge no walk led up to, 2026-12-18).
+/// How many rounds of a land leave a Dark Urge's party short of a gate's level before it hunts what is far beneath it.
+const ROUNDS_BEFORE_SCRAPS: u32 = 4;
+/// Cantrips that strike from afar, best first (the warlock's blast too: without it Wyll stood before goblins on a ledge no walk led up to, 2026-12-18).
 const RANGED: [&str; 4] = crate::play::story::RANGED_CANTRIPS;
 /// How near its prey the host strikes at it from afar where no walk leads on, in metres (the cantrips reach eighteen).
 const SHOT_REACH: f64 = 17.0;
@@ -215,6 +214,8 @@ pub struct Hunt {
     struck: Option<Instant>,
     /// whether the party is back in the land for the experience it is short of: no enemy is beneath it then
     thorough: bool,
+    /// whether a Dark Urge leads the campaign: no enemy beneath it is gone to, the goblins' neither (`urge::goes_by`)
+    focused: bool,
 }
 
 impl Hunt {
@@ -324,9 +325,10 @@ impl Hunt {
         }
         // (And one whose every member is far beneath the party teaches it nothing. The goblins' are fought to the last all the same, a party of level 7 walked past the
         // camp's every group of level 3 and under, and the user doubted they were ever wiped out, 2026-12-20: "just edit code to wipe them all out".)
-        // (Nor is any beneath a party that is back for the experience it is short of: nine enemies of the Mountain Pass, of level 3 and under, were passed by on every
-        // journey there, the party 300 short of its level, 2026-12-20: "there are still other places in act 1 that can hit level 8".)
-        if !self.thorough && group.iter().all(|o| o.level <= host_level - LEVELS_BELOW && o.level < ALWAYS_WORTH && !to_the_last(&o.name)) {
+        // (Nor is any beneath a party back for the experience it is short of, 2026-12-20: "there are still other places in act 1 that can hit level 8"; a Dark Urge's only once
+        // [`ROUNDS_BEFORE_SCRAPS`] left it short, and a level less counts as beneath it: five goblins asleep, of level 3 at most, were gone to across the land, 2026-12-23.)
+        let passes_by = !self.thorough || (self.focused && self.short.values().all(|rounds| *rounds < ROUNDS_BEFORE_SCRAPS));
+        if passes_by && group.iter().all(|o| o.level <= host_level - LEVELS_BELOW + i64::from(self.focused) && o.level < ALWAYS_WORTH && (self.focused || !to_the_last(&o.name))) {
             return false;
         }
         let foes: Vec<(i64, i64)> = group.iter().map(|o| (o.level, o.hp)).collect();
@@ -504,6 +506,7 @@ fn survey(player: &mut Player, who: &str, from: Pos, name: &str, ground: Ground)
         }
         // (And while the party is short of a gate's level with nothing else left: every group is fought then, however far beneath it. Three
         // enemies of Wyrm's Rock were passed by as beneath a party of level 9 short of the Lower City's 10, 2026-12-21.)
+        player.story.hunt.focused = player.story.lead.urge;
         player.story.hunt.thorough = level.as_deref().is_some_and(|level| super::walkthrough::progress::farming(player, level)) || short_here(player, level.as_deref());
         // (Only what stands on the hunt's own ground, where the walkthrough keeps it to one.)
         player.story.hunt.dens = ground == Ground::Dens || name == DEPTHS_HUNT;

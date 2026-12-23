@@ -50,6 +50,17 @@ impl Loot {
         self.round.clear();
     }
 
+    /// Leaves `thing` for a while.
+    fn put_off(&mut self, thing: &str) {
+        self.deferred.retain(|(what, _)| what != thing);
+        self.deferred.push((thing.to_string(), Instant::now()));
+    }
+
+    /// Whether `thing` is left for now.
+    fn is_put_off(&self, thing: &str) -> bool {
+        self.deferred.iter().any(|(what, since)| what == thing && since.elapsed() < lock::DEFER)
+    }
+
     /// Takes `chest`, brought on the stage at `at` a moment ago (dug up: buried, it was no thing to walk to, and was left as out of
     /// reach), for one of the level's containers to empty, `locked` or not.
     pub(crate) fn unearthed(&mut self, chest: &str, at: [f64; 3], locked: bool) {
@@ -101,7 +112,9 @@ const OPEN_TIME: Duration = Duration::from_secs(6);
 const OPENING: Duration = Duration::from_secs(4);
 /// How long a container's window is given to come up, the last steps to it included: of two hundred and sixty-six windows that came
 /// up all but a few did within a second and a half, and before each chest that does not open the party stood for six.
-const CHEST_OPEN_TIME: Duration = Duration::from_millis(1800);
+const CHEST_OPEN_TIME: Duration = Duration::from_millis(2600);
+/// How long after it was told to be opened a container is told once more, no window having come up.
+const ASKED_AGAIN: Duration = Duration::from_millis(1300);
 /// How long a body's window is given to come up before it is asked for once more: asked for from beside it, it opens in a third of
 /// a second when it opens at all, and one asking in three goes unheard (the last of a walk under way: two hundred and sixty-six
 /// opened against a hundred and forty-three not in two logs of 2026-12-15, each of those a stand of three seconds then).
@@ -217,6 +230,8 @@ pub struct Loot {
     took: Option<Instant>,
     /// whether it was pressed once more since, the window having stayed open
     took_again: bool,
+    /// whether the container opened now was told to be opened once more, no window having come up
+    asked_again: bool,
     /// the bodies whose window did not come up when opened, each once for every time: opened again before they are left
     unopened: Vec<String>,
     /// when the game was last asked for the party's belongings in a prison's chest
@@ -233,7 +248,7 @@ pub struct Loot {
     pub(crate) locks: lock::Locks,
     /// the traps spotted, and their disarming
     pub(crate) traps: traps::Traps,
-    /// the locked containers left for a while (somebody could see them picked), and when
+    /// what is left for a while, and since when: the locked containers somebody could see picked, and whatever an enemy stands by
     deferred: Vec<(String, Instant)>,
     /// the books read
     pub(crate) books: books::Books,
@@ -402,7 +417,7 @@ fn take_all(player: &mut Player, host: &str, what: &str, body: bool) -> Result<T
         Some((opened, since)) if opened == what => *since,
         _ => {
             player.story.loot.opened = Some((what.to_string(), Instant::now()));
-            player.story.loot.took = None;
+            (player.story.loot.took, player.story.loot.asked_again) = (None, false);
             log_debug!(LOG, "opening {what}");
             // (The walk up to it is over here: opened on the run, the window was lost to the rest of the walk one time in three.)
             player.bridge.stand_still(host)?;
@@ -419,6 +434,14 @@ fn take_all(player: &mut Player, host: &str, what: &str, body: bool) -> Result<T
     let taken = player.story.loot.took.is_some_and(|t| t.elapsed() >= TAKEN_TIME);
     let mut how = Taking::Done;
     if !taken && !player.bridge.is("IsInventoryEmpty", what)? {
+        // (Told once more, the host standing still by now: the order goes unheard now and then, and twenty of a hundred and sixty-five containers were left as "it does
+        // not open" in two hours, 2026-12-23, a chest and a backpack the party came back for among them.)
+        if !body && player.story.loot.took.is_none() && !player.story.loot.asked_again && since.elapsed() >= ASKED_AGAIN {
+            player.story.loot.asked_again = true;
+            log_debug!(LOG, "{what}: no window yet (open: {}): told to be opened once more", player.bridge.is("IsOpened", what)?);
+            player.bridge.call("Use", &[json!(host), json!(what), json!(1), json!(1), json!("bg3bot_open")])?;
+            return Ok(Taking::Underway);
+        }
         if player.story.loot.took.is_some() || since.elapsed() < if body { BODY_OPEN_TIME } else { CHEST_OPEN_TIME } {
             return Ok(Taking::Underway);
         }
@@ -698,7 +721,7 @@ fn nearest_cache(player: &mut Player, host: &str, reach: f64, hungry: bool) -> R
                 && !loot.traps.bites(n)
                 && (reach == f64::MAX || !loot.round.contains(n))
                 && (picks || !loot.locked.contains(n))
-                && !loot.deferred.iter().any(|(d, _)| d == n)
+                && !loot.is_put_off(n)
                 && (((at[1] - here[1]).abs() <= if reach > IN_PASSING { SAME_FLOORS } else { SAME_FLOOR } && flat(at) <= reach && on_the_way(at))
                     || (food && (at[1] - here[1]).abs() <= HUNGRY_REACH.1 && flat(at) <= HUNGRY_REACH.0.min(food::worth_walking(loot.food.supplies_in(n)))))
         })
@@ -729,8 +752,9 @@ fn forage(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<O
         return Ok(None);
     };
     if player.story.loot.foraging.as_ref().is_none_or(|(c, _)| *c != cache) && guarded(player, host, &cache)? {
-        log_info!(LOG, "leaving {cache} ({d:.0} m off): somebody the party is no match for stands by it");
-        player.story.loot.emptied.push(cache);
+        // (Left for now and not for good: whoever stands there is fought before long, more often than not.)
+        log_info!(LOG, "leaving {cache} ({d:.0} m off) for now: somebody stands by it");
+        player.story.loot.put_off(&cache);
         return Ok(None);
     }
     let locked = player.story.loot.locked.contains(&cache) && player.bridge.is("IsLocked", &cache)?;
@@ -738,7 +762,7 @@ fn forage(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<O
         // (Not walked to for a lock that somebody could see picked, or that is somebody's: asked again in a while.)
         if let Some(why) = lock::forbidden_hidden(player, &cache, &cache)? {
             log_info!(LOG, "leaving {cache} ({d:.0} m off), locked: {why}");
-            player.story.loot.deferred.push((cache, Instant::now()));
+            player.story.loot.put_off(&cache);
             return Ok(None);
         }
     }

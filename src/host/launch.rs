@@ -126,6 +126,11 @@ impl Launcher {
     }
 }
 
+/// Gives the system back what was changed of it for the game, once that is stopped for good (not where it is only started again).
+pub fn give_back() {
+    game::give_back();
+}
+
 /// Stops every game process (and its crash reporter): SIGTERM, then SIGKILL after `grace`. Answers whether none is
 /// left.
 pub fn stop_game(grace: Duration) -> bool {

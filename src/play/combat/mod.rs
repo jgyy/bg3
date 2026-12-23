@@ -32,6 +32,7 @@ pub(crate) mod defeat;
 mod ending;
 pub(crate) mod kit;
 mod mind;
+mod moves;
 pub(crate) mod plans;
 pub mod tactics;
 
@@ -602,6 +603,8 @@ fn settled(player: &mut Player, who: &str, t: &mut Turn) -> bool {
             t.refused_blows += 1;
         } else if doing.deed == Deed::Spell(tactics::RECKLESS.to_string()) {
             // (A reckless blow refused: the plain one next, at the same enemy.)
+        } else if moves::refused(player, who, &doing) {
+            // (One of the skills read from the data: the plain ones next, at the same enemy.)
         } else if doing.deed != Deed::Blow && !t.walk_up {
             // (A spell refused from where the caster stands: once more, with the engine's own walk up.)
             t.walk_up = true;
@@ -801,7 +804,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     if let Some(step) = acting::spare_action(player, who, t, &foes)? {
         return Ok(Some(step));
     }
-    if acting::once_more(player, who, t, &foes)? {
+    if moves::quicken(player, who, t, &foes)? || acting::once_more(player, who, t, &foes)? {
         return Ok(None);
     }
     t.ready = Some(if foes.is_empty() { " (no enemy in sight)" } else { "" });

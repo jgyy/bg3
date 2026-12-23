@@ -21,6 +21,7 @@ mod bridges;
 pub(super) use bridges::shadow_near;
 mod climbing;
 use bridges::{open_hop, FOLLOW_HOP, OPEN_WALL_REACH, SOFT_STEP_WALL_ID};
+use climbing::jump_led;
 pub(crate) use climbing::{climb, mid_jump, stalled as climb_stalled};
 mod diag;
 mod doors;
@@ -580,24 +581,6 @@ fn way_to(player: &mut Player, who: &str, map: &Arc<LevelMap>, from: Pos, to: Po
         (walked, fallen) => fallen.or(walked),
     })
 }
-
-/// The jump of one led, from where it stands: ordered when the landing is within what it jumps (the game refuses a jump from
-/// farther: three followers stood a metre and more behind the lip of a 4 m gap, a metre short of their 4.5 m, were told to jump
-/// three times each, and were sent 500 m round while the host waited across, 2026-12-19), else it is led to the `lip` first.
-fn jump_led(player: &mut Player, grid: &Grid, who: &str, from: Pos, landing: Pos, lip: Option<Pos>) -> Result<Option<bool>, BridgeError> {
-    let reach = jumps::leap(player, who)?;
-    let drop = from[1] - landing[1];
-    let allowed = if drop > 1.0 && jumps::floats(player, who)? { falls::reach_down(reach, drop) } else { reach };
-    let apart = flat_distance(from, landing);
-    if let Some(lip) = lip.filter(|lip| apart > allowed && flat_distance(*lip, landing) + LIP_GAIN < apart) {
-        log_debug!(LOG, "{who} stands {apart:.1} m from the landing, and jumps {allowed:.1}: led to the lip first");
-        return super::travel::walk_to(player, who, lip, "bg3bot_walk").map(Some);
-    }
-    jump(player, grid, who, landing).map(|at| Some(at.is_some()))
-}
-
-/// How much nearer the landing the lip of a jump must be than where the follower stands for it to be led there, in metres.
-const LIP_GAIN: f64 = 0.2;
 
 /// Orders `who` (a party member left behind) the next stretch of the map's way to `to`: a walk of a hop at most, a
 /// jump, a ladder (the doors on the way are the host's to open). None when the level has no map or `who` stands off

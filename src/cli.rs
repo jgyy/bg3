@@ -594,6 +594,7 @@ fn stop(state_dir: &Path) -> i32 {
         None => {}
     }
     if launch::stop_game(Duration::from_secs(20)) {
+        launch::give_back();
         println!("the game is stopped");
         0
     } else {

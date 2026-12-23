@@ -17,7 +17,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
-use super::process;
+use super::{game_mode, process};
 use crate::host::launch::{LaunchError, Launcher, APP_ID};
 
 /// Steam's default library, from the home folder.
@@ -82,9 +82,15 @@ pub fn how(_launcher: &Launcher) -> &'static str {
     "with the bridge inserted"
 }
 
-/// What must be in place before the game starts: nothing on a Mac.
+/// What must be in place before the game starts: the system's Game Mode is off (see [`game_mode`]).
 pub fn prepare(_launcher: &Launcher) -> Result<(), LaunchError> {
+    game_mode::set(game_mode::Policy::Off);
     Ok(())
+}
+
+/// What is given back to the system once the game is stopped for good: the say over its Game Mode.
+pub fn give_back() {
+    game_mode::set(game_mode::Policy::System);
 }
 
 /// The environment the game runs with.

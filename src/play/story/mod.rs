@@ -246,7 +246,7 @@ pub struct Story {
     /// when an artefact was last taken to hand, to be given
     pub readied: Option<Instant>,
     /// the conversation last left, how many times in a row, and when
-    pub left: Option<(String, u32, Instant)>,
+    pub left: Option<((i64, String), u32, Instant)>,
     /// where conversations turned the party back again and again, and when: kept clear of for a while
     pub turned: Vec<(crate::bridge::osi::Pos, Instant)>,
     /// where the place itself harmed the party out of a fight (turrets, beams, gas), and when: no way goes through there for a long while
@@ -593,7 +593,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     if o.level == interlude::INTERLUDE {
         interlude::camp(player, &host)?;
     }
-    if let Some(step) = orders::from_the_camp(player, screen, &host, o)? {
+    if let Some(step) = crate::play::hunger::fed_in_camp(player, &host)?.map_or_else(|| orders::from_the_camp(player, screen, &host, o), |s| Ok(Some(s)))? {
         return Ok(step);
     }
     if let Some(step) = orders::gather_at_camp(player, screen, &host, o)?.map_or_else(|| orders::camp_here(player, screen, &host, o), |s| Ok(Some(s)))? {
@@ -727,6 +727,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     if let Some(step) = travel::harm::flee(player, &host, o.level)? {
         return Ok(step);
     }
+    crate::play::party::leave_turns(player, &host)?;
     // (Nobody is walked away from: one trailing is waited for, or gone back for, before the next stretch.)
     if !player.state.in_combat() && travel::trailing(player, &host)? {
         if let Some(step) = travel::gather(player, &host, o)? {
@@ -934,7 +935,6 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         if let Some(step) = strikes::once_over(player, o) {
             return Ok(step);
         }
-        crate::play::party::leave_turns(player, &host)?;
         if let Some(step) = sides::step(player, &host, o, began)? {
             return Ok(step);
         }

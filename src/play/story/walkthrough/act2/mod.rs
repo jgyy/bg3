@@ -15,27 +15,40 @@ const AMBUSH_SPOT: &str = "S_SCL_Drider_PlayerAndHarpersAmbushPosition_98361852-
 const LANTERN_GIVEN: &str = "SCL_Drider_Event_AcquiredMoonlanternWithoutFight_cb3bc317-8358-47f4-831e-44ff812ec2b0";
 /// The flag set once the convoy has turned on the party (an answer it did not believe, a blow).
 const CONVOY_HOSTILE: &str = "SCL_Drider_Event_CaravanGoesHostile_54a817db-213e-ec80-50e2-d9fb9f7e6ac7";
+/// The flag set once the party goes along with the convoy, the lantern still the drider's: the Harpers are betrayed.
+const CONVOY_JOINED: &str = "SCL_Drider_State_SidedWithCaravan_57a698da-0149-48d1-91fa-9a84a5dcc293";
 /// The flag set once the convoy has gone on without a word, to wait, hostile, at the edge of the town's blight.
 const CONVOY_GONE: &str = "SCL_Drider_State_WaitingHostileBeforeDeepCurse_11c15680-eb03-460e-96a1-745a3d3a0d56";
 /// The flag set while the pixie's ward keeps the curse off the party.
 const PIXIE_WARD: &str = "GLO_Pixie_State_ShieldActive_1225b030-2183-4033-8bcd-819be1bb9e61";
 /// The answers that cow the drider into laying his lantern down and going on without it, most wished first (a
-/// barbarian's own come before the ones anybody has).
+/// barbarian's own come before the ones anybody has). (Each class has a threat of its own for the lantern, "That lantern is mine - by order of the Absolute. Drop it, or I'll
+/// boil your brain inside your skull." a sorcerer's: known by a barbarian's words alone it was passed over for "Thank you - let's go", 2026-12-23.)
 const DRIDER_ANSWERS: &[&str] = &[
     "that lantern is mine, by order of the absolute. give it",
+    "that lantern is mine",
     "lantern? is that what protects",
     "the absolute protected me",
     "go. now",
     "the absolute wants you to go",
     "good. you may go now",
     "the absolute has asked me to carry the lantern",
+    "question me again",
+    "carry the blessing of the absolute",
+    "the absolute has blessed you",
+    "she said i was to take yours",
 ];
 /// The answers that would have the party fight the convoy, or follow it lanternless to Moonrise.
 const DRIDER_AVOID: &[&str] = &["attack the drider", "let's go", "roar", "take that light", "never mind me"];
 /// The bell the pixie gives the party to call her with.
 const PIXIE_BELL: &str = "S_GLO_PixieBell_8c99b6c7-51b1-4784-9412-d927c4d77fdc";
-/// Answers that free the pixie and ask for her ward.
-const PIXIE_ANSWERS: &[&str] = &["free", "release", "protect", "blessing", "curse", "shield"];
+/// Answers that free the pixie and ask for her ward (SCL_Pixie_InsideLantern, line by line: by the word "free" alone the Dark Urge's "to end a
+/// life in this first moment of freedom" was given, the pixie crushed and the ward lost, 2026-12-23).
+const PIXIE_ANSWERS: &[&str] = &["refuse to crush her", "through this shadow curse", "i release you", "release the pixie", "protection", "help against"];
+/// The answers that kill the pixie or keep her shut in.
+const PIXIE_AVOID: &[&str] = &["keep you", "stay in", "end a life", "turn the mechanism", "smash the lantern", "ignore the pixie", "keep the lantern"];
+/// The flags set once the pixie is dead: in the Dark Urge's hand, or of the lantern's mechanism.
+const PIXIE_DEAD: &[&str] = &["GLO_Pixie_State_KilledByDarkUrge_1ee1a751-e825-d343-4dba-d885d79175c9", "SCL_Pixie_State_Dead_379ba580-46dc-db81-dae1-581117e54e03"];
 /// He Who Was, the Shadar-kai on the ruined battlefield.
 const HE_WHO_WAS: &str = "S_SCL_ServantOfTheRaven_ShadarKai_a66dd998-1e87-433b-b147-359c0572e700";
 /// The Harpers' ledger, behind the bar of The Waning Moon.
@@ -416,7 +429,7 @@ pub(super) const LINE: &[Objective] = &[
     Objective {
         prefer: DRIDER_ANSWERS,
         avoid: DRIDER_AVOID,
-        undo: &[CONVOY_HOSTILE, CONVOY_GONE],
+        undo: &[CONVOY_HOSTILE, CONVOY_GONE, CONVOY_JOINED],
         ..plain(
             "meet the drider's convoy on the road",
             "SCL_Main_A",
@@ -427,7 +440,7 @@ pub(super) const LINE: &[Objective] = &[
     Objective {
         prefer: DRIDER_ANSWERS,
         avoid: DRIDER_AVOID,
-        undo: &[CONVOY_HOSTILE, CONVOY_GONE],
+        undo: &[CONVOY_HOSTILE, CONVOY_GONE, CONVOY_JOINED],
         unsaved: true,
         ..plain("talk the drider out of his lantern", "SCL_Main_A", Goal::Talk(DRIDER), Done::Either(&Done::Flag(LANTERN_GIVEN), &Done::Either(&Done::Dead(DRIDER), &Done::Flag(PIXIE_WARD))))
     },
@@ -436,7 +449,8 @@ pub(super) const LINE: &[Objective] = &[
     // down; the one fought for is taken further down.)
     Objective {
         prefer: PIXIE_ANSWERS,
-        avoid: &["keep you", "stay in"],
+        avoid: PIXIE_AVOID,
+        undo: PIXIE_DEAD,
         ..plain("take the lantern the drider laid down and free its pixie", "SCL_Main_A", Goal::Take(MOONLANTERN), Done::Either(&Done::Flag(PIXIE_WARD), &Done::Unset(LANTERN_GIVEN)))
     },
     // The Last Light Inn (Act2_HAV_EnteringHaven.txt): Jaheira holds the party at the gate until it has talked its
@@ -450,6 +464,8 @@ pub(super) const LINE: &[Objective] = &[
             Done::Either(&Done::Flag("HAV_EnteringHaven_State_GainedAccess_07c776da-353a-9050-e9be-c42d51a99412"), &Done::Flag(ISOBEL_TAKEN)),
         )
     },
+    side::MEND_FIRST,
+    super::urge::FIRE[0],
     // (A party the pixie already wards has no need of the blessing, and leaves Isobel be for now: the talk brings
     // Marcus, 126 hit points strong, and his ghouls down on her at once; a party of level 4 lost her within a
     // minute, and the inn with her, whose every defender then turned on it. To do before the Shadowfell, by a
@@ -497,7 +513,8 @@ pub(super) const LINE: &[Objective] = &[
     // The lantern of a drider fallen in the ambush (or laid down) is taken before anything else of these lands is walked.
     Objective {
         prefer: PIXIE_ANSWERS,
-        avoid: &["keep you", "stay in"],
+        avoid: PIXIE_AVOID,
+        undo: PIXIE_DEAD,
         needs: Some(&Done::Either(&Done::Dead(DRIDER), &Done::Flag(LANTERN_GIVEN))),
         ..plain("take the fallen drider's moonlantern and free its pixie", "SCL_Main_A", Goal::Take(MOONLANTERN), Done::Flag(PIXIE_WARD))
     },
@@ -526,7 +543,12 @@ pub(super) const LINE: &[Objective] = &[
         wards: &["Target_Bless"],
         ..plain("fight the drider's convoy for his lantern", "SCL_Main_A", Goal::Attack(DRIDER), Done::Either(&Done::Dead(DRIDER), &Done::Flag(LANTERN_GIVEN)))
     },
-    Objective { prefer: PIXIE_ANSWERS, avoid: &["keep you", "stay in"], ..plain("take the drider's moonlantern and free its pixie", "SCL_Main_A", Goal::Take(MOONLANTERN), Done::Flag(PIXIE_WARD)) },
+    Objective {
+        prefer: PIXIE_ANSWERS,
+        avoid: PIXIE_AVOID,
+        undo: PIXIE_DEAD,
+        ..plain("take the drider's moonlantern and free its pixie", "SCL_Main_A", Goal::Take(MOONLANTERN), Done::Flag(PIXIE_WARD))
+    },
 ];
 
 /// The visit to Moonrise as far as the gate and the hall, the traders, and the journey back to the first act for the level of the prison.

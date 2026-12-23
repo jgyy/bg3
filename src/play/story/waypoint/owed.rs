@@ -86,6 +86,13 @@ impl Owed {
         new
     }
 
+    /// Which of two side matters owed a journey has it first: `held`, unless the waypoint `o` is owed one to is wanted by more of them. (The line's first had the party off to the
+    /// grove for a healer's thanks, with eight steps of Grymforge owed and the duergar there the experience it was short of, 2026-12-23.)
+    pub(crate) fn busier(&self, held: Option<&'static Objective>, o: &'static Objective) -> Option<&'static Objective> {
+        let wanted = |o: &Objective| self.marks.get(o.name).map_or(0, |(place, _)| self.marks.iter().filter(|(name, (to, _))| to == place && self.owes(name)).count());
+        held.filter(|held| wanted(held) >= wanted(o)).or(Some(o))
+    }
+
     /// Notes a journey to the waypoint `to`, begun from about the waypoint `from` (None: none near): what is owed is weighed afresh
     /// from where it sets the party down, and the waypoints it leaves (`from`, and where the journey before set the party down: the
     /// party walked from the goblins' camp to the temple's ruins, went to the Overgrown Ruins by the map, and back to the camp two
@@ -146,6 +153,20 @@ mod tests {
         assert!(owed.just_left("Underdark - Grymforge") && !owed.just_left("Goblin Camp"), "the waypoint left is not gone back to at once");
         owed.loaded();
         assert!(!owed.just_left("Underdark - Grymforge"));
+    }
+
+    #[test]
+    fn the_journey_that_serves_the_most_is_made_first() {
+        let step = |name: &str| MAIN_LINE.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("{name}: no step of the line"));
+        let (thanks, cave_in, offer) = (step("take the healer Nettie's thanks"), step("break the cave-in over Nere"), step("take up the duergar elder's offer"));
+        let mut owed = Owed::default();
+        owed.mark(thanks.name, "Emerald Grove Environs");
+        owed.mark(cave_in.name, "Underdark - Grymforge");
+        let first = |owed: &Owed| [thanks, cave_in, offer].into_iter().filter(|o| owed.owes(o.name)).fold(None, |held, o| owed.busier(held, o)).map(|o| o.name);
+        assert_eq!(first(&owed), Some(thanks.name), "one each: the line's first");
+        owed.mark(offer.name, "Underdark - Grymforge");
+        assert_eq!(first(&owed), Some(cave_in.name), "two at one place, and of those the line's first");
+        assert_eq!(first(&Owed::default()), None);
     }
 
     #[test]

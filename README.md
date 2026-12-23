@@ -270,6 +270,14 @@ it goes on, where there is food for three nights. (All of it since the fight wit
 Blindness cast from a sixth-level one, and won an hour later in five rounds with nobody down: bg3.wiki/wiki/Counting_House,
 /Steel_Watcher_(creature), /Chain_Lightning, /Cone_of_Cold, /Sculpt_Spells, /Spirit_Guardians.)
 
+**Every other skill** (`combat/moves/`). The skills the fights turn on are named in the code, each with when it is for. The rest, some two thousand of
+classes, races, feats, weapons and worn things, are read once from the game's own data: how each is rolled, what it hurts, what it lays and on whom, how
+wide it falls (`read.rs`), and what a status is worth by what it does (`worth.rs`: a turn lost, two points of armour). In a turn the best a member knows
+takes the place of the plain blow, shot or cantrip where it does more than that by more than its slot, die or rest is worth: a cleave, a topple, a
+menace, wounds inflicted by touch; at a hard fight's first rounds a shield or a mirror image, somebody called up, a run at one the walk does not reach.
+A sorcerer who knows how quickens a second spell a turn while its points last, and makes slots of them when it has none. What cannot be told from the
+data (a shape taken on, a place to go to, a reaction) is left, and the reader says why; a skill the game refuses twice is left for the rest of the fight.
+
 **The kit** (`play/combat/kit.rs`). Those who fight with weapons coat their weapon once a fight (a poison, an oil
 against the undead), drink a potion of speed at a hard fight (haste's second action is a second attack), throw a
 grenade where two enemies or more stand in its burst and none of the party, and read a scroll at an enemy their weapon
@@ -653,6 +661,11 @@ Sleep button and a closed lid do not suspend the machine) and the desktop's own 
 dimming, no screen-off, no screen lock; `gnome-session-inhibit` on GNOME). The locks are released the moment the bot
 ends, whichever way it ends (stopped, crashed or killed), and the desktop's usual power saving applies again. Locking
 the screen by hand still works, and the bot plays on behind the lock screen.
+
+On macOS the bot keeps the system's **Game Mode** off while it plays (`host/mac/game_mode.rs`, by Xcode's `gamepolicyctl`; `bg3bot stop` gives it back).
+The system switches that mode with every change between the game and another window, and slows all other windows' programs with it; on macOS 27.3
+that can meet a program just being started, both wait for each other in the kernel, and two minutes later the whole computer restarts
+("userspace watchdog timeout: no successful checkins from WindowServer", 2026-12-23).
 
 On macOS the launchd agent never runs the bot where it was built: a program that stands in the Documents folder makes the
 system ask the user, at every start of a rebuilt one, whether it may read that folder, and the bot and the game wait on the
