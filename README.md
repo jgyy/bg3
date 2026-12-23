@@ -33,6 +33,8 @@ screen, and do one thing:
   questions (yes only to what the bot asked for: a journey, a rest),
   the game over (the last quicksave by its key, older saves through the Load list after repeated falls; with the whole
   party down in a fight the quicksave is loaded at once, not after the death scenes);
+- gives no order in the moment a hatch, a ladder or a journey sets the party down elsewhere (an order then cut the passage off and left the screen black
+  for good); a fade that stays all the same is lifted by the game's own call after ten seconds, and after twenty-five the newest save from before it is loaded;
 - dialogs (`dialog`): skip lines, roll the dice, pick answers (an answer clicked is not clicked again while the list
   is still on its way off the screen; a talk with nothing left but jail or blows is taken back, once), (the walkthrough's wishes, kindness to an animal and
   a promise of help, which takes the quest on, else a way out of a conversation it wants nothing from; never send a
@@ -324,7 +326,8 @@ the objective leaves it free (a hunt, exploring), or below five when a trader st
 Light in the shadow-cursed lands; on any other level the traders found about the host, nearest first, outside ground
 the party keeps out of, each asked of its wares and left alone for a while when it sells no supply pack), by the
 map's waypoint when that is far, walks right up, opens the trade and buys supply packs as a player does: a double-click on the
-pack among the wares, Balance Offer, Barter. Each cell of the window tells which item it holds (it makes 112 cells at
+pack among the wares, Balance Offer, Barter. (The click is given in the window's own dots, whose number the bridge tells: taken to be 2560 across, every
+ware was missed once the game ran at 1920.) Each cell of the window tells which item it holds (it makes 112 cells at
 once: for a ware beyond them the list is scrolled), and the price the offer comes to is checked before the barter;
 whatever does not add up closes the window and leaves the trader for a while. With a night's supplies to spare,
 the party rests whole before a hunt.
@@ -457,6 +460,8 @@ spot along its length).
 jump where the host jumped, for as long as they are linked to the host's group. An order of the bot's own to a
 companion (a fight's) unlinks it, so out of a fight the bot links everyone near again, and leads back by the map's
 way whoever was left far behind.
+Whoever is in the middle of a jump gets no other order till the game tells the jump's end (`chart/climbing.rs::mid_jump`): a call back to the party half a second after it
+set the jumper back on the ledge, three times over, and the party was split at the astral prism's exit (2026-12-23).
 
 **Nothing is walked through**: told to walk where it has no way, the engine moves the walker to the far side at
 once. So no walk, jump or use is ordered across a closed door's leaf (read from its place and turn; the doors are those of
@@ -551,6 +556,8 @@ counter in its top left corner (MangoHud's, where installed; `--no-fps-counter` 
 with lowered graphics (FSR upscaling from a fraction of the resolution) and a frame-rate ladder that goes both ways,
 judged by the average frame rate at 1x speed (every few minutes the game is slowed to normal speed for some seconds and
 its frames counted; the last three such counts are averaged): a step lower below 30 fps, a step higher above 60, FSR's share of the resolution being the first dial
+(at most 46 frames are drawn in a real second, `MOST_FRAMES`, so that the graphics chip has time for the other windows: at 60 it was busy 99% of its time
+and they flickered; while that limit holds the ladder is climbed by hand only, by the number in the state folder's `graphics_step`)
 (the game is saved and started again at a quiet moment, since it reads its settings as it starts; a step the frame rate
 fell under 30 on is not climbed back onto); restarts a crashed or hung game (a game whose own process is gone at once: the integrated GPU's
 driver resets itself now and then and takes the game with it); plays only while the battery allows it (stops below 30%, plays again
@@ -568,19 +575,34 @@ earned whether or not the account has it already). What the account holds is rea
 call: `python3 -I ~/Library/Application\ Support/bg3bot/probes/achievements.py` (the cache is written now and then, so a
 run's newest unlocks show a while late).
 
-47 of 54 are had (2026-12-22). What a run can no longer have is had on a *side branch*: `bg3bot branch NAME` saves the run, loads a
+49 of 54 are had (2026-12-23, the Wyll run finished). What a run can no longer have is had on a *side branch*: `bg3bot branch NAME` saves the run, loads a
 save kept from before, goes through the branch's few steps and takes the run up again where it was
 (`src/play/story/walkthrough/branches/`).
 
 | Status | Achievements |
 |---|---|
 | Had by a side branch | Rude Crude and Full of Attitude (`shovel`), Murder in Baldur's Gate (`assassin`), A Grym Fate and Forged in Blood and Fire (`forge`), Mind Blown (`emperor`), To Bloom in Darkest Night (`orchid`), Ceremorphosis (`ceremorphosis`), She Cannot Be Caged! (`sazza`: Sazza is let out of the grove, spoken for before the drow, the party grown to level 6 at the Adamantine Forge and in Rosymorn's brewery, and she is set free in Moonrise's hall) |
-| Come with the end of this run | Crash Landing (Ansur is left be on the ground at three tenths of his life, for ten rounds at most, and struck down while he flies, which only his death or a stun ends, prone and paralysed he cannot be: `combat/plans.rs::without_ansur`; fallen on the ground instead, his fight is fought anew from the save before it, four times at most: `rollback.rs::fell_on_the_ground`), Leave No One Behind (all fifteen of the achievement's tieflings are in the company guard, `story/company.rs`) |
-| One run led by the Dark Urge on Tactician | Critical Hit, Hot Date (Karlach's), Embrace Your Urge, Sins of the Father: coded, played in no run yet (below) |
-| Not to be promised | Foehammer (Honour mode: a single save, so that a lost fight or a death cannot be taken back) |
+| Had in this run | Crash Landing (Ansur is left be on the ground at a quarter of his life and struck down while he flies, which only his death or a stun ends, prone and paralysed he cannot be: `combat/plans.rs::without_ansur`; fallen on the ground instead, his fight is fought anew from the save before it, four times at most: `rollback.rs::fell_on_the_ground`) |
+| Had at the end of the Wyll run | Leave No One Behind (all fifteen of the achievement's tieflings are in the company guard, `story/company.rs`) |
+| One run led by the Dark Urge, at any difficulty | Hot Date (Karlach's: only the campfire scene after act 1's party begins it), Embrace Your Urge, Sins of the Father: coded, played in no run yet (below) |
+| Not the bot's | Critical Hit (Tactician from the first scene on) and Foehammer (Honour mode, a single save): the user takes these on by hand |
 
-**The Dark Urge's run.** `bg3bot run --new-game --origin durge --difficulty tactician` begins it (the difficulty is never changed by the bot, which is what
-Critical Hit asks for). What it does otherwise than any other lead is told by the game's own tag of the character
+Once Ansur is beaten nothing in the city brings an achievement any more, and the bot lets its side matters be
+(`walkthrough/gone.rs::homeward`): the House of Hope, Gortash's stone, three minutes of shopping, then the brain. What is seen through all the same
+is the steps of the quests still open in the game's journal (`explore/areas/journal.rs::steps_left`: Lorroakan's tower, the clown's last piece and
+the way to his ringmaster), and every step that leads out of a place the party stands in. Zevlor's Hellriders are not called in the last battle:
+he is one of the fifteen tieflings. Rested in camp before the boat, the party takes Karlach along in Gale's place (`roster/mod.rs::for_the_brain`).
+In the Upper City the sewers are let be on the way home (`gone.rs::SEWERS`): they lead nowhere the ending needs. The strange ox is among the allies only if it was carried into the city: told
+yes in Rivington, it lies there as an apple, which is picked up (`act3.rs`, `OX_APPLE`). The ramp down to the Netherbrain at the Morphic Pool is not on the map: it is walked over the engine's ground (`travel/flood.rs::LACKING`).
+The last battle asks for full slots: a restoration station written off from afar is gone to again from near (`upkeep/stations.rs::NEARER`; the High Hall's pods work once each). In the brain's mind nobody is held back as
+near death or for fear of a free blow, a caster out of a spell's reach of the brain flies nearer, and spells are aimed at its hit proxies, which take them where the brain itself does not (`combat/mind.rs`).
+
+**The House of Hope** (`walkthrough/allies/hope.rs`) is broken into through Helsik's ritual, the party rested. Hope's likeness is promised
+help and dresses the party as debtors; the archivist is frightened out of his invitation; Haarlep falls for the key of Raphael's safe; the
+word in it uncovers the Orphic Hammer; the hammer breaks Hope's chains; and Raphael is fought at the gate, Hope and Yurgir beside the party.
+Until the hammer is taken an alarm loads the save. The pool in the boudoir, bathed in twice, is the house's only rest.
+
+**The Dark Urge's run.** `bg3bot run --new-game --origin durge` begins it (`--difficulty tactician` as well where that is wanted; the bot never changes it). What it does otherwise than any other lead is told by the game's own tag of the character
 (`src/play/story/walkthrough/city/urge.rs`, `src/play/dialog/urge.rs`):
 
 - Karlach walks with the party in Gale's place, is asked for the night of the tieflings' celebration, and nobody else's advances are taken up.

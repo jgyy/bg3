@@ -41,7 +41,11 @@ const FIGHT_PASSAGE: f64 = 30.0;
 
 /// Where the game refused every jump asked of it, run after run (a rail or a wall the map takes for a gap): the level
 /// and a spot, kept clear of jumps from the start. (In the shadow-cursed lands a line of them held a run for 38 tries.)
-const REFUSING: [(&str, Pos); 3] = [
+const REFUSING: [(&str, Pos); 4] = [
+    // (The pit in which the three suspects of the Wyrmway's trial of Insight stand, 2.7 m under its rim: the host jumped down to the one it had just
+    // struck dead, the others after it, and no jump out of it was taken; three trials were given up from there, and the party left by the map
+    // without having seen Ansur, 2026-12-23. The guilty one is struck from the rim.)
+    ("BGO_Main_A", [-911.75, 28.4, -971.0]),
     ("SCL_Main_A", [32.5, -0.5, -739.0]),
     // (The Arcane Tower's railing breach, 4.5 m across to the ledge the fungus platforms start from (`ladders::CROSSINGS`): the host's jump
     // there was refused every one of the seven times it was ordered, 2026-12-19 to 2026-12-20, from the tip of the entrance terrace at
@@ -525,6 +529,21 @@ pub(crate) fn gaps_anew(player: &mut Player) {
     if let Some((at, _)) = player.travel.chart.fixtures.gaps.1.as_mut() {
         *at = Instant::now().checked_sub(GAPS_AGE * 2).unwrap_or(*at);
     }
+}
+
+/// How long what the game said of the gaps holds for a walker the map shows no way on.
+const GAPS_CUT_OFF: Duration = Duration::from_secs(3);
+
+/// Has them asked about again for a walker cut off, where they were not just now; whether they will be. (The curtain of Raphael's boudoir parted two seconds after
+/// they had been asked about, and the party stood before the open doorway for the rest of the minute, 2026-12-23.)
+pub(crate) fn gaps_for_one_cut_off(player: &mut Player) -> bool {
+    let stale = player.travel.chart.fixtures.gaps.1.as_ref().is_some_and(|(at, _)| at.elapsed() > GAPS_CUT_OFF);
+    if stale {
+        gaps_anew(player);
+        // (The way alone: how often no way was found still counts towards leaving by the map.)
+        player.travel.chart.forget_way();
+    }
+    stale
 }
 
 /// The gaps of the level the game lets a character stand along now (asked again every [`GAPS_AGE`]: the story puts a bridge

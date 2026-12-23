@@ -77,6 +77,18 @@ const EVOLVE: &[&str] = &[
     "make all the difference",
     "become greater",
     "going to love what you can do",
+    // (Minsc, who is offered the gift only once he has agreed to use the tadpole he has: the minds that mingled bring the talk about it, and in that one
+    // his Dynaheir, whose face the Emperor wore to him. None of it was ever said, and he alone of the nine was left as he was, 2026-12-23.)
+    "appeared as someone you lost",
+    "make you relive her death",
+    "i'm a good listener",
+    "care to elaborate",
+    "only reason we were able to save you",
+    "we need its power",
+    "with the emperor's help, we can control",
+    "when our minds mingled",
+    "walked between planes",
+    "uncomfortable with our new power",
 ];
 /// What is not said in those talks: what lets the matter drop for good, and what wounds.
 const LET_BE: &[&str] = &[
@@ -94,6 +106,10 @@ const LET_BE: &[&str] = &[
     "forgotten wretch",
     "you're nothing",
     "weakest moment",
+    "worst bodyguard",
+    "wary of all mind flayers",
+    "too dumb to be breathing",
+    "then let's talk about something else",
 ];
 
 /// The global flag set once the gift has been destroyed (stomped on, crushed): nobody can have it, and the save before it is the way back.
@@ -116,6 +132,9 @@ shared!(SHADOWHEART_DONE, SHADOWHEART, "Shadowheart");
 shared!(MINSC_DONE, MINSC, "Minsc");
 shared!(MINTHARA_DONE, MINTHARA, "Minthara");
 
+/// Minsc has come round to the tadpole he carries: the gift is not to be spoken of with him before.
+const MINSC_ROUND: Done = Done::Either(&Done::On("GLO_Daisy_State_IndividualAccepted_8d442938-2051-4b53-8e4c-4dccb08f35f8", MINSC), &MINSC_DONE);
+
 /// The step that shares the gift with the companion `$who` (`$nick` in the log) in the land `$level`, named by `$place`: where `$fetch` is true
 /// they are fetched from camp by the roster if they are not of the party ([`Objective::with`]); where it is false (the astral shore, from which
 /// nobody is fetched from camp) one who is not of the party is done with for now.
@@ -137,7 +156,7 @@ macro_rules! sharing {
             member!($level, $place, $fetch, "Shadowheart", SHADOWHEART, SHADOWHEART_DONE),
             member!($level, $place, $fetch, "Lae'zel", LAEZEL, LAEZEL_DONE),
             member!($level, $place, $fetch, "Minthara", MINTHARA, MINTHARA_DONE),
-            member!($level, $place, $fetch, "Minsc", MINSC, MINSC_DONE),
+            Objective { needs: Some(&MINSC_ROUND), ..member!($level, $place, $fetch, "Minsc", MINSC, MINSC_DONE) },
         ]
     };
 }
@@ -153,6 +172,10 @@ const fn gift(name: &'static str, level: &'static str, who: &'static str, done: 
 pub const SHORE: &[Objective] = sharing!(interlude::INTERLUDE, " on the astral shore", false);
 /// And with every companion, fetched from camp where need be, at Rivington and Wyrm's Crossing.
 pub const RIVINGTON: &[Objective] = sharing!("BGO_Main_A", " at Rivington", true);
+/// Before Minsc's own: a talk of its own, with no roll in it, which ends as he agrees to use the tadpole he has. (As one with the gift's, its end was taken for a
+/// roll lost, and he was made to forget it by a save loaded, again and again, 2026-12-23.)
+pub const ROUND: &[Objective] =
+    &[Objective { optional: true, prefer: EVOLVE, avoid: LET_BE, with: &[MINSC], ..plain("bring Minsc round to the tadpole he carries", "CTY_Main_A", Goal::Talk(MINSC), MINSC_ROUND) }];
 /// And in the Lower City, for whoever was still not asked, or not won over.
 pub const CITY: &[Objective] = sharing!("CTY_Main_A", " in the city", true);
 

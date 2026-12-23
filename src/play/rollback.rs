@@ -8,7 +8,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
-use super::combat::budget::Ledger;
+use serde_json::json;
+
+use super::combat::{self, budget::Ledger};
 use super::menus::{self, Act};
 use super::story::company::{self, Loss};
 use super::story::explore::areas::{gate, journal};
@@ -38,6 +40,8 @@ const UNDO_FRESH: Duration = Duration::from_secs(20);
 const UNDO_EVERY: Duration = Duration::from_secs(5);
 /// How often the fight with Ansur is fought anew at most for him to fall out of the air.
 const LANDINGS: u32 = 4;
+/// How many turns of his in a row run out with nothing done before he is taken to be stuck.
+const STUCK_TURNS: u32 = 2;
 /// How long after his defeat the game is given to tell that his flight was broken.
 const TOLD_LATE: Duration = Duration::from_secs(3);
 /// How many times a save is loaded to take one objective back.
@@ -51,6 +55,20 @@ const DOOMED: Duration = Duration::from_secs(60);
 /// How long after the party is first seen in a land one of the company found dead there, no fight fought in it yet, is not the land's doing: the
 /// story had them so before the party came, or reads them so while its people are set on their stage.
 const ARRIVING: Duration = Duration::from_secs(180);
+/// How long a passage's fade may keep the screen black before the game is asked to lift it, and before a save is loaded.
+const FADE_OF_A_PASSAGE: (Duration, Duration) = (Duration::from_secs(10), Duration::from_secs(25));
+/// The same for any other fade that takes no input (a load's own takes a few seconds too).
+const FADE_STUCK: (Duration, Duration) = (Duration::from_secs(35), Duration::from_secs(60));
+/// How many times the game is asked to lift a fade, and how long apart.
+const LIFTS: u32 = 3;
+/// See [`LIFTS`].
+const LIFT_EVERY: Duration = Duration::from_secs(4);
+/// How long before the screen turns black a passage may have been made, or a save that holds the fade.
+const BEFORE_THE_FADE: Duration = Duration::from_secs(6);
+/// How long before it a save may have been loaded that brought it back.
+const LOADED_INTO_IT: Duration = Duration::from_secs(30);
+/// After how many passages stuck in a row from the newest save the one before it is loaded.
+const STUCK_AGAIN: u32 = 3;
 /// How often a save is loaded for the same one in all before they are let be: had back each time and lost again in the same fight,
 /// Volo was loaded back for four times in seven minutes, and nothing would have ended it.
 const LOST_TIMES: u32 = 14;
@@ -69,6 +87,13 @@ fn books_back(newest: u64, earlier: &[u64], made: u64) -> usize {
         return 0;
     }
     std::iter::once(&newest).chain(earlier.iter().rev()).take_while(|asked| **asked > made + LANDS).count()
+}
+
+/// The save to go on with in place of the newest of `saves` (the newest first), where that one is laid `aside`: the newest that is not. None
+/// where the newest is good, or none is.
+fn past_the_aside(saves: &[(bool, u64)], aside: &BTreeSet<(bool, u64)>) -> Option<(bool, u64)> {
+    saves.first().filter(|newest| aside.contains(newest))?;
+    saves.iter().find(|save| !aside.contains(save)).copied()
 }
 
 /// The saves of a timeline gone back from.
@@ -271,6 +296,58 @@ impl Player {
             return Ok(Step::Acted("the game is to be started again".into()));
         }
         self.perform(menus::pause_menu(screen))
+    }
+
+    /// Whether a fight began after what was asked for at `asked`: the game's question about it is answered no. (The gate of the House of Hope, used as the talk
+    /// with Raphael ended, asked whether to leave as his fight began: answered yes, the party was out of the fight in its first round, 2026-12-23.)
+    pub(super) fn overtaken_by_a_fight(&self, asked: Instant) -> bool {
+        self.state.in_combat() && (!self.fighting || self.fighting_since.is_none_or(|began| began > asked))
+    }
+
+    /// A fade that takes no input and does not lift, the screen black for `black` now. That of a passage (a hatch, a journey) lifts within seconds: where it
+    /// does not, the game is asked to lift it ([`LIFTS`] times), and then a save is loaded: the newest, unless that one was made under the fade
+    /// itself or brought it back. (One older than the newest was loaded each time, with an hour's treasures to be fetched again, 2026-12-23.)
+    pub(super) fn stuck_fade(&mut self, screen: &Screen, black: Duration) -> Result<Option<Step>, BridgeError> {
+        if !menus::faded(screen) {
+            return Ok(None);
+        }
+        let passage = self.arrival.within(black + BEFORE_THE_FADE);
+        let (lift, load) = if passage { FADE_OF_A_PASSAGE } else { FADE_STUCK };
+        if black > load {
+            if !self.reload {
+                let made_under = self.saved_at.is_some_and(|t| t.elapsed() < black + BEFORE_THE_FADE) || self.loaded_at.is_some_and(|t| t.elapsed() < black + LOADED_INTO_IT);
+                let again = i64::from(self.arrival.stuck_again() / STUCK_AGAIN);
+                self.bad_saves = if made_under { self.bad_saves + 1 } else { again };
+                log_warning!(LOG, "the screen stays black behind a fade that takes no input: loading a save from before it ({} skipped)", self.bad_saves);
+                self.reload = true;
+            }
+            return self.perform(menus::pause_menu(screen)).map(Some);
+        }
+        if black > lift + LIFT_EVERY * self.arrival.lifted && self.arrival.lifted < LIFTS {
+            if let Some(host) = self.story.host().map(str::to_string) {
+                self.arrival.lifted += 1;
+                let taken = self.bridge.call("ClearScreenFade", &[json!(host), json!(0.5), json!(""), json!(0)])?;
+                log_info!(LOG, "the screen is black for {:.0} s now: the game is asked to lift its fade (taken: {taken})", black.as_secs_f64());
+                return Ok(Some(Step::Acted("asked for the fade to be lifted".into())));
+            }
+        }
+        // (Nothing is pressed under a passage's fade: it is no cutscene.)
+        Ok(passage.then(|| Step::Waited("a passage's fade".into())))
+    }
+
+    /// The main menu's "Continue" goes on with the newest save, one laid aside too: where the game was closed after a save was gone back to and
+    /// before it was saved again, the timeline gone back from was played on (2026-12-23: back to quicksave 1431 for the counsellor's life, and the
+    /// next morning on from the autosave she had been led to her death from). The newest save not laid aside is asked for by its number then.
+    pub(super) fn never_continue_one_aside(&mut self, screen: &Screen) {
+        if !screen.has_widget("MainMenu") || screen.has_widget("LoadGame") || self.reload || self.new_game || self.branches.under.is_some() || self.aside.saves.is_empty() {
+            return;
+        }
+        if let Some((quick, number)) = past_the_aside(&gate::newest_first(), &self.aside.saves) {
+            log_info!(LOG, "the newest save is one laid aside: it is not continued");
+            self.load_numbered(quick, number);
+            // (The game is at its main menu: the next story seen is the one loaded, not one that ran before the bot looked.)
+            self.looked |= self.reload;
+        }
     }
 
     /// Whether the save just loaded was only the way to the older one wanted.
@@ -639,11 +716,30 @@ impl Player {
         Some(Step::Acted("the dragon's fall is taken back".into()))
     }
 
+    /// Takes the fight with Ansur back where the game's own mind for him is stuck (turn after turn of his runs out with nothing done): he never takes wing then,
+    /// and the party stands about him for nothing. [`LANDINGS`] times at most, as for his fall on the ground. None where he fights.
+    pub(super) fn dragon_stuck(&mut self) -> Option<Step> {
+        let turns = self.state.stuck.iter().find(|(who, _)| who.contains(combat::plans::ANSUR)).map(|(_, n)| *n)?;
+        if turns < STUCK_TURNS || self.reload || self.landings.0 >= LANDINGS || self.steam.known(combat::plans::CRASH_LANDING) {
+            return None;
+        }
+        self.landings.0 += 1;
+        self.state.stuck.clear();
+        log_warning!(LOG, "Ansur has let {turns} turns run out with nothing done: he is stuck and will never take wing, loading the save before his fight (try {})", self.landings.0 + 1);
+        (self.bad_saves, self.reload) = (0, true);
+        Some(Step::Acted("the fight with the stuck dragon is taken back".into()))
+    }
+
     /// What the objective was after went wrong beyond mending (one of its `undo` flags is set: a roll failed and a
     /// talk became a fight): taken back, as a player loads the save before it. Where the saves themselves hold the wrong
     /// outcome (the flag is found set right after a load, of [`OLDER_SAVES`] older ones too where it was seen to happen), or after [`MAX_UNDO`] tries, the objective is given up and
     /// the story goes on without it. The step, or None when nothing went wrong.
     pub(crate) fn undo(&mut self) -> Result<Option<Step>, BridgeError> {
+        // (A fight over is fought for nothing. The next one, before anybody's turn in it, was taken for the last one's still: the alarm that taking the Orphic Hammer
+        // raises was held against Haarlep's fall, long past, and the save loaded, 2026-12-23.)
+        if !self.state.in_combat() {
+            self.story.fought_for = None;
+        }
         // (In a fight, the objective the fight is fought for, though the story may still believe its talk pursued.)
         let fought = self.story.fought_for.filter(|_| self.state.in_combat()).and_then(|name| walkthrough::MAIN_LINE.iter().find(|o| o.name == name));
         let Some(o) = fought.filter(|o| !o.undo.is_empty()).or_else(|| self.story.current().filter(|o| !o.undo.is_empty())) else { return Ok(None) };
@@ -778,6 +874,15 @@ mod tests {
     fn the_more_saves_in_a_row_proved_bad_the_further_back_the_next_load_goes() {
         assert_eq!(DOOMED_SKIPS[0], 0, "the first bad one: just the next older save");
         assert!(DOOMED_SKIPS.windows(2).all(|w| w[0] < w[1]), "and each bad one in a row goes further");
+    }
+
+    #[test]
+    fn a_save_laid_aside_is_not_gone_on_with_from_the_main_menu() {
+        let saves = [(false, 360), (true, 1439), (true, 1431), (false, 359)];
+        assert_eq!(past_the_aside(&saves, &[(false, 360), (true, 1439)].into()), Some((true, 1431)));
+        assert_eq!(past_the_aside(&saves, &[(true, 1439)].into()), None, "the newest is good");
+        assert_eq!(past_the_aside(&saves, &saves.into()), None, "none is good: the newest it is");
+        assert_eq!(past_the_aside(&[], &saves.into()), None);
     }
 
     #[test]

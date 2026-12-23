@@ -97,7 +97,7 @@ const TAUGHT: [(&str, &[&str]); 6] = [
     ("CAMP_DungeonShar", &["camp in Grymforge"]),
     ("CAMP_DungeonAbbey", &["camp in the chapel's crypt"]),
     ("CAMP_Basement", &["camp in the toll house's cellar"]),
-    ("CTY_HouseOfHope", &["promise Helsik the gauntlets for a way into the House of Hope", "unlock the room above Helsik's shop", "lay Helsik's ritual", "step into the House of Hope"]),
+    ("CTY_HouseOfHope", &["promise Helsik the gauntlets for a way into the House of Hope", "unlock the room above Helsik's shop", "lay Helsik's ritual", "break into the House of Hope"]),
 ];
 /// How long a follower found not to be had yet is taken to stay so.
 const NOT_HAD_HOLDS: Duration = Duration::from_secs(20);
@@ -234,6 +234,21 @@ pub(crate) fn made_since(at: u64) -> Vec<(bool, u64)> {
         let within = |e: &std::fs::DirEntry| std::fs::read_dir(e.path()).ok().into_iter().flatten().flatten().filter_map(|f| f.metadata().ok()?.modified().ok()).max();
         let entries = std::fs::read_dir(dir).ok().into_iter().flatten().flatten();
         let _ = tell.send(entries.filter(|e| within(e).is_some_and(|made| made >= since)).filter_map(|e| save_of(&e.file_name().to_string_lossy())).collect());
+    });
+    told.recv_timeout(SAVE_WAIT).unwrap_or_default()
+}
+
+/// The saves of the game's folder, the newest first (by their own files): a quicksave or not, and the number. Empty where the folder is not to
+/// be read.
+pub(crate) fn newest_first() -> Vec<(bool, u64)> {
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let dir = crate::base::game_home().join("PlayerProfiles/Public/Savegames/Story");
+        let within = |e: &std::fs::DirEntry| std::fs::read_dir(e.path()).ok().into_iter().flatten().flatten().filter_map(|f| f.metadata().ok()?.modified().ok()).max();
+        let entries = std::fs::read_dir(dir).ok().into_iter().flatten().flatten();
+        let mut saves: Vec<_> = entries.filter_map(|e| Some((within(&e)?, save_of(&e.file_name().to_string_lossy())?))).collect();
+        saves.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        let _ = tell.send(saves.into_iter().map(|(_, save)| save).collect());
     });
     told.recv_timeout(SAVE_WAIT).unwrap_or_default()
 }
@@ -575,7 +590,9 @@ mod tests {
         for (name, by) in TAUGHT {
             let land = AREAS.iter().find(|l| l.name == name).map(|l| l.land);
             assert!(by.iter().all(|step| MAIN_LINE.iter().any(|o| o.name == *step && Some(o.level) == land)), "{name}: steps of the line, in its land");
-            assert!(by.last().is_some_and(|step| MAIN_LINE.iter().any(|o| o.name == *step && o.done == Done::SetFoot(name))), "{name}: the last sets foot in it");
+            // (The House of Hope has been looked into before it is broken into: its last step is done by standing in it.)
+            let comes_in = |done: &Done| *done == Done::SetFoot(name) || name == "CTY_HouseOfHope" && matches!(done, Done::Either(Done::Near(..), _));
+            assert!(by.last().is_some_and(|step| MAIN_LINE.iter().any(|o| o.name == *step && comes_in(&o.done))), "{name}: the last sets foot in it");
         }
     }
 }

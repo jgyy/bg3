@@ -68,13 +68,14 @@ const fn beside(spell: &'static str, bars: &'static [&'static str]) -> Call {
 /// (Left out too: the company's own, who die in the fight as anybody called does, and are lost for good then: the owlbear's cub, called in
 /// atop the brain, died there and the game was loaded back from the portal into its mind; Yurgir; and Mizora, whom the call leaves at one
 /// hit point, 2026-12-17.)
-const CALLS: [Call; 14] = [
+const CALLS: [Call; 13] = [
     Call { spell: "Target_END_AllyAbility_IsobelHeal", bars: &["END_ALLYABILITIES_ISOBELALLYCONSUMED"], way: Way::Hurt },
     Call { spell: "Target_END_AllyAbility_RolanArtillery", bars: &["END_ALLYABILTIES_ROLANALLYCONSUMED"], way: Way::Crowd },
     beside("Target_END_AllyAbility_NightsongSummon", &["END_ALLYABILITIES_NIGHTSONGALLYINTERDICTED", "END_ALLYABILITIES_NIGHTSONGALLYCONSUMED"]),
     beside("Target_END_AllyAbility_SteelWatcherSummon", &["END_ALLYABILITIES_WATCHERALLYINTERDICTED", "END_ALLYABILITIES_WATCHERALLYCONSUMED"]),
     beside("Target_END_AllyAbilities_GurSummon", &["END_ALLYABILITIES_GURALLIESINTERDICTED", "END_ALLYABILITIES_VAMPIREALLIESINTERDICTED", "END_ALLYABILITIES_GURALLIESCONSUMED"]),
-    beside("Target_END_AllyAbilities_VeteranSummon", &["END_ALLYABILITIES_VETERANALLIESINTERDICTED", "END_ALLYABILITIES_VERTERANALLIESCONSUMED"]),
+    // (Not the Hellriders, `Target_END_AllyAbilities_VeteranSummon`: Zevlor comes with them, one of the fifteen tieflings who must all live for "Leave No One Behind",
+    // which is given only as the story ends.)
     beside(
         "Target_END_AllyAbilities_FlamingFistSummon",
         &["END_ALLYABILITIES_FLAMINGFISTALLYINTERDICTED", "END_ALLYABILITIES_FLAMINGFISTABILITYINTERDICTED", "END_ALLYABILITIES_FLAMINGFISTALLYCONSUMED"],

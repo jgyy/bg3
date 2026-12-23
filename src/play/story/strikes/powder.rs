@@ -203,9 +203,56 @@ pub(super) fn blast(player: &mut Player, o: &Objective, who: &str, obj: &str) ->
     Ok(Some(Step::Acted(format!("{}: laid the explosive", o.name))))
 }
 
+/// How far its burst reaches, in metres, with room.
+pub(super) const BOMB_BURST: f64 = 5.0;
+/// How far before the rubble's middle, towards whoever throws it, a bomb may burst, in metres: on the rubble's near face (the cave-in's lies six metres before
+/// its middle, where the gnomes dig at it and the ground ends).
+pub(super) const BOMB_SHORT: f64 = 6.5;
+
+/// How much higher or lower than the rubble's middle one may stand and be as near its burst as if level with it, in metres.
+pub(super) const A_FLOOR: f64 = 3.0;
+
+/// How far `p` is from where a bomb thrown from `from` at the rubble at `rubble` may burst: anywhere on the last [`BOMB_SHORT`] metres of its flight.
+pub(super) fn off_the_burst(p: Pos, rubble: Pos, from: Pos) -> f64 {
+    let (dx, dz) = (from[0] - rubble[0], from[2] - rubble[2]);
+    let len = (dx * dx + dz * dz).sqrt().max(0.1);
+    let along = (((p[0] - rubble[0]) * dx + (p[2] - rubble[2]) * dz) / len).clamp(0.0, BOMB_SHORT.min(len));
+    let flat = flat_distance(p, [rubble[0] + dx / len * along, rubble[1], rubble[2] + dz / len * along]);
+    // (Height counts beyond a floor's worth of it: a citizen on the street ten metres above the sewers' bars was in no burst down there, 2026-12-23.)
+    flat.hypot(((p[1] - rubble[1]).abs() - A_FLOOR).max(0.0))
+}
+
+/// The flag of the cave-in over Nere cleared, and that of the first act's lands shut for good.
+const BOMBS_UNTIL: [&str; 2] = [crate::play::story::walkthrough::CAVE_IN_CLEARED, "Act2_PointOfNoReturnReached_a3155f30-b8f3-4db5-ac21-d3036f4426e3"];
+/// A part of the name of every smokepowder bomb.
+pub(crate) const BOMB_KIND: &str = "GRN_Bomb_A";
+
+/// Whether the party's smokepowder bombs are kept for the cave-in over Nere, which nothing else it has breaks (two of them: one laid to warn the gnomes off,
+/// one thrown): while it stands and can be gone to, none is thrown in a fight, sold or left in the camp's chest.
+pub(crate) fn bombs_owed(player: &Player) -> Result<bool, BridgeError> {
+    for flag in BOMBS_UNTIL {
+        if player
+            .bridge
+            .query("GetFlag", &[serde_json::json!(flag), serde_json::json!("NULL_00000000-0000-0000-0000-000000000000"), serde_json::Value::Null])?
+            .and_then(|a| a.get(2).and_then(serde_json::Value::as_i64))
+            == Some(1)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_burst_does_not_reach_the_street_above() {
+        let (bars, from) = ([258.8, -7.5, 36.3], [258.0, -7.5, 22.0]);
+        assert!(off_the_burst([258.3, 3.1, 41.2], bars, from) > BOMB_BURST, "ten metres above");
+        assert!(off_the_burst([258.3, -5.5, 39.0], bars, from) < BOMB_BURST, "beside them, a little higher");
+    }
 
     #[test]
     fn whoever_backed_off_is_not_walked_back_up() {

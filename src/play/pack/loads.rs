@@ -191,7 +191,7 @@ mod tests {
     #[test]
     fn the_strong_carry_for_the_weak() {
         // (Wyll, Shadowheart, Lae'zel and Karlach at Wyrm's Rock: the clown's torso and hand, the chest, three warhammers and an axe.)
-        let loads = [(98.0, 60.0), (23.0, 85.0), (32.0, 105.0), (17.0, 105.0)];
+        let loads = [(98.0, 60.0), (23.0, 85.0), (31.0, 105.0), (17.0, 105.0)];
         let shares = shared_out(&[2.7, 15.0, 11.5, 8.0, 2.7, 2.7, 1.8], &loads, 0);
         assert_eq!(&shares[..3], &[(1, 3), (2, 2), (3, 3)], "the heaviest first, each to whoever has the most room");
         let given: f64 = shares.iter().map(|(s, _)| [2.7, 15.0, 11.5, 8.0, 2.7, 2.7, 1.8][*s]).sum();

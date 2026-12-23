@@ -325,7 +325,7 @@ pub(crate) fn refused(player: &Player, who: &str) -> bool {
 }
 
 /// How soon the game takes up a jump it makes: 419 of 423 were within a twentieth of a second.
-const TAKEN_UP: Duration = Duration::from_millis(600);
+pub(super) const TAKEN_UP: Duration = Duration::from_millis(600);
 
 /// Whether the game has passed a jump over without a word (the same one ordered again after a refusal, above all: it was waited
 /// out for three seconds each time).
@@ -453,11 +453,11 @@ pub(super) struct Ordered {
     /// the spots it was told to jump to, the last one last
     spots: Vec<Pos>,
     /// when the last was ordered
-    at: Instant,
+    pub(super) at: Instant,
     /// how many were ordered about there, none of them made
     tries: u32,
     /// the game's events up to the last order (what it said of that one comes after)
-    seq: i64,
+    pub(super) seq: i64,
 }
 
 /// How many jumps a companion is told from about one place, none of them made, before no jump is made there.

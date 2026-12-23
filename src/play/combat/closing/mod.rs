@@ -18,7 +18,7 @@ use crate::play::story::upkeep::REVIVIFY_SCROLL;
 use crate::play::story::walkthrough::Objective;
 use crate::play::{story, Player, Step};
 pub(super) use goal::{casts_there, go_through, make_for};
-pub(super) use party::{join_fight, regroup, spread, strays, Ground};
+pub(super) use party::{join_fight, regroup, spread, strays, Ground, DISENGAGE};
 
 /// A walk nearer an enemy.
 #[derive(Debug, Clone, PartialEq)]
@@ -329,6 +329,11 @@ fn refused(player: &mut Player, who: &str, t: &Turn, towards: &str, from: Pos, a
         return Ok(None);
     }
     let foes = tactics::foes(player, who)?;
+    // (Nothing is held back from in the brain's mind: all fallen rise when it dies, and all is lost when it lives. Lae'zel stood two of its rounds out near
+    // death, and the brain won, 2026-12-23.)
+    if super::mind::inside(&foes) {
+        return Ok(None);
+    }
     let spent = foes.iter().any(|e| e.name == towards) && player.bridge.hitpoints(who)?.zip(player.bridge.max_hitpoints(who)?).is_some_and(|(hp, max)| (hp as f64) < max as f64 * NEAR_DEATH);
     if spent {
         return Ok(Some("near death"));
@@ -346,12 +351,12 @@ fn refused(player: &mut Player, who: &str, t: &Turn, towards: &str, from: Pos, a
     }
     // (Nor far from whom it guards: the party chased the archers fifteen metres off Halsin's portal while the shades at
     // it broke it.)
-    let kept_at = party::watched(player, &foes)?;
+    let kept_at = party::watched(player, &foes, bold)?;
     if !kept_at.is_empty() && kept_at.iter().all(|k| flat_distance(*k, at) > LEASH && flat_distance(*k, at) > flat_distance(*k, from)) {
         return Ok(Some("it would leave whom it guards"));
     }
     // (Nor away from the party, after an enemy: a fight is the party's, not each one's. The user, 2026-12-20: "i dont want battle to be separated".)
-    if !super::mind::inside(&foes) && foes.iter().any(|e| e.name == towards) && party::leaves(player, who, from, at, foes.len(), t.closing_in)? {
+    if foes.iter().any(|e| e.name == towards) && party::leaves(player, who, from, at, foes.len(), t.closing_in)? {
         return Ok(Some("it would leave the party"));
     }
     // (One free blow is a fair price for the fight's leader, struck at by one who is hale: the whole party shot at Cazador from

@@ -1,7 +1,7 @@
 //! The orders of an objective's goal: walking up and talking, using, taking or attacking, trying one after another,
 //! exploring, hunting and travelling, one order at a time.
 
-use super::strikes::{breach, cast_on, out_of_sight, shock, shoot, stand, strike, threshold, too_far, way_in, BLOW_EVERY, CAST_FROM, ON_THE_SPOT, STAND_NEAR, WEAPON_SHOT};
+use super::strikes::{breach, cast_on, out_of_sight, shock, shoot, stand, strike, threshold, too_far, way_in, BLOW_EVERY, ON_THE_SPOT, STAND_NEAR, WEAPON_SHOT};
 use super::*;
 use crate::bridge::osi::Pos;
 
@@ -197,6 +197,9 @@ pub(super) fn after_use(player: &Player) -> Duration {
     at_speed(player, AFTER_USE_GAME)
 }
 
+/// How long after a talk no save is made at a fight's door: the talk may have begun it.
+const TALKED: Duration = Duration::from_secs(8);
+
 /// Orders `who` towards the objective's goal (one order; the engine carries it out over the next moments). An order that
 /// told the game nothing (no way found, somebody waited for) is none under way: the story looks again in a moment, not
 /// after the time an order is given (a thousand seconds of six hours' play were stood so, by the idle watch's count).
@@ -220,7 +223,10 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
     if let Some(step) = waypoint::out_from_under(player, who, o)? {
         return Ok(step);
     }
-    if o.rested && player.story.saved_for != Some(o.name) && !player.state.in_combat() {
+    // (Never as a talk ends, which may be the fight's beginning: saved the second Ansur rose from his bones, twice, the game never had him take a turn again,
+    // each of them running out after five seconds; saved well before it, three times, he fought. 2026-12-23.)
+    let talked = player.state.in_dialog() || player.story.dialog_seen.is_some_and(|t| t.elapsed() < TALKED);
+    if o.rested && !talked && player.story.saved_for != Some(o.name) && !player.state.in_combat() {
         // A hard fight ahead: the game is kept at its door (some way off: what waits there may come out to meet
         // the party), so that the fight lost is taken up again from here and not from a land away.
         if let Some(d) = target(&o.goal).map(|t| player.bridge.distance(who, t)).transpose()?.flatten().filter(|d| *d <= DOOR) {
@@ -524,6 +530,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
         Goal::Take(kind) if kind.starts_with('~') => return super::loot::jars::fallen(player, who, &kind[1..], o),
         Goal::Take(item) => {
             // Where it is: lying in the world, or in something (a body, a chest), which is walked up to instead.
+            let made = super::loot::jars::made_of(player, item)?;
+            let item = made.as_deref().unwrap_or(item);
             let holder = super::loot::jars::holder(player, item)?;
             // (A shadow that watches the item is waited out: the party seen by it is sent back to the start of its walk.)
             // (The Soft-Step key is saved for before it is walked to: a game lost on the way (a graphics crash) would lose it.)
@@ -645,7 +653,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
         Goal::Shock(struck) => return shock(player, who, o, struck),
         Goal::Vanish(gap) => return super::strikes::vanish(player, who, o, gap),
         Goal::Cast(spell, obj) => {
-            if travel::walk_up(player, who, obj, CAST_FROM, CAST_FROM, o.name)? {
+            if travel::walk_up(player, who, obj, super::strikes::cast_from(spell), super::strikes::cast_from(spell), o.name)? {
                 return cast_on(player, o, spell, obj);
             }
         }
@@ -777,6 +785,8 @@ const GIVE_UP: Duration = Duration::from_secs(1800);
 /// to be had from the prey about: the story's own quests give it faster, and the hunt is taken up again when nothing
 /// else is left).
 const HUNT_TIME: Duration = Duration::from_secs(20 * 60);
+/// How long the city's traders are gone round before the brain: a quarter of an hour of it sold more than it bought, 2026-12-23.
+const STOCK_TIME: Duration = Duration::from_secs(3 * 60);
 /// How long a hunt that grows the party to the level of the stage ahead is given: that level must be had (it ends of
 /// itself, before this, when it finds no prey).
 const GROW_TIME: Duration = Duration::from_secs(2 * 3600);
@@ -785,6 +795,7 @@ const GROW_TIME: Duration = Duration::from_secs(2 * 3600);
 pub(super) fn patience(o: &Objective) -> Duration {
     match o.goal {
         Goal::Hunt if matches!(o.done, Done::PartyLevel(_)) => GROW_TIME,
+        Goal::Shop(_) if o.name == "stock up for the brain" => STOCK_TIME,
         Goal::Hunt | Goal::Shop(_) => HUNT_TIME,
         Goal::Explore | Goal::Busk | Goal::Forge => EXPLORE_TIME,
         Goal::Nights => NIGHTS_TIME,

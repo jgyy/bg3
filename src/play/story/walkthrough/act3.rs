@@ -283,6 +283,8 @@ const GUR_ASKED: &str = "WYR_GurCamp_State_GaveQuestToKillCazador_109ed582-3803-
 pub(crate) const OX: &str = "S_GLO_DevilishOx_49eb5b4b-c6ed-4d37-8f68-97b1128b7d56";
 /// The apple it turns into to be carried past the city's gate (kept in a pack until the city: never sold, sent or eaten).
 const OX_APPLE: &str = "S_GLO_DevilishOx_AppleForm_2fb8359f-7fa7-4dab-8e0f-c1edef958a73";
+/// It was told it would be carried in, and lies about as an apple from then on.
+const OX_AGREED: &str = "WYR_DevilishOx_Event_PlayerAgreesToHelpOx_770092da-b4f4-40f5-bec8-aa9a6af0a2f4";
 /// It was carried in.
 const OX_IN_CITY: &str = "LOW_DevilishOx_State_HelpedPhasmToCity_d1498063-a466-4f43-8cb5-103baa46c753";
 /// The postmaster of Wyrm's Crossing, whose pigeons went missing with a letter each.
@@ -366,7 +368,14 @@ pub(super) const LINE: &[Objective] = &[
         optional: true,
         prefer: &["is safe with me", "fine. i'll help you", "fine. i'll go", "i suppose so", "yes. thank you"],
         avoid: &["tear the creature", "show you incapable", "coming out of hiding", "is that a threat", "you're on your own", "attack", "homicidal"],
-        ..plain("agree to carry the strange ox into the city", "BGO_Main_A", Goal::Talk(OX), Done::Either(&Done::Held(OX_APPLE), &Done::Flag(OX_IN_CITY)))
+        ..plain("agree to carry the strange ox into the city", "BGO_Main_A", Goal::Talk(OX), Done::Either(&Done::Flag(OX_AGREED), &Done::Flag(OX_IN_CITY)))
+    },
+    // (The apple is not put in the pack: it lies where the ox stood. Never picked up, it lay in Rivington to the end of the story, and the ox was not among
+    // the allies: the user, 2026-12-23, "where strange ox?".)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Flag(OX_AGREED)),
+        ..plain("pick up the apple the strange ox turned into", "BGO_Main_A", Goal::Take(OX_APPLE), Done::Either(&Done::Held(OX_APPLE), &Done::Flag(OX_IN_CITY)))
     },
     // Act3_WYR_GurCamp.txt: the Gur's leader asks that their children be brought back from Cazador's palace (with Astarion
     // of the party she hears him out first). Never the answers that hand him over or walk off.
@@ -901,7 +910,16 @@ pub const THRONE: &[Objective] = &[
 pub const GORTASH_FALL: &[Objective] = &[
     // Act3_WYR_KillDirectorGortash.txt: no pact. Every answer he takes leads to the fight once the Throne or the Foundry is gone, and what
     // he did to Karlach is settled where she stands by: his body, looted with her there, has her say it (GLO_Origin_Karlach_PostEA.txt).
-    Objective { with: &[KARLACH], ..plain("go back to Wyrm's Rock for Gortash", "CTY_Main_A", Goal::Use(TO_WYRMS_ROCK), Done::Either(&Done::LeftLevel("CTY_Main_A"), &GORTASH_DEAD)) },
+    // (Until his stone is the party's, not only until he is dead: with him dead and the stone left on him the party went for the brain without it, 2026-12-23. Nor for ever: given up there, it had the party go back and forth between the two lands.)
+    Objective {
+        with: &[KARLACH],
+        ..plain(
+            "go back to Wyrm's Rock for Gortash",
+            "CTY_Main_A",
+            Goal::Use(TO_WYRMS_ROCK),
+            Done::Either(&Done::LeftLevel("CTY_Main_A"), &Done::Either(&Done::Flag(GORTASH_STONE), &Done::GivenUp("take Gortash's stone, Karlach by him"))),
+        )
+    },
     Objective { with: &[KARLACH], ..plain("go up to Gortash's office", "BGO_Main_A", Goal::Use(OFFICE_DOOR), Done::Either(&Done::Opened(OFFICE_DOOR), &GORTASH_DEAD)) },
     Objective {
         with: &[KARLACH],

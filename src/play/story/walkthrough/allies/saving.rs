@@ -112,12 +112,7 @@ pub(crate) const LEDGER: [Keeper; 29] = [
         cover: Cover::Declined("the parents are never killed"),
     },
     Keeper { who: "Jaheira", flag: "GLO_Origin_PartOfTheTeam_Jaheira_d7d29efe-70bb-47c2-9db3-bc8a10347bc6", side: Side::Good, cover: Cover::Walk("recruit Jaheira") },
-    Keeper {
-        who: "Yurgir",
-        flag: "LOW_Orthon_State_PromisedENDSupport_b412f8bc-1cc6-2ac9-058e-8a5d06e77c5a",
-        side: Side::Evil,
-        cover: Cover::Open("his farewell comes after Raphael's fall in the House of Hope, which the walkthrough only peeks into (allies/hope.rs)"),
-    },
+    Keeper { who: "Yurgir", flag: "LOW_Orthon_State_PromisedENDSupport_b412f8bc-1cc6-2ac9-058e-8a5d06e77c5a", side: Side::Evil, cover: Cover::Walk("bid Yurgir farewell") },
     Keeper { who: "Viconia", flag: "LOW_SharGrotto_Event_SurrenderShadowheart_bfc7f3b7-4e58-44e1-bb58-131ee77fc0ad", side: Side::Evil, cover: Cover::Declined("Shadowheart is never given up") },
     Keeper {
         who: "the Zhentarim",
@@ -179,7 +174,7 @@ pub(crate) const LEDGER: [Keeper; 29] = [
         who: "Mol",
         flag: "LOW_Guildhall_State_MolHelpsPlayerInEND_5c4d5b0f-a9bb-4fe0-8003-2af9213a64b0",
         side: Side::Good,
-        cover: Cover::Open("her contract lies in the House of Hope behind an infernal gem, and a failed Persuasion with her is for good"),
+        cover: Cover::Open("her contract lies in Raphael's vault in the House of Hope, whose portrait the walkthrough leaves shut (allies/hope.rs), and a failed Persuasion with her is for good"),
     },
     Keeper { who: "the kuo-toa", flag: "END_GatherYourAllies_Event_KuotoaPromisedENDSupport_099fbdae-4e4f-eecd-6747-8d5a9f59fe22", side: Side::Good, cover: Cover::Talk("UND_KuoToaGod_HighPriest") },
     Keeper {

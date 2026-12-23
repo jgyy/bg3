@@ -189,6 +189,7 @@ pub unsafe extern "C" fn SDL_CreateWindow(title: *const c_char, x: c_int, y: c_i
 pub unsafe extern "C" fn SDL_PollEvent(event: *mut SdlEvent) -> c_int {
     crate::start();
     if NEW_FRAME.swap(false, Ordering::AcqRel) {
+        crate::speed::wait_for_its_turn();
         FRAME.fetch_add(1, Ordering::Relaxed);
         crate::jobs::MAIN.run_all();
         let waiting = PENDING.lock().map_or(true, |q| !q.is_empty());

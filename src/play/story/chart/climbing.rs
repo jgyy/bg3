@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant};
 
 use super::doors::{closed, try_door};
+use super::jumps::TAKEN_UP;
 use super::ladders::GATES;
 use super::{passages, take, LOG};
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
@@ -27,6 +28,24 @@ const CLIMBS_WITHIN: Duration = Duration::from_secs(150);
 
 /// How long a ladder with no way on from its end is left out of the ways, beyond what one is left out for anyway.
 const NO_WAY_ON: Duration = Duration::from_secs(25 * 60);
+
+/// The longest a jump the game has taken up is left to end, in the bot's time (one of sixteen metres took 1.1 s).
+const ALOFT_MOST: Duration = Duration::from_secs(4);
+
+/// Whether one told to jump `age` ago is over the gap still: the game has said nothing of the jump's end (`word`: whether it refused it), nor passed the
+/// order over (`unheard`).
+fn aloft(age: Duration, word: Option<bool>, unheard: bool) -> bool {
+    age < ALOFT_MOST && word.is_none() && !unheard
+}
+
+/// Whether `who` is in the middle of a jump it was told to make: no other order is given it till it lands. (An order to walk takes one out of the air, back
+/// to where it jumped from. Called back to the party half a second after each jump, Gale and Lae'zel jumped nine and six times over one gap of the astral
+/// prism and never came down on its far side, the host alone beyond it, 2026-12-23: "the jumping is buggy", "i dont want party to split".)
+pub(crate) fn mid_jump(player: &Player, who: &str) -> bool {
+    let Some(last) = player.travel.chart.ordered.get(guid(who)) else { return false };
+    let word = player.state.outcome(who, last.seq, |spell| spell == "Projectile_Jump");
+    aloft(last.at.elapsed(), word, player.state.unanswered(who, last.seq, last.at, TAKEN_UP))
+}
 
 /// Whether `who` stands where it was last ordered over a climb or gap without an item, and climbs nothing: the order was not taken up.
 fn not_begun(player: &mut Player, who: &str) -> Result<bool, BridgeError> {
@@ -166,5 +185,20 @@ impl super::Chart {
     /// Forgets the ladders climbed of late (a fight won: its climbs up and down were no loop of an errand's).
     pub(crate) fn forget_climbs(&mut self) {
         self.climbs.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_jumper_is_let_be_till_it_lands() {
+        let soon = Duration::from_millis(500);
+        assert!(aloft(soon, None, false), "in the air");
+        assert!(!aloft(soon, Some(false), false), "landed");
+        assert!(!aloft(soon, Some(true), false), "refused");
+        assert!(!aloft(soon, None, true), "the order passed over");
+        assert!(!aloft(Duration::from_secs(5), None, false), "nothing is waited for for good");
     }
 }

@@ -48,6 +48,36 @@ pub fn real_unix_ms() -> u64 {
     real_ns(libc::CLOCK_REALTIME) / 1_000_000
 }
 
+/// The least real time from the start of one frame to the next, in microseconds (0: none).
+static PACE: AtomicU64 = AtomicU64::new(0);
+/// When the last frame was let start, on the real clock.
+static STARTED: AtomicU64 = AtomicU64::new(0);
+
+/// Has the game draw no more than `fps` frames a real second (0: as many as it can). Its own limit goes by its clock, which the bot runs fast; without
+/// one it kept the graphics chip at 98% of its time, and what else was on the screen waited for its frames.
+pub fn pace(fps: u32) {
+    PACE.store(if fps == 0 { 0 } else { 1_000_000 / u64::from(fps) }, Ordering::Relaxed);
+}
+
+/// How long a frame that would start at `now` waits, the last one started at `last`, with `least` between the two (all in microseconds).
+fn early_by(now: u64, last: u64, least: u64) -> u64 {
+    (last + least).saturating_sub(now).min(least)
+}
+
+/// Holds a new frame back until it is due (see [`pace`]).
+pub fn wait_for_its_turn() {
+    let least = PACE.load(Ordering::Relaxed);
+    if least == 0 {
+        return;
+    }
+    let now = real_us();
+    let early = early_by(now, STARTED.load(Ordering::Relaxed), least);
+    if early > 0 {
+        std::thread::sleep(std::time::Duration::from_micros(early));
+    }
+    STARTED.store(now + early, Ordering::Relaxed);
+}
+
 /// The clocks that may run fast (by id): `CLOCK_REALTIME`, `CLOCK_MONOTONIC`, `CLOCK_MONOTONIC_RAW`,
 /// `CLOCK_REALTIME_COARSE`, `CLOCK_MONOTONIC_COARSE`, `CLOCK_BOOTTIME` (not the CPU-time clocks).
 #[cfg(target_os = "linux")]
@@ -397,5 +427,12 @@ mod tests {
         set_clocks(&CLOCKS.map(|c| c as u32));
         assert_eq!(fast_clocks().len(), CLOCKS.len(), "all of them again");
         assert_eq!(get(), 1.0);
+    }
+
+    #[test]
+    fn a_frame_too_early_waits_for_its_turn() {
+        assert_eq!(early_by(100_000, 90_000, 16_666), 6_666);
+        assert_eq!(early_by(120_000, 90_000, 16_666), 0, "late already");
+        assert_eq!(early_by(100, 1_000_000, 16_666), 16_666, "never longer than one frame's time");
     }
 }

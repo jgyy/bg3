@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use super::walkthrough::progress::done;
-use super::walkthrough::{GALE, KARLACH, LAEZEL, MAIN_LINE, RECRUIT, SHADOWHEART};
+use super::walkthrough::{GALE, KARLACH, LAEZEL, MAIN_LINE, RECRUIT, SHADOWHEART, THE_BOAT};
 use super::{travel, upkeep, Objective, Player, Step};
 use crate::bridge::osi::same;
 use crate::bridge::ui::Screen;
@@ -105,6 +105,13 @@ fn change(party: &[String], host: &str, wanted: &[&str]) -> Option<Change> {
     stand_in.or_else(usual).map(|m| Change::Out(m.clone()))
 }
 
+/// Who goes along to the last battle: the `usual` three, Karlach in Gale's place. (The brain's mind is to be broken in five rounds, and in the battle won on
+/// 2026-12-22 it was Lae'zel's blows that did nearly all of it: Karlach strikes as hard, a second pair of hands for it.)
+fn for_the_brain(usual: &[&'static str], host: &str) -> Vec<&'static str> {
+    let hers = !same(host, KARLACH) && !usual.iter().any(|c| same(c, KARLACH));
+    usual.iter().map(|c| if hers && same(c, GALE) { KARLACH } else { c }).collect()
+}
+
 /// Whether the party, short of somebody now, is filled up by the changes here: in camp, for an objective played with somebody or in the
 /// lands where the usual three are had back.
 pub(super) fn sees_to_it(player: &Player, host: &str) -> bool {
@@ -123,6 +130,7 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
         player.story.roster_of.arrived = None;
     }
     let usual = walking_with(host, player.story.lead);
+    let brain = for_the_brain(&usual, host);
     if let Some(step) = answered(player, o)? {
         return Ok(Some(step));
     }
@@ -164,6 +172,8 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
     let trained: Vec<&str> = trained.iter().map(String::as_str).collect();
     let wanted: &[&str] = match o.with {
         [] if !trained.is_empty() => &trained,
+        // (In the camp the party rests in before the boat, never a journey of its own.)
+        [] if camped && o.name == THE_BOAT && super::company::of_the_team(player, KARLACH)? => &brain,
         [] if camped && HAD_BACK_IN.contains(&o.level) => &usual,
         // (The one the Dark Urge courts walks with it from the first camp she stands in, see `party::walking_with`.)
         [] if camped && player.story.lead.urge && super::company::of_the_team(player, KARLACH)? => &[KARLACH],
@@ -305,8 +315,14 @@ fn wanted_soon(player: &mut Player, host: &str, party: &[String], o: &Objective)
     if guests.is_empty() {
         return Ok(false);
     }
-    let after = MAIN_LINE.iter().position(|m| m.name == o.name).map_or(0, |i| i + 1);
-    for next in MAIN_LINE.iter().skip(after).filter(|m| m.level == o.level && !m.with.is_empty()).take(SOON) {
+    // (Those before it in the line are looked at too, the nearest to it first: a side matter is taken up in passing, before a step of the line
+    // that stands above it. Karlach was left in camp for Gale between Gortash's fall and his stone, which is had with her by him, and fetched
+    // again a minute later, 2026-12-23.)
+    let at = MAIN_LINE.iter().position(|m| m.name == o.name).unwrap_or(0);
+    let asks = |m: &&Objective| m.level == o.level && !m.with.is_empty();
+    let after = MAIN_LINE.iter().skip(at + 1).filter(asks).take(SOON);
+    let before = MAIN_LINE[..at].iter().rev().filter(asks).take(SOON);
+    for next in after.chain(before) {
         let needed = next.with.iter().any(|w| guests.iter().any(|g| same(g, w)));
         if needed && !player.story.given_up.contains_key(next.name) && !done(player, host, o.level, next)? {
             return Ok(true);
@@ -368,6 +384,14 @@ mod tests {
     /// A party of the host and these.
     fn of(members: &[&str]) -> Vec<String> {
         std::iter::once(TAV).chain(members.iter().copied()).map(str::to_string).collect()
+    }
+
+    #[test]
+    fn karlach_goes_to_the_last_battle_in_gale_s_place() {
+        let wyll = crate::play::story::walkthrough::WYLL;
+        assert_eq!(for_the_brain(&[SHADOWHEART, LAEZEL, GALE], wyll), vec![SHADOWHEART, LAEZEL, KARLACH]);
+        assert_eq!(for_the_brain(&[SHADOWHEART, LAEZEL, GALE], KARLACH), vec![SHADOWHEART, LAEZEL, GALE], "she leads it herself");
+        assert_eq!(for_the_brain(&[SHADOWHEART, LAEZEL, KARLACH], GALE), vec![SHADOWHEART, LAEZEL, KARLACH]);
     }
 
     #[test]

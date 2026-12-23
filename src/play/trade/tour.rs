@@ -41,7 +41,7 @@ const CAMP_AGAIN: Duration = Duration::from_secs(10 * 60);
 /// How long a round of the camp's traders counts as under way after it was last gone on with (the party may be called away from it).
 const CAMP_PACE: Duration = Duration::from_secs(20);
 /// How many trades may go wrong at one shop before the party goes on to the next.
-const BROKEN_MOST: u32 = 4;
+const BROKEN_MOST: u32 = 2;
 /// How far from the host a trader of the camp's round stands to be in the camp (one of its guests who sells elsewhere too, Barcus at
 /// Last Light, is not walked to from it).
 const CAMP_WIDE: f64 = 80.0;

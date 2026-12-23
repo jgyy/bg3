@@ -121,6 +121,12 @@ fn steps(player: &mut Player, host: &str, level: &str, quest: &Quest) -> Result<
     Ok(out)
 }
 
+/// The steps of the quests the journal has not closed, nor the gates let go.
+pub(crate) fn steps_left(player: &Player) -> Vec<&'static str> {
+    let visits = &player.story.explore.visits;
+    quests().filter(|quest| !visits.book.closed.contains_key(quest.id) && !visits.let_go.contains(&kept_as(quest))).flat_map(|quest| quest.by.iter().copied()).collect()
+}
+
 /// The quests still open that `before` is not to be taken without, the party in the land `here`.
 pub(super) fn owed(player: &mut Player, here: &str, before: &str) -> Result<Vec<Owed>, BridgeError> {
     let Some(host) = player.story.host().map(str::to_string) else { return Ok(Vec::new()) };

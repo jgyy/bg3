@@ -22,6 +22,8 @@ const FALLEN_KEPT: usize = 60;
 const SILENCED: &str = "SILENCED";
 /// The status of what stands in the middle of a sphere of silence, laid on it by whoever keeps the sphere in mind.
 const SILENCES_ABOUT: &str = "SILENCED_AURA";
+/// The blessings that give all a long rest does, a night's or not: the devices of the nautiloid's kind and the pool of Raphael's boudoir, and the last battle's.
+const MADE_WHOLE: [&str; 2] = ["TUT_RESTORATION", "END_RESTORATION"];
 /// What the game lays on the dragon Ansur as his flight is broken, by his death or a stun: the achievement "Crash Landing" is given for it.
 const OUT_OF_THE_AIR: &str = "DRAGON_SKELETAL_FLIGHTSTATE_INTERRUPTED";
 /// The status of one who took in the Astral-touched tadpole (`TAD_PARTIAL_CEREMORPH`): the powers screen holds six tadpoles more for them.
@@ -73,6 +75,10 @@ pub struct GameState {
     /// who or what a tadpole specimen last came into the hold of (one of the party, or a body the story put it on), until the
     /// Illithid Powers screen is thought of
     pub tadpole_found: Option<String>,
+    /// the things themselves of the kinds the line takes that are made only on the way (by the kind's GUID)
+    pub made: BTreeMap<String, String>,
+    /// who was made whole at once, as by a long rest, each time anew (see [`MADE_WHOLE`])
+    pub whole: Vec<String>,
     /// whether the dragon Ansur was knocked out of the air (see [`OUT_OF_THE_AIR`])
     pub crashed: bool,
     /// what fell out of things broken and bodies, the latest last (the ore of a vein lies where it fell)
@@ -147,6 +153,8 @@ pub struct GameState {
     /// who struck one of the party in the running fight (their full names, until the fight ends): whoever strikes is a foe, whatever
     /// the bot was told of it (see `combat::plans::bystander`)
     pub strikers: std::collections::BTreeSet<String>,
+    /// whose turns ran out in the running fight with nothing done (their full names), and how many in a row: the game's own mind for them is stuck
+    pub stuck: BTreeMap<String, u32>,
 }
 
 /// How long a blow out of a fight counts.
@@ -211,7 +219,10 @@ impl GameState {
             "bg3bot:StoryLoaded" => {
                 let stories = self.stories + 1;
                 let credits = self.credits;
-                *self = GameState { cursor: self.cursor, stories, credits, ..GameState::default() };
+                // (The story tells but once what it makes: Gortash's gloves were forgotten at every load, "it is not there", and the party set out for the
+                // brain without the stone in them, 2026-12-23. A thing the save loaded does not have is told by its not being about.)
+                let made = std::mem::take(&mut self.made);
+                *self = GameState { cursor: self.cursor, stories, credits, made, ..GameState::default() };
             }
             "LevelGameplayStarted" => {
                 self.level = Some(e.s(0).to_string());
@@ -247,6 +258,7 @@ impl GameState {
                     self.turns.clear();
                     self.disabled.clear();
                     self.strikers.clear();
+                    self.stuck.clear();
                     self.round = 0;
                 }
             }
@@ -259,6 +271,9 @@ impl GameState {
                 }
                 if status == SILENCES_ABOUT {
                     self.spheres.insert(whom.to_string(), by.to_string());
+                }
+                if MADE_WHOLE.contains(&status) {
+                    self.whole.push(whom.to_string());
                 }
                 if status == OUT_OF_THE_AIR {
                     self.crashed = true;
@@ -289,6 +304,10 @@ impl GameState {
                 self.silences.retain(|_, of| !of.is_empty());
             }
             "CombatRoundStarted" => self.round = e.i(1),
+            "CombatTurnTimedOut" => *self.stuck.entry(e.s(0).to_string()).or_default() += 1,
+            "UsingSpell" if !self.stuck.is_empty() => {
+                self.stuck.remove(e.s(0));
+            }
             "TurnStarted" => {
                 self.fight_events += 1;
                 self.turn_starts += 1;
@@ -410,6 +429,10 @@ impl GameState {
             "ItemEnteredTrigger" if e.s(1).contains("AdamantineForge_SpawnBoxTrigger") => self.fell(e.s(0)),
             // (A tadpole specimen come into a pack: it is one to spend from then on, see `menus::tadpoles`.)
             "TemplateAddedTo" if e.s(0).contains("TadpolePowerJar") => self.tadpole_found = Some(e.s(2).to_string()),
+            // (Gortash's gloves are made as he falls, and may end up in a pouch by him: which thing they are is told only now.)
+            "TemplateAddedTo" if crate::play::story::loot::jars::made_on_the_body(e.s(0)) => {
+                self.made.insert(guid(e.s(0)).to_string(), e.s(1).to_string());
+            }
             // (A deed of somebody's background: a point of inspiration for the whole party, four at most, spent on failed rolls by
             // `dialog`.)
             "BackgroundGoalRewarded" if fresh(e.ms) => log_info!(LOG, "{} earned the party a point of inspiration", e.s(0)),
@@ -626,6 +649,14 @@ mod tests {
     }
 
     #[test]
+    fn which_thing_was_made_outlasts_a_load() {
+        let gloves = "MAG_Gortash_Gloves_f7d87a7a-e5aa-4bc9-ba51-4e2df3e0bae0";
+        let mut s = GameState::default();
+        s.apply_all(&[ev(1, "TemplateAddedTo", &[json!(gloves), json!("63ae103a-b370-45ae-8c9c-46f8f8f8d4f0")]), ev(2, "bg3bot:StoryLoaded", &[])]);
+        assert_eq!(s.made.get(guid(gloves)).map(String::as_str), Some("63ae103a-b370-45ae-8c9c-46f8f8f8d4f0"));
+    }
+
+    #[test]
     fn the_answer_to_a_roll_the_bot_asked_for_is_kept_by_the_name_it_asked_under() {
         let mut s = GameState::default();
         s.apply(&ev(4, "RollResult", &[json!("bg3bot_pick"), json!("Tav"), json!("S_Chest_1"), json!(1), json!(0), json!(0)]));
@@ -642,11 +673,23 @@ mod tests {
         let mut s = GameState::default();
         s.apply(&ev(1, "StatusApplied", &[json!(karlach), json!("BLESS"), json!(none), json!(1)]));
         assert_eq!(s.tadpole_found, None, "another status is none of it");
+        assert!(s.whole.is_empty());
+        s.apply(&ev(1, "StatusApplied", &[json!(karlach), json!("TUT_RESTORATION"), json!(none), json!(9)]));
+        assert!(s.whole.len() == 1 && s.whole[0].contains("2c76687d"), "bathed in Raphael's pool");
         assert!(!s.crashed);
         s.apply(&ev(3, "StatusApplied", &[json!("S_WYR_SkeletalDragon_67770922-5e0a-40c5-b3f0-67e8eb50493a"), json!(OUT_OF_THE_AIR), json!(none), json!(3)]));
         assert!(s.crashed, "Ansur was struck out of the air");
         s.apply(&ev(2, "StatusApplied", &[json!(karlach), json!("TAD_PARTIAL_CEREMORPH"), json!(none), json!(2)]));
         assert!(s.tadpole_found.is_some_and(|who| who.contains("2c76687d")), "the powers screen is to be gone through for them");
+    }
+
+    #[test]
+    fn turns_that_run_out_are_counted_until_the_one_acts() {
+        let (mut s, dragon) = (GameState::default(), "S_WYR_SkeletalDragon_67770922-5e0a-40c5-b3f0-67e8eb50493a");
+        s.apply_all(&[ev(1, "CombatTurnTimedOut", &[json!(dragon)]), ev(2, "CombatTurnTimedOut", &[json!(dragon)])]);
+        assert_eq!(s.stuck.get(dragon), Some(&2), "two turns with nothing done");
+        s.apply_all(&[ev(3, "UsingSpell", &[json!(dragon), json!("Target_Slam_Dragon_Skeletal")])]);
+        assert!(s.stuck.is_empty(), "he fights after all");
     }
 
     #[test]

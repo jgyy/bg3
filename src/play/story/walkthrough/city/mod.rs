@@ -11,7 +11,7 @@ pub(super) mod wyrmway;
 /// The journey back to Rivington and Wyrm's Rock from the Lower City.
 pub(crate) const BACK_OVER_THE_BRIDGE: &str = "go back over the bridge for the quests left there";
 /// The boat to the Morphic Pool, which closes the act.
-const THE_BOAT: &str = "take the boat to the Morphic Pool";
+pub(crate) const THE_BOAT: &str = "take the boat to the Morphic Pool";
 
 /// That journey, made only while a quest has a step to be taken there.
 pub(super) const TRIP: &[Objective] =

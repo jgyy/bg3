@@ -1,9 +1,12 @@
-//! Steps done with whatever their own test says: a talk whose speaker is dead (nothing is left to talk to), and a side matter done by coming to a place, once the
+//! Steps done with whatever their own test says: a talk whose speaker is dead or the host (nobody is there to talk to), and a side matter done by coming to a place, once the
 //! party came to it.
 
 use std::collections::BTreeMap;
 
+use super::allies::{hope, ANSUR_DOWN};
+use super::progress::holds;
 use super::{Done, Goal, Objective};
+use crate::bridge::osi::same;
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
@@ -18,9 +21,50 @@ static LOG: Logger = Logger::new("bg3bot.story");
 /// business, `play::dead`.)
 pub(super) fn nobody_to_talk_to(player: &Player, o: &Objective) -> Result<bool, BridgeError> {
     match o.goal {
-        Goal::Talk(who) => player.bridge.is("IsDead", who),
+        // (Nor does anybody talk with oneself: in Wyll's own playthrough the party's talk with Wyll was asked for twice, 2026-12-23.)
+        Goal::Talk(who) => Ok(player.story.host.as_deref().is_some_and(|host| same(host, who)) || player.bridge.is("IsDead", who)?),
         _ => Ok(false),
     }
+}
+
+/// What is let be while the party is on its way to the end of the story: the city's side matters, but for the steps of the quests still open.
+#[derive(Debug, Default)]
+pub(super) struct Homeward {
+    /// whether the party is on that way
+    on: bool,
+    /// the steps of the quests still open in the journal
+    quests: Vec<&'static str>,
+    /// whether the party is in the Upper City on that way: of its steps [`SEWERS`] alone are let be, the others lead to the end
+    upper: bool,
+}
+
+/// The Upper City's steps that lead to nothing but a place looked over: its sewers, whose bars cost the host a fall and the party's wizard every slot on the way to
+/// the last battle, 2026-12-23.
+const SEWERS: [&str; 2] = ["break the rusted bars of the sewers", "go down into the Upper City's sewers"];
+
+impl Homeward {
+    /// Whether `o` is let be: no step the story needs, none that leads out of a place or of where the party is held, none of the House of Hope's (asked for by the user, 2026-12-23), none
+    /// of Dame Aylin's quarrel with Lorroakan (she stood in his tower, waiting for the party, as it made for the boat), none of a quest still open, nor the way to one over the bridge (the user, the same day:
+    /// "just finish up quests and wyll playthrough").
+    pub(super) fn lets_be(&self, o: &Objective) -> bool {
+        if self.upper {
+            return SEWERS.contains(&o.name);
+        }
+        self.on && o.optional && !o.held && !o.passage && ![hope::LINE, super::allies::TOWER, super::city::TRIP].into_iter().flatten().any(|step| step.name == o.name) && !self.quests.contains(&o.name)
+    }
+}
+
+/// Whether the party is on its way to the end of the story: the third act's last achievement to be won on the way (Ansur's) is behind it. From then on the city's
+/// side matters are let be, but for the quests still open. (The three quarters of an hour after his fall went on a quarter of an hour of shopping, a clown's strewn limbs and the
+/// Counting House's vaults, 2026-12-23: "characters still roaming around ... be more efficient or focus on chasing remaining steam achievements".)
+pub(super) fn homeward(player: &mut Player, host: &str, level: &str) -> Result<Homeward, BridgeError> {
+    if !matches!(level, "CTY_Main_A" | "BGO_Main_A" | "END_Main") || !holds(player, host, level, &ANSUR_DOWN)? {
+        return Ok(Homeward::default());
+    }
+    if level == "END_Main" {
+        return Ok(Homeward { upper: true, ..Homeward::default() });
+    }
+    Ok(Homeward { on: true, upper: false, quests: crate::play::story::explore::areas::journal::steps_left(player) })
 }
 
 /// Whether `done` is told by where the party stands, and it stands so now: an alternative of the test, never one of two that must both hold.
@@ -70,5 +114,19 @@ impl crate::play::story::Story {
     /// Takes over the places a run before this one came to.
     pub fn restore_came_to(&mut self, kept: &BTreeMap<String, u64>) {
         self.came_to = kept.iter().filter_map(|(name, at)| super::branches::step_named(name).map(|o| (o.name, *at))).collect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::MAIN_LINE;
+    use super::*;
+
+    #[test]
+    fn of_the_upper_city_the_sewers_alone_are_let_be_on_the_way_home() {
+        let upper = Homeward { upper: true, ..Homeward::default() };
+        let left: Vec<_> = MAIN_LINE.iter().filter(|o| o.level == "END_Main" && upper.lets_be(o)).map(|o| o.name).collect();
+        assert_eq!(left, SEWERS);
+        assert!(!MAIN_LINE.iter().any(|o| Homeward::default().lets_be(o)), "nothing is let be before");
     }
 }

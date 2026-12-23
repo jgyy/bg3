@@ -732,13 +732,13 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
     // before them, and only where none is left again for all of it. The explorings that stand earlier in the line held every quest behind them for the half hour a pass took, the party
     // walking the lands with the quests undone, 2026-12-20: "can just go straight to finishing act 1 quests grab the exp quick?")
     let skims: &[bool] = if farming(player, &level) { &[true, false] } else { &[false] };
-    // (The side matters that can be taken up now, in the first pass: the nearest of them is taken first, not the first of the line; the line wanders the whole map, and the party
-    // walked from the Underdark to the grove, to the tunnels, back to the barn, 2026-12-20: "still roaming back and forth fix it".)
+    // (The side matters that can be taken up now, in the first pass: the nearest is taken first, not the first of the line, which wanders the whole map, 2026-12-20: "still roaming back and forth".)
+    let homeward = super::gone::homeward(player, &host, &level)?;
     let mut candidates: Vec<(usize, &'static Objective)> = Vec::new();
     for &skim in skims {
         owed_first = None;
         held_at = None;
-        for (i, o) in MAIN_LINE.iter().enumerate().filter(|(_, o)| o.level == level) {
+        for (i, o) in MAIN_LINE.iter().enumerate().filter(|(_, o)| o.level == level && !homeward.lets_be(o)) {
             if skim && !super::act1::sweep::FIRST.contains(&o.name) && (!o.optional || matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_) | Goal::Travel(_))) {
                 continue;
             }

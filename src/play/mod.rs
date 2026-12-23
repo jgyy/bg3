@@ -172,6 +172,8 @@ pub struct Player {
     undone_seen: bool,
     /// how often Ansur's fight was fought anew for his fall out of the air, and since when he lies fallen on the ground instead
     landings: (u32, Option<Instant>),
+    /// the host's passages from one part of a level to another
+    arrival: story::travel::ride::Arrival,
     /// when the flags that tell an objective went wrong were last asked about
     undo_asked: Option<Instant>,
     /// when a key was last pressed to unstick the game, and how many so far
@@ -239,7 +241,7 @@ impl Player {
     pub fn new(bridge: Bridge, state_dir: Option<std::path::PathBuf>) -> Self {
         let memory = state_dir.as_deref().map(|d| {
             let path = memory::Memory::path(d);
-            let kept = memory::Memory::load(&path);
+            let kept = memory::Memory::open(&path);
             (path, kept)
         });
         let mut player = Player {
@@ -287,6 +289,7 @@ impl Player {
             undone_seen: false,
             landings: (0, None),
             undo_asked: None,
+            arrival: story::travel::ride::Arrival::default(),
             last_nudge: None,
             nudges: 0,
             memory: None,
@@ -454,7 +457,8 @@ impl Player {
             let page = self.bridge.events(self.state.cursor)?;
             if page.last < self.state.cursor {
                 // the game restarted: its events start again from 1
-                self.state = GameState::default();
+                let made = std::mem::take(&mut self.state.made);
+                self.state = GameState { made, ..GameState::default() };
                 continue;
             }
             let n = page.events.len();
@@ -564,6 +568,7 @@ impl Player {
         self.bridge.new_step();
         self.read_events()?;
         self.combat.rested(self.state.short_rests, self.state.long_rests);
+        self.combat.made_whole(&self.state.whole);
         self.remember();
         // (A story that is paused, loading or over answers nothing: whoever asks next finds that out for itself.)
         // (Nor under a film or a loading screen, where the last look found no HUD: each question waited four seconds for an answer
@@ -619,13 +624,14 @@ impl Player {
         if self.new_game && (screen.has_widget("DMSettings") || screen.has_widget("CharacterCreation")) {
             self.begin_anew();
         }
+        self.never_continue_one_aside(&screen);
         let context = menus::Context {
             saves_back: self.bad_saves,
             exact: self.exact_save,
             floor: self.save_floor,
             skip: self.skipped_saves,
             aside: if screen.has_widget("LoadGame") { self.aside.saves.iter().copied().collect() } else { Vec::new() },
-            confirm: self.asked.is_some_and(|t| t.elapsed() < Duration::from_secs(30)),
+            confirm: self.asked.is_some_and(|t| t.elapsed() < Duration::from_secs(30) && (self.reload || !self.overtaken_by_a_fight(t))),
             new_game: self.new_game,
             difficulty: self.campaign.difficulty,
             reload: self.reload,
@@ -879,10 +885,15 @@ impl Player {
         }
         self.fighting = self.state.in_combat();
         if self.state.in_combat() {
+            if let Some(step) = self.dragon_stuck() {
+                return Ok(step);
+            }
             story::travel::keep_chained_in_fights(self)?;
             if let Some(step) = combat::step(self, &screen)? {
                 return Ok(step);
             }
+        } else if story::travel::ride::arriving(self)? {
+            return Ok(Step::Waited("arriving".into()));
         }
         story::step(self, &screen)
     }
@@ -901,13 +912,8 @@ impl Player {
             return Ok(Step::Waited("a dialog's shot".into()));
         }
         let since = *self.no_hud_since.get_or_insert_with(Instant::now);
-        // (Not a load's own fade-in, which takes no input for a few seconds too: one that never lifts.)
-        if menus::faded(screen) && since.elapsed() > menus::FADE_STUCK {
-            if !self.reload {
-                log_warning!(LOG, "the screen stays black behind a fade that takes no input: loading a save from before it");
-                (self.bad_saves, self.reload) = (self.bad_saves + 1, true);
-            }
-            return self.perform(menus::pause_menu(screen));
+        if let Some(step) = self.stuck_fade(screen, since.elapsed())? {
+            return Ok(step);
         }
         // (A fight that began under a look at the map leaves it open, and takes no Escape: closed by its own key. It was "skipped" as a
         // cutscene for two minutes of the party's turn, 2026-12-16.)

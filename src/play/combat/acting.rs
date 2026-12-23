@@ -773,7 +773,7 @@ pub(super) fn spare_action(player: &mut Player, who: &str, t: &mut Turn, foes: &
     if t.actions == 0 || t.blows > 0 || t.silenced || foes.iter().all(|f| f.asleep) {
         return Ok(None);
     }
-    if let Some(step) = kit::mend(player, who, t)? {
+    if let Some(step) = kit::mend(player, who, t, kit::MEND)? {
         return Ok(Some(step));
     }
     if !tactics::raging(player, who)? {

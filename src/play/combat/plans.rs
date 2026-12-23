@@ -107,14 +107,22 @@ const PLANS: &[Plan] = &[
 ];
 
 /// The part of Ansur's name that tells the fight in the Wyrmway's sanctum (the skeletal dragon).
-const ANSUR: &str = "S_WYR_SkeletalDragon_67770922";
+pub(crate) const ANSUR: &str = "S_WYR_SkeletalDragon_67770922";
+/// What his name and those of the parts of him that are struck for him (his head, his legs: `S_WYR_SkeletalDragon_HitProxy_Head`...) begin with; his
+/// skeletons (`S_WYR_SkeletonDragon_Minion_01`...) are none of him.
+const ALL_OF_ANSUR: &str = "S_WYR_SkeletalDragon_";
 /// The status Ansur flies under: the achievement "Crash Landing" is his being knocked out of it (`DRAGON_SKELETAL_FLIGHTSTATE_INTERRUPTED`, applied
 /// when the flight state ends by an incapacitation, a stun, a fall prone, or his death: GLO_Achievements_Gustav.txt, Quest40).
 const ALOFT: &str = "DRAGON_SKELETAL_FLIGHTSTATE";
+/// The achievement for having him fall out of the air.
+pub(crate) const CRASH_LANDING: &str = "Crash Landing";
 /// The share of his hit points Ansur is left at, on the ground, before the party leaves him be to take wing.
-const LEFT_ON_THE_GROUND: f64 = 0.3;
+const LEFT_ON_THE_GROUND: f64 = 0.25;
+/// The share of them from which on no blast is to catch him there: one takes life off him for every part of him it touches (a fireball and a cone of cold
+/// took 190 of his 279 hit points in one round, 2026-12-23): never, then.
+const NO_BLASTS: f64 = 1.0;
 /// For how many rounds he is left be, at most, before he is struck down all the same (the story must go on).
-const WAITS: i64 = 10;
+const WAITS: i64 = 7;
 /// What the fight's ledger holds once Ansur has been left be: the round it began in follows.
 const LEFT_BE: &str = "left be from round ";
 
@@ -179,17 +187,27 @@ pub(super) fn without_spared(foes: Vec<Foe>) -> Vec<Foe> {
     foes.into_iter().filter(|f| !spared(f)).collect()
 }
 
+/// `foes` without what of Ansur is not to be struck while he stands on the ground with `share` of his life: his parts first (which keeps every blast
+/// off him, and leaves him to single blows), then he himself.
+fn spared_on_the_ground(foes: Vec<Foe>, share: f64) -> Vec<Foe> {
+    let left = |f: &Foe| f.name.contains(ALL_OF_ANSUR) && share <= if f.name.contains(ANSUR) { LEFT_ON_THE_GROUND } else { NO_BLASTS };
+    foes.into_iter().filter(|f| !left(f)).collect()
+}
+
 /// `foes` without Ansur while he stands on the ground at three tenths of his life or less, for up to [`WAITS`] rounds: the achievement "Crash Landing" is his being knocked
 /// out of the air (or struck down there), which only a dragon that takes wing can be, and killed on the ground he never does (bg3.wiki, guides: "do not kill him
-/// before he flies"). While he is aloft every blow of the party goes at him. (Where he is the only enemy left he is left be all the same: the party strikes nobody.)
+/// before he flies"). While he is aloft every blow of the party goes at him. (Where he is the only enemy left he is left be all the same: the party strikes nobody.
+/// Left be with all his parts, and out of every blast, which spares who is no enemy to strike: only he himself was, and a fireball at his leg and a cone of cold at
+/// his head felled him on the ground in the third round, 2026-12-23.)
 pub(super) fn without_ansur(player: &mut Player, foes: Vec<Foe>) -> Result<Vec<Foe>, BridgeError> {
     let Some(ansur) = foes.iter().find(|f| f.name.contains(ANSUR)).map(|f| f.name.clone()) else { return Ok(foes) };
-    if player.bridge.has_status(&ansur, ALOFT)? {
+    if player.steam.known(CRASH_LANDING) || player.bridge.has_status(&ansur, ALOFT)? {
         return Ok(foes);
     }
     let (Some(hp), Some(max)) = (player.bridge.hitpoints(&ansur)?, player.bridge.max_hitpoints(&ansur)?) else { return Ok(foes) };
-    if max <= 0 || hp as f64 > max as f64 * LEFT_ON_THE_GROUND {
-        return Ok(foes);
+    let share = if max > 0 { hp as f64 / max as f64 } else { 1.0 };
+    if share > LEFT_ON_THE_GROUND {
+        return Ok(spared_on_the_ground(foes, share));
     }
     let round = player.state.round;
     let since = player.combat.used.iter().find(|(who, _)| *who == ansur).and_then(|(_, what)| what.strip_prefix(LEFT_BE)?.parse::<i64>().ok());
@@ -202,7 +220,21 @@ pub(super) fn without_ansur(player: &mut Player, foes: Vec<Foe>) -> Result<Vec<F
     }
     // (Nothing struck at him is a round the party has not stood idle in: it is not walked off from.)
     player.combat.strikes(round);
-    Ok(foes.into_iter().filter(|f| f.name != ansur).collect())
+    Ok(spared_on_the_ground(foes, share))
+}
+
+/// Whether what comes back only with a rest is kept for later in a fight against `foes`: a fighter's second action, for the one round Ansur is aloft in
+/// (it went on his skeleton in the first, and he came down with forty hit points left, 2026-12-23). The cleric's guardians are not called about him then
+/// either: they burn every part of him that is near, and would fell him on the ground.
+pub(super) fn kept_for_the_air(player: &Player, foes: &[Foe], t: &mut super::Turn) -> Result<bool, BridgeError> {
+    let Some(ansur) = foes.iter().find(|f| f.name.contains(ANSUR)) else { return Ok(false) };
+    if player.steam.known(CRASH_LANDING) || player.bridge.has_status(&ansur.name, ALOFT)? {
+        return Ok(false);
+    }
+    if let Some(knows) = &mut t.knows {
+        knows.retain(|spell| *spell != super::tactics::GUARDIANS);
+    }
+    Ok(true)
 }
 
 /// The status Grym glows with while the lava has him hot: without it nothing harms him.
@@ -318,6 +350,16 @@ mod tests {
     /// A foe by its name.
     fn foe(name: &str) -> Foe {
         Foe { name: name.into(), distance: 1.0, hp: 10, seen: true, at: [0.0; 3], asleep: false, controller: false }
+    }
+
+    #[test]
+    fn ansur_is_left_be_with_all_his_parts_and_his_skeletons_are_not() {
+        let there = || vec![foe("S_WYR_SkeletalDragon_67770922-5e0a"), foe("S_WYR_SkeletalDragon_HitProxy_Head_2d266951"), foe("S_WYR_SkeletonDragon_Minion_01_9bb09a03")];
+        let names = |share: f64| spared_on_the_ground(there(), share).len();
+        assert_eq!(names(0.9), 2, "his parts are left out, whatever life he has, so no blast is aimed at him");
+
+        assert_eq!(names(0.2), 1, "only his skeletons are struck");
+        assert!(spared_on_the_ground(there(), 0.2)[0].name.contains("Minion"));
     }
 
     #[test]

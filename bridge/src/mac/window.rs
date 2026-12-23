@@ -167,6 +167,7 @@ fn drop_real(kind: usize) -> bool {
 /// Must run on the main thread, inside the game's loop (which keeps an autorelease pool a frame).
 unsafe fn on_poll(app: Id) {
     if NEW_FRAME.swap(false, Ordering::AcqRel) {
+        crate::speed::wait_for_its_turn();
         let frame = FRAME.fetch_add(1, Ordering::Relaxed) + 1;
         if frame == 1 {
             first_frame();

@@ -114,7 +114,8 @@ pub(in crate::play::combat) fn metres(player: &Player, who: &str, t: &mut Turn) 
 /// none is within a walk, when no walk gets it there this turn; whether an order was given. A leader too far off
 /// for the metres the turn has is dashed for first, and flown to by way of a foothold between.
 pub(in crate::play::combat) fn over(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], focus: &[&str], movement: f64) -> Result<bool, BridgeError> {
-    if t.flights >= MOST || (t.actions == 0 && !t.dashed) || tactics::caster(who) || closing::pressed(foes) {
+    // (A caster too in the brain's mind, where it has the brain in no spell's reach: Wyll read a scroll of stoneskin there out of its sight, 2026-12-23.)
+    if t.flights >= MOST || (t.actions == 0 && !t.dashed) || tactics::caster(who) && !mind::out_of_shot(foes) || closing::pressed(foes) {
         return Ok(false);
     }
     let mut ways = Vec::new();
@@ -145,7 +146,7 @@ pub(in crate::play::combat) fn over(player: &mut Player, who: &str, t: &mut Turn
     if tactics::in_reach(from, target) || near(target) && story::chart::walk_length(player, who, from, target.at)?.is_some_and(|way| way <= movement + MELEE_REACH) {
         return Ok(false);
     }
-    if tactics::health(player, who)?.is_some_and(|share| share < HALE) {
+    if !mind::inside(foes) && tactics::health(player, who)?.is_some_and(|share| share < HALE) {
         return Ok(false);
     }
     let d = apart(from, target.at);

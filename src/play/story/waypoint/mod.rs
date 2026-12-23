@@ -468,6 +468,9 @@ impl Waypoints {
     }
 }
 
+/// How near what is pursued a way of the map must end for the ground about the host to be no pocket, in metres.
+const COME_TO: f64 = 4.0;
+
 /// Travels out of a pocket `host` stands in, if it stands in one (see [`super::chart::cramped`]): what was found out
 /// of reach from there is asked about again from elsewhere, instead of being given up (a jump that failed left the
 /// host on a ledge, and the whole level was taken to be explored and hunted out). The step, or None when the host is in
@@ -485,6 +488,18 @@ pub fn escape(player: &mut Player, host: &str, name: &str) -> Result<Option<Step
     let Some(from) = player.bridge.position(host)? else { return Ok(None) };
     if player.state.in_combat() || !super::chart::cramped(player, host, from)? {
         return Ok(None);
+    }
+    // (Nor from what is pursued, where a walk leads to it: the audience hall's upper floor is a pocket by the map, and the party was taken off it by a waypoint
+    // forty metres from Gortash's gloves, to where no way led back to them, 2026-12-23.)
+    if let Some(sought) = player.story.current().and_then(|o| super::target(&o.goal)) {
+        let sought = super::loot::jars::made_of(player, sought)?.unwrap_or_else(|| sought.to_string());
+        let ends = match player.bridge.position(&sought)? {
+            Some(at) => super::chart::way_end(player, host, from, at)?.is_some_and(|(end, _)| flat_distance(end, at) <= COME_TO && (end[1] - at[1]).abs() <= COME_TO),
+            None => false,
+        };
+        if ends {
+            return Ok(None);
+        }
     }
     let w = &player.story.waypoints;
     // (Not just set down by a waypoint: the ground about a waypoint is no pocket but the map's mistake, and a journey on from it was one more of the

@@ -4,7 +4,7 @@
 //! Every action goes into the brain: nobody is raised, warded, held or gone back to, and a caster throws whatever takes the most off this
 //! one enemy, from its highest slot. The first try ended with ninety-eight of the brain's hit points left, two halts, two stage frights, a
 //! scroll of revivify and three walks back to the party after it began (2026-12-22). Its three hit proxies stand in for it: a blow at one
-//! is a blow at the brain (`AttachHitProxy`), so what the game refuses at one is thrown at the next. Its orbs burst at their turn's end and
+//! is a blow at the brain (`AttachHitProxy`), so what the game refuses at one is thrown at the next (a caster out of a spell's reach of all flies nearer first). Its orbs burst at their turn's end and
 //! take the platform and all on it with them: whoever has struck walks or leaps to one no orb hangs over.
 
 use super::budget;
@@ -18,6 +18,8 @@ use crate::play::{story, Player, Step};
 
 /// What the brain's name holds, and those of its hit proxies.
 const BRAIN: [&str; 2] = ["S_END_MindBrain", "S_END_Netherbrain_HitboxProxy"];
+/// How far most spells reach, in metres.
+const SHOT: f64 = 18.0;
 /// The highest slot a spell is thrown from.
 const TOP: i64 = 6;
 
@@ -94,11 +96,16 @@ pub(super) fn inside(foes: &[Foe]) -> bool {
     foes.iter().any(|f| f.name.contains(BRAIN[0]))
 }
 
-/// Where a spell that reaches `range` metres is thrown after `refused` refusals this turn: the brain itself first, then its proxies, each in
-/// sight and in range, one after the other.
+/// Whether the fight against `foes` is the one in the brain's mind and no spell gets at the brain from here: neither it nor a proxy of it is in sight and in reach.
+pub(super) fn out_of_shot(foes: &[Foe]) -> bool {
+    inside(foes) && aim(foes, SHOT, 0).is_none()
+}
+
+/// Where a spell that reaches `range` metres is thrown after `refused` refusals this turn: its proxies first, then the brain itself, each in
+/// sight and in range, one after the other. (The game refused every spell at the brain itself and took the next at a proxy, 2026-12-23.)
 fn aim(foes: &[Foe], range: f64, refused: usize) -> Option<&Foe> {
     let mut marks: Vec<&Foe> = foes.iter().filter(|f| f.seen && f.distance <= range && brain(&f.name)).collect();
-    marks.sort_by(|a, b| b.name.contains(BRAIN[0]).cmp(&a.name.contains(BRAIN[0])).then(a.distance.total_cmp(&b.distance)));
+    marks.sort_by(|a, b| a.name.contains(BRAIN[0]).cmp(&b.name.contains(BRAIN[0])).then(a.distance.total_cmp(&b.distance)));
     (!marks.is_empty()).then(|| marks[refused % marks.len()])
 }
 
@@ -170,13 +177,16 @@ mod tests {
     }
 
     #[test]
-    fn the_brain_is_struck_first_and_its_proxies_where_the_game_refuses_that() {
+    fn the_brain_s_proxies_are_struck_first_and_itself_where_the_game_refuses_that() {
         let foes = [foe("S_END_Netherbrain_HitboxProxy_003_37f2b1cc", 12.0), foe("S_END_MindBrain_f8bb04a3", 14.0), foe("S_END_MindBattleHelper_be50f7cd", 3.0)];
         assert!(inside(&foes) && !inside(&foes[..1]));
-        assert_eq!(aim(&foes, 18.0, 0).map(|f| f.distance), Some(14.0));
-        assert_eq!(aim(&foes, 18.0, 1).map(|f| f.distance), Some(12.0));
-        assert_eq!(aim(&foes, 18.0, 2).map(|f| f.distance), Some(14.0));
+        assert_eq!(aim(&foes, 18.0, 0).map(|f| f.distance), Some(12.0));
+        assert_eq!(aim(&foes, 18.0, 1).map(|f| f.distance), Some(14.0));
+        assert_eq!(aim(&foes, 18.0, 2).map(|f| f.distance), Some(12.0));
         assert!(aim(&foes, 9.0, 0).is_none(), "its helper is no mark");
+        assert!(!out_of_shot(&foes));
+        assert!(out_of_shot(&[foe("S_END_MindBrain_f8bb04a3", 23.0)]), "too far for a spell: nearer it first");
+        assert!(!out_of_shot(&[foe("S_END_Dragon_823861a5", 23.0)]), "another fight");
     }
 
     #[test]

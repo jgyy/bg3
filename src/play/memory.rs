@@ -132,6 +132,9 @@ pub struct Memory {
     /// the side branches gone through already, by name
     #[serde(default)]
     pub branches_run: BTreeSet<String>,
+    /// the things themselves of the kinds the line takes that are made only on the way (see `play::state::GameState::made`)
+    #[serde(default)]
+    pub made: BTreeMap<String, String>,
 }
 
 impl Memory {
@@ -140,20 +143,41 @@ impl Memory {
         state_dir.join("memory.json")
     }
 
-    /// Reads it from `path` (nothing remembered when the file is missing or unreadable).
-    pub fn load(path: &Path) -> Self {
-        match std::fs::read_to_string(path) {
-            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
-                log_warning!(LOG, "{} is unreadable ({e}): starting afresh", path.display());
-                Memory::default()
-            }),
-            Err(_) => Memory::default(),
-        }
+    /// The copy kept beside it of what was last read whole.
+    fn copy_of(path: &Path) -> PathBuf {
+        path.with_extension("last.json")
     }
 
-    /// Writes it to `path` (a failure is logged: the bot plays on without it). Whether it is written.
+    /// Reads it from `path`: nothing remembered when the file is missing, and what was last read whole where it is unreadable. (Mended by hand while the
+    /// bot was still at its last writing, the file held the one and the tail of the other: the run went on with nothing remembered, and took up a hundred
+    /// steps it was long done with, 2026-12-23.)
+    pub fn load(path: &Path) -> Self {
+        let Ok(text) = std::fs::read_to_string(path) else { return Memory::default() };
+        serde_json::from_str(&text).unwrap_or_else(|e| {
+            let kept = std::fs::read_to_string(Memory::copy_of(path)).ok().and_then(|text| serde_json::from_str(&text).ok());
+            let instead = if kept.is_some() { "the copy of the last start is taken" } else { "starting afresh" };
+            log_warning!(LOG, "{} is unreadable ({e}): {instead}", path.display());
+            kept.unwrap_or_default()
+        })
+    }
+
+    /// Reads it for a run ([`Memory::load`]): what is readable is copied first, what is not is laid aside, before the run writes over it.
+    pub fn open(path: &Path) -> Self {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            let to = if serde_json::from_str::<Memory>(&text).is_ok() { Memory::copy_of(path) } else { path.with_extension("unreadable.json") };
+            if let Err(e) = std::fs::copy(path, &to) {
+                log_warning!(LOG, "could not copy the memory to {}: {e}", to.display());
+            }
+        }
+        Memory::load(path)
+    }
+
+    /// Writes it to `path`, whole or not at all: beside it first, then in its place (a failure is logged: the bot plays on without it). Whether it is written.
     pub fn save(&self, path: &Path) -> bool {
-        let written = serde_json::to_string_pretty(self).map_err(|e| e.to_string()).and_then(|text| std::fs::write(path, text + "\n").map_err(|e| e.to_string()));
+        let beside = path.with_extension("new.json");
+        let written = serde_json::to_string_pretty(self)
+            .map_err(|e| e.to_string())
+            .and_then(|text| std::fs::write(&beside, text + "\n").and_then(|()| std::fs::rename(&beside, path)).map_err(|e| e.to_string()));
         if let Err(e) = written {
             log_warning!(LOG, "could not keep the memory in {}: {e}", path.display());
             return false;
@@ -174,6 +198,7 @@ impl Player {
         self.pack.chest = kept.camp_chest.clone();
         self.kept.restore(&kept.company);
         self.story.restore_given_up(&kept.given_up);
+        self.state.made = kept.made.clone();
         self.story.restore_fruitless(&kept.fruitless);
         self.story.restore_came_to(&kept.came_to);
         crate::play::story::walkthrough::act1::sweep::hunts_mended(self);
@@ -304,6 +329,7 @@ impl Player {
             areas_opened: self.story.explore.visits.opened.clone(),
             branch: self.branches.under.clone(),
             branches_run: self.branches.run.clone(),
+            made: self.state.made.clone(),
         };
         if now != *kept {
             now.save(path);
@@ -327,5 +353,17 @@ mod tests {
         assert_eq!(Memory::load(&path), m);
         std::fs::write(&path, "{").unwrap();
         assert_eq!(Memory::load(&path), Memory::default());
+    }
+
+    #[test]
+    fn an_unreadable_memory_is_the_last_one_read_whole_and_is_laid_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = Memory::path(dir.path());
+        let m = Memory { too_strong: ["S_Gnoll".to_string()].into(), ..Memory::default() };
+        assert!(m.save(&path));
+        assert_eq!(Memory::open(&path), m);
+        std::fs::write(&path, "{\"given_up\": []}").unwrap();
+        assert_eq!(Memory::open(&path), m, "not nothing at all");
+        assert!(path.with_extension("unreadable.json").exists());
     }
 }

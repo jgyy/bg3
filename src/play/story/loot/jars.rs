@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::lock;
-use crate::bridge::osi::same;
+use crate::bridge::osi::{guid, same};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
@@ -97,6 +97,31 @@ pub(crate) fn holder(player: &mut Player, item: &str) -> Result<Option<String>, 
         }
     }
     Ok(None)
+}
+
+/// What is told by the kind it is made from, for the thing itself is made only as its owner falls, and who wears or carries it: Gortash's gloves. (The kind
+/// was asked for as if it were the thing: "it is not there", the stone in them was given up three times, and the brain is not to be faced without it,
+/// 2026-12-23.)
+const ON_THE_BODY: [(&str, &str, &str); 1] = [("MAG_Gortash_Gloves_f7d87a7a-e5aa-4bc9-ba51-4e2df3e0bae0", "S_GLO_Gortash_b878a854-f790-4999-95c4-3f20f00f65ac", "Gloves")];
+
+/// Whether `kind` is one of [`ON_THE_BODY`]: which thing is made of it is noted as it is made.
+pub(crate) fn made_on_the_body(kind: &str) -> bool {
+    ON_THE_BODY.iter().any(|(of, ..)| same(of, kind))
+}
+
+/// The thing itself where `item` names one of the kinds [`ON_THE_BODY`]: out of its owner's pack, off their hands, or the one noted as it was made where the
+/// game still has it (Gortash's body was gone by the time the party was back for his gloves, and what he had lay in a pouch, 2026-12-23).
+pub(crate) fn made_of(player: &Player, item: &str) -> Result<Option<String>, BridgeError> {
+    let Some((kind, owner, slot)) = ON_THE_BODY.iter().find(|(kind, ..)| same(kind, item)) else { return Ok(None) };
+    if let Some(thing) = player.bridge.item_in_inventory(kind, owner)?.filter(|i| !i.starts_with("NULL_")) {
+        return Ok(Some(thing));
+    }
+    let worn = player.bridge.query("GetEquippedItem", &[json!(owner), json!(slot), Value::Null])?;
+    if let Some(thing) = worn.and_then(|a| a.get(2).and_then(Value::as_str).map(str::to_string)).filter(|i| !i.is_empty() && !i.starts_with("NULL_")) {
+        return Ok(Some(thing));
+    }
+    let Some(noted) = player.state.made.get(guid(kind)) else { return Ok(None) };
+    Ok(player.bridge.is("IsOnStage", noted)?.then(|| noted.clone()))
 }
 
 /// Has `who` walk up to `item` and pick it up: one of the parasites that belongs to somebody only while nobody looks (the step while

@@ -419,7 +419,7 @@ fn set(player: &mut Player, who: &str, o: &Objective, socket: &Socket) -> Result
         }
     }
     if let (Some(from), Some(to)) = (from, to) {
-        let scale = crate::play::trade::screen_scale(&screen);
+        let scale = crate::play::trade::screen_scale(player, &screen)?;
         let dot = |[x, y]: [f64; 2]| [(x * scale).round() as i64, (y * scale).round() as i64];
         let half = [(from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0];
         player.bridge.input(&json!([

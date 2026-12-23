@@ -245,6 +245,19 @@ impl Ledger {
     }
 }
 
+impl super::Combat {
+    /// Brings the ledger up to date with those made whole at once, all of them since the story was loaded in `whole` (as with
+    /// the rests: a list grown shorter is a new story's, and those in it at the first look were counted before). The pool of Raphael's boudoir
+    /// gave Shadowheart all her spells back, and the ledger still had her at two slots of sixteen, 2026-12-23.
+    pub(in crate::play) fn made_whole(&mut self, whole: &[String]) {
+        for who in self.whole.and_then(|seen| whole.get(seen..)).unwrap_or_default() {
+            log_info!(LOG, "{who} is made whole, as by a long rest: what it spent is back");
+            self.ledger.restored(who, true);
+        }
+        self.whole = Some(whole.len());
+    }
+}
+
 /// The highest level spell slots come in.
 const TOP_SLOT: i64 = 6;
 
@@ -344,6 +357,21 @@ pub(crate) fn rest_once_drained(player: &mut Player) -> Result<(), BridgeError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_is_made_whole_has_all_it_spent_back() {
+        let mut combat = super::super::Combat::default();
+        let spend =
+            |combat: &mut super::super::Combat| combat.ledger.spent = [("a".to_string(), [("SpellSlot3".to_string(), 3)].into()), ("b".to_string(), [("SpellSlot3".to_string(), 1)].into())].into();
+        spend(&mut combat);
+        combat.made_whole(&["a".into()]);
+        assert_eq!(combat.ledger.spent("a", "SpellSlot3"), 3, "counted before the bot looked");
+        combat.made_whole(&["a".into(), "a".into()]);
+        assert_eq!((combat.ledger.spent("a", "SpellSlot3"), combat.ledger.spent("b", "SpellSlot3")), (0, 1));
+        spend(&mut combat);
+        combat.made_whole(&[]);
+        assert_eq!(combat.ledger.spent("a", "SpellSlot3"), 3, "another story was loaded");
+    }
 
     #[test]
     fn a_choice_of_spells_and_a_higher_slot_have_names_of_their_own() {

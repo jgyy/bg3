@@ -97,7 +97,7 @@ pub(in crate::play::story) fn near_a_climb(at: Pos) -> bool {
 
 /// The jumps the router does not plan of itself (a ledge higher than its own jumps go, a gap over what the map takes for
 /// deep water): the level and the two spots, seen jumped between in the game where nothing else is said.
-pub(super) const LEAPS: [(&str, Pos, Pos); 5] = [
+pub(super) const LEAPS: [(&str, Pos, Pos); 10] = [
     // (The platform in the colony under Moonrise where the portal out of it opens.)
     ("SCL_Main_A", [869.25, -52.65, -36.25], [869.25, -49.3, -32.25]),
     // (The sunken floor of the colony's Necrotic Laboratory, where Mol's eyepatch lies, 2.3 m under the walkway round it: the router jumped the
@@ -116,6 +116,13 @@ pub(super) const LEAPS: [(&str, Pos, Pos); 5] = [
     // three centimetres past what the router jumps with others linked, and the party stood before it for two minutes, 2026-12-22;
     // bg3.wiki/wiki/Underground_Passage: "jump onto the small ledge to the east".)
     ("WLD_Main_A", [194.25, 21.46, 606.25], [198.25, 20.2, 606.75]),
+    // (Hope's prison under the House of Hope: iron platforms hung a jump apart, each of these a metre and a half higher or more, where the router
+    // jumps up one at most over a gap. From the ladder's to Hope's own; from hers north, and on to the first chain's; from hers south, and on to the second's. Read off the game's ground, after the party had stood on the first for two minutes, 2026-12-23.)
+    ("CTY_Main_A", [-6473.25, -52.9, 2921.75], [-6476.75, -51.3, 2921.75]),
+    ("CTY_Main_A", [-6486.25, -51.3, 2922.75], [-6486.75, -49.8, 2926.25]),
+    ("CTY_Main_A", [-6486.75, -49.8, 2929.75], [-6487.25, -48.0, 2932.25]),
+    ("CTY_Main_A", [-6479.75, -51.5, 2915.25], [-6478.75, -49.7, 2911.75]),
+    ("CTY_Main_A", [-6479.25, -48.4, 2909.25], [-6482.75, -48.3, 2908.25]),
 ];
 
 /// The jumps down over deep water, which the router will not plan of itself (one who comes up short drowns), each well

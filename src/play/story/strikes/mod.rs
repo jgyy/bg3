@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
+use super::walkthrough::allies::hope;
 use super::walkthrough::{Gap, Objective, Struck};
 use super::{party, travel, LOG};
 use crate::bridge::osi::{flat_distance, same, Pos};
@@ -13,7 +14,8 @@ use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::combat::budget;
 use crate::play::{Player, Step};
-use powder::{blast, BACK_EVERY, LAY};
+use powder::{blast, off_the_burst, A_FLOOR, BACK_EVERY, BOMB_BURST, BOMB_SHORT, LAY};
+pub(crate) use powder::{bombs_owed, BOMB_KIND};
 pub(super) use powder::{too_far, way_in};
 
 /// Whether `obj` is somebody alive whom `who` does not see from where it stands: a wall or a shut door is between them, and the way
@@ -110,12 +112,26 @@ pub(crate) struct Shot {
     throwing: Option<(String, i64)>,
     /// the bomb laid before rubble to warn off those who stand by it: the rubble, the bomb, and when it was laid
     warned: Option<(String, String, Instant)>,
+    /// the rubble [`BREAKER`] was cast at last, the hit points it had then, and how many casts in a row, of whatever slot, have left it with those
+    unbroken: Option<(String, Option<i64>, u32)>,
 }
 
 impl Shot {
     /// Whether `spell` did nothing to `obj` cast after cast, and is not cast at it again.
     pub(super) fn useless(&self, spell: &str, obj: &str) -> bool {
         self.idle.iter().any(|(s, o, times)| s == spell && o == obj && *times >= 2 * IN_VAIN)
+    }
+
+    /// Whether `obj`, with `life` hit points now, is as whole as [`IN_VAIN`] casts of [`BREAKER`] ago: it is cast at it no more, from any slot. (The bars of the
+    /// Upper City's sewers had thirteen of them, from the sixth slot down to the first, and lost nothing by it, 2026-12-23.)
+    fn unbroken(&self, obj: &str, life: Option<i64>) -> bool {
+        self.unbroken.as_ref().is_some_and(|(at, had, casts)| at == obj && *had == life && *casts >= IN_VAIN)
+    }
+
+    /// [`BREAKER`] is cast at `obj`, which has `life` hit points as it flies.
+    fn breaking(&mut self, obj: &str, life: Option<i64>) {
+        let before = self.unbroken.take().filter(|(at, had, _)| at == obj && *had == life).map_or(0, |(_, _, casts)| casts);
+        self.unbroken = Some((obj.to_string(), life, before + 1));
     }
 }
 /// How many casts from afar a thing is given that leave it whole before they are left off, and how many it is given at most (fifteen
@@ -181,7 +197,9 @@ pub(super) fn breach(player: &mut Player, o: &Objective, who: &str, obj: &str, l
     player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
     let base = player.combat.costs.of(BREAKER);
     let mut known = false;
-    for member in party(player)? {
+    let life = player.bridge.hitpoints(obj)?;
+    let breakers = if player.story.shot.unbroken(obj, life) { Vec::new() } else { party(player)? };
+    for member in breakers {
         if !player.bridge.has_spell(&member, BREAKER)? || player.bridge.hitpoints(&member)? == Some(0) {
             continue;
         }
@@ -199,6 +217,7 @@ pub(super) fn breach(player: &mut Player, o: &Objective, who: &str, obj: &str, l
             log_info!(LOG, "{}: {member} casts {order} at {obj} (a blow under {least:.0} does nothing to it; cast {times})", o.name);
             player.combat.ledger.charge(&member, &paid, BREAKER);
             player.bridge.use_spell(&member, &order, obj)?;
+            player.story.shot.breaking(obj, life);
             player.story.uses = (o.name, times);
             player.story.used_at = Some(Instant::now());
             return Ok(Step::Acted(format!("{}: cast {order}", o.name)));
@@ -233,7 +252,7 @@ pub(super) fn breach(player: &mut Player, o: &Objective, who: &str, obj: &str, l
         player.story.used_at = Some(Instant::now());
         return Ok(Step::Acted(format!("{}: struck at it", o.name)));
     }
-    log_info!(LOG, "{}: nobody in the party knows {BREAKER}, and nothing else it has breaks {obj}: given up", o.name);
+    log_info!(LOG, "{}: neither {BREAKER} nor anything else the party has breaks {obj}: given up", o.name);
     player.story.give_up(o.name);
     Ok(Step::Acted(format!("gave up on {}", o.name)))
 }
@@ -245,11 +264,6 @@ const FORCE: &str = "Projectile_EldritchBlast";
 /// The smokepowder bomb, and the spell of its burst: 3d4+9 of force, and to what has a threshold 6d4+18 (`Projectile_Bomb`): never under 24, more than the
 /// cave-in's 22. Thrown, as a grenade is in a fight (lying on the ground it only breaks: its template has no burst of its own).
 const BOMB: (&str, &str) = ("GRN_Bomb_A_278271f9-3fbc-4cf7-a5dc-b36527f521b2", "Projectile_Grenade_Bomb");
-/// How far its burst reaches, in metres, with room.
-const BOMB_BURST: f64 = 5.0;
-/// How far before the rubble's middle, towards whoever throws it, a bomb may burst, in metres: on the rubble's near face (the cave-in's lies six metres before
-/// its middle, where the gnomes dig at it and the ground ends).
-const BOMB_SHORT: f64 = 6.5;
 /// Up to which threshold a bomb is thrown at rubble.
 const BOMB_BREAKS: f64 = 22.0;
 /// From how far off the rubble's middle one is thrown, in metres: out of its burst's reach with room for those who stand about the thrower, and within a
@@ -265,14 +279,6 @@ const BOMBS: u32 = 3;
 /// explosive laid there (`UND_DebrisCleaners.ann`: the story's flag of explosives set, raised by one of them lying in its trigger; "Get back - one spark and
 /// it'll blow!"), and come back to their digging when it is taken away.
 const BOMB_WARNS: Duration = Duration::from_secs(25);
-
-/// How far `p` is from where a bomb thrown from `from` at the rubble at `rubble` may burst: anywhere on the last [`BOMB_SHORT`] metres of its flight.
-fn off_the_burst(p: Pos, rubble: Pos, from: Pos) -> f64 {
-    let (dx, dz) = (from[0] - rubble[0], from[2] - rubble[2]);
-    let len = (dx * dx + dz * dz).sqrt().max(0.1);
-    let along = (((p[0] - rubble[0]) * dx + (p[2] - rubble[2]) * dz) / len).clamp(0.0, BOMB_SHORT.min(len));
-    flat_distance(p, [rubble[0] + dx / len * along, rubble[1], rubble[2] + dz / len * along])
-}
 
 /// Breaks the rubble `obj` with force, where the party has it: whoever knows [`FORCE`] casts it at a wall the weapons' threshold guards, cast after cast while
 /// it harms it; then a smokepowder bomb the party carries is thrown at it, from out of its burst's reach and with nobody in it: where somebody not of the
@@ -342,6 +348,13 @@ fn force(player: &mut Player, o: &Objective, who: &str, obj: &str, least: f64) -
     let len = (dx * dx + dz * dz).sqrt().max(0.1);
     let off = len.clamp(BOMB_FROM.0 + 0.5, BOMB_FROM.1 - 0.5);
     let from = [rubble[0] + dx / len * off, towards[1], rubble[2] + dz / len * off];
+    // (On the map's ground, or the ground nearest it: off it the host fell into the chasm before the sewers' bars, 2026-12-23.)
+    let off_it = |p: &Pos| (BOMB_FROM.0..=BOMB_FROM.1).contains(&flat_distance(*p, rubble));
+    let near_it = || super::chart::footholds(player, from, A_FLOOR, 1.0).into_iter().filter(off_it).min_by(|a, b| flat_distance(*a, from).total_cmp(&flat_distance(*b, from)));
+    let Some(from) = super::chart::ground(player, from).or_else(near_it) else {
+        log_info!(LOG, "{}: no ground to throw a bomb at {obj} from, about [{:.0}, {:.0}, {:.0}]: none is thrown", o.name, from[0], from[1], from[2]);
+        return Ok(None);
+    };
     // (Nobody but the party where it may burst: the gnomes who dig at the cave-in and the duergar who watch them are not to be harmed.)
     let mut bystanders = Vec::new();
     for other in player.bridge.characters_around(obj, BOMB_SHORT + BOMB_BURST + 1.0)? {
@@ -444,27 +457,6 @@ fn force(player: &mut Player, o: &Objective, who: &str, obj: &str, least: f64) -
     player.story.shot.bombed = Some((obj.to_string(), thrown + 1, Instant::now()));
     player.story.used_at = Some(Instant::now());
     Ok(Some(Step::Acted(format!("{}: threw a bomb", o.name))))
-}
-
-/// The flag of the cave-in over Nere cleared, and that of the first act's lands shut for good.
-const BOMBS_UNTIL: [&str; 2] = [super::walkthrough::CAVE_IN_CLEARED, "Act2_PointOfNoReturnReached_a3155f30-b8f3-4db5-ac21-d3036f4426e3"];
-/// A part of the name of every smokepowder bomb.
-pub(crate) const BOMB_KIND: &str = "GRN_Bomb_A";
-
-/// Whether the party's smokepowder bombs are kept for the cave-in over Nere, which nothing else it has breaks (two of them: one laid to warn the gnomes off,
-/// one thrown): while it stands and can be gone to, none is thrown in a fight, sold or left in the camp's chest.
-pub(crate) fn bombs_owed(player: &Player) -> Result<bool, BridgeError> {
-    for flag in BOMBS_UNTIL {
-        if player
-            .bridge
-            .query("GetFlag", &[serde_json::json!(flag), serde_json::json!("NULL_00000000-0000-0000-0000-000000000000"), serde_json::Value::Null])?
-            .and_then(|a| a.get(2).and_then(serde_json::Value::as_i64))
-            == Some(1)
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }
 
 /// The spells of lightning, the cheapest first; the orb last (it leaves lightning on the ground it bursts over) but for the touch (it
@@ -775,13 +767,43 @@ pub(super) fn shoot(player: &mut Player, o: &Objective, caster: &str, spell: &st
 }
 
 /// How near the thing a spell is cast at the host walks before it is cast, in metres (the caster's own steps the engine takes).
-pub(super) const CAST_FROM: f64 = 4.0;
+const CAST_FROM: f64 = 4.0;
 /// How near that thing a party member stands to be the one who casts it, in metres.
 const CAST_REACH: f64 = 15.0;
 /// How long a spell cast at a thing for an objective is given to take hold before it is cast again.
 const CAST_EVERY: Duration = Duration::from_secs(6);
 /// How many times it is cast before the objective is given up.
 const CASTS: u32 = 3;
+
+/// The spells only the one with a thing in hand knows, and the thing: the Orphic Hammer's.
+const IN_HAND: [(&str, &str); 1] = [(hope::CHAIN_BREAKER, hope::HAMMER)];
+
+/// How near its target one goes to cast such a spell, in metres: the blow's own order steps in the rest, on the target's own floor (Hope's chains are on
+/// platforms of their own, a jump from the others: no blow is walked up to from those).
+const IN_HAND_FROM: f64 = 4.0;
+
+/// How near its target `spell` is cast from, in metres.
+pub(super) fn cast_from(spell: &str) -> f64 {
+    if IN_HAND.iter().any(|(known, _)| *known == spell) {
+        IN_HAND_FROM
+    } else {
+        CAST_FROM
+    }
+}
+
+/// Has whoever carries what `spell` is cast with ([`IN_HAND`]) take it in hand first; None where it is, or where the spell needs none.
+fn taken_in_hand(player: &mut Player, o: &Objective, spell: &str) -> Result<Option<Step>, BridgeError> {
+    let Some((_, thing)) = IN_HAND.iter().find(|(known, _)| *known == spell) else { return Ok(None) };
+    for member in party(player)? {
+        if player.bridge.has_spell(&member, spell)? {
+            return Ok(None);
+        }
+    }
+    let Some(holder) = super::loot::jars::holder(player, thing)? else { return Ok(None) };
+    log_info!(LOG, "{}: {holder} takes {thing} in hand", o.name);
+    player.bridge.call("Equip", &[json!(holder), json!(thing), json!(0), json!(0), json!(1)])?;
+    Ok(Some(Step::Acted(format!("{}: {thing} taken in hand", o.name))))
+}
 
 /// Has a party member by `obj` who knows `spell` and can pay for it cast it at `obj` for the objective (the host first), one cast at a
 /// time and [`CASTS`] at most; where nobody has a slot left for it the party rests, and where nobody knows it the objective is given up.
@@ -794,6 +816,9 @@ pub(super) fn cast_on(player: &mut Player, o: &Objective, spell: &str, obj: &str
         log_info!(LOG, "{}: {spell} was cast at {obj} {times} times and nothing came of it: given up", o.name);
         player.story.give_up_for_nothing(o.name);
         return Ok(Step::Acted(format!("gave up on {}", o.name)));
+    }
+    if let Some(step) = taken_in_hand(player, o, spell)? {
+        return Ok(step);
     }
     player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
     let cost = player.combat.costs.of(spell);
@@ -918,6 +943,18 @@ pub(super) fn once_over(player: &mut Player, o: &Objective) -> Option<Step> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rubble_no_spell_breaks_is_cast_at_twice() {
+        let mut shot = Shot::default();
+        assert!(!shot.unbroken("bars", Some(24)));
+        shot.breaking("bars", Some(24));
+        assert!(!shot.unbroken("bars", Some(24)), "one may have missed");
+        shot.breaking("bars", Some(24));
+        assert!(shot.unbroken("bars", Some(24)), "as whole as before two of them");
+        assert!(!shot.unbroken("bars", Some(10)), "harmed after all");
+        assert!(!shot.unbroken("wall", Some(24)), "another thing");
+    }
 
     #[test]
     fn a_use_is_seen_out_before_the_next_order_is_given() {

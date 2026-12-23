@@ -15,7 +15,7 @@
 //! | `POST /ui/find` `{text, exact?}` | shown elements with that text, each with the button around it |
 //! | `POST /ui/data` `{id, path?}` or `{class, select}` | an element's data (its `DataContext`): class and properties, plain values read; or the selected values of every element of a class |
 //! | `POST /ui/act` `{click: {id}} \| {click_text: {text}} \| {select: {id, index}} \| ...` | the element acted on |
-//! | `POST /configure` `{keep_focus?, exclusive?, speed?, clocks?, linger_us?, linger_most_us?}` | `{ok, linger_us, linger_most_us}` |
+//! | `POST /configure` `{keep_focus?, exclusive?, speed?, frames?, clocks?, linger_us?, linger_most_us?}` | `{ok, linger_us, linger_most_us}` |
 //!
 //! Errors answer `{error}` with status 400 (a bad request), 404 or 503 (the game thread did not run the job).
 
@@ -208,6 +208,9 @@ fn route(req: &Request) -> Result<Value, Failure> {
             if let Some(s) = c.speed {
                 speed::set(s);
             }
+            if let Some(fps) = c.frames {
+                speed::pace(fps);
+            }
             let (linger_us, linger_most_us) = osiris::set_linger(c.linger_us, c.linger_most_us);
             Ok(json!({ "ok": true, "linger_us": linger_us, "linger_most_us": linger_most_us }))
         }
@@ -255,6 +258,8 @@ struct Configure {
     exclusive: Option<bool>,
     /// the game's speed
     speed: Option<f64>,
+    /// the most frames drawn in a real second (0: as many as it can)
+    frames: Option<u32>,
     /// the clocks that run fast (by id)
     clocks: Option<Vec<u32>>,
     /// how long the story's thread stays for the bot's next request after answering one, in microseconds

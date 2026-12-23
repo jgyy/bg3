@@ -68,6 +68,10 @@ const CADENCE_EVERY: Duration = Duration::from_secs(60);
 /// the character under control, and puts it back where it was a moment before once it arrives (a small teleport,
 /// measured: none at 53 milliseconds a frame, some at 77 and more). The game runs no faster than its frames allow.
 pub const FRAME_TIME: f64 = 0.055;
+/// The most frames drawn in a real second: enough for two and a half times the normal speed (see [`FRAME_TIME`]), and no more, so that the graphics chip has
+/// time for the system's other windows. (It was busy 98% of its time and the user's terminal flickered beside the game; measured at 1920x1200: 99% at 60 frames,
+/// 80% at 40, 70% at 30, 2026-12-23.)
+const MOST_FRAMES: u32 = 46;
 /// The span over which the frame rate the speed follows is measured.
 const SPEED_WINDOW: Duration = Duration::from_secs(3);
 /// The speed while the frame rate is not measured yet.
@@ -450,7 +454,7 @@ impl Supervisor {
         if self.speed_now == Some(speed) {
             return;
         }
-        match self.player.bridge.configure(&serde_json::json!({ "clocks": FAST_CLOCKS, "speed": speed })) {
+        match self.player.bridge.configure(&serde_json::json!({ "clocks": FAST_CLOCKS, "speed": speed, "frames": MOST_FRAMES })) {
             Ok(()) => {
                 match self.speed_now {
                     None => log_info!(LOG, "the game runs at up to {}x as its frame rate allows (cutscenes and conversations at 1x)", self.opts.launcher.speed),

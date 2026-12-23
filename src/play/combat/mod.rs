@@ -32,7 +32,7 @@ pub(crate) mod defeat;
 mod ending;
 pub(crate) mod kit;
 mod mind;
-mod plans;
+pub(crate) mod plans;
 pub mod tactics;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -332,6 +332,8 @@ pub struct Combat {
     pub ledger: budget::Ledger,
     /// the rests seen (short, long) when the ledger was last brought up to date (None: not looked at yet)
     rests: Option<(i64, i64)>,
+    /// how many of the party made whole at once were seen, likewise (see [`budget`])
+    whole: Option<usize>,
     /// the member whose turn is being ended now (one at a time: each end needs the member selected for a moment)
     ending: Option<String>,
     /// whether the long rest under way is a partial one (the camp's supplies fell short)
@@ -679,6 +681,8 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
         }
     }
     // (A known fight's plan holds whatever brought the fight on.)
+    let all = foes.clone();
+    let kept = plans::kept_for_the_air(player, &all, t)?;
     let foes = plans::without_bursting(plans::without_ansur(player, plans::without_spared(foes))?, !tactics::caster(who));
     player.combat.spared = foes.iter().filter(|f| acting::spared(objective, &f.name)).map(|f| f.at).collect();
     let foes: Vec<Foe> = foes.into_iter().filter(|f| !acting::won_over(objective, &f.name)).collect();
@@ -736,7 +740,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     if !t.surge_seen && foes.iter().any(|e| e.seen && e.distance <= reach) {
         t.surge_seen = true;
         // A fighter's action surge (a second action this turn).
-        if let Some(cost) = can_cast(player, who, t, SURGE, 0.0)? {
+        if let Some(cost) = if kept { None } else { can_cast(player, who, t, SURGE, 0.0)? } {
             log_info!(LOG, "{who} surges: a second action this turn");
             t.actions += 1;
             cast(player, who, t, SURGE, &cost, who)?;
@@ -785,6 +789,12 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
         let bonus = if objective.is_some_and(|o| !o.knock_out.is_empty()) { None } else { tactics::bonus_after(player, who, t, &foes, focus, here)? };
         if let Some(bonus) = bonus {
             return take_bonus(player, who, t, bonus).map(Some);
+        }
+    }
+    // (Everybody there left be on purpose: the turn is one to heal and to ward in.)
+    if foes.is_empty() && !all.is_empty() {
+        if let Some(step) = kit::bide(player, who, t, &all)? {
+            return Ok(Some(step));
         }
     }
     // (An action nothing was found to strike with is spent on a scroll or a grenade of the pack, not passed.)

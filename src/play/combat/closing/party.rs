@@ -142,13 +142,21 @@ pub(in crate::play::combat) fn strays(player: &mut Player, who: &str, foes: usiz
     leaves(player, who, from, at, foes, loose)
 }
 
-/// Where those stand whom the walkthrough has the party guard and an enemy threatens: nobody is stood by for whom there is nothing to fear. (Three
+/// The share of its life from which one who is guarded is well enough to be left for the fight's leader.
+const WELL: f64 = 0.6;
+
+/// Where those stand whom the walkthrough has the party guard and an enemy threatens: nobody is stood by for whom there is nothing to fear, nor, by one
+/// who is `bold` (hale, and after the fight's leader), one who is well: Karlach and Lae'zel threw their weapons at Raphael for two rounds, kept by Hope
+/// and Yurgir, whom nobody had touched, 2026-12-23. (Three
 /// of the party kept to a circle round two customers, on the floors below Felogyr's top one and twenty metres off, while the fourth fought its
 /// household alone, 2026-12-22.)
-pub(super) fn watched(player: &mut Player, foes: &[Foe]) -> Result<Vec<Pos>, BridgeError> {
+pub(super) fn watched(player: &mut Player, foes: &[Foe], bold: bool) -> Result<Vec<Pos>, BridgeError> {
     let mut out = Vec::new();
     for kept in player.combat.guarded.clone() {
-        out.extend(player.bridge.position(kept)?.filter(|at| threatened(*at, foes)));
+        // (One who is well holds out while the hale go for the fight's leader.)
+        if !(bold && tactics::health(player, kept)?.is_some_and(|share| share >= WELL)) {
+            out.extend(player.bridge.position(kept)?.filter(|at| threatened(*at, foes)));
+        }
     }
     Ok(out)
 }
@@ -205,12 +213,10 @@ const HURT: f64 = 0.3;
 /// How many enemies make a crowd a hurt member leaves the front of.
 const EBB_CROWD: usize = 3;
 /// The action that lets a member walk out of an enemy's reach without its free blow, and the status it gives.
-const DISENGAGE: (&str, &str) = ("Shout_Disengage", "DISENGAGE");
-/// The action that makes every blow at its taker a disadvantaged one, for a turn.
-const DODGE: &str = "Shout_Dodge";
+pub(in crate::play::combat) const DISENGAGE: (&str, &str) = ("Shout_Disengage", "DISENGAGE");
 
 /// Takes a hurt member (at [`HURT`] of its hit points or less, in a fight against [`EBB_CROWD`] enemies or more) out of the front: to the objective's staging spot where it
-/// has one (it disengages first where an enemy stands in its reach, then falls back as far as its turn goes), else it dodges with its action. Where its turn has been left
+/// has one (it disengages first where an enemy stands in its reach, then falls back as far as its turn goes; the game has no dodging). Where its turn has been left
 /// with nothing to do the party's near-dead stood in the thick of two dozen cultists and fell one by one, drinking a potion a turn (the cloister, 2026-12-21).
 /// Whether it did something.
 fn ebb(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64) -> Result<bool, BridgeError> {
@@ -230,17 +236,7 @@ fn ebb(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64
             return Ok(true);
         }
     }
-    if staged && stage(player, who, t, foes, movement, true)? {
-        return Ok(true);
-    }
-    if t.actions > 0 && in_reach {
-        if let Some(cost) = can_cast(player, who, t, DODGE, 0.0)? {
-            log_info!(LOG, "{who} dodges ({hp} of {max} hit points): nothing better is to be done");
-            cast(player, who, t, DODGE, &cost, who)?;
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(staged && stage(player, who, t, foes, movement, true)?)
 }
 
 /// Gathers a party that stands in more than one group ([`bands`]) at one of them ([`home`]): `who`, of another, goes to the nearest of that one, by
@@ -253,7 +249,7 @@ pub(in crate::play::combat) fn regroup(player: &mut Player, who: &str, t: &mut T
     }
     let walk = movement - 0.2;
     let stale = player.combat.stalemate(player.state.round);
-    if t.freeing || stale || t.walks >= MAX_WALKS || walk < LEAST_WALK || foes.iter().any(beside) || t.used.iter().any(|u| u == NO_WAY_BACK) || !watched(player, foes)?.is_empty() {
+    if t.freeing || stale || t.walks >= MAX_WALKS || walk < LEAST_WALK || foes.iter().any(beside) || t.used.iter().any(|u| u == NO_WAY_BACK) || !watched(player, foes, false)?.is_empty() {
         return Ok(false);
     }
     let party = fellows(player)?;

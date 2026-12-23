@@ -407,7 +407,7 @@ pub mod branches;
 mod city;
 pub(crate) use crate::play::story::explore::areas::journal::Quest;
 pub(crate) use crate::play::trade::shops;
-pub(crate) use city::{urge, BACK_OVER_THE_BRIDGE};
+pub(crate) use city::{urge, BACK_OVER_THE_BRIDGE, THE_BOAT};
 pub(crate) mod interlude;
 pub mod progress;
 mod quests;
@@ -454,7 +454,7 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 88] = [
+const PARTS: [&[Objective]; 89] = [
     act1::LINE,
     act1::grove::LINE,
     tadpoles::ACT1,
@@ -507,6 +507,7 @@ const PARTS: [&[Objective]; 88] = [
     interlude::LINE,
     tadpoles::RIVINGTON,
     tadpoles::BEACH,
+    tadpoles::ROUND,
     tadpoles::CITY,
     city::rivington::GNOMES,
     act3::LINE,

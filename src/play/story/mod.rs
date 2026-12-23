@@ -587,6 +587,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         player.story.current = None;
         return Ok(Step::Waited("no objective in this level".into()));
     };
+    if player.story.current.is_none_or(|(n, _)| n != o.name) && !player.state.in_combat() && travel::ride::arriving(player)? {
+        return Ok(Step::Waited("arriving".into()));
+    }
     if o.level == interlude::INTERLUDE {
         interlude::camp(player, &host)?;
     }
@@ -657,10 +660,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         player.story.last_order = None;
         player.travel.forget_ways();
     }
-    // (The host that goes on "alone" (the burning inn) no longer parts the party: the user asked for all four chained
-    // together, and sees no reason to break off; only walking past watchers, a long jump down and a path that only one may
-    // walk (`apart`: the Faith-Leap trial) part it, below and in `chart::jumps`, and then the companions stay chained to
-    // one another.)
+    // (Only walking past watchers, a long jump down and a path only one may walk (`apart`) part the party: the user wants all four chained.)
     // Where the host must not be seen, the game is played at its own pace (what watches moves faster than the bot
     // looks, otherwise), and the walking knows where each watcher stands and looks.
     // (The Soft-Step trial is played at 1x from its first step to its gem: the trial is not raced.)
@@ -955,7 +955,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         after_gear.as_millis()
     );
     if on_its_way {
-        // (Seen to, and nothing to do: the walk under way goes on.)
+        player.story.stood = None; // (On its way it stands nowhere: a detour that came back by where the last stand began was no stand.)
+                                   // (Seen to, and nothing to do: the walk under way goes on.)
         return Ok(Step::Waited(format!("{}: walking", o.name)));
     }
     order(player, &host, o)

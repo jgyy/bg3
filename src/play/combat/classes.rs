@@ -56,11 +56,16 @@ const STUNS: [&str; 2] = ["Target_StunningStrike_Unarmed", "Target_StunningStrik
 const TRIP: &str = "Target_TripAttack";
 /// A mind flayer's tentacles (the Emperor's): two dice of ten, and whom they catch is stunned for a turn on a throw lost.
 const TENTACLES: &str = "Target_Tentacles_MindFlayer";
+/// The blow more of a heavy weapon's master, after a critical one or a kill: known only for the turn it is earned in, so it is asked about as the turn's
+/// action is spent and not as the turn begins.
+const CLEAVE: &str = "Target_GreatWeaponMaster_BonusAttack";
 /// The strikes made with the bonus action after the action's, best first (a way of the open hand's own flurry before the
 /// plain one, a flurry before the single free blow, then the other hand's).
 const FOLLOW_UPS: [&str; 4] = ["Target_OpenHandTechnique_Knock", "Target_FlurryOfBlows", "Target_UnarmedStrike_Monk", "Target_OffhandAttack"];
 /// Every one of the above, to be asked about with the other spells.
-pub(super) const SPELLS: [&str; 20] = [
+pub(super) const SPELLS: [&str; 21] = [
+    // (Not asked about for as long as it was used in the code: nobody ever disengaged.)
+    super::closing::DISENGAGE.0,
     WINGS.0,
     super::BOWS_HASTE.0,
     TENTACLES,
@@ -188,6 +193,9 @@ fn flanked(player: &mut Player, who: &str, enemy: &Foe) -> Result<bool, BridgeEr
 pub(super) fn follow_up(player: &Player, who: &str, t: &Turn, foes: &[Foe], focus: &[&str], here: Pos) -> Result<Option<Bonus>, BridgeError> {
     let near: Vec<Foe> = foes.iter().filter(|e| tactics::in_reach(here, e)).cloned().collect();
     let Some(enemy) = tactics::target(&near, focus, &[], tactics::MELEE_REACH) else { return Ok(None) };
+    if !tactics::caster(who) && t.bonus > 0 && player.bridge.has_spell(who, CLEAVE)? {
+        return Ok(Some(Bonus::Spell(CLEAVE, enemy.name.clone(), Cost { action: false, bonus: true, ..Cost::default() })));
+    }
     for spell in FOLLOW_UPS {
         if let Some(cost) = can_cast(player, who, t, spell, 0.0)? {
             return Ok(Some(Bonus::Spell(spell, enemy.name.clone(), cost)));

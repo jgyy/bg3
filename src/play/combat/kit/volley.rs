@@ -25,7 +25,7 @@ use crate::play::{Player, Step};
 /// How many enemies a burst out of the pack catches at least to come before a turn's blows, and how many in the last land.
 const VOLLEY: (usize, usize) = (3, 2);
 /// The share of its life one of the party has at the most to be healed with an action nothing else was found for.
-const MEND: f64 = 0.6;
+pub(in crate::play::combat) const MEND: f64 = 0.6;
 /// How far off the one healed stands at the most, in metres (the spell is laid on by touch: the engine walks its caster up).
 const MEND_REACH: f64 = 6.0;
 /// The healing spell cast with such an action.
@@ -118,20 +118,20 @@ fn two_birds(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Resu
 }
 
 /// Whom of `fares` (each one's name, the share of its life it has and how far off it stands) a healing spell with nothing else to
-/// do goes to: the one worst off at [`MEND`] of its life or less within [`MEND_REACH`], and that share.
-fn worst_off<'a>(fares: &[(&'a str, f64, f64)]) -> Option<(&'a str, f64)> {
-    fares.iter().filter(|(_, share, d)| *share <= MEND && *d <= MEND_REACH).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(name, share, _)| (*name, *share))
+/// do goes to: the one worst off at `most` of its life or less within [`MEND_REACH`], and that share.
+fn worst_off<'a>(fares: &[(&'a str, f64, f64)], most: f64) -> Option<(&'a str, f64)> {
+    fares.iter().filter(|(_, share, d)| *share <= most && *d <= MEND_REACH).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(name, share, _)| (*name, *share))
 }
 
 /// Has `who`, its action unspent and nothing found to strike with, lay a healing spell on whoever of the party is worst off (itself
-/// too); the step, when it knows one, can pay for it, and somebody near is at [`MEND`] of its life or less.
-pub(in crate::play::combat) fn mend(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, BridgeError> {
+/// too); the step, when it knows one, can pay for it, and somebody near is at `most` of its life or less.
+pub(in crate::play::combat) fn mend(player: &mut Player, who: &str, t: &mut Turn, most: f64) -> Result<Option<Step>, BridgeError> {
     let Some(cost) = can_cast(player, who, t, CURE, 0.0)? else { return Ok(None) };
     let party = crate::play::story::party(player)?;
     let names: Vec<&str> = party.iter().map(String::as_str).collect();
     let states = tactics::healths(player, who, &names)?;
     let fares: Vec<(&str, f64, f64)> = names.iter().zip(states).filter_map(|(name, state)| state.map(|(share, d, _)| (*name, share, if same(name, who) { 0.0 } else { d }))).collect();
-    let Some((ally, share)) = worst_off(&fares) else { return Ok(None) };
+    let Some((ally, share)) = worst_off(&fares, most) else { return Ok(None) };
     log_info!(LOG, "{who} has nothing to strike at: {CURE} on {ally}, at {:.0}% of its hit points", 100.0 * share);
     t.walk_up = true;
     cast(player, who, t, CURE, &cost, ally)?;
@@ -160,8 +160,8 @@ mod tests {
     #[test]
     fn a_spare_healing_spell_goes_to_whoever_near_is_worst_off() {
         let fares = [("Wyll", 0.45, 4.0), ("Shadowheart", 0.04, 0.0), ("Karlach", 0.9, 2.0), ("Astarion", 0.02, 30.0)];
-        assert_eq!(worst_off(&fares), Some(("Shadowheart", 0.04)), "the nearest death within reach: Astarion is too far off");
-        assert_eq!(worst_off(&fares[2..3]), None, "nobody hurt enough");
-        assert_eq!(worst_off(&[]), None);
+        assert_eq!(worst_off(&fares, MEND), Some(("Shadowheart", 0.04)), "the nearest death within reach: Astarion is too far off");
+        assert_eq!(worst_off(&fares[2..3], MEND), None, "nobody hurt enough");
+        assert_eq!(worst_off(&[], MEND), None);
     }
 }

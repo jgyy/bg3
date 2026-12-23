@@ -22,6 +22,7 @@
 //! helped up by hand.)
 
 mod arrows;
+mod bide;
 mod days;
 mod elixirs;
 mod scrolls;
@@ -39,10 +40,11 @@ use crate::play::Player;
 
 pub(crate) use arrows::arrows;
 pub(super) use arrows::nock;
+pub(super) use bide::{bide, LIGHTNING_WARD};
 pub(crate) use days::{days, read_out, small};
 pub(crate) use elixirs::elixirs;
 pub(super) use scrolls::pick;
-pub(super) use volley::{mend, open};
+pub(super) use volley::{mend, open, MEND};
 pub(super) use wards::read as ward;
 
 /// The last land of the game: nothing is worth keeping once the party is in it.

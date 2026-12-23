@@ -48,6 +48,10 @@ const WALK_TIME: Duration = Duration::from_secs(90);
 const NO_WAY: u32 = 4;
 /// How long a station no walk got to is left be before it is walked to again (from elsewhere a way may lead there).
 const LEFT_FOR: Duration = Duration::from_secs(600);
+/// The share of the distance it was left at within which it is walked to again all the same, however lately it was left. (The High Hall's inner pod, left from
+/// its street door as no way led in yet, was let be 25 m off before the brain stem: Shadowheart went up with none of her sixteen slots, no sanctuary was laid on
+/// the Emperor, and the last battle was lost, 2026-12-23.)
+const NEARER: f64 = 0.6;
 
 /// What the stations' upkeep remembers.
 #[derive(Debug, Clone, Default)]
@@ -56,8 +60,13 @@ pub(crate) struct Stations {
     used: Option<Instant>,
     /// the one being walked to, and since when
     walking: Option<(String, Instant)>,
-    /// those no walk got to, and when that was found
-    out_of_reach: Vec<(String, Instant)>,
+    /// those no walk got to, when that was found and from how far off
+    out_of_reach: Vec<(String, Instant, f64)>,
+}
+
+/// Whether a station left `age` ago, `left_at` metres off, is let be still by a party `d` metres from it now.
+fn let_be(age: Duration, left_at: f64, d: f64) -> bool {
+    age < LEFT_FOR && d > left_at * NEARER
 }
 
 /// Restores the party at a station it can get to, where it needs it (one of it worn, or the casters short of slots): the host walks up to
@@ -78,12 +87,12 @@ pub(super) fn restore(player: &mut Player, host: &str) -> Result<Option<Step>, B
         _ => Instant::now(),
     };
     if since.elapsed() > WALK_TIME {
-        return Ok(leave(player, station));
+        return leave(player, host, station);
     }
     player.story.upkeep.stations.walking = Some((station.clone(), since));
     if !travel::walk_up(player, host, &station, USE_AT.0, USE_AT.1, "restore the party")? {
         if player.travel.no_way >= NO_WAY || travel::walk_up_stalled(player, host, &station) {
-            return Ok(leave(player, station));
+            return leave(player, host, station);
         }
         return Ok(Some(Step::Acted(format!("walking to the restoration station {station}"))));
     }
@@ -101,15 +110,16 @@ pub(super) fn restore(player: &mut Player, host: &str) -> Result<Option<Step>, B
     Ok(Some(Step::Acted("used a restoration station".into())))
 }
 
-/// Leaves `station` be for [`LEFT_FOR`]: no walk gets to it from here. No step is taken for it.
-fn leave(player: &mut Player, station: String) -> Option<Step> {
+/// Leaves `station` be for [`LEFT_FOR`], or till `host` is much nearer it: no walk gets to it from here. No step is taken for it.
+fn leave(player: &mut Player, host: &str, station: String) -> Result<Option<Step>, BridgeError> {
+    let off = player.bridge.distance(host, &station)?.unwrap_or(0.0);
     log_info!(LOG, "no walk gets to the restoration station {station} from here: left be for a while");
     let stations = &mut player.story.upkeep.stations;
-    stations.out_of_reach.retain(|(left, _)| *left != station);
-    stations.out_of_reach.push((station, Instant::now()));
+    stations.out_of_reach.retain(|(left, ..)| *left != station);
+    stations.out_of_reach.push((station, Instant::now(), off));
     stations.walking = None;
     player.travel.walk = None;
-    None
+    Ok(None)
 }
 
 /// The nearest station within [`WALK_TO`] of `host` that is in the game here, not spent, and not left be of late.
@@ -124,12 +134,12 @@ fn nearest(player: &mut Player, host: &str) -> Result<Option<String>, BridgeErro
     Ok(STATIONS
         .iter()
         .enumerate()
-        .filter(|(_, s)| !out_of_reach.iter().any(|(left, at)| left == *s && at.elapsed() < LEFT_FOR))
         .filter_map(|(i, s)| {
             let d = at(3 * i, 2)?.as_f64()?;
             let staged = at(3 * i + 1, 1)?.as_i64()? == 1;
             let template = at(3 * i + 2, 1)?.as_str()?.to_string();
-            (staged && d <= WALK_TO && !template.contains(SPENT)).then_some((d, *s))
+            let left = out_of_reach.iter().any(|(left, at, from)| left == s && let_be(at.elapsed(), *from, d));
+            (staged && d <= WALK_TO && !left && !template.contains(SPENT)).then_some((d, *s))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, s)| s.to_string()))
@@ -156,6 +166,14 @@ fn needs_it(player: &mut Player) -> Result<bool, BridgeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_station_left_from_afar_is_gone_to_again_from_near() {
+        let soon = Duration::from_secs(90);
+        assert!(let_be(soon, 88.0, 88.0), "from where no way led");
+        assert!(!let_be(soon, 88.0, 25.0), "from the hall it stands in");
+        assert!(!let_be(Duration::from_secs(700), 88.0, 88.0), "nor for good");
+    }
 
     #[test]
     fn every_station_is_named_with_its_guid() {

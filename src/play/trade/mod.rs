@@ -100,8 +100,6 @@ const PICK_AGAIN: Duration = Duration::from_millis(1500);
 const PICKS: u32 = 4;
 /// How long the way to a trader may take.
 const WALK_PATIENCE: Duration = Duration::from_secs(240);
-/// How wide the screen is, in its own measure (the game reads the mouse in it, whatever width it draws itself at).
-const SCREEN_WIDTH: f64 = 2560.0;
 /// The least gold a merchant has in its purse for the party to sell to it (a trader with none takes what it is given and
 /// pays nothing: the game asks "Donate these items?").
 const LEAST_PURSE: i64 = 40;
@@ -645,9 +643,9 @@ pub(crate) fn note_screen(player: &Player, what: &str) {
     }
 }
 
-/// How many of the screen's dots make one of the UI's, which the mouse is read in.
-pub(crate) fn screen_scale(screen: &Screen) -> f64 {
-    sale::scale(screen)
+/// How many of the window's dots, which the mouse is read in, make one of the UI's.
+pub(crate) fn screen_scale(player: &Player, screen: &Screen) -> Result<f64, BridgeError> {
+    sale::scale(player, screen)
 }
 
 /// Clicks a button of the trade's window; whether it was there to click.
@@ -793,8 +791,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                     return Ok(Some(Step::Waited("no ware to buy".into())));
                 }
             };
-            // (The game reads the mouse in the screen's measure, whatever width it draws itself at.)
-            let scale = sale::scale(screen);
+            // (The game reads the mouse in the window's measure, whatever width it draws itself at.)
+            let scale = sale::scale(player, screen)?;
             let (x, y) = ((x * scale).round() as i64, (y * scale).round() as i64);
             log_info!(LOG, "picking {} among {trader}'s wares ({}, worth {worth} gold, {stack} of it)", want.name(), items[i]);
             player.trade.stack = stack;

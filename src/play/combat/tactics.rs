@@ -147,14 +147,16 @@ pub(crate) const POTIONS: [&str; 4] = [
 ];
 /// Names of the undead (turned by a cleric; no poison takes on them). The shadow-cursed lands' wraiths and shadows
 /// among them: a poisoned blade and a ray of sickness went to waste on the wraiths at Halsin's portal.
-const UNDEAD: [&str; 15] = ["Ghoul", "Ghast", "Skeleton", "Zombie", "Undead", "Wight", "Wraith", "_Shadow_", "Shadows_", "Ghost", "Spectre", "Banshee", "Mummy", "Vampire", "Revenant"];
+const UNDEAD: [&str; 16] =
+    ["Ghoul", "Ghast", "Skeleton", "SkeletalDragon", "Zombie", "Undead", "Wight", "Wraith", "_Shadow_", "Shadows_", "Ghost", "Spectre", "Banshee", "Mummy", "Vampire", "Revenant"];
 /// Names of humanoids (held by a cleric's hold person).
 const HUMANOIDS: [&str; 9] = ["Gith", "Bandit", "Cultist", "Drow", "Duergar", "Zhent", "Human", "Goblin", "Orc"];
 /// The shot with the bow or crossbow carried (a character has it while it carries one).
 pub const SHOT: &str = "Projectile_MainHandAttack";
 /// Every spell and action the choices below may make: which of them a party member knows is asked once a turn.
-const SPELLS: [&str; 43] = [
+const SPELLS: [&str; 44] = [
     HEAL,
+    super::kit::LIGHTNING_WARD.0,
     SHOT,
     RECKLESS,
     BLESS,

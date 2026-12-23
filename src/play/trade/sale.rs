@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{beside, click, found, leave, passing_by, shown_gold, Stage, AGAIN, LEAST_PURSE, LOG, MOST_SALE, OFFER_LAG, SCREEN_WIDTH};
+use super::{beside, click, found, leave, passing_by, shown_gold, Stage, AGAIN, LEAST_PURSE, LOG, MOST_SALE, OFFER_LAG};
 use crate::bridge::osi::{flat_distance, guid};
 use crate::bridge::ui::{Held, Node, Screen};
 use crate::bridge::BridgeError;
@@ -207,7 +207,7 @@ fn of_a_stack(player: &mut Player, item: &str) -> Result<bool, BridgeError> {
 
 /// Turns the wheel by `lines` over the point `at` of the UI, as a player scrolls a list.
 fn turn(player: &Player, screen: &Screen, [x, y]: [f64; 2], lines: i32) -> Result<(), BridgeError> {
-    let scale = scale(screen);
+    let scale = scale(player, screen)?;
     player.bridge.input(&json!([{ "move": [(x * scale).round() as i64, (y * scale).round() as i64] }, { "wait": 2 }, { "wheel": lines }])).map(|_| ())
 }
 
@@ -246,15 +246,23 @@ pub(super) fn find(player: &mut Player, screen: &Screen, window: &Node, item: &s
     Ok(Found::Scrolled)
 }
 
-/// How many of the screen's dots make one of the UI's, which the mouse is read in.
-pub(super) fn scale(screen: &Screen) -> f64 {
-    screen.named("CanvasRoot").and_then(|c| c.rect).map_or(1.0, |r| SCREEN_WIDTH / r[2].max(1.0))
+/// How many of the window's dots, which the mouse is read in, make one of the UI's. (The window was taken to be 2560 dots wide whatever the graphics settings
+/// said: at 1920 every ware was clicked a third too far to the right and none was bought, from trader to trader, 2026-12-23.)
+pub(super) fn scale(player: &Player, screen: &Screen) -> Result<f64, BridgeError> {
+    let window = player.bridge.sdl_window()?.map(|[width, _]| width).filter(|width| *width > 0.0);
+    let canvas = screen.named("CanvasRoot").and_then(|c| c.rect).map(|r| r[2]);
+    Ok(dots(window, canvas))
+}
+
+/// The dots of a window `window` wide to one of a UI `canvas` wide (as many as the UI has where either is not told).
+fn dots(window: Option<f64>, canvas: Option<f64>) -> f64 {
+    window.zip(canvas.filter(|width| *width > 0.0)).map_or(1.0, |(window, canvas)| window / canvas)
 }
 
 /// Double-clicks each of the `spots` of the UI, one after another (the game reads the mouse in the screen's measure, whatever
 /// width it draws itself at).
 fn double_click(player: &Player, screen: &Screen, spots: &[[f64; 2]]) -> Result<(), BridgeError> {
-    let scale = scale(screen);
+    let scale = scale(player, screen)?;
     let clicks: Vec<Value> = spots.iter().map(|[x, y]| json!({ "double_click": [(x * scale).round() as i64, (y * scale).round() as i64] })).collect();
     player.bridge.input(&Value::from(clicks)).map(|_| ())
 }
@@ -378,6 +386,13 @@ mod tests {
     /// A cell's thing: how many of it, and what it is worth.
     fn thing(count: i64, price: i64) -> Held {
         Held { count, price, ..Held::default() }
+    }
+
+    #[test]
+    fn a_ware_is_clicked_where_it_is_whatever_the_window_s_width() {
+        assert_eq!(dots(Some(1920.0), Some(1920.0)), 1.0);
+        assert_eq!(dots(Some(2560.0), Some(1920.0)), 2560.0 / 1920.0);
+        assert_eq!((dots(None, Some(1920.0)), dots(Some(1920.0), None), dots(Some(1920.0), Some(0.0))), (1.0, 1.0, 1.0));
     }
 
     #[test]

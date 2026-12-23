@@ -14,6 +14,63 @@ const RIDE_TIME: Duration = Duration::from_secs(32);
 /// off (a companion and a wizard fell a shaft so).
 const SETTLE_ABOARD: Duration = Duration::from_secs(2);
 
+/// How far the host is elsewhere from one look to the next where it was taken there, flat and in height: farther than it runs or jumps.
+const TAKEN: (f64, f64) = (60.0, 9.0);
+/// How old a look may be to tell that by.
+const LOOKED: Duration = Duration::from_secs(5);
+/// How long nothing is ordered or saved where the party was just taken: the screen turns black a moment after, and shows the place when it is ready.
+const ARRIVES: Duration = Duration::from_millis(1500);
+
+/// How long after one fade that never lifted the next is taken to be of the same passage tried again.
+const IN_A_ROW: Duration = Duration::from_secs(600);
+
+/// The host's passages from one part of a level to another: a hatch, a ladder's shaft, a journey.
+#[derive(Debug, Default)]
+pub(crate) struct Arrival {
+    /// where the host was looked at last, and when
+    seen: Option<(Pos, Instant)>,
+    /// when it was last taken elsewhere
+    taken: Option<Instant>,
+    /// how many times the game was asked to lift the fade of the passage under way
+    pub(crate) lifted: u32,
+    /// how many passages in a row ended under a fade that never lifted, and when the last did
+    stuck: Option<(u32, Instant)>,
+}
+
+impl Arrival {
+    /// Notes that the host stands at `at` now; whether it was taken there a moment ago.
+    fn at(&mut self, at: Pos, now: Instant) -> bool {
+        let away = |from: Pos| flat_distance(from, at) > TAKEN.0 || (from[1] - at[1]).abs() > TAKEN.1;
+        if self.seen.is_some_and(|(from, when)| now.duration_since(when) < LOOKED && away(from)) {
+            self.taken = Some(now);
+            self.lifted = 0;
+        }
+        self.seen = Some((at, now));
+        self.taken.is_some_and(|taken| now.duration_since(taken) < ARRIVES)
+    }
+
+    /// Notes one more fade that never lifted; how many there were in a row.
+    pub(crate) fn stuck_again(&mut self) -> u32 {
+        let times = 1 + self.stuck.filter(|(_, last)| last.elapsed() < IN_A_ROW).map_or(0, |(times, _)| times);
+        self.stuck = Some((times, Instant::now()));
+        times
+    }
+
+    /// Whether the host was taken elsewhere within the last `span`.
+    pub(crate) fn within(&self, span: Duration) -> bool {
+        self.taken.is_some_and(|taken| taken.elapsed() < span)
+    }
+}
+
+/// Whether the party is only just arriving where a passage took it: it is left alone until the place is shown. (A save and a walk ordered in the very moment
+/// the hatch to Hope's prison had taken it down left the screen black for a minute and a half, and once more after it, 2026-12-23. Looked at as a step
+/// begins, and again before a new objective's first order: the hatch took the party down between the two, and the screen stayed black again.)
+pub(crate) fn arriving(player: &mut Player) -> Result<bool, BridgeError> {
+    let Some(host) = player.story.host().map(str::to_string) else { return Ok(false) };
+    let Some(at) = player.bridge.position(&host)? else { return Ok(false) };
+    Ok(player.arrival.at(at, Instant::now()))
+}
+
 /// How far apart in height two things may be to stand on one floor, in metres.
 const SAME_FLOOR: f64 = 12.0;
 
@@ -129,4 +186,22 @@ pub(in crate::play::story) fn ride(player: &mut Player, who: &str, o: &Objective
         player.story.riding = Some(Instant::now());
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_party_taken_down_a_hatch_is_let_arrive() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut arrival = Arrival::default();
+        assert!(!arrival.at([-6451.0, 5.5, 2908.0], at(0)), "nothing to compare it with yet");
+        assert!(!arrival.at([-6453.0, 5.5, 2910.0], at(300)), "a walk");
+        assert!(arrival.at([-6456.3, -51.6, 2920.2], at(600)), "fifty metres down in a moment");
+        assert!(arrival.at([-6456.3, -51.6, 2920.2], at(1800)));
+        assert!(!arrival.at([-6456.3, -51.6, 2920.2], at(2200)), "arrived");
+        assert!(!arrival.at([-6300.0, -51.6, 2920.2], at(60_000)), "a look too old to tell by");
+    }
 }

@@ -30,6 +30,10 @@ const WORTH: f64 = 40.0;
 /// short the map's way ends, in metres. (The map of the Morphic Pool lacks the stairs and planks of the path up from the boat: its way
 /// ended 59 m short of where the Netherbrain is confronted, and every objective of the end was left one after another, 2026-12-17.)
 const NEAR: f64 = 150.0;
+/// Where the map is known to lack a path the engine's ground has, looked over by a deadly space too (the level, the middle, how wide, in metres):
+/// the shore of the Morphic Pool up to where the Netherbrain is confronted. (Kept from it by the rule for the brinks of pits, the party stood on the ledge
+/// above the ramp for a minute and a half, jumping in vain, and a save was loaded; told to walk there, the engine went straight down, 2026-12-23.)
+const LACKING: (&str, Pos, f64) = ("END_Main", [-936.45, -10.95, 3834.07], NEAR);
 /// Metres between the cells of the flood.
 const LATTICE: f64 = 2.0;
 /// The most a step of the flood may climb or drop, in metres (stairs, a ramp).
@@ -207,6 +211,25 @@ pub(in crate::play::story) fn leads(player: &mut Player, who: &str, from: Pos, t
     Ok(player.travel.flood.as_ref().is_some_and(|f| !f.path.is_empty()))
 }
 
+/// Whether `at`, on `level`, is ground of [`LACKING`].
+fn lacking(level: Option<&str>, at: Pos) -> bool {
+    level == Some(LACKING.0) && flat_distance(at, LACKING.1) <= LACKING.2
+}
+
+/// Whether the ground the party is on is known to be missing from the map, and looked over though it lies by a deadly space.
+pub(super) fn known(player: &Player, from: Pos) -> bool {
+    lacking(player.state.level.as_deref(), from)
+}
+
+/// Walks `who` on over the engine's ground to where the map is known to lack the way, before the map is asked: the jumps it makes of the ramp's steps are
+/// shorter than any the game allows (two metres), and lead nowhere. Whether an order was given.
+pub(super) fn under_way(player: &mut Player, who: &str, from: Pos, to: Pos, name: &str) -> Result<bool, BridgeError> {
+    if !known(player, from) || flat_distance(to, LACKING.1) > LATTICE {
+        return Ok(false);
+    }
+    step(player, who, from, to, name)
+}
+
 /// Walks `who` a hop along a way found by flooding the engine's ground towards `to`, where the map has none; whether an order was
 /// given. The way is found once and held for its target.
 pub(super) fn step(player: &mut Player, who: &str, from: Pos, to: Pos, name: &str) -> Result<bool, BridgeError> {
@@ -299,6 +322,15 @@ mod tests {
         let pocket = |p: Pos| ((p[0].abs() <= 6.0) && (p[2].abs() <= 6.0)).then_some(p);
         let path = search([0.0, 0.0, 0.0], [40.0, 0.0, 0.0], 4000, |spots| spots.iter().map(|p| pocket(*p)).collect());
         assert!(path.is_empty(), "no gain: {} cells", path.len());
+    }
+
+    #[test]
+    fn the_pool_s_shore_is_looked_over_by_its_brink_too() {
+        let (dock, ledge) = ([-894.85, -22.29, 3719.29], [-911.5, -7.6, 3828.0]);
+        assert!(lacking(Some("END_Main"), dock) && lacking(Some("END_Main"), ledge));
+        assert!(!lacking(Some("SCL_Main_A"), ledge), "another land, the same numbers");
+        assert!(!lacking(Some("END_Main"), [5573.05, 10.54, 478.68]), "the brain's arena");
+        assert!(!lacking(None, ledge));
     }
 
     #[test]

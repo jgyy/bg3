@@ -483,9 +483,6 @@ fn character_creation(screen: &Screen) -> Option<Act> {
         .or(Some(Act::Wait { why: "character creation is loading" }))
 }
 
-/// How long a fade that takes no input may keep the screen black before a save from before it is loaded.
-pub(crate) const FADE_STUCK: std::time::Duration = std::time::Duration::from_secs(120);
-
 /// Whether a fade that takes no input lies over the screen (black, the loading spinner turning): the HUD's widgets are
 /// listed under it all the same, and keys and clicks through the window go nowhere. Over a ladder's passage one never
 /// lifted, and the saves made under it brought it back with every load.

@@ -42,7 +42,7 @@ pub(crate) mod ladder;
 mod leaps;
 pub(crate) use leaps::MOST as LEAP_MOST;
 pub(crate) use leaps::{came_back, leave_behind, over, scatter, sent_over};
-mod ride;
+pub(crate) mod ride;
 
 pub use cut_off::{by_nearest, look_afresh, still_cut_off, stranded};
 use felt::{board, next_spot, step_towards};
@@ -509,8 +509,8 @@ pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
 pub(crate) fn walk_to(player: &Player, who: &str, to: Pos, event: &str) -> Result<bool, BridgeError> {
     if let Some(from) = player.bridge.position(who)? {
         // (On a ladder: an order now takes the climber off it half way, down it falls, and up it climbs again, for ever. The climb
-        // is left to end.)
-        if ladder::on_one(player, who, from)? {
+        // is left to end, as is a jump.)
+        if super::chart::mid_jump(player, who) || ladder::on_one(player, who, from)? {
             return Ok(true);
         }
         if let Some(door) = super::chart::barred(player, from, to)? {
@@ -652,6 +652,9 @@ pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<b
     // (A way that ends too far short is not kept, and has no length to ask for: the hops it failed are counted.)
     let cut_off = !went && (player.travel.no_way > before || player.travel.chart.short().is_some_and(|short| short > FELT));
     player.travel.stranded = if cut_off { player.travel.stranded + 1 } else { 0 };
+    if cut_off {
+        super::chart::passages::gaps_for_one_cut_off(player);
+    }
     Ok(went)
 }
 
@@ -659,7 +662,7 @@ pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<b
 fn hop_towards(player: &mut Player, who: &str, target: &str, name: &str) -> Result<bool, BridgeError> {
     let (Some(from), Some(to)) = (player.bridge.position(who)?, player.bridge.position(target)?) else { return Ok(false) };
     // (Nor is a way planned from a ladder: a climber half way up stands off the map, and the way planned from there leads down.)
-    if ladder::climbing(player, who, from)? {
+    if ladder::climbing(player, who, from)? || flood::under_way(player, who, from, to, name)? {
         return Ok(true);
     }
     if player.travel.towards != target || player.travel.purpose != name {
@@ -695,7 +698,7 @@ fn hop_towards(player: &mut Player, who: &str, target: &str, name: &str) -> Resu
         Some(false) if d > HOP => {
             player.travel.no_way += 1;
             // (The map's way ends far short: the engine's own ground may lead on where the map has none.)
-            if !deadly && player.travel.chart.short().is_some_and(|short| short > FELT) && flood::step(player, who, from, to, name)? {
+            if (flood::known(player, from) || !deadly && player.travel.chart.short().is_some_and(|short| short > FELT)) && flood::step(player, who, from, to, name)? {
                 return Ok(true);
             }
             log_info!(LOG, "{name}: no way on towards {target} from here ({d:.0} m to go)");

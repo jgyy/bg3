@@ -21,7 +21,7 @@ mod bridges;
 pub(super) use bridges::shadow_near;
 mod climbing;
 use bridges::{open_hop, FOLLOW_HOP, OPEN_WALL_REACH, SOFT_STEP_WALL_ID};
-pub(crate) use climbing::{climb, stalled as climb_stalled};
+pub(crate) use climbing::{climb, mid_jump, stalled as climb_stalled};
 mod diag;
 mod doors;
 mod jumps;
@@ -605,7 +605,7 @@ const LIP_GAIN: f64 = 0.2;
 pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, BridgeError> {
     let Some(map) = ready(player, who)? else { return Ok(None) };
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
-    if super::travel::ladder::climbing(player, who, from)? {
+    if mid_jump(player, who) || super::travel::ladder::climbing(player, who, from)? {
         return Ok(Some(true));
     }
     let Some(here) = crate::map::route::start_near(&map.grid, from) else { return Ok(None) };

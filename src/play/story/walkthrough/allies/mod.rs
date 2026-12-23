@@ -10,7 +10,7 @@ pub(super) mod errands;
 pub(super) mod florrick;
 pub(super) mod foundry;
 pub(super) mod gale;
-pub(super) mod hope;
+pub(crate) mod hope;
 pub(crate) mod saving;
 
 /// Grand Duke Ulder Ravengard, Wyll's father.

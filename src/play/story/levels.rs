@@ -93,17 +93,36 @@ const PICKS: [&str; 18] = [
 ];
 /// The data class of a spell on offer.
 const SPELL: &str = "VMCharacterCreationSpell";
-/// What a level that offers a feat takes, best first: two points of the ability the class lives by (the list's first
-/// entry, which asks for the points on the same screen, [`ability`]), else a feat that asks for nothing further.
-const MARTIAL_FEATS: [&str; 4] = [ABILITY_IMPROVEMENT, "Savage Attacker", "Tough", "Alert"];
-/// What a level that offers a feat takes for a spell caster, best first.
-const CASTER_FEATS: [&str; 4] = [ABILITY_IMPROVEMENT, "War Caster", "Alert", "Tough"];
+/// What a level that offers a feat takes, by the class and the level it is offered at, for a weapon in two hands, a bow, or spells the mind is to be kept
+/// on; where the feat wished is not on offer, two points of the ability the class lives by (the list's first entry, which asks for the points on the same
+/// screen, [`ability`]). None of them asks for anything further. (Every feat went to ability points, whoever took it: at the twelfth level Lae'zel dealt
+/// thirteen points a blow where the ten of a heavy weapon's master were hers to add, and "the game bot is too weak to even play on balance mode", the
+/// user, 2026-12-23.)
+const FEAT_PLAN: [(&str, i64, &str); 13] = [
+    ("Fighter", 6, GREAT_WEAPONS),
+    ("Fighter", 12, "Savage Attacker"),
+    ("Barbarian", 8, GREAT_WEAPONS),
+    ("Paladin", 8, GREAT_WEAPONS),
+    ("Ranger", 8, "Sharpshooter"),
+    ("Rogue", 10, "Alert"),
+    ("Monk", 12, "Alert"),
+    ("Cleric", 4, WAR_CASTER),
+    ("Druid", 4, WAR_CASTER),
+    ("Wizard", 12, WAR_CASTER),
+    ("Sorcerer", 12, WAR_CASTER),
+    ("Warlock", 12, WAR_CASTER),
+    ("Bard", 12, WAR_CASTER),
+];
+/// The feat of ten points more a blow with a heavy weapon, and of a blow more after a critical one or a kill.
+const GREAT_WEAPONS: &str = "Great Weapon Master";
+/// The feat of a mind better kept on a spell under blows.
+const WAR_CASTER: &str = "War Caster";
+/// What is taken where neither the plan's feat nor the points are on offer, best first.
+const OTHER_FEATS: [&str; 3] = ["Tough", "Alert", "Savage Attacker"];
 /// The feat list's entry that gives two ability points.
 const ABILITY_IMPROVEMENT: &str = "Ability Improvement";
 /// The panel that asks for the ability points, and the text of how many are spent of how many.
 const ABILITY_PANEL: &str = "abilitySelection";
-/// The classes that fight with weapons.
-const MARTIAL: [&str; 6] = ["Barbarian", "Fighter", "Monk", "Paladin", "Ranger", "Rogue"];
 /// The feat tab, shown while a feat is due.
 const FEAT_TAB: &str = "featTab";
 /// The tab of the skills a level has taken up (a bard's expertise at the third and the tenth): it tells no count of what is still to be chosen.
@@ -560,8 +579,7 @@ fn feat(player: &mut Player, window: &Node) -> Result<Option<Step>, BridgeError>
         return click_tab(player, at, "the feat tab").map(Some);
     };
     let class = window.named("classInfo").and_then(|n| n.text.as_deref()).unwrap_or_default();
-    let wanted = if MARTIAL.iter().any(|c| class.contains(c)) { MARTIAL_FEATS } else { CASTER_FEATS };
-    let Some(row) = wanted.iter().find_map(|w| list.walk().into_iter().find(|n| n.text.as_deref() == Some(*w))) else {
+    let Some(row) = wished(class).iter().find_map(|w| list.walk().into_iter().find(|n| n.text.as_deref() == Some(*w))) else {
         return Ok(None);
     };
     let Some(index) = place(list, row.id) else { return Ok(None) };
@@ -572,6 +590,14 @@ fn feat(player: &mut Player, window: &Node) -> Result<Option<Step>, BridgeError>
     log_info!(LOG, "taking the feat {:?} in the level-up screen (the list has {:?} selected)", row.text.as_deref().unwrap_or_default(), list.selected);
     player.bridge.ui_act(&json!({ "select": { "id": list.id, "index": index } }))?;
     Ok(Some(Step::Acted("took a feat".into())))
+}
+
+/// The feats a level is to take, best first, by what the screen says of the class and the level ("Level 6 Fighter"): the plan's for them, the ability points,
+/// then the others.
+fn wished(class: &str) -> Vec<&'static str> {
+    let level = class.split_whitespace().find_map(|word| word.parse::<i64>().ok());
+    let planned = FEAT_PLAN.iter().filter(|(of, at, _)| class.contains(of) && level == Some(*at)).map(|(.., feat)| *feat);
+    planned.chain([ABILITY_IMPROVEMENT]).chain(OTHER_FEATS).collect()
 }
 
 /// The highest level a character reaches in the game.
@@ -669,6 +695,17 @@ mod tests {
         assert_eq!(favourites("Rogue")[0], "Dexterity");
         assert_eq!(favourites("Warlock")[0], "Charisma");
         assert_eq!(favourites("")[0], "Strength", "unknown: the martial's");
+    }
+
+    #[test]
+    fn a_feat_is_taken_by_the_class_and_the_level() {
+        assert_eq!(wished("Level 4 Fighter")[0], ABILITY_IMPROVEMENT, "to hit first");
+        assert_eq!(wished("Level 6 Fighter")[..2], [GREAT_WEAPONS, ABILITY_IMPROVEMENT], "then to hurt; the points where it is not on offer");
+        assert_eq!(wished("Level 4 Cleric")[0], WAR_CASTER, "whose guardians last as long as its mind is on them");
+        assert_eq!(wished("Level 8 Ranger")[0], "Sharpshooter");
+        assert_eq!(wished("Level 8 Warlock")[0], ABILITY_IMPROVEMENT);
+        assert_eq!(wished("Level 12 Wizard")[0], WAR_CASTER);
+        assert_eq!(wished("")[0], ABILITY_IMPROVEMENT, "a class not told");
     }
 
     #[test]
