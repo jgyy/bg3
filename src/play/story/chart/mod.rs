@@ -43,7 +43,7 @@ use crate::play::story::walkthrough::Goal;
 use crate::play::Player;
 use crate::{log_debug, log_info, log_warning};
 pub(crate) use doors::{barred, closed_door, doors_along, open_in_the_way, opening, round};
-use doors::{closed, farthest_clear, in_height, open_for, shut_bars, try_door};
+use doors::{closed, farthest_clear, in_height, led_spot, open_for, shut_bars, try_door};
 pub(crate) use jumps::{across_a_drop, floats, jumping, leap, leap_to, off_a_perch, one_ground, over_a_gap, refused, Boost, Stretch};
 pub(super) use jumps::{in_company, in_the_air};
 use jumps::{jump, LONG_FALL};
@@ -632,8 +632,8 @@ pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, Bri
         Some(Leg::Walk(_)) => {
             // (A follower's order is a short hop: the engine moves a walker at once where it finds no path.)
             let stride = if watchers.is_empty() { FOLLOW_HOP } else { STALK };
-            let walk: Vec<Pos> = found.legs.iter().take_while(|l| matches!(l, Leg::Walk(_))).map(end).take_while(|p| flat_distance(*p, from) <= stride).collect();
-            let spot = farthest_clear(player, &map.grid, (from, here), &walk);
+            let walk: Vec<Pos> = found.legs.iter().take_while(|l| matches!(l, Leg::Walk(_))).map(end).collect();
+            let spot = led_spot(player, &map.grid, (from, here), &walk, stride);
             if through_light && !player.travel.chart.bold && spot.is_some_and(|spot| watched(&watchers, &map.grid, from, spot, LIT_BERTH)) {
                 return Ok(Some(true));
             }

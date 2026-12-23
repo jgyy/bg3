@@ -3,7 +3,7 @@
 //!   ([`mod@reach`]);
 //! - silence over an enemy who speaks a chant that kills at its end ([`mod@hush`]);
 //! - magic missiles at a shield that takes the harm out of so many blows ([`mod@shield`]);
-//! - a cleric's plea to her god where the fight is being lost ([`mod@plea`]);
+//! - a cleric's plea to her god where the fight is being lost, and the double she calls up among the enemies ([`mod@plea`]);
 //! - the Iron Throne's captives let out, and everybody back aboard before it comes down ([`mod@throne`]);
 //! - the Foundry's motivators taken apart before they burn the Gondians ([`mod@fuses`]);
 //! - the allies of the whole story, called into the last battle ([`mod@allies`]);
@@ -38,14 +38,14 @@ pub(super) use allies::{call, calls};
 pub(super) use elements::{harmed, harms};
 pub(super) use fuses::Fuses;
 pub(super) use hush::hush;
-pub(super) use plea::plea;
+pub(super) use plea::{double, plea};
 pub(super) use powers::{feast, first, idle};
 pub(super) use reach::{metres, over, over_to, stride, WINGS};
 pub(super) use shield::{strip, DARTS_SCROLL};
 pub(super) use throne::{Rescue, LEVEL as THRONE};
 
 /// Every one of these spells and powers, to be asked about with the others once a turn.
-pub(super) const SPELLS: [&str; 23] = [
+pub(super) const SPELLS: [&str; 24] = [
     powers::MEALS[0],
     powers::MEALS[1],
     reach::FLIGHT,
@@ -53,6 +53,7 @@ pub(super) const SPELLS: [&str; 23] = [
     "Target_MistyStep",
     hush::SILENCE,
     plea::PLEA,
+    plea::DUPLICITY,
     powers::BLAST,
     powers::GUIDANCE.0,
     powers::TRANSFUSE,
@@ -100,7 +101,7 @@ pub(super) fn free_of_cost(player: &mut Player, who: &str, cost: &Cost) -> Resul
 }
 
 /// Orders `who` to cast `spell` at the spot `at`, and writes down what it costs (see `super::cast`).
-fn cast_at(player: &mut Player, who: &str, t: &mut Turn, spell: &str, cost: &Cost, at: Pos) -> Result<(), BridgeError> {
+pub(super) fn cast_at(player: &mut Player, who: &str, t: &mut Turn, spell: &str, cost: &Cost, at: Pos) -> Result<(), BridgeError> {
     book(player, who, t, spell, cost)?;
     let order = player.combat.costs.ordered(spell, cost.slot);
     player.bridge.call("UseSpellAtPosition", &[json!(who), json!(order), json!(at[0]), json!(at[1]), json!(at[2]), json!(0)])?;

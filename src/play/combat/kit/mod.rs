@@ -212,38 +212,6 @@ pub(super) fn hard(foes: &[Foe]) -> bool {
     foes.len() >= HARD_MANY || foes.iter().map(|e| e.hp).sum::<i64>() >= HARD_LIFE || foes.iter().any(|e| e.hp >= HARD_ONE)
 }
 
-/// Whether the fight against `foes` is one the party wins with what costs it nothing: not a hard one, and nobody of the party below
-/// half its life. The casters then keep their spell slots and cast a cantrip: every slot spent on goblins is a night's rest, forty
-/// of the camp's supplies, before the next hard fight (a cleric went into each of three with none left, 2026-12-18).
-pub(super) fn easy(player: &mut Player, foes: &[Foe]) -> Result<bool, BridgeError> {
-    if hard(foes) || all_out(player) {
-        return Ok(false);
-    }
-    let (mut standing, mut life) = (0, 0);
-    for member in crate::play::story::party(player)? {
-        if let Some(hp) = player.bridge.hitpoints(&member)?.filter(|hp| *hp > 0) {
-            (standing, life) = (standing + 1, life + hp);
-        }
-        if tactics::health(player, &member)?.is_some_and(|share| share < EASY_LIFE) {
-            return Ok(false);
-        }
-    }
-    Ok(!outmatched(foes, standing, life))
-}
-
-/// Whether `foes` are a match for a party of `standing` members with `life` hit points left between them: as many as they are, or with much of their life. (What is
-/// hard is told in numbers for a party of some levels. At the first two, three intellect devourers were an easy fight: the Dark Urge fell to two of them alone, and
-/// with Shadowheart threw acid at the next three, every spell slot kept, until she was at a seventh of her life, 2026-12-23.)
-fn outmatched(foes: &[Foe], standing: usize, life: i64) -> bool {
-    let awake = foes.iter().filter(|e| !e.asleep);
-    awake.clone().count() >= standing || awake.map(|e| e.hp).sum::<i64>() as f64 >= MATCH_LIFE * life as f64
-}
-
-/// The share of the party's life its enemies have together to be a match for it.
-const MATCH_LIFE: f64 = 0.4;
-/// The share of its life every member has in a fight that is easy still.
-const EASY_LIFE: f64 = 0.5;
-
 /// The bonus action of the kit `who` takes now, if any: `before` the others are thought of, a potion against what ails
 /// it or what is about to kill it (see [`wards::drink`]), then a potion of speed at a hard fight; after them, a coating on
 /// its weapon (speed and coating once each a fight, by one who fights with weapons, with an enemy near; from its own
@@ -323,8 +291,6 @@ mod tests {
         assert!(!hard(&[foe(30), foe(30)]), "two weak ones");
         assert!(hard(&[foe(95)]), "one strong one");
         assert!(hard(&[foe(10), foe(10), foe(10), foe(10)]), "many");
-        assert!(outmatched(&[foe(8), foe(8)], 1, 12) && outmatched(&[foe(8), foe(8), foe(8)], 2, 50), "as many as the party");
-        assert!(outmatched(&[foe(30), foe(20)], 4, 100) && !outmatched(&[foe(10), foe(10), foe(10)], 4, 100), "half its life, a third of it");
     }
 
     #[test]

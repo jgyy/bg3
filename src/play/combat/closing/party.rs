@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::{beside, free_blows, leap_nearer, stage, steps_out, ITS_REACH};
+use super::{beside, free_blows, leap_nearer, stage, steps_out};
 use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -28,6 +28,9 @@ const SLACK: f64 = 3.0;
 /// What a metre of the way another has to walk or jump to a member counts for beside a metre of the straight line between them: round a table is no
 /// parting, round the house is one.
 const WAY_COUNTS: f64 = 0.6;
+/// How near an enemy holds a member where it stands, so that the others come to it, in metres: its reach and the step it takes (two guards three metres from the
+/// Dark Urge held them, and nobody came, 2026-12-23).
+const PINNED: f64 = 4.0;
 /// How long a way to a member is looked for, in metres: whoever has farther to go stands apart from it, however near it looks.
 const FARTHEST: f64 = 25.0;
 /// What is added to how far one is that no way of [`FARTHEST`] metres leads to: over a chasm, up on a platform, behind a wall.
@@ -130,7 +133,11 @@ fn strayed(now: f64, then: f64, leash: f64) -> bool {
 
 /// Whether a move of `who`'s from `from` to `at` leaves the party in a fight against `foes` enemies. Where the fight stands still (`loose`) the
 /// straight line alone counts, and twice as much of it: somebody has to get to the enemies that are left.
+/// (Nor does one leave the party who goes to one of it that lies down: Lae'zel was held by the leash as the Dark Urge lay nineteen metres off, 2026-12-23.)
 pub(super) fn leaves(player: &mut Player, who: &str, from: Pos, at: Pos, foes: usize, loose: bool) -> Result<bool, BridgeError> {
+    if super::refuge::fallen(player)?.iter().any(|(_, down)| span(*down, at) + LEAST_WALK < span(*down, from)) {
+        return Ok(false);
+    }
     let (others, own): (Vec<Fellow>, Vec<Fellow>) = fellows(player)?.into_iter().partition(|f| !same(&f.name, who));
     let far = |spot: Pos| from_the_party(others.iter().map(|f| if loose { span(f.at, spot) } else { f.apart(spot) }).collect(), own.is_empty());
     Ok(strayed(far(from), far(at), leash(foes) * if loose { LOOSE } else { 1.0 }))
@@ -244,7 +251,7 @@ fn ebb(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64
 /// with an enemy in its reach (the walk would draw its free blow, it strikes, and the others come to it), one whose walk passes an able enemy, nor
 /// where the fight stands still or an enemy threatens somebody the party guards. Whether something was ordered.
 pub(in crate::play::combat) fn regroup(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64) -> Result<bool, BridgeError> {
-    if ebb(player, who, t, foes, movement)? {
+    if ebb(player, who, t, foes, movement)? || super::refuge::to_the_fallen(player, who, t, movement)? {
         return Ok(true);
     }
     let walk = movement - 0.2;
@@ -258,7 +265,7 @@ pub(in crate::play::combat) fn regroup(player: &mut Player, who: &str, t: &mut T
     let able = |f: &Fellow| foes.iter().filter(|e| !e.asleep && e.hp > 0).map(|e| span(e.at, f.at)).fold(f64::INFINITY, f64::min);
     let near: Vec<f64> = party.iter().map(able).collect();
     let (round, parted) = (player.state.round, &player.combat.parted);
-    let held: Vec<bool> = party.iter().zip(&near).map(|(f, d)| *d <= ITS_REACH || parted.get(&f.name).is_some_and(|at| round - at <= 1)).collect();
+    let held: Vec<bool> = party.iter().zip(&near).map(|(f, d)| *d <= PINNED || parted.get(&f.name).is_some_and(|at| round - at <= 1)).collect();
     let home = home(&groups, &held, &near);
     if groups[own] == home {
         return Ok(false);

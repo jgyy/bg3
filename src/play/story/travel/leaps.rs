@@ -12,7 +12,7 @@ use super::super::chart;
 use super::{Recall, LEFT_BEHIND};
 use serde_json::json;
 
-use crate::bridge::osi::{flat_distance, same, Pos};
+use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
 use crate::play::Player;
@@ -91,6 +91,27 @@ pub struct Seen {
     looked: Option<Instant>,
     /// those sent over a gap, or to a post, by themselves, and when (see [`sent_over`])
     over: Vec<(String, Instant)>,
+    /// the moves at once seen at the last look, not yet known to be the engine's own doing: who, from where, to where, and when
+    leapt: Vec<(String, Pos, Pos, Instant)>,
+}
+
+/// How long before a move at once was seen the game may have told of a teleport that it was.
+const TOLD: Duration = Duration::from_secs(2);
+
+/// Notes as walls the lines of the moves at once seen at the last look, so that no walk is ordered across them again, by the host or by those it leads:
+/// but for those the game has told of as a teleport of the story's own. (The Faith-Leap trial throws who touches its floor back along the path: the
+/// line of it was taken for a wall, right across the path's last metres, and no way led to the gem any more, 2026-12-23.)
+fn note_walls(player: &mut Player) {
+    for (member, from, at, seen) in std::mem::take(&mut player.travel.seen.leapt) {
+        if player.state.moved_at.get(guid(&member)).is_some_and(|told| *told + TOLD >= seen) {
+            log_info!(LOG, "{member} was set down there by the story: no wall is taken to stand between");
+            continue;
+        }
+        if !player.travel.walls.iter().any(|w| flat_distance(w[0], from) < 2.0 && flat_distance(w[1], at) < 2.0) {
+            player.travel.walls.push([from, at]);
+            player.travel.chart.forget_way();
+        }
+    }
 }
 
 /// Whether a move of `jump` metres (height counted) in `seconds` of the bot's time, at the game's clock `speed`, is more than a run.
@@ -123,6 +144,7 @@ pub(crate) fn watch(player: &mut Player) -> Result<(), BridgeError> {
         return Ok(());
     }
     player.travel.seen.looked = Some(Instant::now());
+    note_walls(player);
     // (Not while the game is being saved, loaded, ridden through a shaft or timed anew: the positions then tell nothing.)
     let quiet = player.saved_at.is_some_and(|t| t.elapsed() < Duration::from_secs(8)) || super::riding(player) || chart::jumping(player) || player.reload;
     for member in crate::play::story::party(player)? {
@@ -173,11 +195,8 @@ pub(crate) fn watch(player: &mut Player) -> Result<(), BridgeError> {
             at[2],
             if doors.is_empty() { "none the map lists".to_string() } else { doors.join(", ") }
         );
-        // (No walk is ordered across the stretch again, by the host or by those it leads.)
-        if !player.travel.walls.iter().any(|w| flat_distance(w[0], from) < 2.0 && flat_distance(w[1], at) < 2.0) {
-            player.travel.walls.push([from, at]);
-            player.travel.chart.forget_way();
-        }
+        // (The game tells of a teleport a moment after the character stands there: see `note_walls`.)
+        player.travel.seen.leapt.push((member.clone(), from, at, now));
     }
     Ok(())
 }
@@ -238,6 +257,8 @@ pub(crate) struct Closings {
     host: Option<Closing>,
     /// those who are led, to the ends of their orders of late: each with how many orders brought them no nearer, and when the last was
     led: BTreeMap<String, Vec<(Closing, u32, Instant)>>,
+    /// those who are led, on the walk under way: where to, and how near its end they have come
+    under_way: BTreeMap<String, (Pos, Option<Closing>)>,
 }
 
 impl Closings {
@@ -281,12 +302,32 @@ pub(in crate::play::story) fn led_to(player: &mut Player, who: &str, at: Pos, sp
     // (One who waits its turn behind another of the party that stands on the spot is not led in vain: all are led to the one lip of a
     // jump, and Karlach, third at it, had the lip itself kept off for the ways after, 2026-12-18.)
     if taken(player, who, spot)? || !player.travel.closing.ordered(who, at, spot) {
+        player.travel.closing.under_way.insert(who.to_string(), (spot, None));
         return super::walk_to(player, who, spot, "bg3bot_follow");
     }
     log_info!(LOG, "{who} gets no nearer [{:.0}, {:.0}, {:.0}] however often it is led there: the ways go round it for a while", spot[0], spot[1], spot[2]);
     player.travel.closing.led.remove(who);
     player.travel.chart.keep_off(spot);
     Ok(true)
+}
+
+/// Stops whoever is led and was led away from the end of its walk by the engine (see [`led_round`]): the only way it knew there was another, and that one may
+/// be a passage that takes the whole party along. (Karlach, called four metres on, ran twenty-five to the cellar's stairs, and up they all went, 2026-12-23.)
+pub(crate) fn led_ones_turned_away(player: &mut Player) -> Result<(), BridgeError> {
+    for (who, (to, mut closing)) in std::mem::take(&mut player.travel.closing.under_way) {
+        // (Arrived, or told something else since: nothing is under way.)
+        if player.bridge.sent_to(&who).is_none_or(|end| flat_distance(end, to) > 0.1) || player.bridge.is("IsInCombat", &who)? {
+            continue;
+        }
+        let Some(at) = player.bridge.position(&who)? else { continue };
+        if led_round(&mut closing, at, to).is_some() {
+            log_info!(LOG, "{who} was led away from [{:.0}, {:.0}, {:.0}], where it was called: it is stopped", to[0], to[1], to[2]);
+            player.bridge.forget_orders(&who)?;
+        } else if flat_distance(at, to) > SAME_END.0 {
+            player.travel.closing.under_way.insert(who, (to, closing));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

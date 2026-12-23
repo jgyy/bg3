@@ -134,7 +134,7 @@ fn the_prison_is_cleared_and_opened_and_waited_out_before_minthara_is_walked_out
     let steps: Vec<usize> = MOONRISE_VISIT.iter().map(|name| at(name)).collect();
     assert!(steps.windows(2).all(|pair| pair[0] < pair[1]), "{steps:?}");
     assert!(farm < steps[2]);
-    let (from, to) = (steps[3], steps[4]);
+    let (from, to) = (steps[4], steps[5]);
     let waits = at("see the prisoners out of Moonrise's prison");
     let in_between: Vec<&Objective> = MAIN_LINE[from + 1..to].iter().collect();
     assert_eq!(in_between.len(), 19, "the docks' guards, the way back down, the prison's guards, the talks, the cells and the waits at the docks lie between");

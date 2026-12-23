@@ -18,6 +18,7 @@ use std::time::Instant;
 use serde_json::{json, Value};
 
 use super::budget::{self, Cooldown, Cost};
+use super::closing::step_off;
 use super::tactics::{self, Bonus, Foe, MELEE_REACH, SPELL_RANGE};
 use super::{arts, blasts, can_cast, cast, classes, kit, mind, Deed, Doing, Turn, ACTION_TIME};
 use crate::bridge::osi::{guid, same, Pos};
@@ -50,8 +51,9 @@ const STATUS_FILES: [&str; 11] = [
 static BOOK: OnceLock<Vec<Move>> = OnceLock::new();
 /// How much more than the plain blow, shot or cantrip a skill does at least to take its place, in hit points.
 const MORE: f64 = 1.0;
-/// What one level of a spell slot is worth, one of a class's own few things (a superiority die, a point of ki), and one use between short and between long rests.
-const PRICES: (f64, f64, f64, f64) = (2.5, 2.0, 0.5, 3.0);
+/// What one level of a spell slot is worth, one of a class's own few things (a superiority die, a point of ki), and one use between short and between long rests:
+/// next to nothing, only enough for the cheaper of two that do the same (what a rest gives back is spent: see `blasts::PRICE`).
+const PRICES: (f64, f64, f64, f64) = (0.25, 0.0, 0.0, 0.25);
 /// What an enemy's fall is worth beside the hit points it had left.
 const FALLS: f64 = 3.0;
 /// Up to which round of a fight a turn's action goes on readying oneself or calling somebody up.
@@ -68,6 +70,8 @@ const REFUSALS: usize = 2;
 const SLOTS_MADE: [&str; 3] = ["Shout_CreateSpellSlot_3", "Shout_CreateSpellSlot_2", "Shout_CreateSpellSlot_1"];
 /// The sorcerer's art of casting with the bonus action: its passive, what it takes, and how many of those.
 const QUICKENED: (&str, &str, usize) = ("Metamagic_Quickened", "SorceryPoint", 3);
+/// The share of its life below which a sorcerer's bonus action goes on what heals it, and not on a second spell.
+const NEAR_DEATH: f64 = 0.25;
 /// How far before its caller whoever is called up stands, in metres.
 const CALLED: f64 = 2.5;
 
@@ -111,13 +115,26 @@ fn refusal(who: &str, spell: &str, time: usize) -> (String, String) {
     (guid(who).to_string(), format!("refused {time}:{spell}"))
 }
 
-/// Takes note that the game refused `who` one of the skills used by the data; whether it was one (the plain ones are ordered next: nobody is
-/// left alone for it, nor walked up to). Refused twice in a fight, it is left till the next.
+/// What one of the skills the code knows by name is noted down as refused under: for the round alone (a fireball out of sight now is not so for good).
+fn this_round(player: &Player, spell: &str) -> String {
+    format!("{spell} in round {}", player.state.round)
+}
+
+/// Takes note that the game refused `who` a skill; whether it is one used by the data (the plain ones are ordered next: nobody is left alone for it, nor
+/// walked up to). Refused twice in a fight, such a one is left till the next; one the code knows by name till the next round (see [`given_up`]).
 pub(super) fn refused(player: &mut Player, who: &str, doing: &Doing) -> bool {
-    let Some((spell, _)) = doing.charged.as_ref().filter(|(spell, _)| ours(spell)) else { return false };
-    let time = (0..REFUSALS).find(|time| !player.combat.used.contains(&refusal(who, spell, *time))).unwrap_or(0);
-    player.combat.used.insert(refusal(who, spell, time));
-    true
+    let Some((spell, _)) = doing.charged.as_ref() else { return false };
+    let ours = ours(spell);
+    let under = if ours { spell.clone() } else { this_round(player, spell) };
+    let time = (0..REFUSALS).find(|time| !player.combat.used.contains(&refusal(who, &under, *time))).unwrap_or(0);
+    player.combat.used.insert(refusal(who, &under, time));
+    ours
+}
+
+/// Whether the game refused `who` the skill `spell` so often this round that it is not ordered again in it. (The sorcerer's stage fright was refused three times
+/// in one turn, and a power that costs the action ordered again each time, 2026-12-23.)
+pub(super) fn given_up(player: &Player, who: &str, spell: &str) -> bool {
+    player.combat.used.contains(&refusal(who, &this_round(player, spell), REFUSALS - 1))
 }
 
 /// The skills `who` knows that `wanted` picks and that it can pay for now, with what each costs.
@@ -248,12 +265,11 @@ pub(super) fn follow_up(player: &Player, who: &str, t: &Turn, enemy: &Foe) -> Re
     Ok(instead(player, who, t, enemy, false, true, true)?.map(|(spell, cost)| Bonus::Spell(spell, enemy.name.clone(), cost)))
 }
 
-/// The spell to aim at one of `foes` in place of `plain`, the one the caster would cast at `focus` or the weakest: which, at whom, at what cost. (No slot is
-/// spent where the caster is `thrifty`.)
-fn aimed(player: &Player, who: &str, t: &Turn, foes: &[Foe], focus: &[&str], plain: Option<&str>, thrifty: bool) -> Result<Option<(&'static str, String, Cost)>, BridgeError> {
+/// The spell to aim at one of `foes` in place of `plain`, the one the caster would cast at `focus` or the weakest: which, at whom, at what cost.
+fn aimed(player: &Player, who: &str, t: &Turn, foes: &[Foe], focus: &[&str], plain: Option<&str>) -> Result<Option<(&'static str, String, Cost)>, BridgeError> {
     let blow = blow_of(player, who)?;
     let mut skills = payable(player, who, t, |m| matches!(m.kind, Kind::Bolt(_)))?;
-    skills.retain(|(_, cost)| cost.action && !cost.bonus && !(thrifty && cost.slot.is_some()));
+    skills.retain(|(_, cost)| cost.action && !cost.bonus);
     let mut found: Option<(f64, &'static Move, String, Cost)> = None;
     for enemy in foes.iter().filter(|e| e.seen && !e.asleep) {
         let near: Vec<(&'static Move, Cost)> =
@@ -273,8 +289,8 @@ fn aimed(player: &Player, who: &str, t: &Turn, foes: &[Foe], focus: &[&str], pla
 }
 
 /// Has `who`, a caster, cast a spell the code does not name at one of `foes` where that does more than `plain` (see [`aimed`]).
-pub(super) fn bolt(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], focus: &[&str], plain: Option<&str>, thrifty: bool) -> Result<Option<Step>, BridgeError> {
-    let Some((spell, target, cost)) = aimed(player, who, t, foes, focus, plain, thrifty)? else { return Ok(None) };
+pub(super) fn bolt(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], focus: &[&str], plain: Option<&str>) -> Result<Option<Step>, BridgeError> {
+    let Some((spell, target, cost)) = aimed(player, who, t, foes, focus, plain)? else { return Ok(None) };
     log_info!(LOG, "{who} casts {spell} at {target}");
     player.combat.foes.insert(target.clone());
     player.combat.last_target = Some(target.clone());
@@ -391,7 +407,7 @@ fn curse(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<(&
     Ok(found.map(|(_, skill, target, cost)| (skill, target, cost)))
 }
 
-/// The slot a sorcerer makes of its points where none is left at a hard fight: the highest it can pay for.
+/// The slot a sorcerer makes of its points where none is left: the highest it can pay for.
 fn slot_of_points(player: &Player, who: &str, t: &Turn) -> Result<Option<(&'static str, Cost)>, BridgeError> {
     if !t.knows.as_ref().is_some_and(|knows| SLOTS_MADE.iter().any(|spell| knows.contains(spell))) || budget::slots(player, who)?.0 >= 1.0 {
         return Ok(None);
@@ -404,17 +420,33 @@ fn slot_of_points(player: &Player, who: &str, t: &Turn) -> Result<Option<(&'stat
     Ok(None)
 }
 
-/// Whether `who` casts once more this turn with its bonus action, as a sorcerer who quickens a spell does (three of its points): with its action spent, an enemy in sight
-/// and a fight worth it. The points are written down and the action is there again, for a spell. (The Dark Urge knew how from its third level and never had, 2026-12-23.)
+/// What quickening a spell costs: the bonus action, and three of a sorcerer's points.
+fn quickening() -> Cost {
+    Cost { bonus: true, other: vec![QUICKENED.1.to_string(); QUICKENED.2], ..Cost::default() }
+}
+
+/// Whether the bonus action of `who` is kept for a second spell this turn, as a sorcerer quickens one: it has the art, the points and a slot, an enemy in its spells'
+/// reach, and is not near death (a potion comes first then). (The potions, the coatings and the off hand's blow took it before: seven points of seven were left after
+/// the fight for Moonrise's gate, 2026-12-23.)
+pub(super) fn quickens(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<bool, BridgeError> {
+    let worth_it = t.bonus > 0 && !t.silenced && !t.dashed && tactics::caster(who) && foes.iter().any(|e| e.seen && !e.asleep && e.distance <= SPELL_RANGE);
+    if !worth_it || budget::slots(player, who)?.0 < 1.0 || !player.bridge.has_passive(who, QUICKENED.0)? || tactics::health(player, who)?.is_some_and(|share| share < NEAR_DEATH) {
+        return Ok(false);
+    }
+    Ok(budget::payable(player, who, QUICKENED.0, &quickening(), 0.0)?.is_some())
+}
+
+/// Whether `who` casts once more this turn with its bonus action (see [`quickens`]), its action being spent. The points are written down and the action is there again,
+/// for a spell. (The Dark Urge knew how from its third level and never had, 2026-12-23.)
+/// (One hard pressed gets clear of the enemies beside it with that bonus action instead: see [`step_off`].)
 pub(super) fn quicken(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<bool, BridgeError> {
-    let worth_it = t.bonus > 0 && t.actions == 0 && t.blows == 0 && !t.silenced && !t.dashed && tactics::caster(who) && foes.iter().any(|e| e.seen && !e.asleep && e.distance <= SPELL_RANGE);
-    if !worth_it || kit::easy(player, foes)? || budget::slots(player, who)?.0 < 1.0 || !player.bridge.has_passive(who, QUICKENED.0)? {
+    if step_off(player, who, t, foes)? {
+        return Ok(true);
+    }
+    if t.actions > 0 || t.blows > 0 || !quickens(player, who, t, foes)? {
         return Ok(false);
     }
-    let price = Cost { bonus: true, other: vec![QUICKENED.1.to_string(); QUICKENED.2], ..Cost::default() };
-    if budget::payable(player, who, QUICKENED.0, &price, 0.0)?.is_none() {
-        return Ok(false);
-    }
+    let price = quickening();
     log_info!(LOG, "{who} quickens its next spell: a second one this turn");
     player.combat.ledger.charge(who, &price, QUICKENED.0);
     (t.bonus, t.actions) = (t.bonus - 1, t.actions + 1);
@@ -423,10 +455,10 @@ pub(super) fn quicken(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]
 
 /// What `who` does with its bonus action, or with nothing but a die or some metres, before it strikes: heals, or shields and readies where the fight is hard.
 pub(super) fn bonus(player: &mut Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<Bonus>, BridgeError> {
+    if let Some((spell, cost)) = slot_of_points(player, who, t)? {
+        return Ok(Some(Bonus::Spell(spell, who.to_string(), cost)));
+    }
     if kit::hard(foes) {
-        if let Some((spell, cost)) = slot_of_points(player, who, t)? {
-            return Ok(Some(Bonus::Spell(spell, who.to_string(), cost)));
-        }
         if let Some((skill, target, cost)) = curse(player, who, t, foes)? {
             return Ok(Some(Bonus::Spell(&skill.spell, target, cost)));
         }

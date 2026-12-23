@@ -49,6 +49,7 @@ use felt::{board, next_spot, step_towards};
 pub(crate) use felt::{reachable, walkable};
 pub(in crate::play::story) use flood::{leads as flood_leads, worth as flood_worth};
 pub(crate) use ladder::cut_a_looping_climb;
+pub(crate) use leaps::led_ones_turned_away;
 pub(in crate::play::story) use leaps::{led_to, watch as watch_for_leaps};
 pub(crate) mod harm;
 pub(in crate::play::story) use ride::{call_stone, ride, riding};
@@ -476,6 +477,8 @@ pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
         return Ok(Walking::Stalled);
     }
     if step > 0.3 {
+        // (One seen to walk away stands no more where it stood, though it comes by there again.)
+        player.story.stood = player.story.stood.filter(|(_, was, ..)| flat_distance(*was, at) < super::STOOD_NEAR);
         w.last = at;
         w.moved = Instant::now();
         player.travel.walk = Some(w);

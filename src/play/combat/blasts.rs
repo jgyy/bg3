@@ -110,24 +110,18 @@ const DONE: f64 = 0.75;
 const APART: f64 = 5.0;
 /// The level at which blows are worth so much (see [`BLOWS`]).
 const BLOWS_AT: f64 = 12.0;
-/// What a slot is worth for each of its levels, in hit points: the dearer of two blasts that do much the same is kept.
-const PRICE: f64 = 4.0;
-/// The level from which a slot is kept for a fight or a catch worth it.
-const DEAR: i64 = 5;
-/// How many enemies make a fight that a dear slot is spent on whatever it catches.
-const DEAR_FIGHT: usize = 5;
+/// What a slot is worth for each of its levels, in hit points: so little that no slot is kept back, only the cheaper taken of two blasts that do the
+/// same. (The party rests often: "just spam all replenishable resources", the user, 2026-12-23; the sorcerer had come out of the fight for Moonrise's gate
+/// with every slot he had.)
+const PRICE: f64 = 0.5;
 /// How far one walks in a turn, about, in metres.
 const WALK: f64 = 9.0;
 /// What the blows of one who fights with a weapon are worth a turn, in hit points: a blast it throws in their place does more.
 const BLOWS: f64 = 45.0;
 /// What a plain blow is worth beside the level of who strikes it.
 const BLOW: f64 = 1.0;
-/// How many caught at once are worth a dear slot in any fight.
-const DEAR_CATCH: usize = 3;
-/// How many hit points one enemy alone has at least to be worth a blast, and a dear one.
-const ALONE: (i64, i64) = (40, 100);
-/// The same for any blast where no slot is kept back.
-const WEAK: i64 = 15;
+/// How many hit points one enemy alone has at least to be worth a blast.
+const ALONE: i64 = 15;
 /// How wide of a line's or a cone's edge one counts as caught still, in metres (a body is no point).
 const BODY: f64 = 0.3;
 /// Names of those made of steel: lightning does them twice the harm (the Steel Watch: bg3.wiki/wiki/Steel_Watcher_(creature)).
@@ -202,16 +196,14 @@ impl Blast {
 }
 
 /// Whom `blast` is worth throwing at from `from`, out of a slot of level `slot`, with what that comes to: each enemy in sight and in
-/// range where it catches two or more, or one with life enough (with `free` no slot is kept back: see `kit::all_out`); `clear` tells whether it harms nobody else there.
-fn aims<'a>(blast: &Blast, from: Pos, foes: &'a [Foe], slot: i64, free: bool) -> Vec<(f64, &'a Foe)> {
-    let (price, alone) = if free { (0.0, WEAK) } else { (PRICE, ALONE.0) };
-    let worth_a_dear_slot = |caught: &[&Foe]| free || slot < DEAR || foes.len() >= DEAR_FIGHT || caught.len() >= DEAR_CATCH || caught.iter().any(|f| f.hp >= ALONE.1);
+/// range where it catches two or more, or one with life enough.
+fn aims<'a>(blast: &Blast, from: Pos, foes: &'a [Foe], slot: i64) -> Vec<(f64, &'a Foe)> {
     foes.iter()
         .filter(|f| f.seen && !f.asleep && f.distance <= blast.range())
         .filter_map(|aim| {
             let caught = blast.catches(from, aim, foes);
-            let enough = caught.len() >= 2 || caught.iter().any(|f| f.hp >= alone);
-            (enough && worth_a_dear_slot(&caught)).then(|| (blast.takes(&caught, slot) - price * slot as f64, aim))
+            let enough = caught.len() >= 2 || caught.iter().any(|f| f.hp >= ALONE);
+            enough.then(|| (blast.takes(&caught, slot) - PRICE * slot as f64, aim))
         })
         .collect()
 }
@@ -224,16 +216,15 @@ pub(super) fn best(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result
         return Ok(None);
     }
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
-    let free = super::kit::all_out(player);
     let mut found: Vec<(f64, &Foe, Blast, Cost)> = Vec::new();
     for blast in &BLASTS {
         let Some(cost) = can_cast(player, who, t, blast.spell, 0.0)? else { continue };
         let slot = cost.slot.unwrap_or(blast.level);
-        found.extend(aims(blast, from, foes, slot, free).into_iter().map(|(worth, aim)| (worth, aim, *blast, cost.clone())));
+        found.extend(aims(blast, from, foes, slot).into_iter().map(|(worth, aim)| (worth, aim, *blast, cost.clone())));
     }
     // (And whatever else the caster knows that falls on more than one.)
     for (blast, cost) in super::moves::areas(player, who, t)? {
-        found.extend(aims(&blast, from, foes, cost.slot.unwrap_or(0), free).into_iter().map(|(worth, aim)| (worth, aim, blast, cost.clone())));
+        found.extend(aims(&blast, from, foes, cost.slot.unwrap_or(0)).into_iter().map(|(worth, aim)| (worth, aim, blast, cost.clone())));
     }
     // (One with an enemy within its weapon's reach this turn strikes it, unless the blast does more than its blows.)
     if !tactics::caster(who) && foes.iter().any(|e| e.seen && !e.asleep && e.distance <= WALK + tactics::MELEE_REACH) {
@@ -334,15 +325,17 @@ mod tests {
     }
 
     #[test]
-    fn a_dear_slot_is_kept_for_what_is_worth_it() {
+    fn no_slot_is_kept_back_but_for_the_all_but_dead() {
         let two = vec![foe("S_Guard_1", 60, [5.0, 0.0, 0.0]), foe("S_Guard_2", 60, [6.0, 0.0, 0.0])];
-        assert!(aims(&blast("Zone_ConeOfCold"), [0.0; 3], &two, 5, false).is_empty(), "two in a small fight");
-        assert_eq!(aims(&blast("Projectile_Fireball"), [0.0; 3], &two, 3, false).len(), 2);
+        assert_eq!(aims(&blast("Zone_ConeOfCold"), [0.0; 3], &two, 5).len(), 2, "two in a small fight");
+        assert_eq!(aims(&blast("Projectile_Fireball"), [0.0; 3], &two, 3).len(), 2);
         let five: Vec<Foe> = (0..5).map(|k| foe(&format!("S_Guard_{k}"), 60, [5.0 + f64::from(k) / 2.0, 0.0, 0.0])).collect();
-        let cone = aims(&blast("Zone_ConeOfCold"), [0.0; 3], &five, 5, false);
-        assert!(cone.iter().any(|(worth, _)| *worth > aims(&blast("Projectile_Fireball"), [0.0; 3], &five, 3, false)[0].0), "five in the cone: the dearer does more");
+        let cone = aims(&blast("Zone_ConeOfCold"), [0.0; 3], &five, 5);
+        assert!(cone.iter().any(|(worth, _)| *worth > aims(&blast("Projectile_Fireball"), [0.0; 3], &five, 3)[0].0), "five in the cone: the dearer does more");
         let lone = vec![foe("S_Rat", 12, [5.0, 0.0, 0.0])];
-        assert!(aims(&blast("Projectile_Fireball"), [0.0; 3], &lone, 3, false).is_empty(), "a rat is worth none");
+        assert!(aims(&blast("Projectile_Fireball"), [0.0; 3], &lone, 3).is_empty(), "a rat is worth none");
+        let weak = vec![foe("S_Guard_1", 8, [5.0, 0.0, 0.0]), foe("S_Guard_2", 8, [6.0, 0.0, 0.0])];
+        assert!(aims(&blast("Target_Shatter"), [0.0; 3], &weak, 2)[0].0 > aims(&blast("Projectile_Fireball"), [0.0; 3], &weak, 3)[0].0, "of two that do the same the cheaper");
     }
 
     #[test]

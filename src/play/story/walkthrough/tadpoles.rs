@@ -281,7 +281,8 @@ pub const ACT2: &[Objective] = &[
     search!("search Krizt's body for a parasite", "SCL_Main_A", KRIZT),
     // (Broken in the sight of the dock guards it turns them hostile: carried off, as the line's other crates are.)
     // (Done when it is broken, not when it is held: the two parasites in it are had no other way.)
-    jar("take the Zhentarim's vat from Moonrise's docks", "SCL_Main_A", DOCK_VAT),
+    // (Not before Minthara is out of the towers: the way to the docks leads past their guards, and a theft seen there is a fight that takes her, 2026-12-23.)
+    Objective { needs: Some(&act2::DROW_SETTLED), ..jar("take the Zhentarim's vat from Moonrise's docks", "SCL_Main_A", DOCK_VAT) },
     Objective {
         optional: true,
         needs: Some(&Done::There(BRINE_JAR)),

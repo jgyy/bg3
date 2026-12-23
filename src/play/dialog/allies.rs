@@ -88,6 +88,19 @@ pub(super) const SCENES: &[Scene] = &[
         &["open your mind to it", "let the tadpole transform you", "let the tadpole in"],
         &["eat the tadpole", "crush it", "stomp on the tadpole", "put it away", "put the tadpole away"],
     ),
+    // (Moonrise's guards and masters, whatever errand brings the party to them: Minthara awaits her judgement in the hall and lies in the prison under it, and
+    // a fight with the towers takes her. The guard of the bridge spoke first, on the way to a vat on the docks, and with no step of the visit under way was told
+    // "Great news: I'm here to take your head.", which Karlach likes: the whole hall rose, and Minthara died in it, 2026-12-23. The user: "cannot save minthara
+    // that way. rescue her first then fight".)
+    ("MOO_EntranceCheckpoint", &["in her name", "what news inside"], &["take your head", "imminent death"]),
+    ("MOO_Docks_Checkpoint", &["in her name", "what news inside"], &["take your head", "imminent death"]),
+    ("MOO_Executioner", &[], &["send you to join him", "running your errands", "yet to kill you", "free the rest of the prisoners"]),
+    (
+        "MOO_Execution",
+        &["release them", "free them", "loyal servant", "watch and say nothing"],
+        &["fight me", "trial by combat", "decide in", "true strength", "with my own hands", "kill her", "beg! choke!", "split yourselves", "ever stopped you"],
+    ),
+    ("MOO_Jailbreak_Warden", &[], &["snuck the prisoners out"]),
 ];
 
 #[cfg(test)]
@@ -147,6 +160,10 @@ mod tests {
         assert_eq!(choose(&menu, prefer, avoid), Some(0));
         let menu = offered(&["Open your mind to it.", "Eat the tadpole.", "Drop it on the ground and crush it.", "Put it away  - out of sight, out of mind."]);
         assert_eq!(choose(&menu, prefer, avoid), Some(0));
+        let (_, prefer, avoid) = SCENES.iter().find(|(mark, ..)| mark.contains("EntranceCheckpoint")).copied().unwrap();
+        let menu = offered(&["Great news: I'm here to take your head.", "'Welcome back'? I've never been here before.", "Little from the field. What news inside?"]);
+        assert_eq!(choose(&menu, prefer, avoid), Some(2), "Moonrise is walked into in peace: Minthara is in it");
+        assert_eq!(choose(&menu[..2], &[], avoid), Some(1));
         let (_, prefer, avoid) = SCENES.iter().find(|(mark, ..)| mark.contains("KuoToa")).copied().unwrap();
         let menu = offered(&["A better name than 'Mahkloompah', for one.", "Go out and build me an army.", "No more blood rituals."]);
         assert_eq!(choose(&menu, prefer, avoid), Some(1));

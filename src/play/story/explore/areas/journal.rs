@@ -70,6 +70,11 @@ fn hero_id(id: &str) -> String {
     id.strip_prefix("ORI_COM_").map_or_else(|| id.to_string(), |rest| format!("ORI_Avatar_{rest}"))
 }
 
+/// Whether the objective `name` is one a quest ends with as it is to: the last that brings it about, or one that takes somebody's thanks for it.
+fn ends(quest: &Quest, name: &str) -> bool {
+    quest.by.last() == Some(&name) || quest.by.contains(&name) && name.contains("thanks")
+}
+
 /// Whether a yes-or-no question was answered with a yes.
 fn yes(answer: &Value) -> bool {
     answer.get("ok").and_then(Value::as_bool).unwrap_or(false) && answer.get("args").and_then(Value::as_array).and_then(|a| a.last()).and_then(Value::as_i64) == Some(1)
@@ -88,11 +93,12 @@ fn look(player: &mut Player, host: &str) -> Result<(), BridgeError> {
     for quest in closed {
         // (Told by the objective that brings it about last: the journal's own steps go unanswered, `QuestUpdateIsUnlocked` failing whatever
         // it is asked, and every quest that closed was taken for one lost: Ansur, beaten twice, was undone twice, 2026-12-17.)
-        let last = quest.by.last().and_then(|name| MAIN_LINE.iter().find(|o| o.name == *name));
-        let won = match last {
-            Some(o) => progress::done(player, host, o.level, o)?,
-            None => false,
-        };
+        // (Or by any that takes somebody's thanks: Barcus's closed Wulbren's rescue before Wulbren's own were heard, it was taken for one lost, and the save
+        // from before it was loaded, 2026-12-23.)
+        let mut won = false;
+        for o in MAIN_LINE.iter().filter(|o| ends(quest, o.name)) {
+            won = won || progress::done(player, host, o.level, o)?;
+        }
         player.story.explore.visits.book.closed.insert(quest.id, won);
         if player.story.explore.visits.book.open.contains(quest.id) {
             log_info!(LOG, "the quest {} is closed: {}", quest.title, if won { "completed" } else { "not as it was to end" });
@@ -132,6 +138,10 @@ pub(super) fn owed(player: &mut Player, here: &str, before: &str) -> Result<Vec<
     let Some(host) = player.story.host().map(str::to_string) else { return Ok(Vec::new()) };
     look(player, &host)?;
     let mut out = Vec::new();
+    // (None holds up a Dark Urge, whose campaign is for the achievements only it can have: `urge::goes_by`.)
+    if player.story.lead.urge {
+        return Ok(out);
+    }
     for quest in quests().filter(|quest| quest.before == before) {
         let visits = &player.story.explore.visits;
         if visits.book.closed.contains_key(quest.id) || visits.let_go.contains(&kept_as(quest)) {
@@ -169,6 +179,9 @@ pub(crate) fn owed_in(player: &mut Player, host: &str, level: &str, land: &str) 
 /// The quests still open that the step `before` would close, as they are kept once let go of.
 pub(super) fn left(player: &Player, before: &str) -> Vec<String> {
     let visits = &player.story.explore.visits;
+    if player.story.lead.urge {
+        return Vec::new();
+    }
     quests().filter(|quest| quest.before == before && !visits.book.closed.contains_key(quest.id)).map(kept_as).filter(|name| !visits.let_go.contains(name)).collect()
 }
 
@@ -294,6 +307,17 @@ mod tests {
                 assert!(at(name).unwrap_or_else(|| panic!("{}: {name} is of the line", quest.title)) < end, "{}: {name} comes before {}", quest.title, quest.before);
             }
         }
+    }
+
+    #[test]
+    fn a_rescue_is_over_as_it_is_to_with_the_first_thanks_heard() {
+        let of = |id: &str| quests().find(|quest| quest.id == id).unwrap();
+        let gnomes = of("MOO_GnomeRescue");
+        assert!(ends(gnomes, "take Barcus's thanks at the Last Light Inn") && ends(gnomes, "take Wulbren's thanks at the Last Light Inn"));
+        assert!(!ends(gnomes, "open the gnomes' cell"), "the cell open, they are not out yet");
+        let rolan = of("HAV_FindRolan");
+        assert!(ends(rolan, "send Rolan back to the Last Light Inn") && !ends(rolan, "save Rolan from the shadows on the battlefield"), "the last step alone");
+        assert!(!ends(rolan, "hear Rolan's thanks with his brother and sister back"), "another quest's");
     }
 
     #[test]

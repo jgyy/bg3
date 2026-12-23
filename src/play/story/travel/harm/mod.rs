@@ -174,7 +174,12 @@ impl Ground {
 /// How far the spirits about one of the party reach, in metres (the game's 3, and what their keeper walks between two looks).
 const SPIRITS: f64 = 4.5;
 /// What may lie under one, or hang about it, and hurts nobody.
-const HARMLESS: [&str; 6] = ["SurfaceNone", "SurfaceBlood", "SurfaceWater", "SurfaceMud", "SurfaceAsh", ""];
+/// (The dark of a drow's spell among it: it blinds, and the party stepped in and out of the torturers' by Minthara's chair, 2026-12-23.)
+const HARMLESS: [&str; 7] = ["SurfaceNone", "SurfaceBlood", "SurfaceWater", "SurfaceMud", "SurfaceAsh", "SurfaceDarknessCloud", ""];
+/// The cloud of that dark.
+const DARK: &str = "SurfaceDarknessCloud";
+/// How long after a turn of a fight the game may still call the ground about the party dangerous for what is no more there: a cleric's spirits let go.
+const LINGERS: Duration = Duration::from_secs(20);
 
 /// Whether the game says each of `places` is dangerous ground for who is to stand there (burning, electrified, in a cloud that hurts).
 /// (It says so too of the ground about a cleric with spirit guardians, for her own friends, whom they do no harm: after every fight the
@@ -198,11 +203,17 @@ fn dangerous_within(player: &mut Player, places: &[(String, Pos)], reach: f64) -
             spirits.extend(player.bridge.position(&who)?);
         }
     }
+    // (And for a while after a fight: the spirits are let go with it, and the Dark Urge, at five hit points, was sent off bare ground five times over, 2026-12-23.)
+    let lingers = player.combat.ended.values().any(|t| t.elapsed() < LINGERS);
     for (k, (who, at)) in places.iter().enumerate() {
-        if hurts[k] && among(&spirits, *at) {
+        if hurts[k] {
             // (Only what lies under one who stands there can be asked: a spot ahead is looked at again on coming to it.)
             let there = player.bridge.position(who)?.is_some_and(|stands| flat_distance(stands, *at) < TREAD);
-            hurts[k] = there && harmful_under(player, who)?;
+            if among(&spirits, *at) || lingers && there {
+                hurts[k] = there && harmful_under(player, who)?;
+            } else if there && cloud_about(player, who)? == DARK {
+                hurts[k] = harmful_under(player, who)?;
+            }
         }
     }
     Ok(hurts)
@@ -243,7 +254,11 @@ fn braving(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
     if !crate::play::combat::tactics::health(player, host)?.is_some_and(|life| life >= least) {
         return Ok(false);
     }
-    // (And everybody who walks with the host: a companion with little life left is not led into the flames, nor left standing in them.)
+    // (And everybody who walks with the host: a companion with little life left is not led into the flames, nor left standing in them. Those parted
+    // from the host stay where they are.)
+    if player.story.current().is_some_and(|o| o.apart) {
+        return Ok(true);
+    }
     for who in crate::play::party::party(player)? {
         if crate::play::combat::tactics::health(player, &who)?.is_some_and(|life| life < least) {
             return Ok(false);

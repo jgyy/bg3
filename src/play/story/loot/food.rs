@@ -47,7 +47,7 @@ pub(super) fn worth_walking(supplies: i64) -> f64 {
 /// only not full, in metres.
 pub(super) const FAR: f64 = 200.0;
 /// How far off food is walked to, off the way or not, while the larder is not full (farther food waits to be come by).
-const NEAR: f64 = 8.0;
+pub(super) const NEAR: f64 = 8.0;
 /// The camp's stock under which food is gone after from far off (seven nights: two, and the party sat at one night's food for hours,
 /// 2026-12-18; the user, that day: "make more prep to gather more camp supplies"). Each thing is still walked to no farther than it
 /// is worth, see [`worth_walking`].

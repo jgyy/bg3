@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::bridge::osi::guid;
+use crate::bridge::osi::{flat_distance, guid};
 use crate::bridge::Event;
 use crate::log_info;
 use crate::logging::Logger;
@@ -18,6 +18,8 @@ static LOG: Logger = Logger::new("bg3bot.state");
 const CASTS_KEPT: usize = 8;
 /// How many of the things that fell out of others are remembered.
 const FALLEN_KEPT: usize = 60;
+/// How long after a turn's start the end of the turn before it may still be told, in milliseconds (they come in one moment, in either order).
+const SAME_MOMENT: i64 = 100;
 /// The status of one who stands in a sphere of silence (the spell's: no word is spoken in it, and no spell with words cast).
 const SILENCED: &str = "SILENCED";
 /// The status of what stands in the middle of a sphere of silence, laid on it by whoever keeps the sphere in mind.
@@ -30,6 +32,22 @@ const OUT_OF_THE_AIR: &str = "DRAGON_SKELETAL_FLIGHTSTATE_INTERRUPTED";
 pub(crate) const HALF_ILLITHID: &str = "TAD_PARTIAL_CEREMORPH";
 /// What the statuses that take a character out of a fight have in their names (it cannot act, or not as it would).
 const DISABLING: [&str; 12] = ["PARALY", "STUN", "HOLD_", "SLEEP", "HYPNO", "DOMINAT", "PETRIF", "BANISH", "INCAPACIT", "FRIGHTEN", "CONFUS", "COMMAND_"];
+
+/// How far one is taken at once by a passage or a journey, flat and in height, in metres: farther than any jump or ladder goes.
+const FAR_OFF: (f64, f64) = (60.0, 20.0);
+/// How soon after one such move the next is a going to and fro.
+const TO_AND_FRO: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// One of the party taken far off at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Carried {
+    /// how many times in a row, each soon after the last
+    pub times: u32,
+    /// when last
+    pub last: std::time::Instant,
+    /// whether what it was ordered before that is still to be dropped
+    pub owed: bool,
+}
 
 /// A spell or an attack a character was seen to cast, or to be refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,6 +139,10 @@ pub struct GameState {
     pub turn_starts: i64,
     /// the characters whose last turn the engine said ended
     pub ended_turns: BTreeSet<String>,
+    /// whose turn (GUIDs) the engine has started and not told the end of
+    pub running: BTreeSet<String>,
+    /// whose turn the engine started before it told of the end of the one before, and when (its milliseconds)
+    pub overlapping: BTreeMap<String, i64>,
     /// how many short rests the party's members took, each counted
     pub short_rests: i64,
     /// how many long rests finished
@@ -146,6 +168,10 @@ pub struct GameState {
     pub hurt: Vec<(std::time::Instant, String)>,
     /// when the game last moved each of the party elsewhere at once (a passage that leads elsewhere, the map's journey; GUIDs)
     pub moved_at: BTreeMap<String, std::time::Instant>,
+    /// those of the party a passage or a journey took far off of late (GUIDs)
+    pub carried: BTreeMap<String, Carried>,
+    /// what one of the party used last (its full name), and when
+    pub last_use: Option<(String, std::time::Instant)>,
     /// the ladder each of the party last took, how many times in a row, and when last (GUIDs)
     pub climbs: BTreeMap<String, (String, u32, std::time::Instant)>,
     /// until when blows are not counted: the party has just left what struck it
@@ -207,6 +233,17 @@ impl GameState {
         }
     }
 
+    /// Notes one of the party taken elsewhere at once, where that is farther than a jump or a ladder goes.
+    fn taken_far(&mut self, e: &Event) {
+        let spot = |i: usize| [e.f(i), e.f(i + 1), e.f(i + 2)];
+        let (from, to) = (spot(2), spot(5));
+        if flat_distance(from, to) <= FAR_OFF.0 && (from[1] - to[1]).abs() <= FAR_OFF.1 {
+            return;
+        }
+        let times = self.carried.get(guid(e.s(0))).filter(|c| c.last.elapsed() < TO_AND_FRO).map_or(0, |c| c.times);
+        self.carried.insert(guid(e.s(0)).to_string(), Carried { times: times + 1, last: std::time::Instant::now(), owed: true });
+    }
+
     /// Whether `name` is one of the party's.
     fn ours(&self, name: &str) -> bool {
         name.contains("Player") || self.party.contains(guid(name))
@@ -256,6 +293,8 @@ impl GameState {
                 self.combats.remove(guid(e.s(0)));
                 if self.combats.is_empty() {
                     self.turns.clear();
+                    self.running.clear();
+                    self.overlapping.clear();
                     self.disabled.clear();
                     self.strikers.clear();
                     self.stuck.clear();
@@ -313,11 +352,20 @@ impl GameState {
                 self.turn_starts += 1;
                 self.turns.insert(guid(e.s(0)).to_string());
                 self.ended_turns.remove(guid(e.s(0)));
+                if !self.running.insert(guid(e.s(0)).to_string()) {
+                    self.overlapping.insert(guid(e.s(0)).to_string(), e.ms);
+                }
             }
             "TurnEnded" => {
                 self.fight_events += 1;
-                self.turns.remove(guid(e.s(0)));
-                self.ended_turns.insert(guid(e.s(0)).to_string());
+                // (One whose turn comes with another's than the round before has the new one started a moment before the end of the old one is told: the cleric's floating
+                // weapon was taken to have had its turn, nobody ended it, and the fight stood for a minute and a half until a save was loaded, 2026-12-23.)
+                let of_the_last = self.overlapping.remove(guid(e.s(0))).is_some_and(|started| e.ms - started <= SAME_MOMENT);
+                if !of_the_last {
+                    self.turns.remove(guid(e.s(0)));
+                    self.running.remove(guid(e.s(0)));
+                    self.ended_turns.insert(guid(e.s(0)).to_string());
+                }
             }
             "QuestUpdateUnlocked" | "SubQuestUpdateUnlocked" => {
                 let steps = self.quests.entry(e.s(1).to_string()).or_default();
@@ -362,9 +410,13 @@ impl GameState {
             "Resurrected" => {
                 self.dead.remove(guid(e.s(0)));
             }
-            "UseStarted" if self.ours(e.s(0)) => self.climbed(e.s(0), e.s(1)),
+            "UseStarted" if self.ours(e.s(0)) => {
+                self.climbed(e.s(0), e.s(1));
+                self.last_use = Some((e.s(1).to_string(), std::time::Instant::now()));
+            }
             "Teleported" if self.ours(e.s(0)) => {
                 self.moved_at.insert(guid(e.s(0)).to_string(), std::time::Instant::now());
+                self.taken_far(e);
             }
             "TeleportedToCamp" => {
                 self.camp.insert(guid(e.s(0)).to_string());
@@ -635,6 +687,21 @@ mod tests {
     }
 
     #[test]
+    fn the_end_of_the_turn_before_does_not_end_the_one_just_started() {
+        let weapon = "Spiritual_Weapon_Greataxe_f3c3b225-95c7-52fa-4a3f-80ff0ce4373e";
+        let at = |seq, ms, name: &str| Event { ms, ..ev(seq, name, &[json!(weapon)]) };
+        let mut s = GameState::default();
+        s.apply_all(&[at(1, 1_000, "TurnStarted"), at(2, 9_535, "TurnStarted"), at(3, 9_535, "TurnEnded")]);
+        assert!(s.turns.contains(guid(weapon)) && !s.ended_turns.contains(guid(weapon)), "that end was the first round's");
+        s.apply_all(&[at(4, 9_900, "TurnEnded")]);
+        assert!(s.turns.is_empty() && s.ended_turns.contains(guid(weapon)), "this one is its own");
+        s.apply_all(&[at(5, 20_000, "TurnStarted"), at(6, 20_000, "TurnEnded")]);
+        assert!(s.turns.is_empty(), "started and ended in one moment, with none before it left open: it had none");
+        s.apply_all(&[at(7, 30_000, "TurnStarted"), at(8, 40_000, "TurnStarted"), at(9, 45_000, "TurnEnded")]);
+        assert!(s.turns.is_empty(), "an end that comes later is the running one's, whatever was never told before");
+    }
+
+    #[test]
     fn an_order_to_cast_the_game_says_nothing_of_is_unanswered() {
         let (mut s, since) = (GameState::default(), std::time::Instant::now());
         let (gale, none) = ("S_Player_Gale_1", std::time::Duration::ZERO);
@@ -760,6 +827,24 @@ mod tests {
             ev(4, "CastedSpell", &[json!(one), json!("Projectile_GEB_Perform_TossCoin"), json!("Projectile"), json!("None"), json!(9)]),
         ]);
         assert_eq!((s.listeners.len(), s.judged, s.coins), (1, Some(true), 1));
+    }
+
+    #[test]
+    fn a_passage_taken_to_and_fro_is_told_from_a_jump() {
+        let karlach = "S_Player_Karlach_2c76687d-93a2-477b-8b18-8a14b549304c";
+        let moved = |seq, from: [f64; 3], to: [f64; 3]| {
+            let at = |p: [f64; 3]| p.map(|c| json!(c));
+            let nobody = json!("NULL_00000000-0000-0000-0000-000000000000");
+            ev(seq, "Teleported", &[&[json!(karlach), nobody][..], &at(from), &at(to), &[json!("Invalid")]].concat())
+        };
+        let (cellar, inn) = ([4.2, -1.3, -737.3], [-55.7, 21.5, 144.0]);
+        let mut s = GameState::default();
+        s.apply(&moved(1, cellar, [12.0, 4.0, -737.0]));
+        assert!(s.carried.is_empty(), "a jump");
+        s.apply(&moved(2, cellar, inn));
+        assert_eq!(s.carried.values().map(|c| (c.times, c.owed)).collect::<Vec<_>>(), [(1, true)]);
+        s.apply(&moved(3, inn, cellar));
+        assert_eq!(s.carried.values().map(|c| (c.times, c.owed)).collect::<Vec<_>>(), [(2, true)], "and back at once");
     }
 
     #[test]

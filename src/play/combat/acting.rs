@@ -461,6 +461,9 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             cast(player, who, t, spell, &cost, &target)?;
             return Ok(Some(Step::Acted(format!("cast {spell}"))));
         }
+        if let Some(step) = arts::double(player, who, t, foes)? {
+            return Ok(Some(step));
+        }
     }
     // (At a hard fight a burst out of the pack where it catches three or more, before any blow or spell of one's own: see `kit::open`.)
     if whole && !only_spared && afar.len() == foes.len() && objective.is_none_or(|o| o.knock_out.is_empty()) {
@@ -494,11 +497,10 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     }
     if whole && caster && !only_spared {
         // From afar: where the enemy is in sight and in range, else from nearer, else at another that is.
-        // (In a fight that is easy a cantrip: the slots are kept for the hard ones.)
-        let thrifty = kit::easy(player, foes)?;
-        let plain = tactics::ranged(player, who, t, thrifty)?;
+        // (A slot in any fight, an easy one too: the party rests often, and what a rest gives back is spent.)
+        let plain = tactics::ranged(player, who, t, false)?;
         if afar.len() == foes.len() {
-            if let Some(step) = moves::bolt(player, who, t, &afar, focus, plain.as_ref().map(|(spell, _)| *spell), thrifty)? {
+            if let Some(step) = moves::bolt(player, who, t, &afar, focus, plain.as_ref().map(|(spell, _)| *spell))? {
                 return Ok(Some(step));
             }
         }
@@ -592,15 +594,20 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
                 return Ok(Some(Step::Acted(format!("stepped up to {}", enemy.name))));
             }
         }
-        // (A class's own blow in place of the turn's first plain one, where there is one for this enemy.)
-        if tactics::in_reach(here, enemy) && within && whole && !spared(objective, &enemy.name) {
-            if let Some((spell, cost)) = classes::blow(player, who, t, enemy)? {
+        // (A class's own blow in place of a plain one, where there is one for this enemy: in place of the extra attack's too, which costs no action of its
+        // own (lent for the asking, taken back below). Lae'zel's dice went on the first blow of a turn alone, 2026-12-23.)
+        if tactics::in_reach(here, enemy) && within && !spared(objective, &enemy.name) {
+            t.actions += u32::from(!whole);
+            let own = classes::blow(player, who, t, enemy);
+            t.actions -= u32::from(!whole);
+            if let Some((spell, mut cost)) = own?.filter(|(spell, _)| whole || !moves::is_cast(spell)) {
                 player.combat.strikes(player.state.round);
                 log_info!(LOG, "{who} uses {spell} on {}", enemy.name);
-                let extra = classes::extra_blows(player, who, t)?;
+                let more = if whole { classes::extra_blows(player, who, t)? } else { t.blows.saturating_sub(1) };
+                cost.action = whole;
                 t.used.push(spell.to_string());
                 cast(player, who, t, spell, &cost, &enemy.name)?;
-                t.blows = if moves::is_cast(spell) { 0 } else { extra };
+                t.blows = if moves::is_cast(spell) { 0 } else { more };
                 return Ok(Some(Step::Acted(format!("struck at {}", enemy.name))));
             }
         }

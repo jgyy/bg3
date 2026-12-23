@@ -59,6 +59,11 @@ impl Walks {
         last.is_some_and(|last| last.at.elapsed() <= LASTS && flat_distance(from, last.to) > ARRIVED / 2.0)
     }
 
+    /// Where `who` was sent last, unless another order was given it since.
+    pub(super) fn sent_to(&self, who: &str) -> Option<Pos> {
+        self.0.lock().ok()?.get(guid(who)).map(|walk| walk.to)
+    }
+
     /// Notes that `who` was given an order other than a walk.
     pub(super) fn other_order(&self, who: &str) {
         if let Ok(mut walks) = self.0.lock() {

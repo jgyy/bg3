@@ -100,6 +100,8 @@ const SCENES: &[Scene] = &[
         &["pull away", "i want none of it", "i'm ending this here", "none of the above", "get out of here, mizora", "i don't want any part of this"],
         &["show me more", "i can take it", "give it to me", "outstretched wings", "i'm ready", "gorge on", "tentative sip", "give in to", "bask in"],
     ),
+    // (Minthara, their torturers dead, waits where they are told to: they are never told to.)
+    ("MintharaFate_Drow", &["let's go", "we need to get out of here"], &["hide here a while", "pleasure of killing"]),
     // (The talks that hold nothing but the Urge's own answers, see `super::urge_only`: the way out of the cruelty is taken.)
     ("MintharaFate_Torture", &["reach out, try to comfort her"], &["shatter her mind", "make her nothing"]),
     ("MOO_Execution", &["put aside your torments. free them"], &["split yourselves open", "blood pools", "beg! choke", "with my own hands", "i smell a massacre"]),

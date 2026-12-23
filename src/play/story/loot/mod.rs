@@ -29,6 +29,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+pub use about::reward;
+
 use super::travel;
 use super::walkthrough::{Goal, Objective};
 use crate::bridge::BridgeError;
@@ -88,10 +90,6 @@ pub(crate) fn rolls_under_way(player: &Player) -> bool {
 const NEAR: f64 = 25.0;
 /// How close the host stands to a body to take what it carried.
 const REACH: f64 = 3.0;
-/// The window a reward is given in.
-const REWARD: &str = "RewardPanel";
-/// How long a choice clicked there is given to show before the next.
-const CHOICE_TIME: Duration = Duration::from_secs(2);
 /// How long the host may walk towards one body before it is left.
 const PATIENCE: Duration = Duration::from_secs(25);
 /// How long after a fight its bodies are still worth the walk (a rest in camp may come between).
@@ -230,6 +228,8 @@ pub struct Loot {
     took: Option<Instant>,
     /// whether it was pressed once more since, the window having stayed open
     took_again: bool,
+    /// how many times in a row the window was asked to close, and stood there still
+    closes: u32,
     /// whether the container opened now was told to be opened once more, no window having come up
     asked_again: bool,
     /// the bodies whose window did not come up when opened, each once for every time: opened again before they are left
@@ -458,13 +458,25 @@ pub(crate) fn open_body(player: &mut Player, who: &str, body: &str) -> Result<bo
     Ok(matches!(take_all(player, who, body, true)?, Taking::Underway))
 }
 
+/// After how many askings its window's button has not closed it the key is pressed, and after how many the party goes on with it open.
+const CLOSES: (u32, u32) = (5, 26);
+/// How many askings lie between two presses of the key.
+const KEY_EVERY: u32 = 10;
+
 /// Works the game's window of a container or a body opened: its Take All is pressed (the window closes of itself);
 /// one that stays open has it pressed once more and is closed. The step, or None when no such window is up.
 pub fn window(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result<Option<Step>, BridgeError> {
     if let Some(step) = super::upkeep::camp::chest_panel(player, screen)? {
         return Ok(Some(step));
     }
-    let Some(shown) = screen.widget(WINDOW.0) else { return Ok(None) };
+    let Some(shown) = screen.widget(WINDOW.0) else {
+        player.story.loot.closes = 0;
+        return Ok(None);
+    };
+    // (Closed neither by its button nor by the key: the party goes on, and its first step closes it.)
+    if player.story.loot.closes > CLOSES.1 {
+        return Ok(None);
+    }
     // (What it holds is on show before it is taken: a player looks at it.)
     if !player.seen(WINDOW.0) {
         return Ok(Some(Step::Waited("a container's window is on show".into())));
@@ -506,55 +518,19 @@ pub fn window(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result
             }
         }
         if let Some(close) = button(WINDOW.2) {
+            player.story.loot.closes += 1;
+            // (Its button does nothing now and then: the emptied body of a torturer kept the party standing in Moonrise's prison so, asked to close ten times a
+            // second, for good, 2026-12-23: "stuck fix it", the user. The key closes it, as it does a player's.)
+            if player.story.loot.closes > CLOSES.0 && player.story.loot.closes <= CLOSES.1 && player.story.loot.closes.is_multiple_of(KEY_EVERY) {
+                log_info!(LOG, "the container's window does not close by its button: by the key");
+                player.bridge.input(&json!([{ "key": "escape" }]))?;
+                return Ok(Some(Step::Acted("closed the container's window by the key".into())));
+            }
             player.bridge.ui_act(&json!({ "click": { "id": close.id } }))?;
             return Ok(Some(Step::Acted("closed the container's window".into())));
         }
     }
     Ok(Some(Step::Waited("a container's window is open".into())))
-}
-
-/// The window a quest or an act gives its reward in, when it asks which of its things to take (its Accept stays shut
-/// until one is chosen): the most valuable is chosen, one at a time. The window is accepted as any pop-up is. The
-/// step, or None when there is nothing to choose.
-pub fn reward(player: &mut Player, screen: &crate::bridge::ui::Screen) -> Result<Option<Step>, BridgeError> {
-    let Some(shown) = screen.widget(REWARD) else {
-        player.story.loot.chosen.clear();
-        return Ok(None);
-    };
-    if shown.named("CloseButton").is_some_and(|b| b.is_button()) {
-        return Ok(None);
-    }
-    if !player.seen(REWARD) {
-        return Ok(Some(Step::Waited("a reward is on show".into())));
-    }
-    if player.story.loot.choosing.is_some_and(|t| t.elapsed() < CHOICE_TIME) {
-        return Ok(Some(Step::Waited("a reward is being chosen".into())));
-    }
-    let options: Vec<i64> = shown.walk().into_iter().filter(|n| n.is_button() && n.name.is_empty()).map(|n| n.id).collect();
-    let mut best: Option<(i64, i64)> = None;
-    let chosen = player.story.loot.chosen.clone();
-    for &id in options.iter().filter(|id| !chosen.contains(id)) {
-        let worth = worth_of(player, id)?;
-        if best.is_none_or(|(w, _)| worth > w) {
-            best = Some((worth, id));
-        }
-    }
-    let Some((worth, id)) = best else {
-        player.story.loot.chosen.clear();
-        return Ok(Some(Step::Waited("no reward to choose".into())));
-    };
-    log_info!(LOG, "choosing a reward worth {worth} gold");
-    player.bridge.ui_act(&json!({ "click": { "id": id } }))?;
-    player.story.loot.chosen.push(id);
-    player.story.loot.choosing = Some(Instant::now());
-    Ok(Some(Step::Acted("chose a reward".into())))
-}
-
-/// The gold the thing a reward's choice (the button `id`) holds is worth, 0 when that cannot be told.
-fn worth_of(player: &mut Player, id: i64) -> Result<i64, BridgeError> {
-    let Ok(data) = player.bridge.ui_data_at(id, &["Object"]) else { return Ok(0) };
-    let Some(item) = data.value("EntityUUID").and_then(Value::as_str) else { return Ok(0) };
-    Ok(player.bridge.query("ItemGetGoldValue", &[json!(item), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).unwrap_or(0))
 }
 
 /// Takes back what a prison took from the party: jailed, a party is stripped of all it carries, which lies in a chest
@@ -652,6 +628,12 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
     // (A container walked to already is walked on to first.)
     // (While the larder is not full, food is gone after: from far off where the stock is low and the story does not wait on it.)
     let food_reach = food::reach(player, afield)?;
+    // (A Dark Urge's party with a week's food in hand goes straight on: 63 sacks and bottles in five minutes were most of its walk to the Last Light Inn, 2026-12-23: "character
+    // roaming around fix it".)
+    if player.story.lead.urge && food_reach <= food::NEAR {
+        player.story.loot.foraging = None;
+        return Ok(None);
+    }
     let hungry = food_reach >= food::FAR;
     if player.story.loot.foraging.is_none() {
         if let Some(step) = loose::pick(player, host, if afield { loose::Reach::Afield } else { loose::Reach::Passing }, food_reach, o.goal == Goal::Hunt)? {

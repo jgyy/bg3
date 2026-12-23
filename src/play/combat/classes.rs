@@ -89,8 +89,8 @@ pub(super) const SPELLS: [&str; 21] = [
 ];
 /// How near an enemy one of the party stands for a rogue to strike it unawares, in metres.
 const FLANKS: f64 = 2.0;
-/// How many hit points an enemy has at least to be worth a slot, a die or a point of ki on a blow.
-const WORTH: i64 = 30;
+/// How many hit points an enemy has at least to be worth a slot or a point of ki on a blow: more than the plain one is sure to take.
+const WORTH: i64 = 10;
 
 /// What was laid on whom in the fight under way.
 #[derive(Debug, Clone, Default)]

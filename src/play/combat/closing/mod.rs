@@ -3,6 +3,7 @@
 
 mod goal;
 mod party;
+mod refuge;
 
 use std::time::{Duration, Instant};
 
@@ -19,6 +20,7 @@ use crate::play::story::walkthrough::Objective;
 use crate::play::{story, Player, Step};
 pub(super) use goal::{casts_there, go_through, make_for};
 pub(super) use party::{join_fight, regroup, spread, strays, Ground, DISENGAGE};
+pub(super) use refuge::{given_back, step_off};
 
 /// A walk nearer an enemy.
 #[derive(Debug, Clone, PartialEq)]
@@ -770,7 +772,18 @@ pub(super) fn first_down(player: &mut Player, objective: Option<&'static Objecti
     }
     pressing.sort_by(|a, b| a.0.total_cmp(&b.0));
     let named = objective.map(|o| wanted(o.focus, foes)).unwrap_or_default();
-    Ok(player.combat.raisers.iter().cloned().chain(player.combat.disablers.iter().cloned()).chain(pressing.into_iter().map(|(_, n)| n)).chain(named).chain(super::plans::first(foes)).collect())
+    let beset = refuge::besetting(player, foes)?;
+    Ok(player
+        .combat
+        .raisers
+        .iter()
+        .cloned()
+        .chain(player.combat.disablers.iter().cloned())
+        .chain(pressing.into_iter().map(|(_, n)| n))
+        .chain(beset)
+        .chain(named)
+        .chain(super::plans::first(foes))
+        .collect())
 }
 
 /// The names of those among `foes` an objective's `focus` wants down first, in its order: a part of a name stands for all who bear it, those

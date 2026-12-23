@@ -13,6 +13,8 @@ const CLASSES: &[&str] = &["[barbarian]", "[bard]", "[cleric]", "[druid]", "[fig
 
 /// Answers that would send a companion away, or start a fight: never picked while another answer is offered.
 const NEVER: &[&str] = &[
+    // (Minthara, led out of Moonrise, asks at every door what is the matter: told to wait there, they stay behind among the towers' guards.)
+    "i need you to wait here",
     // (Volo's eye operation: none of the words refused before are in its real answers, and it was let go ahead.)
     "by any means necessary",
     "let him carry on",
@@ -750,12 +752,15 @@ mod tests {
         let torturer = step(3);
         let chair = offered(&["1. Erase her. Leave nothing behind.", "2. Let me handle this prisoner myself.", "3. Leave."]);
         assert_eq!(choose(&chair, torturer.prefer, torturer.avoid), Some(1));
-        let out = step(4);
+        let along = step(4);
+        let hidden = offered(&["1. Let's go.", "2. Hide here a while - I'll come back."]);
+        assert_eq!(choose(&hidden, along.prefer, along.avoid), Some(0), "nobody is left in the prison");
+        let out = step(5);
         let parting = offered(&["1. You're on your own from here.", "2. Go to my camp. You'll be safe there."]);
         assert_eq!(choose(&parting, out.prefer, out.avoid), Some(1));
-        let order: Vec<usize> = (0..5).map(|at| crate::play::story::walkthrough::MAIN_LINE.iter().position(|o| o.name == step(at).name).expect("listed")).collect();
+        let order: Vec<usize> = (0..6).map(|at| crate::play::story::walkthrough::MAIN_LINE.iter().position(|o| o.name == step(at).name).expect("listed")).collect();
         let pool = crate::play::story::walkthrough::MAIN_LINE.iter().position(|o| o.name == "go down into the Gauntlet of Shar").expect("listed");
-        assert!(order.windows(2).all(|w| w[0] < w[1]) && order[4] < pool, "in order, and before the way to the Nightsong");
+        assert!(order.windows(2).all(|w| w[0] < w[1]) && order[5] < pool, "in order, and before the way to the Nightsong");
     }
 
     #[test]

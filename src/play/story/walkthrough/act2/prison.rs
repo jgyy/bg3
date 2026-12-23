@@ -114,10 +114,13 @@ const JAILBREAK_OVER: Done = Done::Flag(JAILBREAK_OVER_FLAG);
 // (The thanks come once the jailbreak is over, and only then, the freed being back at the Last Light Inn. Done as no jailbreak was made, they ended without it, and the
 // journal took a quest lost for good for a won one; held before it, they came to nothing, again and again, 2026-12-20: "now it is looping in last light".)
 
-/// The party is of the level the prison asks (8): the jailbreak's steps in it wait for that, as the rest of the prison's visit does, and the party grinds the first
+/// The party is of the level the prison asks (8, but see `Lead::prison_level`): the jailbreak's steps in it wait for that, as the rest of the prison's visit does, and the party grinds the first
 /// seven levels' quests for it (the user, 2026-12-20: "moonrise prison level 8 is correct", "still going moonrise prison before level 8 and reverting saves fix it.
 /// please just grind all quests from 1-7": the steps were taken at 7, the party shut in the prison pocket and a save loaded, twice).
-const PRISON_READY: Done = Done::PartyLevel(super::trip::PRISON_LEVEL);
+const PRISON_READY: Done = Done::PrisonLevel;
+/// Minthara is out of their torturers' hands (following the party, or safe already) and the party of the prison's level: no guard of the prison or the docks is struck before. (The side
+/// matters taken by their nearness, the docks' patroller was shot at with her still in the chair, 2026-12-23: "rescue her first then fight", the user, the same day.)
+const HER_FIRST: Done = Done::Both(&PRISON_READY, &Done::Either(&Done::Flag(DROW_FOLLOWING), &DROW_SETTLED));
 /// The road out is clear: the party is of the prison's level and nobody who guards the prison or the docks is left alive. No prisoner is spoken to
 /// before (the walk up to one opens the cell's gate where it stands in the way) and no cell opened: a strike given up leaves them shut, the
 /// prisoners in them alive.
@@ -207,7 +210,7 @@ macro_rules! strike {
     ($name:literal, $who:expr) => {
         Objective {
             optional: true,
-            needs: Some(&PRISON_READY),
+            needs: Some(&HER_FIRST),
             stays: true,
             sleepless: true,
             prefer: &["attack."],
@@ -266,7 +269,7 @@ const CAPTIVES: Objective = Objective {
 /// What grows the party at the cursed lands to the prison's level, where the journey back has been made and the first act's lands gave all they had: the hunts there.
 /// (Optional, so that a hunt with no prey left is retaken twice at most, and not at every tick, as the party stood in the Gauntlet of Shar, 2026-12-20: "fix the time
 /// wasting at gauntlet of shar".)
-const GROW_FOR_THE_CAPTIVES: Objective = Objective { optional: true, ..plain("grow to level 8 for the prison's captives", "SCL_Main_A", Goal::Hunt, PRISON_READY) };
+const GROW_FOR_THE_CAPTIVES: Objective = Objective { optional: true, ..plain("grow to level 8 for the prison's captives", "SCL_Main_A", Goal::Hunt, Done::PartyLevel(super::trip::PRISON_LEVEL)) };
 
 /// Minthara's rescue and the jailbreak around it, then the Last Light's thanks.
 pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
@@ -286,6 +289,19 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         undo: &[DROW_PACIFIED, MOONRISE_OUTCAST],
         ..plain(MOONRISE_VISIT[3], "SCL_Main_A", Goal::Talk(MIND_TORTURER), Done::Either(&Done::Flag(DROW_FOLLOWING), &DROW_SETTLED))
     },
+    // (Their torturers dead by the party's hand, she speaks at once, and follows only if she is told to: with nobody left to talk to the step above was done, the next had the host tell her
+    // "Hide here a while - I'll come back.", and the party went to the Last Light Inn without her, 2026-12-23.)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Either(&Done::Dead(MIND_TORTURER), &Done::Flag(DROW_WAITING))),
+        stays: true,
+        sleepless: true,
+        prefer: &["let's go", "we need to get out of here", "come. we'd better move"],
+        avoid: &["hide here", "wait here", "pleasure of killing"],
+        guard: &[MINTHARA],
+        undo: &[MOONRISE_OUTCAST],
+        ..plain(MOONRISE_VISIT[4], "SCL_Main_A", Goal::Talk(MINTHARA), Done::Either(&Done::Flag(DROW_FOLLOWING), &DROW_SETTLED))
+    },
     // (The docks' guards first, from the prison by its side door and back: the way back down below is not undone by them so.)
     strike!("strike down the docks' observer", DOCKERS[0]),
     strike!("strike down the docks' first patroller", DOCKERS[1]),
@@ -297,7 +313,7 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
     Objective {
         optional: true,
         held: true,
-        needs: Some(&PRISON_READY),
+        needs: Some(&HER_FIRST),
         ..plain("go back down to Moonrise's prison for its captives", "SCL_Main_A", Goal::Use(PRISON_DOOR), Done::Either(&DOWN_THERE, &Done::Either(&CELLS_DONE_WITH, &Done::Dead(WULBREN))))
     },
     // (She follows the party through the rest. The guards go first: a prisoner spoken to under their eyes, or a cell opened, is a crime
@@ -359,7 +375,7 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         avoid: &["on your own", "out of my way", "kill you", "will die"],
         guard: &[MINTHARA],
         undo: &[MOONRISE_OUTCAST],
-        ..plain(MOONRISE_VISIT[4], "SCL_Main_A", Goal::Reach(DROW_ESCAPE, 4.0), Done::Either(&Done::Unset(DROW_FOLLOWING), &DROW_SETTLED))
+        ..plain(MOONRISE_VISIT[5], "SCL_Main_A", Goal::Reach(DROW_ESCAPE, 4.0), Done::Either(&Done::Unset(DROW_FOLLOWING), &DROW_SETTLED))
     },
     // The thanks at the Last Light Inn, where the freed were sent back to as the jailbreak ended: the road on from Moonrise leads there.
     // (Barcus's only where he is at the inn, and Wulbren's only while the inn's mood leaves him more than one line: with Barcus never come to the inn and the

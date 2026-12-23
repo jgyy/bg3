@@ -148,7 +148,7 @@ const UMBRAL_GEMS: [&str; 4] = [SOFT_STEP_GEM, SELF_SAME_GEM, FAITH_LEAP_GEM, OR
 /// The disc is awake.
 const DISC_UNLOCKED: &str = "SHA_Upper_State_DiscUnlocked_4b056ce5-e145-4d90-8451-0ff502e11898";
 /// The Nightsong's door is open.
-const NIGHTSONG_OPEN: &str = "SHA_Trials_Event_UnlockNightsongChamber_8e857d0c-990b-4029-aa28-f5b935fb8c0f";
+pub(super) const NIGHTSONG_OPEN: &str = "SHA_Trials_Event_UnlockNightsongChamber_8e857d0c-990b-4029-aa28-f5b935fb8c0f";
 /// The pool behind the Nightsong's door: the way into the Shadowfell.
 const SHADOWFELL_POOL: &str = "S_SHA_NightsongPrison_ShadowfellEntranceHelper_1fc893ad-277f-4bb3-914c-9bdef4ff0385";
 /// The Silent Library's book whose setting on the plaque opens the way to the spear.
@@ -347,10 +347,13 @@ const JUDGEMENT_OVER: &str = "MOO_GroundFloor_State_ExecutionOver_1560c0ae-5fec-
 const PRISON_DOOR: &str = "S_MOO_StairsToPrison_78b1cd2c-0edb-441d-a389-6163ba7dba48";
 /// The mind flayer's servant at work on Minthara.
 const MIND_TORTURER: &str = "S_MOO_MindTorturer_001_480b89b1-ae6c-46e7-ad79-1b3babe3655e";
-/// Where Minthara, following, takes their leave of the towers.
-const DROW_ESCAPE: &str = "S_MOO_DrowEscapeArea_b2805435-6f50-4f8b-afa4-a1370e8f1fc6";
+/// Where Minthara, following, takes their leave of the towers: the shore beyond the docks' broken path, well inside the area the story watches for them
+/// (`S_MOO_DrowEscapeArea`, whose own middle is reached through the towers' hall only).
+const DROW_ESCAPE: &str = "S_MOO_Jailbreak_DocksDisappearPos_76867b84-034c-4f9b-bfe2-b06181877df7";
 /// Set while they follow the party out.
 const DROW_FOLLOWING: &str = "MOO_MintharaFate_State_Following_f745cd7c-b3e6-cca7-10f3-a68efc02c4d3";
+/// Set while they wait in the prison to be come back for.
+const DROW_WAITING: &str = "MOO_MintharaFate_State_Waiting_609996c8-75d1-89f0-9ad3-1b7f73aee11d";
 /// Set once their mind was broken (nothing mends it: the save before is loaded).
 const DROW_PACIFIED: &str = "MOO_MintharaFate_State_Pacified_bddd4113-9486-84fe-a88b-70ad9d87d00c";
 /// Set once they have gone to the camp.
@@ -358,10 +361,16 @@ const DROW_TO_CAMP: &str = "MOO_MintharaFate_State_ToCamp_4e0701b1-c16d-4017-8be
 /// Set once the towers have turned on the party (the save before is loaded).
 const MOONRISE_OUTCAST: &str = "MOO_MoonriseTower_State_Outcast_93565546-9052-4776-8563-2a1aca8d899e";
 /// Nothing more to do for them there: in the camp (the first flag goes out after a night there) or the party, dead, or too late.
-const DROW_SETTLED: Done = Done::Either(&Done::Flag(DROW_TO_CAMP), &Done::Either(&Done::Flag(MINTHARA_ON_TEAM), &Done::Either(&Done::Dead(MINTHARA), &Done::Flag(NIGHTSONG_FATE))));
+pub(super) const DROW_SETTLED: Done = Done::Either(&Done::Flag(DROW_TO_CAMP), &Done::Either(&Done::Flag(MINTHARA_ON_TEAM), &Done::Either(&Done::Dead(MINTHARA), &Done::Flag(NIGHTSONG_FATE))));
 /// The steps of that visit inside the towers, where the party is let be though it is kept out of them otherwise.
-pub(crate) const MOONRISE_VISIT: [&str; 5] =
-    ["present the party at Moonrise's gate", "see the judgement in Moonrise's hall", "go down to Moonrise's prison", "free Minthara from the mind's torturer", "walk Minthara out of Moonrise"];
+pub(crate) const MOONRISE_VISIT: [&str; 6] = [
+    "present the party at Moonrise's gate",
+    "see the judgement in Moonrise's hall",
+    "go down to Moonrise's prison",
+    "free Minthara from the mind's torturer",
+    "have Minthara come along from the prison",
+    "walk Minthara out of Moonrise",
+];
 /// Answers that lose a companion who is asked along (a refusal, a threat, a farewell).
 const ASKED_ALONG_AVOID: &[&str] = &["leave", "not yet", "no thanks", "attack", "kill", "send you away", "go away", "stay behind"];
 /// The road out of the cursed lands, to Baldur's Gate.
@@ -645,16 +654,19 @@ pub(super) const LINE_C: &[Objective] = &[
         prefer: TRIAL_ANSWERS,
         ..plain("begin the Faith-Leap trial", "SCL_Main_A", Goal::Use(FAITH_LEAP), Done::Either(&Done::On(TRIAL_BEGUN, FAITH_LEAP), &Done::On(TRIAL_PASSED, FAITH_LEAP)))
     },
-    Objective { unsaved: true, alone: true, apart: true, ..plain("take the Faith-Leap trial's gem", "SCL_Main_A", Goal::Take(FAITH_LEAP_GEM), Done::On(TRIAL_PASSED, FAITH_LEAP)) },
+    // (The gem lies in a cloud of darkness, which the game calls dangerous ground: it does no harm, and is gone into (`braves`). With the ways kept off it
+    // they ended 5 m short, on the wrong side of the path, and the host took the gem and used the stone from there: the engine led it over the deadly
+    // space, dead three times over, 2026-12-23.)
+    Objective { unsaved: true, alone: true, apart: true, braves: true, ..plain("take the Faith-Leap trial's gem", "SCL_Main_A", Goal::Take(FAITH_LEAP_GEM), Done::On(TRIAL_PASSED, FAITH_LEAP)) },
     // (Back by the stone at the path's end, lit once the trial is won: it sets its user down where the trial began.
     // Alone still: the others wait there, and would cross the hall's floor to a host they are linked to.)
     Objective {
         unsaved: true,
         alone: true,
         apart: true,
-        // (Used from the gem, 7.3 m off up a ramp the map has no ground for: the engine walks it up; the host stood there otherwise, 2026-12-19. Done for
-        // good once the Nightsong's door stands open: walking past later, the way back would be taken again, throwing the party to the trial's start.)
-        reach: 8.5,
+        braves: true,
+        // (Done for good once the Nightsong's door stands open: walking past later, the way back would be taken again, throwing the party to the trial's start.
+        // Used from the path's end alone, 2 m off: from farther off the engine goes straight there, over the deadly space.)
         ..plain(
             "come back from the Faith-Leap trial",
             "SCL_Main_A",

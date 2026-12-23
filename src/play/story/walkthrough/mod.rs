@@ -123,6 +123,8 @@ pub enum Done {
     Level(i64),
     /// every member of the party is at least this level (what a stage of the story is not entered without)
     PartyLevel(i64),
+    /// every member of the party is of the level Moonrise's prison asks of it (see `urge::Lead::prison_level`)
+    PrisonLevel,
     /// the named objective was given up (nothing more to gain from it)
     GivenUp(&'static str),
     /// a global story flag is not set (an objective of one branch of the story is done with where the other is played)
@@ -457,7 +459,7 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 89] = [
+const PARTS: [&[Objective]; 90] = [
     act1::LINE,
     act1::grove::LINE,
     tadpoles::ACT1,
@@ -516,13 +518,15 @@ const PARTS: [&[Objective]; 89] = [
     act3::LINE,
     city::rivington::LINE,
     act3::ACROSS,
+    // (Before the city's shops, fights and tribunal: "Hot Date" asks for nothing but the city's camp, her and a barkeeper, and each of those puts them at stake.)
+    urge::TOWN,
+    act3::ELFSONG,
     tadpoles::LINE,
     act3::SHOPS_ON,
     allies::errands::CITY,
     allies::errands::CARRION_LINE,
     act3::TRIBUNAL,
     act3::SEWERS,
-    urge::TOWN,
     quests::HIGH_HARPER,
     quests::BUSKING,
     act3::LAST,

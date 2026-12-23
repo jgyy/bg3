@@ -666,9 +666,10 @@ impl Player {
     }
 
     /// No quest is lost for good (the user's rule, 2026-12-17: "i want all quests to be completed and coded out, or else revert save"): one
-    /// that closes otherwise than it is to has the last save loaded, an older one each time it is lost again.
+    /// that closes otherwise than it is to has the last save loaded, an older one each time it is lost again. (Save by a Dark Urge, whose campaign is for
+    /// the achievements only it can have: no side matter holds it up, nor sends it back.)
     pub(super) fn never_lose_a_quest(&mut self) -> Result<Option<Step>, BridgeError> {
-        if self.reload || self.branches.under.is_some() || self.state.in_combat() {
+        if self.reload || self.branches.under.is_some() || self.story.lead.urge || self.state.in_combat() {
             return Ok(None);
         }
         let Some(lost) = journal::lost(self)? else { return Ok(None) };

@@ -94,6 +94,26 @@ pub(crate) fn arriving(player: &mut Player) -> Result<bool, BridgeError> {
     Ok(player.arrival.at(at, Instant::now()))
 }
 
+/// Drops what those a passage has just set down elsewhere were ordered before it and had not done: a walk to a spot on the side they came from takes them
+/// straight back through it, and the whole party with them, a black screen each way (Last Light's cellar, thirty crossings in a minute and a half,
+/// 2026-12-23). Done once they have arrived (an order in that very moment leaves the screen black for good), or at once where they go to and fro.
+pub(crate) fn drop_old_orders(player: &mut Player) -> Result<(), BridgeError> {
+    if player.state.in_combat() {
+        return Ok(());
+    }
+    let owed: Vec<(String, u32)> = player.state.carried.iter().filter(|(_, c)| c.owed && (c.times > 1 || c.last.elapsed() >= ARRIVES)).map(|(who, c)| (who.clone(), c.times)).collect();
+    for (who, times) in owed {
+        if times > 1 {
+            log_info!(LOG, "{who} was taken to and fro through a passage {times} times: whatever it is still ordered is dropped");
+        }
+        player.bridge.forget_orders(&who)?;
+        if let Some(carried) = player.state.carried.get_mut(&who) {
+            carried.owed = false;
+        }
+    }
+    Ok(())
+}
+
 /// How far apart in height two things may be to stand on one floor, in metres.
 const SAME_FLOOR: f64 = 12.0;
 

@@ -370,8 +370,10 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
         return Ok(wait_for_keeper(player, door, at, name));
     }
     let (mut tries, when) = player.travel.chart.tries.get(door).copied().map_or((0, None), |(n, at)| (n, Some(at)));
-    // (Tried a moment ago: it may be swinging open yet.)
-    if when.is_some_and(|at| at.elapsed() < DOOR_SWINGS.div_f64(player.speed.max(1.0)).max(LEAST_SWINGS)) {
+    // (Tried a moment ago: it may be swinging open yet. Or only just come to, after a walk up to it: used once more as it swung, the cellar's door was shut
+    // again, and opened by a third, 2026-12-23.)
+    let swings = DOOR_SWINGS.div_f64(player.speed.max(1.0)).max(LEAST_SWINGS);
+    if when.is_some_and(|at| at.elapsed() < swings) || player.state.last_use.as_ref().is_some_and(|(used, at)| same(used, door) && at.elapsed() < swings) {
         return Ok(true);
     }
     // (A membrane is no door to a hand either, and gives way to a blow. A wall built to be broken takes no blow the game
@@ -575,6 +577,35 @@ pub(super) fn floor_under(grid: &Grid, p: Pos) -> Pos {
 /// ordered and refused again and again at one ledge, though the way's own cells led down round it.)
 pub(super) fn farthest_clear(player: &Player, grid: &Grid, (from, here): (Pos, crate::map::grid::Node), walk: &[Pos]) -> Option<Pos> {
     walk.iter().rev().find(|p| !walled(player, from, **p) && grid.nearest(**p, 1.0).is_some_and(|n| grid.clear(here, n))).or(walk.first()).copied()
+}
+
+/// How near a door's leaf a spot is in its doorway, in metres: whoever stands there shuts it to those behind.
+const IN_DOORWAY: f64 = 1.0;
+/// How much farther than its stride one who is led goes to be out of a doorway, in metres.
+const THROUGH_IT: f64 = 3.0;
+
+/// Whether `p` lies in the doorway of a door the map knows.
+fn in_a_doorway(player: &Player, p: Pos) -> bool {
+    let fixtures = &player.travel.chart.fixtures;
+    fixtures.doors.iter().any(|(door, at)| in_height(*at, fixtures.floors.get(door).copied(), p, p) && fixtures.leaves.get(door).map_or(flat_distance(*at, p), |leaf| flat_from(p, leaf)) < IN_DOORWAY)
+}
+
+/// Where one who is led, at `from` (on the cell `here`), is sent along `ahead`, the cells of its way in order: the farthest within `stride` it has a clear
+/// line to, but never a doorway: right through it, or up to it. (Lae'zel, sent four metres on, stood in the doorway of Last Light's cellar; Karlach, called
+/// past her, was led by the engine the only other way it knew, up the stairs, and the whole party with her, to and fro for a minute and a half: "it kept
+/// looping through doors", 2026-12-23.)
+pub(super) fn led_spot(player: &Player, grid: &Grid, (from, here): (Pos, crate::map::grid::Node), ahead: &[Pos], stride: f64) -> Option<Pos> {
+    let within = |reach: f64| ahead.iter().copied().take_while(|p| flat_distance(*p, from) <= reach).collect::<Vec<Pos>>();
+    let near = within(stride);
+    let spot = farthest_clear(player, grid, (from, here), &near)?;
+    if !in_a_doorway(player, spot) {
+        return Some(spot);
+    }
+    let clear = |p: Pos| !walled(player, from, p) && grid.nearest(p, 1.0).is_some_and(|n| grid.clear(here, n));
+    let past = near.iter().position(|p| *p == spot).unwrap_or(0);
+    let beyond = within(stride + THROUGH_IT).into_iter().skip(past).find(|p| !in_a_doorway(player, *p)).filter(|p| clear(*p));
+    let before = || near[..past].iter().rev().copied().find(|p| !in_a_doorway(player, *p) && clear(*p)).filter(|p| flat_distance(*p, from) > IN_DOORWAY);
+    beyond.or_else(before).or(Some(spot))
 }
 
 /// The closed door a walk straight from `from` to `to` would lead through, if any: through its leaf, or close by its

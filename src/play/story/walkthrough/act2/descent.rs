@@ -226,15 +226,18 @@ pub(in crate::play::story::walkthrough) const LINE_E: &[Objective] = &[
     prison::EXPLORE_ALL,
     prison::CLEAR_ALL,
     // The debrief at Last Light once the curse is lifted (Act2_SCE_*.txt): Halsin, Jaheira and Minthara (if she lives)
-    // are asked along, each when it can be, before the road is taken (there is no way back).
+    // are asked along, each when it can be, before the road is taken (there is no way back). (Not before Ketheric's end: Jaheira, met at the inn, had nothing to
+    // say to it six times over, 2026-12-23.)
     Objective {
         optional: true,
+        needs: Some(&Done::Flag(KETHERIC_DEAD)),
         prefer: RECRUIT,
         avoid: ASKED_ALONG_AVOID,
         ..plain("recruit Halsin", "SCL_Main_A", Goal::Talk(HALSIN), Done::Either(&Done::InParty(HALSIN), &Done::Either(&Done::Flag(HALSIN_IN_PARTY), &Done::Flag(HALSIN_ON_TEAM))))
     },
     Objective {
         optional: true,
+        needs: Some(&Done::Flag(KETHERIC_DEAD)),
         prefer: RECRUIT,
         avoid: ASKED_ALONG_AVOID,
         ..plain("recruit Jaheira", "SCL_Main_A", Goal::Talk(JAHEIRA), Done::Either(&Done::InParty(JAHEIRA), &Done::Either(&Done::Flag(JAHEIRA_IN_PARTY), &Done::Flag(JAHEIRA_ON_TEAM))))

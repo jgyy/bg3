@@ -323,7 +323,7 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
     // (As the HUD's rest menu offers it: the events tell of a change only, nothing of how it stands in a game just started or
     // loaded.)
     let short_left = screen.named("ShortRestItem").and_then(|n| n.enabled).unwrap_or_else(|| player.state.short_rest.contains(crate::bridge::osi::guid(host)));
-    if let Some(why) = hurt {
+    if let Some(why) = if hurt.is_none() && short_left { crate::play::combat::budget::spent_for_short(player)? } else { hurt } {
         let short = short_left;
         if short || !starved {
             let said = format!("{why}: {} rest", if short { "short" } else { "long" });
@@ -643,42 +643,6 @@ fn raise_the_fallen(player: &mut Player, screen: &Screen, host: &str, in_camp: b
 
 /// What the minimap calls the camp.
 const CAMPSITE: &str = "Campsite";
-/// How much of its life a member goes into a hard fight with at least, where no rest gives it back.
-const PATCHED: f64 = 0.7;
-/// How long a potion drunk or a healing cast is given to take before the next.
-const PATCH_TIME: Duration = Duration::from_secs(3);
-/// How many healing spells at most are cast before one hard fight: its own slots are wanted too (seven went before the
-/// astral plane's guards).
-const PATCH_SPELLS: u32 = 3;
-/// How many healing spells at most are cast for the burning inn, where nothing else gives the party its life back.
-const PATCH_SPELLS_INN: u32 = 10;
-
-/// Heals the party before a hard fight no rest can be had for: a member short of [`PATCHED`] drinks a potion it carries,
-/// or is healed by whoever knows how. (The roof of Moonrise was gone up to near death, the game barring a long rest
-/// during the assault.) The step, or None when nobody needs it or nothing is left to heal with.
-fn patch_up(player: &mut Player) -> Result<Option<Step>, BridgeError> {
-    // (And at the burning inn, where no long rest may be had: the party went in at one hit point, and burnt.)
-    let inn = player.story.holding_inn.0;
-    if !player.story.current().is_some_and(|o| o.rested || inn) || player.state.in_combat() || player.state.in_dialog() {
-        return Ok(None);
-    }
-    let party = super::party(player)?;
-    for member in &party {
-        let (Some(hp), Some(max)) = (player.bridge.hitpoints(member)?, player.bridge.max_hitpoints(member)?) else { continue };
-        if hp <= 0 || max <= 0 || hp as f64 >= PATCHED * max as f64 {
-            continue;
-        }
-        if player.story.upkeep.patched.is_some_and(|t| t.elapsed() < PATCH_TIME) {
-            return Ok(Some(Step::Waited("healing up before a hard fight".into())));
-        }
-        let name = player.story.current().map_or("", |o| o.name);
-        if let Some(step) = raising::mend(player, &party, member, (hp, max), (name, if inn { PATCH_SPELLS_INN } else { PATCH_SPELLS }), "before the fight ahead", false)? {
-            return Ok(Some(step));
-        }
-    }
-    Ok(None)
-}
-
 /// Clicks a menu item of the HUD by name; whether it was there.
 pub(super) fn click(player: &mut Player, screen: &Screen, name: &str) -> Result<bool, BridgeError> {
     let Some(id) = screen.named(name).map(|n| n.id) else { return Ok(false) };
@@ -868,7 +832,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
             player.story.upkeep.last_rest = Some(Instant::now());
             player.story.upkeep.long = false;
             player.story.upkeep.breather = false;
-            return patch_up(player);
+            return raising::patch_up(player, false);
         }
         player.story.upkeep.last_rest = Some(Instant::now());
         player.story.upkeep.long = rest == Rest::Long;
@@ -902,7 +866,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
         return Ok(None);
     }
     if !in_camp {
-        if let Some(step) = patch_up(player)? {
+        if let Some(step) = raising::patch_up(player, screen.named("ShortRestItem").and_then(|n| n.enabled) == Some(true))? {
             return Ok(Some(step));
         }
     }

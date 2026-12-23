@@ -80,6 +80,9 @@ pub struct Cost {
     pub concentration: bool,
     /// whether it is cast with words (none is, by one silenced)
     pub verbal: bool,
+    /// whether the game itself takes what it costs beside the turn's time, as the blow lands (a manoeuvre's die, a smite's slot): it is not
+    /// written down here then
+    pub on_hit: bool,
 }
 
 impl Cost {
@@ -95,7 +98,10 @@ impl Cost {
         }
         let mut cost = Cost::default();
         // (What is paid on a hit (a smite, a manoeuvre, a stunning strike) is written apart, and is paid all the same.)
+        // (That part the game does take for a blow the story ordered: three manoeuvres brought a fighter's five dice to two by the game's own count, and
+        // with three more off the ledger the last two were never thrown, 2026-12-23.)
         let on_hit = stats.field(spell, "HitCosts").unwrap_or("");
+        cost.on_hit = on_hit.split(';').any(|part| part.trim().split(':').next().is_some_and(|name| !name.is_empty() && !NOT_KEPT.contains(&name)));
         for part in stats.field(spell, "UseCosts").unwrap_or("").split(';').chain(on_hit.split(';')) {
             let mut words = part.trim().split(':').map(str::trim);
             match words.next() {
@@ -129,7 +135,8 @@ impl Cost {
     /// used once a rest.
     fn keys(&self, spell: &str) -> Vec<String> {
         let of = if self.pact { PACT_SLOTS } else { SLOTS };
-        let mut keys: Vec<String> = self.slot.map(|level| format!("{of}{level}")).into_iter().chain(self.other.iter().cloned()).collect();
+        let paid = self.slot.map(|level| format!("{of}{level}")).into_iter().chain(self.other.iter().cloned());
+        let mut keys: Vec<String> = paid.filter(|_| !self.on_hit).collect();
         match self.cooldown {
             Cooldown::ShortRest => keys.push(format!("{ONCE_SHORT}{spell}")),
             Cooldown::LongRest => keys.push(format!("{ONCE_LONG}{spell}")),
@@ -343,6 +350,29 @@ pub fn slots(player: &Player, who: &str) -> Result<(f64, f64), BridgeError> {
     Ok((left, full))
 }
 
+/// What of a class's own the first of the party to be found so has spent that a short rest gives back: a fighter's surge (its dice went with it), the last of a cleric's
+/// channelled divinity or of a monk's points, a warlock's slots. (A short rest costs the camp nothing, and what it gives back is spent in the next fight.)
+/// (None where no night may be slept: the last breather is for wounds there. It went on Lae'zel's surge with everybody whole, and the Dark Urge walked on at five
+/// hit points of eighty-eight after the next fight, 2026-12-23.)
+pub(crate) fn spent_for_short(player: &mut Player) -> Result<Option<String>, BridgeError> {
+    if player.story.current().is_some_and(|o| o.stays || o.sleepless) {
+        return Ok(None);
+    }
+    for member in crate::play::story::party(player)? {
+        if player.combat.ledger.spent(&member, &format!("{ONCE_SHORT}{}", super::SURGE)) > 0 {
+            return Ok(Some(format!("{member} has spent its action surge")));
+        }
+        for (what, level) in ["ChannelDivinity", "ChannelOath", "KiPoint"].map(|what| (what, 0)).into_iter().chain((1..=TOP_PACT_SLOT).map(|level| (PACT_SLOTS, level))) {
+            let has = player.bridge.resource(&member, what, level)?.unwrap_or(0.0);
+            let under = if level > 0 { format!("{what}{level}") } else { what.to_string() };
+            if has > 0.0 && f64::from(player.combat.ledger.spent(&member, &under)) >= has {
+                return Ok(Some(format!("{member} has none of its {what} left")));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// The share of their spell slots under which a fight has drained the casters.
 const DRAINED: f64 = 0.5;
 
@@ -381,6 +411,29 @@ mod tests {
         spend(&mut combat);
         combat.made_whole(&[]);
         assert_eq!(combat.ledger.spent("a", "SpellSlot3"), 3, "another story was loaded");
+    }
+
+    #[test]
+    fn what_the_game_takes_as_a_blow_lands_is_not_written_down_a_second_time() {
+        let mut stats = Stats::default();
+        stats.parse(
+            r#"
+new entry "Target_TripAttack"
+data "UseCosts" "ActionPoint:1"
+data "HitCosts" "SuperiorityDie:1"
+
+new entry "Target_Smite_Thunderous"
+data "UseCosts" "ActionPoint:1"
+data "HitCosts" "BonusActionPoint:1;SpellSlotsGroup:1:1:1"
+
+new entry "Zone_SweepingAttack"
+data "UseCosts" "ActionPoint:1;SuperiorityDie:1"
+"#,
+        );
+        let (trip, smite, sweep) = (Cost::read(&stats, "Target_TripAttack"), Cost::read(&stats, "Target_Smite_Thunderous"), Cost::read(&stats, "Zone_SweepingAttack"));
+        assert!(trip.on_hit && trip.other == ["SuperiorityDie"] && trip.keys("Target_TripAttack").is_empty(), "asked for, and taken by the game");
+        assert!(smite.on_hit && smite.bonus && smite.slot == Some(1) && smite.keys("Target_Smite_Thunderous").is_empty());
+        assert!(!sweep.on_hit && sweep.keys("Zone_SweepingAttack") == ["SuperiorityDie"], "paid as it is ordered: the game takes nothing for that");
     }
 
     #[test]

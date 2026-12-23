@@ -139,6 +139,17 @@ impl Story {
         self.errand.is_some() || self.current().is_some_and(|o| matches!(o.goal, Goal::Talk(_) | Goal::Take(_)) || matches!(o.done, Done::InParty(_)))
     }
 
+    /// Whether the conversation left just now, not for the first time running, is one the party asked for itself for the talk it is about: nobody turns it back
+    /// there, they have no more to say, and that talk is asked for no more. (Jaheira and Art Cullagh, whose one answer left was "Leave.", were asked six times
+    /// each, with a journey by the map in between for being "turned back": "characters seems stuck", 2026-12-23.)
+    pub fn heard_out(&mut self) -> bool {
+        let own = self.talk_began() && self.current().is_some_and(|o| o.name == self.talks.0 && matches!(o.goal, Goal::Talk(_)));
+        if own {
+            self.talks.1 = self.talks.1.max(super::orders::OPEN_TALK_TRIES);
+        }
+        own
+    }
+
     /// Whether a conversation has been shown since the last talk was asked for: one that never began lost no roll (the save loaded for it brought the
     /// same moment back three times over, the Emperor's gift asked of three companions on the astral shore, 2026-12-21).
     pub fn talk_began(&self) -> bool {

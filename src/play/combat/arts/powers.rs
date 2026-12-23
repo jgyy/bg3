@@ -23,7 +23,7 @@ use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::combat::budget::Cost;
 use crate::play::combat::tactics::{self, Foe};
-use crate::play::combat::{blasts, can_cast, cast, closing, Turn, BESIDE, LOG};
+use crate::play::combat::{blasts, budget, can_cast, cast, closing, Turn, BESIDE, LOG};
 use crate::play::state::Cast;
 use crate::play::{story, Player, Step};
 
@@ -241,6 +241,17 @@ pub(in crate::play::combat) fn feast(player: &mut Player, who: &str, t: &mut Tur
     Ok(None)
 }
 
+/// The stage fright `who` spreads in the middle of the thickest crowd, if it can and there is one: it frightens enemies alone, and whoever of the party stands
+/// among them is none the worse.
+fn fright(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<(&'static str, String, Cost)>, BridgeError> {
+    if refused_last(player, who, FRIGHT) {
+        return Ok(None);
+    }
+    let Some(cost) = can_cast(player, who, t, FRIGHT, 0.0)? else { return Ok(None) };
+    let crowd = foes.iter().filter(|e| e.seen && e.distance <= FAR).map(|e| (foes.iter().filter(|o| flat_distance(o.at, e.at) <= CROWD).count(), e)).max_by_key(|(n, _)| *n);
+    Ok(crowd.filter(|(n, _)| *n >= MANY).map(|(_, middle)| (FRIGHT, middle.name.clone(), cost)))
+}
+
 /// The power `who` uses before any blow, whom on and what it costs, if one is worth the action now.
 pub(in crate::play::combat) fn first(player: &mut Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<(&'static str, String, Cost)>, BridgeError> {
     if let Some(cost) = can_cast(player, who, t, TRANSFUSE, 0.0)? {
@@ -276,11 +287,11 @@ pub(in crate::play::combat) fn first(player: &mut Player, who: &str, t: &Turn, f
             }
         }
     }
-    if let Some(cost) = can_cast(player, who, t, FRIGHT, 0.0)? {
-        // (It frightens enemies alone: whoever of the party stands among them is none the worse.)
-        let crowd = foes.iter().filter(|e| e.seen && e.distance <= FAR).map(|e| (foes.iter().filter(|o| flat_distance(o.at, e.at) <= CROWD).count(), e)).max_by_key(|(n, _)| *n);
-        if let Some((_, middle)) = crowd.filter(|(n, _)| *n >= MANY) {
-            return Ok(Some((FRIGHT, middle.name.clone(), cost)));
+    // (By a caster with nothing left to throw at them: two blows with their dice, or a blast, do more. The sorcerer opened the fight for Moonrise's gate with it,
+    // nine enemies in sight and every slot unspent, 2026-12-23.)
+    if tactics::caster(who) && budget::slots(player, who)?.0 < 1.0 {
+        if let Some(found) = fright(player, who, t, foes)? {
+            return Ok(Some(found));
         }
     }
     if foes.iter().filter(|e| !e.asleep && e.distance <= CROWD).count() > MANY {
@@ -325,6 +336,9 @@ pub(in crate::play::combat) fn idle(player: &mut Player, who: &str, t: &Turn, fo
         if let Some(enemy) = foes.iter().filter(|e| e.seen && !e.asleep && e.distance <= REACH).max_by_key(|e| e.hp) {
             return Ok(Some((ABSORB, enemy.name.clone(), cost)));
         }
+    }
+    if let Some(found) = fright(player, who, t, foes)? {
+        return Ok(Some(found));
     }
     // (Every blow of one who strikes three times a turn: not a caster's one spell.)
     if !tactics::caster(who) && foes.len() >= 2 {

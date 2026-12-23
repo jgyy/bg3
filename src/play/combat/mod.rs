@@ -460,7 +460,7 @@ fn can_cast(player: &Player, who: &str, t: &Turn, spell: &'static str, keep: f64
     // (One thing at a time is kept in mind: a second ends the first, a hold cast over the party's blessing among them.
     // A mark moved on from the fallen is the same one.)
     let second = cost.concentration && !spell.contains("Reapply") && player.combat.concentrating.contains(guid(who));
-    if !turn_has || used || second {
+    if !turn_has || used || second || moves::given_up(player, who, spell) {
         return Ok(None);
     }
     Ok(budget::payable(player, who, spell, &cost, keep)?.filter(|paid| tactics::worth(spell, paid.slot)))
@@ -585,9 +585,7 @@ fn settled(player: &mut Player, who: &str, t: &mut Turn) -> bool {
         // not to be struck). A member refused over and over cannot act at all (held, asleep): its turn is ended.
         t.refused += 1;
         t.blows = 0;
-        if doing.action {
-            t.actions += 1;
-        }
+        closing::given_back(t, &doing);
         let refused_at = doing.at.clone();
         let blow = doing.deed == Deed::Blow || doing.deed == Deed::Spell(tactics::RECKLESS.to_string());
         if let Some(target) = refused_at.as_ref().filter(|_| blow && t.refused_blows + 1 >= WAYS) {
@@ -728,8 +726,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     if t.blows == 0 && plans::valve(player, who, t, &foes, movement, false)? {
         return Ok(Some(Step::Acted("turned the forge's valve".into())));
     }
-    // (Not where the story's objective is pursued in this fight: the Emperor, eleven metres from the crown, went over a gap after the
-    // fight instead of casting at it, 2026-12-17.)
+    // (Not where the story's objective is pursued in this fight: the Emperor, near the crown, went over a gap instead of casting at it, 2026-12-17.)
     let free = t.blows == 0 && !posted && !objective.is_some_and(|o| under_fire(o, &foes, player.state.round));
     if free && (!mind::inside(&foes) && closing::regroup(player, who, t, &foes, movement)? || arts::over(player, who, t, &foes, focus, movement)?) {
         return Ok(Some(Step::Acted("went back to the party or over to an enemy no walk gets to".into())));
@@ -738,8 +735,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     if free && !t.no_leap && !foes.iter().any(|e| e.seen && e.distance <= reach) && closing::rejoin(player, who, t, &foes, movement)? {
         return Ok(Some(Step::Acted("made for the fight over a gap".into())));
     }
-    // (Looked at once the enemy is in reach, not once at the turn's start: Lae'zel, out of reach then, walked up and swung ten times in a lost
-    // fight with the surge unspent, 2026-12-21.)
+    // (Looked at once the enemy is in reach, not once at the turn's start: Lae'zel, out of reach then, never surged in a lost fight, 2026-12-21.)
     if !t.surge_seen && foes.iter().any(|e| e.seen && e.distance <= reach) {
         t.surge_seen = true;
         // A fighter's action surge (a second action this turn).
@@ -760,7 +756,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
             }
         }
     }
-    if t.bonus > 0 && t.blows == 0 {
+    if t.bonus > 0 && t.blows == 0 && !moves::quickens(player, who, t, &foes)? {
         // (A spiritual weapon's blows kill: it is not set on those to be knocked out.)
         if let Some(bonus) = tactics::bonus_before(player, who, t, &to_shoot_at(&foes, objective), reach, guard)? {
             return take_bonus(player, who, t, bonus).map(Some);
@@ -786,6 +782,9 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
             }
         }
     }
+    if moves::quicken(player, who, t, &foes)? {
+        return Ok(None);
+    }
     if t.bonus > 0 {
         let here = player.bridge.position(who)?.unwrap_or_default();
         // (No extra blow of its own where someone is to be knocked out: only a plain attack spares.)
@@ -804,7 +803,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     if let Some(step) = acting::spare_action(player, who, t, &foes)? {
         return Ok(Some(step));
     }
-    if moves::quicken(player, who, t, &foes)? || acting::once_more(player, who, t, &foes)? {
+    if acting::once_more(player, who, t, &foes)? {
         return Ok(None);
     }
     t.ready = Some(if foes.is_empty() { " (no enemy in sight)" } else { "" });
@@ -827,8 +826,7 @@ fn ours(player: &mut Player, who: &str) -> Result<bool, BridgeError> {
     if let Some(&known) = player.combat.ours.get(who) {
         return Ok(known);
     }
-    // (Whoever is in the party: its summons, and a guest the game does not call a player (Jaheira for the assault on
-    // Moonrise), whose turn nobody else takes.)
+    // (Whoever is in the party: its summons, and a guest the game does not call a player (Jaheira at Moonrise), whose turn nobody else takes.)
     let is = player.bridge.is("IsPlayer", who)? || player.bridge.in_party(who)?;
     player.combat.ours.insert(who.to_string(), is);
     Ok(is)

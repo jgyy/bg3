@@ -71,7 +71,7 @@ fn asks(player: &Player, host: &str, done: &Done, out: &mut Vec<(&'static str, V
         Done::Dead(who) => out.push(about("IsDead", who)),
         Done::Opened(door) => out.extend([about("IsOpened", door), about("IsDestroyed", door), about("IsLocked", door)]),
         Done::There(obj) | Done::Gone(obj) => out.push(about("IsOnStage", obj)),
-        Done::Level(_) | Done::PartyLevel(_) => out.push(about("GetLevel", host)),
+        Done::Level(_) | Done::PartyLevel(_) | Done::PrisonLevel => out.push(about("GetLevel", host)),
         Done::On(flag, obj) => out.push(("GetFlag", vec![json!(flag), json!(obj), Value::Null])),
         Done::Status(status, who) => out.push(("HasActiveStatus", vec![json!(who), json!(status), Value::Null])),
         Done::Step(quest, step) => out.push(("QuestUpdateIsUnlocked", vec![json!(host), json!(quest), json!(step), Value::Null])),
@@ -348,6 +348,7 @@ pub(crate) fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -
         Done::Flag(flag) => flag_set(player, host, flag)?,
         Done::Level(n) => player.bridge.level(host)?.is_some_and(|l| l >= n),
         Done::PartyLevel(n) => party_at_least(player, n)?,
+        Done::PrisonLevel => party_at_least(player, player.story.lead.prison_level())?,
         Done::GivenUp(name) => player.story.given_up.contains_key(name),
         Done::Unset(flag) => !flag_set(player, host, flag)?,
         // (A door the party broke down is open for good. One that sets its user down elsewhere never stands open: unlocked, it is as open as
@@ -375,13 +376,14 @@ pub(crate) fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -
     })
 }
 
-/// What the names of Withers' hirelings hold.
-const HIRELING: &str = "_Hirelings_";
+/// What the names of Withers' hirelings hold, and of Minthara, who comes out of Moonrise's prison a level short of the party.
+const GUESTS: [&str; 2] = ["_Hirelings_", "_GOB_DrowCommander_"];
 
 /// Whether every member of the party is at least level `n`, but for a hireling, who is there for an errand. (Withers' bard, three levels short, had the party
-/// of the twelfth level grow to the eleventh again, 2026-12-22.)
+/// of the twelfth level grow to the eleventh again, 2026-12-22. And with Minthara, of the sixth, among them no step of the prison held any more: the party left its
+/// captives and guards for the towers' hall, 2026-12-23.)
 pub(super) fn party_at_least(player: &mut Player, n: i64) -> Result<bool, BridgeError> {
-    let members: Vec<String> = crate::play::story::party(player)?.into_iter().filter(|m| !m.contains(HIRELING)).collect();
+    let members: Vec<String> = crate::play::story::party(player)?.into_iter().filter(|m| !GUESTS.iter().any(|guest| m.contains(guest))).collect();
     let asks: Vec<Value> = members.iter().map(|m| json!({ "query": "GetLevel", "args": [m, null] })).collect();
     if asks.is_empty() {
         return Ok(false);
@@ -456,7 +458,8 @@ pub(crate) fn revisiting(player: &Player, level: &str) -> bool {
 /// 2026-12-19: "when goign back act 1, focus only on going to places where quest is not complete or still have exp to farm").
 pub(crate) fn farming(player: &Player, level: &str) -> bool {
     // (The cursed lands too, where the journey is taken up: the user, 2026-12-19: "act 2 level 6 and 7 places surely there are areas to farm for exp".)
-    (revisiting(player, level) || level == "SCL_Main_A") && player.story.given_up.contains_key(act2::FARM_REOPENED)
+    // (Never a Dark Urge's party: it makes no such journey, `urge::TRIPS_BACK`.)
+    !player.story.lead.urge && (revisiting(player, level) || level == "SCL_Main_A") && player.story.given_up.contains_key(act2::FARM_REOPENED)
 }
 
 /// Whether the party has been over the ground of `level` already: it is back there (see [`revisiting`]), or it has come to the

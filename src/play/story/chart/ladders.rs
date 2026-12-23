@@ -146,11 +146,14 @@ pub(super) const DROPS: [(&str, Pos, Pos); 6] = [
 
 /// The gaps the party crosses one at a time, either way, too wide for some of it without the jump spell: the level and
 /// the two sides (see `jumps::jump`).
-pub(super) const CROSSINGS: [(&str, Pos, Pos); 2] = [
+pub(super) const CROSSINGS: [(&str, Pos, Pos); 3] = [
     // (The broken road north of the Blighted Village, to the Risen Road and its inn: 4.5 m.)
     ("WLD_Main_A", [-9.25, 33.53, 492.75], [-9.25, 33.52, 497.25]),
     // (The railing's breach on the Arcane Tower's east side, from the entrance terrace to the ledge the fungus platforms start from: 4.5 m.)
     ("WLD_Main_A", [2.75, 26.74, -297.75], [2.75, 26.81, -302.25]),
+    // (The broken path north-east of Moonrise's docks, over the lake to the shore: 4.2 m aslant, which the router, jumping along the grid's lines, never found.
+    // The wiki's way out for Minthara; with none, they were led up through the prison into the towers' hall and its guards, 2026-12-23.)
+    ("SCL_Main_A", [-103.25, 5.32, -152.75], [-100.25, 5.07, -149.75]),
 ];
 
 /// The gates and doors whose ground the level's grid leaves out (they stand on it, shut, in the game's files): the

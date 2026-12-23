@@ -728,18 +728,14 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             return Ok(Some(Step::Acted("left prey never come to".into())));
         }
         log_info!(LOG, "{name}: hunting {} (level {})", prey.name, prey.level);
-        player.story.hunt.unreachable_streak = 0;
-        player.story.hunt.travels = 0;
-        player.story.hunt.prey = Some(prey.name.clone());
-        player.story.hunt.nearest = None;
-        player.story.hunt.no_way = 0;
-        player.story.hunt.shots = 0;
+        let hunt = &mut player.story.hunt;
+        (hunt.prey, hunt.nearest) = (Some(prey.name.clone()), None);
+        (hunt.unreachable_streak, hunt.travels, hunt.no_way, hunt.shots) = (0, 0, 0, 0);
         break prey;
     };
     let d = player.bridge.distance(who, &prey.name)?.unwrap_or(f64::MAX);
-    // (Carried off: the game's own walk takes a ladder or a passage it knows of when the walk ordered leads nowhere it can
-    // go, and set the party down far off, farther from what it went after. That one is left, and those with it: two
-    // meenlocks were chased up and down a ladder, a loading screen each way, for a quarter of an hour.)
+    // (Carried off: the game's own walk takes a ladder or a passage it knows of when the walk ordered leads nowhere it can go, and set the party down far off,
+    // farther from what it went after. That one is left, and those with it: two meenlocks were chased up and down a ladder, a loading screen each way, for 15 min.)
     let here = player.bridge.position(who)?;
     if let (Some(at), Some((was, after, then, _))) = (here, player.story.hunt.last_step.take().filter(|s| s.3.elapsed() < CARRIED_WITHIN)) {
         let now = player.bridge.distance(who, &after)?.unwrap_or(f64::MAX);
@@ -755,9 +751,8 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
     if let Some(at) = here {
         player.story.hunt.last_step = Some((at, prey.name.clone(), d, Instant::now()));
     }
-    // (Nearer by the way followed where there is one: through a door that leads elsewhere the straight line to the prey
-    // does not shrink as the party walks to the door, and the meenlocks in Last Light's cellar were left "out of reach"
-    // nineteen metres from its door.)
+    // (Nearer by the way followed where there is one: through a door that leads elsewhere the straight line to the prey does not shrink as the party
+    // walks to the door, and the meenlocks in Last Light's cellar were left "out of reach" nineteen metres from its door.)
     let from = player.bridge.position(who)?;
     let gone = from.and_then(|from| player.travel.chart.left(&prey.name, from)).unwrap_or(d);
     match player.story.hunt.nearest {
@@ -822,9 +817,14 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             Some(spell) => player.bridge.use_spell(who, spell, &prey.name)?,
             None => player.bridge.attack(who, &prey.name)?,
         };
-    } else if travel::reachable(player, who, &prey.name)? {
-        log_info!(LOG, "{name}: attacking {}", prey.name);
-        player.bridge.attack(who, &prey.name)?;
+    } else if player.story.hunt.shots < SHOTS && travel::reachable(player, who, &prey.name)? {
+        // (One in hiding takes no blow, ordered again and again: it is walked up to every other time, which draws it out. The kuo-toa in ambush at the
+        // fisherman's hut were "attacked" nine times in a row from ten metres off, and the hunt given up, 2026-12-23.)
+        player.story.hunt.shots += 1;
+        if player.story.hunt.shots % 2 == 1 || !travel::hop(player, who, &prey.name, name)? {
+            log_info!(LOG, "{name}: attacking {}", prey.name);
+            player.bridge.attack(who, &prey.name)?;
+        }
     } else if let Some(step) = shoot(player, who, &prey, name)? {
         return Ok(Some(step));
     } else {

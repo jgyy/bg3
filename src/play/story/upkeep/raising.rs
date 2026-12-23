@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use super::LOG;
+use super::{HURT, LOG};
 use crate::bridge::BridgeError;
 use crate::play::{Player, Step};
 use crate::{log_info, log_warning};
@@ -79,6 +79,46 @@ pub(super) fn mend(
     Ok(None)
 }
 
+/// How much of its life a member goes into a hard fight with at least, where no rest gives it back.
+const PATCHED: f64 = 0.7;
+/// How long a potion drunk or a healing cast is given to take before the next.
+const PATCH_TIME: Duration = Duration::from_millis(1500);
+/// How many healing spells at most are cast before one hard fight: its own slots are wanted too (seven went before the
+/// astral plane's guards).
+const PATCH_SPELLS: u32 = 3;
+/// How many healing spells at most are cast for the burning inn, where nothing else gives the party its life back.
+const PATCH_SPELLS_INN: u32 = 10;
+
+/// Heals the party where no rest can be had for it: a member short of [`PATCHED`] before a hard fight, or of [`HURT`] on any way, drinks a potion it carries,
+/// or is healed by whoever knows how, and nobody walks on till that is done. (The roof of Moonrise was gone up to near death, the game barring a long rest
+/// during the assault; and with fourteen potions in its pack the Dark Urge went on from Moonrise's warehouse into the towers' hall at five hit points of eighty-eight,
+/// and lay down there, 2026-12-23: "dark urge low on hp fix it", the user.) Not on the way while a short rest is to be had (`breather`), which mends more at no cost. The
+/// step, or None when nobody needs it or nothing is left to heal with.
+pub(super) fn patch_up(player: &mut Player, breather: bool) -> Result<Option<Step>, BridgeError> {
+    // (And at the burning inn, where no long rest may be had: the party went in at one hit point, and burnt.)
+    let inn = player.story.holding_inn.0;
+    let ahead = inn || player.story.current().is_some_and(|o| o.rested);
+    if !ahead && breather || player.state.in_combat() || player.state.in_dialog() {
+        return Ok(None);
+    }
+    let (least, spells, why) = if ahead { (PATCHED, PATCH_SPELLS, "before the fight ahead") } else { (HURT, HELPED_MENDS, "before the party goes on") };
+    let party = crate::play::story::party(player)?;
+    for member in &party {
+        let (Some(hp), Some(max)) = (player.bridge.hitpoints(member)?, player.bridge.max_hitpoints(member)?) else { continue };
+        if hp <= 0 || max <= 0 || hp as f64 >= least * max as f64 {
+            continue;
+        }
+        if player.story.upkeep.patched.is_some_and(|t| t.elapsed() < PATCH_TIME) {
+            return Ok(Some(Step::Waited("healing up before going on".into())));
+        }
+        let name = player.story.current().map_or("", |o| o.name);
+        if let Some(step) = mend(player, &party, member, (hp, max), (name, if inn { PATCH_SPELLS_INN } else { spells }), why, false)? {
+            return Ok(Some(step));
+        }
+    }
+    Ok(None)
+}
+
 /// Says what lies about `down`, found down again within [`DOWN_AGAIN`] of being helped up: the living enemies near, and whether the
 /// ground that hurts is under them. (Nothing told why Shadowheart fell again and again, 2026-12-21.)
 fn down_again(player: &mut Player, down: &str) -> Result<(), BridgeError> {
@@ -122,7 +162,7 @@ pub(super) fn help_up(player: &mut Player) -> Result<Option<Step>, BridgeError> 
     }
     let Some(down) = down else {
         if let (true, Some((member, hp, max))) = (player.story.upkeep.helped, hurt) {
-            if player.story.upkeep.patched.is_some_and(|t| t.elapsed() < super::PATCH_TIME) {
+            if player.story.upkeep.patched.is_some_and(|t| t.elapsed() < PATCH_TIME) {
                 return Ok(Some(Step::Waited(format!("{member} is healed after the help up"))));
             }
             if let Some(step) = mend(player, &able, &member, (hp, max), ("helped up", HELPED_MENDS), "after the help up", true)? {

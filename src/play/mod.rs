@@ -719,6 +719,7 @@ impl Player {
             // A trade under way (its window up: no HUD either).
             return Ok(step);
         }
+        story::travel::ride::drop_old_orders(self)?;
         let hud = HUD.iter().any(|w| screen.has_widget(w)) && !menus::faded(&screen);
         if !hud {
             return self.no_hud(&screen);
@@ -903,6 +904,8 @@ impl Player {
             }
         } else if story::travel::ride::arriving(self)? {
             return Ok(Step::Waited("arriving".into()));
+        } else {
+            story::travel::led_ones_turned_away(self)?;
         }
         story::step(self, &screen)
     }

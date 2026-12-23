@@ -13,13 +13,14 @@ use serde_json::{json, Value};
 use super::super::act1::side::{boosters, cellar, hidden, zhent};
 use super::super::act1::{LEADERS_DEAD, ZEVLOR};
 use super::super::act2;
+use super::super::curse;
 use super::super::interlude::INTERLUDE;
 use super::super::progress::{done, open, party_at_least, ACT_TWO_LEVEL};
 use super::super::quests::HEART_TWO;
 use super::super::{plain, Done, Goal, Objective, KARLACH, MAIN_LINE};
 use crate::bridge::osi::{flat_distance, guid};
 use crate::bridge::BridgeError;
-use crate::play::story::{explore::areas, target};
+use crate::play::story::{explore::areas, target, NULL_GUID};
 use crate::play::Player;
 
 /// The tag the game puts on whoever plays the Dark Urge, whatever shape they are in (GLO_Origin_DarkUrge.txt: `DB_ORI_DarkUrge`).
@@ -49,6 +50,24 @@ pub(crate) struct Lead {
     pub(crate) urge: bool,
     /// whether it has taken Bhaal's gift: Jaheira and Minsc are its enemies from then on, and whoever leaves it is not had back
     pub(crate) accepted: bool,
+    /// whether it leads and the Gauntlet of Shar's trials are won
+    pub(crate) trials: bool,
+}
+
+/// The level Moonrise's prison is gone into at by a party the Dark Urge leads that has won the Gauntlet's trials.
+const PRISON_AT_LAST: i64 = 7;
+
+impl Lead {
+    /// The level Moonrise's prison asks of the party, and the pool to the Shadowfell after it. It is [`act2::PRISON_LEVEL`], and that experience comes from the first act's quests; but the Dark Urge's party left those at level
+    /// 6 on purpose ("let the ceiling be 6 for now", the user, 2026-12-23), has nothing to go back for, and comes from the Gauntlet's trials at 7, 5,000 short of the next: it
+    /// goes in then ("rescue her first then fight", the user, the same day). The guards are of level 8 with 40 to 49 hit points, and bring a good part of the level themselves.
+    pub(crate) fn prison_level(self) -> i64 {
+        if self.trials {
+            PRISON_AT_LAST
+        } else {
+            act2::PRISON_LEVEL
+        }
+    }
 }
 
 /// Whether the Dark Urge leads the campaign under way, asked of the game now.
@@ -72,7 +91,7 @@ pub(crate) fn sorcerer(who: &str) -> bool {
 pub(crate) fn look(player: &Player) -> Result<Lead, BridgeError> {
     let urge = leads(player)?;
     *URGE.lock().unwrap_or_else(PoisonError::into_inner) = player.story.host().filter(|_| urge).map(|host| guid(host).to_string());
-    Ok(Lead { urge, accepted: urge && player.bridge.flag(FATHER_ACCEPTED, crate::play::story::NULL_GUID)? })
+    Ok(Lead { urge, accepted: urge && player.bridge.flag(FATHER_ACCEPTED, NULL_GUID)?, trials: urge && player.bridge.flag(act2::NIGHTSONG_OPEN, NULL_GUID)? })
 }
 
 /// Whom the Dark Urge has a word with in the camp's night before it sleeps, as `upkeep` keeps such words: who, the flag that makes it due and the one that ends it. Karlach, on
@@ -161,7 +180,7 @@ pub(in crate::play::story) fn goes_by(player: &Player, o: &Objective) -> bool {
     let under_way = player.story.current().is_some_and(|current| current.name == o.name);
     player.story.lead.urge
         && !under_way
-        && (roams(o) || for_its_own_sake(o) || TRIPS_BACK.contains(&o.name) || LITTLE.contains(&o.name) || LET_BE.iter().any(|line| line.iter().any(|m| m.name == o.name)))
+        && (roams(o) || for_its_own_sake(o) || strays(o) || TRIPS_BACK.contains(&o.name) || LITTLE.contains(&o.name) || LET_BE.iter().any(|line| line.iter().any(|m| m.name == o.name)))
 }
 
 /// Whether `o` is a place of the first act gone to for nothing but to have been there: another camp's ground, or a waypoint no quest is near (1,242 m on foot to the Whispering Depths, to
@@ -170,9 +189,52 @@ fn for_its_own_sake(o: &Objective) -> bool {
     o.level == "WLD_Main_A" && (matches!(o.goal, Goal::Camp(_)) || matches!(o.done, Done::Waypoint(name) if !["Underdark - Beach", "Underdark - Grymforge"].contains(&name)))
 }
 
-/// The journeys back from the cursed lands to the first act's, for its quests left and its areas not seen: what is left there was gone by on purpose (set out on the
-/// moment the Last Light Inn was entered, with Dammon thirty metres off and the iron for Karlach's heart in hand, 2026-12-23).
-const TRIPS_BACK: [&str; 2] = [act2::QUESTS_TRIP, act2::TRIP];
+/// Whether `o` takes the party off the road through the cursed lands: the hunts for what is left standing in them, the traders, the waypoints and the errands of [`STRAYS`]. From the
+/// Gauntlet it walked half a kilometre for the meenlocks under the Last Light Inn, 63 sacks and bottles by the way: "character roaming around fix it" (the user, 2026-12-23).
+/// The road itself has the experience: Minthara's torturers, the prison's and the docks' guards, the storming of the towers and the colony.
+fn strays(o: &Objective) -> bool {
+    o.level == "SCL_Main_A"
+        && o.optional
+        && (matches!(o.goal, Goal::Hunt | Goal::Shop(_)) || matches!(o.done, Done::Waypoint(_)) || STRAYS.contains(&o.name) || curse::LINE.iter().any(|step| step.name == o.name))
+}
+
+/// The errands of the cursed lands that bring neither an ally nor an achievement.
+const STRAYS: [&str; 30] = [
+    "find Arabella's parents in the House of Healing",
+    "tell Arabella in camp her parents are dead",
+    "fight Malus Thorm in the House of Healing",
+    "take Art Cullagh's lute from the House of Healing",
+    "wake Art Cullagh with his lute",
+    "tell Halsin of the Flaming Fist at the Last Light Inn",
+    "bring Halsin to Art Cullagh",
+    "open the Masons' Guild's hidden wall",
+    "open the Masons' Guild's inner wall",
+    "read the masons' log in their hidden cellar",
+    "take the Masons' treasure map",
+    "go to the spot the Masons' map marks in Moonrise's cellar",
+    "break the hidden wall in Moonrise's cellar",
+    "open the door under the Ketheric statue",
+    "go down into the Sharran sanctuary",
+    "honour the sanctuary's three statues",
+    "take the Shar altar's blessing",
+    "help the Harper scouts against the shadows",
+    "hear the Harper scouts after the fight",
+    "face the toll collector of Reithwin",
+    "hear He Who Was out",
+    "take the Harpers' ledger from The Waning Moon",
+    "hand He Who Was the ledger and judge Madeline",
+    "take Mol's eyepatch from the necromancer's laboratory",
+    "begin the vault's puzzle at its console",
+    "join the vault's first chain of nodes",
+    "join the vault's second chain of nodes",
+    "join the vault's third chain of nodes",
+    "join the vault's fourth chain of nodes",
+    "take the memory jar from the colony's vault",
+];
+
+/// The journeys back from the cursed lands to the first act's, for its quests left, its areas not seen and the experience it holds: what is left there was gone by on purpose (set
+/// out on the moment the Last Light Inn was entered, with Dammon thirty metres off and the iron for Karlach's heart in hand, 2026-12-23), and is gone by there too ([`left`]).
+const TRIPS_BACK: [&str; 4] = [act2::QUESTS_TRIP, act2::TRIP, act2::FARM_TRIP, act2::CAPTIVES_TRIP];
 
 /// Errands of the Underdark that take the party across it and back for next to no experience. The blooms and the Arcane Tower they open above all: whoever carries one stands in an
 /// antimagic field, and nobody about can cast (`pack::blooms`; "there is antimagic field debuff fix it", the user, 2026-12-23).
@@ -319,6 +381,11 @@ pub(in crate::play::story::walkthrough) const FIRE: &[Objective] = &[Objective {
 pub(in crate::play::story::walkthrough) const TOWN: &[Objective] =
     &[Objective { optional: true, ..plain("take Karlach out to the town", "CTY_Main_A", Goal::Nights, Done::Either(&Done::Flag(WENT_OUT), &Done::Unset(PARTNERS))) }];
 
+/// Whether the step `o` is a night of the courtship of Karlach.
+pub(in crate::play::story) fn her_night(o: &Objective) -> bool {
+    [FEAST, FIRE, TOWN].into_iter().flatten().any(|night| night.name == o.name && night.goal == Goal::Nights)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,8 +431,25 @@ mod tests {
     }
 
     #[test]
+    fn on_the_road_through_the_cursed_lands_nobody_is_left_behind() {
+        for name in STRAYS {
+            assert!(strays(&MAIN_LINE[at(name)]), "{name}: a side matter of the cursed lands");
+        }
+        let kept = [
+            "free Minthara from the mind's torturer",
+            "walk Minthara out of Moonrise",
+            "recruit Minthara",
+            "open the gnomes' cell",
+            "open the tieflings' cell",
+            "take the Spear of Night",
+            "save Rolan from the shadows on the battlefield",
+        ];
+        assert!(!kept.iter().any(|name| strays(&MAIN_LINE[at(name)])), "an ally's step is gone for");
+    }
+
+    #[test]
     fn no_step_waits_for_the_roaming_that_is_left_out() {
-        let left_out: Vec<&str> = MAIN_LINE.iter().filter(|o| roams(o) || for_its_own_sake(o)).chain(LET_BE.into_iter().flatten()).map(|o| o.name).chain(LITTLE).collect();
+        let left_out: Vec<&str> = MAIN_LINE.iter().filter(|o| roams(o) || for_its_own_sake(o) || strays(o)).chain(LET_BE.into_iter().flatten()).map(|o| o.name).chain(LITTLE).collect();
         assert!(left_out.contains(&"explore the wild country") && left_out.contains(&"explore the shadow-cursed lands"));
         for o in MAIN_LINE {
             assert!(!matches!(o.needs, Some(Done::GivenUp(name)) if left_out.contains(name)), "{}: would never be come to", o.name);
@@ -381,7 +465,11 @@ mod tests {
             "ask Isobel for her blessing",
             "have Dammon finish Karlach's engine at Last Light",
             "take the road to Baldur's Gate",
+            "camp in the Lower City's alley",
             "take Karlach out to the town",
+            "rent the Elfsong's upper floor",
+            "fight the githyanki behind the Elfsong's wine cask",
+            "get past the death knight",
             "go to Orin in her temple",
         ];
         assert!(order.windows(2).all(|pair| at(pair[0]) < at(pair[1])), "in this order");
@@ -397,7 +485,9 @@ mod tests {
 
     #[test]
     fn a_lead_who_does_not_court_her_sleeps_no_night_for_it() {
+        assert!(!her_night(&FEAST[0]) && her_night(&FEAST[1]), "being asked is no night");
         for o in FIRE.iter().chain(TOWN) {
+            assert!(her_night(o), "{}: waited for longer than another", o.name);
             assert!(matches!(o.done, Done::Either(_, &Done::Unset(_))), "{}: done with where nothing was begun", o.name);
             assert!(o.optional, "{}: the story does not wait for it", o.name);
         }

@@ -429,8 +429,17 @@ pub(crate) fn beyond(player: &Player, land: &str, at: Pos) -> bool {
     let strength = player.story.explore.visits.strength;
     // (An area asks its own level, with no exception: Moonrise's prison's is 8 for every step in it, Minthara's rescue included. The user, 2026-12-20: "there is no need
     // to even make any exceptions for moonrise prison level 7 at all".)
-    strength > 0 && player.travel.chart.maps.areas_read().is_some_and(|all| all.iter().any(|a| a.land == land && a.level_at(at) > open_to(&all, land, strength) && a.holds(at)))
+    // (But for the Dark Urge's party, which goes in at 7: see `Lead::prison_level`.)
+    strength > 0 && player.travel.chart.maps.areas_read().is_some_and(|all| all.iter().any(|a| a.land == land && a.level_at(at) > open_to(&all, land, strength) && !let_in(player, a) && a.holds(at)))
 }
+
+/// Whether `area` is Moonrise's prison and the party has the level it asks of it.
+fn let_in(player: &Player, area: &Area) -> bool {
+    area.listed == PRISON && player.story.explore.visits.strength >= player.story.lead.prison_level()
+}
+
+/// Moonrise's prison, in the game's table of areas.
+const PRISON: &str = "MOO_MoonriseDungeon";
 
 /// Whether `at` in `land` lies in an area above the party's level that it has not set foot in either: what is sought in one it
 /// has been in is not waited with. (Minthara, in a prison of level 8 the party had stood in at 7, waited for level 8, the pool

@@ -41,7 +41,10 @@ const ART_WAKE_DONE: Done = Done::Either(&ART_AWAKE, &BREATH_RESTORED);
 const BREATH_RESTORED: Done = Done::Flag("GLO_LiftingTheCurse_State_BreathHasBeenRestored_2113b54e-a140-4aa0-97ac-219fa7b7d038");
 /// Halsin is at the lake, or the ritual that sends him there is over: the talk with Art that brings him has nothing left to bring (his talk is "I need to rest", whose one answer is
 /// "Leave.": the party was walked into his room, talked to him twice and gave it up, once a second, for as long as it stood at Last Light, 2026-12-20: "not moving at all in isobel room").
-const HALSIN_AT_THE_LAKE: Done = Done::Either(&Done::Flag(HALSIN_TO_LAKE), &BREATH_RESTORED);
+/// (The flag that he is asked there is cleared once he is: he stood by the water, and the party asked Art six times more, 2026-12-23.)
+const HALSIN_AT_THE_LAKE: Done = Done::Either(&Done::Either(&Done::Flag(HALSIN_TO_LAKE), &Done::Flag(HALSIN_BY_THE_WATER)), &BREATH_RESTORED);
+/// Halsin has come to the lake.
+const HALSIN_BY_THE_WATER: &str = "HAV_LiftingTheCurse_State_HalsinArrivedAtLake_78dc335f-ec52-4c22-8b3a-33705205c2a0";
 /// Art Cullagh is awake.
 const ART_AWAKE: Done = Done::Flag("SCL_AncientFist_State_HasWokenUpFist_45cddb53-edf5-4a9e-9943-898f55b29af3");
 /// Halsin sent to Art's bed (told in the camp).

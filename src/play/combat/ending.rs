@@ -37,6 +37,8 @@ const SUMMON_SHOWN: Duration = Duration::from_millis(1500);
 const LOOK_SETTLE: Duration = Duration::from_millis(400);
 /// How many looks at a fight that goes nowhere are in vain before the last save is loaded.
 const LOOKS: u32 = 12;
+/// How many looks the summons' turns are ended by the story's call alone, before they are selected and ended on the HUD.
+const CALLS: u32 = 2;
 
 /// Whether the game has `who` selected (under the player's control).
 pub(super) fn selected(player: &Player, who: &str) -> Result<bool, BridgeError> {
@@ -241,6 +243,15 @@ pub(super) fn unstall(player: &mut Player) -> Result<(), BridgeError> {
     }
     for s in party_summons(player)? {
         player.bridge.call("EndTurn", &[json!(s)])?;
+        // (The story's call did not end it, look after look: its turn is ended as a player ends it. The HUD offers End Turn only to one whose turn runs; the owner's, shown
+        // while the summon is not, is ended already.)
+        if looks > CALLS {
+            player.bridge.control(&s)?;
+            std::thread::sleep(SUMMON_SHOWN);
+            if press_end_turn(player)? {
+                log_info!(LOG, "{s}'s turn had not ended: ended on the HUD");
+            }
+        }
     }
     Ok(())
 }

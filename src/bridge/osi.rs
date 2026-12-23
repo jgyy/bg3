@@ -204,6 +204,19 @@ impl Bridge {
         Ok(())
     }
 
+    /// Where `who` was sent walking last, unless it was given another order since.
+    pub fn sent_to(&self, who: &str) -> Option<Pos> {
+        self.walks.sent_to(who)
+    }
+
+    /// Drops whatever `who` was ordered and has not done yet, whenever that was.
+    pub fn forget_orders(&self, who: &str) -> Result<(), BridgeError> {
+        self.walks.other_order(who);
+        self.call_unchanging("PurgeOsirisQueue", &[json!(who), json!(1)])?;
+        self.call_unchanging("FlushOsirisQueue", &[json!(who)])?;
+        Ok(())
+    }
+
     /// Has `who` jump to `to` from where it stands; `afresh`, what it was told before and has not done is dropped first. (An order the game
     /// could not carry out stays at the head of the character's queue, and nothing after it is heard: Karlach, walked off as she was
     /// about to jump, was told to jump sixty times over in five minutes and never did, 2026-12-22.)

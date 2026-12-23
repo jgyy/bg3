@@ -609,8 +609,14 @@ pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reac
             return Ok(Some(Bonus::Spell("Target_HealingWord", ally, cost)));
         }
     }
-    // (A second wind before a potion: it costs no potion, and comes back with a short rest. Lae'zel drank potions through a lost fight with
-    // it unused, 2026-12-21.)
+    // (A rage before a potion: half of every blow is not felt. Then a second wind, back with a short rest: Lae'zel drank potions with it unused.)
+    if foes.iter().any(|e| e.distance <= reach) && !raging(player, who)? {
+        for rage in RAGES {
+            if let Some(cost) = can_cast(player, who, t, rage, 0.0)? {
+                return Ok(Some(Bonus::Spell(rage, who.to_string(), cost)));
+            }
+        }
+    }
     if t.bonus > 0 && own.is_some_and(|share| share < 0.5) {
         if let Some(cost) = can_cast(player, who, t, "Shout_SecondWind", 0.0)? {
             return Ok(Some(Bonus::Spell("Shout_SecondWind", who.to_string(), cost)));
@@ -629,13 +635,6 @@ pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reac
         if !t.used.iter().any(|u| u == LENT) {
             if let Some((item, giver)) = lend(player, who)? {
                 return Ok(Some(Bonus::Hand(item, giver)));
-            }
-        }
-    }
-    if foes.iter().any(|e| e.distance <= reach) && !raging(player, who)? {
-        for rage in RAGES {
-            if let Some(cost) = can_cast(player, who, t, rage, 0.0)? {
-                return Ok(Some(Bonus::Spell(rage, who.to_string(), cost)));
             }
         }
     }
@@ -747,10 +746,10 @@ pub(super) fn blast_at(player: &Player, who: &str, foes: &[Foe], radius: f64, ra
 }
 
 /// A spell that takes enemies out of the fight, when one is worth it: a cleric's turn undead when the undead press
-/// close (once a fight), a wizard's sleep against a crowd, a cleric's hold person on the strongest humanoid in reach
+/// close (as often as it is had), a wizard's sleep against a crowd, a cleric's hold person on the strongest humanoid in reach
 /// (once a fight; the undead are not held, whatever their name says: a cultist's ghoul is no person).
 pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], focus: &[&str], sparing: bool) -> Result<Option<(&'static str, String, Cost)>, BridgeError> {
-    if !player.combat.turned.contains(guid(who)) && foes.iter().filter(|e| e.distance <= TURN_RANGE && undead(&e.name)).count() >= 2 {
+    if foes.iter().filter(|e| !e.asleep && e.distance <= TURN_RANGE && undead(&e.name)).count() >= 2 {
         if let Some(cost) = can_cast(player, who, t, "Shout_TurnUndead", 0.0)? {
             player.combat.turned.insert(guid(who).to_string());
             return Ok(Some(("Shout_TurnUndead", who.to_string(), cost)));

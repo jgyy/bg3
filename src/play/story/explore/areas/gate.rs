@@ -75,7 +75,7 @@ const FOLLOWERS: [Follower; 4] = [
         what: "Minthara",
         land: "SCL_Main_A",
         had: &["MOO_MintharaFate_State_ToCamp_4e0701b1-c16d-4017-8be6-5781c3c682f4", "GLO_Origin_PartOfTheTeam_Minthara_fa0e4e0b-08f9-4094-bfed-5205481c683c"],
-        brought_by: &["go down to Moonrise's prison", "free Minthara from the mind's torturer", "walk Minthara out of Moonrise"],
+        brought_by: &["go down to Moonrise's prison", "free Minthara from the mind's torturer", "have Minthara come along from the prison", "walk Minthara out of Moonrise"],
         // (Left in the prison past the Nightsong's freeing, she is put to death at the debrief: `Act2_SCE_MintharaFollowUp.txt`.)
         dies: true,
     },
@@ -133,18 +133,16 @@ pub(crate) fn pool_barred(player: &mut Player, step: &str) -> Result<bool, Bridg
 /// Shar, short of the level, going down and up again, 2026-12-20: "still wasting time in gauntlet of shar").
 const APPROACH: [&str; 2] = ["go back down into the Gauntlet for the Nightsong's door", "go back down to the Nightsong's door"];
 
-/// The level the party is to have before the pool, the user's rule, 2026-12-20: "just hit level 8 first then go pool cause i want to hit at least level 9 before
-/// going into act 3".
-const POOL_LEVEL: i64 = 8;
-
-/// Whether every one of the party is of the level the pool asks for.
+/// Whether every one of the party is of the level the pool asks for, the prison's: the user's rule, 2026-12-20: "just hit level 8 first then go pool cause i want to hit at least
+/// level 9 before going into act 3". (A Dark Urge's party goes at 7: `Lead::prison_level`.)
 pub(crate) fn grown_for_the_pool(player: &mut Player) -> Result<bool, BridgeError> {
     let members = crate::play::story::party(player)?;
     if members.is_empty() {
         return Ok(false);
     }
     let asks: Vec<Value> = members.iter().map(|m| json!({ "query": "GetLevel", "args": [m, null] })).collect();
-    Ok(player.bridge.batch(&asks)?.iter().all(|a| a.pointer("/args/1").and_then(Value::as_i64).is_some_and(|level| level >= POOL_LEVEL)))
+    let asked = player.story.lead.prison_level();
+    Ok(player.bridge.batch(&asks)?.iter().all(|a| a.pointer("/args/1").and_then(Value::as_i64).is_some_and(|level| level >= asked)))
 }
 
 /// Whether `step` is the step into the pool to the Shadowfell (the first of [`CLOSES`]).
@@ -334,6 +332,8 @@ fn followers_owed(player: &mut Player, at: usize) -> Result<Vec<Owed>, BridgeErr
     Ok(missing
         .into_iter()
         .map(|i| &FOLLOWERS[i])
+        // (A Dark Urge goes back to no land for one who is only left behind: `urge::TRIPS_BACK`.)
+        .filter(|follower| follower.dies || !player.story.lead.urge)
         .filter(|follower| follower.deadline <= at && (follower.dies || !player.story.explore.visits.let_go.contains(follower.what)))
         .map(|f| Owed { what: f.what.to_string(), land: f.land, deadline: f.deadline, tried_out: f.brought_by.iter().all(|name| player.story.given_up.contains_key(name)), brought_by: f.brought_by })
         .collect())
@@ -554,7 +554,7 @@ mod tests {
     fn the_prison_asks_its_own_level_for_every_step_with_no_exception() {
         use crate::play::story::walkthrough::{MAIN_LINE, MOONRISE_VISIT, PRISON_LEVEL};
         assert_eq!(PRISON_LEVEL, 8, "the user, 2026-12-20: no exception for Moonrise's prison, level 8 for every step in it");
-        assert!(MOONRISE_VISIT[2..=4].iter().all(|name| MAIN_LINE.iter().any(|o| o.name == *name)), "Minthara's steps are of the line");
+        assert!(MOONRISE_VISIT[2..=5].iter().all(|name| MAIN_LINE.iter().any(|o| o.name == *name)), "Minthara's steps are of the line");
     }
 
     #[test]

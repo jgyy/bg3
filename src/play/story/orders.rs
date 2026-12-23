@@ -3,6 +3,7 @@
 
 use super::strikes::blows::strike;
 use super::strikes::{breach, cast_on, out_of_sight, shock, shoot, stand, threshold, too_far, way_in, BLOW_EVERY, ON_THE_SPOT, STAND_NEAR, WEAPON_SHOT};
+use super::walkthrough::urge;
 use super::*;
 use crate::bridge::osi::Pos;
 
@@ -620,8 +621,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             let rested = u32::try_from(player.state.rests_ended).unwrap_or(0);
             if player.story.uses.0 != o.name {
                 player.story.uses = (o.name, rested);
-            } else if rested.saturating_sub(player.story.uses.1) >= NIGHTS_MOST {
-                log_info!(LOG, "{}: {NIGHTS_MOST} nights rested and it has not come: given up", o.name);
+            } else if rested.saturating_sub(player.story.uses.1) >= nights_most(o) {
+                log_info!(LOG, "{}: {} nights rested and it has not come: given up", o.name, nights_most(o));
                 player.story.give_up(o.name);
             }
             return Ok(Step::Waited(format!("{}: a night's rest is asked for", o.name)));
@@ -795,6 +796,18 @@ const NIGHTS_MOST: u32 = 6;
 /// How long nights are rested for what they are to bring before it is given up (a night is half a minute; the cub's three come
 /// behind every other scene the camp has waiting).
 const NIGHTS_TIME: Duration = Duration::from_secs(20 * 60);
+/// How many times as many nights, and as long, are rested for those of Karlach's courtship: an achievement hangs on each, and a dozen others of the camp's scenes come before the
+/// night at the town.
+const HER_NIGHTS: u32 = 3;
+
+/// How many nights are rested for `o` before it is given up.
+fn nights_most(o: &Objective) -> u32 {
+    if urge::her_night(o) {
+        NIGHTS_MOST * HER_NIGHTS
+    } else {
+        NIGHTS_MOST
+    }
+}
 /// How long an objective may be pursued before it is given up.
 const GIVE_UP: Duration = Duration::from_secs(1800);
 /// How long a hunt is given its experience before the story goes on (a level of some thousands of experience is not
@@ -814,6 +827,7 @@ pub(super) fn patience(o: &Objective) -> Duration {
         Goal::Shop(_) if o.name == "stock up for the brain" => STOCK_TIME,
         Goal::Hunt | Goal::Shop(_) => HUNT_TIME,
         Goal::Explore | Goal::Busk | Goal::Forge => EXPLORE_TIME,
+        Goal::Nights if urge::her_night(o) => NIGHTS_TIME * HER_NIGHTS,
         Goal::Nights => NIGHTS_TIME,
         _ if o.optional => OPTIONAL_TIME,
         _ => GIVE_UP,
@@ -892,7 +906,7 @@ const WALL_ANSWERS: Duration = Duration::from_secs(12);
 const TALK_TRIES: u32 = 2;
 /// How many an optional one is where the last try opened a conversation: a companion has several pending to have before the hub is shown (Karlach's
 /// engine, then the gift asked in it, 2026-12-21), and each try has one.
-const OPEN_TALK_TRIES: u32 = 6;
+pub(super) const OPEN_TALK_TRIES: u32 = 6;
 /// How many a main one is (Cora Highberry thanked the party for five minutes on end, what was wanted of her long done, 2026-12-16).
 const MAIN_TALK_TRIES: u32 = 12;
 /// How long a conversation asked for is given to begin before it is asked for again.

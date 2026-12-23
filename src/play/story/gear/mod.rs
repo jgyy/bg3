@@ -141,6 +141,8 @@ pub struct Gear {
     fetching: bool,
     /// the weapon the host held before it took a torch in hand
     stowed: Option<String>,
+    /// whether the host holds a torch nobody needs, for want of any other weapon in its pack
+    torch_only: bool,
     /// whether what the host holds was seen to be a whole weapon
     whole: bool,
     /// whether the game's panel of the party's equipment is up
@@ -212,7 +214,10 @@ pub fn light(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeErro
         Some(item) => torch(player, item)?,
         None => false,
     };
-    if need == lit && player.story.gear.whole {
+    // (Nothing in its pack to take in hand for the torch: asked of a hundred things at every step, the Dark Urge's fights went with it, a second and more a step,
+    // 2026-12-23. The choice of weapons, which has the camp's chest and everybody's packs to choose from, finds it one.)
+    player.story.gear.torch_only &= lit && !need;
+    if need == lit && player.story.gear.whole || player.story.gear.torch_only {
         return Ok(None);
     }
     let carried = player.bridge.inventory(host)?;
@@ -263,9 +268,9 @@ pub fn light(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeErro
         return Ok(Some(Step::Acted("took the weapon back in hand".into())));
     }
     let mut best: Option<(i64, &String)> = None;
-    for item in &carried {
+    for (item, slot) in carried.iter().zip(numbers(player, "GetEquipmentSlotForItem", &carried)?) {
         // (A broken thing is no weapon, whatever it would fetch.)
-        if int(player, "GetEquipmentSlotForItem", &[json!(item), Value::Null], 1)? != Some(MAIN_HAND) || torch(player, item)? || item.contains("Broken") {
+        if slot != Some(MAIN_HAND) || torch(player, item)? || item.contains("Broken") {
             continue;
         }
         let worth = int(player, "ItemGetGoldValue", &[json!(item), Value::Null], 1)?.unwrap_or(0);
@@ -273,7 +278,12 @@ pub fn light(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeErro
             best = Some((worth, item));
         }
     }
-    let Some((_, weapon)) = best else { return Ok(None) };
+    let Some((_, weapon)) = best else {
+        log_info!(LOG, "the host holds a torch it has no need of, and has no weapon in its pack: one is chosen for it");
+        player.story.gear.torch_only = true;
+        player.story.gear.check = true;
+        return Ok(None);
+    };
     log_info!(LOG, "the host puts the torch away for {weapon}");
     player.bridge.call("Equip", &[json!(host), json!(weapon), json!(0), json!(0), json!(1)])?;
     Ok(Some(Step::Acted("took the weapon back in hand".into())))
@@ -406,8 +416,8 @@ pub fn arms(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     foresee_slots(player, &members)?;
     for member in members.clone() {
         for ranged in [false, true] {
-            // (The host's striking hand is the torch's while it walks the dark: see `light`.)
-            if !ranged && same(&member, host) && (lit || player.story.gear.stowed.is_some()) {
+            // (The host's striking hand is the torch's while it walks the dark: see `light`. A torch nobody needs any more gives way to a weapon.)
+            if !ranged && same(&member, host) && (lit && !player.story.gear.torch_only || player.story.gear.stowed.is_some()) {
                 continue;
             }
             let slot = if ranged { HANDS.1 } else { HANDS.0 };

@@ -516,6 +516,11 @@ pub(super) const ACROSS: &[Objective] = &[
     // Act3b_Camp.txt: the city's camp is the alley by the water until the Elfsong's upper floor is rented, and never again after:
     // both are camped in, in that order. (The rent is 200 gold; each answer that haggles is a roll that makes it 300.)
     Objective { optional: true, ..plain("camp in the Lower City's alley", "CTY_Main_A", Goal::Camp(HEAPSIDE_WAYPOINT), Done::Either(&Done::SetFoot("CMP_Slums"), &Done::Flag(ELFSONG_RENTED))) },
+];
+
+/// The Elfsong tavern and the docks, once the first nights in the city's own camp are had (`urge::TOWN`: the night Karlach is taken out on asks for a barkeeper of the
+/// Elfsong who can talk, so nothing is stirred up in that house before it).
+pub(super) const ELFSONG: &[Objective] = &[
     Objective {
         optional: true,
         prefer: &["here's the money", "fair point", "a room", "room for"],

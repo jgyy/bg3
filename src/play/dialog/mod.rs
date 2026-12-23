@@ -22,7 +22,8 @@ use crate::bridge::osi::flat_distance;
 use crate::bridge::ui::{Node, Screen};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
-use crate::{log_debug, log_info};
+use crate::play::story::walkthrough::Goal;
+use crate::{log_debug, log_info, log_warning};
 pub use answers::{choose, PARTING, STAYS};
 use answers::{dead_end, idle_chat, not_again, opened, priced, way_out, ARREST_TALK, BACK_OFF, BLOOD, CAMP_INVITES, KINDNESS, NEWS, PRESS_ON, PROMISES, SCENES, SPLITS, SURRENDERS};
 
@@ -80,6 +81,9 @@ pub struct Menu {
     /// the other answers offered of late: what they said, those picked of them, and when
     earlier: Vec<(Vec<String>, Vec<usize>, Instant)>,
 }
+
+/// How often the same answers come up in a talk an objective begins, the one it wishes for given and the talk left, before the objective is given up.
+const WORN_OUT: usize = 4;
 
 /// How many sets of answers offered before the last are remembered.
 const EARLIER: usize = 8;
@@ -376,7 +380,7 @@ fn turned_away(player: &mut Player) -> Result<(), BridgeError> {
         _ => 1,
     };
     player.story.left = Some(((id, talk.clone()), times, Instant::now()));
-    if times < TURNS {
+    if times < TURNS || player.story.heard_out() {
         return Ok(());
     }
     // (Every spot it is stopped from is kept clear of: the guard's watch is wider than one of them.)
@@ -578,6 +582,13 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     let Some(mut i) = pick.or_else(|| choose(&offered, &prefer, &avoid)) else { return Ok(Step::Waited("no answer to pick".into())) };
     let mut picked = picked;
     if let Some(other) = not_again(&offered, &picked, i, wished == Some(i)) {
+        // (A talk begun, given the answer wished for, and left, over and over: the statue of a trial was bled for and left for half a minute, the trial running
+        // already and its hall shut, 2026-12-23. "conversation looping fix it".)
+        let begun = player.story.current().filter(|o| matches!(o.goal, Goal::Use(_) | Goal::Talk(_)) && o.prefer.iter().any(|p| texts[i].to_lowercase().contains(&p.to_lowercase())));
+        if let Some(o) = begun.filter(|_| wished == Some(i) && way_out(&offered) == Some(other) && picked.len() >= WORN_OUT) {
+            log_warning!(LOG, "{}: answered {:?} and left again {} times, and nothing came of it: given up", o.name, texts[i], picked.len());
+            player.story.give_up(o.name);
+        }
         i = other;
     }
     // An answer that hangs on a civil skill check goes to the skill the speaker is best at (Persuasion over a Religion that adds a fifth of it).
