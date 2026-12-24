@@ -301,7 +301,7 @@ mod tests {
 
     #[test]
     fn no_slot_goes_on_the_sewers_bars_before_the_brain() {
-        let urge = Lead { urge: true, accepted: true, trials: true, level: TWELFTH };
+        let urge = Lead { accepted: true, trials: true, ..of(TWELFTH) };
         for name in SEWERS {
             let o = MAIN_LINE.iter().find(|o| o.name == name).expect("the step");
             assert!(left(urge, o) && !left(Lead::default(), o), "{name}");

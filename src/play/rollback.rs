@@ -765,6 +765,11 @@ impl Player {
         // raises was held against Haarlep's fall, long past, and the save loaded, 2026-12-23.)
         if !self.state.in_combat() {
             self.story.fought_for = None;
+        } else if let Some(name) = self.steam.spoilt() {
+            // (As a player after an achievement goes back to before the fight: its own rules, the spider queen's eggs hatched, Gortash's grenades thrown.)
+            log_info!(LOG, "\"{name}\" is spoilt in this fight: loading the last save for it");
+            self.reload = true;
+            return Ok(Some(Step::Acted("a fight is taken back for its achievement".into())));
         }
         // (In a fight, the objective the fight is fought for, though the story may still believe its talk pursued.)
         let fought = self.story.fought_for.filter(|_| self.state.in_combat()).and_then(|name| walkthrough::MAIN_LINE.iter().find(|o| o.name == name));

@@ -45,12 +45,15 @@ const LIGHT: [&str; 10] = ["Rat", "Imp", "Goblin", "Kobold", "Gnome", "Mephit", 
 /// How near the one thrown stands to the thrower, and how far off the one it is thrown at stands at most, in metres.
 const HURL: (f64, f64) = (2.0, 9.0);
 /// The achievement.
-const TWO_BIRDS: &str = "Kill Two Birds With One Gnome";
+pub(crate) const TWO_BIRDS: &str = "Kill Two Birds With One Gnome";
 
 /// Opens `who`'s turn at a hard fight against `foes` with a burst out of its pack, sooner than a blow or a spell of its own: a scroll
 /// (read by one in no rage and not silenced) or a grenade (a rage stops no throw) whose burst catches [`VOLLEY`] enemies or more and
 /// none of the party. The step, when one was read or thrown.
 pub(in crate::play::combat) fn open(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<Option<Step>, BridgeError> {
+    if let Some(step) = super::fists(player, who, t, foes)? {
+        return Ok(Some(step));
+    }
     if let Some(step) = two_birds(player, who, t, foes)? {
         return Ok(Some(step));
     }

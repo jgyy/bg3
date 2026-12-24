@@ -32,7 +32,7 @@ use serde_json::{json, Value};
 pub use about::reward;
 
 use super::travel;
-use super::walkthrough::{Goal, Objective};
+use super::walkthrough::{tadpoles, Goal, Objective};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
 use crate::play::{Player, Step};
@@ -45,10 +45,11 @@ impl Loot {
     }
 
     /// Forgets which loose things and containers were done with, for a second look about: what was taken is gone and is passed over,
-    /// what no walk got to is tried again.
+    /// what no walk got to is tried again. (Not what was opened and emptied: a chest was set out for again over 257 m of the Nautiloid two minutes after it
+    /// was, 2026-12-24.)
     pub(crate) fn look_again(&mut self) {
         self.loose.forget_done();
-        self.emptied.clear();
+        self.emptied.clone_from(&self.had);
         self.round.clear();
     }
 
@@ -67,6 +68,7 @@ impl Loot {
     /// reach), for one of the level's containers to empty, `locked` or not.
     pub(crate) fn unearthed(&mut self, chest: &str, at: [f64; 3], locked: bool) {
         self.emptied.retain(|c| c != chest);
+        self.had.retain(|c| c != chest);
         self.round.remove(chest);
         self.deferred.retain(|(c, _)| c != chest);
         if let Some((_, caches)) = self.caches.as_mut().filter(|(_, caches)| !caches.iter().any(|(c, _)| c == chest)) {
@@ -202,6 +204,8 @@ pub struct Loot {
     food: food::Food,
     /// the containers emptied, or left as out of reach
     emptied: Vec<String>,
+    /// those of them opened and emptied
+    had: Vec<String>,
     /// things and containers a long way round: left for the sweep after exploring
     round: BTreeSet<String>,
     /// the container walked to now, and since when
@@ -307,6 +311,7 @@ impl Loot {
         self.loose = loose::Loose::default();
         self.caches = None;
         self.emptied.clear();
+        self.had.clear();
         self.round.clear();
         self.traps = traps::Traps::default();
         self.finds.loaded();
@@ -619,7 +624,7 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
     if let Some(step) = traps::disarm(player, host, if afield { traps::REACHES.1 } else { traps::REACHES.0 })? {
         return Ok(Some(step));
     }
-    if passing_through {
+    if passing_through || crate::play::trade::between_two(player) {
         return Ok(None);
     }
     // (And with few nights in hand it goes for more whatever it is at, if that can wait.)
@@ -767,7 +772,10 @@ fn forage(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<O
         }
         match take_all(player, host, &cache, false)? {
             Taking::Underway => return Ok(Some(Step::Acted("opening a container".into()))),
-            Taking::Done => log_info!(LOG, "emptied {cache} (the party has {} gold)", gold(player, host)?),
+            Taking::Done => {
+                log_info!(LOG, "emptied {cache} (the party has {} gold)", gold(player, host)?);
+                player.story.loot.had.push(cache.clone());
+            }
             Taking::Shut => log_info!(LOG, "leaving {cache}: it does not open"),
         }
         player.story.gear.check = true;
@@ -905,6 +913,7 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
                 log_info!(LOG, "looted {body} (the party has {} gold)", gold(player, host)?);
                 player.story.loot.opened = None;
                 player.story.gear.check = true;
+                tadpoles::searched(player, &body);
             }
             player.story.loot.done(&body);
             continue;
@@ -929,7 +938,10 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     if d <= REACH && !travel::behind_a_door(player, host, &body)? {
         match take_all(player, host, &body, true)? {
             Taking::Underway => return Ok(Some(Step::Acted("opening a body".into()))),
-            Taking::Done => log_info!(LOG, "looted {body} (the party has {} gold)", gold(player, host)?),
+            Taking::Done => {
+                log_info!(LOG, "looted {body} (the party has {} gold)", gold(player, host)?);
+                tadpoles::searched(player, &body);
+            }
             // (A window that did not come up may not have been taken (a rest's animation under way): once more.)
             Taking::Shut if player.story.loot.unopened.iter().filter(|b| **b == body).count() + 1 < BODY_OPENINGS => {
                 player.story.loot.unopened.push(body.clone());
@@ -970,5 +982,14 @@ mod tests {
         assert_eq!(loot.bodies.len(), 2);
         loot.loaded();
         assert!(loot.bodies.is_empty() && loot.going.is_none());
+    }
+
+    #[test]
+    fn a_second_look_goes_to_no_chest_emptied_already() {
+        let mut loot = Loot { emptied: vec!["S_Chest_Potions".into(), "S_Chest_OutOfReach".into()], had: vec!["S_Chest_Potions".into()], ..Loot::default() };
+        loot.look_again();
+        assert_eq!(loot.emptied, ["S_Chest_Potions"]);
+        loot.loaded();
+        assert!(loot.emptied.is_empty() && loot.had.is_empty(), "what was emptied since the save is full again");
     }
 }

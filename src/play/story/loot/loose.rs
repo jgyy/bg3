@@ -175,6 +175,9 @@ fn lying_among(player: &mut Player, names: &[String]) -> Result<Vec<String>, Bri
     Ok(lying)
 }
 
+/// The least a thing is to be worth, in gold, where whatever can be carried is picked up.
+const LITTLE_WORTH: i64 = 5;
+
 /// The things among `lying` that are worth picking up, with where each lies.
 fn worth(player: &mut Player, lying: &[String], everything: bool) -> Result<Vec<Thing>, BridgeError> {
     let weights = crate::play::pack::weights(player);
@@ -200,8 +203,9 @@ fn worth(player: &mut Player, lying: &[String], everything: bool) -> Result<Vec<
         let int = |k: usize| arg(at(k), 1).and_then(Value::as_i64).unwrap_or(0);
         let weight = arg(at(7), 1).and_then(Value::as_str).and_then(|stat| weights.field(stat, "Weight")).and_then(|w| w.parse().ok()).unwrap_or(0.0);
         // (A container is emptied where it stands, a story's thing is the story's to hand out.)
-        // (Where everything is touched, whatever can be carried is, junk and all.)
-        let kept = wanted(n, int(1), int(2), int(3) == 1, weight) || (everything && !never(n) && weight <= GEAR_WEIGHS && !n.to_lowercase().contains("explosive"));
+        // (Where everything is touched, whatever can be carried and sold is. Not what is worth nothing: a book of the laboratory's was walked back to over 271 m, 2026-12-24.)
+        let kept = wanted(n, int(1), int(2), int(3) == 1, weight)
+            || (everything && int(1) >= LITTLE_WORTH && !super::books::readable(n) && !n.contains("Lab_Book") && !never(n) && weight <= GEAR_WEIGHS && !n.to_lowercase().contains("explosive"));
         if !nobody(at(0)) || int(4) == 1 || int(5) == 1 || !kept {
             continue;
         }

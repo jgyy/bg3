@@ -129,6 +129,8 @@ pub(crate) const RUGAN_TALK: (&[&str], &[&str]) = (
 );
 /// Rugan, the Zhentarim's guard of the shipment, who with Olly was held by the gnolls: at (38, 41, 623) in the cave (`Act1_PLA_ZhentShipment.txt:5, 36`).
 const RUGAN: &str = "S_PLA_ZhentShipment_Agent_001_fd9b4edd-7828-4e22-85a9-ead2ba9d29e4";
+/// The gnolls' chief, a flind of the fifth level with five gnolls and two hyenas about it, at (34, 45, 597).
+const FLIND: &str = "S_PLA_ConflictedFlind_Boss_34464430-fed8-4f50-86d5-bd35846920a0";
 /// Set once the gnolls' chief, the conflicted flind, is gone from the cave (`Act1_PLA_ConflictedFlind.txt`): Rugan then talks of what he was bound for.
 const FLIND_GONE: &str = "PLA_ConflictedFlind_State_Gone_4152beef-e7d1-e10f-7b06-62584d3571f2";
 /// Set once Rugan has talked after the gnolls were killed (`PLA_ZhentShipment_Agent_001`, greeting `dcfae512`).
@@ -155,6 +157,14 @@ const BENRYN_DEAD: Done = Done::Dead(BENRYN);
 
 /// Its objectives, in order.
 pub(crate) const LINE: &[Objective] = &[
+    // The gnolls' chief on the Risen Road, who holds the shipment's guards in a cave: struck down with the pack about them (a fight of the fifth level, and the way into this quest: the
+    // hunts, which fought it in other campaigns, come last in one played for its quests, and it was left standing with the guards behind it, 2026-12-25). The guards fight at the party's side.
+    Objective {
+        optional: true,
+        rested: true,
+        guard: &[RUGAN],
+        ..plain("strike down the gnolls' chief on the Risen Road", "WLD_Main_A", Goal::Attack(FLIND), Done::Either(&Done::Flag(FLIND_GONE), &Done::Dead(FLIND)))
+    },
     // The shipment's guard (quest PLA_ZhentShipment, steps FoundCaravan, SavedAgents, GotPassword): once the gnolls' chief is gone from the cave on the Risen
     // Road, Rugan thanks the party and tells the pass-phrase of the Zhentarim's hideout (the flag RuganToldPassword). The questions about his cargo and the pay
     // are left out of the talk: they lead into a threat on his part or the party's.

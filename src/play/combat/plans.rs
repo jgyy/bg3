@@ -60,11 +60,12 @@ const PLANS: &[Plan] = &[
     // before him (and before the Apostle of Myrkul).
     Plan { marks: "S_MOO_RoofNecromite", focus: &["S_MOO_Ketheric"], spare: &[] },
     Plan { marks: "S_COL_Showdown", focus: &["Mindflayer", "IntDev", "Necromite", "S_MOO_Ketheric"], spare: &[] },
-    // Moonrise's Z'rell, the tollhouse's faces (not its master), Malus Thorm's nurses, the brewer's drowned, the colony's
+    // Moonrise's Z'rell, the tollhouse's faces (not its master), Malus Thorm, the brewer's drowned, the colony's
     // pod flayers, and Oliver's shadows (never Oliver's own).
     Plan { marks: "S_MOO_Executioner_8e75", focus: &["S_MOO_Executioner_8e75", "S_MOO_ExecutionerOgre"], spare: &[] },
     Plan { marks: "S_TWN_Tollhouse_TollhouseMaster", focus: &["S_TWN_Tollhouse_Face_"], spare: &["S_TWN_Tollhouse_TollhouseMaster"] },
-    Plan { marks: "S_TWN_Hospital_Surgeon", focus: &["ZealousAssistant", "S_TWN_Hospital_Surgeon"], spare: &[] },
+    // ("Non-Invasive Procedure" is the surgeon dead before he operates once: he falls before his nurses.)
+    Plan { marks: "S_TWN_Hospital_Surgeon", focus: &["S_TWN_Hospital_Surgeon", "ZealousAssistant"], spare: &[] },
     Plan { marks: "S_TWN_Distillery_Brewer", focus: &["Brewer_Zombie", "S_TWN_Distillery_Brewer_4d9e"], spare: &[] },
     Plan { marks: "S_COL_TadpolingCentre", focus: &["TadpolingCentre_Mindflayer"], spare: &[] },
     // The colony's top level (bg3.wiki "Death Shepherd", "Kressa Bonedaughter"): the necromancy room's Death Shepherd raises every fallen undead at half its life each

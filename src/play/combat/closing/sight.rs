@@ -6,20 +6,13 @@
 //! walked up to the wall below them, and passed its actions, 2026-12-24.)
 
 use super::{free_blows, party, standing, steps_out, A_BLOW_COSTS, LEDGE};
-use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
-use crate::map::grid::{place_of, Grid};
 use crate::play::combat::tactics::{self, Foe};
-use crate::play::combat::{mind, Turn, LOG, MAX_WALKS};
+use crate::play::combat::{mind, Deed, Doing, Turn, LOG, MAX_WALKS};
 use crate::play::{story, Player, Step};
 
-/// How high above its feet one looks from, and what of another it has to see, in metres.
-const EYE: (f64, f64) = (1.6, 1.1);
-/// How thick a floor is taken for, in metres.
-const THICK: f64 = 0.4;
-/// How far apart the points of a line of sight lie that are looked at, in metres.
-const POINT: f64 = 0.25;
 /// How far spells and shots are aimed at the most, in metres.
 const AIMED: f64 = 17.0;
 /// How near a place found walled off in this fight an enemy is taken to stand behind the same wall, in metres.
@@ -38,26 +31,72 @@ const BADLY: f64 = 0.35;
 /// How many enemies in sight send it there at the least, and what share of them may see it still.
 const SEEN_BY: (usize, f64) = (2, 0.5);
 
-/// Whether a floor of `floors` (their heights at a place) cuts the line of sight between one who stands `from` and one who stands at `to`.
-fn cut(floors: impl Fn(f64, f64) -> Vec<f64>, from: Pos, to: Pos) -> bool {
-    let long = flat_distance(from, to);
-    let (eye, chest) = (from[1] + EYE.0, to[1] + EYE.1);
-    let points = (long / POINT).ceil().max(1.0) as usize;
-    let height = |i: usize| eye + (chest - eye) * i as f64 / points as f64;
-    (0..points).any(|i| {
-        let k = (i as f64 + 0.5) / points as f64;
-        let (low, high) = (height(i).min(height(i + 1)), height(i).max(height(i + 1)) + THICK);
-        floors(from[0] + (to[0] - from[0]) * k, from[2] + (to[2] - from[2]) * k).into_iter().any(|floor| (low..=high).contains(&floor))
-    })
+/// How near an enemy is struck at past whatever stands about, in metres: a wall between two so near is a doorpost.
+const AT_HAND: f64 = 2.5;
+/// How near the places a shot went wrong between another is taken to go wrong the same way, in metres.
+const SAME_LINE: f64 = 1.0;
+/// Parts of the names of enemies as big as a house, or none of whose places is where they are struck: the walls about them tell nothing.
+const HUGE: [&str; 4] = ["HitProxy", "HitboxProxy", "Dragon", "Netherbrain"];
+
+/// What stands between the party and its enemies in this fight, as far as it is known.
+#[derive(Debug, Clone, Default)]
+pub(in crate::play::combat) struct Walls {
+    /// where enemies stood behind a wall the map does not know
+    behind: Vec<Pos>,
+    /// the shots that came to nothing: from where, and at where
+    lost: Vec<(Pos, Pos)>,
+    /// the round each member last looked in for a spot with a clear shot: in that round it shoots past what the map alone says is in the way
+    sought: std::collections::BTreeMap<String, i64>,
 }
 
-/// [`cut`], by the floors of the level's `grid`.
-fn hidden(grid: &Grid, from: Pos, to: Pos) -> bool {
-    let floors = |x: f64, z: f64| {
-        let (east, north) = place_of(x, z);
-        grid.floors(east, north).iter().map(|f| f64::from(*f)).collect()
+impl Walls {
+    /// Whether a shot between about these two places came to nothing in this fight.
+    fn lost_between(&self, from: Pos, at: Pos) -> bool {
+        self.lost.iter().any(|(a, b)| flat_distance(*a, from) <= SAME_LINE && flat_distance(*b, at) <= SAME_LINE)
+    }
+}
+
+/// Whether something stands between `who`, who is at `from`, and the enemy `foe` at `at`, for a shot or a spell: a wall or a floor of the level's map, or whatever stopped the last one. (The
+/// game says of whoever's head can be made out that it is in sight.)
+pub(in crate::play::combat) fn shut_off(player: &Player, who: &str, from: Pos, foe: &str, at: Pos) -> bool {
+    if flat_distance(from, at) <= AT_HAND || HUGE.iter().any(|huge| foe.contains(huge)) {
+        return false;
+    }
+    if player.combat.walls.lost_between(from, at) {
+        return true;
+    }
+    let looked = player.combat.walls.sought.get(guid(who)).is_some_and(|round| *round == player.state.round);
+    !looked && player.state.level.as_deref().and_then(|level| player.travel.chart.maps.peek(level)).is_some_and(|map| !map.grid.open_line(from, at))
+}
+
+/// Looks whether what `who` has just loosed (`doing`) got to whom it was aimed at: where nobody of that name was struck or missed since, something stopped it on the way, and nothing is
+/// loosed between the same two places again in this fight.
+pub(in crate::play::combat) fn landed(player: &mut Player, who: &str, doing: &Doing) -> Result<(), BridgeError> {
+    let Some(target) = doing.at.as_deref().filter(|target| !same(target, who)) else { return Ok(()) };
+    let shot = match &doing.deed {
+        Deed::Spell(spell) => spell.starts_with("Projectile_"),
+        Deed::Blow => true,
+        Deed::Quiet => false,
     };
-    cut(floors, from, to)
+    if !shot || doing.done.is_none() {
+        return Ok(());
+    }
+    let (Some(from), Some(at)) = (player.bridge.position(who)?, player.bridge.position(target)?) else { return Ok(()) };
+    if flat_distance(from, at) <= AT_HAND || !player.bridge.is_enemy(who, target)? {
+        return Ok(());
+    }
+    let shut = player.state.level.as_deref().and_then(|level| player.travel.chart.maps.peek(level)).is_some_and(|map| !map.grid.open_line(from, at));
+    let far = flat_distance(from, at);
+    if player.state.came_to(target, doing.seq) {
+        if shut {
+            log_info!(LOG, "{who}'s shot got to {target}, {far:.0} m off, past what the map has for a wall between");
+        }
+        return Ok(());
+    }
+    let what = if shut { "a wall of the map" } else { "nothing the map knows" };
+    log_info!(LOG, "{who}'s shot at {target}, {far:.0} m off, got nowhere near: something stands between ({what}): none is loosed from there at it again");
+    player.combat.walls.lost.push((from, at));
+    Ok(())
 }
 
 /// The enemies able to strike.
@@ -92,7 +131,7 @@ pub(in crate::play::combat) fn into_sight(player: &mut Player, who: &str, t: &mu
     let unseen = std::mem::take(&mut t.hoped);
     if !unseen.is_empty() && !awake(foes).any(|e| e.seen) {
         log_info!(LOG, "{who} sees none of them from there either: {} spots taken for walled off", unseen.len());
-        player.combat.walled.extend(unseen);
+        player.combat.walls.behind.extend(unseen);
     }
     if t.sought || t.actions == 0 || t.blows > 0 || t.walks >= MAX_WALKS || walk < LEAST || awake(foes).next().is_none() || awake(foes).any(|e| e.seen) || mind::inside(foes) {
         return Ok(None);
@@ -102,13 +141,14 @@ pub(in crate::play::combat) fn into_sight(player: &mut Player, who: &str, t: &mu
         return Ok(None);
     }
     t.sought = true;
+    player.combat.walls.sought.insert(guid(who).to_string(), player.state.round);
     let Some(map) = player.state.level.as_deref().and_then(|level| player.travel.chart.maps.peek(level)) else { return Ok(None) };
-    let above: Vec<Pos> = awake(foes).map(|e| e.at).filter(|at| hidden(&map.grid, from, *at) && !player.combat.walled.iter().any(|w| flat_distance(*w, *at) <= WALLED)).collect();
+    let above: Vec<Pos> = awake(foes).map(|e| e.at).filter(|at| !map.grid.open_line(from, *at) && !player.combat.walls.behind.iter().any(|w| flat_distance(*w, *at) <= WALLED)).collect();
     let company = standing(player, who)?;
     let apart = |at: Pos| company.iter().map(|c| flat_distance(*c, at)).fold(f64::INFINITY, f64::min);
     let mut spots = Vec::new();
     for (way, spot) in in_walk(player, who, from, walk.min(KEEPS.0))? {
-        let shown = above.iter().filter(|at| flat_distance(**at, spot) <= AIMED && !hidden(&map.grid, spot, **at)).count();
+        let shown = above.iter().filter(|at| flat_distance(**at, spot) <= AIMED && map.grid.open_line(spot, **at)).count();
         if shown > 0 {
             let alone = if company.is_empty() { 0.0 } else { (apart(spot) - KEEPS.1).max(0.0) };
             spots.push((way + alone + A_BLOW_COSTS * free_blows(foes, from, spot) as f64 - SIGHT.0 * shown.min(SIGHT.1) as f64, way, spot));
@@ -138,7 +178,7 @@ pub(in crate::play::combat) fn into_cover(player: &mut Player, who: &str, t: &mu
     let nearest = |at: Pos| awake(foes).map(|e| flat_distance(e.at, at)).fold(f64::INFINITY, f64::min);
     let mut spots = Vec::new();
     for (way, spot) in in_walk(player, who, from, walk)? {
-        let still = awake(foes).filter(|e| !hidden(&map.grid, spot, e.at)).count();
+        let still = awake(foes).filter(|e| map.grid.open_line(spot, e.at)).count();
         if still as f64 <= SEEN_BY.1 * seen as f64 && free_blows(foes, from, spot) == 0 && nearest(spot) + 1.0 >= nearest(from).min(AIMED / 2.0) {
             spots.push((way + SIGHT.0 * still as f64, way, spot));
         }
@@ -147,36 +187,4 @@ pub(in crate::play::combat) fn into_cover(player: &mut Player, who: &str, t: &mu
         log_info!(LOG, "{who}, badly hurt, steps {way:.0} m into cover ({seen} enemies had it in sight)");
         Step::Acted("stepped into cover".into())
     }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A yard at no height with a roof six metres up from ten metres east on.
-    fn yard(x: f64, _z: f64) -> Vec<f64> {
-        if x >= 10.0 {
-            vec![0.0, 6.0]
-        } else {
-            vec![0.0]
-        }
-    }
-
-    #[test]
-    fn a_roof_s_edge_hides_who_stands_back_from_it() {
-        let archer = [11.0, 6.0, 0.0];
-        assert!(cut(yard, [9.0, 0.0, 0.0], archer), "close under the edge");
-        assert!(!cut(yard, [0.0, 0.0, 0.0], archer), "eleven metres off");
-        assert!(cut(yard, [0.0, 0.0, 0.0], [16.0, 6.0, 0.0]), "six metres back from the edge it is hidden from there too");
-        assert!(cut(yard, [12.0, 0.0, 0.0], archer), "right below it");
-        assert!(cut(yard, archer, [9.0, 0.0, 0.0]) && !cut(yard, archer, [0.0, 0.0, 0.0]), "and the archer sees no better");
-    }
-
-    #[test]
-    fn level_ground_hides_nobody_and_a_rise_does() {
-        assert!(!cut(yard, [0.0, 0.0, 0.0], [8.0, 0.0, 5.0]));
-        let ridge = |x: f64, _z: f64| vec![(3.0 - (x - 5.0).abs()).max(0.0)];
-        assert!(cut(ridge, [0.0, 0.0, 0.0], [10.0, 0.0, 0.0]), "behind the ridge");
-        assert!(!cut(ridge, [0.0, 0.0, 0.0], [5.0, 3.0, 0.0]), "on top of it");
-    }
 }

@@ -230,6 +230,13 @@ impl Walks {
         spots.iter().map(|s| self.map.grid.nearest(*s, THERE).and_then(|n| self.costs.get(&self.map.grid, n)).map(f64::from)).collect()
     }
 
+    /// How far the walk to the ground by each of `spots` is, where the walks come within [`THERE`] of it: as far as a way to it is held to get there (see [`way`]). ([`Walks::to`] asks for the
+    /// one cell nearest the spot, which on top of a hay stack or a chest is no ground a walk comes to: the steps of the whole grove were "with no walk to any", 2026-12-24.)
+    pub(crate) fn beside(&self, spots: &[Pos]) -> Vec<Option<f64>> {
+        let reached = |node| self.costs.get(&self.map.grid, node);
+        spots.iter().map(|s| self.map.grid.nearest_of(*s, THERE, |node| reached(node).is_some()).and_then(|(_, node)| reached(node)).map(f64::from)).collect()
+    }
+
     /// Whether the map holds ground at `spot` (what stands off it is told nothing of).
     pub(crate) fn knows(&self, spot: Pos) -> bool {
         self.map.grid.nearest(spot, THERE).is_some()
@@ -343,7 +350,7 @@ pub(super) fn left_of(from: Pos, legs: &[Leg]) -> f64 {
 }
 
 /// The length of a way's stretches, walked from `from`.
-fn length(from: Pos, legs: &[Leg]) -> f64 {
+pub(super) fn length(from: Pos, legs: &[Leg]) -> f64 {
     let ends = legs.iter().map(|leg| match leg {
         Leg::Walk(p) | Leg::Use(_, p) | Leg::Jump(p) => *p,
     });

@@ -7,7 +7,7 @@ mod assassin;
 mod ceremorphosis;
 mod emperor;
 mod forge;
-mod orchid;
+pub(super) mod orchid;
 mod sazza;
 
 use std::time::{Duration, Instant};
@@ -42,8 +42,10 @@ pub(crate) struct Branch {
     pub(crate) name: &'static str,
     /// the achievement's name with Steam
     pub(crate) achievement: &'static str,
-    /// the save it begins at: a quicksave or not, and its number
+    /// the save it begins at in the campaigns played before the branches were: a quicksave or not, and its number
     from: (bool, u64),
+    /// the step of the main line it begins before: the save made then is kept, each campaign's own (see [`mark`])
+    begins: &'static str,
     /// its steps, leg by leg, in order
     legs: &'static [Leg],
     /// what is said in its talks, best first, before anything the talk's own scene or the steps would have said
@@ -135,6 +137,9 @@ struct Wanted {
 /// one the gate of "step into the pool to the Shadowfell" kept; the pool closes them).
 const BEFORE_THE_POOL: (bool, u64) = (true, 931);
 
+/// The step it is kept from before.
+const THE_POOL: &str = "step into the pool to the Shadowfell";
+
 /// The scroll that calls Shovel, the quasit the achievement asks for, on a table in the apothecary's cellar at (-685, -1, -346). (Its spell
 /// is `Target_FOR_ThayanCellar_SummonQuasit`; the scroll in the djinni's lamp calls another quasit, which does not count.)
 const SHOVELS_SCROLL: &str = "S_FOR_Scroll_SummonQuasit_becf4188-27e5-47aa-ba24-70b074343bd4";
@@ -149,6 +154,7 @@ const SHOVEL: Branch = Branch {
     name: "shovel",
     achievement: RUDE_CRUDE,
     from: BEFORE_THE_POOL,
+    begins: THE_POOL,
     legs: &[
         Leg::Own(&[Objective { once: true, ..plain("go to the Blighted Village for Shovel", "SCL_Main_A", Goal::Travel("Blighted Village"), Done::LeftLevel("SCL_Main_A")) }]),
         Leg::Main(&["go down into the apothecary's cellar", "pull the wall lever behind the crates in the apothecary's cellar"]),
@@ -193,7 +199,7 @@ pub(super) fn now(player: &mut Player) -> Result<Option<Option<(&'static Objecti
     }
     let Some(host) = host(player)? else { return Ok(Some(None)) };
     let Some(level) = level(player, &host)? else { return Ok(Some(None)) };
-    if !player.steam.had(branch.achievement) {
+    if !player.steam.account(branch.achievement) {
         for leg in branch.legs {
             if let Leg::Grow(grown, _) = leg {
                 if holds(player, &host, &level, &Done::PartyLevel(*grown))? {
@@ -234,7 +240,7 @@ pub(crate) fn says(player: &Player) -> &'static [&'static str] {
 /// Whether the branch under way is over: its achievement is had, or nothing of it is left to do.
 pub(crate) fn over(player: &mut Player) -> bool {
     let Some(branch) = player.branches.under.as_ref().and_then(|under| named(&under.name)) else { return player.branches.under.is_some() };
-    !player.reload && (player.steam.had(branch.achievement) || player.branches.idle_since.is_some_and(|t| t.elapsed() >= NOTHING_LEFT))
+    !player.reload && (player.steam.account(branch.achievement) || player.branches.idle_since.is_some_and(|t| t.elapsed() >= NOTHING_LEFT))
 }
 
 /// The credits roll on the branch under way: nothing of it is left to do, and it is [`over`] once Steam tells of the achievement given with
@@ -245,7 +251,7 @@ pub(crate) fn rolled(player: &mut Player) {
 
 /// The next branch to go through once the credits have rolled: its achievement is not had, and it was not gone through before.
 pub(crate) fn next(player: &mut Player) -> Option<&'static str> {
-    BRANCHES.iter().find(|b| !player.branches.run.contains(b.name) && !player.steam.had(b.achievement)).map(|b| b.name)
+    BRANCHES.iter().find(|b| !player.branches.run.contains(b.name) && !player.steam.account(b.achievement)).map(|b| b.name)
 }
 
 /// Notes that the branch of this name is asked for: [`leave`] goes to it.
@@ -296,6 +302,24 @@ fn save_first(player: &mut Player) -> Result<(), BridgeError> {
     Ok(())
 }
 
+/// The step `step` of the main line is taken up: where a branch begins before it, the newest save is kept for good, for that branch to begin at. (The
+/// saves of [`Branch::from`] are those of the campaigns the branches were written in: no other has them.)
+pub(super) fn mark(player: &mut Player, step: &str) {
+    if player.branches.under.is_some() || player.story.explore.visits.before.contains_key(step) || !BRANCHES.iter().any(|b| b.begins == step) {
+        return;
+    }
+    let Some(save) = gate::newest_save() else { return };
+    log_info!(LOG, "{step}: {} {} is kept, for a side branch to begin at", if save.0 { "quicksave" } else { "autosave" }, save.1);
+    chores::keep_for_good(&player.chores, save.0, save.1);
+    player.story.explore.visits.before.insert(step.to_string(), save);
+}
+
+/// The save the branch begins at: the one asked for, the one kept from before its step in this campaign, or, in a campaign from before those were
+/// kept, the branch's own.
+fn beginning(player: &Player, branch: &Branch, asked: Option<(bool, u64)>) -> Option<(bool, u64)> {
+    asked.or_else(|| player.story.explore.visits.before.get(branch.begins).map(|save| (save.0, save.1))).or_else(|| (!player.steam.anew).then_some(branch.from))
+}
+
 /// Leaves the run for the branch of this name: what the bot has learnt of the run is laid by, and the branch's save is to be loaded.
 /// Whether it is begun.
 pub(crate) fn begin(player: &mut Player, asked: &str, after_credits: bool) -> bool {
@@ -312,6 +336,10 @@ pub(crate) fn begin(player: &mut Player, asked: &str, after_credits: bool) -> bo
         return false;
     }
     player.branches.run.insert(name.to_string());
+    let Some((quick, number)) = beginning(player, branch, from) else {
+        log_warning!(LOG, "the side branch \"{name}\" is not begun: no save is kept from before \"{}\"", branch.begins);
+        return false;
+    };
     let back = chores::newest();
     if let Some((quick, number)) = back {
         chores::keep_for_good(&player.chores, quick, number);
@@ -321,7 +349,6 @@ pub(crate) fn begin(player: &mut Player, asked: &str, after_credits: bool) -> bo
         log_warning!(LOG, "the side branch \"{name}\" is not begun: what is known of the run could not be laid by");
         return false;
     }
-    let (quick, number) = from.unwrap_or(branch.from);
     // (It may be begun at a save of another campaign.)
     campaigns::look_among(campaigns::Whose::Anybodys);
     player.load_numbered(quick, number);
@@ -342,7 +369,7 @@ pub(crate) fn begin(player: &mut Player, asked: &str, after_credits: bool) -> bo
 /// credits had rolled. Whether they had.
 pub(crate) fn end(player: &mut Player) -> bool {
     let Some(under) = player.branches.under.take() else { return false };
-    let got = named(&under.name).is_some_and(|b| player.steam.had(b.achievement));
+    let got = named(&under.name).is_some_and(|b| player.steam.account(b.achievement));
     log_info!(LOG, "the side branch \"{}\" is over: its achievement is {}", under.name, if got { "had" } else { "not had" });
     player.branches.idle_since = None;
     // (Those that rolled were the branch's.)

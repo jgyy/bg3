@@ -2,8 +2,8 @@
 //!
 //! Now and then he asks for a magic artefact to consume, and a Gale refused over and over leaves the party for good. While he hungers the host
 //! speaks to him, whether he asks or not ([`feed_the_hungry`]), and the game opens its window for the gift ([`feed`]): one uncommon artefact
-//! out of the packs or the camp's chest (never one somebody wears or holds, never rarer gear) is picked and given, as a player picks it
-//! there, and the window is closed. With nothing to give he is told to wait in camp, and another walks in his place.
+//! out of the packs or the camp's chest (never rarer gear; one somebody wears only where no other is to be had, and only a cheap one) is picked
+//! and given, as a player picks it there, and the window is closed. With nothing to give he is told to wait in camp, and another walks in his place.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -131,6 +131,10 @@ const MEALS: [&str; 92] = [
     "WPN_GTY_Shortsword_A_LowHP_IncreasedDamagePsychic",
 ];
 
+/// Up to what worth in gold a thing is taken off whoever wears it to be given to Gale, where no other is spare. (The goblin captain's gloves, worth 90 and a hindrance to whoever has not
+/// the Absolute's brand, stayed on Shadowheart while Gale was denied and sent to the camp: "arcane hunger issue again, fix it or replace party member", the user, 2026-12-24.)
+const OFF_A_WEARER: i64 = 150;
+
 /// Whether the thing of the template `named` (a template's name, with its identifier) may be given to Gale.
 pub(crate) fn a_meal(named: &str) -> bool {
     let template = named.rsplit_once('_').map_or(named, |(name, id)| if id.len() == 36 { name } else { named });
@@ -145,6 +149,13 @@ struct Meal {
     item: String,
     /// whether somebody wears it or holds it
     held: bool,
+    /// what it is worth, in gold
+    worth: i64,
+}
+
+/// Which of `meals` is given: the one worth least that nobody wears or holds, else the one worth least of what somebody does, where that is no more than [`OFF_A_WEARER`].
+fn choice(meals: Vec<Meal>) -> Option<Meal> {
+    meals.into_iter().filter(|meal| !meal.held || meal.worth <= OFF_A_WEARER).min_by_key(|meal| (meal.held, meal.worth))
 }
 
 /// Which of `carried` are artefacts Gale may be given, each with whether it is held in hand or worn.
@@ -152,32 +163,49 @@ fn meals(player: &Player, carried: &[String]) -> Result<Vec<Meal>, BridgeError> 
     let asks: Vec<Value> = carried
         .iter()
         .flat_map(|item| {
-            [json!({ "query": "IsTagged", "args": [item, ARTEFACT, null] }), json!({ "query": "IsEquipped", "args": [item, null] }), json!({ "query": "GetTemplate", "args": [item, null] })]
+            [
+                json!({ "query": "IsTagged", "args": [item, ARTEFACT, null] }),
+                json!({ "query": "IsEquipped", "args": [item, null] }),
+                json!({ "query": "GetTemplate", "args": [item, null] }),
+                json!({ "query": "ItemGetGoldValue", "args": [item, null] }),
+            ]
         })
         .collect();
     let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
     let arg = |k: usize, at: usize| answers.get(k).and_then(|a| a.pointer(&format!("/args/{at}")));
     let yes = |k: usize, at: usize| arg(k, at).and_then(Value::as_i64) == Some(1);
-    let fits = |i: usize| yes(3 * i, 2) && arg(3 * i + 2, 1).and_then(Value::as_str).is_some_and(a_meal);
-    Ok(carried.iter().enumerate().filter(|(i, _)| fits(*i)).map(|(i, item)| Meal { at: i, item: item.clone(), held: yes(3 * i + 1, 1) }).collect())
+    let fits = |i: usize| yes(4 * i, 2) && arg(4 * i + 2, 1).and_then(Value::as_str).is_some_and(a_meal);
+    let worth = |i: usize| arg(4 * i + 3, 1).and_then(Value::as_i64).unwrap_or(i64::MAX);
+    Ok(carried.iter().enumerate().filter(|(i, _)| fits(*i)).map(|(i, item)| Meal { at: i, item: item.clone(), held: yes(4 * i + 1, 1), worth: worth(i) }).collect())
 }
 
-/// Takes an artefact Gale may be given to the host's hand, out of a companion's pack or, in camp, out of the camp's chest; None when none is
-/// spare (or one was taken to hand a moment ago, and the window has yet to list it). Nothing is taken off a wearer.
+/// Takes an artefact Gale may be given to the host's hand, out of a companion's pack or, in camp, out of the camp's chest, or off whoever wears a cheap one
+/// (see [`choice`]); None when none is to be had (or one was taken to hand a moment ago, and the window has yet to list it).
 fn ready_artefact(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     if player.story.readied.is_some_and(|t| t.elapsed() < FED) {
         return Ok(None);
     }
-    for holder in larders(player, host)?.into_iter().filter(|holder| !same(holder, host)) {
-        let carried = player.bridge.inventory(&holder)?;
-        if let Some(Meal { item, .. }) = meals(player, &carried)?.into_iter().find(|meal| !meal.held) {
-            log_info!(LOG, "{item} is taken to hand out of {holder}, to be given");
-            player.bridge.call("ToInventory", &[json!(item), json!(host), json!(1), json!(0), json!(0)])?;
-            player.story.readied = Some(Instant::now());
-            return Ok(Some(Step::Acted("took an artefact to hand".into())));
-        }
+    let Some((holder, Meal { item, held, worth, .. })) = best_meal(player, host)? else { return Ok(None) };
+    if held {
+        log_info!(LOG, "nothing else is spare for Gale: {holder} takes off {item}, worth {worth} gold");
+        player.bridge.call("Unequip", &[json!(holder), json!(item)])?;
     }
-    Ok(None)
+    if !same(&holder, host) {
+        log_info!(LOG, "{item} is taken to hand out of {holder}, to be given");
+        player.bridge.call("ToInventory", &[json!(item), json!(host), json!(1), json!(0), json!(0)])?;
+    }
+    player.story.readied = Some(Instant::now());
+    Ok(Some(Step::Acted("took an artefact to hand".into())))
+}
+
+/// The best thing in the [`larders`] to be given to Gale, and who has it (see [`choice`]).
+fn best_meal(player: &mut Player, host: &str) -> Result<Option<(String, Meal)>, BridgeError> {
+    let mut found: Vec<(String, Meal)> = Vec::new();
+    for holder in larders(player, host)? {
+        let carried = player.bridge.inventory(&holder)?;
+        found.extend(choice(meals(player, &carried)?).map(|meal| (holder, meal)));
+    }
+    Ok(found.into_iter().min_by_key(|(_, meal)| (meal.held, meal.worth)))
 }
 
 /// Where a meal for Gale may lie: the party's packs, and in camp its chest. (What nobody wears is laid in the chest at every night's stowing: the Spider
@@ -188,17 +216,6 @@ fn larders(player: &mut Player, host: &str) -> Result<Vec<String>, BridgeError> 
         out.extend(player.pack.chest.clone());
     }
     Ok(out)
-}
-
-/// Whether anything lies in the [`larders`] that Gale may be given.
-fn a_meal_is_spare(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
-    for holder in larders(player, host)? {
-        let carried = player.bridge.inventory(&holder)?;
-        if meals(player, &carried)?.iter().any(|meal| !meal.held) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 /// A cell of the gift's window.
@@ -256,7 +273,7 @@ pub fn feed(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     let since = *player.story.hunger.window.get_or_insert_with(Instant::now);
     let cells = cells(window, &player.bridge.cells_held()?);
     let listed: Vec<String> = cells.iter().map(|c| c.item.clone()).collect();
-    let spare = meals(player, &listed)?.into_iter().find(|meal| !meal.held);
+    let spare = choice(meals(player, &listed)?).filter(|meal| !meal.held);
     let offered = spare.is_some();
     if let Some(cell) = spare.and_then(|meal| cells.into_iter().nth(meal.at)) {
         if !cell.picked {
@@ -435,7 +452,7 @@ pub fn feed_the_hungry(player: &mut Player, host: &str) -> Result<Option<Step>, 
         }
         player.story.hunger.talks = (0, None);
     }
-    let spare = !player.story.hunger.barred && a_meal_is_spare(player, host)?;
+    let spare = !player.story.hunger.barred && best_meal(player, host)?.is_some();
     if !spare && !along {
         return Ok(None);
     }
@@ -522,6 +539,14 @@ mod tests {
         ]);
         assert_eq!(choose(&again, PUT_OFF, &[]), Some(2));
         assert_ne!(choose(&talk, &[], &[]), Some(3), "never sent away otherwise");
+    }
+
+    #[test]
+    fn a_cheap_thing_is_taken_off_its_wearer_only_where_nothing_else_is_spare() {
+        let meal = |at: usize, held: bool, worth: i64| Meal { at, item: format!("thing {at}"), held, worth };
+        assert_eq!(choice(vec![meal(0, true, 90), meal(1, false, 310), meal(2, false, 120)]).map(|m| m.at), Some(2), "what nobody wears, the cheapest of it");
+        assert_eq!(choice(vec![meal(0, true, 310), meal(1, true, 90)]).map(|m| m.at), Some(1), "the gloves, not the bow");
+        assert!(choice(vec![meal(0, true, 270)]).is_none(), "a good thing stays on its wearer");
     }
 
     #[test]

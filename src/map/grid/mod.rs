@@ -18,6 +18,7 @@
 //! such a space.
 
 mod field;
+mod line;
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -49,6 +50,9 @@ const FILLER: [u32; 2] = [0x8005, 0x1900_8001];
 /// The flags of a cell under something low lying across a floor (rubble, a fallen beam: found as a band of such
 /// cells across the terrace before Rosymorn Monastery): nobody stands or walks there, but a jump clears it.
 const HURDLE: u32 = 0x0100_0000;
+/// The flags of a cell under something that stands on the ground (`0x2`) and stops shots (`0x4`): a wall, a pillar, a wardrobe. What is low (a table, a fence, rubble) has the first
+/// alone, and deep water and chasms, which are shot over, have neither.
+const WALL: u32 = 0x6;
 /// The flag of ground the game's own walking shuns: a character stands and walks there, but the engine leads a
 /// walk round such cells where it can (the rim of a platform in the Gauntlet of Shar's Faith-Leap trial: a walk
 /// ordered straight across it went round it instead, over the hall's deadly floor).
@@ -131,6 +135,8 @@ pub struct Grid {
     solid: Piles,
     /// the heights of the cells under something low that a jump clears
     hurdles: Piles,
+    /// the heights of the feet of what stops a shot (see [`Grid::open_line`])
+    walls: Piles,
     /// the lowest surface of the deep water of each place that has any
     water: Field<Option<f32>>,
     /// the level's deadly spaces
@@ -159,7 +165,7 @@ impl Grid {
         let patches = u32_at(bytes, at) as usize;
         at += 4;
         let mut cells: Vec<(i32, i32, f32)> = Vec::new();
-        let (mut solid, mut hurdles) = (Piles::default(), Piles::default());
+        let (mut solid, mut hurdles, mut walls) = (Piles::default(), Piles::default(), Piles::default());
         let mut water: Field<Option<f32>> = Field::default();
         let mut shunned: Field<bool> = Field::default();
         let mut fillers: Vec<((i32, i32), f32)> = Vec::new();
@@ -205,6 +211,9 @@ impl Grid {
                     }
                 } else {
                     wall(place, y);
+                    if u32_at(cell, 0) & WALL == WALL {
+                        walls.push(place.0, place.1, y);
+                    }
                     if u32_at(cell, 0) == HURDLE {
                         hurdles.push(place.0, place.1, y);
                     }
@@ -218,6 +227,7 @@ impl Grid {
         let mut grid = Grid::of(cells);
         grid.solid = solid;
         grid.hurdles = hurdles;
+        grid.walls = walls;
         grid.water = water;
         grid.shunned = shunned;
         Ok(grid)

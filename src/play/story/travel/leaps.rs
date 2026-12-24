@@ -126,7 +126,13 @@ pub(super) fn doubt_walls(player: &mut Player, here: Pos, about: f64) -> bool {
 /// but for those the game has told of as a teleport of the story's own. (The Faith-Leap trial throws who touches its floor back along the path: the
 /// line of it was taken for a wall, right across the path's last metres, and no way led to the gem any more, 2026-12-23.)
 fn note_walls(player: &mut Player) {
-    for (member, from, at, seen) in std::mem::take(&mut player.travel.seen.leapt) {
+    let leapt = std::mem::take(&mut player.travel.seen.leapt);
+    let moves: Vec<(Pos, Pos)> = leapt.iter().map(|(_, from, at, _)| (*from, *at)).collect();
+    for (nth, (member, from, at, seen)) in leapt.into_iter().enumerate() {
+        if moved_as_one(&moves, nth) {
+            log_info!(LOG, "{member} was set down there with another, the same way and as far: no wall is taken to stand between");
+            continue;
+        }
         if player.state.moved_at.get(guid(&member)).is_some_and(|told| *told + TOLD >= seen) {
             log_info!(LOG, "{member} was set down there by the story: no wall is taken to stand between");
             continue;
@@ -140,6 +146,18 @@ fn note_walls(player: &mut Player) {
             player.travel.chart.forget_way();
         }
     }
+}
+
+/// How alike two moves are that the game made as one, in metres.
+const ALIKE: f64 = 1.0;
+
+/// Whether the `nth` of the `moves` seen at one look (from where, to where) was made by another member too, the same way and as far: the game sets its people down so, and no
+/// wall stands there. (At a short rest it moved Lae'zel and Gale thirteen metres north in one, and the two walls taken from it shut the way to Alfira, whose song was given up,
+/// 2026-12-24.)
+fn moved_as_one(moves: &[(Pos, Pos)], nth: usize) -> bool {
+    let by = |(from, at): (Pos, Pos)| [at[0] - from[0], at[1] - from[1], at[2] - from[2]];
+    let own = by(moves[nth]);
+    moves.iter().enumerate().any(|(k, other)| k != nth && by(*other).iter().zip(own).all(|(a, b)| (a - b).abs() < ALIKE))
 }
 
 /// Whether a move of `jump` metres (height counted) in `seconds` of the bot's time, at the game's clock `speed`, is more than a run.
@@ -329,7 +347,9 @@ fn taken(player: &mut Player, who: &str, spot: Pos) -> Result<bool, BridgeError>
 pub(in crate::play::story) fn led_to(player: &mut Player, who: &str, at: Pos, spot: Pos) -> Result<bool, BridgeError> {
     // (One who waits its turn behind another of the party that stands on the spot is not led in vain: all are led to the one lip of a
     // jump, and Karlach, third at it, had the lip itself kept off for the ways after, 2026-12-18.)
-    if taken(player, who, spot)? || !player.travel.closing.ordered(who, at, spot) {
+    // (Nor is the lip of the gap the host has just jumped ever kept off: it is where all of them jump from.)
+    let lip = player.travel.across.is_some_and(|gap| flat_distance(gap.from, spot) < SAME_END.0);
+    if lip || taken(player, who, spot)? || !player.travel.closing.ordered(who, at, spot) {
         player.travel.closing.under_way.insert(who.to_string(), (spot, None));
         return super::walk_to(player, who, spot, "bg3bot_follow");
     }
@@ -392,6 +412,14 @@ mod tests {
         assert!(!may_be_a_wall(&[[-157.6, 69.3, -211.6], [-152.75, 76.7, -194.75]]), "the stairs up to Moonrise's roof");
         assert!(may_be_a_wall(&[[-267.75, 4.55, -180.75], [-281.25, 4.59, -180.75]]));
         assert!(!may_be_a_wall(&[[0.0, 0.0, 0.0], [60.0, 0.0, 0.0]]), "a journey");
+    }
+
+    #[test]
+    fn two_moved_as_one_were_set_down_by_the_game() {
+        let rest = [([205.0, 31.0, 476.0], [205.0, 31.0, 489.0]), ([207.0, 31.0, 476.0], [207.0, 31.0, 489.0]), ([190.0, 31.0, 470.0], [203.0, 31.0, 470.0])];
+        assert!(moved_as_one(&rest, 0) && moved_as_one(&rest, 1));
+        assert!(!moved_as_one(&rest, 2), "as far, but another way");
+        assert!(!moved_as_one(&rest[..1], 0), "one alone");
     }
 
     #[test]

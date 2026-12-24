@@ -103,6 +103,22 @@ const YURGIR_LEFT: Done = Done::Flag("LOW_HouseOfHope_Event_OrthonLeaves_21f49b1
 /// Raphael, as he is told in his own house.
 const RAPHAEL: &str = "S_GLO_Monitor_f65becd6-5cd7-4c88-b85e-6dd06b60f7b8";
 
+/// The gem over Raphael's stash, south of the boudoir: an easy roll of Wisdom wakes it, a hard one of Arcana has it open the stash, and a roll lost only throws one back a step
+/// (Act3b_LOW_HouseOfHope_Hideout.txt).
+const STASH_GEM: &str = "S_LOW_HouseOfHope_SecretStashKeyhole_4fa176d6-ca4b-42bc-b4a5-772e130f8595";
+/// The stash's door.
+const STASH: &str = "S_LOW_HouseOfHope_ClosetDoor_b38ebbed-e087-474b-9647-09688c60b57b";
+/// The contract Mol signed with him, on a shelf in it.
+const MOLS_CONTRACT: &str = "S_LOW_HouseOfHope_MolContract_5fa7c7b9-cdf0-42ef-b75a-96b1f34073c3";
+/// Mol, with the Fetcher's Brats in the Guildhall by then.
+const MOL: &str = "S_DEN_ThiefHideoutLeader_c8ab1ca6-96bb-467e-91c9-af87bc4d3925";
+/// Set as she promises to stand by the party in the last battle.
+const MOL_HELPS: Done = Done::Flag("LOW_Guildhall_State_MolHelpsPlayerInEND_5c4d5b0f-a9bb-4fe0-8003-2af9213a64b0");
+/// Set when she will not: the roll with her was lost, or she was told that her patron is dead.
+const MOL_LOST: &[&str] = &["LOW_Guildhall_State_MolWillNotHelpInEND_0679c4ff-799b-cbe2-b5b2-2abcbe35d9d9", MOL_KNOWS];
+/// Set when she knows who killed Raphael.
+const MOL_KNOWS: &str = "LOW_Guildhall_ThiefHideoutLeader_KnowsRaphaelDead_6fa72d7b-dd9d-bdeb-c13e-cf159315964e";
+
 /// Answers to Raphael that have Korrilla leave him, and end in the fight.
 const DEFIANT: &[&str] = &["chance to be free", "let's finish this", "it's over, raphael", "freeing hope", "hoping to kill you"];
 /// Answers that would give the hammer back, or in.
@@ -278,7 +294,29 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         avoid: &["you included", "hideous", "killed her", "didn't deserve", "your tears", "made her choice"],
         ..loud("bid Yurgir farewell", &Done::Both(&INSIDE, &Done::Both(&FELL, &Done::There(YURGIR))), Goal::Talk(YURGIR), Done::Either(&YURGIR_LEFT, &Done::GivenUp("bid Yurgir farewell")))
     },
+    // (With the house's master dead nobody in it minds any more: Mol's contract out of his stash, which is what she is won by. "all allies must be available for the final battle", the
+    // user, 2026-12-24. Not held: a gem that will not open keeps nobody in the Hells.)
+    Objective {
+        guided: true,
+        held: false,
+        ..loud("open Raphael's stash by its gem", &Done::Both(&INSIDE, &FELL), Goal::Use(STASH_GEM), Done::Either(&Done::Opened(STASH), &Done::Held(MOLS_CONTRACT)))
+    },
+    Objective {
+        held: false,
+        ..loud("take Mol's contract out of Raphael's stash", &Done::Both(&INSIDE, &Done::Both(&FELL, &Done::Opened(STASH))), Goal::Take(MOLS_CONTRACT), Done::Held(MOLS_CONTRACT))
+    },
     Objective { passage: true, undo: &[], ..loud("step back out of the House of Hope", &Done::Both(&INSIDE, &FELL), Goal::Use(GATE_BACK), OUTSIDE) },
+    // (She is not told that he is dead: he was her patron, and she never forgives it.)
+    Objective {
+        optional: true,
+        guided: true,
+        retries: 8,
+        needs: Some(&Done::Held(MOLS_CONTRACT)),
+        undo: MOL_LOST,
+        prefer: &["found the contract you signed", "is this how you survived", "i'm impressed. you saw an opportunity", "make sure we're all on the winning team", "lend me the power of your pact"],
+        avoid: &["raphael's dead", "i killed raphael", "leave"],
+        ..plain("show Mol the contract she signed with Raphael", "CTY_Main_A", Goal::Talk(MOL), MOL_HELPS)
+    },
 ];
 
 #[cfg(test)]
@@ -291,13 +329,14 @@ mod tests {
         let hammer = at("take the Orphic Hammer");
         assert!(LINE[at("promise Hope to free her")..hammer].iter().all(|o| o.held && o.undo.contains(&ALARM)));
         assert!(LINE[hammer].undo.is_empty(), "it raises the alarm itself");
-        assert!(LINE[hammer + 1..LINE.len() - 1].iter().all(|o| o.held && o.braves && o.undo.contains(&HOPE_LOST)));
+        assert!(LINE[hammer + 1..at("open Raphael's stash by its gem")].iter().all(|o| o.held && o.braves && o.undo.contains(&HOPE_LOST)));
     }
 
     #[test]
     fn every_step_inside_waits_for_the_party_to_be_there() {
         let into = LINE.iter().position(|o| o.name == "break into the House of Hope").unwrap();
-        assert!(LINE[into + 1..].iter().all(|o| matches!(o.needs, Some(need) if *need == INSIDE || matches!(need, Done::Both(inside, _) if **inside == INSIDE))));
+        let out = LINE.iter().position(|o| o.name == "step back out of the House of Hope").unwrap();
+        assert!(LINE[into + 1..=out].iter().all(|o| matches!(o.needs, Some(need) if *need == INSIDE || matches!(need, Done::Both(inside, _) if **inside == INSIDE))));
         assert!(LINE[..=into].iter().all(|o| !o.held), "and none before it holds the city's line up");
     }
 

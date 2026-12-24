@@ -27,11 +27,12 @@ pub(in crate::play::combat) fn ally_in_need(player: &Player, who: &str, low: f64
 
 /// The names the soldiers called into the last battle bear (Act3c_END_AllyAbilities.txt): a scroll raises none of them (one was read over
 /// a Flaming Fist atop the brain in vain, 2026-12-17), and the company's allies bear none of these.
-/// (Nor the dead that lay about the Nautiloid's helm before its fight: two scrolls each time it was fought, 2026-12-23. Nor the intellect devourers the Emperor sends into the intermezzo's camp, left behind there with the camp as the party takes the portal: two scrolls
+/// (Nor the dead that lay about the Nautiloid's helm before its fight: two scrolls each time it was fought, 2026-12-23. Nor the mind flayers who die in it, as the ship goes down with them: one more, 2026-12-24. Nor the intellect devourers the Emperor sends into the intermezzo's camp, left behind there with the camp as the party takes the portal: two scrolls
 /// were read over two of them, 2026-12-20.)
-const CALLED_IN: [&str; 9] = [
+const CALLED_IN: [&str; 10] = [
     "S_MOO_AssaultFlamingFist",
     "Helm_Dead_",
+    "S_TUT_Helm_",
     "Helm_MindFlayer_Dead",
     "S_END_",
     "S_LOW_Guildhall_Zhent_Mercenary",

@@ -935,7 +935,8 @@ pub const GORTASH_FALL: &[Objective] = &[
         rested: true,
         prefer: &["heard enough", "say goodbye", "heard all we need", "attack"],
         avoid: &["too hasty", "get out of here", "stop this", "easy, karlach", "take the netherstones", "together", "split between us", "morphic pool", "stay with me", "agreed"],
-        focus: &["S_WYR_KillDirectorGortash_GortashsBodyguard", "S_WYR_PUZ_Gortash_Office_Capacitor_01"],
+        // (Himself first: "Fancy Footwork" is his death before any of his traps goes off, his grenades and the walls' fire, and every round gives them time.)
+        focus: &[GORTASH, "S_WYR_KillDirectorGortash_GortashsBodyguard", "S_WYR_PUZ_Gortash_Office_Capacitor_01"],
         undo: &[KARLACH_AWAY],
         ..plain("kill Gortash in his office", "BGO_Main_A", Goal::Attack(GORTASH), GORTASH_DEAD)
     },

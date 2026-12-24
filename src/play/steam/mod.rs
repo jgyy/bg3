@@ -4,18 +4,27 @@
 //! anywhere: an achievement had already is no errand of the bot's any more (the user, 2026-12-21: "keep on coding out all the
 //! steam achievements as detailed as possible"). Steam writes the cache a moment after the game tells it of an unlock.
 
+pub mod earned;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use serde_json::{json, Value};
+
+use crate::bridge::{Bridge, BridgeError, Event};
 use crate::log_info;
 use crate::logging::Logger;
+use crate::play::state::GameState;
+use crate::play::story::NULL_GUID;
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.steam");
 
 /// The game's number in Steam.
 const APP: &str = "1086940";
+/// How many times a fight is taken back for the achievement spoilt in it: then it is fought to its end without.
+const TAKEN_BACK: u32 = 2;
 /// How long what was read stands before the cache is read again.
 const AGAIN: Duration = Duration::from_secs(60);
 
@@ -175,6 +184,16 @@ pub(crate) struct Achievements {
     read: Option<Instant>,
     /// the names of those had, both of each, in lower case
     had: BTreeSet<String>,
+    /// what the campaign under way has earned by itself
+    pub(crate) earned: earned::Earned,
+    /// whether that is what counts, and not what the account has: a campaign played for its quests earns them all anew
+    pub(crate) anew: bool,
+    /// whether the story was asked for the flags set before the ledger was kept
+    asked: bool,
+    /// how many times a fight was taken back for each achievement spoilt in it
+    taken_back: BTreeMap<&'static str, u32>,
+    /// Steam's names of them, in lower case, each with its English one
+    names: BTreeMap<String, String>,
 }
 
 impl Achievements {
@@ -186,6 +205,7 @@ impl Achievements {
         let first = self.read.is_none();
         self.read = Some(Instant::now());
         let Some(all) = read(&stats_dir()) else { return };
+        self.names = all.iter().map(|(api, english, _)| (api.to_lowercase(), english.clone())).collect();
         let mut had = BTreeSet::new();
         let mut locked = Vec::new();
         for (api, english, got) in &all {
@@ -207,14 +227,75 @@ impl Achievements {
 
     /// [`Self::had`] as last read, the caches left alone.
     pub(crate) fn known(&self, name: &str) -> bool {
+        if self.anew {
+            return self.earned.has(self.english(name));
+        }
         self.had.contains(&name.to_lowercase())
     }
 
-    /// Whether the achievement of this name (its English name, "Fetch Quest", or Steam's, `BG3_Quest28`, case ignored) is had
-    /// already. False where Steam's caches cannot be read: the errand for it is run.
+    /// Whether the achievement of this English name ("Fetch Quest", case ignored) is had already: by the campaign itself where it earns them anew, else by the account.
     pub(crate) fn had(&mut self, name: &str) -> bool {
+        if !self.anew {
+            return self.account(name);
+        }
+        self.refresh();
+        self.earned.has(self.english(name))
+    }
+
+    /// Whether the deed the achievement of this English name is for was done in this campaign, whoever had it before.
+    pub(crate) fn done_here(&self, name: &str) -> bool {
+        self.earned.has(name)
+    }
+
+    /// The English name of the achievement that `name` is Steam's or the English name of.
+    fn english<'a>(&'a self, name: &'a str) -> &'a str {
+        self.names.get(&name.to_lowercase()).map_or(name, String::as_str)
+    }
+
+    /// The achievement the fight under way was to earn and no longer can, where it is worth going back to the save before it: no more than [`TAKEN_BACK`] times for each.
+    pub(crate) fn spoilt(&mut self) -> Option<&'static str> {
+        let name = self.anew.then(|| self.earned.spoilt_fight()).flatten()?;
+        let times = self.taken_back.entry(name).or_default();
+        *times += 1;
+        (*times <= TAKEN_BACK).then_some(name)
+    }
+
+    /// Whether the Steam account has the achievement of this name (its English name, "Fetch Quest", or Steam's, `BG3_Quest28`, case ignored).
+    /// False where Steam's caches cannot be read: the errand for it is run.
+    pub(crate) fn account(&mut self, name: &str) -> bool {
         self.refresh();
         self.had.contains(&name.to_lowercase())
+    }
+
+    /// A new campaign begins, which earns them `anew` or not: nothing is earned in it yet.
+    pub(crate) fn begin(&mut self, anew: bool) {
+        (self.earned, self.anew, self.asked) = (earned::Earned::default(), anew, false);
+        self.taken_back.clear();
+    }
+
+    /// Takes in the story's `events` that came after those `state` has read.
+    pub(crate) fn hear(&mut self, state: &GameState, events: &[Event]) {
+        for e in events.iter().filter(|e| e.seq > state.cursor) {
+            self.earned.hear(e, |who| state.ours(who), state.in_combat(), state.ends_here());
+        }
+    }
+
+    /// Asks the story, once a start, for the flags that earn an achievement and were set before the ledger was kept: of the story, or of its `host`.
+    pub(crate) fn catch_up(&mut self, bridge: &Bridge, host: &str) -> Result<(), BridgeError> {
+        if self.asked || !self.anew {
+            return Ok(());
+        }
+        let wanted = self.earned.flags_wanted();
+        let asks: Vec<Value> = wanted.iter().flat_map(|flag| [NULL_GUID, host].map(|of| json!({ "query": "GetFlag", "args": [flag, of, null] }))).collect();
+        let answers = bridge.batch(&asks)?;
+        self.asked = true;
+        let set = |answer: &Value| answer.pointer("/args/2").and_then(Value::as_i64).is_some_and(|n| n != 0);
+        for (flag, _) in wanted.iter().zip(answers.chunks(2)).filter(|(_, of)| of.iter().any(set)) {
+            self.earned.flag(flag, self.earned.upto);
+        }
+        let names: Vec<&str> = self.earned.had.keys().map(String::as_str).collect();
+        log_info!(LOG, "earned in this campaign by its own deeds: {} of the 54 achievements ({})", names.len(), names.join(", "));
+        Ok(())
     }
 }
 

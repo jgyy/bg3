@@ -396,7 +396,7 @@ pub(crate) use act1::after::DEPTHS_HUNT;
 pub(crate) use act1::grove::SCENES as GROVE_SCENES;
 pub(crate) use act1::side::underdark::{BLOOMS, FOR_THE_TOWER, TAKEN_BY};
 pub(crate) use act1::sweep::{at_peace, fought_out, prey_at_peace, spared, BY_MAP};
-pub(crate) use act1::{BENRYN, CAVE_IN_CLEARED, INN_DOOR};
+pub(crate) use act1::{BENRYN, CAVE_IN_CLEARED, INN_DOOR, LEADERS_DEAD};
 mod act2;
 mod curse;
 mod ending;
@@ -412,12 +412,12 @@ pub mod branches;
 mod city;
 pub(crate) use crate::play::story::explore::areas::journal::Quest;
 pub(crate) use crate::play::trade::shops;
-pub(crate) use city::{urge, BACK_OVER_THE_BRIDGE, THE_BOAT};
+pub(crate) use city::{questing, urge, BACK_OVER_THE_BRIDGE, THE_BOAT};
 pub(crate) mod interlude;
 pub mod progress;
 mod quests;
-mod tadpoles;
-pub(crate) use tadpoles::asked_again;
+pub(super) mod tadpoles;
+pub(crate) use tadpoles::missed;
 mod waypoints;
 pub(crate) use waypoints::BARRED;
 
@@ -459,7 +459,7 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 93] = [
+const PARTS: [&[Objective]; 95] = [
     act1::LINE,
     act1::grove::LINE,
     tadpoles::ACT1,
@@ -497,6 +497,8 @@ const PARTS: [&[Objective]; 93] = [
     act2::trip::LINE,
     act2::LINE,
     act2::side::LINE,
+    // (The night orchid for Shadowheart, while she still serves Shar and tells of it: "To Bloom in Darkest Night".)
+    branches::orchid::ON_THE_LINE,
     act2::LINE_B,
     act2::prison::LINE,
     act2::prison::STORMED,
@@ -514,6 +516,7 @@ const PARTS: [&[Objective]; 93] = [
     interlude::LINE,
     tadpoles::RIVINGTON,
     tadpoles::BEACH,
+    tadpoles::WINDMILL,
     tadpoles::ROUND,
     tadpoles::CITY,
     city::rivington::GNOMES,

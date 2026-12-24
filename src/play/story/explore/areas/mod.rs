@@ -453,6 +453,14 @@ fn beyond_and_new(player: &Player, land: &str, at: Pos) -> bool {
         })
 }
 
+/// What the names of the areas beneath the wild country begin with: the Underdark, the kuo-toa's cove and Grymforge.
+const BENEATH: &str = "UND_";
+
+/// Whether `at` in `land` lies beneath the wild country (see [`BENEATH`]).
+pub(crate) fn beneath(player: &Player, land: &str, at: Pos) -> bool {
+    player.travel.chart.maps.areas_read().is_some_and(|all| all.iter().any(|a| a.land == land && a.listed.starts_with(BENEATH) && a.holds(at)))
+}
+
 /// How long a side matter found to wait for its area's level, or not to, is taken to stay so.
 const WAITS_HOLDS: Duration = Duration::from_secs(20);
 

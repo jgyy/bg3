@@ -177,6 +177,18 @@ pub struct Held {
     pub price: i64,
 }
 
+/// What a cell of the window a night's supplies are picked in holds.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Supply {
+    /// the item's GUID ("" for an empty cell, and for a cell of another window)
+    #[serde(rename = "Object.EntityUUID", deserialize_with = "lenient::string")]
+    pub item: String,
+    /// how many the stack holds
+    #[serde(rename = "Object.Count", deserialize_with = "lenient::int")]
+    pub count: i64,
+}
+
 /// One element of a bulk data read: the values selected, by their paths.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, bound(deserialize = "V: Default + serde::de::DeserializeOwned"))]

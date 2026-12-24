@@ -128,7 +128,7 @@ pub(super) const LEAPS: [(&str, Pos, Pos); 10] = [
 /// The jumps down over deep water, which the router will not plan of itself (one who comes up short drowns), each well
 /// within a jump: the level, the take-off and the landing. Only one who goes with nobody linked to it takes them (those
 /// who follow jump from wherever they stand). Nothing leads back up.
-pub(super) const DROPS: [(&str, Pos, Pos); 6] = [
+pub(super) const DROPS: [(&str, Pos, Pos); 9] = [
     // (The way into the orthon Yurgir's lair in the Gauntlet of Shar: from the south walkway, 2.1 m across a flooded
     // chasm and 2.6 m down. The party leaves it by the map.)
     ("SCL_Main_A", [-688.75, 1.31, -785.75], [-687.25, -1.34, -787.25]),
@@ -142,6 +142,12 @@ pub(super) const DROPS: [(&str, Pos, Pos); 6] = [
     ("WLD_Main_A", [-25.75, 15.02, -312.25], [-26.25, 11.53, -308.75]),
     ("WLD_Main_A", [-38.75, 11.87, -304.25], [-39.25, 7.36, -304.25]),
     ("WLD_Main_A", [-52.25, 6.86, -299.75], [-54.75, 1.86, -297.25]),
+    // (And the way that needs no breach: from the south balcony of the tower's entrance hall onto a cap 2.5 m off and 3.1 m down, down its slope and through the first floor's open side
+    // 2.9 m under it, where Omeluum's mushrooms grow, and off that floor's rim to the cap 9.2 m below, which hurts a little and joins the way above. Read off the game's ground and the
+    // wiki's "start from the southern balcony of the second floor", 2026-12-25.)
+    ("WLD_Main_A", [-29.25, 31.98, -297.75], [-28.75, 28.86, -300.25]),
+    ("WLD_Main_A", [-33.25, 24.46, -303.75], [-34.25, 21.61, -303.75]),
+    ("WLD_Main_A", [-34.25, 21.53, -304.25], [-35.75, 12.37, -304.25]),
 ];
 
 /// The gaps the party crosses one at a time, either way, too wide for some of it without the jump spell: the level and

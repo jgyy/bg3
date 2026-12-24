@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use super::climbing::Ordered;
 use super::ladders::{CROSSINGS, DROPS};
 use super::{closed_door, Chart, LOG, NO_JUMP_AGE, SAME_MISS};
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
@@ -46,7 +47,7 @@ const FALL_PACE: Duration = Duration::from_secs(3);
 /// How long a jump ordered is given to happen before another order (the game's time).
 const JUMP_SETTLE: Duration = Duration::from_secs(2);
 /// How long the spots no jump took to from a spot are kept from.
-const MISSED_AGE: Duration = Duration::from_secs(30);
+pub(super) const MISSED_AGE: Duration = Duration::from_secs(30);
 
 /// How near its landing a jumper is to have made the jump.
 pub(super) const LANDED: f64 = 2.0;
@@ -343,6 +344,9 @@ fn unheard(player: &Player, who: &str, jump: &Jumping) -> bool {
     player.state.unanswered(who, jump.seq, jump.since, TAKEN_UP)
 }
 
+/// How long the game walks a jumper to where it can jump from, at the most (of forty jumps the longest was 1.1 s).
+const WALKS_UP: Duration = Duration::from_millis(1400);
+
 /// How far the walker comes to stand from where a jump was ordered for it to have been under way still, in metres.
 const STILL_WALKING: f64 = 0.3;
 
@@ -363,7 +367,8 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
     let Some(jump) = player.travel.chart.jumping else { return false };
     let still_walking = super::apart(at, jump.from) > STILL_WALKING;
     let unheard = !still_walking && unheard(player, who, &jump);
-    let told = player.state.outcome(who, jump.seq, |spell| spell == "Projectile_Jump") == Some(true);
+    let word = player.state.outcome(who, jump.seq, |spell| spell == "Projectile_Jump");
+    let told = word == Some(true);
     let refused = told || unheard;
     log_debug!(
         LOG,
@@ -381,6 +386,11 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
             _ => "",
         }
     );
+    // (By the landing, and the jump yet to come: the game walks a jumper to where it can jump from first, for up to a second, and what is ordered meanwhile ends
+    // both. Karlach, on her way down the grove's passage, was told the next jump so, was refused it five times over and gave the passage up, 2026-12-24.)
+    if word.is_none() && !unheard && jump.since.elapsed() < WALKS_UP && super::apart(at, jump.landing) <= made(jump.from, jump.landing) {
+        return true;
+    }
     // (Height counted: a jump up a ledge lands barely a step off, on another floor.)
     if !refused && super::apart(at, jump.landing) <= made(jump.from, jump.landing) {
         (player.travel.chart.jumping, player.travel.chart.refusal) = (None, None);
@@ -455,48 +465,15 @@ pub(super) fn without_drops(route: Route, from: Pos, to: Pos) -> Route {
     route
 }
 
-/// The jumps ordered of a walker from where it stands.
-#[derive(Debug, Clone)]
-pub(super) struct Ordered {
-    /// where it stood
-    from: Pos,
-    /// the spots it was told to jump to, the last one last
-    spots: Vec<Pos>,
-    /// when the last was ordered
-    pub(super) at: Instant,
-    /// how many were ordered about there, none of them made
-    tries: u32,
-    /// the game's events up to the last order (what it said of that one comes after)
-    pub(super) seq: i64,
-}
-
 /// How many jumps a companion is told from about one place, none of them made, before no jump is made there.
 const LED_TRIES: u32 = 3;
-/// How near where the last was ordered a walker still stands at the same place (it walks about for a better spot to jump from).
-const SAME_PLACE: f64 = 2.5;
+/// How many it is told that the game says no to at once, each to another spot, before the same.
+const REFUSED_TRIES: u32 = 6;
 /// How long after a jump ordered of one led (not the host) the next is ordered from about there, whatever the game's speed.
 const LED_SETTLE: Duration = Duration::from_millis(2500);
 /// Whether `who` is the host (whose jumps that come to nothing [`in_flight`] keeps off).
 fn host_leads_now(player: &Player, who: &str) -> bool {
     player.story.host.as_deref().is_some_and(|h| same(h, who))
-}
-
-impl Ordered {
-    /// Whether the walker, at `at` now, has come down on the spot it was told to jump to. (A hop up a step lands so near where it began that the hop down
-    /// again was taken for the same one, yet to be made: "made" to where the host stood, it did not land, and the step was held to be ground nothing leads
-    /// out of. The party left the necromancer's cellar by the map from a ledge a metre high, and walked four hundred metres back, 2026-12-23.)
-    fn landed(&self, at: Pos) -> bool {
-        self.spots.last().is_some_and(|spot| super::apart(at, *spot) <= made(self.from, *spot))
-    }
-
-    /// How many jumps ordered of a walker came to nothing so far, where it stands at `from` now: none where it has got away.
-    fn vain(&self, from: Pos) -> u32 {
-        if !self.landed(from) && flat_distance(self.from, from) <= SAME_PLACE && (self.from[1] - from[1]).abs() < 1.0 && self.at.elapsed() < MISSED_AGE {
-            self.tries
-        } else {
-            0
-        }
-    }
 }
 
 /// What anyone jumps, in metres, before its strength adds to it (the game's `Projectile_Jump`: a range of 4.5 m and
@@ -645,6 +622,11 @@ pub(crate) fn off_a_perch(player: &mut Player, who: &str, to: Pos) -> Result<boo
     let Some(way) = super::way_to(player, who, &map, to, from, &off, &[], reach)? else { return Ok(false) };
     let spots: Vec<Pos> = way.legs.iter().map(super::end).collect();
     let Some(landing) = off_to(&spots, from, reach, deep) else { return Ok(false) };
+    // (Nor where it could walk to that spot: that is no perch, but ground whose way on is shut for now. Before the gap in the grove's passage Shadowheart and
+    // Lae'zel hopped backwards over the flat, two metres at a time, away from the host, 2026-12-24.)
+    if joined(&map.grid, from, landing) {
+        return Ok(false);
+    }
     let jumps = jump(player, &map.grid, who, landing)?.is_some();
     if jumps {
         log_info!(LOG, "{who} stands where no walk leads from, [{:.1}, {:.1}, {:.1}]: it jumps off to {landing:?}", from[0], from[1], from[2]);
@@ -677,9 +659,14 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     let key = guid(who).to_string();
     let mut missed = Vec::new();
     let tries = player.travel.chart.ordered.get(&key).map_or(0, |last| last.vain(from));
+    // (The game says no within a twentieth of a second: another spot is told at once, and that one to nobody for a while. Waited out, each refusal cost three
+    // seconds, and the next to jump was told the same spot: "jumping is very wonky", the user, 2026-12-24.)
+    let refused =
+        player.travel.chart.ordered.get(&key).filter(|_| tries > 0).and_then(|last| Some((last.spots.last().copied()?, player.state.outcome(who, last.seq, |spell| spell == "Projectile_Jump")?)));
+    let refused = refused.filter(|(_, no)| *no).map(|(spot, _)| player.travel.chart.no_landing(spot)).is_some();
     // (The host's jumps that come to nothing are kept off by `in_flight`; one led was told the same jump down from the Elfsong's
     // lower roof thirty times over, refused each time, and the party stood waiting for it, 2026-12-16.)
-    if tries >= LED_TRIES && !host_leads_now(player, who) {
+    if tries >= if refused { REFUSED_TRIES } else { LED_TRIES } && !host_leads_now(player, who) {
         let said = player.travel.chart.ordered.get(&key).and_then(|last| player.state.outcome(who, last.seq, |spell| spell == "Projectile_Jump"));
         let said = said.map_or("the game said nothing of the last", |refused| if refused { "the game refused the last" } else { "the last was made, and did not land" });
         log_info!(LOG, "{who} was told to jump to {landing:?} and about it {tries} times and did not ({said}): no jump is made there again this run");
@@ -690,7 +677,7 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     }
     // (One led is told a jump again only once the last has had its time: told three times in a second as she walked up to the lip,
     // Shadowheart was held to jump in vain, and the others walked 200 m round while the party waited a minute and more, 2026-12-18.)
-    if let Some(last) = player.travel.chart.ordered.get(&key).filter(|o| !host_leads_now(player, who) && o.vain(from) > 0 && o.at.elapsed() < LED_SETTLE) {
+    if let Some(last) = player.travel.chart.ordered.get(&key).filter(|o| !refused && !host_leads_now(player, who) && o.vain(from) > 0 && o.at.elapsed() < LED_SETTLE) {
         return Ok(last.spots.last().copied());
     }
     if let Some(last) = player.travel.chart.ordered.get(&key).filter(|o| !o.landed(from) && flat_distance(o.from, from) < SAME_STAND && (o.from[1] - from[1]).abs() < SAME_STAND) {
@@ -730,6 +717,7 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     }
     let long = (down && from[1] - landing[1] > LONG_FALL) || over_water;
     let mut spot = landing;
+    missed.extend(player.travel.chart.no_landings(landing));
     // (The others come after the host, who stands about the landing: the game refuses a jump onto somebody.)
     if long || !missed.is_empty() || !host_leads {
         let mut taken = missed.clone();
@@ -792,14 +780,16 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         }
         return Ok(None);
     }
-    let Some(spot) = travel::harm::lava::landing(player, who, spot, falls::around(grid, landing, from, reach + slack))? else { return Ok(None) };
+    let others = falls::around(grid, landing, from, reach + slack).into_iter().filter(|p| missed.iter().all(|m| flat_distance(*m, *p) > TAKEN)).collect();
+    let Some(spot) = travel::harm::lava::landing(player, who, spot, others)? else { return Ok(None) };
     if long {
         if let Some(host) = player.story.host.clone() {
             travel::scatter(player, &host)?;
         }
         player.travel.falling = Some(Instant::now());
     }
-    let ordered = player.bridge.jump_to(who, spot, tries > 0 && !host_leads)?;
+    // (Of one led what it was told before is dropped: its walks to the lip, ordered over and over, stood in its queue before the jump.)
+    let ordered = player.bridge.jump_to(who, spot, !host_leads)?;
     // (Noted for the ones led, whose jumps came to nothing again and again, the game saying nothing.)
     if !host_leads {
         log_debug!(LOG, "{who}: Projectile_Jump ordered from {from:?} to {spot:?} ({:.1} m; it jumps {reach:.1} m; try {}; {} jumps in the list)", flat_distance(from, spot), tries + 1, missed.len());
@@ -921,15 +911,6 @@ mod tests {
         assert_eq!(off_to(&way, [0.0, 39.0, 0.0], 4.5, LONG_FALL), Some([2.0, 38.0, 0.0]), "the nearest that is a jump");
         assert_eq!(off_to(&way[..1], [0.0, 39.0, 0.0], 4.5, LONG_FALL), None, "too far");
         assert_eq!([36.0, 54.0].map(|y| off_to(&way, [0.0, y, 0.0], 4.5, LONG_FALL)), [None, None], "neither up nor a long way down");
-    }
-
-    #[test]
-    fn jumps_told_in_vain_are_counted_while_the_jumper_stands_about_there() {
-        let told = Ordered { from: [79.8, 47.8, 3.2], spots: vec![[77.75, 45.9, 4.25]], at: Instant::now(), tries: 3, seq: 0 };
-        assert_eq!(told.vain([80.8, 47.3, 3.8]), 3, "walked about for a better spot");
-        assert_eq!(told.vain([77.75, 45.9, 4.25]), 0, "down where it was told to jump to");
-        let up = Ordered { from: [-662.25, 0.08, -342.75], spots: vec![[-662.25, 1.1, -343.75]], at: Instant::now(), tries: 1, seq: 0 };
-        assert!(up.landed([-662.25, 1.1, -343.75]) && !up.landed(up.from), "up a step a metre high");
     }
 
     #[test]

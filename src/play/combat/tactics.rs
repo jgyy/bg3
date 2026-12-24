@@ -312,7 +312,7 @@ pub fn foes(player: &mut Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
             name: c.clone(),
             distance: num(2, 2).unwrap_or(f64::MAX),
             hp: int(4, 1).unwrap_or(i64::MAX),
-            seen: int(3, 2) == Some(1),
+            seen: int(3, 2) == Some(1) && !super::closing::shut_off(player, who, here, c, [x, y, z]),
             at: [x, y, z],
             asleep: int(6, 2) == Some(1) || int(7, 2) == Some(1),
             controller: int(10, 2) == Some(1) || c.contains(CONTROLLER_NAME),
@@ -600,8 +600,14 @@ pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reac
 
 /// The bonus action `who` (standing at `here`) should take once its action is spent, if any: a berserker's frenzied
 /// strike at an enemy in reach.
-pub fn bonus_after(player: &Player, who: &str, t: &Turn, foes: &[Foe], focus: &[&str], here: Pos) -> Result<Option<Bonus>, BridgeError> {
-    let Some(cost) = can_cast(player, who, t, "Target_FrenziedStrike", 0.0)? else { return classes::follow_up(player, who, t, foes, focus, here) };
+pub fn bonus_after(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], focus: &[&str], here: Pos) -> Result<Option<Bonus>, BridgeError> {
+    let Some(cost) = can_cast(player, who, t, "Target_FrenziedStrike", 0.0)? else {
+        // (Nothing of its class to do with it: a shove over an edge, or a bottle, each for an achievement.)
+        return Ok(match classes::follow_up(player, who, t, foes, focus, here)? {
+            None => super::kit::spare_bonus(player, who, t, foes, here)?,
+            found => found,
+        });
+    };
     let near: Vec<Foe> = foes.iter().filter(|e| in_reach(here, e)).cloned().collect();
     let Some(enemy) = target(&near, focus, &[], MELEE_REACH) else { return Ok(None) };
     Ok(raging(player, who)?.then(|| Bonus::Spell("Target_FrenziedStrike", enemy.name.clone(), cost)))

@@ -27,7 +27,7 @@ const SILENCES_ABOUT: &str = "SILENCED_AURA";
 /// The blessings that give all a long rest does, a night's or not: the devices of the nautiloid's kind and the pool of Raphael's boudoir, and the last battle's.
 const MADE_WHOLE: [&str; 2] = ["TUT_RESTORATION", "END_RESTORATION"];
 /// What the game lays on the dragon Ansur as his flight is broken, by his death or a stun: the achievement "Crash Landing" is given for it.
-const OUT_OF_THE_AIR: &str = "DRAGON_SKELETAL_FLIGHTSTATE_INTERRUPTED";
+pub(crate) const OUT_OF_THE_AIR: &str = "DRAGON_SKELETAL_FLIGHTSTATE_INTERRUPTED";
 /// The status of one who took in the Astral-touched tadpole (`TAD_PARTIAL_CEREMORPH`): the powers screen holds six tadpoles more for them.
 pub(crate) const HALF_ILLITHID: &str = "TAD_PARTIAL_CEREMORPH";
 /// What the statuses that take a character out of a fight have in their names (it cannot act, or not as it would).
@@ -182,6 +182,8 @@ pub struct GameState {
     /// who struck one of the party in the running fight (their full names, until the fight ends): whoever strikes is a foe, whatever
     /// the bot was told of it (see `combat::plans::bystander`)
     pub strikers: std::collections::BTreeSet<String>,
+    /// the last event that told of somebody struck or missed (GUIDs): whether what was loosed at them got to them
+    pub reached: BTreeMap<String, i64>,
     /// whose turns ran out in the running fight with nothing done (their full names), and how many in a row: the game's own mind for them is stuck
     pub stuck: BTreeMap<String, u32>,
 }
@@ -248,8 +250,13 @@ impl GameState {
     }
 
     /// Whether `name` is one of the party's.
-    fn ours(&self, name: &str) -> bool {
+    pub(crate) fn ours(&self, name: &str) -> bool {
         name.contains("Player") || self.party.contains(guid(name))
+    }
+
+    /// Whether credits rolled now are the story's end.
+    pub(crate) fn ends_here(&self) -> bool {
+        self.flags.contains(BRAIN_CLAIMED) || self.level.as_deref().is_none_or(|l| l.starts_with("EPI"))
     }
 
     /// Takes in one event.
@@ -300,6 +307,7 @@ impl GameState {
                     self.overlapping.clear();
                     self.disabled.clear();
                     self.strikers.clear();
+                    self.reached.clear();
                     self.stuck.clear();
                     self.round = 0;
                 }
@@ -386,8 +394,12 @@ impl GameState {
             "FlagCleared" => {
                 self.flags.remove(e.s(0));
             }
+            "MissedBy" => {
+                self.reached.insert(guid(e.s(0)).to_string(), e.seq);
+            }
             "AttackedBy" => {
                 let (struck, by) = (e.s(0), e.s(1));
+                self.reached.insert(guid(struck).to_string(), e.seq);
                 // (Told in the log, whatever did it: what harmed the party out of a fight was nowhere to be read afterwards.)
                 if e.i(4) > 0 && !self.in_combat() && self.ours(struck) && fresh(e.ms) {
                     log_info!(LOG, "{struck} is hurt out of a fight: {} points of {}, by {by} with {} ({})", e.i(4), e.s(3), e.s(2), e.s(5));
@@ -494,7 +506,7 @@ impl GameState {
             // (The second act's lost end, Gale let off at Moonrise, and the last battle's roll them too, over the party's graves: only
             // those after the party six months on are the story's end, and those of a brain claimed for one's own, which no party follows:
             // the game goes to its main menu from there (Act3c_END_GodsAndMonsters.txt, `GameEnd`), and the save before was played over again.)
-            "CreditsEnded" => self.credits = self.credits || self.flags.contains(BRAIN_CLAIMED) || self.level.as_deref().is_none_or(|l| l.starts_with("EPI")),
+            "CreditsEnded" => self.credits = self.credits || self.ends_here(),
             "MovieStarted" => self.movie = true,
             "MovieFinished" | "MoviePlaylistFinished" => self.movie = false,
             _ => {}
@@ -550,6 +562,11 @@ impl GameState {
         // (One counterspelled was no refusal.)
         let countered = self.countered.get(guid(who)).is_some_and(|&at| at > seq);
         since.map(|c| c.refused && !countered).min()
+    }
+
+    /// Whether anything loosed or struck at `target` got to it after the event `seq`, hit or missed.
+    pub fn came_to(&self, target: &str, seq: i64) -> bool {
+        self.reached.get(guid(target)).is_some_and(|at| *at > seq)
     }
 
     /// Whether a combat is running.

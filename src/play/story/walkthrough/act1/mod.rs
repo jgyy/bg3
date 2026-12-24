@@ -90,7 +90,7 @@ const COMPANY_AVOID: &[&str] = &[
     "not getting involved",
 ];
 /// The flag set once all three are dead.
-pub(in crate::play::story::walkthrough) const LEADERS_DEAD: &str = "GOB_State_LeadersAreDead_a1c5b01f-4b7f-47ab-82b0-d24d9c6d8bc6";
+pub(crate) const LEADERS_DEAD: &str = "GOB_State_LeadersAreDead_a1c5b01f-4b7f-47ab-82b0-d24d9c6d8bc6";
 /// The three who hunt Karlach from the tollhouse, calling themselves paladins of Tyr (Act1_PLA_KarlachRecruitment.txt).
 const FALSE_PALADINS: [&str; 3] =
     ["S_PLA_Refugee_001_a43d1d6c-d397-4d2d-adb4-ead3b10cb189", "S_PLA_Refugee_002_97ae38c5-550d-4585-9f9e-a0494ecb863a", "S_PLA_Refugee_003_bf6a657e-091c-43e5-b18a-a2ca7ca7e511"];
@@ -175,6 +175,8 @@ const US_FOLLOWS: &str = "TUT_Lab_DevourerIsFollower_fdac4665-45bf-40ec-9f87-126
 const POD_RUNE: &str = "S_TUT_TransformChamber_PodKey_19df3203-a4fb-4513-be14-fe036acffc0e";
 /// The mind-drain machine's lever that frees its captives.
 const DRAIN_FREE_LEVER: &str = "S_TUT_TransformChamber_Lever_003_72b5d40e-6c60-48fe-99ad-5170d0f19fdd";
+/// The mind-drain machine's lever that sets its captives on whoever pulls it.
+const DRAIN_HOSTILE_LEVER: &str = "S_TUT_TransformChamber_Lever_001_7dff92d1-6954-434a-a336-dd3933782314";
 /// Set once the mind-drain machine is destroyed (any of its three levers does it).
 const DRAIN_MACHINE_GONE: &str = "TUT_TransformChamber_State_MindDrainingMachineDestroyed_d6df60d9-46ef-4925-a06b-a6f71840a988";
 /// Set once Shadowheart's pod has opened (she then waits to be spoken to).
@@ -258,12 +260,13 @@ pub(crate) fn in_inn_yard(at: [f64; 3]) -> bool {
 
 /// Whether the objective of this name is one of the burning inn's.
 pub(crate) fn inn_named(name: &str) -> bool {
-    name.contains("burning inn") || name.contains("counsellor") || name.contains("innkeeper")
+    name.contains("burning inn") || name.contains("counsellor") || name.contains("innkeeper") || name.contains("Benryn")
 }
 
-/// Whether `o` is one of the objectives of the burning inn (what holds the party only once the inn is entered, [`inn_holds`]).
+/// Whether `o` is one of the objectives of the burning inn (what holds the party only once the inn is entered, [`inn_holds`]). (The burnt door before Benryn was none by its name: it was
+/// passed over, he was freed by the other door, and burned, 2026-12-24.)
 pub(crate) fn inn_objective(o: &Objective) -> bool {
-    o.level == "WLD_Main_A" && (o.name.contains("burning inn") || o.name.contains("counsellor"))
+    o.level == "WLD_Main_A" && inn_named(o.name)
 }
 
 /// The gnome of the windmill, Barcus Wroot.
@@ -444,9 +447,15 @@ const HUNT_REWARD_OFFERED: &str = "DEN_TieflingRefugees_Quest_HuntRewardOffered_
 const JERGAL_MET: (&str, &str) = ("GLO_Jergal_HasMet_c8c4ec60-7a6a-4ab6-a6f8-3e6b75df1bc6", "CAMP_GLO_State_InCamp_161b7223-039d-4ebe-986f-1dcd9a66733f");
 /// Whether the snake had the child.
 const ARABELLA_DIED: &str = "DEN_ShadowDruid_State_KidDied_5b5de896-e733-47ae-81df-85a4b25ebfd1";
-/// Set once Karlach turns on the party (`Act1_PLA_KarlachRecruitment.txt`), and once she leaves Wyll's confrontation in anger.
+/// Set once Karlach turns on the party (`Act1_PLA_KarlachRecruitment.txt`).
 const KARLACH_HOSTILE: &str = "PLA_KarlachRecruitment_Event_KarlachHostile_cb16919b-08da-485c-a9df-7911ba1572d1";
-/// The latter.
+/// Set as Wyll, met at the grove, tells Karlach, the party's leader, that he will come for her.
+const WYLL_THREATENED: &str = "Wyll_Recruitment_Event_ThreatenedKarlach_dae4c6fe-2a15-0050-916e-fb31bb15cab5";
+/// Set as Wyll goes his own way after that night.
+const WYLL_LEFT: &str = "ORI_WyllConfrontation_State_WyllLeft_9d982de1-c1dd-d766-8626-9c7a598f4c90";
+/// The night he comes for her.
+const WYLLS_NIGHT: &str = "sleep for the night Wyll comes for Karlach";
+/// Set once she leaves the confrontation with him in anger.
 const KARLACH_LEFT_HOSTILE: &str = "ORI_WyllConfrontation_State_KarlachLeftHostile_7571e7ce-ed9c-4495-a8c7-1bba1fc01c74";
 /// Whom the helm's fight is fought against for their experience, in order: the weak devils (a blow each), then Commander Zhalk while the mind flayer is at him (on
 /// Explorer he has 105 hit points of his 150, bg3.wiki/wiki/Commander_Zhalk), and the mind flayer, who turns on the party as soon as he has fallen
@@ -460,6 +469,8 @@ const HELM_DEVILS: &[&str] = &[
     "S_TUT_Helm_DevilBackUp_003_a73bd45a-99b6-4486-a280-846ddd586b78",
     "S_TUT_Helm_Devil_005_ed103005-fd71-457d-ae6c-39654bbd8f2e",
     "S_TUT_Helm_MindFlayer_22a400ec-5f01-4659-82e1-aed0b203c846",
+    "S_TUT_Helm_BackUpCambion_002_5a7d3c96-3b98-4601-85ba-67f6bea52959",
+    "S_TUT_Helm_BackUpCambion_001_dfd44248-1212-4eb9-a6b4-8d7335ad57f7",
 ];
 
 /// The stretch's beginning, in order: the Nautiloid, the company, the grove's gate and the child the druids hold.
@@ -524,25 +535,33 @@ pub(super) const LINE: &[Objective] = &[
     // sets no flag for it, so it is pulled once; the machine's other levers, which would still kill the captives or turn them on
     // the party, are among what the ship's touching leaves alone.
     Objective { optional: true, stays: true, once: true, ..plain("free the captives of the mind-drain machine", "TUT_Avernus_C", Goal::UseOnce(DRAIN_FREE_LEVER), Done::Flag(DRAIN_MACHINE_GONE)) },
+    // (The "Free" lever only has them spoken of: the two stay in their seats, their minds drained, and die with the ship. The lever beside it sets them on the party, for ten points of
+    // experience a head: "i wanted prologue to be fully explored thanks and maximise exp gain", the user, 2026-12-24.)
+    Objective {
+        optional: true,
+        stays: true,
+        once: true,
+        ..plain("fight the captives the mind-drain machine sets loose", "TUT_Avernus_C", Goal::UseOnce(DRAIN_HOSTILE_LEVER), Done::Flag(DRAIN_MACHINE_GONE))
+    },
     // The whole ship is walked before the helm: nothing leads back to it once it has crashed (the crash site, the beach,
     // is the wilderness's, and explored with it).
     plain("explore the Nautiloid", "TUT_Avernus_C", Goal::Explore, Done::GivenUp("explore the Nautiloid")),
     // The Nautiloid (TUT_Helm.txt): using the helm's control panel (the transponder) starts the crash.
     Objective {
         in_combat: Some("TUT_Helm"),
-        // (All but the two cambions are fought for their experience, the user's wish, 2026-12-23: "eat up all possible exp there": the devils, Zhalk and the mind
-        // flayer are 58 points of the hundred a party of level 1 lacks for the second. The cambions struck Us down that day with all of that won: with only they
-        // left, or from the 11th round (the ship crashes as the 16th begins), the transponder is made for.)
+        // (All are fought for their experience, the user's wish, 2026-12-23: "eat up all possible exp there", and 2026-12-24: "maximise exp gain": with the devils, Zhalk and the mind
+        // flayer dead by the 7th round and nobody hurt, the party was 42 points short of the second level, which the two cambions have. They come last, and from the 12th round (the
+        // ship crashes as the 16th begins) the transponder is made for.)
         focus: HELM_DEVILS,
-        after_round: 11,
-        spare: &["TUT_Helm_BackUpCambion", "Helm_Dead_"],
+        after_round: 12,
+        spare: &["Helm_Dead_"],
         ..plain("use the Nautiloid's transponder", "TUT_Avernus_C", Goal::Use("S_TUT_Helm_ControlPanel_bcbba417-6403-40a6-aef6-6785d585df2a"), Done::LeftLevel("TUT_Avernus_C"))
     },
     // The crash site (WLD_Main_A): three companions for a party of four.
     Objective { prefer: RECRUIT, ..plain("recruit Shadowheart", "WLD_Main_A", Goal::Talk(SHADOWHEART), SHADOWHEART_JOINED) },
     // Act1_CHA_LaezelRecruit.txt: the two tieflings who caged her (Damays and Nymessa) are sent off alive, never fought (the user, 2026-12-20: "when freeing
     // laezel in act 1, try to avoid killing the 2 tieflings who trapped her"): the lie that she is dangerous and best left to the party sets
-    // `TieflingsLeaveAlone`, and they walk away (the answers are the scene's own, in `dialog::answers::SCENES`). A lie they did not believe, a
+    // `TieflingsLeaveAlone`, and they walk away (the answers are the scene's own, in `dialog::scenes::SCENES`). A lie they did not believe, a
     // blow, or her handed over to them is taken back by the save made as this step began, and the lie told again; given up after the tries
     // `undo` has, the cage is broken as before.
     Objective {
@@ -579,7 +598,12 @@ pub(super) const LINE: &[Objective] = &[
     // cave, and is asked along there. Before Karlach, and before the Mountain Pass: he leaves the grove for good
     // when she is recruited first, and when the pass is entered without him.
     grow!("grow to level 2 for the grove", "WLD_Main_A", 2),
-    Objective { needs: Some(&grown!("grow to level 2 for the grove", 2)), prefer: COMPANY, avoid: COMPANY_AVOID, ..plain("recruit Wyll", "WLD_Main_A", Goal::Talk(WYLL), Done::Flag(ON_THE_TEAM[1])) },
+    Objective {
+        needs: Some(&grown!("grow to level 2 for the grove", 2)),
+        prefer: COMPANY,
+        avoid: COMPANY_AVOID,
+        ..plain("recruit Wyll", "WLD_Main_A", Goal::Talk(WYLL), Done::Either(&Done::Flag(ON_THE_TEAM[1]), &Done::Flag(WYLL_THREATENED)))
+    },
     // The courier's dog, by its dead master (Act1a_FOR_Courier.txt): befriended, it comes to the camp.
     Objective {
         optional: true,
@@ -606,38 +630,22 @@ pub(super) const WILDS: &[Objective] = &[
     // entrance, and a great barrel where the counsellor jumps down to ("We can talk when you get me out of here!").
     // Then up: a door on the way is jammed by the fire and gives way only to blows, and the locked door of the
     // counsellor's room, used, brings on a talk in which it is broken down. Gone to at once: the inn burns down as
-    // soon as the party leaves. (The host alone goes into the fire.)
+    // soon as the party leaves. (The whole party goes in, chained as everywhere: the host went alone, the others were unlinked in the yard forty metres off and gone back for between
+    // the one step and the next: "dont separate the party thanks", the user, 2026-12-24.)
     // (The rubble used brings on the Flaming Fists' talk, where Wyll's "you heard her" pushes it down with no roll, else a roll of strength
     // (bg3.wiki, Rescue the Grand Duke); struck at, it stood half a minute, 2026-12-17. Struck only where that came to nothing.)
     Objective {
         optional: true,
-        alone: true,
         stays: true,
         prefer: &["you heard her", "push against", "onward", "push!"],
         ..plain("push the rubble out of the burning inn's door", "WLD_Main_A", Goal::Use(INN_RUBBLE), Done::Either(&Done::Flag(INN_RUBBLE_GONE), &INN_OVER))
     },
-    Objective {
-        optional: true,
-        alone: true,
-        stays: true,
-        ..plain("clear the way into the burning inn", "WLD_Main_A", Goal::Attack(INN_RUBBLE), Done::Either(&Done::Flag(INN_RUBBLE_GONE), &INN_OVER))
-    },
-    Objective {
-        optional: true,
-        alone: true,
-        stays: true,
-        ..plain("smash the barrel in the counsellor's way", "WLD_Main_A", Goal::Attack(INN_BARREL), Done::Either(&Done::Destroyed(INN_BARREL), &INN_OVER))
-    },
+    Objective { optional: true, stays: true, ..plain("clear the way into the burning inn", "WLD_Main_A", Goal::Attack(INN_RUBBLE), Done::Either(&Done::Flag(INN_RUBBLE_GONE), &INN_OVER)) },
+    Objective { optional: true, stays: true, ..plain("smash the barrel in the counsellor's way", "WLD_Main_A", Goal::Attack(INN_BARREL), Done::Either(&Done::Destroyed(INN_BARREL), &INN_OVER)) },
     // The key of the counsellor's door lies in the pack of the innkeeper, dead at the inn's west end: taken first, the door gives way to it with no
     // roll and no blow (without it the door was used four times and nothing came of it, and the party stood in the fire by it, 2026-12-18). Only after the
     // rubble and the barrel are cleared: the way to the innkeeper leads through the inn, and the key was walked towards from the yard in vain.
-    Objective {
-        optional: true,
-        alone: true,
-        stays: true,
-        braves: true,
-        ..plain("take the innkeeper's key to the counsellor's door", "WLD_Main_A", Goal::Take(INN_KEY), Done::Either(&HAS_INN_KEY, &INN_OVER))
-    },
+    Objective { optional: true, stays: true, braves: true, ..plain("take the innkeeper's key to the counsellor's door", "WLD_Main_A", Goal::Take(INN_KEY), Done::Either(&HAS_INN_KEY, &INN_OVER)) },
     // Benryn, the half-elf pinned under a beam in the same inn (Act1_PLA_TavernInvestigation_Surroundings.txt): the inn's end is his, as it is the counsellor's.
     // Before the counsellor: whichever door of his room gives way first sets it on fire (`PROC_PLA_Tavern_StartCollapse`), and he, five hit points in all, is
     // dead a quarter of a minute later ("i think someone ally died fix it", the user, 2026-12-23). By the burnt door in the south, struck down by all: he lies
@@ -651,7 +659,6 @@ pub(super) const WILDS: &[Objective] = &[
     },
     Objective {
         optional: true,
-        alone: true,
         stays: true,
         braves: true,
         hurried: true,
@@ -664,7 +671,6 @@ pub(super) const WILDS: &[Objective] = &[
     // The door, used with the key in the pack, unlocks (the door's talk, with its rolls, is for those without one).
     Objective {
         optional: true,
-        alone: true,
         stays: true,
         braves: true,
         prefer: &["unlock", "open"],
@@ -672,7 +678,6 @@ pub(super) const WILDS: &[Objective] = &[
     },
     Objective {
         optional: true,
-        alone: true,
         stays: true,
         braves: true,
         prefer: &["break", "kick", "smash", "force", "stand back"],
@@ -686,14 +691,13 @@ pub(super) const WILDS: &[Objective] = &[
     },
     Objective {
         optional: true,
-        alone: true,
         stays: true,
         braves: true,
         ..plain("break down the counsellor's door", "WLD_Main_A", Goal::Attack(FLORRICK_DOOR), Done::Either(&Done::Destroyed(FLORRICK_DOOR), &INN_OVER))
     },
     // (The counsellor is out once past the entrance; the host stays by them till then.)
     // (Spoken to, not stood by: the talk once they are out is what sets the inn over, and the host stood ten metres off in the fire, with no way to them, 2026-12-18.)
-    Objective { optional: true, alone: true, stays: true, braves: true, ..plain("see the counsellor out of the burning inn", "WLD_Main_A", Goal::Talk(FLORRICK), INN_OVER) },
+    Objective { optional: true, stays: true, braves: true, ..plain("see the counsellor out of the burning inn", "WLD_Main_A", Goal::Talk(FLORRICK), INN_OVER) },
     // The gnome the goblins strapped to the windmill's sail (Act1_FOR_UnfortunateGnome*.txt): the windmill is stopped
     // (its second lever; the first spins it faster, and the gnome off it), and the chains opened. Before any exploring,
     // and long before another land is gone to (he dies as the level is left with him still on it): he comes to the camp.
@@ -779,7 +783,8 @@ pub(super) const WILDS: &[Objective] = &[
     // The Dank Crypt's tomb of Jergal (Act1_CHA_Chapel.txt, GLO_Jergal.txt): Withers, the camp's reviver, is freed by
     // opening the side chamber, putting the five skeletons it wakes down, and opening the lid; he comes to the camp a
     // rest later.
-    Objective { optional: true, ..plain("open the crypt's secret chamber", "WLD_Main_A", Goal::Use(JERGAL_BUTTON), Done::Flag(JERGAL_ROOM_OPEN)) },
+    // (The flag of the open chamber is cleared as the lid is opened: the button was pressed four times more for it, 2026-12-24.)
+    Objective { optional: true, ..plain("open the crypt's secret chamber", "WLD_Main_A", Goal::Use(JERGAL_BUTTON), Done::Either(&Done::Flag(JERGAL_ROOM_OPEN), &Done::Flag(CRYPT_SKELETONS_DOWN))) },
     Objective { optional: true, rested: true, focus: &[CRYPT_SKELETON], ..plain("put down the crypt's skeletons", "WLD_Main_A", Goal::Attack(CRYPT_SKELETON), Done::Flag(CRYPT_SKELETONS_DOWN)) },
     Objective {
         optional: true,
@@ -811,6 +816,9 @@ pub(super) const WILDS: &[Objective] = &[
         undo: &[KARLACH_HOSTILE, KARLACH_LEFT_HOSTILE],
         ..plain("recruit Karlach", "WLD_Main_A", Goal::Talk(KARLACH), Done::Either(&Done::Flag(ON_THE_TEAM[2]), &Done::Unset(PALADINS_DEFEATED)))
     },
+    // (With Karlach the leader Wyll does not come along at the grove: he knows her for the devil he hunts, stays his blade for the children's sake and "won't be far behind". A night after, he
+    // stands in the camp (`CAMP_WyllConfrontation_NotRecruited_CFM`), sees the truth and is asked along. Talked to at the grove twelve times: "now stuck talking to wyll", the user, 2026-12-24.)
+    Objective { optional: true, needs: Some(&Done::Flag(WYLL_THREATENED)), ..plain(WYLLS_NIGHT, "WLD_Main_A", Goal::Nights, Done::Either(&Done::Flag(ON_THE_TEAM[1]), &Done::Flag(WYLL_LEFT))) },
 ];
 
 /// The way out of the wild country, and the Mountain Pass up to the githyanki crèche.

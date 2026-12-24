@@ -386,6 +386,13 @@ impl Bridge {
         Ok(v.as_array().map(|found| found.iter().map(lenient::model::<ui::Selected<ui::Held>>).map(|e| (e.id, e.values)).collect()).unwrap_or_default())
     }
 
+    /// What every cell of the window a night's supplies are picked in holds, by the cell's element.
+    pub fn supplies_held(&self) -> Result<std::collections::HashMap<i64, ui::Supply>, BridgeError> {
+        self.count("ui data");
+        let v = self.post("/ui/data", &json!({ "class": "LSEntityObject", "select": ["Object.EntityUUID", "Object.Count"] }))?;
+        Ok(v.as_array().map(|found| found.iter().map(lenient::model::<ui::Selected<ui::Supply>>).map(|e| (e.id, e.values)).collect()).unwrap_or_default())
+    }
+
     /// The window and the input.
     pub fn sdl(&self) -> Result<SdlStatus, BridgeError> {
         Ok(lenient::model(&self.get("/sdl")?))

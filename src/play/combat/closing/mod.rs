@@ -7,6 +7,7 @@ mod goal;
 mod party;
 mod refuge;
 mod sight;
+mod spoils;
 
 use std::time::{Duration, Instant};
 
@@ -26,7 +27,7 @@ pub(super) use channel::{hide, keep, unseen};
 pub(super) use goal::{casts_there, go_through, make_for};
 pub(super) use party::{join_fight, regroup, spread, strays, Ground, DISENGAGE};
 pub(super) use refuge::{given_back, step_off};
-pub(super) use sight::{into_cover, into_sight};
+pub(super) use sight::{into_cover, into_sight, landed, shut_off, Walls};
 
 /// A walk nearer an enemy.
 #[derive(Debug, Clone, PartialEq)]
@@ -937,13 +938,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_helm_is_fought_for_zhalk_and_the_mind_flayer_and_left_to_the_cambions() {
+    fn the_helm_is_fought_for_all_it_holds_until_the_ship_is_about_to_crash() {
         let helm = crate::play::story::walkthrough::MAIN_LINE.iter().find(|o| o.name == "use the Nautiloid's transponder").expect("in the line");
         let foe = |name: &str| Foe { name: name.into(), distance: 3.0, hp: 105, seen: true, at: [0.0; 3], asleep: false, controller: false, level: 1, whole: 1 };
         let zhalk = [foe("S_TUT_Helm_Devil_005_ed103005-fd71-457d-ae6c-39654bbd8f2e"), foe("S_TUT_Helm_BackUpCambion_001_dfd44248")];
         assert!(!under_fire(helm, &zhalk, 5), "his experience first");
-        assert!(under_fire(helm, &zhalk[1..], 5), "with only a cambion left, the console");
-        assert!(under_fire(helm, &zhalk, 11), "before the ship crashes");
+        assert!(!under_fire(helm, &zhalk[1..], 8), "the cambions' too");
+        assert!(under_fire(helm, &zhalk, 12), "before the ship crashes");
         assert!(helm.focus.iter().any(|f| zhalk[0].name.contains(f)));
     }
 

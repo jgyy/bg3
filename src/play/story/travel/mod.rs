@@ -34,9 +34,9 @@ mod flood;
 mod group;
 pub(in crate::play::story) use group::linked;
 pub(in crate::play::story) use group::look_again;
+pub(crate) use group::{before_the_gap, holds_for_others, make_room, to_follow, Across};
 use group::{comes, left_behind};
 pub(in crate::play::story) use group::{gather, goes_alone, muster};
-pub(crate) use group::{holds_for_others, make_room, to_follow, Across};
 pub use group::{join, keep_chained, keep_chained_in_fights, part, together, trailing, walk_up_stalled};
 pub(crate) mod ladder;
 mod leaps;
@@ -810,8 +810,7 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
             continue;
         }
         if player.bridge.is("IsInCombat", &member)? {
-            // (A fight is no time spent not coming: two who had stood cut off through one were given up on the moment it ended,
-            // and never called, with the host unable to get back up to them.)
+            // (A fight is no time spent not coming: two who had stood cut off through one were given up on the moment it ended, and never called.)
             if !left_behind(player, &member) {
                 player.travel.recalls.remove(&member);
             }
@@ -819,8 +818,7 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
         }
         let d = player.bridge.distance(&member, host)?.unwrap_or(0.0);
         let mut together = linked(player, &member, host)?;
-        // (Linked again as soon as it is on the host's own ledge: only one still up on a ledge above is left unlinked,
-        // which would jump after the host from where it stands.)
+        // (Linked again as soon as it is on the host's own ledge: one still up on a ledge above would jump after the host from where it stands.)
         let here = !falling || matches!(player.bridge.position(&member)?, Some(p) if on_the_ledge(player, host, p, at)?);
         if !together && d <= STRAY && here && !leaps::over(player, &member) && !super::chart::passing(player, &member)? && !super::chart::across_a_drop(player, &member, host)? {
             // (The engine links none from afar: then it is called nearer first.)
@@ -831,9 +829,12 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
             }
         }
         let Some(stands) = player.bridge.position(&member)? else { continue };
-        // (One beyond a trap the party has spotted follows no farther by itself: it is led right across, not left to the
-        // following once it is near, which walked it back from the trap's edge each time.)
-        // (Nor one on the far side of the gap the host has just jumped, however near.)
+        // (One beyond a trap the party has spotted is led right across: the following walked it back from the trap's edge each time.)
+        // (Nor one on the far side of the gap the host has just jumped, however near: they come over one at a time.)
+        if group::let_be(player, host, &member, stands)? {
+            called = true;
+            continue;
+        }
         let at_the_gap = group::beyond(player, stands);
         let held_back = d > ACROSS_NEAR && player.story.loot.traps.between(stands, at) || at_the_gap || group::gone_for(player, &member, stands, d);
         if d <= TRAILING && (together || d <= LINK_NEAR) && !held_back {
@@ -865,8 +866,7 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
         }
         let far = d > MEET_FAR && recall.since.elapsed() > MEET_AFTER;
         if recall.walked.1.elapsed() > NO_NEARER || recall.since.elapsed() > LONG_WAY || far {
-            // The party stays together: one who does not come when called is gone back for by the host itself
-            // (the others follow it), and only where no way leads to it either is it left for a while.
+            // The party stays together: one who does not come when called is gone back for by the host itself, and left for a while where no way leads.
             if recall.fetched.get_or_insert(now).elapsed() < FETCH_FOR {
                 if fetch.is_none() {
                     fetch = Some(member.clone());

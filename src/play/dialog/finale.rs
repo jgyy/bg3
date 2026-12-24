@@ -5,7 +5,7 @@
 //! turns mind flayer; the brain is told to destroy the tadpoles and itself; Lae'zel stays in Faerûn, Gale hands the crown to Mystra,
 //! Karlach goes back to Avernus with Wyll. Every word below is the game's own, out of the dialogs named.)
 
-/// A talk known by a part of its name: what to say in it, best first, and what never to say (see `super::answers::SCENES`).
+/// A talk known by a part of its name: what to say in it, best first, and what never to say (see `super::scenes::SCENES`).
 pub(super) type Scene = (&'static str, &'static [&'static str], &'static [&'static str]);
 
 /// The level the last battle and the docks are in.

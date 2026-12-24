@@ -3,7 +3,7 @@
 //! since. This is played on a branch, from before the pool to the Shadowfell, where three orchids grow in the cursed lands.
 
 use super::super::{plain, Done, Goal, Objective, SHADOWHEART};
-use super::{Branch, Leg, BEFORE_THE_POOL};
+use super::{Branch, Leg, BEFORE_THE_POOL, THE_POOL};
 
 /// Steam's own name of the achievement.
 const TO_BLOOM: &str = "BG3_Quest48";
@@ -14,6 +14,20 @@ const BY_THE_HOUSE: &str = "Shadowed Battlefield";
 /// The orchids that grow within a walk of it: by the chasm behind the house, and by the three dead Harpers.
 const ORCHIDS: [&str; 2] = ["S_SCL_ShadowheartOrchid_001_00ac5dfa-3f87-4e1b-b5a8-7adf32633461", "S_SCL_ShadowheartOrchid_000_2328fb34-5597-4ca2-a1a8-58cc494b751d"];
 
+/// What is said to her for it: the gift before the question that leads to it, that one before what has her tell of the flower.
+pub(crate) const SAID: &[&str] =
+    &["i have one right here", "a night orchid - here, take it", "night orchids were your favourite flowers", "yourself besides shar, besides tadpoles", "get to know you more, shadowheart"];
+/// The flower is given her (`GLO_Achievements_Gustav.txt`), or can be no more: she serves Shar no longer, nor tells of it.
+const GIVEN: Done = Done::Either(&Done::Flag("ORI_Shadowheart_State_NightsongPoint_GaveNightOrchid_cd01256d-93df-4d80-8d94-1233fe16ddf6"), &Done::Flag(super::super::act2::IN_THE_SHADOWFELL));
+
+/// The gift made on the way of a campaign that has it before it: on the second act's line, before the pool to the Shadowfell, with no save gone back to.
+pub(crate) const ON_THE_LINE: &[Objective] = &[
+    Objective { optional: true, prefer: SAID, with: &[SHADOWHEART], ..plain("ask Shadowheart about herself on the way", "SCL_Main_A", Goal::Talk(SHADOWHEART), Done::Either(&TOLD, &GIVEN)) },
+    Objective { optional: true, needs: Some(&TOLD), ..plain("pick a night orchid behind Oliver's house for Shadowheart", "SCL_Main_A", Goal::Take(ORCHIDS[0]), Done::Either(&ORCHID, &GIVEN)) },
+    Objective { optional: true, needs: Some(&TOLD), ..plain("pick a night orchid by the dead Harpers for Shadowheart", "SCL_Main_A", Goal::Take(ORCHIDS[1]), Done::Either(&ORCHID, &GIVEN)) },
+    Objective { optional: true, prefer: SAID, needs: Some(&ORCHID), with: &[SHADOWHEART], ..plain("give Shadowheart a night orchid on the way", "SCL_Main_A", Goal::Talk(SHADOWHEART), GIVEN) },
+];
+
 /// One of them in the party's packs. (By name: what the party carries of a kind is looked at every so often only, and with the first in the
 /// pack it set out for the second, 2026-12-22.)
 const ORCHID: Done = Done::Either(&Done::Held(ORCHIDS[0]), &Done::Held(ORCHIDS[1]));
@@ -23,6 +37,7 @@ pub(super) const ORCHIDS_GIFT: Branch = Branch {
     name: "orchid",
     achievement: TO_BLOOM,
     from: BEFORE_THE_POOL,
+    begins: THE_POOL,
     legs: &[Leg::Own(&[
         Objective { optional: true, with: &[SHADOWHEART], ..plain("ask Shadowheart about herself", "SCL_Main_A", Goal::Talk(SHADOWHEART), TOLD) },
         Objective {
@@ -36,8 +51,7 @@ pub(super) const ORCHIDS_GIFT: Branch = Branch {
         Objective { optional: true, needs: Some(&TOLD), ..plain("pick the night orchid by the dead Harpers", "SCL_Main_A", Goal::Take(ORCHIDS[1]), ORCHID) },
         Objective { optional: true, needs: Some(&ORCHID), with: &[SHADOWHEART], ..plain("give Shadowheart the night orchid", "SCL_Main_A", Goal::Talk(SHADOWHEART), Done::Had(TO_BLOOM)) },
     ])],
-    // (The gift before the question that leads to it, that one before what has her tell of the flower.)
-    says: &["i have one right here", "a night orchid - here, take it", "night orchids were your favourite flowers", "yourself besides shar, besides tadpoles", "get to know you more, shadowheart"],
+    says: SAID,
     spares: &[],
 };
 

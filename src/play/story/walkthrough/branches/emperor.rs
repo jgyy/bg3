@@ -20,14 +20,19 @@ pub(super) const EMPEROR: Branch = Branch {
     name: "emperor",
     achievement: MIND_BLOWN,
     from: BEFORE_HIS_NIGHT,
-    legs: &[Leg::Own(&[
-        Objective { optional: true, ..plain("set foot in the Emperor's old lair", "CTY_Main_A", Goal::Reach(LAIR, 1.5), LAIR_ENTERED) },
-        Objective {
-            needs: Some(&LAIR_ENTERED),
-            avoid: &["pull away", "second thoughts", "just isn't the time", "misread the signs", "you freak", "stick to business", "have to be allies", "rip your head off"],
-            ..plain("sleep until the Emperor comes in a dream", "CTY_Main_A", Goal::Nights, Done::Had(MIND_BLOWN))
-        },
-    ])],
+    begins: "open the Elfsong's wine cask",
+    // (The way into his lair first, where the save is from before it.)
+    legs: &[
+        Leg::Main(&["open the Elfsong's wine cask", "fight the githyanki behind the Elfsong's wine cask"]),
+        Leg::Own(&[
+            Objective { optional: true, ..plain("set foot in the Emperor's old lair", "CTY_Main_A", Goal::Reach(LAIR, 1.5), LAIR_ENTERED) },
+            Objective {
+                needs: Some(&LAIR_ENTERED),
+                avoid: &["pull away", "second thoughts", "just isn't the time", "misread the signs", "you freak", "stick to business", "have to be allies", "rip your head off"],
+                ..plain("sleep until the Emperor comes in a dream", "CTY_Main_A", Goal::Nights, Done::Had(MIND_BLOWN))
+            },
+        ]),
+    ],
     // (The tentacle taken tells where to go on from there; leaning in asks for a roll of History first.)
     says: &[
         "true.",
@@ -52,7 +57,7 @@ mod tests {
     /// What is said of `texts` on the branch.
     fn said<'a>(texts: &[&'a str]) -> Option<&'a str> {
         let offered: Vec<Answer> = texts.iter().zip(0..).map(|(t, id)| Answer { id, text: t.to_string() }).collect();
-        choose(&offered, EMPEROR.says, EMPEROR.legs[0].own()[1].avoid).map(|i| texts[i])
+        choose(&offered, EMPEROR.says, EMPEROR.legs[1].own()[1].avoid).map(|i| texts[i])
     }
 
     #[test]

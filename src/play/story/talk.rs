@@ -121,7 +121,30 @@ pub(super) fn in_camp(player: &mut Player, host: &str) -> Result<Option<Step>, B
     Ok(Some(Step::Acted(format!("{}: talked to {target} in camp", o.name))))
 }
 
+/// How many talks an optional objective is given to come about (one that has nothing to say yet answers none: each
+/// try stands the party a while).
+const TALK_TRIES: u32 = 2;
+/// How many an optional one is where the last try opened a conversation: a companion has several pending to have before the hub is shown (Karlach's
+/// engine, then the gift asked in it, 2026-12-21), and each try has one.
+const OPEN_TALK_TRIES: u32 = 6;
+/// How many a main one is (Cora Highberry thanked the party for five minutes on end, what was wanted of her long done, 2026-12-16).
+const MAIN_TALK_TRIES: u32 = 12;
+/// How many any one is where the last try was a remark and no answer was offered to it: that is all they have to say now. (Wyll told Karlach "I will find you" twelve times over, a minute and
+/// a half: "now stuck talking to wyll", the user, 2026-12-24.)
+const REMARK_TRIES: u32 = 2;
+
 impl Story {
+    /// How many talks the objective pursued is given to come about, an `optional` one or not, by what the last one was.
+    pub fn talk_tries(&self, optional: bool) -> u32 {
+        let answered = self.asked_to_talk.zip(self.menu.as_ref()).is_some_and(|(asked, menu)| menu.seen >= asked);
+        match (self.talk_began(), optional) {
+            (true, _) if !answered => REMARK_TRIES,
+            (_, false) => MAIN_TALK_TRIES,
+            (true, true) => OPEN_TALK_TRIES,
+            (false, true) => TALK_TRIES,
+        }
+    }
+
     /// The answers the walkthrough wants picked (texts to prefer) and avoided, for the dialog running now.
     pub fn dialog_wishes(&self, _state: &GameState) -> (Vec<&'static str>, Vec<&'static str>) {
         let mut avoid = ALWAYS_AVOID.to_vec();
@@ -152,7 +175,7 @@ impl Story {
     pub fn heard_out(&mut self) -> bool {
         let own = self.talk_began() && self.current().is_some_and(|o| o.name == self.talks.0 && matches!(o.goal, Goal::Talk(_)));
         if own {
-            self.talks.1 = self.talks.1.max(super::orders::OPEN_TALK_TRIES);
+            self.talks.1 = self.talks.1.max(OPEN_TALK_TRIES);
         }
         own
     }
@@ -173,6 +196,15 @@ impl Story {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_with_a_bare_remark_to_make_is_not_asked_for_ever() {
+        let mut story = Story::default();
+        assert_eq!((story.talk_tries(true), story.talk_tries(false)), (TALK_TRIES, MAIN_TALK_TRIES), "no conversation began");
+        story.asked_to_talk = Some(Instant::now());
+        story.dialog_seen = Some(Instant::now());
+        assert_eq!((story.talk_tries(true), story.talk_tries(false)), (REMARK_TRIES, REMARK_TRIES), "Wyll's threat to Karlach at the grove");
+    }
 
     #[test]
     fn who_stands_behind_somebody_walks_round_before_them() {

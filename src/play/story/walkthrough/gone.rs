@@ -164,6 +164,18 @@ impl crate::play::story::Story {
     }
 }
 
+/// Adds to `places` what `done` is told by standing near.
+pub(super) fn stood_near(done: &Done, places: &mut Vec<&'static str>) {
+    match done {
+        Done::Near(obj, _) | Done::AllNear(obj, _) => places.push(obj),
+        Done::Either(a, b) | Done::Both(a, b) => {
+            stood_near(a, places);
+            stood_near(b, places);
+        }
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::MAIN_LINE;

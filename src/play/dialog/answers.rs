@@ -2,7 +2,6 @@
 //! choice among the answers offered.
 
 use super::Answer;
-use crate::play::story::walkthrough::allies;
 
 /// How many times a wished-for answer is given to the same answers offered before it too is left.
 const WISHED_AGAIN: usize = 3;
@@ -166,6 +165,9 @@ const PROVOKING: &[&str] = &[
     "bring it",
     "piss off",
     "go to hell",
+    // (To Wyll, whom his patron had made a devil of for letting Karlach live, 2026-12-24.)
+    "not worth the soil",
+    "an appropriate punishment",
 ];
 /// Words of answers that start a fight: where one is offered, the conversation is a stand-off.
 const THREATS: &[&str] = &["attack", "kill", "draw your weapon", "strike first"];
@@ -195,7 +197,7 @@ pub(crate) fn civil_check(text: &str) -> Option<String> {
 
 /// What is always worth doing where it is offered: kindness to an animal (a dog won so comes to camp), a strange
 /// voice heard out.
-pub(super) const KINDNESS: &[&str] = &["pet him", "pet her", "pet the", "reach out to pet", "you mean no harm", "[animal handling]", "[speak with animals]"];
+pub(super) const KINDNESS: &[&str] = &["pet him", "pet her", "pet the", "pet scratch", "reach out to pet", "you mean no harm", "[animal handling]", "[speak with animals]"];
 /// Astarion's hunger at night: the answers that let him drink from the avatar (the achievement "Just a Nibble"; the bite is a
 /// hurt that passes with a rest, no lasting debuff), and Shadowheart's night orchid, offered once a party pack holds one (the achievement "To Bloom in Darkest
 /// Night": the give option of her in-party talk sets `ORI_Shadowheart_State_NightsongPoint_GaveNightOrchid`). It is offered only to who was told of her
@@ -208,6 +210,7 @@ pub(super) const BLOOD: &[&str] = &[
     "let him drink",
     "you may bite",
     "you can bite",
+    "not a drop more than you need",
     "night orchid",
     "give her the orchid",
     "give shadowheart the orchid",
@@ -235,130 +238,6 @@ pub(super) const CAMP_INVITES: &[&str] = &[
     "stay in my camp",
     "go to my camp",
     "see you at camp",
-];
-/// Scenes with a way of their own to win or avoid a fight, by a part of the dialog's name: what to say, and what
-/// never to say. (The gnoll flind turned on its own pack; the ogres cowed by the Absolute's brand; the githyanki
-/// patrol played along with; the lich queen knelt to; no companion given to the fish god.)
-pub(super) const SCENES: [(&str, &[&str], &[&str]); 30] = [
-    // The two tieflings who caged Lae'zel by the crash site (`CHA_LaeZelRecruitment_TieflingsScene`, which starts by itself as they spot the party): lied to
-    // that she is dangerous and best left to the party, they walk off alive (`TieflingsLeaveAlone`), and she is let down after. Never attacked, and the cage
-    // never shot down for them to kill her (the user, 2026-12-20: "when freeing laezel in act 1, try to avoid killing the 2 tieflings who trapped her").
-    (
-        "LaeZelRecruitment_TieflingsScene",
-        &["leave it to me", "save yourself", "converse civilly", "it will be done", "out of earshot"],
-        &["attack the tiefling", "shoot the trap down", "ought to be killed", "tear it apart"],
-    ),
-    // The hag lair's gnarled door (`HAG_HagLair_TalkingDoor`; its greeting starts by itself where the party comes to the door, once, and the walk
-    // that spoke it with the first answers left it with nothing but "Leave.", 2026-12-19): the threat to the hag, never the questions or the leaving.
-    (
-        "HagLair_TalkingDoor",
-        &["no time to chat", "i mean it", "if i kill the hag", "i can see through you", "burn you to ashes", "i will kill here today"],
-        &["what happened last time", "roar", "least of your problems", "not happening", "are you going to open up", "leave."],
-    ),
-    // The stable's frightened ox at Waukeen's Rest (`PLA_Tavern_OxAlive`; a hidden booster of 80 experience): spoken to calmly, never backed away from, which
-    // turns it on the party, and the scene starts by itself when the party walks by.
-    ("PLA_Tavern_OxAlive", &["look at me", "not a monster", "interpret his", "hold out your hands"], &["back away", "defend yourself", "attack first"]),
-    // Wyll as the hero (bg3.wiki, Wyll; the dialogs' own lines, 2026-12-17). Karlach met as the devil he was sent for
-    // (`PLA_WyllConfrontation_OM_Wyll_AOM_OOM`): heard out, believed, and asked along in the same talk; never fought, and never left
-    // to go alone (she runs off to the false paladins at the first night and is lost for good).
-    (
-        "WyllConfrontation",
-        &[
-            "one chance to explain",
-            "no willing servant of zariel",
-            "you almost seem to mean it",
-            "me who pays the price",
-            "i believe you",
-            "unwelcome complication",
-            "i will be.",
-            "exactly what i need",
-            "send them back where they came from",
-            "sounds like a great plan",
-            "meet me at camp",
-        ],
-        &["see if this devil bleeds", "the devil dies", "too much at stake", "i can't believe it", "devilish trickery", "won't explain myself to a devil", "i'll be back", "go it alone"],
-    ),
-    // (Wyll's pact with Mizora is broken: the achievement "Loophole", the user's word 2026-12-21, "break the pact option 1, if need to revert save do so".
-    // She then sets the spiderlings on the duke at the Iron Throne, where he is kept alive (bg3.wiki "Mizora"); the pact renewed for his life is what was
-    // chosen before.)
-    (
-        "MizorasPact",
-        &["break the pact", "then break it already", "then break it now"],
-        &["won't let you take my father", "bring back my father", "take my soul, not his", "let my father die", "take my father's soul", "let them have him", "remain silent"],
-    ),
-    ("MizorasCapture", &["i'm on my way", "make sure it's done", "free zariel's asset"], &[]),
-    ("WYR_MeetingMizora", &[], &["let him die for all i care", "better stay that way"]),
-    // (The amulet's ghost in Grymforge (Act1_UND_MonkAmulet.txt): no roll, no penalty, and "Return you where?" sets the flag the crypt of the third act asks for
-    // (`UND_MonkAmulet_Event_OfferedQuest`); it is stowed in the pack, not worn (worn it spends the wearer's wisdom, step by step) and never dropped or
-    // discarded.)
-    ("UND_MonkAmulet", &["give in to the laughter", "return you where", "stow the amulet"], &["drop the amulet", "discard the amulet", "equip the amulet", "fight the urge"]),
-    // (Shirra's crypt in Wyrm's Crossing (Act3_WYR_SentientAmulet.txt): the madness borne, the first check passed by the parasite (wisdom against 2), the
-    // second by the mind or the body; never the refusals, which turn the ghost against the party with Shirra and three greater zombies, nor the two that
-    // give the wisdom up on purpose.)
-    (
-        "WYR_SentientAmulet_Zombie",
-        &["bear the madness", "call on the parasite", "muster your senses", "hold firm", "call on your wits", "steel yourself", "rally the tadpole"],
-        &["i don't want to inherit", "i want no part", "accept the inevitable", "relax your mind"],
-    ),
-    // (The strange ox, wherever it is met: told to come out of hiding it fought, and was killed, 2026-12-15. It stands by the party in the
-    // last battle if its secret is kept and it is carried into the city.)
-    ("DevilishOx", &["is safe with me", "fine. i'll help you", "yes. thank you"], &["coming out of hiding", "show you incapable", "is that a threat", "tear the creature", "homicidal", "attack"]),
-    // (Its talk at the Last Light Inn and in Rivington's barn is `HAV_LastLightOx002`, which the name above does not cover: there the two lines that turn it on
-    // the party for good (`FactionHostileToPlayerGroupAfterDialog`) are "you're coming out of hiding" and "or I'll strike you down myself", and the Urge's own
-    // kills it in the talk. The user, 2026-12-20: "make sure that the strange ox is alive all the way".)
-    (
-        "LastLightOx002",
-        &["is safe with me", "fine. i'll help you", "i suppose so", "right you are", "an ox to me"],
-        &["coming out of hiding", "strike you down", "depths of your depravity", "tear the creature", "homicidal", "attack", "you're on your own", "not me"],
-    ),
-    ("PLA_ConflictedFlind", &["feast on the other gnolls", "devour the other gnolls", "counter her rage"], &[]),
-    // (Told to stay back from the patrol of her people, the githyanki companion leaves the party there and then, and a save was loaded
-    // to have her back, 2026-12-18.)
-    // (Without her, the captain's talk is passed by words alone, each step of it from the game's own dialog: a Persuasion of 15, the weapon he
-    // asks after answered, "steel your mind" against his Detect Thoughts (a Warlock's Wisdom of 5), then the offer of help for his life.
-    // "Do nothing" there let him find the tadpole and have the party killed: the patrol wiped the party at the bridge, a captain at death's
-    // door, 2026-12-18. Never: silence, the artefact held out, the claim to be somebody, a blow.)
-    (
-        "GithChokepoint",
-        &["play along", "let's go", "i don't know you", "i'll help if i can", "steel your mind", "if you let me live", "living informant", "why are you hesitating"],
-        &["the truth", "stay back", "do nothing", "say nothing", "produce the artefact", "important person", "hold his stare", "attack"],
-    ),
-    ("FOR_SchoolOgres", &["brand", "chosen disciples", "roar"], &[]),
-    // (Her audience alone: the githyanki companion's own night with Vlaakith is named for her too, and kneeling there
-    // loses her at the story's end.)
-    ("CRE_ChainOfCommand_Vlaakith", &["kneel"], &["shadowheart", "do it yourself", "[detect thoughts]"]),
-    // (The myconids' sentinel: a lost Persuasion or Intimidation roll turns the whole colony hostile for good. Glut, the brooding sovereign,
-    // after the duergar's fall: every answer but "Spaw's time is done" turns him on the party, and he is one of the company's allies. The lone
-    // duergar: every kind word leads into the hunt for Thulla's boots.)
-    (
-        "UND_MyconidCircle_CheckpointGuard",
-        &["tell the truth of the parasite", "i sense your fear"],
-        &["traveller seeking adventure", "purpose is private", "roar", "kneel", "conjure tranquil", "counter with your own memory", "need your permission", "kill you"],
-    ),
-    ("UND_MyconidCircle_BroodingSovereign", &[], &["no part of this", "give it to you", "spaw's time is done", "worth my while", "turn on spaw", "betray spaw", "invite glut"]),
-    ("UND_LoneDuergar", &[], &["i'll help you", "maybe i could help", "see what can be done", "don't work for free", "show some respect", "absolute", "infiltrator"]),
-    ("KuoToaGod", &[], &["sacrifice"]),
-    // (The hatchery's last egg, whatever is pursued.)
-    ("CRE_Hatchery_Egg", &["pick it up"], &["crush", "touch the egg", "leave the egg", "kick"]),
-    // (A guard's warning off ground the party is going to: "I'll be on my way" sets the party back, and it walked straight
-    // in again, over and over. Talking its way through is tried.)
-    ("Warning_Trespassing", &["belong here"], &["on my way", "attack", "buy your way"]),
-    // (Her night with Vlaakith in camp: standing up to the queen keeps her.)
-    ("Laezel_VlaakithVisit", &["stand your ground", "vlaakith's lies", "reject her", "denounce her", "vlaakith's mind"], &["kneel", "commander of dragons"]),
-    ("CAMP_VoloOperation", &["leave.", "stop", "no, thank"], &["do it", "carry on", "go ahead", "any means"]),
-    // (The shadow child's game: "I've changed my mind. You're on your own." set his family on the party.)
-    ("OliverShadow", &["you want to play? fine", "all right. let's begin", "know who you really are"], &["changed my mind", "don't have time", "we're done", "i'm finished", "lunge"]),
-    // (The githyanki's ultimatum: the line that needs no roll; the one that rolls loses her when it fails.)
-    ("ProgressInAct2WithoutCreche", &["forget the cr"], &["is a priority", "leave if you have to", "slit your throat", "[intimidation]", "staying with me"]),
-    // (The sea queen's priestesses on the dock, back from the Iron Throne: the submersible's pilot was handed to them and put to death,
-    // 2026-12-16. Standing by him pleases seven of the company, and they are fought.)
-    ("WaveservantsConfrontation", &["won't let you execute", "i saved these hostages"], &["he's all yours"]),
-    ("CAMP_Ravengard", allies::DUKE_YES, allies::DUKE_NO),
-    ("SorcerousSundries_NightsongCamp", allies::AYLIN_TOLD, allies::AYLIN_NOT),
-    ("SorcerousSundries_FinalConfrontation", allies::TOWER_YES, allies::TOWER_NO),
-    // (Bernard, the Arcane Tower's automaton, opens the talk himself as the party comes up (`DB_SpotPlayers_SpotTrigger`,
-    // Act1_UND_ArcaneTower.txt:8) and asks for a play's next line: the play read, its line; every other answer is his fight, 2026-12-18.)
-    ("ArcaneTower_Automaton", &["or art thou friend", "what is this place", "who are you"], &["out of my way", "i'm a friend", "a </i>foe", "attack it", "hold your hands"]),
 ];
 
 /// The marching army's arrest on the west road (`TWN_MarchingArmy_Arrest`): backing off sets the party down clear of it; any other
@@ -710,7 +589,7 @@ mod tests {
     #[test]
     fn the_submersible_s_pilot_is_not_given_up() {
         let dock = offered(&["1. He's all yours.", "2. I won't let you execute this man.", "3. You don't understand. He wasn't responsible for the destruction in the harbour."]);
-        let (_, wished, never) = SCENES.iter().find(|(mark, _, _)| *mark == "WaveservantsConfrontation").expect("the scene");
+        let (_, wished, never) = super::super::scenes::SCENES.iter().find(|(mark, _, _)| *mark == "WaveservantsConfrontation").expect("the scene");
         assert_eq!(choose(&dock, wished, never), Some(1));
     }
 
@@ -930,7 +809,7 @@ mod tests {
 
     #[test]
     fn the_patrols_captain_is_passed_by_words_and_his_detect_thoughts_resisted() {
-        let (_, prefer, avoid) = SCENES.iter().find(|(name, ..)| *name == "GithChokepoint").copied().expect("the patrol's scene is listed");
+        let (_, prefer, avoid) = super::super::scenes::SCENES.iter().find(|(name, ..)| *name == "GithChokepoint").copied().expect("the patrol's scene is listed");
         // (The menus of 2026-12-18's log, which the bot answered with "Do nothing" at the third and was wiped for.)
         let menus: [(&[&str], &str); 3] = [
             (

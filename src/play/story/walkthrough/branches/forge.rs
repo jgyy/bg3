@@ -4,7 +4,7 @@
 //! The run left the forge unused: this is played on a branch, from before the pool to the Shadowfell, which closes the first act's lands.
 
 use super::super::{plain, Done, Gap, Goal, Ground, Objective, LAEZEL};
-use super::{Branch, Leg, BEFORE_THE_POOL};
+use super::{Branch, Leg, BEFORE_THE_POOL, THE_POOL};
 use crate::play::story::gear::forge::GRYM;
 use crate::play::story::walkthrough::act1::side::underdark::GLUT_FOLLOWS;
 
@@ -42,6 +42,7 @@ pub(super) const FORGE: Branch = Branch {
     name: "forge",
     achievement: FORGED,
     from: BEFORE_THE_POOL,
+    begins: THE_POOL,
     legs: &[
         Leg::Own(&[Objective { once: true, ..plain("go to Grymforge for its forge", "SCL_Main_A", Goal::Travel("Underdark - Grymforge"), Done::LeftLevel("SCL_Main_A")) }]),
         Leg::Own(&[

@@ -10,9 +10,12 @@
 //! too strong (across loads) and not sought again, and prey the map shows no way to, or the walk finds none to, is
 //! left at once (down a well, behind a locked door). With no such prey left, the hunt is over.
 
+mod reach;
+
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
+use self::reach::by_walk;
 use super::travel;
 use super::walkthrough::Ground;
 use super::walkthrough::{at_peace, BY_MAP, DEPTHS_HUNT};
@@ -432,18 +435,6 @@ const PICKUP_DETOUR: f64 = 200.0;
 /// quest of the first act completed; the Tongue of Madness's 1.3 km for a lift a few metres off is still one.)
 const ERRAND_TIMES: f64 = 8.0;
 
-/// The nearest of `prey` by the walk from `from` to it where the level's walks are known (one no walk reaches counts as a detour's
-/// length away), else as the crow flies.
-fn by_walk(prey: Vec<Sighting>, from: Pos, walks: Option<&super::chart::Walks>) -> Option<Sighting> {
-    let spots: Vec<Pos> = prey.iter().map(|s| s.at.unwrap_or(from)).collect();
-    let lengths = walks.map_or_else(|| vec![None; spots.len()], |w| w.to(&spots));
-    let far = |s: &Sighting, walk: Option<f64>| {
-        let straight = flat_distance(from, s.at.unwrap_or(from));
-        walk.unwrap_or(DETOUR_TIMES * straight + DETOUR_ADD).max(straight)
-    };
-    prey.into_iter().zip(lengths).map(|(s, walk)| (far(&s, walk), s)).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, s)| s)
-}
-
 /// What the names of those turned to stone hold: the drow the spectator petrified about its ruin in the Underdark stand there as enemies,
 /// level 4, and nothing harms them. (The hunt walked 1.4 km to them, cast at them from afar to no effect and walked off to the goblin
 /// camp and back, 2026-12-18: "spamming skills on petrified enemies is useless".)
@@ -499,9 +490,9 @@ fn survey(player: &mut Player, who: &str, from: Pos, name: &str, ground: Ground)
         let around: Vec<String> = player.bridge.characters_around(who, SURVEY_RADIUS)?.into_iter().filter(|c| !crate::play::party::teammate(player, c)).collect();
         player.story.hunt.sightings = player.bridge.survey(who, &around)?;
         // (Those at peace whom this hunt is sent after are its prey; the crèche's children and traders never are, whatever the crèche has turned to.)
-        let (sought, friends) = (super::walkthrough::prey_at_peace(player, name)?, super::walkthrough::branches::spares(player));
+        let (sought, friends, lead) = (super::walkthrough::prey_at_peace(player, name)?, super::walkthrough::branches::spares(player), player.story.lead);
         for s in player.story.hunt.sightings.iter_mut().filter(|s| !s.dead) {
-            s.enemy = (s.enemy || sought.iter().any(|p| s.name.starts_with(p))) && !super::walkthrough::spared(&s.name) && !friends.iter().any(|p| s.name.starts_with(p));
+            s.enemy = (s.enemy || sought.iter().any(|p| s.name.starts_with(p))) && !super::walkthrough::spared(&s.name, lead) && !friends.iter().any(|p| s.name.starts_with(p));
         }
         // (And while the party is short of a gate's level with nothing else left: every group is fought then, however far beneath it. Three
         // enemies of Wyrm's Rock were passed by as beneath a party of level 9 short of the Lower City's 10, 2026-12-21.)
@@ -583,6 +574,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
     survey(player, who, from, name, ground)?;
     let host_level = player.bridge.level(who)?.unwrap_or(1);
     let party = strength(player)?;
+    let growing = super::walkthrough::questing::hunts_to_grow(player.story.lead, name).then_some(host_level);
     let mut lookups = 0;
     // (The walks from where `who` stands, searched once for the prey looked up in this step; the outer None is "not yet", the inner
     // None a level with no map.)
@@ -599,8 +591,8 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         let walks = flood.as_ref().and_then(Option::as_ref);
         let hunt = &player.story.hunt;
         let dead = &player.state.dead;
-        let safe = kept.or_else(|| by_walk(hunt.fair_ones(host_level, party, dead, 1.0), from, walks));
-        let Some(prey) = safe.or_else(|| by_walk(hunt.fair_ones(host_level, party, dead, hunt.bold()), from, walks)) else {
+        let safe = kept.or_else(|| by_walk(hunt.fair_ones(host_level, party, dead, 1.0), from, walks, growing));
+        let Some(prey) = safe.or_else(|| by_walk(hunt.fair_ones(host_level, party, dead, hunt.bold()), from, walks, growing)) else {
             log_info!(LOG, "{name}: no fair prey left: {}", hunt.tally(dead));
             player.story.hunt.prey = None;
             // (Out of a pocket no walk leads from, what was found out of reach from there is looked at afresh.)
@@ -908,12 +900,6 @@ mod tests {
         let h = Hunt { dens: true, sightings: vec![enemy("S_UND_PetrifiedDrow_003_7d816c9b-2274-423f-bc81-7e1e4a889e12", 4, 22, 0.0), enemy("S_UND_Duergar", 4, 30, 10.0)], ..Default::default() };
         let alive = h.alive(&BTreeSet::new());
         assert_eq!(alive.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["S_UND_Duergar"]);
-    }
-
-    #[test]
-    fn with_no_walks_known_the_nearest_as_the_crow_flies_is_chosen() {
-        let prey = vec![enemy("far", 3, 20, 80.0), enemy("near", 3, 20, 20.0)];
-        assert_eq!(by_walk(prey, [0.0; 3], None).map(|s| s.name), Some("near".to_string()));
     }
 
     #[test]

@@ -805,6 +805,9 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
 /// mirror image, a stoneskin ...), a caster too (its spells found no enemy in sight), else a grenade where two enemies or more stand in its burst. (Wyll
 /// passed turn after turn with six such scrolls and three bombs in his pack, against nineteen skeletons, and came out at six hit points, 2026-12-20.)
 pub(super) fn spare_action(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<Option<Step>, BridgeError> {
+    if kit::armed_again(player, who)? {
+        return Ok(Some(Step::Acted("took its weapon up again".into())));
+    }
     if t.actions == 0 || t.blows > 0 || t.silenced || foes.iter().all(|f| f.asleep) {
         return Ok(None);
     }

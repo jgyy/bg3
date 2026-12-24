@@ -7,8 +7,9 @@
 
 use super::super::act1::goblins::{MOONS_SET, VOLO_ESCAPED, VOLO_GIVEN};
 use super::super::act2::MOONRISE_VISIT;
-use super::super::{plain, Done, Goal, Ground, Objective, WYLL};
+use super::super::{plain, Done, Goal, Ground, Objective};
 use super::{forge, Branch, Leg};
+use crate::play::story::HOST;
 
 /// Steam's own name of the achievement.
 const NEVER_CAGED: &str = "BG3_Quest22";
@@ -23,7 +24,7 @@ const ARKA_LOST: &[&str] = &["DEN_CapturedGoblin_Event_GuardCombat_e19c82e5-5463
 /// The cage is open.
 const RELEASED: Done = Done::Flag("DEN_CapturedGoblin_State_Released_63535870-e8f0-6b53-4194-0ca66bc2416e");
 /// She follows the party. (Set on whom she follows.)
-const FOLLOWS: Done = Done::On("DEN_CapturedGoblin_Follow_8df7d87d-1b18-7be5-1003-f4ce70ff1f25", WYLL);
+const FOLLOWS: Done = Done::On("DEN_CapturedGoblin_Follow_8df7d87d-1b18-7be5-1003-f4ce70ff1f25", HOST);
 /// She is out of the grove.
 const OUT: Done = Done::Flag("DEN_CapturedGoblin_State_LeftDen_2a64c50f-45b6-8bd2-e980-77fb4b11fce3");
 
@@ -125,6 +126,7 @@ pub(super) const CAGED: Branch = Branch {
     achievement: NEVER_CAGED,
     // (The last quicksave before the party went into the goblins' temple, all four of the fourth level, Astarion and Gale in the camp.)
     from: (true, 99),
+    begins: "enter the goblins' temple",
     legs: &[
         // The passage under the grove is cleared before she is led through it: its statues hurl flames at whoever walks there, and the goblin
         // scouts over the druid would be hers and the party's fight.

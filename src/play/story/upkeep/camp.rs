@@ -293,7 +293,7 @@ pub(super) fn needs_mending(player: &mut Player) -> Result<bool, BridgeError> {
 impl Camp {
     /// Whether the host is on its way to the chest or to a bed, or has the chest open.
     pub(super) fn under_way(&self) -> bool {
-        self.to_chest.is_some() || self.to_bed.is_some() || self.opened.is_some_and(|at| at.elapsed() < OPENS + ON_SHOW)
+        self.to_chest.is_some() || self.to_bed.is_some() || self.fetch.thrown.is_some() || self.opened.is_some_and(|at| at.elapsed() < OPENS + ON_SHOW)
     }
 }
 
@@ -345,9 +345,9 @@ pub(super) fn stow(player: &mut Player, host: &str) -> Result<Option<Step>, Brid
 /// The template of Scratch's ball (the story's own is `S_FOR_Courier_Ball`).
 const BALL: &str = "LOOT_Toy_Ball_Small_530fd43f-4587-47ec-868d-e9120d6610f8";
 /// How many throws are made at most for the game of fetch.
-const THROWS: u32 = 4;
+const THROWS: u32 = 2;
 /// How long the dog is given to bring a ball thrown back before it is thrown again.
-const FETCHING: Duration = Duration::from_secs(30);
+const FETCHING: Duration = Duration::from_secs(20);
 /// How far from the host the dog is looked for, in metres: in the camp it stands in.
 const DOG_NEAR: f64 = 60.0;
 /// How long after a throw the ball is looked for in the packs again (it is in flight for a moment).
@@ -361,7 +361,13 @@ const IN_FLIGHT: Duration = Duration::from_secs(3);
 pub(super) fn fetch(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     // (Not once Steam has the achievement: the bot, started again, threw the ball four times for two minutes of the camp's night when it was had
     // already, 2026-12-21.)
-    if player.story.upkeep.camp.fetch.done || player.story.upkeep.camp.fetch.throws > THROWS || player.steam.had("Fetch Quest") {
+    // (Nor once the story itself told that the dog brought it back: it runs to the ball and back in four seconds at the game's highest speed, the ball in the pack again before it was
+    // looked for there, and the four throws were made again: "now its just throwing balls fix it", the user, 2026-12-24.)
+    if player.steam.done_here("Fetch Quest") && player.story.upkeep.camp.fetch.thrown.take().is_some() {
+        player.story.upkeep.camp.fetch.done = true;
+        log_info!(LOG, "Scratch brought the ball back: the game of fetch is played (the achievement \"Fetch Quest\")");
+    }
+    if player.story.upkeep.camp.fetch.done || player.story.upkeep.camp.fetch.throws >= THROWS && player.story.upkeep.camp.fetch.thrown.is_none() || player.steam.had("Fetch Quest") {
         return Ok(None);
     }
     let party = crate::play::story::party(player)?;
@@ -385,11 +391,22 @@ pub(super) fn fetch(player: &mut Player, host: &str) -> Result<Option<Step>, Bri
         if at.elapsed() < FETCHING {
             return Ok(Some(Step::Waited("Scratch is fetching the ball".into())));
         }
-        log_info!(LOG, "Scratch did not bring the ball back in {} s: {}", FETCHING.as_secs(), if held.is_some() { "thrown again" } else { "it lies out of the packs: no more throws" });
+        log_info!(
+            LOG,
+            "Scratch did not bring the ball back in {} s: {}",
+            FETCHING.as_secs(),
+            if held.is_some() && throw.throws < THROWS {
+                "thrown again"
+            } else if held.is_some() {
+                "enough of it"
+            } else {
+                "it lies out of the packs: no more throws"
+            }
+        );
         throw.thrown = None;
         throw.out = false;
-        if held.is_none() {
-            throw.throws = THROWS + 1;
+        if held.is_none() || throw.throws >= THROWS {
+            throw.throws = THROWS;
             return Ok(None);
         }
     }

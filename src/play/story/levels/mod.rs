@@ -7,6 +7,7 @@
 //! for something the bot cannot choose is written down in the state folder and closed, its level left for later.
 
 mod offered;
+mod paths;
 
 use std::time::{Duration, Instant};
 
@@ -74,7 +75,12 @@ const SCHOOLS: [&str; 8] = ["Evocation", "Abjuration", "Transmutation", "Illusio
 /// tongue of beasts at will from the first, and of the dead from the ninth level, as the player asked; a liar's and a persuader's
 /// tongue for his talks, bg3.wiki, Warlock), a hunter's ways, a sorcerer's metamagic (a second spell a turn, a second target; bg3.wiki, Metamagic. The Dark Urge's
 /// second level took the first two of the list, 2026-12-23: Careful, for blasts it had none of, and Distant).
-const PICKS: [&str; 22] = [
+const PICKS: [&str; 26] = [
+    // (A Wildheart's: all blows but the mind's halved in a rage, then a hunter's strikes.)
+    "Bear Heart",
+    "Rage: Bear Heart",
+    "Aspect of the Beast: Tiger",
+    "Tiger",
     "Metamagic: Quickened Spell",
     "Metamagic: Twinned Spell",
     "Metamagic: Heightened Spell",
@@ -198,6 +204,8 @@ pub struct Levels {
     skills_of: Option<String>,
     /// the boxes of its list ticked so far
     experts: Vec<i64>,
+    /// how many times a path of the class was reached for in this level's screen
+    paths: u32,
 }
 
 impl Levels {
@@ -293,6 +301,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         }
     }
     if since.elapsed() <= SCREEN_TIME {
+        if let Some(step) = paths::choose(player, window)? {
+            return Ok(Some(step));
+        }
         if let Some(step) = choose(player, window)? {
             return Ok(Some(step));
         }
@@ -310,6 +321,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         log_info!(LOG, "the level is taken in its screen, {:.1} s in ({:?})", since.elapsed().as_secs_f64(), accept.first_text());
         player.bridge.ui_act(&json!({ "click": { "id": accept.id } }))?;
         (player.story.levels.screen, player.story.levels.settled, player.story.levels.taken) = (None, false, title(window));
+        player.story.levels.paths = 0;
         return Ok(Some(Step::Acted("accepted a level in its screen".into())));
     }
     if since.elapsed() <= SCREEN_TIME && player.story.levels.changed.is_none_or(|t| t.elapsed() < AT_A_LOSS || since.elapsed() < AT_A_LOSS) {

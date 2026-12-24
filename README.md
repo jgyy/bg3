@@ -411,8 +411,8 @@ before the last save is not walked up to again after a load). **Animals are spok
 only one who speaks with animals (the game tags that one `PETPAL`), so before a talk with one, whoever of the party knows a
 speak-with-animals spell (a druid's, a ranger's, a bard's, a wild-heart barbarian's, a warlock's beast speech, a forest gnome's)
 casts it on itself, which out of a fight is a ritual and costs no slot, else drinks a potion of animal speaking from its own
-pack; where nobody can, the host is given the Wildheart barbarian's ritual of it (`AddSpell`: not a thing a player does,
-done because the player asked for the party to talk with animals); the one who has the tongue walks up and speaks (selected, as the game shows a conversation only to the one in it), and the
+pack; where nobody can, whoever leads speaks to them as they are, and no spell is handed out (a barbarian takes the Wildheart's path at the third level for
+that ritual: `levels::paths`); the one who has the tongue walks up and speaks (selected, as the game shows a conversation only to the one in it), and the
 walkthrough's own talks with animals (the courier's dog, the squirrel, the bear in the elevator) are had so too where the host
 can come by the tongue. Books are read, containers emptied and
 locks picked as before. An activity by the way that holds the host within 3 m for eight seconds and eight steps with nothing got
@@ -616,6 +616,11 @@ near death or for fear of a free blow, a caster out of a spell's reach of the br
 help and dresses the party as debtors; the archivist is frightened out of his invitation; Haarlep falls for the key of Raphael's safe; the
 word in it uncovers the Orphic Hammer; the hammer breaks Hope's chains; and Raphael is fought at the gate, Hope and Yurgir beside the party.
 Until the hammer is taken an alarm loads the save. The pool in the boudoir, bathed in twice, is the house's only rest.
+
+**A run for the quests.** `bg3bot run --new-game --origin karlach --quests` plays a campaign for its quests (`walkthrough/city/questing.rs`): every quest of the journal is done and
+every fight on the way fought, the nearest first in the wild country, and no land is walked over for the sake of having seen it. The sweep a land ends with is walked only by a party short of the level
+the next land asks; areas not set foot in hold up no point of no return; nobody camps or finds a waypoint for its own sake. The prologue's ship is still walked to its last corner,
+its chests, corpses and fights had and its furniture let be (`loot/touch.rs`). Whether a campaign is played so is kept in its own memory (`quests`).
 
 **The Dark Urge's run.** `bg3bot run --new-game --origin durge` begins it (`--difficulty tactician` as well where that is wanted; the bot never changes it). What it does otherwise than any other lead is told by the game's own tag of the character
 (`src/play/story/walkthrough/city/urge.rs`, `src/play/dialog/urge.rs`):

@@ -18,7 +18,7 @@ use super::super::interlude::INTERLUDE;
 use super::super::progress::{done, open, party_at_least, ACT_TWO_LEVEL, GUESTS};
 use super::super::quests::HEART_TWO;
 use super::super::{plain, Done, Goal, Objective, KARLACH, MAIN_LINE};
-use super::road;
+use super::{questing, road};
 use crate::bridge::osi::{flat_distance, guid};
 use crate::bridge::BridgeError;
 use crate::play::story::{explore::areas, target, NULL_GUID};
@@ -49,11 +49,13 @@ const TIEFLINGS_GONE: &str = "DEN_TieflingRefugees_State_LeftDen_003b304b-f058-4
 pub(crate) struct Lead {
     /// whether it is the Dark Urge
     pub(crate) urge: bool,
+    /// whether the campaign is played for its quests, another than the Dark Urge leading it (see [`questing`])
+    pub(crate) quests: bool,
     /// whether it has taken Bhaal's gift: Jaheira and Minsc are its enemies from then on, and whoever leaves it is not had back
     pub(crate) accepted: bool,
     /// whether it leads and the Gauntlet of Shar's trials are won
     pub(crate) trials: bool,
-    /// the level of the least member of the party it leads (a guest for an errand left out), 0 where another leads
+    /// the level of the least member of the party (a guest for an errand left out), told only where the Dark Urge leads or the quests do, 0 elsewhere
     pub(crate) level: i64,
 }
 
@@ -144,8 +146,9 @@ pub(crate) fn is(who: &str) -> bool {
 pub(crate) fn look(player: &Player) -> Result<Lead, BridgeError> {
     let urge = leads(player)?;
     *URGE.lock().unwrap_or_else(PoisonError::into_inner) = player.story.host().filter(|_| urge).map(|host| guid(host).to_string());
+    let quests = !urge && player.questing.on;
     let mut level = 0;
-    if urge {
+    if urge || quests {
         // (Not of what they have summoned, which the game counts among the player's characters.)
         for member in player.story.host().map(str::to_string).into_iter().chain(player.story.companions()) {
             if GUESTS.iter().any(|guest| member.contains(guest)) || !player.bridge.in_party(&member)? {
@@ -155,7 +158,7 @@ pub(crate) fn look(player: &Player) -> Result<Lead, BridgeError> {
             level = if level == 0 { of } else { level.min(of) };
         }
     }
-    Ok(Lead { urge, accepted: urge && player.bridge.flag(FATHER_ACCEPTED, NULL_GUID)?, trials: urge && player.bridge.flag(act2::NIGHTSONG_OPEN, NULL_GUID)?, level })
+    Ok(Lead { urge, quests, accepted: urge && player.bridge.flag(FATHER_ACCEPTED, NULL_GUID)?, trials: urge && player.bridge.flag(act2::NIGHTSONG_OPEN, NULL_GUID)?, level })
 }
 
 /// Whom the Dark Urge has a word with in the camp's night before it sleeps, as `upkeep` keeps such words: who, the flag that makes it due and the one that ends it. Karlach, on
@@ -242,6 +245,9 @@ pub(in crate::play::story::walkthrough) fn pressing(player: &mut Player, host: &
 /// between the second act and the third, whose one walk leads to the campfire, and for one taken up for want of anything else: it goes on.)
 pub(in crate::play::story) fn goes_by(player: &Player, o: &Objective) -> bool {
     let under_way = player.story.current().is_some_and(|current| current.name == o.name);
+    if !under_way && questing::goes_by(player.story.lead, o) {
+        return true;
+    }
     player.story.lead.urge
         && !under_way
         && !(FARMED.contains(&o.name) && player.story.lead.level < NINTH)
@@ -257,7 +263,7 @@ pub(in crate::play::story) fn goes_by(player: &Player, o: &Objective) -> bool {
 
 /// Whether `o` is a place of the first act gone to for nothing but to have been there: another camp's ground, or a waypoint no quest is near (1,242 m on foot to the Whispering Depths, to
 /// camp there, 2026-12-23). The two on the way to Grymforge are found: the party goes back and forth by them.
-fn for_its_own_sake(o: &Objective) -> bool {
+pub(super) fn for_its_own_sake(o: &Objective) -> bool {
     o.level == "WLD_Main_A" && (matches!(o.goal, Goal::Camp(_)) || matches!(o.done, Done::Waypoint(name) if !["Underdark - Beach", "Underdark - Grymforge"].contains(&name)))
 }
 
@@ -331,14 +337,18 @@ const TRIPS_BACK: [&str; 4] = [act2::QUESTS_TRIP, act2::TRIP, act2::FARM_TRIP, a
 
 /// Errands of the Underdark that take the party across it and back for next to no experience. The blooms and the Arcane Tower they open above all: whoever carries one stands in an
 /// antimagic field, and nobody about can cast (`pack::blooms`; "there is antimagic field debuff fix it", the user, 2026-12-23).
-const LITTLE: [&str; 17] = [
-    "take a Sussur bloom from the tree in Dread Hollow",
-    "take another Sussur bloom from the tree in Dread Hollow",
-    "feed the Arcane Tower's generator a Sussur bloom",
-    "pick the Tongue of Madness at the Arcane Tower",
-    "pick the Tongue of Madness on the Arcane Tower's top floor",
-    "pick the Timmask spore at the Arcane Tower",
-    "pick the Timmask spore on the Arcane Tower's top floor",
+const LITTLE: [&str; 21] = [
+    "shoot down the turret on the way to the Arcane Tower",
+    "shoot down the turret by the Arcane Tower's entrance",
+    "shoot down the first turret in the Arcane Tower's hall",
+    "shoot down the second turret in the Arcane Tower's hall",
+    "take a Sussur bloom from the Arcane Tower's garden",
+    "take the other Sussur bloom from the Arcane Tower's garden",
+    "wake the Arcane Tower's generator with a Sussur bloom",
+    "pick the Tongue of Madness on the Arcane Tower's first floor",
+    "pick the Tongue of Madness in the Arcane Tower's basement",
+    "pick the Timmask spore on the Arcane Tower's first floor",
+    "pick the Timmask spore in the Arcane Tower's basement",
     "read the play on the Arcane Tower's upper floor",
     "answer the Arcane Tower's automaton with the play's line",
     "hear Derryth Bonecloak out on her husband",

@@ -33,6 +33,41 @@ const CLIMBS_WITHIN: Duration = Duration::from_secs(150);
 /// How long a ladder with no way on from its end is left out of the ways, beyond what one is left out for anyway.
 const NO_WAY_ON: Duration = Duration::from_secs(25 * 60);
 
+/// The jumps ordered of a walker from where it stands.
+#[derive(Debug, Clone)]
+pub(super) struct Ordered {
+    /// where it stood
+    pub(super) from: Pos,
+    /// the spots it was told to jump to, the last one last
+    pub(super) spots: Vec<Pos>,
+    /// when the last was ordered
+    pub(super) at: Instant,
+    /// how many were ordered about there, none of them made
+    pub(super) tries: u32,
+    /// the game's events up to the last order (what it said of that one comes after)
+    pub(super) seq: i64,
+}
+
+/// How near where the last was ordered a walker still stands at the same place (it walks about for a better spot to jump from).
+const SAME_PLACE: f64 = 2.5;
+impl Ordered {
+    /// Whether the walker, at `at` now, has come down on the spot it was told to jump to. (A hop up a step lands so near where it began that the hop down
+    /// again was taken for the same one, yet to be made: "made" to where the host stood, it did not land, and the step was held to be ground nothing leads
+    /// out of. The party left the necromancer's cellar by the map from a ledge a metre high, and walked four hundred metres back, 2026-12-23.)
+    pub(super) fn landed(&self, at: Pos) -> bool {
+        self.spots.last().is_some_and(|spot| super::apart(at, *spot) <= jumps::made(self.from, *spot))
+    }
+
+    /// How many jumps ordered of a walker came to nothing so far, where it stands at `from` now: none where it has got away.
+    pub(super) fn vain(&self, from: Pos) -> u32 {
+        if !self.landed(from) && flat_distance(self.from, from) <= SAME_PLACE && (self.from[1] - from[1]).abs() < 1.0 && self.at.elapsed() < jumps::MISSED_AGE {
+            self.tries
+        } else {
+            0
+        }
+    }
+}
+
 /// The longest a jump the game has taken up is left to end, in the bot's time (one of sixteen metres took 1.1 s).
 const ALOFT_MOST: Duration = Duration::from_secs(4);
 
@@ -213,7 +248,30 @@ pub(super) fn over_a_chasm(player: &Player, who: &str, from: Pos, to: Pos) -> Re
     Ok(falls::bare_stretch(&ground) >= CHASM.1)
 }
 
+/// How long a landing the game has said no to is told to nobody, and how far from a jump's planned landing such ones are looked at, in metres.
+const NO_LANDING: (Duration, f64) = (Duration::from_secs(600), 4.0);
+
 impl super::Chart {
+    /// Notes that the game said no to a jump onto `spot`.
+    pub(super) fn no_landing(&mut self, spot: Pos) {
+        self.no_landings.retain(|(at, when)| when.elapsed() < NO_LANDING.0 && flat_distance(*at, spot) > 0.1);
+        self.no_landings.push((spot, Instant::now()));
+    }
+
+    /// The landings about `landing` the game has said no to of late.
+    pub(super) fn no_landings(&self, landing: Pos) -> Vec<Pos> {
+        let near = |(at, when): &&(Pos, Instant)| when.elapsed() < NO_LANDING.0 && flat_distance(*at, landing) < NO_LANDING.1;
+        self.no_landings.iter().filter(near).map(|(at, _)| *at).collect()
+    }
+
+    /// The walk the way being followed goes on with from `at`, up to its next jump or door.
+    pub(crate) fn walk_on(&self, at: Pos) -> Vec<Pos> {
+        let Some(way) = self.way.as_ref() else { return Vec::new() };
+        let nearest = (0..way.legs.len()).min_by(|&a, &b| super::apart(super::end(&way.legs[a]), at).total_cmp(&super::apart(super::end(&way.legs[b]), at)));
+        let on = way.legs.iter().skip(nearest.map_or(0, |i| i + 1));
+        on.map_while(|leg| if let crate::map::route::Leg::Walk(p) = leg { Some(*p) } else { None }).collect()
+    }
+
     /// Forgets the ladders climbed of late (a fight won: its climbs up and down were no loop of an errand's).
     pub(crate) fn forget_climbs(&mut self) {
         self.climbs.clear();
@@ -249,6 +307,24 @@ const LIP_GAIN: f64 = 0.2;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jumps_told_in_vain_are_counted_while_the_jumper_stands_about_there() {
+        let told = Ordered { from: [79.8, 47.8, 3.2], spots: vec![[77.75, 45.9, 4.25]], at: Instant::now(), tries: 3, seq: 0 };
+        assert_eq!(told.vain([80.8, 47.3, 3.8]), 3, "walked about for a better spot");
+        assert_eq!(told.vain([77.75, 45.9, 4.25]), 0, "down where it was told to jump to");
+        let up = Ordered { from: [-662.25, 0.08, -342.75], spots: vec![[-662.25, 1.1, -343.75]], at: Instant::now(), tries: 1, seq: 0 };
+        assert!(up.landed([-662.25, 1.1, -343.75]) && !up.landed(up.from), "up a step a metre high");
+    }
+
+    #[test]
+    fn a_landing_the_game_said_no_to_is_told_to_nobody_for_a_while() {
+        let (mut chart, planned) = (super::super::Chart::default(), [198.25, 20.24, 606.75]);
+        chart.no_landing([198.25, 19.84, 607.75]);
+        chart.no_landing([198.25, 19.84, 607.75]);
+        assert_eq!(chart.no_landings(planned), [[198.25, 19.84, 607.75]], "once, however often it was refused");
+        assert!(chart.no_landings([-438.75, 6.04, -192.25]).is_empty(), "another jump's landings are its own");
+    }
 
     #[test]
     fn a_jumper_is_let_be_till_it_lands() {

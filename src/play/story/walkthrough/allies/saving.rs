@@ -32,15 +32,14 @@ pub(crate) enum Cover {
     Story(&'static str),
     /// left out on purpose, for the reason: another ally of the ledger or a harm to others is the price
     Declined(&'static str),
-    /// not coded yet, for the reason
-    Open(&'static str),
 }
 
 impl Cover {
     /// The words that go with it.
+    #[cfg(test)]
     pub(crate) const fn note(&self) -> &'static str {
         match self {
-            Cover::Walk(note) | Cover::Talk(note) | Cover::Story(note) | Cover::Declined(note) | Cover::Open(note) => note,
+            Cover::Walk(note) | Cover::Talk(note) | Cover::Story(note) | Cover::Declined(note) => note,
         }
     }
 }
@@ -120,12 +119,7 @@ pub(crate) const LEDGER: [Keeper; 29] = [
         side: Side::Evil,
         cover: Cover::Declined("the Guild and Nine-Fingers are stood by instead: the two are exclusive"),
     },
-    Keeper {
-        who: "Mizora",
-        flag: "CAMP_MizorasPact_State_WyllEternalPact_8da8b1fb-5aa9-8cf5-8b45-6f8ca31a1227",
-        side: Side::Evil,
-        cover: Cover::Open("Wyll's own choice at the camp scene, with his soul as the price"),
-    },
+    Keeper { who: "Mizora", flag: "CAMP_MizorasPact_State_WyllEternalPact_8da8b1fb-5aa9-8cf5-8b45-6f8ca31a1227", side: Side::Evil, cover: Cover::Talk("MizorasPact") },
     Keeper {
         who: "Astarion as a vampire lord",
         flag: "ORI_Astarion_State_BecameVampireLord_c446ce94-efd8-45d5-b407-284177b6b57e",
@@ -170,12 +164,7 @@ pub(crate) const LEDGER: [Keeper; 29] = [
         side: Side::Evil,
         cover: Cover::Declined("Aylin, Isobel and Rolan are three, and the party's own kind"),
     },
-    Keeper {
-        who: "Mol",
-        flag: "LOW_Guildhall_State_MolHelpsPlayerInEND_5c4d5b0f-a9bb-4fe0-8003-2af9213a64b0",
-        side: Side::Good,
-        cover: Cover::Open("her contract lies in Raphael's vault in the House of Hope, whose portrait the walkthrough leaves shut (allies/hope.rs), and a failed Persuasion with her is for good"),
-    },
+    Keeper { who: "Mol", flag: "LOW_Guildhall_State_MolHelpsPlayerInEND_5c4d5b0f-a9bb-4fe0-8003-2af9213a64b0", side: Side::Good, cover: Cover::Walk("show Mol the contract she signed with Raphael") },
     Keeper { who: "the kuo-toa", flag: "END_GatherYourAllies_Event_KuotoaPromisedENDSupport_099fbdae-4e4f-eecd-6747-8d5a9f59fe22", side: Side::Good, cover: Cover::Talk("UND_KuoToaGod_HighPriest") },
     Keeper {
         who: "Voss and the githyanki",
@@ -197,7 +186,7 @@ fn set(answer: &Value) -> bool {
 }
 
 /// Who of the ledger is still to be won, by its answers (`set` for each, in order): not those the bot leaves out on purpose, nor those
-/// already won; each with a note where it is not coded yet.
+/// already won.
 fn unwon(set: &[bool]) -> Vec<String> {
     LEDGER
         .iter()
@@ -205,10 +194,7 @@ fn unwon(set: &[bool]) -> Vec<String> {
         .filter(|(keeper, won)| !**won && !matches!(keeper.cover, Cover::Declined(_)))
         .map(|(keeper, _)| {
             let side = if keeper.side == Side::Evil { " [of the devils' side]" } else { "" };
-            match keeper.cover {
-                Cover::Open(_) => format!("{}{side} (not coded: {})", keeper.who, keeper.cover.note()),
-                _ => format!("{}{side}", keeper.who),
-            }
+            format!("{}{side}", keeper.who)
         })
         .collect()
 }
@@ -252,7 +238,7 @@ mod tests {
 
     #[test]
     fn the_talks_that_answer_for_an_ally_are_those_the_dialog_module_has_scenes_for() {
-        let scenes = [include_str!("../../../dialog/allies.rs"), include_str!("../../../dialog/answers.rs")].join("\n");
+        let scenes = [include_str!("../../../dialog/allies.rs"), include_str!("../../../dialog/scenes.rs")].join("\n");
         for keeper in &LEDGER {
             if let Cover::Talk(mark) = keeper.cover {
                 assert!(scenes.contains(&format!("\"{mark}")), "{}: no scene of the dialogs is known by {mark:?}", keeper.who);
@@ -264,7 +250,7 @@ mod tests {
     fn the_flags_still_to_be_won_are_told_but_not_those_left_out_on_purpose() {
         let none = vec![false; LEDGER.len()];
         let told = unwon(&none);
-        assert!(told.iter().any(|who| who == "Rolan") && told.iter().any(|who| who.starts_with("Mol (not coded")));
+        assert!(told.iter().any(|who| who == "Rolan") && told.iter().any(|who| who.starts_with("Mizora")));
         assert!(!told.iter().any(|who| who.starts_with("Lorroakan") || who.starts_with("Viconia") || who.starts_with("the Zhentarim")));
         assert!(unwon(&vec![true; LEDGER.len()]).is_empty());
         let mut some = none;
@@ -277,11 +263,5 @@ mod tests {
         assert!(set(&json!({ "ok": true, "args": ["flag", "who", 1] })));
         assert!(!set(&json!({ "ok": true, "args": ["flag", "who", 0] })));
         assert!(!set(&json!({ "ok": false })));
-    }
-
-    #[test]
-    fn the_good_allies_of_the_ledger_are_not_left_uncoded_but_for_the_one_that_cannot_be() {
-        let open: Vec<&str> = LEDGER.iter().filter(|k| matches!(k.cover, Cover::Open(_)) && k.side == Side::Good).map(|k| k.who).collect();
-        assert_eq!(open, ["Mol"], "a good ally who has no cover is a gap: code it, or say why it cannot be");
     }
 }

@@ -47,6 +47,9 @@ const AGAIN: Duration = Duration::from_secs(20 * 60);
 /// How long after being asked to talk in camp somebody who still shows the "!" is heard again (they have another thing to say),
 /// and how many times in one stay (a "!" that no talk clears is not to hold the camp for ever).
 const CAMP_AGAIN: (Duration, u32) = (Duration::from_secs(6), 4);
+/// How long after a talk an animal in camp is left be, though the "!" stands over it still: nothing said to Scratch takes it off him, and he was petted five times running, a walk
+/// across the camp each time (2026-12-25).
+const BEAST_AGAIN: Duration = Duration::from_secs(900);
 /// How often the party itself is looked at for the "!", wherever it is (see [`mates`]).
 const MATES_EVERY: Duration = Duration::from_secs(2);
 /// The tag the story gives whoever it puts the "!" over, and takes away again once they were heard.
@@ -78,9 +81,6 @@ const ANIMAL_SPEECH: [&str; 6] = [
     "Shout_SpeakWithAnimals_BeastSpeech",
     "Shout_SpeakWithAnimals_ForestGnome",
 ];
-/// The spell the one who speaks is given where nobody of the party has a way to speak with animals (the player asked
-/// for the party to be able to): the Wildheart barbarian's, a ritual that costs no slot.
-const GIVEN_SPEECH: &str = "Shout_SpeakWithAnimals_Barbarian";
 /// The potion of animal speaking.
 const ANIMAL_POTION: &str = "CONS_Potion_AnimalSpeaking_A_447ee8a9-9319-4758-9dc7-2d8ba94e45b5";
 /// How long a spell cast or a potion drunk for the tongue of animals is given to take before the talk goes on without.
@@ -115,8 +115,6 @@ pub struct Talkers {
     chatted_kept: BTreeSet<String>,
     /// who of the party was last given the tongue of animals (a spell cast, a potion drunk), and when
     tongue_given: Option<(String, Instant)>,
-    /// whether the spell was given to the party already in this run
-    taught: bool,
     /// who was asked to talk last
     last: Option<String>,
     /// those whose conversation stuck, never to be asked again (kept through a load)
@@ -269,15 +267,8 @@ pub fn ready_for_animal(player: &mut Player, members: &[String]) -> Result<Ready
     if player.state.in_combat() {
         return Ok(Ready::Speaker(first));
     }
-    let Some(t) = tongue(player, members)? else {
-        if player.story.talkers.taught || first.is_empty() {
-            return Ok(Ready::Speaker(first));
-        }
-        player.story.talkers.taught = true;
-        log_info!(LOG, "nobody of the party can speak with animals: {first} is given the ritual of it ({GIVEN_SPEECH})");
-        player.bridge.call("AddSpell", &[json!(first), json!(GIVEN_SPEECH), json!(1), json!(1)])?;
-        return Ok(Ready::First(Step::Acted(format!("{first} learns to speak with animals"))));
-    };
+    // (Where nobody can, the host was handed the Wildheart barbarian's ritual out of nothing until 2026-12-24: no thing a player does. "no cheating this time", the user.)
+    let Some(t) = tongue(player, members)? else { return Ok(Ready::Speaker(first)) };
     let who = match &t {
         Tongue::Has(who) => return Ok(Ready::Speaker(who.clone())),
         Tongue::Spell(who, _) | Tongue::Potion(who, _) => who.clone(),
@@ -630,6 +621,9 @@ pub(crate) fn camp(player: &mut Player, host: &str) -> Result<Option<Step>, Brid
     for (d, who) in wanting(player, host, here)? {
         let times = player.story.talkers.heard.get(guid(&who)).copied().unwrap_or_default();
         if times >= CAMP_AGAIN.1 || !fair(player, host, &who, Duration::ZERO)? {
+            continue;
+        }
+        if !fair(player, host, &who, BEAST_AGAIN)? && animal(player, &who)? {
             continue;
         }
         // (Just heard, and the "!" still over them: waited for, not slept on.)

@@ -104,6 +104,9 @@ fn read(player: &mut Player, who: &str, t: &mut Turn, whom: &str) -> Result<Step
 /// Has `who` see to the one the fight's `objective` wants at the crown before anything else it does this turn: a sanctuary over them on their way, and once they hold it the scroll read over
 /// them, or the bond that shares their hurt. The step, if one was taken.
 pub(in crate::play::combat) fn keep(player: &mut Player, who: &str, t: &mut Turn, objective: Option<&'static Objective>, movement: f64) -> Result<Option<Step>, BridgeError> {
+    if let Some(step) = super::spoils::take(player, who, t, movement)? {
+        return Ok(Some(step));
+    }
     let Some(o) = crowned(objective).filter(|_| t.blows == 0 && !t.silenced) else { return Ok(None) };
     // (The party's own only: a deva, handed the scroll as the first whose turn it was, read it over itself, 2026-12-24.)
     if casts_there(player, who, o, None)? || shaped() && urge::is(who) || !story::party(player)?.iter().any(|member| same(member, who)) {

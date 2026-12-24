@@ -4,8 +4,9 @@
 
 use super::super::act3::SAREVOK;
 use super::super::city::valeria::VALERIA;
-use super::super::{plain, Done, Goal, Objective, WYLL};
+use super::super::{plain, Done, Goal, Objective};
 use super::{Branch, Leg};
+use crate::play::story::HOST;
 
 /// The quicksave made before the death knight at the court's door (2026-12-22, `saves-aside/kept`): five victims' hands, which Dolor carried,
 /// are in the host's pack.
@@ -26,6 +27,7 @@ pub(super) const ASSASSIN: Branch = Branch {
     name: "assassin",
     achievement: MURDER,
     from: BEFORE_THE_COURT,
+    begins: "get past the death knight",
     legs: &[
         Leg::Main(&["get past the death knight"]),
         Leg::Own(&[
@@ -38,9 +40,9 @@ pub(super) const ASSASSIN: Branch = Branch {
             Objective {
                 optional: true,
                 needs: Some(&Done::Dead(VALERIA)),
-                ..plain("bathe in the font of blood", "CTY_Main_A", Goal::Reach(FONT, 0.5), Done::Either(&Done::On(BATHED, WYLL), &Done::Had(MURDER)))
+                ..plain("bathe in the font of blood", "CTY_Main_A", Goal::Reach(FONT, 0.5), Done::Either(&Done::On(BATHED, HOST), &Done::Had(MURDER)))
             },
-            Objective { needs: Some(&Done::On(BATHED, WYLL)), ..plain("rise as an Unholy Assassin", "CTY_Main_A", Goal::Talk(SAREVOK), Done::Had(MURDER)) },
+            Objective { needs: Some(&Done::On(BATHED, HOST)), ..plain("rise as an Unholy Assassin", "CTY_Main_A", Goal::Talk(SAREVOK), Done::Had(MURDER)) },
         ]),
     ],
     // (In the court's order. The victim was Dolor's, not the party's: what is said of its death is a roll of Deception. "The deed is done",

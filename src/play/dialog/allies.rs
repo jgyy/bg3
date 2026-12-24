@@ -22,7 +22,7 @@ pub(super) const SCENES: &[Scene] = &[
     ("LOW_MurderTribunal_Sarevok_", &["i will not worship bhaal"], &["my offering", "my offerings", "an offering", "as an offering", "i will make bhaal proud"]),
     // (The kuo-toa's high priest, once the false god is down: "Go out and build me an army." is the one answer that sets
     // `END_GatherYourAllies_Event_KuotoaPromisedENDSupport`, and the kuo-toa stand by the party in the last battle. Every other commandment
-    // is harmless and gains nothing; the sacrifices of the old rites are never chosen, see `answers::SCENES`.)
+    // is harmless and gains nothing; the sacrifices of the old rites are never chosen, see `scenes::SCENES`.)
     ("UND_KuoToaGod_HighPriest", &["go out and build me an army"], &["sacrifice"]),
     // (The Foundry once the Steel Watch is down (LOW_SteelWatchFoundry_Outcome): Wulbren wants the Gondians dead. "I won't let you hurt the
     // Gondians.", "Toobin has suffered enough" and every Intimidation to make him walk away fail into his fight and his death, and

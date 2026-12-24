@@ -37,6 +37,8 @@ const SELL_BELOW: i64 = 400;
 /// walked 374 m back to the grove from the village it had just come to, for four things that brought 50 gold, and out again: "character kept going back and forth fix
 /// it", the user, 2026-12-23. What is not sold now is sold where the way leads by a trader.)
 const WORTH_A_METRE: f64 = 2.0;
+/// The same for a party that plays for its quests, whose round comes by the shops again and again. (Out of the goblins' camp it went 99 m back with 218 gold's worth, 2026-12-24.)
+const WORTH_A_METRE_ON_THE_ROUND: f64 = 8.0;
 /// What the things the party has no use for must be worth together, in gold, for it to go to a trader for them (passing by
 /// one, it sells them whatever they are worth): a pack full of spare arms, armour and read books is dead weight, and a
 /// purse of a thousand gold is no reason to carry it about. (A merchant pays a fraction of what the game's data says a thing
@@ -166,8 +168,8 @@ pub(super) fn begin(player: &mut Player, host: &str, region: &str, purse: i64, f
         return Ok(None);
     }
     // (Short of gold anything is sold; with gold, what is worth the walk to a trader, or what a trader passed by takes.)
-    let worth_it = worth >= SELL_WORTH && (purse < RICH || beside(here, at, ABOUT));
-    let short_of_gold = purse < SELL_BELOW && worth as f64 >= WORTH_A_METRE * flat_distance(here, at);
+    let worth_it = worth >= SELL_WORTH && (purse < RICH && !player.story.lead.quests || beside(here, at, ABOUT));
+    let short_of_gold = purse < SELL_BELOW && worth as f64 >= if player.story.lead.quests { WORTH_A_METRE_ON_THE_ROUND } else { WORTH_A_METRE } * flat_distance(here, at);
     if !(passing || short_of_gold || worth_it) {
         return Ok(None);
     }
@@ -313,6 +315,13 @@ pub(super) fn offer(player: &mut Player, screen: &Screen, window: &Node, offered
     let on_offer = shown_gold(window, "PlayerOfferGold").unwrap_or(0);
     if offered == 0 && on_offer == 0 && !player.trade.gift {
         if let Some(purse) = purse.filter(|p| *p < LEAST_PURSE) {
+            // (On a round of the shops its wares are looked at all the same.)
+            if player.trade.tour.is_some() {
+                log_info!(LOG, "the trader has {purse} gold to pay with: nothing is sold there");
+                player.trade.selling.clear();
+                player.trade.stage = Stage::Picking;
+                return Ok(Some(Step::Waited("no gold to sell for: the wares are looked at".into())));
+            }
             leave(player, &format!("the trader has {purse} gold to pay with"));
             return Ok(Some(Step::Waited("no gold to sell for".into())));
         }

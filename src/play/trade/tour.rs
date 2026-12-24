@@ -190,7 +190,9 @@ fn round(player: &mut Player, host: &str, name: &'static str, shops: &'static [&
         player.trade.selling.clear();
         // (What the party has no use for is sold where it comes to a shop that has gold for it: the purse is the fuller for what is
         // wished for there. The shop is come back to for its wares once the sale is over.)
-        if !again && player.bridge.query("GetGold", &[json!(shop), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).is_some_and(|gold| gold >= SELLS_TO) {
+        // (A keeper never traded with yet has 0 gold for the game, and a purse of some hundreds once the window is open: nothing was sold to the grove's two, and the party went 170 m back to
+        // one of them with the 13 things a minute later, 2026-12-24.)
+        if !again && player.bridge.query("GetGold", &[json!(shop), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).is_some_and(sells_to) {
             let (junk, worth) = pack::for_sale(player, host)?;
             if junk.len() >= SOLD_LEAST {
                 log_info!(LOG, "{name}: {} things worth {worth} gold that the party has no use for are sold there first", junk.len());
@@ -208,6 +210,11 @@ fn round(player: &mut Player, host: &str, name: &'static str, shops: &'static [&
         player.save()?;
     }
     Ok(None)
+}
+
+/// Whether a shop is sold to whose keeper has `gold` as the game tells it: enough of it, or none, which is what it tells of a purse not filled before the first trade.
+fn sells_to(gold: i64) -> bool {
+    gold == 0 || gold >= SELLS_TO
 }
 
 /// Takes the shop nearest to `here` out of `left`: one whose keeper is there (within `within` metres, where that is given, and at its own
@@ -352,4 +359,16 @@ pub(super) fn bought(player: &mut Player, host: &str) -> Result<(), BridgeError>
     player.story.gear.anew();
     player.story.gear.check = true;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_keeper_whose_purse_is_not_told_yet_is_sold_to() {
+        assert!(sells_to(0), "never traded with: its purse is filled as the window opens");
+        assert!(sells_to(519));
+        assert!(!sells_to(27), "bought out");
+    }
 }

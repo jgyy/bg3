@@ -133,7 +133,44 @@ shared!(MINSC_DONE, MINSC, "Minsc");
 shared!(MINTHARA_DONE, MINTHARA, "Minthara");
 
 /// Minsc has come round to the tadpole he carries: the gift is not to be spoken of with him before.
-const MINSC_ROUND: Done = Done::Either(&Done::On("GLO_Daisy_State_IndividualAccepted_8d442938-2051-4b53-8e4c-4dccb08f35f8", MINSC), &MINSC_DONE);
+const MINSC_ROUND: Done = Done::Either(&Done::On(AGREES, MINSC), &MINSC_DONE);
+/// The object flag of one who has agreed to use the tadpole they carry.
+const AGREES: &str = "GLO_Daisy_State_IndividualAccepted_8d442938-2051-4b53-8e4c-4dccb08f35f8";
+/// Set as the first specimen opens the powers to the party.
+const POWERS_OPEN: &str = "GLO_Tadpole_State_TreeUnlocked_f7691d3d-345b-4984-8eed-6f238a9f84be";
+/// What is said to a companion for the powers of the tadpole they carry: the opening, then the easiest of each one's rolls.
+const JOIN_IN: &[&str] = &[
+    // (Shadowheart.)
+    "what do you make of them",
+    "the odds are stacked against us",
+    // (Lae'zel, her second roll the easier for the queen she serves.)
+    "making use of the tadpole's power",
+    "we should also avail ourselves",
+    "you are no good to",
+    "living example",
+    // (Wyll.)
+    "illithid potential the dream visitor",
+    "just look at me, how potent",
+    "shouldn't we seize every possible advantage",
+];
+/// What is not said there: what lets the matter drop.
+const NOT_NOW: &[&str] = &["change subjects", "move on to other matters", "perhaps you're right", "excessive caution"];
+
+/// The step that brings the companion `$who` round to the tadpole they carry, once the powers are open and while they walk with the host: each specimen found is shared out from
+/// then on, one power to each page a round. (Gale and Astarion need no asking, nobody carries one of Halsin and Jaheira. "Make full use of all available tadpole", the user, 2026-12-24:
+/// Karlach had them all to herself, seven powers, and the three beside her none.)
+macro_rules! joins {
+    ($name:literal, $who:ident) => {
+        Objective {
+            optional: true,
+            guided: true,
+            prefer: JOIN_IN,
+            avoid: NOT_NOW,
+            needs: Some(&Done::Both(&Done::Flag(POWERS_OPEN), &Done::InParty($who))),
+            ..plain($name, "WLD_Main_A", Goal::Talk($who), Done::On(AGREES, $who))
+        }
+    };
+}
 
 /// The step that shares the gift with the companion `$who` (`$nick` in the log) in the land `$level`, named by `$place`: where `$fetch` is true
 /// they are fetched from camp by the roster if they are not of the party ([`Objective::with`]); where it is false (the astral shore, from which
@@ -194,6 +231,10 @@ const LIBRARY_JAR: &str = "UNI_TadpolePowerJar_000_828c2d73-e7e9-404b-a10a-f637a
 const EDOWIN: &str = "S_FOR_PriestConqueringGod_003_21507c79-dfea-421a-b149-4b5646d3941d";
 /// The flind of the gnolls' cave on the Risen Road.
 const FLIND: &str = "S_PLA_ConflictedFlind_Boss_34464430-fed8-4f50-86d5-bd35846920a0";
+/// The goblins' chiefs who carry one: their priestess, and the hobgoblin of their throne. (The third, Minthara, is of the party's camp in the end.)
+const GUT: &str = "S_GOB_GoblinPriest_b983c336-9a14-4e9b-adb9-4689e7e0afa9";
+/// The other.
+const RAGZLIN: &str = "S_GOB_GoblinKing_11337af0-6a57-426b-a820-c4b00923dd54";
 /// Nere, the drow of Grymforge who has to be stood against for the gnomes.
 const NERE: &str = "S_UND_TheDrowNere_06bf05c5-216b-4eaf-91f5-8f1dd3d57f30";
 /// The three parasites on the githyanki infirmary's shelves.
@@ -259,11 +300,16 @@ macro_rules! found {
     };
 }
 
-/// The first act's: the library's jar, and the bodies of Edowin, Flind and Nere.
+/// The first act's: the companions brought round to their own, the library's jar, and the bodies of Edowin, the flind, the goblins' chiefs and Nere.
 pub const ACT1: &[Objective] = &[
+    joins!("bring Shadowheart round to the tadpole she carries", SHADOWHEART),
+    joins!("bring Lae'zel round to the tadpole she carries", LAEZEL),
+    joins!("bring Wyll round to the tadpole he carries", WYLL),
     found!("take the parasite from the druids' library", "WLD_Main_A", LIBRARY_JAR),
     search!("search Edowin's body for a parasite", "WLD_Main_A", EDOWIN),
     search!("search the flind's body for a parasite", "WLD_Main_A", FLIND),
+    search!("search the goblins' priestess for a parasite", "WLD_Main_A", GUT),
+    search!("search the goblins' war chief for a parasite", "WLD_Main_A", RAGZLIN),
     search!("search Nere's body for a parasite", "WLD_Main_A", NERE),
     found!("take the first parasite from the githyanki infirmary", "CRE_Main_A", CRECHE_JAR_0),
     found!("take the second parasite from the githyanki infirmary", "CRE_Main_A", CRECHE_JAR_1),
@@ -289,6 +335,51 @@ pub const ACT2: &[Objective] = &[
         ..plain("look into the colony's brine pool", "SCL_Main_A", Goal::Use(BRINE_POOL), Done::Either(&Done::Flag(BRINE_EMPTY), &Done::Destroyed(BRINE_JAR)))
     },
 ];
+
+/// The mind flayer newly changed in the loft of Rivington's windmill (Act3_WYR_Windmill.txt).
+const NEWBORN: &str = "S_WYR_Windmill_MF_2084666f-59fb-470f-bb68-4523cf881d17";
+/// Its brain, found on it: eaten, it is one parasite more to spend, unless the creature was fed first.
+const NEWBORN_BRAIN: &str = "S_WYR_Windmill_MF_Brain_09c288c0-bcba-45d5-bdfe-bbbc01a3dbc8";
+/// Set as its brain is eaten.
+const BRAIN_EATEN: &str = "WYR_Windmill_State_AteMindflayerBrain_cc9adfb3-9456-4ad1-b11c-d5f461fe779f";
+/// Set as it is fed a body: it gives the same for that, once ("and as you have aided me, so I shall aid you").
+const NEWBORN_FED: &str = "WYR_Windmill_State_BodyGiven_500f48b2-6888-7f02-b3de-7c17f051dd8d";
+
+/// Rivington's windmill: the mind flayer asleep in its loft, weak and hungry, kills the people of the picnic below for whoever tells it to feed itself, and
+/// gives a parasite for a corpse brought. Struck down it gives the same, by its brain, and nobody is eaten.
+pub const WINDMILL: &[Objective] = &[
+    Objective {
+        optional: true,
+        rested: true,
+        prefer: &["attack"],
+        ..plain("strike down the newborn mind flayer in Rivington's windmill", "BGO_Main_A", Goal::Attack(NEWBORN), Done::Either(&Done::Dead(NEWBORN), &Done::Flag(NEWBORN_FED)))
+    },
+    Objective {
+        optional: true,
+        needs: Some(&Done::Dead(NEWBORN)),
+        ..plain(
+            "take the newborn mind flayer's brain",
+            "BGO_Main_A",
+            Goal::Take(NEWBORN_BRAIN),
+            Done::Either(&Done::Held(NEWBORN_BRAIN), &Done::Either(&Done::Flag(BRAIN_EATEN), &Done::Flag(NEWBORN_FED))),
+        )
+    },
+    Objective {
+        optional: true,
+        needs: Some(&Done::Held(NEWBORN_BRAIN)),
+        ..plain("eat the newborn mind flayer's brain for its power", "BGO_Main_A", Goal::Use(NEWBORN_BRAIN), Done::Either(&Done::Flag(BRAIN_EATEN), &Done::Flag(NEWBORN_FED)))
+    },
+];
+
+/// A body was looted in passing: the step that would search it is done, and nobody walks back to it.
+pub(crate) fn searched(player: &mut crate::play::Player, body: &str) {
+    let steps = ACT1.iter().chain(ACT2).chain(LINE);
+    let done = steps.filter(|o| matches!((o.goal, o.done), (Goal::Attack(whose), Done::GivenUp(_)) if crate::bridge::osi::same(whose, body)));
+    for o in done.map(|o| o.name).collect::<Vec<_>>() {
+        crate::log_info!(LOG, "{o}: its body was looted already");
+        player.story.give_up_for_nothing(o);
+    }
+}
 
 /// The Iron Throne's: the parasite in Omeluum's room, before the captives are let out (the climb back up is the timed one).
 pub const IRON: &[Objective] = &[found!("take the parasite from Omeluum's room aboard the Iron Throne", "IRN_Main_A", IRON_JAR)];
@@ -324,16 +415,15 @@ pub const LINE: &[Objective] = &[
     search!("search Edenosa's body for a parasite", "CTY_Main_A", EDENOSA),
 ];
 
-/// Whether `who` agreed to the Emperor's gift (the step `o`) and did not take it in, and so is to be asked again: the story calls the Emperor a
-/// moment after the agreement and does not call twice, so a conversation begun in that moment (Gale's, as the party was put together again) left
-/// Minthara agreed and unchanged (2026-12-21). Her agreement is taken back, which brings the topic back to her hub.
-pub(crate) fn asked_again(player: &mut crate::play::Player, o: &Objective, who: &str) -> Result<bool, crate::bridge::BridgeError> {
+/// Whether `who` agreed to the Emperor's gift (the step `o`) and did not take it in: the story calls the Emperor a moment after the agreement and does not call twice, so a
+/// conversation begun in that moment (Gale's, as the party was put together again) left Minthara agreed and unchanged (2026-12-21). The step is given up then: its agreement was
+/// taken back by a call on the story's own flag before, which no player can do ("no cheating this time", the user, 2026-12-24).
+pub(crate) fn missed(player: &mut crate::play::Player, o: &Objective, who: &str) -> Result<bool, crate::bridge::BridgeError> {
     if o.prefer != EVOLVE || !player.bridge.flag(EVOLVES, who)? || player.bridge.has_status(who, HALF_ILLITHID)? {
         return Ok(false);
     }
-    crate::log_info!(LOG, "{}: {who} agreed and the Emperor's call never came: asked again", o.name);
-    // (The built-in takes the story's two numbers: `ClearFlag/3` is none, found out on the live game, 2026-12-21.)
-    player.bridge.call("ClearFlag", &[serde_json::json!(EVOLVES), serde_json::json!(who), serde_json::json!(0), serde_json::json!(0)])?;
+    crate::log_info!(LOG, "{}: {who} agreed and the Emperor's call never came: left as they are", o.name);
+    player.story.give_up_for_nothing(o.name);
     Ok(true)
 }
 
@@ -365,7 +455,7 @@ mod tests {
                 _ => {}
             }
         }
-        assert!(searches >= 10, "the bodies of Edowin, the flind, Nere, Marcus, Moonrise's five, Avery, Churg Elvek and Edenosa");
+        assert!(searches >= 10, "the bodies of Edowin, the flind, the goblins' two chiefs, Nere, Marcus, Moonrise's five, Avery, Churg Elvek and Edenosa");
     }
 
     #[test]

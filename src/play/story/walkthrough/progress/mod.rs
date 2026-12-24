@@ -1,9 +1,13 @@
 //! How far the walkthrough has come: which objectives are done, and which is pursued now.
 
+mod asks;
+
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+
+use asks::{foresee, whom};
 
 use super::{act2, city, Done, Goal, Objective, MAIN_LINE};
 use crate::bridge::BridgeError;
@@ -49,60 +53,6 @@ pub(crate) fn flag_set(player: &mut Player, host: &str, flag: &str) -> Result<bo
         player.state.unset.insert(flag.to_string(), Instant::now());
     }
     Ok(set)
-}
-
-/// The questions [`holds`] will put to the game for `done`, as it puts them (a flag already known is not asked about).
-fn asks(player: &Player, host: &str, done: &Done, out: &mut Vec<(&'static str, Vec<Value>)>) {
-    let about = |query: &'static str, obj: &str| (query, vec![json!(obj), Value::Null]);
-    match *done {
-        Done::Either(a, b) | Done::Both(a, b) => {
-            asks(player, host, a, out);
-            asks(player, host, b, out);
-        }
-        Done::Flag(flag) | Done::Unset(flag) => {
-            let known = player.state.flags.contains(flag) || player.state.unset.get(flag).is_some_and(|t| t.elapsed() < UNSET_HOLDS);
-            if !known {
-                out.extend([NULL_GUID, host].map(|owner| ("GetFlag", vec![json!(flag), json!(owner), Value::Null])));
-            }
-        }
-        Done::InParty(c) | Done::Apart(c) => out.push(("IsPartyMember", vec![json!(c), json!(0), Value::Null])),
-        Done::Near(obj, _) | Done::Far(obj, _) => out.push(("GetDistanceTo", vec![json!(host), json!(obj), Value::Null])),
-        Done::Destroyed(obj) => out.push(about("IsDestroyed", obj)),
-        Done::Dead(who) => out.push(about("IsDead", who)),
-        Done::Opened(door) => out.extend([about("IsOpened", door), about("IsDestroyed", door), about("IsLocked", door)]),
-        Done::There(obj) | Done::Gone(obj) => out.push(about("IsOnStage", obj)),
-        Done::Level(_) | Done::PartyLevel(_) | Done::PrisonLevel => out.push(about("GetLevel", host)),
-        Done::On(flag, obj) => out.push(("GetFlag", vec![json!(flag), json!(obj), Value::Null])),
-        Done::Status(status, who) => out.push(("HasActiveStatus", vec![json!(who), json!(status), Value::Null])),
-        Done::Step(quest, step) => out.push(("QuestUpdateIsUnlocked", vec![json!(host), json!(quest), json!(step), Value::Null])),
-        Done::Below(_) | Done::Above(_) => out.push(("GetPosition", vec![json!(host), Value::Null, Value::Null, Value::Null])),
-        Done::LeftLevel(_)
-        | Done::GivenUp(_)
-        | Done::Held(_)
-        | Done::Lacks(_)
-        | Done::Laid(..)
-        | Done::AllNear(..)
-        | Done::SetFoot(_)
-        | Done::Waypoint(_)
-        | Done::Emptied(_)
-        | Done::Owed(_)
-        | Done::Liked(..)
-        | Done::Had(_) => {}
-        Done::Facing(..) => {}
-    }
-}
-
-/// Asks in one request what the level's objectives will be told done by: asked one by one at every step, each a tick of
-/// the game, they made each step a large part of a second, the party standing meanwhile.
-fn foresee(player: &Player, host: &str, level: &str) -> Result<(), BridgeError> {
-    let mut all = Vec::new();
-    for o in MAIN_LINE.iter().filter(|o| o.level == level && !player.story.given_up.contains_key(o.name)) {
-        asks(player, host, &o.done, &mut all);
-        if let Some(need) = o.needs {
-            asks(player, host, need, &mut all);
-        }
-    }
-    player.bridge.ask_ahead(&all)
 }
 
 /// The party level a gate asks for, if it asks for one.
@@ -357,7 +307,7 @@ pub(crate) fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -
         Done::Below(height) => player.bridge.position(host)?.is_some_and(|at| at[1] < height),
         Done::Above(height) => player.bridge.position(host)?.is_some_and(|at| at[1] > height),
         Done::Far(obj, r) => player.bridge.distance(host, obj)?.is_some_and(|d| d > r),
-        Done::On(flag, obj) => player.bridge.flag(flag, obj)?,
+        Done::On(flag, obj) => player.bridge.flag(flag, whom(obj, host))?,
         // (One knocked out is at one hit point and awake again a moment after, out of a fight: the drow stood so, and was struck at for minutes.)
         Done::Status(status, who) => player.bridge.has_status(who, status)? || status == "KNOCKED_OUT" && !player.state.in_combat() && player.bridge.hitpoints(who)? == Some(1),
         Done::Step(quest, step) => player.bridge.query("QuestUpdateIsUnlocked", &[json!(host), json!(quest), json!(step), Value::Null])?.and_then(|a| a.get(3).and_then(Value::as_i64)) == Some(1),
@@ -389,18 +339,6 @@ pub(super) fn party_at_least(player: &mut Player, n: i64) -> Result<bool, Bridge
         return Ok(false);
     }
     Ok(player.bridge.batch(&asks)?.iter().all(|a| a.pointer("/args/1").and_then(Value::as_i64).is_some_and(|level| level >= n)))
-}
-
-/// Adds to `places` what `done` is told by standing near.
-fn stood_near(done: &Done, places: &mut Vec<&'static str>) {
-    match done {
-        Done::Near(obj, _) | Done::AllNear(obj, _) => places.push(obj),
-        Done::Either(a, b) | Done::Both(a, b) => {
-            stood_near(a, places);
-            stood_near(b, places);
-        }
-        _ => {}
-    }
 }
 
 /// Whether an objective is done.
@@ -702,16 +640,25 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
     // before them, and only where none is left again for all of it. The explorings that stand earlier in the line held every quest behind them for the half hour a pass took, the party
     // walking the lands with the quests undone, 2026-12-20: "can just go straight to finishing act 1 quests grab the exp quick?")
     // (A Dark Urge's too: from the feast it went 280 m for one goblin of the first level, "character is wasting time walking around", the user, 2026-12-23.)
-    let skims: &[bool] = if farming(player, &level) || player.story.lead.urge && level == "WLD_Main_A" { &[true, false] } else { &[false] };
+    let skims: &[bool] = if farming(player, &level) || (player.story.lead.urge || player.story.lead.quests) && level == "WLD_Main_A" { &[true, false] } else { &[false] };
     // (The side matters that can be taken up now, in the first pass: the nearest is taken first, not the first of the line, which wanders the whole map, 2026-12-20: "still roaming back and forth".)
     let homeward = super::gone::homeward(player, &host, &level)?;
     let mut candidates: Vec<(usize, &'static Objective)> = Vec::new();
+    // (A campaign played for its quests goes through the main story's steps too in that pass, and leaves out the hunts and explorings alone.)
+    let quests_first = player.story.lead.quests && !farming(player, &level);
     for &skim in skims {
+        let (skim, first) = (skim && !quests_first, skim && quests_first);
         owed_first = None;
         held_at = None;
-        for (i, o) in MAIN_LINE.iter().enumerate().filter(|(_, o)| o.level == level && !homeward.lets_be(o)) {
+        for (i, o) in super::act1::nearest::ordered(player, &level).into_iter().filter(|(_, o)| !homeward.lets_be(o)) {
             if super::urge::goes_by(player, o) || enough && super::urge::left(player, o) {
                 continue;
+            }
+            let side = o.optional || super::act1::nearest::gathers(player, o);
+            match super::questing::in_the_first_pass(first, player.story.lead, o) {
+                super::questing::First::Taken => {}
+                super::questing::First::Later => continue,
+                super::questing::First::Over => break,
             }
             if skim && !super::act1::sweep::FIRST.contains(&o.name) && (!o.optional || matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_) | Goal::Travel(_))) {
                 continue;
@@ -741,9 +688,9 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
                 // one that only leads there, done by standing near something of that area: the stairs down to Moonrise's prison
                 // were taken at level 7 for a prison of level 8 whose own step waited, the party sent on to the Gauntlet at once,
                 // and back to the stairs from there, to and fro by the map for a quarter of an hour, 2026-12-15.)
-                if o.optional {
+                if side {
                     let mut places: Vec<&'static str> = crate::play::story::target(&o.goal).into_iter().collect();
-                    stood_near(&o.done, &mut places);
+                    super::gone::stood_near(&o.done, &mut places);
                     if crate::play::story::explore::areas::waits(player, &level, o.name, &places)? {
                         // (Minthara's rescue waits for the prison's level 8 until the pool's gate has held for her with all else gone over: only then is the prison lowered to 7,
                         // for her steps alone (`areas::asks`). The user, 2026-12-20: "for the moonrise prison at level 7, the only sole purpose is to save teammember".)
@@ -774,8 +721,11 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
                     if !holds(player, &host, &level, need)? {
                         // (A side matter waits for what it needs alone: the rest of the line goes on. The pass shown to the Counting House's
                         // guards waited on a clerk who had fled the town, and he was taken up and given up again twice a second, 2026-12-16.)
-                        if o.optional {
+                        if side {
                             continue;
+                        }
+                        if first {
+                            break;
                         }
                         // (What brings it was given up a while ago: taken up again before anything else that was.)
                         let brings = |m: &&Objective| m.level == level && m.done == *need && player.story.given_up.get(m.name).is_some_and(|(at, _)| at.elapsed() > NEEDED_AGAIN);
@@ -791,6 +741,9 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
                 }
                 if let Some(level_asked) = o.needs.and_then(asked_level).map(|level| player.story.lead.asked(level)) {
                     if !party_at_least(player, level_asked)? {
+                        if first {
+                            break;
+                        }
                         if taken_up_again(player, o, level_asked)? {
                             return Ok(None);
                         }
@@ -824,6 +777,9 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
                         held_at = Some(o.name);
                         break;
                     }
+                }
+                if newly {
+                    super::branches::mark(player, o.name);
                 }
                 // (The ride and the walk down to the pool are barred as the pool is: held, and what was given up is taken up again meanwhile.)
                 if !gate::is_the_pool(o.name) && gate::pool_barred(player, o.name)? {
@@ -907,12 +863,12 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
             *reached = (*reached).max(i);
             return Ok(Some((o, host)));
         }
-        if !candidates.is_empty() {
-            return Ok(Some((super::act1::nearest::nearest(player, &host, &candidates)?.0, host)));
+        if let Some(step) = super::act1::nearest::last(player, &host, &candidates, first)? {
+            return Ok(Some((step, host)));
         }
         // (No side matter near is left, and some are owed a journey (Grymforge's: the forge, the gnomes, the masks, the cave-in): the journey is made now and
         // they are finished there, not left behind the explorings of the whole line. The user, 2026-12-20: "grymforge have quests there not completed just finish it all".)
-        if skim && candidates.is_empty() {
+        if (skim || first) && candidates.is_empty() {
             if let Some(owed) = owed_first {
                 return Ok(Some((release(player, owed), host)));
             }

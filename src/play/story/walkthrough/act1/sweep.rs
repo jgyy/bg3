@@ -100,9 +100,9 @@ pub(crate) fn at_peace(prey: &str) -> bool {
     VILLAGE_AT_PEACE.iter().chain(CRECHE_AT_PEACE.iter()).any(|p| prey.starts_with(p))
 }
 
-/// Whether no hunt goes after `prey`.
-pub(crate) fn spared(prey: &str) -> bool {
-    SPARED.iter().any(|p| prey.starts_with(p))
+/// Whether no hunt goes after `prey` in the campaign of `lead`.
+pub(crate) fn spared(prey: &str, lead: super::super::city::urge::Lead) -> bool {
+    SPARED.iter().any(|p| prey.starts_with(p)) || super::super::questing::spares(lead, prey)
 }
 
 /// Those at peace with the party whom the hunt named `hunt` goes after now (a part of the name of each): the Blighted Village's for its own hunt, the

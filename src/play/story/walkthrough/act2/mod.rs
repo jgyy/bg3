@@ -172,7 +172,7 @@ const SHADOWFELL_EXIT: &str = "S_SHA_NightsongPrison_ExitPortal_3e872c6c-95d1-47
 /// The host is not in the Shadowfell (the flag is set once anyone of the party is: the host, left at the pool by its first use, called the three back for ever).
 const OUTSIDE: Done = Done::Either(&Done::Unset(IN_THE_SHADOWFELL), &Done::Far(SHADOWFELL_EXIT, 450.0));
 /// One of the party has been in the Shadowfell.
-const IN_THE_SHADOWFELL: &str = "SHA_NightsongPrison_State_PlayerEnteredPrison_f2cbe7cf-5223-4522-a649-879d08638282";
+pub(super) const IN_THE_SHADOWFELL: &str = "SHA_NightsongPrison_State_PlayerEnteredPrison_f2cbe7cf-5223-4522-a649-879d08638282";
 /// The Nightsong's fate is decided.
 const NIGHTSONG_FATE: &str = "SHA_NightsongPrison_State_NightsongFateDecided_4a61bbda-83ef-2738-e366-d3d3a4fa75e3";
 /// The Nightsong was killed for good.
@@ -812,8 +812,24 @@ pub(super) const LINE_C: &[Objective] = &[
         optional: true,
         rested: true,
         guided: true,
-        prefer: &["be free", "replace you", "you're corrupt", "stand down", "not anymore"],
-        avoid: &["no more money", "this ends now", "take it all"],
+        // ("Penny Pincher" is her defeat without her gold ever used on the party: talked into paying it all back she falls of herself. The second roll of each talk was
+        // left to chance, and one lost was fought out: now it is asked for by name, and what makes her hostile is taken back.)
+        prefer: &[
+            "be free",
+            "replace you",
+            "your replacement",
+            "you're corrupt",
+            "no one here to oversee you",
+            "i'll take it from here",
+            "you've been promoted",
+            "belongs to the toll collector",
+            "stand down",
+            "isn't that right",
+            "not anymore",
+            "toss the creature",
+        ],
+        avoid: &["no more money", "no more gold", "this ends now", "take it all"],
+        undo: &["TWN_Tollhouse_State_HostileResolution_332f5654-b72d-4589-a715-18cd1c0ca5b9"],
         focus: &["S_TWN_Tollhouse_Face_"],
         ..plain("face the toll collector of Reithwin", "SCL_Main_A", Goal::Talk(TOLL_COLLECTOR), TOLLHOUSE_OVER)
     },

@@ -48,15 +48,15 @@ const BLURG: &str = "S_GLO_SocietyOfBrilliance_Hobgoblin_db424bf6-81ad-463d-8974
 /// Omeluum, the mind flayer of the Society (GLO_SocietyOfBrilliance.txt:4).
 const OMELUUM: &str = "S_GLO_SocietyOfBrilliance_MindFlayer_1f9937ef-9207-4db6-a833-e4083d571f53";
 /// The Tongue of Madness he asks for, one of the Arcane Tower's mushrooms (objects/WLD_Main_A.txt:5360). He asks for the kind, not the
-/// mushroom (Act1_UND_SocietyOfBrilliance.txt:51-55, its template): this one stands with two more about (165, 6, -432), some 230 m east of
-/// the tower; two others on its top floor, about (-29, 22, -293), the tower's generator below them at (-34, 3, -284).
+/// mushroom (Act1_UND_SocietyOfBrilliance.txt:51-55, its template): this one stands with two more about (165, 6, -432), in the tower's
+/// secret basement; two others on its first floor, about (-29, 22, -293), the tower's generator below them at (-34, 3, -284).
 const TONGUE_OF_MADNESS: &str = "S_UND_ArcaneTower_TongueOfMadness_000_820e3e06-58f0-4563-9040-3c463308d2e5";
-/// One of the Tongues of Madness on the tower's top floor.
+/// One of the Tongues of Madness on the tower's first floor, under the entrance hall.
 const TOWER_TONGUE: &str = "S_UND_ArcaneTower_TongueOfMadness_001_61f3bb4e-f087-4af1-91c3-7c7f6d1e3c0b";
-/// The Timmask spore he asks for, another of them (objects/WLD_Main_A.txt:5139), about (161, 4, -415); three more on the tower's top
+/// The Timmask spore he asks for, another of them (objects/WLD_Main_A.txt:5139), about (161, 4, -415); three more on the tower's first
 /// floor, about (-43, 23, -271).
 const TIMMASK_SPORE: &str = "S_UND_ArcaneTower_TimmaskSpore_000_7cce6b6c-704a-410c-8246-e7b49d5de550";
-/// One of the Timmask spores on the tower's top floor.
+/// One of the Timmask spores on the tower's first floor.
 const TOWER_TIMMASK: &str = "S_UND_ArcaneTower_TimmaskSpore_001_36ab6ea3-6953-433e-ba45-8158fe838388";
 /// The tower's generator, on its ground floor (-38, 1, -284), behind the garden door (-53, 2, -293), a lock picked (Act1_UND_ArcaneTower.txt:16, 335-343).
 const GENERATOR: &str = "S_UND_ArcaneTower_Generator_dc8f6966-c4e1-4625-96dc-39caf1960ffd";
@@ -74,11 +74,24 @@ pub(crate) const BLOOMS: [&str; 4] = [
     "S_UND_SussurFlower_005_6599d878-8486-4610-9106-aec025395688",
 ];
 /// The steps that take a bloom along, and the one it is for: the blooms are laid down again where that one is not to be done (`pack::blooms`).
-pub(crate) const TAKEN_BY: [&str; 2] = ["take a Sussur bloom from the tree in Dread Hollow", "take another Sussur bloom from the tree in Dread Hollow"];
+/// (Those of the garden, by the generator's own door: one of the tree's was carried 200 m into a bulette's fight, and laid down for want of a way to the tower, 2026-12-25.)
+pub(crate) const TAKEN_BY: [&str; 2] = ["take a Sussur bloom from the Arcane Tower's garden", "take the other Sussur bloom from the Arcane Tower's garden"];
 /// See [`TAKEN_BY`].
-pub(crate) const FOR_THE_TOWER: &str = "feed the Arcane Tower's generator a Sussur bloom";
+pub(crate) const FOR_THE_TOWER: &str = "wake the Arcane Tower's generator with a Sussur bloom";
 /// A bloom is in a pack.
 const BLOOM_HELD: Done = Done::Either(&Done::Either(&Done::Held(BLOOMS[0]), &Done::Held(BLOOMS[1])), &Done::Either(&Done::Held(BLOOMS[2]), &Done::Held(BLOOMS[3])));
+/// The tower's turrets, eleven hit points each, in the order the way in passes them: two outside, the second by the entrance terrace, and two in the entrance hall. They fire at
+/// whoever they see till the generator has power, and are shot down before anything is done under them.
+const TURRETS: [&str; 4] = [
+    "S_UND_ArcaneTurret_000_74d25e29-aaf7-4f6a-8ea3-9440a13b1aca",
+    "S_UND_ArcaneTurret_001_36cdd687-e6b1-4b98-8669-10a008d56892",
+    "S_UND_ArcaneTurret_003_869b712b-9865-484f-9491-725ddfed23e5",
+    "S_UND_ArcaneTurret_002_8f68ae5f-9b61-490d-affe-51da080ab41b",
+];
+/// The step `name` that shoots down the turret `which` of [`TURRETS`], for a party that comes for Omeluum's mushrooms.
+const fn turret(name: &'static str, which: &'static str, down: &'static Done) -> Objective {
+    Objective { optional: true, braves: true, rested: true, needs: Some(&Done::Flag(OMELUUM_SEARCHED)), ..plain(name, "WLD_Main_A", Goal::Attack(which), Done::Either(down, &TOWER_ON)) }
+}
 /// What the tower's mushrooms, its play and its automaton need: Omeluum's asking, and the tower's power (the lifts to the upper floors are dead, and the
 /// hall's turrets live, without it: the party was shot down to 7 hit points at the entrance, 2026-12-19).
 const TOWER_AND_OMELUUM: Done = Done::Both(&Done::Flag(OMELUUM_SEARCHED), &TOWER_ON);
@@ -304,35 +317,38 @@ pub(crate) const LINE: &[Objective] = &[
     },
     // (The turrets' fire is borne, for what is out for here (`braves`): the way in passes turret 001's guns, which struck the host and Karlach for five
     // points a shot while Wyll carried a bloom, and fled from, the generator was never reached, 2026-12-19. Powered, they are off for good.)
-    // The tower's power (the wiki: "feed a Sussur bloom to the generator"; the script reacts to the bloom combined with it): a bloom of the tree in Dread
-    // Hollow first (carried, it quiets the turrets on the way: the way to the garden passed turret 001's guns and the party was shot, 2026-12-19), then the
-    // generator, behind the garden door on the ground floor.
-    Objective { optional: true, rested: true, ..plain("take a Sussur bloom from the tree in Dread Hollow", "WLD_Main_A", Goal::Take(BLOOMS[0]), Done::Either(&BLOOM_HELD, &TOWER_ON)) },
-    Objective { optional: true, ..plain("take another Sussur bloom from the tree in Dread Hollow", "WLD_Main_A", Goal::Take(BLOOMS[1]), Done::Either(&BLOOM_HELD, &TOWER_ON)) },
-    // (Only with a bloom in a pack: with none, the order stood the host 15 s at the beach before it was given up, 2026-12-19.)
-    Objective { optional: true, braves: true, needs: Some(&BLOOM_HELD), ..plain("feed the Arcane Tower's generator a Sussur bloom", "WLD_Main_A", Goal::Socket(GENERATOR, &BLOOMS, 1), TOWER_ON) },
-    // The two mushrooms of the Arcane Tower (objects/WLD_Main_A.txt:5360, 5139; "be cautious: those that have taken root are quite
-    // dangerous", he says): each is picked up, or already given. (Either patch will do: with no walk to the one east of the tower, both
-    // were given up at once, 2026-12-18; the tower's top floor is tried next.)
+    turret("shoot down the turret on the way to the Arcane Tower", TURRETS[0], &Done::Dead(TURRETS[0])),
+    turret("shoot down the turret by the Arcane Tower's entrance", TURRETS[1], &Done::Dead(TURRETS[1])),
+    turret("shoot down the first turret in the Arcane Tower's hall", TURRETS[2], &Done::Dead(TURRETS[2])),
+    turret("shoot down the second turret in the Arcane Tower's hall", TURRETS[3], &Done::Dead(TURRETS[3])),
+    // The two mushrooms Omeluum asks for, on the tower's first floor: down from the entrance hall's south balcony by the fungus caps (`chart::ladders::DROPS`), with no power needed.
     Objective {
         optional: true,
         braves: true,
         needs: Some(&Done::Flag(OMELUUM_SEARCHED)),
-        ..plain("pick the Tongue of Madness at the Arcane Tower", "WLD_Main_A", Goal::Take(TONGUE_OF_MADNESS), TONGUE_HAD)
+        ..plain("pick the Tongue of Madness on the Arcane Tower's first floor", "WLD_Main_A", Goal::Take(TOWER_TONGUE), TONGUE_HAD)
     },
     Objective {
         optional: true,
         braves: true,
-        needs: Some(&TOWER_AND_OMELUUM),
-        ..plain("pick the Tongue of Madness on the Arcane Tower's top floor", "WLD_Main_A", Goal::Take(TOWER_TONGUE), TONGUE_HAD)
+        needs: Some(&Done::Flag(OMELUUM_SEARCHED)),
+        ..plain("pick the Timmask spore on the Arcane Tower's first floor", "WLD_Main_A", Goal::Take(TOWER_TIMMASK), TIMMASK_HAD)
     },
-    Objective { optional: true, braves: true, needs: Some(&Done::Flag(OMELUUM_SEARCHED)), ..plain("pick the Timmask spore at the Arcane Tower", "WLD_Main_A", Goal::Take(TIMMASK_SPORE), TIMMASK_HAD) },
+    // The tower's power (the wiki: "feed a Sussur bloom to the generator"; the script reacts to the bloom combined with it): a bloom of the garden, down the rest of the fungus caps,
+    // then the generator behind the garden door.
+    Objective { optional: true, braves: true, ..plain(TAKEN_BY[0], "WLD_Main_A", Goal::Take(BLOOMS[2]), Done::Either(&BLOOM_HELD, &TOWER_ON)) },
+    Objective { optional: true, braves: true, ..plain(TAKEN_BY[1], "WLD_Main_A", Goal::Take(BLOOMS[3]), Done::Either(&BLOOM_HELD, &TOWER_ON)) },
+    // (Only with a bloom in a pack: with none, the order stood the host 15 s at the beach before it was given up, 2026-12-19.)
+    Objective { optional: true, braves: true, needs: Some(&BLOOM_HELD), ..plain(FOR_THE_TOWER, "WLD_Main_A", Goal::Socket(GENERATOR, &BLOOMS, 1), TOWER_ON) },
+    // The same two in the tower's secret basement (objects/WLD_Main_A.txt:5360, 5139; "be cautious: those that have taken root are quite dangerous", he says), where those above were not
+    // to be had: its lift alone leads there.
     Objective {
         optional: true,
         braves: true,
         needs: Some(&TOWER_AND_OMELUUM),
-        ..plain("pick the Timmask spore on the Arcane Tower's top floor", "WLD_Main_A", Goal::Take(TOWER_TIMMASK), TIMMASK_HAD)
+        ..plain("pick the Tongue of Madness in the Arcane Tower's basement", "WLD_Main_A", Goal::Take(TONGUE_OF_MADNESS), TONGUE_HAD)
     },
+    Objective { optional: true, braves: true, needs: Some(&TOWER_AND_OMELUUM), ..plain("pick the Timmask spore in the Arcane Tower's basement", "WLD_Main_A", Goal::Take(TIMMASK_SPORE), TIMMASK_HAD) },
     // Bernard, the automaton on the tower's top floor (bg3.wiki "Bernard"; UND_ArcaneTower_Automaton): he greets with the opening stanza
     // of a play and wants its next line, and every other answer is a fight. The play lies on the floor below him: read first (opened
     // where it lies and closed: the flag is set as its window closes), then he is answered, and serves (the tower's lift and its secret

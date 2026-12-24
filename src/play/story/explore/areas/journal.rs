@@ -59,6 +59,12 @@ fn quests() -> impl Iterator<Item = &'static Quest> {
     QUESTS.into_iter().flatten()
 }
 
+/// The steps of all the quests, by name.
+#[cfg(test)]
+pub(crate) fn all_steps() -> impl Iterator<Item = &'static str> {
+    quests().flat_map(|quest| quest.by.iter().copied())
+}
+
 /// The name a quest is kept under in the memory's lists.
 fn kept_as(quest: &Quest) -> String {
     format!("{KEPT_AS}{}", quest.id)
@@ -110,6 +116,10 @@ fn look(player: &mut Player, host: &str) -> Result<(), BridgeError> {
         log_info!(LOG, "the journal: {} of {} quests completed, {} still open: {}", book.closed.values().filter(|won| **won).count(), quests().count(), left.len(), left.join(", "));
         // (And beside it what Steam has of the game's achievements.)
         player.steam.refresh();
+        // (And what the campaign has earned of them by itself.)
+        if let Some(host) = player.story.host().map(str::to_string) {
+            player.steam.catch_up(&player.bridge, &host)?;
+        }
     }
     player.story.explore.visits.book.looked = Some(Instant::now());
     Ok(())

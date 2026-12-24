@@ -145,6 +145,9 @@ pub(crate) const LINE: &[Objective] = &[
         optional: true,
         passage: true,
         once: true,
+        // (Not by a party that never was down there: the lair lies under the wild country, 205 m from the barn at Waukeen's Rest on the map, and the step sent the party off from there to a
+        // portal inside it, 654 m by the walk, 2026-12-25.)
+        needs: Some(&Done::SetFoot(LAIR_AREA)),
         ..plain("come back up from the hag's lair", "WLD_Main_A", Goal::Use(LAIR_UP), Done::Either(&Done::Far(LAIR_UP, OUT_OF_LAIR), &Done::PartyLevel(5)))
     },
     // The second part: the fight, for a party of level 5. Down again (rested before, if worn: nothing of the lair allows a camp), unless the party

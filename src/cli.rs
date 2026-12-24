@@ -174,6 +174,9 @@ pub struct RunArgs {
     /// list is left alone, so its achievements stay on): for the achievements of Tactician and Honour
     #[arg(long, requires = "new_game")]
     pub cheat: bool,
+    /// play it for its quests: every quest and every fight, the nearest first, and no land walked over for the sake of having seen it
+    #[arg(long, requires = "new_game")]
+    pub quests: bool,
     /// play an origin character: astarion, gale, karlach, laezel, shadowheart, wyll or durge (the Dark Urge)
     #[arg(long, requires = "new_game")]
     pub origin: Option<String>,
@@ -212,6 +215,7 @@ impl Default for RunArgs {
             difficulty: Difficulty::default(),
             start_over: false,
             cheat: false,
+            quests: false,
             origin: None,
             race: None,
             subrace: None,
@@ -503,7 +507,7 @@ fn begin(run: &RunArgs, state_dir: &Path) -> Result<(), String> {
     if !run.new_game {
         return Ok(());
     }
-    let wish = supervisor::Wish { character: run.character()?, difficulty: run.difficulty, cheat: run.cheat };
+    let wish = supervisor::Wish { character: run.character()?, difficulty: run.difficulty, cheat: run.cheat, quests: run.quests };
     let lead = wish.character.origin.as_deref().unwrap_or(campaigns::CUSTOM);
     match campaigns::start(campaigns::all(&campaigns::saves_dir()), run.difficulty, lead, run.start_over) {
         campaigns::Start::GoOn(campaign) => {

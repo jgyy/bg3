@@ -10,6 +10,7 @@ use crate::bridge::ui::{Node, Screen};
 use crate::campaigns::Difficulty;
 
 pub(crate) mod creation;
+pub(crate) mod larder;
 pub(crate) mod shown;
 pub(crate) mod tadpoles;
 
@@ -89,7 +90,7 @@ pub struct Context {
 }
 
 /// Why the camp's supplies are chosen (the act after it starts the rest).
-const CHOOSE_SUPPLIES: &str = "choosing the camp supplies";
+pub(crate) const CHOOSE_SUPPLIES: &str = "choosing the camp supplies";
 /// Why a long rest is started without the supplies for it (it brings back half of what a whole one does).
 pub const PARTIAL_REST: &str = "starting a partial rest (the camp's supplies fall short)";
 

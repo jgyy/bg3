@@ -350,8 +350,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 player.story.give_up_for_nothing(o.name);
                 return Ok(Step::Acted(format!("gave up on {}", o.name)));
             }
-            if super::walkthrough::asked_again(player, o, npc)? {
-                return Ok(Step::Acted(format!("{}: asked again", o.name)));
+            if super::walkthrough::missed(player, o, npc)? {
+                return Ok(Step::Acted(format!("gave up on {}", o.name)));
             }
             let d = player.bridge.distance(who, npc)?.unwrap_or(f64::MAX);
             // (What the objective wants cast before the talk is cast from a few steps off, then the host walks
@@ -402,16 +402,15 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 }
                 // (An optional talk that does not bring the objective about is not asked for ever: a squirrel only one who
                 // speaks with animals befriends was talked to for eight minutes.)
-                let tries = if !o.optional {
-                    MAIN_TALK_TRIES
-                } else if player.story.talk_began() {
-                    OPEN_TALK_TRIES
-                } else {
-                    TALK_TRIES
-                };
+                let tries = player.story.talk_tries(o.optional);
                 if player.story.talks.0 == o.name && player.story.talks.1 >= tries {
                     log_info!(LOG, "{}: talked to {tries} times and nothing came of it: given up", o.name);
-                    player.story.give_up_for_nothing(o.name);
+                    // (One of the main story's is come back to: a remark now is no word on later.)
+                    if o.optional {
+                        player.story.give_up_for_nothing(o.name);
+                    } else {
+                        player.story.give_up(o.name);
+                    }
                     return Ok(Step::Acted(format!("gave up on {}", o.name)));
                 }
                 log_info!(LOG, "{}: talking to {npc}", o.name);
@@ -901,14 +900,6 @@ const USE_ANSWERS: Duration = Duration::from_secs(4);
 /// How long a wall's button is given to slide the wall: a wall moves for longer than a door swings, and a press again
 /// while it moves slides it back.
 const WALL_ANSWERS: Duration = Duration::from_secs(12);
-/// How many talks an optional objective is given to come about (one that has nothing to say yet answers none: each
-/// try stands the party a while).
-const TALK_TRIES: u32 = 2;
-/// How many an optional one is where the last try opened a conversation: a companion has several pending to have before the hub is shown (Karlach's
-/// engine, then the gift asked in it, 2026-12-21), and each try has one.
-pub(super) const OPEN_TALK_TRIES: u32 = 6;
-/// How many a main one is (Cora Highberry thanked the party for five minutes on end, what was wanted of her long done, 2026-12-16).
-const MAIN_TALK_TRIES: u32 = 12;
 /// How long a conversation asked for is given to begin before it is asked for again.
 const TALK_BEGINS: Duration = Duration::from_secs(4);
 

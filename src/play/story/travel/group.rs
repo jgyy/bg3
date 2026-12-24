@@ -99,6 +99,67 @@ pub(super) fn yet_to_cross(player: &mut Player, host: &str) -> Result<bool, Brid
     Ok(false)
 }
 
+/// How near the lip those wait whose turn at it has not come, in metres (from farther off they walk up meanwhile).
+const BY_THE_LIP: f64 = 6.0;
+
+/// Whether `member`, at `stands`, is let be: in the middle of its own jump, or by the lip of the gap the host has just jumped while another has its turn there.
+/// None of that is time spent not coming. (Three were ordered to the one lip five times a second, shoved one another off it and ended one another's jumps; the
+/// last was gone back for as it jumped, and stood alone where the host had been: "jumping is very wonky", the user, 2026-12-24.)
+pub(super) fn let_be(player: &mut Player, host: &str, member: &str, stands: Pos) -> Result<bool, BridgeError> {
+    let called = player.travel.recalls.get(member).is_some_and(|r| r.left.is_none());
+    let flies = called && chart::mid_jump(player, member);
+    let waits = !flies && !left_behind(player, member) && beyond(player, stands) && {
+        let lip = player.travel.across.map_or(stands, |gap| gap.from);
+        flat_distance(stands, lip) <= BY_THE_LIP && turn_at_the_gap(player, host)?.is_some_and(|turn| !same(&turn, member))
+    };
+    if flies || waits {
+        if let Some(recall) = player.travel.recalls.get_mut(member) {
+            (recall.since, recall.walked.1) = (Instant::now(), Instant::now());
+        }
+    }
+    Ok(flies || waits)
+}
+
+/// Whose turn it is to come over the gap the host has just jumped: whoever is in the middle of a jump, else the one nearest its lip.
+fn turn_at_the_gap(player: &mut Player, host: &str) -> Result<Option<String>, BridgeError> {
+    let Some(gap) = player.travel.across else { return Ok(None) };
+    let mut next: Option<(f64, String)> = None;
+    for member in party(player)? {
+        if same(&member, host) {
+            continue;
+        }
+        if chart::mid_jump(player, &member) {
+            return Ok(Some(member));
+        }
+        if left_behind(player, &member) || player.bridge.hitpoints(&member)? == Some(0) || player.bridge.is("IsInCombat", &member)? {
+            continue;
+        }
+        let Some(at) = player.bridge.position(&member)?.filter(|at| gap.beyond(*at)) else { continue };
+        let d = flat_distance(at, gap.from);
+        if next.as_ref().is_none_or(|(least, _)| d < *least) {
+            next = Some((d, member));
+        }
+    }
+    Ok(next.map(|(_, member)| member))
+}
+
+/// Has the host, waiting at the landing of its jump for the others, step on along its way: where it came down is the one spot known to take a jumper. Whether
+/// it does. (It waited on the landing itself, and those after it were told to spots about it that the game refused.)
+fn steps_aside(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
+    let Some(at) = player.bridge.position(host)? else { return Ok(false) };
+    if player.travel.fetch.is_some() || player.travel.across.is_none_or(|gap| gap.cleared || apart(gap.landing, at) > BESIDE) {
+        return Ok(false);
+    }
+    let ahead = player.travel.chart.walk_on(at);
+    let Some(aside) = make_room(player, at, &ahead) else { return Ok(false) };
+    walk_to(player, host, aside, "bg3bot_walk")
+}
+
+/// Whether one at `p` stands before the gap the host has just jumped, by its lip.
+pub(crate) fn before_the_gap(player: &Player, p: Pos) -> bool {
+    beyond(player, p)
+}
+
 /// Whether the host holds where it landed until the others have come over the gap it jumped (not in a fight, nor on its way
 /// back for one of them).
 pub(crate) fn holds_for_others(player: &mut Player, who: &str) -> Result<bool, BridgeError> {
@@ -582,6 +643,9 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
     }
     // (The host stands and waits: looked at again in a moment, to walk on as soon as the party is together.)
     look_again(player);
+    if steps_aside(player, host)? {
+        return Ok(Some(Step::Acted("making room at the landing".into())));
+    }
     if let Some(far) = sent_round(player, host)? {
         return Ok(Some(Step::Acted(format!("{far} travels to the party by the map"))));
     }

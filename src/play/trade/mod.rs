@@ -254,6 +254,12 @@ impl Trade {
     }
 }
 
+/// Whether a round of the shops is gone on with, between one trade and the next: nothing else is walked to meanwhile. (Between the sale and the purchase at the goblins' trader two bottles 29 m
+/// off were gone for, and back, 2026-12-24.)
+pub(crate) fn between_two(player: &Player) -> bool {
+    tour::touring(player)
+}
+
 /// The trader picked to go to: who, the waypoint to go to it from by the map where the way is long, and where it stands.
 struct Picked {
     /// the trader

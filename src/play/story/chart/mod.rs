@@ -247,7 +247,7 @@ pub struct Chart {
     /// whether anybody of the party can cast a spell for a longer jump, and when asked
     helper: Option<(Instant, bool)>,
     /// the jumps ordered of each walker from where it stands
-    ordered: HashMap<String, jumps::Ordered>,
+    ordered: HashMap<String, climbing::Ordered>,
     /// who goes through a passage by itself, unlinked from the others: where it comes out, and since when
     passing: HashMap<String, (Pos, Instant)>,
     /// the walk last ordered by the map: where to, from where, how many times in a row, and since when
@@ -256,6 +256,8 @@ pub struct Chart {
     orders: std::collections::VecDeque<(Pos, Instant)>,
     /// where jumps did not land: the spot, when it last happened, and how many times about there
     missed_jumps: Vec<(Pos, Instant, usize)>,
+    /// the landings the game has said no to, and when
+    no_landings: Vec<(Pos, Instant)>,
     /// the jump the game refused last: where to, how many times in a row, and when
     refusal: Option<((Pos, Pos), u32, Instant)>,
     /// the level and the spots where one led was told a jump three times in vain: no jump is made about them for the rest of the run
@@ -582,6 +584,9 @@ fn way_to(player: &mut Player, who: &str, map: &Arc<LevelMap>, from: Pos, to: Po
     })
 }
 
+/// How long a way round the gap the host has just jumped is, in metres, for nobody to be led it while the others come over.
+const ROUND_THE_GAP: f64 = 60.0;
+
 /// Orders `who` (a party member left behind) the next stretch of the map's way to `to`: a walk of a hop at most, a
 /// jump, a ladder (the doors on the way are the host's to open). None when the level has no map or `who` stands off
 /// it; Some(false) when the map shows no way on.
@@ -599,6 +604,11 @@ pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, Bri
     let reach = leap(player, who)?;
     let Some(found) = way_to(player, who, &map, from, to, &off, &[], reach)? else { return Ok(None) };
     let mut found = measure::past_traps(player, who, &map, (from, to), who, found, &[], reach)?;
+    // (One before the gap the host has just jumped comes over it, or waits: Gale, seven metres from the host, was led 300 m round, through a door that came out
+    // 780 m off, and the party travelled the map twice to have him back, 2026-12-24.)
+    if super::travel::before_the_gap(player, from) && measure::length(from, &found.legs) > ROUND_THE_GAP {
+        return Ok(Some(true));
+    }
     // (Where no way in the dark leads there, the light is crossed: a short step at a time, while no watcher looks. One
     // led stood for good in the dark, a locked door's key in its pack and the door across a lit floor.)
     let watchers = player.travel.chart.watchers.clone();
@@ -665,6 +675,12 @@ pub fn lead(player: &mut Player, who: &str, to: Pos) -> Result<Option<bool>, Bri
     }
 }
 
+/// Whether one `far` metres from where a passage comes out and `near` metres from where it was entered has been through it: no ladder is so long. (Set down 2.5 m from
+/// where the map has the grove's tunnel come out, the party was told to use its door again, which took it back in, three times over, 2026-12-24.)
+fn set_down(far: f64, near: f64) -> bool {
+    near > far + 25.0
+}
+
 /// Whether a walker at `at` has left a way of `legs` found from `start`: it is by none of its spots. (Where the way
 /// begins with a door that sets its user down elsewhere, all of its spots lie there: where it was found from counts too,
 /// or the way was taken for left at once, and the door for one already used.)
@@ -725,9 +741,10 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
     // the host stands where the way was found from.
     let nearest = (0..way.legs.len()).min_by(|&a, &b| apart(end(&way.legs[a]), from).total_cmp(&apart(end(&way.legs[b]), from))).unwrap_or(0);
     let untrodden = apart(way.from, from) < apart(end(&way.legs[nearest]), from);
-    let climbing = !untrodden && matches!(way.legs[nearest], Leg::Use(..)) && apart(end(&way.legs[nearest]), from) > LADDER_USE;
-    // (So a jump not yet made: its far end may lie nearest while the walker still stands at the edge.)
     let takeoff = nearest.checked_sub(1).map(|before| end(&way.legs[before]));
+    let far = apart(end(&way.legs[nearest]), from);
+    let climbing = !untrodden && matches!(way.legs[nearest], Leg::Use(..)) && far > LADDER_USE && !set_down(far, apart(takeoff.unwrap_or(way.from), from));
+    // (So a jump not yet made: its far end may lie nearest while the walker still stands at the edge.)
     let jumping =
         !untrodden && matches!(way.legs[nearest], Leg::Jump(_)) && apart(end(&way.legs[nearest]), from) > takeoff.map_or(jumps::LANDED / 2.0, |edge| jumps::made(edge, end(&way.legs[nearest])));
     let mut start = match () {

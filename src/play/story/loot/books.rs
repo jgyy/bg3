@@ -26,7 +26,8 @@ const LOOK_AGAIN: Duration = Duration::from_secs(60);
 /// the mounds of its prison, `Act2_MOO_HiddenTreasure.txt`.)
 const READABLE: [&str; 12] = ["BOOK_", "Book", "Letter", "Note", "Journal", "Diary", "Pamphlet", "Shanty", "TargetList", "AlexanderList", "FrancList", "TreasureMap"];
 /// What the names of things that look it and are not to be used hold (a scroll used is a spell cast).
-const NOT_READABLE: [&str; 7] = ["SCROLL", "Scroll", "SCR_", "DangerousBook", "Tharchiate", "CursedTome", "Posthouse_MissingLetter"];
+/// (The notes of the Nautiloid's laboratory tell of nothing any quest asks for: five seconds each, 2026-12-24.)
+const NOT_READABLE: [&str; 8] = ["SCROLL", "Scroll", "SCR_", "DangerousBook", "Tharchiate", "CursedTome", "Posthouse_MissingLetter", "TUT_Lab_Book"];
 
 /// What the party read.
 #[derive(Debug, Clone, Default)]

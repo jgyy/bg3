@@ -79,7 +79,7 @@ const MAIN_HAND: i64 = 3;
 /// The slot of the weapon shot with, as the game numbers it.
 const RANGED_HAND: i64 = 5;
 /// The slots of the weapon struck with, of the one shot with and of what the other hand holds, as the game names them.
-const HANDS: (&str, &str, &str) = ("Melee Main Weapon", "Ranged Main Weapon", "Melee Offhand Weapon");
+pub(crate) const HANDS: (&str, &str, &str) = ("Melee Main Weapon", "Ranged Main Weapon", "Melee Offhand Weapon");
 /// How much more a weapon must do with a blow, on average, to be worth changing for.
 const BETTER: f64 = 0.4;
 /// What a point of a weapon's enchantment is worth in damage a blow (it lands more often, and harder).
@@ -152,7 +152,7 @@ pub struct Gear {
     /// when the panel's key was last pressed to close it
     closing: Option<Instant>,
     /// whose body armour was taken off for what is done bare-chested, and which (see [`bare`])
-    bared: Option<(String, String)>,
+    pub(crate) bared: Option<(String, String)>,
 }
 
 impl Gear {
@@ -178,7 +178,7 @@ fn int(player: &Player, query: &str, args: &[Value], at: usize) -> Result<Option
 }
 
 /// A string a query answers at `at`.
-fn text(player: &Player, query: &str, args: &[Value], at: usize) -> Result<Option<String>, BridgeError> {
+pub(crate) fn text(player: &Player, query: &str, args: &[Value], at: usize) -> Result<Option<String>, BridgeError> {
     Ok(player.bridge.query(query, args)?.and_then(|a| a.get(at).and_then(Value::as_str).map(str::to_string)).filter(|s| !s.is_empty()))
 }
 

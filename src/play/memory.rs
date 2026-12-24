@@ -143,6 +143,12 @@ pub struct Memory {
     /// whether the campaign is played with the cheat (see `play::cheat`)
     #[serde(default)]
     pub cheat: bool,
+    /// whether the campaign is played for its quests (see `story::walkthrough::questing`)
+    #[serde(default)]
+    pub quests: bool,
+    /// what the campaign has earned of the game's achievements by its own deeds (see `play::steam::earned`)
+    #[serde(default)]
+    pub earned: super::steam::earned::Earned,
 }
 
 impl Memory {
@@ -197,7 +203,7 @@ impl Memory {
 impl Player {
     /// Takes up what was kept of the runs before.
     pub(super) fn take_up(&mut self, kept: &Memory) {
-        self.cheat.on = kept.cheat;
+        (self.cheat.on, self.questing.on) = (kept.cheat, kept.quests);
         self.saved_ledger = kept.saved_spent.clone();
         self.saved_history = kept.earlier_spent.clone();
         self.saved_epochs = kept.saved_epochs.clone();
@@ -238,6 +244,8 @@ impl Player {
         self.travel.chart.restore_jumps(&kept.failed_jumps, &kept.refused_jumps);
         self.travel.chart.tired.extend(kept.tired_climbs.iter().map(|key| (key.clone(), std::time::Instant::now())));
         self.story.loot.finds.seen_to.clone_from(&kept.finds);
+        (self.steam.anew, self.steam.earned) = (kept.quests, kept.earned.clone());
+        self.steam.earned.books(&kept.read_at);
         let forgotten = self.story.loot.books.restore(&kept.read, &kept.read_at);
         if forgotten > 0 {
             log_info!(LOG, "{forgotten} books marked read before their times were kept are to be read again (the game counts those of the save it holds)");
@@ -257,7 +265,8 @@ impl Player {
     pub(super) fn begin_anew(&mut self) {
         log_info!(LOG, "a new playthrough is starting");
         self.new_game = false;
-        self.cheat = self.cheat.begun();
+        (self.cheat, self.questing) = (self.cheat.begun(), self.questing.begun());
+        self.steam.begin(self.questing.on);
         let before = self.campaign.id.take();
         if let Some(Err(e)) = self.state_dir.as_deref().map(|dir| crate::campaigns::change_memory(dir, before.as_deref(), None)) {
             log_warning!(LOG, "what was learnt of the playthrough before could not be laid by: {e}");
@@ -346,6 +355,8 @@ impl Player {
             branches_run: self.branches.run.clone(),
             made: self.state.made.clone(),
             cheat: self.cheat.on,
+            quests: self.questing.on,
+            earned: self.steam.earned.clone(),
         };
         if now != *kept {
             now.save(path);

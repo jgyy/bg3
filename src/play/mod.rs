@@ -121,12 +121,16 @@ pub struct Player {
     pub(crate) branches: story::walkthrough::branches::Branches,
     /// the presses for the pause menu, to load a save
     pause_presses: menus::Presses,
+    /// the night's supplies picked by hand (see [`menus::larder`])
+    pub(crate) larder: menus::larder::Larder,
     /// whether the game is to be started again (it takes no keys), for the supervisor
     pub restart_game: bool,
     /// what the bot knows of the packs (who is laden, the camp's chest)
     pub pack: pack::Pack,
     /// the cheat, where the campaign is played with it
     pub(crate) cheat: cheat::Cheats,
+    /// whether the campaign is played for its quests, no land walked over for its own sake
+    pub(crate) questing: story::walkthrough::questing::Questing,
     /// how often the party fell since the story last moved on (each fall loads an older save)
     pub falls: i64,
     /// when the bot last did something the game asks it to confirm (a journey to another region, a rest): a yes-or-no
@@ -267,9 +271,11 @@ impl Player {
             steam: steam::Achievements::default(),
             branches: Default::default(),
             pause_presses: menus::Presses::default(),
+            larder: menus::larder::Larder::default(),
             restart_game: false,
             pack: pack::Pack::default(),
             cheat: Default::default(),
+            questing: Default::default(),
             falls: 0,
             last_fall: None,
             asked: None,
@@ -492,6 +498,7 @@ impl Player {
                     log_debug!(LOG, "while jumping: event {} {} {:?}", e.seq, e.name, e.args);
                 }
             }
+            self.steam.hear(&self.state, &page.events);
             self.state.apply_all(&page.events);
             if n < 5000 {
                 self.know_the_level();
@@ -664,6 +671,9 @@ impl Player {
         if let Some(act) = self.find_campaign(&screen) {
             return self.perform(act);
         }
+        if let Some(step) = menus::larder::step(self, &screen)? {
+            return Ok(step);
+        }
         if let Some(act) = menus::decide(&screen, &context) {
             // (A pop-up to answer or close is on show first: the party's fall, the game's own business, is not.)
             if let Some(name) = POPUPS.iter().find(|name| screen.has_widget(name) && !self.seen(name)).filter(|_| !menus::game_over(&screen)) {
@@ -745,6 +755,7 @@ impl Player {
             // (What was used once since that save was made is not used in it: its marks are taken back, the use made again.)
             if load {
                 self.story.rewind_once_used(saved);
+                self.steam.earned.rewind(saved);
                 self.story.explore.visits.rewind(saved);
                 self.story.loot.finds.rewind(saved);
                 let unread = self.story.loot.books.rewind(saved);
@@ -944,6 +955,9 @@ impl Player {
         match act {
             Act::Click { id, why } => {
                 log_info!(LOG, "{why}");
+                if why == menus::CHOOSE_SUPPLIES && !self.steam.had(steam::earned::BOTTOMS_UP) {
+                    trade::note_screen(self, "supplies");
+                }
                 if why == menus::PARTIAL_REST || why == menus::SPARING_REST {
                     self.combat.partial_rest = true;
                     self.story.upkeep.short_of_supplies = (why == menus::PARTIAL_REST).then(Instant::now).or(self.story.upkeep.short_of_supplies);

@@ -99,6 +99,8 @@ pub(crate) struct Shot {
     idle: Vec<(String, String, u32)>,
     /// when the last blow at a thing was ordered
     pub(super) blow: Option<Instant>,
+    /// the spot walked to for a clear shot at a thing: the thing, the spot (none, where none is to be had), and since when
+    vantage: Option<(String, Option<Pos>, Instant)>,
     /// the thing the blows went to last, the hit points it had then, and how many rounds of them in a row have left it with those
     blows: Option<(String, Option<i64>, u32)>,
     /// a spot on the way in to rubble that a burst at it does not reach: the rubble, and the spot the party backs off to before an explosive
@@ -735,6 +737,9 @@ pub(super) fn shoot(player: &mut Player, o: &Objective, caster: &str, spell: &st
             player.story.shot.idle.push((spell.to_string(), obj.to_string(), 2 * IN_VAIN));
             return Ok(None);
         }
+    }
+    if let Some(step) = blows::vantage(player, o, caster, obj)? {
+        return Ok(Some(step));
     }
     log_info!(LOG, "{}: {caster} casts {spell} at {obj} (cast {})", o.name, times + 1);
     // (From where the caster stands: with a walk up allowed the engine plans one to what no walk leads to, a stone nine metres overhead,

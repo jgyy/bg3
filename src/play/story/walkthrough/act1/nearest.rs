@@ -1,4 +1,4 @@
-//! Which of the first act's side matters is taken up next, the first time over its land: the nearest by the walk, not the first the line names.
+//! Which of the first act's side matters is taken up next, the first time over its land: the first of the shortest round through them all, not the first the line names.
 //!
 //! The line names them place by place, and one that opened late (the courier's dog, out in the forest, once the party was of the forest's level) or that was written down
 //! later stands before what lies at the party's feet: from the grove to the dog and back to the grove's healer, two hundred metres each way ("a lot of back and forth fix
@@ -9,14 +9,16 @@
 use std::time::Duration;
 use std::time::Instant;
 
-use super::super::progress::{done, farming, open};
-use super::super::{urge, Goal, Objective, MAIN_LINE};
+use super::super::progress::{done, farming, flag_set, open};
+use super::super::{urge, Done, Goal, Ground, Objective, MAIN_LINE};
+use super::side::underdark::{FOR_THE_TOWER, TAKEN_BY};
+use super::{after, side, LEADERS_DEAD};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
-use crate::log_info;
 use crate::logging::Logger;
 use crate::play::story::{chart, explore, target};
 use crate::play::Player;
+use crate::{log_debug, log_info};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.story");
@@ -25,6 +27,9 @@ static LOG: Logger = Logger::new("bg3bot.story");
 const LAND: &str = "WLD_Main_A";
 /// How near one another two steps are of one place, in metres: there they are done in the line's order.
 const ONE_PLACE: f64 = 60.0;
+/// How far above or below one another two steps are still of one place, in metres: a cellar is a place of its own. (The smith's was left for the journal in the house above it with the infernal
+/// iron still in its chest, and gone down into again for that, 2026-12-24.)
+const ONE_STOREY: f64 = 8.0;
 /// How long a walk a step is done for by the way while the land is explored or hunted over, in metres.
 const BY_THE_WAY: f64 = 90.0;
 /// How often such steps are looked for.
@@ -39,7 +44,7 @@ const HOLDS: Duration = Duration::from_secs(20);
 const BEAMS: (&str, f64) = ("break the moonstone of the Selûnite outpost", 100.0);
 
 /// The steps that build on another done elsewhere, which no flag of the story asks for: each with the one it comes after.
-const AFTER: [(&str, &str); 16] = [
+const AFTER: [(&str, &str); 23] = [
     ("go down Doni's hatch", "ask Doni for the Dragon's Lair"),
     ("meet Mol in the children's hideout", "go down Doni's hatch"),
     ("take the story the rescued boy wrote", "meet Mol in the children's hideout"),
@@ -59,7 +64,91 @@ const AFTER: [(&str, &str); 16] = [
     // (The elder's duergar fight Nere at the party's side once his offer is taken; with the rubble the nearer of the two it was broken first, and four of the party stood against Nere's
     // men and the elder's, eleven of them, 2026-12-23.)
     ("break the cave-in over Nere", "take up the duergar elder's offer"),
+    // (The Arcane Tower from without to its foot: each turret before what it looks down on, the mushrooms on the way down to the garden, and the bloom for the generator there.)
+    ("shoot down the turret by the Arcane Tower's entrance", "shoot down the turret on the way to the Arcane Tower"),
+    ("shoot down the first turret in the Arcane Tower's hall", "shoot down the turret by the Arcane Tower's entrance"),
+    ("shoot down the second turret in the Arcane Tower's hall", "shoot down the first turret in the Arcane Tower's hall"),
+    ("pick the Tongue of Madness on the Arcane Tower's first floor", "shoot down the second turret in the Arcane Tower's hall"),
+    ("pick the Timmask spore on the Arcane Tower's first floor", "shoot down the second turret in the Arcane Tower's hall"),
+    ("take a Sussur bloom from the Arcane Tower's garden", "pick the Timmask spore on the Arcane Tower's first floor"),
+    ("take the other Sussur bloom from the Arcane Tower's garden", "pick the Timmask spore on the Arcane Tower's first floor"),
 ];
+
+/// The steps of the main story over the land's surface that nothing hangs on when they are done: in a campaign played for its quests they are taken up by their nearness as the side matters
+/// are. (The windmill's gnome cut the side matters in two: from the grove to the windmill, back to the grove for a squirrel, and out again to the crypt, 1,400 m, "still quite a lot of wasted
+/// walking fix it", the user, 2026-12-24.)
+const LOOSE: [&str; 5] = ["free the tiefling child the druids hold", "stop the windmill", "free the gnome from the windmill", "strike down the false paladins at the tollhouse", "recruit Karlach"];
+
+/// The side matters of the land's surface that the line names after the goblins' camp or the Underdark: in such a campaign one round goes through them and those before the camp together.
+const AHEAD: [&[Objective]; 7] = [after::A, after::C1, side::cellar::LINE, side::boosters::LINE, side::hidden::forest::LINE, side::zhent::LINE, side::hag::LINE];
+
+/// The step of the line those are done before: the last of the growing for the goblins' camp.
+const CAMP_AHEAD: &str = "grow to level 4 for the goblin camp";
+
+/// The level the party is to have for what the areas' own levels do not tell of: the goblins and ogres of the Blighted Village, the owlbear and its mate, the phase spiders with their matriarch,
+/// and the hag, whose lair is gone down into once, for the fight with her.
+const RIPE: [(&str, i64); 6] = [
+    ("go down behind the teahouse's fireplace", 5),
+    (after::BLIGHTED_HUNT, 3),
+    ("enter the owlbear's cave", 4),
+    ("slay the owlbear in its cave", 4),
+    (after::DOWN_THE_WELL, 4),
+    (after::DOWN_AGAIN, 4),
+];
+
+/// Whether the party of the campaign is of the level `o` asks (see [`RIPE`]).
+fn ripe(level: i64, o: &Objective) -> bool {
+    !RIPE.iter().any(|(name, asks)| *name == o.name && level < *asks)
+}
+
+/// The steps of `level` in the order they are gone through, each with its place in the line: the line's own, but for a campaign played for its quests, which has those of [`AHEAD`] moved up.
+pub(in crate::play::story::walkthrough) fn ordered(player: &Player, level: &str) -> Vec<(usize, &'static Objective)> {
+    let line = MAIN_LINE.iter().enumerate().filter(|(_, o)| o.level == level);
+    if !player.story.lead.quests || level != LAND || farming(player, LAND) {
+        return line.collect();
+    }
+    moved_up(line.filter(|(_, o)| ripe(player.story.lead.level, o)).collect())
+}
+
+/// The land's `line` with the steps of [`AHEAD`] that have a place of their own moved up before the goblins' camp.
+fn moved_up(line: Vec<(usize, &'static Objective)>) -> Vec<(usize, &'static Objective)> {
+    let named = |name: &str| AHEAD.iter().any(|part| part.iter().any(|m| m.name == name));
+    let before_it = |name: &str| line.iter().take_while(|(_, o)| o.name != CAMP_AHEAD).any(|(_, o)| o.name == name);
+    // (Zevlor's reward stands among them, and builds on the druid who is freed in the camp.)
+    let builds_later = |name: &str| AFTER.iter().any(|(step, before)| *step == name && !named(before) && !before_it(before));
+    let ahead: Vec<&str> = line.iter().map(|(_, o)| *o).filter(|o| has_a_place(o) && !matches!(o.goal, Goal::Shop(_)) && named(o.name) && !builds_later(o.name)).map(|o| o.name).collect();
+    let camp = line.iter().position(|(_, o)| o.name == CAMP_AHEAD).unwrap_or(line.len());
+    let (moved, mut rest): (Vec<_>, Vec<_>) = line.into_iter().enumerate().partition(|(at, (_, o))| *at > camp && ahead.contains(&o.name));
+    let at = rest.iter().position(|(at, _)| *at == camp).unwrap_or(rest.len());
+    rest.splice(at..at, moved);
+    let mut line: Vec<(usize, &'static Objective)> = rest.into_iter().map(|(_, step)| step).collect();
+    // (The village's goblins and ogres are fought before the land is hunted over: from their very street the party went 420 m for four bandits at the chapel, 2026-12-24.)
+    let of = |line: &[(usize, &'static Objective)], name: &str| line.iter().position(|(_, o)| o.name == name);
+    if let (Some(hunt), Some(wide)) = (of(&line, after::BLIGHTED_HUNT), of(&line, WIDE_HUNT)) {
+        if hunt > wide {
+            let village = line.remove(hunt);
+            line.insert(wide, village);
+        }
+    }
+    line
+}
+
+/// The first of the hunts over the whole of the land.
+const WIDE_HUNT: &str = "hunt down what is left in the wild country";
+
+/// Whether `o` is done in one place of its own: a quest's step, a trader, or the hunt of a place the party is in already (the spiders' depths, gone down into for it).
+fn has_a_place(o: &Objective) -> bool {
+    hunted_here(o).is_some() || !matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Travel(_) | Goal::Nights | Goal::Busk | Goal::Forge | Goal::Camp(_))
+}
+
+/// What the hunt `o` of one place is about: what the party has to stand by already, or the middle of its ground.
+fn hunted_here(o: &Objective) -> Option<&'static str> {
+    match (o.goal, o.needs, o.ground) {
+        (Goal::Hunt, Some(Done::Near(what, _)), _) => Some(what),
+        (Goal::Hunt, _, Ground::Around(what, _)) => Some(what),
+        _ => None,
+    }
+}
 
 /// What was found of the steps about, kept from one look to the next.
 #[derive(Debug, Clone, Default)]
@@ -70,13 +159,15 @@ pub(crate) struct Nearness {
     looked: Option<Instant>,
     /// the step last chosen as the nearest, and when
     chosen: Option<(&'static str, Instant)>,
+    /// whether the step last chosen was chosen in the camp, from where no walk leads to any: the choice is made again outside it
+    in_camp: bool,
     /// when all the steps that came open were last found too far off to leave the exploring for
     far_off: Option<Instant>,
 }
 
 /// Whether `o` is a side matter with a place of its own, taken up by its nearness: a quest's step or a trader. (Exploring, hunting, resting and journeys are none.)
 pub(in crate::play::story::walkthrough) fn gathers(player: &Player, o: &Objective) -> bool {
-    o.level == LAND && o.optional && !matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Travel(_) | Goal::Nights | Goal::Busk | Goal::Forge | Goal::Camp(_)) && !farming(player, LAND)
+    o.level == LAND && (o.optional || player.story.lead.quests && LOOSE.contains(&o.name)) && has_a_place(o) && (hunted_here(o).is_none() || player.story.lead.quests) && !farming(player, LAND)
 }
 
 /// Whether the land is roamed in `o`: explored or hunted over.
@@ -86,14 +177,14 @@ fn roams(o: &Objective) -> bool {
 
 /// Where each of `steps` is done, where it is told: its target, or the first of its traders.
 fn places(player: &Player, steps: &[&'static Objective]) -> Result<Vec<Option<Pos>>, BridgeError> {
-    let named: Vec<Option<&str>> = steps.iter().map(|o| if let Goal::Shop(traders) = o.goal { traders.first().copied() } else { target(&o.goal) }).collect();
+    let named: Vec<Option<&str>> = steps.iter().map(|o| if let Goal::Shop(traders) = o.goal { traders.first().copied() } else { target(&o.goal).or(hunted_here(o)) }).collect();
     let mut found = player.bridge.positions(&named.iter().flatten().copied().collect::<Vec<_>>())?.into_iter();
     Ok(named.iter().map(|name| name.and_then(|_| found.next().flatten())).collect())
 }
 
 /// Which of the steps (their places in the line's order) may be taken up first: those no step named before them in the line is done near by.
 fn first_of_their_place(places: &[Option<Pos>]) -> Vec<usize> {
-    let near = |a: &Option<Pos>, b: &Option<Pos>| matches!((a, b), (Some(a), Some(b)) if flat_distance(*a, *b) <= ONE_PLACE);
+    let near = |a: &Option<Pos>, b: &Option<Pos>| matches!((a, b), (Some(a), Some(b)) if flat_distance(*a, *b) <= ONE_PLACE && (a[1] - b[1]).abs() <= ONE_STOREY);
     (0..places.len()).filter(|&k| !places[..k].iter().any(|before| near(before, &places[k]))).collect()
 }
 
@@ -108,19 +199,108 @@ fn builds_on(player: &mut Player, host: &str, o: &Objective) -> Result<bool, Bri
     Ok(false)
 }
 
-/// The nearest of the `candidates` (their places in the line, and the steps) that waits for no other, and how long a walk it is: the one under way where it is one of them.
-/// Where no walk leads to any, the first the line names.
-pub(in crate::play::story::walkthrough) fn nearest(player: &mut Player, host: &str, candidates: &[(usize, &'static Objective)]) -> Result<(&'static Objective, f64), BridgeError> {
+/// The flags `done` turns on.
+fn flags(done: &Done) -> Vec<&'static str> {
+    match done {
+        Done::Flag(flag) | Done::Unset(flag) | Done::On(flag, _) => vec![flag],
+        Done::Either(a, b) | Done::Both(a, b) => [flags(a), flags(b)].concat(),
+        _ => Vec::new(),
+    }
+}
+
+/// Whether `next` goes on with what `last` began: it waits for a flag that `last` was to set.
+fn goes_on(last: &Objective, next: &Objective) -> bool {
+    let begun = flags(&last.done);
+    last.name != next.name && next.needs.is_some_and(|needs| flags(needs).iter().any(|flag| begun.contains(flag)))
+}
+
+/// About how long the walk between two stops is, by the walks from the walker to each and the line between them: no longer than by way of the walker, and no shorter than one of
+/// the walks is longer than the other. (Two halls of the land, joined by a door, lie a kilometre apart on the map: the line alone tells nothing there.)
+fn between(a: (f64, Pos), b: (f64, Pos)) -> f64 {
+    (a.0 + b.0).min((a.0 - b.0).abs().max(flat_distance(a.1, b.1) * WINDING))
+}
+
+/// How much longer a walk is than the line it follows, about.
+const WINDING: f64 = 1.25;
+
+/// The round of `stops` (how long a walk each is from the walker, and where it lies) that is the shortest walk through all of them and on to `then`, about: their places in it. (The nearest first
+/// each time leaves behind what lies a little farther on the other side, and the way back for it is the longest of all: "try to make the playthrough more efficient less wasted
+/// walking around", the user, 2026-12-24.)
+fn round(stops: &[(f64, Pos)], then: Option<(f64, Pos)>) -> Vec<usize> {
+    let apart: Vec<Vec<f64>> = stops.iter().map(|a| stops.iter().map(|b| between(*a, *b)).collect()).collect();
+    let on: Vec<f64> = stops.iter().map(|a| then.map_or(0.0, |then| between(*a, then))).collect();
+    let step = |a: Option<usize>, b: usize| a.map_or(stops[b].0, |a| apart[a][b]);
+    let length = |order: &[usize]| order.iter().enumerate().map(|(i, &b)| step(i.checked_sub(1).map(|a| order[a]), b)).sum::<f64>() + order.last().map_or(0.0, |&last| on[last]);
+    // (The nearest first, to begin with.)
+    let (mut left, mut order): (Vec<usize>, Vec<usize>) = ((0..stops.len()).collect(), Vec::new());
+    while let Some(at) = (0..left.len()).min_by(|&a, &b| step(order.last().copied(), left[a]).total_cmp(&step(order.last().copied(), left[b]))) {
+        order.push(left.remove(at));
+    }
+    // (Then a stretch of it turned about, or moved elsewhere, for as long as that makes it shorter.)
+    let mut best = length(&order);
+    for _ in 0..ROUNDS {
+        let mut shorter: Option<(f64, Vec<usize>)> = None;
+        for a in 0..order.len() {
+            for b in a..order.len() {
+                let mut turned = order.clone();
+                turned[a..=b].reverse();
+                let mut tries = vec![turned];
+                let mut rest = order.clone();
+                let stretch: Vec<usize> = rest.drain(a..=b).collect();
+                for at in 0..=rest.len() {
+                    let mut moved = rest.clone();
+                    moved.splice(at..at, stretch.iter().copied());
+                    tries.push(moved);
+                }
+                for tried in tries {
+                    let l = length(&tried);
+                    if l < shorter.as_ref().map_or(best, |(least, _)| *least) - SHORTER {
+                        shorter = Some((l, tried));
+                    }
+                }
+            }
+        }
+        let Some((l, better)) = shorter else { break };
+        (best, order) = (l, better);
+    }
+    order
+}
+
+/// How many times a round is made shorter at the most, and by how many metres each time at the least.
+const ROUNDS: usize = 40;
+/// See [`ROUNDS`].
+const SHORTER: f64 = 5.0;
+/// How many stops a round is made of at the most: the nearest of them.
+const STOPS: usize = 24;
+
+/// The first of the round through all of the `candidates` (their places in the line, and the steps) that wait for no other, and how long a walk it is: the one under way where it
+/// is one of them, or what goes on here with what was just done. (In a campaign played for its quests one side of the ground at a time: with the way under the goblins' temple open the
+/// party went down into the Underdark for a sword, its beams on it, while Halsin, Zevlor and Dammon waited in the grove, and would have come down once more after them, 2026-12-24.) Where no walk leads to any, the nearest by the line, if one no walk leads to is to be tried (`anyhow`), else none. The round ends towards `then`,
+/// the main story's next step.
+pub(in crate::play::story::walkthrough) fn nearest(
+    player: &mut Player,
+    host: &str,
+    candidates: &[(usize, &'static Objective)],
+    then: Option<&'static Objective>,
+    anyhow: bool,
+) -> Result<Option<(&'static Objective, f64)>, BridgeError> {
     let among = |name: &str| candidates.iter().find(|(_, o)| o.name == name).map(|(_, o)| *o);
     if let Some(beams) = among(BEAMS.0) {
         let what: Vec<&str> = [host].into_iter().chain(target(&beams.goal)).collect();
         if matches!(player.bridge.positions(&what)?[..], [Some(from), Some(at)] if flat_distance(from, at) <= BEAMS.1) {
-            return Ok((beams, 0.0));
+            return Ok(Some((beams, 0.0)));
         }
+    }
+    // (See `by_the_way`: a bloom taken is brought to the tower next, whatever is nearer or under way.)
+    if let Some(tower) = among(FOR_THE_TOWER) {
+        if player.story.current().is_none_or(|o| o.name != tower.name) {
+            log_info!(LOG, "{}: a bloom is in a pack, and nobody casts beside it: before the {} other steps that can be done now", tower.name, candidates.len() - 1);
+        }
+        return Ok(Some((tower, 0.0)));
     }
     let chosen = player.story.explore.nearness.chosen.filter(|(_, at)| at.elapsed() < HOLDS).map(|(name, _)| name);
     if let Some(same) = player.story.current().and_then(|o| among(o.name)).or_else(|| chosen.and_then(among)) {
-        return Ok((same, 0.0));
+        return Ok(Some((same, 0.0)));
     }
     let mut free: Vec<&'static Objective> = Vec::new();
     for (_, o) in candidates {
@@ -130,33 +310,139 @@ pub(in crate::play::story::walkthrough) fn nearest(player: &mut Player, host: &s
     }
     let places = places(player, &free)?;
     let placed: Vec<(&'static Objective, Pos)> = first_of_their_place(&places).into_iter().filter_map(|k| Some((free[k], places[k]?))).collect();
-    let spots: Vec<Pos> = placed.iter().map(|(_, at)| *at).collect();
-    let walks = match player.bridge.position(host)? {
-        Some(from) => chart::walks_to(player, host, from, &spots)?.unwrap_or_default(),
+    let onward = then.map_or(Ok(None), |then| self::places(player, &[then]).map(|at| at.first().copied().flatten()))?;
+    let spots: Vec<Pos> = placed.iter().map(|(_, at)| *at).chain(onward).collect();
+    let here = player.bridge.position(host)?;
+    let walks = match here {
+        Some(from) => chart::walks_from(player, host, from)?.map(|walks| walks.beside(&spots)).unwrap_or_default(),
         None => Vec::new(),
     };
-    let best = placed.iter().zip(walks).filter_map(|((o, _), walk)| walk.map(|walk| (*o, walk))).min_by(|a, b| a.1.total_cmp(&b.1));
-    let (o, walk) = best.unwrap_or((free.first().copied().unwrap_or(candidates[0].1), f64::MAX));
+    let off = |at: Pos| here.map_or(f64::MAX, |here| flat_distance(here, at));
+    // (What goes on here with the step just done is not left for later, though no walk leads there yet: the healer Nettie was still on her way to open her library's door when the
+    // party left for the next quest, 235 m off, to come back a quarter of an hour later, 2026-12-24.)
+    if let Some(last) = player.story.current() {
+        let near = |k: &usize| goes_on(last, free[*k]) && places[*k].is_some_and(|at| off(at) <= ONE_PLACE);
+        if let Some(k) = (0..free.len()).find(near) {
+            log_info!(LOG, "{}: it goes on here with \"{}\": before the {} other steps that can be done now", free[k].name, last.name, candidates.len() - 1);
+            player.story.explore.nearness.chosen = Some((free[k].name, Instant::now()));
+            return Ok(Some((free[k], places[k].map_or(0.0, off))));
+        }
+    }
+    let onward = onward.and_then(|at| walks.get(placed.len()).copied().flatten().map(|walk| (walk, at)));
+    let out_of_reach: Vec<&str> = placed.iter().zip(&walks).filter(|(_, walk)| walk.is_none()).map(|((o, _), _)| o.name).collect();
+    if !out_of_reach.is_empty() {
+        log_info!(LOG, "no walk leads now to: {}", out_of_reach.join(", "));
+    }
+    let mut reached: Vec<(&'static Objective, f64, Pos)> = placed.iter().zip(walks).filter_map(|((o, at), walk)| walk.map(|walk| (*o, walk, *at))).collect();
+    reached.sort_by(|a, b| a.1.total_cmp(&b.1));
+    if player.story.lead.quests {
+        let below = |at: Pos| explore::areas::beneath(player, LAND, at);
+        let down = here.is_some_and(below);
+        let across = reached.iter().filter(|(_, _, at)| below(*at) != down).count();
+        if across > 0 && (across < reached.len() || then.is_some()) {
+            reached.retain(|(_, _, at)| below(*at) == down);
+            log_info!(LOG, "{across} steps {} wait till what is left on this side of the ground is done", if down { "above" } else { "in the Underdark" });
+        }
+        if reached.is_empty() && then.is_some() && !anyhow {
+            return Ok(None);
+        }
+    }
+    // (The lake is crossed once, with this shore done: fifty metres off, the raft was the second stop of a round whose others all lay behind it, 2026-12-25.)
+    if reached.iter().any(|(o, ..)| o.name != OVER_THE_LAKE) {
+        reached.retain(|(o, ..)| o.name != OVER_THE_LAKE);
+    }
+    reached.truncate(STOPS);
+    let stops: Vec<(f64, Pos)> = reached.iter().map(|(_, walk, at)| (*walk, *at)).collect();
+    let planned = round(&stops, onward);
+    if planned.len() > 1 {
+        let told: Vec<String> = planned.iter().map(|&k| format!("{} ({:.0} m)", reached[k].0.name, reached[k].1)).collect();
+        log_info!(LOG, "the round ahead: {}", told.join(", "));
+    }
+    let best = planned.first().map(|&k| (reached[k].0, reached[k].1));
+    // (Nor is what no walk leads to gone for before a way opens: 450 m back from the goblins' camp for a prayer sheet in the owlbear's cave, whose mouth is a step of its own, 2026-12-24.)
+    if best.is_none() && !anyhow {
+        return Ok((0..free.len()).find(|&k| places[k].is_none()).map(|k| (free[k], f64::MAX)));
+    }
+    let by_the_line = || placed.iter().min_by(|a, b| off(a.1).total_cmp(&off(b.1))).map(|(o, _)| *o);
+    let (o, walk) = best.unwrap_or_else(|| (by_the_line().or(free.first().copied()).unwrap_or(candidates[0].1), f64::MAX));
     if candidates.len() > 1 {
-        let told = if walk < f64::MAX { format!("the nearest, a walk of {walk:.0} m") } else { "the first, with no walk to any".to_string() };
+        let nearest = stops.iter().map(|(walk, _)| *walk).fold(f64::MAX, f64::min);
+        let told = match () {
+            () if walk == f64::MAX => "the nearest by the line, with no walk to any".to_string(),
+            () if walk > nearest => format!("the first of the shortest round, a walk of {walk:.0} m (the nearest: {nearest:.0} m)"),
+            () => format!("the nearest, a walk of {walk:.0} m"),
+        };
         log_info!(LOG, "{}: {told}, of the {} steps that can be done now", o.name, candidates.len());
     }
+    log_debug!(LOG, "all that can be done now: {}", candidates.iter().map(|(_, o)| o.name).collect::<Vec<_>>().join("; "));
     player.story.explore.nearness.chosen = Some((o.name, Instant::now()));
-    Ok((o, walk))
+    Ok(Some((o, walk)))
+}
+
+/// The step that takes the party off to the lake's far shore, and Grymforge.
+const OVER_THE_LAKE: &str = "sail out on the Underdark's dark lake";
+
+/// What the names of the grove's folk and things begin with.
+const GROVES: &str = "S_DEN_";
+/// How far off the grove's side matters are gone back for before the goblins' leaders are dead, in metres.
+const BACK_FOR: f64 = 200.0;
+
+/// Whether `o` is a side matter of the grove, which the main story comes back to with the goblins' leaders dead.
+fn of_the_grove(o: &Objective) -> bool {
+    let what = if let Goal::Shop(traders) = o.goal { traders.first().copied() } else { target(&o.goal) };
+    o.optional && what.is_some_and(|what| what.starts_with(GROVES))
+}
+
+/// The `candidates` without those of the grove where the party has left it: the way leads back there once the goblins' leaders are dead, and what is left in it is done then. (From the
+/// Blighted Village it went the 480 m back for a hay stack, to come the same way out again, 2026-12-24.)
+fn not_come_back_for(player: &mut Player, host: &str, candidates: &[(usize, &'static Objective)]) -> Result<Vec<(usize, &'static Objective)>, BridgeError> {
+    let waiting: Vec<&'static Objective> = candidates.iter().map(|(_, o)| *o).filter(|o| of_the_grove(o)).collect();
+    if !player.story.lead.quests || waiting.is_empty() || flag_set(player, host, LEADERS_DEAD)? {
+        return Ok(candidates.to_vec());
+    }
+    let Some(here) = player.bridge.position(host)? else { return Ok(candidates.to_vec()) };
+    let current = player.story.current().map(|o| o.name);
+    let far: Vec<&str> =
+        waiting.iter().zip(places(player, &waiting)?).filter(|(o, at)| Some(o.name) != current && at.is_some_and(|at| flat_distance(at, here) > BACK_FOR)).map(|(o, _)| o.name).collect();
+    Ok(candidates.iter().filter(|(_, o)| !far.contains(&o.name)).copied().collect())
+}
+
+/// The step to take of the `candidates` where the line names no other after them, in its `first` pass or not: in the first none that is only to be gone back to the grove for.
+pub(in crate::play::story::walkthrough) fn last(player: &mut Player, host: &str, candidates: &[(usize, &'static Objective)], first: bool) -> Result<Option<&'static Objective>, BridgeError> {
+    let near = not_come_back_for(player, host, candidates)?;
+    match (near.is_empty(), first) {
+        (false, _) => Ok(nearest(player, host, &near, None, !(first && player.story.lead.quests))?.map(|(step, _)| step)),
+        (true, false) if !candidates.is_empty() => Ok(nearest(player, host, candidates, None, true)?.map(|(step, _)| step)),
+        _ => Ok(None),
+    }
 }
 
 /// Which of the `candidates` goes before `o`, the next step of the main story: the nearest; none where that step is under way already, and none worth leaving the exploring
 /// or the hunt for where `o` is one and all of them lie far off.
-pub(in crate::play::story::walkthrough) fn before(player: &mut Player, host: &str, candidates: &[(usize, &'static Objective)], o: &Objective) -> Result<Option<&'static Objective>, BridgeError> {
-    let under_way = player.story.current().is_some_and(|current| current.name == o.name);
+pub(in crate::play::story::walkthrough) fn before(
+    player: &mut Player,
+    host: &str,
+    candidates: &[(usize, &'static Objective)],
+    o: &'static Objective,
+) -> Result<Option<&'static Objective>, BridgeError> {
+    let candidates = &not_come_back_for(player, host, candidates)?[..];
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+    // (What was taken up in the camp is not under way: no walk leads anywhere from there, and the main story's step was taken for want of a nearer one. Started again in the camp, the bot
+    // led the party off to the goblins' temple, the false paladins 130 m from where it came out, 2026-12-24.)
+    let in_camp = player.state.in_camp(host);
+    let from_camp = std::mem::replace(&mut player.story.explore.nearness.in_camp, in_camp) && !in_camp;
+    // (Nor is what the party grows by gone to after everything else: the hunt is on till the level is had, and what lies by its way is done as it comes by.)
+    let under_way = !from_camp && player.story.current().is_some_and(|current| current.name == o.name) || super::super::questing::grows_by(player.story.lead, o);
     if !under_way {
-        return Ok(Some(nearest(player, host, candidates)?.0));
+        let anyhow = !player.story.lead.quests;
+        return Ok(nearest(player, host, candidates, Some(o), anyhow)?.map(|(step, _)| step));
     }
     if !roams(o) || player.story.explore.nearness.far_off.is_some_and(|at| at.elapsed() < HOLDS) {
         return Ok(None);
     }
-    let (step, walk) = nearest(player, host, candidates)?;
-    if walk <= WORTH_LEAVING {
+    if let Some((step, _)) = nearest(player, host, candidates, None, true)?.filter(|(_, walk)| *walk <= WORTH_LEAVING) {
         return Ok(Some(step));
     }
     player.story.explore.nearness.far_off = Some(Instant::now());
@@ -176,9 +462,23 @@ pub(in crate::play::story::walkthrough) fn by_the_way(player: &mut Player, host:
     }
     nearness.looked = Some(Instant::now());
     let Some(from) = player.bridge.position(host)? else { return Ok(None) };
-    let wanted = |o: &&'static Objective| going.is_none_or(|name| name == o.name) && gathers(player, o) && !urge::goes_by(player, o) && !o.passage && !matches!(o.goal, Goal::Shop(_));
+    let level = if player.story.lead.quests { player.story.lead.level } else { i64::MAX };
+    let wanted = |o: &&'static Objective| {
+        going.is_none_or(|name| name == o.name) && ripe(level, o) && gathers(player, o) && !urge::goes_by(player, o) && !o.passage && !matches!(o.goal, Goal::Shop(_)) && !TAKEN_BY.contains(&o.name)
+    };
     let steps: Vec<&'static Objective> =
         MAIN_LINE.iter().filter(wanted).filter(|o| !player.story.given_up.contains_key(o.name) && !player.story.fruitless.contains_key(o.name) && !player.story.waypoints.owed.owes(o.name)).collect();
+    // (A bloom in a pack goes to the tower at once, however far that is: nobody casts beside its bearer. It was picked in passing, six metres from the way, and carried into the bulette's
+    // fight with the tower's step forty steps down the line, 2026-12-25; so none is picked in passing any more either.)
+    if let Some(tower) = steps.iter().copied().find(|o| o.name == FOR_THE_TOWER) {
+        if open(player, host, LAND, tower)? {
+            if going != Some(tower.name) {
+                log_info!(LOG, "{}: a bloom is in a pack, and nobody casts beside it: {} comes first", o.name, tower.name);
+            }
+            player.story.explore.nearness.by_the_way = Some(tower.name);
+            return Ok(Some(tower));
+        }
+    }
     let mut about: Vec<(&'static Objective, Pos)> = Vec::new();
     for (step, at) in steps.iter().zip(places(player, &steps)?) {
         let Some(at) = at.filter(|at| going.is_some() || flat_distance(*at, from) <= BY_THE_WAY) else { continue };
@@ -198,7 +498,7 @@ pub(in crate::play::story::walkthrough) fn by_the_way(player: &mut Player, host:
     let first: Vec<(&'static Objective, Pos)> = first_of_their_place(&places).into_iter().map(|k| about[k]).collect();
     let Some(walks) = chart::walks_within(player, host, from, BY_THE_WAY)? else { return Ok(None) };
     let spots: Vec<Pos> = first.iter().map(|(_, at)| *at).collect();
-    let best = first.iter().zip(walks.to(&spots)).filter_map(|((step, _), walk)| walk.map(|walk| (*step, walk))).min_by(|a, b| a.1.total_cmp(&b.1));
+    let best = first.iter().zip(walks.beside(&spots)).filter_map(|((step, _), walk)| walk.map(|walk| (*step, walk))).min_by(|a, b| a.1.total_cmp(&b.1));
     let Some((step, walk)) = best else { return Ok(None) };
     log_info!(LOG, "{}: {} is a walk of {walk:.0} m off: done by the way", o.name, step.name);
     player.story.explore.nearness.by_the_way = Some(step.name);
@@ -219,6 +519,67 @@ mod tests {
     }
 
     #[test]
+    fn the_steps_named_here_are_steps_of_the_line() {
+        for name in [OVER_THE_LAKE, FOR_THE_TOWER].iter().chain(&TAKEN_BY) {
+            assert!(MAIN_LINE.iter().any(|o| o.name == *name), "{name}");
+        }
+    }
+
+    #[test]
+    fn what_is_left_in_the_grove_is_told_from_the_rest() {
+        let step = |name: &str| MAIN_LINE.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("{name}: no step of the line"));
+        assert!(of_the_grove(step("look in the tiefling camp's hay stack")) && of_the_grove(step("buy from the grove's traders before the goblin camp")));
+        assert!(!of_the_grove(step("take the masterwork cellar's key")) && !of_the_grove(step("buy from the goblin camp's trader")));
+        assert!(!of_the_grove(step("free the tiefling child the druids hold")), "the main story's own are not put off");
+    }
+
+    #[test]
+    fn the_land_s_surface_is_gone_round_once_before_the_goblins_camp() {
+        let line: Vec<(usize, &'static Objective)> = MAIN_LINE.iter().enumerate().filter(|(_, o)| o.level == LAND).collect();
+        let moved = moved_up(line.clone());
+        assert_eq!(moved.len(), line.len());
+        let at = |name: &str| moved.iter().position(|(_, o)| o.name == name).unwrap_or_else(|| panic!("{name}: no step of the line"));
+        let camp = at("enter the goblins' temple");
+        for before in [
+            "enter the owlbear's cave",
+            after::DOWN_THE_WELL,
+            after::DEPTHS_HUNT,
+            "take the masterwork cellar's key",
+            "read the apothecary's ledger on the counter",
+            "look at the teahouse's fireplace",
+        ] {
+            assert!(at(before) < camp, "{before}");
+        }
+        for after in ["take Zevlor's reward for the goblin hunt", "sail out on the Underdark's dark lake", "buy from the grove's traders before the tieflings leave"] {
+            assert!(at(after) > camp, "{after}");
+        }
+        assert!(moved.iter().all(|(i, o)| MAIN_LINE[*i].name == o.name), "each with its own place in the line");
+        assert_eq!(at(after::BLIGHTED_HUNT) + 1, at(WIDE_HUNT), "the village's goblins before the bandits of the whole land");
+        assert!(LOOSE.iter().all(|name| line.iter().any(|(_, o)| o.name == *name && !o.optional)) && RIPE.iter().all(|(name, _)| line.iter().any(|(_, o)| o.name == *name)));
+        assert!(!ripe(2, moved[at(after::BLIGHTED_HUNT)].1), "sought by a party of the first level off the beach, 2026-12-24");
+        assert!(has_a_place(moved[at(after::BLIGHTED_HUNT)].1) && !has_a_place(moved[at(WIDE_HUNT)].1));
+        assert!(!ripe(3, moved[at("enter the owlbear's cave")].1) && ripe(4, moved[at("enter the owlbear's cave")].1));
+    }
+
+    #[test]
+    fn the_round_is_begun_with_what_would_else_be_come_back_for() {
+        let stop = |x: f64| (x.abs() * WINDING, [x, 0.0, 0.0]);
+        assert_eq!(round(&[stop(10.0), stop(-12.0), stop(200.0), stop(230.0)], None), [1, 0, 2, 3], "not the nearest, which is on the way back");
+        assert_eq!(round(&[stop(10.0), stop(-40.0), stop(30.0)], None), [0, 2, 1], "the near side first where the far one is the end");
+        assert_eq!(round(&[stop(10.0), stop(-40.0), stop(30.0)], Some(stop(300.0))), [1, 0, 2], "but the far one first where the way goes on by the other side");
+        assert!(round(&[], None).is_empty());
+        // (A hall behind a door, a kilometre off on the map and forty metres by the walk.)
+        assert_eq!(between((20.0, [0.0; 3]), (20.0, [-900.0, 0.0, 400.0])), 40.0);
+    }
+
+    #[test]
+    fn what_goes_on_with_a_step_is_known_by_its_flag() {
+        let step = |name: &str| MAIN_LINE.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("{name}: no step of the line"));
+        assert!(goes_on(step("tell the healer Nettie of the parasite"), step("follow the healer Nettie into her library")));
+        assert!(!goes_on(step("tell the healer Nettie of the parasite"), step("ask Doni for the Dragon's Lair")));
+    }
+
+    #[test]
     fn the_beams_over_the_way_down_are_a_step_with_a_place() {
         let step = MAIN_LINE.iter().find(|o| o.name == BEAMS.0).expect("in the line");
         assert!(step.level == LAND && step.optional && target(&step.goal).is_some());
@@ -230,5 +591,6 @@ mod tests {
         assert_eq!(first_of_their_place(&[place(0.0), place(30.0), place(200.0), None, place(230.0)]), [0, 2, 3], "one of each place, and what has none");
         assert_eq!(first_of_their_place(&[place(0.0), place(50.0), place(100.0)]), [0], "a row of them, each waiting for the one before");
         assert!(first_of_their_place(&[]).is_empty());
+        assert_eq!(first_of_their_place(&[Some([0.0, 30.0, 0.0]), Some([10.0, 15.5, 0.0]), Some([20.0, 16.0, 0.0])]), [0, 1], "the cellar is not the house above it");
     }
 }

@@ -351,8 +351,8 @@ pub struct Combat {
     raisers: BTreeSet<String>,
     /// the enemies of this fight asked about, and whether each may call others into it (see `odds::callers`)
     callers: BTreeMap<String, bool>,
-    /// where enemies stood behind a wall the map does not know (see `closing::sight`)
-    walled: Vec<crate::bridge::osi::Pos>,
+    /// what stands between the party and its enemies in this fight (see `closing::sight`)
+    walls: closing::Walls,
     /// the enemies seen to take one of the party out of this fight (paralysed, held, put to sleep), first seen first
     disablers: Vec<String>,
     /// from how far a member's blow at an enemy was refused in this fight (member and enemy, by name): it strikes
@@ -404,7 +404,7 @@ impl Combat {
         self.around = None;
         self.raisers.clear();
         self.callers.clear();
-        self.walled.clear();
+        self.walls = closing::Walls::default();
         self.disablers.clear();
         self.joined_from.clear();
         self.heedless.clear();
@@ -569,8 +569,8 @@ fn act_for(player: &mut Player, who: &str) -> Result<Option<Step>, BridgeError> 
 }
 
 /// Whether what `who` was ordered is done with (landed, refused or timed out); a refusal is taken off the books.
-fn settled(player: &mut Player, who: &str, t: &mut Turn) -> bool {
-    let Some(doing) = t.doing.as_mut() else { return true };
+fn settled(player: &mut Player, who: &str, t: &mut Turn) -> Result<bool, BridgeError> {
+    let Some(doing) = t.doing.as_mut() else { return Ok(true) };
     let outcome = player.state.outcome(who, doing.seq, |spell| doing.deed.is(spell));
     if doing.done.is_none() && outcome == Some(false) {
         doing.done = Some(Instant::now());
@@ -579,17 +579,18 @@ fn settled(player: &mut Player, who: &str, t: &mut Turn) -> bool {
     // (A refusal is believed a moment after it is heard: where the game only ended a blow it was still aiming, the one
     // ordered begins within that moment, and the refusal is none (see `GameState::outcome`).)
     if refused && t.refusal.get_or_insert_with(Instant::now).elapsed() < paced(player, REFUSAL) {
-        return false;
+        return Ok(false);
     }
     t.refusal = None;
     let (landing, patience) = (paced(player, LANDING), paced(player, doing.wait));
     let landed = refused || doing.done.is_some_and(|d| d.elapsed() >= landing);
     if !landed && doing.since.elapsed() < patience {
-        return false;
+        return Ok(false);
     }
-    let Some(doing) = t.doing.take() else { return true };
+    let Some(doing) = t.doing.take() else { return Ok(true) };
     if !refused {
         spend_scroll(player, who, &doing);
+        closing::landed(player, who, &doing)?;
     }
     if refused {
         // What the game refused did not happen: nothing is spent on it (the turn's action is the turn's again, the
@@ -637,7 +638,7 @@ fn settled(player: &mut Player, who: &str, t: &mut Turn) -> bool {
             None => log_info!(LOG, "the game refused {who}'s attack ({})", acting::why_refused(player, who, refused_at.as_deref())),
         }
     }
-    true
+    Ok(true)
 }
 
 /// Does the next thing in `who`'s turn: the step, or None while something is under way or nothing is left to do
@@ -646,7 +647,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     if t.ready == Some(HELPLESS) && !acting::held(player, who)? {
         t.ready = None;
     }
-    if t.ready.is_some() || !settled(player, who, t) {
+    if t.ready.is_some() || !settled(player, who, t)? {
         return Ok(None);
     }
     if t.refused >= MAX_REFUSED {

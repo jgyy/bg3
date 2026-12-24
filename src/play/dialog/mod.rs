@@ -8,8 +8,10 @@
 mod allies;
 mod answers;
 pub(crate) mod checks;
+mod company;
 mod finale;
 mod pleasing;
+mod scenes;
 mod urge;
 mod urge_only;
 
@@ -25,7 +27,8 @@ use crate::logging::Logger;
 use crate::play::story::walkthrough::Goal;
 use crate::{log_debug, log_info, log_warning};
 pub use answers::{choose, PARTING, STAYS};
-use answers::{dead_end, idle_chat, not_again, opened, priced, way_out, ARREST_TALK, BACK_OFF, BLOOD, CAMP_INVITES, KINDNESS, NEWS, PRESS_ON, PROMISES, SCENES, SPLITS, SURRENDERS};
+use answers::{dead_end, idle_chat, not_again, opened, priced, way_out, ARREST_TALK, BACK_OFF, BLOOD, CAMP_INVITES, KINDNESS, NEWS, PRESS_ON, PROMISES, SPLITS, SURRENDERS};
+use scenes::SCENES;
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.dialog");
@@ -73,7 +76,7 @@ pub struct Menu {
     /// when an answer was last clicked
     at: Instant,
     /// when the answers were last seen on show
-    seen: Instant,
+    pub(crate) seen: Instant,
     /// whether they have left the screen since that click
     gone: bool,
     /// how many times the last click went unheard
@@ -525,6 +528,11 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         prefer.splice(0..0, wished.iter().copied());
         avoid.extend_from_slice(never);
     }
+    if let Some((blows, words)) = scenes::prey_on_guard(player)? {
+        prefer.splice(0..0, blows.iter().copied());
+        avoid.retain(|a| !blows.contains(a));
+        avoid.extend_from_slice(words);
+    }
     // (And the Dark Urge's own talks, heard before any other's: they are told only where it leads the campaign.)
     for (_, wished, never) in urge::scenes(player)?.iter().filter(|(mark, _, _)| player.state.dialogs.values().any(|d| d.contains(mark))) {
         prefer.splice(0..0, wished.iter().copied());
@@ -539,7 +547,12 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // (What nobody but the Dark Urge is offered is held back from it, but for what these wish for.)
     let offered = if crate::play::story::walkthrough::urge::leads(player)? { urge_only::held_back(offered, &prefer, &avoid) } else { offered };
     // (And with Karlach by, whom it courts, what she likes to hear is said.)
-    let offered = if player.story.lead.urge && player.bridge.in_party(crate::play::story::walkthrough::KARLACH)? { pleasing::liked_first(offered) } else { offered };
+    // (Any other hero says what the company as a whole likes best: all of them are to stay.)
+    let offered = match player.story.lead.urge {
+        true if player.bridge.in_party(crate::play::story::walkthrough::KARLACH)? => pleasing::liked_first(offered),
+        true => offered,
+        false => company::liked_first(offered),
+    };
     prefer.extend(KINDNESS);
     prefer.extend(BLOOD);
     prefer.extend(PROMISES);

@@ -26,6 +26,7 @@ mod bide;
 mod days;
 mod draughts;
 mod elixirs;
+mod feats;
 mod scrolls;
 mod volley;
 mod wards;
@@ -45,7 +46,9 @@ pub(super) use bide::{bide, LIGHTNING_WARD};
 pub(crate) use days::{days, read_out, small};
 pub(super) use draughts::draught;
 pub(crate) use elixirs::elixirs;
+pub(super) use feats::{armed_again, fists, spare_bonus};
 pub(super) use scrolls::pick;
+pub(crate) use volley::TWO_BIRDS;
 pub(super) use volley::{mend, open, MEND};
 pub(super) use wards::read as ward;
 
