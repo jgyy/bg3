@@ -762,15 +762,19 @@ impl Player {
         }
         // (In a fight, the objective the fight is fought for, though the story may still believe its talk pursued.)
         let fought = self.story.fought_for.filter(|_| self.state.in_combat()).and_then(|name| walkthrough::MAIN_LINE.iter().find(|o| o.name == name));
-        let Some(o) = fought.filter(|o| !o.undo.is_empty()).or_else(|| self.story.current().filter(|o| !o.undo.is_empty())) else { return Ok(None) };
-        if walkthrough::fought_out(self, o) {
+        let Some(o) = fought.filter(|o| !o.undo.is_empty()).or_else(|| self.story.current().filter(|o| !o.undo.is_empty() || !self.story.lead.lost_by(o).is_empty())) else {
+            return Ok(None);
+        };
+        let own = if walkthrough::fought_out(self, o) { &[][..] } else { o.undo };
+        let undo: Vec<&'static str> = own.iter().chain(self.story.lead.lost_by(o)).copied().collect();
+        if undo.is_empty() {
             return Ok(None);
         }
-        let mut wrong = o.undo.iter().copied().find(|flag| self.state.flags.contains(*flag));
+        let mut wrong = undo.iter().copied().find(|flag| self.state.flags.contains(*flag));
         if wrong.is_none() && self.undo_asked.is_none_or(|t| t.elapsed() >= UNDO_EVERY) {
             // (Set before the bot looked, or before the save was made: asked about now and then.)
             self.undo_asked = Some(Instant::now());
-            for flag in o.undo {
+            for flag in undo {
                 if self.bridge.flag(flag, super::story::NULL_GUID)? {
                     wrong = Some(flag);
                     break;

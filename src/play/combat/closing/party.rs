@@ -37,6 +37,10 @@ const FARTHEST: f64 = 25.0;
 const PARTED: f64 = 100.0;
 /// How many times the leash one goes from the others where the fight stands still, its enemies out of everybody's reach.
 const LOOSE: f64 = 2.0;
+/// How many enemies left are few, and how many times the leash one goes after them then: the fight is as good as won, and is over the sooner for every blade in it. (With six
+/// skeletons left, then three, then two, Karlach and Lae'zel stood on their ledge under the leash and shot their bows, for four rounds, while the archers had Shadowheart down to
+/// a hundredth of her life, 2026-12-24.)
+const FEW: (usize, f64) = (4, 1.5);
 /// How long the ground a member gets to is remembered while it stands still: a door opened meanwhile leads on.
 const GROUND_AGE: Duration = Duration::from_secs(20);
 /// How far a member moved is still where it was, in metres.
@@ -53,6 +57,18 @@ pub(super) fn leash(foes: usize) -> f64 {
     } else {
         PARTY_LEASH
     }
+}
+
+/// How far one goes from the others in a fight against `foes` enemies: the leash, more of it where the fight stands still (`loose`) or [`FEW`] are left.
+fn rope(foes: usize, loose: bool) -> f64 {
+    leash(foes)
+        * if loose {
+            LOOSE
+        } else if foes <= FEW.0 {
+            FEW.1
+        } else {
+            1.0
+        }
 }
 
 /// The ground one of the party gets to: from where, when it was looked at, and the walks (None where the map tells nothing).
@@ -133,14 +149,17 @@ fn strayed(now: f64, then: f64, leash: f64) -> bool {
 
 /// Whether a move of `who`'s from `from` to `at` leaves the party in a fight against `foes` enemies. Where the fight stands still (`loose`) the
 /// straight line alone counts, and twice as much of it: somebody has to get to the enemies that are left.
+/// The line alone counts, too, against the [`FEW`] that are left, and for one no way joins to the others where it stands: every step it could take was farther from them by the way
+/// they would have to go, so that whoever was on a ledge of their own did not move for a whole fight.
 /// (Nor does one leave the party who goes to one of it that lies down: Lae'zel was held by the leash as the Dark Urge lay nineteen metres off, 2026-12-23.)
 pub(super) fn leaves(player: &mut Player, who: &str, from: Pos, at: Pos, foes: usize, loose: bool) -> Result<bool, BridgeError> {
     if super::refuge::fallen(player)?.iter().any(|(_, down)| span(*down, at) + LEAST_WALK < span(*down, from)) {
         return Ok(false);
     }
     let (others, own): (Vec<Fellow>, Vec<Fellow>) = fellows(player)?.into_iter().partition(|f| !same(&f.name, who));
-    let far = |spot: Pos| from_the_party(others.iter().map(|f| if loose { span(f.at, spot) } else { f.apart(spot) }).collect(), own.is_empty());
-    Ok(strayed(far(from), far(at), leash(foes) * if loose { LOOSE } else { 1.0 }))
+    let far = |spot: Pos, line: bool| from_the_party(others.iter().map(|f| if line { span(f.at, spot) } else { f.apart(spot) }).collect(), own.is_empty());
+    let line = loose || foes <= FEW.0 || far(from, false) >= PARTED;
+    Ok(strayed(far(from, line), far(at, line), rope(foes, loose)))
 }
 
 /// Whether a move of `who`'s through the air (a flight, a step through the mists) leaves the party.
@@ -413,6 +432,8 @@ mod tests {
         assert!(!strayed(60.0, 45.0, few), "on its way back");
         assert!(strayed(5.0, PARTED + 4.0, few), "over a chasm, however near");
         assert!(strayed(9.0, 11.0, leash(CROWD)) && !strayed(9.0, 11.0, few), "a crowd's leash is shorter");
+        assert!(rope(FEW.0, false) > rope(FEW.0 + 1, false) && rope(FEW.0, true) > rope(FEW.0, false), "the last few are gone after, and a fight that stands still is ended");
+        assert!((rope(CROWD, false) - leash(CROWD)).abs() < f64::EPSILON, "a crowd is fought side by side");
         assert!((fellow([0.0, 0.0, 0.0]).apart([10.0, 0.0, 40.0]) - 1700f64.sqrt()).abs() < 1e-9, "with no map, the straight line");
         assert!((fellow([0.0, 0.0, 0.0]).apart([0.0, 40.0, 0.0]) - 40.0).abs() < 1e-9, "a floor far above counts as far");
     }

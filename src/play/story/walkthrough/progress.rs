@@ -347,7 +347,7 @@ pub(crate) fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -
         Done::Both(a, b) => holds(player, host, level, a)? && holds(player, host, level, b)?,
         Done::Flag(flag) => flag_set(player, host, flag)?,
         Done::Level(n) => player.bridge.level(host)?.is_some_and(|l| l >= n),
-        Done::PartyLevel(n) => party_at_least(player, n)?,
+        Done::PartyLevel(n) => party_at_least(player, player.story.lead.asked(n))?,
         Done::PrisonLevel => party_at_least(player, player.story.lead.prison_level())?,
         Done::GivenUp(name) => player.story.given_up.contains_key(name),
         Done::Unset(flag) => !flag_set(player, host, flag)?,
@@ -377,7 +377,7 @@ pub(crate) fn holds(player: &mut Player, host: &str, level: &str, done: &Done) -
 }
 
 /// What the names of Withers' hirelings hold, and of Minthara, who comes out of Moonrise's prison a level short of the party.
-const GUESTS: [&str; 2] = ["_Hirelings_", "_GOB_DrowCommander_"];
+pub(super) const GUESTS: [&str; 2] = ["_Hirelings_", "_GOB_DrowCommander_"];
 
 /// Whether every member of the party is at least level `n`, but for a hireling, who is there for an errand. (Withers' bard, three levels short, had the party
 /// of the twelfth level grow to the eleventh again, 2026-12-22. And with Minthara, of the sixth, among them no step of the prison held any more: the party left its
@@ -722,7 +722,7 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
             // (Past a passage: the party came farther along, this run or, as a later one given up shows, an earlier one. Not
             // remembered across a restart, the exit of the goblins' temple marched the party out of it while its exploring of
             // it went on, and straight back in.)
-            let past = o.passage && !o.hurried && (player.story.furthest.get(o.level).is_some_and(|&reached| reached > i) || given_up_beyond(player, o.level, i));
+            let past = o.passage && !o.hurried && o.name != act2::OUT_OF_THE_COLONY && (player.story.furthest.get(o.level).is_some_and(|&reached| reached > i) || given_up_beyond(player, o.level, i));
             if !past && !player.story.given_up.contains_key(o.name) && !done(player, &host, &level, o)? {
                 if let Some(cur) = super::gone::held_back(player, &host, &level, i, o)? {
                     return Ok(Some((cur, host)));
@@ -789,7 +789,7 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
                         break;
                     }
                 }
-                if let Some(level_asked) = o.needs.and_then(asked_level) {
+                if let Some(level_asked) = o.needs.and_then(asked_level).map(|level| player.story.lead.asked(level)) {
                     if !party_at_least(player, level_asked)? {
                         if taken_up_again(player, o, level_asked)? {
                             return Ok(None);
@@ -801,7 +801,7 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
                             break;
                         }
                         if player.story.short.insert(o.name) {
-                            log_warning!(LOG, "{}: the party is below level {level_asked} after all of it was taken up again {SHORT_TRIES} times: going on short", o.name);
+                            log_warning!(LOG, "{}: the party is below level {level_asked} after all of it was taken up again: going on short", o.name);
                         }
                     } else {
                         player.story.hunt.short.remove(o.name);

@@ -902,8 +902,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                         }
                         log_info!(LOG, "{}: the host has stood about [{:.0}, {:.0}, {:.0}] for {} s with an order under way: given up", o.name, at[0], at[1], at[2], since.elapsed().as_secs());
                         player.story.stood = None;
-                        // (Exploring goes on without what held it: one tile or lever lost, not the objective for two hours.)
-                        if o.goal == Goal::Explore && player.story.explore.skip_current(o.level) {
+                        // (Exploring goes on without what held it, and a hunt without that one enemy (a Banite 11 m off beyond a wall, 2026-12-24): not the objective lost for two hours.)
+                        if o.goal == Goal::Explore && player.story.explore.skip_current(o.level) || o.goal == Goal::Hunt && player.story.hunt.leave_prey_for_good().is_some() {
                             return Ok(Step::Acted(format!("{}: left what held the party", o.name)));
                         }
                         player.story.give_up(o.name);

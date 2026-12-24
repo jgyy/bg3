@@ -472,10 +472,17 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
 pub(super) fn open_for(player: &mut Player, who: &str, from: Pos, to: Pos) -> Result<bool, BridgeError> {
     let Some(door) = closed_door(player, from, to)? else { return Ok(false) };
     let Some(at) = player.travel.chart.fixtures.doors.iter().find(|(d, _)| *d == door).map(|(_, at)| *at) else { return Ok(false) };
-    if flat_distance(from, at) > super::DOOR_REACH || player.travel.chart.shut.contains_key(&door) {
+    if flat_distance(from, at) > super::DOOR_REACH || player.travel.chart.shut.contains_key(&door) || no_hand_for(player, who, &door)? {
         return Ok(false);
     }
     try_door(player, who, &door, at, "led")
+}
+
+/// Whether the locked `door` waits, in a fight, for another of the party than `who`: one who holds neither its key nor thieves' tools is handed none then (the game does not carry it out
+/// before the fight is over), and is no reason to take the door for one that stays shut. (A summon tried the Abbey's door first: Karlach was called to it, the tools given her never came,
+/// and the party stood behind it for twelve rounds, twenty-one sets of them in the Dark Urge's pack, 2026-12-24.)
+fn no_hand_for(player: &mut Player, who: &str, door: &str) -> Result<bool, BridgeError> {
+    Ok(player.state.in_combat() && player.bridge.is("IsLocked", door)? && !lock::equipped(player, who)? && !key_held(player, door)?)
 }
 
 /// How far from a closed door in a fight's way a member is still walked up to it, in metres.

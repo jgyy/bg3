@@ -98,6 +98,30 @@ pub struct Seen {
 /// How long before a move at once was seen the game may have told of a teleport that it was.
 const TOLD: Duration = Duration::from_secs(2);
 
+/// How far apart in height the two ends of a move are, in metres, for it to be one between two floors: what stands between them on the map is no wall.
+const FLOORS: f64 = 5.0;
+/// How long after a talk a move at once is a scene's own: it sets the party down where it begins and where it ends.
+const SCENE: Duration = Duration::from_secs(4);
+
+/// Whether the line of a move at once may stand for a wall: no journey, no scene, and not from one floor to another. (The scene on Moonrise's roof set the
+/// host down seventeen metres on and seven up: the line of it shut the stairs to the roof, and with them the only way down after Ketheric, 2026-12-24.)
+pub(crate) fn may_be_a_wall(line: &crate::map::barrier::Line) -> bool {
+    let climb = (line[0][1] - line[1][1]).abs();
+    climb < FLOORS && flat_distance(line[0], line[1]).hypot(climb) <= MOST
+}
+
+/// Forgets the walls learnt within `about` metres of `here`: whether there were any. (A party no way leads out from may be shut in by nothing else.)
+pub(super) fn doubt_walls(player: &mut Player, here: Pos, about: f64) -> bool {
+    let known = player.travel.walls.len();
+    player.travel.walls.retain(|w| flat_distance(w[0], here).min(flat_distance(w[1], here)) > about);
+    let doubted = known - player.travel.walls.len();
+    if doubted > 0 {
+        log_info!(LOG, "no way leads on: {doubted} walls learnt within {about:.0} m are forgotten");
+        player.travel.chart.forget_way();
+    }
+    doubted > 0
+}
+
 /// Notes as walls the lines of the moves at once seen at the last look, so that no walk is ordered across them again, by the host or by those it leads:
 /// but for those the game has told of as a teleport of the story's own. (The Faith-Leap trial throws who touches its floor back along the path: the
 /// line of it was taken for a wall, right across the path's last metres, and no way led to the gem any more, 2026-12-23.)
@@ -105,6 +129,10 @@ fn note_walls(player: &mut Player) {
     for (member, from, at, seen) in std::mem::take(&mut player.travel.seen.leapt) {
         if player.state.moved_at.get(guid(&member)).is_some_and(|told| *told + TOLD >= seen) {
             log_info!(LOG, "{member} was set down there by the story: no wall is taken to stand between");
+            continue;
+        }
+        if !may_be_a_wall(&[from, at]) || player.state.in_dialog() || player.story.dialog_seen.is_some_and(|t| t + SCENE >= seen) {
+            log_info!(LOG, "{member} was set down there by a scene or on another floor: no wall is taken to stand between");
             continue;
         }
         if !player.travel.walls.iter().any(|w| flat_distance(w[0], from) < 2.0 && flat_distance(w[1], at) < 2.0) {
@@ -357,6 +385,13 @@ mod tests {
         for z in [-141.0, -142.5, -144.0, -145.5, -147.0] {
             assert!(!closings.ordered("laezel", [-168.75, 2.6, z], corner));
         }
+    }
+
+    #[test]
+    fn a_move_from_floor_to_floor_is_no_wall() {
+        assert!(!may_be_a_wall(&[[-157.6, 69.3, -211.6], [-152.75, 76.7, -194.75]]), "the stairs up to Moonrise's roof");
+        assert!(may_be_a_wall(&[[-267.75, 4.55, -180.75], [-281.25, 4.59, -180.75]]));
+        assert!(!may_be_a_wall(&[[0.0, 0.0, 0.0], [60.0, 0.0, 0.0]]), "a journey");
     }
 
     #[test]

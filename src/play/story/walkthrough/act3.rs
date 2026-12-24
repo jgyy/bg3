@@ -157,11 +157,11 @@ const ROCK_WALK: &str = "walk every corner of Wyrm's Rock Fortress";
 /// The hunt that follows it.
 const ROCK_HUNT: &str = "strike down what is left in Wyrm's Rock Fortress";
 /// Wyrm's Rock turned against the party (a blow at the coronation): the last save.
-const ALERT: &str = "WYR_WyrmRock_State_AlertState_3d238a15-bb39-411a-8023-23385c98f2b8";
+pub(super) const ALERT: &str = "WYR_WyrmRock_State_AlertState_3d238a15-bb39-411a-8023-23385c98f2b8";
 /// The way from Wyrm's Crossing into the Lower City.
 const TO_LOWER_CITY: &str = "S_WYR_LevelSwapTeleporter_Heapside_e10905f8-7b12-491f-aedb-bb9300cf721c";
 /// The way back from the Lower City to Wyrm's Rock.
-const TO_WYRMS_ROCK: &str = "S_CTY_LevelSwapTeleporter_WYR_a5d1397a-db63-4b9d-bbe3-4b1b056260e2";
+pub(super) const TO_WYRMS_ROCK: &str = "S_CTY_LevelSwapTeleporter_WYR_a5d1397a-db63-4b9d-bbe3-4b1b056260e2";
 /// Orin's stone was taken.
 const ORIN_STONE: &str = "GLO_EmperorPrelude_State_OrinStoneCollected_3e629422-74fd-49d0-9e15-d078f6a9c02c";
 /// What the Lower City waits on: the party at level 10, or its hunt in Rivington given up. Given up short of the level, everything given up on this
@@ -242,6 +242,8 @@ const DUKE_SEEN_DEAD: &str = "GLO_Ravengard_State_SeenDeadRavengardDuringIRN_43c
 const GORTASH_DEAD: Done = Done::Flag("GLO_Gortash_State_PermaDefeated_74dd56ff-7e00-42a6-a0f3-0d122f364769");
 /// He fell without Karlach: her scene is lost.
 const KARLACH_AWAY: &str = "ORI_Karlach_Event_GortashPermadefeated_WasNotInParty_a2901fa7-f325-6d7b-19d1-82bd86eee69c";
+/// She was put into the cells of Wyrm's Rock over what was said at his coronation (Act3_OriginMoments_Karlach.txt), and is lost for good where nobody comes for her.
+const KARLACH_JAILED: &str = "ORI_GortashConfrontation_Event_KarlachSentToPrison_f6764bce-1df3-4f81-91d0-bf986329798e";
 /// His gloves, which hold his stone (what they are made from: they are made as he falls).
 const GORTASH_GLOVES: &str = "MAG_Gortash_Gloves_f7d87a7a-e5aa-4bc9-ba51-4e2df3e0bae0";
 /// His stone is the party's.
@@ -256,7 +258,7 @@ const ORIN_BEATEN: Done =
 /// Her dagger, which holds her stone.
 const ORIN_DAGGER: &str = "S_GLO_Orin_Bhaalist_Dagger_Netherstone_7051fd5c-d777-457e-9aaf-e007b4cbbb55";
 /// The door to Wyrm's Rock's roof, and Gortash's office beyond it.
-const OFFICE_DOOR: &str = "S_WYR_WyrmRock_DoorToRoof_99cede9e-36e3-49cc-97c0-b6799d498e91";
+pub(super) const OFFICE_DOOR: &str = "S_WYR_WyrmRock_DoorToRoof_99cede9e-36e3-49cc-97c0-b6799d498e91";
 /// The boat to the Morphic Pool: the point of no return.
 const BOAT: &str = "S_END_ToMorphicPoolBoat_82964763-8581-4980-86b1-1ceeb287f43f";
 
@@ -445,9 +447,9 @@ pub(super) const LINE: &[Objective] = &[
     // Act3_WYR_KillDirectorGortash.txt: the ceremony starts as the audience hall's folk see the party. His alliance is
     // taken (nothing makes it binding); a blow there fights the whole hall.
     Objective {
-        prefer: &["accept", "alliance", "agree", "together", "think about it"],
-        avoid: &["attack", "never", "die", "kill", "prepare for battle", "stop this", "ending this here"],
-        undo: &[ALERT],
+        prefer: super::city::road::CIVIL,
+        avoid: super::city::road::ALARMING,
+        undo: &[ALERT, KARLACH_JAILED],
         ..plain("see Gortash crowned", "BGO_Main_A", Goal::Reach(GORTASH, 5.0), Done::Either(&Done::Flag(CROWNED), &Done::Either(&Done::Flag(GORTASH_MET), &Done::Flag(ORIN_STONE))))
     },
     // (The fortress's armoury, while the Fist are at peace with the party.)
@@ -666,7 +668,9 @@ pub const TRIBUNAL: &[Objective] = &[
     // murderers' list of targets was read (Act3_GEN_SerialKiller.txt, Act3b_LOW_SerialKiller_HighberrysHouse.txt): the party that
     // left the Open Hand's murders unsolved had none, and asked her the same eighteen times over (2026-12-15).
     Objective { optional: true, ..plain("take the murderers' list from Rainforest's home", "CTY_Main_A", Goal::Take(RAINFOREST_LIST), ON_THE_MURDERS) },
-    Objective { optional: true, ..plain("take the murderers' list from Peartree's house", "CTY_Main_A", Goal::Take(PEARTREE_LIST), ON_THE_MURDERS) },
+    // (One of the two must be had, or Cora asks for a gift for ever, Dolor never comes, and his note, the way to the tribunal and on to Orin, is never found:
+    // both were left as side matters for a shut door in the way, 2026-12-24.)
+    plain("take the murderers' list from Peartree's house", "CTY_Main_A", Goal::Take(PEARTREE_LIST), ON_THE_MURDERS),
     Objective {
         prefer: &["wine is poisonous", "your life is in danger", "poison", "drink first", "attack the poisoner", "murderer"],
         avoid: &["love a glass", "bottoms up", "cheers", "drink up"],

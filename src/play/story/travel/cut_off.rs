@@ -3,9 +3,10 @@
 //! kept clear of) are forgotten and the ground looked at afresh. And where a gate fell between the host and the others, what opens it
 //! may stand on their side: whoever is nearest goes to it.
 
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::bridge::osi::{flat_distance, same};
+use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::story::walkthrough::Objective;
@@ -36,6 +37,10 @@ fn forget_when_cut_off(player: &mut Player, name: &str) -> bool {
 
 /// How many times in a row the ways are forgotten, the host held about one spot, before it is taken to be trapped.
 const TRAPPED_AFTER: u32 = 4;
+/// How many times in a row they are forgotten before the walls learnt hereabouts are doubted too.
+const DOUBTED_AFTER: u32 = 2;
+/// How far from the host such walls lie at most, in metres.
+const DOUBTED: f64 = 120.0;
 /// How far the host may move in that time and still be held about one spot, in metres.
 const HELD: f64 = 25.0;
 
@@ -53,12 +58,39 @@ pub fn look_afresh(player: &mut Player, o: &Objective) -> Option<Step> {
     }
     log_info!(super::LOG, "{}: no way on from here, and no waypoint to go by: the ways tried are forgotten", o.name);
     player.travel.chart.let_all_go();
+    // (Nor are the walls learnt hereabouts believed for ever: a line kept for one may be all that shuts the party in, and no save loaded opens it.)
+    if player.travel.forgets.0 == DOUBTED_AFTER {
+        if let Some(here) = player.travel.forgets.1 {
+            super::leaps::doubt_walls(player, here, DOUBTED);
+        }
+    }
     // (A side matter no way leads to is left, and is no trap.)
     if o.optional || !trapped(player) {
         return None;
     }
     reset_trapped(player);
     Some(player.take_back_a_trap(o.name))
+}
+
+/// Who was last refused a walk for a closed door in its way, from where to where, and when.
+static REFUSED: Mutex<Option<(String, Pos, Pos, Instant)>> = Mutex::new(None);
+/// How long ago a refusal may be to be the reason a hop just now came to nothing.
+const JUST_NOW: Duration = Duration::from_millis(1500);
+
+/// Notes that `who` was refused the walk from `from` to `to` for a closed door.
+pub(super) fn refused(who: &str, from: Pos, to: Pos) {
+    *REFUSED.lock().unwrap_or_else(PoisonError::into_inner) = Some((who.to_string(), from, to, Instant::now()));
+}
+
+/// Opens the closed door `who` was refused a walk for just now; whether it is being opened, or walked up to. (The map took the way through it for a free one, and nobody laid a hand on
+/// it: in the ancient lair under Carrion's house two side matters were given up in ten seconds, a list the tribunal's trail begins with among them, with the workshop's door shut before
+/// the party's noses, 2026-12-24.)
+pub(super) fn door_opened(player: &mut Player, who: &str) -> Result<bool, BridgeError> {
+    let last = REFUSED.lock().unwrap_or_else(PoisonError::into_inner).take();
+    match last {
+        Some((walker, from, to, at)) if same(&walker, who) && at.elapsed() < JUST_NOW => story::chart::open_in_the_way(player, who, from, to),
+        _ => Ok(false),
+    }
 }
 
 /// Whether the walk for `name` is cut off from where the walker stands: hop after hop found no way on, the map's way

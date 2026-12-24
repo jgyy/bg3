@@ -94,13 +94,14 @@ pub(super) struct Roster {
 }
 
 /// The change that brings `party` (the host among them) nearer to having all of `wanted` in it; None where all are, or where
-/// nobody can make room.
-fn change(party: &[String], host: &str, wanted: &[&str]) -> Option<Change> {
+/// nobody can make room. `kept` makes none for anybody: the one the Dark Urge courts. (Asked to stay in camp for Jaheira's sake, Karlach heard eight other
+/// questions of her partner's and stayed where she was, two minutes for nothing, 2026-12-24.)
+fn change(party: &[String], host: &str, wanted: &[&str], kept: Option<&str>) -> Option<Change> {
     let missing = wanted.iter().find(|w| !same(w, host) && !party.iter().any(|m| same(m, w)))?;
     if party.len() < FULL_PARTY {
         return Some(Change::In(missing.to_string()));
     }
-    let spare = |m: &&String| !same(m, host) && !wanted.iter().any(|w| same(w, m));
+    let spare = |m: &&String| !same(m, host) && !kept.is_some_and(|k| same(m, k)) && !wanted.iter().any(|w| same(w, m));
     // (A stand-in whose quest is done goes before any of the usual three.)
     let stand_in = party.iter().filter(spare).find(|m| !LEAVES.iter().any(|l| same(l, m)));
     let usual = || LEAVES.iter().find_map(|l| party.iter().filter(spare).find(|m| same(m, l)));
@@ -190,7 +191,7 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
             party.push(who.to_string());
         }
     }
-    let Some(next) = change(&party, host, wanted) else {
+    let Some(next) = change(&party, host, wanted, courted.then_some(KARLACH)) else {
         player.story.roster_of.asks.clear();
         return Ok(None);
     };
@@ -467,17 +468,25 @@ mod tests {
     #[test]
     fn one_makes_room_and_the_one_needed_comes_along() {
         let usual = of(&[SHADOWHEART, LAEZEL, GALE]);
-        assert_eq!(change(&usual, TAV, &[ASTARION]), Some(Change::Out(GALE.into())));
-        assert_eq!(change(&of(&[SHADOWHEART, LAEZEL]), TAV, &[ASTARION]), Some(Change::In(ASTARION.into())));
-        assert_eq!(change(&of(&[SHADOWHEART, LAEZEL, ASTARION]), TAV, &[ASTARION]), None);
-        assert_eq!(change(&usual, TAV, &[GALE, ASTARION]), Some(Change::Out(LAEZEL.into())), "nobody needed is sent off");
+        assert_eq!(change(&usual, TAV, &[ASTARION], None), Some(Change::Out(GALE.into())));
+        assert_eq!(change(&of(&[SHADOWHEART, LAEZEL]), TAV, &[ASTARION], None), Some(Change::In(ASTARION.into())));
+        assert_eq!(change(&of(&[SHADOWHEART, LAEZEL, ASTARION]), TAV, &[ASTARION], None), None);
+        assert_eq!(change(&usual, TAV, &[GALE, ASTARION], None), Some(Change::Out(LAEZEL.into())), "nobody needed is sent off");
+    }
+
+    #[test]
+    fn the_one_the_dark_urge_courts_makes_room_for_nobody() {
+        let walking = of(&[SHADOWHEART, LAEZEL, KARLACH]);
+        assert_eq!(change(&walking, TAV, &[JAHEIRA], Some(KARLACH)), Some(Change::Out(LAEZEL.into())));
+        assert_eq!(change(&of(&[SHADOWHEART, JAHEIRA, KARLACH]), TAV, &[SHADOWHEART, LAEZEL, KARLACH], Some(KARLACH)), Some(Change::Out(JAHEIRA.into())), "and the usual are had back");
+        assert_eq!(change(&walking, TAV, &[JAHEIRA], None), Some(Change::Out(KARLACH.into())), "of another lead's party she is a stand-in");
     }
 
     #[test]
     fn a_stand_in_goes_before_the_usual_three_who_are_had_back() {
         let lent = of(&[SHADOWHEART, LAEZEL, ASTARION]);
-        assert_eq!(change(&lent, TAV, &[KARLACH, JAHEIRA]), Some(Change::Out(ASTARION.into())));
-        assert_eq!(change(&lent, TAV, &[SHADOWHEART, LAEZEL, GALE]), Some(Change::Out(ASTARION.into())));
-        assert_eq!(change(&of(&[SHADOWHEART, LAEZEL]), TAV, &[SHADOWHEART, LAEZEL, GALE]), Some(Change::In(GALE.into())));
+        assert_eq!(change(&lent, TAV, &[KARLACH, JAHEIRA], None), Some(Change::Out(ASTARION.into())));
+        assert_eq!(change(&lent, TAV, &[SHADOWHEART, LAEZEL, GALE], None), Some(Change::Out(ASTARION.into())));
+        assert_eq!(change(&of(&[SHADOWHEART, LAEZEL]), TAV, &[SHADOWHEART, LAEZEL, GALE], None), Some(Change::In(GALE.into())));
     }
 }

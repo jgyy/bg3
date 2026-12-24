@@ -129,6 +129,39 @@ const SCOUTS_HOSTILE: &str = "SCL_HarperScouts_State_HostileTowardsPlayers_9db27
 /// The Harper scouts are done with (the fight over and the scouts back, or turned hostile, or the journal's step told).
 const SCOUTS_SETTLED: Done = Done::Either(&Done::Flag(SCOUTS_BACK), &Done::Either(&Done::Flag(SCOUTS_HOSTILE), &Done::Step("GLO_Moonrise_SUB_Shadowcurse", "Protection_HelpedHarperScouts")));
 
+/// One of the three vines that lie in wait with three needle blights in the rocks south of the battlefield (`Act2_SCL_Misc.txt`, "Blight Combat 3"): they are no
+/// enemies until the party walks in among them, so no hunt finds them.
+const VINE: &str = "S_SCL_BlightCombat3_Vine_01_16edd9bb-85f3-40f0-a06c-43823d35764f";
+/// Set once all six have fallen.
+const VINES_FALLEN: &str = "SCL_CombatGroups_State_BlightCombat3_AllPermadefeated_ab6d28c2-b516-422a-8547-fc972d2a09d3";
+/// The step that springs the vines' ambush.
+pub(crate) const VINES: &str = "spring the vines' ambush south of the battlefield";
+
+/// The undead who keep the House of Healing for its surgeon: its receptionist, the one who tends its corpses and his four assistants (level 6, 33 hit points each). They stand at peace.
+const SURGEONS_STAFF: [&str; 6] = [
+    "S_TWN_Hospital_Reception_Receptionist_3baf6794-2c83-4bd3-b2dd-70b4a9f98503",
+    "S_TWN_Hospital_Reception_CorpseTender_64198bb1-d575-4b7b-bcf9-0c58d24020f1",
+    "S_TWN_Hospital_ZealousAssistant_002_a9e86a16-f426-4772-a187-39256c4568a1",
+    "S_TWN_Hospital_ZealousAssistant_000_2250bda0-cf27-4567-8a71-b1a066113eb7",
+    "S_TWN_Hospital_ZealousAssistant_001_e2c2a930-2eb5-419f-9020-c141a0fd0753",
+    "S_TWN_Hospital_ZealousAssistant_003_2be9d074-245f-4f4f-9385-260d08f4ea73",
+];
+/// The level the party has to be at before the first act's and the second's lands are left behind at the Shadowfell's pool (the user, 2026-12-24: "help hit level 8 on all
+/// characters first").
+const BEFORE_THE_POOL: i64 = 8;
+
+/// The step that strikes down one of the surgeon's staff once he is dead, gone for only while a party member is short of [`BEFORE_THE_POOL`]: the party's last 70 experience short of it, the
+/// hunts of both acts spent, stood here at peace beside the road to the mausoleum, 2026-12-24.
+macro_rules! staff {
+    ($name:expr, $who:expr) => {
+        Objective {
+            optional: true,
+            needs: Some(&Done::Both(&WARDED, &Done::Dead(MALUS))),
+            ..plain($name, "SCL_Main_A", Goal::Attack($who), Done::Either(&Done::Dead($who), &Done::PartyLevel(BEFORE_THE_POOL)))
+        }
+    };
+}
+
 /// The infernal iron at the ruined Masonry on the battlefield (`GLO_Origin_Karlach_PostEA.txt`: "at the mason's guild"), the second of Karlach's irons of this act.
 const MASONRY_IRON: &str = "S_ORI_InfernalMetal_aecd08cb-1350-4358-b458-d46d4c7be792";
 /// The infernal plate in the lair of the orthon (its loot: `Act2_SHA_OrthonLair.txt`).
@@ -299,6 +332,14 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         avoid: &["attack", "kill", "pay", "gold", "donate"],
         ..plain("hear the Harper scouts after the fight", "SCL_Main_A", Goal::Talk(SCOUT), Done::Either(&Done::Flag(SCOUTS_READY), &SCOUTS_SETTLED))
     },
+    // (The last of these lands' three ambushes of plants: walked into on purpose, for the experience of it, some 400 for each of the party.)
+    Objective { optional: true, needs: Some(&WARDED), ..plain(VINES, "SCL_Main_A", Goal::Reach(VINE, 3.0), Done::Flag(VINES_FALLEN)) },
+    staff!("strike down the House of Healing's undead receptionist", SURGEONS_STAFF[0]),
+    staff!("strike down the House of Healing's undead corpse tender", SURGEONS_STAFF[1]),
+    staff!("strike down the surgeon's first undead assistant", SURGEONS_STAFF[2]),
+    staff!("strike down the surgeon's second undead assistant", SURGEONS_STAFF[3]),
+    staff!("strike down the surgeon's third undead assistant", SURGEONS_STAFF[4]),
+    staff!("strike down the surgeon's fourth undead assistant", SURGEONS_STAFF[5]),
 ];
 
 /// Karlach's engine at Last Light, once the act's story is told and the party is back there (`GLO_Origin_Karlach_PostEA.txt`, quest "Forging of the Heart"): Dammon

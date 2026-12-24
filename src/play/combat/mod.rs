@@ -52,6 +52,7 @@ use acting::{act, mind_the_blows, to_shoot_at};
 use budget::{Cooldown, Cost};
 use closing::{first_down, pressed, rescue, spend_scroll, stand_by, story_cast, take_bonus, turn_the_pack, under_fire, under_way, walk_nearer, walking, withdraw, Closing};
 use ending::{confirm, end_turns, had_its_turn, selected, unstall};
+pub(crate) use moves::slayer::{shaped, take_off};
 use tactics::{Foe, MELEE_REACH, SPELL_RANGE};
 
 /// The logger of this module.
@@ -650,9 +651,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
         // theirs, for the game waits for its End Turn like anybody's.
         return Ok(None);
     }
-    if t.knows.is_none() {
-        t.knows = Some(tactics::known(player, who)?);
-    }
+    moves::slayer::learn(player, who, t)?;
     // (Silenced: one steps out of the sphere first, as far as its walk goes; whoever stays fights with what takes no words.)
     t.silenced = player.bridge.silenced(who)?;
     if t.silenced {
@@ -723,6 +722,9 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
             return Ok(None);
         }
     }
+    if let Some(done) = moves::slayer::turn(player, who, t, &foes, focus, movement, objective)? {
+        return Ok(done);
+    }
     if t.blows == 0 && plans::valve(player, who, t, &foes, movement, false)? {
         return Ok(Some(Step::Acted("turned the forge's valve".into())));
     }
@@ -762,7 +764,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
             return take_bonus(player, who, t, bonus).map(Some);
         }
     }
-    if let Some(step) = mind::strike(player, who, t, &foes)? {
+    if let Some(step) = mind::strike(player, who, t, &to_shoot_at(&foes, objective))? {
         return Ok(Some(step));
     }
     if t.actions > 0 || t.blows > 0 {
@@ -788,7 +790,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     if t.bonus > 0 {
         let here = player.bridge.position(who)?.unwrap_or_default();
         // (No extra blow of its own where someone is to be knocked out: only a plain attack spares.)
-        let bonus = if objective.is_some_and(|o| !o.knock_out.is_empty()) { None } else { tactics::bonus_after(player, who, t, &foes, focus, here)? };
+        let bonus = if objective.is_some_and(|o| !o.knock_out.is_empty()) { None } else { tactics::bonus_after(player, who, t, &to_shoot_at(&foes, objective), focus, here)? };
         if let Some(bonus) = bonus {
             return take_bonus(player, who, t, bonus).map(Some);
         }

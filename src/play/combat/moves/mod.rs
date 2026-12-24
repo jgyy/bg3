@@ -9,6 +9,7 @@
 //! The areas are chosen among the [blasts], which know whom a burst must not catch; everything else here.
 
 mod read;
+pub(super) mod slayer;
 mod worth;
 
 use std::path::Path;
@@ -87,7 +88,7 @@ pub(super) fn learn(game_dir: Option<&Path>, spells: &Stats) {
 
 /// The skills the bot can use by what the data say, for a turn to ask which of them its member knows.
 pub(super) fn names() -> impl Iterator<Item = &'static str> + Clone {
-    book().filter(|m| !named(&m.spell)).map(|m| m.spell.as_str()).chain(SLOTS_MADE)
+    book().filter(|m| !named(&m.spell)).map(|m| m.spell.as_str()).chain(SLOTS_MADE).chain(slayer::SPELLS)
 }
 
 /// The skills the data tell enough of.
@@ -626,6 +627,7 @@ mod tests {
         let kind = |name: &str| found(name).map(|m| m.kind);
         assert_eq!(kind("Target_InflictWounds"), Ok(Kind::Bolt(1.5)));
         assert_eq!(kind("Target_Topple"), Ok(Kind::Blow));
+        assert_eq!(kind("Target_MAG_WeaponAction_MoonlightButterfly"), Ok(Kind::Blow), "a blow that leaves a swarm behind, no call");
         assert_eq!(kind("Shout_Blur"), Ok(Kind::Ready));
         assert!(matches!(kind("Target_ShieldOfFaith"), Ok(Kind::Lend(_))));
         assert!(matches!(kind("Zone_Thunderwave"), Ok(Kind::Line(..) | Kind::Cone(..))));

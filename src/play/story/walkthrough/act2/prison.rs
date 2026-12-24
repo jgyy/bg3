@@ -199,6 +199,55 @@ pub(super) const CLEAR_ALL: Objective = Objective {
 /// (Nor were the docks, which the prison's side door opens on and whose guards are struck down from it: the host went out by that door for the docks' observer, was
 /// sent back down by the docks' door, and out again, every six seconds, 2026-12-20.)
 const DOWN_THERE: Done = Done::Either(&Done::Near(MIND_TORTURER, 80.0), &Done::Either(&Done::Near(CELL_BLOCK, 50.0), &Done::Near(ONTO_THE_DOCKS, 80.0)));
+/// The flag set once the towers' hall and throne room are taken in the assault.
+const HALL_TAKEN_FLAG: &str = "MOO_Assault_State_MainFloorEnemiesDefeated_1016055f-387a-4564-b3f9-cac9d2735b9d";
+/// The towers' hall and throne room are taken.
+const HALL_TAKEN: Done = Done::Flag(HALL_TAKEN_FLAG);
+
+/// Whether the towers' hall is taken: the prison's stairs are then a way down and up like any other, and no trap. (The party went down them against the dead who hold the prison, and a save was
+/// loaded for it at once, 2026-12-24.)
+pub(crate) fn hall_taken(player: &crate::play::Player) -> Result<bool, crate::bridge::BridgeError> {
+    player.bridge.flag(HALL_TAKEN_FLAG, crate::play::story::NULL_GUID)
+}
+/// The dead who hold the prison while the towers are stormed have fallen, or Ketheric has fled his roof, at which the story takes them off the level (`PROC_MOO_Assault_ClearSkeletons`).
+const DEAD_ROUTED: Done = Done::Either(&Done::Flag("MOO_Assault_State_PrisonCombatDefeated_3ca7d513-98ff-4a47-9a7a-7fb8b2b42377"), &KETHERIC_GONE_BELOW);
+/// Their leaders, in the order they are gone up to: the shepherd in the lobby at the stairs' foot, who raises the fallen, and the three Masters of Souls in the cells' corridor.
+const PRISON_DEAD: [&str; 4] = [
+    "S_MOO_Assault_PrisonDeathShepard_01_8f1f3be9-d6be-4348-be20-6c291213af78",
+    "S_MOO_Assault_PrisonMasterOfSouls_01_344388be-2ae5-4296-93f9-0c8f3451f436",
+    "S_MOO_Assault_PrisonMasterOfSouls_02_11570320-e45b-480c-a92a-4734f560edcf",
+    "S_MOO_Assault_PrisonMasterOfSouls_03_67e8eb20-2428-4c24-bdbd-bb19b962182a",
+];
+
+/// One of [`PRISON_DEAD`] struck down.
+macro_rules! rout {
+    ($name:literal, $who:expr) => {
+        Objective { optional: true, needs: Some(&HALL_TAKEN), ..plain($name, "SCL_Main_A", Goal::Attack($who), Done::Either(&Done::Dead($who), &DEAD_ROUTED)) }
+    };
+}
+
+/// The prison as the towers are stormed (`Act2_MOO_PreAssault.txt`, `DB_MOO_Assault_PrisonEnemies`): a Death Shepherd, three Masters of Souls of level 8 and twelve necromites come on stage in it
+/// with the assault, and go as Ketheric flees his roof. So between the hall taken and the door to the roof. (The party went by them to the roof, and they were gone when it was to clear the
+/// prison: "make sure these places are fully farmed for exp so that character can hit level 9", the user, 2026-12-24.)
+pub(in crate::play::story::walkthrough) const STORMED: &[Objective] = &[
+    Objective {
+        optional: true,
+        needs: Some(&HALL_TAKEN),
+        rested: true,
+        ..plain("go down against the dead who hold Moonrise's prison", "SCL_Main_A", Goal::Use(PRISON_DOOR), Done::Either(&DEAD_ROUTED, &DOWN_THERE))
+    },
+    rout!("strike down the Death Shepherd in Moonrise's prison", PRISON_DEAD[0]),
+    rout!("strike down the prison's first Master of Souls", PRISON_DEAD[1]),
+    rout!("strike down the prison's second Master of Souls", PRISON_DEAD[2]),
+    rout!("strike down the prison's third Master of Souls", PRISON_DEAD[3]),
+    Objective {
+        optional: true,
+        needs: Some(&HALL_TAKEN),
+        ground: Ground::Lair(CELL_BLOCK, PRISON_REACH),
+        ..plain("strike down the last necromites in Moonrise's prison", "SCL_Main_A", Goal::Hunt, Done::Either(&DEAD_ROUTED, &Done::GivenUp("strike down the last necromites in Moonrise's prison")))
+    },
+];
+
 /// The jailbreak has begun (a cell stands open, its prisoners on their road out) or is over: nothing is left to do down in the cells.
 const CELLS_DONE_WITH: Done = Done::Either(&JAILBREAK_END, &Done::Flag(JAILBREAK_STARTED));
 

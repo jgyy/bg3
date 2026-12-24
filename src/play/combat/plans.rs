@@ -81,6 +81,8 @@ const PLANS: &[Plan] = &[
     Plan { marks: SPIDERLING, focus: &["S_IRN_Guard_"], spare: &[SPIDERLING] },
     // (The brain in its own mind, and its hit proxies: see `super::mind`. Its helper cannot die.)
     Plan { marks: "S_END_MindBrain", focus: &["S_END_MindBrain", "S_END_Netherbrain_HitboxProxy"], spare: &["S_END_MindBattleHelper"] },
+    // (Moonrise's prison as the towers are stormed: the Masters of Souls throw fireballs and call a necromite up every turn, the shepherd raises the fallen; the necromites after them.)
+    Plan { marks: "S_MOO_Assault_Prison", focus: &["Assault_PrisonMasterOfSouls", "Assault_PrisonDeathShepard"], spare: &[] },
     Plan { marks: "S_COL_Barracks", focus: &["Barracks_MistressOfSouls", "Barracks_SkullLasher"], spare: &[] },
     Plan { marks: "OliverShadow", focus: &["MomShadow", "DadShadow", "Owlbear"], spare: &["S_SCL_OliversDiary_OliverShadow"] },
     // Ptaris, grown from the egg, in the Lodge's docks: he makes an image of each of the party every round, and an image that strikes

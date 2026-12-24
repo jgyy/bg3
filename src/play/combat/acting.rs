@@ -85,7 +85,9 @@ pub(super) fn why_refused(player: &Player, who: &str, target: Option<&str>) -> S
 /// Those of the company who are met as enemies: knocked out wherever they are fought, whatever is pursued then. (The drow
 /// was spared by the one objective that seeks her out: fought under another, a save loaded beside her with the grove's
 /// errands owed, the party's blows were set to kill and she was dead in half a minute, 2026-12-18.)
-const KEPT_ALIVE: [&str; 1] = [crate::play::story::walkthrough::MINTHARA];
+///
+/// Jaheira comes with the Harpers at whoever took Bhaal's gift, as they leave his temple: no answer of theirs keeps the peace. (The Dark Urge's party struck Jaheira to kill, 2026-12-24.)
+const KEPT_ALIVE: [&str; 2] = [crate::play::story::walkthrough::MINTHARA, crate::play::story::walkthrough::JAHEIRA];
 /// How near the party one of them stands, an enemy still, for the party's blows to be set to spare.
 const KEPT_NEAR: f64 = 60.0;
 

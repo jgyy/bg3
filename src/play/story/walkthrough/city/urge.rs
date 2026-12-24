@@ -15,9 +15,10 @@ use super::super::act1::{LEADERS_DEAD, ZEVLOR};
 use super::super::act2;
 use super::super::curse;
 use super::super::interlude::INTERLUDE;
-use super::super::progress::{done, open, party_at_least, ACT_TWO_LEVEL};
+use super::super::progress::{done, open, party_at_least, ACT_TWO_LEVEL, GUESTS};
 use super::super::quests::HEART_TWO;
 use super::super::{plain, Done, Goal, Objective, KARLACH, MAIN_LINE};
+use super::road;
 use crate::bridge::osi::{flat_distance, guid};
 use crate::bridge::BridgeError;
 use crate::play::story::{explore::areas, target, NULL_GUID};
@@ -26,7 +27,7 @@ use crate::play::Player;
 /// The tag the game puts on whoever plays the Dark Urge, whatever shape they are in (GLO_Origin_DarkUrge.txt: `DB_ORI_DarkUrge`).
 const REALLY_DARK_URGE: &str = "REALLY_DARK_URGE_cd611d7d-b67d-42b4-a75c-a0c6091ef8a2";
 /// Set once the Dark Urge has taken Bhaal's gift.
-const FATHER_ACCEPTED: &str = "ORI_DarkUrge_State_BhaalAccepted_904c45e0-bb06-40ed-b5d7-4f1c851b9d86";
+pub(super) const FATHER_ACCEPTED: &str = "ORI_DarkUrge_State_BhaalAccepted_904c45e0-bb06-40ed-b5d7-4f1c851b9d86";
 /// Set once it has refused it (and died of it, and been woken): neither achievement of the two is to be had any more.
 pub(in crate::play::story::walkthrough) const FATHER_REFUSED: &str = "ORI_DarkUrge_State_BhaalResisted_74944ac3-1ea0-4eae-9653-1f1319f8646b";
 /// Set once Orin has struck the Dark Urge down in their duel: the father has nothing but contempt for it then.
@@ -52,12 +53,40 @@ pub(crate) struct Lead {
     pub(crate) accepted: bool,
     /// whether it leads and the Gauntlet of Shar's trials are won
     pub(crate) trials: bool,
+    /// the level of the least member of the party it leads (a guest for an errand left out), 0 where another leads
+    pub(crate) level: i64,
 }
+
+/// The level the first two acts are to give a Dark Urge's party: until it is had, what pays in the cursed lands is gone for ("scan through act 1 and 2 for exp to hit level 8", the
+/// user, 2026-12-24, with 1,300 experience to go); from then on the straight road is all that is left.
+const GROWN: i64 = 8;
 
 /// The level Moonrise's prison is gone into at by a party the Dark Urge leads that has won the Gauntlet's trials.
 const PRISON_AT_LAST: i64 = 7;
 
+/// The gates of the third act start at this level: the Lower City's.
+const LAST_GATES: i64 = 10;
+/// The level the brain asks for in full, the last there is.
+const TWELFTH: i64 = 12;
+
 impl Lead {
+    /// The level a gate that asks for `level` asks of the party. The Dark Urge's goes through the third act's a level short: into the city at 9, to the tribunal at 10, to Orin and the
+    /// after ("now focus on the 2 steam achievements for this playthrough", the user, 2026-12-24). The eleventh level has the fighter's third blow and the casters' sixth circle; the
+    /// twelfth would cost 24,000 experience more for little else, and Ketheric fell to this party at the first try, a level short as well. But once the father's gift is taken the brain alone
+    /// is left, which was beaten at the twelfth both times: "why not farm a bit more exp?" (the user, the same day, with 10,000 to go).
+    pub(crate) fn asked(self, level: i64) -> i64 {
+        if self.urge && level >= LAST_GATES && !(self.accepted && level >= TWELFTH) {
+            level - 1
+        } else {
+            level
+        }
+    }
+
+    /// Up to which level the areas of `land` are open to a party of level `level`: a level more in the Lower City, for the same reason.
+    pub(crate) fn reach(self, land: &str, level: i64) -> i64 {
+        level + i64::from(self.urge && land == "CTY_Main_A")
+    }
+
     /// The level Moonrise's prison asks of the party, and the pool to the Shadowfell after it. It is [`act2::PRISON_LEVEL`], and that experience comes from the first act's quests; but the Dark Urge's party left those at level
     /// 6 on purpose ("let the ceiling be 6 for now", the user, 2026-12-23), has nothing to go back for, and comes from the Gauntlet's trials at 7, 5,000 short of the next: it
     /// goes in then ("rescue her first then fight", the user, the same day). The guards are of level 8 with 40 to 49 hit points, and bring a good part of the level themselves.
@@ -66,6 +95,25 @@ impl Lead {
             PRISON_AT_LAST
         } else {
             act2::PRISON_LEVEL
+        }
+    }
+}
+
+/// Set once the brain is told to die, by whoever leads: for the Dark Urge that has taken its father's gift, the end that "Sins of the Father" is lost by.
+const BRAIN_TOLD_TO_DIE: &str = "ORI_DarkUrge_State_GoMadEnding_a0bea44c-be8a-26e4-ded5-c6c5827d4190";
+
+/// Set once the father's gift is missed for good: the last of the party out of the temple with Orin dead and her cultists not, or the Dark Urge struck down or away as he came
+/// (Act3b_LOW_BhaalTemple.txt).
+const GIFT_MISSED: &str = "ORI_DarkUrge_State_MissedTempleFinale_640cb288-0b40-434a-b13c-0c871d931bcc";
+
+impl Lead {
+    /// What is taken back in the step `o` beside its own `undo`: for the Dark Urge in the city, the father's gift missed; for the one that has taken it, the brain destroyed in the last
+    /// battle and not claimed. ("make sure that the 2 steam achievements must be obtained in this round", the user, 2026-12-24.)
+    pub(crate) fn lost_by(self, o: &Objective) -> &'static [&'static str] {
+        match (self.accepted, o.level) {
+            (true, "END_Main") => &[BRAIN_TOLD_TO_DIE],
+            (false, "CTY_Main_A") if self.urge => &[GIFT_MISSED, FATHER_REFUSED],
+            _ => &[],
         }
     }
 }
@@ -82,8 +130,13 @@ pub(crate) fn leads(player: &Player) -> Result<bool, BridgeError> {
 static URGE: Mutex<Option<String>> = Mutex::new(None);
 
 /// Whether `who` is the Dark Urge leading the campaign under way: a sorcerer, as the game makes it. (Told by the companions' names alone who casts, it was taken
-/// for one who fights with a weapon, and shot its crossbow through every fight of the prologue, no spell cast, 2026-12-23.)
+/// for one who fights with a weapon, and shot its crossbow through every fight of the prologue, no spell cast, 2026-12-23.) Not while it is the Slayer, who casts nothing.
 pub(crate) fn sorcerer(who: &str) -> bool {
+    is(who) && !crate::play::combat::shaped()
+}
+
+/// Whether `who` is the Dark Urge leading the campaign under way, in whatever shape.
+pub(crate) fn is(who: &str) -> bool {
     URGE.lock().unwrap_or_else(PoisonError::into_inner).as_deref().is_some_and(|urge| urge == guid(who))
 }
 
@@ -91,7 +144,18 @@ pub(crate) fn sorcerer(who: &str) -> bool {
 pub(crate) fn look(player: &Player) -> Result<Lead, BridgeError> {
     let urge = leads(player)?;
     *URGE.lock().unwrap_or_else(PoisonError::into_inner) = player.story.host().filter(|_| urge).map(|host| guid(host).to_string());
-    Ok(Lead { urge, accepted: urge && player.bridge.flag(FATHER_ACCEPTED, NULL_GUID)?, trials: urge && player.bridge.flag(act2::NIGHTSONG_OPEN, NULL_GUID)? })
+    let mut level = 0;
+    if urge {
+        // (Not of what they have summoned, which the game counts among the player's characters.)
+        for member in player.story.host().map(str::to_string).into_iter().chain(player.story.companions()) {
+            if GUESTS.iter().any(|guest| member.contains(guest)) || !player.bridge.in_party(&member)? {
+                continue;
+            }
+            let of = player.bridge.level(&member)?.unwrap_or(0);
+            level = if level == 0 { of } else { level.min(of) };
+        }
+    }
+    Ok(Lead { urge, accepted: urge && player.bridge.flag(FATHER_ACCEPTED, NULL_GUID)?, trials: urge && player.bridge.flag(act2::NIGHTSONG_OPEN, NULL_GUID)?, level })
 }
 
 /// Whom the Dark Urge has a word with in the camp's night before it sleeps, as `upkeep` keeps such words: who, the flag that makes it due and the one that ends it. Karlach, on
@@ -180,7 +244,15 @@ pub(in crate::play::story) fn goes_by(player: &Player, o: &Objective) -> bool {
     let under_way = player.story.current().is_some_and(|current| current.name == o.name);
     player.story.lead.urge
         && !under_way
-        && (roams(o) || for_its_own_sake(o) || strays(o) || TRIPS_BACK.contains(&o.name) || LITTLE.contains(&o.name) || LET_BE.iter().any(|line| line.iter().any(|m| m.name == o.name)))
+        && !(FARMED.contains(&o.name) && player.story.lead.level < NINTH)
+        && (roams(o)
+            || FARMED.contains(&o.name)
+            || for_its_own_sake(o)
+            || strays(o) && (player.story.lead.level >= GROWN || !PAYS.contains(&o.name))
+            || TRIPS_BACK.contains(&o.name)
+            || LITTLE.contains(&o.name)
+            || LET_BE.iter().any(|line| line.iter().any(|m| m.name == o.name))
+            || road::left(player.story.lead, o))
 }
 
 /// Whether `o` is a place of the first act gone to for nothing but to have been there: another camp's ground, or a waypoint no quest is near (1,242 m on foot to the Whispering Depths, to
@@ -193,13 +265,34 @@ fn for_its_own_sake(o: &Objective) -> bool {
 /// Gauntlet it walked half a kilometre for the meenlocks under the Last Light Inn, 63 sacks and bottles by the way: "character roaming around fix it" (the user, 2026-12-23).
 /// The road itself has the experience: Minthara's torturers, the prison's and the docks' guards, the storming of the towers and the colony.
 fn strays(o: &Objective) -> bool {
-    o.level == "SCL_Main_A"
-        && o.optional
-        && (matches!(o.goal, Goal::Hunt | Goal::Shop(_)) || matches!(o.done, Done::Waypoint(_)) || STRAYS.contains(&o.name) || curse::LINE.iter().any(|step| step.name == o.name))
+    let errand = o.optional && (matches!(o.goal, Goal::Hunt | Goal::Shop(_)) || matches!(o.done, Done::Waypoint(_)) || STRAYS.contains(&o.name));
+    // (The lifting of the curse too, whose steps the line does not call optional: Halsin is of the party's company without it. It set out for his portal, 560 m, 2026-12-24.)
+    o.level == "SCL_Main_A" && (errand || curse::LINE.iter().any(|step| step.name == o.name))
 }
 
+/// What of it is gone for all the same while the party is short of [`GROWN`], as the experience of it is a good part of a level and none of it far from a waypoint (bg3.wiki "Experience", for
+/// each of the party: 90 a head at level 6, 110 at level 7): the hunt, which finds the seven meenlocks under the Last Light Inn (630), and the vines that lie in wait south of the battlefield.
+/// The six justiciars of the Gauntlet's library (660) are met on the way to the Spear of Night. (The first act's enemies left pay 20 to 75 a head: they are not gone back for.)
+const PAYS: [&str; 2] = ["hunt down what is left in the shadow-cursed lands", act2::VINES];
+
+/// The level Moonrise, its prison and the colony are farmed for ([`FARMED`]), which the road to Baldur's Gate asks.
+const NINTH: i64 = 9;
+
+/// The steps that walk Moonrise Towers, its prison and the colony under it to the last corner and strike down what is left there: done by the Dark Urge's party too, "make sure these places
+/// are fully farmed for exp so that character can hit level 9" (the user, 2026-12-24, with 9,900 experience to go: the towers' and the prison's guards and beasts hold about 5,500 of it, the
+/// colony 7,000, a head paying by the area's level, 8, whatever its own). With the level had, what is left of them is let be: it was, 2026-12-24 09:41, two beasts under the prison.
+const FARMED: [&str; 6] = [
+    "strike down the last necromites in Moonrise's prison",
+    "clear Moonrise Towers of what is left",
+    "explore all of the mind flayer colony",
+    "clear the colony's top level of what is left",
+    "explore all of Moonrise's prison",
+    "clear Moonrise's prison of what is left",
+];
+
 /// The errands of the cursed lands that bring neither an ally nor an achievement.
-const STRAYS: [&str; 30] = [
+const STRAYS: [&str; 31] = [
+    act2::VINES,
     "find Arabella's parents in the House of Healing",
     "tell Arabella in camp her parents are dead",
     "fight Malus Thorm in the House of Healing",
@@ -445,15 +538,56 @@ mod tests {
             "save Rolan from the shadows on the battlefield",
         ];
         assert!(!kept.iter().any(|name| strays(&MAIN_LINE[at(name)])), "an ally's step is gone for");
+        assert!(curse::LINE.iter().all(strays), "nor is the curse lifted");
+        assert!(PAYS.iter().all(|name| strays(&MAIN_LINE[at(name)])), "what pays is let be once the level is had");
+        assert!(at(PAYS[0]) < at("step into the pool to the Shadowfell"), "the experience is had before the first act's lands are closed");
+    }
+
+    #[test]
+    fn moonrise_its_prison_and_the_colony_are_farmed_before_the_road_to_the_city() {
+        for name in FARMED {
+            let step = &MAIN_LINE[at(name)];
+            assert!(matches!(step.goal, Goal::Hunt | Goal::Explore) && step.level == "SCL_Main_A", "{name}");
+            assert!(at(name) < at("take the road to Baldur's Gate"), "{name}: before the lands are left");
+        }
     }
 
     #[test]
     fn no_step_waits_for_the_roaming_that_is_left_out() {
-        let left_out: Vec<&str> = MAIN_LINE.iter().filter(|o| roams(o) || for_its_own_sake(o) || strays(o)).chain(LET_BE.into_iter().flatten()).map(|o| o.name).chain(LITTLE).collect();
+        let left_out: Vec<&str> = MAIN_LINE
+            .iter()
+            .filter(|o| roams(o) || for_its_own_sake(o) || strays(o))
+            .chain(LET_BE.into_iter().flatten())
+            .chain(MAIN_LINE.iter().filter(|o| road::left(Lead::default(), o)))
+            .map(|o| o.name)
+            .chain(LITTLE)
+            .collect();
         assert!(left_out.contains(&"explore the wild country") && left_out.contains(&"explore the shadow-cursed lands"));
         for o in MAIN_LINE {
             assert!(!matches!(o.needs, Some(Done::GivenUp(name)) if left_out.contains(name)), "{}: would never be come to", o.name);
         }
+    }
+
+    #[test]
+    fn a_brain_destroyed_is_taken_back_for_whoever_has_the_gift_alone() {
+        let (gifted, urge) = (Lead { urge: true, accepted: true, ..Lead::default() }, Lead { urge: true, ..Lead::default() });
+        let (brain, orin) = (&MAIN_LINE[at("destroy the brain")], &MAIN_LINE[at("kill Orin")]);
+        assert_eq!(gifted.lost_by(brain), [BRAIN_TOLD_TO_DIE]);
+        assert!(gifted.lost_by(orin).is_empty() && urge.lost_by(brain).is_empty() && Lead::default().lost_by(brain).is_empty() && Lead::default().lost_by(orin).is_empty());
+        for name in ["kill Orin", "take Orin's stone", "take the altar's key from Orin", "send Halsin home from Orin's altar"] {
+            assert_eq!(urge.lost_by(&MAIN_LINE[at(name)]), [GIFT_MISSED, FATHER_REFUSED], "{name}");
+        }
+        assert_eq!(gifted.lost_by(&MAIN_LINE[at("see the docks through")]), [BRAIN_TOLD_TO_DIE], "on the docks too, where it is too late for anything else");
+        assert!(BRAIN_TOLD_TO_DIE.as_bytes()[BRAIN_TOLD_TO_DIE.len() - 37] == b'_');
+    }
+
+    #[test]
+    fn the_last_gates_ask_the_urge_for_a_level_less() {
+        let (urge, other) = (Lead { urge: true, ..Lead::default() }, Lead::default());
+        assert_eq!([5, 6, 8, 9, 10, 11, 12].map(|level| urge.asked(level)), [5, 6, 8, 9, 9, 10, 11]);
+        assert_eq!([6, 10, 12].map(|level| other.asked(level)), [6, 10, 12]);
+        assert_eq!([11, 12].map(|level| Lead { accepted: true, ..urge }.asked(level)), [10, 12], "the brain is gone to in full strength");
+        assert!(urge.reach("CTY_Main_A", 10) == 11 && urge.reach("SCL_Main_A", 8) == 8 && other.reach("CTY_Main_A", 10) == 10);
     }
 
     #[test]
@@ -465,8 +599,8 @@ mod tests {
             "ask Isobel for her blessing",
             "have Dammon finish Karlach's engine at Last Light",
             "take the road to Baldur's Gate",
-            "camp in the Lower City's alley",
             "take Karlach out to the town",
+            "give Felogyr's the word",
             "rent the Elfsong's upper floor",
             "fight the githyanki behind the Elfsong's wine cask",
             "get past the death knight",
@@ -503,7 +637,7 @@ mod tests {
 
     #[test]
     fn every_flag_ends_in_its_guid() {
-        for flag in [REALLY_DARK_URGE, FATHER_ACCEPTED, FATHER_REFUSED, BEATEN_BY_ORIN, COURTING, PARTNERS, WENT_OUT, INVITED, TIEFLINGS_GONE] {
+        for flag in [REALLY_DARK_URGE, FATHER_ACCEPTED, FATHER_REFUSED, BEATEN_BY_ORIN, GIFT_MISSED, COURTING, PARTNERS, WENT_OUT, INVITED, TIEFLINGS_GONE] {
             assert!(flag.len() > 37 && flag.as_bytes()[flag.len() - 37] == b'_', "{flag}");
         }
     }

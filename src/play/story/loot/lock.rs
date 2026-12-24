@@ -660,6 +660,9 @@ fn hand(player: &mut Player, who: &str, what: &str) -> Result<String, BridgeErro
     if let Some(by) = player.story.loot.locks.picker(what) {
         return Ok(by);
     }
+    if player.state.in_combat() {
+        return Ok(who.to_string()); // (A set handed over in a fight never comes.)
+    }
     let mut hands: Vec<(String, i64)> = Vec::new();
     for member in story::party(player)? {
         let about = same(&member, who) || player.bridge.distance(&member, what)?.is_some_and(|d| d <= HAND.0) && player.bridge.hitpoints(&member)?.is_some_and(|hp| hp > 0);

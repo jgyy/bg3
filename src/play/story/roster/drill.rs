@@ -130,6 +130,11 @@ pub(super) fn now(player: &mut Player, host: &str, o: &Objective, camped: bool) 
     if !camped && !player.story.roster_of.drill.before.is_empty() {
         player.story.roster_of.drill.before.clear();
     }
+    // (Nobody new for the Dark Urge: its four are never changed, and what the six in camp could do is asked for by nothing it is after. Lae'zel had made room for
+    // Jaheira on the first night in the city, five more to come, 2026-12-24.)
+    if player.story.lead.urge && player.story.roster_of.drill.before.is_empty() {
+        return Ok(Now::Nothing);
+    }
     let every = if camped { LOOK_EVERY.0 } else { LOOK_EVERY.1 };
     if player.story.roster_of.drill.before.is_empty() && player.story.roster_of.drill.looked.is_some_and(|t| t.elapsed() < every) {
         return Ok(Now::Nothing);

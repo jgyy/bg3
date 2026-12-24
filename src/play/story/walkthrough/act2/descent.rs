@@ -76,6 +76,39 @@ const HALL: Done = Done::Either(&Done::Flag(SHOWDOWN_BEGUN), &Done::Flag(KETHERI
 /// The vault's puzzle is under way (its nodes are on the stage only while it is).
 const SOLVING: Done = Done::Flag(VAULT_SOLVING);
 
+/// One of the colony's creatures that are at peace with the party till a fight breaks out beside them: the hunt takes none of those, and each pays as a combatant of the area's level, 8,
+/// whatever its own (the fourteen hit points of an intellect devourer about 140 experience a head).
+macro_rules! vermin {
+    ($name:literal, $who:literal) => {
+        Objective { optional: true, needs: Some(&Done::PartyLevel(8)), ..plain($name, "SCL_Main_A", Goal::Attack($who), Done::Either(&Done::Dead($who), &HALL)) }
+    };
+}
+
+/// The colony's devourers and the morgue's butcher, in the order they lie on the way from the pods to the lift; Us is out of its cage before (`colony::FREE_US`). ("make sure these places are
+/// fully farmed for exp so that character can hit level 9", the user, 2026-12-24.)
+pub(in crate::play::story::walkthrough) const VERMIN: &[Objective] = &[
+    vermin!("strike down the tadpoling centre's first devourer", "S_COL_TadpolingCentre_IntDev_001_ebae9a30-e165-4d91-ac5e-a28a4e8e4c62"),
+    vermin!("strike down the tadpoling centre's second devourer", "S_COL_TadpolingCentre_IntDev_002_2dee72de-7be2-462f-8df2-41f9f373d4c2"),
+    vermin!("strike down the tadpoling centre's third devourer", "S_COL_TadpolingCentre_IntDev_003_4e94030d-9607-4d6b-80c3-8b682f985e29"),
+    vermin!("strike down the tadpoling centre's fourth devourer", "S_COL_TadpolingCentre_IntDev_004_fa9e28bc-85e1-4e42-8377-1b205fd858e6"),
+    vermin!("strike down the tadpoling centre's fifth devourer", "S_COL_TadpolingCentre_IntDev_005_3519da9f-22b7-4753-b9f7-3d3dcd93fd22"),
+    vermin!("strike down the tadpoling centre's sixth devourer", "S_COL_TadpolingCentre_IntDev_006_d28b294c-bcd2-4d66-a823-550809356c85"),
+    vermin!("strike down the colony corridors' seventh devourer", "S_COL_Corridor_IntDev_007_c5fbaea1-9af5-4dad-bd6e-57b6c11b1bde"),
+    vermin!("strike down the colony corridors' first devourer", "S_COL_Corridor_IntDev_001_419f338c-3860-40fe-b426-2d5a2140e794"),
+    vermin!("strike down the colony corridors' fifth devourer", "S_COL_Corridor_IntDev_005_ccec75cd-eaa1-4127-816f-a9aed5094dcf"),
+    vermin!("strike down the colony corridors' sixth devourer", "S_COL_Corridor_IntDev_006_055afb3f-dd91-40b3-a8a8-d9e35ff86cb1"),
+    vermin!("strike down the morgue's butcher", "S_COL_Butcher_82ebdca0-f478-4c2b-a529-179a7e82b3db"),
+    vermin!("strike down the morgue's first devourer", "S_COL_IntellectDevourer_Kitchen_01_9036bdcf-d70d-47f0-a71c-e4d1a7db1a88"),
+    vermin!("strike down the morgue's second devourer", "S_COL_IntellectDevourer_Kitchen_02_fcb6ed15-2290-44fa-b0c4-5c8036b82c06"),
+    vermin!("strike down the morgue's third devourer", "S_COL_IntellectDevourer_Kitchen_03_506df930-e558-4078-81f0-b4929c264a04"),
+    vermin!("strike down the morgue's fourth devourer", "S_COL_IntellectDevourer_Kitchen_04_6199540e-df07-4ae3-892c-f87faacc3127"),
+    vermin!("strike down the morgue's fifth devourer", "S_COL_IntellectDevourer_Kitchen_05_c6db5b87-deb6-42d7-a615-6790801e006a"),
+    vermin!("strike down the colony corridors' fourth devourer", "S_COL_Corridor_IntDev_004_4dbfa464-d92a-4af5-a599-df0f475c2981"),
+    vermin!("strike down the colony corridors' second devourer", "S_COL_Corridor_IntDev_002_6c739b5d-57fd-4978-afaf-c88b9eac47c2"),
+    vermin!("strike down the colony corridors' eighth devourer", "S_COL_Corridor_IntDev_008_d2a11f55-3061-4109-9998-da606ebb6f4b"),
+    vermin!("strike down the colony corridors' third devourer", "S_COL_Corridor_IntDev_003_cfc746e2-6b07-4f48-9fd1-319ed9a89c0e"),
+];
+
 /// The colony's top level, after the pods' errands and before the lift down.
 pub(in crate::play::story::walkthrough) const LAB: &[Objective] = &[
     // (After Ketheric's fall on the roof the barracks are on high alert: her greeting, "General Thorm was attacked ... one of the attackers", makes the barracks hostile
@@ -221,7 +254,7 @@ pub(in crate::play::story::walkthrough) const LINE_E: &[Objective] = &[
     // (His stone lies on his body: taking it starts the scene that ends the act's story, and brings forth the way
     // out of the colony.)
     plain("take Ketheric's Netherstone", "SCL_Main_A", Goal::Take(NETHERSTONE), Done::Either(&Done::Held(NETHERSTONE), &Done::Flag(DEBRIEFED))),
-    Objective { passage: true, ..plain("leave the colony by its portal", "SCL_Main_A", Goal::Use(COLONY_PORTAL), Done::Far(SHOWDOWN_DOOR, COLONY_WIDE)) },
+    Objective { passage: true, ..plain(OUT_OF_THE_COLONY, "SCL_Main_A", Goal::Use(COLONY_PORTAL), Done::Far(SHOWDOWN_DOOR, COLONY_WIDE)) },
     // (The towers' prison, its master dead and nobody left to jail anyone: walked in full, and what still lives in it struck down.)
     prison::EXPLORE_ALL,
     prison::CLEAR_ALL,

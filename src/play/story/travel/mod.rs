@@ -40,8 +40,7 @@ pub(crate) use group::{holds_for_others, make_room, to_follow, Across};
 pub use group::{join, keep_chained, keep_chained_in_fights, part, together, trailing, walk_up_stalled};
 pub(crate) mod ladder;
 mod leaps;
-pub(crate) use leaps::MOST as LEAP_MOST;
-pub(crate) use leaps::{came_back, leave_behind, over, scatter, sent_over};
+pub(crate) use leaps::{came_back, leave_behind, may_be_a_wall, over, scatter, sent_over};
 pub(crate) mod ride;
 
 pub use cut_off::{by_nearest, look_afresh, still_cut_off, stranded};
@@ -301,6 +300,8 @@ pub struct Travel {
     recalls: std::collections::HashMap<String, Recall>,
     /// when whether anybody trails was last asked, and the answer
     trail: Option<(Instant, bool)>,
+    /// when living enemies about the host were last looked for, and whether there were any
+    foes_near: Option<(Instant, bool)>,
     /// when one last jumped down a long way: meanwhile nobody is linked to another (a linked one follows the leader's
     /// jump, and may fall short of its ground)
     pub(crate) falling: Option<Instant>,
@@ -445,7 +446,7 @@ pub fn walking(player: &mut Player, who: &str) -> Result<Walking, BridgeError> {
         // The engine moved the walker at once (a path too long for it to walk): no hop may end here again.
         log_error!(LOG, "{who} moved {step:.0} m at {speed:.0} m/s: the engine moved it at once, not walking; no walk is ordered across there again");
         player.travel.dead_ends.push(w.to);
-        player.travel.walls.push([w.last, at]);
+        player.travel.walls.extend(Some([w.last, at]).filter(may_be_a_wall));
         player.travel.chart.forget_way();
     }
     if !w.leap && !player.saved_at.is_some_and(|t| t.elapsed() < SAVING) && player.travel.hemmed(at, player.speed) {
@@ -518,6 +519,7 @@ pub(crate) fn walk_to(player: &Player, who: &str, to: Pos, event: &str) -> Resul
         }
         if let Some(door) = super::chart::barred(player, from, to)? {
             log_info!(LOG, "no walk for {who}: the closed door {door} stands in the way");
+            cut_off::refused(who, from, to);
             return Ok(false);
         }
     }
@@ -651,7 +653,7 @@ const TRIFLES: [&str; 2] = ["pick up", "forage"];
 /// Walks `who` (the host) one hop towards `target`, the companions along; whether a hop was found.
 pub fn hop(player: &mut Player, who: &str, target: &str, name: &str) -> Result<bool, BridgeError> {
     let before = player.travel.no_way;
-    let went = hop_towards(player, who, target, name)?;
+    let went = hop_towards(player, who, target, name)? || cut_off::door_opened(player, who)?;
     // (A way that ends too far short is not kept, and has no length to ask for: the hops it failed are counted.)
     let cut_off = !went && (player.travel.no_way > before || player.travel.chart.short().is_some_and(|short| short > FELT));
     player.travel.stranded = if cut_off { player.travel.stranded + 1 } else { 0 };

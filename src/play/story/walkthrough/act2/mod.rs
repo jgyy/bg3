@@ -317,6 +317,9 @@ const COLONY_MIDWAY: f64 = -15.0;
 const NETHERSTONE: &str = "S_COL_CrownController_Ketheric_06b8891b-e71c-423b-8482-2680c3c16a4d";
 /// The scene that follows the stone's taking is over: the way out of the colony is there.
 const DEBRIEFED: &str = "SCE_Debrief_State_Setup_0ebc6b35-0f07-4a73-b6b8-9782ecbcaccf";
+/// The way out by it, the only one there is: never held to be past for what stands later in the line and was under way or given up before (Jaheira asked along at the inn, in vain,
+/// two hours before: the party took the stone and set out for Moonrise's prison from the bottom of the colony, 2026-12-24).
+pub(crate) const OUT_OF_THE_COLONY: &str = "leave the colony by its portal";
 /// The portal out of the colony.
 const COLONY_PORTAL: &str = "S_SCE_Portal_ce5f1b20-6e3b-4fe9-9137-8c4ea3d025af";
 /// The flags set once Halsin, Jaheira and Minthara travel with the party (the origin companions').
@@ -814,14 +817,14 @@ pub(super) const LINE_C: &[Objective] = &[
         focus: &["S_TWN_Tollhouse_Face_"],
         ..plain("face the toll collector of Reithwin", "SCL_Main_A", Goal::Talk(TOLL_COLLECTOR), TOLLHOUSE_OVER)
     },
-    // (The party is of level 7 before the Shadowfell: hunted for here, before the ride back down, since the ride is done by
+    // (The party is of level 8 before the Shadowfell, each of its members (the user, 2026-12-24): hunted for here, before the ride back down, since the ride is done by
     // standing below and a hunt that walks the party up again would send it down and up for ever.)
     // (Last Light's wares are new by now, and the purse fuller.)
     Objective { optional: true, ..plain("buy from Last Light's traders once more", "SCL_Main_A", Goal::Shop(shops::LAST_LIGHT), Done::GivenUp("buy from Last Light's traders once more")) },
-    grow!("grow to level 7 for the Shadowfell", "SCL_Main_A", 7),
+    grow!("grow to level 8 for the Shadowfell", "SCL_Main_A", 8),
     trip::DOWN_AGAIN,
     Objective {
-        needs: Some(&grown!("grow to level 7 for the Shadowfell", 7)),
+        needs: Some(&grown!("grow to level 8 for the Shadowfell", 8)),
         ..plain("go back down to the Nightsong's door", "SCL_Main_A", Goal::Ride(DISC_DOWN, &[DISC_CALL, DISC_CALL_BELOW]), Done::Either(&NO_DISC, &BACK_DOWN))
     },
     // Act2_SHA_NightsongPrison.txt: behind the door a pool leads into the Shadowfell, where the Nightsong is held.
@@ -835,7 +838,7 @@ pub(super) const LINE_C: &[Objective] = &[
         alone: true,
         // (Not before the Spear of Night is held: at the pool without it Shadowheart has her say, and insisting loses her for good.
         // The line stops here until it is, and what was given up (the library) is tried again.)
-        needs: Some(&Done::Both(&HAS_SPEAR, &grown!("grow to level 7 for the Shadowfell", 7))),
+        needs: Some(&Done::Both(&HAS_SPEAR, &grown!("grow to level 8 for the Shadowfell", 8))),
         ..plain("step into the pool to the Shadowfell", "SCL_Main_A", Goal::Use(SHADOWFELL_POOL), ALL_IN_THE_SHADOWFELL)
     },
     // The necromancer Balthazar stands by her, come to take her to Moonrise. Struck from afar before he speaks he has 63 hit points, nobody by him
@@ -843,6 +846,8 @@ pub(super) const LINE_C: &[Objective] = &[
     Objective {
         focus: &[NECROMANCER],
         held: true,
+        // (The drops down to him cost the party half its life, and no camp is to be had: a breather and potions first, 2026-12-24.)
+        rested: true,
         ..plain("strike the necromancer before he raises his dead", "SCL_Main_A", Goal::Attack(NECROMANCER), Done::Either(&Done::Flag(NECROMANCER_BETRAYED), &NO_NECROMANCER))
     },
     // (Where that comes to nothing.)
@@ -935,8 +940,8 @@ pub(super) mod prison;
 pub(super) mod side;
 pub(super) mod trip;
 pub(crate) use prison::chance_lost as jailed_chance_lost;
-pub(crate) use prison::{captives_owed, is_of_the_jailbreak};
-pub(crate) use side::QUESTS;
+pub(crate) use prison::{captives_owed, hall_taken, is_of_the_jailbreak};
+pub(crate) use side::{QUESTS, VINES};
 pub(crate) use trip::{CAPTIVES_REOPENED, CAPTIVES_TRIP, FARM_REOPENED, FARM_TRIP, PRISON_LEVEL, QUESTS_REOPENED, QUESTS_TRIP};
 
 #[cfg(test)]

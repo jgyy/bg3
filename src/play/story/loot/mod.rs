@@ -254,6 +254,8 @@ pub struct Loot {
     pub(crate) books: books::Books,
     /// what passed checks have shown
     pub(crate) finds: finds::Finds,
+    /// the walk the engine leads somebody on to pick a thing up
+    taking: Option<jars::Taking>,
     /// the choices already clicked in the reward window open
     chosen: Vec<i64>,
     /// when a choice was last clicked there

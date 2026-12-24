@@ -402,7 +402,7 @@ mod curse;
 mod ending;
 mod fought;
 mod gone;
-pub(crate) use act2::{captives_owed, is_of_the_jailbreak, jailed_chance_lost, MOONRISE_VISIT, PRISON_LEVEL, TRIP};
+pub(crate) use act2::{captives_owed, hall_taken, is_of_the_jailbreak, jailed_chance_lost, MOONRISE_VISIT, PRISON_LEVEL, TRIP};
 pub(crate) use ending::ATOP;
 pub(crate) use gone::note_come_to;
 mod act3;
@@ -459,7 +459,7 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 90] = [
+const PARTS: [&[Objective]; 93] = [
     act1::LINE,
     act1::grove::LINE,
     tadpoles::ACT1,
@@ -499,9 +499,11 @@ const PARTS: [&[Objective]; 90] = [
     act2::side::LINE,
     act2::LINE_B,
     act2::prison::LINE,
+    act2::prison::STORMED,
     act2::LINE_C,
     act2::moonrise::AFTER,
     act2::descent::LINE_D,
+    act2::descent::VERMIN,
     act2::descent::LAB,
     act2::descent::LINE_E,
     act2::side::FORGE,
@@ -516,10 +518,10 @@ const PARTS: [&[Objective]; 90] = [
     tadpoles::CITY,
     city::rivington::GNOMES,
     act3::LINE,
+    // (The first thing done in the Lower City: Karlach asked for it on the first night there, 2026-12-24, with ten Banites next in the line.)
+    urge::TOWN,
     city::rivington::LINE,
     act3::ACROSS,
-    // (Before the city's shops, fights and tribunal: "Hot Date" asks for nothing but the city's camp, her and a barkeeper, and each of those puts them at stake.)
-    urge::TOWN,
     act3::ELFSONG,
     tadpoles::LINE,
     act3::SHOPS_ON,
@@ -547,6 +549,7 @@ const PARTS: [&[Objective]; 90] = [
     allies::gale::LINE,
     city::valeria::LINE,
     act3::GORTASH_FALL,
+    city::road::PACT_LINE,
     city::rivington::CITY,
     city::TRIP,
     act3::END,
@@ -623,8 +626,8 @@ mod tests {
         (4, "enter the goblins' temple"),                       // the Underdark, the goblin camp
         (5, "take the road to the Mountain Pass"),              // late first act: the githyanki patrol, the hag's swamp
         (6, "go down to the Shadow-Cursed Lands"),              // the end of the first act
-        (7, "go back down to the Nightsong's door"),            // the middle of the second act: the Shadowfell
-        (7, "step into the pool to the Shadowfell"),
+        (8, "go back down to the Nightsong's door"),            // the middle of the second act: the Shadowfell
+        (8, "step into the pool to the Shadowfell"),
         (8, "storm Moonrise Towers up to the door of its roof"), // Moonrise Towers and Ketheric Thorm
         (8, "jump down after Ketheric into the colony"),
         (9, "take the road to Baldur's Gate"), // the start of the third act

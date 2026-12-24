@@ -31,8 +31,14 @@ pub(super) const ASKED: usize = 4;
 /// A waypoint found from which a walk ends within `within` metres of `to`, if there is one (of the nearest `ASKED`).
 /// (By the walks searched from each waypoint and held a while: a search of its own for each waypoint and each spot stood the hunt a second
 /// for every prey no walk led to, seventeen of them one after another, 2026-12-18.)
+/// (The one with the shortest walk right to it before any other: a cellar lies far off on the level's map, and the one nearest the Last Light Inn's as the crow
+/// flies was Reithwin's, 466 m on foot, with the inn's own at its door, 2026-12-24.)
 pub fn leading_to(player: &mut Player, host: &str, to: Pos, within: f64) -> Result<Option<String>, BridgeError> {
     let mut walks = walks_of(player, host)?;
+    let right_to_it = walks.iter().filter_map(|(name, walks)| walks.to(&[to])[0].map(|walk| (name, walk)));
+    if let Some((name, _)) = right_to_it.min_by(|a, b| a.1.total_cmp(&b.1)) {
+        return Ok(Some(name.clone()));
+    }
     let at = |name: &str| player.story.waypoints.places.get(name).map_or(f64::MAX, |at| flat_distance(*at, to));
     walks.sort_by(|a, b| at(&a.0).total_cmp(&at(&b.0)));
     Ok(walks.into_iter().take(ASKED).find(|(_, walks)| walks.gap(to, within).is_some()).map(|(name, _)| name))
@@ -63,10 +69,14 @@ pub(super) struct Searched {
 }
 
 /// The waypoints known and shown that the party does not stand at already (a journey to the one under its feet only
-/// stands it a while: judged by a search's weighted cost, it once seemed shorter than the walk from the very same spot).
+/// stands it a while: judged by a search's weighted cost, it once seemed shorter than the walk from the very same spot). Those of the land the party stands in alone, where its shrines are
+/// known: the lands' maps lie over one another, and the party went out of Moonrise's prison to rest "towards Underdark - Myconid Colony", 2026-12-24.
 pub(super) fn elsewhere(player: &mut Player, host: &str) -> Result<Vec<(String, Pos)>, BridgeError> {
     let here = player.bridge.position(host)?;
-    Ok(player.story.waypoints.shown().filter(|(_, at)| here.is_none_or(|here| flat_distance(here, *at) > TRAVELLED)).collect())
+    let level = player.state.level.clone().unwrap_or_default();
+    let (of_the_land, others): (Vec<_>, Vec<_>) =
+        player.story.waypoints.shown().filter(|(_, at)| here.is_none_or(|here| flat_distance(here, *at) > TRAVELLED)).partition(|(name, _)| player.story.shrines.place(&level, name).is_some());
+    Ok(if of_the_land.is_empty() { others } else { of_the_land })
 }
 
 /// The waypoints found elsewhere that may be travelled to, each with the walks from it (searched once, and held a

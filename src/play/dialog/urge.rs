@@ -95,6 +95,8 @@ const SCENES: &[Scene] = &[
         &["i'm in a relationship. i don't want to jeopardise it", "i'm flattered - but not interested", "i just don't see you that way", "this isn't to be", "we shouldn't do this", "just a friend"],
         &["i want you", "i will speak with", "share in my heart", "you're not wrong", "i've made up my mind", "you just want to share", "i feel the same way"],
     ),
+    // (Her offer before it: "Smile." had her come at the next rest, Karlach by, 2026-12-24.)
+    ("CAMP_Mizora_d1ad5fc6", &["absolutely not", "i'm quite content, actually"], &["smile", "sounds delicious"]),
     (
         "CAMP_Mizora_SD_ROM",
         &["pull away", "i want none of it", "i'm ending this here", "none of the above", "get out of here, mizora", "i don't want any part of this"],
@@ -506,6 +508,44 @@ mod tests {
             Some("Claim the Absolute in the name of Bhaal.")
         );
         assert_eq!(said(brain, &["I'm doing what I planned to do from the beginning - taking control.", "What I was born to do."]), Some("What I was born to do."));
+    }
+
+    #[test]
+    fn mizora_is_not_smiled_at() {
+        let offer = "CAMP_Mizora_d1ad5fc6-6d64-e1b6-3f9d-e702a5c2d164_0";
+        assert_eq!(
+            said(offer, &["1. I'm not sure. I'm involved with someone else.", "2. What's the catch? What are you getting out of this visit?", "3. Smile.", "4. Absolutely not."]),
+            Some("4. Absolutely not.")
+        );
+        assert_eq!(said(offer, &["1. Smile.", "2. Absolutely not."]), Some("2. Absolutely not."));
+    }
+
+    #[test]
+    fn the_brain_is_claimed_whoever_wields_the_stones() {
+        // (The game's own words, for each who may be the party's mind flayer; on this road it is the Emperor.)
+        let brain = "END_BrainBattle_FinalDecision_e5feae67";
+        for claim in [
+            "2. Claim the Absolute in the name of Bhaal.",
+            "2. <i>Claim the Absolute in the name of Bhaal. Kill the Emperor.</i>",
+            "2. <i>Claim the Absolute in the name of Bhaal. Kill Orpheus.</i>",
+            "2. <i>Claim the Absolute in the name of Bhaal. Betray Karlach.</i>",
+        ] {
+            let offered = [
+                "1. <i>Defy your Father. Tell the Emperor to command the brain to die.</i>",
+                claim,
+                "3. Implore the Emperor to dominate the brain and rule the world, with you by his side.",
+                "4. Go ahead. Command the brain to destroy all tadpoles and then itself.",
+                "5. Betray the Emperor. Dominate the brain. Become the Absolute.",
+            ];
+            assert_eq!(said(brain, &offered), Some(claim));
+        }
+        for held in ["What I was born to do.", "<i>Don't worry - you're still part of my design.</i>", "<i>Seizing the moment.</i>"] {
+            assert_eq!(said(brain, &["You're right - just kill the brain.", held]), Some(held), "not turned back by a companion's cry");
+        }
+        let after = "END_BrainBattle_FinalDecision_Nested_EvilDurge_dee4fb08";
+        let run = "Run from me when we land. We will meet again at the end of days, when I shall come for you.";
+        assert_eq!(said(after, &["Kill with one last kiss.", run, "You do not want to see what is to come. Death is my reward for your service."]), Some(run));
+        assert!(said(after, &["You do not want to see what is to come. Death is my reward for your service."]).is_some(), "the last answer left is given, for the credits to come");
     }
 
     #[test]

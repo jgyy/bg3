@@ -342,7 +342,9 @@ pub(super) fn read(spells: &Stats, statuses: &Stats, name: &str) -> Result<Move,
         cast: field("SpellFlags").split(';').any(|f| f.trim() == "IsSpell"),
         metres: field("UseCosts").split(';').find_map(|part| part.trim().strip_prefix("Movement:")).and_then(|m| m.trim().parse().ok()).unwrap_or(0.0),
     };
-    if summons && hurt <= 0.0 {
+    // (One that comes of a blow is the blow: "Moonlight Butterflies" strikes with the glaive and leaves its swarm beside whom it struck. Called up at an empty spot, it struck
+    // nobody, and Karlach's first action was lost in every fight, 2026-12-24.)
+    if summons && hurt <= 0.0 && weapon <= 0.0 {
         found.kind = Kind::Call;
         let fights = !NO_FIGHTERS.iter().any(|part| name.contains(part)) && ["Summon", "Damage"].contains(&field("VerbalIntent"));
         return if fights { Ok(found) } else { Err("calls up what does not fight, or what lies where it is called") };

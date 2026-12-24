@@ -904,6 +904,8 @@ impl Player {
             }
         } else if story::travel::ride::arriving(self)? {
             return Ok(Step::Waited("arriving".into()));
+        } else if let Some(step) = combat::take_off(self)? {
+            return Ok(step);
         } else {
             story::travel::led_ones_turned_away(self)?;
         }

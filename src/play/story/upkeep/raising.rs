@@ -49,7 +49,21 @@ pub(super) fn mend(
     let spent = player.story.upkeep.patch_casts.filter(|(of, _)| *of == name).map_or(0, |(_, casts)| casts);
     let asked: Vec<(&str, &str)> = crate::play::combat::tactics::POTIONS.iter().map(|potion| (*potion, member)).collect();
     if !count_potions || spent < limit {
-        if let Some(potion) = player.bridge.items_in_inventories(&asked)?.into_iter().flatten().next() {
+        let mut own = player.bridge.items_in_inventories(&asked)?.into_iter().flatten().next();
+        if own.is_none() {
+            // (Out of another's pack, as a player hands one over: from the Shadowfell Lae'zel went on to Moonrise's gate at eight hit points of a hundred and thirty-five, Shadowheart
+            // at thirty-three, all the potions in the Dark Urge's pack, 2026-12-24.)
+            for giver in party.iter().filter(|giver| giver.as_str() != member) {
+                let carried: Vec<(&str, &str)> = crate::play::combat::tactics::POTIONS.iter().map(|potion| (*potion, giver.as_str())).collect();
+                if let Some(potion) = player.bridge.items_in_inventories(&carried)?.into_iter().flatten().next() {
+                    log_info!(LOG, "{member} is handed a healing potion out of {giver}'s pack");
+                    player.bridge.call("ToInventory", &[json!(potion), json!(member), json!(1), json!(0), json!(0)])?;
+                    own = player.bridge.items_in_inventories(&asked)?.into_iter().flatten().next();
+                    break;
+                }
+            }
+        }
+        if let Some(potion) = own {
             log_info!(LOG, "{member} drinks a healing potion {why} ({hp}/{max})");
             player.bridge.use_item(member, &potion, "bg3bot_drink")?;
             player.story.upkeep.patched = Some(Instant::now());

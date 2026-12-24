@@ -219,13 +219,12 @@ pub struct Hunt {
 }
 
 impl Hunt {
-    /// Takes all the prey that was let be up again; with `fallen`, those the party fell to as well.
+    /// Takes all the prey that was let be up again, but for what was left for good; with `fallen`, those the party fell to as well.
     pub(crate) fn afresh(&mut self, fallen: bool) {
         (self.prey, self.nearest, self.last_step, self.surveyed) = (None, None, None, None);
         (self.unreachable_streak, self.travels, self.no_way, self.shots) = (0, 0, 0, 0);
         self.unreachable.clear();
         self.travelled_for.clear();
-        self.left_for_good.clear();
         self.chosen.clear();
         if fallen {
             self.too_strong.clear();
@@ -327,7 +326,7 @@ impl Hunt {
         // camp's every group of level 3 and under, and the user doubted they were ever wiped out, 2026-12-20: "just edit code to wipe them all out".)
         // (Nor is any beneath a party back for the experience it is short of, 2026-12-20: "there are still other places in act 1 that can hit level 8"; a Dark Urge's only once
         // [`ROUNDS_BEFORE_SCRAPS`] left it short, and a level less counts as beneath it: five goblins asleep, of level 3 at most, were gone to across the land, 2026-12-23.)
-        let passes_by = !self.thorough || (self.focused && self.short.values().all(|rounds| *rounds < ROUNDS_BEFORE_SCRAPS));
+        let passes_by = !self.lairs && (!self.thorough || (self.focused && self.short.values().all(|rounds| *rounds < ROUNDS_BEFORE_SCRAPS)));
         if passes_by && group.iter().all(|o| o.level <= host_level - LEVELS_BELOW + i64::from(self.focused) && o.level < ALWAYS_WORTH && (self.focused || !to_the_last(&o.name))) {
             return false;
         }

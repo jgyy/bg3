@@ -132,6 +132,24 @@ const MUSTER_TIME: Duration = Duration::from_secs(20);
 /// How long the host waits at the most while those behind are on their way (the rats' lair lay 300 m of ladders and ledges round
 /// for the three, the host went on after twenty seconds and met the Last Justiciar's ultimatum alone, 2026-12-19).
 const MUSTER_CAP: Duration = Duration::from_secs(150);
+/// How near the host living enemies have it walk on only with the party close behind it, whatever it is on its way to, in metres; and how near the party is then. (Moonrise's door to the
+/// roof lay a hundred metres past the towers' hall, so nothing had the party come together before the hall: the Dark Urge walked in seventeen metres ahead of the three, met thirteen
+/// enemies alone, took 178 of the 290 points of harm done to the four and went down twice, 2026-12-24: "dark urge on low health fix it", the user.)
+const WARY: (f64, f64) = (32.0, 7.0);
+/// How often living enemies about the host are looked for, and whether anybody trails with some about (at four times the game's pace a walk covers four metres in such a while).
+const WARY_LOOKS: (Duration, Duration) = (Duration::from_millis(900), Duration::from_millis(250));
+
+/// Whether living enemies stand within [`WARY`] of `host`, looked for now and then.
+fn foes_near(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
+    if let Some((_, near)) = player.travel.foes_near.filter(|(at, _)| at.elapsed() < WARY_LOOKS.0) {
+        return Ok(near);
+    }
+    let around = player.bridge.characters_around(host, WARY.0)?;
+    let near = player.bridge.survey(host, &around)?.iter().any(|c| c.enemy && !c.dead && c.hp > 0);
+    player.travel.foes_near = Some((Instant::now(), near));
+    Ok(near)
+}
+
 /// How far one behind has to have come in [`MOVING_EVERY`] to be on its way.
 const ON_THE_MOVE: f64 = 2.0;
 /// How often those behind are looked at for whether they are on the move.
@@ -175,7 +193,12 @@ fn on_the_move(player: &Player, muster: &mut Muster, behind: &[String]) -> Resul
 /// than [`MUSTERED`] from it are led up. The step while it does; None once everybody is there, or has been waited for long
 /// enough: [`MUSTER_TIME`] with none of those behind on the move, [`MUSTER_CAP`] at the most.
 pub(in crate::play::story) fn muster(player: &mut Player, host: &str, what: &str) -> Result<Option<Step>, BridgeError> {
-    let behind = strays(player, host, MUSTERED, false)?;
+    muster_within(player, host, what, MUSTERED)
+}
+
+/// [`muster`], with everybody brought within `near` metres of the host.
+fn muster_within(player: &mut Player, host: &str, what: &str, near: f64) -> Result<Option<Step>, BridgeError> {
+    let behind = strays(player, host, near, false)?;
     if behind.is_empty() {
         player.travel.mustering = None;
         return Ok(None);
@@ -548,6 +571,11 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
             return Ok(Some(step));
         }
     }
+    if foes_near(player, host)? {
+        if let Some(step) = muster_within(player, host, o.name, WARY.1)? {
+            return Ok(Some(step));
+        }
+    }
     if !regroup(player, host)? {
         player.story.gather_since = None;
         return Ok(None);
@@ -644,10 +672,13 @@ pub fn trailing(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
     if yet_to_cross(player, host)? {
         return Ok(true);
     }
-    if let Some((_, behind)) = player.travel.trail.filter(|(at, _)| at.elapsed() < TRAIL_LOOK) {
+    // (Closer together, and looked at more often, with enemies about.)
+    let wary = !player.travel.solo && !player.state.in_camp(host) && foes_near(player, host)?;
+    let (near, every) = if wary { (WARY.1, WARY_LOOKS.1) } else { (TRAILING, TRAIL_LOOK) };
+    if let Some((_, behind)) = player.travel.trail.filter(|(at, _)| at.elapsed() < every) {
         return Ok(behind);
     }
-    let behind = !strays(player, host, TRAILING, false)?.is_empty();
+    let behind = !strays(player, host, near, false)?.is_empty();
     player.travel.trail = Some((Instant::now(), behind));
     Ok(behind)
 }

@@ -393,7 +393,8 @@ impl Player {
     /// What has gone wrong that keeps a save from being made (it is to be taken back, not kept), if anything: what the objective
     /// was after, one who may join the camp just dead or out of the company, or one of the party's own turned against it.
     pub(super) fn gone_wrong(&self, host: &str) -> Result<Option<String>, BridgeError> {
-        for flag in self.story.current().filter(|o| !story::walkthrough::fought_out(self, o)).map_or(&[][..], |o| o.undo) {
+        let own = self.story.current().filter(|o| !story::walkthrough::fought_out(self, o)).map_or(&[][..], |o| o.undo);
+        for flag in own.iter().chain(self.story.current().map_or(&[][..], |o| self.story.lead.lost_by(o))) {
             if self.state.flags.contains(*flag) || self.bridge.flag(flag, story::NULL_GUID)? {
                 return Ok(Some(format!("the flag {flag} of the objective is set")));
             }
@@ -499,6 +500,7 @@ impl Player {
         if !visiting && walkthrough::captives_owed(self)? {
             visiting = super::story::explore::areas::gate::grown_for_the_pool(self)?;
         }
+        visiting = visiting || walkthrough::hall_taken(self)?;
         if visiting || level != JAIL.0 || !super::story::explore::not_yet(self, &level, JAIL.2) {
             return Ok(None);
         }

@@ -1,6 +1,7 @@
 //! A fight's walking: a party member's walk nearer an enemy (as far as its turn's movement goes, along a line it can
 //! walk), a cleric's walks to where its turning of the undead counts, and who is struck down first.
 
+mod beside;
 mod goal;
 mod party;
 mod refuge;
@@ -18,6 +19,7 @@ use crate::play::story::travel::harm::{heard, spheres};
 use crate::play::story::upkeep::REVIVIFY_SCROLL;
 use crate::play::story::walkthrough::Objective;
 use crate::play::{story, Player, Step};
+pub(super) use beside::ally_in_need;
 pub(super) use goal::{casts_there, go_through, make_for};
 pub(super) use party::{join_fight, regroup, spread, strays, Ground, DISENGAGE};
 pub(super) use refuge::{given_back, step_off};
@@ -664,11 +666,11 @@ pub(super) fn rescue(player: &mut Player, who: &str, t: &mut Turn, movement: f64
     // (Those beside it are raised while the party holds a scroll more than the one kept for its own, and each is read over once: a
     // scroll raises none of the soldiers the last battle's allies call in, and two were read over one of them in vain, 2026-12-17.)
     if carries && scrolls_held(player)? > KEPT_SCROLLS {
-        allies.extend(tactics::fallen_beside(player, who)?.into_iter().filter(|dead| !player.combat.helped.contains_key(guid(dead))));
+        allies.extend(beside::fallen_beside(player, who)?.into_iter().filter(|dead| !player.combat.helped.contains_key(guid(dead))));
     }
     let beside = own..allies.len();
     allies.extend(story::party(player)?);
-    allies.extend(tactics::ally_in_need(player, who, GRAVE)?);
+    allies.extend(ally_in_need(player, who, GRAVE)?);
     for (i, ally) in allies.into_iter().enumerate() {
         if same(&ally, who) || (!beside.contains(&i) && player.combat.helped.get(guid(&ally)).is_some_and(|at| at.elapsed() < RAISE_TIME)) {
             continue;

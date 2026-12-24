@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::lock;
-use crate::bridge::osi::{guid, same};
+use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
@@ -124,9 +124,53 @@ pub(crate) fn made_of(player: &Player, item: &str) -> Result<Option<String>, Bri
     Ok(player.bridge.is("IsOnStage", noted)?.then(|| noted.clone()))
 }
 
+/// Somebody told to pick a thing up, whom the engine leads to it by a way of its own.
+#[derive(Debug, Clone)]
+pub(super) struct Taking {
+    /// what they are to pick up
+    item: String,
+    /// when they were told to
+    ordered: Instant,
+    /// where they were when last seen to have moved, and when that was
+    moved: (Pos, Instant),
+}
+
+/// How long the engine's walk to a thing to be picked up is let go on at the most.
+const LED_FOR: Duration = Duration::from_secs(20);
+/// How long somebody told to pick a thing up may stand (they are to set out, or bend down for it) before the walk is taken to be over.
+const STANDS_FOR: Duration = Duration::from_millis(1200);
+/// How far from the last place seen somebody is to be on the move, in metres.
+const MOVED: f64 = 0.4;
+
+impl Taking {
+    /// Whether the walk goes on, the walker being at `here` `now`.
+    fn goes_on(&mut self, here: Pos, now: Instant) -> bool {
+        if flat_distance(here, self.moved.0) > MOVED {
+            self.moved = (here, now);
+        }
+        now.duration_since(self.ordered) < LED_FOR && now.duration_since(self.moved.1) < STANDS_FOR
+    }
+}
+
+/// Whether the engine still leads `who` to `item`, told to pick it up a moment ago. (Its way may lead off first, round a wall: the painting in the tombstone
+/// shop hung a metre from where the map's way ended, on the wall's far side, and the host, called back from each start round it, went to and fro before it
+/// for two minutes, 2026-12-24.)
+fn led(player: &mut Player, who: &str, item: &str) -> Result<bool, BridgeError> {
+    let Some(mut taking) = player.story.loot.taking.take().filter(|t| t.item == item) else { return Ok(false) };
+    let Some(here) = player.bridge.position(who)? else { return Ok(false) };
+    let on = taking.goes_on(here, Instant::now());
+    if on {
+        player.story.loot.taking = Some(taking);
+    }
+    Ok(on)
+}
+
 /// Has `who` walk up to `item` and pick it up: one of the parasites that belongs to somebody only while nobody looks (the step while
 /// that is waited for; None while it is walked to and once it is picked up). Everything else is picked up as it lies.
 pub(crate) fn pick_up(player: &mut Player, who: &str, item: &str, name: &str) -> Result<Option<Step>, BridgeError> {
+    if led(player, who, item)? {
+        return Ok(Some(Step::Waited(format!("{name}: on the way the engine leads to {item}"))));
+    }
     if !travel::walk_up(player, who, item, super::super::USE_NEAR, super::super::TAKE_RANGE, name)? {
         return Ok(None);
     }
@@ -137,6 +181,11 @@ pub(crate) fn pick_up(player: &mut Player, who: &str, item: &str, name: &str) ->
     }
     log_info!(LOG, "{name}: {who} picks up {item}");
     player.bridge.call("Pickup", &[json!(who), json!(item), json!("bg3bot_take"), json!(1)])?;
+    // (The walk is the engine's from here on: one of the bot's own, looked after, would be taken for stalled.)
+    player.travel.walk = None;
+    if let Some(here) = player.bridge.position(who)? {
+        player.story.loot.taking = Some(Taking { item: item.to_string(), ordered: Instant::now(), moved: (here, Instant::now()) });
+    }
     Ok(None)
 }
 
@@ -155,6 +204,18 @@ pub(crate) fn fallen(player: &mut Player, who: &str, kind: &str, o: &Objective) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_walk_to_a_thing_is_let_go_on_while_it_moves() {
+        let start = Instant::now();
+        let mut taking = Taking { item: "painting".into(), ordered: start, moved: ([85.0, 40.0, 14.0], start) };
+        let later = |ms: u64| start + Duration::from_millis(ms);
+        assert!(taking.goes_on([85.0, 40.0, 14.0], later(500)), "about to set out");
+        assert!(taking.goes_on([80.0, 40.0, 14.0], later(2000)), "led off first");
+        assert!(taking.goes_on([74.0, 40.0, 19.0], later(3000)));
+        assert!(!taking.goes_on([74.0, 40.0, 19.0], later(4500)), "it stands: the walk is over");
+        assert!(!taking.goes_on([60.0, 40.0, 19.0], later(21_000)), "not for ever");
+    }
 
     #[test]
     fn only_what_the_line_takes_them_out_of_is_sought() {

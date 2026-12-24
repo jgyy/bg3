@@ -20,7 +20,11 @@ static LOG: Logger = Logger::new("bg3bot.story");
 pub fn recall(player: &mut Player) -> Result<(), BridgeError> {
     if player.story.current.is_none() || player.story.known_in != player.state.stories {
         player.story.known_in = player.state.stories;
-        let foes = match host(player)? {
+        let host = host(player)?;
+        // (Who leads is known before the step is chosen: a bot started in a conversation took the Dark Urge for another, and went to camp for a step its road leaves out, Lae'zel sent away for
+        // it, 2026-12-24.)
+        player.story.lead = super::urge::look(player)?;
+        let foes = match host {
             Some(host) if player.bridge.is("IsInCombat", &host)? => crate::play::combat::against(player, &host)?,
             _ => Vec::new(),
         };

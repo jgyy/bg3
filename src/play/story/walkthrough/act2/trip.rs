@@ -51,6 +51,6 @@ pub(in crate::play::story::walkthrough) const STEPS_DONE: Done = Done::Both(&Don
 /// The way down by the teleporter once the surface errands are done (the toll collector, the traders, the level): to the disc and the Nightsong's door. Before them
 /// the party went down, 900 m up again for the toll collector and down again after it, 2026-12-19.
 pub(in crate::play::story::walkthrough) const DOWN_AGAIN: Objective = Objective {
-    needs: Some(&grown!("grow to level 7 for the Shadowfell", 7)),
+    needs: Some(&grown!("grow to level 8 for the Shadowfell", 8)),
     ..plain("go back down into the Gauntlet for the Nightsong's door", "SCL_Main_A", Goal::Use(TEMPLE_TELEPORTER), Done::Either(&Done::Near(DISC_BOUNDS, 250.0), &Done::Either(&NO_DISC, &BACK_DOWN)))
 };

@@ -381,6 +381,21 @@ pub(super) fn walk_clear(player: &mut Player, host: &str, name: &str) -> Result<
 /// How long the party walks for a camp to be had before a hard fight, before it goes into the fight as it is.
 const OUT_TO_REST: Duration = Duration::from_secs(240);
 
+/// The share of its hit points under which one of the party has it walk out to a camp, whatever it was about to do.
+const AILING: f64 = 0.35;
+
+/// Whether one of the party on its feet is short of [`AILING`].
+fn ailing(player: &mut Player) -> Result<bool, BridgeError> {
+    for member in super::party(player)? {
+        if let (Some(hp), Some(max)) = (player.bridge.hitpoints(&member)?, player.bridge.max_hitpoints(&member)?) {
+            if hp > 0 && max > 0 && (hp as f64) < AILING * max as f64 {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// The walk out of a place the game lets nobody go to camp from (Moonrise Towers stormed), to rest before the hard fight of the
 /// objective under way: towards the nearest waypoint a walk leads to, until the camp is to be had on the way (the caller then rests,
 /// and the party comes back as it went). None where no walk leads out, or it took too long: the fight is then gone into as it is.
@@ -388,7 +403,10 @@ const OUT_TO_REST: Duration = Duration::from_secs(240);
 /// rest, and come back: the Harpers wait.)
 pub(super) fn out_to_rest(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     // (Not out of what is not to be taken up halfway: a trial the host goes through alone, a burning house.)
-    let Some(name) = player.story.current().filter(|o| o.rested && !player.travel.solo && !o.stays).map(|o| o.name) else { return Ok(None) };
+    // (And whatever is ahead with somebody near death: with Moonrise stormed no camp is to be had about it, and the party was before its gate with one of it at eight hit points of a hundred
+    // and thirty-five: "can at least rest the party at low health first?", the user, 2026-12-24.)
+    let ailing = ailing(player)?;
+    let Some(name) = player.story.current().filter(|o| (o.rested || ailing) && !player.travel.solo && !o.stays).map(|o| o.name) else { return Ok(None) };
     let (since, over) = match player.story.waypoints.out_to_rest {
         Some((of, since, over)) if of == name => (since, over || since.elapsed() > OUT_TO_REST),
         _ => {

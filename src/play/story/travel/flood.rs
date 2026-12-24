@@ -34,6 +34,9 @@ const NEAR: f64 = 150.0;
 /// the shore of the Morphic Pool up to where the Netherbrain is confronted. (Kept from it by the rule for the brinks of pits, the party stood on the ledge
 /// above the ramp for a minute and a half, jumping in vain, and a save was loaded; told to walk there, the engine went straight down, 2026-12-23.)
 const LACKING: (&str, Pos, f64) = ("END_Main", [-936.45, -10.95, 3834.07], NEAR);
+/// How near the middle of [`LACKING`] the engine's ground is walked before the map is asked, in metres: down the ramp itself, from the ledge above it. (From the boat's landing on the flood
+/// led to the nearest it came, a pocket by the water a hundred metres short that nothing leads out of, while the map knew the way, 2026-12-24.)
+const RAMP: f64 = 45.0;
 /// Metres between the cells of the flood.
 const LATTICE: f64 = 2.0;
 /// The most a step of the flood may climb or drop, in metres (stairs, a ramp).
@@ -59,6 +62,12 @@ const STALL_ORDERS: u32 = 12;
 /// How far the walker must have got in [`STALL_ORDERS`] orders, in metres.
 const STALLED_WITHIN: f64 = 6.0;
 
+/// How long the walker is given to go the hop ordered last before the same one is ordered again. (A cell is two metres off, which counts as come to: it was ordered anew at every look,
+/// thirteen times in a second, each order taking back the one before, and the party stood on the ledge above the Morphic Pool's ramp for two minutes, 2026-12-24.)
+const HOP_TAKES: Duration = Duration::from_millis(1800);
+/// How far from where a flood found nothing, or was walked in vain, the ground is flooded anew, in metres (what barred the boat's landing says nothing of the ramp a hundred metres on).
+const ELSEWHERE: f64 = 15.0;
+
 /// A way found by flooding, held for its target.
 #[derive(Debug, Clone)]
 pub(crate) struct Flood {
@@ -70,6 +79,21 @@ pub(crate) struct Flood {
     at: Instant,
     /// how many orders were given since the walker last was found six metres from where it stood, and where that was
     orders: (u32, Pos),
+    /// the hop ordered last, and when
+    hop: Option<(Pos, Instant)>,
+}
+
+impl Flood {
+    /// Whether it still tells the way to `to` for a walker at `from`: one that found none only about where that was found out.
+    fn holds(&self, from: Pos, to: Pos) -> bool {
+        let here = if self.path.is_empty() { flat_distance(self.orders.1, from) < ELSEWHERE } else { self.path.iter().any(|c| flat_distance(*c, from) < ON_THE_WAY) };
+        flat_distance(self.target, to) < 3.0 && self.at.elapsed() < HELD && here
+    }
+
+    /// Whether the hop to `at` was ordered a moment ago, and is let go on.
+    fn going(&self, at: Pos) -> bool {
+        self.hop.is_some_and(|(to, since)| flat_distance(to, at) < 0.1 && since.elapsed() < HOP_TAKES)
+    }
 }
 
 /// A cell of the lattice, by its east and north index.
@@ -206,7 +230,7 @@ pub(in crate::play::story) fn leads(player: &mut Player, who: &str, from: Pos, t
             return Err(e);
         }
         log_info!(LOG, "the map has no way to {to:?}: the engine's ground leads {} cells nearer", path.len());
-        player.travel.flood = Some(Flood { target: to, path, at: Instant::now(), orders: (0, from) });
+        player.travel.flood = Some(Flood { target: to, path, at: Instant::now(), orders: (0, from), hop: None });
     }
     Ok(player.travel.flood.as_ref().is_some_and(|f| !f.path.is_empty()))
 }
@@ -221,10 +245,15 @@ pub(super) fn known(player: &Player, from: Pos) -> bool {
     lacking(player.state.level.as_deref(), from)
 }
 
+/// Whether a walk on `level` from `from` to `to` is the last stretch to where the map lacks the way ([`RAMP`]).
+fn on_the_ramp(level: Option<&str>, from: Pos, to: Pos) -> bool {
+    lacking(level, from) && flat_distance(from, LACKING.1) <= RAMP && flat_distance(to, LACKING.1) <= LATTICE
+}
+
 /// Walks `who` on over the engine's ground to where the map is known to lack the way, before the map is asked: the jumps it makes of the ramp's steps are
 /// shorter than any the game allows (two metres), and lead nowhere. Whether an order was given.
 pub(super) fn under_way(player: &mut Player, who: &str, from: Pos, to: Pos, name: &str) -> Result<bool, BridgeError> {
-    if !known(player, from) || flat_distance(to, LACKING.1) > LATTICE {
+    if !on_the_ramp(player.state.level.as_deref(), from, to) {
         return Ok(false);
     }
     step(player, who, from, to, name)
@@ -236,9 +265,7 @@ pub(super) fn step(player: &mut Player, who: &str, from: Pos, to: Pos, name: &st
     if player.state.in_combat() {
         return Ok(false);
     }
-    let held =
-        player.travel.flood.as_ref().is_some_and(|f| flat_distance(f.target, to) < 3.0 && f.at.elapsed() < HELD && (f.path.is_empty() || f.path.iter().any(|c| flat_distance(*c, from) < ON_THE_WAY)));
-    if !held {
+    if !player.travel.flood.as_ref().is_some_and(|f| f.holds(from, to)) {
         let mut failed = None;
         let path = search(from, to, MOST_ASKS, |spots| match ground(player, who, spots) {
             Ok(found) => found,
@@ -254,7 +281,7 @@ pub(super) fn step(player: &mut Player, who: &str, from: Pos, to: Pos, name: &st
             0 => log_info!(LOG, "{name}: the engine's ground leads no nearer {to:?} than the map's way"),
             n => log_info!(LOG, "{name}: the map has no way on: the engine's ground leads {n} cells on towards {to:?}"),
         }
-        player.travel.flood = Some(Flood { target: to, path, at: Instant::now(), orders: (0, from) });
+        player.travel.flood = Some(Flood { target: to, path, at: Instant::now(), orders: (0, from), hop: None });
     }
     let Some(flood) = player.travel.flood.clone() else { return Ok(false) };
     // The walker's place on the way: its cell nearest it; the hop ahead is the farthest of the next few along a line the engine
@@ -274,6 +301,9 @@ pub(super) fn step(player: &mut Player, who: &str, from: Pos, to: Pos, name: &st
         }
     }
     let at = ahead.unwrap_or(flood.path[i + 1]);
+    if flood.going(at) {
+        return Ok(true);
+    }
     // (A walker the orders do not move: the way is no way, and not asked for again for a while.)
     if let Some(f) = player.travel.flood.as_mut() {
         if flat_distance(f.orders.1, from) >= STALLED_WITHIN {
@@ -290,6 +320,9 @@ pub(super) fn step(player: &mut Player, who: &str, from: Pos, to: Pos, name: &st
     player.travel.say(format!("{name}: walking on the engine's ground towards {to:?}"));
     if !walk_to(player, who, at, "bg3bot_walk")? {
         return Ok(false);
+    }
+    if let Some(f) = player.travel.flood.as_mut() {
+        f.hop = Some((at, Instant::now()));
     }
     player.travel.walk = Some(Walk { to: at, last: from, moved: Instant::now(), looked: Instant::now(), leap: false, ordered: Instant::now() });
     player.travel.visited.push(at);
@@ -314,6 +347,20 @@ mod tests {
         assert!(flat_distance(end, [20.0, 0.0, 0.0]) <= LATTICE, "it ends by the target");
         assert!(path.windows(2).all(|w| flat_distance(w[0], w[1]) <= LATTICE * 1.01), "each step is a cell's");
         assert!(path.iter().all(|p| floor(*p).is_some()), "all on the floor");
+    }
+
+    #[test]
+    fn a_hop_is_let_go_on_and_a_way_barred_far_off_is_no_word_on_this_one() {
+        let (landing, ledge, confront) = ([-890.0, -22.3, 3712.0], [-912.0, -7.7, 3830.0], [-936.45, -10.95, 3834.07]);
+        let mut flood = Flood { target: confront, path: Vec::new(), at: Instant::now(), orders: (0, landing), hop: Some(([-914.0, -8.0, 3830.0], Instant::now())) };
+        assert!(flood.holds([-892.0, -22.0, 3713.0], confront), "walked in vain here: not flooded again at once");
+        assert!(!flood.holds(ledge, confront), "a hundred metres on it is");
+        assert!(flood.going([-914.0, -8.0, 3830.0]), "ordered a moment ago");
+        assert!(on_the_ramp(Some("END_Main"), ledge, confront) && !on_the_ramp(Some("END_Main"), landing, confront), "the map knows the way up from the boat");
+        assert!(!flood.going([-916.0, -9.0, 3830.0]), "the next one is ordered at once");
+        flood.path = vec![ledge, [-914.0, -8.0, 3830.0]];
+        assert!(flood.holds(ledge, confront));
+        assert!(!flood.holds(landing, confront), "off the way");
     }
 
     #[test]

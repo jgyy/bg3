@@ -536,8 +536,9 @@ pub(crate) fn note(player: &mut Player, host: &str, land: &str) -> Result<(), Br
     }
     let Some(at) = at else { return Ok(()) };
     let level = player.bridge.level(host)?.unwrap_or(0);
-    player.story.explore.visits.strength = level;
-    reopened(player, &all, land, level);
+    let strength = player.story.lead.reach(land, level);
+    player.story.explore.visits.strength = strength;
+    reopened(player, &all, land, strength);
     let mut new = Vec::new();
     for area in all.iter().filter(|a| a.land == land && a.holds(at)) {
         if !player.story.explore.visits.stood.contains_key(&area.name) {

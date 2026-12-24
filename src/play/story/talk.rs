@@ -60,6 +60,9 @@ const IN_CAMP_FAR: f64 = 300.0;
 const IN_CAMP: &str = "CAMP_GLO_State_InCamp_161b7223-039d-4ebe-986f-1dcd9a66733f";
 /// How near in camp the one the party came to hear stands to be walked up to, in metres.
 const CAMP_NEAR: f64 = 60.0;
+/// How long the way to camp may take once it is ordered: nothing else is looked for on the objective meanwhile. (The talk with Dame Aylin was given up, "no walk
+/// comes near", three seconds after the party set out for camp to have it, 2026-12-24.)
+const WAY_TO_CAMP: std::time::Duration = std::time::Duration::from_secs(8);
 /// How near a talk is begun from, in metres.
 const TALK_FROM: f64 = 4.5;
 
@@ -71,6 +74,10 @@ fn heard(player: &Player, o: &Objective) -> usize {
 /// Where `bound`, the objective's target, waits in camp and the party is not there: to camp, where they are talked to ([`in_camp`]), at most
 /// [`CAMP_TALKS`] times. The step, if the way there was taken.
 pub(super) fn to_camp(player: &mut Player, screen: &Screen, host: &str, o: &Objective, bound: &str) -> Result<Option<Step>, BridgeError> {
+    let under_way = player.story.camp_talks.last() == Some(&o.name) && player.story.camp_visit.is_some_and(|t| t.elapsed() < WAY_TO_CAMP);
+    if under_way && !player.state.in_camp(host) && !player.bridge.distance(host, bound)?.is_some_and(|d| d <= IN_CAMP_FAR) {
+        return Ok(Some(Step::Waited(format!("{}: on the way to camp", o.name))));
+    }
     if heard(player, o) >= CAMP_TALKS || player.state.in_camp(host) || player.bridge.distance(host, bound)?.is_some_and(|d| d <= IN_CAMP_FAR) {
         return Ok(None);
     }

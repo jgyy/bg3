@@ -64,6 +64,8 @@ const SLOTS_LOW: f64 = 0.2;
 const ONE_DRAINED: (f64, i64) = (0.26, 3);
 /// How long after asking for a rest it is not asked again (the rest takes a while to start).
 const REST_EVERY: Duration = Duration::from_secs(90);
+/// How long after no way to camp was found one is looked for again.
+const NO_CAMP_FOR: Duration = Duration::from_secs(10);
 /// How long after an objective whose end is lost once the party leaves (a burning inn) no long rest is taken.
 const STAYED_FOR: Duration = Duration::from_secs(300);
 /// Whether an objective whose end is lost once the party leaves still holds the party from its night: pursued within
@@ -829,7 +831,9 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
             }
             // (Where the game lets nobody leave for camp, a trial under way, none is asked for: the party goes on as it is.)
             log_info!(LOG, "no way to camp from here: no long rest for now");
-            player.story.upkeep.last_rest = Some(Instant::now());
+            // (Asked for again in a moment, not in a minute and a half: out of the Shadowfell the party stood before Moonrise's gate with one of it at eight hit points, and did not
+            // rest for having found no camp down there, 2026-12-24.)
+            player.story.upkeep.last_rest = Instant::now().checked_sub(REST_EVERY.saturating_sub(NO_CAMP_FOR));
             player.story.upkeep.long = false;
             player.story.upkeep.breather = false;
             return raising::patch_up(player, false);

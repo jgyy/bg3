@@ -172,8 +172,9 @@ fn between(player: &mut Player, who: &str, level: &str, stops: &[&Place]) -> Res
 pub(super) fn next(player: &mut Player, who: &str, name: &str, level: &str, from: Pos, open: &[Tile], (dangers, closed): (&[Pos], &[[f64; 6]])) -> Result<Option<Next>, BridgeError> {
     let clear = |at: Pos| !dangers.iter().any(|d| flat_distance(*d, at) < CLEAR) && !within(closed, at);
     let mut stops: Vec<(Stop, Pos)> = open.iter().map(|t| (Stop::Ground(*t), t.spot)).collect();
-    // (Back in a land for an area alone, the party picks up nothing by the way.)
-    let had = if revisiting(player, level) { Vec::new() } else { to_be_had(player, who)? };
+    // (Back in a land for an area alone, the party picks up nothing by the way. Nor does a Dark Urge's, which is there for the foes: a chest chosen here was let go of by the
+    // looting's upkeep (`loot::keep`) each time, chosen again, and after fifteen seconds of standing the whole colony was given up as explored, 2026-12-24.)
+    let had = if revisiting(player, level) || player.story.lead.urge { Vec::new() } else { to_be_had(player, who)? };
     stops.extend(had.into_iter().filter(|(_, _, at)| clear(*at)).map(|(kind, thing, at)| (Stop::Thing(kind, thing), at)));
     let tried = player.story.explore.stood_by.get(level);
     let tools = player.story.explore.tools.iter().filter(|(of, _)| of == level).flat_map(|(_, all)| all).filter(|(id, at)| !tried.is_some_and(|t| t.contains(id)) && clear(*at));
