@@ -170,6 +170,10 @@ pub struct RunArgs {
     /// the bot's state folder
     #[arg(long, requires = "new_game")]
     pub start_over: bool,
+    /// play it with a cheat that leaps over the story, from the first scene to the last decision (through the bridge: the game's mod
+    /// list is left alone, so its achievements stay on): for the achievements of Tactician and Honour
+    #[arg(long, requires = "new_game")]
+    pub cheat: bool,
     /// play an origin character: astarion, gale, karlach, laezel, shadowheart, wyll or durge (the Dark Urge)
     #[arg(long, requires = "new_game")]
     pub origin: Option<String>,
@@ -207,6 +211,7 @@ impl Default for RunArgs {
             new_game: false,
             difficulty: Difficulty::default(),
             start_over: false,
+            cheat: false,
             origin: None,
             race: None,
             subrace: None,
@@ -498,7 +503,7 @@ fn begin(run: &RunArgs, state_dir: &Path) -> Result<(), String> {
     if !run.new_game {
         return Ok(());
     }
-    let wish = supervisor::Wish { character: run.character()?, difficulty: run.difficulty };
+    let wish = supervisor::Wish { character: run.character()?, difficulty: run.difficulty, cheat: run.cheat };
     let lead = wish.character.origin.as_deref().unwrap_or(campaigns::CUSTOM);
     match campaigns::start(campaigns::all(&campaigns::saves_dir()), run.difficulty, lead, run.start_over) {
         campaigns::Start::GoOn(campaign) => {
@@ -515,7 +520,7 @@ fn begin(run: &RunArgs, state_dir: &Path) -> Result<(), String> {
         campaigns::Start::New => {}
     }
     if run.difficulty == Difficulty::Honour {
-        println!("Honour mode keeps a single save: the bot cannot load back there after a lost fight or a death, as it does elsewhere.");
+        println!("Honour mode keeps a single save: the bot puts copies of it by, and starts the game again with one of them where it would load an older save elsewhere.");
     }
     supervisor::ask_new_game(state_dir, &wish).map_err(|e| e.to_string())
 }

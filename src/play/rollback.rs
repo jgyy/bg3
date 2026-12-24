@@ -126,6 +126,8 @@ pub(crate) struct Aside {
     looked: Option<Instant>,
     /// since when somebody of the party has lain down out of a fight, and who
     down_since: Option<(String, Instant)>,
+    /// when the copy of Honour mode's single save put back a moment ago was written (seconds of the calendar)
+    pub(super) restored: Option<u64>,
 }
 
 /// How long one of the party may lie down out of a fight, no hand getting them up, before the party is taken to be where it cannot be got
@@ -391,7 +393,7 @@ impl Player {
     pub(super) fn books_of_the_loaded(&mut self) -> (u64, Ledger) {
         (self.aside.alive_at, self.aside.fought) = (BTreeMap::new(), None);
         self.aside.loaded = self.aside.picked.take();
-        let made = self.aside.loaded.map_or(0, |(quick, number)| gate::made(quick, number));
+        let made = self.aside.restored.take().unwrap_or_else(|| self.aside.loaded.map_or(0, |(quick, number)| gate::made(quick, number)));
         let skipped = usize::try_from(self.bad_saves).unwrap_or(0);
         let back = if made > 0 { books_back(self.saved_epochs.0, &self.saved_epochs.1, made) } else { skipped };
         self.aside.back = back.min(self.saved_history.len());
@@ -512,6 +514,10 @@ impl Player {
     /// were lost unnoticed, and Astarion left over a broken bargain): one found lost is had back by loading the last save, an older one
     /// each time they are lost in it too, and let be only once none of them brought them back.
     pub(super) fn never_lose_a_follower(&mut self) -> Result<Option<Step>, BridgeError> {
+        // (A campaign played with the cheat is for its end alone: nobody is gone back for, see `cheat`.)
+        if self.cheat.on {
+            return Ok(None);
+        }
         if let Some(step) = self.never_die_out_of_battle()? {
             return Ok(Some(step));
         }
@@ -669,7 +675,7 @@ impl Player {
     /// that closes otherwise than it is to has the last save loaded, an older one each time it is lost again. (Save by a Dark Urge, whose campaign is for
     /// the achievements only it can have: no side matter holds it up, nor sends it back.)
     pub(super) fn never_lose_a_quest(&mut self) -> Result<Option<Step>, BridgeError> {
-        if self.reload || self.branches.under.is_some() || self.story.lead.urge || self.state.in_combat() {
+        if self.reload || self.branches.under.is_some() || self.story.lead.urge || self.cheat.on || self.state.in_combat() {
             return Ok(None);
         }
         let Some(lost) = journal::lost(self)? else { return Ok(None) };

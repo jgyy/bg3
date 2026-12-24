@@ -140,6 +140,9 @@ pub struct Memory {
     /// the things themselves of the kinds the line takes that are made only on the way (see `play::state::GameState::made`)
     #[serde(default)]
     pub made: BTreeMap<String, String>,
+    /// whether the campaign is played with the cheat (see `play::cheat`)
+    #[serde(default)]
+    pub cheat: bool,
 }
 
 impl Memory {
@@ -194,6 +197,7 @@ impl Memory {
 impl Player {
     /// Takes up what was kept of the runs before.
     pub(super) fn take_up(&mut self, kept: &Memory) {
+        self.cheat.on = kept.cheat;
         self.saved_ledger = kept.saved_spent.clone();
         self.saved_history = kept.earlier_spent.clone();
         self.saved_epochs = kept.saved_epochs.clone();
@@ -253,6 +257,7 @@ impl Player {
     pub(super) fn begin_anew(&mut self) {
         log_info!(LOG, "a new playthrough is starting");
         self.new_game = false;
+        self.cheat = self.cheat.begun();
         let before = self.campaign.id.take();
         if let Some(Err(e)) = self.state_dir.as_deref().map(|dir| crate::campaigns::change_memory(dir, before.as_deref(), None)) {
             log_warning!(LOG, "what was learnt of the playthrough before could not be laid by: {e}");
@@ -340,6 +345,7 @@ impl Player {
             branch: self.branches.under.clone(),
             branches_run: self.branches.run.clone(),
             made: self.state.made.clone(),
+            cheat: self.cheat.on,
         };
         if now != *kept {
             now.save(path);

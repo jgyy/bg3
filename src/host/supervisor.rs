@@ -222,6 +222,9 @@ pub(crate) struct Wish {
     /// how hard it is to be
     #[serde(default)]
     pub(crate) difficulty: Difficulty,
+    /// whether it is to be played with the cheat (see `play::cheat`)
+    #[serde(default)]
+    pub(crate) cheat: bool,
 }
 
 /// Asks the bot that runs next in `state_dir` for a new playthrough.
@@ -391,7 +394,8 @@ impl Supervisor {
         let bridge = Bridge::new(opts.launcher.port);
         let mut player = Player::new(bridge, Some(opts.launcher.state_dir.clone()));
         player.new_game = opts.new_game;
-        player.character = wished(&opts.launcher.state_dir).character;
+        let wish = wished(&opts.launcher.state_dir);
+        (player.character, player.cheat.wished) = (wish.character, wish.cheat);
         player.speed = opts.launcher.speed;
         // The game's own files give the maps the walking goes by.
         player.travel.chart.maps.game_dir = Some(opts.launcher.game_dir.clone());
@@ -418,10 +422,13 @@ impl Supervisor {
 
     /// Leaves one campaign for each main character at each difficulty in the game's list, and has the bot go on with the one asked for,
     /// else with the one played last (see `crate::campaigns`).
-    pub fn settle_campaigns(mut self) -> Self {
-        let dir = self.opts.launcher.state_dir.clone();
-        self.player.play_campaign(crate::campaigns::settle(&dir, self.opts.new_game, wished(&dir).difficulty));
-        self
+    pub fn settle_campaigns(self) -> Self {
+        let dir = &self.opts.launcher.state_dir;
+        let now = crate::campaigns::settle(dir, self.opts.new_game, wished(dir).difficulty);
+        // (What is remembered may be another campaign's now, laid by until a moment ago: the player begins with that.)
+        let mut settled = Supervisor::new(self.opts);
+        settled.player.play_campaign(now);
+        settled
     }
 
     /// Keeps the game at its speed (all its clocks: the wall clock paces it): the speed asked for while it is played,
@@ -764,6 +771,7 @@ impl Supervisor {
             let step = self.player.step();
             if std::mem::take(&mut self.player.restart_game) && !self.opts.no_launch {
                 self.stop_game(Duration::from_secs(20));
+                self.player.put_the_single_save_back();
                 self.frames = None;
             }
             let took = began.elapsed();

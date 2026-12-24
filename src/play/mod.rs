@@ -6,6 +6,7 @@
 //! walkthrough).
 
 pub mod alchemy;
+pub(crate) mod cheat;
 pub mod chores;
 pub mod combat;
 pub(crate) mod dead;
@@ -124,6 +125,8 @@ pub struct Player {
     pub restart_game: bool,
     /// what the bot knows of the packs (who is laden, the camp's chest)
     pub pack: pack::Pack,
+    /// the cheat, where the campaign is played with it
+    pub(crate) cheat: cheat::Cheats,
     /// how often the party fell since the story last moved on (each fall loads an older save)
     pub falls: i64,
     /// when the bot last did something the game asks it to confirm (a journey to another region, a rest): a yes-or-no
@@ -266,6 +269,7 @@ impl Player {
             pause_presses: menus::Presses::default(),
             restart_game: false,
             pack: pack::Pack::default(),
+            cheat: Default::default(),
             falls: 0,
             last_fall: None,
             asked: None,
@@ -524,38 +528,6 @@ impl Player {
         Ok(())
     }
 
-    /// A conversation the events tell of that the screen does not show may be a companion's: somebody spoke to it in
-    /// passing, and the game shows a conversation only to the one in it (meanwhile that companion cannot move, and
-    /// the party can leave for nowhere). The player clicks that companion's portrait: so does the bot, and answers.
-    /// The step, or None when no other party member is in a conversation.
-    fn shown_elsewhere(&mut self) -> Result<Option<Step>, BridgeError> {
-        let unshown = self.dialog_unshown.get_or_insert_with(Instant::now).elapsed();
-        if unshown < DIALOG_ELSEWHERE || self.dialog_sought.is_some_and(|t| t.elapsed() < DIALOG_SEEK_EVERY) {
-            return Ok(None);
-        }
-        self.dialog_sought = Some(Instant::now());
-        let selected = self.bridge.host_character()?.unwrap_or_default();
-        // (Not away from one who speaks, its lines hidden by a scene: Wyll's talk of Karlach lost the lead to Shadowheart, who was in none of it, and stood empty for
-        // a minute: "now game is stuck fix it", the user, 2026-12-23.)
-        if self.bridge.speaks_in(&selected)?.is_some_and(|instance| self.state.dialogs.contains_key(&instance)) {
-            return Ok(None);
-        }
-        for member in story::party(self)? {
-            if crate::bridge::osi::same(&member, &selected) {
-                continue;
-            }
-            let Some(instance) = self.bridge.speaks_in(&member)? else { continue };
-            if !self.state.dialogs.contains_key(&instance) {
-                continue;
-            }
-            log_info!(LOG, "{member} is in a conversation the screen does not show: selecting it to answer");
-            self.bridge.control(&member)?;
-            self.dialog_unshown = None;
-            return Ok(Some(Step::Acted("selected the party member somebody speaks to".into())));
-        }
-        Ok(None)
-    }
-
     /// Notes which of the windows on show ([`SHOWN`]) are up, and since when.
     fn note_windows(&mut self, screen: &Screen) {
         self.windows.retain(|name, _| screen.has_widget(name));
@@ -605,6 +577,9 @@ impl Player {
             return Ok(Step::Finished);
         }
         self.note_windows(&screen);
+        if let Some(step) = cheat::honour::step(self, &screen) {
+            return Ok(step);
+        }
         // A conversation (played as a scene), the window for a gift it asks for, or a film: the story's own pace.
         self.cutscene = screen.has_widget("Dialogue") || screen.has_widget("Donate") || self.state.movie;
         // (A check's dice are the conversation's too: while they roll the screen shows them, and no line.)
@@ -784,6 +759,7 @@ impl Player {
             }
             self.trade.loaded();
             self.travel.loaded();
+            self.cheat.loaded();
         } else if self.saved_before.as_ref().is_some_and(|(at, _)| at.elapsed() > SAVE_LANDS) {
             self.saved_before = None;
         }
@@ -869,6 +845,9 @@ impl Player {
             }
         }
         if let Some(step) = self.fell_on_the_ground() {
+            return Ok(step);
+        }
+        if let Some(step) = cheat::step(self)? {
             return Ok(step);
         }
         if let Some(step) = self.undo()? {

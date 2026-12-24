@@ -583,7 +583,7 @@ earned whether or not the account has it already). What the account holds is rea
 call: `python3 -I ~/Library/Application\ Support/bg3bot/probes/achievements.py` (the cache is written now and then, so a
 run's newest unlocks show a while late).
 
-49 of 54 are had (2026-12-23, the Wyll run finished). What a run can no longer have is had on a *side branch*: `bg3bot branch NAME` saves the run, loads a
+All 54 are had (2026-12-24, 21:07). What a run can no longer have is had on a *side branch*: `bg3bot branch NAME` saves the run, loads a
 save kept from before, goes through the branch's few steps and takes the run up again where it was
 (`src/play/story/walkthrough/branches/`).
 
@@ -592,8 +592,15 @@ save kept from before, goes through the branch's few steps and takes the run up 
 | Had by a side branch | Rude Crude and Full of Attitude (`shovel`), Murder in Baldur's Gate (`assassin`), A Grym Fate and Forged in Blood and Fire (`forge`), Mind Blown (`emperor`), To Bloom in Darkest Night (`orchid`), Ceremorphosis (`ceremorphosis`), She Cannot Be Caged! (`sazza`: Sazza is let out of the grove, spoken for before the drow, the party grown to level 6 at the Adamantine Forge and in Rosymorn's brewery, and she is set free in Moonrise's hall) |
 | Had in this run | Crash Landing (Ansur is left be on the ground at a quarter of his life and struck down while he flies, which only his death or a stun ends, prone and paralysed he cannot be: `combat/plans.rs::without_ansur`; fallen on the ground instead, his fight is fought anew from the save before it, four times at most: `rollback.rs::fell_on_the_ground`) |
 | Had at the end of the Wyll run | Leave No One Behind (all fifteen of the achievement's tieflings are in the company guard, `story/company.rs`) |
-| One run led by the Dark Urge, at any difficulty | Hot Date (Karlach's: only the campfire scene after act 1's party begins it), Embrace Your Urge, Sins of the Father: coded, played in no run yet (below) |
-| Not the bot's | Critical Hit (Tactician from the first scene on) and Foehammer (Honour mode, a single save): the user takes these on by hand |
+| One run led by the Dark Urge, at any difficulty | Hot Date (Karlach's: only the campfire scene after act 1's party begins it), Embrace Your Urge, Sins of the Father: had on 2026-12-24 (below) |
+| Had by one Honour run played with the cheat (below) | Critical Hit (Tactician, which Honour has with it) and Foehammer |
+
+**The cheat.** `bg3bot run --new-game --origin durge --difficulty honour --cheat` plays a campaign for the two achievements the bot's fighting is too weak for
+(`src/play/cheat/`). There is no mod file: a session with one in the game's mod list is marked as modded and is given no achievement, so the cheat goes through the bridge, by the
+story's own calls and events, and the mod list stays the plain game's. The game is begun on the ship as any other, in the mode that counts; from there the bot leaps straight to the last
+land, and in it to the last decision about the brain (`cheat/leap.rs`); that decision, the ending and the credits are played, and the game's own check at the credits gives the achievements.
+Honour mode has a single save, so a copy of it is put by whenever the game has written it (`saves-aside/honour/<campaign>`), and where the bot would load an older save elsewhere the game is
+stopped, a copy put back and the game started again (`cheat/honour.rs`). Whether a campaign is played with the cheat is kept in its own memory: the others are played as before.
 
 Once Ansur is beaten nothing in the city brings an achievement any more, and the bot lets its side matters be
 (`walkthrough/gone.rs::homeward`): the House of Hope, Gortash's stone, three minutes of shopping, then the brain. What is seen through all the same

@@ -306,6 +306,38 @@ pub(crate) fn fallen(player: &mut Player) -> Result<Vec<String>, BridgeError> {
 const SPLIT_FAR: f64 = 200.0;
 
 impl Player {
+    /// A conversation the events tell of that the screen does not show may be a companion's: somebody spoke to it in
+    /// passing, and the game shows a conversation only to the one in it (meanwhile that companion cannot move, and
+    /// the party can leave for nowhere). The player clicks that companion's portrait: so does the bot, and answers.
+    /// The step, or None when no other party member is in a conversation.
+    pub(super) fn shown_elsewhere(&mut self) -> Result<Option<Step>, BridgeError> {
+        let unshown = self.dialog_unshown.get_or_insert_with(Instant::now).elapsed();
+        if unshown < super::DIALOG_ELSEWHERE || self.dialog_sought.is_some_and(|t| t.elapsed() < super::DIALOG_SEEK_EVERY) {
+            return Ok(None);
+        }
+        self.dialog_sought = Some(Instant::now());
+        let selected = self.bridge.host_character()?.unwrap_or_default();
+        // (Not away from one who speaks, its lines hidden by a scene: Wyll's talk of Karlach lost the lead to Shadowheart, who was in none of it, and stood empty for
+        // a minute: "now game is stuck fix it", the user, 2026-12-23.)
+        if self.bridge.speaks_in(&selected)?.is_some_and(|instance| self.state.dialogs.contains_key(&instance)) {
+            return Ok(None);
+        }
+        for member in party(self)? {
+            if same(&member, &selected) {
+                continue;
+            }
+            let Some(instance) = self.bridge.speaks_in(&member)? else { continue };
+            if !self.state.dialogs.contains_key(&instance) {
+                continue;
+            }
+            log_info!(LOG, "{member} is in a conversation the screen does not show: selecting it to answer");
+            self.bridge.control(&member)?;
+            self.dialog_unshown = None;
+            return Ok(Some(Step::Acted("selected the party member somebody speaks to".into())));
+        }
+        Ok(None)
+    }
+
     /// The party's company never fights itself: when the game has turned one of it against the others (a quarrel a
     /// failed roll brought to blows), nothing of that is fought out; the last save is loaded, and an older one when
     /// the same thing comes of the newest again, as a player takes back what must not stand.
