@@ -2,9 +2,11 @@
 //! walk), a cleric's walks to where its turning of the undead counts, and who is struck down first.
 
 mod beside;
+mod channel;
 mod goal;
 mod party;
 mod refuge;
+mod sight;
 
 use std::time::{Duration, Instant};
 
@@ -20,9 +22,11 @@ use crate::play::story::upkeep::REVIVIFY_SCROLL;
 use crate::play::story::walkthrough::Objective;
 use crate::play::{story, Player, Step};
 pub(super) use beside::ally_in_need;
+pub(super) use channel::{hide, keep, unseen};
 pub(super) use goal::{casts_there, go_through, make_for};
 pub(super) use party::{join_fight, regroup, spread, strays, Ground, DISENGAGE};
 pub(super) use refuge::{given_back, step_off};
+pub(super) use sight::{into_cover, into_sight};
 
 /// A walk nearer an enemy.
 #[derive(Debug, Clone, PartialEq)]
@@ -141,6 +145,12 @@ pub(super) fn leap_nearer(player: &mut Player, who: &str, t: &mut Turn, towards:
         log_info!(LOG, "{who} does not leap up after {towards}: it stands {:.0} m higher, on a roof", to[1] - from[1]);
         return Ok(false);
     }
+    leap_over(player, who, t, towards, to, movement)
+}
+
+/// [`leap_nearer`] whatever the height `to` lies at: a place the story wants got to is no enemy on a roof.
+fn leap_over(player: &mut Player, who: &str, t: &mut Turn, towards: &str, to: Pos, movement: f64) -> Result<bool, BridgeError> {
+    let Some(from) = player.bridge.position(who)? else { return Ok(false) };
     // (A walk to the edge that brought one no step nearer is not ordered again: four of them each spent the turns of the wizard, the cleric
     // and the Emperor in the brain's mind, on its platforms' very edges, 2026-12-22.)
     let stuck = t.walks > 0 && t.out_of_reach.iter().any(|far| far == towards);
@@ -775,12 +785,14 @@ pub(super) fn first_down(player: &mut Player, objective: Option<&'static Objecti
     pressing.sort_by(|a, b| a.0.total_cmp(&b.0));
     let named = objective.map(|o| wanted(o.focus, foes)).unwrap_or_default();
     let beset = refuge::besetting(player, foes)?;
+    let callers = super::odds::callers(player, foes)?;
     Ok(player
         .combat
         .raisers
         .iter()
         .cloned()
         .chain(player.combat.disablers.iter().cloned())
+        .chain(callers)
         .chain(pressing.into_iter().map(|(_, n)| n))
         .chain(beset)
         .chain(named)
@@ -901,7 +913,7 @@ pub(super) fn take_bonus(player: &mut Player, who: &str, t: &mut Turn, bonus: Bo
         }
         Bonus::Hand(item, giver) => {
             // (No bonus action of anybody's: it is drunk with the taker's own, at the next look.)
-            log_info!(LOG, "{who}, near death with no healing potion of its own, is handed one out of {giver}'s pack");
+            log_info!(LOG, "{who}, in danger with no healing potion of its own as good, is handed one out of {giver}'s pack");
             t.used.push(tactics::LENT.to_string());
             player.bridge.call("ToInventory", &[json!(item), json!(who), json!(1), json!(0), json!(0)])?;
             return Ok(Step::Acted("was handed a healing potion".into()));
@@ -927,7 +939,7 @@ mod tests {
     #[test]
     fn the_helm_is_fought_for_zhalk_and_the_mind_flayer_and_left_to_the_cambions() {
         let helm = crate::play::story::walkthrough::MAIN_LINE.iter().find(|o| o.name == "use the Nautiloid's transponder").expect("in the line");
-        let foe = |name: &str| Foe { name: name.into(), distance: 3.0, hp: 105, seen: true, at: [0.0; 3], asleep: false, controller: false };
+        let foe = |name: &str| Foe { name: name.into(), distance: 3.0, hp: 105, seen: true, at: [0.0; 3], asleep: false, controller: false, level: 1, whole: 1 };
         let zhalk = [foe("S_TUT_Helm_Devil_005_ed103005-fd71-457d-ae6c-39654bbd8f2e"), foe("S_TUT_Helm_BackUpCambion_001_dfd44248")];
         assert!(!under_fire(helm, &zhalk, 5), "his experience first");
         assert!(under_fire(helm, &zhalk[1..], 5), "with only a cambion left, the console");
@@ -949,7 +961,7 @@ mod tests {
 
     #[test]
     fn a_part_of_a_name_is_everybody_s_who_bears_it() {
-        let foe = |name: &str, hp: i64, seen: bool| Foe { name: name.into(), distance: 5.0, hp, seen, at: [0.0; 3], asleep: false, controller: false };
+        let foe = |name: &str, hp: i64, seen: bool| Foe { name: name.into(), distance: 5.0, hp, seen, at: [0.0; 3], asleep: false, controller: false, level: 1, whole: 1 };
         let foes = [foe("S_LOW_Cultist_2", 40, true), foe("S_LOW_Guard_1", 5, true), foe("S_LOW_Cultist_1", 12, true), foe("S_LOW_Cultist_3", 1, false)];
         assert_eq!(wanted(&["S_LOW_Cultist", "S_LOW_Guard"], &foes), ["S_LOW_Cultist_1", "S_LOW_Cultist_2", "S_LOW_Cultist_3", "S_LOW_Guard_1"]);
         assert!(wanted(&["S_LOW_Orin"], &foes).is_empty());
@@ -957,7 +969,7 @@ mod tests {
 
     #[test]
     fn nobody_walks_out_of_an_enemy_s_reach() {
-        let foe = |distance: f64, asleep: bool| Foe { name: "ogre".into(), distance, hp: 20, seen: true, at: [distance, 0.0, 0.0], asleep, controller: false };
+        let foe = |distance: f64, asleep: bool| Foe { name: "ogre".into(), distance, hp: 20, seen: true, at: [distance, 0.0, 0.0], asleep, controller: false, level: 1, whole: 1 };
         let here = [0.0, 0.0, 0.0];
         assert_eq!(free_blows(&[foe(1.5, false)], here, [-8.0, 0.0, 0.0]), 1, "away from one in reach");
         assert_eq!(free_blows(&[foe(1.5, false)], here, [1.5, 0.0, 1.5]), 0, "still beside it");

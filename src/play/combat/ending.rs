@@ -40,9 +40,36 @@ const LOOKS: u32 = 12;
 /// How many looks the summons' turns are ended by the story's call alone, before they are selected and ended on the HUD.
 const CALLS: u32 = 2;
 
+/// How long a fight may go without a turn starting or ending, in the game's time, before the bot looks at whose turn
+/// the HUD shows (a game loaded in the middle of a party member's turn tells nothing of that turn; an enemy's turn
+/// can take a while).
+const STALL: Duration = Duration::from_secs(60);
+
 /// Whether the game has `who` selected (under the player's control).
 pub(super) fn selected(player: &Player, who: &str) -> Result<bool, BridgeError> {
     Ok(player.bridge.host_character()?.is_some_and(|c| same(&c, who)))
+}
+
+/// Whether the fight has gone without a turn starting or ending for [`STALL`] (then the quiet starts over; looked into in vain, it is
+/// looked into again sooner).
+pub(super) fn stalled(player: &mut Player) -> bool {
+    let count = player.state.fight_events;
+    match player.combat.quiet {
+        Some((c, since)) if c == count => {
+            let patience = if player.combat.looks > 0 { STALL / 2 } else { STALL };
+            if since.elapsed() > paced(player, patience) {
+                player.combat.quiet = Some((count, Instant::now()));
+                player.combat.looks += 1;
+                return true;
+            }
+            false
+        }
+        _ => {
+            player.combat.quiet = Some((count, Instant::now()));
+            player.combat.looks = 0;
+            false
+        }
+    }
 }
 
 /// What the HUD offers the member selected.

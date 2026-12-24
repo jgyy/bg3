@@ -23,3 +23,4 @@ pub mod cli;
 pub(crate) mod host;
 pub(crate) mod map;
 pub(crate) mod play;
+pub(crate) mod rules;

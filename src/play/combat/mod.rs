@@ -33,6 +33,7 @@ mod ending;
 pub(crate) mod kit;
 mod mind;
 mod moves;
+pub(crate) mod odds;
 pub(crate) mod plans;
 pub mod tactics;
 
@@ -51,7 +52,7 @@ use crate::{log_info, log_warning};
 use acting::{act, mind_the_blows, to_shoot_at};
 use budget::{Cooldown, Cost};
 use closing::{first_down, pressed, rescue, spend_scroll, stand_by, story_cast, take_bonus, turn_the_pack, under_fire, under_way, walk_nearer, walking, withdraw, Closing};
-use ending::{confirm, end_turns, had_its_turn, selected, unstall};
+use ending::{confirm, end_turns, had_its_turn, selected, stalled, unstall};
 pub(crate) use moves::slayer::{shaped, take_off};
 use tactics::{Foe, MELEE_REACH, SPELL_RANGE};
 
@@ -75,10 +76,6 @@ const LEAST_WAIT: Duration = Duration::from_millis(120);
 fn paced(player: &Player, game_time: Duration) -> Duration {
     game_time.div_f64(player.speed.max(1.0)).max(LEAST_WAIT)
 }
-/// How long a fight may go without a turn starting or ending, in the game's time, before the bot looks at whose turn
-/// the HUD shows (a game loaded in the middle of a party member's turn tells nothing of that turn; an enemy's turn
-/// can take a while).
-const STALL: Duration = Duration::from_secs(60);
 /// How long a walker nearer an enemy stands still before its walk is over, in the game's time.
 const STOOD: Duration = Duration::from_millis(600);
 /// The longest a walk nearer an enemy takes, in the game's time.
@@ -228,6 +225,12 @@ pub struct Turn {
     mute: bool,
     /// how many orders the game refused
     refused: u32,
+    /// whether a spot with an enemy in sight, and one out of their sight, was looked for this turn (see `closing::sight`)
+    sought: bool,
+    /// where the enemies stood that were to be seen from there, till that is looked at
+    hoped: Vec<crate::bridge::osi::Pos>,
+    /// the same of cover
+    covered: bool,
     /// since when the game is heard to refuse what is under way (believed a moment later: see `settled`)
     refusal: Option<Instant>,
     /// which of the spells the choices may make the member knows, once asked
@@ -318,6 +321,8 @@ pub struct Combat {
     spared: Vec<crate::bridge::osi::Pos>,
     /// the round of this fight in which each member (by GUID) last took a ladder, up or down (see `closing`: a member keeps to its floor a few rounds after)
     climbed: BTreeMap<String, i64>,
+    /// how this fight went so far (see `odds::tale`)
+    pub(crate) tale: Option<odds::tale::Tale>,
     /// the enemy struck at last in this fight
     last_target: Option<String>,
     /// the marks and inspirations laid in this fight
@@ -344,6 +349,10 @@ pub struct Combat {
     hud_turn: Option<(String, Instant)>,
     /// the enemies seen to raise the fallen in this fight
     raisers: BTreeSet<String>,
+    /// the enemies of this fight asked about, and whether each may call others into it (see `odds::callers`)
+    callers: BTreeMap<String, bool>,
+    /// where enemies stood behind a wall the map does not know (see `closing::sight`)
+    walled: Vec<crate::bridge::osi::Pos>,
     /// the enemies seen to take one of the party out of this fight (paralysed, held, put to sleep), first seen first
     disablers: Vec<String>,
     /// from how far a member's blow at an enemy was refused in this fight (member and enemy, by name): it strikes
@@ -394,6 +403,8 @@ impl Combat {
         self.too_far.clear();
         self.around = None;
         self.raisers.clear();
+        self.callers.clear();
+        self.walled.clear();
         self.disablers.clear();
         self.joined_from.clear();
         self.heedless.clear();
@@ -758,6 +769,9 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
             }
         }
     }
+    if let Some(step) = closing::keep(player, who, t, objective, movement)? {
+        return Ok(Some(step));
+    }
     if t.bonus > 0 && t.blows == 0 && !moves::quickens(player, who, t, &foes)? {
         // (A spiritual weapon's blows kill: it is not set on those to be knocked out.)
         if let Some(bonus) = tactics::bonus_before(player, who, t, &to_shoot_at(&foes, objective), reach, guard)? {
@@ -765,6 +779,9 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
         }
     }
     if let Some(step) = mind::strike(player, who, t, &to_shoot_at(&foes, objective))? {
+        return Ok(Some(step));
+    }
+    if let Some(step) = closing::into_sight(player, who, t, &foes, movement)? {
         return Ok(Some(step));
     }
     if t.actions > 0 || t.blows > 0 {
@@ -808,6 +825,9 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     if acting::once_more(player, who, t, &foes)? {
         return Ok(None);
     }
+    if let Some(step) = closing::into_cover(player, who, t, &foes, movement)? {
+        return Ok(Some(step));
+    }
     t.ready = Some(if foes.is_empty() { " (no enemy in sight)" } else { "" });
     Ok(None)
 }
@@ -844,28 +864,6 @@ fn party_summons(player: &mut Player) -> Result<Vec<String>, BridgeError> {
         }
     }
     Ok(out)
-}
-
-/// Whether the fight has gone without a turn starting or ending for [`STALL`] (then the quiet starts over; looked into in vain, it is
-/// looked into again sooner).
-fn stalled(player: &mut Player) -> bool {
-    let count = player.state.fight_events;
-    match player.combat.quiet {
-        Some((c, since)) if c == count => {
-            let patience = if player.combat.looks > 0 { STALL / 2 } else { STALL };
-            if since.elapsed() > paced(player, patience) {
-                player.combat.quiet = Some((count, Instant::now()));
-                player.combat.looks += 1;
-                return true;
-            }
-            false
-        }
-        _ => {
-            player.combat.quiet = Some((count, Instant::now()));
-            player.combat.looks = 0;
-            false
-        }
-    }
 }
 
 /// Plays the party's running turns; None when no party member's turn runs (the enemies play theirs).

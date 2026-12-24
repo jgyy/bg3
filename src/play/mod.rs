@@ -213,6 +213,8 @@ pub struct Player {
     saved_before: Option<(Instant, combat::budget::Ledger)>,
     /// when the game was last saved (the game hears no key for a moment while it saves)
     pub saved_at: Option<Instant>,
+    /// since when a save refused for harm about, or somebody astray, is owed (see [`Player::save`])
+    pub(crate) save_owed: Option<Instant>,
     /// whether the save last loaded opened in the middle of a fight
     loaded_into_fight: bool,
     /// since when one the objective wants kept alive lies dead in the fight
@@ -307,6 +309,7 @@ impl Player {
             aside: rollback::Aside::default(),
             saved_before: None,
             saved_at: None,
+            save_owed: None,
             loaded_into_fight: false,
             kept_dead: None,
             among_ourselves: None,
@@ -407,7 +410,7 @@ impl Player {
             if party::lasting_debuff(self, &host)?.is_some() || story::travel::harm::in_harm(self)? || !story::travel::strays(self, &host, 80.0, true)?.is_empty() {
                 // (Owed: Grym's fight was won with the lava still running, and the win stood in no save for four minutes, 2026-12-22.)
                 log_info!(LOG, "no save here (harm about, a lasting ill or somebody astray): it is made once that is over");
-                self.saved_at = Instant::now().checked_sub(story::upkeep::SAVE_EVERY);
+                self.save_owed = Some(Instant::now());
                 return Ok(());
             }
             let mut carried = self.story.current().is_some_and(|o| o.unsaved);
@@ -429,7 +432,7 @@ impl Player {
         (self.bad_saves, self.lasting_loads, self.trapped_loads, self.jail.1) = (0, 0, 0, 0);
         self.story.loot.saved();
         self.story.talkers.saved();
-        self.saved_at = Some(Instant::now());
+        (self.saved_at, self.save_owed) = (Some(Instant::now()), None);
         chores::keep_a_save(&mut self.chores);
         self.saved_history.push(self.saved_ledger.clone());
         self.saved_history.drain(..self.saved_history.len().saturating_sub(SAVES_KEPT));
@@ -741,6 +744,8 @@ impl Player {
                 self.saved_ledger = before;
             }
             self.stories_seen = self.state.stories;
+            combat::odds::tale::told(self, true);
+            self.save_owed = None;
             self.fighting = false;
             // (A load asked for before the bot's first look (from the command line) is still to be made.)
             self.reload &= first_look || self.older_next();
@@ -821,6 +826,7 @@ impl Player {
             // What the fallen carried is the party's to take (a fight lost is loaded away, and its bodies with it).
             let foes = std::mem::take(&mut self.combat.foes);
             self.story.loot.fallen(foes);
+            combat::odds::tale::told(self, false);
             self.combat.fight_over();
             combat::budget::rest_once_drained(self)?;
             // (The time the fight took was no walking: the walk is not stuck for it. Nor is the walk from before it gone on with:

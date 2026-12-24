@@ -28,6 +28,9 @@ const STATIONS: [&str; 7] = [
     "S_END_HighHallExterior_ResotrationPod_424a5497-b958-4360-b826-f93eb9f88690",
     "S_END_HighHallInterior_ResotrationPod_1933944a-7724-4091-9c88-1e501516b890",
 ];
+/// The one ten metres from the brain stem: kept for the last battle while another is to be had. (With the outer one left behind its gate, the party near death made for this one
+/// with the hall's fights still before it, 2026-12-24.)
+const LAST: &str = STATIONS[6];
 /// The template a station turns into once used (a spent resting device): a station is to be used while it is not that one.
 const SPENT: &str = "823a1b67-0a13-4508-ae67-88312ee386ea";
 /// How far off a station is walked to, in metres.
@@ -38,6 +41,8 @@ const USE_AT: (f64, f64) = (2.0, 4.0);
 const WORN: f64 = 0.85;
 /// The share of their spell slots under which the casters are worth it.
 const SPENT_SLOTS: f64 = 0.8;
+/// The same two in the last land, where no station is kept for later.
+const AT_LAST: (f64, f64) = (0.97, 0.95);
 /// How long a station's use is given to take before it is looked at again (it restores at once: four seconds stood idle).
 const TAKES: Duration = Duration::from_millis(800);
 /// How long the walk to a station may take before it is given up on.
@@ -46,8 +51,10 @@ const WALK_TIME: Duration = Duration::from_secs(90);
 /// down with somebody worn, the host stood ninety seconds below it with "no way on" seven times a second, before Ketheric's door, 2026-12-20:
 /// "now character not moving fix it".)
 const NO_WAY: u32 = 4;
-/// How long a station no walk got to is left be before it is walked to again (from elsewhere a way may lead there).
-const LEFT_FOR: Duration = Duration::from_secs(600);
+/// How long a station no walk got to is left be before it is walked to again (from elsewhere a way may lead there): the first time, and at the most, as it is three times as long with each
+/// time more. (Ten minutes long at once, it cost two pods that heal everybody: each was left over a lock or a door in its way that was open a few seconds later, and the party went on with one of it at
+/// fifteen hundredths of its life, 2026-12-24.)
+const LEFT_FOR: (Duration, Duration) = (Duration::from_secs(20), Duration::from_secs(600));
 /// The share of the distance it was left at within which it is walked to again all the same, however lately it was left. (The High Hall's inner pod, left from
 /// its street door as no way led in yet, was let be 25 m off before the brain stem: Shadowheart went up with none of her sixteen slots, no sanctuary was laid on
 /// the Emperor, and the last battle was lost, 2026-12-23.)
@@ -60,13 +67,14 @@ pub(crate) struct Stations {
     used: Option<Instant>,
     /// the one being walked to, and since when
     walking: Option<(String, Instant)>,
-    /// those no walk got to, when that was found and from how far off
-    out_of_reach: Vec<(String, Instant, f64)>,
+    /// those no walk got to, when that was found last, from how far off, and how many times it was
+    out_of_reach: Vec<(String, Instant, f64, u32)>,
 }
 
-/// Whether a station left `age` ago, `left_at` metres off, is let be still by a party `d` metres from it now.
-fn let_be(age: Duration, left_at: f64, d: f64) -> bool {
-    age < LEFT_FOR && d > left_at * NEARER
+/// Whether a station left for the `times`th time `age` ago, `left_at` metres off, is let be still by a party `d` metres from it now.
+fn let_be(age: Duration, times: u32, left_at: f64, d: f64) -> bool {
+    let (first, most) = LEFT_FOR;
+    age < most.min(first * 3u32.saturating_pow(times.saturating_sub(1).min(5))) && d > left_at * NEARER
 }
 
 /// Restores the party at a station it can get to, where it needs it (one of it worn, or the casters short of slots): the host walks up to
@@ -89,8 +97,15 @@ pub(super) fn restore(player: &mut Player, host: &str) -> Result<Option<Step>, B
     if since.elapsed() > WALK_TIME {
         return leave(player, host, station);
     }
+    // (A lock on the way is being picked: its tries are waited out. One failed roll at the courtyard's gate had the pod behind it left, and the second one opened it.)
+    let picking = player.story.loot.locks.at_work();
+    let since = if picking { Instant::now() } else { since };
     player.story.upkeep.stations.walking = Some((station.clone(), since));
     if !travel::walk_up(player, host, &station, USE_AT.0, USE_AT.1, "restore the party")? {
+        if picking {
+            (player.travel.no_way, player.travel.nearing) = (0, None);
+            return Ok(Some(Step::Acted(format!("opening the way to the restoration station {station}"))));
+        }
         if player.travel.no_way >= NO_WAY || travel::walk_up_stalled(player, host, &station) {
             return leave(player, host, station);
         }
@@ -115,14 +130,16 @@ fn leave(player: &mut Player, host: &str, station: String) -> Result<Option<Step
     let off = player.bridge.distance(host, &station)?.unwrap_or(0.0);
     log_info!(LOG, "no walk gets to the restoration station {station} from here: left be for a while");
     let stations = &mut player.story.upkeep.stations;
+    let times = 1 + stations.out_of_reach.iter().find(|(left, ..)| *left == station).map_or(0, |(.., times)| *times);
     stations.out_of_reach.retain(|(left, ..)| *left != station);
-    stations.out_of_reach.push((station, Instant::now(), off));
+    stations.out_of_reach.push((station, Instant::now(), off, times));
     stations.walking = None;
-    player.travel.walk = None;
+    // (The looks it was no nearer in are forgotten with it: kept, they had the next walk there, forty metres through a gate open by then, given up as it was ordered, 2026-12-24.)
+    (player.travel.walk, player.travel.nearing, player.travel.no_way) = (None, None, 0);
     Ok(None)
 }
 
-/// The nearest station within [`WALK_TO`] of `host` that is in the game here, not spent, and not left be of late.
+/// The nearest station within [`WALK_TO`] of `host` that is in the game here, not spent, and not left be of late ([`LAST`] after the others).
 fn nearest(player: &mut Player, host: &str) -> Result<Option<String>, BridgeError> {
     let asks: Vec<Value> = STATIONS
         .iter()
@@ -138,19 +155,20 @@ fn nearest(player: &mut Player, host: &str) -> Result<Option<String>, BridgeErro
             let d = at(3 * i, 2)?.as_f64()?;
             let staged = at(3 * i + 1, 1)?.as_i64()? == 1;
             let template = at(3 * i + 2, 1)?.as_str()?.to_string();
-            let left = out_of_reach.iter().any(|(left, at, from)| left == s && let_be(at.elapsed(), *from, d));
+            let left = out_of_reach.iter().any(|(left, at, from, times)| left == s && let_be(at.elapsed(), *times, *from, d));
             (staged && d <= WALK_TO && !left && !template.contains(SPENT)).then_some((d, *s))
         })
-        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .min_by(|a, b| (a.1 == LAST).cmp(&(b.1 == LAST)).then(a.0.total_cmp(&b.0)))
         .map(|(_, s)| s.to_string()))
 }
 
 /// Whether the party is worth restoring: one of it below [`WORN`] of its hit points, or the casters below [`SPENT_SLOTS`] of their slots.
 fn needs_it(player: &mut Player) -> Result<bool, BridgeError> {
+    let (worn, slots) = if crate::play::combat::kit::all_out(player) { AT_LAST } else { (WORN, SPENT_SLOTS) };
     let (mut left, mut full) = (0.0, 0.0);
     for member in crate::play::story::party(player)? {
         if let (Some(hp), Some(max)) = (player.bridge.hitpoints(&member)?, player.bridge.max_hitpoints(&member)?) {
-            if max > 0 && (hp as f64) < WORN * max as f64 {
+            if max > 0 && (hp as f64) < worn * max as f64 {
                 return Ok(true);
             }
         }
@@ -160,7 +178,7 @@ fn needs_it(player: &mut Player) -> Result<bool, BridgeError> {
             full += rested;
         }
     }
-    Ok(full > 0.0 && left < SPENT_SLOTS * full)
+    Ok(full > 0.0 && left < slots * full)
 }
 
 #[cfg(test)]
@@ -169,15 +187,18 @@ mod tests {
 
     #[test]
     fn a_station_left_from_afar_is_gone_to_again_from_near() {
-        let soon = Duration::from_secs(90);
-        assert!(let_be(soon, 88.0, 88.0), "from where no way led");
-        assert!(!let_be(soon, 88.0, 25.0), "from the hall it stands in");
-        assert!(!let_be(Duration::from_secs(700), 88.0, 88.0), "nor for good");
+        let after = Duration::from_secs;
+        assert!(let_be(after(10), 1, 88.0, 88.0), "from where no way led");
+        assert!(!let_be(after(10), 1, 88.0, 25.0), "from the hall it stands in");
+        assert!(!let_be(after(30), 1, 88.0, 88.0), "a lock in the way may be open by now");
+        assert!(let_be(after(30), 2, 88.0, 88.0) && let_be(after(500), 9, 88.0, 88.0), "longer with each time more: no pacing before it");
+        assert!(!let_be(after(700), 9, 88.0, 88.0), "nor for good");
     }
 
     #[test]
     fn every_station_is_named_with_its_guid() {
         assert!(STATIONS.iter().all(|s| s.len() > 37 && s.as_bytes()[s.len() - 37] == b'_'));
         assert_eq!(STATIONS.iter().filter(|s| s.contains("_END_")).count(), 2, "the High Hall's two pods");
+        assert!(LAST.contains("HighHallInterior"));
     }
 }

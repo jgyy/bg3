@@ -53,7 +53,7 @@ const CONSTRUCTS: Prey = Prey::Named(&["SteelWatch", "Construct", "Animated", "G
 const DRAGONS: Prey = Prey::Named(&["Dragon", "Ansur"]);
 
 /// The arrows, best first: those that slay a kind, the one that bursts, the one that leaps on, then the elements.
-const ARROWS: [Arrow; 14] = [
+const ARROWS: [Arrow; 15] = [
     arrow("ARR_Arrow_Of_Aberration_Slaying_1545f451-3fc5-4c1b-970e-572f9ace630c", "Projectile_ArrowOfAberrationSlaying", 0.0, ABERRATIONS),
     arrow("ARR_Arrow_Of_Dragon_Slaying_437835b4-0d13-47b7-8aca-5da4f948783b", "Projectile_ArrowOfDragonSlaying", 0.0, DRAGONS),
     arrow("ARR_Arrow_Of_Undead_Slaying_ae58df6b-0fc9-48ff-9d36-52bf9bc22204", "Projectile_ArrowOfUndeadSlaying", 0.0, Prey::Undead),
@@ -67,12 +67,19 @@ const ARROWS: [Arrow; 14] = [
     arrow("ARR_Arrow_Of_Acid_0bfb72d2-0e8e-4d16-aeae-3159b0d4b195", "Projectile_ArrowOfAcid", 2.0, Prey::Any),
     arrow("ARR_Arrow_Of_Ice_2e297d80-823b-4200-926e-6ca23f488090", "Projectile_ArrowOfIce", 2.0, Prey::Any),
     arrow("ARR_Arrow_Of_Fire_9a142fae-bcea-4e88-a407-16d3b27468b9", "Projectile_ArrowOfFire", 2.0, Prey::Any),
+    // (Knocks whoever is struck five metres back: off a roof, down to the party.)
+    arrow("ARR_Arrow_Of_Detonation_a0985797-4ec7-475c-8e11-0361e387f39a", "Projectile_ArrowOfDetonation", 0.0, Prey::Any),
     arrow("ARR_Arrow_Of_Antimagic_c9871e4a-633e-4b81-9115-8ffd0f69ee6a", "Projectile_ArrowOfAntimagic", 0.0, Prey::Any),
 ];
 
 /// The templates of the arrows (handed round to those who fight with weapons: see `crate::play::pack`).
 pub(crate) fn arrows() -> Vec<&'static str> {
     ARROWS.iter().map(|a| a.template).collect()
+}
+
+/// Those bought, and how many of each: the one that bursts, the one that leaps on, the elements.
+pub(super) fn shopping() -> Vec<(&'static str, i64)> {
+    ARROWS.iter().filter(|a| matches!(a.prey, Prey::Any) && !a.spell.contains("Antimagic")).map(|a| (a.template, 2)).collect()
 }
 
 /// Whether an arrow for `prey` tells on the enemy called `name`.

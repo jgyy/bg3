@@ -35,6 +35,9 @@ const CAUGHT: usize = 2;
 /// How far Isobel's healing goes, in metres, and the share of their life one has left at most for it to be spent on them.
 const HEALING: (f64, f64) = (23.0, 0.35);
 
+/// The Hellriders' call, and whom of the company it brings: called for, he is not had back by a save if he falls (the user's wish, 2026-12-24).
+const HELLRIDERS: (&str, &str) = ("Target_END_AllyAbilities_VeteranSummon", "Zevlor");
+
 /// How an ally is called.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Way {
@@ -68,14 +71,14 @@ const fn beside(spell: &'static str, bars: &'static [&'static str]) -> Call {
 /// (Left out too: the company's own, who die in the fight as anybody called does, and are lost for good then: the owlbear's cub, called in
 /// atop the brain, died there and the game was loaded back from the portal into its mind; Yurgir; and Mizora, whom the call leaves at one
 /// hit point, 2026-12-17.)
-const CALLS: [Call; 13] = [
+const CALLS: [Call; 14] = [
     Call { spell: "Target_END_AllyAbility_IsobelHeal", bars: &["END_ALLYABILITIES_ISOBELALLYCONSUMED"], way: Way::Hurt },
     Call { spell: "Target_END_AllyAbility_RolanArtillery", bars: &["END_ALLYABILTIES_ROLANALLYCONSUMED"], way: Way::Crowd },
     beside("Target_END_AllyAbility_NightsongSummon", &["END_ALLYABILITIES_NIGHTSONGALLYINTERDICTED", "END_ALLYABILITIES_NIGHTSONGALLYCONSUMED"]),
     beside("Target_END_AllyAbility_SteelWatcherSummon", &["END_ALLYABILITIES_WATCHERALLYINTERDICTED", "END_ALLYABILITIES_WATCHERALLYCONSUMED"]),
     beside("Target_END_AllyAbilities_GurSummon", &["END_ALLYABILITIES_GURALLIESINTERDICTED", "END_ALLYABILITIES_VAMPIREALLIESINTERDICTED", "END_ALLYABILITIES_GURALLIESCONSUMED"]),
-    // (Not the Hellriders, `Target_END_AllyAbilities_VeteranSummon`: Zevlor comes with them, one of the fifteen tieflings who must all live for "Leave No One Behind",
-    // which is given only as the story ends.)
+    // (Zevlor comes with them, one of the fifteen tieflings who must all live for "Leave No One Behind": they were left out till that was had, 2026-12-23.)
+    beside(HELLRIDERS.0, &["END_ALLYABILITIES_VETERANALLIESINTERDICTED", "END_ALLYABILITIES_VERTERANALLIESCONSUMED"]),
     beside(
         "Target_END_AllyAbilities_FlamingFistSummon",
         &["END_ALLYABILITIES_FLAMINGFISTALLYINTERDICTED", "END_ALLYABILITIES_FLAMINGFISTABILITYINTERDICTED", "END_ALLYABILITIES_FLAMINGFISTALLYCONSUMED"],
@@ -182,6 +185,9 @@ pub(in crate::play::combat) fn call(player: &mut Player, who: &str, t: &mut Turn
                 log_info!(LOG, "{who} calls an ally in against {}: {}", near.name, call.spell);
                 t.used.push(call.spell.to_string());
                 cast_at(player, who, t, call.spell, &cost, spot(here, near.at))?;
+                if call.spell == HELLRIDERS.0 {
+                    player.kept.let_be.insert(HELLRIDERS.1);
+                }
             }
         }
         player.combat.used.insert(once);
@@ -196,7 +202,7 @@ mod tests {
 
     /// An enemy in sight at `at`, seen from the origin.
     fn foe(at: Pos, hp: i64) -> Foe {
-        Foe { name: "S_END_Courtyard_Cultist_001".into(), distance: apart([0.0; 3], at), hp, seen: true, at, asleep: false, controller: false }
+        Foe { name: "S_END_Courtyard_Cultist_001".into(), distance: apart([0.0; 3], at), hp, seen: true, at, asleep: false, controller: false, level: 1, whole: 1 }
     }
 
     #[test]

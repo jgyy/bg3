@@ -597,10 +597,21 @@ const OUT_OF_WALKS: f64 = 3.0;
 /// where the straight line is a wall); None when the level has no map, `who` stands off it, or the way starts with a
 /// jump or a climb.
 pub fn approach(player: &mut Player, who: &str, to: Pos, reach: f64) -> Result<Option<Pos>, BridgeError> {
+    approached(player, who, to, reach, true)
+}
+
+/// [`approach`] over the spots kept off too (where harm lay, where a way failed): for who has to get there whatever it costs. (Atop the brain a hundred such spots shut the Emperor's way
+/// to the crown nine metres short of it, 2026-12-24.)
+pub(crate) fn approach_anyhow(player: &mut Player, who: &str, to: Pos, reach: f64) -> Result<Option<Pos>, BridgeError> {
+    approached(player, who, to, reach, false)
+}
+
+/// [`approach`], round the spots kept off where `round` is set.
+fn approached(player: &mut Player, who: &str, to: Pos, reach: f64, round: bool) -> Result<Option<Pos>, BridgeError> {
     let Some(map) = ready(player, who)? else { return Ok(None) };
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
     let jumps = leap(player, who)?;
-    let (shut, no_jump) = (kept_off(player, &map.grid), player.travel.chart.no_jumps());
+    let (shut, no_jump) = (if round { kept_off(player, &map.grid) } else { Vec::new() }, player.travel.chart.no_jumps());
     let Some(found) = route_for(&map.grid, from, to, &player.travel.chart.fixtures.links, Avoid { shut: &shut, no_jump: &no_jump, bars: &shut_bars(player, &map.grid), ..Avoid::default() }, jumps)
     else {
         return Ok(None);

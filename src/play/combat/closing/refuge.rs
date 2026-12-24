@@ -55,7 +55,7 @@ pub(in crate::play::combat) fn step_off(player: &mut Player, who: &str, t: &mut 
     if pressing == 0 || t.actions > 0 || t.blows > 0 || t.bonus == 0 || !tactics::caster(who) || mind::inside(foes) || tactics::guarded(player, who)? {
         return Ok(false);
     }
-    if pressing == 1 && tactics::health(player, who)?.is_none_or(|share| share >= WORN) {
+    if pressing == 1 && tactics::health(player, who)?.is_none_or(|share| share >= player.campaign.difficulty.share(WORN)) {
         return Ok(false);
     }
     let mut ways = Vec::new();
@@ -135,7 +135,7 @@ pub(super) fn fallen(player: &mut Player) -> Result<Vec<(String, Pos)>, BridgeEr
 pub(super) fn besetting(player: &mut Player, foes: &[Foe]) -> Result<Vec<String>, BridgeError> {
     let mut beset: Vec<Pos> = fallen(player)?.into_iter().map(|(_, at)| at).collect();
     for member in story::party(player)? {
-        if tactics::caster(&member) && tactics::health(player, &member)?.is_some_and(|share| share > 0.0 && share <= BESET) {
+        if tactics::caster(&member) && tactics::health(player, &member)?.is_some_and(|share| share > 0.0 && share <= player.campaign.difficulty.share(BESET)) {
             beset.extend(player.bridge.position(&member)?);
         }
     }
@@ -155,7 +155,7 @@ mod tests {
 
     /// An enemy with these hit points at `at`.
     fn foe(name: &str, hp: i64, at: Pos) -> Foe {
-        Foe { name: name.into(), distance: flat_distance([0.0; 3], at), hp, seen: true, at, asleep: false, controller: false }
+        Foe { name: name.into(), distance: flat_distance([0.0; 3], at), hp, seen: true, at, asleep: false, controller: false, level: 1, whole: 1 }
     }
 
     #[test]

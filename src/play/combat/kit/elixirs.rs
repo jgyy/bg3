@@ -76,6 +76,11 @@ pub(super) fn shopping() -> Vec<(&'static str, i64)> {
     ELIXIRS[..9].iter().map(|e| (e.template, if e.strength.is_some() { 2 } else { 1 })).collect()
 }
 
+/// The templates of all of them.
+pub(super) fn templates() -> Vec<&'static str> {
+    ELIXIRS.iter().map(|e| e.template).collect()
+}
+
 /// Out of a fight: one party member without an elixir drinks the best that suits it from its own pack, or is handed
 /// one from another's (drunk at the next look); what was done, if anything.
 pub(crate) fn elixirs(player: &Player, members: &[String]) -> Result<Option<String>, BridgeError> {

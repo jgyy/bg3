@@ -213,6 +213,11 @@ pub(super) fn choose_tool(held: &Held, wares: &[Ware]) -> Option<(usize, i64)> {
     fit.min().map(|(_, worth, i)| (i, worth))
 }
 
+/// The place among the wares of the cheapest thing the fights use, however many of it the party holds, and its worth: in the last land, where gold is good for nothing else.
+pub(super) fn choose_any(wares: &[Ware]) -> Option<(usize, i64)> {
+    wares.iter().enumerate().filter(|(_, w)| w.worth > 0 && w.kit.is_some()).min_by_key(|(i, w)| (w.worth, *i)).map(|(i, w)| (i, w.worth))
+}
+
 /// Goes for thieves' tools and a trap disarm toolkit when the party lacks them, as soon as the purse allows: at a trader passed by, or
 /// one a walk or a journey away when the party is free to go; the step, or None.
 pub(super) fn tools(player: &mut Player, host: &str, region: &str, purse: i64, free: bool) -> Result<Option<Step>, BridgeError> {

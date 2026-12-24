@@ -118,10 +118,10 @@ pub(super) const LINE: &[Objective] = &[
     Objective {
         optional: true,
         ..plain(
-            "buy from the last trader among the allies",
+            "sell and buy all there is at the last trader among the allies",
             "END_Main",
             Goal::Shop(shops::HIGH_HALL),
-            Done::Either(&Done::GivenUp("buy from the last trader among the allies"), &Done::Flag(NAUTILOID_LEFT)),
+            Done::Either(&Done::GivenUp("sell and buy all there is at the last trader among the allies"), &Done::Flag(NAUTILOID_LEFT)),
         )
     },
     // Act3c_END_GatherYourAllies.txt: the allies' house is come to with the portal, and the speech to them begins of itself.

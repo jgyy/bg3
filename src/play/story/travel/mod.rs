@@ -317,7 +317,7 @@ pub struct Travel {
     /// now and then)
     said: Option<Instant>,
     /// the walk up to something under way
-    nearing: Option<group::Nearing>,
+    pub(in crate::play::story) nearing: Option<group::Nearing>,
     /// how many hops in a row found no way on, the map's way ending far short of the target
     stranded: u32,
     /// when the ways tried were last forgotten for being cut off (no waypoint leads on)

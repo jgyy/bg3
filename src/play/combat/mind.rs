@@ -173,7 +173,7 @@ mod tests {
 
     /// An enemy in sight so far off.
     fn foe(name: &str, distance: f64) -> Foe {
-        Foe { name: name.into(), distance, hp: 168, seen: true, at: [distance, 0.0, 0.0], asleep: false, controller: false }
+        Foe { name: name.into(), distance, hp: 168, seen: true, at: [distance, 0.0, 0.0], asleep: false, controller: false, level: 1, whole: 1 }
     }
 
     #[test]

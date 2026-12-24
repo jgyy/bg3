@@ -54,6 +54,8 @@ const GNOME: (&str, &str, &str, &str) = ("LOOT_SCROLL_DisguiseSelf_b3376ca4-393c
 const DEATH_WARD: (&str, &str, &str) = ("Target_DeathWard", "DEATH_WARD", "kit:death-ward");
 /// How many of the party a death ward is laid on before a hard fight (the slots are the cleric's healing too).
 const WARDED: usize = 2;
+/// What a mind flayer of the party's own knows, and nobody else.
+const FLAYER: &str = "Projectile_Levitate_Mindflayer";
 /// How far from its caller a helper is called to stand, in metres, and how many spots about it are tried.
 const CALLED: (f64, u32) = (2.5, 8);
 
@@ -63,8 +65,7 @@ pub(super) fn shopping() -> Vec<(&'static str, i64)> {
 }
 
 /// The templates of what is used out of a fight by whoever needs it.
-#[cfg(test)]
-fn templates() -> Vec<&'static str> {
+pub(super) fn templates() -> Vec<&'static str> {
     let scrolls = DAY_SCROLLS.iter().map(|(t, _, _)| *t).chain(HELPERS.iter().map(|(t, _, _)| *t));
     [ANTITOXIN, REMEDY, BASILISK.0, UNCURSE.0, VIGOUR.0].into_iter().chain(scrolls).chain(ANGELIC).collect()
 }
@@ -144,22 +145,29 @@ fn lasting(player: &Player, members: &[String]) -> Result<Option<String>, Bridge
     Ok(None)
 }
 
-/// Has a caster of `members` most of whose spell slots are spent drink an angelic potion; what was done, if anything.
+/// Has the caster of `members` with the least left of its spell slots, most of them spent, drink an angelic potion, its own or handed to it out of another's pack; what was done, if
+/// anything. (Shadowheart went into the last battles with every slot spent, and two of them in the Emperor's pack, 2026-12-24.)
 fn restored(player: &mut Player, members: &[String]) -> Result<Option<String>, BridgeError> {
     let held = player.bridge.items_in_inventories(&members.iter().flat_map(|m| ANGELIC.iter().map(move |t| (*t, m.as_str()))).collect::<Vec<_>>())?;
     if !held.iter().any(Option::is_some) {
         return Ok(None);
     }
-    for (i, member) in members.iter().enumerate() {
+    let mut worst: Option<(f64, f64, &String)> = None;
+    for member in members {
         let (left, full) = budget::slots(player, member)?;
-        if full < 1.0 || left / full > SPENT {
-            continue;
+        if full >= 1.0 && left / full <= SPENT && worst.is_none_or(|(l, f, _)| left / full < l / f) {
+            worst = Some((left, full, member));
         }
-        for (k, template) in ANGELIC.iter().enumerate() {
-            let Some(item) = &held[i * ANGELIC.len() + k] else { continue };
-            player.bridge.use_item(member, item, "bg3bot_drink")?;
-            player.combat.ledger.restored(member, k == 0);
-            return Ok(Some(format!("{member} drinks {} ({left:.0} of its {full:.0} spell slots left): it sleeps two turns and wakes rested", short(template))));
+    }
+    let Some((left, full, member)) = worst else { return Ok(None) };
+    let why = format!("{left:.0} of its {full:.0} spell slots left: it sleeps two turns and wakes rested");
+    for (k, template) in ANGELIC.iter().enumerate() {
+        let own = members.iter().position(|m| m == member).is_some_and(|i| held[i * ANGELIC.len() + k].is_some());
+        if let Some(done) = drunk(player, members, member, template, &why)? {
+            if own {
+                player.combat.ledger.restored(member, k == 0);
+            }
+            return Ok(Some(done));
         }
     }
     Ok(None)
@@ -188,7 +196,13 @@ fn death_ward(player: &mut Player, members: &[String]) -> Result<Option<String>,
         return Ok(None);
     }
     player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
-    for target in members {
+    // (The mind flayer who is to lay hold of the crown before the host: the last battle hangs on him.)
+    let mut order: Vec<(bool, &String)> = Vec::new();
+    for member in members {
+        order.push((!player.bridge.has_spell(member, FLAYER)?, member));
+    }
+    order.sort_by_key(|(after, _)| *after);
+    for (_, target) in order {
         if player.combat.ledger.spent(target, key) > 0 || player.bridge.has_status(target, status)? {
             continue;
         }

@@ -532,9 +532,14 @@ impl Player {
 
 /// Whether everybody in the party has half their life or more.
 pub(crate) fn hale(player: &mut Player) -> Result<bool, BridgeError> {
+    fares(player, 0.5)
+}
+
+/// Whether everybody of the party has at least the `least` share of their hit points, and one of them at the least.
+pub(crate) fn fares(player: &mut Player, least: f64) -> Result<bool, BridgeError> {
     for member in crate::play::story::party(player)? {
         if let (Some(hp), Some(max)) = (player.bridge.hitpoints(&member)?, player.bridge.max_hitpoints(&member)?) {
-            if 2 * hp < max {
+            if hp < 1 || (hp as f64) < least * max as f64 {
                 return Ok(false);
             }
         }

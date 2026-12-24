@@ -15,13 +15,16 @@ use serde_json::json;
 
 use super::super::budget::{Cooldown, Cost};
 use super::super::tactics::{self, Foe};
-use super::super::{book, can_cast, cast, Deed, Doing, Turn, ACTION_TIME, LOG};
-use super::{all_out, grenade, hard, scrolls, short, spend};
-use crate::bridge::osi::{guid, same};
+use super::super::{book, can_cast, cast, Deed, Doing, Turn, ACTION_TIME, HELP_REACH, LOG};
+use super::{all_out, grenade, hard, scrolls, short, spend, HASTE_FLASK, SPEEDY};
+use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::{Player, Step};
 
+/// How many of the party a flask of haste spores is thrown over at the least, its thrower with them, at a hard fight and in the last land, and how far about where it lands it reaches (its
+/// two metres, less a step).
+const HASTED: (usize, usize, f64) = (3, 2, 1.8);
 /// How many enemies a burst out of the pack catches at least to come before a turn's blows, and how many in the last land.
 const VOLLEY: (usize, usize) = (3, 2);
 /// The share of its life one of the party has at the most to be healed with an action nothing else was found for.
@@ -51,7 +54,12 @@ pub(in crate::play::combat) fn open(player: &mut Player, who: &str, t: &mut Turn
     if let Some(step) = two_birds(player, who, t, foes)? {
         return Ok(Some(step));
     }
-    let (free, least) = if all_out(player) { (true, VOLLEY.1) } else { (false, VOLLEY.0) };
+    if let Some(step) = spores(player, who, t, foes)? {
+        return Ok(Some(step));
+    }
+    // (One who fights with weapons and has an enemy within reach of them does more with its three blows than with a flask on two.)
+    let armed = !tactics::caster(who) && foes.iter().any(|e| e.seen && !e.asleep && e.distance <= tactics::MELEE_REACH + super::super::arts::metres(player, who, t).unwrap_or(0.0));
+    let (free, least) = if !all_out(player) { (false, VOLLEY.0) } else { (true, if armed { VOLLEY.0 } else { VOLLEY.1 }) };
     if t.actions == 0 || !(free || hard(foes)) || foes.iter().filter(|e| e.seen && !e.asleep).count() < least {
         return Ok(None);
     }
@@ -74,6 +82,46 @@ pub(in crate::play::combat) fn open(player: &mut Player, who: &str, t: &mut Turn
         return Ok(Some(Step::Acted(format!("threw a grenade at {enemy}"))));
     }
     Ok(None)
+}
+
+/// Which of the party (`mates`, each with where it stands) a flask of haste spores is thrown at: the one with the most of them within its burst, at `least` so many, none of `foes` there.
+fn huddle<'a>(mates: &[(&'a str, Pos)], foes: &[Pos], least: usize) -> Option<(&'a str, usize)> {
+    let about = |at: Pos| mates.iter().filter(|(_, m)| flat_distance(*m, at) <= HASTED.2 && (m[1] - at[1]).abs() <= HASTED.2).count();
+    let clear = |at: Pos| foes.iter().all(|f| flat_distance(*f, at) > HASTED.2 + 1.5);
+    mates.iter().filter(|(_, at)| clear(*at)).map(|(name, at)| (*name, about(*at))).filter(|(_, many)| *many >= least).max_by_key(|(_, many)| *many)
+}
+
+/// Has `who` throw a flask of haste spores over itself and whoever of the party stands close about: an action, and one more for each of them. The step, when one was thrown.
+fn spores(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<Option<Step>, BridgeError> {
+    let free = all_out(player);
+    if t.actions == 0 || !(free || hard(foes)) || !foes.iter().any(|e| e.seen && !e.asleep) || player.bridge.items_in_inventories(&[(HASTE_FLASK.0, who)])?.iter().flatten().next().is_none() {
+        return Ok(None);
+    }
+    let party = crate::play::story::party(player)?;
+    let mut mates: Vec<(&str, Pos)> = Vec::new();
+    for (name, at) in party.iter().zip(player.bridge.positions(&party.iter().map(String::as_str).collect::<Vec<_>>())?) {
+        let Some(at) = at else { continue };
+        if tactics::health(player, name)?.is_some_and(|share| share > 0.0) && !player.bridge.has_status(name, "HASTE")? && !player.bridge.has_status(name, SPEEDY)? {
+            mates.push((name, at));
+        }
+    }
+    let Some(whose) = mates.iter().find(|(name, _)| same(name, who)).map(|(_, at)| *at) else { return Ok(None) };
+    let Some((over, many)) = huddle(&mates, &foes.iter().map(|f| f.at).collect::<Vec<_>>(), if free { HASTED.1 } else { HASTED.0 }) else { return Ok(None) };
+    let within = mates.iter().any(|(name, at)| *name == over && flat_distance(*at, whose) <= HASTED.2);
+    // (Thrown over others only where it brings more than the action it costs.)
+    if !within && many < HASTED.1 {
+        return Ok(None);
+    }
+    let over = over.to_string();
+    log_info!(LOG, "{who} throws {} over {many} of the party, at {over}", short(HASTE_FLASK.0));
+    let cost = Cost { action: true, range: Some(18.0), cooldown: Cooldown::None, ..Cost::default() };
+    cast(player, who, t, HASTE_FLASK.1, &cost, &over)?;
+    spend(player, who, HASTE_FLASK.0)?;
+    if within {
+        // (The second action is there the turn it is thrown.)
+        t.actions += 1;
+    }
+    Ok(Some(Step::Acted("threw a flask of haste spores over the party".into())))
 }
 
 /// The small enemy beside `who` (one of [`THROWERS`]) it throws at another, and that other, if any: the weakest light one within reach of its hands,
@@ -118,20 +166,23 @@ fn two_birds(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Resu
 }
 
 /// Whom of `fares` (each one's name, the share of its life it has and how far off it stands) a healing spell with nothing else to
-/// do goes to: the one worst off at `most` of its life or less within [`MEND_REACH`], and that share.
-fn worst_off<'a>(fares: &[(&'a str, f64, f64)], most: f64) -> Option<(&'a str, f64)> {
-    fares.iter().filter(|(_, share, d)| *share <= most && *d <= MEND_REACH).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(name, share, _)| (*name, *share))
+/// do goes to: the one worst off at `most` of its life or less within `reach`, and that share.
+fn worst_off<'a>(fares: &[(&'a str, f64, f64)], most: f64, reach: f64) -> Option<(&'a str, f64)> {
+    fares.iter().filter(|(_, share, d)| *share <= most && *d <= reach).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(name, share, _)| (*name, *share))
 }
 
 /// Has `who`, its action unspent and nothing found to strike with, lay a healing spell on whoever of the party is worst off (itself
 /// too); the step, when it knows one, can pay for it, and somebody near is at `most` of its life or less.
 pub(in crate::play::combat) fn mend(player: &mut Player, who: &str, t: &mut Turn, most: f64) -> Result<Option<Step>, BridgeError> {
     let Some(cost) = can_cast(player, who, t, CURE, 0.0)? else { return Ok(None) };
+    // (No farther than what the turn's walks left it: with none of its metres left, Shadowheart ordered a touch at somebody three steps off, was refused twice and passed the turn,
+    // the Dark Urge at two fifths of its life, 2026-12-24.)
+    let reach = MEND_REACH.min(super::super::arts::metres(player, who, t)? + HELP_REACH);
     let party = crate::play::story::party(player)?;
     let names: Vec<&str> = party.iter().map(String::as_str).collect();
     let states = tactics::healths(player, who, &names)?;
     let fares: Vec<(&str, f64, f64)> = names.iter().zip(states).filter_map(|(name, state)| state.map(|(share, d, _)| (*name, share, if same(name, who) { 0.0 } else { d }))).collect();
-    let Some((ally, share)) = worst_off(&fares, most) else { return Ok(None) };
+    let Some((ally, share)) = worst_off(&fares, most, reach) else { return Ok(None) };
     log_info!(LOG, "{who} has nothing to strike at: {CURE} on {ally}, at {:.0}% of its hit points", 100.0 * share);
     t.walk_up = true;
     cast(player, who, t, CURE, &cost, ally)?;
@@ -145,7 +196,15 @@ mod tests {
 
     /// An enemy of these name, life and distance, seen and awake.
     fn foe(name: &str, hp: i64, distance: f64) -> Foe {
-        Foe { name: name.into(), distance, hp, seen: true, at: [0.0; 3], asleep: false, controller: false }
+        Foe { name: name.into(), distance, hp, seen: true, at: [0.0; 3], asleep: false, controller: false, level: 1, whole: 1 }
+    }
+
+    #[test]
+    fn haste_spores_go_where_most_of_the_party_stand_close() {
+        let mates = [("Wyll", [0.0, 0.0, 0.0]), ("Karlach", [1.5, 0.0, 0.0]), ("Astarion", [3.0, 0.0, 0.0]), ("Gale", [20.0, 0.0, 0.0])];
+        assert_eq!(huddle(&mates, &[], 2), Some(("Karlach", 3)), "the one in the middle");
+        assert_eq!(huddle(&mates, &[], 4), None);
+        assert_eq!(huddle(&mates, &[[2.0, 0.0, 1.0]], 2), None, "an enemy among them would be hasted too");
     }
 
     #[test]
@@ -160,8 +219,9 @@ mod tests {
     #[test]
     fn a_spare_healing_spell_goes_to_whoever_near_is_worst_off() {
         let fares = [("Wyll", 0.45, 4.0), ("Shadowheart", 0.04, 0.0), ("Karlach", 0.9, 2.0), ("Astarion", 0.02, 30.0)];
-        assert_eq!(worst_off(&fares, MEND), Some(("Shadowheart", 0.04)), "the nearest death within reach: Astarion is too far off");
-        assert_eq!(worst_off(&fares[2..3], MEND), None, "nobody hurt enough");
-        assert_eq!(worst_off(&[], MEND), None);
+        assert_eq!(worst_off(&fares, MEND, MEND_REACH), Some(("Shadowheart", 0.04)), "the nearest death within reach: Astarion is too far off");
+        assert_eq!(worst_off(&fares[..1], MEND, 2.0), None, "no metres left to walk up to him with");
+        assert_eq!(worst_off(&fares[2..3], MEND, MEND_REACH), None, "nobody hurt enough");
+        assert_eq!(worst_off(&[], MEND, MEND_REACH), None);
     }
 }

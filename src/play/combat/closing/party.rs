@@ -412,7 +412,7 @@ mod tests {
 
     /// An enemy able to strike at `at`.
     fn foe(at: Pos) -> Foe {
-        Foe { name: "ogre".into(), distance: 9.0, hp: 20, seen: true, at, asleep: false, controller: false }
+        Foe { name: "ogre".into(), distance: 9.0, hp: 20, seen: true, at, asleep: false, controller: false, level: 1, whole: 1 }
     }
 
     #[test]

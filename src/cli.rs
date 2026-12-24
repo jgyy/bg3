@@ -15,6 +15,7 @@ use crate::host::service::{self, ServiceAction};
 use crate::host::supervisor::{self, Supervisor};
 use crate::host::{awake, lock, settings};
 use crate::logging::{self, Handler, Level, RotatingFile, Sink, DEFAULT_FORMAT};
+use crate::play::combat::odds::tale;
 use crate::play::menus::creation::Character;
 use crate::play::Step;
 
@@ -69,6 +70,12 @@ pub enum Command {
     /// The campaigns of the game's Load list, by difficulty and main character (one is kept for each main character at each
     /// difficulty: eight at each at most)
     Campaigns,
+    /// The fights fought: the last of them in a line each, and what all of them come to (on Explorer: what Balanced would have made of them)
+    Fights {
+        /// how many of the last are listed
+        #[arg(default_value_t = 20)]
+        last: usize,
+    },
     /// What the running game shows: the bridge, the level, the party, the quests
     Status,
     /// What each party member carries, with weights, values and what the bot would do with each thing
@@ -415,6 +422,10 @@ pub fn main(args: Vec<String>) -> i32 {
         Command::Branch { name, from } => branch(&state_dir, name.as_deref(), from),
         Command::Campaigns => {
             println!("{}", campaigns::overview(&campaigns::all(&campaigns::saves_dir())));
+            0
+        }
+        Command::Fights { last } => {
+            println!("{}", tale::overview(&tale::all(&state_dir), last));
             0
         }
         Command::Status => status(&bridge),

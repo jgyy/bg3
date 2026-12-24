@@ -60,6 +60,9 @@ pub struct Cast {
     pub refused: bool,
 }
 
+/// Set when the brain is claimed for somebody's own (or for Bhaal) and not ended: the credits roll then and there.
+const BRAIN_CLAIMED: &str = "END_BrainBattle_Event_EvilFinalDecision_71617aed-6f56-ad38-5657-189de2628cc8";
+
 /// What the bot knows about the game.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GameState {
@@ -489,8 +492,9 @@ impl GameState {
             // `dialog`.)
             "BackgroundGoalRewarded" if fresh(e.ms) => log_info!(LOG, "{} earned the party a point of inspiration", e.s(0)),
             // (The second act's lost end, Gale let off at Moonrise, and the last battle's roll them too, over the party's graves: only
-            // those after the party six months on are the story's end.)
-            "CreditsEnded" => self.credits = self.credits || self.level.as_deref().is_none_or(|l| l.starts_with("EPI")),
+            // those after the party six months on are the story's end, and those of a brain claimed for one's own, which no party follows:
+            // the game goes to its main menu from there (Act3c_END_GodsAndMonsters.txt, `GameEnd`), and the save before was played over again.)
+            "CreditsEnded" => self.credits = self.credits || self.flags.contains(BRAIN_CLAIMED) || self.level.as_deref().is_none_or(|l| l.starts_with("EPI")),
             "MovieStarted" => self.movie = true,
             "MovieFinished" | "MoviePlaylistFinished" => self.movie = false,
             _ => {}
@@ -880,6 +884,19 @@ mod tests {
         };
         assert!(rolled_in("EPI_Main_A"));
         assert!(!rolled_in("SCL_Main_A") && !rolled_in("END_Main"), "the party's end, not the story's: a save is loaded");
+    }
+
+    #[test]
+    fn the_credits_of_a_brain_claimed_end_the_story_where_they_roll() {
+        let mut s = GameState::default();
+        s.apply(&ev(1, "LevelGameplayStarted", &[json!("END_Main")]));
+        s.apply(&ev(2, "FlagSet", &[json!(BRAIN_CLAIMED), json!("NULL"), json!(0)]));
+        s.apply(&ev(3, "CreditsEnded", &[]));
+        assert!(s.credits, "no party six months after follows them");
+        s.apply(&ev(4, "bg3bot:StoryLoaded", &[json!("load"), json!(true)]));
+        s.apply(&ev(5, "LevelGameplayStarted", &[json!("END_Main")]));
+        s.apply(&ev(6, "CreditsEnded", &[]));
+        assert!(!s.credits, "a save from before it, and the battle lost");
     }
 
     #[test]

@@ -179,6 +179,10 @@ const CLOISTER: [&str; 5] = [
     "free Shadowheart's parents from the Chamber of Loss",
 ];
 
+/// The Upper City's sewers, stood in for nothing but having stood in them: on this road no slot goes on their bars, for no rest follows before the brain. (Two of the fifth
+/// circle were thrown at them on the way to it, 2026-12-24.)
+const SEWERS: [&str; 2] = ["break the rusted bars of the sewers", "go down into the Upper City's sewers"];
+
 /// Whether the party of the Dark Urge `lead` goes by the third act's step `o`, at the level it has (its least member's).
 pub(super) fn left(lead: Lead, o: &Objective) -> bool {
     let enough = match o.level {
@@ -186,6 +190,7 @@ pub(super) fn left(lead: Lead, o: &Objective) -> bool {
         "CTY_Main_A" if lead.accepted => TWELFTH,
         "CTY_Main_A" => ELEVENTH,
         "INT_Main_A" | "IRN_Main_A" => i64::MAX,
+        "END_Main" => return lead.urge && SEWERS.contains(&o.name),
         _ => return false,
     };
     if ROAD.contains(&o.name) || lead.accepted && OUT_OF_THE_TOWER.contains(&o.name) {
@@ -292,6 +297,16 @@ mod tests {
             let gift = step(&format!("share the Emperor's gift with {nick} in the city"));
             assert!([TENTH - 1, ELEVENTH].iter().all(|&level| left(of(level), gift) != shared), "{nick}");
         }
+    }
+
+    #[test]
+    fn no_slot_goes_on_the_sewers_bars_before_the_brain() {
+        let urge = Lead { urge: true, accepted: true, trials: true, level: TWELFTH };
+        for name in SEWERS {
+            let o = MAIN_LINE.iter().find(|o| o.name == name).expect("the step");
+            assert!(left(urge, o) && !left(Lead::default(), o), "{name}");
+        }
+        assert!(MAIN_LINE.iter().filter(|o| o.level == "END_Main" && !SEWERS.contains(&o.name)).all(|o| !left(urge, o)), "nothing else of the end is gone by");
     }
 
     #[test]

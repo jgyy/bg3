@@ -218,6 +218,10 @@ pub struct Foe {
     pub asleep: bool,
     /// whether it holds one of the party for its own while it concentrates (a duergar Mind Master's mastery): its fall, or a blow that breaks its concentration, ends that at once
     pub controller: bool,
+    /// its level
+    pub level: i64,
+    /// the hit points it has when whole
+    pub whole: i64,
 }
 
 /// What a healing word gives, in hit points, at the levels the party plays most of the story at.
@@ -288,12 +292,14 @@ pub fn foes(player: &mut Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
         asks.push(json!({ "query": "IsInCombat", "args": [c, null] }));
         asks.push(json!({ "query": "HasActiveStatus", "args": [c, "KNOCKED_OUT", null] }));
         asks.push(json!({ "query": "HasSpell", "args": [c, CONTROLLER_SPELL, null] }));
+        asks.push(json!({ "query": "GetLevel", "args": [c, null] }));
+        asks.push(json!({ "query": "GetMaxHitpoints", "args": [c, null] }));
     }
     let answers = player.bridge.batch(&asks)?;
     let arg = |k: usize, at: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.get("args")).and_then(|a| a.get(at));
     for (i, c) in around.iter().enumerate() {
-        let int = |k: usize, at: usize| arg(11 * i + k, at).and_then(Value::as_i64);
-        let num = |k: usize, at: usize| arg(11 * i + k, at).and_then(Value::as_f64);
+        let int = |k: usize, at: usize| arg(13 * i + k, at).and_then(Value::as_i64);
+        let num = |k: usize, at: usize| arg(13 * i + k, at).and_then(Value::as_f64);
         // (One knocked out is out of the fight: struck again, it would die.)
         if int(0, 2) != Some(1) || int(1, 1) == Some(1) || int(9, 2) == Some(1) {
             continue;
@@ -310,6 +316,8 @@ pub fn foes(player: &mut Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
             at: [x, y, z],
             asleep: int(6, 2) == Some(1) || int(7, 2) == Some(1),
             controller: int(10, 2) == Some(1) || c.contains(CONTROLLER_NAME),
+            level: int(11, 1).unwrap_or(1),
+            whole: int(12, 1).unwrap_or(1),
         });
     }
     // (While enemies are in the fight, those who are not, a hall away or a floor below, are left alone: a turn spent running at them is a turn the fight's own enemies have free.)
@@ -371,8 +379,8 @@ pub fn in_reach(here: Pos, foe: &Foe) -> bool {
 }
 
 /// Whom to strike: the first of those the walkthrough wants down first (`focus`; walked towards when out of sight),
-/// else the weakest in sight within `reach` (what the striker gets to this turn), else the nearest in sight, else the
-/// nearest (walked towards). Those in `skip` (found out of reach this turn) are passed over, and so are the sleeping
+/// else the one in sight within `reach` (what the striker gets to this turn) whose fall spares the party most for what it
+/// takes (see [`super::odds`]), else the nearest in sight, else the nearest (walked towards). Those in `skip` (found out of reach this turn) are passed over, and so are the sleeping
 /// while another is awake.
 pub fn target<'a>(foes: &'a [Foe], focus: &[&str], skip: &[String], reach: f64) -> Option<&'a Foe> {
     let open: Vec<&Foe> = foes.iter().filter(|e| !skip.contains(&e.name)).collect();
@@ -388,8 +396,8 @@ pub fn target<'a>(foes: &'a [Foe], focus: &[&str], skip: &[String], reach: f64) 
     // (One a single blow fells is struck all the same: it does not come back.)
     let pool: Vec<&Foe> = open.into_iter().filter(|e| !awake || !e.asleep || e.hp <= ONE_BLOW).collect();
     let nearest = |seen: bool| pool.iter().filter(|e| e.seen || !seen).min_by(|a, b| a.distance.total_cmp(&b.distance)).copied();
-    let weakest = pool.iter().filter(|e| e.seen && e.distance <= reach).min_by(|a, b| a.hp.cmp(&b.hp).then(a.distance.total_cmp(&b.distance))).copied();
-    weakest.or_else(|| nearest(true)).or_else(|| nearest(false))
+    let best = pool.iter().filter(|e| e.seen && e.distance <= reach).min_by(|a, b| super::odds::first(a, b)).copied();
+    best.or_else(|| nearest(true)).or_else(|| nearest(false))
 }
 
 /// The share of their hit points a character has (None when unknown or dead).
@@ -436,6 +444,7 @@ pub(super) fn situation(player: &mut Player, who: &str, foes: &[Foe]) -> Result<
     let members = story::party(player)?;
     let names: Vec<&str> = members.iter().map(String::as_str).collect();
     let shares: Vec<f64> = healths(player, who, &names)?.into_iter().flatten().map(|(share, ..)| share).collect();
+    super::odds::tale::note(player, foes.len(), &shares);
     let down = shares.iter().filter(|s| **s <= 0.0).count();
     let lowest = shares.iter().copied().fold(1.0, f64::min);
     let within = |m: f64| foes.iter().filter(|e| e.distance <= m).count();
@@ -487,43 +496,20 @@ pub enum Bonus {
 
 /// The mark of a turn in which its member was handed a healing potion (one is asked for once a turn).
 pub(super) const LENT: &str = "kit:lent";
-/// The share of its life the holder of a single healing potion has at the least to hand that one over.
-const LENDS: f64 = 0.5;
-
-/// The healing potion one of the party hands `who`, who is near death and has none, and who hands it: out of the pack that holds the
-/// most, a holder's last only while that holder is hale itself (as a player sends one across; it costs nobody's action). Wyll drank
-/// seven in the fight with the necromancer's skeletons while Shadowheart, who had had one, stood four rounds at five hit points,
-/// 2026-12-20.
-fn lend(player: &mut Player, who: &str) -> Result<Option<(String, String)>, BridgeError> {
-    let others: Vec<String> = story::party(player)?.into_iter().filter(|m| !same(m, who)).collect();
-    let asked: Vec<(&str, &str)> = others.iter().flat_map(|m| POTIONS.iter().map(move |p| (*p, m.as_str()))).collect();
-    let found = player.bridge.items_in_inventories(&asked)?;
-    let mut best: Option<(i64, String, &String)> = None;
-    for (stacks, giver) in found.chunks(POTIONS.len()).zip(&others) {
-        for stack in stacks.iter().flatten() {
-            let amount = player.bridge.query("GetStackAmount", &[json!(stack), Value::Null, Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).unwrap_or(1);
-            if amount < 2 && health(player, giver)?.is_some_and(|share| share <= LENDS) {
-                continue;
-            }
-            if best.as_ref().is_none_or(|(most, ..)| amount > *most) {
-                best = Some((amount, stack.clone(), giver));
-            }
-        }
-    }
-    Ok(best.map(|(_, item, giver)| (item, giver.clone())))
-}
-
 /// The bonus action `who` should take before its action, if any: a healing word for an ally in danger (the party's,
 /// or whoever the walkthrough wants kept alive: `guard`), a healing potion when in danger itself, a rage when a blow
 /// can follow it (an enemy within `reach`), a spiritual weapon when the fight is worth its slot, a second wind.
 pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reach: f64, guard: &[&str]) -> Result<Option<Bonus>, BridgeError> {
     let own = health(player, who)?;
+    // (What was learnt on Explorer, as this campaign's difficulty has it: see `crate::rules`.)
+    let rules = player.campaign.difficulty;
+    let (low, own_low) = (rules.share(LOW), rules.share(OWN_LOW));
     // (Two of the party or more in need, one mass healing word for them all, where it is known: Shadowheart cast none of her three
     // healing spells through a lost fight in which three of the four were down, 2026-12-21.)
     if let Some(cost) = can_cast(player, who, t, MASS_WORD, 0.0)? {
         let members = story::party(player)?;
         let names: Vec<&str> = members.iter().map(String::as_str).collect();
-        let needy = healths(player, who, &names)?.into_iter().flatten().filter(|(share, d, _)| *share <= LOW && *d <= HEAL_RANGE).count();
+        let needy = healths(player, who, &names)?.into_iter().flatten().filter(|(share, d, _)| *share <= low && *d <= HEAL_RANGE).count();
         if needy >= MASS_NEEDY {
             return Ok(Some(Bonus::Spell(MASS_WORD, who.to_string(), cost)));
         }
@@ -536,19 +522,19 @@ pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reac
         let mut kept = Vec::new();
         for g in guard {
             if !player.bridge.is("IsItem", g)? {
-                kept.push((g.to_string(), GUARDED_LOW));
+                kept.push((g.to_string(), rules.share(GUARDED_LOW)));
             }
         }
-        let allies: Vec<(String, f64)> = story::party(player)?.into_iter().map(|a| if same(&a, who) { (a, OWN_LOW) } else { (a, LOW) }).chain(kept).collect();
+        let allies: Vec<(String, f64)> = story::party(player)?.into_iter().map(|a| if same(&a, who) { (a, own_low) } else { (a, low) }).chain(kept).collect();
         let names: Vec<&str> = allies.iter().map(|(a, _)| a.as_str()).collect();
         let shares = healths(player, who, &names)?;
-        for ((ally, low), state) in allies.into_iter().zip(shares) {
+        for ((ally, least), state) in allies.into_iter().zip(shares) {
             let Some((share, d, max)) = state else { continue };
             let near = (same(&ally, who) || d <= HEAL_RANGE) && word_tells(share, max);
-            hale &= share > LOW;
+            hale &= share > low;
             // (Measured against its own threshold: the nearer to it, the less urgent.)
-            if share <= low && near && worst.as_ref().is_none_or(|(w, _)| share / low < *w) {
-                worst = Some((share / low, ally));
+            if share <= least && near && worst.as_ref().is_none_or(|(w, _)| share / least < *w) {
+                worst = Some((share / least, ally));
             }
         }
         if let Some((_, ally)) = worst {
@@ -567,7 +553,7 @@ pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reac
             }
         }
     }
-    if t.bonus > 0 && own.is_some_and(|share| share < 0.5) {
+    if t.bonus > 0 && own.is_some_and(|share| share < rules.share(0.5)) {
         if let Some(cost) = can_cast(player, who, t, "Shout_SecondWind", 0.0)? {
             return Ok(Some(Bonus::Spell("Shout_SecondWind", who.to_string(), cost)));
         }
@@ -576,16 +562,9 @@ pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reac
     let drink = if foes.len() >= OUTNUMBERED || super::kit::all_out(player) { DRINK_OUTNUMBERED } else { DRINK };
     // (The party's own only: a conjured weapon was handed eight of its potions, one a round, while Karlach fell beside it, 2026-12-22.)
     let ours = crate::play::story::party(player)?.iter().any(|member| same(member, who));
-    if ours && t.bonus > 0 && own.is_some_and(|share| share <= drink) {
-        let asked: Vec<(&str, &str)> = POTIONS.iter().map(|p| (*p, who)).collect();
-        if let Some(item) = player.bridge.items_in_inventories(&asked)?.into_iter().flatten().next() {
-            return Ok(Some(Bonus::Drink(item)));
-        }
-        // (None of its own: one out of another's pack, drunk once it is there.)
-        if !t.used.iter().any(|u| u == LENT) {
-            if let Some((item, giver)) = lend(player, who)? {
-                return Ok(Some(Bonus::Hand(item, giver)));
-            }
+    if ours && t.bonus > 0 && own.is_some_and(|share| share <= rules.share(drink)) {
+        if let Some(bonus) = super::kit::draught(player, who, t)? {
+            return Ok(Some(bonus));
         }
     }
     if t.bonus > 0 {
@@ -607,7 +586,7 @@ pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reac
             }
         }
     }
-    if own.is_some_and(|share| share < 0.5) {
+    if own.is_some_and(|share| share < rules.share(0.5)) {
         if let Some(cost) = can_cast(player, who, t, "Shout_SecondWind", 0.0)? {
             return Ok(Some(Bonus::Spell("Shout_SecondWind", who.to_string(), cost)));
         }
@@ -900,7 +879,7 @@ mod tests {
 
     /// An enemy with these hit points at this distance, in sight or not.
     fn foe(name: &str, hp: i64, distance: f64, seen: bool) -> Foe {
-        Foe { name: name.into(), distance, hp, seen, at: [distance, 0.0, 0.0], asleep: false, controller: false }
+        Foe { name: name.into(), distance, hp, seen, at: [distance, 0.0, 0.0], asleep: false, controller: false, level: 1, whole: 1 }
     }
 
     #[test]

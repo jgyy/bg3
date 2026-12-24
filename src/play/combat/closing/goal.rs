@@ -94,7 +94,9 @@ pub(in crate::play::combat) fn make_for(player: &mut Player, who: &str, t: &mut 
     }
     // (Through the air first, by one who has the wings for it: atop the brain the crown lies fifty metres off over ridges and gaps, two rounds
     // of a mind flayer's levitation and four on foot, 2026-12-22.)
-    if !strike && d > WORTH_A_FLIGHT && arts::over_to(player, who, t, item, to, movement)? {
+    // (And onto a dais, however near: the crown stands on one three metres high, and the Emperor stood two turns at its foot, eight metres off and out of his spell's six, till the party
+    // about him was dead, 2026-12-24.)
+    if !strike && (d > WORTH_A_FLIGHT || to[1] - from[1] > LEDGE) && arts::over_to(player, who, t, item, to, movement)? {
         return Ok(Some(Step::Acted(format!("made for {item} through the air"))));
     }
     let walk = (d - 1.0).min(movement - 0.2);
@@ -119,6 +121,7 @@ pub(in crate::play::combat) fn make_for(player: &mut Player, who: &str, t: &mut 
         Some(_) => None,
         None => match story::chart::approach(player, who, to, walk)? {
             Some(at) => Some(at),
+            None if caster => story::chart::approach_anyhow(player, who, to, walk)?,
             None if !strike && !matches!(o.goal, Goal::Use(_) | Goal::UseOnce(_)) => story::chart::approach(player, who, [to[0], to[1] - FLOOR_BELOW, to[2]], walk)?,
             None => None,
         },
@@ -128,7 +131,7 @@ pub(in crate::play::combat) fn make_for(player: &mut Player, who: &str, t: &mut 
     if climb.is_none() && at.is_none() {
         // (Over the gap, where the way there takes one next: the Emperor stood at a ridge's edge atop the brain turn after turn, his
         // dash spent on no step, 2026-12-17.)
-        if !t.no_leap && leap_nearer(player, who, t, item, to, movement)? {
+        if !t.no_leap && leap_over(player, who, t, item, to, movement)? {
             return Ok(Some(Step::Acted(format!("made for {item} over a gap"))));
         }
         return Ok(None);

@@ -116,6 +116,7 @@ pub(super) fn patch_up(player: &mut Player, breather: bool) -> Result<Option<Ste
         return Ok(None);
     }
     let (least, spells, why) = if ahead { (PATCHED, PATCH_SPELLS, "before the fight ahead") } else { (HURT, HELPED_MENDS, "before the party goes on") };
+    let least = player.campaign.difficulty.share(least);
     let party = crate::play::story::party(player)?;
     for member in &party {
         let (Some(hp), Some(max)) = (player.bridge.hitpoints(member)?, player.bridge.max_hitpoints(member)?) else { continue };

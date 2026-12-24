@@ -38,7 +38,7 @@ pub(super) const CEREMORPH: Branch = Branch {
         ]),
         Leg::Main(&[
             "confront the Netherbrain",
-            "buy from the last trader among the allies",
+            "sell and buy all there is at the last trader among the allies",
             "walk out past the gathered allies",
             "topple the crumbling statue on the High Hall's stair",
             "break the High Hall's blocking door",

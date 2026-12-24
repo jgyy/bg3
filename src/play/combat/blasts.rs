@@ -287,7 +287,7 @@ mod tests {
 
     /// An enemy with these hit points standing at `at`, seen from the origin.
     fn foe(name: &str, hp: i64, at: Pos) -> Foe {
-        Foe { name: name.into(), distance: flat_distance([0.0; 3], at), hp, seen: true, at, asleep: false, controller: false }
+        Foe { name: name.into(), distance: flat_distance([0.0; 3], at), hp, seen: true, at, asleep: false, controller: false, level: 1, whole: 1 }
     }
 
     /// The blast of this name.

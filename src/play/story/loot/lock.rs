@@ -40,15 +40,13 @@ const DIFFICULTY: [(&str, &str); 3] =
     [("1", "Act1_Medium_fa621d38-6f83-4e42-a55c-6aa651a75d46"), ("2", "Act2_Medium_89f0acd4-346f-479d-8b7a-1a3eb5382f6d"), ("3", "Act3_Medium_77cee1c4-384a-4217-b670-67db3c7add57")];
 /// How long a locked container somebody could see picked is left before it is asked about again.
 pub(crate) const DEFER: Duration = Duration::from_secs(180);
-/// How far from a lock somebody who is alive and not of the party may be a witness, in metres (the crime is seen from
-/// 20, and a little more is kept: they walk).
+/// How far from a lock somebody who is alive and not of the party may be a witness, in metres (the crime is seen from 20, and a little more is kept: they walk).
 pub(crate) const WITNESS: f64 = 26.0;
 /// How near somebody hears a lock picked whether or not they see it, in metres.
 const HEARD: f64 = 6.0;
 /// How many questions are asked about each character who may be a witness.
 const WITNESS_ASKS: usize = 7;
-/// How far to the side of the way they face somebody is taken to see one who hides, as the cosine of the angle: all before them, and
-/// a little behind the line of their shoulders (the game's own cone is the narrower).
+/// How far to the side of the way they face somebody is taken to see one who hides, as the cosine of the angle: all before them, and a little behind the line of their shoulders (the game's own cone is the narrower).
 const ASIDE: f64 = -0.2;
 /// How soon one who is told to hide is seen hidden.
 const HIDES_WITHIN: Duration = Duration::from_secs(2);
@@ -62,7 +60,7 @@ const TRIES: u32 = 6;
 const BETWEEN: Duration = Duration::from_secs(1);
 /// The least of that in the bot's own time.
 const LEAST_BETWEEN: Duration = Duration::from_millis(250);
-/// How long a roll asked for is waited on before it counts as lost.
+/// How long a roll is waited on before it counts as lost.
 const ANSWER: Duration = Duration::from_secs(20);
 /// How long a set of tools handed over is waited for to turn up in the new pack.
 const HANDING: Duration = Duration::from_secs(4);
@@ -73,10 +71,8 @@ const HAND: (f64, f64) = (20.0, 3.5);
 const SURER: i64 = 3;
 /// How long one called to a lock is waited for, in the game's time, before the host picks it itself.
 const CALLED: Duration = Duration::from_secs(20);
-/// How long between two looks at somebody waited for is the longest that counts to their time (a second and a half goes by between two of them where
-/// the walk is begun anew each time).
+/// How long between two looks at somebody waited for is the longest that counts to their time (a second and a half goes by between two of them where the walk is begun anew each time).
 const BETWEEN_LOOKS: Duration = Duration::from_secs(3);
-
 /// How long whoever was found to pick a lock is kept to for it.
 const HAND_KEPT: Duration = Duration::from_secs(60);
 
@@ -221,14 +217,18 @@ impl Locks {
         self.refused.get(door).is_some_and(|r| r.seen)
     }
 
-    /// How the picking of `what` stands, `gap` being how long between two tries: Some(true) while a try is waited for or
-    /// the gap is not out, Some(false) once the tries are used up, None when a try may be made now.
+    /// How the picking of `what` stands, `gap` being how long between two tries: Some(true) while a try is waited for or the gap is not out, Some(false) once the tries are used up, None when a try may be made now.
     fn standing(&self, what: &str, gap: Duration) -> Option<bool> {
         match self.tries.get(what) {
             Some(t) if t.asked.is_some() || t.at.elapsed() < gap => Some(true),
             Some(t) if t.n >= TRIES => Some(false),
             _ => None,
         }
+    }
+
+    /// Whether a lock is being picked: a roll is in the air, or one failed a moment ago and the tries are not used up.
+    pub(in crate::play::story) fn at_work(&self) -> bool {
+        self.rolling() || self.tries.values().any(|t| t.n < TRIES && t.at.elapsed() < HANDING)
     }
 
     /// Whether a roll for a lock is in the air.
@@ -690,8 +690,8 @@ pub(crate) fn pick(player: &mut Player, who: &str, what: &str) -> Result<Picked,
     let who = &if locked { hand(player, who, what)? } else { who.to_string() };
     let picked = roll(player, who, what)?;
     // (Who picks a lock stands still for it: counted as stalled, the party left the Tabernacle's hatch two seconds after its lock had
-    // given, 2026-12-16.)
-    player.story.stood = None;
+    // given, 2026-12-16. Nor is its walk up to what lies behind it: the High Hall's outer pod was left so, the party near death, 2026-12-24.)
+    (player.story.stood, player.travel.nearing) = (None, None);
     if !matches!(picked, Picked::Underway) {
         // (Seen at it, the same one tries again in a moment.)
         if picked != Picked::No(SEEN) {

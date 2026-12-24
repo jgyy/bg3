@@ -427,6 +427,8 @@ pub(crate) fn settle(state_dir: &Path, new_game: bool, difficulty: Difficulty) -
         }
     }
     let pick = newest.filter(|n| n.id != wanted.id).and_then(|_| Pick::of(wanted));
+    // (Its own difficulty, whatever was wished for last: how careful the party is hangs on it, see `crate::rules`.)
+    let difficulty = wanted.place.map_or(difficulty, |(own, _)| own);
     Now { id: Some(wanted.id.clone()), difficulty, pick, ..Now::default() }
 }
 

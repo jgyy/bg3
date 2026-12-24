@@ -152,7 +152,26 @@ pub(in crate::play::combat) fn turn(
         return Ok(None);
     }
     let struck = acting::to_shoot_at(foes, objective);
+    let last = player.state.level.as_deref() == Some(LAST_LAND);
+    let at_crown = last && objective.is_some_and(|o| !o.casts.is_empty());
     if let Some(shape) = worn() {
+        // (The way into the brain's mind is open: it is gone through on one's own feet. Taking the form off costs nothing.)
+        if last && !at_crown && t.blows == 0 {
+            let mut worn = WORN.lock().unwrap_or_else(PoisonError::into_inner);
+            let asked = worn.and_then(|(_, asked)| asked);
+            if asked.is_some_and(|t| t.elapsed() < DISMISSED) {
+                // (It takes a moment, in which nothing is clawed at: a leap onto the dragon was ordered in it, 2026-12-24.)
+                return Ok(Some(None));
+            }
+            // (Asked for once and not done: the turn is fought in the form.)
+            if asked.is_none() {
+                *worn = Some((shape, Some(Instant::now())));
+                drop(worn);
+                log_info!(LOG, "{who} takes the Slayer's form off: there is a way to be gone through");
+                player.bridge.use_spell_here(who, DISMISS, who)?;
+                return Ok(Some(Some(Step::Acted("took the Slayer's form off".into()))));
+            }
+        }
         return claws(player, who, t, &struck, focus, movement, shape).map(Some);
     }
     // (Nobody is to be spared by one that kills with every blow.)
@@ -165,13 +184,15 @@ pub(in crate::play::combat) fn turn(
         cast(player, who, t, WORD, &cost, &enemy.name)?;
         return Ok(Some(Some(Step::Acted(format!("said the word that kills to {}", enemy.name)))));
     }
-    if player.state.level.as_deref() == Some(LAST_LAND) || objective.is_some_and(|o| under_fire(o, foes, player.state.round)) {
+    // (In the last land only while others hold the crown: nothing is asked of the host's hands there, and the form is as much life again. The user's wish, 2026-12-24.)
+    if last && !at_crown || !last && objective.is_some_and(|o| under_fire(o, foes, player.state.round)) {
         return Ok(None);
     }
     let Some(cost) = can_cast(player, who, t, FORM, 0.0)? else { return Ok(None) };
     let share = tactics::health(player, who)?.unwrap_or(1.0);
     let (left, full) = budget::slots(player, who)?;
-    if !worth_it(share, if full > 0.0 { left / full } else { 0.0 }, &struck) {
+    let slots = if at_crown || full <= 0.0 { f64::from(u8::from(at_crown)) } else { left / full };
+    if !worth_it(share, slots, &struck) || at_crown && share >= HURT {
         return Ok(None);
     }
     log_info!(LOG, "{who} takes on the Slayer's form ({:.0} % of its hit points, {left:.0} of {full:.0} slots left)", share * 100.0);
@@ -270,7 +291,7 @@ mod tests {
 
     /// An enemy in sight with so many hit points, so far off.
     fn foe(name: &str, hp: i64, distance: f64) -> Foe {
-        Foe { name: name.into(), distance, hp, seen: true, at: [0.0; 3], asleep: false, controller: false }
+        Foe { name: name.into(), distance, hp, seen: true, at: [0.0; 3], asleep: false, controller: false, level: 1, whole: 1 }
     }
 
     #[test]

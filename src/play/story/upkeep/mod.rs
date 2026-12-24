@@ -293,6 +293,8 @@ fn level_up(player: &mut Player) -> Result<(), BridgeError> {
 /// The rest the party needs now, if any.
 fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Option<Rest>, BridgeError> {
     // (A party short of four is not slept full: the roster goes to camp for a companion without a night's rest, `roster::step`.)
+    // (What was learnt on Explorer, as this campaign's difficulty has it: see `crate::rules`.)
+    let rules = player.campaign.difficulty;
     let mut hurt = None;
     let (mut left, mut full) = (0.0, 0.0);
     let mut drained = None;
@@ -302,7 +304,7 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
             // leave it, is neither dead nor down, and a rest is what mends it.)
             // (Nor one who lost them all this moment: Lae'zel, falling into a chasm, was not dead yet by the game's word, and the night
             // slept for her made the save the party woke in one with her dead, 2026-12-18.)
-            if max > 0 && (hp as f64) < HURT * max as f64 && hurt.is_none() && (hp > 0 || (player.story.upkeep.at_none.stands(&member) && !player.bridge.is("IsDead", &member)?)) {
+            if max > 0 && (hp as f64) < rules.share(HURT) * max as f64 && hurt.is_none() && (hp > 0 || (player.story.upkeep.at_none.stands(&member) && !player.bridge.is("IsDead", &member)?)) {
                 hurt = Some(format!("{member} is at {hp}/{max} hit points"));
             }
             if hp > 0 {
@@ -348,7 +350,7 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
     // an hour, "going back to camp doing nothing", the user, 2026-12-18). (And those the party fell to worn are worth another try
     // once it is whole: once a level.)
     if player.story.current().is_some_and(|o| o.goal == Goal::Hunt) {
-        let worn = full > 0.0 && left < FRESH_SLOTS * full;
+        let worn = full > 0.0 && left < rules.share(FRESH_SLOTS) * full;
         if worn && crate::play::trade::supplies(player)? >= crate::play::trade::SPARE {
             log_info!(LOG, "the camp has a night's supplies to spare and the party is worn ({left:.0} of {full:.0} spell slots left): long rest before the hunt");
             let level = player.bridge.level(host)?;
@@ -372,13 +374,13 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
     // A fight the walkthrough knows to be a hard one is gone into rested: a long rest first (once for the
     // objective: what a rest does not mend, another will not either), when the party is not near its best.
     if let Some(name) = player.story.current().filter(|o| o.rested && player.story.upkeep.rested_for != Some(o.name)).map(|o| o.name) {
-        let mut worn = full > 0.0 && left < FRESH_SLOTS * full;
+        let mut worn = full > 0.0 && left < rules.share(FRESH_SLOTS) * full;
         // (Hit points are a short rest's to mend, which costs the camp nothing; a night is slept for them only where none is left and
         // somebody is hurt, see above.)
         let mut tired = false;
         for member in super::party(player)? {
             if let (Some(hp), Some(max)) = (player.bridge.hitpoints(&member)?, player.bridge.max_hitpoints(&member)?) {
-                tired |= max > 0 && hp > 0 && (hp as f64) < FRESH * max as f64;
+                tired |= max > 0 && hp > 0 && (hp as f64) < rules.share(FRESH) * max as f64;
             }
         }
         if tired && short_left {
@@ -663,6 +665,9 @@ pub(crate) const OBJECTIVE_SAVES: Duration = Duration::from_secs(60);
 /// and takes the game with it).
 pub(crate) const SAVE_EVERY: Duration = Duration::from_secs(5 * 60);
 
+/// How long after one refused an owed save is tried again.
+const OWED_EVERY: Duration = Duration::from_secs(2);
+
 /// How far from anything too strong for the party, or from where it fell, a save along the way is made: one made by
 /// such a place leads straight back into it.
 const SAVE_CLEAR: f64 = 60.0;
@@ -800,7 +805,8 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     }
     // (A restoration station about restores all a long rest does, and costs no night: the party climbed the brain stem to the last
     // battle worn, ten metres from one, 2026-12-17.)
-    if rest.is_some() && !in_camp {
+    // (And before what is to be gone at rested, however little is missing: up the stem to the brain it went at three quarters of its life, past the pod ten metres off, three times, 2026-12-24.)
+    if (rest.is_some() || player.story.current().is_some_and(|o| o.rested && o.level == "END_Main")) && !in_camp {
         if let Some(step) = stations::restore(player, host)? {
             return Ok(Some(step));
         }
@@ -883,6 +889,11 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     // (Now and then on the way, out of fights and talks: a crash of the game, or a fall, then costs little. Not in the
     // middle of what is not to be taken up halfway.)
     let careful = player.travel.solo || player.story.current().is_some_and(|o| o.stays || !o.unseen.is_empty());
+    // (One owed, for a fight won in the midst of fire, is made as soon as nobody stands in harm, whoever is hurt: the High Hall's courtyard was won against thirty-two in thirteen rounds, the
+    // save of it was put off for the party's wounds, and the next fight took it all back, 2026-12-24.)
+    if !in_camp && !careful && player.save_owed.is_some_and(|t| t.elapsed() >= OWED_EVERY) && crate::play::party::fares(player, 0.0)? {
+        player.save()?;
+    }
     if !in_camp && !careful && player.saved_at.get_or_insert_with(Instant::now).elapsed() >= SAVE_EVERY && crate::play::party::hale(player)? && out_of_harm(player, host)? {
         log_info!(LOG, "a good way on since the last save: saving the game (quicksave)");
         player.save()?;

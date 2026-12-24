@@ -49,7 +49,7 @@ pub(super) use jumps::{in_company, in_the_air};
 use jumps::{jump, LONG_FALL};
 use ladders::{doorways, other_end, CLIMBS, GATES, LEAPS};
 use measure::stood_on;
-pub(crate) use measure::{afoot, climb_towards, every_way, footholds, ground, kept_about, walks_within, walks_within_each, FOOTHOLDS};
+pub(crate) use measure::{afoot, approach_anyhow, climb_towards, every_way, footholds, ground, kept_about, walks_within, walks_within_each, FOOTHOLDS};
 pub use measure::{approach, comes_back, cramped, deadly_at, on_foot, passes_by, short_of, walk_length, walked_length, walks_from, walks_from_each, walks_to, way_end, way_there, Walks};
 pub(crate) use passages::{doors_into, leads_elsewhere, locked_into, locks_anew, passing, try_gaps, unlock_to_use};
 use passages::{party_at, passages, usable};

@@ -40,6 +40,8 @@ const CAMP_ROUND: &str = "buy from the camp's traders";
 const CAMP_AGAIN: Duration = Duration::from_secs(10 * 60);
 /// How long a round of the camp's traders counts as under way after it was last gone on with (the party may be called away from it).
 const CAMP_PACE: Duration = Duration::from_secs(20);
+/// How many times a round is begun over in the last land.
+const AGAIN_MOST: u32 = 3;
 /// How many trades may go wrong at one shop before the party goes on to the next.
 const BROKEN_MOST: u32 = 2;
 /// How far from the host a trader of the camp's round stands to be in the camp (one of its guests who sells elsewhere too, Barcus at
@@ -57,6 +59,8 @@ pub(super) struct Tour {
     shop: Option<&'static str>,
     /// whether that shop is done with
     done: bool,
+    /// how many times the round was begun over (in the last land: see [`round`])
+    again: u32,
     /// how many trades went wrong there
     broken: u32,
     /// the ware picked last (its GUID)
@@ -146,12 +150,20 @@ fn round(player: &mut Player, host: &str, name: &'static str, shops: &'static [&
         return Ok(Some(Step::Waited(format!("{name}: at the shops"))));
     }
     let purse = loot::gold(player, host)?;
+    let last = crate::play::combat::kit::all_out(player);
     let (Some(here), Some(level)) = (player.bridge.position(host)?, player.bridge.region(host)?) else { return Ok(Some(Step::Waited(format!("{name}: nowhere yet")))) };
     let Some(mut tour) = player.trade.tour.take() else { return Ok(None) };
     if tour.done || tour.broken >= BROKEN_MOST {
         (tour.shop, tour.done, tour.broken) = (None, false, 0);
     }
-    while let Some(purse) = Some(purse).filter(|gold| *gold >= PURSE) {
+    // (In the last land a keeper paid for his wares has the gold to buy from the party again: sold to and bought from until there is nothing left to sell. Koll paid 824 gold for the first
+    // forty-two things, had it all back for his bombs and arrows, and his healing potions were left on the shelf, 2026-12-24.)
+    if last && tour.shop.is_none() && tour.left.is_empty() && tour.again < AGAIN_MOST && pack::for_sale(player, host)?.0.len() >= SOLD_LEAST {
+        tour.again += 1;
+        tour.left = shops.to_vec();
+        log_info!(LOG, "{name}: there is more to sell, and the shops have gold again: round {}", tour.again + 1);
+    }
+    while let Some(purse) = Some(purse).filter(|gold| *gold >= PURSE || last) {
         let (shop, again) = match tour.shop {
             Some(shop) => (shop, true),
             None => match nearest(player, host, &level, here, within, &mut tour.left)? {
@@ -233,7 +245,9 @@ pub(super) fn pick(player: &mut Player, host: &str, items: &[String], wares: &[W
     let Some(tour) = player.trade.tour.clone() else { return Ok(None) };
     let purse = loot::gold(player, host)?;
     let level = player.bridge.level(host)?.unwrap_or(1);
-    let kept = kept_back(level);
+    // (In the last land gold is good for nothing after this: all of it goes, on every potion there is, then on the fights' kit, the cheapest first for the most of it.)
+    let last = crate::play::combat::kit::all_out(player);
+    let kept = if last { 0 } else { kept_back(level) };
     // (What was refused once is worth nothing to anybody who chooses.)
     let open: Vec<Ware> = items.iter().zip(wares).map(|(item, w)| if tour.refused.contains(guid(item)) { Ware { worth: 0, ..*w } } else { *w }).collect();
     let (mut fits, mut keep, mut choice) = (None, 0, None);
@@ -251,6 +265,9 @@ pub(super) fn pick(player: &mut Player, host: &str, items: &[String], wares: &[W
                 kit::tools_count(player)?;
                 (kit::choose_tool(&player.trade.held, &open), 0)
             }
+            Want::Potions if last => (kit::choose_potion(&within(&open, purse, rate)), 0),
+            Want::Kit if last && !first => (kit::choose_any(&within(&open, purse, rate)), 0),
+            Want::Supplies if last => (None, 0),
             Want::Potions if kit::potions(player)? < kit::potions_wanted(story::party(player)?.len(), purse) => (kit::choose_potion(&open).filter(|(_, worth)| *worth <= purse), 0),
             Want::Gear => match market::best(player, host, &offered, (purse, kept), first, &tour.dressed)? {
                 Some(buy) => {
@@ -281,6 +298,11 @@ pub(super) fn pick(player: &mut Player, host: &str, items: &[String], wares: &[W
         (tour.fits, tour.keep) = (fits, keep);
     }
     Ok(choice)
+}
+
+/// `open` with what `purse` does not pay for, at `rate` times its worth, worth nothing to anybody.
+fn within(open: &[Ware], purse: i64, rate: f64) -> Vec<Ware> {
+    open.iter().map(|w| if w.worth as f64 * rate <= purse as f64 { *w } else { Ware { worth: 0, ..*w } }).collect()
 }
 
 /// The ware picked last is not bought after all: it is picked no more.

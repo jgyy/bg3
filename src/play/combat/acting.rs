@@ -5,6 +5,8 @@ use super::classes;
 use super::*;
 use crate::play::story::walkthrough::{Done, Goal};
 
+/// How near a barbarian an enemy stands to make use of its baring itself, in metres: a walk and a blow, or a shot.
+const NEAR_BARED: f64 = 9.0;
 /// The share of its hit points below which a caster walks no nearer the enemy.
 const HURT_CASTER: f64 = 0.5;
 /// The party's non-lethal blows: a passive toggled for the whole party, and the status it gives while on.
@@ -378,9 +380,13 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
         }
         // (Who is to cast it, under a sanctuary, strikes nobody on the way: a blow ends the sanctuary, and the Emperor struck a mind
         // flayer the turn Shadowheart warded him, and was cut down at twenty metres from the crown, 2026-12-17.)
-        if closing::casts_there(player, who, o, None)? && player.bridge.has_status(who, SANCTUARY)? {
+        let caster = closing::casts_there(player, who, o, None)?;
+        if let Some(step) = if caster { closing::hide(player, who, t)? } else { None } {
+            return Ok(Some(step));
+        }
+        if caster && (player.bridge.has_status(who, SANCTUARY)? || closing::unseen(player, who)?) {
             (t.actions, t.blows, t.bonus) = (0, 0, 0);
-            log_info!(LOG, "{who} keeps its sanctuary: no blow on the way, for {}", o.name);
+            log_info!(LOG, "{who} keeps its sanctuary, or unseen: no blow on the way, for {}", o.name);
             return Ok(None);
         }
     }
@@ -513,7 +519,11 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             // (One in range but out of sight, round a corner or up a ledge, is walked nearer too: half the way, for
             // a line of sight.)
             let want = if enemy.distance <= range { (enemy.distance / 2.0).max(OUT_OF_SIGHT_NEAR) } else { range - WELL_WITHIN };
-            if enemy.seen && (range..range + JUST_OUT).contains(&enemy.distance) && !t.stepped.contains(&enemy.name) && tactics::health(player, who)?.is_none_or(|share| share >= HURT_CASTER) {
+            if enemy.seen
+                && (range..range + JUST_OUT).contains(&enemy.distance)
+                && !t.stepped.contains(&enemy.name)
+                && tactics::health(player, who)?.is_none_or(|share| share >= player.campaign.difficulty.share(HURT_CASTER))
+            {
                 // (Just out of range: the engine's own walk up, as a player's click on it makes. It finds its own way
                 // (a hop down to a lower rock) or refuses, where the map's walk led nowhere nearer.)
                 t.stepped.push(enemy.name.clone());
@@ -527,7 +537,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
                 return Ok(Some(Step::Acted(format!("struck at {}", enemy.name))));
             }
             // (A caster hurt stays where it is: walked up to an ogre at one hit point, it went down again and again.)
-            let hurt = tactics::health(player, who)?.is_some_and(|share| share < HURT_CASTER);
+            let hurt = tactics::health(player, who)?.is_some_and(|share| share < player.campaign.difficulty.share(HURT_CASTER));
             // (One beyond what this turn's walk brings into range is not gone after while another is in range as it stands.)
             let another = afar.iter().filter(|e| e.seen && !e.asleep && e.distance <= range).min_by_key(|e| e.hp);
             let in_time = enemy.distance - range <= movement || another.is_none();
@@ -640,7 +650,8 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             // (A barbarian's first blow of the turn is a reckless one: every blow of the turn then lands more often.)
             // (Struck from where the barbarian stands, so only at an enemy right beside it; refused, the plain blow
             // is ordered next.)
-            let reckless = whole && enemy.distance <= BESIDE + 0.5 && !hovers && knows(tactics::RECKLESS) && !t.used.iter().any(|u| u == tactics::RECKLESS);
+            let bared = player.campaign.difficulty.reckless(tactics::raging(player, who)?, foes.iter().filter(|e| !e.asleep && e.distance <= NEAR_BARED).count());
+            let reckless = bared && whole && enemy.distance <= BESIDE + 0.5 && !hovers && knows(tactics::RECKLESS) && !t.used.iter().any(|u| u == tactics::RECKLESS);
             // (At one to be knocked out, the story's plain attack first: it was seen to spare. Refused, the blow struck
             // from where the striker stands, then the one walked up to, while the enemy is far from falling: no blow
             // kills it then, whatever the game makes of the party's blows being non-lethal. The story's attack alone,
@@ -797,7 +808,7 @@ pub(super) fn spare_action(player: &mut Player, who: &str, t: &mut Turn, foes: &
     if t.actions == 0 || t.blows > 0 || t.silenced || foes.iter().all(|f| f.asleep) {
         return Ok(None);
     }
-    if let Some(step) = kit::mend(player, who, t, kit::MEND)? {
+    if let Some(step) = kit::mend(player, who, t, player.campaign.difficulty.share(kit::MEND))? {
         return Ok(Some(step));
     }
     if !tactics::raging(player, who)? {
@@ -830,7 +841,7 @@ pub(super) fn spare_action(player: &mut Player, who: &str, t: &mut Turn, foes: &
 pub(super) fn once_more(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<bool, BridgeError> {
     let Some(near) = foes.iter().filter(|f| !f.asleep).min_by(|a, b| a.distance.total_cmp(&b.distance)).filter(|_| t.actions > 0 && t.blows == 0) else { return Ok(false) };
     let health = tactics::health(player, who)?;
-    if !t.again && health.is_none_or(|share| share >= HURT_CASTER) {
+    if !t.again && health.is_none_or(|share| share >= player.campaign.difficulty.share(HURT_CASTER)) {
         t.again = true;
         t.no_leap = false;
         t.out_of_reach.clear();
@@ -856,7 +867,8 @@ pub(super) fn once_more(player: &mut Player, who: &str, t: &mut Turn, foes: &[Fo
 /// and can pay for it, walking up where it is cast by touch. The spell and on whom, when one was cast.
 fn ward(player: &mut Player, who: &str, t: &mut Turn, objective: Option<&'static Objective>) -> Result<Option<(&'static str, &'static str)>, BridgeError> {
     let Some(o) = objective else { return Ok(None) };
-    for &spell in o.wards {
+    // (Those of the fight for the crown are laid by [`closing::keep`], each in its time: the bond, cast on the way there, had the Emperor's hurt kill Shadowheart, 2026-12-24.)
+    for &spell in o.wards.iter().filter(|_| o.casts.is_empty()) {
         for &kept in o.guard.iter().filter(|k| **k != story::HOST) {
             if player.story.warded.contains(&(o.name, spell, kept)) || !player.bridge.has_spell(who, spell)? {
                 continue;

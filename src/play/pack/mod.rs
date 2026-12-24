@@ -42,6 +42,12 @@ static LOG: Logger = Logger::new("bg3bot.pack");
 
 /// How often the party is looked at for who is laden.
 const LOOK_EVERY: Duration = Duration::from_secs(8);
+/// How many scrolls are handed round at one look in the last land.
+const HANDED: usize = 6;
+/// How many sets of thieves' tools the last doors are left, once the rest are sold there.
+const TOOLS_KEPT: i64 = 4;
+/// What is not sold even in the last land, a part of its name each: the gold itself, what opens the last doors, what the story still asks for.
+const KEPT_TO_THE_END: [&str; 8] = ["LOOT_Gold", "ThievesTools", "Torch", "Orphic", "Netherstone", "PuzzleBox", "Underwear", "ARM_Camp"];
 /// How long the host is let stand at most to drink an elixir (about one second and a half, as a rule).
 const DRINKS: Duration = Duration::from_millis(2500);
 /// The files of the game's data that tell what a thing weighs.
@@ -241,6 +247,13 @@ impl Thing {
         !self.used_up && !NEVER_SELL.iter().any(|w| self.item.contains(w)) && (self.junk || self.wearable || self.item.contains("LOOT_"))
     }
 
+    /// Whether it goes for gold in the last land, where nothing comes after: all that is plain, not worn and of no use in a fight, by its `kind` (its template). The food goes too, no night
+    /// being slept there any more, and the thieves' tools but for those the last doors ask for ([`for_sale`] sees to them). The user: "spam gold buy everything", 2026-12-24.
+    fn goes_at_last(&self, kind: &str) -> bool {
+        let fought_with = crate::play::combat::kit::of_use(kind) || POTIONS.iter().any(|p| kind.ends_with(guid(p))) || kind.contains("Healing");
+        !(self.worn || self.bag || self.story || self.magic() || kind.is_empty() || fought_with || KEPT_TO_THE_END.iter().any(|w| kind.contains(w) || self.item.contains(w)))
+    }
+
     /// Whether it may be sent off when its holder is laden still with nothing spare left (potions stay: they are
     /// what a pack is for).
     fn ballast(&self) -> bool {
@@ -324,7 +337,31 @@ fn spare_copies(things: &mut [Thing]) {
 /// The things in `holder`'s pack a trader may have (see [`Thing::sellable`]), and what they are worth together in gold.
 pub(crate) fn for_sale(player: &mut Player, holder: &str) -> Result<(Vec<String>, i64), BridgeError> {
     let weights = weights(player);
-    let sellable: Vec<Thing> = things(player, &weights, holder)?.into_iter().filter(Thing::sellable).collect();
+    let last = crate::play::combat::kit::all_out(player);
+    let mut carried = things(player, &weights, holder)?;
+    if last {
+        // (What the things are is asked of the game: a thing's own name may be another than its kind's.)
+        let asks: Vec<Value> = carried.iter().map(|t| json!({ "query": "GetTemplate", "args": [t.item, null] })).collect();
+        let kinds: Vec<String> = player.bridge.batch(&asks)?.iter().map(|a| a.pointer("/args/1").and_then(Value::as_str).unwrap_or_default().to_string()).collect();
+        // (Thieves' tools: a few go to another of the party for the last doors, the rest for gold. Eighteen sets were worth more than the purse held.)
+        let other = story::party(player)?.into_iter().find(|m| !same(m, holder));
+        let mut kinds = kinds.into_iter();
+        let mut spare_tools = Vec::new();
+        carried.retain(|t| {
+            let Some(kind) = kinds.next() else { return false };
+            if other.is_some() && kind.contains("ThievesTools") && t.amount > TOOLS_KEPT {
+                spare_tools.push(t.item.clone());
+                return true;
+            }
+            t.goes_at_last(&kind)
+        });
+        for (tools, other) in spare_tools.iter().zip(other.iter()) {
+            player.bridge.call("ToInventory", &[json!(tools), json!(other), json!(TOOLS_KEPT), json!(0), json!(0)])?;
+        }
+    } else {
+        carried.retain(Thing::sellable);
+    }
+    let sellable = carried;
     let mut worth = 0;
     let asks: Vec<Value> = sellable.iter().map(|t| json!({ "query": "ItemGetGoldValue", "args": [t.item, null] })).collect();
     let answers = player.bridge.batch(&asks)?;
@@ -555,6 +592,31 @@ fn hand_scrolls(player: &Player, host: &str, members: &[String]) -> Result<bool,
     Ok(true)
 }
 
+/// In the last land hands round what the fights use, a few things at a look, in the midst of a fight too: every scroll evenly among those who read them (thirty-five lay in the Dark Urge's
+/// pack, which reads one a turn, and Shadowheart and the Emperor stood beside it with cantrips: "spam ALL ITEMS SKILLS ETC, its final battle no saving", the user, 2026-12-24), the soul
+/// coins to Karlach, a flask of haste spores to each. Whether anything changed hands.
+pub(super) fn hand_round(player: &Player, host: &str, members: &[String]) -> Result<bool, BridgeError> {
+    if !crate::play::combat::kit::all_out(player) {
+        return Ok(false);
+    }
+    let mut readers: Vec<String> = Vec::new();
+    for member in members {
+        if same(member, host) || !crate::play::combat::tactics::rager(player, member)? {
+            readers.push(member.clone());
+        }
+    }
+    let scrolls = crate::play::combat::kit::templates();
+    let mut handed = false;
+    for _ in 0..HANDED {
+        if !even(player, members, &readers, &scrolls, "a scroll to read in fights")? {
+            break;
+        }
+        handed = true;
+    }
+    let karlach: Vec<String> = members.iter().filter(|m| same(m, story::walkthrough::KARLACH)).cloned().collect();
+    Ok(share(player, members, &karlach, &[crate::play::combat::kit::SOUL_COIN], "a soul coin")? || handed)
+}
+
 /// Sends `thing` from `holder`'s pack to the camp's chest, as a player's "Send to Camp" does.
 fn send(player: &mut Player, holder: &str, thing: &Thing) -> Result<(), BridgeError> {
     player.bridge.call("SendToCampChest", &[json!(thing.item), json!(holder)])?;
@@ -623,6 +685,7 @@ pub fn tidy(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     let grenades: Vec<&str> = crate::play::combat::kit::grenades().into_iter().filter(|g| !(owed && g.starts_with(crate::play::story::BOMB_KIND))).collect();
     if share(player, &members, &members, &[REVIVIFY_SCROLL], "a scroll of revivify")?
         || even(player, &members, &members, &POTIONS, "a healing potion")?
+        || hand_round(player, host, &members)?
         || hand_scrolls(player, host, &members)?
         || share(player, &members, &strikers, &[crate::play::combat::kit::SPEED], "a potion of speed")?
         || share(player, &members, &strikers, &crate::play::combat::kit::coatings(), "a weapon coating")?

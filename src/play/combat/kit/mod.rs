@@ -24,6 +24,7 @@
 mod arrows;
 mod bide;
 mod days;
+mod draughts;
 mod elixirs;
 mod scrolls;
 mod volley;
@@ -42,6 +43,7 @@ pub(crate) use arrows::arrows;
 pub(super) use arrows::nock;
 pub(super) use bide::{bide, LIGHTNING_WARD};
 pub(crate) use days::{days, read_out, small};
+pub(super) use draughts::draught;
 pub(crate) use elixirs::elixirs;
 pub(super) use scrolls::pick;
 pub(super) use volley::{mend, open, MEND};
@@ -52,7 +54,7 @@ const LAST_LAND: &str = "END_Main";
 
 /// Whether the party keeps nothing back any more: in the last land every scroll, bomb, arrow, potion and spell slot is spent as soon as it
 /// tells at all, whatever the fight ("its already closing in final battle just spam all the finite items resources", the user, 2026-12-22).
-pub(super) fn all_out(player: &Player) -> bool {
+pub(crate) fn all_out(player: &Player) -> bool {
     player.state.level.as_deref() == Some(LAST_LAND)
 }
 
@@ -62,6 +64,23 @@ pub(crate) fn templates() -> Vec<&'static str> {
     let mut all = scrolls::templates();
     all.extend(wards::templates());
     all
+}
+
+/// Whether the thing `template` names is one the party still uses in the last land, in a fight or before one: kept there when all else is sold for gold.
+pub(crate) fn of_use(template: &str) -> bool {
+    static LIST: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    let list = LIST.get_or_init(|| {
+        let mut all = templates();
+        all.extend(shopping().iter().map(|(t, _)| *t));
+        all.extend(grenades());
+        all.extend(arrows());
+        all.extend(coatings());
+        all.extend(elixirs::templates());
+        all.extend(days::templates());
+        all.extend([SOUL_COIN, HASTE_FLASK.0]);
+        all
+    });
+    list.iter().any(|t| template.ends_with(crate::bridge::osi::guid(t)))
 }
 
 /// What the party buys for its hard fights when it has the gold, the most telling first: each thing's template and how many of it the
@@ -77,6 +96,7 @@ pub(crate) fn shopping() -> &'static [(&'static str, i64)] {
         list.extend(GRENADES.iter().filter(|g| !g.undead && g.crowd <= 2).map(|g| (g.template, 3)));
         list.extend(days::shopping());
         list.extend(COATINGS[1..7].iter().map(|(t, _)| (*t, 1)));
+        list.extend(arrows::shopping());
         list
     })
 }
@@ -91,6 +111,12 @@ pub(super) fn spend(player: &Player, who: &str, template: &str) -> Result<(), Br
 const RAISERS: i64 = 2;
 /// The potion of speed.
 pub(crate) const SPEED: &str = "CONS_Potion_Speed_ad9f3f24-d755-48b6-aa7b-c34da068209f";
+/// Karlach's fuel, a soul coin: a drink of it (a bonus action, hers alone) sets every blow of her rage on fire until the next long rest; and the status it leaves.
+pub(crate) const SOUL_COIN: &str = "LOOT_SoulCoin_8c68e68d-96d4-45d6-804c-5f31ac948ff3";
+/// The status it leaves.
+const FURY: &str = "ORI_KARLACH_INFERNAL_FURY";
+/// The flask of haste spores and the spell it bursts into: whoever stands within its two metres is hasted for a turn (one more action, two more to its armour), with no lethargy after it.
+pub(super) const HASTE_FLASK: (&str, &str) = ("ALCH_Solution_Grenade_SporesHaste_6008231b-9f5a-44f6-8050-14586b7626fd", "Projectile_WhiteSporeCloud_Grenade");
 /// The status a potion of speed gives (haste's, under a name of its own).
 pub(super) const SPEEDY: &str = "POTION_OF_SPEED";
 /// The weapon coatings, best first, and whether each is a poison (nothing to the undead): the toxins by the harm they
@@ -145,10 +171,11 @@ const fn grenade_of(template: &'static str, spell: &'static str, radius: f64) ->
 /// grease bottle (grease over its 3 m, whoever fails its save prone: the grease spell's burst is the bottle's, a metre wider), holy
 /// water (the undead's bane), the spiked bulb (a point and a bleeding over 4 m: only where three stand in it). (The vacuum bulb pulls
 /// whoever is within 6 m five metres in, the party's own too, and is left in the pack.)
-const GRENADES: [Grenade; 9] = [
+const GRENADES: [Grenade; 10] = [
     grenade_of("LOOT_Throwable_Spell_FrozenOrb_e4478067-bd82-4586-a68f-e03a087a494c", "Projectile_FreezingSphere_Hurl_Bomb", 6.0),
     grenade_of("WPN_Grenade_Orthon_A_f8a1cb8d-3e40-4c33-8a92-92ee742b6439", "Projectile_MineExplosion_Orthon", 4.0),
     grenade_of("GRN_Bomb_Orthon_29d32b36-390f-4fe8-b27b-931393d76c2a", "Projectile_MineExplosion_Orthon", 4.0),
+    grenade_of("GRN_UNI_BrilliantRetort_11f7c9b6-6210-44f2-ae59-2f61f6ad7563", "Projectile_UNI_BrilliantRetort", 4.0),
     grenade_of("GRN_Bomb_A_278271f9-3fbc-4cf7-a5dc-b36527f521b2", "Projectile_Grenade_Bomb", 4.0),
     grenade_of("GRN_FireFlask_A_0b1aa718-fe45-4e4c-8811-ced51c581075", "Projectile_AlchemistFire", 3.0),
     grenade_of("GRN_AcidBottle_A_3850ec1a-d951-45b7-9363-dc82e20bd28a", "Projectile_Grenade_AcidBottle", 2.0),
@@ -238,6 +265,11 @@ pub(super) fn bonus(player: &mut Player, who: &str, foes: &[Foe], before: bool) 
     if tactics::caster(who) {
         return Ok(None);
     }
+    if free && crate::bridge::osi::same(who, crate::play::story::walkthrough::KARLACH) && !player.bridge.has_status(who, FURY)? {
+        if let Some(item) = player.bridge.items_in_inventories(&[(SOUL_COIN, who)])?.into_iter().flatten().next() {
+            return Ok(Some(Bonus::Use(item, "a soul coin", false)));
+        }
+    }
     let coated = (guid(who).to_string(), "kit:coating".to_string());
     if before || player.combat.used.contains(&coated) {
         return Ok(None);
@@ -287,7 +319,7 @@ mod tests {
         let bought: Vec<&str> = shopping().iter().map(|(t, _)| *t).collect();
         assert_eq!(bought.iter().collect::<std::collections::BTreeSet<_>>().len(), bought.len(), "nothing is on the list twice");
         assert!(bought.iter().any(|t| t.starts_with("GRN_Bomb_A")), "smokepowder bombs are bought");
-        let foe = |hp: i64| Foe { name: "ogre".into(), distance: 5.0, hp, seen: true, at: [0.0; 3], asleep: false, controller: false };
+        let foe = |hp: i64| Foe { name: "ogre".into(), distance: 5.0, hp, seen: true, at: [0.0; 3], asleep: false, controller: false, level: 1, whole: 1 };
         assert!(!hard(&[foe(30), foe(30)]), "two weak ones");
         assert!(hard(&[foe(95)]), "one strong one");
         assert!(hard(&[foe(10), foe(10), foe(10), foe(10)]), "many");
@@ -295,7 +327,7 @@ mod tests {
 
     #[test]
     fn a_burst_catches_who_stands_in_it_on_its_floor() {
-        let foe = |x: f64, y: f64, hp: i64| Foe { name: "goblin".into(), distance: x, hp, seen: true, at: [x, y, 0.0], asleep: false, controller: false };
+        let foe = |x: f64, y: f64, hp: i64| Foe { name: "goblin".into(), distance: x, hp, seen: true, at: [x, y, 0.0], asleep: false, controller: false, level: 1, whole: 1 };
         let foes = [foe(0.0, 0.0, 10), foe(2.0, 0.0, 20), foe(3.5, 0.0, 5), foe(1.0, 6.0, 40)];
         assert_eq!(crowd(&foes, [0.0; 3], 2.0), (2, 30), "the one beside it, not the one farther off nor the one on a ledge above");
         assert_eq!(crowd(&foes, [0.0; 3], 4.0), (3, 35));
