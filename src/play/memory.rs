@@ -58,6 +58,12 @@ pub struct Memory {
     /// those of them that nothing came of, each with when that was first found (seconds of the calendar)
     #[serde(default)]
     pub fruitless: BTreeMap<String, u64>,
+    /// the enemies no hunt goes after any more: none of the party came to them
+    #[serde(default)]
+    pub prey_left: BTreeSet<String>,
+    /// the party's level when the hunts were last taken up again
+    #[serde(default)]
+    pub hunted_at: Option<i64>,
     /// the side matters done by coming to a place, each with when the party came to it (seconds of the calendar)
     #[serde(default)]
     pub came_to: BTreeMap<String, u64>,
@@ -91,9 +97,9 @@ pub struct Memory {
     /// the tiles of ground no walk got the party to, by level, and how many times (see `story::explore`)
     #[serde(default)]
     pub failed: BTreeMap<String, Vec<([i32; 3], u32)>>,
-    /// where jumps did not land more than once (a wall the map took for a gap: no jump is planned about it)
+    /// where jumps did not land more than once, by level (a wall the map took for a gap: no jump is planned about it)
     #[serde(default)]
-    pub failed_jumps: Vec<[f64; 3]>,
+    pub jumps_failed: BTreeMap<String, Vec<[f64; 3]>>,
     /// the pass of exploring under way, and the spots it left (a restart does not walk to them all again)
     #[serde(default)]
     pub unreached: (String, BTreeSet<[i32; 3]>),
@@ -103,9 +109,10 @@ pub struct Memory {
     /// the waypoints the party has stood by, by level (a level's waypoints are walked to once)
     #[serde(default)]
     pub shrines: BTreeMap<String, BTreeSet<String>>,
-    /// where the game refused a jump outright (bars or a rail the map took for a gap: none is planned about it for hours)
+    /// where the game refused a jump outright, by level (bars or a rail the map took for a gap: none is planned about it for hours. Kept
+    /// without their levels, 121 spots of the city and the shadow lands shut the climbs of the monastery's ruins, 2026-12-25.)
     #[serde(default)]
-    pub refused_jumps: Vec<[f64; 3]>,
+    pub jumps_refused: BTreeMap<String, Vec<[f64; 3]>>,
     /// the climbs and gaps without an item the party was ordered over again and again to no avail (no way is planned over them
     /// for hours), by the place they lead to
     #[serde(default)]
@@ -216,6 +223,8 @@ impl Player {
         self.state.made = kept.made.clone();
         self.story.restore_fruitless(&kept.fruitless);
         self.story.restore_came_to(&kept.came_to);
+        // (Forgotten, every bot begun again sent the party round all the hunts of the land once more, 2026-12-25.)
+        (self.story.hunt.left_for_good, self.story.hunt.taken_up_at) = (kept.prey_left.clone(), kept.hunted_at);
         crate::play::story::walkthrough::act1::sweep::hunts_mended(self);
         self.travel.chasms = kept.chasms.clone();
         self.story.waypoints.places = kept.waypoints.clone();
@@ -241,7 +250,7 @@ impl Player {
         self.story.explore.visits.opened = kept.areas_opened.clone();
         self.story.explore.restore(&kept.failed, &kept.unreached);
         self.story.talkers.restore(&kept.chatted);
-        self.travel.chart.restore_jumps(&kept.failed_jumps, &kept.refused_jumps);
+        self.travel.chart.restore_jumps(&kept.jumps_failed, &kept.jumps_refused);
         self.travel.chart.tired.extend(kept.tired_climbs.iter().map(|key| (key.clone(), std::time::Instant::now())));
         self.story.loot.finds.seen_to.clone_from(&kept.finds);
         (self.steam.anew, self.steam.earned) = (kept.quests, kept.earned.clone());
@@ -311,7 +320,7 @@ impl Player {
 
     /// Keeps what the bot learned across runs, when it changed.
     pub(super) fn remember(&mut self) {
-        let (failed_jumps, refused_jumps) = self.travel.chart.failing_jumps();
+        let (jumps_failed, jumps_refused) = self.travel.chart.failing_jumps();
         let Some((path, kept)) = &mut self.memory else { return };
         let now = Memory {
             campaign: self.campaign.id.clone(),
@@ -332,6 +341,8 @@ impl Player {
             given_up: self.story.given_up(),
             fruitless: self.story.fruitless_kept(),
             came_to: self.story.came_to_kept(),
+            prey_left: self.story.hunt.left_for_good.clone(),
+            hunted_at: self.story.hunt.taken_up_at,
             waypoints: self.story.waypoints.places.clone(),
             walls: self.travel.walls.clone(),
             explored: self.story.explore.seen.clone(),
@@ -341,8 +352,8 @@ impl Player {
             finds: self.story.loot.finds.seen_to.clone(),
             failed: self.story.explore.failures(),
             unreached: self.story.explore.left_for_pass(),
-            failed_jumps,
-            refused_jumps,
+            jumps_failed,
+            jumps_refused,
             tired_climbs: self.travel.chart.tired_now(),
             shrines: self.story.explore.stood_by.clone(),
             chatted: self.story.talkers.chatted().clone(),

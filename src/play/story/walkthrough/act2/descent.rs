@@ -1,5 +1,5 @@
 //! The colony under Moonrise Towers, in the order the party walks it: the jump after Ketheric and the pods' errands, what the colony's top level holds besides
-//! (the barracks' Mistress of Souls, the necromancy room's dead, the necromancer's laboratory with Mol's eyepatch, the vault's memory jar behind its puzzle), and
+//! (the barracks' Mistress of Souls, the necromancy room's dead, the necromancer's laboratory with Mol's eyepatch), and
 //! the lift down to the hall of the three chosen. The errands are all optional, and all are done before the lift down: no way leads back up from the hall.
 //! (The user, 2026-12-20: "go online search for ALL possible battle encounters in act 2 and code all of it out".) The fights here are taken at the colony's own
 //! restoration station (`upkeep::stations`: used by the party worn, at no cost of supplies; the colony allows no camp), and none of them is Ketheric's.
@@ -18,64 +18,8 @@ const KRESSA: &str = "S_COL_Barracks_MistressOfSouls_6068a46e-bbe4-4fc6-b955-cd8
 const KRESSA_DEAD: &str = "COL_Barracks_State_MistressDead_7250b59d-7ac7-44a7-a8d0-a47be8fa1a90";
 /// Mol's eyepatch, in the necromancer's laboratory (the journal's "Find Mol" step).
 const EYEPATCH: &str = "S_COL_NecromancerLab_MolEyepatch_fa9baba1-f855-449c-8327-9728a493b193";
-/// The console that starts the vault's puzzle (its dialog is offered to one who carries a mind flayer's parasite: "Begin to manipulate the mind.").
-const VAULT_CONSOLE: &str = "S_COL_Vault_PuzzleButton3_0f07d5be-159d-48f4-94c4-4c9ee0234423";
-/// Set while the puzzle is being solved.
-const VAULT_SOLVING: &str = "COL_Vault_State_BeingSolved_13bf708f-bc7c-45ff-bbc2-a44fd8fd438f";
-/// Set once the vault is unlocked.
-const VAULT_UNLOCKED: &str = "COL_Vault_State_Unlocked_d712a88e-1946-4f9d-8096-697254963072";
-/// Set as each of the four locked nodes is charged (each by the connected chain of nodes that leads to it).
-const NODE_FLAGS: [&str; 4] = [
-    "COL_Vault_State_Node1Unlocked_e43e0029-c025-40d1-a408-5bdc06c0079b",
-    "COL_Vault_State_Node2Unlocked_185e999c-3fcf-413d-8dd8-aaef803e41d3",
-    "COL_Vault_State_Node3Unlocked_97168bc6-f935-4c6a-9f91-ca25a05c10fb",
-    "COL_Vault_State_Node4Unlocked_f6717b7b-4359-4b0c-8096-f59d81a2ca5d",
-];
-/// The memory jar in the vault.
-const MEMORY_JAR: &str = "S_COL_Vault_MemoryJar_193f87db-6a26-4f00-a289-63e247740176";
-
-/// The nodes that reach the first locked node, in the order they are connected (`Act2_COL_Vault.txt`, `DB_COL_Vault_Solution`: each is joined to the next by
-/// using the one and then the other).
-const CHAIN_1: [&str; 6] = [
-    "S_COL_VaultPuzzle_3_001_1b1e8d22-d864-4315-9ca0-fe6ebd8c3909",
-    "S_COL_VaultPuzzle_3_026_c8408263-9ca4-4c61-938c-266765a232b4",
-    "S_COL_VaultPuzzle_3_035_9a418aaa-7cd9-4643-ba92-bc020a5b8fe9",
-    "S_COL_VaultPuzzle_3_033_8e2d7b54-7d3c-4a32-afcd-0aebf8021cc4",
-    "S_COL_VaultPuzzle_3_027_f0d51c10-d717-4fa1-b376-a9b5d0eb2197",
-    "S_COL_VaultPuzzle_3_022_d23e6cef-9b8f-4149-b80b-ef0a339b9823",
-];
-/// The nodes that reach the second locked node.
-const CHAIN_2: [&str; 6] = [
-    "S_COL_VaultPuzzle_3_002_e8d259c5-e35e-46a8-ba49-22134098be96",
-    "S_COL_VaultPuzzle_3_008_8ac59cf1-e943-4c6d-98c7-c579f98ba4bb",
-    "S_COL_VaultPuzzle_3_010_18ad4767-41bc-4626-8e74-0286a931c882",
-    "S_COL_VaultPuzzle_3_018_7813ea37-ab44-452c-829b-9958676c132c",
-    "S_COL_VaultPuzzle_3_029_057893cc-7dc6-4115-ac1f-aae0912d8f0b",
-    "S_COL_VaultPuzzle_3_025_ec80ce07-b6db-4d34-94c6-f699487552a4",
-];
-/// The nodes that reach the third locked node.
-const CHAIN_3: [&str; 5] = [
-    "S_COL_VaultPuzzle_3_003_05fed984-c1b3-4d36-8447-13773b9ee4ac",
-    "S_COL_VaultPuzzle_3_012_6c45fdbb-246d-493f-8eeb-cddb7c80e7d2",
-    "S_COL_VaultPuzzle_3_019_ced78d50-108d-4a1e-9ef3-148227ae6659",
-    "S_COL_VaultPuzzle_3_030_e937168b-02fb-4e8b-bfba-a323ec54cdd5",
-    "S_COL_VaultPuzzle_3_023_5f85bfdb-7c3f-4626-b102-47ec5909ba55",
-];
-/// The nodes that reach the fourth locked node.
-const CHAIN_4: [&str; 6] = [
-    "S_COL_VaultPuzzle_3_004_fbcf50f3-107d-414a-b34e-4597310f6b41",
-    "S_COL_VaultPuzzle_3_007_4d15cd66-85d1-4fd3-8e74-5a49a3492954",
-    "S_COL_VaultPuzzle_3_011_648279eb-2c62-40a0-9300-34e91f72ba5a",
-    "S_COL_VaultPuzzle_3_032_20fc783d-137b-422f-906c-2856ae8057a4",
-    "S_COL_VaultPuzzle_3_028_fcbcd5df-9644-457c-8e0c-ca492eb68e2d",
-    "S_COL_VaultPuzzle_3_024_34a63e20-b77c-4edc-a4db-5126f8291988",
-];
-
 /// The hall of the three chosen has been gone into, or Ketheric has fallen: nothing of the top level is gone back to.
 const HALL: Done = Done::Either(&Done::Flag(SHOWDOWN_BEGUN), &Done::Flag(KETHERIC_DEAD));
-/// The vault's puzzle is under way (its nodes are on the stage only while it is).
-const SOLVING: Done = Done::Flag(VAULT_SOLVING);
-
 /// One of the colony's creatures that are at peace with the party till a fight breaks out beside them: the hunt takes none of those, and each pays as a combatant of the area's level, 8,
 /// whatever its own (the fourteen hit points of an intellect devourer about 140 experience a head).
 macro_rules! vermin {
@@ -149,41 +93,8 @@ pub(in crate::play::story::walkthrough) const LAB: &[Objective] = &[
             Done::Either(&Done::Held(EYEPATCH), &Done::Either(&Done::Step("LOW_FindMol", "FoundMolEyePatch"), &HALL)),
         )
     },
-    // The vault (bg3.wiki "Mind Flayer Colony", `Act2_COL_Vault.txt`): the console is offered to one who carries a parasite; the puzzle's nodes come on the stage as it
-    // begins and are joined along four chains to the four locked ones, each chain a node used after the one before. The jar in the vault is the memory of a
-    // captive (what the brain-reading device makes of it is not coded: it is an item dragged on the device, which the story's script answers with a rebinding of
-    // the device that a raised event would break).
-    Objective {
-        optional: true,
-        prefer: &["begin to manipulate"],
-        avoid: &["leave", "never mind", "wipe", "sever", "start over"],
-        ..plain("begin the vault's puzzle at its console", "SCL_Main_A", Goal::Use(VAULT_CONSOLE), Done::Either(&SOLVING, &Done::Either(&Done::Flag(VAULT_UNLOCKED), &HALL)))
-    },
-    Objective {
-        optional: true,
-        needs: Some(&SOLVING),
-        ..plain("join the vault's first chain of nodes", "SCL_Main_A", Goal::UseEach(&CHAIN_1), Done::Either(&Done::Flag(NODE_FLAGS[0]), &Done::Either(&Done::Flag(VAULT_UNLOCKED), &HALL)))
-    },
-    Objective {
-        optional: true,
-        needs: Some(&SOLVING),
-        ..plain("join the vault's second chain of nodes", "SCL_Main_A", Goal::UseEach(&CHAIN_2), Done::Either(&Done::Flag(NODE_FLAGS[1]), &Done::Either(&Done::Flag(VAULT_UNLOCKED), &HALL)))
-    },
-    Objective {
-        optional: true,
-        needs: Some(&SOLVING),
-        ..plain("join the vault's third chain of nodes", "SCL_Main_A", Goal::UseEach(&CHAIN_3), Done::Either(&Done::Flag(NODE_FLAGS[2]), &Done::Either(&Done::Flag(VAULT_UNLOCKED), &HALL)))
-    },
-    Objective {
-        optional: true,
-        needs: Some(&SOLVING),
-        ..plain("join the vault's fourth chain of nodes", "SCL_Main_A", Goal::UseEach(&CHAIN_4), Done::Either(&Done::Flag(NODE_FLAGS[3]), &Done::Either(&Done::Flag(VAULT_UNLOCKED), &HALL)))
-    },
-    Objective {
-        optional: true,
-        needs: Some(&Done::Flag(VAULT_UNLOCKED)),
-        ..plain("take the memory jar from the colony's vault", "SCL_Main_A", Goal::Take(MEMORY_JAR), Done::Either(&Done::Held(MEMORY_JAR), &HALL))
-    },
+    // (Not the vault behind its brain's puzzle, bg3.wiki "Mind Flayer Colony": a player joins its nodes from the console's marked spot, and the game walks whoever is told to use one up to it,
+    // off the spot, which puts the puzzle back: four minutes of it, 2026-12-25. A jar of memories lies in it.)
 ];
 
 /// The jump into the colony and the errands of the pods' wing.

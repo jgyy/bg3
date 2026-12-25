@@ -31,8 +31,9 @@ pub const WISHES: &[&str] = &["i'll help", "i can help", "help you", "tell me mo
 const LOOK_EVERY: Duration = Duration::from_secs(4);
 /// How near the host somebody wanting to talk is walked up to, in metres.
 const NEAR: f64 = 90.0;
-/// How near somebody is spoken to whatever the way, and somebody with something to say ("!"), in metres.
-const AT_HAND: (f64, f64) = (5.0, 12.0);
+/// How near somebody is spoken to whatever the way, and somebody with something to say ("!"), in metres. (The map shows the "!" of those some twenty metres
+/// about: whoever wears one is gone to as it is seen. The user, 2026-12-25: "whenever characters have "!" on their head talk to them".)
+const AT_HAND: (f64, f64) = (5.0, 25.0);
 /// How near the way being walked somebody stands to be spoken to in passing, in metres.
 const IN_PASSING: f64 = 4.0;
 /// How much longer than the straight line the walk up to somebody may be to be made in passing: so many times it, and so
@@ -356,9 +357,10 @@ fn fair(player: &Player, host: &str, who: &str, again: Duration) -> Result<bool,
     if same(who, host) || player.story.talkers.stuck.contains(guid(who)) || player.story.talkers.spoken.get(guid(who)).is_some_and(|t| t.elapsed() < again) {
         return Ok(false);
     }
-    // (Nobody where the party keeps out of: the goblins' inner guards, before the story goes among them.)
-    if let (Some(level), Some(at)) = (player.state.level.clone(), player.bridge.position(who)?) {
-        if story::explore::off_limits(player, &level, at) {
+    // (Nobody where the party keeps out of: the goblins' inner guards, before the story goes among them. But for where the party stands in such ground
+    // itself: in the crèche, kept out of by the exploring, Lae'zel stood beside the host with her "!" through its captain and its statues, 2026-12-25.)
+    if let (Some(level), Some(at), Some(here)) = (player.state.level.clone(), player.bridge.position(who)?, player.bridge.position(host)?) {
+        if story::explore::off_limits(player, &level, at) && !story::explore::off_limits(player, &level, here) {
             return Ok(false);
         }
     }

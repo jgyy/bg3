@@ -4,7 +4,7 @@
 mod beside;
 mod channel;
 mod goal;
-mod party;
+pub(super) mod party;
 mod refuge;
 mod sight;
 mod spoils;
@@ -352,6 +352,9 @@ fn refused(player: &mut Player, who: &str, t: &Turn, towards: &str, from: Pos, a
     let spent = foes.iter().any(|e| e.name == towards) && player.bridge.hitpoints(who)?.zip(player.bridge.max_hitpoints(who)?).is_some_and(|(hp, max)| (hp as f64) < max as f64 * NEAR_DEATH);
     if spent {
         return Ok(Some("near death"));
+    }
+    if foes.iter().any(|e| e.name == towards) && party::frail(player, who)? {
+        return Ok(Some("it is to be kept alive: it stays behind the others"));
     }
     // (One who casts with words does not walk to where none is heard.)
     if tactics::caster(who) && !t.silenced && !heard(&spheres(player)?, at) {

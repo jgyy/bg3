@@ -15,7 +15,7 @@ mod reach;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use self::reach::by_walk;
+use self::reach::{by_walk, journey, on_stage, petrified, shoot, stone, Journey};
 use super::travel;
 use super::walkthrough::Ground;
 use super::walkthrough::{at_peace, BY_MAP, DEPTHS_HUNT};
@@ -81,10 +81,12 @@ const BOLD: f64 = 1.5;
 /// all that lies between it and the next act's gate (the party at the Mountain Pass, 2026-12-19, 175 experience short of the sixth level,
 /// found "no prey" and roamed the wild country instead: "character is still roaming around not levelling up").
 const BOLD_SHORT: f64 = 2.1;
-/// How near its prey the host waits for the party members behind it.
-const GATHER: f64 = 40.0;
-/// How many waypoints of the region the hunt travels to, looking for a walk to its prey.
-const TRAVELS: u32 = 3;
+/// How near its prey, by the way walked, the host waits for the party members behind it. (By the crow's flight it stopped for them with 83 m of corridors to go.)
+const GATHER: f64 = 30.0;
+/// How many waypoints of the region the hunt travels to, looking for a walk to its prey, before it finds some.
+const TRAVELS: u32 = 5;
+/// How long a walk to prey is no detour, however near it stands as the crow flies, in metres.
+const NO_DETOUR: f64 = 400.0;
 /// How many times the host casts at a prey no walk leads to before the prey is left.
 const SHOTS: u32 = 3;
 /// How many prey in a row no walk leads to before the hunt is given up (a town of shadows out of reach, one after another).
@@ -141,6 +143,9 @@ const OUT_OF_REACH: [&str; 14] = [
 /// strong, or remembered so), and the colony's necromancy room, its raised dead no part of Ketheric's last stand (the
 /// party, down in the colony with no way back up before him, grows on them first).
 const IN_REACH: [&str; 6] = ["S_SHA_SilentLibrary_", "S_SHA_TadpoledSkeletons_", "S_SHA_Cloaker_", "S_GOB_", "S_TWN_", "S_COL_NecromancerRoom_"];
+/// Prey no walk, jump or shot of the party's comes to, never set out after: the five asleep on the roof of the goblins' temple, which only the smallest reach, by the goblins' own holes. (Gone to
+/// again by each hunt after the other, four journeys and seven minutes of walking within twenty: "still a lot of walking back and forth fix it", the user, 2026-12-25.)
+const NEVER_COME_TO: [&str; 2] = ["S_GOB_Festivities_GoblinSleeper_", "S_GOB_Festivities_BugbearSleeper_"];
 /// How many of the enemies seen alive are named where no prey is left (who they are tells why none was fair).
 const TALLIED: usize = 10;
 /// The enemies fought to the last whatever their level: the goblins' camp (every goblin of it, the sleepers too, is experience the party's first act owes it, and none of them is
@@ -189,6 +194,8 @@ pub struct Hunt {
     travels: u32,
     /// enemies the party fell to, and those with them (kept across loads and runs)
     pub too_strong: BTreeSet<String>,
+    /// the level the party had when the hunts given up were last taken up again (see [`Hunt::grown`])
+    pub(crate) taken_up_at: Option<i64>,
     /// where the party fell, and its level then (kept across loads and runs)
     pub fell_at: Vec<(Pos, i64)>,
     /// the land each of those falls was in, in step with them (kept across loads and runs)
@@ -206,11 +213,15 @@ pub struct Hunt {
     chosen: std::collections::BTreeMap<String, u32>,
     /// prey left for the rest of the run (the party carried off from it, or set out after it too often): unlike the
     /// unreachable, not looked at afresh from another place, for the game's own walk takes the party to another place
-    left_for_good: BTreeSet<String>,
+    pub(crate) left_for_good: BTreeSet<String>,
     /// where the host stood at the last step of the hunt, the prey it went after then, how far that prey was, and when
     last_step: Option<(Pos, String, f64, Instant)>,
+    /// since when the map refuses the journey to the prey
+    held: Option<Instant>,
     /// how many times the walk to the prey found no way on
     no_way: u32,
+    /// where the host stands on its way to the prey, since when, and when that was last looked at
+    stood: Option<(Pos, Instant, Instant)>,
     /// how many times the host cast at its prey from afar without a fight starting
     shots: u32,
     /// when the first blow at one who stands at peace was last ordered
@@ -222,6 +233,16 @@ pub struct Hunt {
 }
 
 impl Hunt {
+    /// Whether the hunts given up are to be taken up again for a party of `level`, grown since they were given up, and none of them the wiser for how strong it was then.
+    pub(crate) fn grown(&mut self, level: i64) -> bool {
+        if self.taken_up_at.replace(level).is_some_and(|before| before >= level) {
+            return false;
+        }
+        let stronger = self.fell_at.iter().all(|(_, fell)| *fell < level);
+        self.afresh(stronger);
+        true
+    }
+
     /// Takes all the prey that was let be up again, but for what was left for good; with `fallen`, those the party fell to as well.
     pub(crate) fn afresh(&mut self, fallen: bool) {
         (self.prey, self.nearest, self.last_step, self.surveyed) = (None, None, None, None);
@@ -289,7 +310,7 @@ impl Hunt {
                 || (self.lairs && LAIRS.iter().any(|p| name.starts_with(p)) && !LAIR_NOT.iter().any(|p| name.starts_with(p)))
         };
         let out_of_reach = |name: &str| OUT_OF_REACH.iter().any(|p| name.starts_with(p)) && !in_reach(name);
-        self.foes(dead).into_iter().filter(|s| !out_of_reach(&s.name) && !stone(&s.name)).collect()
+        self.foes(dead).into_iter().filter(|s| !out_of_reach(&s.name) && !stone(&s.name) && !NEVER_COME_TO.iter().any(|p| s.name.starts_with(p))).collect()
     }
 
     /// What the sightings come to, for the log where no prey is left (why a camp of goblins counts for nothing is read off it).
@@ -429,40 +450,12 @@ pub(crate) fn detour(player: &mut Player, target: &str, name: &str, from: Pos, t
 /// What a quest errand's walk may add to three times the crow's flight before it is a detour, in metres (a way down a cliff and round).
 const ERRAND_DETOUR: f64 = 600.0;
 /// What the walk to a thing only to be picked up may add to three times the crow's flight, in metres (a way down a cliff and round).
-const PICKUP_DETOUR: f64 = 200.0;
+/// (200 till the ceremonial battleaxe, 3 m off through a wall and 212 m by the stairs, was given up for it, 2026-12-25.)
+const PICKUP_DETOUR: f64 = 400.0;
 /// How many times the crow's flight an errand's walk may be before it is a detour. (Eight: the hag's portal was 469 m by the map for 64 m
 /// and the necromancer's mirror 3,300 m for 650 m, given up as detours with their quests open, 2026-12-19, when the user wanted every
 /// quest of the first act completed; the Tongue of Madness's 1.3 km for a lift a few metres off is still one.)
 const ERRAND_TIMES: f64 = 8.0;
-
-/// What the names of those turned to stone hold: the drow the spectator petrified about its ruin in the Underdark stand there as enemies,
-/// level 4, and nothing harms them. (The hunt walked 1.4 km to them, cast at them from afar to no effect and walked off to the goblin
-/// camp and back, 2026-12-18: "spamming skills on petrified enemies is useless".)
-const STONE: [&str; 2] = ["Petrified", "_Statue"];
-/// The statuses of those turned to stone, each spectator's victim with one of its own.
-const STONE_STATUSES: [&str; 9] = [
-    "PETRIFIED",
-    "UND_SPECTATOR_PETRIFIED_001",
-    "UND_SPECTATOR_PETRIFIED_002",
-    "UND_SPECTATOR_PETRIFIED_003",
-    "UND_SPECTATOR_PETRIFIED_004",
-    "UND_SPECTATOR_PETRIFIED_005",
-    "HAG_VICTIM1_PETRIFIED",
-    "WYR_CIRCUS_STATUE_PETRIFIED",
-    "WYR_POTENTDRINK_PETRIFIED",
-];
-
-/// Whether the one named `name` is one turned to stone, by its name.
-fn stone(name: &str) -> bool {
-    STONE.iter().any(|s| name.contains(s))
-}
-
-/// Whether `who` stands turned to stone now, by its statuses.
-pub(crate) fn petrified(player: &Player, who: &str) -> Result<bool, BridgeError> {
-    let asks: Vec<serde_json::Value> = STONE_STATUSES.iter().map(|s| serde_json::json!({ "query": "HasActiveStatus", "args": [who, s, null] })).collect();
-    let answers = player.bridge.batch(&asks)?;
-    Ok(answers.iter().any(|a| a.pointer("/args/2").and_then(serde_json::Value::as_i64) == Some(1)))
-}
 
 /// Whether two enemies standing at `a` and `b` are of one group (one fight): near each other, on one floor.
 fn together(a: Pos, b: Pos) -> bool {
@@ -488,7 +481,8 @@ fn survey(player: &mut Player, who: &str, from: Pos, name: &str, ground: Ground)
     if player.story.hunt.surveyed.is_none_or(|t| t.elapsed() > SURVEY_EVERY) || player.story.hunt.surveyed_in != level || moved || another {
         player.story.hunt.surveyed_for = Some(name.to_string());
         let around: Vec<String> = player.bridge.characters_around(who, SURVEY_RADIUS)?.into_iter().filter(|c| !crate::play::party::teammate(player, c)).collect();
-        player.story.hunt.sightings = player.bridge.survey(who, &around)?;
+        let seen = player.bridge.survey(who, &around)?;
+        player.story.hunt.sightings = on_stage(player, seen)?;
         // (Those at peace whom this hunt is sent after are its prey; the crèche's children and traders never are, whatever the crèche has turned to.)
         let (sought, friends, lead) = (super::walkthrough::prey_at_peace(player, name)?, super::walkthrough::branches::spares(player), player.story.lead);
         for s in player.story.hunt.sightings.iter_mut().filter(|s| !s.dead) {
@@ -620,20 +614,15 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             (None, _) => None,
         };
         if short.is_some_and(|s| s > WALK_SHORT) {
-            // (From another waypoint a walk may lead there: the party stands where the map has no way out, down a
-            // ledge it jumped. It goes by that waypoint, once; where none leads there, the prey is left at once.)
+            // (From a waypoint a walk may lead to it, or to other prey: the nearest by the walk is one no walk leads to only where none leads to any.)
             let group = player.story.hunt.group(&prey);
-            let once = matches!(ground, Ground::Anywhere | Ground::Dens) && !player.story.hunt.travelled_for.contains(&prey.name);
-            if once && player.story.hunt.travels < TRAVELS && travel::together(player, who) {
-                let place = match prey.at {
-                    Some(at) => super::waypoint::leading_to(player, who, at, WALK_SHORT)?,
-                    None => None,
-                };
-                if let Some(place) = place.filter(|place| super::waypoint::travel(player, place)) {
-                    player.story.hunt.travels += 1;
-                    player.story.hunt.travelled_for.extend(group);
-                    log_info!(LOG, "{name}: no walk leads to {} from here: by the map to {place}", prey.name);
-                    return Ok(Some(Step::Acted("fast travel".into())));
+            if matches!(ground, Ground::Anywhere | Ground::Dens) && player.story.hunt.travels < TRAVELS && travel::together(player, who) {
+                let (hunt, dead) = (&player.story.hunt, &player.state.dead);
+                let left = hunt.fair_ones(host_level, party, dead, hunt.bold());
+                match journey(player, who, from, left, name)? {
+                    Journey::Made => return Ok(Some(Step::Acted("fast travel".into()))),
+                    Journey::Later => return Ok(Some(Step::Waited(format!("{name}: a journey by the map waits a moment")))),
+                    Journey::None => {}
                 }
             }
             let ends = short.filter(|s| s.is_finite()).map_or_else(|| format!("no ground the walks reach within {WALK_SHORT:.0} m of it"), |s| format!("the map's way ends {s:.0} m short"));
@@ -661,7 +650,7 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         if let Some(at) = prey.at {
             let straight = flat_distance(from, at);
             // (A den is come to by its own long way down: its prey is walked to however far.)
-            if let Some(walk) = super::chart::walk_length(player, who, from, at)?.filter(|walk| ground != Ground::Dens && *walk > DETOUR_TIMES * straight + DETOUR_ADD) {
+            if let Some(walk) = super::chart::walk_length(player, who, from, at)?.filter(|walk| ground != Ground::Dens && *walk > (DETOUR_TIMES * straight + DETOUR_ADD).max(NO_DETOUR)) {
                 log_info!(LOG, "{name}: the walk to {} is {walk:.0} m for {straight:.0} m as the crow flies: leaving it and those with it", prey.name);
                 let group = player.story.hunt.group(&prey);
                 player.story.hunt.unreachable.extend(group);
@@ -758,15 +747,31 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         }
         _ => player.story.hunt.nearest = Some((gone, Instant::now())),
     }
-    if d <= GATHER && !player.state.in_combat() {
+    // (Prey the others cannot be led to is no prey: behind a doorway of Last Light's cellar the host stood alone before seven meenlocks for two minutes, and fell to them, 2026-12-25.)
+    if !player.state.in_combat() && travel::mustered_in_vain(player, who, [name, &prey.name])? {
+        log_info!(LOG, "{name}: the party does not come together before {}: leaving it and those with it", prey.name);
+        let with = player.story.hunt.group(&prey);
+        player.story.hunt.left_for_good.extend(with);
+        player.story.hunt.prey = None;
+        return Ok(Some(Step::Acted("left prey the party does not come together before".into())));
+    }
+    if gone <= GATHER && !player.state.in_combat() {
         // The party goes into a fight together: near the prey the host waits for whoever fell behind (a jump the
         // others took their time over), and brings them up, before it walks on into the enemy's sight.
         if let Some(step) = travel::muster(player, who, &prey.name)? {
+            player.story.hunt.stood = None;
             return Ok(Some(step));
         }
     }
     if d > STRIKE {
-        if travel::hop(player, who, &prey.name, name)? {
+        // (Not while it waits for the others at a door or a brink, nor while it climbs: "no way leads on" was said of the ettercaps at the well's mouth, where the host stood till the party was
+        // up with it, and of four hunts in turn, with forty enemies alive, 2026-12-25: "a lot of roaming around not gaing exp".)
+        // (Nor any longer than it takes to see that the map's way has ended within a shot of the prey: under each of the goblins asleep on their ledge the party stood 15 s, the same day.)
+        let ended = from.is_some_and(|at| player.travel.chart.ended(&prey.name, at));
+        if !ended && (player.travel.chart.gathers() || !travel::together(player, who)) {
+            player.story.hunt.stood = None;
+        }
+        if !(ended && d <= SHOT_REACH) && !player.story.hunt.stands(from) && travel::hop(player, who, &prey.name, name)? {
             player.story.hunt.no_way = 0;
         } else if !player.state.in_combat() {
             // (No way on within a shot of it: struck from here, as from nearer. The map's way to the camp's sleeping goblins ended twelve metres
@@ -824,25 +829,6 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
     Ok(Some(Step::Acted(format!("hunting {}", prey.name))))
 }
 
-/// Strikes at `prey`, which no walk leads up to, from where `who` stands with a cantrip it knows (the fight that starts brings the prey, or
-/// the party, nearer); None for one who knows none. A few casts that start no fight did not reach it (a floor between, a wall): it is left
-/// then, and those with it.
-fn shoot(player: &mut Player, who: &str, prey: &Sighting, name: &str) -> Result<Option<Step>, BridgeError> {
-    let Some(spell) = RANGED.iter().copied().find(|s| player.bridge.has_spell(who, s).unwrap_or(false)) else { return Ok(None) };
-    player.story.hunt.shots += 1;
-    if player.story.hunt.shots > SHOTS {
-        log_info!(LOG, "{name}: {} is out of the party's reach here (no walk leads to it, no spell strikes it): leaving it and those with it", prey.name);
-        let hunt = &mut player.story.hunt;
-        let with = hunt.group(prey);
-        hunt.unreachable.extend(with);
-        hunt.prey = None;
-        return Ok(Some(Step::Acted("left prey out of reach".into())));
-    }
-    log_info!(LOG, "{name}: casting {spell} at {}", prey.name);
-    player.bridge.use_spell(who, spell, &prey.name)?;
-    Ok(Some(Step::Acted(format!("hunting {}", prey.name))))
-}
-
 #[cfg(test)]
 /// Whether a party of these levels and hit points (both summed) can be expected to beat a group of enemies (each
 /// one's level and hit points): the rounds the party needs to strike the group down (what each enemy costs to fell,
@@ -859,6 +845,13 @@ mod tests {
     /// An enemy of some level and hit points at some spot.
     fn enemy(name: &str, level: i64, hp: i64, x: f64) -> Sighting {
         Sighting { name: name.into(), enemy: true, dead: false, level, hp, at: Some([x, 0.0, 0.0]) }
+    }
+
+    #[test]
+    fn the_sleepers_on_the_goblins_roof_are_never_gone_to() {
+        let sleeper = "S_GOB_Festivities_GoblinSleeper_00_3c59b547-7807-43cb-aad4-426467636dd1";
+        let h = Hunt { sightings: vec![enemy(sleeper, 2, 8, 0.0), enemy("S_GOB_Goblin_Warrior_001", 2, 12, 30.0)], ..Default::default() };
+        assert_eq!(h.choose([0.0; 3], 6, (24, 200), &BTreeSet::new()).map(|s| s.name), Some("S_GOB_Goblin_Warrior_001".to_string()));
     }
 
     #[test]

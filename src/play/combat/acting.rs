@@ -464,6 +464,10 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
         }
         // (None of these is aimed at, or burns, one to be knocked out: a spell's hurt kills.)
         if let Some((spell, target, cost)) = tactics::control(player, who, t, &afar, focus, afar.len() < foes.len())? {
+            // (Not into the way of one of the others who is on the walk: a moment later, once they stand.)
+            if super::blasts::walked_through(player, who, t, spell, &target, &afar)? {
+                return Ok(None);
+            }
             log_info!(LOG, "{who} casts {spell} on {target}");
             player.combat.strikes(player.state.round);
             cast(player, who, t, spell, &cost, &target)?;
@@ -766,13 +770,10 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     // (Nor a shot where somebody is to be knocked out: drawing the bow would leave the melee weapons away.)
     if (whole || again) && !caster && objective.is_none_or(|o| o.knock_out.is_empty()) {
         if again {
-            // (The second blow of an attack costs no action of its own: lent for the asking, taken back below.)
+            // (The second blow of an attack costs no action of its own: lent for it, and taken back below where none is shot.)
             t.actions += 1;
         }
         let shot = tactics::ranged(player, who, t, true)?.filter(|(spell, _)| whole || *spell == tactics::SHOT);
-        if again {
-            t.actions -= 1;
-        }
         if let Some((spell, mut cost)) = shot {
             let range = cost.range.unwrap_or(SPELL_RANGE).min(SPELL_RANGE);
             let in_range: Vec<Foe> = afar.iter().filter(|e| e.seen && e.distance <= range).cloned().collect();
@@ -780,15 +781,16 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
                 player.combat.foes.insert(enemy.name.clone());
                 player.combat.last_target = Some(enemy.name.clone());
                 player.combat.strikes(player.state.round);
-                log_info!(LOG, "{who} casts {spell} at {} (out of its weapon's reach)", enemy.name);
                 let extra = if whole && spell == tactics::SHOT { classes::extra_blows(player, who, t)? } else { 0 };
                 let spell = kit::nock(player, who, spell, enemy, foes)?;
-                // (With no arrow for it: a shot of the bow's own or the archer's, in place of the action's plain one.)
-                let own = if whole && spell == tactics::SHOT { moves::shot(player, who, t, enemy)? } else { None };
+                // (With no arrow for it: a shot of the bow's own or the archer's in place of the plain one, the extra attack's second too: a battle master's dice
+                // went unspent through a whole fight at range. The user, 2026-12-25: "make sure characters fully utilise all replenishable resources in battle".)
+                let own = if spell == tactics::SHOT { moves::shot(player, who, t, enemy)? } else { None };
                 let spell = own.map_or(spell, |(own, paid)| {
                     cost = paid;
                     own
                 });
+                log_info!(LOG, "{who} casts {spell} at {} (out of its weapon's reach)", enemy.name);
                 cast(player, who, t, spell, &cost, &enemy.name)?;
                 t.blows = extra;
                 if let Some(doing) = t.doing.as_mut().filter(|_| again) {
@@ -796,6 +798,9 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
                 }
                 return Ok(Some(Step::Acted(format!("struck at {}", enemy.name))));
             }
+        }
+        if again {
+            t.actions -= 1;
         }
     }
     Ok(None)

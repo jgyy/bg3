@@ -4,6 +4,7 @@
 //! another shape reads as its default. The bridge itself is documented in `bridge/README.md`.
 
 pub(crate) mod camera;
+mod habit;
 mod listings;
 pub mod osi;
 pub mod ui;
@@ -160,6 +161,8 @@ pub struct Bridge {
     timeout: Duration,
     /// answers asked for ahead, many in one request (see [`Bridge::ask_ahead`])
     ahead: Ahead,
+    /// what the steps before asked one after another (see [`habit`])
+    habit: std::sync::Arc<std::sync::Mutex<habit::Habit>>,
     /// what was asked of the game since last told (see [`Bridge::take_tally`])
     tally: Tally,
     /// how long each kind of request took since last told (see [`Bridge::take_spent`])
@@ -229,6 +232,7 @@ impl Bridge {
             addr: SocketAddr::from(([127, 0, 0, 1], port)),
             timeout: Duration::from_secs(15),
             ahead: Ahead::default(),
+            habit: std::sync::Arc::default(),
             tally: Tally::default(),
             spent: Spent::default(),
             slow: Slow::default(),
@@ -413,18 +417,24 @@ impl Bridge {
     /// longer: a listing is asked for through the story's events, and nothing the game does on its own fills one). Nor
     /// is what was done to the game between two steps (a save before a restart) any of this step's doing.
     pub fn new_step(&self) {
-        if let Ok(mut ahead) = self.ahead.lock() {
-            ahead.clear();
-        }
+        self.forget_answers();
         self.take_deeds();
     }
 
     /// Forgets the answers asked for ahead (something was done that may change them).
     fn forget_ahead(&self) {
+        self.forget_answers();
+        self.forget_packs();
+    }
+
+    /// Forgets the answers kept, and ends the stretch of questions they are of.
+    fn forget_answers(&self) {
         if let Ok(mut ahead) = self.ahead.lock() {
             ahead.clear();
         }
-        self.forget_packs();
+        if let Ok(mut habit) = self.habit.lock() {
+            habit.end();
+        }
     }
 
     /// Forgets what the packs were last seen to hold (something was done that may change them).
@@ -459,7 +469,8 @@ impl Bridge {
         let now = std::time::Instant::now();
         if let Ok(mut ahead) = self.ahead.lock() {
             ahead.retain(|_, (at, _)| at.elapsed() < AHEAD);
-            for ((name, args), answer) in asks.iter().zip(&answers) {
+            // (One the game could not answer is asked again by itself, when its time comes.)
+            for ((name, args), answer) in asks.iter().zip(&answers).filter(|(_, answer)| answer.get("error").is_none()) {
                 let ok = answer.get("ok").and_then(Value::as_bool).unwrap_or(false);
                 let values = ok.then(|| answer.get("args").and_then(Value::as_array).cloned().unwrap_or_default());
                 ahead.insert(Self::ahead_key(name, args), (now, values));
@@ -496,11 +507,20 @@ impl Bridge {
     /// Runs the built-in query `name` (a null for each out-parameter); every parameter's value after it, or None when
     /// the query failed (the engine's "no").
     pub fn query(&self, name: &str, args: &[Value]) -> Result<Option<Vec<Value>>, BridgeError> {
-        if let Ok(ahead) = self.ahead.lock() {
-            if let Some((at, answer)) = ahead.get(&Self::ahead_key(name, args)) {
-                if at.elapsed() < AHEAD {
-                    return Ok(answer.clone());
-                }
+        let key = Self::ahead_key(name, args);
+        if let Ok(mut habit) = self.habit.lock() {
+            habit.note(&key, name, args);
+        }
+        if let Some(answer) = self.kept(&key) {
+            return Ok(answer);
+        }
+        // (What followed it the last time is asked along with it: see `habit`.)
+        let along = self.follows(&key);
+        if !along.is_empty() {
+            let asks: Vec<(&str, Vec<Value>)> = std::iter::once((name, args.to_vec())).chain(along.iter().map(|ask| (ask.name.as_str(), ask.args.clone()))).collect();
+            self.ask_ahead(&asks)?;
+            if let Some(answer) = self.kept(&key) {
+                return Ok(answer);
             }
         }
         self.count(name);
@@ -509,10 +529,22 @@ impl Bridge {
         // (Kept for whoever asks the same again within this step: the same thing is asked many times over.)
         if !VOLATILE.contains(&name) {
             if let Ok(mut ahead) = self.ahead.lock() {
-                ahead.insert(Self::ahead_key(name, args), (std::time::Instant::now(), answer.clone()));
+                ahead.insert(key, (std::time::Instant::now(), answer.clone()));
             }
         }
         Ok(answer)
+    }
+
+    /// The answer kept under `key`, while it holds.
+    fn kept(&self, key: &str) -> Option<Option<Vec<Value>>> {
+        let ahead = self.ahead.lock().ok()?;
+        ahead.get(key).filter(|(at, _)| at.elapsed() < AHEAD).map(|(_, answer)| answer.clone())
+    }
+
+    /// What was asked after the question kept under `key` the last time, and is not answered yet.
+    fn follows(&self, key: &str) -> Vec<habit::Ask> {
+        let (Ok(habit), Ok(ahead)) = (self.habit.lock(), self.ahead.lock()) else { return Vec::new() };
+        habit.after(key, &|other| other == key || ahead.get(other).is_some_and(|(at, _)| at.elapsed() < AHEAD))
     }
 
     /// Sends the story the event `name` as the engine would (`DialogStartRequested(npc, player)`: the player asks the

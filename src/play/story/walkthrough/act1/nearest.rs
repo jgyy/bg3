@@ -9,14 +9,16 @@
 use std::time::Duration;
 use std::time::Instant;
 
-use super::super::progress::{done, farming, flag_set, open};
+use super::super::progress::{done, farming, flag_set, open, rounds};
 use super::super::{urge, Done, Goal, Ground, Objective, MAIN_LINE};
+use super::side::forge::ACROSS;
 use super::side::underdark::{FOR_THE_TOWER, TAKEN_BY};
 use super::{after, side, LEADERS_DEAD};
 use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
-use crate::play::story::{chart, explore, target};
+use crate::play::story::gear::forge::HAMMER;
+use crate::play::story::{chart, explore, target, waypoint};
 use crate::play::Player;
 use crate::{log_debug, log_info};
 
@@ -24,7 +26,7 @@ use crate::{log_debug, log_info};
 static LOG: Logger = Logger::new("bg3bot.story");
 
 /// The land whose side matters are taken by their nearness.
-const LAND: &str = "WLD_Main_A";
+pub(in crate::play::story::walkthrough) const LAND: &str = "WLD_Main_A";
 /// How near one another two steps are of one place, in metres: there they are done in the line's order.
 const ONE_PLACE: f64 = 60.0;
 /// How far above or below one another two steps are still of one place, in metres: a cellar is a place of its own. (The smith's was left for the journal in the house above it with the infernal
@@ -44,7 +46,7 @@ const HOLDS: Duration = Duration::from_secs(20);
 const BEAMS: (&str, f64) = ("break the moonstone of the Selûnite outpost", 100.0);
 
 /// The steps that build on another done elsewhere, which no flag of the story asks for: each with the one it comes after.
-const AFTER: [(&str, &str); 23] = [
+const AFTER: [(&str, &str); 24] = [
     ("go down Doni's hatch", "ask Doni for the Dragon's Lair"),
     ("meet Mol in the children's hideout", "go down Doni's hatch"),
     ("take the story the rescued boy wrote", "meet Mol in the children's hideout"),
@@ -64,6 +66,7 @@ const AFTER: [(&str, &str); 23] = [
     // (The elder's duergar fight Nere at the party's side once his offer is taken; with the rubble the nearer of the two it was broken first, and four of the party stood against Nere's
     // men and the elder's, eleven of them, 2026-12-23.)
     ("break the cave-in over Nere", "take up the duergar elder's offer"),
+    ("step over the lava to the Ancient Forge's waypoint", "break the cave-in over Nere"),
     // (The Arcane Tower from without to its foot: each turret before what it looks down on, the mushrooms on the way down to the garden, and the bloom for the generator there.)
     ("shoot down the turret by the Arcane Tower's entrance", "shoot down the turret on the way to the Arcane Tower"),
     ("shoot down the first turret in the Arcane Tower's hall", "shoot down the turret by the Arcane Tower's entrance"),
@@ -104,6 +107,9 @@ fn ripe(level: i64, o: &Objective) -> bool {
 /// The steps of `level` in the order they are gone through, each with its place in the line: the line's own, but for a campaign played for its quests, which has those of [`AHEAD`] moved up.
 pub(in crate::play::story::walkthrough) fn ordered(player: &Player, level: &str) -> Vec<(usize, &'static Objective)> {
     let line = MAIN_LINE.iter().enumerate().filter(|(_, o)| o.level == level);
+    if let Some(round) = rounds::over(player.story.lead, level).filter(|_| !farming(player, level)) {
+        return round.ordered(line.collect());
+    }
     if !player.story.lead.quests || level != LAND || farming(player, LAND) {
         return line.collect();
     }
@@ -138,7 +144,8 @@ const WIDE_HUNT: &str = "hunt down what is left in the wild country";
 
 /// Whether `o` is done in one place of its own: a quest's step, a trader, or the hunt of a place the party is in already (the spiders' depths, gone down into for it).
 fn has_a_place(o: &Objective) -> bool {
-    hunted_here(o).is_some() || !matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Travel(_) | Goal::Nights | Goal::Busk | Goal::Forge | Goal::Camp(_))
+    // (The Ancient Forge is worked where it stands, and the others join whoever stepped over to it at once.)
+    hunted_here(o).is_some() || o.goal == Goal::Forge || o.name == ACROSS || !matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Travel(_) | Goal::Nights | Goal::Busk | Goal::Forge | Goal::Camp(_))
 }
 
 /// What the hunt `o` of one place is about: what the party has to stand by already, or the middle of its ground.
@@ -161,12 +168,19 @@ pub(crate) struct Nearness {
     chosen: Option<(&'static str, Instant)>,
     /// whether the step last chosen was chosen in the camp, from where no walk leads to any: the choice is made again outside it
     in_camp: bool,
+    /// whether the next choice is made with nothing held to that was chosen in the camp
+    afresh: bool,
+    /// the steps no way led to that were looked at for a jump held against the ways (see [`unbarred`])
+    unbarred: std::collections::BTreeSet<&'static str>,
     /// when all the steps that came open were last found too far off to leave the exploring for
     far_off: Option<Instant>,
 }
 
 /// Whether `o` is a side matter with a place of its own, taken up by its nearness: a quest's step or a trader. (Exploring, hunting, resting and journeys are none.)
 pub(in crate::play::story::walkthrough) fn gathers(player: &Player, o: &Objective) -> bool {
+    if let Some(round) = rounds::over(player.story.lead, o.level) {
+        return round.stops_at(o) && !farming(player, o.level);
+    }
     o.level == LAND && (o.optional || player.story.lead.quests && LOOSE.contains(&o.name)) && has_a_place(o) && (hunted_here(o).is_none() || player.story.lead.quests) && !farming(player, LAND)
 }
 
@@ -175,12 +189,31 @@ fn roams(o: &Objective) -> bool {
     matches!(o.goal, Goal::Explore | Goal::Hunt)
 }
 
-/// Where each of `steps` is done, where it is told: its target, or the first of its traders.
+/// Where each of `steps` is done, where it is told: its target, or the first of its traders; of a gap stepped over, the near side.
 fn places(player: &Player, steps: &[&'static Objective]) -> Result<Vec<Option<Pos>>, BridgeError> {
-    let named: Vec<Option<&str>> = steps.iter().map(|o| if let Goal::Shop(traders) = o.goal { traders.first().copied() } else { target(&o.goal).or(hunted_here(o)) }).collect();
+    let named = |o: &'static Objective| match o.goal {
+        Goal::Shop(traders) => traders.first().copied(),
+        Goal::Vanish(_) => None,
+        Goal::Forge => Some(HAMMER),
+        _ => target(&o.goal).or(hunted_here(o)),
+    };
+    let named: Vec<Option<&str>> = steps.iter().map(|o| named(o).map(chart::stood_by)).collect();
     let mut found = player.bridge.positions(&named.iter().flatten().copied().collect::<Vec<_>>())?.into_iter();
-    Ok(named.iter().map(|name| name.and_then(|_| found.next().flatten())).collect())
+    let at = named.iter().map(|name| name.and_then(|_| found.next().flatten()));
+    Ok(at.zip(steps).map(|(at, o)| if let Goal::Vanish(gap) = o.goal { Some(gap.from) } else { at }).collect())
 }
+
+/// How near its place the walk to a step may end, in metres: what is to be broken may be metres wide, and is struck from its edge.
+fn reach(o: &Objective) -> f64 {
+    match o.goal {
+        Goal::Attack(_) => STRUCK_FROM,
+        Goal::Reach(_, within) => within.max(chart::THERE),
+        _ => chart::THERE,
+    }
+}
+
+/// See [`reach`]: the way to the cave-in over Nere ends 6.4 m from its middle.
+const STRUCK_FROM: f64 = 10.0;
 
 /// Which of the steps (their places in the line's order) may be taken up first: those no step named before them in the line is done near by.
 fn first_of_their_place(places: &[Option<Pos>]) -> Vec<usize> {
@@ -190,7 +223,7 @@ fn first_of_their_place(places: &[Option<Pos>]) -> Vec<usize> {
 
 /// Whether `o` waits for a step it builds on (see [`AFTER`]) that is neither done nor given up.
 fn builds_on(player: &mut Player, host: &str, o: &Objective) -> Result<bool, BridgeError> {
-    for (_, before) in AFTER.iter().filter(|(step, _)| *step == o.name) {
+    for (_, before) in AFTER.iter().chain(rounds::ROUNDS.iter().flat_map(|round| round.after)).filter(|(step, _)| *step == o.name) {
         let Some(before) = MAIN_LINE.iter().find(|m| m.name == *before) else { continue };
         if !player.story.given_up.contains_key(before.name) && !done(player, host, before.level, before)? {
             return Ok(true);
@@ -208,10 +241,11 @@ fn flags(done: &Done) -> Vec<&'static str> {
     }
 }
 
-/// Whether `next` goes on with what `last` began: it waits for a flag that `last` was to set.
+/// Whether `next` goes on with what `last` began: it waits for a flag that `last` was to set, or picks up what the thing it broke held.
 fn goes_on(last: &Objective, next: &Objective) -> bool {
     let begun = flags(&last.done);
-    last.name != next.name && next.needs.is_some_and(|needs| flags(needs).iter().any(|flag| begun.contains(flag)))
+    let broken = matches!((last.goal, next.needs), (Goal::Attack(a), Some(Done::Destroyed(b))) if a == *b);
+    last.name != next.name && (broken || next.needs.is_some_and(|needs| flags(needs).iter().any(|flag| begun.contains(flag))))
 }
 
 /// About how long the walk between two stops is, by the walks from the walker to each and the line between them: no longer than by way of the walker, and no shorter than one of
@@ -263,8 +297,24 @@ fn round(stops: &[(f64, Pos)], then: Option<(f64, Pos)>) -> Vec<usize> {
         let Some((l, better)) = shorter else { break };
         (best, order) = (l, better);
     }
+    // (The walks between the stops are rough guesses: what lies at hand goes first where the round is hardly longer for it. With a sword 52 m off, the party was sent 957 m to the
+    // clown's head first, a way out and back whenever it is made, 2026-12-25.)
+    let nearest = (0..stops.len()).min_by(|&a, &b| stops[a].0.total_cmp(&stops[b].0));
+    if let Some(at_hand) = nearest.filter(|&k| order.first().is_some_and(|&first| stops[first].0 > (stops[k].0 * AT_HAND).max(FAR_FIRST))) {
+        let sooner: Vec<usize> = std::iter::once(at_hand).chain(order.iter().copied().filter(|&k| k != at_hand)).collect();
+        if length(&sooner) <= best * ROUGH {
+            return sooner;
+        }
+    }
     order
 }
+
+/// How many times as far off as the nearest stop the first of a round may be before the nearest is asked after.
+const AT_HAND: f64 = 3.0;
+/// How far off the first of a round is at the least, in metres, for the nearest to be asked after.
+const FAR_FIRST: f64 = 200.0;
+/// How many times as long a round may be that begins with what is at hand.
+const ROUGH: f64 = 1.08;
 
 /// How many times a round is made shorter at the most, and by how many metres each time at the least.
 const ROUNDS: usize = 40;
@@ -298,8 +348,14 @@ pub(in crate::play::story::walkthrough) fn nearest(
         }
         return Ok(Some((tower, 0.0)));
     }
-    let chosen = player.story.explore.nearness.chosen.filter(|(_, at)| at.elapsed() < HOLDS).map(|(name, _)| name);
-    if let Some(same) = player.story.current().and_then(|o| among(o.name)).or_else(|| chosen.and_then(among)) {
+    if let Some(join) = among(ACROSS) {
+        return Ok(Some((join, 0.0)));
+    }
+    // (Not what was chosen in the camp, where no walk leads to any: Halsin told of Art Cullagh there, the party walked off to the battlefield from the inn Art lies in, 2026-12-25.)
+    let afresh = std::mem::take(&mut player.story.explore.nearness.afresh);
+    let chosen = player.story.explore.nearness.chosen.filter(|(_, at)| !afresh && at.elapsed() < HOLDS).map(|(name, _)| name);
+    let under_way = player.story.current().filter(|_| !afresh);
+    if let Some(same) = under_way.and_then(|o| among(o.name)).or_else(|| chosen.and_then(among)) {
         return Ok(Some((same, 0.0)));
     }
     let mut free: Vec<&'static Objective> = Vec::new();
@@ -311,17 +367,17 @@ pub(in crate::play::story::walkthrough) fn nearest(
     let places = places(player, &free)?;
     let placed: Vec<(&'static Objective, Pos)> = first_of_their_place(&places).into_iter().filter_map(|k| Some((free[k], places[k]?))).collect();
     let onward = then.map_or(Ok(None), |then| self::places(player, &[then]).map(|at| at.first().copied().flatten()))?;
-    let spots: Vec<Pos> = placed.iter().map(|(_, at)| *at).chain(onward).collect();
+    let spots: Vec<(Pos, f64)> = placed.iter().map(|(o, at)| (*at, reach(o))).chain(onward.map(|at| (at, then.map_or(chart::THERE, reach)))).collect();
     let here = player.bridge.position(host)?;
     let walks = match here {
-        Some(from) => chart::walks_from(player, host, from)?.map(|walks| walks.beside(&spots)).unwrap_or_default(),
+        Some(from) => chart::walks_from(player, host, from)?.map(|walks| walks.within(&spots)).unwrap_or_default(),
         None => Vec::new(),
     };
     let off = |at: Pos| here.map_or(f64::MAX, |here| flat_distance(here, at));
     // (What goes on here with the step just done is not left for later, though no walk leads there yet: the healer Nettie was still on her way to open her library's door when the
     // party left for the next quest, 235 m off, to come back a quarter of an hour later, 2026-12-24.)
     if let Some(last) = player.story.current() {
-        let near = |k: &usize| goes_on(last, free[*k]) && places[*k].is_some_and(|at| off(at) <= ONE_PLACE);
+        let near = |k: &usize| goes_on(last, free[*k]) && places[*k].map_or(matches!(free[*k].goal, Goal::Take(_)), |at| off(at) <= ONE_PLACE);
         if let Some(k) = (0..free.len()).find(near) {
             log_info!(LOG, "{}: it goes on here with \"{}\": before the {} other steps that can be done now", free[k].name, last.name, candidates.len() - 1);
             player.story.explore.nearness.chosen = Some((free[k].name, Instant::now()));
@@ -335,7 +391,7 @@ pub(in crate::play::story::walkthrough) fn nearest(
     }
     let mut reached: Vec<(&'static Objective, f64, Pos)> = placed.iter().zip(walks).filter_map(|((o, at), walk)| walk.map(|walk| (*o, walk, *at))).collect();
     reached.sort_by(|a, b| a.1.total_cmp(&b.1));
-    if player.story.lead.quests {
+    if player.story.lead.quests && player.state.level.as_deref() == Some(LAND) {
         let below = |at: Pos| explore::areas::beneath(player, LAND, at);
         let down = here.is_some_and(below);
         let across = reached.iter().filter(|(_, _, at)| below(*at) != down).count();
@@ -346,6 +402,9 @@ pub(in crate::play::story::walkthrough) fn nearest(
         if reached.is_empty() && then.is_some() && !anyhow {
             return Ok(None);
         }
+    }
+    if let Some(paid) = well_paid(player, &free) {
+        return Ok(Some((paid, 0.0)));
     }
     // (The lake is crossed once, with this shore done: fifty metres off, the raft was the second stop of a round whose others all lay behind it, 2026-12-25.)
     if reached.iter().any(|(o, ..)| o.name != OVER_THE_LAKE) {
@@ -377,6 +436,76 @@ pub(in crate::play::story::walkthrough) fn nearest(
     log_debug!(LOG, "all that can be done now: {}", candidates.iter().map(|(_, o)| o.name).collect::<Vec<_>>().join("; "));
     player.story.explore.nearness.chosen = Some((o.name, Instant::now()));
     Ok(Some((o, walk)))
+}
+
+/// The fights worth more experience than whatever lies nearer, the best paid first, each with the level of the party it is asked of: Grym alone is worth the seven hundred and fifty points the
+/// party lacked for the sixth level while it went the round of the Underdark's errands. ("so close to level 6 fast earn exp", the user, 2026-12-25.)
+const WELL_PAID: [(&str, i64); 1] = [(side::forge::CASTS, 5)];
+
+/// The best paid fight that can be had now among the steps `free` to be taken up; it has leave for its journey by the map.
+fn well_paid(player: &mut Player, free: &[&'static Objective]) -> Option<&'static Objective> {
+    let lead = player.story.lead;
+    if !lead.quests {
+        return None;
+    }
+    let paid = WELL_PAID.iter().filter(|(_, level)| lead.level >= *level).find_map(|(name, _)| free.iter().find(|o| o.name == *name))?;
+    log_info!(LOG, "{}: the best paid of the {} steps that can be done now, gone to before the nearest", paid.name, free.len());
+    player.story.waypoints.owed.release(paid.name);
+    player.story.explore.nearness.chosen = Some((paid.name, Instant::now()));
+    Some(paid)
+}
+
+/// Where no walk leads from here to any of the `candidates`: the one a journey by the map is made for, which has leave for it. It is the nearest to the waypoint that the most of them lie
+/// about, on this side of the ground first, so that one journey does for all of those. (With a moonstone broken in the Underdark the party went off over 1,700 spots of the land not seen yet,
+/// while Nere, the gnomes, the masks and the forge waited in Grymforge and the hag in her house, each no walk but one short journey away, 2026-12-25: "there are a lot of wasted movements".)
+fn by_the_map(player: &mut Player, host: &str, candidates: &[(usize, &'static Objective)]) -> Result<Option<&'static Objective>, BridgeError> {
+    if !player.story.lead.quests || player.state.in_camp(host) || player.state.in_combat() {
+        return Ok(None);
+    }
+    let mut free: Vec<&'static Objective> = Vec::new();
+    for (_, o) in candidates {
+        if !builds_on(player, host, o)? {
+            free.push(o);
+        }
+    }
+    let placed: Vec<(&'static Objective, (Pos, f64))> = free.iter().zip(places(player, &free)?).filter_map(|(o, at)| Some((*o, (at?, reach(o))))).collect();
+    let spots: Vec<(Pos, f64)> = placed.iter().map(|(_, spot)| *spot).collect();
+    let mut ways = waypoint::nearest_within_each(player, host, &spots)?;
+    if unbarred(player, host, &placed.iter().zip(&ways).filter(|(_, way)| way.is_none()).map(|((o, spot), _)| (o.name, *spot)).collect::<Vec<_>>())? {
+        ways = waypoint::nearest_within_each(player, host, &spots)?;
+    }
+    let ways: Vec<(&'static Objective, String, f64)> = placed.iter().zip(ways).filter_map(|((o, _), way)| way.map(|(place, walk)| (*o, place, walk))).collect();
+    let land = player.state.level.clone().unwrap_or_default();
+    let below = |at: Pos| explore::areas::beneath(player, &land, at);
+    let here = player.bridge.position(host)?.map(below);
+    let this_side = |place: &str| player.story.waypoints.places.get(place).is_some_and(|at| Some(below(*at)) == here);
+    let ranked: Vec<(bool, f64)> = ways.iter().map(|(_, place, walk)| (this_side(place), *walk)).collect();
+    let Some(k) = waypoint::first_by_the_map(&ways.iter().zip(&ranked).map(|((_, place, _), (side, walk))| (place.as_str(), *side, *walk)).collect::<Vec<_>>()) else { return Ok(None) };
+    let (step, place, walk) = &ways[k];
+    let about: Vec<&str> = ways.iter().filter(|(_, at, _)| at == place).map(|(o, ..)| o.name).collect();
+    log_info!(LOG, "no walk leads from here to what is left: by the map to {place}, for {} ({walk:.0} m from it first: {})", about.join(", "), step.name);
+    player.story.waypoints.owed.release(step.name);
+    player.story.explore.nearness.chosen = Some((step.name, Instant::now()));
+    Ok(Some(*step))
+}
+
+/// Whether a way was opened to one of the steps `cut` off (each with its place) by letting go of the jumps held against the ways: looked for once a run for each of them, for a jump the game
+/// refuses again is held against them again.
+fn unbarred(player: &mut Player, host: &str, cut: &[(&'static str, (Pos, f64))]) -> Result<bool, BridgeError> {
+    let fresh: Vec<(&'static str, (Pos, f64))> = cut.iter().filter(|(name, _)| !player.story.explore.nearness.unbarred.contains(name)).copied().collect();
+    if fresh.is_empty() {
+        return Ok(false);
+    }
+    player.story.explore.nearness.unbarred.extend(fresh.iter().map(|(name, _)| *name));
+    let froms: Vec<Pos> = player.story.waypoints.shown().map(|(_, at)| at).chain(player.bridge.position(host)?).collect();
+    let open = chart::unbar(player, host, &froms, &fresh.iter().map(|(_, spot)| *spot).collect::<Vec<_>>())?;
+    let names: Vec<&str> = fresh.iter().zip(open).filter(|(_, open)| *open).map(|((name, _), _)| *name).collect();
+    if names.is_empty() {
+        return Ok(false);
+    }
+    log_info!(LOG, "jumps refused or missed once stood alone in the way to: {}: they are tried again", names.join(", "));
+    player.story.waypoints.search_anew();
+    Ok(true)
 }
 
 /// The step that takes the party off to the lake's far shore, and Grymforge.
@@ -411,7 +540,13 @@ fn not_come_back_for(player: &mut Player, host: &str, candidates: &[(usize, &'st
 pub(in crate::play::story::walkthrough) fn last(player: &mut Player, host: &str, candidates: &[(usize, &'static Objective)], first: bool) -> Result<Option<&'static Objective>, BridgeError> {
     let near = not_come_back_for(player, host, candidates)?;
     match (near.is_empty(), first) {
-        (false, _) => Ok(nearest(player, host, &near, None, !(first && player.story.lead.quests))?.map(|(step, _)| step)),
+        (false, _) => {
+            let found = nearest(player, host, &near, None, !(first && player.story.lead.quests))?;
+            match found.filter(|(_, walk)| *walk < f64::MAX) {
+                Some((step, _)) => Ok(Some(step)),
+                None => Ok(by_the_map(player, host, &near)?.or(found.map(|(step, _)| step))),
+            }
+        }
         (true, false) if !candidates.is_empty() => Ok(nearest(player, host, candidates, None, true)?.map(|(step, _)| step)),
         _ => Ok(None),
     }
@@ -433,11 +568,22 @@ pub(in crate::play::story::walkthrough) fn before(
     // led the party off to the goblins' temple, the false paladins 130 m from where it came out, 2026-12-24.)
     let in_camp = player.state.in_camp(host);
     let from_camp = std::mem::replace(&mut player.story.explore.nearness.in_camp, in_camp) && !in_camp;
+    player.story.explore.nearness.afresh |= from_camp;
     // (Nor is what the party grows by gone to after everything else: the hunt is on till the level is had, and what lies by its way is done as it comes by.)
     let under_way = !from_camp && player.story.current().is_some_and(|current| current.name == o.name) || super::super::questing::grows_by(player.story.lead, o);
     if !under_way {
-        let anyhow = !player.story.lead.quests;
-        return Ok(nearest(player, host, candidates, Some(o), anyhow)?.map(|(step, _)| step));
+        // (Past the first act's land what no walk leads to is tried all the same before the story goes on, as the line has it: a way by the map leads to most of it.)
+        // (And before that land is left for good. From the first room of the hag's lair, shut in there, no walk and no waypoint led to any of thirty quests, and the party would have
+        // taken the Mountain Pass with all of them undone, 2026-12-25.)
+        let anyhow = !player.story.lead.quests || o.level != LAND || o.done.leaves();
+        let found = nearest(player, host, candidates, Some(o), anyhow)?;
+        // (Before the land is roamed, or left, what a journey by the map leads to is done. The main story's other steps go first: they open the ways.)
+        if found.is_none_or(|(_, walk)| walk == f64::MAX) && (roams(o) || o.done.leaves()) {
+            if let Some(step) = by_the_map(player, host, candidates)? {
+                return Ok(Some(step));
+            }
+        }
+        return Ok(found.map(|(step, _)| step));
     }
     if !roams(o) || player.story.explore.nearness.far_off.is_some_and(|at| at.elapsed() < HOLDS) {
         return Ok(None);
@@ -447,12 +593,16 @@ pub(in crate::play::story::walkthrough) fn before(
     }
     player.story.explore.nearness.far_off = Some(Instant::now());
     player.story.explore.nearness.chosen = None;
+    if !super::super::questing::grows_by(player.story.lead, o) {
+        return by_the_map(player, host, candidates);
+    }
     Ok(None)
 }
 
 /// The step of a quest to do by the way while the land is roamed for `o`: one that can be done now a short walk off, wherever the line names it, kept to its end.
 pub(in crate::play::story::walkthrough) fn by_the_way(player: &mut Player, host: &str, o: &Objective) -> Result<Option<&'static Objective>, BridgeError> {
-    if o.level != LAND || !roams(o) || farming(player, LAND) {
+    let land = o.level;
+    if land != LAND && rounds::over(player.story.lead, land).is_none() || !roams(o) || farming(player, land) {
         return Ok(None);
     }
     let nearness = &mut player.story.explore.nearness;
@@ -464,14 +614,21 @@ pub(in crate::play::story::walkthrough) fn by_the_way(player: &mut Player, host:
     let Some(from) = player.bridge.position(host)? else { return Ok(None) };
     let level = if player.story.lead.quests { player.story.lead.level } else { i64::MAX };
     let wanted = |o: &&'static Objective| {
-        going.is_none_or(|name| name == o.name) && ripe(level, o) && gathers(player, o) && !urge::goes_by(player, o) && !o.passage && !matches!(o.goal, Goal::Shop(_)) && !TAKEN_BY.contains(&o.name)
+        o.level == land
+            && going.is_none_or(|name| name == o.name)
+            && ripe(level, o)
+            && gathers(player, o)
+            && !urge::goes_by(player, o)
+            && !o.passage
+            && !matches!(o.goal, Goal::Shop(_))
+            && !TAKEN_BY.contains(&o.name)
     };
     let steps: Vec<&'static Objective> =
         MAIN_LINE.iter().filter(wanted).filter(|o| !player.story.given_up.contains_key(o.name) && !player.story.fruitless.contains_key(o.name) && !player.story.waypoints.owed.owes(o.name)).collect();
     // (A bloom in a pack goes to the tower at once, however far that is: nobody casts beside its bearer. It was picked in passing, six metres from the way, and carried into the bulette's
     // fight with the tower's step forty steps down the line, 2026-12-25; so none is picked in passing any more either.)
     if let Some(tower) = steps.iter().copied().find(|o| o.name == FOR_THE_TOWER) {
-        if open(player, host, LAND, tower)? {
+        if open(player, host, land, tower)? {
             if going != Some(tower.name) {
                 log_info!(LOG, "{}: a bloom is in a pack, and nobody casts beside it: {} comes first", o.name, tower.name);
             }
@@ -482,8 +639,8 @@ pub(in crate::play::story::walkthrough) fn by_the_way(player: &mut Player, host:
     let mut about: Vec<(&'static Objective, Pos)> = Vec::new();
     for (step, at) in steps.iter().zip(places(player, &steps)?) {
         let Some(at) = at.filter(|at| going.is_some() || flat_distance(*at, from) <= BY_THE_WAY) else { continue };
-        let waits = target(&step.goal).map_or(Ok(false), |what| explore::areas::waits(player, LAND, step.name, &[what]))?;
-        if !waits && open(player, host, LAND, step)? && !builds_on(player, host, step)? {
+        let waits = target(&step.goal).map_or(Ok(false), |what| explore::areas::waits(player, land, step.name, &[what]))?;
+        if !waits && open(player, host, land, step)? && !builds_on(player, host, step)? {
             about.push((step, at));
         }
     }
@@ -497,8 +654,8 @@ pub(in crate::play::story::walkthrough) fn by_the_way(player: &mut Player, host:
     let places: Vec<Option<Pos>> = about.iter().map(|(_, at)| Some(*at)).collect();
     let first: Vec<(&'static Objective, Pos)> = first_of_their_place(&places).into_iter().map(|k| about[k]).collect();
     let Some(walks) = chart::walks_within(player, host, from, BY_THE_WAY)? else { return Ok(None) };
-    let spots: Vec<Pos> = first.iter().map(|(_, at)| *at).collect();
-    let best = first.iter().zip(walks.beside(&spots)).filter_map(|((step, _), walk)| walk.map(|walk| (*step, walk))).min_by(|a, b| a.1.total_cmp(&b.1));
+    let spots: Vec<(Pos, f64)> = first.iter().map(|(o, at)| (*at, reach(o))).collect();
+    let best = first.iter().zip(walks.within(&spots)).filter_map(|((step, _), walk)| walk.map(|walk| (*step, walk))).min_by(|a, b| a.1.total_cmp(&b.1));
     let Some((step, walk)) = best else { return Ok(None) };
     log_info!(LOG, "{}: {} is a walk of {walk:.0} m off: done by the way", o.name, step.name);
     player.story.explore.nearness.by_the_way = Some(step.name);
@@ -508,6 +665,14 @@ pub(in crate::play::story::walkthrough) fn by_the_way(player: &mut Player, host:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_journey_is_made_where_the_most_is_done_on_this_side_first() {
+        let ways = [("Teahouse", false, 60.0), ("Grymforge", true, 190.0), ("Grymforge", true, 80.0), ("Colony", true, 45.0), ("Teahouse", false, 50.0), ("Teahouse", false, 90.0)];
+        assert_eq!(waypoint::first_by_the_map(&ways), Some(2), "Grymforge, and what lies nearest its waypoint");
+        assert_eq!(waypoint::first_by_the_map(&[ways[0], ways[4]]), Some(1));
+        assert_eq!(waypoint::first_by_the_map(&[]), None);
+    }
 
     #[test]
     fn every_step_that_builds_on_another_is_named_after_it() {
@@ -568,6 +733,9 @@ mod tests {
         assert_eq!(round(&[stop(10.0), stop(-40.0), stop(30.0)], None), [0, 2, 1], "the near side first where the far one is the end");
         assert_eq!(round(&[stop(10.0), stop(-40.0), stop(30.0)], Some(stop(300.0))), [1, 0, 2], "but the far one first where the way goes on by the other side");
         assert!(round(&[], None).is_empty());
+        // (The sword under the Elfsong, the clown's head in the sewers, the graveyard and the docks, on to the murderer's house.)
+        let city = [(52.0, [-1200.0, 0.0, 40.0]), (957.0, [-120.0, 0.0, 980.0]), (296.0, [80.0, 0.0, 40.0]), (684.0, [-250.0, 0.0, -230.0])];
+        assert_eq!(round(&city, Some((400.0, [-60.0, 0.0, -90.0]))).first(), Some(&0), "what is at hand before a long way out and back");
         // (A hall behind a door, a kilometre off on the map and forty metres by the walk.)
         assert_eq!(between((20.0, [0.0; 3]), (20.0, [-900.0, 0.0, 400.0])), 40.0);
     }

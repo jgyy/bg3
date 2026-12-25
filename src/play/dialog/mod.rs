@@ -8,12 +8,11 @@
 mod allies;
 mod answers;
 pub(crate) mod checks;
-mod company;
 mod finale;
-mod pleasing;
 mod scenes;
 mod urge;
 mod urge_only;
+mod worth;
 
 use std::time::{Duration, Instant};
 
@@ -29,6 +28,7 @@ use crate::{log_debug, log_info, log_warning};
 pub use answers::{choose, PARTING, STAYS};
 use answers::{dead_end, idle_chat, not_again, opened, priced, way_out, ARREST_TALK, BACK_OFF, BLOOD, CAMP_INVITES, KINDNESS, NEWS, PRESS_ON, PROMISES, SPLITS, SURRENDERS};
 use scenes::SCENES;
+use worth::{company, leads, pleasing};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.dialog");
@@ -522,11 +522,12 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // (Withers' hirelings: what is asked of him follows what was done.)
     super::story::upkeep::hire::steer(player)?;
     let (mut prefer, mut avoid) = player.story.dialog_wishes(&player.state);
+    let asked = prefer.clone();
     for (_, wished, never) in
         SCENES.iter().chain(finale::scenes()).chain(allies::SCENES).chain(&crate::play::story::walkthrough::GROVE_SCENES).filter(|(mark, _, _)| player.state.dialogs.values().any(|d| d.contains(mark)))
     {
         prefer.splice(0..0, wished.iter().copied());
-        avoid.extend_from_slice(never);
+        avoid.extend(scenes::barred(never, &asked));
     }
     if let Some((blows, words)) = scenes::prey_on_guard(player)? {
         prefer.splice(0..0, blows.iter().copied());
@@ -547,11 +548,11 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // (What nobody but the Dark Urge is offered is held back from it, but for what these wish for.)
     let offered = if crate::play::story::walkthrough::urge::leads(player)? { urge_only::held_back(offered, &prefer, &avoid) } else { offered };
     // (And with Karlach by, whom it courts, what she likes to hear is said.)
-    // (Any other hero says what the company as a whole likes best: all of them are to stay.)
+    // (Any other hero says what leads on in a quest or is paid for, and then what the company as a whole likes best: all of them are to stay.)
     let offered = match player.story.lead.urge {
         true if player.bridge.in_party(crate::play::story::walkthrough::KARLACH)? => pleasing::liked_first(offered),
         true => offered,
-        false => company::liked_first(offered),
+        false => leads::leading_first(company::liked_first(offered)),
     };
     prefer.extend(KINDNESS);
     prefer.extend(BLOOD);
@@ -591,7 +592,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     let bribe = dead_end(&offered, &prefer).then(|| offered.iter().position(|a| priced(&a.text))).flatten();
     // (A check passed in this talk has opened something: that is heard out before the talk is left. The user, 2026-12-22.)
     let opened = if player.state.passed_in_talk() { opened(&offered, &player.story.menu.as_ref().map_or_else(Vec::new, Menu::offered_before), &avoid) } else { None };
-    let pick = wished.or(bribe).or(opened).or_else(|| if chatting || !player.story.in_talks() { way_out(&offered) } else { None });
+    // (What leads on in a quest or is paid for is said before a talk nothing is wanted of is left.)
+    let led = if player.story.lead.urge { None } else { leads::leading(&offered, &picked, &avoid) };
+    let pick = wished.or(bribe).or(led).or(opened).or_else(|| if chatting || !player.story.in_talks() { way_out(&offered) } else { None });
     let Some(mut i) = pick.or_else(|| choose(&offered, &prefer, &avoid)) else { return Ok(Step::Waited("no answer to pick".into())) };
     let mut picked = picked;
     if let Some(other) = not_again(&offered, &picked, i, wished == Some(i)) {
@@ -607,7 +610,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // An answer that hangs on a civil skill check goes to the skill the speaker is best at (Persuasion over a Religion that adds a fifth of it).
     if wished != Some(i) {
         if let Some(host) = player.story.host().map(str::to_string) {
-            if let Some(better) = checks::easiest(player, &host, &texts, i, &picked, &avoid)? {
+            if let Some(better) = checks::easiest(player, &host, &texts, i, &picked, &avoid)?.filter(|b| led != Some(i) || leads::as_good(&texts[*b], &texts[i])) {
                 log_info!(LOG, "{host} is better at the check of {:?} than at that of {:?}: the one answered", texts[better], texts[i]);
                 i = better;
             }

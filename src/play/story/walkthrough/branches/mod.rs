@@ -6,7 +6,7 @@
 mod assassin;
 mod ceremorphosis;
 mod emperor;
-mod forge;
+pub(super) mod forge;
 pub(super) mod orchid;
 mod sazza;
 

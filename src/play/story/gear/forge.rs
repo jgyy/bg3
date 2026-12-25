@@ -107,6 +107,8 @@ pub(crate) struct Forge {
     called: Option<Instant>,
     /// since when the posts for Grym's fight are being taken
     posting: Option<Instant>,
+    /// the round of Grym's fight in which the hammer waits for the one on the anvil to rage, and since when
+    pub(crate) held: Option<(i64, Instant)>,
 }
 
 /// Works the forge for the objective, one thing at a time, from what the story says of it.
@@ -184,33 +186,56 @@ pub(crate) fn hammered(o: &Objective) -> bool {
     o.goal == Goal::Forge && !matches!(o.done, Done::Had(_))
 }
 
+/// Who stands where in Grym's fight.
+#[derive(Debug, PartialEq)]
+struct Posts {
+    /// on the anvil, for him to come to
+    drawer: String,
+    /// by the valve
+    warden: String,
+    /// by the hammer's lever
+    others: Vec<String>,
+}
+
+impl Posts {
+    /// Who takes which post of the party with these hit points: the hardiest draws Grym on, whoever leads the party, and the next that does not lead it turns the valve, by which he
+    /// comes out. None for a party of fewer than three. (Lae'zel drew him on with 50 hit points, Karlach by the lever with her 110: the hammer, which half of Karlach's would have
+    /// borne in her rage, was never let down on the two, and he beat Lae'zel down four times over, 2026-12-25.)
+    fn of(mut standing: Vec<(i64, String)>, host: &str) -> Option<Self> {
+        standing.sort();
+        let (_, drawer) = standing.pop()?;
+        let warden = standing.iter().rposition(|(_, member)| !same(member, host))?;
+        let (_, warden) = standing.remove(warden);
+        // (The host by the lever first, where it has no other post.)
+        standing.sort_by_key(|(_, member)| !same(member, host));
+        let others: Vec<String> = standing.into_iter().map(|(_, member)| member).collect();
+        (!others.is_empty()).then_some(Self { drawer, warden, others })
+    }
+}
+
 /// Has the party take its posts for Grym's fight, and then the valve turned by the one sent to it. (He goes for whoever hit him last, and
 /// harm comes to him only while he glows with the lava he has walked through: met at the valve by all four at the fifth level, he took two to
 /// eight a blow and killed them in ten rounds. The hammer does 12d8 and 15, twice over while he glows, to whatever is within three metres of
 /// the anvil: two of its blows are his 210 hit points, 2026-12-22.)
 fn post(player: &mut Player, host: &str, o: &Objective) -> Result<Step, BridgeError> {
-    let mut others = Vec::new();
-    for member in party(player)?.into_iter().filter(|member| !same(member, host)) {
-        others.push((player.bridge.hitpoints(&member)?.unwrap_or(0), member));
+    let mut standing = Vec::new();
+    for member in party(player)? {
+        standing.push((player.bridge.hitpoints(&member)?.unwrap_or(0), member));
     }
-    others.sort();
-    // (The hardiest draws Grym on, the next turns the valve, by which he comes out.)
-    let drawer = others.pop().map(|(_, member)| member);
-    let Some((_, warden)) = others.pop() else { return pull(player, host, o, VALVE) };
+    let Some(Posts { drawer, warden, others }) = Posts::of(standing, host) else { return pull(player, host, o, VALVE) };
     let since = *player.story.gear.forge.posting.get_or_insert_with(|| {
         log_info!(LOG, "{}: the party takes its posts for Grym: {warden} by the valve, the others by the hammer's lever", o.name);
         Instant::now()
     });
     // (Each keeps the post: linked, the one on the anvil ran back to the host while the valve was turned.)
-    for member in others.iter().map(|(_, member)| member).chain(&drawer).chain([&warden]) {
-        if !travel::over(player, member) {
+    for member in others.iter().chain([&drawer, &warden]) {
+        if !same(member, host) && !travel::over(player, member) {
             travel::sent_over(player, member)?;
         }
     }
     let order = player.story.gear.forge.called.is_none_or(|t| t.elapsed() >= CALLS);
     let mut away = 0;
-    let standing = drawer.into_iter().chain([host.to_string()]).chain(others.into_iter().map(|(_, member)| member));
-    for (member, spot) in standing.zip(POSTS) {
+    for (member, spot) in [drawer].into_iter().chain(others).zip(POSTS) {
         if player.bridge.position(&member)?.is_some_and(|at| flat_distance(at, spot) > POSTED.0 && at[1] < DOWN) {
             away += 1;
             if order {
@@ -227,6 +252,13 @@ fn post(player: &mut Player, host: &str, o: &Objective) -> Result<Step, BridgeEr
     }
     player.story.gear.forge.posting = None;
     pull(player, &warden, o, VALVE)
+}
+
+/// Whether `who` stands on the forge's floor with the lava let in: it walks nowhere then, whoever is left to fight. (Grym dead on the anvil, Karlach ran sixteen metres after a
+/// mephit, through the lava, and was down before she got there, 2026-12-25.)
+pub(crate) fn flooded(player: &Player, who: &str) -> Result<bool, BridgeError> {
+    let there = player.bridge.position(who)?.is_some_and(|at| at[1] < DOWN && flat_distance(at, ANVIL) < GROUND.1);
+    Ok(there && player.bridge.has_status(LAVA, "BURNING_LAVA")?)
 }
 
 /// The heights its lever hangs at while the platform rests, up and down, in metres.
@@ -406,7 +438,15 @@ fn set(player: &mut Player, who: &str, o: &Objective, socket: &Socket) -> Result
         from = held(player, &Screen::new(player.bridge.ui()?))?;
     }
     crate::play::trade::note_screen(player, "insert");
-    let screen = Screen::new(player.bridge.ui()?);
+    let mut screen = Screen::new(player.bridge.ui()?);
+    let scale = crate::play::trade::screen_scale(player, &screen)?;
+    // (The window comes up in the middle, over a part of the pack: the ore lay under it, each drag took the window along instead, and after six of them the forge was given up, 2026-12-25.)
+    if let Some((from, off)) = from.and_then(|from| Some((from, off_it(covers(&screen)?, from)?))) {
+        log_info!(LOG, "{}: {thing} lies under the window: it is drawn aside", o.name);
+        drag(player, from, off, scale)?;
+        std::thread::sleep(Duration::from_millis(250));
+        screen = Screen::new(player.bridge.ui()?);
+    }
     let to = screen.widget(WINDOW).and_then(|w| w.named("Slot")).and_then(Node::centre);
     log_info!(LOG, "{}: {thing} is on show at {from:?}, the window's free place at {to:?}", o.name);
     // (Only the first rows of a pack are on show, and the host carried eighty-five things: a companion, with a handful, holds it for the next try.)
@@ -419,13 +459,7 @@ fn set(player: &mut Player, who: &str, o: &Objective, socket: &Socket) -> Result
         }
     }
     if let (Some(from), Some(to)) = (from, to) {
-        let scale = crate::play::trade::screen_scale(player, &screen)?;
-        let dot = |[x, y]: [f64; 2]| [(x * scale).round() as i64, (y * scale).round() as i64];
-        let half = [(from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0];
-        player.bridge.input(&json!([
-            { "move": dot(from) }, { "wait": 4 }, { "mouse_down": dot(from) }, { "wait": 4 }, { "move": dot([from[0] + 8.0, from[1] + 8.0]) }, { "wait": 4 },
-            { "move": dot(half) }, { "wait": 4 }, { "move": dot(to) }, { "wait": 6 }, { "mouse_up": dot(to) }, { "wait": 6 }
-        ]))?;
+        drag(player, from, to, scale)?;
         if let Some(button) = shown(player, |screen| screen.widget(WINDOW).and_then(|w| w.named("ButtonInsert")).filter(|b| b.enabled == Some(true)).map(|b| b.id))? {
             player.bridge.ui_act(&json!({ "click": { "id": button } }))?;
             let since = Instant::now();
@@ -444,6 +478,39 @@ fn set(player: &mut Player, who: &str, o: &Objective, socket: &Socket) -> Result
     Ok(Step::Acted(format!("{}: {}", o.name, if set { "set in" } else { "not set in yet" })))
 }
 
+/// Drags what lies at `from` on the screen to `to`, the screen's own places `scale` times those of its tree.
+fn drag(player: &Player, from: [f64; 2], to: [f64; 2], scale: f64) -> Result<(), BridgeError> {
+    let dot = |[x, y]: [f64; 2]| [(x * scale).round() as i64, (y * scale).round() as i64];
+    let half = [(from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0];
+    player.bridge.input(&json!([
+        { "move": dot(from) }, { "wait": 4 }, { "mouse_down": dot(from) }, { "wait": 4 }, { "move": dot([from[0] + 8.0, from[1] + 8.0]) }, { "wait": 4 },
+        { "move": dot(half) }, { "wait": 4 }, { "move": dot(to) }, { "wait": 6 }, { "mouse_up": dot(to) }, { "wait": 6 }
+    ]))?;
+    Ok(())
+}
+
+/// How far the window's frame reaches beyond its outermost parts, in the tree's own points.
+const FRAME: f64 = 30.0;
+
+/// The ground the forge's window covers: left, top, right and bottom.
+fn covers(screen: &Screen) -> Option<[f64; 4]> {
+    let window = screen.widget(WINDOW)?;
+    let parts: Vec<[f64; 4]> = ["Title", "Slot", "CloseBtn", "ButtonInsert"].iter().filter_map(|name| window.named(name)?.rect).collect();
+    let least = |of: &dyn Fn(&[f64; 4]) -> f64| parts.iter().map(of).reduce(f64::min);
+    let most = |of: &dyn Fn(&[f64; 4]) -> f64| parts.iter().map(of).reduce(f64::max);
+    Some([least(&|r| r[0])? - FRAME, least(&|r| r[1])? - FRAME, most(&|r| r[0] + r[2])? + FRAME, most(&|r| r[1] + r[3])? + FRAME])
+}
+
+/// Where the window over `[left, top, right, bottom]` is to be drawn to by the point `at` of it, for what lies under that point to be clear of it: up, or to the left where there is no room.
+/// None where it lies clear.
+fn off_it([left, top, right, bottom]: [f64; 4], at: [f64; 2]) -> Option<[f64; 2]> {
+    if at[0] < left || at[0] > right || at[1] < top || at[1] > bottom {
+        return None;
+    }
+    let up = bottom - at[1] + FRAME;
+    Some(if top - up > 0.0 { [at[0], at[1] - up] } else { [at[0] - (right - at[0]) - FRAME, at[1]] })
+}
+
 /// What `look` finds on the screen, waited for a moment.
 fn shown<T>(player: &Player, look: impl Fn(&Screen) -> Option<T>) -> Result<Option<T>, BridgeError> {
     let since = Instant::now();
@@ -455,5 +522,36 @@ fn shown<T>(player: &Player, look: impl Fn(&Screen) -> Option<T>) -> Result<Opti
             return Ok(None);
         }
         std::thread::sleep(Duration::from_millis(120));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_hardiest_draws_grym_on_whoever_leads() {
+        let party = |of: &[(i64, &str)]| of.iter().map(|(hp, who)| (*hp, who.to_string())).collect::<Vec<_>>();
+        let posts = Posts::of(party(&[(110, "Karlach"), (38, "Shadowheart"), (52, "Laezel"), (43, "Wyll")]), "Karlach").unwrap();
+        assert_eq!((posts.drawer.as_str(), posts.warden.as_str()), ("Karlach", "Laezel"));
+        assert_eq!(posts.others, ["Shadowheart", "Wyll"]);
+        // (A host who is not keeps to the lever.)
+        let posts = Posts::of(party(&[(110, "Karlach"), (38, "Shadowheart"), (52, "Laezel"), (60, "Wyll")]), "Wyll").unwrap();
+        assert_eq!((posts.drawer.as_str(), posts.warden.as_str(), posts.others[0].as_str()), ("Karlach", "Laezel", "Wyll"));
+        assert_eq!(Posts::of(party(&[(110, "Karlach"), (38, "Shadowheart")]), "Karlach"), None);
+    }
+
+    #[test]
+    fn the_window_is_drawn_off_what_lies_under_it() {
+        // (The window of 2026-12-25 with the ore under its button, and the pack's cells beside it.)
+        let window = [1009.0, 420.0, 1403.0, 772.0];
+        let off = off_it(window, [1278.5, 709.5]).unwrap();
+        assert_eq!(off, [1278.5, 617.0]);
+        let moved = off[1] - 709.5;
+        assert!(window[3] + moved < 709.5);
+        assert_eq!(off_it(window, [1450.0, 709.5]), None);
+        // (High on the screen it goes to the left.)
+        let off = off_it([1009.0, 20.0, 1403.0, 372.0], [1278.5, 309.5]).unwrap();
+        assert!(1403.0 + off[0] - 1278.5 < 1278.5 && off[1] == 309.5);
     }
 }

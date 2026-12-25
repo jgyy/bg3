@@ -71,6 +71,10 @@ pub struct Chores {
     /// whether a copy is under way (on a thread of its own: the game's folder is in Documents, and the system may be asking
     /// the user whether the bot may read it, which is a wait of any length that the playing is not to share)
     copying: Arc<AtomicBool>,
+    /// when the save asked for last was asked for, by this clock and by the calendar's seconds, until it is looked for in the game's folder
+    asked: Option<(Instant, u64)>,
+    /// how many saves on end the game did not write
+    refused: u32,
 }
 
 impl Chores {
@@ -79,7 +83,7 @@ impl Chores {
         let marker = state_dir.as_ref().map(|d| d.join("tutorials_off"));
         let stage = if marker.as_ref().is_some_and(|m| m.exists()) { Stage::Done } else { Stage::Idle };
         let saves = state_dir.map(|d| d.join("saves-aside").join("milestones"));
-        Chores { stage, since: None, dropped: None, marker, saves, kept_save: None, copying: Arc::default() }
+        Chores { stage, since: None, dropped: None, marker, saves, kept_save: None, copying: Arc::default(), asked: None, refused: 0 }
     }
 
     /// Moves to `stage`.
@@ -97,6 +101,7 @@ const COPIES: usize = 80;
 /// Keeps a copy of the newest save aside, now and then: the game keeps only its last fifty, and the way back to before
 /// a companion was lost unnoticed was once only in Steam's cloud copy, an act and more further back.
 pub(super) fn keep_a_save(chores: &mut Chores) {
+    chores.asked = Some((Instant::now(), SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())));
     let Some(into) = chores.saves.clone() else { return };
     if chores.kept_save.is_some_and(|t| t.elapsed() < KEEP_EVERY) {
         return;
@@ -114,6 +119,27 @@ pub(super) fn keep_a_save(chores: &mut Chores) {
         }
         busy.store(false, Ordering::SeqCst);
     });
+}
+
+/// How long after a save was asked for it is in the game's folder, where the game made it.
+const WRITTEN_BY: Duration = Duration::from_secs(8);
+/// How many saves on end the game is asked for again.
+const ASKED_AGAIN: u32 = 5;
+
+/// Whether the save asked for last is not in the game's folder though it had its time: the game said nothing and made none, and it is to be asked for again. (Twice after the fight over the
+/// Nightsong's soul cage, 2026-12-25: a fall into the chasm five seconds later was gone back for to before the fight, and all of it fought again.)
+pub(super) fn unwritten(chores: &mut Chores) -> bool {
+    let Some((_, at)) = chores.asked.filter(|(since, _)| since.elapsed() >= WRITTEN_BY) else { return false };
+    chores.asked = None;
+    // (A second's grace: the folder's time and the clock are rounded apart.)
+    if !super::story::explore::areas::gate::made_since(at.saturating_sub(1)).is_empty() {
+        chores.refused = 0;
+        return false;
+    }
+    chores.refused += 1;
+    let again = chores.refused <= ASKED_AGAIN;
+    log_warning!(LOG, "the save asked for {} s ago was not made by the game ({} on end){}", WRITTEN_BY.as_secs(), chores.refused, if again { ": asked for again" } else { "" });
+    again
 }
 
 /// The folders in `dir`, oldest first by when each was last written.

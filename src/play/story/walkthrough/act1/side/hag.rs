@@ -2,7 +2,7 @@
 //!
 //! Two parts, told apart on purpose. The first is a visit: the party sees through the fireplace's illusion, goes down by the portal behind it,
 //! stands in the lair's first room (which is what the area gate asks of HAG_HagLair) and comes back up. Nothing in it is a fight. The second
-//! is the lair's one fight, taken up only by a party of level 5: the gnarled door talked open, Auntie Ethel faced with her thralls and
+//! is the lair's one fight, taken up only by a party of level 5: the gnarled door walked through, Auntie Ethel faced with her thralls and
 //! Mayrina's cage looked after, and her plea for mercy answered the way that frees Mayrina and spares Ethel.
 //!
 //! What the game's scripts leave no way round (the probes' goal scripts are the ground truth): the only scene in which Ethel lives and Mayrina
@@ -49,22 +49,6 @@ const LAIR_AREA: &str = "HAG_HagLair";
 /// The party is in the lair and strong enough for its fight (the wiki: the fight is "workable at level 4 if the clones are hit first, with a
 /// wipe reported"; at level 5 with all four of the party it is the level the hag herself is).
 const READY_FOR_ETHEL: Done = Done::Both(&Done::PartyLevel(5), &Done::Near(LAIR_UP, IN_LAIR));
-/// The gnarled door of the lair, an illusion of the hag's with a prisoner's mind in it (Act1_HAG_HagLair_TalkingDoor.txt:4, 32-44). A locked
-/// door: using it starts its talk (lines 66-74).
-const TALKING_DOOR: &str = "S_HAG_HagLair_TalkingDoor_54c9fbfc-53d6-4509-a002-c1070c441611";
-/// The floor at the gnarled door's foot (`S_HAG_HagLair_TalkingDoorDialogTrigger`, about (-306.6, 16.7, 584.4)): the door's own spot hangs in its wall.
-const DOOR_FOOT: &str = "S_HAG_HagLair_TalkingDoorDialogTrigger_7579adb8-6255-4a5c-b142-53b2cb8cf59d";
-/// Set on each who walks past the door (Act1_HAG_HagLair_TalkingDoor.txt:126-137).
-const PASSED_DOOR: &str = "HAG_HagLair_State_PlayerPassedDoor_6cbcd1d7-c5ef-4587-aaf6-2b0a56adc30b";
-/// The door's talk, from its own scripts and dialog (HAG_HagLair_TalkingDoor.lsj): the party says it has come for the hag; a failed Arcana
-/// roll (DC 15) leaves "If I kill the hag, you'll be free." (Persuasion DC 10); a passed one lets the party see through the door and walk in.
-/// And the Intimidation roll last: passed, it sets what the others set (93e71642 → 6f6e2e32, `36b8f164`), and once the door was talked to,
-/// its greeting (05e415c7) offers nothing else but leaving. (Avoided, the door was left seven times over in a minute, 2026-12-18.) Never
-/// "Not happening. The hag will die first" (the door stays shut).
-const DOOR_TALK: (&[&str], &[&str]) = (
-    &["no time to chat", "i mean it", "if i kill the hag", "i can see through you", "burn you to ashes", "i will kill here today"],
-    &["roar", "least of your problems", "not happening", "are you going to open up", "leave."],
-);
 /// The four masked victims, thralls of Ethel that attack on sight and are meant to be spared (Act1_Tutorials_Act1Only.txt:19-22 marks them for
 /// the non-lethal tutorial). Only Regret regains her mind, but none of them is struck dead.
 const THRALLS: &str = "S_HAG_Hag_MaskedVictim";
@@ -165,40 +149,8 @@ pub(crate) const LINE: &[Objective] = &[
             Done::Either(&Done::Near(LAIR_UP, IN_LAIR), &Done::Either(&Done::Flag(HAG_DEFEATED), &Done::GivenUp("face Auntie Ethel in her lair"))),
         )
     },
-    // The floor at the door's foot first: the door's own spot hangs in its wall, farther from the ground than a use reaches.
-    Objective {
-        optional: true,
-        sleepless: true,
-        needs: Some(&READY_FOR_ETHEL),
-        ..plain(
-            "walk up to the hag's gnarled door",
-            "WLD_Main_A",
-            Goal::Reach(DOOR_FOOT, 2.0),
-            // (Also done once the door's talk or the fight was given up: the walk to the portal out of the lair led away from the door's foot, and the party
-            // was sent back to it, to and fro every ten seconds, 2026-12-19.)
-            Done::Either(
-                &Done::Near(DOOR_FOOT, 3.0),
-                &Done::Either(
-                    &Done::Flag(PASSED_DOOR),
-                    &Done::Either(&Done::Flag(HAG_DEFEATED), &Done::Either(&Done::GivenUp("threaten the hag's gnarled door open"), &Done::GivenUp("face Auntie Ethel in her lair"))),
-                ),
-            ),
-        )
-    },
-    // The gnarled door (Act1_HAG_HagLair_TalkingDoor.txt): the party says it will kill the hag; the door's helper portal stands open while the
-    // door sees nothing to fear, and the flag of passing is set on those who go by it. A failed roll leaves it shut: the objective is given up
-    // in minutes, as an optional one is, and the fight is not gone to. (Named anew on 2026-12-18: the old name, "talk the hag's gnarled
-    // door open", was laid aside as fruitless for good after the door was left four times over at 22:35 with "Leave." picked against its
-    // threat, which DOOR_TALK now asks for; the threat's roll is the host's, guided.)
-    Objective {
-        optional: true,
-        sleepless: true,
-        guided: true,
-        prefer: DOOR_TALK.0,
-        avoid: DOOR_TALK.1,
-        needs: Some(&READY_FOR_ETHEL),
-        ..plain("threaten the hag's gnarled door open", "WLD_Main_A", Goal::Use(TALKING_DOOR), Done::Either(&Done::Flag(PASSED_DOOR), &Done::Flag(HAG_DEFEATED)))
-    },
+    // (Between the lair's first room and her stands the gnarled door, Act1_HAG_HagLair_TalkingDoor.txt: a step of its own no more. It speaks up by itself as the party comes to it, is answered
+    // by `dialog::scenes`, and is an illusion one walks through, see `chart::doors`; talked to again it says the same for ever, 2026-12-25.)
     // Ethel at her workshop (Act1_HAG_HagLair_Combat.txt:100-300): level 5, AC 17, about 78 health on Explorer, and doubles that burst at any harm,
     // her four masked thralls (knocked out, never killed) and a bomb at Mayrina's cage on her first turn (the wiki: a fire that burns it, put
     // out by water; the scripts kill her if the cage is destroyed with her in it: Combat.txt:128-157). Her plea comes at the start of her turn once
@@ -280,13 +232,6 @@ mod tests {
     /// The answers offered, as the game shows them.
     fn offered(texts: &[&str]) -> Vec<Answer> {
         texts.iter().enumerate().map(|(i, t)| Answer { id: i as i64, text: (*t).to_string() }).collect()
-    }
-
-    #[test]
-    fn the_door_is_threatened_not_left() {
-        // (The options of 2026-12-18 22:35, live: "Leave." was picked four times over.)
-        let door = offered(&["[INTIMIDATION] Open up, or I'll burn you to ashes.", "Leave."]);
-        assert_eq!(choose(&door, DOOR_TALK.0, DOOR_TALK.1), Some(0));
     }
 
     #[test]

@@ -54,6 +54,8 @@ pub enum Step {
 
 /// The most saves back the bot goes (beyond, it plays on from where it is).
 const MAX_FALLS: i64 = 5;
+/// How many times a fight won without the one it was fought for is fought again before the win is kept.
+const KEPT_TRIES: i64 = 3;
 /// How soon after a save was loaded for the party's dead the dead found out of reach again show that save to hold them dead too.
 const DEAD_AGAIN: Duration = Duration::from_secs(240);
 /// Of how many of the latest saves what the party had spent at each is kept.
@@ -412,8 +414,8 @@ impl Player {
     /// Saves the game (quicksave): the newest save is a good one again.
     pub fn save(&mut self) -> Result<(), BridgeError> {
         if let Some(host) = self.story.host().map(str::to_string) {
-            if !self.fighters(&host)?.is_empty() {
-                // (No save in the middle of a fight: it would be no place to go on from.)
+            if !self.fighters(&host)?.is_empty() || self.state.rest_cut.is_some() {
+                // (No save in the middle of a fight, nor of a night called off: it would be no place to go on from.)
                 return Ok(());
             }
             // (Nor with one dead, mid-trial, mid-talk, with a lasting debuff on somebody, alight, in ground that hurts or parted from the party by a door: the save is gone back to.)
@@ -487,7 +489,7 @@ impl Player {
                 let faller = e.s(0);
                 let ours = self.story.companions().iter().any(|c| crate::bridge::osi::same(c, faller)) || self.story.host().is_some_and(|h| crate::bridge::osi::same(h, faller));
                 if ours {
-                    self.fell_into_a_chasm(faller, [e.f(3), e.f(4), e.f(5)], read > 0);
+                    self.fell_into_a_chasm(faller, e.s(1), [e.f(3), e.f(4), e.f(5)], read > 0 && state::fresh(e.ms));
                 }
             }
             if story::chart::jumping(self) {
@@ -828,7 +830,12 @@ impl Player {
                 let alive = self.bridge.hitpoints(&host)?.is_some_and(|hp| hp > 0);
                 let unraisable = story::upkeep::unraisable(self, &host)?;
                 let downed = self.downed()?;
-                if unraisable && (!alive || self.falls == 0) {
+                if self.falls < KEPT_TRIES && self.kept_fell()? {
+                    log_info!(LOG, "the fight is over, but the one it was fought for lies dead: fighting it again from the last save");
+                    self.falls += 1;
+                    self.last_fall = Some(Instant::now());
+                    self.reload = true;
+                } else if unraisable && (!alive || self.falls == 0) {
                     // Lost (the host fell), or won with companions dead for good: fought again from the last save
                     // before it (once; won again so, the win is kept).
                     log_info!(LOG, "the fight is over, but party members fell for good: fighting it again from the last save");

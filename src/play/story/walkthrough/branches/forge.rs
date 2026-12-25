@@ -11,21 +11,21 @@ use crate::play::story::walkthrough::act1::side::underdark::GLUT_FOLLOWS;
 /// Steam's own name of "Forged in Blood and Fire": something was made in the forge.
 const FORGED: &str = "BG3_Quest20";
 /// The mace's mould, in the ruins above the forge at (-614, 19, 283).
-const MACE_MOULD: &str = "UNI_LOOT_AdamantineForge_MaceKey_000_67daa802-9d18-47b6-82d1-8232d5e665fa";
+pub(in crate::play::story::walkthrough) const MACE_MOULD: &str = "UNI_LOOT_AdamantineForge_MaceKey_000_67daa802-9d18-47b6-82d1-8232d5e665fa";
 /// The mithral vein by the way to the mould, and the one by the forge.
-const VEINS: [&str; 2] = ["S_UND_MithralVein_df5366a7-aa59-4104-9a1f-f744e8883f06", "S_UND_MithralVein2_ad3e65cc-7174-4ebc-8cd0-976abbe70537"];
+pub(in crate::play::story::walkthrough) const VEINS: [&str; 2] = ["S_UND_MithralVein_df5366a7-aa59-4104-9a1f-f744e8883f06", "S_UND_MithralVein2_ad3e65cc-7174-4ebc-8cd0-976abbe70537"];
 /// A mithral ore in one of the party's packs.
-const ORE_KIND: &str = "~Ore_Mithral";
+pub(in crate::play::story::walkthrough) const ORE_KIND: &str = "~Ore_Mithral";
 /// Whether the party has ore for the crucible, or it is in there.
-const ORE: Done = Done::Either(&Done::Held(ORE_KIND), &Done::Flag("UND_AdamantineForge_State_MithralMolten_778a4084-d401-4faf-8d62-4bae36a47354"));
+pub(in crate::play::story::walkthrough) const ORE: Done = Done::Either(&Done::Held(ORE_KIND), &Done::Flag("UND_AdamantineForge_State_MithralMolten_778a4084-d401-4faf-8d62-4bae36a47354"));
 /// Whether the party has the mould, or it is in its chamber.
-const MOULD: Done = Done::Either(&Done::Held(MACE_MOULD), &Done::Flag("UND_AdamantineForge_State_InsertedKey_1cb67760-bf35-4999-a717-323a47ba6e12"));
+pub(in crate::play::story::walkthrough) const MOULD: Done = Done::Either(&Done::Held(MACE_MOULD), &Done::Flag("UND_AdamantineForge_State_InsertedKey_1cb67760-bf35-4999-a717-323a47ba6e12"));
 
 /// The Ancient Forge's waypoint, on a terrace over the hall where Nere was shut in: no walk leads there but by two platforms and their four
 /// levers, yet a step through the mists does (tried 2026-12-22: from the gallery above it the terrace is out of sight). Lava runs between the hall
 /// and the terrace, and Wyll, sent to the spot in the midst of it the step was made from that day, burnt to death there. It is made from the dry
 /// bank between its two arms, which is a jump of 5.4 m from the hall for whoever has the strength (every spot here lies a metre and more off the lava).
-const ANCIENT_FORGE: Gap = Gap {
+pub(in crate::play::story::walkthrough) const ANCIENT_FORGE: Gap = Gap {
     shrine: "S_UND_AdamantineForge_WaypointShrine_cf10a89f-223b-432b-acaa-549ef5c999c6",
     waypoint: "Underdark - Ancient Forge",
     from: [-621.25, 14.7, 312.75],
@@ -35,7 +35,7 @@ const ANCIENT_FORGE: Gap = Gap {
 };
 
 /// How near its shrine the party is at the forge, in metres: the hall across the lava lies no more than seventeen off it.
-const BY_IT: f64 = 12.0;
+pub(in crate::play::story::walkthrough) const BY_IT: f64 = 12.0;
 
 /// The branch.
 pub(super) const FORGE: Branch = Branch {

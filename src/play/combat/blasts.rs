@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use super::budget::{Cooldown, Cost};
 use super::tactics::{self, Foe, MELEE_HEIGHT, SPELL_RANGE};
 use super::{can_cast, Turn};
-use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
@@ -257,6 +257,52 @@ pub(super) fn best(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result
         .map(|(_, aim, blast, cost)| (blast.spell, if matches!(blast.shape, Shape::Around(_)) { who.to_string() } else { aim.name.clone() }, cost)))
 }
 
+/// How long after it is ordered a burst that has not been seen to land is waited for, in the game's time.
+const IN_THE_AIR: Duration = Duration::from_secs(5);
+/// How many spots of the way of one on the walk are looked at.
+const ALONG: usize = 8;
+
+/// Whether `spell` hurts whoever stands in it, friend or enemy.
+fn heedless(spell: &str) -> bool {
+    BLASTS.iter().any(|b| b.spell == spell && !b.choosy) || super::moves::heedless(spell)
+}
+
+/// Whether one of the others whose turn runs with `who`'s has let go a burst that has not landed yet: nobody takes a step meanwhile. (Wyll's thunderwave was on its way when Lae'zel was
+/// sent at the very mephit it was aimed at: it threw her off the ledge into the lava by the Ancient Forge, 26 m below, dead for good, 2026-12-25.)
+pub(super) fn in_the_air(player: &Player, who: &str) -> bool {
+    let mut others = player.combat.turn.iter().filter(|(member, _)| !same(member, who)).filter_map(|(_, turn)| turn.doing.as_ref());
+    others.any(|doing| doing.since.elapsed() < super::paced(player, IN_THE_AIR) && doing.charged.as_ref().is_some_and(|(spell, _)| heedless(spell)))
+}
+
+/// Whether one of the others is on its way through what `spell`, let go by `who` at `target`, would cover: it is let go once they have come to a stand (see [`in_the_air`]).
+pub(super) fn walked_through(player: &Player, who: &str, t: &Turn, spell: &str, target: &str, foes: &[Foe]) -> Result<bool, BridgeError> {
+    if !heedless(spell) {
+        return Ok(false);
+    }
+    let shape = match BLASTS.iter().find(|b| b.spell == spell) {
+        Some(blast) => Some(blast.shape),
+        None => super::moves::areas(player, who, t)?.into_iter().find(|(blast, _)| blast.spell == spell).map(|(blast, _)| blast.shape),
+    };
+    let (Some(shape), Some(from)) = (shape, player.bridge.position(who)?) else { return Ok(false) };
+    let aim = foes.iter().find(|f| f.name == target).map_or(from, |f| f.at);
+    for (member, turn) in player.combat.turn.iter().filter(|(member, _)| !same(member, who)) {
+        let Some(goal) = turn.closing.as_ref().and_then(|walk| foes.iter().find(|f| f.name == walk.towards)) else { continue };
+        let Some(at) = player.bridge.position(member)? else { continue };
+        if along(at, goal.at).any(|spot| shape.covers(from, aim, spot, tactics::CLEAR_OF_BLAST)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Spots along the line from `a` to `b`, both ends among them.
+fn along(a: Pos, b: Pos) -> impl Iterator<Item = Pos> {
+    (0..=ALONG).map(move |k| {
+        let share = k as f64 / ALONG as f64;
+        [a[0] + (b[0] - a[0]) * share, a[1] + (b[1] - a[1]) * share, a[2] + (b[2] - a[2]) * share]
+    })
+}
+
 /// How often the party is looked at for spirit guardians out of a fight.
 const CALLS_OFF_EVERY: Duration = Duration::from_secs(1);
 
@@ -336,6 +382,21 @@ mod tests {
         assert!(aims(&blast("Projectile_Fireball"), [0.0; 3], &lone, 3).is_empty(), "a rat is worth none");
         let weak = vec![foe("S_Guard_1", 8, [5.0, 0.0, 0.0]), foe("S_Guard_2", 8, [6.0, 0.0, 0.0])];
         assert!(aims(&blast("Target_Shatter"), [0.0; 3], &weak, 2)[0].0 > aims(&blast("Projectile_Fireball"), [0.0; 3], &weak, 3)[0].0, "of two that do the same the cheaper");
+    }
+
+    #[test]
+    fn a_walk_through_a_wave_s_way_is_seen_and_one_beside_it_is_not() {
+        let (caster, mephit) = ([0.0; 3], [3.0, 0.0, 0.0]);
+        let wave = Shape::Line(5.0, 5.0);
+        let crossed = |a: Pos, b: Pos| along(a, b).any(|spot| wave.covers(caster, mephit, spot, tactics::CLEAR_OF_BLAST));
+        assert!(crossed([-4.0, 0.0, 6.0], mephit), "up to the one it is aimed at");
+        assert!(crossed([3.0, 0.0, 9.0], [3.0, 0.0, -9.0]), "right through it");
+        assert!(!crossed([-4.0, 0.0, 6.0], [-4.0, 0.0, -6.0]), "behind the caster's back");
+    }
+
+    #[test]
+    fn a_burst_that_spares_the_party_is_nothing_to_wait_for() {
+        assert!(heedless("Projectile_Fireball") && !heedless("Zone_TAD_MindBlast") && !heedless("Target_Bless"));
     }
 
     #[test]

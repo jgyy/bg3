@@ -116,11 +116,17 @@ pub(crate) fn points(wish: &Wish) -> f64 {
     2.5 + f64::from(wish.act) + 0.5 * f64::from(3 - wish.rank.min(3))
 }
 
+/// What the party comes by on its way that does more for one of it than its numbers tell: its entry in the game's stats, whom it is for, and what it is worth to them.
+const FOUND: [(&str, &str, f64); 1] = [
+    // (The Blood of Lathander: a beam of 6d8 a day, its bearer raised once a day, and a light that blinds the undead of the second act.)
+    ("CRE_BloodOfLathander", SHADOWHEART, 6.5),
+];
+
 /// Whom of `party` the thing of this entry is meant for, and what it is worth to them: None where it is on no list, or the one it is
 /// for is not of the party (it is anybody's then, for what its numbers tell).
 pub(crate) fn meant(stat: &str, party: &[String]) -> Option<(&'static str, f64)> {
-    let wish = wish(stat)?;
-    party.iter().any(|member| same(member, wish.who)).then(|| (wish.who, points(wish)))
+    let found = FOUND.iter().find(|(name, ..)| *name == stat).map(|&(_, who, worth)| (who, worth));
+    found.or_else(|| wish(stat).map(|wish| (wish.who, points(wish)))).filter(|(who, _)| party.iter().any(|member| same(member, who)))
 }
 
 /// The act a land of the game is of.
@@ -164,6 +170,7 @@ mod tests {
         assert_eq!(meant("UNI_MassHealRing", &party).map(|(who, _)| who), Some(SHADOWHEART));
         assert_eq!(meant("MAG_Invisible_Pike", &party), None, "its fighter is not of the party");
         assert_eq!(meant("ARM_Plate_Body", &party), None, "on no list");
+        assert_eq!(meant("CRE_BloodOfLathander", &party).map(|(who, _)| who), Some(SHADOWHEART), "found, not bought");
         let (ring, gloves) = (wish("UNI_MassHealRing").map(points), wish("MAG_Warlock_Quickened_Gloves").map(points));
         assert!(gloves > ring, "what the last act sells is worth more than the first's");
     }

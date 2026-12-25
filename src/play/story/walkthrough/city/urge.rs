@@ -245,7 +245,10 @@ pub(in crate::play::story::walkthrough) fn pressing(player: &mut Player, host: &
 /// between the second act and the third, whose one walk leads to the campfire, and for one taken up for want of anything else: it goes on.)
 pub(in crate::play::story) fn goes_by(player: &Player, o: &Objective) -> bool {
     let under_way = player.story.current().is_some_and(|current| current.name == o.name);
-    if !under_way && questing::goes_by(player.story.lead, o) {
+    // (Not the journey a gate itself sends the party on for a quest left open in the first act's lands: gone by, the party stood at the Nightsong's door with nothing to do and the quest
+    // held for, 2026-12-25.)
+    let sent = o.name == act2::TRIP && !player.story.explore.visits.reopen.1.is_empty();
+    if !under_way && !sent && questing::goes_by(player.story.lead, o) {
         return true;
     }
     player.story.lead.urge
@@ -297,7 +300,7 @@ const FARMED: [&str; 6] = [
 ];
 
 /// The errands of the cursed lands that bring neither an ally nor an achievement.
-const STRAYS: [&str; 31] = [
+const STRAYS: [&str; 25] = [
     act2::VINES,
     "find Arabella's parents in the House of Healing",
     "tell Arabella in camp her parents are dead",
@@ -323,12 +326,6 @@ const STRAYS: [&str; 31] = [
     "take the Harpers' ledger from The Waning Moon",
     "hand He Who Was the ledger and judge Madeline",
     "take Mol's eyepatch from the necromancer's laboratory",
-    "begin the vault's puzzle at its console",
-    "join the vault's first chain of nodes",
-    "join the vault's second chain of nodes",
-    "join the vault's third chain of nodes",
-    "join the vault's fourth chain of nodes",
-    "take the memory jar from the colony's vault",
 ];
 
 /// The journeys back from the cursed lands to the first act's, for its quests left, its areas not seen and the experience it holds: what is left there was gone by on purpose (set

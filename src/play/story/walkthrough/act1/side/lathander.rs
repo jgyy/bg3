@@ -11,8 +11,8 @@
 //!    from the eagles' nest; the battleaxe from the barricaded room where picking it up wakes a Guardian of Faith, which is fought as any fight is).
 //!    All four set, the hidden door opens (`CRE_WeaponsPuzzle_GiveReward`) on a bag with the crest and a note to the next Dawnmaster.
 //! 2. The captain of the crèche is shown the artefact the party carries: she lets the party go on "to the Inquisitor below" and lowers the barrier that
-//!    shuts the way (`CaptainDeactivatesBarrier`). Never attacked, never robbed of her key; the Inquisitor himself is not sought (the way to the western
-//!    hallway goes by him, and the party keeps to its edge).
+//!    shuts the way (`CaptainDeactivatesBarrier`). Never attacked, never robbed of her key; the Inquisitor himself comes last (`inquisitor.rs`: the way to the
+//!    western hallway goes by him, and the party keeps to its edge).
 //! 3. The two statues of Lathander in the hallway are turned to face the dawn and the dusk (the sunrise statue by hand, the rusted sunset one once a
 //!    blow of ten harm has loosened it), which opens the hidden door to the corridor of the Dawnbreaker's pulse traps.
 //! 4. The corridor is crossed and the crest set in the control panel at its end (`Combined(panel, crest)`: the same event the game's own drag of the
@@ -35,21 +35,36 @@ const NOTE: &str = "S_CRE_WeaponsPuzzle_Note_4c5bbc63-61f4-43f1-b2a1-de29071fd87
 const PUZZLE_DOOR: &str = "S_CRE_WeaponsPuzzle_HiddenDoor_5e2d9891-0dfb-4d00-9691-6ed69a50c58a";
 /// The hidden door of the statue puzzle, which leads to the traps' corridor.
 const STATUE_DOOR: &str = "S_CRE_StatuePuzzle_HiddenDoor_8c79df99-d883-4e16-b23b-e25342496562";
+/// The sign of the monastery's empty display of the Blood of Lathander (Act1b_CRE_Monastery_Misc.txt:5, 100-118; objects/CRE_Main_A.txt:1231):
+/// reading it is a step of the quest of the Blood, and puts nothing in danger.
+const PLAQUE: &str = "S_CRE_FakeBloodPlaque_dc0ee6fd-c2b8-4b58-b28d-9dc2704a06b7";
 /// The ceremonial mace: in the hands of the brewery's twelfth kobold (Act1b_CRE_Brewery.txt:29), which drops it where it dies.
 const MACE: &str = "S_CRE_Abbot1_Weapon_fce42526-f518-4727-91f6-c41c234fa053";
 /// That kobold.
 const KOBOLD: &str = "S_CRE_Brewery_Kobold12_77d44b7f-d078-4b68-8b42-495a1f9e5912";
-/// Any warhammer, plain or magic (the stand takes any weapon of its kind: `IsEquipmentWithProficiency`, Act1b_CRE_WeaponsPuzzle.txt:66). The ceremonial one lies in the eagles'
-/// nest, on a roof the map has no walk to, and the party was walked to the barricaded room of the battleaxe and stood under it, 12 m below, 2026-12-20; one is bought instead
-/// (`trade::kit::arms`): Dammon's Warhammer +1 and Battleaxe +1, Talli's and Jeera's.
+/// The ceremonial warhammer, in the eagles' nest on the monastery's roof. (Taken for out of reach on 2026-12-20, when the party stood 12 m under it: the way leads up the roots on the
+/// wall and over four gaps, 100 m of it, read off the game's ground, 2026-12-25.)
+const OLD_WARHAMMER: &str = "S_CRE_Abbot3_Weapon_4dffb833-a590-47ea-8c80-71a430b5e099";
+/// A book of the Blood's history in a niche of the boarded-up hall of Lathander's statue.
+const HALL_BOOK: &str = "S_CRE_Book_HistoryOfBlood_02_671f9f91-dd5d-456f-8fdd-5e5b410a5e70";
+/// The ceremonial battleaxe, in the barricaded room.
+const OLD_BATTLEAXE: &str = "S_CRE_Abbot4_Weapon_0698b266-b7f8-4593-9063-f1189082c6e1";
+/// Any warhammer, plain or magic (the stand takes any weapon of its kind: `IsEquipmentWithProficiency`, Act1b_CRE_WeaponsPuzzle.txt:66): Dammon's, Talli's and Jeera's are bought where the
+/// party passes them (`trade::kit::arms`).
 const WARHAMMER: &str = "~Warhammer";
 /// Any battleaxe, plain or magic.
 const BATTLEAXE: &str = "~Battleaxe";
+/// Set while a weapon of the right kind lies in the stand of the mace's (called a spear by the story).
+const MACE_LIES: &str = "CRE_WeaponsPuzzle_HasSpear_d9c14531-51c5-4796-b29b-f44b1ab384c7";
+/// Set while a weapon of the right kind lies in the stand of the warhammer's.
+const WARHAMMER_LIES: &str = "CRE_WeaponsPuzzle_HasWarhammer_e813343c-bd7e-41c9-b0d8-db5b9ea57dbf";
+/// Set while a weapon of the right kind lies in the stand of the battleaxe's.
+const BATTLEAXE_LIES: &str = "CRE_WeaponsPuzzle_HasBattleaxe_3049751e-9841-4b34-b8ee-8950d80bf8a9";
 /// The stands the weapons are laid in, with the flag each sets when its weapon of the right kind lies there (Act1b_CRE_WeaponsPuzzle.txt:5-8).
 const STANDS: &[Laid] = &[
-    (MACE, "S_CRE_WeaponsPuzzle_Abbot1_Trigger_e6f01db1-6d5f-4c12-a194-4f4c821940ee", "CRE_WeaponsPuzzle_HasSpear_d9c14531-51c5-4796-b29b-f44b1ab384c7"),
-    (WARHAMMER, "S_CRE_WeaponsPuzzle_Abbot3_Trigger_88fbe285-708f-49fd-8da5-16bcdd64fcba", "CRE_WeaponsPuzzle_HasWarhammer_e813343c-bd7e-41c9-b0d8-db5b9ea57dbf"),
-    (BATTLEAXE, "S_CRE_WeaponsPuzzle_Abbot4_Trigger_54605b62-84d6-4ba0-be77-d984627bdc6e", "CRE_WeaponsPuzzle_HasBattleaxe_3049751e-9841-4b34-b8ee-8950d80bf8a9"),
+    (MACE, "S_CRE_WeaponsPuzzle_Abbot1_Trigger_e6f01db1-6d5f-4c12-a194-4f4c821940ee", MACE_LIES),
+    (WARHAMMER, "S_CRE_WeaponsPuzzle_Abbot3_Trigger_88fbe285-708f-49fd-8da5-16bcdd64fcba", WARHAMMER_LIES),
+    (BATTLEAXE, "S_CRE_WeaponsPuzzle_Abbot4_Trigger_54605b62-84d6-4ba0-be77-d984627bdc6e", BATTLEAXE_LIES),
 ];
 /// The captain of the crèche, Kith'rak Therezzyn (Act1b_CRE_ChainOfCommand.txt).
 const CAPTAIN: &str = "S_CRE_CrecheCaptain_5093da9b-237a-491f-9402-4f9da73c1565";
@@ -58,7 +73,7 @@ const SHARD: &str = "S_CRE_CaptainBarrierKey_c3270804-062d-4550-8eed-e9bc415cc9f
 /// The device beside the captain's barrier, which her shard is set in (Act1b_CRE_ChainOfCommand.txt:939-960).
 const BARRIER_DEVICE: &str = "S_CRE_CaptainQuartersPlanecaster_Placeholder_042cc28c-cbdd-4fe2-9e65-9f144fef1e3d";
 /// Set once the captain has lowered the barrier of her office (Act1b_CRE_ChainOfCommand.txt, `CaptainBarrierDeactivated`).
-const BARRIER_DOWN: &str = "CRE_ChainOfCommand_State_CaptainBarrierDeactivated_fdfdbc4d-1713-495e-ad74-e969cfaf2b00";
+pub(super) const BARRIER_DOWN: &str = "CRE_ChainOfCommand_State_CaptainBarrierDeactivated_fdfdbc4d-1713-495e-ad74-e969cfaf2b00";
 /// Set when the captain turns on the party instead (the answer "Attack." or the refused artefact): the save before is loaded.
 const CAPTAIN_FIGHT: &str = "CRE_ChainOfCommand_Event_CaptainCombatStarts_8057c0ff-7254-4dd9-a5e3-8782cb45af15";
 /// Set when the Lance's countdown to the crèche's end has begun (Act1b_CRE_Lance.txt:612).
@@ -86,6 +101,13 @@ const LOOSEN: &str = "loosen the rusted statue of the sunset with a blow";
 const CREST_HAD: Done = Done::Either(&Done::Held(CREST), &Done::Flag(CREST_FOUND));
 /// The weapons puzzle is solved (its hidden door open).
 const PUZZLE_SOLVED: Done = Done::Opened(PUZZLE_DOOR);
+/// The mace is in the party's hands or in its stand already. (Told by the hands alone, it was missed the moment it was laid, picked up out of its stand again and laid again, over and over,
+/// the party standing before the altar: "character kept roaming around monastery and getting stuck fix it", the user, 2026-12-25.)
+const MACE_HAD: Done = Done::Either(&Done::Held(MACE), &Done::Flag(MACE_LIES));
+/// A warhammer is, or lies in its stand.
+const WARHAMMER_HAD: Done = Done::Either(&Done::Held(WARHAMMER), &Done::Flag(WARHAMMER_LIES));
+/// A battleaxe is, or lies in its stand.
+const BATTLEAXE_HAD: Done = Done::Either(&Done::Held(BATTLEAXE), &Done::Flag(BATTLEAXE_LIES));
 /// The Lance is disarmed, or the Blood is in the party's hands.
 const BLOOD_SAFE: Done = Done::Either(&Done::Flag(DISARMED), &Done::Flag(BLOOD_TAKEN));
 /// What the captain is told (dialog `CRE_ChainOfCommand_Captain`): the weapon is asked after, the party has what she looks for, and it is produced. Never the
@@ -95,37 +117,65 @@ pub(crate) const CAPTAIN_TALK: (&[&str], &[&str]) = (
     &["attack", "loot the place", "not exactly", "i don't know anything", "i seek aid", "pocket"],
 );
 
-/// The objectives, in order.
-pub(crate) const LINE: &[Objective] = &[
-    // The weapons (the wiki: any mace, warhammer and battleaxe will do, the ceremonial ones are in hand). The mace is the brewery kobold's, once it lies dead.
+/// What the monastery above the crèche holds of the quest, before the party goes under it: nothing of it is the githyanki's, and the crest is in hand when the captain is met. (It waited on
+/// the crèche's last egg before, and stood behind the way down: gone back up for it, it was never done.)
+pub(crate) const MONASTERY: &[Objective] = &[
+    // The sign of the empty display of the Blood (Act1b_CRE_Journal.txt:35-38): the quest's first step.
+    Objective { optional: true, ..plain("read the plaque of the Blood of Lathander", "CRE_Main_A", Goal::Use(PLAQUE), Done::Step("CRE_BloodOfLathander", "ReadLathanderPlaque")) },
+    // The weapons, the ceremonial ones of the place, each with a fight of its own that is worth its experience. The mace is the brewery kobold's, once it lies dead.
+    Objective { optional: true, ..plain("strike down the kobold that has the monastery's mace", "CRE_Main_A", Goal::Attack(KOBOLD), Done::Either(&Done::Dead(KOBOLD), &MACE_HAD)) },
     Objective {
         optional: true,
-        undo: &LOST,
-        needs: Some(&Done::Both(&EGG_SETTLED, &Done::Dead(KOBOLD))),
-        ..plain("take the ceremonial mace of the monastery's brewery", "CRE_Main_A", Goal::Take(MACE), Done::Either(&Done::Held(MACE), &PUZZLE_SOLVED))
+        needs: Some(&Done::Dead(KOBOLD)),
+        ..plain("take the ceremonial mace of the monastery's brewery", "CRE_Main_A", Goal::Take(MACE), Done::Either(&MACE_HAD, &PUZZLE_SOLVED))
     },
-    // (The warhammer and the battleaxe are any of their kinds, bought where they are sold: see `WARHAMMER`.)
+    // (In the eagles' nest on the roof, up the roots and over four gaps: the great eagles there are the party's enemies as it comes near.)
+    Objective {
+        optional: true,
+        ..plain(
+            "take the ceremonial warhammer from the eagles' nest",
+            "CRE_Main_A",
+            Goal::Take(OLD_WARHAMMER),
+            Done::Either(&Done::Held(OLD_WARHAMMER), &Done::Either(&Done::Flag(WARHAMMER_LIES), &PUZZLE_SOLVED)),
+        )
+    },
+    // (Picked up, it wakes a Guardian of Faith, fought as any other.)
+    Objective {
+        optional: true,
+        rested: true,
+        ..plain(
+            "take the ceremonial battleaxe of the barricaded room",
+            "CRE_Main_A",
+            Goal::Take(OLD_BATTLEAXE),
+            Done::Either(&Done::Held(OLD_BATTLEAXE), &Done::Either(&Done::Flag(BATTLEAXE_LIES), &PUZZLE_SOLVED)),
+        )
+    },
     // Each laid in its stand (a wrong kind is thrown back with a sting, the right one lights its crystals): the door opens when the four stand lit.
     Objective {
         optional: true,
-        undo: &LOST,
-        needs: Some(&Done::Both(&Done::Held(MACE), &Done::Both(&Done::Held(WARHAMMER), &Done::Held(BATTLEAXE)))),
+        needs: Some(&Done::Both(&MACE_HAD, &Done::Both(&WARHAMMER_HAD, &BATTLEAXE_HAD))),
         ..plain("lay the monastery's three ceremonial weapons in the Abbots' stands", "CRE_Main_A", Goal::Lay(STANDS), PUZZLE_SOLVED)
     },
-    Objective { optional: true, undo: &LOST, needs: Some(&PUZZLE_SOLVED), ..plain("take the Dawnmaster's Crest out of the puzzle's bag", "CRE_Main_A", Goal::Take(CREST), CREST_HAD) },
+    Objective { optional: true, needs: Some(&PUZZLE_SOLVED), ..plain("take the Dawnmaster's Crest out of the puzzle's bag", "CRE_Main_A", Goal::Take(CREST), CREST_HAD) },
     Objective {
         optional: true,
-        undo: &LOST,
         needs: Some(&PUZZLE_SOLVED),
         ..plain("read the note to the next Dawnmaster", "CRE_Main_A", Goal::Use(NOTE), Done::Step("CRE_BloodOfLathander", "DiscoveredLathanderNote"))
     },
+    // (Behind the planks of the lower hall stands Lathander's great statue, set foot before for the first time for 280 points; its book of the Blood lies in a locked niche there.
+    // After the puzzle, whose altar is a few steps from the battleaxe's room: this hall is a storey below, on the way down.)
+    Objective { once: true, optional: true, ..plain("set foot in the monastery's boarded-up hall of Lathander", "CRE_Main_A", Goal::Reach(HALL_BOOK, 4.0), Done::Near(HALL_BOOK, 6.0)) },
+];
+
+/// What is under it, in the crèche, in order.
+pub(crate) const LINE: &[Objective] = &[
     // The captain: she is shown what the party carries and lowers her barrier (Act1b_CRE_ChainOfCommand.txt: `CaptainDeactivatesBarrier`).
     Objective {
         optional: true,
         undo: &LOST,
         prefer: CAPTAIN_TALK.0,
         avoid: CAPTAIN_TALK.1,
-        needs: Some(&CREST_HAD),
+        needs: Some(&EGG_SETTLED),
         ..plain("show the crèche's captain the artefact the party carries", "CRE_Main_A", Goal::Talk(CAPTAIN), Done::Either(&Done::Flag(BARRIER_DOWN), &Done::Dead(CAPTAIN)))
     },
     // The captain dead (the party back from the second act hunts the crèche's githyanki: the user, 2026-12-20, "at least kill the gith and complete questlines since
@@ -161,12 +211,14 @@ pub(crate) const LINE: &[Objective] = &[
         needs: Some(&Done::Flag(BARRIER_DOWN)),
         ..plain("turn the statue of the sunset to the dusk", "CRE_Main_A", Goal::Use(SUNSET), Done::Either(&Done::Facing(SUNSET, 85, 95), &Done::Opened(STATUE_DOOR)))
     },
-    // The corridor of the pulse traps (Act1b_CRE_CrecheTraps.txt): walked through at one go, the party gathered; its end sets the journal's "GotThroughTraps".
+    // The corridor of the pulse traps (Act1b_CRE_CrecheTraps.txt): its two Dawnbreakers are disarmed from beside them (`loot::traps::hurling`), the first and last of its barriers of light fall with
+    // their crystals, the second is gone round over the rocks (`chart::ladders`). Its end sets the journal's "GotThroughTraps", which reads as unset again once the crest is in the panel: the
+    // party walked back to it, 2026-12-25.
     Objective {
         optional: true,
         undo: &LOST,
         needs: Some(&Done::Opened(STATUE_DOOR)),
-        ..plain("walk through the Dawnbreaker's corridor of traps", "CRE_Main_A", Goal::Reach(TRAPS_EXIT, 2.5), Done::Flag(THROUGH_TRAPS))
+        ..plain("walk through the Dawnbreaker's corridor of traps", "CRE_Main_A", Goal::Reach(TRAPS_EXIT, 2.5), Done::Either(&Done::Flag(THROUGH_TRAPS), &BLOOD_SAFE))
     },
     // The crest is set in the panel: the Lance is disarmed (the party never touches the Blood before: taken so it fires the Lance and brings the crèche down).
     Objective {

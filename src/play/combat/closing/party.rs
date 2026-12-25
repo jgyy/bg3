@@ -50,6 +50,20 @@ const THREATENED: (f64, f64) = (18.0, 4.0);
 /// What is noted of a turn in which nothing led back to the party: it is not looked for again.
 const NO_WAY_BACK: &str = "no way back to the party";
 
+/// How many levels below the host one of the party stands who is too weak for its fights.
+const WEAKER: i64 = 2;
+
+/// Whether `who` fights on the party's side, is to be kept alive by the walkthrough, and is too weak to stand before the others: it goes up to no enemy, and strikes what comes to it. (Minthara,
+/// of the sixth level beside a party of the eighth, her torturers' 36 hit points left her, stepped through the mist to the warehouse's three guards sixteen metres off before anybody else had
+/// moved, and was dead in the second round, 2026-12-25.)
+pub(in crate::play::combat) fn frail(player: &Player, who: &str) -> Result<bool, BridgeError> {
+    let Some(host) = player.story.host.clone() else { return Ok(false) };
+    if same(&host, who) || !player.story.current().is_some_and(|o| o.guard.iter().any(|kept| same(kept, who))) {
+        return Ok(false);
+    }
+    Ok(player.bridge.level(who)?.zip(player.bridge.level(&host)?).is_some_and(|(own, others)| own + WEAKER <= others))
+}
+
 /// The party leash in a fight against `foes` enemies: [`CROWD_LEASH`] against a crowd, else [`PARTY_LEASH`].
 pub(super) fn leash(foes: usize) -> f64 {
     if foes >= CROWD {

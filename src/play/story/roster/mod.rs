@@ -91,6 +91,8 @@ pub(super) struct Roster {
     fetched: Option<Instant>,
     /// the last journey to camp made to fill a party short of four: when, how many in a row brought nobody, and how big the party was
     filled: Option<(Instant, u32, usize)>,
+    /// when each was first seen to have agreed to the Emperor's gift without having it yet
+    pub(super) agreed: HashMap<String, Instant>,
 }
 
 /// The change that brings `party` (the host among them) nearer to having all of `wanted` in it; None where all are, or where
@@ -209,6 +211,9 @@ pub(super) fn step(player: &mut Player, screen: &Screen, host: &str, o: &Objecti
     let (Change::Out(who) | Change::In(who)) = next.clone();
     let here = player.bridge.distance(host, &who)?.is_some_and(|d| d <= CAMP_WIDE) && !player.bridge.is("IsDead", &who)?;
     let asked = player.story.roster_of.asks.get(&who).copied().unwrap_or_default();
+    if here && super::walkthrough::call_awaited(player, &who)? {
+        return Ok(Some(Step::Waited(format!("the Emperor is about to speak to {who}"))));
+    }
     if !here && arrived.elapsed() < SETTLES {
         return Ok(Some(Step::Waited(format!("{who} is looked for in camp"))));
     }

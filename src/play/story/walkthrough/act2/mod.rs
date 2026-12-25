@@ -779,13 +779,12 @@ pub(super) const LINE_C: &[Objective] = &[
         needs: Some(&Done::Either(&Done::Gone(ORTHON), &Done::Flag(ORTHON_DEFEATED))),
         ..plain("take the orthon's infernal plate", "SCL_Main_A", Goal::Take(side::ORTHON_PLATE), Done::Either(&Done::Held(side::ORTHON_PLATE), &Done::Flag(NIGHTSONG_OPEN)))
     },
-    plain("ride the disc down the Gauntlet's shaft", "SCL_Main_A", Goal::Ride(DISC_DOWN, &[DISC_CALL, DISC_CALL_BELOW]), Done::Either(&Done::Below(SHAFT_MIDWAY), &Done::Flag(NIGHTSONG_OPEN))),
-    plain("open the Nightsong's door with three gems", "SCL_Main_A", Goal::Socket(LOWER_ALTAR, &UMBRAL_GEMS, 3), Done::Either(&NO_DISC, &Done::Flag(NIGHTSONG_OPEN))),
     // The Silent Library's Spear of Night, which Shadowheart was sent to bring: entering the Shadowfell without it,
     // and insisting, turns her against the party for good (she leaves it and fights). Act2_SHA_SilentLibrary.txt:
     // it lies behind a secret door that opens as the right book is set on the plaque (any other springs traps); the
     // scroll room's door before it opens by its button.
-    // (The party stands at the shaft's foot after the Nightsong's door: the library lies above, and no map knows the disc.)
+    // (Before the ride down: with the door opened first the party rode down, up again for the spear and down once more, 2026-12-25. One that stands at the shaft's foot already is
+    // taken up by the disc, which no map knows.)
     plain(
         "ride the disc back up the Gauntlet's shaft",
         "SCL_Main_A",
@@ -796,6 +795,8 @@ pub(super) const LINE_C: &[Objective] = &[
     plain("open the library's scroll room", "SCL_Main_A", Goal::Use(SCROLL_BUTTON), Done::Either(&NO_LIBRARY, &Done::Either(&Done::Opened(SCROLL_DOOR), &LIBRARY_IN))),
     plain("set the book on the library's plaque", "SCL_Main_A", Goal::Socket(PLAQUE, &[LIBRARY_BOOK], 1), Done::Either(&NO_LIBRARY, &LIBRARY_IN)),
     plain("take the Spear of Night", "SCL_Main_A", Goal::Take(NIGHT_SPEAR), Done::Either(&NO_LIBRARY, &HAS_SPEAR)),
+    plain("ride the disc down the Gauntlet's shaft", "SCL_Main_A", Goal::Ride(DISC_DOWN, &[DISC_CALL, DISC_CALL_BELOW]), Done::Either(&Done::Below(SHAFT_MIDWAY), &Done::Flag(NIGHTSONG_OPEN))),
+    plain("open the Nightsong's door with three gems", "SCL_Main_A", Goal::Socket(LOWER_ALTAR, &UMBRAL_GEMS, 3), Done::Either(&NO_DISC, &Done::Flag(NIGHTSONG_OPEN))),
     // The pool lies behind the Nightsong's door at the shaft's foot: back from Isobel at the inn, the disc takes the
     // party down again.
     // The first act's lands, gone back to by the map while the way is open (the Shadowfell's pool closes it): what was
@@ -813,7 +814,7 @@ pub(super) const LINE_C: &[Objective] = &[
         rested: true,
         guided: true,
         // ("Penny Pincher" is her defeat without her gold ever used on the party: talked into paying it all back she falls of herself. The second roll of each talk was
-        // left to chance, and one lost was fought out: now it is asked for by name, and what makes her hostile is taken back.)
+        // left to chance: now it is asked for by name. A talk that fails is fought out, and pays as much: the achievement is had, and four saves were loaded for it in three minutes, 2026-12-25.)
         prefer: &[
             "be free",
             "replace you",
@@ -826,10 +827,11 @@ pub(super) const LINE_C: &[Objective] = &[
             "stand down",
             "isn't that right",
             "not anymore",
+            "so much gold for so little",
             "toss the creature",
+            "what do you require",
         ],
-        avoid: &["no more money", "no more gold", "this ends now", "take it all"],
-        undo: &["TWN_Tollhouse_State_HostileResolution_332f5654-b72d-4589-a715-18cd1c0ca5b9"],
+        avoid: &["no more money", "no more gold", "this ends now", "take it all", "bring you death", "pain and death"],
         focus: &["S_TWN_Tollhouse_Face_"],
         ..plain("face the toll collector of Reithwin", "SCL_Main_A", Goal::Talk(TOLL_COLLECTOR), TOLLHOUSE_OVER)
     },

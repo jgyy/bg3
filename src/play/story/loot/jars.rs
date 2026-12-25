@@ -193,9 +193,19 @@ pub(crate) fn pick_up(player: &mut Player, who: &str, item: &str, name: &str) ->
 pub(crate) fn fallen(player: &mut Player, who: &str, kind: &str, o: &Objective) -> Result<Step, BridgeError> {
     let fell: Vec<String> = player.state.fallen.iter().rev().filter(|thing| thing.contains(kind)).cloned().collect();
     for thing in fell {
-        if player.bridge.is("IsOnStage", &thing)? && holder(player, &thing)?.is_none() {
-            player.story.gear.kinds.remove(kind);
-            return Ok(pick_up(player, who, &thing, o.name)?.unwrap_or_else(|| Step::Acted(format!("{}: picked up where it fell", o.name))));
+        match holder(player, &thing)? {
+            // (In a pack by now, but looked for there while the hand was still on its way: the ore Karlach had picked up was "not about", its step given up, and the party left the forge it
+            // was for, 2026-12-25.)
+            Some(owner) if player.bridge.in_party(&owner)? => {
+                player.story.gear.kinds.remove(kind);
+                return Ok(Step::Acted(format!("{}: {thing} is in a pack", o.name)));
+            }
+            Some(_) => {}
+            None if player.bridge.is("IsOnStage", &thing)? => {
+                player.story.gear.kinds.remove(kind);
+                return Ok(pick_up(player, who, &thing, o.name)?.unwrap_or_else(|| Step::Acted(format!("{}: picked up where it fell", o.name))));
+            }
+            None => {}
         }
     }
     Ok(super::super::orders::waiting_for_it(player, o, "nothing of the kind lies about"))

@@ -55,6 +55,8 @@ const OFF_CLEAR: f64 = 2.5;
 /// the morgue's street lay under a poison cloud of 48 by 20 metres for minutes, the followers sent back out of its edge each time they came to cross it and
 /// the host waiting for them, 2026-12-20: "characters not moving now at the morgue").
 const CROSS: (Duration, Duration) = (Duration::from_secs(15), Duration::from_secs(45));
+/// How long ground that hurts is waited out where it shuts the party in, before the party leaves by the map.
+const PASSES: Duration = Duration::from_secs(20);
 /// The clouds that are gone through once they have held the party up: poison and fog, never flames, acid or the like.
 const CROSSABLE: [&str; 3] = ["SurfacePoisonCloud", "SurfaceFogCloud", "SurfaceDarknessCloud"];
 
@@ -85,6 +87,8 @@ pub(crate) struct Ground {
     crossing_until: Option<Instant>,
     /// who harmed the party at each of the places kept clear of (`Story::harmed`)
     by: Vec<(Pos, BTreeSet<String>)>,
+    /// spots of [`GENTLE`] ground, and when each was found so
+    gentle: Vec<(Pos, Instant)>,
 }
 
 /// Forgets the places kept clear of for what harmed the party there, where all that did is dead or destroyed: called once a fight is won. (The bulette broke out of the ground
@@ -145,6 +149,11 @@ impl Ground {
         }
     }
 
+    /// Whether ground that hurts has kept the ways off for a moment, and no longer than such ground lasts: what no walk leads out of now is looked at again once it is gone.
+    pub(crate) fn passing(&self) -> bool {
+        self.hot_since.is_some_and(|since| since.elapsed() < PASSES) && self.spots.iter().any(|(_, until)| Instant::now() < *until)
+    }
+
     /// Whether the party goes through the cloud that held it up: begun once the ways were kept off it for [`CROSS`]`.0` (a poison cloud or the like, not
     /// flames), and kept up for [`CROSS`]`.1`, so that it is not turned back in the middle.
     fn crossing(&mut self) -> bool {
@@ -178,6 +187,13 @@ const SPIRITS: f64 = 4.5;
 const HARMLESS: [&str; 7] = ["SurfaceNone", "SurfaceBlood", "SurfaceWater", "SurfaceMud", "SurfaceAsh", "SurfaceDarknessCloud", ""];
 /// The cloud of that dark.
 const DARK: &str = "SurfaceDarknessCloud";
+/// The grounds that count for the game as dangerous and do no more than make a walker slip or slow: they are walked over as a player walks over them. (Grease in a doorway of the worg pens
+/// shut the party in for half a minute, and it left them by the map for the Underdark, 2026-12-25: "still a lot of wasted movements".)
+const GENTLE: [&str; 9] = ["SurfaceGrease", "SurfaceOil", "SurfaceAlienOil", "SurfaceAlcohol", "SurfaceVines", "SurfaceOvergrowth", "SurfaceWaterFrozen", "SurfaceBloodFrozen", "SurfaceBlackPowder"];
+/// How near a spot whose ground was told to be [`GENTLE`] the rest of that ground is taken to be as well, in metres, and for how long.
+const GENTLE_ABOUT: (f64, Duration) = (4.0, Duration::from_secs(300));
+/// How near a spot ahead a thing the game knows lies whose ground is asked after for it, in metres, and how many of them are asked at most.
+const WITNESSES: (f64, usize) = (2.0, 4);
 /// How long after a turn of a fight the game may still call the ground about the party dangerous for what is no more there: a cleric's spirits let go.
 const LINGERS: Duration = Duration::from_secs(20);
 
@@ -203,10 +219,13 @@ fn dangerous_within(player: &mut Player, places: &[(String, Pos)], reach: f64) -
             spirits.extend(player.bridge.position(&who)?);
         }
     }
+    let gentle = gentle_among(player, places, &hurts)?;
     // (And for a while after a fight: the spirits are let go with it, and the Dark Urge, at five hit points, was sent off bare ground five times over, 2026-12-23.)
     let lingers = player.combat.ended.values().any(|t| t.elapsed() < LINGERS);
     for (k, (who, at)) in places.iter().enumerate() {
-        if hurts[k] {
+        if gentle[k] {
+            hurts[k] = false;
+        } else if hurts[k] {
             // (Only what lies under one who stands there can be asked: a spot ahead is looked at again on coming to it.)
             let there = player.bridge.position(who)?.is_some_and(|stands| flat_distance(stands, *at) < TREAD);
             if among(&spirits, *at) || lingers && there {
@@ -217,6 +236,38 @@ fn dangerous_within(player: &mut Player, places: &[(String, Pos)], reach: f64) -
         }
     }
     Ok(hurts)
+}
+
+/// Which of `places` that the game calls dangerous (`hurts`) lie on [`GENTLE`] ground: told by what lies under whoever stands there, for a spot ahead by what lies under the things the game
+/// knows right by it, and by a spot found so near it a moment before.
+fn gentle_among(player: &mut Player, places: &[(String, Pos)], hurts: &[bool]) -> Result<Vec<bool>, BridgeError> {
+    player.story.ground.gentle.retain(|(_, since)| since.elapsed() < GENTLE_ABOUT.1);
+    let mut gentle = vec![false; places.len()];
+    for k in (0..places.len()).filter(|k| hurts[*k]) {
+        let (who, at) = &places[k];
+        let known = |ground: &Ground| ground.gentle.iter().any(|(spot, _)| flat_distance(*spot, *at) <= GENTLE_ABOUT.0 && (spot[1] - at[1]).abs() < 1.0);
+        if !known(&player.story.ground) {
+            let there = player.bridge.position(who)?.is_some_and(|stands| flat_distance(stands, *at) < TREAD);
+            let asked = if there { vec![who.clone()] } else { crate::play::story::chart::things_by(player, *at, WITNESSES.0, WITNESSES.1) };
+            let asks: Vec<Value> = asked.iter().flat_map(|thing| ["GetSurfaceGroundAt", "GetSurfaceCloudAt"].map(|query| json!({ "query": query, "args": [thing, null] }))).collect();
+            let answers = if asks.is_empty() { Vec::new() } else { player.bridge.batch(&asks)? };
+            let lies: Vec<&str> = answers.iter().filter_map(|a| a.pointer("/args/1").and_then(Value::as_str)).collect();
+            if !only_gentle(&lies) {
+                continue;
+            }
+            log_info!(LOG, "the ground about [{:.0}, {:.0}, {:.0}] is {}: walked over", at[0], at[1], at[2], lies.iter().find(|name| GENTLE.contains(name)).unwrap_or(&""));
+            player.story.ground.gentle.push((*at, Instant::now()));
+            player.story.ground.spots.retain(|(spot, _)| flat_distance(*spot, *at) > GENTLE_ABOUT.0);
+            player.travel.chart.forget_way();
+        }
+        gentle[k] = true;
+    }
+    Ok(gentle)
+}
+
+/// Whether what `lies` about a spot (grounds and clouds) is gentle: some of it is [`GENTLE`], and none of it hurts.
+fn only_gentle(lies: &[&str]) -> bool {
+    lies.iter().any(|name| GENTLE.contains(name)) && lies.iter().all(|name| GENTLE.contains(name) || HARMLESS.contains(name))
 }
 
 /// Whether `at` lies among the spirits about one of `keepers`.
@@ -469,6 +520,19 @@ const BACK: f64 = 10.0;
 /// How near a place it was harmed at, and how soon after, the party harmed again is one that did not get out on foot.
 const AGAIN: (f64, Duration) = (20.0, Duration::from_secs(40));
 
+/// The share of their hit points everybody has at the least where the party is hale.
+const HALE: f64 = 0.6;
+
+/// Whether nobody of the party is much hurt.
+fn hale(player: &mut Player) -> Result<bool, BridgeError> {
+    for who in crate::play::story::party(player)? {
+        if crate::play::combat::tactics::health(player, &who)?.is_none_or(|share| share < HALE) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Leaves a place that harms the party: the step, or None while nothing does.
 pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str) -> Result<Option<Step>, BridgeError> {
     // (What is about to harm it is put out of the way from afar first.)
@@ -483,6 +547,10 @@ pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str)
     }
     // (The traps are known before they are walked into, on every walk, not only where the party stops to loot.)
     traps::look(player)?;
+    // (One that throws whoever stands before it over a brink is made safe before anybody walks by.)
+    if let Some(step) = traps::hurling(player, host)? {
+        return Ok(Some(step));
+    }
     // (Where what it is out for lies in such ground it goes in for it, and out again: the cursed guest room of Szarr Palace.)
     let braves = braving(player, host)?;
     if braves != player.story.ground.braved {
@@ -545,6 +613,13 @@ pub(in crate::play::story) fn flee(player: &mut Player, host: &str, level: &str)
         }
         return Ok(None);
     }
+    // (Nor is a trap fled from that singes a hale party while it is seen to: at three points of poison from a vent being disarmed the party left the Underdark's fort by the map, and was back
+    // half a minute later, 2026-12-25: "still a lot of wasted movements".)
+    if !by.is_empty() && by.iter().all(|what| player.story.loot.traps.bites(what)) && hale(player)? {
+        log_info!(LOG, "singed about [{:.0}, {:.0}, {:.0}] by a trap that is seen to ({}): on with it", at[0], at[1], at[2], by.into_iter().collect::<Vec<_>>().join(", "));
+        player.state.forget_hurts();
+        return Ok(None);
+    }
     log_warning!(LOG, "the party is harmed out of a fight about [{:.0}, {:.0}, {:.0}]: the place is kept clear of, and left", at[0], at[1], at[2]);
     // (A thing only to be picked up is not worth the harm: not gone for again. The Arcane Tower's turrets shot the party on its way to the
     // Tongue of Madness and the Timmask spore, and it went back for them after each journey out, 2026-12-19: "character is stuck in arcane
@@ -593,6 +668,26 @@ mod tests {
         ground.cloud = "SurfaceFire".into();
         assert!(ground.crossing(), "once begun, it is kept up and not turned back in the middle");
         assert!(ground.hot_since.is_none(), "the count begins again");
+    }
+
+    #[test]
+    fn grease_is_walked_over_and_flames_are_not() {
+        assert!(only_gentle(&["SurfaceGrease", "SurfaceNone"]));
+        assert!(!only_gentle(&["SurfaceNone", "SurfaceNone"]), "nothing told of it");
+        assert!(!only_gentle(&["SurfaceGrease", "SurfaceNone", "SurfaceFire", "SurfaceNone"]), "it burns beside");
+        assert!(!only_gentle(&["SurfaceGrease", "SurfacePoisonCloud"]) && !only_gentle(&[]));
+        assert!(GENTLE.iter().all(|name| !HARMLESS.contains(name) && !CROSSABLE.contains(name)));
+    }
+
+    #[test]
+    fn a_pocket_of_ground_that_hurts_is_waited_out_for_a_while_only() {
+        let mut ground = Ground::default();
+        assert!(!ground.passing());
+        ground.keep_off([1.0, 0.0, 1.0], KEPT.0);
+        ground.warm();
+        assert!(ground.passing());
+        ground.hot_since = Instant::now().checked_sub(PASSES * 2);
+        assert!(!ground.passing(), "it lasts: by the map then");
     }
 
     #[test]

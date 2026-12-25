@@ -548,6 +548,7 @@ impl Player {
     pub(crate) fn take_back_a_trap(&mut self, name: &'static str) -> Step {
         // (The same objective trapping the party again and again is no use to go on with: it is given up after the third time,
         // and the save loaded gets the party out of it for good.)
+        self.story.out_of_the_trap(TRAP_SEEN);
         let times = self.trap_counts.entry(name).or_default();
         *times += 1;
         if *times >= TRAPS_MOST {
@@ -555,12 +556,18 @@ impl Player {
             self.story.give_up(name);
         }
         self.trapped_loads += 1;
-        self.bad_saves = (2 * self.trapped_loads).min(super::MAX_FALLS);
+        // (A save older than it takes to see that no way leads on was made before the party walked in: that one first. Two were skipped for a ledge of Moonrise's hall, and the hall's thirteen
+        // and the prison's sixteen were to be fought again, 2026-12-25.)
+        let before = self.trapped_loads == 1 && self.saved_at.is_some_and(|t| t.elapsed() >= TRAP_SEEN);
+        self.bad_saves = if before { 0 } else { (2 * self.trapped_loads).min(super::MAX_FALLS) };
         log_warning!(LOG, "{name}: trapped where no way leads out: loading a save ({} skipped)", self.bad_saves);
         self.reload = true;
         Step::Acted("a trap is taken back".into())
     }
 }
+
+/// How long after the party walked into a place that nothing leads out of it is held to be trapped, at the most.
+const TRAP_SEEN: std::time::Duration = std::time::Duration::from_secs(140);
 
 /// Whether everybody in the party has half their life or more.
 pub(crate) fn hale(player: &mut Player) -> Result<bool, BridgeError> {

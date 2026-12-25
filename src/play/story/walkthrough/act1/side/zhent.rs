@@ -131,6 +131,12 @@ pub(crate) const RUGAN_TALK: (&[&str], &[&str]) = (
 const RUGAN: &str = "S_PLA_ZhentShipment_Agent_001_fd9b4edd-7828-4e22-85a9-ead2ba9d29e4";
 /// The gnolls' chief, a flind of the fifth level with five gnolls and two hyenas about it, at (34, 45, 597).
 const FLIND: &str = "S_PLA_ConflictedFlind_Boss_34464430-fed8-4f50-86d5-bd35846920a0";
+/// What the flind is told with the parasite's voice: to fall on her own pack; never of the meat in the cave, who are the guards the fight is fought for. (Sent through the flames to them, her
+/// pack with her, she had Rugan dead in the first rounds, four fights in a row, 2026-12-25. Left outside with the party between, the fire keeps them off him.)
+const FLIND_TOLD: (&[&str], &[&str]) = (
+    &["devour the other gnolls", "feast on the other gnolls", "search her mind", "withdraw from her mind", "commanding her to leave"],
+    &["attention to the cave", "meat in the cave", "obey the voice", "brave the flames"],
+);
 /// Set once the gnolls' chief, the conflicted flind, is gone from the cave (`Act1_PLA_ConflictedFlind.txt`): Rugan then talks of what he was bound for.
 const FLIND_GONE: &str = "PLA_ConflictedFlind_State_Gone_4152beef-e7d1-e10f-7b06-62584d3571f2";
 /// Set once Rugan has talked after the gnolls were killed (`PLA_ZhentShipment_Agent_001`, greeting `dcfae512`).
@@ -162,6 +168,8 @@ pub(crate) const LINE: &[Objective] = &[
     Objective {
         optional: true,
         rested: true,
+        prefer: FLIND_TOLD.0,
+        avoid: FLIND_TOLD.1,
         guard: &[RUGAN],
         ..plain("strike down the gnolls' chief on the Risen Road", "WLD_Main_A", Goal::Attack(FLIND), Done::Either(&Done::Flag(FLIND_GONE), &Done::Dead(FLIND)))
     },

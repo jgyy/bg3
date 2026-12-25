@@ -12,7 +12,7 @@ use super::{closed_door, Chart, LOG, NO_JUMP_AGE, SAME_MISS};
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::map::falls;
-use crate::map::grid::{place_of, Grid, CELL, STEP};
+use crate::map::grid::{place_of, Grid, CELL};
 use crate::map::route::{joined, Leg, Route, MAX_JUMP};
 use crate::map::LevelMap;
 use crate::play::combat::budget::{payable, Cost};
@@ -25,10 +25,9 @@ use crate::{log_debug, log_info};
 const FEATHER_FALL: &str = "FEATHER_FALL";
 /// The status of the astral plane's gravity: three times the jump, and no fall hurts.
 const ASTRAL_GRAVITY: &str = "CRE_ASTRALPRISON_GRAVITY";
-/// How many times as far a character jumps in it.
-const ASTRAL_TIMES: f64 = 3.0;
-/// The most a jump is asked to go there, in metres.
-const ASTRAL_JUMP: f64 = 15.0;
+/// How far anybody jumps in it, in metres: three times as far as elsewhere, 13.5 m for the weakest (Status_BOOST.txt), and farther down than on the level (`HasHighGroundRangeExtension` of
+/// Projectile_Jump). The one way on from the rock the party comes out on is a jump 21 m across and 9 m down, for a wizard as for a barbarian.
+const ASTRAL_JUMP: f64 = 23.0;
 
 /// Whether no fall hurts `who` now: it has Feather Fall, or floats in the astral plane's gravity.
 pub(crate) fn floats(player: &Player, who: &str) -> Result<bool, BridgeError> {
@@ -38,7 +37,7 @@ pub(crate) fn floats(player: &Player, who: &str) -> Result<bool, BridgeError> {
 pub(super) const LONG_FALL: f64 = 3.5;
 /// The least a jump is asked to go across, in metres: the game refuses one of half a metre (up or down a ledge's lip),
 /// and each refusal kept jumps from the spot for hours.
-const SHORT_JUMP: f64 = 1.5;
+pub(super) const SHORT_JUMP: f64 = 1.5;
 /// How far from both ends of its jump a jumper is taken to have been moved elsewhere (a journey by the map, a scene).
 const MOVED_ELSEWHERE: f64 = 12.0;
 /// How long one long jump is given before the next is made (the game's time): they follow close on one another, apart
@@ -399,6 +398,9 @@ pub(super) fn in_flight(player: &mut Player, who: &str, at: Pos, name: &str) -> 
         // (Where no walk joins the two sides the others have yet to come over: the host holds at the landing for them.)
         let together = !player.travel.solo && player.story.current().is_some_and(|o| o.unseen.is_empty());
         let parted = player.travel.chart.maps.peek(&player.travel.chart.fixtures.level).is_some_and(|map| !joined(&map.grid, jump.landing, jump.from));
+        if parted {
+            player.travel.chart.fixtures.back_up(jump.from, jump.landing);
+        }
         player.travel.across = (together && parted).then(|| travel::Across { from: jump.from, landing: jump.landing, since: Instant::now(), cleared: false });
         return false;
     }
@@ -469,6 +471,8 @@ pub(super) fn without_drops(route: Route, from: Pos, to: Pos) -> Route {
 const LED_TRIES: u32 = 3;
 /// How many it is told that the game says no to at once, each to another spot, before the same.
 const REFUSED_TRIES: u32 = 6;
+/// How many where another jump close by came to nothing of late ([`Chart::vain_about`]): a wall the map takes for a gap is one along its whole length.
+const REFUSED_AGAIN: u32 = 2;
 /// How long after a jump ordered of one led (not the host) the next is ordered from about there, whatever the game's speed.
 const LED_SETTLE: Duration = Duration::from_millis(2500);
 /// Whether `who` is the host (whose jumps that come to nothing [`in_flight`] keeps off).
@@ -501,7 +505,7 @@ pub(crate) fn leap(player: &mut Player, who: &str) -> Result<f64, BridgeError> {
     let strength = player.bridge.query("GetAbility", &[json!(who), json!("Strength"), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)).unwrap_or(10);
     let times = if player.bridge.has_status(who, LONG_JUMP.0)? { LONG_JUMP.1 } else { 1.0 };
     let reach = (JUMP_BASE + (strength - 10).div_euclid(2).max(0) as f64) * crate::play::pack::jump_share(player, who)? * times;
-    let leap = if player.bridge.has_status(who, ASTRAL_GRAVITY)? { (reach * ASTRAL_TIMES).clamp(0.0, ASTRAL_JUMP) } else { reach.clamp(0.0, MAX_JUMP) };
+    let leap = if player.bridge.has_status(who, ASTRAL_GRAVITY)? { ASTRAL_JUMP } else { reach.clamp(0.0, MAX_JUMP) };
     player.travel.chart.leaps.insert(key, (Instant::now(), leap));
     Ok(leap)
 }
@@ -666,7 +670,14 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     let refused = refused.filter(|(_, no)| *no).map(|(spot, _)| player.travel.chart.no_landing(spot)).is_some();
     // (The host's jumps that come to nothing are kept off by `in_flight`; one led was told the same jump down from the Elfsong's
     // lower roof thirty times over, refused each time, and the party stood waiting for it, 2026-12-16.)
-    if tries >= if refused { REFUSED_TRIES } else { LED_TRIES } && !host_leads_now(player, who) {
+    let most = if !refused {
+        LED_TRIES
+    } else if player.travel.chart.vain_about(from) {
+        REFUSED_AGAIN
+    } else {
+        REFUSED_TRIES
+    };
+    if tries >= most && !host_leads_now(player, who) {
         let said = player.travel.chart.ordered.get(&key).and_then(|last| player.state.outcome(who, last.seq, |spell| spell == "Projectile_Jump"));
         let said = said.map_or("the game said nothing of the last", |refused| if refused { "the game refused the last" } else { "the last was made, and did not land" });
         log_info!(LOG, "{who} was told to jump to {landing:?} and about it {tries} times and did not ({said}): no jump is made there again this run");
@@ -745,7 +756,7 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
         }
     }
     if flat_distance(from, spot) < SHORT_JUMP {
-        spot = farther(grid, from, spot);
+        spot = super::climbing::farther(grid, from, spot);
     }
     // (Over a chasm, only onto ground the game has: a cell of the map's at the brink that the game has none under is the chasm. The spots
     // about the landing are asked too: with the host on the one spot asked, Astarion was led 1 km round the cove's rift, 2026-12-18.)
@@ -783,8 +794,14 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     let others = falls::around(grid, landing, from, reach + slack).into_iter().filter(|p| missed.iter().all(|m| flat_distance(*m, *p) > TAKEN)).collect();
     let Some(spot) = travel::harm::lava::landing(player, who, spot, others)? else { return Ok(None) };
     if long {
-        if let Some(host) = player.story.host.clone() {
-            travel::scatter(player, &host)?;
+        // (One led is unlinked by itself: those over already stay chained to the host.)
+        match player.story.host.clone() {
+            // (The jump before it told of no more: by it all of them stand landed, and were linked for this one.)
+            Some(host) if host_leads => {
+                player.travel.chart.jumping = None;
+                travel::scatter(player, &host)?;
+            }
+            _ => drop(player.bridge.call("DetachFromPartyGroup", &[json!(who)])?),
         }
         player.travel.falling = Some(Instant::now());
     }
@@ -807,26 +824,17 @@ const ON_GROUND: f64 = 0.3;
 /// How many spots about a landing over a chasm the game is asked for ground at.
 const GROUND_ASKED: usize = 8;
 
-/// The ground [`SHORT_JUMP`] from `from` in the direction of `to`, on the floor `to` is on: a jump so short the game
-/// refuses it is made to a spot farther along; `to` where the ground does not go on that far.
-fn farther(grid: &Grid, from: Pos, to: Pos) -> Pos {
-    let (east, north) = (to[0] - from[0], to[2] - from[2]);
-    let len = (east * east + north * north).sqrt();
-    if len < 0.05 {
-        return to;
-    }
-    let along = [from[0] + east / len * SHORT_JUMP, to[1], from[2] + north / len * SHORT_JUMP];
-    let (e, n) = place_of(along[0], along[2]);
-    grid.floor_near(e, n, to[1] as f32, STEP / 2.0).map_or(to, |node| grid.position(node))
-}
-
-/// How many times the game refuses a jump before it is held to be none.
-pub(super) const REFUSALS: u32 = 5;
+/// How many times the game refuses a jump before it is held to be none. (Five: from the rafters of the goblins' temple one jump after another was ordered and refused for eight
+/// seconds, 2026-12-25; what a walker not yet come to rest is refused, it is let make the second time.)
+pub(super) const REFUSALS: u32 = 3;
 /// How near the landings of two jumps refused are one jump, in metres (it is ordered again onto a spot beside the first), or the
 /// spots they were ordered from.
 const SAME_JUMP: f64 = 2.0;
 /// How long a refusal is remembered.
 const REFUSAL_AGE: Duration = Duration::from_secs(60);
+
+/// Spots of jumps, by the level each lies on.
+pub(crate) type Spots = std::collections::BTreeMap<String, Vec<Pos>>;
 
 impl Chart {
     /// Notes that the game refused a jump from `from` to `landing`; whether it is to be ordered again. (It refuses one of a walker
@@ -834,6 +842,9 @@ impl Chart {
     /// Those from one spot count together, wherever they were to land: one after another was tried from a roof, each a first.
     pub(super) fn once_more(&mut self, from: Pos, landing: Pos) -> bool {
         let same = |(took_off, landed): (Pos, Pos)| flat_distance(took_off, from) <= SAME_JUMP || flat_distance(landed, landing) <= SAME_JUMP;
+        if self.vain_about(from) {
+            return false;
+        }
         let before = self.refusal.filter(|(jump, _, when)| same(*jump) && when.elapsed() < REFUSAL_AGE).map_or(0, |(_, times, _)| times);
         self.refusal = (before + 1 < REFUSALS).then(|| ((from, landing), before + 1, Instant::now()));
         self.refusal.is_some()
@@ -845,10 +856,10 @@ impl Chart {
     pub(crate) fn missed_jump(&mut self, spots: &[Pos], refused: bool) {
         let mut hit: Vec<usize> = Vec::new();
         for spot in spots {
-            let at = match self.missed_jumps.iter().position(|(at, _, _)| flat_distance(*at, *spot) <= SAME_MISS) {
+            let at = match self.missed_jumps.iter().position(|(at, _, _, on)| *on == self.fixtures.level && flat_distance(*at, *spot) <= SAME_MISS) {
                 Some(i) => i,
                 None => {
-                    self.missed_jumps.push((*spot, Instant::now(), 0));
+                    self.missed_jumps.push((*spot, Instant::now(), 0, self.fixtures.level.clone()));
                     self.missed_jumps.len() - 1
                 }
             };
@@ -879,17 +890,24 @@ impl Chart {
 
     /// The spots about which jumps did not land more than once, and those about which the game refused one (kept across
     /// runs: a wall mistaken for a gap stays one).
-    pub(crate) fn failing_jumps(&self) -> (Vec<Pos>, Vec<Pos>) {
-        let spots = |pred: &dyn Fn(usize) -> bool| self.missed_jumps.iter().filter(|(_, _, times)| pred(*times)).map(|(spot, _, _)| *spot).collect();
+    pub(crate) fn failing_jumps(&self) -> (Spots, Spots) {
+        let spots = |pred: &dyn Fn(usize) -> bool| {
+            let mut of = Spots::new();
+            for (spot, _, _, on) in self.missed_jumps.iter().filter(|(_, _, times, _)| pred(*times)) {
+                of.entry(on.clone()).or_default().push(*spot);
+            }
+            of
+        };
         (spots(&|times| times == 2), spots(&|times| times >= NO_JUMP_AGE.len()))
     }
 
     /// Takes up the spots kept of jumps that failed (as if they had just failed again), and of those refused.
-    pub(crate) fn restore_jumps(&mut self, failed: &[Pos], refused: &[Pos]) {
+    pub(crate) fn restore_jumps(&mut self, failed: &Spots, refused: &Spots) {
         // (Afresh, each once: taken up beside those known already, they were twice as many after every side branch, half a million, 2026-12-22.)
         let mut known = std::collections::HashSet::new();
-        let all = failed.iter().map(|spot| (*spot, 2)).chain(refused.iter().map(|spot| (*spot, NO_JUMP_AGE.len())));
-        self.missed_jumps = all.filter(|(spot, _)| known.insert(spot.map(f64::to_bits))).map(|(spot, times)| (spot, Instant::now(), times)).collect();
+        let of = |spots: &Spots, times: usize| spots.iter().flat_map(|(on, spots)| spots.iter().map(move |spot| (*spot, times, on.clone()))).collect::<Vec<_>>();
+        let all = [of(failed, 2), of(refused, NO_JUMP_AGE.len())].concat();
+        self.missed_jumps = all.into_iter().filter(|(spot, _, on)| known.insert((spot.map(f64::to_bits), on.clone()))).map(|(spot, times, on)| (spot, Instant::now(), times, on)).collect();
     }
 }
 
@@ -963,10 +981,10 @@ mod tests {
     #[test]
     fn a_jump_the_game_would_refuse_as_too_short_goes_farther_where_the_ground_goes_on() {
         let grid = Grid::of((0..12).map(|i| (i, 0, 2.0)).collect());
-        let spot = farther(&grid, [0.25, 1.2, 0.25], [0.75, 2.0, 0.25]);
+        let spot = super::super::climbing::farther(&grid, [0.25, 1.2, 0.25], [0.75, 2.0, 0.25]);
         assert_eq!(spot, [1.75, 2.0, 0.25]);
         let short = Grid::of(vec![(0, 0, 2.0), (1, 0, 2.0)]);
-        assert_eq!(farther(&short, [0.25, 1.2, 0.25], [0.75, 2.0, 0.25]), [0.75, 2.0, 0.25], "nowhere farther to go");
+        assert_eq!(super::super::climbing::farther(&short, [0.25, 1.2, 0.25], [0.75, 2.0, 0.25]), [0.75, 2.0, 0.25], "nowhere farther to go");
     }
 
     #[test]

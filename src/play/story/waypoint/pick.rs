@@ -82,7 +82,19 @@ pub(super) fn tour_pick(player: &mut Player, screen: &Screen, region: Option<&st
     // pocket too, 26 m from Grymforge's waypoint at 22:03 on 2026-12-18.)
     let by = w.places.iter().filter(|(_, at)| here.is_some_and(|here| flat_distance(**at, here) < TRAVELLED)).map(|(name, _)| name.clone());
     let skip: Vec<String> = w.tried.iter().cloned().chain(shut).chain(by).collect();
-    let candidates = untried(screen, region, &skip);
+    // (Out of a pocket, or for the party where it stands, to a waypoint on its own side of the ground where there is one: out of the worg pens it was set down among the myconids in the
+    // Underdark, 316 m off and nearer than the goblins' camp on the map alone, with the land above half seen, 2026-12-25.)
+    let across = if matches!(heading, Heading::Target) { Vec::new() } else { over_the_ground(player, near.or(here)) };
+    let candidates = {
+        let own: Vec<String> = skip.iter().cloned().chain(across.iter().cloned()).collect();
+        let own = untried(screen, region, &own);
+        if own.is_empty() {
+            untried(screen, region, &skip)
+        } else {
+            own
+        }
+    };
+    let skip: Vec<String> = if candidates.iter().any(|(_, name)| across.contains(name)) { skip } else { skip.into_iter().chain(across).collect() };
     if let (Some(to), Heading::Target, Some(host)) = (near, heading, player.story.host.clone()) {
         let names: Vec<String> = candidates.iter().map(|(_, name)| name.clone()).collect();
         if let Some((name, walk)) = nearest_by_walk(player, &host, to, &names)? {
@@ -102,6 +114,14 @@ pub(super) fn tour_pick(player: &mut Player, screen: &Screen, region: Option<&st
         };
         (pick, how)
     }))
+}
+
+/// The waypoints known that lie on the other side of the land's ground than `at`: beneath it, seen from above, and above it, seen from beneath.
+fn over_the_ground(player: &Player, at: Option<Pos>) -> Vec<String> {
+    let (Some(at), Some(land)) = (at, player.state.level.as_deref()) else { return Vec::new() };
+    let below = |spot: Pos| crate::play::story::explore::areas::beneath(player, land, spot);
+    let own = below(at);
+    player.story.waypoints.places.iter().filter(|(_, spot)| below(**spot) != own).map(|(name, _)| name.clone()).collect()
 }
 
 /// The names of the region's waypoints the open map lists (the waypoints of the land the party is in).

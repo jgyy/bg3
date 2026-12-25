@@ -203,6 +203,8 @@ fn the_line_s(id: &str) -> bool {
     let one = |item: &str| same(item, id);
     MAIN_LINE.iter().any(|o| match o.goal {
         Goal::Use(item) | Goal::UseOnce(item) | Goal::TryEach(item) => one(item),
+        // (What is used in an order: three plaques were pressed out of it as they were noticed, 2026-12-25.)
+        Goal::UseEach(items) => items.iter().any(|item| one(item)),
         Goal::Ride(lever, callers) => one(lever) || callers.iter().any(|c| one(c)),
         _ => false,
     })

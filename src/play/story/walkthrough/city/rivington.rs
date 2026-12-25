@@ -104,6 +104,10 @@ const TOYS_BLOWN: &str = "WYR_RefugeeCamp_State_ToysExploded_2994074b-ac48-4702-
 const ARFUR: &str = "S_WYR_MerchantsHouse_Merchant_b2a50d09-709a-483c-9818-acebcff2b977";
 /// Set when he owned to it, which the fight at Felogyr's counts for nothing without.
 const ARFUR_CONFESSED: &str = "WYR_MerchantsHouse_State_MerchantConfessed_b9c702f4-ed9c-4fe5-0250-8bd96d21a044";
+/// Set when he lets the refugees stay in his house.
+const ARFUR_YIELDS: &str = "WYR_MerchantsHouse_Merchant_State_Intimidated_74338e62-6273-1d74-5609-90c9eccdabcc";
+/// Set when the Guild's thugs he hired against them are gone.
+const THUGS_GONE: &str = "WYR_MerchantsHouse_State_ThugsGone_eb05b8a4-44a1-4a0a-98aa-f70cea57b541";
 /// What undoes the talk with him: he strikes, sits in prison, or is dead.
 const ARFUR_LOST: &[&str] = &[
     "WYR_MerchantsHouse_Merchant_Event_Hostility_6d08b67a-cb24-8d83-afbb-dff50da31dae",
@@ -157,8 +161,14 @@ pub(in crate::play::story::walkthrough) const CITY: &[Objective] = &[
     Objective { optional: true, ..plain("take Dribbles' arm from Peartree's cellar", "CTY_Main_A", Goal::Take(CLOWN_ARM), Done::Either(&Done::Held(CLOWN_ARM), &CLOWN_PAID)) },
     Objective { optional: true, ..plain("take Dribbles' foot from Rainforest's cellar", "CTY_Main_A", Goal::Take(CLOWN_FOOT), Done::Either(&Done::Held(CLOWN_FOOT), &CLOWN_PAID)) },
     Objective { optional: true, ..plain("take Dribbles' leg from Lavernica's cellar", "CTY_Main_A", Goal::Take(CLOWN_LEG), Done::Either(&Done::Held(CLOWN_LEG), &CLOWN_PAID)) },
-    // (Six dead hang there on one chain, each over a blast mine: one goes for it, the others stay back.)
-    Objective { optional: true, alone: true, ..plain("take Dribbles' head from the hanged by the ruins", "CTY_Main_A", Goal::Take(CLOWN_HEAD), Done::Either(&Done::Held(CLOWN_HEAD), &CLOWN_PAID)) },
+    // (Six dead hang there on one chain, each over a blast mine: one goes for it, the others stay back. At level 12 as all of the Undercity: its patrols and snipers cut the party down
+    // at 11, in the seventeenth round, for a clown's head, 2026-12-25.)
+    Objective {
+        optional: true,
+        alone: true,
+        needs: Some(&Done::PartyLevel(12)),
+        ..plain("take Dribbles' head from the hanged by the ruins", "CTY_Main_A", Goal::Take(CLOWN_HEAD), Done::Either(&Done::Held(CLOWN_HEAD), &CLOWN_PAID))
+    },
 ];
 
 /// One more of Felogyr's Banites. (Their wizard fell in a fight he began: the whole household is the party's enemy then, and nobody who
@@ -237,11 +247,38 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         undo: &[TOYS_BLOWN, NESTOR_DOWN],
         ..plain("look at the toys in the refugees' barn", "BGO_Main_A", Goal::Reach(TOYS, 2.5), Done::Flag(TOYS_FOUND))
     },
+    // WYR_MerchantsHouse_Merchant_Conflict: with his thugs and the refugees still at odds in the house he hears of nothing else, and whoever speaks of the cellar is set upon. Talked into
+    // letting them stay, he goes to Sharess' Caress, and may be asked about the toys there. (Four saves were loaded for the want of it, 2026-12-25.)
+    Objective {
+        optional: true,
+        guided: true,
+        retries: 6,
+        needs: Some(&Done::Both(&Done::Flag(ARFUR_SECRET), &Done::Flag(TOYS_FOUND))),
+        prefer: &[
+            "let them stay, a nearby church",
+            "you make them leave",
+            "live and let live",
+            "let them stay",
+            "flaming fist to mediate",
+            "a little on edge",
+            "tried talking it out",
+            "this house looks huge",
+            "calm down and tell me",
+        ],
+        avoid: &["in your basement", "for free", "for half", "half as much", "lending a helping hand", "willing to lend", "eager", "get rid of them", "delve", "attack"],
+        undo: ARFUR_LOST,
+        ..plain(
+            "have Arfur let the refugees stay in his house",
+            "BGO_Main_A",
+            Goal::Talk(ARFUR),
+            Done::Either(&Done::Flag(ARFUR_YIELDS), &Done::Either(&Done::Flag(THUGS_GONE), &Done::Flag(ARFUR_CONFESSED))),
+        )
+    },
     // WYR_MerchantsHouse_Merchant: told of the cellar alone he strikes, so both must be known. He goes free: neither prison nor death.
     Objective {
         optional: true,
         guided: true,
-        needs: Some(&Done::Both(&Done::Flag(ARFUR_SECRET), &Done::Flag(TOYS_FOUND))),
+        needs: Some(&Done::Both(&Done::Both(&Done::Flag(ARFUR_SECRET), &Done::Flag(TOYS_FOUND)), &Done::Either(&Done::Flag(ARFUR_YIELDS), &Done::Flag(THUGS_GONE)))),
         prefer: &[
             "i found the explosive toy bears you 'donated' to the refugees",
             "i've found the toys you donated",
@@ -326,10 +363,12 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         avoid: &["are you felogyr", "gortash sent me"],
         ..plain("give Felogyr's the word", "CTY_Main_A", Goal::Talk(AVERY), Done::Either(&Done::Flag(FELOGYR_LET_IN), &Done::Dead(AVERY)))
     },
-    // (The quest ends only with all eleven of them beaten. Smokepowder barrels stand about up there: no fire.)
+    // (The quest ends only with all eleven of them beaten. Smokepowder barrels stand about up there: no fire. The word given lets nobody past the guard of the middle
+    // floor: he turns the party back, and turned back twice it found no way up any more, 2026-12-25. So he is struck at where he stands in the way.)
     Objective {
         optional: true,
         rested: true,
+        prefer: &["attack"],
         needs: Some(&Done::Both(&Done::Flag(FELOGYR_LET_IN), &Done::Flag(ARFUR_CONFESSED))),
         focus: &["S_LOW_FireworksHouse_BaniteWizard"],
         guard: CUSTOMERS,
@@ -379,8 +418,9 @@ pub(crate) const QUESTS: &[Quest] = &[
     },
     // (Who killed the priest is long known; Valeria told of it, or sent on to Devella, closes it.)
     Quest { id: "WYR_OpenHandMurder", title: "Solve the Open Hand Temple Murders", before: THE_BOAT, by: &["break Valeria's chain", "send Valeria on her way"] },
-    // (Fed or sent off hunting, the newborn closes it too, at the price of the city's people: neither counts.)
-    Quest { id: "WYR_Windmill", title: "Feed the Mind Flayer", before: THE_BOAT, by: &["kill the newborn mind flayer in the windmill", "eat the newborn's brain for a tadpole point"] },
+    // (Fed or sent off hunting, the newborn closes it too, at the price of the city's people: neither counts. It closes as the newborn falls, before its brain is eaten: held to the eating,
+    // it was taken for a quest lost, and the save from before the fight was loaded, 2026-12-25. The step that ends a quest stands last.)
+    Quest { id: "WYR_Windmill", title: "Feed the Mind Flayer", before: THE_BOAT, by: &["eat the newborn's brain for a tadpole point", "kill the newborn mind flayer in the windmill"] },
     Quest {
         id: "WYR_Donations",
         title: "Investigate the Suspicious Toys",
@@ -391,6 +431,7 @@ pub(crate) const QUESTS: &[Quest] = &[
             "read the letter from Arfur's cellar",
             "have Manip Nestor let the party into the barn",
             "look at the toys in the refugees' barn",
+            "have Arfur let the refugees stay in his house",
             "have Arfur tell who sent the toys",
             "give Felogyr's the word",
             "face the wizard on Felogyr's top floor",
@@ -474,6 +515,15 @@ mod tests {
 
     #[test]
     fn arfur_tells_and_goes_free() {
+        let stay = "have Arfur let the refugees stay in his house";
+        let first = [
+            "I've been in your basement - I know what you've been up to.",
+            "This house looks huge - are you sure you don't have any spare rooms?",
+            "I could help you get rid of them if you like.",
+            "Leave.",
+        ];
+        assert_eq!(says(stay, &first), Some(1), "nothing of the cellar before his thugs");
+        assert_eq!(says(stay, &["You seem to be a little on edge - are you all right?", "Fine - but you make them leave. No thugs.", "Leave."]), Some(1));
         let arfur = "have Arfur tell who sent the toys";
         assert_eq!(says(arfur, &["You're going to jail - I found the explosive toy bears you 'donated'.", "I found the explosive toy bears you 'donated' to the refugees.", "Leave."]), Some(1));
         assert_eq!(

@@ -4,15 +4,18 @@
 //! bearer into a single point and is gone with it (`DEATHSHEAD_UNSTOPPABLE_n` in the game's data), and while her reapers chant, Orin has
 //! seven anew every round. A great blow goes to waste on a charge; magic missiles never miss and each dart takes one, so a caster throws
 //! those first, from a slot that has as many darts as there are charges, and the blows that follow tell (bg3.wiki, Unstoppable).
+//!
+//! And the shield the party gives: a cleric's sanctuary over whom a fight is fought for ([`ward`]).
 
 use serde_json::{json, Value};
 
+use super::throne::{WARD, WARD_REACH};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::combat::budget::{dearest, Cooldown, Cost};
-use crate::play::combat::tactics::{Foe, SPELL_RANGE};
+use crate::play::combat::tactics::{healths, Foe, SPELL_RANGE};
 use crate::play::combat::{can_cast, cast, kit, Turn, LOG};
-use crate::play::Player;
+use crate::play::{Player, Step};
 
 /// Parts of the names of those who bear such a shield.
 const SHIELDED: [&str; 2] = ["S_GLO_Orin", "DeathsHead"];
@@ -65,6 +68,35 @@ pub(in crate::play::combat) fn strip(player: &mut Player, who: &str, t: &mut Tur
     Ok(true)
 }
 
+/// How many enemies in sight make it worth a slot to ward whom the fight is fought for.
+const MANY: usize = 2;
+
+/// Which of those the fight is fought for is warded first: the weakest who stands within reach with no ward on it (each: the share of its life and how far off it is, None for the dead;
+/// and whether it is warded).
+fn weakest(kept: &[(Option<(f64, f64)>, bool)]) -> Option<usize> {
+    let near = kept.iter().enumerate().filter_map(|(i, (state, warded))| state.filter(|(share, d)| !warded && *share > 0.0 && *d <= WARD_REACH).map(|(share, _)| (i, share)));
+    near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
+}
+
+/// Has `who` lay a sanctuary over one the fight is fought for, who is none of the party, where enough of the `foes` are about: nobody strikes it while it strikes nobody. (Rugan, of nineteen
+/// hit points, was dead in the first round or the second four times over, with the cleric's blessing on the fighters, 2026-12-25.)
+pub(in crate::play::combat) fn ward(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<Option<Step>, BridgeError> {
+    let kept = player.combat.guarded.clone();
+    if kept.is_empty() || t.bonus == 0 || foes.iter().filter(|e| e.seen && !e.asleep).count() < MANY || t.used.iter().any(|u| u == WARD.0) {
+        return Ok(None);
+    }
+    let Some(cost) = can_cast(player, who, t, WARD.0, 0.0)? else { return Ok(None) };
+    let mut states = Vec::new();
+    for (one, state) in kept.iter().zip(healths(player, who, &kept)?) {
+        states.push((state.map(|(share, d, _)| (share, d)), player.bridge.has_status(one, WARD.1)?));
+    }
+    let Some(one) = weakest(&states).map(|i| kept[i]) else { return Ok(None) };
+    log_info!(LOG, "{who} lays a sanctuary over {one}, for whom the fight is fought");
+    t.used.push(WARD.0.to_string());
+    cast(player, who, t, WARD.0, &cost, one)?;
+    Ok(Some(Step::Acted("warded whom the fight is fought for".into())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,5 +104,11 @@ mod tests {
     #[test]
     fn a_slot_has_as_many_darts_as_the_shield_has_charges() {
         assert_eq!((slot_for(3), slot_for(7), slot_for(12)), (1, 5, 5));
+    }
+
+    #[test]
+    fn the_weakest_within_reach_is_warded_and_no_one_twice() {
+        assert_eq!(weakest(&[(Some((0.9, 5.0)), false), (Some((0.4, 12.0)), false), (Some((0.1, 40.0)), false), (None, false)]), Some(1));
+        assert_eq!(weakest(&[(Some((0.4, 5.0)), true), (Some((0.0, 5.0)), false)]), None, "warded already, and down");
     }
 }

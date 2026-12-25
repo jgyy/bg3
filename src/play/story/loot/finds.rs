@@ -298,6 +298,12 @@ fn see_to(player: &mut Player, host: &str, level: &str, (far, what, look, kind, 
         player.story.loot.finds.put_off(what, Instant::now());
         return Ok(None);
     }
+    // (Dug open, it is done with, and the next mound is no part of it: the party set out for one 78 m off, turned back for the objective as soon as it was too far from the first, and
+    // so on for 48 seconds, 2026-12-25.)
+    if kind == Kind::Mound && treasure::dug(player, what) {
+        player.story.loot.finds.done(what);
+        return Ok(None);
+    }
     if kind == Kind::Mound {
         treasure::look_anew(player);
         let step = treasure::hunt(player, host, level, at, NAME, Some(BY_IT.1))?;

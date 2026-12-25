@@ -27,8 +27,8 @@ mod walks;
 pub(crate) use owed::{main_story, EXPLORE_YIELDS};
 use pick::{named, region_names, title, tour_pick};
 use walks::{elsewhere, ASKED, FAR_SHORT, NEAR_ENOUGH};
+pub(crate) use walks::{first_by_the_map, nearest_to_each, nearest_within_each, round_trip};
 pub use walks::{leading_to, reach, shortest_from, worth_it, Reach, LONG_WALK};
-pub(crate) use walks::{nearest_to_each, round_trip};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.waypoint");
@@ -261,8 +261,13 @@ impl Waypoints {
     }
 
     /// The waypoints known by their place that the map is taken to show.
-    fn shown(&self) -> impl Iterator<Item = (String, Pos)> + '_ {
+    pub(crate) fn shown(&self) -> impl Iterator<Item = (String, Pos)> + '_ {
         self.places.iter().filter(|(name, _)| !self.missing(name)).map(|(name, at)| (name.clone(), *at))
+    }
+
+    /// Has the walks from the waypoints searched anew: a way was opened.
+    pub(crate) fn search_anew(&mut self) {
+        self.walks.clear();
     }
 
     /// Forgets a travel under way, and which were tried (a game loaded: the party stands where the save has it).
@@ -402,6 +407,10 @@ fn ailing(player: &mut Player) -> Result<bool, BridgeError> {
 /// (The party went up to Ketheric with two of twenty-four spell slots left, 2026-12-15; who storms the towers may step out of them,
 /// rest, and come back: the Harpers wait.)
 pub(super) fn out_to_rest(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    // (Nor between the acts, where there is no waypoint: the walks to 23 of other lands were looked for from the astral plane, 2026-12-25.)
+    if player.state.level.as_deref() == Some(super::interlude::INTERLUDE) {
+        return Ok(None);
+    }
     // (Not out of what is not to be taken up halfway: a trial the host goes through alone, a burning house.)
     // (And whatever is ahead with somebody near death: with Moonrise stormed no camp is to be had about it, and the party was before its gate with one of it at eight hit points of a hundred
     // and thirty-five: "can at least rest the party at low health first?", the user, 2026-12-24.)
@@ -518,6 +527,10 @@ pub fn escape(player: &mut Player, host: &str, name: &str) -> Result<Option<Step
         if ends {
             return Ok(None);
         }
+    }
+    // (Nor where ground that hurts bars the way out for the moment: it burns out.)
+    if player.story.ground.passing() {
+        return Ok(Some(Step::Waited(format!("{name}: the ground that hurts by the way out is let burn out"))));
     }
     let w = &player.story.waypoints;
     // (Not just set down by a waypoint: the ground about a waypoint is no pocket but the map's mistake, and a journey on from it was one more of the

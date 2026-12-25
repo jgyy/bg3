@@ -373,7 +373,8 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
     }
     // A fight the walkthrough knows to be a hard one is gone into rested: a long rest first (once for the
     // objective: what a rest does not mend, another will not either), when the party is not near its best.
-    if let Some(name) = player.story.current().filter(|o| o.rested && player.story.upkeep.rested_for != Some(o.name)).map(|o| o.name) {
+    let rested = player.story.current().filter(|o| o.rested && player.story.upkeep.rested_for != Some(o.name));
+    if let Some(name) = rested.filter(|o| nights::ahead(player, host, o).unwrap_or(true)).map(|o| o.name) {
         let mut worn = full > 0.0 && left < rules.share(FRESH_SLOTS) * full;
         // (Hit points are a short rest's to mend, which costs the camp nothing; a night is slept for them only where none is left and
         // somebody is hurt, see above.)
@@ -712,6 +713,9 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     if player.state.resting {
         return Ok(Some(Step::Waited("the party rests".into())));
     }
+    if let Some(step) = nights::cut_short(player, host)? {
+        return Ok(Some(step));
+    }
     // (Whoever wants a word in camp comes before all else there: the day used to be ended on them as the party arrived.)
     if player.state.in_camp(host) && !player.state.in_dialog() && !player.state.in_combat() {
         if let Some(step) = crate::play::talkers::camp(player, host)? {
@@ -793,7 +797,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     // it is healed by potion and spell, `patch_up`.)
     let rest = if rest == Some(Rest::Long) && player.story.holding_inn.0 { screen.named("ShortRestItem").and_then(|n| n.enabled).filter(|on| *on).map(|_| Rest::Short) } else { rest };
     let stayed = rest == Some(Rest::Long) && lingering(player, host)?;
-    let rest = rest.filter(|rest| *rest != Rest::Long || !(stayed || player.story.current().is_some_and(|o| o.sleepless)));
+    let rest = rest.filter(|rest| *rest != Rest::Long || !(stayed || player.story.current().is_some_and(|o| o.sleepless)) && (in_camp || !nights::too_soon(player)));
     if rest.is_some() && player.saved_at.is_some_and(|t| t.elapsed() < super::waypoint::AFTER_SAVE) {
         // (The game is being saved: a rest asked for in the middle of it is one thing too many at once.)
         return Ok(Some(Step::Waited("the game is being saved".into())));
@@ -808,6 +812,12 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     // (And before what is to be gone at rested, however little is missing: up the stem to the brain it went at three quarters of its life, past the pod ten metres off, three times, 2026-12-24.)
     if (rest.is_some() || player.story.current().is_some_and(|o| o.rested && o.level == "END_Main")) && !in_camp {
         if let Some(step) = stations::restore(player, host)? {
+            return Ok(Some(step));
+        }
+    }
+    // (The game lets nobody leave for camp with one of the party in another place: whoever stayed behind comes first. The night was asked for 58 times with Lae'zel in the colony, 2026-12-25.)
+    if rest == Some(Rest::Long) && !in_camp && !super::travel::together(player, host) {
+        if let Some(step) = player.story.current().map_or(Ok(None), |o| super::travel::gather(player, host, o))? {
             return Ok(Some(step));
         }
     }
@@ -891,6 +901,9 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     let careful = player.travel.solo || player.story.current().is_some_and(|o| o.stays || !o.unseen.is_empty());
     // (One owed, for a fight won in the midst of fire, is made as soon as nobody stands in harm, whoever is hurt: the High Hall's courtyard was won against thirty-two in thirteen rounds, the
     // save of it was put off for the party's wounds, and the next fight took it all back, 2026-12-24.)
+    if crate::play::chores::unwritten(&mut player.chores) {
+        player.save_owed = Some(Instant::now());
+    }
     if !in_camp && !careful && player.save_owed.is_some_and(|t| t.elapsed() >= OWED_EVERY) && crate::play::party::fares(player, 0.0)? {
         player.save()?;
     }

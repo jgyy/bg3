@@ -99,7 +99,10 @@ const WORTH: [(&str, i64); 7] = [(BLINDNESS, 3), (HALT, 2), (SLEEP, 3), (BLESS, 
 pub const GUARDIANS_REACH: f64 = 3.0;
 /// How many enemies a fight has for the spirit guardians to be worth their slot.
 const GUARDIANS_CROWD: usize = 2;
-/// How many enemies make a melee in which the guardians are called before the fight's leader is seen to.
+/// How many enemies make a melee in which the guardians are called before the fight's leader is seen to. (Five till 2026-12-25: Shadowheart halted one after another of
+/// the crèche's officers and came out of each fight with every slot of the third level unspent.)
+const GUARDIANS_FIRST: usize = 3;
+/// How many enemies make the guardians worth the highest slot there is for them.
 const GUARDIANS_MELEE: usize = 5;
 /// How many enemies make a fight long enough for a bless to be worth its slot and the action.
 const BLESS_CROWD: usize = 4;
@@ -475,6 +478,16 @@ pub(crate) fn rager(player: &Player, who: &str) -> Result<bool, BridgeError> {
     Ok(false)
 }
 
+/// The rage `who` can fall into now, if any.
+pub(super) fn rage(player: &Player, who: &str, t: &Turn) -> Result<Option<Bonus>, BridgeError> {
+    for rage in RAGES {
+        if let Some(cost) = can_cast(player, who, t, rage, 0.0)? {
+            return Ok(Some(Bonus::Spell(rage, who.to_string(), cost)));
+        }
+    }
+    Ok(None)
+}
+
 /// Whether `who` is in a rage.
 pub(super) fn raging(player: &Player, who: &str) -> Result<bool, BridgeError> {
     Ok(player.bridge.query("HasActiveStatusWithGroup", &[json!(who), json!(RAGING), Value::Null])?.and_then(|a| a.get(2).and_then(Value::as_i64)) == Some(1))
@@ -547,10 +560,8 @@ pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reac
     }
     // (A rage before a potion: half of every blow is not felt. Then a second wind, back with a short rest: Lae'zel drank potions with it unused.)
     if foes.iter().any(|e| e.distance <= reach) && !raging(player, who)? {
-        for rage in RAGES {
-            if let Some(cost) = can_cast(player, who, t, rage, 0.0)? {
-                return Ok(Some(Bonus::Spell(rage, who.to_string(), cost)));
-            }
+        if let Some(rage) = rage(player, who, t)? {
+            return Ok(Some(rage));
         }
     }
     if t.bonus > 0 && own.is_some_and(|share| share < rules.share(0.5)) {
@@ -696,7 +707,7 @@ pub fn control(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], focus: &[
     let guarded = (guid(who).to_string(), GUARDIANS.to_string());
     // (Never where somebody is to be left alive: they burn whoever comes near, down or not, and the Stone Lord died of them twice, knocked out, 2026-12-22.)
     let burns = player.combat.sparing;
-    if !sparing && !burns && foes.len() >= GUARDIANS_MELEE && !player.combat.used.contains(&guarded) {
+    if !sparing && !burns && foes.len() >= GUARDIANS_FIRST && !player.combat.used.contains(&guarded) {
         if let Some(cost) = can_cast(player, who, t, GUARDIANS, 0.0)? {
             // (Against many from the highest slot it is worth: a die more for each level, on each enemy, every turn.)
             let cost = if foes.len() >= GUARDIANS_MELEE { super::budget::dearest(player, who, &cost, GUARDIANS_SLOT)? } else { cost };

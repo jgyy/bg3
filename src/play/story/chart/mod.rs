@@ -42,17 +42,19 @@ use crate::map::LevelMap;
 use crate::play::story::walkthrough::Goal;
 use crate::play::Player;
 use crate::{log_debug, log_info, log_warning};
-pub(crate) use doors::{barred, closed_door, doors_along, open_in_the_way, opening, round};
+pub(crate) use diag::unbar;
+pub(crate) use doors::{barred, closed_door, doors_along, open_in_the_way, opening, round, stands_aside};
 use doors::{closed, farthest_clear, in_height, led_spot, open_for, shut_bars, try_door};
 pub(crate) use jumps::{across_a_drop, floats, jumping, leap, leap_to, off_a_perch, one_ground, over_a_gap, refused, Boost, Stretch};
 pub(super) use jumps::{in_company, in_the_air};
 use jumps::{jump, LONG_FALL};
 use ladders::{doorways, other_end, CLIMBS, GATES, LEAPS};
 use measure::stood_on;
-pub(crate) use measure::{afoot, approach_anyhow, climb_towards, every_way, footholds, ground, kept_about, walks_within, walks_within_each, FOOTHOLDS};
+pub(crate) use measure::{afoot, approach_anyhow, climb_towards, every_way, footholds, ground, ground_about, kept_about, walks_within, walks_within_each, FOOTHOLDS, THERE};
 pub use measure::{approach, comes_back, cramped, deadly_at, on_foot, passes_by, short_of, walk_length, walked_length, walks_from, walks_from_each, walks_to, way_end, way_there, Walks};
-pub(crate) use passages::{doors_into, leads_elsewhere, locked_into, locks_anew, passing, try_gaps, unlock_to_use};
+pub(crate) use passages::{doors_into, leads_elsewhere, locked_into, locks_anew, passing, stood_by, try_gaps, unlock_to_use, ways_anew};
 use passages::{party_at, passages, usable};
+pub(crate) use watch::things_by;
 use watch::{lit, watched};
 pub use watch::{watchers, Watcher};
 
@@ -254,8 +256,8 @@ pub struct Chart {
     repeat: Option<(Pos, Pos, u32, Instant)>,
     /// the walks ordered of late: where to, and when (the newest last)
     orders: std::collections::VecDeque<(Pos, Instant)>,
-    /// where jumps did not land: the spot, when it last happened, and how many times about there
-    missed_jumps: Vec<(Pos, Instant, usize)>,
+    /// where jumps did not land: the spot, when it last happened, how many times about there, and the level (the levels' grounds lie over one another)
+    missed_jumps: Vec<(Pos, Instant, usize, String)>,
     /// the landings the game has said no to, and when
     no_landings: Vec<(Pos, Instant)>,
     /// the jump the game refused last: where to, how many times in a row, and when
@@ -263,6 +265,8 @@ pub struct Chart {
     /// the level and the spots where one led was told a jump three times in vain: no jump is made about them for the rest of the run
     /// (not let go of with the misses, and not kept across runs)
     given_up: Vec<(String, Pos)>,
+    /// when those were last lifted, for the host to get off where they penned it in
+    lifted: Option<Instant>,
 }
 
 impl Chart {
@@ -355,13 +359,12 @@ fn end(leg: &Leg) -> Pos {
 /// its other end (the game's own path between the two takes the climb), through a gate by walking on likewise,
 /// while it stands open (through a shut one the engine has no path, and would put the walker there at once), and
 /// through a door that leads elsewhere by using it.
-pub(super) fn take(player: &Player, who: &str, ladder: &str, far: Pos) -> Result<bool, BridgeError> {
+pub(super) fn take(player: &mut Player, who: &str, ladder: &str, far: Pos) -> Result<bool, BridgeError> {
     if ladder.is_empty() {
         return super::travel::walk_to(player, who, far, "bg3bot_walk");
     }
     if GATES.iter().any(|g| g.1 == ladder) {
-        let open = player.bridge.is("IsOpened", ladder)? || player.bridge.is("IsDestroyed", ladder)?;
-        return Ok(open && super::travel::walk_to(player, who, far, "bg3bot_walk")?);
+        return Ok(!closed(player, ladder)? && super::travel::walk_to(player, who, far, "bg3bot_walk")?);
     }
     player.bridge.climb(who, ladder, "bg3bot_climb")
 }
@@ -702,8 +705,9 @@ pub fn hop(player: &mut Player, who: &str, from: Pos, to: Pos, target: &str, nam
         return Ok(None);
     };
     // The way: found afresh when there is none for this target, it grew old, the target moved or the host left it.
-    let stale =
-        player.travel.chart.way.as_ref().is_none_or(|w| w.target != target || w.found.elapsed() > WAY_AGE || flat_distance(w.to, to) > 2.0 || w.legs.is_empty() || left_it(w.from, &w.legs, from));
+    let let_out = super::travel::ladder::came_out_elsewhere(player, who, from)?;
+    let stale = let_out
+        || player.travel.chart.way.as_ref().is_none_or(|w| w.target != target || w.found.elapsed() > WAY_AGE || flat_distance(w.to, to) > 2.0 || w.legs.is_empty() || left_it(w.from, &w.legs, from));
     if stale {
         // (Clear of the enemies the party fell to, where another way is not much longer. Past watchers the way is
         // the plain one: it is the stepping that minds them.)
@@ -951,9 +955,9 @@ mod tests {
         chart.missed_jump(&[[10.0, -1.0, -738.0]], false);
         assert_eq!(chart.missed_jumps.len(), 2, "two spots about one another are one");
         assert_eq!(chart.missed_jumps[0].2, 2);
-        assert_eq!(chart.failing_jumps().0, vec![[33.0, -1.0, -738.0]], "the one that failed twice is kept");
+        assert_eq!(chart.failing_jumps().0, [(String::new(), vec![[33.0, -1.0, -738.0]])].into(), "the one that failed twice is kept");
         let mut again = Chart::default();
-        again.restore_jumps(&chart.failing_jumps().0, &[]);
+        again.restore_jumps(&chart.failing_jumps().0, &jumps::Spots::new());
         assert_eq!(again.no_jumps(), vec![[33.0, -1.0, -738.0]], "and no jump is planned about it after a restart");
         assert_eq!(chart.no_jumps().len(), 2);
         assert_eq!(chart.lately_ordered([0.0; 3], 5.0, Duration::from_secs(5)), Vec::<Pos>::new());
@@ -969,9 +973,9 @@ mod tests {
         // (A jump the game refused outright twice is kept from for hours, and kept across runs as such.)
         let mut refused = Chart::default();
         refused.missed_jump(&[[50.0, -1.0, -700.0]], true);
-        assert_eq!(refused.failing_jumps(), (vec![], vec![]), "once: somebody may have stood in the way");
+        assert_eq!(refused.failing_jumps(), Default::default(), "once: somebody may have stood in the way");
         refused.missed_jump(&[[50.0, -1.0, -700.0]], true);
-        assert_eq!(refused.failing_jumps(), (vec![], vec![[50.0, -1.0, -700.0]]));
+        assert_eq!(refused.failing_jumps().1, [(String::new(), vec![[50.0, -1.0, -700.0]])].into());
         let landing = [77.75, 17.0, -238.25];
         let (here, there) = ([40.0, 0.0, 40.0], [90.0, 0.0, 90.0]);
         assert!((1..jumps::REFUSALS).all(|_| refused.once_more(here, landing)), "refused a few times: ordered again");
@@ -980,8 +984,9 @@ mod tests {
         assert!(!refused.once_more(here, [0.0, 0.0, 60.0]), "the last time in a row from one spot it is none, wherever to");
         assert_eq!(refused.no_jumps().len(), 1);
         let mut again = Chart::default();
-        again.restore_jumps(&[[1.0, 0.0, 1.0]], &[[50.0, -1.0, -700.0]]);
-        assert_eq!(again.failing_jumps(), (vec![[1.0, 0.0, 1.0]], vec![[50.0, -1.0, -700.0]]));
+        let kept: (jumps::Spots, jumps::Spots) = ([(String::new(), vec![[1.0, 0.0, 1.0]])].into(), [("other".to_string(), vec![[50.0, -1.0, -700.0]])].into());
+        again.restore_jumps(&kept.0, &kept.1);
+        assert_eq!((again.failing_jumps(), again.no_jumps()), (kept, vec![[1.0, 0.0, 1.0]]), "each on its own level");
     }
 
     #[test]

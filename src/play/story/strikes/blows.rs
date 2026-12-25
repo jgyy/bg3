@@ -69,6 +69,12 @@ pub(super) fn vantage(player: &mut Player, o: &Objective, who: &str, obj: &str) 
 }
 
 impl Shot {
+    /// Whether `member` is off to where it shoots at a crystal or a wall from: not called back, nor waited for. (Wyll was sent to such a spot and called back to the party every two seconds,
+    /// 2026-12-25: "stuck in secret chamber fix it", the user.)
+    pub(in crate::play::story) fn sent_off(&self, member: &str) -> bool {
+        self.sent.as_ref().is_some_and(|(sent, at)| same(sent, member) && at.elapsed() < LET_GO)
+    }
+
     /// Whether the last rounds of blows at `obj`, which has `life` hit points now, did nothing to it: it is struck no more.
     pub(in crate::play::story) fn struck_in_vain(&self, obj: &str, life: Option<i64>) -> bool {
         self.blows.as_ref().is_some_and(|(at, had, rounds)| same(at, obj) && *had == life && *rounds >= IN_VAIN)
@@ -107,6 +113,101 @@ pub(in crate::play::story) fn round(player: &mut Player, who: &str, obj: &str, n
     }
     player.story.shot.struck(obj, life);
     Ok(true)
+}
+
+/// The blow with the weapon in hand at what stands beside one.
+const BY_HAND: &str = "Target_MainHandAttack";
+
+/// How near the ground right before a wall one stands who blasts it, in metres.
+const BEFORE: f64 = 1.2;
+/// How often one sent there is ordered on, and how long after the last such order nobody calls it back. (The game's own following takes one who stands idle back to the leader within half a
+/// second: ordered on every 1.3 s, Wyll was on the ledge he was to shoot from and walked back up from it, 2026-12-25.)
+const ORDERED_ON: Duration = Duration::from_millis(300);
+/// (See [`ORDERED_ON`].)
+const LET_GO: Duration = Duration::from_secs(3);
+
+/// Breaks the way through the boards or the crumbling wall `obj` open: with the blast of force, which costs nothing and to which stone is weak, by whoever of the party knows it, then with
+/// the weapons in hand. False once neither has done anything to it. (The game's own order to attack took the bow for it, from two metres off, and the shot failed at every one of nine
+/// tries: the monastery's barricade stood whole, 2026-12-25.) The blast is cast from one of the `spots` before it, the next after two in vain: from round the corner, four of them went into the corner, and a stone wall
+/// takes no harm of a blade ("still didnt manage to destroy wall fix it", the user, 2026-12-25).
+pub(in crate::play::story) fn break_down(player: &mut Player, who: &str, obj: &str, spots: &[Pos], name: &str) -> Result<bool, BridgeError> {
+    let life = player.bridge.hitpoints(obj)?;
+    let vain = player.story.shot.blows.as_ref().filter(|(at, had, _)| same(at, obj) && *had == life).map_or(0, |(_, _, rounds)| *rounds);
+    if vain >= 2 * IN_VAIN {
+        log_info!(LOG, "{name}: {vain} rounds of blasts and blows did nothing to {obj} ({life:?} hit points): it is let be");
+        return Ok(false);
+    }
+    let struck_just_now = player.story.shot.blow.is_some_and(|at| at.elapsed() < super::BLOW_EVERY.div_f64(player.speed.max(1.0)));
+    let mut able = Vec::new();
+    for member in crate::play::story::party(player)? {
+        if player.bridge.hitpoints(&member)?.is_some_and(|hp| hp > 0) {
+            able.push(member);
+        }
+    }
+    // (What is out of an arm's reach of the host, a crystal on the rocks, is blasted alone.)
+    let by_hand = player.bridge.distance(who, obj)?.is_some_and(|d| d <= BESIDE.0 + BESIDE.1);
+    let mut caster = None;
+    for member in &able {
+        if caster.is_none() && player.bridge.has_spell(member, super::FORCE)? {
+            caster = Some(member.clone());
+        }
+    }
+    player.story.shot.breaking = caster.is_some().then(|| (who.to_string(), obj.to_string(), spots.to_vec(), name.to_string(), Instant::now()));
+    // (Between two shots too the caster is held where it shoots from.)
+    if struck_just_now && (by_hand || caster.is_none()) {
+        return Ok(true);
+    }
+    match caster {
+        Some(caster) if vain % 3 != 2 || !by_hand => {
+            let Some(before) = spots.get((vain / 2) as usize % spots.len().max(1)).copied() else { return Ok(false) };
+            // (Up to it first, by the map's way: over a jump, where the spot is on a ledge. Nobody calls it back meanwhile.)
+            let off = player.bridge.position(&caster)?.map_or(0.0, |at| flat_distance(at, before).max((at[1] - before[1]).abs()));
+            if off > BEFORE && player.story.shot.up_to.as_ref().is_none_or(|(at, round, since)| !same(at, obj) || *round != vain / 2 || since.elapsed() < WALK_TIME) {
+                if player.story.shot.up_to.as_ref().is_none_or(|(at, round, _)| !same(at, obj) || *round != vain / 2) {
+                    log_info!(LOG, "{name}: {caster} walks {off:.0} m to where {obj} is blasted from");
+                    player.story.shot.up_to = Some((obj.to_string(), vain / 2, Instant::now()));
+                }
+                if player.story.shot.sent.as_ref().is_none_or(|(member, at)| !same(member, &caster) || at.elapsed() >= ORDERED_ON) {
+                    player.story.shot.sent = Some((caster.clone(), Instant::now()));
+                    if chart::lead(player, &caster, before)? != Some(true) {
+                        travel::walk_to(player, &caster, before, "bg3bot_stand")?;
+                    }
+                }
+                return Ok(true);
+            }
+            player.story.shot.sent = Some((caster.clone(), Instant::now()));
+            if struck_just_now {
+                return Ok(true);
+            }
+            // (What only that spot sees is not shot at from another: the next is tried.)
+            if off > BEFORE && !by_hand {
+                log_info!(LOG, "{name}: {caster} does not get to where {obj} is blasted from ({off:.0} m off)");
+                (0..2).for_each(|_| player.story.shot.struck(obj, life));
+                return Ok(true);
+            }
+            log_info!(LOG, "{name}: {caster} casts {} at {obj} ({life:?} hit points)", super::FORCE);
+            player.bridge.use_spell(&caster, super::FORCE, obj)?;
+        }
+        _ => {
+            able.retain(|member| same(member, who) || player.bridge.distance(member, obj).ok().flatten().is_some_and(|d| d <= BESIDE.0 + BESIDE.1));
+            log_info!(LOG, "{name}: {} strikes {obj} by hand ({life:?} hit points)", able.join(", "));
+            for member in &able {
+                player.bridge.use_spell(member, BY_HAND, obj)?;
+            }
+        }
+    }
+    player.story.shot.struck(obj, life);
+    Ok(true)
+}
+
+/// Goes on with the breaking of a way through that is under way ([`break_down`]), at every step until the thing is broken or let be: the step, or None while none is. (Seen to only as often as
+/// the host, stood before the barrier, was found not to get on, every 1.3 s, the caster was led off by the game's own following each time.)
+pub(in crate::play::story) fn go_on(player: &mut Player, name: &str) -> Result<Option<Step>, BridgeError> {
+    let Some((who, obj, spots, by, since)) = player.story.shot.breaking.take() else { return Ok(None) };
+    if by != name || since.elapsed() > LET_GO || player.state.in_combat() || player.bridge.hitpoints(&obj)?.is_none_or(|life| life <= 0) {
+        return Ok(None);
+    }
+    Ok(break_down(player, &who, &obj, &spots, &by)?.then(|| Step::Acted(format!("{by}: breaking a way through"))))
 }
 
 /// Whether `who` has nothing of the level's map between itself and the thing `obj`, within a shot of it.

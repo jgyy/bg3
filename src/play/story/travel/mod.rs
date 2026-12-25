@@ -34,9 +34,9 @@ mod flood;
 mod group;
 pub(in crate::play::story) use group::linked;
 pub(in crate::play::story) use group::look_again;
-pub(crate) use group::{before_the_gap, holds_for_others, make_room, to_follow, Across};
+pub(crate) use group::{before_the_gap, holds_for_others, make_room, to_follow, waits_for_others, Across};
 use group::{comes, left_behind};
-pub(in crate::play::story) use group::{gather, goes_alone, muster};
+pub(in crate::play::story) use group::{gather, goes_alone, muster, mustered_in_vain};
 pub use group::{join, keep_chained, keep_chained_in_fights, part, together, trailing, walk_up_stalled};
 pub(crate) mod ladder;
 mod leaps;
@@ -806,7 +806,7 @@ pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
     let queueing = !ladder::climbers(player)?.is_empty();
     for member in super::party(player)? {
         // (Nor is one down called or gone back for: it is helped up where a walk gets to it.)
-        if same(&member, host) || player.bridge.hitpoints(&member)? == Some(0) {
+        if same(&member, host) || player.story.shot.sent_off(&member) || player.bridge.hitpoints(&member)? == Some(0) {
             continue;
         }
         if player.bridge.is("IsInCombat", &member)? {
@@ -946,7 +946,7 @@ pub(crate) fn behind_a_door(player: &Player, who: &str, target: &str) -> Result<
 /// The party members farther than `near` metres from `host` (those in a fight left out: they have their own
 /// business); those left behind for a while among them when `all`.
 pub fn strays(player: &mut Player, host: &str, near: f64, all: bool) -> Result<Vec<String>, BridgeError> {
-    let others: Vec<String> = super::party(player)?.into_iter().filter(|member| !same(member, host)).collect();
+    let others: Vec<String> = super::party(player)?.into_iter().filter(|member| !same(member, host) && !player.story.shot.sent_off(member)).collect();
     // (All in one request: each is a wait for the game's next story tick.)
     let asks: Vec<serde_json::Value> =
         others.iter().flat_map(|m| [serde_json::json!({ "query": "IsInCombat", "args": [m, null] }), serde_json::json!({ "query": "GetDistanceTo", "args": [m, host, null] })]).collect();

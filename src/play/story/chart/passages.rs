@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::ladders::{CROSSINGS, DROPS};
-use super::{Chart, LOCKS_AGE, LOG, NO_JUMP_AGE, SAME_MISS};
+use super::ladders::{CROSSINGS, DROPS, GATES};
+use super::{apart, end, Chart, LOCKS_AGE, LOG, NO_JUMP_AGE, SAME_MISS};
 
 /// Set once the Arcane Tower's generator is fed a Sussur bloom (the lifts run, the turrets stop).
 const TOWER_POWER: &str = "UND_ArcaneTower_MainPowerOn_9423ae80-9b08-4fda-95c6-1832f753ca2b";
@@ -41,7 +41,10 @@ const FIGHT_PASSAGE: f64 = 30.0;
 
 /// Where the game refused every jump asked of it, run after run (a rail or a wall the map takes for a gap): the level
 /// and a spot, kept clear of jumps from the start. (In the shadow-cursed lands a line of them held a run for 38 tries.)
-const REFUSING: [(&str, Pos); 4] = [
+const REFUSING: [(&str, Pos); 5] = [
+    // (The wall of Lavernica's house in the Lower City, taken for a gap of 3 m before the hatch within: ten jumps of the host's refused in a minute, Gale's
+    // from the ledge under it as well, 2026-12-25: "stuck at jumping". The way in is the house's door.)
+    ("CTY_Main_A", [-79.75, 29.85, -77.25]),
     // (The pit in which the three suspects of the Wyrmway's trial of Insight stand, 2.7 m under its rim: the host jumped down to the one it had just
     // struck dead, the others after it, and no jump out of it was taken; three trials were given up from there, and the party left by the map
     // without having seen Ansur, 2026-12-23. The guilty one is struck from the rim.)
@@ -70,18 +73,37 @@ const PROVEN: [(&str, Pos); 6] = [
     // in memory.json counts anew from every start of the bot, the brewery and its kobolds were shut for good, 2026-12-22.)
     ("CRE_Main_A", [63.75, 10.68, 32.25]),
 ];
+/// How long the jumps given up for one led are lifted for the host they pen in: it gets off, and none is tried back up.
+const LIFTED_FOR: Duration = Duration::from_secs(20);
 /// How near a jump seen made a spot lies to be one of its own, in metres.
 const PROVEN_NEAR: f64 = 2.0;
 
 impl Chart {
+    /// Whether the host waits at a door that leads elsewhere, or at the brink of a gap, for the others to come up to it.
+    pub(crate) fn gathers(&self) -> bool {
+        self.waiting.as_ref().is_some_and(|(_, since)| since.elapsed() < WAITED * 3)
+    }
+
+    /// Whether the way followed to `target` has ended where the walker stands at `from`, short of it.
+    pub(crate) fn ended(&self, target: &str, from: Pos) -> bool {
+        self.way.as_ref().is_some_and(|w| w.target == target && w.legs.last().is_none_or(|leg| apart(end(leg), from) <= ENDED))
+    }
+
     /// The spots no jump starts or lands about now (those banned or refused, bar the jumps seen made).
     pub(super) fn no_jumps(&self) -> Vec<Pos> {
         let level = &self.fixtures.level;
         let proven = |spot: &Pos| PROVEN.iter().any(|(on, at)| on == level && flat_distance(*at, *spot) <= PROVEN_NEAR);
         let known = REFUSING.iter().filter(|(on, _)| on == level).map(|(_, at)| *at);
-        let banned = self.missed_jumps.iter().filter(|(_, when, times)| when.elapsed() < NO_JUMP_AGE[(*times).min(NO_JUMP_AGE.len()) - 1]).map(|(spot, _, _)| *spot);
-        let given_up = self.given_up.iter().filter(|(on, _)| on == level).map(|(_, spot)| *spot);
-        banned.chain(given_up).filter(|spot| !proven(spot)).chain(known).collect()
+        let kept_off = |when: &Instant, times: usize| when.elapsed() < NO_JUMP_AGE[times.min(NO_JUMP_AGE.len()) - 1];
+        let banned = self.missed_jumps.iter().filter(|(_, when, times, on)| on == level && kept_off(when, *times)).map(|(spot, ..)| *spot);
+        let lifted = self.lifted.is_some_and(|t| t.elapsed() < LIFTED_FOR);
+        let given_up = self.given_up.iter().filter(|(on, _)| on == level && !lifted).map(|(_, spot)| *spot);
+        banned.chain(given_up).filter(|spot| !proven(spot)).chain(known).chain(super::ladders::boarded_up(level)).collect()
+    }
+
+    /// The spots of the jumps given up for one led that lie within `near` metres of `from`.
+    pub(super) fn given_up_about(&self, from: Pos, near: f64) -> Vec<Pos> {
+        self.given_up.iter().filter(|(on, spot)| *on == self.fixtures.level && flat_distance(*spot, from) <= near).map(|(_, spot)| *spot).collect()
     }
 
     /// Notes that one led was told a jump between `spots` three times and made none: no jump starts or lands about them for the rest of
@@ -97,10 +119,28 @@ impl Chart {
     }
 }
 
+/// How much higher over a gap the way back up from a jump down goes at the least for the router not to plan it of itself, how much at the most, and how far across, in metres: a jump back up
+/// of 2.3 m over 4 m was made by all four.
+const BACK_UP: (f64, f64, f64) = (0.9, 2.35, 4.1);
+
+impl super::Fixtures {
+    /// Notes that the host has jumped down from `from` to `landing` where no walk joins the two: the way back up, where it is one a character jumps. (Down onto the sunken floor of the
+    /// colony's vault the router planned two jumps, and none back: twice in one act a save was loaded to get out of such a place, 2026-12-25.)
+    pub(super) fn back_up(&mut self, from: Pos, landing: Pos) {
+        let rise = from[1] - landing[1];
+        let known = |l: &Link| l.item == LEAP && [(l.low, l.high), (l.high, l.low)].iter().any(|(a, b)| flat_distance(*a, landing) < 1.0 && flat_distance(*b, from) < 1.0);
+        if (BACK_UP.0..=BACK_UP.1).contains(&rise) && flat_distance(from, landing) <= BACK_UP.2 && !self.links.iter().any(known) {
+            self.links.push(Link { item: LEAP.to_string(), low: landing, high: from, one_way: false });
+        }
+    }
+}
+
 /// How near the host the others stand before a door that leads elsewhere is used, in metres.
 const BESIDE_DOOR: f64 = 6.0;
 /// How long the host waits at such a door for them before it uses it all the same.
 const WAITED: Duration = Duration::from_secs(20);
+/// How near the end of the way followed the walker has come to it, in metres (a height counted double).
+const ENDED: f64 = 2.5;
 
 /// Whether the host may use `door` yet: at once unless the door leads elsewhere, in which case once the others stand
 /// beside it (those who lag are called), or after [`WAITED`]. Such a door carries the whole party from wherever each
@@ -133,7 +173,13 @@ fn gather(player: &mut Player, who: &str, door: &str, forced: bool) -> Result<bo
         }
     }
     if lagging.is_empty() && loose.is_empty() {
-        player.travel.chart.waiting = None;
+        // (Whoever was led here is told no more of it first: on its last step to the colony's portal Lae'zel stayed behind as the three others went out by it, a kilometre off, and no camp
+        // was to be had for three minutes, 2026-12-25.)
+        if player.travel.chart.waiting.take().is_some_and(|(at, _)| at == door) {
+            for member in crate::play::story::party(player)?.into_iter().filter(|member| !same(member, who)) {
+                player.bridge.forget_orders(&member)?;
+            }
+        }
         return Ok(true);
     }
     let since = match &player.travel.chart.waiting {
@@ -280,6 +326,12 @@ pub(super) fn story_way(item: &str) -> bool {
     STORY_WAYS.iter().any(|(way, ..)| *way == item)
 }
 
+/// What one stands by to use `item`: for one of the story's own ways used from another spot than its own, that spot (the teahouse's portal lies seven metres from any ground, and the hag's
+/// whole quest was told as one no walk leads to, 2026-12-25); else `item`.
+pub(crate) fn stood_by(item: &str) -> &str {
+    STORY_WAYS.iter().find(|(way, ..)| *way == item).map_or(item, |(_, stand, _)| stand)
+}
+
 /// Where a walk from `from` to `target` at `to` is aimed: where `target` leads, where it is one of the story's ways used from another
 /// spot than its own and the walker is not through it yet, so that the way goes by where one stands to use it and uses it there. (The
 /// teahouse's portal lies under the floor behind the hearth, on no ground of the map: an objective sent to use it walked to the ground
@@ -367,7 +419,9 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
         // (A ladder of wood burns: the one up to the Stone Lord's valves went with the first fireball thrown at their guards, and was
         // walked to and ordered up again and again, 2026-12-16. A leap is no thing of the game's: asked after by its name it was "destroyed", and
         // none of the jumps the router is told of was taken from that day on, 2026-12-22.)
-        let ladders: Vec<String> = player.travel.chart.fixtures.links.iter().filter(|l| !l.one_way && !l.item.is_empty() && l.item != LEAP).map(|l| l.item.clone()).collect();
+        // (Nor is a gate the story destroys to open it, nor a wall broken down: the way through Spaw's was held to be gone once it stood open, 2026-12-25.)
+        let burns = |l: &&Link| !l.one_way && !l.item.is_empty() && l.item != LEAP && !GATES.iter().any(|gate| gate.1 == l.item);
+        let ladders: Vec<String> = player.travel.chart.fixtures.links.iter().filter(burns).map(|l| l.item.clone()).collect();
         let asks: Vec<Value> = ladders.iter().map(|l| json!({ "query": "IsDestroyed", "args": [l, null] })).collect();
         let answers = player.bridge.batch(&asks)?;
         player.travel.chart.fixtures.gone = ladders.into_iter().zip(&answers).filter(|(_, a)| a.pointer("/args/1").and_then(Value::as_i64) == Some(1)).map(|(l, _)| l).collect();
@@ -416,8 +470,10 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
     let locked = |item: &str| fixtures.locked.as_ref().is_some_and(|(_, locked)| locked.contains(item)) && !fixtures.keyed.contains(item) && !(picks && locks.may_pick(item));
     let fighting = player.state.in_combat();
     let away = |l: &Link| fighting && l.one_way && flat_distance(l.low, l.high) > FIGHT_PASSAGE;
+    let with_her = leads_her_out(player);
     let shut = |l: &Link| {
         locked(&l.item)
+            || with_her && l.item.contains(NOT_WITH_HER)
             || fixtures.nowhere.get(&l.item).is_some_and(|at| at.elapsed() < NOWHERE_FOR)
             || fixtures.gone.contains(&l.item)
             || worn(l)
@@ -500,6 +556,13 @@ pub(crate) fn leads_elsewhere(player: &Player, door: &str) -> bool {
 /// Has the locks of the doors that lead elsewhere looked at again at the next way looked for (a key was just taken).
 pub(crate) fn locks_anew(player: &mut Player) {
     player.travel.chart.fixtures.locked = None;
+}
+
+/// Forgets the ways tried and has the doors, gates and lifts looked at again: a step begins, and the one before it may just have opened one. (The Arcane Tower's lifts ran from the moment its
+/// generator was fed, and the look of a few seconds before still told them dead: the party left by the map, and walked 158 m back in from the shore, 2026-12-25.)
+pub(crate) fn ways_anew(player: &mut Player) {
+    player.travel.forget_ways();
+    locks_anew(player);
 }
 
 /// How long a climb or gap that led the party nowhere is left out of the ways (the engine does not carry out an order over it).
@@ -657,7 +720,21 @@ pub(crate) fn try_gaps(player: &mut Player, who: &str, from: Pos, to: Pos) -> Re
 /// party stood in the passage, under the statues' fire, the door out taking it nowhere three times and then barred for a ping-pong, every other place of the grove "not again for now"
 /// and the whole land left half-seen, 2026-12-20: "look at act 1 maps, so many corners all black". The passage is the walkthrough's: it goes in by the Hollow's door, still the
 /// runes and comes out by the same.)
-const KEPT_OUT: [&str; 4] = ["S_SCL_OliverPortal", "S_SHA_NightsongPrison_ShadowfellEntranceHelper", "S_DEN_TunnelFrontOut", "S_DEN_TunnelSideOut"];
+///
+/// (Nor by the web ladders of the spiders' pit in the goblins' camp: the story lets nobody use them (Act1_GOB_SpiderNest.txt:1380) but in a fight of the Honour mode. Each was ordered three
+/// times in vain, and off the third the host stood eight metres down in the pit with no climb made, 2026-12-25: "teleported downwards". The way in is the cage's door.)
+const KEPT_OUT: [&str; 6] = ["S_SCL_OliverPortal", "S_SHA_NightsongPrison_ShadowfellEntranceHelper", "S_DEN_TunnelFrontOut", "S_DEN_TunnelSideOut", "TOOL_Ladder_Web_10n5H", "TOOL_Web_Ladder_10n5H"];
+
+/// The stairs from Moonrise's prison up into the towers' hall, not taken with Minthara freed and following: everybody in the hall turns on the party for her. The way out with her is the
+/// prison's door to the docks. (That door's ground held off after a lost fight before it, she was led up the stairs into eleven of them, 2026-12-25.)
+const NOT_WITH_HER: &str = "S_TeleportStairs_MoonriseTower_d0f2da63";
+
+/// Whether Minthara is being led out of Moonrise.
+fn leads_her_out(player: &Player) -> bool {
+    use crate::play::story::walkthrough::MINTHARA;
+    let asked = player.story.current().is_some_and(|o| o.guard.contains(&MINTHARA));
+    asked && player.story.party.as_ref().is_some_and(|(_, party)| party.iter().any(|m| same(m, MINTHARA)))
+}
 
 /// How long a passage found to lead nowhere is left out of the ways: the party's use of it may have come to nothing for what is not the passage's doing (a
 /// load just made, the others not come, the exit not yet unlocked), and was left out for good, so the sanctuary under Reithwin's square held the party
@@ -826,11 +903,28 @@ mod tests {
     fn a_proven_jump_is_never_kept_from() {
         let mut chart = Chart::default();
         chart.fixtures.level = "WLD_Main_A".to_string();
-        chart.restore_jumps(&[], &[[-289.907, 20.691, 588.456], [-292.25, 18.655, 590.25], [10.0, 5.0, 10.0]]);
+        let refused = vec![[-289.907, 20.691, 588.456], [-292.25, 18.655, 590.25], [10.0, 5.0, 10.0]];
+        let of = |level: &str| [(level.to_string(), refused.clone())].into();
+        chart.restore_jumps(&Default::default(), &of("WLD_Main_A"));
         let spots = |chart: &Chart| chart.no_jumps().into_iter().filter(|spot| spot[0] < 100.0 && spot[2] > 0.0).collect::<Vec<Pos>>();
         assert_eq!(spots(&chart), vec![[10.0, 5.0, 10.0]]);
         chart.fixtures.level = "WLD_Other".to_string();
-        assert_eq!(chart.no_jumps().len(), 3, "only where it was seen");
+        assert!(chart.no_jumps().is_empty(), "a jump refused on another level says nothing of this one");
+        chart.restore_jumps(&Default::default(), &of("WLD_Other"));
+        assert_eq!(chart.no_jumps().len(), 3, "proven only where it was seen");
+    }
+
+    #[test]
+    fn a_jump_down_is_a_way_back_up_where_a_character_jumps_that_high() {
+        let mut fixtures = super::super::Fixtures::default();
+        fixtures.back_up([734.75, 12.35, -106.75], [737.25, 10.96, -109.75]);
+        fixtures.back_up([734.75, 12.35, -106.75], [737.25, 10.96, -109.75]);
+        assert_eq!(fixtures.links.len(), 1, "noted once");
+        assert_eq!((fixtures.links[0].low, fixtures.links[0].high), ([737.25, 10.96, -109.75], [734.75, 12.35, -106.75]));
+        fixtures.back_up([0.0, 12.0, 0.0], [2.0, 7.0, 0.0]);
+        fixtures.back_up([0.0, 12.0, 0.0], [5.0, 10.5, 0.0]);
+        fixtures.back_up([0.0, 12.0, 0.0], [3.0, 11.8, 0.0]);
+        assert_eq!(fixtures.links.len(), 1, "too high, too far, or one the router plans of itself");
     }
 
     #[test]
@@ -844,7 +938,7 @@ mod tests {
         assert_eq!(there(&chart), 1, "the two ends of a gap, and the next spot over it, are one place");
         chart.give_up_jump(&[[60.0, 14.5, -240.0]]);
         assert_eq!(chart.no_jumps().iter().filter(|spot| spot[0] > 30.0 && spot[0] < 65.0).count(), 2, "another gap is another");
-        chart.let_all_go();
+        chart.let_all_go(false);
         assert_eq!(there(&chart), 1, "not let go of with the misses, when nothing else is left to try");
         assert!(chart.failing_jumps().0.is_empty() && chart.failing_jumps().1.is_empty(), "and not kept across runs");
         chart.fixtures.level = "WLD_Other".to_string();

@@ -6,16 +6,18 @@
 //! party comes to the forge's hall (the journal's "Reach the Adamantine Forge", and the place's discovery), and its two mithral veins are
 //! broken for their ore.
 //!
-//! What is left out, and why: the forge's use. Its lava valve calls Grym, the adamantine golem (a level of ten, nearly proof against every
-//! blow until it is thrown into the lava, `UND_AdamantineForge_State_GolemSpawned` in Act1_UND_AdamantineForge.txt), and no one of the party
-//! can work the valve from afar (only a creature that is no party member, a familiar or a mage hand, spares the golem); the forge's levers
-//! and its valve are left alone by the explorer on purpose (`explore::tinker`: `adamantineforge`, `lavavalve`). The masterwork weapon
-//! (Act1_FOR_IncompleteMasterwork.txt) is made by combining items in the pack and at the blacksmith's furnace, which the bridge has no action for.
+//! A campaign played for its quests works the forge as well ([`WORKED`]): the party crosses the lava to its waypoint, casts the mace of the one mould that lies by it, and beats Grym, the
+//! adamantine golem its lava valve calls (`UND_AdamantineForge_State_GolemSpawned` in Act1_UND_AdamantineForge.txt), under its own hammer, as the branches do (`branches::forge`). The
+//! forge's levers and its valve are left alone by the explorer on purpose (`explore::tinker`: `adamantineforge`, `lavavalve`).
+//!
+//! What is left out, and why: the masterwork weapon (Act1_FOR_IncompleteMasterwork.txt) is made by combining items in the pack and at the blacksmith's furnace, which the bridge has no action
+//! for.
 
+use super::super::super::branches::forge::{ANCIENT_FORGE, BY_IT, MACE_MOULD, MOULD, ORE, ORE_KIND, VEINS};
 use super::super::*;
+use super::underdark::GLUT_FOLLOWS;
+use crate::play::story::gear::forge::GRYM;
 
-/// The mithral veins in Grymforge's rock, about (-646, 12, 252) and (-555, 1, 278).
-const MITHRAL_VEINS: [&str; 2] = ["S_UND_MithralVein_df5366a7-aa59-4104-9a1f-f744e8883f06", "S_UND_MithralVein2_ad3e65cc-7174-4ebc-8cd0-976abbe70537"];
 /// Herdmaster Skarjall, the duergar who whips the deep rothe at the rubble.
 const SKARJALL: &str = "S_UND_FearfulRothe_Guard_001_90780cde-9241-478f-83a8-58a4a7d151fe";
 /// The deep rothe whose talk decides what is done with the rubble (the first of his two).
@@ -84,6 +86,47 @@ pub(crate) const BOOTS_LINE: &[Objective] = &[
     },
 ];
 
+/// The journey by the map to the forge's own waypoint, once one of the party has stepped over the lava to it.
+pub(crate) const ACROSS: &str = "join whoever crossed to the Ancient Forge by the map";
+
+/// The casting that calls Grym, and the fight with him.
+pub(crate) const CASTS: &str = "cast the mace at the Adamantine Forge and beat Grym";
+
+/// Whether Grym lies dead.
+const GRYM_DEAD: Done = Done::Dead(GRYM);
+
+/// The forge worked by a campaign played for its quests, after Nere's matter: as the branches work it (see `branches::forge::GROWTH`, tried twice), for the quest and the 875 experience of a
+/// boss of the tenth level. (The party left Grymforge with the forge unseen and no walk to it, short of the level the cursed lands ask, 2026-12-25.)
+pub(crate) const WORKED: &[Objective] = &[
+    // (Not while Glut goes with the party, who will not have it leave the Underdark and speaks up against the journey.)
+    Objective {
+        optional: true,
+        with: &[LAEZEL],
+        needs: Some(&Done::Unset(GLUT_FOLLOWS)),
+        ..plain("step over the lava to the Ancient Forge's waypoint", "WLD_Main_A", Goal::Vanish(&ANCIENT_FORGE), Done::Either(&Done::Waypoint(ANCIENT_FORGE.waypoint), &GRYM_DEAD))
+    },
+    Objective {
+        optional: true,
+        once: true,
+        needs: Some(&Done::Waypoint(ANCIENT_FORGE.waypoint)),
+        ..plain(ACROSS, "WLD_Main_A", Goal::Travel(ANCIENT_FORGE.waypoint), Done::Either(&Done::AllNear(ANCIENT_FORGE.shrine, BY_IT), &Done::Either(&MOULD, &GRYM_DEAD)))
+    },
+    Objective {
+        optional: true,
+        needs: Some(&Done::Waypoint(ANCIENT_FORGE.waypoint)),
+        ..plain("take the mace's mould by the Ancient Forge", "WLD_Main_A", Goal::Take(MACE_MOULD), Done::Either(&MOULD, &GRYM_DEAD))
+    },
+    Objective {
+        optional: true,
+        needs: Some(&MOULD),
+        ..plain("break the mithral vein by the Ancient Forge", "WLD_Main_A", Goal::Attack(VEINS[1]), Done::Either(&Done::Either(&ORE, &Done::Destroyed(VEINS[1])), &GRYM_DEAD))
+    },
+    Objective { optional: true, needs: Some(&Done::Destroyed(VEINS[1])), ..plain("pick up the mithral ore by the Ancient Forge", "WLD_Main_A", Goal::Take(ORE_KIND), Done::Either(&ORE, &GRYM_DEAD)) },
+    Objective { optional: true, rested: true, needs: Some(&Done::Both(&MOULD, &ORE)), ..plain(CASTS, "WLD_Main_A", Goal::Forge, GRYM_DEAD) },
+    // (The hammer that felled him struck the ore as well: the journal pays 120 for taking the mace.)
+    Objective { optional: true, needs: Some(&GRYM_DEAD), ..plain("take the mace cast at the Adamantine Forge", "WLD_Main_A", Goal::Forge, Done::Step("UND_AdamantineForge", "ItemPickedUp")) },
+];
+
 /// Its objectives, in order.
 pub(crate) const LINE: &[Objective] = &[
     // Get Past the Rubble (Act1_UND_DuergarCamp_FearfulRothe.txt): the herdmaster is heard out first, then the rothe are talked round (a roll: the
@@ -113,18 +156,10 @@ pub(crate) const LINE: &[Objective] = &[
     // The journal's "Reach the Adamantine Forge" (`EnteredTrigger` of `S_UND_AdamantineForge_NearForge` sets `UND_AdamantineForge_Knows_SawForge`
     // and gives the quest step, Act1_UND_AdamantineForge.txt, Act1_UND_FurnaceSearch.txt): the party stands by the crucible and uses nothing there.
     // (Only once the rubble is past: before it no walk leads there.)
-    Objective { optional: true, needs: Some(&RUBBLE_PAST), ..plain("come to the Adamantine Forge's hall", "WLD_Main_A", Goal::Reach(FORGE, 4.0), Done::Flag(SAW_FORGE)) },
+    Objective { optional: true, needs: Some(&RUBBLE_PAST), ..plain("come to the Adamantine Forge's hall", "WLD_Main_A", Goal::Reach(FORGE, 14.0), Done::Flag(SAW_FORGE)) },
     // The two mithral veins of Grymforge (the audit of 2026-12-18; 10 hit points each, on the stage): broken, each leaves a mithral ore,
     // which the forge melts, one ore for each thing forged. The ore is kept in the pack (`pack::WANTED_LATER`, "Mithral") for the day the
     // forge's use is played; breaking them puts nothing in danger. Once the hall is seen: by then the party stands in Grymforge's galleries.
-    Objective {
-        optional: true,
-        needs: Some(&Done::Flag(SAW_FORGE)),
-        ..plain("break the first mithral vein of Grymforge", "WLD_Main_A", Goal::Attack(MITHRAL_VEINS[0]), Done::Destroyed(MITHRAL_VEINS[0]))
-    },
-    Objective {
-        optional: true,
-        needs: Some(&Done::Flag(SAW_FORGE)),
-        ..plain("break the second mithral vein of Grymforge", "WLD_Main_A", Goal::Attack(MITHRAL_VEINS[1]), Done::Destroyed(MITHRAL_VEINS[1]))
-    },
+    Objective { optional: true, needs: Some(&Done::Flag(SAW_FORGE)), ..plain("break the first mithral vein of Grymforge", "WLD_Main_A", Goal::Attack(VEINS[0]), Done::Destroyed(VEINS[0])) },
+    Objective { optional: true, needs: Some(&Done::Flag(SAW_FORGE)), ..plain("break the second mithral vein of Grymforge", "WLD_Main_A", Goal::Attack(VEINS[1]), Done::Destroyed(VEINS[1])) },
 ];

@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 use crate::bridge::osi::guid;
 use crate::bridge::BridgeError;
@@ -32,6 +33,8 @@ const SPELL_FILES: [&str; 9] =
 const NOT_KEPT: [&str; 8] = ["ActionPoint", "BonusActionPoint", "Movement", "ReactionActionPoint", "SneakAttack_Charge", "SwarmCharge", "CurvingShot_Charge", "EyeStalkActionPoint"];
 /// The resources a short rest brings back (the others come back with a long rest).
 const SHORT_REST: [&str; 8] = ["ChannelDivinity", "SuperiorityDie", "KiPoint", "ChannelOath", "WildShape", "ArcaneShot", "TidesOfChaos", "WeaponActionPoint"];
+/// The resources of the classes' own a fight spends, slots apart.
+const OWN: [&str; 7] = ["Rage", "SuperiorityDie", "ChannelDivinity", "ChannelOath", "KiPoint", "SorceryPoint", "BardicInspiration"];
 /// The slots of the spells a character learnt by a lesson or from its level: most casters'.
 const SLOTS: &str = "SpellSlot";
 /// A warlock's own slots: few, all of its highest level, and back with a short rest.
@@ -348,6 +351,31 @@ pub fn slots(player: &Player, who: &str) -> Result<(f64, f64), BridgeError> {
         left += (has - f64::from(player.combat.ledger.spent(who, &format!("SpellSlot{level}")))).max(0.0);
     }
     Ok((left, full))
+}
+
+/// What each of the party has left of what its rests give it, for the log at a fight's end: "Lae'zel SuperiorityDie 1/4; Wyll WarlockSpellSlot3 0/2".
+pub(crate) fn left_over(player: &mut Player) -> Result<String, BridgeError> {
+    let levels = (1..=TOP_SLOT).map(|level| (SLOTS, level)).chain((1..=TOP_PACT_SLOT).map(|level| (PACT_SLOTS, level)));
+    let kinds: Vec<(&str, i64)> = levels.chain(OWN.map(|name| (name, 0))).collect();
+    let mut told = Vec::new();
+    for member in crate::play::story::party(player)? {
+        let asks: Vec<Value> = kinds.iter().map(|(name, level)| json!({ "query": "GetActionResourceValuePersonal", "args": [member, name, level, null] })).collect();
+        let answers = player.bridge.batch(&asks)?;
+        let left: Vec<String> = kinds
+            .iter()
+            .zip(&answers)
+            .filter_map(|((name, level), answer)| {
+                let has = answer.pointer("/args/3").and_then(Value::as_f64).filter(|has| *has > 0.0)?;
+                let under = if *level > 0 { format!("{name}{level}") } else { (*name).to_string() };
+                let left = (has - f64::from(player.combat.ledger.spent(&member, &under))).max(0.0);
+                Some(format!("{under} {left:.0}/{has:.0}"))
+            })
+            .collect();
+        if !left.is_empty() {
+            told.push(format!("{} {}", member.strip_prefix("S_Player_").and_then(|name| name.split('_').next()).unwrap_or("the host"), left.join(", ")));
+        }
+    }
+    Ok(told.join("; "))
 }
 
 /// What of a class's own the first of the party to be found so has spent that a short rest gives back: a fighter's surge (its dice went with it), the last of a cleric's

@@ -95,6 +95,8 @@ pub(super) fn mend(
 
 /// How much of its life a member goes into a hard fight with at least, where no rest gives it back.
 const PATCHED: f64 = 0.7;
+/// How long after a blow struck out of a fight the party is still under fire.
+const UNDER_FIRE: Duration = Duration::from_secs(3);
 /// How long a potion drunk or a healing cast is given to take before the next.
 const PATCH_TIME: Duration = Duration::from_millis(1500);
 /// How many healing spells at most are cast before one hard fight: its own slots are wanted too (seven went before the
@@ -113,6 +115,11 @@ pub(super) fn patch_up(player: &mut Player, breather: bool) -> Result<Option<Ste
     let inn = player.story.holding_inn.0;
     let ahead = inn || player.story.current().is_some_and(|o| o.rested);
     if !ahead && breather || player.state.in_combat() || player.state.in_dialog() {
+        return Ok(None);
+    }
+    // (Nor under fire: whoever stands to drink stays in it. Karlach stood before a turret of the Arcane Tower and drank fifteen potions, each worth less than its next bolts, while the
+    // party's walk to shoot it down waited, 2026-12-25.)
+    if player.state.last_hurt().is_some_and(|at| at.elapsed() < UNDER_FIRE) {
         return Ok(None);
     }
     let (least, spells, why) = if ahead { (PATCHED, PATCH_SPELLS, "before the fight ahead") } else { (HURT, HELPED_MENDS, "before the party goes on") };

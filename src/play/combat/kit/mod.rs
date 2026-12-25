@@ -242,6 +242,15 @@ pub(super) fn hard(foes: &[Foe]) -> bool {
     foes.len() >= HARD_MANY || foes.iter().map(|e| e.hp).sum::<i64>() >= HARD_LIFE || foes.iter().any(|e| e.hp >= HARD_ONE)
 }
 
+/// How much life enemies have together for what a rest gives back to be spent on them: more than a round's blows take anyway.
+const WORTHY_LIFE: i64 = 25;
+
+/// Whether a fight against `foes` is worth what costs no blow and comes back with a rest (a bonus action's power, a die): every one but the last breath of it. (Only the
+/// hard ones were till 2026-12-25: "make sure characters fully utilise all replenishable resources in battle".)
+pub(super) fn worthy(foes: &[Foe]) -> bool {
+    hard(foes) || foes.iter().map(|e| e.hp).sum::<i64>() >= WORTHY_LIFE
+}
+
 /// The bonus action of the kit `who` takes now, if any: `before` the others are thought of, a potion against what ails
 /// it or what is about to kill it (see [`wards::drink`]), then a potion of speed at a hard fight; after them, a coating on
 /// its weapon (speed and coating once each a fight, by one who fights with weapons, with an enemy near; from its own
@@ -324,6 +333,7 @@ mod tests {
         assert!(bought.iter().any(|t| t.starts_with("GRN_Bomb_A")), "smokepowder bombs are bought");
         let foe = |hp: i64| Foe { name: "ogre".into(), distance: 5.0, hp, seen: true, at: [0.0; 3], asleep: false, controller: false, level: 1, whole: 1 };
         assert!(!hard(&[foe(30), foe(30)]), "two weak ones");
+        assert!(worthy(&[foe(30), foe(30)]) && !worthy(&[foe(9), foe(12)]), "worth a bonus action, and as good as over");
         assert!(hard(&[foe(95)]), "one strong one");
         assert!(hard(&[foe(10), foe(10), foe(10), foe(10)]), "many");
     }

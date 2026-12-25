@@ -252,12 +252,23 @@ impl Achievements {
         self.names.get(&name.to_lowercase()).map_or(name, String::as_str)
     }
 
-    /// The achievement the fight under way was to earn and no longer can, where it is worth going back to the save before it: no more than [`TAKEN_BACK`] times for each.
+    /// The achievement the fight under way was to earn and no longer can, where it is worth going back to the save before it: one the account has not, and no more than [`TAKEN_BACK`]
+    /// times for each. (One it has is no reason to undo what was played: a campaign that earns them anew had the spider queen's fight and Grym's taken back over and over with all 54 of
+    /// them had: "help check why saves reverted", the user, 2026-12-25.)
     pub(crate) fn spoilt(&mut self) -> Option<&'static str> {
         let name = self.anew.then(|| self.earned.spoilt_fight()).flatten()?;
+        self.refresh();
+        if !self.worth_a_load(name) {
+            return None;
+        }
         let times = self.taken_back.entry(name).or_default();
         *times += 1;
         (*times <= TAKEN_BACK).then_some(name)
+    }
+
+    /// Whether a fight is taken back for the achievement of this English name at all: neither the campaign nor the account has it.
+    pub(crate) fn worth_a_load(&self, name: &str) -> bool {
+        !self.known(name) && !self.had.contains(&name.to_lowercase())
     }
 
     /// Whether the Steam account has the achievement of this name (its English name, "Fetch Quest", or Steam's, `BG3_Quest28`, case ignored).
@@ -302,6 +313,14 @@ impl Achievements {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_fight_is_taken_back_for_what_the_account_has() {
+        let mut steam = Achievements { anew: true, ..Achievements::default() };
+        assert!(steam.worth_a_load("Pest Control"), "neither the campaign nor the account has it");
+        steam.had.insert("pest control".into());
+        assert!(!steam.known("Pest Control") && !steam.worth_a_load("Pest Control"), "the campaign may earn it anew, but undoes nothing for it");
+    }
 
     /// Key-values written as Steam writes them.
     enum W<'a> {

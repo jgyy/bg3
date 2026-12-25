@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::walkthrough;
+use super::walkthrough::{self, Goal};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
@@ -553,6 +553,13 @@ impl super::Story {
     pub(crate) fn try_anew(&mut self, within: Duration) {
         let wrong = |name: &str| super::walkthrough::MAIN_LINE.iter().any(|o| o.name == name && !o.undo.is_empty());
         self.given_up.retain(|name, (at, _)| at.elapsed() >= within || !wrong(name));
+    }
+
+    /// Takes up again the steps of the main line left within the last `within` for want of a way to them: the party stood in a trap then, and the save from before it is being loaded. (The
+    /// colony's lift and the door to its last hall were left from the vault's sunken floor, and out of it again the party had nowhere to go, 2026-12-25.)
+    pub(crate) fn out_of_the_trap(&mut self, within: Duration) {
+        let line = |name: &str| super::walkthrough::MAIN_LINE.iter().any(|o| o.name == name && !o.optional && !o.once && !matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Shop(_)));
+        self.given_up.retain(|name, (at, _)| at.elapsed() >= within || !line(name));
     }
 }
 

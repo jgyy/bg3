@@ -202,9 +202,13 @@ pub(super) fn takeable(player: &mut Player, before: &str) -> Result<Vec<String>,
     let names = left(player, before);
     let Some(host) = player.story.host().map(str::to_string) else { return Ok(names) };
     let level = player.state.level.clone().unwrap_or_default();
+    // (What lies in another act's lands is not held for once the journey there was made: nothing the party does where it stands brings it, and it stood at the Nightsong's door for a quest of the
+    // Underdark, 2026-12-25.)
+    let sent = super::gate::sent_back(player, before);
     let mut out = Vec::new();
     for quest in quests().filter(|quest| quest.before == before && names.contains(&kept_as(quest))) {
-        if !steps(player, &host, &level, quest)?.is_empty() {
+        let steps = steps(player, &host, &level, quest)?;
+        if !steps.is_empty() && (!sent || steps.iter().any(|(o, _)| progress::act_of(o.level) == progress::act_of(&level))) {
             out.push(kept_as(quest));
         }
     }

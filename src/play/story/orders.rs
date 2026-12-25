@@ -327,11 +327,10 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                     return Ok(Step::Acted(format!("gave up on {}", o.name)));
                 }
                 log_info!(LOG, "{}: {who} uses {item}", o.name);
-                // (The brain stem asks the same before the party climbs it to the last battle: it was declined twice, 2026-12-17.)
-                if o.done.leaves() || item.contains("Teleporter") || item.contains("Portal") || item.contains("EntranceHelper") || item.contains("BrainStemClimb") {
-                    // A level's exit asks whether the party is ready to go: the bot is.
-                    player.asked = Some(Instant::now());
-                }
+                // (A level's exit asks whether the party is ready to go, and so does whatever else leads away for a while: the bot is, whatever it was told to use. Told
+                // by their names alone, the brain stem was declined twice, 2026-12-17, and the Inquisitor's planecaster four times, which ended the crèche's story and
+                // had the party walk out of it, 2026-12-25.)
+                player.asked = Some(Instant::now());
                 player.bridge.use_item(who, item, "bg3bot_use")?;
                 used(player, o);
             }

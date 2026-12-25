@@ -26,6 +26,8 @@ use crate::play::story::{self, waypoint};
 use crate::play::{pack, Player, Step};
 use crate::{log_debug, log_info};
 
+/// How long an offer may be worth nothing to the trader before it is left.
+const WORTHLESS: Duration = Duration::from_millis(1500);
 /// How long a thing clicked is given to leave its cell before the click is taken not to have landed.
 const LEAVES_WITHIN: Duration = Duration::from_secs(2);
 /// How many things that were not for sale are taken back out of one sale's offer before the sale is left.
@@ -83,6 +85,8 @@ pub(super) struct Offer {
     taken_back: u32,
     /// how many times the wheel was turned over the pack
     turns: u32,
+    /// since when the things in the offer are worth nothing to the trader
+    naught: Option<Instant>,
     /// what the things put up for sale are made after (their templates), once asked
     templates: Option<BTreeSet<String>>,
 }
@@ -347,6 +351,16 @@ pub(super) fn offer(player: &mut Player, screen: &Screen, window: &Node, offered
     // (Whatever landed in the offer that was not put there is taken back out before anything more goes in.)
     if let Some(step) = take_back(player, screen, window, &held)? {
         return Ok(Some(step));
+    }
+    // (A trader that gives nothing for what is offered is left at once: twenty-one things worth 592 gold were laid before Derryth Bonecloak one handful after another, the offer worth 0
+    // to her all the while, and the sale waited for, 33 s in all, 2026-12-25.)
+    if offered > 0 && on_offer == 0 && !player.trade.gift {
+        if player.trade.offer.naught.get_or_insert_with(Instant::now).elapsed() >= WORTHLESS {
+            leave(player, "the trader gives nothing for what is offered");
+            return Ok(Some(Step::Waited("nothing is paid here".into())));
+        }
+    } else {
+        player.trade.offer.naught = None;
     }
     let full = purse.is_some_and(|p| on_offer >= p);
     let bounds = list.rect.unwrap_or([0.0, 0.0, f64::MAX, f64::MAX]);

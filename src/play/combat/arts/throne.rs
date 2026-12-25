@@ -73,12 +73,13 @@ const SLOWEST: f64 = 9.0;
 /// The lever by the hub hangs on the outer side of its cell's wall: gone to by the map, the way to it led into the cell and through the wall
 /// (a jump the game refused each turn until the sea came in, 2026-12-16). Who works it stands before the wall.
 const HUB_LEVER: (&str, Pos) = ("S_IRN_PrisonerGroup7_Lever_4192a7e4-7f33-4ffd-9f86-b5aac73c2a6b", [-15.3, 39.4, 57.2]);
-/// The dashes there are: the party's, and the one the duke knows (he walked his sixty metres home without it, and was cut down at the ladder).
-pub(super) const DASHES: [&str; 2] = ["Shout_Dash", "Shout_Dash_NPC"];
+/// The dashes there are: the one the boots of speed give, for a bonus action (never once used, 2026-12-25), the party's, and the one the duke knows (he walked his sixty metres home without
+/// it, and was cut down at the ladder).
+pub(super) const DASHES: [&str; 3] = ["Shout_BootsOfSpeed", "Shout_Dash", "Shout_Dash_NPC"];
 /// The ward nobody strikes through as long as who bears it strikes nobody, and its mark.
 pub(super) const WARD: (&str, &str) = ("Target_Sanctuary", "SANCTUARY");
 /// How far the ward and the healing reach, in metres.
-const WARD_REACH: f64 = 17.0;
+pub(super) const WARD_REACH: f64 = 17.0;
 /// The share of his hit points below which the duke is healed on his way.
 const DUKE_WORN: f64 = 0.5;
 /// The wing the duke's cell is in.

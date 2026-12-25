@@ -71,11 +71,10 @@ const SANCTUARY_PLAQUES: &[&str] = &[
     "S_TWN_CentralSquare_Plaque_003_2db9b358-da71-4987-ba21-4c519e08d3d5",
     "S_TWN_CentralSquare_Plaque_001_a937b027-e410-481f-8462-a1978da4ea27",
 ];
-/// The door in the square that slides open for it.
-const SANCTUARY_DOOR: &str = "S_TWN_CentralSquare_Door_00e95616-f09c-446e-aa97-8d241fc68189";
-/// The door is open: it slides down with the right plaques (the story script moves the item away, it is never "opened"), so the statues honoured and the altar's
-/// blessing, which come after it, tell the same (the plaques were used again and again, standing half a minute at each, 2026-12-20: "characters not moving").
-const SANCTUARY_OPEN: Done = Done::Either(&Done::Opened(SANCTUARY_DOOR), &Done::Either(&Done::Flag(STATUES_HONOURED), &Done::Flag(SANCTUARY_BLESSED)));
+/// The door in the square is open: it slides down with the right plaques and is never "opened", but the way down behind it comes on stage with that; so do the statues honoured and the altar's
+/// blessing, which come after it, tell the same (the plaques were used again and again, standing half a minute at each, 2026-12-20: "characters not moving"; and waited on for 12 s once pressed
+/// right, 2026-12-25).
+const SANCTUARY_OPEN: Done = Done::Either(&Done::There(SANCTUARY_TELEPORTER), &Done::Either(&Done::Flag(STATUES_HONOURED), &Done::Flag(SANCTUARY_BLESSED)));
 /// The teleporter behind it, down to the sanctuary.
 const SANCTUARY_TELEPORTER: &str = "S_TWN_CentralSquare_Teleporter_58941a2b-a0c0-4302-a8d0-10a2bf09648d";
 /// The sanctuary's altar.
@@ -197,6 +196,20 @@ pub(super) const ZEVLOR_TALK: Objective = Objective {
 
 /// The town's errands, then the inn's and the battlefield's.
 pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
+    // Isobel, while the party is at her inn: warded by the pixie already, the party walked off to the town, and was to come all the way back up out of the Gauntlet for her
+    // ("save Isobel before the Shadowfell", which stands for a party that could not win this one yet). Marcus comes for her as the talk ends, with his winged ghouls.
+    Objective {
+        optional: true,
+        needs: Some(&WARDED),
+        prefer: ISOBEL_STOOD_BY,
+        avoid: ISOBEL_BETRAYED,
+        guard: &[ISOBEL],
+        focus: &[MARCUS],
+        wards: &["Target_WardingBond", "Target_Sanctuary"],
+        rested: true,
+        undo: &[ISOBEL_TAKEN],
+        ..plain("stand by Isobel at the Last Light Inn", "SCL_Main_A", Goal::Talk(ISOBEL), ISOBEL_SAVED)
+    },
     // Arabella waits at the graveyard gates. "I'll find your parents - you can count on me", then "Of course. You can stay in my camp.": any other answer leaves her
     // in the town, where the shadows kill her (`Act2_CAMP_ArabellaPowers.txt`).
     Objective {

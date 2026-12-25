@@ -54,6 +54,13 @@ const NEVER: &[&str] = &[
     "without you",
     "go alone",
     "leave the party",
+    // (A courtship broken off: Gale's camp talk was gone through question by question, and "I'm sorry. We have to end this." was one of them, 2026-12-25.)
+    "we have to end this",
+    "want to end things",
+    "over between us",
+    "it's over, wyll",
+    "friends, nothing more",
+    "break it off with",
     "wait for me in camp",
     "wait for me in my camp",
     "no more use of you",
@@ -688,6 +695,15 @@ mod tests {
         assert!(!dead_end(&offered(&["1. Acquiesce and follow to prison.", "2. Try to talk your way out of it.", "3. Attack."]), &[]), "talking is left");
         assert!(!dead_end(&offered(&["1. Attack.", "2. Leave."]), &[]));
         assert!(!dead_end(&offered(&["1. Surrender.", "2. Attack."]), &["attack"]), "a blow the story wishes for");
+    }
+
+    #[test]
+    fn a_courtship_is_never_broken_off() {
+        let gale = offered(&["2. I'm sorry. We have to end this.", "3. How are you feeling?", "4. You said you loved me. Is that truly the case?"]);
+        assert_eq!(choose(&gale, &[], &[]), Some(1));
+        let shadowheart = offered(&["1. I want to end things between us.", "2. Leave."]);
+        assert_ne!(choose(&shadowheart, &[], &[]), Some(0));
+        assert!(civil("i don't want to part from you", &[]) && !civil("i am sorry, but it's over between us.", &[]));
     }
 
     #[test]

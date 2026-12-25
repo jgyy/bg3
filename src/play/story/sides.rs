@@ -201,6 +201,10 @@ pub(super) fn step(player: &mut Player, host: &str, o: &Objective, began: Instan
                 return Ok(Some(step));
             }
         }
+    }
+    // (Before a step that must not be saved in as well, where the party stands together and hides from nobody: at the Inquisitor's planecaster Lae'zel had her word
+    // on what Vlaakith asks, 2026-12-25.)
+    if o.unseen.is_empty() && o.wards.is_empty() && !o.apart && !o.unwatched {
         if let Some(step) = guarded(player, host, "hearing the party", |p| crate::play::talkers::mates(p, host))? {
             return Ok(Some(step));
         }

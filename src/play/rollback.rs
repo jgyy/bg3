@@ -697,8 +697,13 @@ impl Player {
     /// (the user's rule, 2026-12-18: "revert to a save whereby reviving is never used at all i dont want to waste a single gold on this
     /// bug"; Withers had been paid three times that morning for Lae'zel, who fell into the bog's deep water after each of Wyll's jumps
     /// over it). The jump that led there, the host's last, is none from then on.
-    pub(super) fn fell_into_a_chasm(&mut self, faller: &str, at: Pos, fresh: bool) {
-        self.travel.fell(at);
+    ///
+    /// One thrown into it by a trap was led astray by no jump: the ground and the jumps about stay what they were.
+    pub(super) fn fell_into_a_chasm(&mut self, faller: &str, by: &str, at: Pos, fresh: bool) {
+        let thrown = by.contains("Trap");
+        if !thrown {
+            self.travel.fell(at);
+        }
         // (Not for a fall the bot reads of as it starts: that one is long over, raised or loaded back from.)
         if !fresh || self.state.in_combat() || self.reload {
             return;
@@ -713,6 +718,11 @@ impl Player {
         // (The crossing noted, or else the host's last jump, whatever the party's state was: this gap took Karlach's life three times in a day
         // before it was barred, because no crossing was noted for two of them, 2026-12-20: "the jumping into chasm issue is still there".)
         let gap = self.travel.across.map(|gap| [gap.from, gap.landing]).or_else(|| self.travel.chart.last_jump());
+        if thrown {
+            log_warning!(LOG, "{faller} was thrown into a chasm by {by}: the last save is loaded (nothing is paid to raise them)");
+            (self.bad_saves, self.reload) = (0, true);
+            return;
+        }
         if let Some(gap) = gap {
             self.travel.chart.deadly_jump(&gap);
         }
@@ -722,7 +732,7 @@ impl Player {
 
     /// Whether Ansur is beaten without having been struck out of the air, the achievement for that not had, and his fight is to be fought anew.
     pub(super) fn grounded(&self) -> bool {
-        self.landings.0 < LANDINGS && !self.state.crashed && self.state.flags.contains(walkthrough::allies::ANSUR_FELL) && !self.steam.known("Crash Landing")
+        self.landings.0 < LANDINGS && !self.state.crashed && self.state.flags.contains(walkthrough::allies::ANSUR_FELL) && self.steam.worth_a_load(combat::plans::CRASH_LANDING)
     }
 
     /// Takes the fight with Ansur back where he fell on the ground: "Crash Landing" is his being knocked out of the air, and he falls but once in a
@@ -746,7 +756,7 @@ impl Player {
     /// and the party stands about him for nothing. [`LANDINGS`] times at most, as for his fall on the ground. None where he fights.
     pub(super) fn dragon_stuck(&mut self) -> Option<Step> {
         let turns = self.state.stuck.iter().find(|(who, _)| who.contains(combat::plans::ANSUR)).map(|(_, n)| *n)?;
-        if turns < STUCK_TURNS || self.reload || self.landings.0 >= LANDINGS || self.steam.known(combat::plans::CRASH_LANDING) {
+        if turns < STUCK_TURNS || self.reload || self.landings.0 >= LANDINGS || !self.steam.worth_a_load(combat::plans::CRASH_LANDING) {
             return None;
         }
         self.landings.0 += 1;

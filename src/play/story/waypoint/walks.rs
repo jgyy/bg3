@@ -142,18 +142,33 @@ pub(super) fn nearest_by_walk(player: &mut Player, host: &str, to: Pos, names: &
 /// For each of `spots`, the waypoint found from which the walk to it is the shortest, and that walk (none a journey could not be
 /// begun to now: one the party stands by or was brought to a moment ago was chosen, refused and waited for, for a minute and more).
 pub(crate) fn nearest_to_each(player: &mut Player, host: &str, spots: &[Pos]) -> Result<Vec<Option<(String, f64)>>, BridgeError> {
+    nearest_within_each(player, host, &spots.iter().map(|at| (*at, chart::THERE)).collect::<Vec<_>>())
+}
+
+/// [`nearest_to_each`], each of the spots with how near it the walk to it may end.
+pub(crate) fn nearest_within_each(player: &mut Player, host: &str, spots: &[(Pos, f64)]) -> Result<Vec<Option<(String, f64)>>, BridgeError> {
     let mut best: Vec<Option<(String, f64)>> = vec![None; spots.len()];
     for (name, walks) in walks_of(player, host)? {
         if not_now(player, &name) {
             continue;
         }
-        for (kept, walk) in best.iter_mut().zip(walks.to(spots)) {
+        for (kept, walk) in best.iter_mut().zip(walks.within(spots)) {
             if let Some(walk) = walk.filter(|walk| kept.as_ref().is_none_or(|(_, b)| walk < b)) {
                 *kept = Some((name.clone(), walk));
             }
         }
     }
     Ok(best)
+}
+
+/// Which of the `ways` (each the waypoint it goes from, whether that lies on the walker's side of the ground, and the walk from there) is made first: on this side before the other, from the
+/// waypoint that the most of them go from, the shortest of those.
+pub(crate) fn first_by_the_map(ways: &[(&str, bool, f64)]) -> Option<usize> {
+    let about = |place: &str| ways.iter().filter(|(at, ..)| *at == place).count();
+    (0..ways.len()).min_by(|&a, &b| {
+        let ((at, side, walk), (other, others, further)) = (ways[a], ways[b]);
+        others.cmp(&side).then(about(other).cmp(&about(at))).then(walk.total_cmp(&further))
+    })
 }
 
 /// Whether a journey to a waypoint that leaves a walk of `then` metres saves enough over a walk of `now` ([`SAVES`]).

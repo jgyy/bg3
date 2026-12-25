@@ -41,11 +41,11 @@ pub(super) use hush::hush;
 pub(super) use plea::{double, plea};
 pub(super) use powers::{feast, first, idle};
 pub(super) use reach::{metres, over, over_to, stride, WINGS};
-pub(super) use shield::{strip, DARTS_SCROLL};
+pub(super) use shield::{strip, ward, DARTS_SCROLL};
 pub(super) use throne::{Rescue, LEVEL as THRONE};
 
 /// Every one of these spells and powers, to be asked about with the others once a turn.
-pub(super) const SPELLS: [&str; 24] = [
+pub(super) const SPELLS: [&str; 25] = [
     powers::MEALS[0],
     powers::MEALS[1],
     reach::FLIGHT,
@@ -67,7 +67,8 @@ pub(super) const SPELLS: [&str; 24] = [
     reach::TUNNEL,
     powers::SHIELD,
     powers::ABSORB,
-    throne::DASHES[1],
+    throne::DASHES[0],
+    throne::DASHES[2],
     throne::WARD.0,
     throne::FIREPROOF.0,
 ];

@@ -2,16 +2,17 @@
 //! A fight is told by who stands in it, so a lair walked into while exploring is fought as well as one the story leads
 //! to. The enemies are named by (parts of) their story names; the sources are the story's scripts and bg3.wiki.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use super::tactics::Foe;
+use super::kit::LIGHTNING_WARD;
+use super::tactics::{self, Foe};
 use super::LOG;
 use crate::bridge::osi::{flat_distance, same};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::story::gear::forge::{self, ANVIL, GRYM, HAMMER, VALVE};
 use crate::play::story::walkthrough::Objective;
-use crate::play::Player;
+use crate::play::{Player, Step};
 
 /// A hard fight's plan.
 struct Plan {
@@ -235,7 +236,7 @@ pub(super) fn kept_for_the_air(player: &Player, foes: &[Foe], t: &mut super::Tur
         return Ok(false);
     }
     if let Some(knows) = &mut t.knows {
-        knows.retain(|spell| *spell != super::tactics::GUARDIANS);
+        knows.retain(|spell| *spell != tactics::GUARDIANS);
     }
     Ok(true)
 }
@@ -261,7 +262,7 @@ pub(super) fn valve(player: &mut Player, who: &str, t: &mut super::Turn, foes: &
 }
 
 /// Whether Grym is among `foes`.
-fn stands(foes: &[Foe]) -> bool {
+pub(super) fn stands(foes: &[Foe]) -> bool {
     foes.iter().any(|f| same(&f.name, GRYM))
 }
 
@@ -282,8 +283,9 @@ fn works(player: &mut Player, who: &str, t: &mut super::Turn, part: &str) -> Res
 /// How near the anvil Grym stands under the hammer, and how far from it one of the party is safe, in metres (the blow reaches three: at 4.4 it
 /// hit the cogwheels and not him).
 const UNDER: (f64, f64) = (3.4, 4.5);
-/// The hit points with which one of the party lives through the hammer's blow (12d8 and 15, blunt), raging and not: rage takes half of it.
-const LIVES: (i64, i64) = (50, 100);
+/// The hit points with which one of the party lives through the hammer's blow (12d8 and 15, blunt: 69 as a rule, more than 87 once in a hundred), raging and not: rage takes half of
+/// it. (Held to need 100, Lae'zel stood on the anvil with 98 beside him, the hammer hung over them, and the fight was lost in its seventeenth round, 2026-12-25.)
+const LIVES: (i64, i64) = (45, 88);
 /// The hit points of Grym's the hammer takes with hardly a doubt while he glows: 54 at the least, 138 as a rule.
 const ENDS: i64 = 90;
 /// The height over which one stands on dry ground while the lava runs, in metres: its bed lies at -21, the anvil's island and the daises at -20.
@@ -296,8 +298,60 @@ pub(super) fn hammered(objective: Option<&Objective>, foes: &[Foe]) -> bool {
     objective.is_some_and(forge::hammered) && stands(foes)
 }
 
+/// How long those by the hammer's lever wait for the one on the anvil to fall into its rage.
+const RAGES_IN: Duration = Duration::from_secs(4);
+/// The spells laid on by touch that nobody leaves its post for.
+const BY_TOUCH: [&str; 2] = ["Target_CureWounds", LIGHTNING_WARD.0];
+
+/// What `who` does at its post before all else, in Grym's fight with the hammer: whoever draws him on rages first (a blow of his does 29 to her calm and 10 to her raging, and
+/// she bears the hammer so), then the hammer comes down, or the valve is turned. Nobody walks off to lay hands on somebody. (Shadowheart went onto the anvil for a ward and stood
+/// under the hammer from the first round on: it never came down, and the slashes that took six of his 210 hit points each lost the fight in its fifteenth, 2026-12-25.)
+pub(super) fn at_the_post(player: &mut Player, who: &str, t: &mut super::Turn, foes: &[Foe]) -> Result<Option<Step>, BridgeError> {
+    if let Some(knows) = &mut t.knows {
+        knows.retain(|spell| !BY_TOUCH.contains(spell));
+    }
+    let drawer = standing(player)?.into_iter().next().map(|(_, member)| member);
+    let calm = match &drawer {
+        Some(drawer) => tactics::rager(player, drawer)? && !tactics::raging(player, drawer)?,
+        None => false,
+    };
+    let draws = drawer.as_deref().is_some_and(|drawer| same(drawer, who));
+    if draws && calm && t.bonus > 0 {
+        if let Some(rage) = tactics::rage(player, who, t)? {
+            return super::closing::take_bonus(player, who, t, rage).map(Some);
+        }
+    }
+    if hammer(player, who, t, foes)? || valve(player, who, t, foes, 1.0, true)? {
+        return Ok(Some(Step::Acted("worked the forge against Grym".into())));
+    }
+    if !draws && calm && t.actions > 0 && player.bridge.distance(who, HAMMER)?.is_some_and(|d| d <= BY_THE_LEVER) {
+        let round = player.state.round;
+        let since = match player.story.gear.forge.held {
+            Some((of, since)) if of == round => since,
+            _ => player.story.gear.forge.held.insert((round, Instant::now())).1,
+        };
+        if since.elapsed() < RAGES_IN {
+            return Ok(Some(Step::Waited("the hammer waits for the one on the anvil to rage".into())));
+        }
+    }
+    Ok(None)
+}
+
+/// Those of the party who stand, and how far from the anvil, the nearest first.
+fn standing(player: &mut Player) -> Result<Vec<(f64, String)>, BridgeError> {
+    let mut standing: Vec<(f64, String)> = Vec::new();
+    for member in crate::play::story::party(player)? {
+        let Some(off) = player.bridge.position(&member)?.map(|at| flat_distance(at, ANVIL)) else { continue };
+        if player.bridge.hitpoints(&member)?.is_some_and(|hp| hp > 0) {
+            standing.push((off, member));
+        }
+    }
+    standing.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Ok(standing)
+}
+
 /// Has `who` bring the forge's hammer down on Grym where he glows and stands under it, nobody of the party by him whom it would fell.
-pub(super) fn hammer(player: &mut Player, who: &str, t: &mut super::Turn, foes: &[Foe]) -> Result<bool, BridgeError> {
+fn hammer(player: &mut Player, who: &str, t: &mut super::Turn, foes: &[Foe]) -> Result<bool, BridgeError> {
     // (The party draws him on or waits for him: it is not walked off from.)
     player.combat.strikes(player.state.round);
     // (Halted, he would not come.)
@@ -312,7 +366,7 @@ pub(super) fn hammer(player: &mut Player, who: &str, t: &mut super::Turn, foes: 
     let last = player.bridge.hitpoints(GRYM)?.is_some_and(|hp| hp <= ENDS);
     for member in crate::play::story::party(player)? {
         if !last && player.bridge.position(&member)?.is_some_and(|at| flat_distance(at, ANVIL) < UNDER.1) {
-            let needs = if super::tactics::raging(player, &member)? { LIVES.0 } else { LIVES.1 };
+            let needs = if tactics::raging(player, &member)? { LIVES.0 } else { LIVES.1 };
             if player.bridge.hitpoints(&member)?.is_some_and(|hp| hp < needs) {
                 return Ok(false);
             }
@@ -328,14 +382,7 @@ pub(super) fn hammer(player: &mut Player, who: &str, t: &mut super::Turn, foes: 
 /// `foes` for `who` in that fight: Grym goes for whoever hit him last, so only one strikes at him: whoever stands nearest the anvil, to whom he
 /// comes under the hammer; and where he has cooled on dry ground the next nearest, on the lever's dais, on the way to whom he is in the lava again.
 pub(super) fn drawn(player: &mut Player, who: &str, foes: Vec<Foe>) -> Result<Vec<Foe>, BridgeError> {
-    let mut standing: Vec<(f64, String)> = Vec::new();
-    for member in crate::play::story::party(player)? {
-        let Some(off) = player.bridge.position(&member)?.map(|at| flat_distance(at, ANVIL)) else { continue };
-        if player.bridge.hitpoints(&member)?.is_some_and(|hp| hp > 0) {
-            standing.push((off, member));
-        }
-    }
-    standing.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let standing = standing(player)?;
     let dry = foes.iter().any(|f| same(&f.name, GRYM) && f.at[1] > DRY) && !player.bridge.has_status(GRYM, GLOWING)?;
     let draws = draws(&standing, dry).is_none_or(|member| same(member, who));
     Ok(foes.into_iter().filter(|f| draws || !same(&f.name, GRYM)).collect())

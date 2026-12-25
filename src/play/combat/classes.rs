@@ -35,7 +35,9 @@ pub(super) fn extra_blows(player: &Player, who: &str, t: &mut Turn) -> Result<u3
 
 /// The marks laid on one enemy for the rest of a fight, each with its moving on once that one has fallen, and the
 /// status its layer bears while it lasts.
-const MARKS: [(&str, &str, &str); 3] = [
+const MARKS: [(&str, &str, &str); 4] = [
+    // (A worn thing's own first, once a long rest and for no slot: Grymskull's helm gave Lae'zel a mark that no fight of hers saw, 2026-12-25.)
+    ("Target_MAG_HuntersMark_Grymskull", "Target_HuntersMark_Reapply", "HUNTERS_MARK_OWNER"),
     ("Target_Hex_Dexterity", "Target_Hex_Reapply_Dexterity", "HEX_OWNER"),
     ("Target_Hex_Wisdom", "Target_Hex_Reapply_Wisdom", "HEX_OWNER"),
     ("Target_HuntersMark", "Target_HuntersMark_Reapply", "HUNTERS_MARK_OWNER"),
@@ -63,7 +65,8 @@ const CLEAVE: &str = "Target_GreatWeaponMaster_BonusAttack";
 /// plain one, a flurry before the single free blow, then the other hand's).
 const FOLLOW_UPS: [&str; 4] = ["Target_OpenHandTechnique_Knock", "Target_FlurryOfBlows", "Target_UnarmedStrike_Monk", "Target_OffhandAttack"];
 /// Every one of the above, to be asked about with the other spells.
-pub(super) const SPELLS: [&str; 21] = [
+pub(super) const SPELLS: [&str; 22] = [
+    "Target_MAG_HuntersMark_Grymskull",
     // (Not asked about for as long as it was used in the code: nobody ever disengaged.)
     super::closing::DISENGAGE.0,
     WINGS.0,

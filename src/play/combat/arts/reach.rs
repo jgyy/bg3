@@ -115,7 +115,7 @@ pub(in crate::play::combat) fn metres(player: &Player, who: &str, t: &mut Turn) 
 /// for the metres the turn has is dashed for first, and flown to by way of a foothold between.
 pub(in crate::play::combat) fn over(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], focus: &[&str], movement: f64) -> Result<bool, BridgeError> {
     // (A caster too in the brain's mind, where it has the brain in no spell's reach: Wyll read a scroll of stoneskin there out of its sight, 2026-12-23.)
-    if t.flights >= MOST || (t.actions == 0 && !t.dashed) || tactics::caster(who) && !mind::out_of_shot(foes) || closing::pressed(foes) {
+    if t.flights >= MOST || (t.actions == 0 && !t.dashed) || tactics::caster(who) && !mind::out_of_shot(foes) || closing::pressed(foes) || closing::party::frail(player, who)? {
         return Ok(false);
     }
     let mut ways = Vec::new();
@@ -155,7 +155,10 @@ pub(in crate::play::combat) fn over(player: &mut Player, who: &str, t: &mut Turn
         // turn's walk gets to: Tav dashed at one four metres off, its blows of the turn gone for it, 2026-12-17.)
         if leader.is_some() && way.walks() && !t.dashed && t.actions > 0 && d > NEXT_WALK {
             let wants = whole_way(player, from, target.at, way.range).map(|metres| way.price(metres));
-            if wants.is_some_and(|wants| wants > movement && wants <= 2.0 * movement) {
+            // (And only where the flight it buys is one that is made then: Karlach and Lae'zel dashed so for eight rounds under the Undercity's snipers, no
+            // spot to land on found or let, struck at nobody, and the fight was lost, 2026-12-25.)
+            let flies = wants.is_some_and(|wants| wants > movement && wants <= 2.0 * movement) && spot(player, who, foes, way, (from, target), 2.0 * movement, true)?.is_some();
+            if flies {
                 if let Some((dash, cost)) = super::dash(player, who, t)? {
                     // (Where the metres it buys make the way one to walk, they are walked: `play` runs on with them.)
                     t.dashed = true;
@@ -165,30 +168,48 @@ pub(in crate::play::combat) fn over(player: &mut Player, who: &str, t: &mut Turn
                 }
             }
         }
-        // (What the turn has left for the flights after this one tells which foothold is the best of those on the way.)
-        let left = way.far(movement);
-        let Some((at, beside)) = landing(player, who, from, target.at, (way.range.min(left), left))? else { continue };
-        // (Nor over where it leaves the party: the user, 2026-12-21, "i dont want party members separated during battle".)
-        if !mind::inside(foes) && closing::strays(player, who, foes.len(), from, at)? {
-            continue;
-        }
-        // (Short of it only where there is a way on from there: a misty step onto a pillar in a chasm kept Lae'zel out of a fight.)
-        let flies_on = way.walks() && apart(at, target.at) <= way.range + BESIDE.0;
-        if !beside && !flies_on {
-            let (on, afoot) = (story::chart::walk_length(player, who, at, target.at)?, story::chart::walk_length(player, who, from, target.at)?);
-            if !worth_landing(on, afoot) {
-                continue;
-            }
-        }
-        // (Short of it, and not for the fight's leader, only where the others are near enough to have its back.)
-        if !beside && leader.is_none() && closing::alone(player, who, foes, at)? {
-            continue;
-        }
+        let Some(at) = spot(player, who, foes, way, (from, target), movement, leader.is_some())? else { continue };
         log_info!(LOG, "{who} goes over to {} with {} ({d:.0} m away, landing {:.0} m from it)", target.name, way.spell, apart(at, target.at));
         go(player, who, t, way, &cost, (from, at))?;
         return Ok(true);
     }
     Ok(false)
+}
+
+/// Where `who` lands who goes over by `way` from the first of `stretch` to the enemy that is its second, with `movement` metres to do it with: beside it, or short of it where that is
+/// worth it (more so where it is the fight's leader, `leads`); None where there is no such spot, or it is too far from the party.
+fn spot(player: &mut Player, who: &str, foes: &[Foe], way: &Way, stretch: (Pos, &Foe), movement: f64, leads: bool) -> Result<Option<Pos>, BridgeError> {
+    let (from, target) = stretch;
+    // (What the turn has left for the flights after this one tells which foothold is the best of those on the way.)
+    let left = way.far(movement);
+    let Some((at, beside)) = landing(player, who, from, target.at, (way.range.min(left), left))? else { return Ok(None) };
+    // (Nor over where it leaves the party: the user, 2026-12-21, "i dont want party members separated during battle".)
+    // (But up to one that shoots down from a ledge while nobody has any of them in sight, the party goes nowhere else to strike a blow: held back by the leash the two who could fly stood
+    // under four snipers until two of the party were dead, 2026-12-25.)
+    if !mind::inside(foes) && !(leads && shot_from_above(from, target, foes)) && closing::strays(player, who, foes.len(), from, at)? {
+        return Ok(None);
+    }
+    // (Short of it only where there is a way on from there: a misty step onto a pillar in a chasm kept Lae'zel out of a fight.)
+    let flies_on = way.walks() && apart(at, target.at) <= way.range + BESIDE.0;
+    if !beside && !flies_on {
+        let (on, afoot) = (story::chart::walk_length(player, who, at, target.at)?, story::chart::walk_length(player, who, from, target.at)?);
+        if !worth_landing(on, afoot) {
+            return Ok(None);
+        }
+    }
+    // (Short of it, and not for the fight's leader, only where the others are near enough to have its back.)
+    if !beside && !leads && closing::alone(player, who, foes, at)? {
+        return Ok(None);
+    }
+    Ok(Some(at))
+}
+
+/// How far above one an enemy stands that shoots down from a ledge, in metres.
+const LEDGE: f64 = 5.0;
+
+/// Whether `target` stands on a ledge high above `from`, and none of the `foes` that could be struck is in sight.
+fn shot_from_above(from: Pos, target: &Foe, foes: &[Foe]) -> bool {
+    target.at[1] - from[1] >= LEDGE && !foes.iter().any(|e| e.seen && !e.asleep && e.hp > 0)
 }
 
 /// Whether a landing short of the enemy is worth it: a way leads on from it (`on` metres), and it is a good deal shorter than the one there
@@ -306,6 +327,15 @@ mod tests {
         assert!(!worth_landing(Some(57.0), Some(60.0)), "hardly shorter");
         assert!(worth_landing(Some(30.0), None), "over what cuts one off");
         assert!(!worth_landing(None, Some(60.0)), "a dead end");
+    }
+
+    #[test]
+    fn who_shoots_down_out_of_sight_is_flown_up_to() {
+        let foe = |at: Pos, seen: bool| Foe { name: "a".into(), distance: 26.0, hp: 47, seen, at, asleep: false, controller: false, level: 11, whole: 47 };
+        let (from, sniper) = ([-116.8, -5.4, 994.2], foe([-97.6, 7.8, 994.6], false));
+        assert!(shot_from_above(from, &sniper, std::slice::from_ref(&sniper)));
+        assert!(!shot_from_above(from, &sniper, &[sniper.clone(), foe([-110.0, -5.0, 990.0], true)]), "one in sight is struck first");
+        assert!(!shot_from_above([-116.8, 6.0, 994.2], &sniper, std::slice::from_ref(&sniper)), "nor from the same height");
     }
 
     #[test]

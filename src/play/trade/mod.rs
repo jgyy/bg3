@@ -56,6 +56,9 @@ pub const STOCK: i64 = 800;
 /// Below this (ten nights) a trip is made to a trader out of the way, where the party is free to go; with more, only a
 /// trader passed by is bought from.
 pub(crate) const SHORT: i64 = 10 * NIGHT;
+/// The same in a campaign played for its quests (three nights): its round comes by the traders anyway. (With six nights in hand the party turned back half a kilometre for food, the gnolls'
+/// cave behind it and the hag's bog before it, 2026-12-25: "there are a lot of wasted movements", the user.)
+const SHORT_OF_QUESTS: i64 = 3 * NIGHT;
 /// Below this (four nights) a trip is made to a trader whatever the party is at, where what it is at can wait.
 const LOW: i64 = 4 * NIGHT;
 /// Below this (two nights) a journey by the map is made for camp supplies; with more, only a trader the party can walk to is gone to.
@@ -555,8 +558,9 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
             // to meet). Short of two nights' worth the trader is gone to; passing by, the stock is filled up.)
             // (And nothing is bought out of the way while two nights and more are held.)
             let passing = player.bridge.position(host)?.is_some_and(|here| passing_by(here, at));
-            if have >= if passing { FILL } else { SHORT } || !(free || passing) {
-                return if have >= SHORT { kit::errand(player, host, &region, purse, free) } else { Ok(None) };
+            let short = if player.story.lead.quests { SHORT_OF_QUESTS } else { SHORT };
+            if have >= if passing { FILL } else { short } || !(free || passing) {
+                return if have >= short { kit::errand(player, host, &region, purse, free) } else { Ok(None) };
             }
             let place = match place {
                 Some(place) => Some(place),
@@ -693,7 +697,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         return Ok(Some(Step::Acted("one of the stack".into())));
     }
     let host = story::host(player)?.unwrap_or_default();
-    if player.trade.with.is_none() && gift::begin(player, &host)? {
+    // (Whoever was traded with last is remembered still: no gift was begun once anything had been bought, and Minthara's window was closed on her four times, 2026-12-25.)
+    if gift::begin(player, &host)? {
         return Ok(Some(Step::Waited("a gift is picked".into())));
     }
     let Some(trader) = player.trade.with.clone().filter(|_| !matches!(stage, Stage::Idle | Stage::Going(_))) else {

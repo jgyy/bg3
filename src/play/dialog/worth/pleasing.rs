@@ -4,12 +4,12 @@
 //! thinks is made of what is said before her: "I'll do anything to get rid of the tadpole." was the first civil answer to a devil, and what she likes stood under it, "You're mad
 //! if you think I'll make a deal with a devil." (2026-12-23). What the walkthrough or a scene wishes for is given all the same; this only puts the others in order.
 //!
-//! Kept as numbers, as in `super::urge_only`, read out of the game's dialogues and approval tables: an answer counts for its own rating, or for the one of the line that
+//! Kept as numbers, as in `super::super::urge_only`, read out of the game's dialogues and approval tables: an answer counts for its own rating, or for the one of the line that
 //! always follows it. Those worth something to her in one talk and the opposite in another are left out.
 
-use super::answers::way_out;
-use super::urge_only::number;
-use super::Answer;
+use super::super::answers::way_out;
+use super::super::urge_only::number;
+use super::super::Answer;
 
 /// What she thinks much more of the host for: 5 of her approval, or 10.
 #[rustfmt::skip]
@@ -280,7 +280,7 @@ fn worth(text: &str) -> i32 {
 
 /// The answers `offered` with those she likes first and those she does not after the rest, but before the way out of the talk: only what she takes badly comes after that
 /// one too. In the game's own order where she thinks the same of them.
-pub(super) fn liked_first(offered: Vec<Answer>) -> Vec<Answer> {
+pub(in super::super) fn liked_first(offered: Vec<Answer>) -> Vec<Answer> {
     let out = way_out(&offered);
     let rank = |i: usize, a: &Answer| match worth(&a.text) {
         _ if out == Some(i) => 2,
@@ -294,7 +294,7 @@ pub(super) fn liked_first(offered: Vec<Answer>) -> Vec<Answer> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::answers::choose;
+    use super::super::super::answers::choose;
     use super::*;
 
     /// Answers with these texts.

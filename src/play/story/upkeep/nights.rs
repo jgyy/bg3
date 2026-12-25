@@ -3,11 +3,21 @@
 //! spell slots and hit points call for them, which may be hours of play away; for a night with a scene the story wants played before
 //! what comes next (Mizora's pact before the Iron Throne, whose duke she is to take) the party sleeps as soon as it is owed.
 
+use std::time::Duration;
+
 use super::LOG;
 use crate::bridge::BridgeError;
-use crate::log_info;
-use crate::play::story::walkthrough::progress::flag_set;
-use crate::play::Player;
+use crate::play::story::walkthrough::progress::{done, flag_set};
+use crate::play::story::walkthrough::Objective;
+use crate::play::{Player, Step};
+use crate::{log_info, log_warning};
+
+/// How long after a fight or a talk no night is asked for: whoever the fight was fought for speaks up in that time.
+const CALM: Duration = Duration::from_secs(8);
+/// How long after a night was called off the party is awake again, if it wakes at all.
+const WAKES_WITHIN: Duration = Duration::from_secs(4);
+/// The status the game puts on whoever sleeps the night.
+const ASLEEP: &str = "LONG_REST";
 
 /// A night's scene the story owes the party.
 pub(super) struct Night {
@@ -60,6 +70,33 @@ pub(super) fn sleep_for(player: &mut Player, host: &str) -> Result<bool, BridgeE
     log_info!(LOG, "{}: the story owes a camp night: long rest", night.name);
     *player.story.upkeep.nights.entry(night.name).or_insert(0) += 1;
     Ok(true)
+}
+
+/// Whether a fight or a talk is only just over: a night asked for now may be cut short by whoever speaks up next.
+pub(super) fn too_soon(player: &Player) -> bool {
+    [player.state.fought, player.story.dialog_seen].into_iter().flatten().any(|at| at.elapsed() < CALM)
+}
+
+/// Whether the hard fight `o` is gone into rested for lies ahead still. (The gnolls' chief was dead, and the party went to bed for her before the line had moved on, 2026-12-25.)
+pub(super) fn ahead(player: &mut Player, host: &str, o: &Objective) -> Result<bool, BridgeError> {
+    let Some(level) = player.state.level.clone() else { return Ok(true) };
+    Ok(!done(player, host, &level, o)?)
+}
+
+/// A night called off as the party was on its way to bed may leave it asleep on its feet out in the land: none of them can take a step or go to camp, and nothing wakes them. The last save is
+/// loaded then, as a player would. (Rugan spoke up from the gnolls' cave as the screen went dark: the party stood there three minutes, "it says all characters sleeping", the user, 2026-12-25.)
+pub(super) fn cut_short(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    let Some(cut) = player.state.rest_cut else { return Ok(None) };
+    if cut.elapsed() < WAKES_WITHIN || player.state.in_dialog() || player.state.in_combat() || player.reload {
+        return Ok(None);
+    }
+    player.state.rest_cut = None;
+    if player.state.in_camp(host) || !player.bridge.has_status(host, ASLEEP)? {
+        return Ok(None);
+    }
+    log_warning!(LOG, "the night was called off halfway and the party sleeps where it stands, unable to move: loading the last save");
+    (player.bad_saves, player.reload) = (0, true);
+    Ok(Some(Step::Acted("the night cut short is taken back".into())))
 }
 
 #[cfg(test)]

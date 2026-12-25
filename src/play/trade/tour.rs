@@ -44,6 +44,8 @@ const CAMP_PACE: Duration = Duration::from_secs(20);
 const AGAIN_MOST: u32 = 3;
 /// How many trades may go wrong at one shop before the party goes on to the next.
 const BROKEN_MOST: u32 = 2;
+/// How far off, in metres, a shop lies for the round to go there only for what the party wants most.
+const FAR_SHOP: f64 = 350.0;
 /// How far from the host a trader of the camp's round stands to be in the camp (one of its guests who sells elsewhere too, Barcus at
 /// Last Light, is not walked to from it).
 const CAMP_WIDE: f64 = 80.0;
@@ -227,6 +229,10 @@ fn nearest(player: &mut Player, host: &str, level: &str, here: Pos, within: Opti
         left.retain(|s| *s != shop);
         if within.is_some_and(|wide| flat_distance(at, here) > wide) || shops::astray(shop, level, at) {
             log_info!(LOG, "{shop} sells elsewhere now: not gone to on this round");
+            continue;
+        }
+        if flat_distance(at, here) > FAR_SHOP && wishes::ahead(level, &[shop], &story::party(player)?) == 0 {
+            log_info!(LOG, "{shop} is {:.0} m off and sells nothing the party wants most: not gone to on this round", flat_distance(at, here));
             continue;
         }
         let asks = [

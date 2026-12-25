@@ -219,12 +219,6 @@ fn the_colonys_top_level_is_gone_over_between_the_pods_and_the_lift_down() {
         "fight Kressa the Mistress of Souls in the barracks",
         "clear the colony's top level of what is left",
         "take Mol's eyepatch from the necromancer's laboratory",
-        "begin the vault's puzzle at its console",
-        "join the vault's first chain of nodes",
-        "join the vault's second chain of nodes",
-        "join the vault's third chain of nodes",
-        "join the vault's fourth chain of nodes",
-        "take the memory jar from the colony's vault",
         "ride the colony's lift down",
     ];
     assert!(order.windows(2).all(|pair| at(pair[0]) < at(pair[1])), "{order:?}");
@@ -241,23 +235,13 @@ fn the_colonys_top_level_is_gone_over_between_the_pods_and_the_lift_down() {
     assert!(matches!(kressa.needs, Some(Done::PartyLevel(8))));
     // (The colony's hunt stays on the top level: its centre is the restoration station the party is healed at.)
     assert!(matches!(MAIN_LINE[at("clear the colony's top level of what is left")].ground, Ground::Lair(station, _) if station.starts_with("S_COL_RegenStation_")));
-    // (The vault: 23 nodes, no node in two chains, all the game's names, each chain done by its own locked node's flag.)
-    let mut nodes: Vec<&str> = Vec::new();
-    for chain in ["join the vault's first chain of nodes", "join the vault's second chain of nodes", "join the vault's third chain of nodes", "join the vault's fourth chain of nodes"] {
-        let Goal::UseEach(items) = MAIN_LINE[at(chain)].goal else { panic!("{chain} uses nodes one after the other") };
-        assert!(items.iter().all(|n| shaped(n) && n.starts_with("S_COL_VaultPuzzle_3_")), "{chain}");
-        nodes.extend(items);
-    }
-    assert_eq!(nodes.len(), 23);
-    nodes.sort_unstable();
-    nodes.dedup();
-    assert_eq!(nodes.len(), 23, "no node is in two chains");
 }
 
 #[test]
 fn karlachs_engine_is_mended_at_last_light_after_the_recruits_with_iron_in_hand() {
     assert!(at("take the orthon's gem") < at("take the orthon's infernal plate"));
     assert!(at("take the orthon's infernal plate") < at("ride the disc down the Gauntlet's shaft"));
+    assert!(at("take the Spear of Night") < at("ride the disc down the Gauntlet's shaft"), "the library lies above: one ride down");
     assert!(at("take the infernal iron at the ruined Masonry") < at("save Rolan from the shadows on the battlefield"));
     let order = ["recruit Minthara", "have Dammon mend Karlach's engine at Last Light", "sleep until Karlach's engine can be mended further", "have Dammon finish Karlach's engine at Last Light"];
     assert!(order.windows(2).all(|pair| at(pair[0]) < at(pair[1])), "{order:?}");

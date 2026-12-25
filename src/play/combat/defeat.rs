@@ -57,6 +57,10 @@ impl Player {
         }
         if self.kept_dead()? {
             log_info!(LOG, "the one the fight is fought for lies dead and nobody raised them: the fight is lost");
+            // (Nothing is learned of the enemies' strength or of the ground, the party on its feet: the prison's door to the docks was kept clear of for it, and Minthara led out by the towers' hall,
+            // 2026-12-25.)
+            self.fight_began = None;
+            self.combat.foes.clear();
         } else if self.wiped()? {
             log_info!(LOG, "everybody of the party is down: the fight is lost");
         } else {
@@ -70,16 +74,21 @@ impl Player {
     /// Whether one the objective wants kept alive has lain dead in the fight for [`KEPT_DEAD`]: the fight cannot be won without them (the
     /// Emperor alone dominates the crown atop the brain). Gale fought on alone over his body for minutes, 2026-12-17.
     fn kept_dead(&mut self) -> Result<bool, BridgeError> {
-        let kept: Vec<&'static str> = self.story.current().map(|o| o.guard.to_vec()).unwrap_or_default();
-        let mut dead = false;
-        for k in kept.iter().filter(|k| **k != story::HOST) {
-            dead = dead || self.bridge.is("IsDead", k)?;
-        }
-        if !dead {
+        if !self.kept_fell()? {
             self.kept_dead = None;
             return Ok(false);
         }
         Ok(self.kept_dead.get_or_insert_with(Instant::now).elapsed() > KEPT_DEAD)
+    }
+
+    /// Whether one the objective wants kept alive lies dead now. (Minthara fell in the warehouse's fight, which was won and saved without her, 2026-12-25.)
+    pub(crate) fn kept_fell(&self) -> Result<bool, BridgeError> {
+        for kept in self.story.current().map(|o| o.guard).unwrap_or_default().iter().filter(|k| **k != story::HOST) {
+            if self.bridge.is("IsDead", kept)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Whether everybody of the party is down or dead.

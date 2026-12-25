@@ -97,6 +97,11 @@ impl Digs {
     pub(super) fn look_anew(&mut self) {
         self.noticed = None;
     }
+
+    /// Whether the mound `what` is done with.
+    pub(super) fn is_done(&self, what: &str) -> bool {
+        self.done.iter().any(|id| guid(id) == guid(what))
+    }
 }
 
 /// How long what the game said of the mounds noticed is taken to hold.

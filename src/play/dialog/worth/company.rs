@@ -7,9 +7,9 @@
 //! Kept as numbers, read out of the game's dialogues and approval tables: an answer counts for its own rating, or for the one of the line that always follows it, all nine taken together and
 //! the one it hurts most twice over. Those worth something in one talk and the opposite in another are left out.
 
-use super::answers::way_out;
-use super::urge_only::number;
-use super::Answer;
+use super::super::answers::way_out;
+use super::super::urge_only::number;
+use super::super::Answer;
 
 /// What is worth nothing, as the last byte of a number of [`RATED`].
 const NOTHING: i32 = 128;
@@ -406,9 +406,14 @@ fn worth(text: &str) -> i32 {
     RATED.binary_search_by_key(&said, |rated| rated >> 8).map_or(0, |at| i32::from(RATED[at].to_le_bytes()[0]) - NOTHING)
 }
 
+/// Whether the company takes `text` so ill that the talk is rather left.
+pub(super) fn taken_ill(text: &str) -> bool {
+    worth(text) <= ILL
+}
+
 /// The answers `offered` with those the company likes best first and those it does not after the rest, but before the way out of the talk: only what it takes ill comes after that one too.
 /// In the game's own order where they are worth the same.
-pub(super) fn liked_first(offered: Vec<Answer>) -> Vec<Answer> {
+pub(in super::super) fn liked_first(offered: Vec<Answer>) -> Vec<Answer> {
     let out = way_out(&offered);
     let rank = |i: usize, a: &Answer| match worth(&a.text) {
         _ if out == Some(i) => (1, 0),
@@ -422,7 +427,7 @@ pub(super) fn liked_first(offered: Vec<Answer>) -> Vec<Answer> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::answers::choose;
+    use super::super::super::answers::choose;
     use super::*;
 
     /// What is said of these, with no wish for any.

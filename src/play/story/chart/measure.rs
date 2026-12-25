@@ -24,7 +24,7 @@ static LOG: Logger = Logger::new("bg3bot.chart");
 pub(super) const FAR_SHORT: f64 = 15.0;
 
 /// How far short of its target a way may end and still get there.
-const THERE: f64 = 6.0;
+pub(crate) const THERE: f64 = 6.0;
 /// A stretch longer than this is a door that sets its user down elsewhere.
 const LEAP: f64 = 25.0;
 /// How long a spot where the party was turned back is kept clear of.
@@ -230,11 +230,13 @@ impl Walks {
         spots.iter().map(|s| self.map.grid.nearest(*s, THERE).and_then(|n| self.costs.get(&self.map.grid, n)).map(f64::from)).collect()
     }
 
-    /// How far the walk to the ground by each of `spots` is, where the walks come within [`THERE`] of it: as far as a way to it is held to get there (see [`way`]). ([`Walks::to`] asks for the
-    /// one cell nearest the spot, which on top of a hay stack or a chest is no ground a walk comes to: the steps of the whole grove were "with no walk to any", 2026-12-24.)
-    pub(crate) fn beside(&self, spots: &[Pos]) -> Vec<Option<f64>> {
+    /// How far the walk to the ground by each of `spots` is, where the walks come within so many metres of it: [`THERE`] for most, as far as a way to it is held to get there (see [`way`]).
+    /// ([`Walks::to`] asks for the one cell nearest the spot, which on top of a hay stack or a chest is no ground a walk comes to: the steps of the whole grove were "with no walk to any",
+    /// 2026-12-24. And what is struck may be a heap metres wide, whose middle no walk comes near: the way to the cave-in over Nere ends 6.4 m from it, and the party left Grymforge with the
+    /// smokepowder for it in the pack, 2026-12-25.)
+    pub(crate) fn within(&self, spots: &[(Pos, f64)]) -> Vec<Option<f64>> {
         let reached = |node| self.costs.get(&self.map.grid, node);
-        spots.iter().map(|s| self.map.grid.nearest_of(*s, THERE, |node| reached(node).is_some()).and_then(|(_, node)| reached(node)).map(f64::from)).collect()
+        spots.iter().map(|(at, reach)| self.map.grid.nearest_of(*at, *reach, |node| reached(node).is_some()).and_then(|(_, node)| reached(node)).map(f64::from)).collect()
     }
 
     /// Whether the map holds ground at `spot` (what stands off it is told nothing of).
@@ -487,7 +489,12 @@ pub(crate) fn kept_about(player: &Player, from: Pos) -> String {
     let turned: Vec<String> = player.story.turned.iter().filter(|(at, since)| near(at) && since.elapsed() < TURNED_AGE).map(|(at, _)| round(at)).collect();
     let harmed: Vec<String> = player.story.harmed.iter().filter(|(at, since)| near(at) && since.elapsed() < HARMED_AGE).map(|(at, _)| round(at)).collect();
     let walls = player.travel.walls.len();
-    format!("shut doors {shut:?}; level traps {level:?}; armed traps seen {armed:?}; turned-away spots {turned:?}; harmed spots {harmed:?}; {walls} walls learnt")
+    let (lava, hot, lost) =
+        (player.story.lava.kept().filter(|(at, _)| near(at)).count(), player.story.ground.spots().filter(|(at, _)| near(at)).count(), chart.fixtures.lost.kept().filter(|(at, _)| near(at)).count());
+    format!(
+        "shut doors {shut:?}; level traps {level:?}; armed traps seen {armed:?}; turned-away spots {turned:?}; harmed spots {harmed:?}; {walls} walls learnt; \
+         {lava} spots of lava, {hot} of ground that hurts now, {lost} of ground that is gone"
+    )
 }
 
 /// The first climb of `legs`, walked from `from`, when `reach` metres of walking (and no jump) get to it.
@@ -569,17 +576,25 @@ pub(crate) fn ground(player: &Player, at: Pos) -> Option<Pos> {
 /// The map's ground within `reach` metres of `from` (height and all), away from its deadly spaces, one spot of it every `every` metres:
 /// where one could set foot who does not walk there.
 pub(crate) fn footholds(player: &Player, from: Pos, reach: f64, every: f64) -> Vec<Pos> {
+    ground_about(player, from, reach, every).into_iter().filter(|at| !super::perilous(player, *at)).collect()
+}
+
+/// The same, the spots by a deadly space among them: for one who has business there.
+pub(crate) fn ground_about(player: &Player, from: Pos, reach: f64, every: f64) -> Vec<Pos> {
     let Some(map) = player.travel.chart.maps.peek(&player.travel.chart.fixtures.level) else { return Vec::new() };
     let (east, north) = crate::map::grid::place_of(from[0], from[2]);
     let span = (reach / crate::map::grid::CELL).ceil() as i32;
     let step = (every / crate::map::grid::CELL).round().max(1.0) as usize;
+    // (Always the same spots of the level, wherever one stands: what was asked of them can be told anew the next time. Counted from where the host stood they were others each time, and the
+    // fires of a fight by the Ancient Forge, taken for lava, stayed on the map when they were out, the one way to the mithral shut by them, 2026-12-25.)
+    let first = |at: i32| at - span + (-(at - span)).rem_euclid(step as i32);
     let mut found = Vec::new();
-    for de in (-span..=span).step_by(step) {
-        for dn in (-span..=span).step_by(step) {
-            for k in 0..map.grid.floors(east + de, north + dn).len() {
-                let at = map.grid.position((east + de, north + dn, k as u8));
+    for e in (first(east)..=east + span).step_by(step) {
+        for n in (first(north)..=north + span).step_by(step) {
+            for k in 0..map.grid.floors(e, n).len() {
+                let at = map.grid.position((e, n, k as u8));
                 let off = ((at[0] - from[0]).powi(2) + (at[1] - from[1]).powi(2) + (at[2] - from[2]).powi(2)).sqrt();
-                if off <= reach && !map.grid.perilous(at) {
+                if off <= reach {
                     found.push(at);
                 }
             }

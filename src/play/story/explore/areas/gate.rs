@@ -136,7 +136,10 @@ const APPROACH: [&str; 2] = ["go back down into the Gauntlet for the Nightsong's
 /// Whether every one of the party is of the level the pool asks for, the prison's: the user's rule, 2026-12-20: "just hit level 8 first then go pool cause i want to hit at least
 /// level 9 before going into act 3". (A Dark Urge's party goes at 7: `Lead::prison_level`.)
 pub(crate) fn grown_for_the_pool(player: &mut Player) -> Result<bool, BridgeError> {
-    let members = crate::play::story::party(player)?;
+    // (A guest's own level counts for nothing: with Minthara of the sixth freed beside a party of the eighth, the save just loaded in the prison was taken for a trap and an older one loaded,
+    // 2026-12-25.)
+    let mut members = crate::play::story::party(player)?;
+    members.retain(|m| !crate::play::story::walkthrough::progress::GUESTS.iter().any(|guest| m.contains(guest)));
     if members.is_empty() {
         return Ok(false);
     }
@@ -384,7 +387,7 @@ pub(crate) fn check(player: &mut Player, here: &str, o: &Objective, newly: bool)
     // by the step, in the memory that is kept across loads and runs: with the count lost at each, the party went back to the first act's lands four times in
     // an afternoon, 2026-12-19: "a lot of waypoint looping".)
     if matches!(gate, Gate::Back(_)) {
-        let sent = player.story.explore.visits.reloads.entry(format!("sent back before {}", o.name)).or_insert(0);
+        let sent = player.story.explore.visits.reloads.entry(sent_as(o.name)).or_insert(0);
         *sent += 1;
         if *sent > BACKS {
             gate = Gate::Hold;
@@ -432,6 +435,16 @@ pub(crate) fn check(player: &mut Player, here: &str, o: &Objective, newly: bool)
         }
     }
     Ok(gate)
+}
+
+/// What the journeys back made before the step `name` are counted under.
+fn sent_as(name: &str) -> String {
+    format!("sent back before {name}")
+}
+
+/// Whether the party was sent back to another land before the step `name` as often as it may be.
+pub(super) fn sent_back(player: &Player, name: &str) -> bool {
+    player.story.explore.visits.reloads.get(&sent_as(name)).is_some_and(|sent| *sent >= BACKS)
 }
 
 /// The gate before the step `name` holds, and everything else of the land was taken up again as often as it may be: the areas left are

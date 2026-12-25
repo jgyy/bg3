@@ -228,3 +228,22 @@ pub(super) const SCENES: &[(&str, &[&str], &[&str])] = &[
     // Act1_UND_ArcaneTower.txt:8) and asks for a play's next line: the play read, its line; every other answer is his fight, 2026-12-18.)
     ("ArcaneTower_Automaton", &["or art thou friend", "what is this place", "who are you"], &["out of my way", "i'm a friend", "a </i>foe", "attack it", "hold your hands"]),
 ];
+/// What a scene never says (`never`), less the phrases the objective under way asks for word for word (`asked`): "Invite Glut to your party." was the whole of a step and barred by the scene, the
+/// party left with "Leave." and the quest was written off, 2026-12-25. (A single word is no phrase: "attack" may be asked of one answer and barred in all others.)
+pub(super) fn barred(never: &[&'static str], asked: &[&str]) -> Vec<&'static str> {
+    never.iter().copied().filter(|n| !(n.contains(' ') && asked.iter().any(|wish| wish.to_lowercase().contains(n)))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_an_objective_asks_for_word_for_word_is_not_barred_by_the_scene() {
+        let (_, _, never) = SCENES.iter().find(|(mark, ..)| *mark == "UND_MyconidCircle_BroodingSovereign").expect("the scene is listed");
+        let left = barred(never, &["invite glut to your party", "attack"]);
+        assert!(!left.contains(&"invite glut") && left.contains(&"dismiss glut"), "{left:?}");
+        assert_eq!(barred(never, &[]), never.to_vec());
+        assert_eq!(barred(&["attack"], &["attack the guard"]), vec!["attack"]);
+    }
+}

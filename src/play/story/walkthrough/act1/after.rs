@@ -388,6 +388,16 @@ pub(crate) const B2: &[Objective] = &[
         avoid: &["attack", "kill", "back to work", "none of my"],
         ..plain("send Barcus to the camp", "WLD_Main_A", Goal::Talk(BARCUS), Done::Either(&Done::Flag(BARCUS_TO_CAMP), &Done::Unset(BARCUS_AMONG_DUERGAR)))
     },
+    // (Talked out of it, Nere lets the gnomes go and stands by the rubble, no enemy, his duergar dead before that: 93 hit points, the head the sovereign asks for, his sword and his parasite
+    // were left standing there, 2026-12-25. With the gnomes off he is struck down after all, before he goes to the Towers.)
+    Objective {
+        optional: true,
+        rested: true,
+        needs: Some(&Done::Both(&Done::Flag(CAVE_IN_CLEARED), &GNOMES_SETTLED)),
+        focus: &[NERE],
+        guard: &[BARCUS],
+        ..plain("strike Nere down with the gnomes free", "WLD_Main_A", Goal::Attack(NERE), Done::Either(&Done::Dead(NERE), &Done::Gone(NERE)))
+    },
 ];
 
 /// The masterwork's journal, in the blacksmith Highcliff's house in the Blighted Village: reading it starts "Finish the Masterwork Weapon".

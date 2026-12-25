@@ -116,8 +116,8 @@ impl Loose {
 
 /// What is never picked up whatever it is worth: the grove's idol, whose taking seals the grove for good.
 /// (The monastery's Blood of Lathander is taken only once the Dawnmaster's Crest is set in its altar: without it a
-/// lance brings the monastery and the crèche down within a few turns.)
-const NEVER_TAKEN: [&str; 2] = ["SilvanusIdol", "S_CRE_BloodOfLathander_e26f0c19"];
+/// lance brings the monastery and the crèche down within a few turns. Nor are its Abbots' weapons, which lie in their stands for its puzzle: the steps that want one take it.)
+const NEVER_TAKEN: [&str; 3] = ["SilvanusIdol", "S_CRE_BloodOfLathander_e26f0c19", "S_CRE_Abbot"];
 
 /// Whether a thing of this name is left where it lies whatever it is worth (a Sussur bloom among them: nobody casts about it).
 fn never(name: &str) -> bool {
@@ -271,6 +271,8 @@ pub(super) fn pick(player: &mut Player, host: &str, reach: Reach, food_reach: f6
     let Some(here) = player.bridge.position(host)? else { return Ok(None) };
     let (far, floors) = match reach {
         Reach::Passing => (REACHES.0, SAME_FLOOR),
+        // (No farther off at a hunt or exploring, where the party plays for its quests: see `about::worth_going`.)
+        Reach::Afield if player.story.lead.quests => (REACHES.0, SAME_FLOOR),
         Reach::Afield => (REACHES.1, SAME_FLOORS),
         Reach::All => (f64::MAX, f64::MAX),
     };
@@ -280,17 +282,21 @@ pub(super) fn pick(player: &mut Player, host: &str, reach: Reach, food_reach: f6
     let underway = state.going.as_ref().map(|(t, _)| t.clone()).filter(|t| !state.done.contains(t) && all.iter().any(|(n, _, _)| n == t));
     let by_distance = |a: &&Thing, b: &&Thing| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here));
     // (While the larder is not full, food is walked to from farther off than anything else (see `food::reach`): the nearest of it first.)
+    // (Off to another floor, or a long way round, only where the camp is short of it: on the way up to Isobel eight mugs of beer on the floor below, each under eight metres off and fifty by the
+    // stairs, were set out for one after the other, two minutes and a half, with eighteen nights in hand, 2026-12-25.)
+    let short_of_food = food_reach > super::food::NEAR;
+    let food_floors = if short_of_food { HUNGRY_FLOORS } else { floors };
     let food = all
         .iter()
         .filter(|(n, at, supply)| {
-            *supply > 0 && !state.done.contains(n) && here_and_now(n) && (at[1] - here[1]).abs() <= HUNGRY_FLOORS && flat_distance(*at, here) <= food_reach.min(super::food::worth_walking(*supply))
+            *supply > 0 && !state.done.contains(n) && here_and_now(n) && (at[1] - here[1]).abs() <= food_floors && flat_distance(*at, here) <= food_reach.min(super::food::worth_walking(*supply))
         })
         .min_by(by_distance);
     let on_the_way = |at: Pos| anywhere || flat_distance(at, here) <= super::AT_HAND || super::super::chart::passes_by(player, here, at, super::AT_HAND);
     let nearest =
         all.iter().filter(|(n, at, _)| !state.done.contains(n) && here_and_now(n) && (at[1] - here[1]).abs() <= floors && flat_distance(*at, here) <= far && on_the_way(*at)).min_by(by_distance);
     let Some(thing) = underway.or(food.or(nearest).map(|(n, _, _)| n.clone())) else { return Ok(None) };
-    let food_wanted = food_reach > 0.0 && all.iter().any(|(n, _, supply)| *n == thing && *supply > 0);
+    let food_wanted = short_of_food && all.iter().any(|(n, _, supply)| *n == thing && *supply > 0);
     let done = |player: &mut Player, thing: String| {
         player.story.loot.loose.done.push(thing);
         player.story.loot.loose.going = None;

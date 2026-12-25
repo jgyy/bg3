@@ -5,7 +5,7 @@
 //! flights, 2026-12-23: "go online search for better strategy, spam items if needed", the user.)
 
 use super::super::tactics::{self, Bonus, Foe};
-use super::super::{can_cast, cast, closing, Turn, LOG};
+use super::super::{can_cast, cast, closing, plans, Turn, LOG};
 use super::{mend, short, spend, ward, MEND};
 use crate::bridge::osi::{guid, same};
 use crate::bridge::BridgeError;
@@ -53,7 +53,8 @@ pub(in crate::play::combat) fn bide(player: &mut Player, who: &str, t: &mut Turn
         if let Some(step) = mend(player, who, t, SCRATCHED)? {
             return Ok(Some(step));
         }
-        if !t.silenced {
+        // (Grym is no foe to hold a ward against: each stands at its post for one blow of the hammer.)
+        if !t.silenced && !plans::stands(foes) {
             if let Some((scroll, spell, cost, hasted)) = ward(player, who, foes)? {
                 log_info!(LOG, "{who} bides its time: a scroll of {spell} is read on itself");
                 cast(player, who, t, spell, &cost, who)?;

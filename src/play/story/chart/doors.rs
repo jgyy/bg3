@@ -27,6 +27,8 @@ const MOVING_WALL: &str = "S_SHA_LightTrial_SecretDoor_00";
 /// What the names of membranes grown across a way hold, and of the story's walls built to be broken (Last Light's cellar
 /// is walled off from the meenlocks' lair): no hand opens them, a blow does.
 const MEMBRANE: [&str; 2] = ["Membrane", "BreakableWall"];
+/// What the names of the story's crumbling walls hold.
+pub(super) const CRUMBLING: &str = "CrackedWall";
 /// How many shots a wall built to be broken is given (one of twenty-two hit points took four a shot).
 const WALL_SHOTS: u32 = 10;
 /// How many times a door is tried before it counts as one that stays shut.
@@ -53,8 +55,11 @@ const LEAST_SWINGS: Duration = Duration::from_millis(1200);
 /// The gates no hand opens: their keeper opens them to a party that stands near, else only the winch above does (the
 /// Emerald Grove's portcullis, before and after the goblins broke it).
 const KEPT_GATES: [&str; 2] = ["S_DEN_Gate_567055bf-ffeb-4236-8a61-e53877397fde", "S_DEN_RepairedGate_de5708cf-758e-47d2-aef7-b7d7162ba69e"];
-/// The mark of the hag lair's gnarled door in its name: an illusion that only its talk opens.
+/// The mark of the hag lair's gnarled door in its name: an illusion one walks right through, whatever was said to it (its scripts,
+/// Act1_HAG_HagLair_TalkingDoor.txt, open the way to whoever steps up to it).
 const TALKING_DOOR: &str = "HagLair_TalkingDoor";
+/// The level of a party that is ready for the hag behind it: to one below it the door is a door that stays shut.
+const READY_FOR_THE_HAG: i64 = 5;
 /// How long the keeper of such a gate is waited for.
 const KEEPER: Duration = Duration::from_secs(12);
 /// How near the line of a walk a closed door stands to bar it.
@@ -106,6 +111,8 @@ pub(super) struct Survey {
     openable: BTreeMap<String, (Instant, bool)>,
     /// the door the story has the party break down, as of the last step
     attacked: Option<&'static str>,
+    /// whether the party is one that walks through the hag's gnarled door
+    ready: bool,
 }
 
 impl Survey {
@@ -165,6 +172,9 @@ pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
     let answers = player.bridge.batch(&asks)?;
     let said = |k: usize, at: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{at}"))).and_then(Value::as_f64);
     let mut barred = BTreeSet::new();
+    if doors.iter().any(|door| door.contains(TALKING_DOOR)) {
+        player.travel.chart.survey.ready = crate::play::story::walkthrough::progress::party_at_least(player, READY_FOR_THE_HAG)?;
+    }
     keys_come(player)?;
     let (began, mut unjudged) = (Instant::now(), false);
     // (Who stands about each locked door that is to be judged is asked at once, not door by door.)
@@ -185,6 +195,9 @@ pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
         let closed = !flag(1) && !flag(3) && said(first + 4, 1) != Some(0.0) && !slid_from(player, door, at);
         // (The hag's gnarled door with them: locked, it was held for one to be picked, and the party walked 530 m to its foot to be told that only its own talk
         // opens it, 2026-12-23.)
+        if seen_through(player, door) {
+            continue;
+        }
         let secret = door.contains(SECRET_DOOR) || door.contains(TALKING_DOOR) || player.travel.chart.fixtures.secrets.contains(door);
         let mut locked_to_us = || -> Result<bool, BridgeError> {
             let judged = openable(player, door, began.elapsed() < JUDGING)?;
@@ -357,11 +370,11 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
         player.travel.chart.shut.insert(door.to_string(), (at, Instant::now()));
         return Ok(false);
     }
-    // (Nor the hag's gnarled door but for the talk that is its own: the explorer picked its lock and went through its greeting with the first
+    // (Nor the hag's gnarled door, for a party that does not walk through it yet: the explorer picked its lock and went through its greeting with the first
     // answers, and the door's menu was nothing but "Leave." after, the party stood at it doing nothing, 2026-12-19.)
     let wanted = player.story.current().and_then(|o| crate::play::story::target(&o.goal)).is_some_and(|t| same(t, door));
     if door.contains(TALKING_DOOR) && !wanted {
-        log_info!(LOG, "{name}: {door} is the hag's, opened only by its own talk: going another way");
+        log_info!(LOG, "{name}: {door} is the hag's, and the party is not ready for her: going another way");
         player.travel.chart.shut.insert(door.to_string(), (at, Instant::now()));
         return Ok(false);
     }
@@ -375,6 +388,16 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
     let swings = DOOR_SWINGS.div_f64(player.speed.max(1.0)).max(LEAST_SWINGS);
     if when.is_some_and(|at| at.elapsed() < swings) || player.state.last_use.as_ref().is_some_and(|(used, at)| same(used, door) && at.elapsed() < swings) {
         return Ok(true);
+    }
+    // (Boards across the way, crumbling walls and barriers of light are broken down, and no hand opens them.)
+    let here = player.bridge.position(who)?.unwrap_or(at);
+    if let Some((what, spots)) = super::ladders::broken_by(door, here) {
+        if crate::play::story::strikes::blows::break_down(player, who, &what, &spots, name)? {
+            player.travel.chart.tries.insert(door.to_string(), (tries, Instant::now()));
+            return Ok(true);
+        }
+        player.travel.chart.shut.insert(door.to_string(), (at, Instant::now()));
+        return Ok(false);
     }
     // (A membrane is no door to a hand either, and gives way to a blow. A wall built to be broken takes no blow the game
     // is ordered (an attack on it is let drop, the cellar's wall measured so): it is shot at, a few hit points a shot.)
@@ -615,6 +638,12 @@ pub(super) fn led_spot(player: &Player, grid: &Grid, (from, here): (Pos, crate::
     beyond.or_else(before).or(Some(spot))
 }
 
+/// Whether `door` is the hag's gnarled one, an illusion the party walks through: no door on its way. (Told that it could just walk right in, the party knocked four times over and gave the
+/// door up, its foot and its leaf kept clear of; no walk led to the hag then, nor out, and it stood in her lair's first room for two minutes and a half, 2026-12-25.)
+fn seen_through(player: &Player, door: &str) -> bool {
+    door.contains(TALKING_DOOR) && player.travel.chart.survey.ready
+}
+
 /// The closed door a walk straight from `from` to `to` would lead through, if any: through its leaf, or close by its
 /// middle. Asked of the game afresh each time: a door may have been shut, or locked, since it was last looked at.
 pub(crate) fn closed_door(player: &Player, from: Pos, to: Pos) -> Result<Option<String>, BridgeError> {
@@ -624,7 +653,7 @@ pub(crate) fn closed_door(player: &Player, from: Pos, to: Pos) -> Result<Option<
         return Ok(None);
     }
     for (door, at) in &player.travel.chart.fixtures.doors {
-        if !in_height(*at, player.travel.chart.fixtures.floors.get(door).copied(), from, to) || door.starts_with(MOVING_WALL) {
+        if !in_height(*at, player.travel.chart.fixtures.floors.get(door).copied(), from, to) || door.starts_with(MOVING_WALL) || seen_through(player, door) {
             continue;
         }
         // (A walk that ends at the door, to open it, does not go through it.)
@@ -711,6 +740,14 @@ pub(super) fn leave_slid(player: &Player, doors: &mut Vec<String>) -> Result<(),
     Ok(())
 }
 
+/// Whether `door` is one the story slides aside, and stands there: open for good, though the game never tells it opened. (The monastery's hidden compartment lay open, its three weapons
+/// laid, and the party gave the puzzle up and went on without the crest in it, 2026-12-25.)
+pub(crate) fn stands_aside(player: &Player, door: &str) -> Result<bool, BridgeError> {
+    let Some((_, aside)) = SLIDES.iter().find(|(d, _)| same(d, door)) else { return Ok(false) };
+    let (Some(now), Some(aside)) = (player.bridge.position(door)?, player.bridge.position(aside)?) else { return Ok(false) };
+    Ok(flat_distance(now, aside) <= SLID_TO && (now[1] - aside[1]).abs() <= SLID_TO)
+}
+
 /// Whether `door` has moved from where it stood: one the story slides away (into the floor, into a wall) is never
 /// told as opened.
 fn slid(player: &Player, door: &str) -> Result<bool, BridgeError> {
@@ -778,7 +815,7 @@ pub(super) fn closed(player: &mut Player, door: &str) -> Result<bool, BridgeErro
     if player.travel.chart.open.get(door).is_some_and(|t| t.elapsed() < DOOR_AGE) {
         return Ok(false);
     }
-    if spent(player, door)? {
+    if spent(player, door)? || seen_through(player, door) {
         return Ok(false);
     }
     // (One the story has taken away is no door in the way: a gate that stands in for another later on. Nor is one

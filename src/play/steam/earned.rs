@@ -65,12 +65,14 @@ const BY_FLAGS: [(&str, &[&str]); 17] = [
 const BY_COUNT: [(&str, usize); 7] =
     [("Roleplayer", 10), ("Bedrolls and Breakfast", 4), ("Dig for Victory", 5), ("Homebrewer", 3), (crate::play::story::upkeep::busk::BUSKER, 100), (BOOKWORM, 100), (PUNCH_DRUNK, 20)];
 
+/// "Defeat the guardian of the forge without using the forge hammer."
+const GRYM_FATE: &str = "A Grym Fate";
 /// The achievements for somebody's death, and what must not have been seen in the fight before it: the achievement, who dies (its GUID), and the spell cast or the
 /// status laid that spoils it ("" where nothing does).
 const BY_DEATH: [(&str, &str, &[&str]); 7] = [
     ("Devil's in the Details", "ed103005-fd71-457d-ae6c-39654bbd8f2e", &[]),
     ("Pest Control", "e6b2f3ba-2d02-4507-8680-6047322e1a4b", &["Target_FOR_SpiderQueen_HatchEggs"]),
-    ("A Grym Fate", "2a5997fc-5f2a-4a13-b309-bed16da3b255", &["UND_ADAMANTINEFORGE_HAMMERHELPER"]),
+    (GRYM_FATE, "2a5997fc-5f2a-4a13-b309-bed16da3b255", &["UND_ADAMANTINEFORGE_HAMMERHELPER"]),
     (
         "Non-Invasive Procedure",
         "e58b8b34-038b-4858-b817-c2a8096a9381",
@@ -291,9 +293,10 @@ impl Earned {
         self.marks.contains_key(&spoiler(name))
     }
 
-    /// The achievement spoilt in the fight under way, if one is.
+    /// The achievement spoilt in the fight under way, if one is. (But for Grym's, his fall without his forge's hammer: a campaign fights him with it. The hammer's first drop, which lets
+    /// the platform down before he comes, had the fight that makes level 6 taken back as it began, three times over, 2026-12-25.)
     pub(crate) fn spoilt_fight(&self) -> Option<&'static str> {
-        BY_DEATH.iter().map(|(name, _, _)| *name).chain([NO_FREE_LUNCHES.0]).find(|name| self.spoilt(name))
+        BY_DEATH.iter().map(|(name, _, _)| *name).chain([NO_FREE_LUNCHES.0]).find(|name| *name != GRYM_FATE && self.spoilt(name))
     }
 
     /// Notes the flag set.

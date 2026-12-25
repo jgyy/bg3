@@ -55,6 +55,21 @@ impl Watcher {
     }
 }
 
+/// The things and marks of the level's files within `reach` metres of `at` on its floor (their GUIDs), the nearest first, `most` of them at the most: what the game is asked about to learn of
+/// a spot nobody stands on.
+pub(crate) fn things_by(player: &Player, at: Pos, reach: f64, most: usize) -> Vec<String> {
+    let Some(map) = player.travel.chart.maps.peek(&player.travel.chart.fixtures.level) else { return Vec::new() };
+    let mut about: Vec<(f64, &String)> = map
+        .spots
+        .iter()
+        .map(|(thing, spot)| (flat_distance(*spot, at), spot, thing))
+        .filter(|(d, spot, _)| *d <= reach && (spot[1] - at[1]).abs() < SAME_FLOOR)
+        .map(|(d, _, thing)| (d, thing))
+        .collect();
+    about.sort_by(|a, b| a.0.total_cmp(&b.0));
+    about.into_iter().take(most).map(|(_, thing)| thing.clone()).collect()
+}
+
 /// Whether a step from `from` to `to` is watched: a watcher sees its end or its middle, or stands within `berth` metres of
 /// one of them with nothing of the map in between.
 pub(super) fn watched(watchers: &[Watcher], grid: &Grid, from: Pos, to: Pos, berth: f64) -> bool {

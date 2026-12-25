@@ -66,6 +66,12 @@ pub(super) fn look(player: &mut Player, host: &str) -> Result<(), BridgeError> {
         player.story.lava = Lava::default();
         return Ok(());
     }
+    // (A save loaded: what burned after it was made burns no more. The fires of the fight before it were kept for lava still.)
+    if player.loaded_at.zip(player.story.lava.looked).is_some_and(|(loaded, (_, at))| at < loaded) {
+        player.story.lava = Lava::default();
+        player.story.ground = super::Ground::default();
+        player.travel.chart.forget_way();
+    }
     if player.story.lava.looked.is_some_and(|(from, at)| super::super::distance3(from, here) < ANEW.0 && at.elapsed() < ANEW.1) {
         return Ok(());
     }

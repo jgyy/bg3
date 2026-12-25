@@ -108,6 +108,28 @@ pub(crate) fn climbing(player: &mut Player, who: &str, at: Pos) -> Result<bool, 
     on_one(player, who, at)
 }
 
+/// Whether `who`, standing at `at`, has climbed the ladder it was last ordered up and come off it at another height than the map has its end at: told once a climb, and
+/// the way on is then found afresh from there. (The roots up to the monastery's roof let it out two metres above where the map has it. The climb was taken for one not
+/// done, the order given again once the other three were up as well, and it took Karlach down to the foot alone, 2026-12-25.)
+pub(crate) fn came_out_elsewhere(player: &mut Player, who: &str, at: Pos) -> Result<bool, BridgeError> {
+    let begins = begins(player.speed);
+    let Some(climb) = player.travel.ladders.get(guid(who)).filter(|c| !c.reached && c.since.elapsed() > begins && c.since.elapsed() < LED_BACK) else { return Ok(false) };
+    if !past_its_end(at[1], climb.foot[1], climb.far) || player.bridge.has_status(who, CLIMBING)? {
+        return Ok(false);
+    }
+    log_info!(LOG, "{who} came off the {} at a height of {:.1}, not {:.1}: the way on is found afresh from there", climb.ladder, at[1], climb.far);
+    if let Some(climb) = player.travel.ladders.get_mut(guid(who)) {
+        (climb.reached, climb.far) = (true, at[1]);
+    }
+    Ok(true)
+}
+
+/// Whether the height `at` lies off the end `far` of a ladder begun at the height `foot`, but far nearer to it than to the foot.
+fn past_its_end(at: f64, foot: f64, far: f64) -> bool {
+    let off = (at - far).abs();
+    off > OFF_LADDER && 3.0 * off <= (at - foot).abs()
+}
+
 /// Whether the climb last ordered of `who`, up `ladder`, came to nothing: the game took the order and dropped it (the
 /// ladder was taken by one coming the other way, or its climber was held up), and `who` stands where it stood: how many
 /// times in a row it had been ordered again before. Such an order is given again at once, [`AGAIN_MOST`] times, and is no
@@ -284,6 +306,14 @@ mod tests {
         assert!(!on_the_ladder([-39.8, 18.1, -355.6], foot, top, soon, false, begins), "stepped off at the top");
         assert!(!on_the_ladder([-41.0, 14.4, -356.5], foot, top, Duration::from_secs(13), true, begins), "a climb that did not end is given up on");
         assert!(!on_the_ladder([-41.0, 16.9, -340.0], foot, top, soon, false, begins), "walked on down a slope from its top: off it");
+    }
+
+    #[test]
+    fn one_let_out_above_the_ladder_s_end_has_climbed_it() {
+        assert!(past_its_end(24.4, 13.3, 22.5), "two metres above it");
+        assert!(!past_its_end(22.5, 13.3, 22.5), "at its end: nothing to find afresh");
+        assert!(!past_its_end(13.3, 13.3, 22.5) && !past_its_end(18.0, 13.3, 22.5), "at the foot, or half way up");
+        assert!(past_its_end(12.0, 22.5, 13.3), "and down one");
     }
 
     #[test]

@@ -301,7 +301,7 @@ const BOO_SAVED: &str = "ORI_Minsc_State_BooSaved_86765e52-75f0-4b7a-a346-c55265
 /// Boo is dead.
 const BOO_DEAD: &str = "GLO_Boo_State_Dead_547e9b0b-f638-409a-889a-e4b35374a71b";
 /// Minsc is of the company.
-const MINSC_JOINED: &str = "GLO_Origin_PartOfTheTeam_Minsc_3510cd49-7ff6-475c-829b-d4d68a07b085";
+pub(super) const MINSC_JOINED: &str = "GLO_Origin_PartOfTheTeam_Minsc_3510cd49-7ff6-475c-829b-d4d68a07b085";
 /// The Emperor would not shield him.
 const NOT_SAVED: &str = "ORI_Minsc_State_NotSavedFromAbsolute_c8fdabdd-a9fa-4dbb-b693-9c7b12e1f56b";
 /// He was turned down.

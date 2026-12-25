@@ -441,9 +441,9 @@ fn take_all(player: &mut Player, host: &str, what: &str, body: bool) -> Result<T
     let taken = player.story.loot.took.is_some_and(|t| t.elapsed() >= TAKEN_TIME);
     let mut how = Taking::Done;
     if !taken && !player.bridge.is("IsInventoryEmpty", what)? {
-        // (Told once more, the host standing still by now: the order goes unheard now and then, and twenty of a hundred and sixty-five containers were left as "it does
-        // not open" in two hours, 2026-12-23, a chest and a backpack the party came back for among them.)
-        if !body && player.story.loot.took.is_none() && !player.story.loot.asked_again && since.elapsed() >= ASKED_AGAIN {
+        // (Told once more where the order went unheard, as one in eight does, 2026-12-23. Never one the game is at: a slow lid's window came up as it was told again, and was closed by that, 2026-12-25.)
+        let heard = player.state.last_use.as_ref().is_some_and(|(used, at)| *at >= since && crate::bridge::osi::guid(used) == crate::bridge::osi::guid(what));
+        if !body && !heard && player.story.loot.took.is_none() && !player.story.loot.asked_again && since.elapsed() >= ASKED_AGAIN {
             player.story.loot.asked_again = true;
             log_debug!(LOG, "{what}: no window yet (open: {}): told to be opened once more", player.bridge.is("IsOpened", what)?);
             player.bridge.call("Use", &[json!(host), json!(what), json!(1), json!(1), json!("bg3bot_open")])?;
@@ -683,7 +683,12 @@ fn near_enough(player: &mut Player, host: &str, thing: &str, food: bool, in_stri
     let short = super::chart::walk_length(player, host, from, to)?.is_some_and(|walk| walk <= times * crate::bridge::osi::flat_distance(from, to) + more);
     // (And one the party can walk back: a teleport ladder into the druids' inner grove was taken for a backpack, and the party stood in
     // a pocket there. In passing, nothing is jumped for.)
-    Ok(short && super::chart::comes_back(player, host, from, to)? != Some(false) && (food || !in_stride || super::chart::on_foot(player, host, from, to)?))
+    if !short || super::chart::on_foot(player, host, from, to)? {
+        return Ok(short && super::chart::comes_back(player, host, from, to)? != Some(false));
+    }
+    // (Jumped for, and the way back as short: a bottle of wine down a ledge left the party 212 m from the axe it had stood 3 m from, 2026-12-25.)
+    let back = super::chart::walk_length(player, host, to, from)?;
+    Ok((food || !in_stride) && back.is_some_and(|back| back <= times * crate::bridge::osi::flat_distance(from, to) + more.min(DETOUR)))
 }
 
 /// The nearest container not yet emptied within `reach` metres of the host, on its floor (or floors near it, for a
@@ -697,7 +702,7 @@ fn nearest_cache(player: &mut Player, host: &str, reach: f64, hungry: bool) -> R
     }
     player.story.loot.deferred.retain(|(_, since)| since.elapsed() < lock::DEFER);
     // (A locked one is walked to only by a host that holds the tools to pick it, and where nobody was seen by it.)
-    let picks = lock::equipped(player, host)?;
+    let (picks, quests) = (lock::equipped(player, host)?, player.story.lead.quests);
     let loot = &player.story.loot;
     let flat = |at: &[f64; 3]| crate::bridge::osi::flat_distance(*at, here);
     let on_the_way = |at: &[f64; 3]| reach >= FAR_AFIELD || flat(at) <= AT_HAND || super::chart::passes_by(player, here, *at, AT_HAND);
@@ -711,7 +716,7 @@ fn nearest_cache(player: &mut Player, host: &str, reach: f64, hungry: bool) -> R
                 && (reach == f64::MAX || !loot.round.contains(n))
                 && (picks || !loot.locked.contains(n))
                 && !loot.is_put_off(n)
-                && (((at[1] - here[1]).abs() <= if reach > IN_PASSING { SAME_FLOORS } else { SAME_FLOOR } && flat(at) <= reach && on_the_way(at))
+                && (((at[1] - here[1]).abs() <= if reach > IN_PASSING { SAME_FLOORS } else { SAME_FLOOR } && flat(at) <= about::worth_going(quests, n, reach) && on_the_way(at))
                     || (food && (at[1] - here[1]).abs() <= HUNGRY_REACH.1 && flat(at) <= HUNGRY_REACH.0.min(food::worth_walking(loot.food.supplies_in(n)))))
         })
         .min_by(|a, b| {

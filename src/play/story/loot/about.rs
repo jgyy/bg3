@@ -25,6 +25,31 @@ pub(crate) enum Had {
     Loose,
 }
 
+/// What a container looks like that is worth a walk off the way by itself: somebody's chest, not a sack or a basket.
+const CHESTS: [&str; 8] = ["Chest", "Safe", "Coffer", "Strongbox", "Casket", "Sarcophagus", "Coffin", "Reliquary"];
+/// What the names of things are like that are found nowhere else: put down by hand, or to wear and to fight with.
+const RARE: [&str; 5] = ["UNI_", "MAG_", "WPN_", "ARM_", "Scroll"];
+
+/// How far off the container `name` is walked to by a party free to go up to `reach` metres: a sack or a basket only as far as in passing, where the party plays for its quests. (On the way from
+/// one shadow to the next the hunt went 27 m for a pile of sacks and 21 m for one that would not open, a dozen of them in a minute, 2026-12-25; the user, that day: "picking items is good but
+/// still a lot of roaming around".)
+pub(super) fn worth_going(quests: bool, name: &str, reach: f64) -> f64 {
+    if !quests || reach == f64::MAX || CHESTS.iter().any(|c| name.contains(c)) {
+        reach
+    } else {
+        reach.min(super::IN_PASSING)
+    }
+}
+
+/// Whether `name` is a stop of its own on the round of a land for a party that plays for its quests: a chest, or a thing put down by hand. The rest is had as the round comes by it: nine
+/// hundred sacks, bottles and plates of the shadow-cursed lands would be a stop each.
+fn a_stop(kind: Had, name: &str) -> bool {
+    match kind {
+        Had::Cache => CHESTS.iter().any(|c| name.contains(c)),
+        Had::Loose => name.starts_with("S_") || RARE.iter().any(|r| name.contains(r)),
+    }
+}
+
 /// What of the level is to be had still, with where each stands: the containers not emptied yet (those locked only where the host can pick them) and the
 /// things worth picking up.
 pub(crate) fn to_be_had(player: &mut Player, host: &str) -> Result<Vec<(Had, String, Pos)>, BridgeError> {
@@ -35,7 +60,8 @@ pub(crate) fn to_be_had(player: &mut Player, host: &str) -> Result<Vec<(Had, Str
     let open = |n: &String| !loot.emptied.contains(n) && !loot.traps.bites(n) && (picks || !loot.locked.contains(n)) && !loot.is_put_off(n);
     let containers = containers.into_iter().filter(|(n, _)| open(n)).map(|(n, at)| (Had::Cache, n, at));
     let lying = lying.into_iter().filter(|(n, _, _)| !loot.loose.done(n) && !loot.is_put_off(n)).map(|(n, at, _)| (Had::Loose, n, at));
-    Ok(containers.chain(lying).collect())
+    let quests = player.story.lead.quests;
+    Ok(containers.chain(lying).filter(|(kind, n, _)| !quests || a_stop(*kind, n)).collect())
 }
 
 /// Goes after `thing`, at `at`, from now on (the looting walks there and takes it): whether it does. Where the way there leads nowhere back it is left for good, and
@@ -121,4 +147,19 @@ fn worth_of(player: &mut Player, id: i64) -> Result<i64, BridgeError> {
     let Ok(data) = player.bridge.ui_data_at(id, &["Object"]) else { return Ok(0) };
     let Some(item) = data.value("EntityUUID").and_then(Value::as_str) else { return Ok(0) };
     Ok(player.bridge.query("ItemGetGoldValue", &[json!(item), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).unwrap_or(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chest_is_worth_a_walk_and_a_sack_is_not() {
+        assert_eq!(worth_going(true, "CONT_GEN_Burlap_Sack_G_027_dee8f395", 30.0), 10.0);
+        assert_eq!(worth_going(true, "CONT_GEN_Chest_Wood_A_84ec6a8d", 30.0), 30.0);
+        assert_eq!(worth_going(false, "CONT_GEN_Burlap_Sack_G_027_dee8f395", 30.0), 30.0);
+        assert_eq!(worth_going(true, "CONT_GEN_Burlap_Sack_G_027_dee8f395", f64::MAX), f64::MAX);
+        assert!(a_stop(Had::Loose, "S_TWN_Hospital_SurgeonTeachingMethods_84eff29e") && !a_stop(Had::Loose, "CONS_Drink_Wine_A_016_3eae796c"));
+        assert!(a_stop(Had::Cache, "CONT_GEN_Chest_Heavy_A") && !a_stop(Had::Cache, "CONT_GEN_Basket_Wicker_A_007"));
+    }
 }

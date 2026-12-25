@@ -132,7 +132,7 @@ pub struct Gear {
     /// the party's things by kind (a part of their templates' names), each with the thing found of it and when it was looked for
     pub(super) kinds: HashMap<String, (Instant, Option<String>)>,
     /// what is known of the Adamantine Forge
-    forge: forge::Forge,
+    pub(crate) forge: forge::Forge,
     /// when the gear was last checked
     checked: Option<Instant>,
     /// when what the host holds was last looked at
@@ -234,7 +234,8 @@ pub fn light(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeErro
         for item in &carried {
             if torch(player, item)? {
                 // (What it held is remembered: back in hand once the torch is put away.)
-                player.story.gear.stowed = held.clone();
+                // (What it strikes with, not the bow it may have drawn: a crossbow was "taken back" for the torch and the torch stayed, 2026-12-25.)
+                player.story.gear.stowed = text(player, "GetEquippedItem", &[json!(host), json!(HANDS.0), Value::Null], 2)?;
                 log_info!(LOG, "the host lights a torch against the shadow curse");
                 player.bridge.call("Equip", &[json!(host), json!(item), json!(0), json!(0), json!(1)])?;
                 return Ok(Some(Step::Acted("lit a torch".into())));
@@ -395,12 +396,14 @@ pub fn arms(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         for (i, item) in carried.iter().enumerate() {
             let Some(weapon) = stats_of[i].as_ref().and_then(|stat| known.get(stat).copied()) else { continue };
             // (Nor is what the story needs as it is: the Spear of Night is carried, not fought with.)
-            if !wearable_by_name(item) || worn[i] == Some(1) || walkthrough::needed(item) {
+            // (But for what is found to be fought with: the Blood of Lathander lay in the pack as a thing the story asks for.)
+            let weapon = stats_of[i].as_ref().map_or(weapon, |stat| weapon.of(stat, &gifts, &members));
+            if !wearable_by_name(item) || worn[i] == Some(1) || walkthrough::needed(item) && weapon.meant.is_none() {
                 continue;
             }
             // (What the story lends the party is no weapon, whatever hand it goes in.)
             if slots[i] == Some(if weapon.ranged { RANGED_HAND } else { MAIN_HAND }) {
-                spare.push((item.clone(), stats_of[i].as_ref().map_or(weapon, |stat| weapon.of(stat, &gifts, &members)), owner.clone()));
+                spare.push((item.clone(), weapon, owner.clone()));
             }
         }
     }
@@ -426,10 +429,10 @@ pub fn arms(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
             let free = ranged || text(player, "GetEquippedItem", &[json!(member), json!(HANDS.2), Value::Null], 2)?.is_none();
             // (One the story needs as it is, held already, is put back for any other.)
             let now = match &held {
-                Some(item) if walkthrough::needed(item) => 0.0,
                 Some(item) => {
                     let stat = stat_names(player, std::slice::from_ref(item))?.pop().flatten();
-                    stat.and_then(|stat| known.get(&stat).and_then(|w| w.of(&stat, &gifts, &members).serves_to(&member, free))).unwrap_or(0.0)
+                    let weapon = stat.and_then(|stat| known.get(&stat).map(|w| w.of(&stat, &gifts, &members)));
+                    weapon.filter(|w| w.meant.is_some() || !walkthrough::needed(item)).and_then(|w| w.serves_to(&member, free)).unwrap_or(0.0)
                 }
                 None => 0.0,
             };
@@ -812,6 +815,9 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
 const SOCKET_NEAR: f64 = 2.5;
 /// How close will do where no way leads nearer.
 const SOCKET_FAR: f64 = 4.0;
+/// How close will do at the Arcane Tower's generator, a broad machine whose place is told by its middle. (The party stood at its foot with the bloom, 4.09 m off that, and walked up
+/// to it on and on, 2026-12-25.)
+const GENERATOR_FAR: f64 = 5.5;
 /// How long a socket filled is given to tell the story of it.
 const SOCKET_PACE: Duration = Duration::from_secs(6);
 
@@ -837,7 +843,8 @@ pub fn socket(player: &mut Player, who: &str, name: &str, altar: &str, gems: &[&
         log_info!(LOG, "{name}: the party has {} of the {count} gems {altar} takes", held.len());
         return Ok(None);
     }
-    if !travel::walk_up(player, who, altar, SOCKET_NEAR, SOCKET_FAR, name)? {
+    let generator = altar.contains("ArcaneTower_Generator");
+    if !travel::walk_up(player, who, altar, SOCKET_NEAR, if generator { GENERATOR_FAR } else { SOCKET_FAR }, name)? {
         return Ok(Some(Step::Acted(format!("{name}: walking up to the altar"))));
     }
     held.truncate(count);
@@ -851,7 +858,6 @@ pub fn socket(player: &mut Player, who: &str, name: &str, altar: &str, gems: &[&
     let gem = |i: usize| held.get(i).map_or(null, |(g, _)| *g);
     log_info!(LOG, "{name}: {who} sets {} in {altar}", held.iter().map(|(g, _)| *g).collect::<Vec<_>>().join(", "));
     // (The tower's generator is told itself as what it becomes (`SetCanInteract` on it), and its script does not take the bloom out of the world.)
-    let generator = altar.contains("ArcaneTower_Generator");
     player.bridge.raise("Combined", &[json!(altar), json!(gem(0)), json!(gem(1)), json!(gem(2)), json!(null), json!(who), json!(if generator { altar } else { gem(0) })])?;
     // (The story takes the first gem out of the world itself; the others went into the altar with it. Not the skeleton's script: the forsaken skull stayed in the
     // pack, and the sewers' headless ghost followed whoever carried it, 2026-12-21.)

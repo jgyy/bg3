@@ -150,6 +150,8 @@ pub enum Done {
     Held(&'static str),
     /// an item is in nobody's pack of the party
     Lacks(&'static str),
+    /// the party has this much gold for a round of the shops to be begun, or this much for the one under way to go on
+    Purse(i64, i64),
     /// an item lies out of every pack within some metres of an object (laid there: the item, the object, the metres)
     Laid(&'static str, &'static str, f64),
     /// somebody (or something) is not there to see any more (the story has taken it away)
@@ -417,7 +419,7 @@ pub(crate) mod interlude;
 pub mod progress;
 mod quests;
 pub(super) mod tadpoles;
-pub(crate) use tadpoles::missed;
+pub(crate) use tadpoles::{call_awaited, missed};
 mod waypoints;
 pub(crate) use waypoints::BARRED;
 
@@ -459,7 +461,7 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 95] = [
+const PARTS: [&[Objective]; 100] = [
     act1::LINE,
     act1::grove::LINE,
     tadpoles::ACT1,
@@ -477,6 +479,7 @@ const PARTS: [&[Objective]; 95] = [
     act1::side::forge::BOOTS_LINE,
     act1::after::B2,
     act1::side::forge::LINE,
+    act1::side::forge::WORKED,
     act1::side::hidden::deep::LINE,
     act1::side::underdark::HEAD,
     act1::after::C1,
@@ -490,8 +493,13 @@ const PARTS: [&[Objective]; 95] = [
     act1::after::C2,
     waypoints::WILD,
     act1::EXIT_A,
+    act1::side::lathander::MONASTERY,
+    act1::CRECHE_IN,
     act1::side::creche::LINE,
     act1::side::lathander::LINE,
+    act1::CRECHE_EGG,
+    act1::side::inquisitor::LINE,
+    act1::side::creche::SPECIMENS,
     act1::EXIT_B,
     tadpoles::ACT2,
     act2::trip::LINE,
@@ -512,7 +520,6 @@ const PARTS: [&[Objective]; 95] = [
     curse::LINE,
     waypoints::SHADOWS,
     act2::EXIT,
-    tadpoles::SHORE,
     interlude::LINE,
     tadpoles::RIVINGTON,
     tadpoles::BEACH,
@@ -628,7 +635,7 @@ mod tests {
         (3, "strike down the false paladins at the tollhouse"), // the Risen Road, the wetlands, the owlbear's cave
         (4, "enter the goblins' temple"),                       // the Underdark, the goblin camp
         (5, "take the road to the Mountain Pass"),              // late first act: the githyanki patrol, the hag's swamp
-        (6, "go down to the Shadow-Cursed Lands"),              // the end of the first act
+        (7, "go down to the Shadow-Cursed Lands"),              // the end of the first act
         (8, "go back down to the Nightsong's door"),            // the middle of the second act: the Shadowfell
         (8, "step into the pool to the Shadowfell"),
         (8, "storm Moonrise Towers up to the door of its roof"), // Moonrise Towers and Ketheric Thorm
@@ -717,6 +724,7 @@ mod tests {
     fn every_objective_names_a_guid() {
         for o in MAIN_LINE {
             let target = match o.goal {
+                Goal::Take(kind) if kind.starts_with('~') => continue,
                 Goal::Use(t)
                 | Goal::UseOnce(t)
                 | Goal::Talk(t)

@@ -519,8 +519,7 @@ pub(crate) fn unseen(player: &mut Player, host: &str, what: &str, name: &str) ->
     Ok(None)
 }
 
-/// How many volleys of the party's a locked door is given to break under, and how many of them may leave it whole before its lock is
-/// picked instead.
+/// How many volleys of the party's a locked door is given to break under, and how many may leave it whole before its lock is picked instead.
 const VOLLEYS: (u32, u32) = (10, 2);
 
 /// Whether a door that has taken `volleys`, with `now` of the `first` hit points it had before them, is worth another.
@@ -548,9 +547,10 @@ pub(crate) fn batter(player: &mut Player, who: &str, door: &str, name: &str) -> 
     Ok(true)
 }
 
-/// Whether blows break `door`: the game has it so, and it is not rubble that takes no harm from a common blow.
+/// Whether blows break `door`: the game has it so, and it is not rubble that takes no harm from a common blow (Lavernica's shrugs off less than ten: six rolls lost, 2026-12-25).
 pub(crate) fn breakable(player: &Player, door: &str) -> Result<bool, BridgeError> {
-    Ok(player.bridge.is("IsDestructible", door)? && player.bridge.hitpoints(door)?.is_some_and(|hp| hp > 0) && story::strikes::threshold(player, door)?.is_none())
+    let gives = player.bridge.is("IsDestructible", door)? && player.bridge.hitpoints(door)?.is_some_and(|hp| hp > 0);
+    Ok(gives && story::strikes::threshold(player, door)?.is_none_or(|least| least <= story::strikes::BLOW))
 }
 
 /// Has each of the party within `near` metres of `what` strike it once, from where they stand where they know a cantrip for it.

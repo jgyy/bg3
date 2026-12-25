@@ -1,7 +1,7 @@
 //! The ways up and down no walk takes: ladders (and which floor each leads to), the climbs no file lists, and the gates
 //! whose ground the grid leaves out.
 
-use crate::bridge::osi::{flat_distance, Pos};
+use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::map::grid::{place_of, Grid, Node, CELL, STEP};
 use crate::map::route::Link;
 
@@ -97,7 +97,7 @@ pub(in crate::play::story) fn near_a_climb(at: Pos) -> bool {
 
 /// The jumps the router does not plan of itself (a ledge higher than its own jumps go, a gap over what the map takes for
 /// deep water): the level and the two spots, seen jumped between in the game where nothing else is said.
-pub(super) const LEAPS: [(&str, Pos, Pos); 10] = [
+pub(super) const LEAPS: [(&str, Pos, Pos); 13] = [
     // (The platform in the colony under Moonrise where the portal out of it opens.)
     ("SCL_Main_A", [869.25, -52.65, -36.25], [869.25, -49.3, -32.25]),
     // (The sunken floor of the colony's Necrotic Laboratory, where Mol's eyepatch lies, 2.3 m under the walkway round it: the router jumped the
@@ -105,6 +105,8 @@ pub(super) const LEAPS: [(&str, Pos, Pos); 10] = [
     // 94 m off and the game allows no fast travel there: after ninety seconds a save was loaded, seven minutes gone, 2026-12-20. Down it was
     // seen jumped by all four, from this spot to that.)
     ("SCL_Main_A", [706.75, 11.04, -104.25], [707.25, 13.32, -100.25]),
+    // (The colony's vault, from its puzzle's console back up onto the brain's rim, 1.4 m higher over a gap of 3.9 m: jumped down there, the party had no way out, 2026-12-25.)
+    ("SCL_Main_A", [737.25, 10.96, -109.75], [734.75, 12.35, -106.75]),
     // (The rift by the waterfall south-east of the Underdark's beach, crossed to the cragged rock that leads down into the
     // kuo-toa's cove: from its rim onto a mushroom's cap a metre and a half off and as much lower, and from that cap up
     // onto the next, a metre off and a good metre higher. The map has deep water under both, and the router jumps over
@@ -123,6 +125,12 @@ pub(super) const LEAPS: [(&str, Pos, Pos); 10] = [
     ("CTY_Main_A", [-6486.75, -49.8, 2929.75], [-6487.25, -48.0, 2932.25]),
     ("CTY_Main_A", [-6479.75, -51.5, 2915.25], [-6478.75, -49.7, 2911.75]),
     ("CTY_Main_A", [-6479.25, -48.4, 2909.25], [-6482.75, -48.3, 2908.25]),
+    // (The Astral Prism: from the rock the party comes out on to the one with the guardian's cave and the portal back, 21 m across and 9 m down, jumped in the gravity of that place alone
+    // (`jumps::ASTRAL_JUMP`), where nobody is hurt by a fall. Read off the game's ground, 2026-12-25.)
+    ("CRE_Main_A", [1800.25, 42.2, 363.75], [1782.25, 32.8, 352.25]),
+    // (The rocks south of the corridor to the Blood of Lathander, from the first of its rooms round the second barrier of light into the next: three metres across. The crystal that feeds
+    // the barrier is out of sight of the room's floor, and the party stood before it for a minute, 2026-12-25: "stuck in secret chamber fix it"; bg3.wiki, Secret Chamber: "climb them, then follow the path".)
+    ("CRE_Main_A", [1121.75, 1.0, -796.75], [1118.75, 0.3, -796.75]),
 ];
 
 /// The jumps down over deep water, which the router will not plan of itself (one who comes up short drowns), each well
@@ -164,7 +172,7 @@ pub(super) const CROSSINGS: [(&str, Pos, Pos); 3] = [
 
 /// The gates and doors whose ground the level's grid leaves out (they stand on it, shut, in the game's files): the
 /// level, the gate, and the two spots either side of it between which a character walks while it stands open.
-pub(super) const GATES: [(&str, &str, Pos, Pos); 10] = [
+pub(super) const GATES: [(&str, &str, Pos, Pos); 17] = [
     // (The hidden cave door of the myconids' refuge, Spaw's "guardian gate": the story destroys it once Spaw has told of the reward
     // (`UND_MyconidCircle_Event_RevealHiddenCave`, Act1_UND_MyconidCircle.txt:559-575), and a destroyed door has no position to ask for, so no
     // doorway was made of it and the map's ground ended 16 m short of the refuge, 2026-12-19. The corridor is 1.5 m wide: its sill and the hall
@@ -193,7 +201,55 @@ pub(super) const GATES: [(&str, &str, Pos, Pos); 10] = [
     // (The Soft-Step trial's passage door, opened by the lever of the key's room: the engine's ground runs through it, the map's does not, and
     // the way to the gem's door ran 220 cells round the hall, through the other trials, to a dead end 13 m short, 2026-12-19.)
     ("SCL_Main_A", "S_SHA_LightTrial_LockedDoor_95be693d-5cdd-4c07-809c-f166a649c331", [-812.5, -6.5, -760.75], [-812.5, -6.5, -756.75]),
+    // (The barrier of the githyanki captain's room, on the way down to the Inquisitor: a metre and a half of no ground under it, and nothing there once the captain has lowered it. The way
+    // to the Inquisitor and the statues' hallway ended 62 m short on the balcony of another room, and the crèche's questline was never done: the user, 2026-12-25.)
+    ("CRE_Main_A", "S_CRE_LathanderBarrier_CaptainsOffice_00f4e951-5514-43c7-8e45-4b1f77b2dba7", [1392.5, -2.3, -756.25], [1392.5, -2.3, -754.25]),
+    // (Rosymorn Monastery's barricades, twenty-five hit points each, and the crumbling wall of its barricaded room. The map has bare floor to both sides and a gap between, over which the
+    // ways jumped: the game refused every jump into them, the party went up to the gremishkas' den and back twice over, and the battleaxe, the weapons' puzzle and with them the Blood of
+    // Lathander were given up, 2026-12-25.)
+    ("CRE_Main_A", "BLD_GEN_Barricade_G_Wood_A_003_c7280b85-7a4f-47f4-aaed-0799f27fde68", [32.25, 23.2, 24.75], [36.75, 23.6, 24.75]),
+    ("CRE_Main_A", "BLD_GEN_Barricade_G_Wood_A_001_96a31bf8-7123-4b09-ac57-51470f4884c8", [94.25, 10.3, 45.25], [97.25, 10.2, 45.25]),
+    ("CRE_Main_A", "S_CRE_Monastery_WoodBarricade_e41dc5a9-6bec-4ca1-8644-958de450d86c", [57.25, 22.5, 51.25], [57.25, 22.5, 53.75]),
+    ("CRE_Main_A", "S_CRE_BarricadedRoom_CrackedWall_d97c756a-d5c8-4847-a654-b749d28aa9a5", [105.75, 22.8, 37.75], [105.75, 22.7, 40.25]),
+    // (Two of the three barriers of light across the corridor to the Blood of Lathander, each fed by a crystal of its own: see `SOURCES`. The one between them is gone round, over the rocks
+    // south of it: see `LEAPS`.)
+    ("CRE_Main_A", "S_CRE_LathanderBarrier_Corridor01_a7ab0437-1474-4d3b-9aba-1ce04629ede2", [1135.25, -2.3, -781.25], [1132.75, -2.3, -781.25]),
+    ("CRE_Main_A", "S_CRE_LathanderBarrier_Corridor03_c2d3eb3d-f3bb-4bc3-8257-25d751325d30", [1106.75, -2.3, -781.25], [1104.25, -2.8, -781.25]),
 ];
+
+/// The crystals the barriers of light draw on, each with the spots it is shot at from: the barrier falls as its crystal breaks (`DB_Destroyed`, Act1b_CRE_CrecheTraps.txt; bg3.wiki, Secret
+/// Chamber). The first stands south of its barrier, the other on the rocks under the north edge, seen from the ledge above it alone.
+const SOURCES: [(&str, &str, &[Pos]); 2] = [
+    ("S_CRE_LathanderBarrier_Corridor01", "S_CRE_PsionicBarrierPlaceholder_Pipe_Corridor01_On_3884113c-bd80-4c83-a530-f4ebbcf1f27a", &[[1137.25, -2.3, -782.25], [1137.25, -2.3, -784.75]]),
+    ("S_CRE_LathanderBarrier_Corridor03", "S_CRE_PsionicBarrierPlaceholder_Pipe_Corridor03_On_ace642ff-9034-4350-836d-de064c69329d", &[[1113.25, -4.5, -771.75], [1114.25, -2.7, -774.75]]),
+];
+
+/// What the names of barricades hold: planks across a way, which blows break down.
+const BARRICADE: &str = "Barricade_";
+
+/// Whether `item` is boards across a way of the party's, or a crumbling wall: broken down, not opened.
+fn is_boarded(item: &str) -> bool {
+    item.contains(BARRICADE) || item.contains(super::doors::CRUMBLING)
+}
+
+/// What is broken to open `item`, boards, a crumbling wall or a barrier of light, for one who stands at `from`, with the spots it is broken from. None for what is opened otherwise.
+pub(super) fn broken_by(item: &str, from: Pos) -> Option<(String, Vec<Pos>)> {
+    if let Some((_, crystal, spots)) = SOURCES.iter().find(|(barrier, ..)| item.contains(barrier)) {
+        return Some(((*crystal).to_string(), spots.to_vec()));
+    }
+    is_boarded(item).then(|| (item.to_string(), vec![before(item, from).unwrap_or(from)]))
+}
+
+/// The ground right before the gate `item`, on the side of it one who stands at `from` is on.
+fn before(item: &str, from: Pos) -> Option<Pos> {
+    let far = |spot: &Pos| flat_distance(*spot, from);
+    GATES.iter().find(|g| same(g.1, item)).map(|g| if far(&g.2) <= far(&g.3) { g.2 } else { g.3 })
+}
+
+/// The middles of the barricades, the crumbling walls and the barriers of light across the ways of `level`: no jump leads over one, whatever the map has for a gap there.
+pub(super) fn boarded_up(level: &str) -> impl Iterator<Item = Pos> + '_ {
+    GATES.iter().filter(move |g| g.0 == level && broken_by(g.1, g.2).is_some()).map(|g| [(g.2[0] + g.3[0]) / 2.0, (g.2[1] + g.3[1]) / 2.0, (g.2[2] + g.3[2]) / 2.0])
+}
 
 /// How far from a door's middle the ground to each side of it begins at most, in metres.
 const BESIDE: f64 = 2.0;

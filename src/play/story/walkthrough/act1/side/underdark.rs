@@ -88,6 +88,9 @@ const TURRETS: [&str; 4] = [
     "S_UND_ArcaneTurret_003_869b712b-9865-484f-9491-725ddfed23e5",
     "S_UND_ArcaneTurret_002_8f68ae5f-9b61-490d-affe-51da080ab41b",
 ];
+/// What a turret shot down bears: the story raises it again at once and switches it off for good (Act1_UND_ArcaneTower.txt:294-310). (Waited for to be dead, the two in the hall were
+/// shot down over and over, from the one to the other and back, for minutes, 2026-12-25.)
+const TURRET_OFF: &str = "UND_ARCANE_TURRET_DEACTIVATED";
 /// The step `name` that shoots down the turret `which` of [`TURRETS`], for a party that comes for Omeluum's mushrooms.
 const fn turret(name: &'static str, which: &'static str, down: &'static Done) -> Objective {
     Objective { optional: true, braves: true, rested: true, needs: Some(&Done::Flag(OMELUUM_SEARCHED)), ..plain(name, "WLD_Main_A", Goal::Attack(which), Done::Either(down, &TOWER_ON)) }
@@ -317,10 +320,10 @@ pub(crate) const LINE: &[Objective] = &[
     },
     // (The turrets' fire is borne, for what is out for here (`braves`): the way in passes turret 001's guns, which struck the host and Karlach for five
     // points a shot while Wyll carried a bloom, and fled from, the generator was never reached, 2026-12-19. Powered, they are off for good.)
-    turret("shoot down the turret on the way to the Arcane Tower", TURRETS[0], &Done::Dead(TURRETS[0])),
-    turret("shoot down the turret by the Arcane Tower's entrance", TURRETS[1], &Done::Dead(TURRETS[1])),
-    turret("shoot down the first turret in the Arcane Tower's hall", TURRETS[2], &Done::Dead(TURRETS[2])),
-    turret("shoot down the second turret in the Arcane Tower's hall", TURRETS[3], &Done::Dead(TURRETS[3])),
+    turret("shoot down the turret on the way to the Arcane Tower", TURRETS[0], &Done::Status(TURRET_OFF, TURRETS[0])),
+    turret("shoot down the turret by the Arcane Tower's entrance", TURRETS[1], &Done::Status(TURRET_OFF, TURRETS[1])),
+    turret("shoot down the first turret in the Arcane Tower's hall", TURRETS[2], &Done::Status(TURRET_OFF, TURRETS[2])),
+    turret("shoot down the second turret in the Arcane Tower's hall", TURRETS[3], &Done::Status(TURRET_OFF, TURRETS[3])),
     // The two mushrooms Omeluum asks for, on the tower's first floor: down from the entrance hall's south balcony by the fungus caps (`chart::ladders::DROPS`), with no power needed.
     Objective {
         optional: true,

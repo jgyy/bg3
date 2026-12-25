@@ -261,8 +261,11 @@ pub(crate) const MYCONIDS: &[&str] = &[BLURG, DERRYTH, OMELUUM];
 pub(crate) const ZHENTARIM: &[&str] = &[BREM];
 /// Grymforge, while the duergar are at peace with the party.
 pub(crate) const GRYMFORGE: &[&str] = &[GREYMON, KITH, GERGERANN];
-/// The mountain pass and the githyanki crèche, before the inquisitor is met.
-pub(crate) const CRECHE: &[&str] = &[ESTHER, JEERA];
+/// The githyanki crèche, before the inquisitor is met. (Lady Esther was of the round: the party left the crèche by the map for her a minute after it had come
+/// in, and all the crèche's quests with it, 2026-12-25.)
+pub(crate) const CRECHE: &[&str] = &[JEERA];
+/// The trail over the monastery.
+pub(crate) const TRAIL: &[&str] = &[ESTHER];
 /// Last Light Inn (Talli wherever she stands: at Moonrise's gate once the Nightsong is free).
 pub(crate) const LAST_LIGHT: &[&str] = &[TALLI, DAMMON, MATTIS, BARCUS];
 /// Reithwin's House of Healing, while it is at peace.
@@ -314,7 +317,7 @@ pub(crate) const CLOISTER: &[&str] = &[NOCTURNE];
 pub(crate) const HIGH_HALL: &[&str] = &[KOLL];
 
 /// Every round there is, in the order the story passes them.
-const ROUNDS: [&[&str]; 21] = [
+const ROUNDS: [&[&str]; 22] = [
     CAMP,
     GROVE,
     GROVE_AGAIN,
@@ -325,6 +328,7 @@ const ROUNDS: [&[&str]; 21] = [
     ZHENTARIM,
     GRYMFORGE,
     CRECHE,
+    TRAIL,
     LAST_LIGHT,
     REITHWIN,
     MOONRISE,

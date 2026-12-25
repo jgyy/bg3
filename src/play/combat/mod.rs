@@ -647,7 +647,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     if t.ready == Some(HELPLESS) && !acting::held(player, who)? {
         t.ready = None;
     }
-    if t.ready.is_some() || !settled(player, who, t)? {
+    if t.ready.is_some() || !settled(player, who, t)? || blasts::in_the_air(player, who) {
         return Ok(None);
     }
     if t.refused >= MAX_REFUSED {
@@ -701,11 +701,11 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     let mut focus = first_down(player, objective, &foes)?;
     // (Against Grym each keeps its post, dry ground in the lava, and works the forge.)
     let posted = plans::hammered(objective, &foes);
-    if posted && t.blows == 0 && (plans::hammer(player, who, t, &foes)? || plans::valve(player, who, t, &foes, 1.0, true)?) {
-        return Ok(Some(Step::Acted("worked the forge against Grym".into())));
+    if let Some(step) = if posted && t.blows == 0 { plans::at_the_post(player, who, t, &foes)? } else { None } {
+        return Ok(Some(step));
     }
     let foes = if posted { plans::drawn(player, who, foes)? } else { foes };
-    let movement = if posted { 0.0 } else { arts::metres(player, who, t)? };
+    let movement = if posted || story::gear::forge::flooded(player, who)? { 0.0 } else { arts::metres(player, who, t)? };
     let reach = if tactics::caster(who) { SPELL_RANGE } else { movement + MELEE_REACH };
     // (The one the party struck at last is struck at again where this one gets to it: seven goblins each struck once all stand.)
     if let Some(struck) = player.combat.last_target.clone().filter(|struck| foes.iter().any(|f| f.name == *struck && f.seen && f.distance <= reach && !f.asleep)) {
@@ -770,7 +770,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
             }
         }
     }
-    if let Some(step) = closing::keep(player, who, t, objective, movement)? {
+    if let Some(step) = closing::keep(player, who, t, objective, movement)?.map_or_else(|| arts::ward(player, who, t, &foes), |step| Ok(Some(step)))? {
         return Ok(Some(step));
     }
     if t.bonus > 0 && t.blows == 0 && !moves::quickens(player, who, t, &foes)? {

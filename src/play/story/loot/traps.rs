@@ -84,6 +84,19 @@ const CALL_FROM: f64 = 20.0;
 /// the bot's own time.
 const CALLED: (Duration, Duration) = (Duration::from_secs(20), Duration::from_millis(1500));
 
+/// The walk to beside a trap that throws whoever stands before it.
+#[derive(Debug, Clone)]
+struct Beside {
+    /// the trap
+    trap: String,
+    /// where the host is to stand (none, where no walk leads to such a spot from where it is)
+    spot: Option<Pos>,
+    /// since when it is walked to
+    since: Instant,
+    /// when the host was last ordered there
+    ordered: Option<Instant>,
+}
+
 /// What the disarming of traps remembers.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Traps {
@@ -115,6 +128,10 @@ pub(crate) struct Traps {
     hand: Option<(String, String, Instant)>,
     /// when that one, called and not there yet, was last waited for
     awaited: Option<Instant>,
+    /// the walk to beside a trap that throws whoever stands before it
+    beside: Option<Beside>,
+    /// when the others were last sent out of such a trap's blast
+    sheltered: Option<Instant>,
 }
 
 impl Traps {
@@ -347,6 +364,152 @@ const LET_BE: [&str; 7] =
 /// nineteen metres apart, with twenty rolls, two short rests and two and a half minutes, and some stood armed again a moment after (2026-12-23).
 const GONE_ROUND: [&str; 1] = ["S_HAG_SpikeTrap"];
 
+/// Traps that throw whoever stands before them metres off, by the brink of a chasm (by the start of their names): gone up to from beside, out of their blast, and disarmed before anybody walks
+/// on past them. The Dawnbreakers of the corridor to the Blood of Lathander: one blew Wyll off the ledge he was to shoot from, and to his death, 2026-12-25: "wyll died fix it" (the user).
+const HURLING: [&str; 1] = ["S_CRE_PulseTrap_Turret"];
+/// The blast of one of [`HURLING`]: how far behind the trap its cone begins, in metres, and half the cone's angle with a berth, in degrees ("Zone_CRE_PulseTrap_Blast": a cone of 100 degrees,
+/// begun three metres back, and whoever fails a save of 18 is thrown eight metres).
+const BLAST: (f64, f64) = (3.0, 58.0);
+/// How near one of [`HURLING`] the host is for it to be seen to, and how long the walk to beside it may be, in metres.
+const SEEN_TO_FROM: (f64, f64) = (14.0, 20.0);
+/// How near one of [`HURLING`] nobody stands to disarm it, and how often the host is ordered on to beside it, in the game's time.
+const BESIDE_IT: (f64, Duration) = (2.0, Duration::from_millis(1500));
+
+/// Whether the trap is one of [`HURLING`].
+fn hurls(trap: &str) -> bool {
+    HURLING.iter().any(|start| trap.starts_with(start))
+}
+
+/// Whether one who stands at `p` is before the trap at `at`, turned `yaw` degrees, and thrown by its blast.
+fn blasted(p: Pos, at: Pos, yaw: f64) -> bool {
+    let (sin, cos) = yaw.to_radians().sin_cos();
+    let (east, north) = (p[0] - at[0], p[2] - at[2]);
+    // (Turned by nothing it looks to the south.)
+    let (ahead, aside) = (-east * sin - north * cos + BLAST.0, (east * cos - north * sin).abs());
+    ahead > 0.0 && aside.atan2(ahead).to_degrees() <= BLAST.1
+}
+
+/// Sees to the nearest of [`HURLING`], whatever the party is about, however near the brink and on whose ever ground: the host walks to beside it and disarms it from there. The step, or None while
+/// none is near. (Left to [`disarm`], none was touched: they stand on what was the githyanki's guarded ground, and by a chasm.)
+pub(crate) fn hurling(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+    if player.story.loot.traps.asked.as_ref().is_some_and(|(trap, ..)| hurls(trap)) {
+        let rolled_at = player.story.loot.traps.asked.as_ref().map(|(trap, ..)| trap.clone()).unwrap_or_default();
+        if let Some(step) = answered(player, host)? {
+            shelter(player, host, &rolled_at)?;
+            return Ok(Some(step));
+        }
+    }
+    let traps = &player.story.loot.traps;
+    let armed: Vec<(String, Pos)> = traps.armed.iter().filter(|(name, _)| hurls(name) && !traps.waits(name) && traps.tries.get(name).is_none_or(|lost| *lost < TRIES)).cloned().collect();
+    if armed.is_empty() {
+        return Ok(None);
+    }
+    let Some(here) = player.bridge.position(host)? else { return Ok(None) };
+    let near = armed.into_iter().filter(|(_, at)| flat_distance(*at, here) <= SEEN_TO_FROM.0 && (at[1] - here[1]).abs() <= SAME_FLOOR);
+    let Some((trap, at)) = near.min_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here))) else { return Ok(None) };
+    let yaw = player.story.loot.traps.shapes.get(&trap).map_or(0.0, |(_, yaw)| *yaw);
+    let beside = |p: Pos| (BESIDE_IT.0..=STAND_OFF.1).contains(&flat_distance(p, at)) && (p[1] - at[1]).abs() <= IN_PASSING && !blasted(p, at, yaw);
+    if beside(here) {
+        if !super::lock::fetch(player, KIT, host)? {
+            log_info!(LOG, "{trap} is let be for a while: nobody holds a kit to disarm it with");
+            player.story.loot.traps.unreached(&trap);
+            return Ok(None);
+        }
+        player.bridge.stand_still(host)?;
+        // (Not while the others stand in its blast: the roll takes a few seconds, and the trap fires in them.)
+        let waited = player.story.loot.traps.beside.as_ref().filter(|b| b.trap == trap).map_or(Duration::ZERO, |b| b.since.elapsed());
+        if shelter(player, host, &trap)? && waited < SHELTERED_IN {
+            return Ok(Some(Step::Acted("the others step out of a trap's blast".into())));
+        }
+        log_info!(LOG, "{host} sets about disarming {trap} from beside it ({:.1} m)", flat_distance(at, here));
+        player.story.loot.traps.hand = Some((trap.clone(), host.to_string(), Instant::now()));
+        player.story.loot.traps.asked = Some((trap.clone(), player.state.cursor, Instant::now()));
+        let class = difficulty(player.state.level.as_deref());
+        player.bridge.call("RequestActiveRoll", &[json!(host), json!(trap), json!("SkillCheck"), json!("SleightOfHand"), json!(class), json!(0), json!(ROLL)])?;
+        return Ok(Some(Step::Acted("disarming a trap from beside it".into())));
+    }
+    let known = player.story.loot.traps.beside.clone().filter(|b| b.trap == trap && b.since.elapsed() < if b.spot.is_some() { WALK_TIME } else { LOOK_EVERY });
+    let going = match known {
+        Some(going) => going,
+        None => {
+            // (One that was walked to for so long is not got at.)
+            if player.story.loot.traps.beside.take().is_some_and(|b| b.trap == trap && b.spot.is_some()) {
+                log_info!(LOG, "no walk gets the host beside {trap}: let be for a while");
+                player.story.loot.traps.unreached(&trap);
+                return Ok(None);
+            }
+            let spots: Vec<Pos> = chart::ground_about(player, at, STAND_OFF.1 + 1.0, 0.5).into_iter().filter(|spot| beside(*spot)).collect();
+            let shut = travel::behind_a_door(player, host, &trap)?;
+            let ways = if shut { Vec::new() } else { chart::walks_to(player, host, here, &spots)?.unwrap_or_default() };
+            let best = spots.iter().zip(ways).filter_map(|(spot, way)| way.map(|way| (way, *spot))).min_by(|a, b| a.0.total_cmp(&b.0));
+            match best {
+                Some((way, spot)) if way <= SEEN_TO_FROM.1 => {
+                    log_info!(LOG, "{trap} throws whoever walks by into the chasm: the host walks {way:.0} m to beside it, at [{:.1}, {:.1}, {:.1}], to disarm it", spot[0], spot[1], spot[2]);
+                }
+                _ => log_info!(LOG, "{trap} is not seen to from here: {} spots beside it, the nearest {:?} m off, behind a door: {shut}", spots.len(), best.map(|(way, _)| way.round())),
+            }
+            Beside { trap: trap.clone(), spot: best.filter(|(way, _)| *way <= SEEN_TO_FROM.1).map(|(_, spot)| spot), since: Instant::now(), ordered: None }
+        }
+    };
+    let spot = going.spot;
+    let due = going.ordered.is_none_or(|t| t.elapsed() >= BESIDE_IT.1.div_f64(player.speed.max(1.0)));
+    player.story.loot.traps.beside = Some(Beside { ordered: if due { Some(Instant::now()) } else { going.ordered }, ..going });
+    let Some(spot) = spot else { return Ok(None) };
+    // (Whoever is thrown over the brink all the same costs no long way back: the game is saved before the trap is come near to, with the party together and out of its blast.)
+    if due && player.saved_at.is_none_or(|t| t.elapsed() >= SAVED_BEFORE) && flat_distance(here, at) > SAVED_FROM && travel::strays(player, host, SAVED_FROM, true)?.is_empty() {
+        log_info!(LOG, "saving the game (quicksave) before {trap}");
+        player.save()?;
+    }
+    if due {
+        travel::walk_to(player, host, spot, "bg3bot_walk")?;
+    }
+    shelter(player, host, &trap)?;
+    Ok(Some(Step::Acted("walking to beside a trap".into())))
+}
+
+/// How long the host, beside a trap that throws whoever stands before it, waits at the most for the others to be out of its blast.
+const SHELTERED_IN: Duration = Duration::from_secs(15);
+/// How far about such a trap those who come along are looked after, and how far from it the spots are they are sent to, in metres.
+const SHELTERED: (f64, f64) = (20.0, 9.0);
+/// How old the last save is for another to be made before such a trap, and how far from it that is made, in metres.
+const SAVED_BEFORE: Duration = Duration::from_secs(60);
+/// (See [`SAVED_BEFORE`].)
+const SAVED_FROM: f64 = 9.0;
+
+/// Sends whoever of the party but the `host` stands in the blast of `trap` to the nearest spot out of it, each to one of their own. Whether anybody stands in it still. (Karlach was beside the
+/// first Dawnbreaker, the dice in the air, as it threw Lae'zel, who had followed her into the room, into the chasm, 2026-12-25.)
+fn shelter(player: &mut Player, host: &str, trap: &str) -> Result<bool, BridgeError> {
+    let Some(at) = player.bridge.position(trap)? else { return Ok(false) };
+    let yaw = player.story.loot.traps.shapes.get(trap).map_or(0.0, |(_, yaw)| *yaw);
+    let (mut exposed, mut taken) = (Vec::new(), Vec::new());
+    for member in crate::play::story::party(player)? {
+        let Some(stands) = player.bridge.position(&member)? else { continue };
+        if !same(&member, host) && flat_distance(stands, at) <= SHELTERED.0 && (stands[1] - at[1]).abs() <= SAME_FLOOR && blasted(stands, at, yaw) && !chart::mid_jump(player, &member) {
+            exposed.push((member, stands));
+        } else {
+            taken.push(stands);
+        }
+    }
+    if exposed.is_empty() || player.story.loot.traps.sheltered.is_some_and(|t| t.elapsed() < BESIDE_IT.1.div_f64(player.speed.max(1.0))) {
+        return Ok(!exposed.is_empty());
+    }
+    player.story.loot.traps.sheltered = Some(Instant::now());
+    let spots: Vec<Pos> = chart::ground_about(player, at, SHELTERED.1, 0.5).into_iter().filter(|p| flat_distance(*p, at) >= BESIDE_IT.0 && !blasted(*p, at, yaw)).collect();
+    for (member, stands) in &exposed {
+        let free: Vec<Pos> = spots.iter().filter(|p| taken.iter().all(|t: &Pos| flat_distance(*t, **p) >= APART)).copied().collect();
+        let ways = chart::walks_to(player, member, *stands, &free)?.unwrap_or_default();
+        let nearest = free.iter().zip(ways).filter_map(|(spot, way)| way.filter(|way| *way <= SEEN_TO_FROM.1).map(|way| (way, *spot))).min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((way, spot)) = nearest else { continue };
+        log_info!(LOG, "{member} steps out of the blast of {trap}: {way:.0} m, to [{:.1}, {:.1}, {:.1}]", spot[0], spot[1], spot[2]);
+        taken.push(spot);
+        travel::walk_to(player, member, spot, "bg3bot_stand")?;
+    }
+    Ok(true)
+}
+
+/// How far apart those stand who are sent out of a blast, in metres.
+const APART: f64 = 1.0;
+
 /// Whether the trap is one of [`GONE_ROUND`].
 fn gone_round(trap: &str) -> bool {
     GONE_ROUND.iter().any(|start| trap.starts_with(start))
@@ -565,6 +728,15 @@ mod tests {
     /// An answer of the game's with `value` as its second argument.
     fn is(value: i64) -> Value {
         json!({ "ok": true, "args": ["x", value] })
+    }
+
+    #[test]
+    fn one_beside_a_dawnbreaker_or_behind_it_is_not_blasted() {
+        // (The second in the corridor to the Blood of Lathander, and where Wyll and Lae'zel stood when it threw them.)
+        let at = [1112.7, -2.3, -784.8];
+        assert!(blasted([1112.2, -2.3, -779.5], at, 180.0) && blasted([1114.8, -2.1, -776.8], at, 180.0), "before it");
+        assert!(!blasted([1116.25, -1.9, -786.75], at, 180.0), "on the rocks beside it");
+        assert!(!blasted([1112.7, -2.3, -788.0], at, 180.0), "behind it");
     }
 
     #[test]

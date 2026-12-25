@@ -23,8 +23,7 @@ const TWELFTH: i64 = 12;
 
 /// The stretches of the line that lead to none of what this campaign is for: the parasites and the gifts shared, the waypoints, the companions' own ends, the wyrm, the House of Hope, the
 /// Throne, the foundry and Gortash's fall. (Counsellor Florrick is let be with them: her execution is put off until somebody has heard of it, so not gone to she lives.)
-const LET_BE: [&[Objective]; 24] = [
-    tadpoles::SHORE,
+const LET_BE: [&[Objective]; 23] = [
     tadpoles::RIVINGTON,
     tadpoles::BEACH,
     tadpoles::ROUND,

@@ -40,8 +40,9 @@ const fn giant(template: &'static str, status: &'static str, strength: i64) -> E
     Elixir { template, status, striker: true, caster: false, strength: Some(strength) }
 }
 
-/// The elixirs, best first.
-const ELIXIRS: [Elixir; 23] = [
+/// The elixirs, best first. (Not the colossus's: its drinker is a size larger until the next long rest, and what a player opens standing close by does not open for one so large. Of the
+/// twelve chests and barrels tried in the minutes after Karlach drank it five stayed shut, of the thirty-nine before it two, 2026-12-25.)
+const ELIXIRS: [Elixir; 22] = [
     giant("CONS_Potion_Cloud_Giant_Strength_e6490cc8-7f81-4aac-95e8-a58ce5e88a31", "POTION_OF_STRENGTH_CLOUD_GIANT", 27),
     giant("CONS_Potion_Hill_Giant_Strength_c69fb092-2f4f-4688-82b6-7d92405626b1", "POTION_OF_STRENGTH_HILL_GIANT", 21),
     elixir("ALCH_Solution_Elixir_Bloodlust_45a775f8-2cf9-440d-b9eb-4ee5f17efca8", "ALCH_ELIXIR_BLOODLUST", true, false),
@@ -50,8 +51,6 @@ const ELIXIRS: [Elixir; 23] = [
     elixir("ALCH_Solution_Elixir_Meditation_Superior_fb16d5a8-866f-4c17-9591-0df1372b49c9", "ALCH_ELIXIR_MEDITATION_SUPERIOR", false, true),
     // (Ten hit points over its own and a bless until the next long rest.)
     elixir("CONS_Potion_Heroism_A_bb27cc17-5af9-4d53-818b-3e620f3f59f2", "POTION_OF_HEROISM", true, true),
-    // (The colossus: a size larger, and a die of four on every blow.)
-    elixir("ALCH_Solution_Elixir_Enlarge_0aacb1f9-116a-45ec-9b0c-cb436301d4b2", "ALCH_ELIXIR_ENLARGE", true, false),
     elixir("ALCH_Solution_Elixir_Criticals_44cd95a7-4791-4ace-bea0-a5ca4421171b", "ALCH_ELIXIR_CRITICALS", true, false),
     elixir("ALCH_Solution_Elixir_Meditation_Greater_8c7656f5-507a-4cee-8e15-320c968539f0", "ALCH_ELIXIR_MEDITATION_GREATER", false, true),
     elixir("ALCH_Solution_Elixir_Meditation_6f328fc5-6f54-4aad-959d-0825290a2763", "ALCH_ELIXIR_MEDITATION", false, true),
@@ -73,7 +72,7 @@ const ELIXIRS: [Elixir; 23] = [
 /// The elixirs bought for the day, and how many of each: the first of the list, one of each, and two of a giant's (the hag sells
 /// three of the hill giant's at her stall after every night, and the party has two who strike).
 pub(super) fn shopping() -> Vec<(&'static str, i64)> {
-    ELIXIRS[..9].iter().map(|e| (e.template, if e.strength.is_some() { 2 } else { 1 })).collect()
+    ELIXIRS[..8].iter().map(|e| (e.template, if e.strength.is_some() { 2 } else { 1 })).collect()
 }
 
 /// The templates of all of them.

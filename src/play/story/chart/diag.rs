@@ -15,7 +15,7 @@ use crate::bridge::osi::{flat_distance, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::map::grid::Grid;
-use crate::map::route::{route_for, Avoid, Kept, Leg, Link, Route};
+use crate::map::route::{route_for, Avoid, Kept, Leg, Link, Route, NO_JUMP};
 use crate::map::LevelMap;
 
 use super::jumps::FOLLOWER_SPARE;
@@ -58,10 +58,14 @@ pub(super) fn cut_off(player: &mut Player, who: &str, map: &LevelMap, (from, to)
     let ours = |id: &str| id.starts_with("loop ") || id.starts_with("stuck ");
     let kept: Vec<(String, Pos, Duration)> = chart.shut.iter().filter(|(id, _)| ours(id)).map(|(id, (spot, at))| (id.clone(), *spot, at.elapsed())).collect();
     // (And the jumps that did not land, but for those that do not go for good: let go of when nothing else is left to try.)
-    let missed: Vec<(Pos, Duration)> = chart.missed_jumps.iter().filter(|(_, _, times)| *times < super::NO_JUMP_AGE.len()).map(|(spot, at, _)| (*spot, at.elapsed())).collect();
+    let missed: Vec<(Pos, Duration)> =
+        chart.missed_jumps.iter().filter(|(_, _, times, on)| *times < super::NO_JUMP_AGE.len() && *on == chart.fixtures.level).map(|(spot, at, ..)| (*spot, at.elapsed())).collect();
     let rested = times == 0 || chart.let_go.is_some_and(|(_, _, when)| when.elapsed() >= wait);
+    // (And those given up for one led, about the host itself: Wyll missed the jump up to a ledge of Moonrise's hall three times, and the other three, up there already, had no way down again for
+    // minutes, 2026-12-25. Lifted for a moment, for them to get off.)
+    let given_up = chart.given_up_about(from, PENNED);
     let ages = kept.iter().map(|(_, _, age)| *age).chain(missed.iter().map(|(_, age)| *age));
-    if !rested || !ages.min().is_some_and(|age| age >= wait) {
+    if !rested || !ages.min().map_or(!given_up.is_empty(), |age| age >= wait) {
         return Ok(false);
     }
     let links = super::usable(player)?;
@@ -71,7 +75,19 @@ pub(super) fn cut_off(player: &mut Player, who: &str, map: &LevelMap, (from, to)
     let avoid = Avoid { shut: &off, no_jump: &no_jump, danger: &[], drop_leap: super::jumps::drop_leap(player, who)?, company: 0, bars: &bars };
     let freed = route_for(&map.grid, from, to, &links, avoid, reach).filter(|way| way.short <= DIAG_NOTE);
     player.travel.chart.let_go = Some((from, times + 1, Instant::now()));
-    let Some(way) = freed else { return Ok(false) };
+    let Some(way) = freed else {
+        no_jump.retain(|spot| !given_up.contains(spot));
+        let avoid = Avoid { shut: &off, no_jump: &no_jump, danger: &[], drop_leap: super::jumps::drop_leap(player, who)?, company: 0, bars: &bars };
+        if given_up.is_empty() || route_for(&map.grid, from, to, &links, avoid, reach).is_none_or(|way| way.short > DIAG_NOTE) {
+            return Ok(false);
+        }
+        log_info!(LOG, "only the jumps given up for one led pen {who} in at [{:.0}, {:.0}, {:.0}]: they are lifted for a moment, for it to get off", from[0], from[1], from[2]);
+        player.travel.chart.lifted = Some(Instant::now());
+        player.travel.chart.shut.retain(|id, _| !kept.iter().any(|(own, ..)| own == id));
+        player.travel.forget_ways();
+        crate::play::story::travel::look_again(player);
+        return Ok(true);
+    };
     let by_it = |spot: Pos| {
         way.legs.iter().any(|leg| match leg {
             Leg::Walk(p) | Leg::Use(_, p) | Leg::Jump(p) => near(*p, spot, 2.0 * CUTS),
@@ -86,7 +102,7 @@ pub(super) fn cut_off(player: &mut Player, who: &str, map: &LevelMap, (from, to)
         jumped.len()
     );
     player.travel.chart.shut.retain(|id, _| !cutting.contains(id));
-    player.travel.chart.missed_jumps.retain(|(spot, _, _)| !jumped.contains(spot));
+    player.travel.chart.missed_jumps.retain(|(spot, ..)| !jumped.contains(spot));
     player.travel.forget_ways();
     crate::play::story::travel::look_again(player);
     Ok(!cutting.is_empty() || !jumped.is_empty())
@@ -94,14 +110,66 @@ pub(super) fn cut_off(player: &mut Player, who: &str, map: &LevelMap, (from, to)
 
 impl super::Chart {
     /// Lets go of every spot kept off, and of the jumps that did not land but for those that do not go for good, for all the level's ways
-    /// to be asked afresh.
-    pub(crate) fn let_all_go(&mut self) {
+    /// to be asked afresh; not of those that came to nothing just now where the matter is a `side` one. (Let go of too, the wall of Lavernica's house was
+    /// jumped at all over again, four times more, before her cellar was left, 2026-12-25.)
+    pub(crate) fn let_all_go(&mut self, side: bool) {
         self.shut.clear();
-        self.missed_jumps.retain(|(_, _, times)| *times >= super::NO_JUMP_AGE.len());
+        self.missed_jumps.retain(|(_, when, times, _)| *times >= super::NO_JUMP_AGE.len() || side && when.elapsed() < super::climbing::VAIN_AGE);
         self.let_go = None;
         // (Ground found gone in error, the walker on a climb, kept the party in the Wyrmway until a save was loaded, 2026-12-17.)
         self.fixtures.lost.forget();
     }
+}
+
+/// Lets go of the jumps held against the ways (missed, or refused by the game) that alone keep a way from each of `spots` (with how near it the way may end): from one of `froms` it is come to
+/// with them and to none without. Which of the spots a way is open to now. (A jump is held against all that is six metres about it, and one refused is kept across runs. One by the bridge
+/// before the Arcane Tower shut that tower off for good, and with it nine quest steps of 28 "with no walk to any", while the party walked the land over for experience, 2026-12-25.)
+pub(crate) fn unbar(player: &mut Player, who: &str, froms: &[Pos], spots: &[(Pos, f64)]) -> Result<Vec<bool>, BridgeError> {
+    let none = vec![false; spots.len()];
+    if player.travel.chart.missed_jumps.is_empty() || froms.is_empty() {
+        return Ok(none);
+    }
+    let held = std::mem::take(&mut player.travel.chart.missed_jumps);
+    let walks = super::measure::walks_from_each(player, who, froms);
+    let ways = walks.and_then(|walks| {
+        let mut ways = Vec::new();
+        for (at, reach) in spots {
+            let walked = walks.iter().zip(froms).filter_map(|(walks, from)| walks.as_ref()?.within(&[(*at, *reach)])[0].map(|walk| (walk, *from)));
+            let way = match walked.min_by(|a, b| a.0.total_cmp(&b.0)) {
+                Some((_, from)) => super::measure::way(player, who, from, *at)?.map(|way| (from, way)),
+                None => None,
+            };
+            ways.push(way);
+        }
+        Ok(ways)
+    });
+    player.travel.chart.missed_jumps = held;
+    let level = player.travel.chart.fixtures.level.clone();
+    let mut open = none;
+    for (k, way) in ways?.into_iter().enumerate() {
+        let Some((from, way)) = way else { continue };
+        let jumped = jumps_of(from, &way.legs);
+        let in_the_way = |spot: Pos| jumped.iter().any(|at| (at[0] - spot[0]).hypot(at[2] - spot[2]).hypot(at[1] - spot[1]) <= NO_JUMP);
+        let before = player.travel.chart.missed_jumps.len();
+        player.travel.chart.missed_jumps.retain(|(spot, _, _, on)| *on != level || !in_the_way(*spot));
+        open[k] = player.travel.chart.missed_jumps.len() < before;
+    }
+    if open.contains(&true) {
+        player.travel.chart.way = None;
+    }
+    Ok(open)
+}
+
+/// Where the jumps among `legs`, walked from `from`, are made from and land.
+fn jumps_of(from: Pos, legs: &[Leg]) -> Vec<Pos> {
+    let (mut at, mut spots) = (from, Vec::new());
+    for leg in legs {
+        if let Leg::Jump(to) = leg {
+            spots.extend([at, *to]);
+        }
+        at = super::end(leg);
+    }
+    spots
 }
 
 /// A walked way that ends this far short of its target (or none) is diagnosed.

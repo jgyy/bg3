@@ -379,8 +379,8 @@ impl Story {
         self.riding = None;
         self.warded.clear();
         self.reach_asked = None;
-        // (Nor is an answer given before the load one already given, or a stand before it one still going on.)
-        (self.menu, self.stood) = (None, None);
+        // (Nor is an answer given before the load one already given, a talk one had, or a stand before it one still going on.)
+        (self.menu, self.stood, self.talks) = (None, None, ("", 0));
         self.furthest.clear();
         self.fought_next = None;
         self.matched = None;
@@ -658,7 +658,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         player.undone = 0;
         player.story.warded.clear();
         player.story.last_order = None;
-        player.travel.forget_ways();
+        chart::ways_anew(player);
     }
     // (Only walking past watchers, a long jump down and a path only one may walk (`apart`) part the party: the user wants all four chained.)
     // Where the host must not be seen, the game is played at its own pace (what watches moves faster than the bot
@@ -724,7 +724,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     // (The camp, found by the map where no event told of it, before anybody is called out of it.)
     upkeep::camp_by_the_map(player, screen, &host)?;
     // (A place that harms the party is left before anything else is done there.)
-    if let Some(step) = travel::harm::flee(player, &host, o.level)? {
+    if let Some(step) = travel::harm::flee(player, &host, o.level)?.map_or_else(|| strikes::blows::go_on(player, o.name), |s| Ok(Some(s)))? {
         return Ok(step);
     }
     crate::play::party::leave_turns(player, &host)?;
@@ -734,10 +734,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
             return Ok(step);
         }
     }
-    // (A walk for something else, to the body of the prey just felled, is none towards the goal, whatever it is
-    // named after: the host is not sent on from it.)
-    // (Exploring has no one thing to walk to, and its walks are the objective's own all the same: without being sent on
-    // before it arrived, the party stopped at the end of every stretch while it was seen to, half its time standing.)
+    // (A walk for something else, to the body of the prey just felled, is none towards the goal, whatever it is named after: the host is not sent on from it. Exploring has no one thing to walk
+    // to, and its walks are the objective's own all the same: not sent on before it arrived, the party stood half its time.)
     let towards_goal = player.travel.purpose() == o.name && (o.goal == Goal::Explore || target(&o.goal).or(player.story.hunt.prey()).is_some_and(|goal| goal == player.travel.towards()));
     let due = player.story.seen_to.is_none_or(|t| t.elapsed() >= SEE_TO_EVERY);
     let on_its_way = match walk {
@@ -888,7 +886,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
                     // (Nor is waiting for the others at a door that leads elsewhere, which ends by itself; nor taking a level: 15 s of its screens, and the
                     // hunt was given up with two of the party still short of theirs, 2026-12-22.)
                     let talked = player.state.in_dialog() || player.story.dialog_seen.is_some_and(|d| d > seen) || player.story.used_at.is_some_and(|t| t.elapsed() < STOOD_FOR / 2);
-                    let busy = talked || player.story.levels.worked_after(seen) || minor && player.travel.chart.waits_for_party();
+                    let busy = talked || player.story.levels.worked_after(seen) || minor && travel::waits_for_others(player);
                     let since = if busy { Instant::now() } else { since };
                     player.story.stood = Some((name, was, since, Instant::now()));
                     // (Nor for the nights an objective rests: the host stands by design, until the upkeep asks for the next.)

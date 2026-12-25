@@ -264,6 +264,7 @@ macro_rules! strike {
             sleepless: true,
             prefer: &["attack."],
             guard: &[MINTHARA],
+            wards: &["Target_WardingBond", "Target_Sanctuary"],
             ..plain($name, "SCL_Main_A", Goal::Attack($who), Done::Either(&Done::Dead($who), &JAILBREAK_END))
         }
     };

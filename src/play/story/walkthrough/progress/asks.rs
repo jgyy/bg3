@@ -46,6 +46,7 @@ fn asks(player: &Player, host: &str, done: &Done, out: &mut Vec<(&'static str, V
         | Done::GivenUp(_)
         | Done::Held(_)
         | Done::Lacks(_)
+        | Done::Purse(..)
         | Done::Laid(..)
         | Done::AllNear(..)
         | Done::SetFoot(_)

@@ -300,6 +300,11 @@ pub(super) fn bolt(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], f
     Ok(Some(Step::Acted(format!("cast {spell} at {target}"))))
 }
 
+/// Whether `spell` is an area by what the data say, and hurts whoever stands in it.
+pub(super) fn heedless(spell: &str) -> bool {
+    book().any(|m| m.spell == spell && !m.choosy && matches!(m.kind, Kind::Ball(_) | Kind::Around(_) | Kind::Cone(..) | Kind::Line(..)))
+}
+
 /// The areas `who` knows and can pay for, for the [blasts] to be chosen among.
 pub(super) fn areas(player: &Player, who: &str, t: &Turn) -> Result<Vec<(blasts::Blast, Cost)>, BridgeError> {
     let skills = payable(player, who, t, |m| matches!(m.kind, Kind::Ball(_) | Kind::Around(_) | Kind::Cone(..) | Kind::Line(..)))?;
@@ -454,12 +459,12 @@ pub(super) fn quicken(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]
     Ok(true)
 }
 
-/// What `who` does with its bonus action, or with nothing but a die or some metres, before it strikes: heals, or shields and readies where the fight is hard.
+/// What `who` does with its bonus action, or with nothing but a die or some metres, before it strikes: heals, or curses, shields and readies where the fight is worth it.
 pub(super) fn bonus(player: &mut Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<Bonus>, BridgeError> {
     if let Some((spell, cost)) = slot_of_points(player, who, t)? {
         return Ok(Some(Bonus::Spell(spell, who.to_string(), cost)));
     }
-    if kit::hard(foes) {
+    if kit::worthy(foes) {
         if let Some((skill, target, cost)) = curse(player, who, t, foes)? {
             return Ok(Some(Bonus::Spell(&skill.spell, target, cost)));
         }
@@ -467,7 +472,7 @@ pub(super) fn bonus(player: &mut Player, who: &str, t: &Turn, foes: &[Foe]) -> R
     let found = match healing(player, who, t, false)? {
         Some(found) => Some(found),
         // (A spiritual weapon to be called yet comes first: it is worth more than any of these.)
-        None if kit::hard(foes) && (player.combat.summoned.contains(guid(who)) || can_cast(player, who, t, "Target_SpiritualWeapon", 0.0)?.is_none()) => help(player, who, t, foes, false, 0.0)?,
+        None if kit::worthy(foes) && (player.combat.summoned.contains(guid(who)) || can_cast(player, who, t, "Target_SpiritualWeapon", 0.0)?.is_none()) => help(player, who, t, foes, false, 0.0)?,
         None => None,
     };
     Ok(found.map(|(skill, ally, cost)| {
@@ -484,11 +489,15 @@ pub(super) fn open(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], f
         cast(player, who, t, &skill.spell, &cost, &ally)?;
         return Ok(Some(Step::Acted(format!("healed {ally}"))));
     }
-    if kit::hard(foes) && player.state.round <= EARLY {
-        if let Some(step) = call(player, who, t, foes)? {
-            return Ok(Some(step));
+    if kit::worthy(foes) && player.state.round <= EARLY {
+        let hard = kit::hard(foes);
+        if hard {
+            if let Some(step) = call(player, who, t, foes)? {
+                return Ok(Some(step));
+            }
         }
-        for action in [false, true] {
+        // (What takes the turn's action is worth more than the blow it is taken from at a hard fight only.)
+        for action in [false, true].into_iter().take(if hard { 2 } else { 1 }) {
             let Some((skill, ally, cost)) = help(player, who, t, foes, action, movement)? else { continue };
             // (Of those that take no action only what takes no bonus action either: that one was thought of before.)
             if !action && cost.bonus {
@@ -612,6 +621,8 @@ mod tests {
         let found = |name: &str| read::read(&spells, &statuses, name);
         let mut told = 0;
         for name in spells.names() {
+            let cost = |field: &str| spells.field(name, field).unwrap_or_default();
+            println!("COST | {name} | {} | {} | {} | {}", cost("UseCosts"), cost("Cooldown"), if named(name) { "named" } else { "" }, cost("SpellFlags"));
             match found(name) {
                 Ok(m) => {
                     told += 1;

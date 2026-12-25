@@ -7,7 +7,7 @@ use super::{hop, regroup, step_towards, strays, walk_to, Recall, FALLING_FOR, LE
 use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
-use crate::play::story::walkthrough::Objective;
+use crate::play::story::walkthrough::{Done, Goal, Objective};
 use crate::play::story::{chart, loot, party, waypoint, GATHERING, GATHER_HOLD, GATHER_PATIENCE, NO_WAY_PATIENCE};
 use crate::play::{Player, Step};
 
@@ -99,6 +99,12 @@ pub(super) fn yet_to_cross(player: &mut Player, host: &str) -> Result<bool, Brid
     Ok(false)
 }
 
+/// Whether the host stands for the others' sake now, by a door, past a gap they have yet to jump, or till they have come up to it: waits that end by themselves, and no order that moves
+/// nobody. (Three followed down the Arcane Tower one by one in 16 s: the bloom they had come 250 m for was given up in the fifteenth, with the last in the air, 2026-12-25.)
+pub(crate) fn waits_for_others(player: &Player) -> bool {
+    player.travel.chart.waits_for_party() || player.travel.across.is_some_and(|gap| gap.since.elapsed() < ACROSS_FOR) || player.story.gather_since.is_some_and(|t| t.elapsed() < GATHER_PATIENCE)
+}
+
 /// How near the lip those wait whose turn at it has not come, in metres (from farther off they walk up meanwhile).
 const BY_THE_LIP: f64 = 6.0;
 
@@ -187,6 +193,9 @@ fn room_from(landing: Pos, from: Pos, ahead: &[Pos]) -> Option<Pos> {
 
 /// How near the host everybody is when the party is together for a fight.
 const MUSTERED: f64 = 14.0;
+/// How near everybody stays once the party has come together for a fight, for it to go on without another stop: on the hundred metres to the crèche's quartermistress it
+/// stopped eight times, for whoever had fallen a few steps behind again (the user, 2026-12-25: "still a lot of wasted movements").
+const STRAYED: f64 = 24.0;
 /// How long the host waits for the party to come together for a fight, with none of those behind on the move, before it goes on
 /// without whoever is not there.
 const MUSTER_TIME: Duration = Duration::from_secs(20);
@@ -231,6 +240,8 @@ pub(super) struct Muster {
     seen: Vec<(String, Pos, Instant)>,
     /// whether the host goes on without the rest (it is not stopped again for the same fight)
     gone_on: bool,
+    /// whether the party was together for it already
+    whole: bool,
 }
 
 /// Whether one of `behind` has come [`ON_THE_MOVE`] metres or more since it was last looked at (and the looks are kept).
@@ -257,17 +268,28 @@ pub(in crate::play::story) fn muster(player: &mut Player, host: &str, what: &str
     muster_within(player, host, what, MUSTERED)
 }
 
+/// Whether the party was waited for in vain before a fight of one of `whats`, and somebody is still behind: nobody is led to the host there, and the fight would be its own alone.
+pub(in crate::play::story) fn mustered_in_vain(player: &mut Player, host: &str, whats: [&str; 2]) -> Result<bool, BridgeError> {
+    if !player.travel.mustering.as_ref().is_some_and(|m| m.gone_on && whats.contains(&m.what.as_str())) || strays(player, host, STRAYED, false)?.is_empty() {
+        return Ok(false);
+    }
+    player.travel.mustering = None;
+    Ok(true)
+}
+
 /// [`muster`], with everybody brought within `near` metres of the host.
 fn muster_within(player: &mut Player, host: &str, what: &str, near: f64) -> Result<Option<Step>, BridgeError> {
-    let behind = strays(player, host, near, false)?;
+    let was_whole = player.travel.mustering.as_ref().is_some_and(|m| m.what == what && m.whole);
+    let behind = strays(player, host, if was_whole { near.max(STRAYED) } else { near }, false)?;
+    let now = Instant::now();
+    let anew = |whole: bool| Muster { what: what.to_string(), began: now, moving: now, called: None, seen: Vec::new(), gone_on: false, whole };
     if behind.is_empty() {
-        player.travel.mustering = None;
+        player.travel.mustering = Some(anew(true));
         return Ok(None);
     }
-    let now = Instant::now();
     let mut m = match player.travel.mustering.take() {
-        Some(m) if m.what == what => m,
-        _ => Muster { what: what.to_string(), began: now, moving: now, called: None, seen: Vec::new(), gone_on: false },
+        Some(m) if m.what == what && !m.whole => m,
+        _ => anew(false),
     };
     if !m.gone_on && on_the_move(player, &mut m, &behind)? {
         m.moving = now;
@@ -365,15 +387,20 @@ fn chained_in_fight(both_fight: bool, loose: bool) -> bool {
 }
 
 /// Keeps the party chained together (the user: all four, always; they follow the host by themselves then): every companion
-/// within `STRAY` of the host that is not in its group is attached to it, now and then, out of fights, and not while a long
-/// jump down is made (those are linked one by one as they land).
+/// within `STRAY` of the host that is not in its group is attached to it, now and then, out of fights. Where a long jump was made of late, one that stands on the host's own ground
+/// already, at once; one still up on the ledge would jump after the host from where it stands, and is linked as it lands. (All three were left unlinked for a minute after each such
+/// jump, a gap of three metres on the way to the forge too: "can dont split party up thanks", the user, 2026-12-25.)
 pub fn keep_chained(player: &mut Player, host: &str) -> Result<(), BridgeError> {
-    if player.travel.chain_looked.is_some_and(|t| t.elapsed() < CHAIN_EVERY) || player.travel.falling.is_some_and(|t| t.elapsed() < FALLING_FOR) {
+    let falling = player.travel.falling.is_some_and(|t| t.elapsed() < FALLING_FOR);
+    if player.travel.chain_looked.is_some_and(|t| t.elapsed() < if falling { CHAIN_IN_FIGHTS } else { CHAIN_EVERY }) {
         return Ok(());
     }
     player.travel.chain_looked = Some(Instant::now());
     for member in party(player)? {
         if same(&member, host) || super::leaps::over(player, &member) || player.bridge.is("IsInCombat", &member)? || linked(player, &member, host)? {
+            continue;
+        }
+        if falling && !landed(player, &member, host)? {
             continue;
         }
         if player.bridge.distance(&member, host)?.is_some_and(|d| d <= STRAY) && !chart::passing(player, &member)? && !chart::across_a_drop(player, &member, host)? {
@@ -382,6 +409,18 @@ pub fn keep_chained(player: &mut Player, host: &str) -> Result<(), BridgeError> 
         }
     }
     Ok(())
+}
+
+/// Whether the host has landed from its long jump, and `member` is over the gap too: both nearer its landing than where it was made from, and on one ground. (Asked as the host was only
+/// about to leap, all of them stood on one ground, and were linked again for the leap itself, 2026-12-25.)
+fn landed(player: &mut Player, member: &str, host: &str) -> Result<bool, BridgeError> {
+    let (Some(at), Some(here), Some([from, landing])) = (player.bridge.position(member)?, player.bridge.position(host)?, player.travel.chart.last_jump()) else { return Ok(false) };
+    Ok(over_it(at, from, landing) && over_it(here, from, landing) && chart::one_ground(player, host, at, here)?)
+}
+
+/// Whether one at `at` is over the gap between `from` and `landing`: nearer its far side, the height counted.
+fn over_it(at: Pos, from: Pos, landing: Pos) -> bool {
+    super::distance3(at, landing) < super::distance3(at, from)
 }
 
 /// How many looks in a row the one walking up to something may be no nearer it before no way is taken to lead there.
@@ -590,6 +629,8 @@ fn comes_over(player: &mut Player, stray: &str, host: &str) -> Result<bool, Brid
     Ok(on_it)
 }
 
+/// How far from the host one is who has stayed behind on the far side of a passage, at the least, in metres.
+const PASSAGE_OFF: f64 = 150.0;
 /// How long one called back has been called before it is seen whether a way joins it and the host at all.
 const CALLED_FOR: Duration = Duration::from_secs(3);
 /// How long the host waits for one no way joins it to, with no journey by the map to be had, before it goes on.
@@ -620,6 +661,11 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
     if player.travel.solo || !o.unseen.is_empty() || player.state.in_camp(host) || player.story.gather_held.is_some_and(|t| t.elapsed() < GATHER_HOLD) {
         return Ok(None);
     }
+    // (Nor before a journey by the map that ends with everybody by its waypoint: it sets them down together itself. With Lae'zel over the lava at the Ancient Forge the others went by the map to
+    // Grymforge first, to be gathered, and from there to her, 2026-12-25.)
+    if matches!((o.goal, o.done), (Goal::Travel(_), Done::Either(&Done::AllNear(..), _))) {
+        return Ok(None);
+    }
     // (Nor on a ladder, nor at the end of one just climbed: those who follow take it after the host once it walks on. By the forge its own step calls them.)
     if super::ladder::in_the_way(player, host)? || crate::play::story::gear::forge::sees_to(player, host, o)? {
         return Ok(None);
@@ -645,6 +691,12 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
     look_again(player);
     if steps_aside(player, host)? {
         return Ok(Some(Step::Acted("making room at the landing".into())));
+    }
+    // (One left on the far side of a passage the others went through comes after them by it, before any journey is thought of.)
+    for far in strays(player, host, PASSAGE_OFF, false)? {
+        if comes_over(player, &far, host)? {
+            return Ok(Some(Step::Acted(format!("{far} comes after the party"))));
+        }
     }
     if let Some(far) = sent_round(player, host)? {
         return Ok(Some(Step::Acted(format!("{far} travels to the party by the map"))));
@@ -767,6 +819,14 @@ pub fn join(player: &mut Player, who: &str, ally: &str) -> Result<bool, BridgeEr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_is_over_a_gap_once_it_is_nearer_the_far_side() {
+        // (The drops of the Arcane Tower, 2026-12-25: a metre and a half across, three down.)
+        let (from, landing) = ([-34.25, 24.9, -302.2], [-34.25, 21.6, -303.75]);
+        assert!(!over_it([-33.5, 24.9, -301.0], from, landing) && !over_it(from, from, landing));
+        assert!(over_it([-34.0, 21.6, -304.5], from, landing));
+    }
 
     #[test]
     fn a_way_round_something_is_not_held_against_the_walker() {

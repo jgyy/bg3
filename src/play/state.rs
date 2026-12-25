@@ -126,6 +126,10 @@ pub struct GameState {
     pub resting: bool,
     /// how many long rests ended (finished, called off, or failed to start)
     pub rests_ended: i64,
+    /// when a long rest was called off, till it is known whether the party woke from it (see `upkeep::nights::cut_short`)
+    pub rest_cut: Option<std::time::Instant>,
+    /// when the last fight ended
+    pub fought: Option<std::time::Instant>,
     /// each character's last few spells and attacks, cast or refused (GUIDs), oldest first
     pub casts: BTreeMap<String, Vec<Cast>>,
     /// the event at which the game last took up an order to cast of each character's (GUIDs): told at once, long before the cast
@@ -197,7 +201,7 @@ const CLIMBS_ON: std::time::Duration = std::time::Duration::from_secs(5);
 const CLIMBS_LOOP: u32 = 3;
 
 /// Whether an event told at `ms` (milliseconds of the calendar; 0 where none is told) is of late.
-fn fresh(ms: i64) -> bool {
+pub(super) fn fresh(ms: i64) -> bool {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
     ms <= 0 || now.saturating_sub(u128::try_from(ms).unwrap_or_default()) < HURT_KEPT.as_millis()
 }
@@ -300,6 +304,7 @@ impl GameState {
             }
             "CombatEnded" => {
                 self.fight_events += 1;
+                self.fought = Some(std::time::Instant::now());
                 self.combats.remove(guid(e.s(0)));
                 if self.combats.is_empty() {
                     self.turns.clear();
@@ -474,6 +479,7 @@ impl GameState {
             "LongRestFinished" | "LongRestCancelled" | "LongRestStartFailed" => {
                 self.resting = false;
                 self.rests_ended += 1;
+                self.rest_cut = (e.name == "LongRestCancelled").then(std::time::Instant::now);
                 if e.name == "LongRestFinished" {
                     self.long_rests += 1;
                 }
@@ -683,6 +689,9 @@ mod tests {
         assert!(!s.resting && !s.in_camp(host) && s.short_rest.is_empty());
         s.apply_all(&[ev(7, "ShortRested", &[json!(host)]), ev(8, "LongRestStarted", &[]), ev(9, "LongRestCancelled", &[])]);
         assert_eq!((s.short_rests, s.long_rests, s.rests_ended), (1, 1, 2), "a rest called off is no rest");
+        assert!(s.rest_cut.is_some(), "and the party may lie asleep still");
+        s.apply_all(&[ev(10, "LongRestFinished", &[])]);
+        assert!(s.rest_cut.is_none());
     }
 
     #[test]

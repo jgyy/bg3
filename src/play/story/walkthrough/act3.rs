@@ -5,6 +5,7 @@
 //! and a pact made with him (his stone then comes to the pool with him). At the end the Emperor is given the stones.
 
 use super::*;
+use crate::play::story::HOST;
 
 /// The waypoint before Sharess' Caress, the first beyond the checkpoint.
 const CROSSING_WAYPOINT: &str = "S_WYR_SharessCaress_WaypointShrine_afe388e1-dc13-41ec-a5df-7bfdc8048637";
@@ -28,7 +29,7 @@ const CROWNED: &str = "WYR_KillDirectorGortash_State_AfterCeremony_a05a6945-21ad
 const GORTASH_MET: &str = "GLO_Gortash_HasMet_74cffb8f-fc93-4c67-a12e-aa2cc8890291";
 /// Nina Dortmell, the child who means to raise her brother in the Lower City's graveyard (Act3b_LOW_KurwinCoffin.txt).
 const NINA: &str = "S_LOW_KurwinCoffin_KidNecromancer_2be44da8-cada-4e84-a788-fc9813fa651e";
-/// What she is at was heard of her.
+/// What she is at was heard of her (kept on the one who spoke with her, not on her: talked to twice over for it and given up as told nothing, 2026-12-25).
 const NINA_MET: &str = "LOW_KurwinCoffin_HasMet_KidNecromancer_2035071a-7172-af46-9542-4b068c336668";
 /// Mortarch Scyre of Kelemvor, who keeps the graveyard.
 const MORTARCH: &str = "S_LOW_KurwinCoffin_KelemvorPriestess_74f08242-30d7-4ad5-a0d7-36aa75b213cc";
@@ -552,7 +553,13 @@ pub(super) const ELFSONG: &[Objective] = &[
 pub(super) const SHOPS_ON: &[Objective] = &[
     // (The city's shops on coming to it: Sorcerous Sundries' gear is sold only until Lorroakan is met in his tower, Carrion's until his
     // jars are broken, and what the party wears is for the city's fights.)
-    plain("buy from the Lower City's shops", "CTY_Main_A", Goal::Shop(shops::LOWER_CITY), Done::GivenUp("buy from the Lower City's shops")),
+    // (Only with gold for it: twelve shops were gone round with 575 gold for two potions, and the party was off to the thirteenth, 825 m away, with 60, 2026-12-25. Put off, the round is
+    // gone on with where it was left once the purse is filled again.)
+    Objective {
+        optional: true,
+        needs: Some(&Done::Purse(1_000, 300)),
+        ..plain("buy from the Lower City's shops", "CTY_Main_A", Goal::Shop(shops::LOWER_CITY), Done::GivenUp("buy from the Lower City's shops"))
+    },
     // What pays at level 10 and no hunt comes to: each begins with a talk, or lies behind a hidden door. (The hunts had found nothing more
     // the party could walk to, and it went on to the undercity two levels short, 2026-12-16. The answers are the dialogues' own.)
     // Act3b_LOW_KurwinCoffin.txt: told of Nina, the Mortarch goes to her and talks her out of it: no roll, and no fight.
@@ -560,7 +567,7 @@ pub(super) const SHOPS_ON: &[Objective] = &[
         optional: true,
         prefer: &["magic isn't a game"],
         avoid: &["scroll", "focus your power", "raise undead", "teach", "keep trying", "instinct"],
-        ..plain("hear what Nina Dortmell is at in the graveyard", "CTY_Main_A", Goal::Talk(NINA), Done::Either(&Done::On(NINA_MET, NINA), &NINA_SETTLED))
+        ..plain("hear what Nina Dortmell is at in the graveyard", "CTY_Main_A", Goal::Talk(NINA), Done::Either(&Done::On(NINA_MET, HOST), &NINA_SETTLED))
     },
     Objective {
         optional: true,

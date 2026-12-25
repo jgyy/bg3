@@ -1,5 +1,4 @@
-//! The first act's side quests of the githyanki crèche's own: the three loose parasites of the infirmary and the plaque of the Blood of
-//! Lathander (Act1b_CRE_GithInfirmary.txt, Act1b_CRE_Journal.txt, Act1b_CRE_Monastery_Misc.txt).
+//! The first act's side quests of the githyanki crèche's own: the zaith'isk and the three loose parasites of the infirmary (Act1b_CRE_GithInfirmary.txt).
 //!
 //! Every step waits for the crèche's last egg to be settled (`EGG_SETTLED`): the egg is had of its keeper in a talk that the hatchery's
 //! peace is a condition of, and a crèche turned hostile sends its caretaker to his battle station (Act1b_CRE_Creche_Misc.txt:205,
@@ -10,13 +9,9 @@
 //! The zaith'isk, the healer's machine that is to draw the parasite out (and, its three saves passed, gives the Awakened passive), is sat in
 //! by the host: see `ZAITHISK_SAT` for the rolls, the odds and what is taken back.
 //!
-//! Left out on purpose: the captain's and the Inquisitor's chain and the astral prison (`CRE_AstralPlane`). The prison is entered only by the
-//! security office's planecaster, once Lae'zel has spoken to Vlaakith through it or the Lance's blast was called off
-//! (Act1b_CRE_ChainOfCommand.txt:1747-1816, Act1b_CRE_Lance.txt:1257), and every way back from it ends in `PROC_CRE_CrecheHostile`
-//! (Act1b_CRE_ChainOfCommand.txt:1310-1336, 1394-1416): the whole crèche around Inquisitor W'wargaz (level 6, 78 hit points on Explorer,
-//! armour 17, four githyanki beside him: bg3.wiki/wiki/Inquisitor_W%27wargaz), a fight the party of the fifth level is not sure to win. The
-//! Blood of Lathander is taken the peaceful way in `lathander.rs` (the captain only shown the artefact, never the Inquisitor sought). Left out
-//! as well: the blue jay (it speaks only to who has Speak with Animals, Act1b_CRE_Exterior.txt:5) and the second Orpheus disc (a child
+//! The captain's and the Inquisitor's chain and the astral prison come after all this, since they end in the whole crèche's turning on the party: `lathander.rs` and `inquisitor.rs`.
+//!
+//! Left out on purpose: the blue jay (it speaks only to who has Speak with Animals, Act1b_CRE_Exterior.txt:5) and the second Orpheus disc (a child
 //! beaten by his teacher, a Persuasion check of 21, and a script that has the teacher kill the child once the party leaves the room
 //! unanswered, Act1b_CRE_YouthTraining.txt:128-134).
 
@@ -25,10 +20,6 @@ use super::super::*;
 /// The three loose parasites of the infirmary (objects/CRE_Main_A.txt:519, 149, 171): githyanki-owned, on tables of the office and the ward.
 const JARS: [&str; 3] =
     ["UNI_TadpolePowerJar_000_57fb4c9e-a764-42da-83a2-34c932f02991", "UNI_TadpolePowerJar_001_19428f57-4a23-433d-bb51-9a7d996a5fe9", "UNI_TadpolePowerJar_002_1bbf5e35-7876-49ca-8562-e1f5db300611"];
-
-/// The sign of the monastery's empty display of the Blood of Lathander (Act1b_CRE_Monastery_Misc.txt:5, 100-118; objects/CRE_Main_A.txt:1231):
-/// reading it is a step of the quest of the Blood, and puts nothing in danger.
-const PLAQUE: &str = "S_CRE_FakeBloodPlaque_dc0ee6fd-c2b8-4b58-b28d-9dc2704a06b7";
 
 /// The infirmary's healer, Ghustil Stornugoss (Act1b_CRE_GithInfirmary.txt): told of the host's parasite, she waits at the zaith'isk.
 const DOCTOR: &str = "S_CRE_Doctor_c04c1977-d53f-4b5c-a29d-2e8d75024768";
@@ -207,20 +198,12 @@ pub(crate) const LINE: &[Objective] = &[
         undo: &ZAITHISK_LOST,
         ..plain(ZAITHISK_SITTING, "CRE_Main_A", Goal::Use(ZAITHISK), Done::Flag(DOCTOR_SATISFIED))
     },
-    // Objects of the infirmary (objects/CRE_Main_A.txt:519, 149, 171): the single one on the office's table and the pair in the ward. Taken out of
-    // sight of the githyanki (`lock::unseen`), the way the third act's are.
-    jar("take the parasite of the infirmary's office", JARS[0]),
-    jar("take the first parasite of the infirmary's ward", JARS[1]),
-    jar("take the second parasite of the infirmary's ward", JARS[2]),
-    // Act1b_CRE_Journal.txt:35-38: the plaque (an item with a narrator's talk, Act1b_CRE_Monastery_Misc.txt:5, 105-118) is read, and the quest of
-    // the Blood of Lathander has its first step (30 experience, bg3.wiki "Find the Blood of Lathander"). It lies in the monastery, so it waits for
-    // the party to be out of the crèche again, which "leave the githyanki crèche" brings about; the road back up to the trail comes after it.
-    Objective {
-        optional: true,
-        needs: Some(&Done::Both(&EGG_SETTLED, &Done::Far(CRECHE_WAYPOINT, CRECHE_WIDE))),
-        ..plain("read the plaque of the Blood of Lathander", "CRE_Main_A", Goal::Use(PLAQUE), Done::Step("CRE_BloodOfLathander", "ReadLathanderPlaque"))
-    },
 ];
+
+/// The infirmary's parasites, once nobody of the crèche is left to mind (objects/CRE_Main_A.txt:519, 149, 171: the single one on the office's table and the
+/// pair in the ward). Before, its healer and guards never looked away: thirty-five seconds stood by the three of them for none, 2026-12-25.
+pub(crate) const SPECIMENS: &[Objective] =
+    &[jar("take the parasite of the infirmary's office", JARS[0]), jar("take the first parasite of the infirmary's ward", JARS[1]), jar("take the second parasite of the infirmary's ward", JARS[2])];
 
 #[cfg(test)]
 mod tests {

@@ -57,7 +57,7 @@ pub fn look_afresh(player: &mut Player, o: &Objective) -> Option<Step> {
         return None;
     }
     log_info!(super::LOG, "{}: no way on from here, and no waypoint to go by: the ways tried are forgotten", o.name);
-    player.travel.chart.let_all_go();
+    player.travel.chart.let_all_go(o.optional);
     // (Nor are the walls learnt hereabouts believed for ever: a line kept for one may be all that shuts the party in, and no save loaded opens it.)
     if player.travel.forgets.0 == DOUBTED_AFTER {
         if let Some(here) = player.travel.forgets.1 {

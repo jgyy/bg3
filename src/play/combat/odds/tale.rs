@@ -106,6 +106,13 @@ pub(crate) fn told(player: &mut Player, lost: bool) {
     tale.land = player.state.level.clone().unwrap_or_default();
     tale.lost = lost || player.reload || tale.members > 0 && tale.down >= tale.members;
     log_info!(LOG, "the fight: {}", tale.line().trim_start());
+    if !lost {
+        match super::super::budget::left_over(player) {
+            Ok(left) if !left.is_empty() => log_info!(LOG, "left of what a rest gives back: {left}"),
+            Ok(_) => {}
+            Err(e) => log_info!(LOG, "what the party has left could not be asked: {e}"),
+        }
+    }
     let Some(file) = player.state_dir.as_deref().map(path) else { return };
     let written = serde_json::to_string(&tale).map_err(std::io::Error::from).and_then(|line| std::fs::OpenOptions::new().create(true).append(true).open(&file).and_then(|mut f| writeln!(f, "{line}")));
     if let Err(e) = written {

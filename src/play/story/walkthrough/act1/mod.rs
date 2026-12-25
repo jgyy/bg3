@@ -869,21 +869,22 @@ pub(super) const EXIT_A: &[Objective] = &[
     // from what the pass has that the party can take on (given up when nothing is left).
     // (Hunted on the monastery's side only: what the trail above holds is fought on the way down to Act 2.)
     Objective { ground: Ground::Below(CAR_MIDWAY), ..plain("gain experience in the Mountain Pass", "CRE_Main_A", Goal::Hunt, Done::GivenUp("gain experience in the Mountain Pass")) },
+];
+
+/// The way into the githyanki crèche under the monastery, and its traders.
+pub(super) const CRECHE_IN: &[Objective] = &[
     // Under the monastery lies the githyanki crèche: its warriors are of level 5 and more and worth much, and on
     // the story's easiest difficulty of little life. Its two guards lock the gate behind them; the lever beside it
     // opens it, and the door behind leads in. (Hunted by what the party can take on, like anywhere; left when
     // nothing is.)
     plain("open the gate of the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_GATE_LEVER), Done::Either(&Done::Opened(CRECHE_GATE), &Done::Either(&IN_CRECHE, &PAST_THE_CAR))),
     plain("enter the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_WAY_IN), Done::Either(&IN_CRECHE, &PAST_THE_CAR)),
-    // (The crèche's quartermistress sells until the crèche turns on the party; Lady Esther stands on the trail up.)
-    Objective {
-        optional: true,
-        ..plain("buy from the crèche's quartermistress and the trail's trader", "CRE_Main_A", Goal::Shop(shops::CRECHE), Done::GivenUp("buy from the crèche's quartermistress and the trail's trader"))
-    },
+    // (The crèche's quartermistress sells until the crèche turns on the party; Lady Esther stands on the trail up: see `EXIT_B`.)
+    Objective { optional: true, ..plain("buy from the crèche's quartermistress", "CRE_Main_A", Goal::Shop(shops::CRECHE), Done::GivenUp("buy from the crèche's quartermistress")) },
 ];
 
-/// The Mountain Pass from the crèche's hunt on, and the road down to the Shadow-Cursed Lands.
-pub(super) const EXIT_B: &[Objective] = &[
+/// The crèche's hunt, and its last egg.
+pub(super) const CRECHE_EGG: &[Objective] = &[
     Objective { ground: Ground::Around(CRECHE_WAYPOINT, CRECHE_WIDE), ..plain(CRECHE_HUNT, "CRE_Main_A", Goal::Hunt, Done::GivenUp(CRECHE_HUNT)) },
     // The crèche's last egg, for Lady Esther (Act1b_CRE_Hatchery.txt, Act1b_CRE_Exterior.txt; bg3.wiki "Steal a Githyanki
     // Egg"): its keeper is talked into parting with it (Persuasion 18, or the lie that his kith'rak sent for it, Deception 10),
@@ -918,6 +919,10 @@ pub(super) const EXIT_B: &[Objective] = &[
     // (The host alone takes it, the others wait where the keeper stands on the dry cliff; and not at all where the keeper's talk was given up: a
     // theft turns the crèche hostile.)
     Objective { optional: true, braves: true, alone: true, apart: true, unsaved: true, undo: &[HATCHERY_HOSTILE, EGG_DESTROYED], ..plain(TAKE_EGG, "CRE_Main_A", Goal::Take(GITH_EGG), EGG_SETTLED) },
+];
+
+/// The way out of the crèche, and the road down to the Shadow-Cursed Lands.
+pub(super) const EXIT_B: &[Objective] = &[
     Objective { passage: true, ..plain("leave the githyanki crèche", "CRE_Main_A", Goal::Use(CRECHE_WAY_OUT), Done::Far(CRECHE_WAYPOINT, CRECHE_WIDE)) },
     // (Back up from the monastery: the trail down to Act 2 starts above.)
     Objective { passage: true, ..plain("ride the cable car back up to the trail", "CRE_Main_A", Goal::Ride(CAR_LEVER, &[CAR_UP_LEVER, CAR_DOWN_LEVER]), Done::Above(CAR_MIDWAY)) },
@@ -927,6 +932,7 @@ pub(super) const EXIT_B: &[Objective] = &[
         avoid: &["destroyed", "owlbear", "keep it", "not giving", "attack", "crush", "kick", "upfront", "up front"],
         ..plain("hand Lady Esther the githyanki egg", "CRE_Main_A", Goal::Talk(ESTHER), Done::Either(&EGG_DELIVERED, &Done::Lacks(GITH_EGG)))
     },
+    Objective { optional: true, ..plain("buy from the trader of the monastery's trail", "CRE_Main_A", Goal::Shop(shops::TRAIL), Done::GivenUp("buy from the trader of the monastery's trail")) },
     // The pass, before it is left for good.
     super::waypoints::CRAGS,
     super::waypoints::MONASTERY,
@@ -957,11 +963,13 @@ pub(super) const EXIT_B: &[Objective] = &[
         once: true,
         optional: true,
         needs: Some(&Done::GivenUp(super::progress::SWEPT_ACT_ONE)),
-        ..plain("go back to the wild country to finish the first act's quests", "CRE_Main_A", Goal::Travel("Blighted Village"), Done::LeftLevel("CRE_Main_A"))
+        ..plain(super::progress::BACK_FOR_LOOSE_ENDS, "CRE_Main_A", Goal::Travel("Blighted Village"), Done::LeftLevel("CRE_Main_A"))
     },
-    grow!("grow strong enough to leave the Mountain Pass", "CRE_Main_A", 6),
+    // (The seventh where the act has it to give, the crèche's warriors the most of it: "so close to level 7 go farm it all in act 1", 2026-12-25. Short of that alone the
+    // act is gone over once more and no oftener: see `progress::taken_up_again`.)
+    grow!("grow strong enough to leave the Mountain Pass", "CRE_Main_A", 7),
     Objective {
-        needs: Some(&grown!("grow strong enough to leave the Mountain Pass", 6)),
+        needs: Some(&grown!("grow strong enough to leave the Mountain Pass", 7)),
         rested: true,
         focus: &DEATH_SHEPHERDS,
         ..plain("go down to the Shadow-Cursed Lands", "CRE_Main_A", Goal::Use("S_CRE_TeleporterToSCL02_45ddbbd7-9316-477a-8e37-1d11256b40f6"), Done::LeftLevel("CRE_Main_A"))

@@ -6,13 +6,13 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::doors::{closed, try_door};
-use super::jumps::TAKEN_UP;
+use super::jumps::{SHORT_JUMP, TAKEN_UP};
 use super::ladders::GATES;
 use super::{jumps, passages, take, LOG};
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::map::falls;
-use crate::map::grid::Grid;
+use crate::map::grid::{place_of, Grid, STEP};
 use crate::play::story::travel::{self, ladder};
 use crate::play::Player;
 use crate::{log_debug, log_info};
@@ -65,6 +65,33 @@ impl Ordered {
         } else {
             0
         }
+    }
+}
+
+/// The ground [`SHORT_JUMP`] from `from` in the direction of `to`, on the floor `to` is on: a jump so short the game
+/// refuses it is made to a spot farther along; `to` where the ground does not go on that far.
+pub(super) fn farther(grid: &Grid, from: Pos, to: Pos) -> Pos {
+    let (east, north) = (to[0] - from[0], to[2] - from[2]);
+    let len = (east * east + north * north).sqrt();
+    if len < 0.05 {
+        return to;
+    }
+    let along = [from[0] + east / len * SHORT_JUMP, to[1], from[2] + north / len * SHORT_JUMP];
+    let (e, n) = place_of(along[0], along[2]);
+    grid.floor_near(e, n, to[1] as f32, STEP / 2.0).map_or(to, |node| grid.position(node))
+}
+
+/// How near one that came to nothing the next jump is given up sooner, in metres, and how long that holds.
+const VAIN_ABOUT: f64 = 12.0;
+/// See [`VAIN_ABOUT`].
+pub(super) const VAIN_AGE: Duration = Duration::from_secs(120);
+
+impl super::Chart {
+    /// Whether a jump close by `at`, whoever's, came to nothing just now. (Karlach was refused five jumps down through the flophouse's walls, and after
+    /// her Shadowheart twenty-five through the same, a metre on each time: the party waited a minute and a half for her, 2026-12-25.)
+    pub(super) fn vain_about(&self, at: Pos) -> bool {
+        let near = |spot: &Pos, on: &str| *on == self.fixtures.level && flat_distance(*spot, at) <= VAIN_ABOUT && (spot[1] - at[1]).abs() <= VAIN_ABOUT / 2.0;
+        self.given_up.iter().any(|(on, spot)| near(spot, on)) || self.missed_jumps.iter().any(|(spot, when, _, on)| when.elapsed() < VAIN_AGE && near(spot, on))
     }
 }
 
@@ -324,6 +351,16 @@ mod tests {
         chart.no_landing([198.25, 19.84, 607.75]);
         assert_eq!(chart.no_landings(planned), [[198.25, 19.84, 607.75]], "once, however often it was refused");
         assert!(chart.no_landings([-438.75, 6.04, -192.25]).is_empty(), "another jump's landings are its own");
+    }
+
+    #[test]
+    fn a_jump_just_refused_is_not_forgotten_for_a_side_matter() {
+        let mut chart = super::super::Chart::default();
+        chart.missed_jump(&[[-81.75, 30.09, -79.25]], true);
+        chart.let_all_go(true);
+        assert!(chart.vain_about([-79.75, 29.85, -77.25]), "the wall is no gap a moment later either");
+        chart.let_all_go(false);
+        assert!(!chart.vain_about([-79.75, 29.85, -77.25]), "what the story needs is looked at afresh in full");
     }
 
     #[test]

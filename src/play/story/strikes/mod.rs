@@ -101,6 +101,12 @@ pub(crate) struct Shot {
     pub(super) blow: Option<Instant>,
     /// the spot walked to for a clear shot at a thing: the thing, the spot (none, where none is to be had), and since when
     vantage: Option<(String, Option<Pos>, Instant)>,
+    /// the wall or the boards whoever blasts them walks up to, to which of the spots before it, and since when
+    up_to: Option<(String, u32, Instant)>,
+    /// the breaking of a way through under way: for whom, of what, the spots it is blasted from, the objective, and when it was last seen to
+    breaking: Option<(String, String, Vec<Pos>, String, Instant)>,
+    /// who was sent to such a spot, and when it was last ordered on
+    sent: Option<(String, Instant)>,
     /// the thing the blows went to last, the hit points it had then, and how many rounds of them in a row have left it with those
     blows: Option<(String, Option<i64>, u32)>,
     /// a spot on the way in to rubble that a burst at it does not reach: the rubble, and the spot the party backs off to before an explosive
@@ -143,7 +149,7 @@ impl Shot {
 const SHOTS: (u32, u32) = (3, 8);
 
 /// Up to which threshold rubble is struck with the weapons in hand, where nobody knows the spell.
-const BLOW: f64 = 10.0;
+pub(super) const BLOW: f64 = 10.0;
 /// How many such blows are struck in all.
 const BLOWS: u32 = 12;
 
