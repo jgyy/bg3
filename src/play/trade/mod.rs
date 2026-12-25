@@ -377,6 +377,11 @@ fn leave(player: &mut Player, why: &str) {
     player.trade.stage = if matches!(player.trade.stage, Stage::Idle | Stage::Going(_) | Stage::Opening(_)) { Stage::Idle } else { Stage::Closing(None) };
 }
 
+/// Whether a trade at `stage` is dropped for a fight (`fighting`): any that is not being closed already.
+fn broken_off(stage: Stage, fighting: bool) -> bool {
+    fighting && !matches!(stage, Stage::Idle | Stage::Going(_) | Stage::Closing(_))
+}
+
 /// Whether `trader` sells what the party wants now (asked of its wares, and taken to hold for a while), and is no enemy.
 fn sells(player: &mut Player, host: &str, trader: &str) -> Result<bool, BridgeError> {
     let want = player.trade.want;
@@ -608,6 +613,11 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
         return Ok(None);
     }
     if d <= REACH {
+        // (Asked of the game: the events tell of a fight a moment after it has begun.)
+        if player.state.in_combat() || player.bridge.is("IsInCombat", host)? {
+            leave(player, "a fight is on");
+            return Ok(None);
+        }
         // (Whoever the plan was made for, one that has left the world since is not asked: the window it opens has nobody in it, and closing
         // it takes the game down.)
         if !player.bridge.on_stage(&trader)? {
@@ -668,6 +678,11 @@ fn click(player: &Player, button: Option<&Node>) -> Result<bool, BridgeError> {
 /// Goes on with the trade whose window is up (or closes a window no trade of the bot's opened); the step, or None
 /// when there is no window and none is awaited.
 pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, BridgeError> {
+    // (A fight that begins with the window up ends the trade, as a player drops it: the Zhentarim's coup began the second the Guild's quartermaster was asked, and the
+    // window stood over the battle until the user closed it, "character in vendor HUD when in battle fix it", 2026-12-25.)
+    if broken_off(player.trade.stage, player.state.in_combat()) && screen.widget("Trade").is_some() {
+        leave(player, "a fight has begun");
+    }
     let stage = player.trade.stage;
     let Some(window) = screen.widget("Trade") else {
         player.trade.closing_since = None;
@@ -685,8 +700,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         });
     };
     let button = |name: &str| window.walk().into_iter().find(|n| n.name == name && n.is_button());
-    // (The wares are on show before anything is picked among them.)
-    if !player.seen("Trade") {
+    // (The wares are on show before anything is picked among them; to be closed, the window need not have been.)
+    if !player.state.in_combat() && !player.seen("Trade") {
         return Ok(Some(Step::Waited("the trade's window is on show".into())));
     }
     // (A stack put into the offer asks how many, over the whole trade, whichever way the trade is going: one, as it stands. Left
@@ -921,6 +936,15 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_trade_goes_on_in_a_fight() {
+        let now = Instant::now();
+        for stage in [Stage::Opening(now), Stage::Picking, Stage::Offering(0), Stage::SaleBalanced(now), Stage::Sold(5, now)] {
+            assert!(broken_off(stage, true) && !broken_off(stage, false));
+        }
+        assert!(!broken_off(Stage::Closing(None), true) && !broken_off(Stage::Idle, true), "closed already, or none");
+    }
 
     #[test]
     fn a_trader_floors_above_is_not_passed_by() {

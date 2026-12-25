@@ -305,6 +305,19 @@ impl super::Chart {
     }
 }
 
+/// How far to either side of a landing the game refused time and again the wall it took for a gap goes on, in metres.
+const WALL_ON: f64 = 7.0;
+
+/// The landing of a jump from `from` the game has refused time and again, and those to either side of it: a wall the map took for a gap, and none is jumped along its length again. (Six
+/// jumps were refused one after another about Sharess' Caress, each a metre further along the same house, and the party went round it twice before it took the bridge under its roof:
+/// "characters are looping fix it", the user, 2026-12-26. A walker left with no way at all is let try them again.)
+pub(super) fn along_the_wall(from: Pos, landing: Pos) -> [Pos; 3] {
+    let (dx, dz) = (landing[0] - from[0], landing[2] - from[2]);
+    let long = dx.hypot(dz).max(f64::MIN_POSITIVE);
+    let beside = |side: f64| [landing[0] - side * WALL_ON * dz / long, landing[1], landing[2] + side * WALL_ON * dx / long];
+    [landing, beside(1.0), beside(-1.0)]
+}
+
 /// The jump of one led, from where it stands: ordered when the landing is within what it jumps (the game refuses a jump from
 /// farther: three followers stood a metre and more behind the lip of a 4 m gap, a metre short of their 4.5 m, were told to jump
 /// three times each, and were sent 500 m round while the host waited across, 2026-12-19), else it is led to the `lip` first.
@@ -334,6 +347,11 @@ const LIP_GAIN: f64 = 0.2;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wall_goes_on_to_either_side_of_a_landing_refused() {
+        assert_eq!(super::along_the_wall([0.0, 47.0, 90.0], [0.0, 46.8, 94.0]), [[0.0, 46.8, 94.0], [-7.0, 46.8, 94.0], [7.0, 46.8, 94.0]]);
+    }
 
     #[test]
     fn jumps_told_in_vain_are_counted_while_the_jumper_stands_about_there() {

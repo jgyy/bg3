@@ -61,6 +61,15 @@ pub(crate) fn all_out(player: &Player) -> bool {
     player.state.level.as_deref() == Some(LAST_LAND)
 }
 
+/// The last land with shops in it, where the party is full grown and what its packs still hold is for the fights there.
+const LAST_SHOPS: &str = "CTY_Main_A";
+
+/// Whether the packs are emptied at `foes`: whatever tells at all is used in the last land, and at any worthy fight of the city before it, whose shops fill the packs again
+/// before the end ("try to be even more active in using up the items", the user, 2026-12-25).
+pub(super) fn spends(player: &Player, foes: &[Foe]) -> bool {
+    all_out(player) || player.state.level.as_deref() == Some(LAST_SHOPS) && worthy(foes)
+}
+
 /// The templates of the scrolls read in a fight, at enemies or on oneself (handed round to those who read them: see
 /// `crate::play::pack`).
 pub(crate) fn templates() -> Vec<&'static str> {
@@ -104,8 +113,8 @@ pub(crate) fn shopping() -> &'static [(&'static str, i64)] {
     })
 }
 
-/// Takes the scroll read out of `who`'s pack.
-pub(super) fn spend(player: &Player, who: &str, template: &str) -> Result<(), BridgeError> {
+/// Takes one thing made from `template` that was used up (a scroll read, a tool broken) out of `who`'s pack.
+pub(crate) fn spend(player: &Player, who: &str, template: &str) -> Result<(), BridgeError> {
     player.bridge.call("TemplateRemoveFrom", &[json!(template), json!(who), json!(1)])?;
     Ok(())
 }
@@ -197,8 +206,8 @@ const THROW: f64 = 9.0;
 /// one, and two enemies or more (its crowd, or `least` where that is more) stand within its burst (the undead, for holy water) with
 /// none of the party or of those standing by (a thrown flask is no spell: one in a rage throws it as well).
 pub(super) fn grenade(player: &mut Player, who: &str, foes: &[Foe], least: usize) -> Result<Option<(&'static str, &'static str, Cost, String)>, BridgeError> {
-    // (In the last land one enemy is enough: see [`all_out`].)
-    let free = all_out(player);
+    // (In the last lands one enemy is enough: see [`spends`].)
+    let free = spends(player, foes);
     if foes.iter().filter(|e| e.seen && e.distance <= THROW + 4.0).count() < if free { 1 } else { 2 } {
         return Ok(None);
     }
@@ -267,7 +276,7 @@ pub(super) fn bonus(player: &mut Player, who: &str, foes: &[Foe], before: bool) 
     // (A caster drinks one it holds as well: its second action is a second spell. They are handed to those who fight
     // with weapons first, see `crate::play::pack`.)
     let speed = (guid(who).to_string(), "kit:speed".to_string());
-    let free = all_out(player);
+    let free = spends(player, foes);
     if before && (free || hard(foes) && !player.combat.used.contains(&speed)) && !player.bridge.has_status(who, SPEEDY)? && !player.bridge.has_status(who, "HASTE")? {
         if let Some(item) = player.bridge.items_in_inventories(&[(SPEED, who)])?.into_iter().flatten().next() {
             player.combat.used.insert(speed);

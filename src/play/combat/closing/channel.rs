@@ -52,7 +52,8 @@ fn about_to(player: &Player, kept: &str) -> bool {
 
 /// Whether the fight's `objective` has somebody hold the crown.
 fn crowned(objective: Option<&'static Objective>) -> Option<&'static Objective> {
-    objective.filter(|o| !o.casts.is_empty() && !o.wards.is_empty())
+    // (Nor one whose spell wins somebody over: that is Rolan's, in his master's tower.)
+    objective.filter(|o| !o.casts.is_empty() && !o.wards.is_empty() && o.won_over.is_empty())
 }
 
 /// How many of the thing made from `template` the party carries, and one of them for `who`: its own, else another's, handed over (a player hands things over in a fight at no cost).

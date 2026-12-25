@@ -19,9 +19,13 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use super::keys;
 use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
+use crate::map::classes::{of_lock, Class};
+use crate::play::combat::kit::spend;
+use crate::play::dialog::checks;
 use crate::play::story::{travel, RANGED_CANTRIPS};
 use crate::play::{story, Player, Step};
 use crate::{log_debug, log_info};
@@ -35,9 +39,6 @@ pub(crate) const KIT: &str = "OBJ_Kit_ThievesTools_e32a200c-5b63-414d-ae57-00e7b
 pub(crate) const ROLL: &str = "bg3bot_pick";
 /// The skill rolled.
 const SKILL: &str = "SleightOfHand";
-/// The difficulty of a lock by act (the game's own classes: a medium one).
-const DIFFICULTY: [(&str, &str); 3] =
-    [("1", "Act1_Medium_fa621d38-6f83-4e42-a55c-6aa651a75d46"), ("2", "Act2_Medium_89f0acd4-346f-479d-8b7a-1a3eb5382f6d"), ("3", "Act3_Medium_77cee1c4-384a-4217-b670-67db3c7add57")];
 /// How long a locked container somebody could see picked is left before it is asked about again.
 pub(crate) const DEFER: Duration = Duration::from_secs(180);
 /// How far from a lock somebody who is alive and not of the party may be a witness, in metres (the crime is seen from 20, and a little more is kept: they walk).
@@ -56,6 +57,8 @@ const HIDES_AGAIN: Duration = Duration::from_secs(60);
 const BEAST: &str = "BEAST_890b5a2a-e773-48df-b191-c887d87bec16";
 /// How many times a lock is tried before it is left (a roll may fail).
 const TRIES: u32 = 6;
+/// How hard a lock is that the party's spells are cast for.
+const HARD: i64 = 20;
 /// How long between two tries, in the game's time (the roll's window is gone by then).
 const BETWEEN: Duration = Duration::from_secs(1);
 /// The least of that in the bot's own time.
@@ -244,14 +247,15 @@ impl Locks {
     }
 }
 
-/// The difficulty class of a lock on `level` (the act's medium one).
-pub(super) fn difficulty(level: Option<&str>) -> &'static str {
-    let act = match level.unwrap_or_default().split('_').next().unwrap_or_default() {
-        "WLD" | "CRE" | "Cre" | "TUT" => "1",
-        "SCL" => "2",
-        _ => "3",
-    };
-    DIFFICULTY.iter().find(|(a, _)| *a == act).map_or(DIFFICULTY[2].1, |(_, class)| class)
+/// How hard the lock of `what` is, as the level says.
+pub(super) fn class(player: &Player, what: &str) -> Class {
+    let level = player.state.level.as_deref();
+    of_lock(level.and_then(|level| player.travel.chart.maps.peek(level)).as_deref(), level, what)
+}
+
+/// Whether `who` can pick the lock of `what` at all: it holds thieves' tools, and the lock is one they open.
+pub(crate) fn pickable(player: &Player, who: &str, what: &str) -> Result<bool, BridgeError> {
+    Ok(!class(player, what).beyond() && equipped(player, who)?)
 }
 
 /// Whether `who` holds thieves' tools (a lock is picked by whoever holds them: the host does, or none is picked).
@@ -504,10 +508,10 @@ pub(crate) fn unseen(player: &mut Player, host: &str, what: &str, name: &str) ->
             _ => Instant::now(),
         };
         player.story.loot.locks.watched = Some((what.to_string(), since));
-        if since.elapsed() >= FOG_AFTER && call_up_fog(player, host, what, name)? {
+        let stays = player.story.loot.locks.onlooker.as_ref().is_some_and(|o| o.since.elapsed() >= STAYS);
+        if (stays || since.elapsed() >= FOG_AFTER) && call_up_fog(player, host, what, name)? {
             return Ok(Some(Step::Acted(format!("{name}: calling up a fog"))));
         }
-        let stays = player.story.loot.locks.onlooker.as_ref().is_some_and(|o| o.since.elapsed() >= STAYS);
         if since.elapsed() < PASSERS_BY.0 && !stays {
             travel::look_again(player);
             return Ok(Some(Step::Waited(format!("{name}: somebody looks this way: in a moment"))));
@@ -665,7 +669,7 @@ fn hand(player: &mut Player, who: &str, what: &str) -> Result<String, BridgeErro
     }
     let mut hands: Vec<(String, i64)> = Vec::new();
     for member in story::party(player)? {
-        let about = same(&member, who) || player.bridge.distance(&member, what)?.is_some_and(|d| d <= HAND.0) && player.bridge.hitpoints(&member)?.is_some_and(|hp| hp > 0);
+        let about = same(&member, who) || keys::from_lock(player, &member, what)?.is_some_and(|d| d <= HAND.0) && player.bridge.hitpoints(&member)?.is_some_and(|hp| hp > 0);
         if about {
             let skill = player.bridge.query("CalculatePassiveSkill", &[json!(member), json!(SKILL), Value::Null])?;
             hands.push((member, skill.and_then(|a| a.get(2).and_then(Value::as_i64)).unwrap_or(0)));
@@ -687,6 +691,10 @@ fn hand(player: &mut Player, who: &str, what: &str) -> Result<String, BridgeErro
 /// again a moment later on a failure.
 pub(crate) fn pick(player: &mut Player, who: &str, what: &str) -> Result<Picked, BridgeError> {
     let locked = player.bridge.is("IsLocked", what)?;
+    // (Its key opens it, and one that lies near is fetched for a hard one: see `keys`.)
+    if locked && !player.story.loot.locks.rolling() && keys::first(player, who, what)? {
+        return Ok(Picked::Underway);
+    }
     let who = &if locked { hand(player, who, what)? } else { who.to_string() };
     let picked = roll(player, who, what)?;
     // (Who picks a lock stands still for it: counted as stalled, the party left the Tabernacle's hatch two seconds after its lock had
@@ -718,7 +726,7 @@ pub(super) fn waited_for(hand: &mut Option<(String, String, Instant)>, awaited: 
 fn comes_to(player: &mut Player, who: &str, what: &str) -> Result<Option<Picked>, BridgeError> {
     let host = player.story.host().map(str::to_string);
     let Some(host) = host.filter(|host| !same(host, who)) else { return Ok(None) };
-    if player.bridge.distance(who, what)?.is_some_and(|d| d <= HAND.1) {
+    if keys::from_lock(player, who, what)?.is_some_and(|d| d <= HAND.1) {
         // (Called a step off again, to cast a fog or out of somebody's way, they are given their time anew.)
         player.story.loot.locks.called_anew();
         return Ok(None);
@@ -746,26 +754,6 @@ fn hides(cloud: &str) -> bool {
     FOG_NAMES.iter().any(|name| cloud.contains(name))
 }
 
-/// The spells that hold a door locked until whoever cast them is dead or its lock is picked (`Boosts "Lock()"`, `RemoveEvents
-/// "OnLockpickingSucceeded"` in the game's data).
-const SEALS: [&str; 3] = ["ARCANE_LOCK", "LOW_BHAALCULTIST_BLOCKEDDOOR", "LOW_CAZADORSPALACE_SINISTERDOOR_ARCANE_LOCK"];
-
-/// No one, as the game's story names it: whoever cast the spell.
-const NOBODY: &str = "NULL_00000000-0000-0000-0000-000000000000";
-
-/// Ends the spells that hold `what` locked, its lock picked: the game does so for a lock picked by a click on it, not for one the story
-/// unlocks. (The door on the way to Bhaal's temple, sealed by the Farslayer, was picked three times over and stayed locked, and the party
-/// was held to be trapped before it, 2026-12-22.)
-fn unseal(player: &mut Player, what: &str) -> Result<(), BridgeError> {
-    for seal in SEALS {
-        if player.bridge.has_status(what, seal)? {
-            log_info!(LOG, "the spell {seal} on {what} ends with its lock picked");
-            player.bridge.call("RemoveStatus", &[json!(what), json!(seal), json!(NOBODY)])?;
-        }
-    }
-    Ok(())
-}
-
 /// The next of the rolls for the lock of `what` (see [`pick`]).
 fn roll(player: &mut Player, who: &str, what: &str) -> Result<Picked, BridgeError> {
     if !player.bridge.is("IsLocked", what)? {
@@ -780,11 +768,15 @@ fn roll(player: &mut Player, who: &str, what: &str) -> Result<Picked, BridgeErro
             Some(true) => {
                 log_info!(LOG, "{who} picked the lock of {what}");
                 player.bridge.call("Unlock", &[json!(what), json!(who)])?;
-                unseal(player, what)?;
+                keys::unseal(player, what)?;
                 player.story.loot.locks.tries.remove(what);
                 return Ok(Picked::Open);
             }
-            Some(false) => log_info!(LOG, "{who} failed to pick the lock of {what}"),
+            // (The game's own picking breaks the tools on a failure, and one asked for by the story leaves them whole.)
+            Some(false) => {
+                spend(player, who, KIT)?;
+                log_info!(LOG, "{who} failed to pick the lock of {what}: a set of thieves' tools broke on it");
+            }
             None if waited => return Ok(Picked::Underway),
             None => {}
         }
@@ -799,9 +791,17 @@ fn roll(player: &mut Player, who: &str, what: &str) -> Result<Picked, BridgeErro
         Some(false) => return Ok(Picked::No("the rolls did not open it")),
         None => {}
     }
+    let class = class(player, what);
+    if class.beyond() {
+        return Ok(Picked::No("no tool picks it"));
+    }
     if !equipped(player, who)? {
         // (A set handed over a moment ago is not in the pack yet: the Abbey's door was given up as one that stays shut, the party standing out a fight behind it, 2026-12-21.)
         if player.story.loot.locks.handed.is_some_and(|at| at.elapsed() < HANDING) {
+            return Ok(Picked::Underway);
+        }
+        // (The set in hand broke, and the others' packs held more: the way to Shadowheart's parents was given up after two tries of six, 2026-12-26.)
+        if fetch(player, KIT, who)? {
             return Ok(Picked::Underway);
         }
         return Ok(Picked::No("nobody holds thieves' tools"));
@@ -828,10 +828,17 @@ fn roll(player: &mut Player, who: &str, what: &str) -> Result<Picked, BridgeErro
             None => {}
         }
     }
-    let class = difficulty(player.state.level.as_deref());
+    // (The party's spells for it first, on a hard one that nobody is near: Cat's Grace gives two dice for one, and was known and never cast.)
+    if class.dc >= HARD && eyes == Eyes::None {
+        let checks = [(checks::Check::Skill(checks::Skill::SleightOfHand), Some(class.dc))];
+        let ahead = checks::Ahead { occasion: &format!("the lock of {what}"), roller: who, checks: &checks, other: None, matters: true };
+        if checks::prepare(player, &ahead)?.is_some() {
+            return Ok(Picked::Underway);
+        }
+    }
     let n = player.story.loot.locks.asked_for(what, player.state.cursor);
-    log_info!(LOG, "{who} tries the lock of {what} with the thieves' tools (try {n} of {TRIES}; nobody to see it)");
-    player.bridge.call("RequestActiveRoll", &[json!(who), json!(what), json!("SkillCheck"), json!(SKILL), json!(class), json!(0), json!(ROLL)])?;
+    log_info!(LOG, "{who} tries the lock of {what} with the thieves' tools (difficulty {}, try {n} of {TRIES}; nobody to see it)", class.dc);
+    player.bridge.call("RequestActiveRoll", &[json!(who), json!(what), json!("SkillCheck"), json!(SKILL), json!(class.id()), json!(0), json!(ROLL)])?;
     Ok(Picked::Underway)
 }
 
@@ -987,14 +994,5 @@ mod tests {
     fn only_what_has_an_owner_belongs_to_somebody() {
         assert!(belongs(Some("299a1c00-ff53-415e-ad8e-9bcbbae55597")));
         assert!(!belongs(Some("NULL_00000000-0000-0000-0000-000000000000")) && !belongs(Some("")) && !belongs(None));
-    }
-
-    #[test]
-    fn a_lock_is_as_hard_as_its_act() {
-        assert!(difficulty(Some("WLD_Main_A")).starts_with("Act1_"));
-        assert!(difficulty(Some("CRE_Main_A")).starts_with("Act1_"));
-        assert!(difficulty(Some("SCL_Main_A")).starts_with("Act2_"));
-        assert!(difficulty(Some("CTY_Main_A")).starts_with("Act3_"));
-        assert!(difficulty(None).starts_with("Act3_"));
     }
 }

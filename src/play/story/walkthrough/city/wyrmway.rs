@@ -16,8 +16,9 @@ const WYRMWAY_TORCHES: Struck = Struck {
 const WYRMWAY_WALL: &str = "S_WYR_Wyrmway_AccessDoor_52b29031-e2aa-48b0-9a8f-62b6b64591f4";
 /// A wall in the cavern behind it, some ten metres from where the party comes to.
 const WYRMWAY_CAVERN: &str = "S_DOOR_WyrmwayReturnPoint_SecretSlidingWall_A_000_a61030a0-da9f-448f-b697-ec3df1d5e4f5";
-/// The party stands behind the wall, or below already.
-const THROUGH_THE_WALL: Done = Done::Either(&Done::AllNear(WYRMWAY_CAVERN, 14.0), &Done::Either(&Done::Near(WYRMWAY_IN, 12.0), &Done::Either(&BELOW, &ANSUR_DOWN)));
+/// The party stands behind the wall, or below already. (All of the cavern counts: the torches stand 27 m from its far wall. A mushroom picked up 20 m from it had the party counted out of it,
+/// and it looked for a way back to the city from there, 2026-12-26.)
+const THROUGH_THE_WALL: Done = Done::Either(&Done::AllNear(WYRMWAY_CAVERN, 24.0), &Done::Either(&Done::Near(WYRMWAY_IN, 20.0), &Done::Either(&BELOW, &ANSUR_DOWN)));
 /// The Wyrmway's way in, behind it.
 const WYRMWAY_IN: &str = "S_WYR_WyrmWay_DungeonEntrance_973100f8-670a-4194-9256-4bf2169bc8d5";
 /// Where one comes out below.

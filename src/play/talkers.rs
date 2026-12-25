@@ -58,7 +58,7 @@ const MARKED: &str = "HAS_EXCLAMATION_DIALOG_e45ea222-a86f-4e00-a1ca-98d8b258b1c
 /// How many questions [`marked`] asks about each character.
 const MARK_ASKS: usize = 4;
 /// How long after the party comes to camp the map is given to show who wants a word, before anything else is done there.
-const CAMP_SETTLES: Duration = Duration::from_secs(3);
+const CAMP_SETTLES: Duration = Duration::from_secs(2);
 /// How long after asking somebody to talk the conversation is given to begin and end before the wishes are dropped.
 const TALK_TIME: Duration = Duration::from_secs(20);
 /// How long a conversation asked for is given to begin before anything else is done.

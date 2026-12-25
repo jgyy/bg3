@@ -20,6 +20,8 @@ const TAKEN: (f64, f64) = (60.0, 9.0);
 const LOOKED: Duration = Duration::from_secs(5);
 /// How long nothing is ordered or saved where the party was just taken: the screen turns black a moment after, and shows the place when it is ready.
 const ARRIVES: Duration = Duration::from_millis(1500);
+/// How long nobody sets out where the party was just taken while the game still reads that part of the world from the disk, at the most.
+const READ_IN: Duration = Duration::from_millis(2500);
 /// How far a way through something leads, flat and in height, that takes its user there in a moment: no ladder goes so far across, nor so high.
 const PASSAGE: (f64, f64) = (25.0, 20.0);
 /// How near the end of one just ordered the host has come through it, flat and in height.
@@ -37,6 +39,10 @@ pub(crate) struct Arrival {
     seen: Option<(Pos, Instant)>,
     /// when it was last taken elsewhere
     taken: Option<Instant>,
+    /// whether the game reads a lot from the disk now: the world about the party is still coming in (told by the supervisor)
+    pub(crate) loading: bool,
+    /// whether the place the host was taken to is still to be all there, and since when it is looked at
+    coming_in: Option<Option<Instant>>,
     /// where the passage ordered last leads, and when it was ordered
     ordered: Option<(Pos, Instant)>,
     /// whether the host has come through that one
@@ -54,12 +60,28 @@ impl Arrival {
         let under_way = self.ordered.filter(|(_, when)| !self.through && now.duration_since(*when) < GOES);
         let through = under_way.is_some_and(|(to, _)| flat_distance(to, at) < THROUGH.0 && (to[1] - at[1]).abs() < THROUGH.1);
         if through || self.seen.is_some_and(|(from, when)| now.duration_since(when) < LOOKED && away(from)) {
-            self.taken = Some(now);
+            (self.taken, self.coming_in) = (Some(now), Some(None));
             self.through = true;
             self.lifted = 0;
         }
         self.seen = Some((at, now));
-        self.taken.is_some_and(|taken| now.duration_since(taken) < ARRIVES) || (under_way.is_some() && !self.through)
+        let arriving = self.taken.is_some_and(|taken| now.duration_since(taken) < ARRIVES) || (under_way.is_some() && !self.through);
+        arriving || self.still_coming_in(now)
+    }
+
+    /// Whether the place the host was taken to is still read from the disk: nobody sets out before it is there to be seen, [`READ_IN`] at the most, and only once after
+    /// each arrival (what is read on the walk holds nobody).
+    fn still_coming_in(&mut self, now: Instant) -> bool {
+        let Some(looked) = self.coming_in else { return false };
+        let since = looked.unwrap_or(now);
+        let waits = self.loading && now.duration_since(since) < READ_IN;
+        self.coming_in = waits.then_some(Some(since));
+        waits
+    }
+
+    /// Notes that a save was loaded: what is about the party is to come in first.
+    pub(crate) fn landed(&mut self) {
+        self.coming_in = Some(None);
     }
 
     /// Notes that the host, standing at `from`, was ordered through something that leads to `to`: where that is no ladder but takes it there in a moment,

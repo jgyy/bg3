@@ -1,9 +1,10 @@
 //! What the bot knows of a level before walking it, read from the game's own files as a player reads the map: the
 //! ground a character can walk on ([`grid`]), the level's objects ([`objects`]: its doors and ladders are among
-//! them), the spaces its story kills in and the areas it gives a level of their own ([`zones`]) and the way across it ([`route`]); and its rules' data ([`stats`]: armours, spells). The files are in the game's
+//! them), how hard their locks and traps are ([`classes`]), the spaces its story kills in and the areas it gives a level of their own ([`zones`]) and the way across it ([`route`]); and its rules' data ([`stats`]: armours, spells). The files are in the game's
 //! packages ([`pak`]).
 
 pub mod barrier;
+pub mod classes;
 pub mod falls;
 pub mod grid;
 pub mod objects;

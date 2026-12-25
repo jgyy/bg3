@@ -128,8 +128,9 @@ pub struct PlayArgs {
     pub detach: bool,
 }
 
-/// The game's speed when none is given (cutscenes and conversations play at normal speed whatever it is).
-const SPEED: f64 = 4.0;
+/// The game's speed when none is given (cutscenes and conversations play at normal speed whatever it is). ("Walking and battle 2x speed", the user, 2026-12-26: faster, the places the
+/// party came to were still being read in as it walked, and more steps than pictures, tried for the walk's sake, had the light build up to white and the walkers flicker.)
+const SPEED: f64 = 2.0;
 
 /// How the game is started and played.
 #[derive(clap::Args, Debug, Clone)]

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::super::{Deed, Doing, Turn, LOG, MAX_WALKS, QUIET_TIME};
+use super::super::{Deed, Doing, Foe, Turn, LOG, MAX_WALKS, QUIET_TIME};
 use super::throne;
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
@@ -27,6 +27,14 @@ const SWITCHES: [&str; 5] = [
     "S_LOW_DeadMansSwitch07_10398e9f-e1a1-4431-84f6-4c27fe9847a7",
     "S_LOW_DeadMansSwitch09_03d355e5-d742-4949-b857-80ee936f8fcf",
     "S_LOW_DeadMansSwitch10_9c769082-8fc7-4c6b-b3c2-366b07654188",
+];
+/// The Banites that bear them, in the same order.
+const BEARERS: [&str; 5] = [
+    "S_LOW_BaneiteOfficer02_de084b09-99c6-426e-9159-f692d180d418",
+    "S_LOW_BaneiteOfficer_PostIRN01_36c0bb47-a8cc-4381-882b-a2ded38d0b5c",
+    "S_LOW_BaneiteOfficer07_2dc326b9-73f4-40a6-af7f-54955e3b1ebd",
+    "S_LOW_BaneiteOfficer09_0c5259f6-3c86-4e84-b61e-42e9f31691ce",
+    "S_LOW_BaneiteOfficer10_Leader_a2db5bf9-03a9-408e-971f-fc63741308bb",
 ];
 /// Set on whoever has taken one apart: the next takes no roll of them.
 const DEFT: &str = "LOW_SteelWatchFoundry_State_HasDisarmedFirstKillSwitch_9a793bd4-c517-43db-bc26-71f3d318aa23";
@@ -54,6 +62,8 @@ pub(in crate::play::combat) struct Fuses {
     lit: BTreeMap<&'static str, i64>,
     /// the round each of the party (by GUID) last had a turn in
     played: BTreeMap<String, i64>,
+    /// who found no way to which, and in what round: it is another's to take apart meanwhile
+    wayless: Vec<(&'static str, String, i64)>,
     /// the one somebody has in hand, and since when
     in_hand: Option<(&'static str, Instant)>,
 }
@@ -117,11 +127,34 @@ fn lit(player: &mut Player) -> Result<Vec<&'static str>, BridgeError> {
     fuses.lit.retain(|switch, _| lit.contains(switch));
     for switch in &lit {
         if !fuses.lit.contains_key(switch) {
-            log_info!(LOG, "{switch} is lit (round {round}): it is to be taken apart before round {} ends", round + BURNS);
-            fuses.lit.insert(switch, round);
+            // (Counted from the round it dropped in, not from the first turn of the party's after it: one dropped by the last to act was held to have a round more than it had, and
+            // burnt the Gondians, 2026-12-26.)
+            let since = player.state.dropped.get(*switch).copied().filter(|r| (round - BURNS - 1..=round).contains(r)).unwrap_or(round);
+            log_info!(LOG, "{switch} is lit (dropped in round {since}, now {round}): it is to be taken apart before round {} ends", since + BURNS);
+            fuses.lit.insert(switch, since);
         }
     }
     Ok(lit)
+}
+
+/// Whether the fall of `who` lights another switch: one of the [`BEARERS`], its own not among those `dropped` (switches, by name).
+fn bears(who: &str, mut dropped: impl Iterator<Item = &'static str>) -> bool {
+    BEARERS.iter().position(|bearer| same(bearer, who)).is_some_and(|i| !dropped.any(|switch| switch == SWITCHES[i]))
+}
+
+/// `foes` without those whose fall would light another switch while one burns, where there is anybody else to strike: one fuse at a time. (All three bearers of the laboratory were
+/// struck down first of all, within two rounds, and the party had not the hands for three, 2026-12-26.)
+pub(in crate::play::combat) fn one_at_a_time(player: &Player, foes: Vec<Foe>) -> Vec<Foe> {
+    if player.combat.fuses.lit.is_empty() {
+        return foes;
+    }
+    let dropped = || SWITCHES.into_iter().filter(|switch| player.state.dropped.contains_key(*switch) || player.combat.fuses.lit.contains_key(switch));
+    let others: Vec<Foe> = foes.iter().filter(|foe| !bears(&foe.name, dropped())).cloned().collect();
+    if others.is_empty() {
+        foes
+    } else {
+        others
+    }
 }
 
 /// How `member` would get to the switch at `at`, dropped in the round `since`, on `who`'s turn.
@@ -165,7 +198,12 @@ pub(super) fn snuff(player: &mut Player, who: &str, t: &mut Turn, movement: f64)
     for switch in lit {
         let (Some([x, y, z]), Some(since)) = (player.bridge.position(switch)?, player.combat.fuses.lit.get(switch).copied()) else { continue };
         let at = [x, y - HOVERS, z];
-        let hands = party.iter().map(|member| hand(player, who, member, at, since)).collect::<Result<Vec<_>, _>>()?;
+        let mut hands = party.iter().map(|member| hand(player, who, member, at, since)).collect::<Result<Vec<_>, _>>()?;
+        for (member, hand) in party.iter().zip(&mut hands) {
+            if player.combat.fuses.wayless.iter().any(|(which, one, when)| *which == switch && same(one, member) && *when == round) {
+                *hand = None;
+            }
+        }
         switches.push((switch, at, hands));
     }
     let given = share(&switches.iter().map(|(.., hands)| hands.clone()).collect::<Vec<_>>());
@@ -180,6 +218,13 @@ pub(super) fn snuff(player: &mut Player, who: &str, t: &mut Turn, movement: f64)
         }
         if let Some(step) = throne::go(player, who, t, switch, at, mine.far, movement, true)? {
             return Ok(Some(step));
+        }
+        // (No step was made for it this turn: another's to take, whose turn may be running beside this one. Karlach and Astarion each dashed for one, found no way and ended their
+        // turns, and nobody else set out, 2026-12-26.)
+        if t.walks == 0 {
+            log_info!(LOG, "{who} finds no way to {switch} ({:.0} m off, {movement:.1} m of movement): another is to take it", mine.far);
+            player.combat.fuses.wayless.push((switch, who.to_string(), round));
+            continue;
         }
         // (As near as this turn takes it: it stays there, whatever else it does.)
         (t.walks, t.no_leap) = (MAX_WALKS, true);
@@ -201,6 +246,14 @@ mod tests {
         assert_eq!(best(&[hand(10, 40.0, 0.0, 1), hand(10, 30.0, 0.0, 1)]), Some(1), "nobody is in time: the nearest tries");
         assert_eq!(best(&[hand(20, 3.0, 0.0, 0), tav]), Some(1), "one with no turn left is none to wait for");
         assert_eq!(best(&[]), None);
+    }
+
+    #[test]
+    fn a_bearer_whose_switch_is_out_of_its_hand_lights_no_other() {
+        assert!(bears(BEARERS[4], [SWITCHES[2]].into_iter()), "the leader has its own still");
+        assert!(!bears(BEARERS[4], [SWITCHES[4]].into_iter()), "it was struck out of its hand");
+        assert!(!bears("S_LOW_LabRoomWatcher02", std::iter::empty()), "a watcher bears none");
+        assert!(SWITCHES.iter().zip(BEARERS).all(|(s, _)| s.starts_with("S_LOW_DeadMansSwitch")));
     }
 
     #[test]

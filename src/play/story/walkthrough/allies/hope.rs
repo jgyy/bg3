@@ -15,7 +15,7 @@ const HELSIK: &str = "S_LOW_Helsik_299a1c00-ff53-415e-ad8e-9bcbbae55597";
 /// Set as the gauntlets are promised her, for which she hands over her key, her pouch and the ritual.
 const PROMISED: Done = Done::Flag("LOW_DevilsFee_Helsik_PromisedGauntlets_152884fe-d029-32dc-05e8-64a107be3ce9");
 /// Whether the party has been in the house (it was looked into, and left again, before the way through it was known).
-const SEEN: Done = Done::SetFoot("CTY_HouseOfHope");
+pub(super) const SEEN: Done = Done::SetFoot("CTY_HouseOfHope");
 /// Set once all five things of the ritual lie in their places: the gate stands open.
 const GATE_OPEN: Done = Done::Flag("LOW_DevilsFee_Event_OpeningPortal_4dfbe814-2457-40ae-bead-b997d0724af2");
 /// The gate, in the ritual's circle.
@@ -189,6 +189,9 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         prefer: &[
             "waive the fee",
             "skilled thief",
+            "infernal items is impressive",
+            "perchance a diabolist",
+            "reading material downstairs",
             "let's do this",
             "house of hope",
             "did you help lord gortash",

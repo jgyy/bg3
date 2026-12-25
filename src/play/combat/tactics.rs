@@ -570,7 +570,7 @@ pub fn bonus_before(player: &mut Player, who: &str, t: &Turn, foes: &[Foe], reac
         }
     }
     // (Outnumbered badly, a potion is drunk sooner: a few blows in one round take more than the last of it.)
-    let drink = if foes.len() >= OUTNUMBERED || super::kit::all_out(player) { DRINK_OUTNUMBERED } else { DRINK };
+    let drink = if foes.len() >= OUTNUMBERED || super::kit::spends(player, foes) { DRINK_OUTNUMBERED } else { DRINK };
     // (The party's own only: a conjured weapon was handed eight of its potions, one a round, while Karlach fell beside it, 2026-12-22.)
     let ours = crate::play::story::party(player)?.iter().any(|member| same(member, who));
     if ours && t.bonus > 0 && own.is_some_and(|share| share <= rules.share(drink)) {

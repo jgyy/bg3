@@ -44,7 +44,7 @@ static LOG: Logger = Logger::new("bg3bot.tadpoles");
 const EVERY: Duration = Duration::from_secs(2 * 60 * 60);
 /// How long after the last specimen was picked up the screen is opened for them all (body after body looted, each with one, it was
 /// opened four times in twenty seconds).
-const GATHERED: Duration = Duration::from_secs(45);
+const GATHERED: Duration = Duration::from_secs(8);
 /// The HUD's widget with the button of the powers, and the count on it of the tadpoles to spend (nothing shown at none).
 const BADGE: (&str, &str) = ("Minimap", "TadpoleCount");
 /// How long the count is seen on the HUD before the screen is opened for it.

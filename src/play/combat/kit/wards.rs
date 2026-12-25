@@ -66,8 +66,8 @@ pub(crate) fn templates() -> Vec<&'static str> {
 /// fight, once a fight, one it carries whose status it lacks (and whose keeping in mind it is free for).
 pub(in crate::play::combat) fn read(player: &mut Player, who: &str, foes: &[Foe]) -> Result<Option<(&'static str, &'static str, Cost, bool)>, BridgeError> {
     let read = (guid(who).to_string(), "kit:ward".to_string());
-    // (In the last land one after the other, as long as the pack holds any: see [`super::all_out`].)
-    if !super::all_out(player) && (!hard(foes) || player.combat.used.contains(&read)) {
+    // (In the last lands one after the other, as long as the pack holds any: see [`super::spends`].)
+    if !super::spends(player, foes) && (!hard(foes) || player.combat.used.contains(&read)) {
         return Ok(None);
     }
     let carried = player.bridge.items_in_inventories(&WARDS.iter().map(|w| (w.template, who)).collect::<Vec<_>>())?;
@@ -119,7 +119,7 @@ pub(super) fn drink(player: &mut Player, who: &str, foes: &[Foe]) -> Result<Opti
     let near = foes.iter().any(|e| e.seen && !e.asleep && e.distance <= KIT_NEAR);
     let asked = [(INVULNERABILITY.0, who), (ANTITOXIN, who), (REMEDY, who)];
     let held = player.bridge.items_in_inventories(&asked)?;
-    let (free, dire) = if super::all_out(player) { (true, HURT) } else { (false, DIRE) };
+    let (free, dire) = if super::spends(player, foes) { (true, HURT) } else { (false, DIRE) };
     if let Some(potion) = held.first().cloned().flatten().filter(|_| near && (free || hard(foes))) {
         if tactics::health(player, who)?.is_some_and(|share| share <= dire) && !player.bridge.has_status(who, INVULNERABILITY.1)? {
             return Ok(Some(Bonus::Use(potion, "a potion of invulnerability", false)));

@@ -254,7 +254,7 @@ fn openable(player: &mut Player, door: &str, judge: bool) -> Result<Option<bool>
     // each, a load stood the party half a minute.)
     let open = key_held(player, door)?
         || UNDER_FOG.iter().any(|d| same(d, door))
-        || ((lock::equipped(player, &host)? || lock::breakable(player, door)?) && lock::forbidden_hidden(player, door, door)?.is_none() && !lock::watched_over(player, door, ONLOOKERS)?);
+        || ((lock::pickable(player, &host, door)? || lock::breakable(player, door)?) && lock::forbidden_hidden(player, door, door)?.is_none() && !lock::watched_over(player, door, ONLOOKERS)?);
     player.travel.chart.survey.openable.insert(door.to_string(), (Instant::now(), open));
     Ok(Some(open))
 }

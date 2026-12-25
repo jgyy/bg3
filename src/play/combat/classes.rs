@@ -65,10 +65,11 @@ const CLEAVE: &str = "Target_GreatWeaponMaster_BonusAttack";
 /// plain one, a flurry before the single free blow, then the other hand's).
 const FOLLOW_UPS: [&str; 4] = ["Target_OpenHandTechnique_Knock", "Target_FlurryOfBlows", "Target_UnarmedStrike_Monk", "Target_OffhandAttack"];
 /// Every one of the above, to be asked about with the other spells.
-pub(super) const SPELLS: [&str; 22] = [
+pub(super) const SPELLS: [&str; 23] = [
     "Target_MAG_HuntersMark_Grymskull",
     // (Not asked about for as long as it was used in the code: nobody ever disengaged.)
     super::closing::DISENGAGE.0,
+    super::closing::SLIPS_OFF,
     WINGS.0,
     super::BOWS_HASTE.0,
     TENTACLES,

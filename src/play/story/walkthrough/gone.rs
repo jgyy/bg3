@@ -37,6 +37,12 @@ const REOPEN_HOLDS: Duration = Duration::from_secs(5);
 /// the Wyrmway for a moment: back to its torches the party went, and through the teleporter again, and so on until it was given
 /// up, Ansur with it, 2026-12-17.)
 pub(super) fn held_back(player: &mut Player, host: &str, level: &str, i: usize, o: &'static Objective) -> Result<Option<&'static Objective>, BridgeError> {
+    // (One that waits for what it needs is not turned back to: nothing is held for it.)
+    if let Some(need) = o.needs.filter(|_| o.optional) {
+        if !holds(player, host, level, need)? {
+            return Ok(None);
+        }
+    }
     let cur = player.story.current().filter(|cur| cur.name != o.name && cur.level == level && !player.story.given_up.contains_key(cur.name));
     let Some(cur) = cur.filter(|cur| MAIN_LINE.iter().position(|m| m.name == cur.name).is_some_and(|j| j > i)) else {
         player.story.reopened = None;
@@ -44,7 +50,10 @@ pub(super) fn held_back(player: &mut Player, host: &str, level: &str, i: usize, 
     };
     // (An objective that waits for its journey by the map does nothing while it is kept on: the party stood still for as long as an
     // earlier objective was found not done, 2026-12-19: "characters are not moving". It goes on meanwhile only if it does something.)
-    if player.story.waypoints.owed.owes(cur.name) {
+    // (Nor does a deed nobody is to see, refused a moment ago for somebody who looks on: the party stood three minutes before Tolna's door after a load,
+    // 2026-12-26: "characters not moving fix it".)
+    let watched = cur.unwatched && crate::play::story::target(&cur.goal).is_some_and(|what| !player.story.loot.locks.may_pick(what));
+    if watched || player.story.waypoints.owed.owes(cur.name) {
         player.story.reopened = None;
         return Ok(None);
     }

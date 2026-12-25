@@ -95,6 +95,9 @@ pub(crate) fn path(state_dir: &Path) -> PathBuf {
 pub(in crate::play::combat) fn note(player: &mut Player, foes: usize, shares: &[f64]) {
     let round = player.state.round;
     player.combat.tale.get_or_insert_with(Tale::default).turn(round, foes, shares);
+    if let Err(e) = super::super::budget::tell_low(player) {
+        log_info!(LOG, "what the party is low on could not be told: {e}");
+    }
 }
 
 /// Writes down the fight that is over, `lost` where a save is loaded in the midst of it; nothing where the party had no turn in one.

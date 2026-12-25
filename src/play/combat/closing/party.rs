@@ -255,6 +255,32 @@ const EBB_CROWD: usize = 3;
 /// The action that lets a member walk out of an enemy's reach without its free blow, and the status it gives.
 pub(in crate::play::combat) const DISENGAGE: (&str, &str) = ("Shout_Disengage", "DISENGAGE");
 
+/// The same for a rogue's bonus action.
+pub(in crate::play::combat) const SLIPS_OFF: &str = "Shout_Disengage_CunningAction";
+/// How near an enemy presses one who stands off from the others, in metres, how many of them make a crowd round it, and the share of its hit points at or under which
+/// one of them is enough.
+const PRESSED: (f64, usize, f64) = (6.0, 2, 0.6);
+
+/// Has `who`, off by itself with enemies in its reach, break away from them before it goes back to the party: by a rogue's bonus action whenever a crowd stands round
+/// it, by the turn's action once it is hurt. (Freed on Cazador's altar twenty-six metres from the other three, who had enemies in their own reach, Astarion stood
+/// there for four rounds, three hundred and twenty hit points taken off him, a hundredth of them left as he struck on: "looks like difficult battle help improve
+/// battle strategy", the user, 2026-12-26.) Whether it did.
+fn breaks_away(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<bool, BridgeError> {
+    let round_it = foes.iter().filter(|e| !e.asleep && e.hp > 0 && e.distance <= PRESSED.0).count();
+    let hurt = tactics::health(player, who)?.is_some_and(|share| share <= PRESSED.2);
+    for (spell, taken) in [(SLIPS_OFF, hurt || round_it >= PRESSED.1), (DISENGAGE.0, hurt && t.actions > 0)] {
+        if !taken {
+            continue;
+        }
+        if let Some(cost) = can_cast(player, who, t, spell, 0.0)? {
+            log_info!(LOG, "{who} stands alone among {round_it} enemies: it disengages, to get back to the party");
+            cast(player, who, t, spell, &cost, who)?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Takes a hurt member (at [`HURT`] of its hit points or less, in a fight against [`EBB_CROWD`] enemies or more) out of the front: to the objective's staging spot where it
 /// has one (it disengages first where an enemy stands in its reach, then falls back as far as its turn goes; the game has no dodging). Where its turn has been left
 /// with nothing to do the party's near-dead stood in the thick of two dozen cultists and fell one by one, drinking a potion a turn (the cloister, 2026-12-21).
@@ -280,16 +306,16 @@ fn ebb(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64
 }
 
 /// Gathers a party that stands in more than one group ([`bands`]) at one of them ([`home`]): `who`, of another, goes to the nearest of that one, by
-/// the map's way (a dash first where its turn's metres do not get it there and an action is left), over the gap between, or through the air. Not one
-/// with an enemy in its reach (the walk would draw its free blow, it strikes, and the others come to it), one whose walk passes an able enemy, nor
-/// where the fight stands still or an enemy threatens somebody the party guards. Whether something was ordered.
+/// the map's way (a dash first where its turn's metres do not get it there and an action is left), over the gap between, or through the air. One
+/// with an enemy in its reach only where it is alone and [`breaks_away`] (the walk would draw its free blow: else it strikes, and the others come to it), not one whose
+/// walk passes an able enemy, nor where the fight stands still or an enemy threatens somebody the party guards. Whether something was ordered.
 pub(in crate::play::combat) fn regroup(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64) -> Result<bool, BridgeError> {
     if ebb(player, who, t, foes, movement)? || super::refuge::to_the_fallen(player, who, t, movement)? {
         return Ok(true);
     }
     let walk = movement - 0.2;
     let stale = player.combat.stalemate(player.state.round);
-    if t.freeing || stale || t.walks >= MAX_WALKS || walk < LEAST_WALK || foes.iter().any(beside) || t.used.iter().any(|u| u == NO_WAY_BACK) || !watched(player, foes, false)?.is_empty() {
+    if t.freeing || stale || t.walks >= MAX_WALKS || walk < LEAST_WALK || t.used.iter().any(|u| u == NO_WAY_BACK) || !watched(player, foes, false)?.is_empty() {
         return Ok(false);
     }
     let party = fellows(player)?;
@@ -303,6 +329,12 @@ pub(in crate::play::combat) fn regroup(player: &mut Player, who: &str, t: &mut T
     if groups[own] == home {
         return Ok(false);
     }
+    // (Its enemies strike at nobody who has disengaged.)
+    let loosed = player.bridge.has_status(who, DISENGAGE.1)?;
+    if !loosed && foes.iter().any(beside) {
+        return Ok(groups.iter().filter(|g| **g == groups[own]).count() == 1 && breaks_away(player, who, t, foes)?);
+    }
+    let foes = if loosed { &[] } else { foes };
     let from = party[own].at;
     let Some(ally) = party.iter().zip(&groups).filter(|(_, group)| **group == home).map(|(f, _)| f).min_by(|a, b| span(a.at, from).total_cmp(&span(b.at, from))) else { return Ok(false) };
     let (far, count) = (span(ally.at, from), groups.iter().filter(|g| **g == groups[own]).count());
@@ -334,7 +366,9 @@ fn return_to(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], (from, 
         if free_blows(foes, from, at) > 0 {
             return Ok(Some("an enemy on the way would strike"));
         }
-        if lone && span(from, ally.at) - walk > leash(foes.len()) && !t.dashed && t.actions > 0 {
+        // (One with an enemy to cast at or strike walks back and does that: the action is worth more than the metres.)
+        let strikes = foes.iter().any(|e| e.seen && !e.asleep && e.distance <= if tactics::caster(who) { tactics::SPELL_RANGE } else { walk + tactics::MELEE_REACH });
+        if lone && !strikes && span(from, ally.at) - walk > leash(foes.len()) && !t.dashed && t.actions > 0 {
             if let Some((dash, cost)) = arts::dash(player, who, t)? {
                 t.dashed = true;
                 cast(player, who, t, dash, &cost, who)?;

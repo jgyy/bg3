@@ -10,6 +10,7 @@ pub(super) mod errands;
 pub(super) mod florrick;
 pub(super) mod foundry;
 pub(super) mod gale;
+pub(super) mod hammer;
 pub(crate) mod hope;
 pub(crate) mod saving;
 
@@ -91,6 +92,8 @@ pub(crate) const AYLIN: &str = "S_GLO_Nightsong_6c55edb0-901b-4ba4-b9e8-3475a839
 const ROLAN: &str = "S_GLO_Prodigy_b6a3a9e9-b6eb-4c19-ab3f-4c431178fe1b";
 /// What wins him over while the others are fought: the cleric's fifth circle, cast on him.
 const ROLAN_WON: (&str, &str) = ("Target_DominatePerson", ROLAN);
+/// What is laid on him before the talk: he has seventy hit points, and a myrmidon's blow and his master's lightning took them all before anybody who heals had a turn (2026-12-26).
+const ROLAN_WARDS: &[&str] = &["Target_DeathWard", "Target_WardingBond", "Target_Sanctuary"];
 /// Set when Aylin has heard of the wizard's plan.
 pub(crate) const AYLIN_KNOWS: &str = "LOW_Nightsong_Knows_LorroakansPlan_00d4715e-55c1-483e-9d70-9abb2c9c1d81";
 /// Set when she flies to the tower for him.
@@ -149,6 +152,8 @@ pub(super) const TOWER: &[Objective] = &[
         focus: &["S_LOW_Lorroakan_a9d4b71d"],
         with: &[SHADOWHEART],
         won_over: &[ROLAN],
+        guard: &[ROLAN],
+        wards: ROLAN_WARDS,
         casts: &[ROLAN_WON],
         undo: &[AYLIN_SOLD, AYLIN_CAGED],
         ..plain(
@@ -167,6 +172,8 @@ pub(super) const TOWER: &[Objective] = &[
         focus: &["S_LOW_Lorroakan_a9d4b71d"],
         with: &[SHADOWHEART],
         won_over: &[ROLAN],
+        guard: &[ROLAN],
+        wards: ROLAN_WARDS,
         casts: &[ROLAN_WON],
         undo: &[AYLIN_SOLD, AYLIN_CAGED],
         ..plain("strike Lorroakan down in his tower", "CTY_Main_A", Goal::Reach(LORROAKAN, 4.0), Done::Either(&Done::Flag(LORROAKAN_DEAD), &Done::Unset(AYLIN_AT_TOWER)))

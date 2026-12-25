@@ -7,7 +7,7 @@
 //! Those with no harm in them (dispelling, teleportation, darkness) stay in the quiver.
 
 use super::super::tactics::{self, Foe};
-use super::{all_out, hard, short, spend, LOG};
+use super::{hard, short, spend, spends, LOG};
 use crate::bridge::osi::flat_distance;
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -95,7 +95,7 @@ fn tells(prey: Prey, name: &str) -> bool {
 /// The spell `who` shoots at `enemy` with in place of `spell`: a plain shot at a hard fight against `foes` is made with the best special
 /// arrow its pack holds that tells on the enemy and does no harm to a friend beside it, and the arrow is spent; any other stays as it is.
 pub(in crate::play::combat) fn nock(player: &Player, who: &str, spell: &'static str, enemy: &Foe, foes: &[Foe]) -> Result<&'static str, BridgeError> {
-    if spell != tactics::SHOT || !(hard(foes) || all_out(player)) {
+    if spell != tactics::SHOT || !(hard(foes) || spends(player, foes)) {
         return Ok(spell);
     }
     let carried = player.bridge.items_in_inventories(&ARROWS.iter().map(|a| (a.template, who)).collect::<Vec<_>>())?;

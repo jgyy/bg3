@@ -41,7 +41,10 @@ const FIGHT_PASSAGE: f64 = 30.0;
 
 /// Where the game refused every jump asked of it, run after run (a rail or a wall the map takes for a gap): the level
 /// and a spot, kept clear of jumps from the start. (In the shadow-cursed lands a line of them held a run for 38 tries.)
-const REFUSING: [(&str, Pos); 5] = [
+const REFUSING: [(&str, Pos); 6] = [
+    // (The wall beside the back door of the Steel Watch's Foundry, up the stair on its south side: six of the host's jumps from the ledge by it were refused, the whole
+    // party up there and Enhance Leap cast for it, seven minutes long, 2026-12-26: "now characters not moving". The way in is the front door.)
+    ("CTY_Main_A", [-289.25, 6.89, -167.75]),
     // (The wall of Lavernica's house in the Lower City, taken for a gap of 3 m before the hatch within: ten jumps of the host's refused in a minute, Gale's
     // from the ledge under it as well, 2026-12-25: "stuck at jumping". The way in is the house's door.)
     ("CTY_Main_A", [-79.75, 29.85, -77.25]),
@@ -482,6 +485,11 @@ pub(super) fn usable(player: &mut Player) -> Result<Vec<Link>, BridgeError> {
             || KEPT_OUT.iter().any(|k| l.item.contains(k))
     };
     Ok(fixtures.links.iter().filter(|l| !shut(l)).cloned().chain(bridges.into_iter().filter(|l| !worn(l))).chain(drops).collect())
+}
+
+/// The keys of the lock of `what`, a door or a chest of the level the party is on.
+pub(crate) fn keys_to(player: &Player, what: &str) -> Vec<String> {
+    player.travel.chart.maps.peek(&player.travel.chart.fixtures.level).map_or_else(Vec::new, |map| keys_of(&map, what))
 }
 
 /// The keys of the locked `door`: the level's items that carry its lock's word and are no doors themselves.

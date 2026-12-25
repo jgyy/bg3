@@ -425,6 +425,12 @@ pub(super) fn out_to_rest(player: &mut Player, host: &str) -> Result<Option<Step
         }
     };
     player.story.waypoints.out_to_rest = Some((name, since, over));
+    // (By the map where it takes the party, to the waypoint with the shortest walk back: Gortash's roof has no way down, and the party went in to him twice with two of its sixteen spell
+    // slots left and was beaten, the fortress gate's waypoint a hundred metres off: "looks like difficult battle help improve battle strategy", the user, 2026-12-26.)
+    let aim = player.story.current().and_then(|o| crate::play::story::target(&o.goal)).map(str::to_string);
+    if !over && aim.is_some_and(|aim| start_few(player, &aim, 1)) {
+        return Ok(Some(Step::Acted(format!("{name}: by the map to where a camp is to be had"))));
+    }
     let Some(from) = player.bridge.position(host)?.filter(|_| !over) else { return Ok(None) };
     let mut places: Vec<(String, Pos)> = elsewhere(player, host)?.into_iter().filter(|(place, _)| !player.story.waypoints.no_walk_out.contains(place)).collect();
     places.sort_by(|a, b| flat_distance(a.1, from).total_cmp(&flat_distance(b.1, from)));

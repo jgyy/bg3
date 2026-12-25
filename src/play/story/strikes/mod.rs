@@ -895,7 +895,7 @@ const PACK_TRIES: (u32, Duration) = (3, Duration::from_secs(4));
 /// done by it is given up. (The apothecary's ledger was read forty times over in a minute and a half, its quest long past the step that reading it brings: the user,
 /// 2026-12-22, "they are stuck fix it".)
 pub(super) fn not_again(player: &mut Player, o: &Objective) -> Option<Step> {
-    if player.state.in_dialog() || player.story.dialog_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(6)) {
+    if player.state.in_dialog() || player.story.dialog_seen.is_some_and(|t| t.elapsed() < super::orders::TALK_OVER) {
         return Some(Step::Waited("a dialog is running or just ended".into()));
     }
     if !o.optional || player.story.uses.0 != o.name || player.story.uses.1 < PACK_TRIES.0 {

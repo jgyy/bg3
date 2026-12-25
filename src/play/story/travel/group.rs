@@ -183,7 +183,27 @@ const ROOM: f64 = 5.0;
 pub(crate) fn make_room(player: &mut Player, from: Pos, ahead: &[Pos]) -> Option<Pos> {
     let gap = player.travel.across.as_mut().filter(|gap| !gap.cleared)?;
     gap.cleared = true;
-    room_from(gap.landing, from, ahead)
+    let (landing, lip) = (gap.landing, gap.from);
+    // (With no walk ahead, another jump or a door next, to any open ground by it: the host stood on the one spot of the mess hall's wall that takes a jumper, the three after it were
+    // sent to spots the game refused, and the party stood there for nineteen seconds: "fix the idling", the user, 2026-12-26.)
+    room_from(landing, from, ahead).or_else(|| {
+        let open = |p: &Pos| chart::clear(player, from, *p) == Some(true);
+        spots_aside(landing, lip).into_iter().find(open)
+    })
+}
+
+/// The spots about `landing` for the host to step aside to, away from the `lip` it jumped from first: three metres and more off, for another to land there.
+fn spots_aside(landing: Pos, lip: Pos) -> Vec<Pos> {
+    let away = (landing[2] - lip[2]).atan2(landing[0] - lip[0]);
+    let turns = [0.0, 0.7, -0.7, 1.4, -1.4, 2.1, -2.1];
+    [ROOM - 1.0, BESIDE].iter().flat_map(|far| turns.iter().map(move |turn| [landing[0] + far * (away + turn).cos(), landing[1], landing[2] + far * (away + turn).sin()])).collect()
+}
+
+/// Has the host go back for `member` at once, whose jump over the gap was given up: called again and again, it stood where it was for nine seconds more first.
+pub(crate) fn comes_no_more(player: &mut Player, member: &str) {
+    if let Some(recall) = player.travel.recalls.get_mut(member) {
+        recall.walked.1 = Instant::now().checked_sub(super::NO_NEARER * 2).unwrap_or(recall.walked.1);
+    }
 }
 
 /// The farthest spot of `ahead` before it leaves [`ROOM`] about `landing`, when that is a step or more from `from`.

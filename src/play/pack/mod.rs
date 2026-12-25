@@ -33,9 +33,11 @@ use crate::{log_debug, log_info, log_warning};
 
 pub(crate) mod blooms;
 mod loads;
+mod market;
 
 use loads::{carried, held_weight, laden, lend, soft_limit, unladen, BAGS_DEEP};
 pub(crate) use loads::{in_battle, jump_share, take_back};
+pub(crate) use market::{from_the_chest, to_market};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.pack");
@@ -155,6 +157,8 @@ pub struct Pack {
     fought: Option<Instant>,
     /// what is on its way to the camp's chest, the party's panel opened for it (see [`ditch`])
     ditch: Option<Ditch>,
+    /// what was taken out of the camp's chest to be sold, by GUID (see [`market::to_market`])
+    pub(crate) market: std::collections::BTreeSet<String>,
 }
 
 /// Things on their way to the camp's chest out of the party's packs, which are opened for it first.
@@ -247,6 +251,12 @@ impl Thing {
         !self.used_up && !NEVER_SELL.iter().any(|w| self.item.contains(w)) && (self.junk || self.wearable || self.item.contains("LOOT_"))
     }
 
+    /// Whether it goes to market out of the camp's chest: what a trader may have, and the least of the magic things to wear, which nobody of the camp wears.
+    fn for_market(&self) -> bool {
+        let named = |of: &[&str]| of.iter().any(|w| *w != "MAG_" && self.item.contains(w));
+        self.sellable() || (self.wearable && self.rarity == "Uncommon" && !self.kept() && !self.bag && !named(&NEVER_SELL) && !named(&WANTED_LATER))
+    }
+
     /// Whether it goes for gold in the last land, where nothing comes after: all that is plain, not worn and of no use in a fight, by its `kind` (its template). The food goes too, no night
     /// being slept there any more, and the thieves' tools but for those the last doors ask for ([`for_sale`] sees to them). The user: "spam gold buy everything", 2026-12-24.
     fn goes_at_last(&self, kind: &str) -> bool {
@@ -296,6 +306,8 @@ fn things(player: &Player, weights: &Stats, holder: &str) -> Result<Vec<Thing>, 
     if !items.is_empty() && crate::play::story::bombs_owed(player)? {
         for_stands.push(crate::play::story::BOMB_KIND);
     }
+    let bags = items.iter().enumerate().filter(|(i, _)| answers.get(per * i + 6).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64) == Some(1));
+    player.bridge.inventories_ahead(&bags.map(|(_, item)| item.clone()).collect::<Vec<_>>())?;
     for (i, item) in items.iter().enumerate() {
         let arg = |k: usize| answers.get(per * i + k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer("/args/1"));
         let yes = |k: usize| arg(k).and_then(Value::as_i64) == Some(1);
@@ -359,7 +371,7 @@ pub(crate) fn for_sale(player: &mut Player, holder: &str) -> Result<(Vec<String>
             player.bridge.call("ToInventory", &[json!(tools), json!(other), json!(TOOLS_KEPT), json!(0), json!(0)])?;
         }
     } else {
-        carried.retain(Thing::sellable);
+        carried.retain(|t| t.sellable() || (!t.worn && player.pack.market.contains(guid(&t.item))));
     }
     let sellable = carried;
     let mut worth = 0;
@@ -367,30 +379,6 @@ pub(crate) fn for_sale(player: &mut Player, holder: &str) -> Result<(Vec<String>
     let answers = player.bridge.batch(&asks)?;
     worth += sellable.iter().zip(&answers).map(|(t, a)| a.pointer("/args/1").and_then(Value::as_i64).unwrap_or(0) * t.amount.max(1)).sum::<i64>();
     Ok((sellable.into_iter().map(|t| t.item).collect(), worth))
-}
-
-/// In camp, takes plain things nobody wears worth `worth` gold together out of the camp's chest into `host`'s pack, the dearest
-/// first: how many (none out of camp, or where the chest is not known).
-pub(crate) fn from_the_chest(player: &mut Player, host: &str, worth: i64) -> Result<usize, BridgeError> {
-    let Some(chest) = player.pack.chest.clone().filter(|_| player.state.in_camp(host)) else { return Ok(0) };
-    let weights = weights(player);
-    let lying: Vec<Thing> = things(player, &weights, &chest)?.into_iter().filter(Thing::sellable).collect();
-    let asks: Vec<Value> = lying.iter().map(|t| json!({ "query": "ItemGetGoldValue", "args": [t.item, null] })).collect();
-    let answers = player.bridge.batch(&asks)?;
-    let mut priced: Vec<(i64, Thing)> = answers.iter().map(|a| a.pointer("/args/1").and_then(Value::as_i64).unwrap_or(0)).zip(lying).filter(|(gold, _)| *gold > 0).collect();
-    priced.sort_by_key(|(gold, _)| -gold);
-    let (mut taken, mut sum) = (0, 0);
-    for (gold, thing) in priced {
-        if sum >= worth {
-            break;
-        }
-        player.bridge.call("ToInventory", &[json!(thing.item), json!(host), json!(thing.amount.max(1)), json!(0), json!(0)])?;
-        (taken, sum) = (taken + 1, sum + gold * thing.amount.max(1));
-    }
-    if taken > 0 {
-        log_info!(LOG, "{taken} things nobody wears are taken out of the camp's chest, worth {sum} gold");
-    }
-    Ok(taken)
 }
 
 /// Whether anybody of the party carries a thing it has no use for (see [`Thing::spare`]).
@@ -759,7 +747,7 @@ fn shed(player: &mut Player, members: &[String]) -> Result<Option<Step>, BridgeE
         let laden = laden_now.contains(member);
         let carried = things(player, &weights, member)?;
         let total: f64 = carried.iter().map(Thing::load).sum();
-        let mut spare: Vec<Thing> = carried.iter().filter(|t| t.spare() && (laden || !(t.sellable() && !t.trash() && !t.read))).cloned().collect();
+        let mut spare: Vec<Thing> = carried.iter().filter(|t| t.spare() && (laden || !((t.sellable() || player.pack.market.contains(guid(&t.item))) && !t.trash() && !t.read))).cloned().collect();
         let shed: f64 = spare.iter().map(Thing::load).sum();
         let over = if laden { total - shed - unladen(player, member)? } else { 0.0 };
         if laden && (spare.is_empty() || over > 0.0) {

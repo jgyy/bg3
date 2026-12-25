@@ -556,7 +556,7 @@ fn unseen(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>, Br
         player.bridge.use_item(who, &potion, "bg3bot_drink")?;
         return Ok(Some(Step::Acted(format!("{name}: drinking a potion of invisibility"))));
     }
-    if player.bridge.has_spell(who, VEIL)? && !player.bridge.has_status(who, VEILED)? && !player.bridge.has_status(who, VEIL_AURA)? {
+    if player.bridge.has_spell(who, VEIL)? && !player.bridge.has_status(who, VEILED)? && !player.bridge.has_status(who, VEIL_AURA)? && crate::play::combat::budget::pays(player, who, VEIL)? {
         log_info!(LOG, "{name}: {who} veils itself (pass without trace)");
         player.bridge.use_spell(who, VEIL, who)?;
         return Ok(Some(Step::Acted(format!("{name}: veiling"))));
@@ -870,7 +870,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         return Ok(step);
     }
     // (A use the game has told is over is not waited out: the ship's sixty things stood the party for three seconds each.)
-    let over = player.state.used_at.zip(player.story.last_order).is_some_and(|(done, ordered)| done >= ordered && done.elapsed() >= orders::after_use(player));
+    // (Nor is a door on the way, once it stands open: two and a half seconds were stood before each, 2026-12-26.)
+    let since = |done: Option<Instant>| done.zip(player.story.last_order).is_some_and(|(done, ordered)| done >= ordered);
+    let over = since(player.state.door.1) || since(player.state.used_at) && player.state.used_at.is_some_and(|done| done.elapsed() >= orders::after_use(player));
     if !on_its_way && !over && player.story.last_order.is_some_and(|t| t.elapsed() < orders::reorder(player)) {
         // (An order under way that moves nobody: the host stands where it stood for this long, and the objective is
         // given up, not waited on for the two minutes after which a walk is taken to be stuck, and again after them.)

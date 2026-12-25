@@ -9,6 +9,7 @@
 
 use std::io::Read;
 
+use super::classes::{self, Class};
 use super::pak::{u16_at, u32_at, unlz4};
 
 /// The header's size: the magic, the version, the engine's version, ten sizes, the packing and the layout.
@@ -200,6 +201,10 @@ pub struct Object {
     pub teleport: Option<String>,
     /// the word a lock and its key share: a locked thing and the item that opens it carry the same one
     pub key: Option<String>,
+    /// how hard its lock is to pick, when it says so
+    pub lock: Option<Class>,
+    /// how hard it is to disarm, when it says so
+    pub trap: Option<Class>,
 }
 
 /// What a lock's word says when no item carries it: the lock is picked, worked by a device, or the story's.
@@ -348,7 +353,7 @@ const TOO_SMALL: [&str; 2] = ["WEIGHT_TINY", "WEIGHT_SMALL"];
 
 /// The objects of an `_merged.lsf` file.
 pub fn parse(bytes: &[u8]) -> Result<Vec<Object>, String> {
-    let found = nodes(bytes, &["Name", "MapKey", "ActionType", "Target", "Key", "Conditions"])?;
+    let found = nodes(bytes, &["Name", "MapKey", "ActionType", "Target", "Key", "Conditions", "LockDifficultyClassID", "DisarmDifficultyClassID"])?;
     // (The node a node lies in, when it is of the kind asked for.)
     let up = |n: &Raw, kind: &str| usize::try_from(n.parent).ok().filter(|&p| found.get(p).is_some_and(|p| p.kind == kind));
     // Where each object that leads elsewhere sets its user down: its use actions' `Attributes` of a teleport.
@@ -373,7 +378,9 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Object>, String> {
         .filter(|(_, n)| n.kind == "GameObjects")
         .filter_map(|(i, n)| {
             let key = n.text("Key").filter(|key| !key.is_empty() && !NO_KEY.iter().any(|none| key.eq_ignore_ascii_case(none)));
-            Some(Object { name: n.text("Name")?, guid: n.text("MapKey").filter(|g| g.len() == 36)?, teleport: leads.get(&i).cloned(), key })
+            let class = |of: &str| n.value(of).and_then(classes::read);
+            let (lock, trap) = (class("LockDifficultyClassID"), class("DisarmDifficultyClassID"));
+            Some(Object { name: n.text("Name")?, guid: n.text("MapKey").filter(|g| g.len() == 36)?, teleport: leads.get(&i).cloned(), key, lock, trap })
         })
         .collect())
 }
@@ -474,7 +481,7 @@ pub(crate) mod tests {
             ("Action", 1, vec![("ActionType", 4, 3i32.to_le_bytes().to_vec())]),
             ("Attributes", 2, vec![("Target", 22, string(spot))]),
         ]);
-        assert_eq!(parse(&bytes).unwrap(), vec![Object { name: "S_Door".into(), guid: door.into(), teleport: Some(spot.into()), key: None }]);
+        assert_eq!(parse(&bytes).unwrap(), vec![Object { name: "S_Door".into(), guid: door.into(), teleport: Some(spot.into()), ..Object::default() }]);
         let hole = lsf(&[
             ("GameObjects", -1, vec![("Name", 23, string("S_Vent")), ("MapKey", 22, string(door))]),
             ("OnUsePeaceActions", 0, Vec::new()),
@@ -490,7 +497,7 @@ pub(crate) mod tests {
         let ladder = ("TOOL_Ladder_MF_Membrane_3H_A_002", "a8e40469-0efa-4077-b125-47058511202e");
         let objects = parse(&file(&[door, ladder])).unwrap();
         assert_eq!(objects.len(), 2);
-        assert_eq!(objects[0], Object { name: door.0.into(), guid: door.1.into(), teleport: None, key: None });
+        assert_eq!(objects[0], Object { name: door.0.into(), guid: door.1.into(), ..Object::default() });
         assert_eq!(objects[1].id(), "TOOL_Ladder_MF_Membrane_3H_A_002_a8e40469-0efa-4077-b125-47058511202e");
         assert!(parse(b"LSOFxxxx").is_err());
         assert!(parse(&[]).is_err());

@@ -35,7 +35,7 @@ const CHOICES: [&str; 3] = ["subTabsSpellsList", "subTabsPassivesList", "subTabs
 /// The screen's list of its main tabs (levelling up, preparing spells).
 const TABS: &str = "gameplayTabs";
 /// How long between two things done in the screen (it takes a moment to follow).
-const PACE: Duration = Duration::from_millis(700);
+const PACE: Duration = Duration::from_millis(350);
 /// How long the screen's opening show ("Level Up!", then its panel slid from the middle of the screen to the left) is given at the
 /// longest: two seconds and a half of it, left alone. A click of the mouse in the middle of it strands the panel half way, where it
 /// takes no click at all: such a screen is closed and opened anew. (A warlock's two invocations were clicked at for a minute and a half

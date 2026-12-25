@@ -2,6 +2,8 @@
 //! slowed to 1x for some seconds now and then and the frames of those seconds counted (a sped-up game draws fewer
 //! frames: that is its speed's doing, not the graphics'); the graphics are judged by the average of the last few
 //! such measurements.
+//!
+//! And whether the world about the party is still being read from the disk ([`Reads`]): that takes real time, however fast the game's clock runs.
 
 use std::time::{Duration, Instant};
 
@@ -93,9 +95,60 @@ impl Meter {
     }
 }
 
+/// How long what the game reads is counted at a time.
+const LOOK: Duration = Duration::from_millis(200);
+/// How many bytes a second it reads while a part of the world comes in (a load's last half second and a passage's: 100 to 590 million; standing about: under two).
+const HEAVY: f64 = 40.0e6;
+
+/// The watch on what the game still reads of the world about the party. ("The game speed will cause map and etc not to fully load before character starts moving", the user, 2026-12-26.)
+#[derive(Debug, Default)]
+pub struct Reads {
+    /// how many bytes it had read at the last look, and when that was
+    last: Option<(u64, Instant)>,
+    /// whether it reads a lot now
+    heavy: bool,
+}
+
+impl Reads {
+    /// Takes in that the game has read `bytes` so far.
+    pub fn note(&mut self, bytes: u64, now: Instant) {
+        let Some((before, at)) = self.last else {
+            self.last = Some((bytes, now));
+            return;
+        };
+        let span = now.duration_since(at);
+        if span < LOOK {
+            return;
+        }
+        self.last = Some((bytes, now));
+        self.heavy = bytes.saturating_sub(before) as f64 / span.as_secs_f64() >= HEAVY;
+    }
+
+    /// Whether a part of the world is being read in now.
+    pub fn busy(&self) -> bool {
+        self.heavy
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_world_still_read_in_is_told_from_one_that_stands() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut reads = Reads::default();
+        reads.note(1_000_000_000, at(0));
+        reads.note(1_000_300_000, at(250));
+        assert!(!reads.busy(), "a trickle");
+        reads.note(1_050_300_000, at(500));
+        assert!(reads.busy(), "a passage's burst");
+        reads.note(1_060_300_000, at(550));
+        assert!(reads.busy(), "looked at again too soon to tell");
+        reads.note(1_060_400_000, at(1200));
+        assert!(!reads.busy(), "all there");
+    }
 
     /// A whole measurement starting at `at` in which `fps` frames a second are drawn.
     fn measure(meter: &mut Meter, at: Instant, fps: u32) -> Option<(f64, Option<f64>)> {

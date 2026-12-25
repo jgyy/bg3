@@ -241,7 +241,11 @@ fn fill(player: &mut Player, chest: &str) -> Result<String, BridgeError> {
         }
     }
     player.story.upkeep.camp.books = Some(Instant::now());
-    Ok(format!("lays {laid} things the party has no use for in the camp's chest and takes {} unread books out of it", unread.len()))
+    let sold = match player.story.host().map(str::to_string) {
+        Some(host) => crate::play::pack::to_market(player, &host, chest)?,
+        None => 0,
+    };
+    Ok(format!("lays {laid} things the party has no use for in the camp's chest and takes {} unread books and {sold} things to sell out of it", unread.len()))
 }
 
 /// A game of fetch with Scratch's ball: how many throws were made, by whom and since when, whether the ball has left the packs since, and

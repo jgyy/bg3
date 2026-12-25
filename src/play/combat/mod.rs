@@ -62,15 +62,15 @@ static LOG: Logger = Logger::new("bg3bot.combat");
 /// The longest an order is given to land before the next (it goes on sooner once the game says it is done), in the
 /// game's time (see [`paced`]).
 const ACTION_TIME: Duration = Duration::from_secs(18);
-/// How long after the game says an order is done its effect is given to land (a bolt in flight, a body falling),
+/// How long after the game says a blow, or anything else, is done its effect is given to land (a bolt in flight, a body falling),
 /// in the game's time.
-const LANDING: Duration = Duration::from_millis(700);
+const LANDING: (Duration, Duration) = (Duration::from_millis(200), Duration::from_millis(500));
 /// How long a refusal is given to be taken back by the beginning of what was ordered, in the game's time.
-const REFUSAL: Duration = Duration::from_millis(900);
+const REFUSAL: Duration = Duration::from_millis(600);
 /// How long something the game tells nothing of is given (a potion drunk, a device used), in the game's time.
 const QUIET_TIME: Duration = Duration::from_millis(2500);
 /// The least a wait measured in the game's time lasts for the bot (the HUD and the events take a moment to follow).
-const LEAST_WAIT: Duration = Duration::from_millis(120);
+const LEAST_WAIT: Duration = Duration::from_millis(60);
 
 /// A span of the game's time as the bot waits it out: the faster the game runs, the shorter.
 fn paced(player: &Player, game_time: Duration) -> Duration {
@@ -481,7 +481,7 @@ fn can_cast(player: &Player, who: &str, t: &Turn, spell: &'static str, keep: f64
 /// Orders `who` to cast `spell` on `target`, and writes down what it costs: the turn's action or bonus action, what
 /// a rest brings back.
 fn cast(player: &mut Player, who: &str, t: &mut Turn, spell: &str, cost: &Cost, target: &str) -> Result<(), BridgeError> {
-    book(player, who, t, spell, cost)?;
+    let paid = book(player, who, t, spell, cost)?;
     // (A spell with a choice in it, or cast from a higher slot, goes by another name: the game's events name it so too.)
     let order = player.combat.costs.ordered(spell, cost.slot);
     if spell == tactics::BLESS && !same(story::walkthrough::LAEZEL, who) && !same(story::walkthrough::LAEZEL, target) && player.bridge.in_party(story::walkthrough::LAEZEL)? {
@@ -498,7 +498,7 @@ fn cast(player: &mut Player, who: &str, t: &mut Turn, spell: &str, cost: &Cost, 
         seq: player.state.cursor,
         done: None,
         wait: ACTION_TIME,
-        charged: Some((spell.to_string(), cost.clone())),
+        charged: Some((spell.to_string(), paid)),
         deed: Deed::Spell(order),
         action: cost.action,
         at: Some(target.to_string()),
@@ -506,8 +506,8 @@ fn cast(player: &mut Player, who: &str, t: &mut Turn, spell: &str, cost: &Cost, 
     Ok(())
 }
 
-/// Writes down what `spell`, ordered of `who` at `cost`, takes of its turn and of what its rests gave it.
-fn book(player: &mut Player, who: &str, t: &mut Turn, spell: &str, cost: &Cost) -> Result<(), BridgeError> {
+/// Writes down what `spell`, ordered of `who` at `cost`, takes of its turn and of what its rests gave it: what was paid (what it is given back if the game refuses it).
+fn book(player: &mut Player, who: &str, t: &mut Turn, spell: &str, cost: &Cost) -> Result<Cost, BridgeError> {
     if cost.action {
         t.actions = t.actions.saturating_sub(1);
     }
@@ -521,13 +521,12 @@ fn book(player: &mut Player, who: &str, t: &mut Turn, spell: &str, cost: &Cost) 
         }
         _ => {}
     }
-    if !arts::free_of_cost(player, who, cost)? {
-        player.combat.ledger.charge(who, cost, spell);
-    }
+    let paid = arts::freed(player, who, cost)?;
+    player.combat.ledger.charge(who, &paid, spell);
     if cost.concentration {
         player.combat.concentrating.insert(guid(who).to_string());
     }
-    Ok(())
+    Ok(paid)
 }
 
 /// The turn `who` has just begun: with what it has beyond one action and one bonus action (a thief's quick hands give a
@@ -572,7 +571,7 @@ fn act_for(player: &mut Player, who: &str) -> Result<Option<Step>, BridgeError> 
 fn settled(player: &mut Player, who: &str, t: &mut Turn) -> Result<bool, BridgeError> {
     let Some(doing) = t.doing.as_mut() else { return Ok(true) };
     let outcome = player.state.outcome(who, doing.seq, |spell| doing.deed.is(spell));
-    if doing.done.is_none() && outcome == Some(false) {
+    if doing.done.is_none() && (outcome == Some(false) || doing.deed == Deed::Quiet && player.state.use_ended(who, doing.seq)) {
         doing.done = Some(Instant::now());
     }
     let refused = outcome == Some(true);
@@ -582,7 +581,7 @@ fn settled(player: &mut Player, who: &str, t: &mut Turn) -> Result<bool, BridgeE
         return Ok(false);
     }
     t.refusal = None;
-    let (landing, patience) = (paced(player, LANDING), paced(player, doing.wait));
+    let (landing, patience) = (paced(player, if doing.deed == Deed::Blow { LANDING.0 } else { LANDING.1 }), paced(player, doing.wait));
     let landed = refused || doing.done.is_some_and(|d| d.elapsed() >= landing);
     if !landed && doing.since.elapsed() < patience {
         return Ok(false);
@@ -697,7 +696,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     let kept = plans::kept_for_the_air(player, &all, t)?;
     let foes = plans::without_bursting(plans::without_ansur(player, plans::without_spared(foes))?, !tactics::caster(who));
     player.combat.spared = foes.iter().filter(|f| acting::spared(objective, &f.name)).map(|f| f.at).collect();
-    let foes: Vec<Foe> = foes.into_iter().filter(|f| !acting::won_over(objective, &f.name)).collect();
+    let foes = arts::one_at_a_time(player, foes.into_iter().filter(|f| !acting::won_over(objective, &f.name)).collect());
     let mut focus = first_down(player, objective, &foes)?;
     // (Against Grym each keeps its post, dry ground in the lava, and works the forge.)
     let posted = plans::hammered(objective, &foes);

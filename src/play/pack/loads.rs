@@ -45,6 +45,11 @@ pub(super) fn held_weight(player: &Player, weights: &Stats, holder: &str, deep: 
         .flat_map(|i| [json!({ "query": "GetStatString", "args": [i, null] }), json!({ "query": "GetStackAmount", "args": [i, null, null] }), json!({ "query": "IsContainer", "args": [i, null] })])
         .collect();
     let answers = player.bridge.batch(&asks)?;
+    if deep > 0 {
+        // (Its bags are listed together: one after the other they took more than a second at each look, the party standing by, 2026-12-26.)
+        let bags = items.iter().zip(answers.chunks(3)).filter(|(_, three)| three.get(2).and_then(|a| a.pointer("/args/1")).and_then(Value::as_i64) == Some(1));
+        player.bridge.inventories_ahead(&bags.map(|(item, _)| item.clone()).collect::<Vec<_>>())?;
+    }
     for (item, three) in items.iter().zip(answers.chunks(3)) {
         let stat = three.first().and_then(|a| a.pointer("/args/1")).and_then(Value::as_str);
         let weight = stat.and_then(|stat| weights.field(stat, "Weight")).and_then(|w| w.parse::<f64>().ok()).unwrap_or(UNKNOWN);

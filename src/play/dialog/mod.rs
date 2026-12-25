@@ -59,7 +59,7 @@ pub fn answers(screen: &Screen) -> Vec<Answer> {
 /// How long the answers given to a set of answers offered are remembered.
 const SAME_MENU: Duration = Duration::from_secs(60);
 /// How long the answers are given to leave the screen after one is picked before the click is taken to have gone unheard.
-const TAKES: Duration = Duration::from_secs(3);
+const TAKES: Duration = Duration::from_millis(1200);
 /// How long the answers may be out of the bot's sight and still be the same showing of them.
 const AWAY: Duration = Duration::from_secs(5);
 /// How many times an unheard click is given again before another answer is tried.
@@ -235,7 +235,7 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
 /// die (it rolls, and its show is ended), and after a click that adds a bonus or rolls again. (The dice waited on the conversation's own
 /// pace, 1.8 s after the last line skipped and after each of the bonus list's clicks, and a roll with Guidance took a quarter of a
 /// minute; Guidance came only for the roll again, after a point of inspiration had gone on the first, 2026-12-18.)
-const DICE_PACE: (Duration, Duration, Duration) = (Duration::from_millis(400), Duration::from_millis(1800), Duration::from_millis(450));
+const DICE_PACE: (Duration, Duration, Duration) = (Duration::from_millis(250), Duration::from_millis(1000), Duration::from_millis(250));
 
 /// Whether the dice are to be left a moment yet: the roll's window just come up, or clicked a moment ago.
 fn dice_busy(player: &mut Player) -> bool {
@@ -462,8 +462,9 @@ fn to_the_speaker(player: &mut Player) -> Result<Option<Step>, BridgeError> {
     Ok(None)
 }
 
-/// How often a playing line is skipped (Space): one a second, as the player asked (2026-12-16), so that each can be seen.
-pub(super) const SKIP_EVERY: Duration = Duration::from_secs(1);
+/// How often a playing line is skipped (Space): one a second as the player first asked (2026-12-16), three since every delay is to go
+/// ("help further reduce delay between ALL actions", the user, 2026-12-26).
+pub(super) const SKIP_EVERY: Duration = Duration::from_millis(330);
 
 /// Answers the dialog on screen, or skips the line playing (Space).
 pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {

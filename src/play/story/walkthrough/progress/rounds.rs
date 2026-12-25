@@ -18,7 +18,72 @@ pub(in crate::play::story::walkthrough) struct Round {
     elsewhere: &'static [&'static str],
     /// the steps that build on another with no flag of the story to ask for: each with the one it comes after
     pub(in crate::play::story::walkthrough) after: &'static [(&'static str, &'static str)],
+    /// the stretches gone through whole, place by place, in an order of the land's own
+    course: &'static [Haul],
 }
+
+/// Stretches of the line done one after the other, in the order the party comes past their places, and where in the line.
+struct Haul {
+    /// the step of the line they stand before
+    before: &'static str,
+    /// the stretches, each by its first and its last step
+    stretches: &'static [(&'static str, &'static str)],
+}
+
+/// The Lower City once its streets are gone over: one way through it, from the sewers to the bridge, and the boat after it. (By the line the party went from the undercity's doors up to Sundries
+/// for its tower and down again to Orin, twice more to Sundries, twice to the docks, and with Mol's contract from the Devil's Fee into the sewers and out again: "try to make the game as
+/// efficient as possible lesser back and forth", the user, 2026-12-25.)
+const THROUGH_THE_CITY: &[Haul] = &[
+    Haul {
+        before: "go back to Wyrm's Rock for Gortash",
+        stretches: &[
+            // (The sewers and the undercity below them, the Stone Lord and the Guild behind the party.)
+            ("find the waypoint City Sewers", "find the waypoint City Sewers"),
+            ("find the waypoint Undercity Ruins", "find the waypoint Undercity Ruins"),
+            ("find the waypoint Temple of Bhaal", "find the waypoint Temple of Bhaal"),
+            ("grow to level 12 for Bhaal's temple", "open Bhaal's temple with the amulet"),
+            ("go to Orin in her temple", "send Halsin home from Orin's altar"),
+            // (The west: the House of Grief, then the docks.)
+            ("ask leave at the House of Grief", "free Shadowheart's parents from the Chamber of Loss"),
+            ("look into the cellars by Gortash's people", "climb out of the submersible"),
+            ("hear Ravengard out in camp with Wyll", "hear Ravengard out in camp with Wyll"),
+            ("pick the gate in the Foundry's fence", "overload the Steel Watch's switchboard"),
+            // (Up from the docks past two of the murdered clown's cellars.)
+            ("unlock Rainforest's house", "go down the hatch of Rainforest's house"),
+            ("take Dribbles' foot from Rainforest's cellar", "take Dribbles' foot from Rainforest's cellar"),
+            ("take Dribbles' leg from Lavernica's cellar", "take Dribbles' leg from Lavernica's cellar"),
+            ("creep into Mystic Carrion's cellar", "creep back out of Mystic Carrion's cellar"),
+            // (Sorcerous Sundries, all of it at one coming: its wares while its master lives, the vault, and the tower. Dame Aylin hears of him in the camp only once the party has met him, and
+            // he is gone back to with her from where the party stands.)
+            ("stock up in the Lower City's shops", "stock up in the Lower City's shops"),
+            ("open Tolna's office", "leave the Sorcerous Vault"),
+            ("step into Ramazith's Tower", "leave Ramazith's Tower"),
+            ("let Gale read the Annals of Karsus", "let Gale read the Annals of Karsus"),
+            ("tell Dame Aylin of Lorroakan", "sleep until Dame Aylin is back from the tower"),
+            ("hear Elminster out for Gale", "hear Elminster out for Gale"),
+            ("have Dammon mend Karlach's heart", "have Dammon finish Karlach's heart"),
+            // (Szarr Palace, and with Astarion along still the Gur, who camp by Mystra's altar and the way to the bridge.)
+            ("talk past the guards of the Central Watch Tower", "ride the dais down to Cazador's dungeon"),
+            ("find the waypoint Cazador's Dungeon", "find the waypoint Cazador's Dungeon"),
+            ("open the gate to Cazador's cells", "tell the Gur that Cazador is dead"),
+            ("bring Gale before Mystra", "bring Gale before Mystra"),
+        ],
+    },
+    // (The House of Hope after Gortash: what is wanted of it is told by Raphael in Sharess' Caress, over the same bridge, and Helsik leads nobody there who does not know it. Before the
+    // last shopping, which makes up for what the house costs.)
+    Haul { before: "grow strong enough for the brain", stretches: &[("promise Helsik the gauntlets for a way into the House of Hope", "step back out of the House of Hope")] },
+    // (Voss and Mol are in the sewers, on the way down to the boat.)
+    Haul {
+        before: "take the boat to the Morphic Pool",
+        stretches: &[
+            ("show Voss the Orphic Hammer", "show Voss the Orphic Hammer"),
+            ("show Mol the contract she signed with Raphael", "show Mol the contract she signed with Raphael"),
+            ("find the waypoint Morphic Pool Dock", "find the waypoint Morphic Pool Dock"),
+        ],
+    },
+];
+/// Wyrm's Rock, once the Lower City is done with: the clown is brought to the circus last, on the way back from there.
+const OVER_THE_BRIDGE: &[Haul] = &[Haul { before: "return to the Lower City for the brain", stretches: &[("bring the ringmaster all of her clown", "bring the ringmaster all of her clown")] }];
 
 /// One round: the errands done in one walk before the story goes on.
 struct Leg {
@@ -58,6 +123,7 @@ pub(in crate::play::story::walkthrough) const ROUNDS: [Round; 3] = [
             ("hand He Who Was the ledger and judge Madeline", "take the Harpers' ledger from The Waning Moon"),
             ("hand He Who Was the ledger and judge Madeline", "hear He Who Was out"),
         ],
+        course: &[],
     },
     // (Rivington on this side of the checkpoint, then the bridge on its other side. The line crossed over first and came back for all of Rivington's quests from the coronation, over the
     // whole length of the bridge, and once more for its traders.)
@@ -132,6 +198,7 @@ pub(in crate::play::story::walkthrough) const ROUNDS: [Round; 3] = [
             ("have Arfur let the refugees stay in his house", "look at the toys in the refugees' barn"),
             ("go through the wardrobe in the flophouse", "climb the flophouse's ladder to its top floor"),
         ],
+        course: OVER_THE_BRIDGE,
     },
     // (The Lower City's streets, once its shops are seen to and before the murderers are gone after: what asks for no level and no other quest. Its stretches that hang together in one place,
     // the sewers to the Stone Lord, the Sorcerous Vault, Szarr Palace, the House of Hope, stay whole in the line.)
@@ -184,7 +251,6 @@ pub(in crate::play::story::walkthrough) const ROUNDS: [Round; 3] = [
                 "find the waypoint Heapside Strand",
                 "take Dribbles' pelvis from the empty lodging",
                 "take Dribbles' arm from Peartree's cellar",
-                "take Dribbles' leg from Lavernica's cellar",
                 "take Dribbles' head from the hanged by the ruins",
             ],
         }],
@@ -203,8 +269,14 @@ pub(in crate::play::story::walkthrough) const ROUNDS: [Round; 3] = [
             ("take the Torch of Revocation from Carrion's chest", "open Carrion's gilded chest"),
             ("take Dribbles' arm from Peartree's cellar", "break the boards of Peartree's house"),
         ],
+        course: THROUGH_THE_CITY,
     },
 ];
+
+/// Where in `line` the step `name` stands.
+fn place(line: &[(usize, &'static Objective)], name: &str) -> Option<usize> {
+    line.iter().position(|(_, o)| o.name == name)
+}
 
 /// The round over `level`, for a campaign played for its quests; the others go by the line.
 pub(in crate::play::story::walkthrough) fn over(lead: Lead, level: &str) -> Option<&'static Round> {
@@ -229,13 +301,26 @@ impl Round {
         o.level == self.level && self.moves(o.name) && !self.elsewhere.contains(&o.name)
     }
 
-    /// The land's `line` with each round's steps moved to its place, each with its own place in the line still.
+    /// The land's `line` with each round's steps and each haul's stretches moved to their place, each step with its own place in the line still.
     pub(in crate::play::story::walkthrough) fn ordered(&self, line: Vec<(usize, &'static Objective)>) -> Vec<(usize, &'static Objective)> {
-        self.legs.iter().fold(line, |line, leg| {
+        let gathered = self.legs.iter().fold(line, |line, leg| {
             let (moved, mut rest): (Vec<_>, Vec<_>) = line.into_iter().partition(|(_, o)| leg.moves(o.name));
             let at = rest.iter().position(|(_, o)| o.name == leg.before).unwrap_or(rest.len());
             rest.splice(at..at, moved);
             rest
+        });
+        self.course.iter().fold(gathered, |mut line, haul| {
+            let mut moved = Vec::new();
+            for (first, last) in haul.stretches {
+                if let (Some(a), Some(b)) = (place(&line, first), place(&line, last)) {
+                    if a <= b {
+                        moved.extend(line.drain(a..=b));
+                    }
+                }
+            }
+            let at = place(&line, haul.before).unwrap_or(line.len());
+            line.splice(at..at, moved);
+            line
         })
     }
 }
@@ -276,6 +361,58 @@ mod tests {
             // (Nor does a step stand before the one it builds on once both are where they are done: the planner would find it waiting for ever.)
             assert!(round.after.iter().all(|(step, first)| at(first) < at(step) || round.legs.iter().any(|leg| leg.moves(step) && leg.moves(first))));
         }
+    }
+
+    #[test]
+    fn a_course_takes_each_stretch_whole_and_in_its_order() {
+        for round in &ROUNDS {
+            let (before, after) = (line(round.level), round.ordered(line(round.level)));
+            for haul in round.course {
+                let mut last_end = None;
+                for (first, last) in haul.stretches {
+                    let (a, b) = (place(&before, first).unwrap_or_else(|| panic!("{first}")), place(&before, last).unwrap_or_else(|| panic!("{last}")));
+                    let (from, to) = (place(&after, first).expect("in it"), place(&after, last).expect("in it"));
+                    assert!(a <= b && from <= to && last_end.is_none_or(|end| end + 1 == from), "{first}: straight after the stretch before it");
+                    last_end = Some(to);
+                }
+                assert_eq!(last_end.map(|end| end + 1), place(&after, haul.before), "and the last of them straight before {}", haul.before);
+            }
+        }
+    }
+
+    #[test]
+    fn the_city_is_gone_through_once() {
+        let city = over(Lead { quests: true, ..Lead::default() }, "CTY_Main_A").expect("it has a round").ordered(line("CTY_Main_A"));
+        let at = |name: &str| place(&city, name).unwrap_or_else(|| panic!("{name}: in the city's line"));
+        let way = [
+            "take Sarevok's amulet",
+            "break Valeria's chain",
+            "stop the Bhaalists who shoot at refugees",
+            "ask Minsc along",
+            "stand by the Guild against the Zhentarim",
+            "grow to level 12 for Bhaal's temple",
+            "open Bhaal's temple with the amulet",
+            "kill Orin",
+            "fight Viconia for Shadowheart",
+            "take the submersible to the Iron Throne",
+            "free the Foundry's workroom",
+            "take Dribbles' foot from Rainforest's cellar",
+            "take the Annals of Karsus",
+            "leave Ramazith's Tower",
+            "tell Dame Aylin of Lorroakan",
+            "strike Lorroakan down in his tower",
+            "beat Cazador into his coffin",
+            "tell the Gur that Cazador is dead",
+            "go back to Wyrm's Rock for Gortash",
+            "beat Raphael",
+            "stock up for the brain",
+            "show Voss the Orphic Hammer",
+            "show Mol the contract she signed with Raphael",
+            "take the boat to the Morphic Pool",
+        ];
+        assert!(way.windows(2).all(|pair| at(pair[0]) < at(pair[1])), "{:?}", way.map(|name| (at(name), name)));
+        // (Nor is a way out of a place taken for one long past because a step of a later place was done before it.)
+        assert!(city.iter().any(|(_, o)| o.passage && !o.hurried));
     }
 
     #[test]

@@ -178,7 +178,7 @@ pub(super) fn no_walk(player: &mut Player, screen: &Screen, host: &str, o: &Obje
 /// seconds of it: a lever's pull, a blow's swing), and the least and the most of that in the bot's own time.
 const REORDER_GAME: (f64, f64, f64) = (4.0, 0.4, 3.0);
 /// How long after the game told a use was over the next order waits, in the game's time, and the least and the most of it.
-const AFTER_USE_GAME: (f64, f64, f64) = (2.0, 0.15, 0.9);
+const AFTER_USE_GAME: (f64, f64, f64) = (0.6, 0.1, 0.3);
 /// How soon the story looks again after an order that told the game nothing (a way not found, a wait for a companion).
 const NOTHING_ORDERED: Duration = Duration::from_millis(400);
 
@@ -199,6 +199,8 @@ pub(super) fn after_use(player: &Player) -> Duration {
     at_speed(player, AFTER_USE_GAME)
 }
 
+/// How long after a talk its outcome is given to be written down before the next order.
+pub(super) const TALK_OVER: Duration = Duration::from_secs(2);
 /// How long after a talk no save is made at a fight's door: the talk may have begun it.
 const TALKED: Duration = Duration::from_secs(8);
 
@@ -256,7 +258,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             // stand right here unseen, as Gale does inside his portal until the shrine is used: that one is no one
             // to ask.)
             let Done::InParty(c) = o.done else { return Ok(Step::Waited("no companion".into())) };
-            if player.state.in_dialog() || player.story.dialog_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(6)) {
+            if player.state.in_dialog() || player.story.dialog_seen.is_some_and(|t| t.elapsed() < TALK_OVER) {
                 return Ok(Step::Waited("a dialog is running or just ended".into()));
             }
             if travel::walk_up(player, who, c, TALK_NEAR, TALK_RANGE, o.name)? {
@@ -319,7 +321,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 }
                 // (What was used a moment ago is given time to answer: a button pressed again each second slid a
                 // wall open and shut and open.)
-                let answers = if o.name.contains("wall") { WALL_ANSWERS } else { USE_ANSWERS };
+                let answers = if o.name.contains("wall") { WALL_ANSWERS } else { USE_ANSWERS }.div_f64(player.speed.max(1.0));
                 if player.story.uses.0 == o.name && player.story.used_at.is_some_and(|t| t.elapsed() < answers) {
                     return Ok(Step::Waited(format!("{}: used", o.name)));
                 }
@@ -339,7 +341,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             if let Some(step) = super::strikes::beam::step(player, o, who, npc)? {
                 return Ok(step);
             }
-            if player.state.in_dialog() || player.story.dialog_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(6)) {
+            if player.state.in_dialog() || player.story.dialog_seen.is_some_and(|t| t.elapsed() < TALK_OVER) {
                 return Ok(Step::Waited("a dialog is running or just ended".into()));
             }
             // (A side talk with one who is not on the stage (a kid the hideout keeps out of sight, one the story took away) is not
@@ -349,8 +351,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 player.story.give_up_for_nothing(o.name);
                 return Ok(Step::Acted(format!("gave up on {}", o.name)));
             }
-            if super::walkthrough::missed(player, o, npc)? {
-                return Ok(Step::Acted(format!("gave up on {}", o.name)));
+            if let Some(step) = super::walkthrough::missed(player, o, npc)? {
+                return Ok(step);
             }
             let d = player.bridge.distance(who, npc)?.unwrap_or(f64::MAX);
             // (What the objective wants cast before the talk is cast from a few steps off, then the host walks
@@ -430,6 +432,10 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             // (Already by them: waited with them (one led out of a burning house), not ordered to walk where one stands.)
             if player.bridge.distance(who, obj)?.is_some_and(|d| d <= near) {
                 return super::talk::by_them(player, who, o, obj);
+            }
+            // (Coming up to them begins the talk: whoever is to live through what follows is warded first.)
+            if let Some(step) = ward(player, o)? {
+                return Ok(step);
             }
             travel::hop(player, who, obj, o.name)?;
         }
@@ -900,7 +906,7 @@ const USE_ANSWERS: Duration = Duration::from_secs(4);
 /// while it moves slides it back.
 const WALL_ANSWERS: Duration = Duration::from_secs(12);
 /// How long a conversation asked for is given to begin before it is asked for again.
-const TALK_BEGINS: Duration = Duration::from_secs(4);
+const TALK_BEGINS: Duration = Duration::from_millis(2500);
 
 /// How many times a talk whose roll was lost is taken back before it is left (its checks together are won about two times in
 /// five). (Three: where the save holds the answer given already, the duergar elder who offered only "Leave." was walked to nine

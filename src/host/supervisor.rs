@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::audio::Muter;
-use super::framerate::Meter;
+use super::framerate::{Meter, Reads};
 use super::launch::crashes::{self, Crashes, TOO_MANY};
 use super::launch::steam;
 use super::launch::{self, Launcher};
@@ -54,6 +54,9 @@ const GONE_TIMEOUT: Duration = Duration::from_secs(30);
 pub const MIN_FPS: f64 = 30.0;
 /// The average frame rate above which the graphics are raised a step.
 pub const HIGH_FPS: f64 = 60.0;
+/// How long the bot pauses between two steps while there is something for it to do. ("Help to speed up decision making in battle, try no delay", and then "further reduce
+/// delay between ALL actions", the user, 2026-12-26.)
+const STEP_PACE: Duration = Duration::from_millis(5);
 /// How long a save asked for is given to be written before the game is stopped.
 const SAVE_TIME: Duration = Duration::from_secs(8);
 /// How long a step may take before the log tells what it asked of the game.
@@ -85,7 +88,7 @@ const FAST_CLOCKS: [u32; 6] = [0, 1, 4, 5, 6, 7];
 #[cfg(target_os = "macos")]
 const FAST_CLOCKS: [u32; 6] = [0, 4, 5, 6, 8, 9];
 /// How long after a cutscene's end the game goes back to its speed.
-const AFTER_CUTSCENE: Duration = Duration::from_millis(800);
+const AFTER_CUTSCENE: Duration = Duration::from_millis(250);
 
 /// How the supervisor runs.
 #[derive(Debug, Clone)]
@@ -124,6 +127,8 @@ pub struct Supervisor {
     speed_window: Option<(i64, Instant)>,
     /// the frame rate of late
     fps_now: Option<f64>,
+    /// what the game still reads of the world about the party
+    reads: Reads,
     /// whether the graphics ladder's step changed since the game started: the game is saved and started again at
     /// the next quiet moment (it reads its settings as it starts)
     regrade: bool,
@@ -413,6 +418,7 @@ impl Supervisor {
             calm_since: None,
             speed_window: None,
             fps_now: None,
+            reads: Reads::default(),
             regrade: false,
             answered: None,
             vanished: None,
@@ -435,7 +441,7 @@ impl Supervisor {
     }
 
     /// Keeps the game at its speed (all its clocks: the wall clock paces it): the speed asked for while it is played,
-    /// as far as the frame rate allows ([`speed_for`]; in full while the others take their turns in a fight), normal
+    /// as far as the frame rate allows ([`speed_for`]; in full while the others take their turns in a fight, or the screen is black), normal
     /// speed while a cutscene or a conversation plays (told a moment after one ends: a conversation's shots come and
     /// go), while the story is at something that needs it (a walk past watchers) and while the frame rate at 1x is
     /// measured.
@@ -450,7 +456,7 @@ impl Supervisor {
         // (While the others take their turns in a fight none of the party walks, and the game's client has none of
         // them to snap back: the speed asked for, whatever the frame rate.)
         // (Nor while the party's own blows and spells play out, where nobody of it walks.)
-        let theirs = self.player.state.in_combat() && (self.player.combat.enemies_move || !self.player.combat.walking());
+        let theirs = self.player.black || self.player.state.in_combat() && (self.player.combat.enemies_move || !self.player.combat.walking());
         let played = if theirs { self.opts.launcher.speed } else { steadied(self.speed_now, speed_for(self.opts.launcher.speed, self.fps_now, self.opts.launcher.frame_time)) };
         let slow = self.player.cutscene || self.player.careful || self.meter.probing();
         // (A level-up screen is the interface's alone, its show included: nobody walks, so the frame rate limits nothing.)
@@ -794,6 +800,10 @@ impl Supervisor {
                 log_info!(LOG, "cadence: {sum_up}");
             }
             self.idle.follow(&self.player, began, &step);
+            if let Some(bytes) = self.answered.and_then(|pid| super::os::process::bytes_read(pid as i32)) {
+                self.reads.note(bytes, Instant::now());
+            }
+            self.player.arrival.loading = self.reads.busy();
             self.set_speed();
             if self.opts.new_game && !self.player.new_game {
                 // The new playthrough has started: a bot started again goes on with it instead of starting another.
@@ -825,7 +835,8 @@ impl Supervisor {
             if self.opts.max_steps.is_some_and(|m| steps >= m) {
                 return Ok(Step::Waited("step limit reached".into()));
             }
-            sleep(self.opts.pace)?;
+            let theirs = self.player.state.in_combat() && self.player.combat.enemies_move;
+            sleep(if theirs || self.player.black { self.opts.pace } else { STEP_PACE })?;
         }
     }
 }

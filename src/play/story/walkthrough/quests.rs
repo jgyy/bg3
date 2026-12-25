@@ -339,9 +339,11 @@ const LOSES_MINSC: &[&str] = &[MINSC_DEAD, NOT_SAVED, NOT_RECRUITED, MINSC_LEFT,
 /// What takes the party back while the Guild is being stood by.
 const LOSES_GUILD: &[&str] = &[BETRAYED_HER, SIDED_WITH_ZHENT, ZHENT_HALL, OWN_HALL, MINSC_LEFT, JAHEIRA_LEFT];
 /// What is said for Minsc to the Emperor, who would rather let him die.
-const FOR_MINSC: &[&str] = &["his chaos saved the city before", "you will do as i command"];
+/// (None of the first two was on offer when Karlach was asked, and "He's too far gone. Better to end it" was said for want of a word to go by, 2026-12-25.)
+const FOR_MINSC: &[&str] = &["his chaos saved the city before", "you will do as i command", "extend your protection to him", "it doesn't matter - help him"];
 /// What is not.
-const AGAINST_MINSC: &[&str] = &["too dangerous", "you're right", "kill him", "let him die", "leave him", "attack"];
+const AGAINST_MINSC: &[&str] =
+    &["too dangerous", "too far gone", "better to end it", "doom us all", "his chaos will upset our plans", "you're right", "kill him", "let him die", "leave him", "attack"];
 
 /// Jaheira's search for the Stone Lord (Act3b_LOW_MinscHideout.txt, Act3b_OriginMoments_Minsc.txt, Act3b_LOW_Guildhall.txt): the sluice gate,
 /// Minsc knocked out with her by and shielded by the Emperor, Boo set free, the Guild stood by in the Zhentarim's coup, and her children seen.

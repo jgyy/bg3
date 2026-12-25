@@ -178,8 +178,8 @@ const HEIGHT: f64 = 3.0;
 /// (its reader has no shot of its own).
 pub(in crate::play::combat) fn pick(player: &mut Player, who: &str, foes: &[Foe], focus: &[&str], cantrips: bool) -> Result<Option<(&'static str, &'static str, Cost, String)>, BridgeError> {
     let near: Vec<&Foe> = foes.iter().filter(|e| e.seen && !e.asleep && e.distance <= REACH).collect();
-    // (In the last land any enemy is worth any of them: see [`super::all_out`].)
-    let free = super::all_out(player);
+    // (In the last lands any enemy is worth any of them: see [`super::spends`].)
+    let free = super::spends(player, foes);
     if near.is_empty() || !(cantrips || free || near.iter().any(|e| e.hp >= WORTH)) {
         return Ok(None);
     }

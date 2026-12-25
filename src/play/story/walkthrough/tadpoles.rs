@@ -14,8 +14,11 @@
 
 use std::time::{Duration, Instant};
 
+use serde_json::json;
+
 use super::*;
 use crate::logging::Logger;
+use crate::play::Step;
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.story");
@@ -53,6 +56,8 @@ const HALF_ILLITHID: &str = crate::play::state::HALF_ILLITHID;
 const RECEIVED: &str = "GLO_Tadpole_State_ReceivedAstralTadpole_390b8985-7256-42c0-a205-62e5f275d55d";
 /// The gift itself, by its kind: whichever thing of the party's packs is one.
 const ASTRAL: &str = "~LOOT_MF_Tadpole_Astral";
+/// The same, as the story asks for it.
+const GIFT: &str = "LOOT_MF_Tadpole_Astral_A_4a82e6f2-839f-434e-addf-b07dd1578194";
 /// The gift is not there to be shared: never handed over, or in nobody's pack.
 const NO_GIFT: Done = Done::Either(&Done::Unset(RECEIVED), &Done::Lacks(ASTRAL));
 /// What is said to a companion for the gift, the opening first and then each one's own words (the rolls among them: a failed one ends the talk).
@@ -73,6 +78,10 @@ const EVOLVE: &[&str] = &[
     "consider it, karlach",
     "really think we should do this",
     "we'll be free",
+    // (Wyll: the Coast he is sworn to, or what the host feels of it.)
+    "emperor promises incredible powers",
+    "sword coast's future is at stake",
+    "connect with wyll",
     // (Lae'zel, Minsc, Minthara, Shadowheart.)
     "connect with lae",
     "you'll be unstoppable",
@@ -130,6 +139,7 @@ shared!(ASTARION_DONE, ASTARION, "Astarion");
 shared!(GALE_DONE, GALE, "Gale");
 shared!(KARLACH_DONE, KARLACH, "Karlach");
 shared!(LAEZEL_DONE, LAEZEL, "Lae'zel");
+shared!(WYLL_DONE, WYLL, "Wyll");
 shared!(SHADOWHEART_DONE, SHADOWHEART, "Shadowheart");
 shared!(MINSC_DONE, MINSC, "Minsc");
 shared!(MINTHARA_DONE, MINTHARA, "Minthara");
@@ -193,6 +203,8 @@ macro_rules! sharing {
             member!($level, $place, "Gale", GALE, GALE_DONE),
             member!($level, $place, "Shadowheart", SHADOWHEART, SHADOWHEART_DONE),
             member!($level, $place, "Lae'zel", LAEZEL, LAEZEL_DONE),
+            // (Never asked at all until the user missed him among them: "get all party members to be half illithid", 2026-12-26.)
+            member!($level, $place, "Wyll", WYLL, WYLL_DONE),
             member!($level, $place, "Minthara", MINTHARA, MINTHARA_DONE),
             Objective { needs: Some(&MINSC_ROUND), ..member!($level, $place, "Minsc", MINSC, MINSC_DONE) },
         ]
@@ -426,16 +438,39 @@ pub(crate) fn call_awaited(player: &mut crate::play::Player, who: &str) -> Resul
     Ok(since.elapsed() < CALL_COMES)
 }
 
-/// Whether `who` agreed to the Emperor's gift (the step `o`) and did not take it in: the story calls the Emperor a moment after the agreement and does not call twice, so a
-/// conversation begun in that moment (Gale's, as the party was put together again) left Minthara agreed and unchanged (2026-12-21). The step is given up then: its agreement was
-/// taken back by a call on the story's own flag before, which no player can do ("no cheating this time", the user, 2026-12-24).
-pub(crate) fn missed(player: &mut crate::play::Player, o: &Objective, who: &str) -> Result<bool, crate::bridge::BridgeError> {
-    if o.prefer != EVOLVE || !player.bridge.flag(EVOLVES, who)? || player.bridge.has_status(who, HALF_ILLITHID)? {
-        return Ok(false);
+/// How long after one used the gift the Emperor is given to answer.
+const ANSWERS: Duration = Duration::from_secs(8);
+/// How often one uses the gift before they are left as they are.
+const USES: u8 = 4;
+
+/// Has `who` take the Emperor's gift in who agreed to it (the step `o`) and was never called: the story calls the Emperor a moment after the agreement and does not call twice, so a
+/// conversation begun in that moment (Gale's, as the party was put together again) left Minthara agreed and unchanged (2026-12-21). A player has the companion consume the tadpole
+/// out of the pack then, and is answered (`TemplateUseStarted` in `GLO_Tadpole_PostEA.txt`, which asks for the agreement and no more); so does the bot. The step; None where
+/// there is nothing to make up for.
+pub(crate) fn missed(player: &mut crate::play::Player, o: &Objective, who: &str) -> Result<Option<Step>, crate::bridge::BridgeError> {
+    if o.prefer != EVOLVE || !player.bridge.flag(EVOLVES, who)? || player.bridge.has_status(who, HALF_ILLITHID)? || call_awaited(player, who)? {
+        return Ok(None);
     }
-    crate::log_info!(LOG, "{}: {who} agreed and the Emperor's call never came: left as they are", o.name);
-    player.story.give_up_for_nothing(o.name);
-    Ok(true)
+    let key = crate::bridge::osi::guid(who).to_string();
+    let (uses, last) = player.story.roster_of.consumed.get(&key).copied().unzip();
+    if last.is_some_and(|at: Instant| at.elapsed() < ANSWERS) {
+        return Ok(Some(Step::Waited("the Emperor's answer".into())));
+    }
+    let gift =
+        player.bridge.query("GetItemByTemplateInPartyInventory", &[json!(GIFT), json!(who), serde_json::Value::Null])?.and_then(|a| a.get(2)?.as_str().map(str::to_string)).filter(|i| !i.is_empty());
+    let Some(gift) = gift.filter(|_| uses.unwrap_or(0) < USES) else {
+        crate::log_info!(LOG, "{}: {who} agreed and the Emperor's call never came: left as they are", o.name);
+        player.story.give_up_for_nothing(o.name);
+        return Ok(Some(Step::Acted(format!("gave up on {}", o.name))));
+    };
+    if player.bridge.item_in_inventory(GIFT, who)?.is_none() {
+        player.bridge.call("ToInventory", &[json!(gift), json!(who), json!(1), json!(0), json!(0)])?;
+        return Ok(Some(Step::Acted("handed over the Emperor's gift".into())));
+    }
+    crate::log_info!(LOG, "{}: {who} agreed and was never called: takes the tadpole out of the pack", o.name);
+    player.story.roster_of.consumed.insert(key, (uses.unwrap_or(0) + 1, Instant::now()));
+    player.bridge.use_item(who, &gift, "bg3bot_gift")?;
+    Ok(Some(Step::Acted("took the Emperor's gift in".into())))
 }
 
 #[cfg(test)]
@@ -444,7 +479,7 @@ mod tests {
 
     #[test]
     fn a_companion_is_done_with_the_gift_once_it_is_taken_in_and_not_only_agreed_to() {
-        for done in [ASTARION_DONE, GALE_DONE, KARLACH_DONE, LAEZEL_DONE, SHADOWHEART_DONE, MINSC_DONE, MINTHARA_DONE] {
+        for done in [ASTARION_DONE, GALE_DONE, KARLACH_DONE, LAEZEL_DONE, SHADOWHEART_DONE, WYLL_DONE, MINSC_DONE, MINTHARA_DONE] {
             assert!(
                 matches!(done, Done::Either(Done::Both(Done::On(EVOLVES, a), Done::Status(HALF_ILLITHID, b)), _) if a == b),
                 "agreement alone left Minthara unchanged when the Emperor's call met another talk: {done:?}"

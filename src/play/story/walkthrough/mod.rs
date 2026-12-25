@@ -461,7 +461,7 @@ pub const BOO: &str = "S_GLO_Boo_d49e3b49-a089-4465-b453-28dc79e82bb3";
 pub const OWLBEAR_CUB: &str = "S_FOR_OwlBear_Cub_001_c66b2865-6613-4372-b97a-e330c1d75d09";
 
 /// The stretches of the main line, in order: one for each part of the story.
-const PARTS: [&[Objective]; 100] = [
+const PARTS: [&[Objective]; 102] = [
     act1::LINE,
     act1::grove::LINE,
     tadpoles::ACT1,
@@ -538,6 +538,8 @@ const PARTS: [&[Objective]; 100] = [
     allies::errands::CITY,
     allies::errands::CARRION_LINE,
     act3::TRIBUNAL,
+    // (She hangs a few steps from where Sarevok fell: at the line's end the party came back for her over the whole city.)
+    city::valeria::LINE,
     act3::SEWERS,
     quests::HIGH_HARPER,
     quests::BUSKING,
@@ -556,9 +558,10 @@ const PARTS: [&[Objective]; 100] = [
     city::wyrmway::CHOICE,
     allies::cellars::LINE,
     allies::hope::LINE,
+    allies::hammer::SEWERS,
     allies::gale::LINE,
-    city::valeria::LINE,
     act3::GORTASH_FALL,
+    allies::hammer::CARESS,
     city::road::PACT_LINE,
     city::rivington::CITY,
     city::TRIP,

@@ -197,7 +197,7 @@ const WARNED: (&str, &str) = ("CapabilitiesErrors", "Silenced");
 const LIBRARY: (&str, f64) = ("S_SHA_BookPlaque_906234ec-0dbb-48dc-ae60-74d27e6b07cc", 60.0);
 /// How often the hotbar is read for it, and how long it must say so, nobody being silenced, to be believed.
 const MUTE_LOOK: (Duration, Duration) = (Duration::from_secs(1), Duration::from_secs(5));
-/// How long after the save was asked for it is loaded (it is written by then), and how long such a cure is not tried again.
+/// How long after the save was asked for it is loaded (it is written by then), and how long such a cure is not tried again (but for a new silence).
 const MUTE_CURE: (Duration, Duration) = (Duration::from_secs(6), Duration::from_secs(30 * 60));
 
 /// What is known of a silence that outlasted its spell (see [`Player::never_left_mute`]).
@@ -209,8 +209,8 @@ pub(super) struct Mute {
     since: Option<Instant>,
     /// whether that is certain: it is cured as soon as no fight is on
     sure: bool,
-    /// when the save that is to be loaded was asked for
-    saved: Option<Instant>,
+    /// when the save that is to be loaded was asked for, by this clock and in seconds of the calendar
+    saved: Option<(Instant, u64)>,
     /// when it was last cured so
     cured: Option<Instant>,
 }
@@ -238,13 +238,18 @@ impl Player {
     /// clears it. Once the fight is over the game is saved and that save loaded. (Tav, silenced in the Foundry, was mute for half an hour
     /// after it with "Can't cast spells: Silenced" over the hotbar, and sound again after a load: 2026-12-17.)
     pub(super) fn never_left_mute(&mut self, screen: &Screen) -> Result<Option<Step>, BridgeError> {
-        if self.reload || self.mute.cured.is_some_and(|t| t.elapsed() < MUTE_CURE.1) {
+        // (Not tried again for a while where the load did not help; one that came of a new silence is cured as soon as the first was: the party stood mute in camp after the
+        // Foundry's laboratory, fought twice, "can't cast spells, silenced", the user, 2026-12-26.)
+        if self.reload || self.mute.cured.is_some_and(|t| t.elapsed() < MUTE_CURE.1 && self.state.hushed.is_none_or(|h| h < t)) {
             return Ok(None);
         }
         let fight = self.state.in_combat();
-        if let Some(saved) = self.mute.saved {
+        if let Some((saved, asked)) = self.mute.saved {
             if fight || self.state.in_dialog() {
                 self.mute.saved = None;
+            } else if saved.elapsed() >= MUTE_CURE.0 && crate::play::story::explore::areas::gate::made_since(asked.saturating_sub(2)).is_empty() {
+                log_warning!(LOG, "the save asked for was not made: nothing is loaded for the silence before one is");
+                (self.mute.saved, self.save_owed) = (None, Some(Instant::now()));
             } else if saved.elapsed() >= MUTE_CURE.0 {
                 log_info!(LOG, "the save is made: loading it, to be rid of a silence that outlasted its spell");
                 (self.mute, self.bad_saves, self.reload) = (Mute { cured: Some(Instant::now()), ..Mute::default() }, 0, true);
@@ -266,12 +271,12 @@ impl Player {
             self.mute.seen(warned, silenced, fight, Instant::now());
         }
         if self.mute.sure && !fight && !self.state.in_dialog() && self.playing() {
-            let before = self.saved_at;
+            let (before, asked) = (self.saved_at, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()));
             self.save()?;
             // (No save is made in the middle of some things: asked for again at the next look.)
-            if self.saved_at != before {
+            if self.saved_at != before || super::chores::just_asked(&self.chores) {
                 log_warning!(LOG, "the hotbar says somebody is silenced, and nobody is: a silence outlasted its spell: saving the game, to load it again");
-                self.mute.saved = Some(Instant::now());
+                self.mute.saved = Some((Instant::now(), asked));
             }
         }
         Ok(None)
@@ -338,6 +343,7 @@ impl Player {
             }
         }
         // (Nothing is pressed under a passage's fade: it is no cutscene.)
+        self.black = passage;
         Ok(passage.then(|| Step::Waited("a passage's fade".into())))
     }
 

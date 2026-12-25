@@ -17,11 +17,11 @@ use crate::play::{Player, Step};
 /// How many healing potions the party keeps for each of its members (a barbarian at death's door, its last potion drunk,
 /// was kept standing by healing words of ten hit points a round, the party's gold unspent; and one fight with nineteen
 /// skeletons took seven of the nine the party had, 2026-12-20).
-const POTIONS_EACH: i64 = 3;
+const POTIONS_EACH: i64 = 5;
 /// The same with a full purse: a hard fight of the last act empties a belt of two in a round or two.
-const POTIONS_EACH_RICH: i64 = 4;
+const POTIONS_EACH_RICH: i64 = 8;
 /// The gold that is a full purse.
-const RICH: i64 = 3_000;
+const RICH: i64 = 2_000;
 /// The least gold the party goes for potions with (the camp's food comes first: it buys them with what is over).
 const POTION_PURSE: i64 = 500;
 /// The most one potion may be worth to be bought (the plain and the greater; the dearer ones are for the luck of the loot).
@@ -47,8 +47,8 @@ const HELD_AGE: Duration = Duration::from_secs(120);
 /// How long after one journey for a fight's needs the party makes another (a trader passed by is bought from at any time).
 const TRIP_EVERY: Duration = Duration::from_secs(40 * 60);
 /// The tools that open what is locked and make safe what is trapped, and how many of each the party keeps: without them every lock on
-/// the way is gone round and every trap walked past armed (the lock goes to the surest hand of the party, the set with it).
-const TOOLS: [(&str, i64); 2] = [(lock::KIT, 2), (traps::KIT, 2)];
+/// the way is gone round and every trap walked past armed (the lock goes to the surest hand of the party, the set with it). A set breaks on a roll lost.
+const TOOLS: [(&str, i64); 2] = [(lock::KIT, 8), (traps::KIT, 5)];
 /// The least gold the party goes for them with (a set is worth a few gold: they are bought from the first trader that has them).
 const TOOL_PURSE: i64 = 40;
 /// The most one of them may be worth to be bought.
@@ -366,7 +366,7 @@ mod tests {
         assert_eq!(choose_potion(&[pack, plain, greater, superior]), Some((2, 100)));
         assert_eq!(choose_potion(&[pack, superior]), None, "none at a price for the luck of the loot");
         assert_eq!(choose_for(Want::Supplies, &[plain, pack], &Held::default()), Some((1, 40)));
-        assert_eq!((potions_wanted(4, 900), potions_wanted(4, 7_979)), (12, 16));
+        assert_eq!((potions_wanted(4, 900), potions_wanted(4, 7_979)), (20, 32));
     }
 
     #[test]
@@ -386,8 +386,8 @@ mod tests {
         assert_eq!(choose_tool(&Held::default(), &wares), None, "uncounted: nothing is known lacking");
         let held = |each: [i64; 2]| Held { tools: Some((Instant::now(), each)), ..Held::default() };
         assert_eq!(choose_tool(&held([0, 0]), &wares), Some((1, 9)), "the thieves' tools first");
-        assert_eq!(choose_tool(&held([2, 0]), &wares), Some((0, 12)), "then the trap kit");
-        assert_eq!(choose_tool(&held([2, 2]), &wares), None, "enough of both");
+        assert_eq!(choose_tool(&held([TOOLS[0].1, 0]), &wares), Some((0, 12)), "then the trap kit");
+        assert_eq!(choose_tool(&held([TOOLS[0].1, TOOLS[1].1]), &wares), None, "enough of both");
         assert_eq!(tool(&format!("OBJ_Kit_ThievesTools_000_{}", guid(lock::KIT))), Some(0));
         assert!(affordable(500, 1_700, KEPT_BACK) && !affordable(501, 1_700, KEPT_BACK) && affordable(501, 501, 0));
         assert!(reserve(4) < reserve(8) && reserve(8) < reserve(12) && reserve(12) == KEPT_BACK);

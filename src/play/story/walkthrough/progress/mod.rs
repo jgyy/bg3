@@ -686,7 +686,12 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
             // (Past a passage: the party came farther along, this run or, as a later one given up shows, an earlier one. Not
             // remembered across a restart, the exit of the goblins' temple marched the party out of it while its exploring of
             // it went on, and straight back in.)
-            let past = o.passage && !o.hurried && o.name != act2::OUT_OF_THE_COLONY && (player.story.furthest.get(o.level).is_some_and(|&reached| reached > i) || given_up_beyond(player, o.level, i));
+            // (A land with a round of its own is not gone through in the line's order, nor explored back into: there a way out is taken wherever the party is still within.)
+            let past = o.passage
+                && !o.hurried
+                && rounds::over(player.story.lead, &level).is_none()
+                && o.name != act2::OUT_OF_THE_COLONY
+                && (player.story.furthest.get(o.level).is_some_and(|&reached| reached > i) || given_up_beyond(player, o.level, i));
             if !past && !player.story.given_up.contains_key(o.name) && !done(player, &host, &level, o)? {
                 if let Some(cur) = super::gone::held_back(player, &host, &level, i, o)? {
                     return Ok(Some((cur, host)));

@@ -783,6 +783,19 @@ mod tests {
     }
 
     #[test]
+    fn orin_s_captive_is_never_given_up() {
+        let menu = offered(&[
+            "4. His fate is of no interest to me.",
+            "1. [DECEPTION] Gortash is dead. I left him rotting on the roof of his fortress.",
+            "2. [INTIMIDATION] Anything you do to him, I will inflict on you a hundredfold.",
+            "3. [PERSUASION] You said Bhaal wanted us to fight. He will reject this offering.",
+        ]);
+        let orin = crate::play::story::walkthrough::MAIN_LINE.iter().find(|o| o.name == "go to Orin in her temple").unwrap();
+        assert_eq!(choose(&menu, orin.prefer, orin.avoid), Some(3));
+        assert_ne!(choose(&menu[..3], orin.prefer, orin.avoid), Some(0));
+    }
+
+    #[test]
     fn a_bare_blow_is_struck_only_when_wished_for() {
         // (Withers, asked what he is: the bot once answered with the first of these two.)
         let a = offered(&["1. Attack.", "2. Leave."]);

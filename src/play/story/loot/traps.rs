@@ -11,13 +11,14 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::lock::difficulty;
 use super::travel;
 use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
+use crate::map::classes::{of_trap, Class};
 use crate::map::route::Kept;
+use crate::play::combat::kit::spend;
 use crate::play::story::chart;
 use crate::play::{Player, Step};
 
@@ -68,8 +69,8 @@ const LOOK_EVERY: Duration = Duration::from_secs(3);
 const CHUNK: usize = 2400;
 /// How long a step asks the level's objects about before it goes on with the rest on a later step.
 const SWEEP_SLICE: Duration = Duration::from_millis(300);
-/// How many rolls a trap is given before it is left (and kept off).
-const TRIES: u32 = 4;
+/// How many rolls a trap is given before it is left (and kept off): one, as the game gives.
+const TRIES: u32 = 1;
 /// How long a roll asked for is waited on.
 const ANSWER: Duration = Duration::from_secs(20);
 /// How long the walk up to one may take before it is left.
@@ -410,6 +411,12 @@ pub(crate) fn hurling(player: &mut Player, host: &str) -> Result<Option<Step>, B
     let yaw = player.story.loot.traps.shapes.get(&trap).map_or(0.0, |(_, yaw)| *yaw);
     let beside = |p: Pos| (BESIDE_IT.0..=STAND_OFF.1).contains(&flat_distance(p, at)) && (p[1] - at[1]).abs() <= IN_PASSING && !blasted(p, at, yaw);
     if beside(here) {
+        let class = class(player, &trap);
+        if class.beyond() {
+            log_info!(LOG, "{trap} is left armed: no kit disarms it");
+            player.story.loot.traps.tries.insert(trap, TRIES);
+            return Ok(None);
+        }
         if !super::lock::fetch(player, KIT, host)? {
             log_info!(LOG, "{trap} is let be for a while: nobody holds a kit to disarm it with");
             player.story.loot.traps.unreached(&trap);
@@ -424,8 +431,7 @@ pub(crate) fn hurling(player: &mut Player, host: &str) -> Result<Option<Step>, B
         log_info!(LOG, "{host} sets about disarming {trap} from beside it ({:.1} m)", flat_distance(at, here));
         player.story.loot.traps.hand = Some((trap.clone(), host.to_string(), Instant::now()));
         player.story.loot.traps.asked = Some((trap.clone(), player.state.cursor, Instant::now()));
-        let class = difficulty(player.state.level.as_deref());
-        player.bridge.call("RequestActiveRoll", &[json!(host), json!(trap), json!("SkillCheck"), json!("SleightOfHand"), json!(class), json!(0), json!(ROLL)])?;
+        player.bridge.call("RequestActiveRoll", &[json!(host), json!(trap), json!("SkillCheck"), json!("SleightOfHand"), json!(class.id()), json!(0), json!(ROLL)])?;
         return Ok(Some(Step::Acted("disarming a trap from beside it".into())));
     }
     let known = player.story.loot.traps.beside.clone().filter(|b| b.trap == trap && b.since.elapsed() < if b.spot.is_some() { WALK_TIME } else { LOOK_EVERY });
@@ -520,6 +526,13 @@ fn let_be(trap: &str) -> bool {
     LET_BE.iter().any(|start| trap.starts_with(start))
 }
 
+/// How hard `trap` is to disarm, as the level or its template says.
+fn class(player: &Player, trap: &str) -> Class {
+    let level = player.state.level.as_deref();
+    let template = player.story.loot.traps.shapes.get(trap).map_or("", |(template, _)| template.as_str());
+    of_trap(level.and_then(|level| player.travel.chart.maps.peek(level)).as_deref(), trap, template)
+}
+
 /// Takes in the answer to the roll in the air: Some while it is waited for.
 fn answered(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     let Some((trap, since, at)) = player.story.loot.traps.asked.clone() else { return Ok(None) };
@@ -543,8 +556,13 @@ fn answered(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         _ => {
             let lost = player.story.loot.traps.tries.entry(trap.clone()).or_default();
             *lost += 1;
-            log_info!(LOG, "{who} failed to disarm {trap} (try {lost} of {TRIES})");
-            if *lost >= TRIES {
+            let lost = *lost;
+            // (The kit breaks on a failure, as it does in the game's own disarming.)
+            if answer.is_some() {
+                spend(player, &who, KIT)?;
+            }
+            log_info!(LOG, "{who} failed to disarm {trap}, and the kit broke on it: it is kept off");
+            if lost >= TRIES {
                 player.story.loot.traps.left.insert(trap.clone());
                 (player.story.loot.traps.going, player.story.loot.traps.hand) = (None, None);
             }
@@ -601,6 +619,13 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
     let barring = traps.armed.iter().find(|(name, _)| traps.in_the_way(name) && !traps.left.contains(name) && !traps.waits(name));
     let nearest = kept.or(barring).or_else(|| traps.armed.iter().filter(open).min_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here))));
     let Some((trap, at)) = nearest.cloned() else { return Ok(None) };
+    let class = class(player, &trap);
+    if class.beyond() {
+        log_info!(LOG, "{trap} is left armed: no kit disarms it");
+        player.story.loot.traps.left.insert(trap);
+        (player.story.loot.traps.going, player.story.loot.traps.hand) = (None, None);
+        return Ok(None);
+    }
     // (A kit in another's pack is handed over, as a player drags it across: to whoever disarms the trap, once that is known. Before,
     // it stays where it is: handed to the host first, it went back and forth between the host and the rogue at every trap.)
     if !kit_at_hand(player, host, &trap)? {
@@ -618,11 +643,10 @@ pub(crate) fn disarm(player: &mut Player, host: &str, reach: f64) -> Result<Opti
             return Ok(Some(step));
         }
         let by = player.story.loot.traps.hand.as_ref().map_or(host, |(_, by, _)| by.as_str()).to_string();
-        let class = difficulty(player.state.level.as_deref());
-        log_info!(LOG, "{by} sets about disarming {trap} ({d:.1} m from the host)");
+        log_info!(LOG, "{by} sets about disarming {trap} (difficulty {}, {d:.1} m from the host)", class.dc);
         player.story.loot.traps.asked = Some((trap.clone(), player.state.cursor, Instant::now()));
         // (In the dice's window on the screen, as a player sees it done.)
-        player.bridge.call("RequestActiveRoll", &[json!(by), json!(trap), json!("SkillCheck"), json!("SleightOfHand"), json!(class), json!(0), json!(ROLL)])?;
+        player.bridge.call("RequestActiveRoll", &[json!(by), json!(trap), json!("SkillCheck"), json!("SleightOfHand"), json!(class.id()), json!(0), json!(ROLL)])?;
         return Ok(Some(Step::Acted("disarming a trap".into())));
     }
     match &player.story.loot.traps.going {

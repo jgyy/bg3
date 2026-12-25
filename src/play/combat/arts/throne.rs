@@ -364,7 +364,8 @@ pub(super) fn go(player: &mut Player, who: &str, t: &mut Turn, what: &str, to: P
         // (One after another: whoever waits for the ladder has not walked.)
         Some(_) if story::travel::ladder::taken(player, who)? => return Ok(Some(Step::Waited(format!("{who} waits for the ladder")))),
         Some((ladder, up)) => story::chart::climb(player, who, &ladder, up, what)?,
-        None => match story::chart::approach(player, who, to, walk)? {
+        // (In a hurry over harmed ground too: a fire on the floor hurts less than what is run for.)
+        None => match story::chart::approach(player, who, to, walk)?.map_or_else(|| if hurry { story::chart::approach_anyhow(player, who, to, walk) } else { Ok(None) }, |at| Ok(Some(at)))? {
             Some(at) if flat_distance(from, at) >= LEAST_WALK => story::travel::walk_to(player, who, at, "bg3bot_close_in")?,
             _ => false,
         },

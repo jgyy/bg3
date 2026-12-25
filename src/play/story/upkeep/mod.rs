@@ -406,6 +406,7 @@ fn rest_needed(player: &mut Player, host: &str, screen: &Screen) -> Result<Optio
     // won with what the party has.)
     if full > 0.0 && left <= SLOTS_LOW * full && crate::play::trade::supplies(player)? >= crate::play::trade::SPARE {
         log_info!(LOG, "the casters are nearly out of spell slots ({left:.0} of {full:.0} left): long rest");
+        crate::play::combat::budget::tell_low(player)?;
         return Ok(Some(Rest::Long));
     }
     if let Some(why) = drained {
@@ -454,7 +455,7 @@ fn night(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     // the host stood six seconds between two steps of it; Volo, 25 m off, was walked to in 36 s, 2026-12-18.)
     let errand = player.story.upkeep.camp.under_way() || player.trade.under_way();
     let paced = !errand && player.story.upkeep.last_night.is_some_and(|t| t.elapsed() < NIGHT_PACE);
-    if paced || player.story.dialog_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
+    if paced || player.story.dialog_seen.is_some_and(|t| t.elapsed() < super::orders::TALK_OVER) {
         return Ok(Some(Step::Waited("the camp's night".into())));
     }
     player.story.upkeep.last_night = Some(Instant::now());

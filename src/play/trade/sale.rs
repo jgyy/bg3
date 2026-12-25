@@ -288,7 +288,7 @@ pub(super) fn take_back(player: &mut Player, screen: &Screen, window: &Node, hel
         if player.trade.offer.vetted.contains(guid(item)) {
             continue;
         }
-        if rarity == "Common" && (player.trade.selling.contains(guid(item)) || of_a_stack(player, item)?) {
+        if (rarity == "Common" || player.pack.market.contains(guid(item))) && (player.trade.selling.contains(guid(item)) || of_a_stack(player, item)?) {
             player.trade.offer.vetted.insert(guid(item).to_string());
             continue;
         }
@@ -367,8 +367,9 @@ pub(super) fn offer(player: &mut Player, screen: &Screen, window: &Node, offered
     let shown = |[x, y]: &[f64; 2]| *x >= bounds[0] && *x <= bounds[0] + bounds[2] && *y >= bounds[1] && *y <= bounds[1] + bounds[3];
     if offered < MOST_SALE && !full {
         // (Only the common: a magic thing is worth more to the party than its price.)
-        let trade = &player.trade;
-        let ours = |held: &&Held| trade.selling.contains(guid(&held.item)) && !trade.offer.tried.contains(guid(&held.item)) && held.rarity == "Common" && held.equipped == "NotEquipped";
+        let (trade, market) = (&player.trade, &player.pack.market);
+        let plain = |held: &Held| held.rarity == "Common" || market.contains(guid(&held.item));
+        let ours = |held: &&Held| trade.selling.contains(guid(&held.item)) && !trade.offer.tried.contains(guid(&held.item)) && plain(held) && held.equipped == "NotEquipped";
         let (spots, things): (Vec<[f64; 2]>, Vec<&Held>) = cells.iter().filter_map(|c| Some((c.centre().filter(&shown)?, holds(c).filter(ours)?))).unzip();
         let chosen = handful(&things, MOST_SALE - offered, purse.map(|p| p - on_offer));
         if !chosen.is_empty() {

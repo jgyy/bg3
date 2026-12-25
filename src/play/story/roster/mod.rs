@@ -93,6 +93,8 @@ pub(super) struct Roster {
     filled: Option<(Instant, u32, usize)>,
     /// when each was first seen to have agreed to the Emperor's gift without having it yet
     pub(super) agreed: HashMap<String, Instant>,
+    /// how often each took the gift out of the pack, not having been called, and when last
+    pub(super) consumed: HashMap<String, (u8, Instant)>,
 }
 
 /// The change that brings `party` (the host among them) nearer to having all of `wanted` in it; None where all are, or where

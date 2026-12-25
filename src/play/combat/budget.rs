@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -105,7 +106,12 @@ impl Cost {
         // with three more off the ledger the last two were never thrown, 2026-12-23.)
         let on_hit = stats.field(spell, "HitCosts").unwrap_or("");
         cost.on_hit = on_hit.split(';').any(|part| part.trim().split(':').next().is_some_and(|name| !name.is_empty() && !NOT_KEPT.contains(&name)));
-        for part in stats.field(spell, "UseCosts").unwrap_or("").split(';').chain(on_hit.split(';')) {
+        // (One spell of the game's asks for a slot both ways, an ensnaring strike from the fourth level: what it is cast at is what it costs, and the bot's to write down.)
+        let up_front = stats.field(spell, "UseCosts").unwrap_or("");
+        if up_front.contains(SLOTS) && on_hit.contains(SLOTS) {
+            cost.on_hit = false;
+        }
+        for part in on_hit.split(';').chain(up_front.split(';')) {
             let mut words = part.trim().split(':').map(str::trim);
             match words.next() {
                 Some("ActionPoint") => cost.action = true,
@@ -208,6 +214,9 @@ pub struct Ledger {
     /// what each party member (by GUID) spent, by what it is written down under
     #[serde(default)]
     pub spent: BTreeMap<String, BTreeMap<String, u32>>,
+    /// what the screen was told last that the party is low on, and when
+    #[serde(skip)]
+    told: Option<(String, Instant)>,
 }
 
 impl Ledger {
@@ -327,6 +336,15 @@ pub fn payable(player: &Player, who: &str, spell: &str, cost: &Cost, keep: f64) 
     Ok(free.then_some(cost))
 }
 
+/// Has `who` pay for `spell`, cast outside of a fight, out of what its rests gave it: whether it could, and it is written down then.
+/// (The veil the party sneaks under is a spell of the second level, and was cast for nothing until 2026-12-25: "just make sure no cheating is there", the user.)
+pub(crate) fn pays(player: &mut Player, who: &str, spell: &str) -> Result<bool, BridgeError> {
+    player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
+    let Some(paid) = payable(player, who, spell, &player.combat.costs.of(spell), 0.0)? else { return Ok(false) };
+    player.combat.ledger.charge(who, &paid, spell);
+    Ok(true)
+}
+
 /// `cost`, which `who` can pay, out of the highest slot it has left up to the level `most` (as it is where that is no higher).
 pub(crate) fn dearest(player: &Player, who: &str, cost: &Cost, most: i64) -> Result<Cost, BridgeError> {
     let Some(level) = cost.slot.filter(|_| !cost.pact) else { return Ok(cost.clone()) };
@@ -353,29 +371,106 @@ pub fn slots(player: &Player, who: &str) -> Result<(f64, f64), BridgeError> {
     Ok((left, full))
 }
 
-/// What each of the party has left of what its rests give it, for the log at a fight's end: "Lae'zel SuperiorityDie 1/4; Wyll WarlockSpellSlot3 0/2".
-pub(crate) fn left_over(player: &mut Player) -> Result<String, BridgeError> {
+/// One kind of what a character's rests give it: what it is written down under, how many are left and how many it has.
+type Left = (String, f64, f64);
+
+/// What each of the party (by name) has left of what its rests give it.
+fn left_of(player: &mut Player) -> Result<Vec<(String, Vec<Left>)>, BridgeError> {
     let levels = (1..=TOP_SLOT).map(|level| (SLOTS, level)).chain((1..=TOP_PACT_SLOT).map(|level| (PACT_SLOTS, level)));
     let kinds: Vec<(&str, i64)> = levels.chain(OWN.map(|name| (name, 0))).collect();
-    let mut told = Vec::new();
+    let mut all = Vec::new();
     for member in crate::play::story::party(player)? {
         let asks: Vec<Value> = kinds.iter().map(|(name, level)| json!({ "query": "GetActionResourceValuePersonal", "args": [member, name, level, null] })).collect();
         let answers = player.bridge.batch(&asks)?;
-        let left: Vec<String> = kinds
+        let left: Vec<Left> = kinds
             .iter()
             .zip(&answers)
             .filter_map(|((name, level), answer)| {
                 let has = answer.pointer("/args/3").and_then(Value::as_f64).filter(|has| *has > 0.0)?;
                 let under = if *level > 0 { format!("{name}{level}") } else { (*name).to_string() };
                 let left = (has - f64::from(player.combat.ledger.spent(&member, &under))).max(0.0);
-                Some(format!("{under} {left:.0}/{has:.0}"))
+                Some((under, left, has))
             })
             .collect();
         if !left.is_empty() {
-            told.push(format!("{} {}", member.strip_prefix("S_Player_").and_then(|name| name.split('_').next()).unwrap_or("the host"), left.join(", ")));
+            all.push((called(&member), left));
         }
     }
-    Ok(told.join("; "))
+    Ok(all)
+}
+
+/// What a member of the party is called.
+fn called(member: &str) -> String {
+    let known = NAMES.iter().find(|(id, _)| *id == guid(member)).map(|(_, name)| *name);
+    known.or_else(|| member.strip_prefix("S_Player_").and_then(|name| name.split('_').next())).unwrap_or("the host").to_string()
+}
+
+/// Those whose story names do not tell (the host goes by its GUID alone).
+const NAMES: [(&str, &str); 3] = [("2c76687d-93a2-477b-8b18-8a14b549304c", "Karlach"), ("c774d764-4a17-48dc-b470-32ace9ce447d", "Wyll"), ("3ed74f06-3c60-42dc-83f6-f034cb47c679", "Shadowheart")];
+
+/// What each of the party has left of what its rests give it, for the log at a fight's end: "Laezel SuperiorityDie 1/4; Wyll WarlockSpellSlot3 0/2".
+pub(crate) fn left_over(player: &mut Player) -> Result<String, BridgeError> {
+    let told = left_of(player)?.into_iter().map(|(who, left)| {
+        let left: Vec<String> = left.iter().map(|(under, left, has)| format!("{under} {left:.0}/{has:.0}")).collect();
+        format!("{who} {}", left.join(", "))
+    });
+    Ok(told.collect::<Vec<_>>().join("; "))
+}
+
+/// The share of a kind of what the rests give at or under which it counts as low.
+const LOW: f64 = 0.34;
+/// How often the screen is told what is low: when it is something else, and when it is the same as before.
+const TOLD_EVERY: (Duration, Duration) = (Duration::from_secs(6), Duration::from_secs(25));
+
+/// What of `left` is low, in words: "Low: Shadowheart 2 of 16 spell slots; Karlach 0 of 5 rages". None when nothing is.
+fn low(left: &[(String, Vec<Left>)]) -> Option<String> {
+    let words = |under: &str| match under {
+        "Rage" => "rages",
+        "SuperiorityDie" => "superiority dice",
+        "ChannelDivinity" => "channel divinity",
+        "ChannelOath" => "channel oath",
+        "KiPoint" => "ki points",
+        "SorceryPoint" => "sorcery points",
+        "BardicInspiration" => "inspirations",
+        _ => "spell slots",
+    };
+    let told: Vec<String> = left
+        .iter()
+        .filter_map(|(who, kinds)| {
+            // (The slots of all levels as one.)
+            let mut sums: Vec<(&str, f64, f64)> = Vec::new();
+            for (under, left, has) in kinds {
+                let word = words(under);
+                match sums.iter_mut().find(|(of, _, _)| *of == word) {
+                    Some(sum) => (sum.1, sum.2) = (sum.1 + left, sum.2 + has),
+                    None => sums.push((word, *left, *has)),
+                }
+            }
+            let few: Vec<String> = sums.iter().filter(|(_, left, has)| *left <= LOW * has).map(|(word, left, has)| format!("{left:.0} of {has:.0} {word}")).collect();
+            (!few.is_empty()).then(|| format!("{who} {}", few.join(", ")))
+        })
+        .collect();
+    (!told.is_empty()).then(|| format!("Low: {}", told.join("; ")))
+}
+
+/// Tells on the game's own screen what the party is low on: its HUD shows every slot as full, for the game takes none for what the story orders, and only the ledger here knows. ("if low spell
+/// slots left and etc at least show it visually", the user, 2026-12-26.)
+pub(crate) fn tell_low(player: &mut Player) -> Result<(), BridgeError> {
+    if player.combat.ledger.told.as_ref().is_some_and(|(_, at)| at.elapsed() < TOLD_EVERY.0) {
+        return Ok(());
+    }
+    let Some(host) = player.story.host.clone() else { return Ok(()) };
+    let now = low(&left_of(player)?).unwrap_or_default();
+    let same = player.combat.ledger.told.as_ref().filter(|(said, _)| *said == now);
+    if same.is_some_and(|(_, at)| at.elapsed() < TOLD_EVERY.1) {
+        return Ok(());
+    }
+    if !now.is_empty() {
+        log_info!(LOG, "told on the screen: {now}");
+        player.bridge.call("ShowNotification", &[json!(host), json!(now)])?;
+    }
+    player.combat.ledger.told = Some((now, Instant::now()));
+    Ok(())
 }
 
 /// What of a class's own the first of the party to be found so has spent that a short rest gives back: a fighter's surge (its dice went with it), the last of a cleric's
@@ -425,6 +520,18 @@ pub(crate) fn rest_once_drained(player: &mut Player) -> Result<(), BridgeError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_screen_is_told_what_is_low_and_nothing_else() {
+        let kind = |under: &str, left: f64, has: f64| (under.to_string(), left, has);
+        let party = [
+            ("Shadowheart".to_string(), vec![kind("SpellSlot1", 1.0, 4.0), kind("SpellSlot2", 0.0, 3.0), kind("ChannelDivinity", 2.0, 2.0)]),
+            ("Karlach".to_string(), vec![kind("Rage", 0.0, 5.0)]),
+            ("Laezel".to_string(), vec![kind("SuperiorityDie", 3.0, 5.0)]),
+        ];
+        assert_eq!(low(&party).as_deref(), Some("Low: Shadowheart 1 of 7 spell slots; Karlach 0 of 5 rages"));
+        assert_eq!(low(&party[2..]), None, "enough left");
+    }
 
     #[test]
     fn who_is_made_whole_has_all_it_spent_back() {
@@ -528,7 +635,10 @@ data "UseCosts" "ActionPoint:1	"
 
     #[test]
     fn a_spell_s_cost_is_read_from_the_game_s_data() {
-        let stats = stats();
+        let mut stats = stats();
+        stats.parse("new entry \"Projectile_EnsnaringStrike_4\"\ndata \"UseCosts\" \"ActionPoint:1;SpellSlotsGroup:1:1:4\"\ndata \"HitCosts\" \"BonusActionPoint:1;SpellSlotsGroup:1:1:1\"\n");
+        let strike = Cost::read(&stats, "Projectile_EnsnaringStrike_4");
+        assert_eq!((strike.slot, strike.keys("Projectile_EnsnaringStrike_4")), (Some(4), vec!["SpellSlot4".to_string()]), "asked for both ways: the bot's to write down");
         assert_eq!(Cost::read(&stats, "Target_MainHandAttack"), Cost::action());
         assert_eq!(Cost::read(&stats, "Target_FrenziedStrike"), Cost { bonus: true, cooldown: Cooldown::Turn, ..Cost::default() });
         assert_eq!(Cost::read(&stats, "Target_SpiritualWeapon"), Cost { bonus: true, slot: Some(2), range: Some(18.0), ..Cost::default() });

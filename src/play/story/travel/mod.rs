@@ -34,7 +34,7 @@ mod flood;
 mod group;
 pub(in crate::play::story) use group::linked;
 pub(in crate::play::story) use group::look_again;
-pub(crate) use group::{before_the_gap, holds_for_others, make_room, to_follow, waits_for_others, Across};
+pub(crate) use group::{before_the_gap, comes_no_more, holds_for_others, make_room, to_follow, waits_for_others, Across};
 use group::{comes, left_behind};
 pub(in crate::play::story) use group::{gather, goes_alone, muster, mustered_in_vain};
 pub use group::{join, keep_chained, keep_chained_in_fights, part, together, trailing, walk_up_stalled};
@@ -267,8 +267,8 @@ pub struct Travel {
     /// stretches the engine walked nobody through: it moved the walker across at once (kept across runs; no walk is
     /// ordered across one again)
     pub walls: Vec<crate::map::barrier::Line>,
-    /// the jump spell last cast
-    pub(crate) boosted: Option<super::chart::Boost>,
+    /// the jump spell last cast on each
+    pub(crate) boosted: Vec<super::chart::Boost>,
     /// the climb last ordered of each walker (see [`ladder`])
     pub(crate) ladders: std::collections::BTreeMap<String, ladder::Climb>,
     /// who of the party the game has climbing, and since when it was seen so

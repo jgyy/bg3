@@ -526,10 +526,10 @@ fn call(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<Op
     let at = before(from, enemy.at);
     player.combat.used.insert(called);
     log_info!(LOG, "{who} calls somebody up with {}", skill.spell);
-    super::book(player, who, t, &skill.spell, &cost)?;
+    let paid = super::book(player, who, t, &skill.spell, &cost)?;
     let order = player.combat.costs.ordered(&skill.spell, cost.slot);
     player.bridge.call("UseSpellAtPosition", &[json!(who), json!(order), json!(at[0]), json!(at[1]), json!(at[2]), json!(1)])?;
-    let charged = Some((skill.spell.clone(), cost.clone()));
+    let charged = Some((skill.spell.clone(), paid));
     t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: ACTION_TIME, charged, deed: Deed::Spell(order), action: cost.action, at: None });
     Ok(Some(Step::Acted(format!("called somebody up with {}", skill.spell))))
 }

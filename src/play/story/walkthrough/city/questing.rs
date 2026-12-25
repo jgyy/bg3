@@ -65,6 +65,11 @@ pub(super) fn goes_by(lead: Lead, o: &Objective) -> bool {
     if !lead.quests || o.level == SHIP || o.level == INTERLUDE {
         return false;
     }
+    // (Withers' bard was fetched for a hundred coins in the street, one of the four sent to the camp for it, and taken through ten levels first, a night's fight away from Orin, 2026-12-25: it is
+    // neither a quest nor a fight.)
+    if o.goal == Goal::Busk {
+        return true;
+    }
     if o.goal == Goal::Explore {
         return !LAST_SWEEPS.iter().any(|(name, until)| *name == o.name && lead.level < *until);
     }
@@ -162,6 +167,11 @@ mod tests {
         assert!(passes(3, "explore the wild country"), "the quests first");
         assert!(!passes(5, "explore what is left of the wild country") && passes(6, "explore what is left of the wild country"));
         assert!(LAST_SWEEPS.iter().all(|(name, until)| !passes(until - 1, name) && passes(*until, name)));
+    }
+
+    #[test]
+    fn nobody_plays_in_the_streets() {
+        assert!(passes(12, "play in the streets for a hundred coins"));
     }
 
     #[test]

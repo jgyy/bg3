@@ -157,6 +157,8 @@ pub struct GameState {
     /// who stands in a sphere of silence: for each one (its GUID) the spheres it stands in, by the number the game gives each silencing
     /// (two spheres may lie over one another: the end of the one is not the end of the other)
     pub silences: BTreeMap<String, BTreeMap<i64, String>>,
+    /// when somebody was last silenced
+    pub hushed: Option<std::time::Instant>,
     /// the spheres of silence that stand, and who keeps each in mind (GUIDs)
     pub spheres: BTreeMap<String, String>,
     /// who was taken out of the running fight by whom (GUIDs: the one paralysed, held, put to sleep ..., and the one
@@ -167,8 +169,16 @@ pub struct GameState {
     pub rolls: BTreeMap<String, (i64, String, bool)>,
     /// when the game last told that a use of something tried once (the explorer's) was over
     pub used_at: Option<std::time::Instant>,
+    /// the event that told of the last use of anything each of the party was done with (a potion drunk, a device worked)
+    pub uses: BTreeMap<String, i64>,
+    /// whether one of the party is at a door it was sent to open, and when the last of those came open
+    pub door: (bool, Option<std::time::Instant>),
     /// when the game last told that an elixir was drunk
     pub drunk: Option<std::time::Instant>,
+    /// when the game last told that each had come to the end of a walk ordered in a fight
+    pub arrived: BTreeMap<String, std::time::Instant>,
+    /// the round of the fight each of the Foundry's motivators was dropped in
+    pub dropped: BTreeMap<String, i64>,
     /// when the game last told that a use an objective ordered was over
     pub use_over: Option<std::time::Instant>,
     /// when the party was struck out of a fight by what is not of the party (a statue's beam, a trap), and by what, newest last
@@ -312,6 +322,7 @@ impl GameState {
                     self.overlapping.clear();
                     self.disabled.clear();
                     self.strikers.clear();
+                    self.dropped.clear();
                     self.reached.clear();
                     self.stuck.clear();
                     self.round = 0;
@@ -321,6 +332,9 @@ impl GameState {
                 // (Who lays such a status on whom: a fight's strikers are told apart from those who take the
                 // party's own out of it, turn after turn.)
                 let (whom, status, by) = (guid(e.s(0)), e.s(1), guid(e.s(2)));
+                if status == SILENCED {
+                    self.hushed = Some(std::time::Instant::now());
+                }
                 if status == SILENCED && !by.starts_with("00000000") {
                     self.silences.entry(whom.to_string()).or_default().insert(e.i(3), by.to_string());
                 }
@@ -485,7 +499,18 @@ impl GameState {
                 }
             }
             "EntityEvent" if e.s(1) == "bg3bot_elixir" => self.drunk = Some(std::time::Instant::now()),
+            "EntityEvent" if e.s(1) == "bg3bot_close_in" => {
+                self.arrived.insert(guid(e.s(0)).to_string(), std::time::Instant::now());
+            }
+            "EntityEvent" if e.s(1) == "LOW_SteelWatchFoundry_SwitchDropped" => {
+                self.dropped.insert(e.s(0).to_string(), self.round);
+            }
             "EntityEvent" if e.s(1) == "bg3bot_use" => self.use_over = Some(std::time::Instant::now()),
+            "EntityEvent" if e.s(1) == "bg3bot_door" => self.door.0 = true,
+            "UseFinished" if self.ours(e.s(0)) => {
+                self.uses.insert(guid(e.s(0)).to_string(), e.seq);
+            }
+            "Opened" if self.door.0 => self.door = (false, Some(std::time::Instant::now())),
             "EntityEvent" if e.s(1) == "bg3bot_tinker" => self.used_at = Some(std::time::Instant::now()),
             "RollResult" if e.s(0).starts_with("bg3bot_") => {
                 self.rolls.insert(e.s(0).to_string(), (e.seq, e.s(2).to_string(), e.i(3) == 1));
@@ -570,6 +595,11 @@ impl GameState {
         since.map(|c| c.refused && !countered).min()
     }
 
+    /// Whether `who` was done with a use of anything after the event `seq`.
+    pub fn use_ended(&self, who: &str, seq: i64) -> bool {
+        self.uses.get(guid(who)).is_some_and(|at| *at > seq)
+    }
+
     /// Whether anything loosed or struck at `target` got to it after the event `seq`, hit or missed.
     pub fn came_to(&self, target: &str, seq: i64) -> bool {
         self.reached.get(guid(target)).is_some_and(|at| *at > seq)
@@ -612,6 +642,20 @@ mod tests {
     /// An event.
     fn ev(seq: i64, name: &str, args: &[Value]) -> Event {
         Event { seq, name: name.into(), args: args.to_vec(), ms: 0 }
+    }
+
+    #[test]
+    fn a_door_and_a_draught_are_over_as_the_game_tells() {
+        let mut s = GameState::default();
+        s.apply(&ev(1, "Opened", &[json!("DOOR_1")]));
+        assert_eq!(s.door, (false, None), "a door nobody of the party was sent to");
+        s.apply(&ev(2, "EntityEvent", &[json!("Tav"), json!("bg3bot_door")]));
+        s.apply(&ev(3, "Opened", &[json!("DOOR_1")]));
+        assert!(!s.door.0 && s.door.1.is_some(), "open: the way goes on");
+        let drinks = |seq| ev(seq, "UseFinished", &[json!("S_Player_Karlach_2c76687d-93a2-477b-8b18-8a14b549304c"), json!("CONS_Potion"), json!(1)]);
+        s.apply(&drinks(5));
+        let karlach = "2c76687d-93a2-477b-8b18-8a14b549304c";
+        assert!(s.use_ended(karlach, 4) && !s.use_ended(karlach, 5), "a use ordered after it is not over by it");
     }
 
     #[test]

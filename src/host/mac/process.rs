@@ -19,6 +19,21 @@ extern "C" {
     /// Writes the path of `pid`'s executable into `buffer`; answers its length (0 when it has none to tell: a
     /// process gone, or one that has exited and waits to be reaped).
     fn proc_pidpath(pid: c_int, buffer: *mut c_void, size: u32) -> c_int;
+    /// Writes what `pid` has used so far into `buffer`, in the form `flavor` names; 0 where it did.
+    fn proc_pid_rusage(pid: c_int, flavor: c_int, buffer: *mut c_void) -> c_int;
+}
+
+/// `RUSAGE_INFO_V2`: the first form that tells of the disk.
+const RUSAGE_INFO_V2: c_int = 2;
+/// How many numbers of eight bytes that form is, and which of them says how many bytes were read from the disk (`ri_diskio_bytesread`).
+const RUSAGE: (usize, usize) = (20, 18);
+
+/// How many bytes process `pid` has read from the disk so far (None for one that is gone).
+pub fn bytes_read(pid: i32) -> Option<u64> {
+    let mut used = [0u64; RUSAGE.0];
+    // SAFETY: a buffer of the size that form has.
+    let told = unsafe { proc_pid_rusage(pid, RUSAGE_INFO_V2, used.as_mut_ptr() as *mut c_void) };
+    (told == 0).then_some(used[RUSAGE.1])
 }
 
 /// The pids of every process, lowest first.

@@ -224,6 +224,9 @@ const TEMPLE_OPEN: &str = "LOW_BhaalTemple_Event_OpenedMainDoor_6f6497c1-6254-46
 const ORIN_KILLED_THE_CAPTIVE: &str = "LOW_BhaalTemple_State_KilledVictim_ba91f332-45d5-483c-b460-dfec2e6d87e9";
 /// What is taken back in Orin's temple: the captive killed; and for the Dark Urge (nobody else has these two set) the duel lost, or its father refused.
 const LOST_IN_THE_TEMPLE: &[&str] = &[ORIN_KILLED_THE_CAPTIVE, super::urge::BEATEN_BY_ORIN, super::urge::FATHER_REFUSED];
+/// What is said to her for her captive's life, best first: what her own deed bears out, then the pact kept, the duel offered, and the lie last.
+pub(crate) const ORIN_S_CAPTIVE: &[&str] =
+    &["on sarevok's orders", "we had a deal", "you said bhaal wanted us to fight", "so let him go", "so let her go", "it's me you wanted", "on you a hundredfold", "gortash is dead"];
 /// The altar her captive lies locked to.
 const ALTAR: &str = "S_LOW_BhaalTemple_TempleAltar_64b08f01-5e3f-4ca2-9603-4e8c85c80e8e";
 /// Its key, which she carries.
@@ -818,7 +821,9 @@ pub const LAST: &[Objective] = &[
     Objective {
         optional: true,
         guided: true,
-        with: &[SHADOWHEART],
+        // (The door's lock asks for 30, and its key is in no game since the seventh patch (bg3.wiki "Silver Key (Chamber of Loss)"): Astarion never rolls under ten.
+        // Karlach, with 1 to a roll, broke six sets of tools on it, 2026-12-25.)
+        with: &[SHADOWHEART, ASTARION],
         prefer: &["do not lose your parents", "not again", "save them", "save your parents", "should save"],
         avoid: &["do as your father", "as he asks", "let them go", "set them free", "free yourself", "your choice", "up to you", "attack", "kill"],
         undo: &[PARENTS_DEAD, PARENTS_FELLED],
@@ -848,6 +853,10 @@ pub const LAST: &[Objective] = &[
     Objective {
         needs: Some(&grown!("grow to level 12 for Bhaal's temple", 12)),
         rested: true,
+        // (LOW_BhaalTemple_Orin: each answer about her captive is a roll of 25 but the one that gives him up, which was said for want of a roll, and she cut
+        // Halsin's throat, 2026-12-25.)
+        prefer: ORIN_S_CAPTIVE,
+        avoid: &["fate is of no interest", "i won't stop you"],
         undo: LOST_IN_THE_TEMPLE,
         ..plain("go to Orin in her temple", "CTY_Main_A", Goal::Reach(ORIN, 5.0), Done::Either(&Done::Flag(ORIN_FIGHT), &ORIN_BEATEN))
     },
@@ -936,7 +945,8 @@ pub const GORTASH_FALL: &[Objective] = &[
             Done::Either(&Done::LeftLevel("CTY_Main_A"), &Done::Either(&Done::Flag(GORTASH_STONE), &Done::GivenUp("take Gortash's stone, Karlach by him"))),
         )
     },
-    Objective { with: &[KARLACH], ..plain("go up to Gortash's office", "BGO_Main_A", Goal::Use(OFFICE_DOOR), Done::Either(&Done::Opened(OFFICE_DOOR), &GORTASH_DEAD)) },
+    // (Rested before the door is opened: he speaks as it is, and the camp lies behind the party by then.)
+    Objective { with: &[KARLACH], rested: true, ..plain("go up to Gortash's office", "BGO_Main_A", Goal::Use(OFFICE_DOOR), Done::Either(&Done::Opened(OFFICE_DOOR), &GORTASH_DEAD)) },
     Objective {
         with: &[KARLACH],
         rested: true,

@@ -1,24 +1,22 @@
 //! Looting: after a fight won, the host walks up to each fallen enemy and takes what it carried.
 //!
-//! What the fallen carry is what the party lives on: the gold Withers asks to raise a dead companion, healing
-//! potions, the odd better weapon. A player walks to a body, opens it and takes all; the bot does the same, in the
-//! game's own window for it: the host walks up, opens the body or the container (`Use` for a thing,
-//! `OpenCharacterLootUI` for a body: what a click on it does), and the window's Take All is pressed ([`window`]).
-//! What brings up no window is nothing a player opens, and is left (but for the chest a prison keeps the party's
-//! own belongings in: those are taken all the same). Bodies far off, or that no walk leads to, are left.
+//! What the fallen carry is what the party lives on: the gold Withers asks to raise a dead companion, healing potions, the odd better weapon. A player walks to a body, opens
+//! it and takes all; the bot does the same, in the game's own window for it: the host walks up, opens the body or the container (`Use` for a thing, `OpenCharacterLootUI` for
+//! a body: what a click on it does), and the window's Take All is pressed ([`window`]). What brings up no window is nothing a player opens, and is left (but for the chest a
+//! prison keeps the party's own belongings in: those are taken all the same). Bodies far off, or that no walk leads to, are left.
 //!
 //! Loose things lying about unowned are picked up too (see `loose`).
 //!
-//! And foraging: the chests, crates, barrels and packs a level is furnished with hold what a party lives on between
-//! fights (gold, food for the camp, potions). Those nobody owns, that stand unlocked with something in them, are
-//! walked up to and emptied the same way: the ones near the host's way as it goes, and all within a long walk when
-//! a hunt is what it is at (a party with nothing to eat rests by halves, and loses the fights after).
+//! And foraging: the chests, crates, barrels and packs a level is furnished with hold what a party lives on between fights (gold, food for the camp, potions). Those nobody
+//! owns, that stand unlocked with something in them, are walked up to and emptied the same way: the ones near the host's way as it goes, and all within a long walk when a
+//! hunt is what it is at (a party with nothing to eat rests by halves, and loses the fights after).
 
 pub(crate) mod about;
 pub(crate) mod books;
 pub(crate) mod finds;
 mod food;
 pub(crate) mod jars;
+mod keys;
 pub(crate) mod lock;
 mod loose;
 pub(crate) mod touch;
@@ -125,7 +123,7 @@ const BODY_OPENINGS: usize = 3;
 /// is closed then). A window that closes of itself is gone within half a second of the click (a hundred and thirty-four
 /// of a hundred and seventy-nine in six hours' play; none took longer): before each of the forty-five that stayed open
 /// the party stood for the rest of what was a second and more.
-const TAKEN_TIME: Duration = Duration::from_millis(500);
+const TAKEN_TIME: Duration = Duration::from_millis(200);
 /// The game's window of a container or a body opened, its button that takes all and the one that closes it.
 const WINDOW: (&str, &str, &str) = ("ContainerWidget", "ButtonTakeAll", "CloseBtn");
 
@@ -250,6 +248,8 @@ pub struct Loot {
     locked: Vec<String>,
     /// the locks being picked
     pub(crate) locks: lock::Locks,
+    /// the keys fetched for them
+    keys: keys::Keys,
     /// the traps spotted, and their disarming
     pub(crate) traps: traps::Traps,
     /// what is left for a while, and since when: the locked containers somebody could see picked, and whatever an enemy stands by
@@ -302,14 +302,11 @@ impl Loot {
         let now = Instant::now();
         self.bodies = self.kept.iter().map(|b| (b.clone(), now)).collect();
         self.done = self.done_kept.clone();
-        self.searched = None;
-        self.opened = None;
-        self.took = None;
+        (self.searched, self.opened, self.took, self.going, self.caches) = (None, None, None, None, None);
+        self.keys = keys::Keys::default();
         self.unopened.clear();
-        self.going = None;
         // (What was emptied since the save is full again.)
         self.loose = loose::Loose::default();
-        self.caches = None;
         self.emptied.clear();
         self.had.clear();
         self.round.clear();
@@ -898,6 +895,9 @@ fn nearest_by_walk(player: &mut Player, host: &str, mut found: Vec<(f64, String)
 pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
     if climbs(player, host)? {
         return Ok(None);
+    }
+    if let Some(step) = keys::step(player, host)? {
+        return Ok(Some(step));
     }
     player.story.loot.bodies.retain(|(_, since)| since.elapsed() < FRESH);
     if player.story.loot.bodies.is_empty() && player.story.loot.searched.is_none_or(|t| t.elapsed() > SEARCH_EVERY) {

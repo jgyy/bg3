@@ -121,6 +121,15 @@ pub(super) fn keep_a_save(chores: &mut Chores) {
     });
 }
 
+/// How long after one save was asked for another is asked for by a key press of its own.
+const ONE_PRESS: Duration = Duration::from_millis(1500);
+
+/// Whether a save was asked for so short a while ago that the key is not to be pressed again: that one holds the same, and pressed twice in a moment the game makes neither. (A fight won
+/// in the Foundry's laboratory was saved twice within 26 ms, no save was written, and the one from before the fight was loaded for the win's, 2026-12-26.)
+pub(super) fn just_asked(chores: &Chores) -> bool {
+    chores.asked.is_some_and(|(at, _)| at.elapsed() < ONE_PRESS)
+}
+
 /// How long after a save was asked for it is in the game's folder, where the game made it.
 const WRITTEN_BY: Duration = Duration::from_secs(8);
 /// How many saves on end the game is asked for again.

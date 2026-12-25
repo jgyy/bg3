@@ -47,6 +47,8 @@ pub(in crate::play::combat) struct Walls {
     lost: Vec<(Pos, Pos)>,
     /// the round each member last looked in for a spot with a clear shot: in that round it shoots past what the map alone says is in the way
     sought: std::collections::BTreeMap<String, i64>,
+    /// the round the party last cast daylight in (see `arts::light`)
+    pub(in crate::play::combat) lit: Option<i64>,
 }
 
 impl Walls {

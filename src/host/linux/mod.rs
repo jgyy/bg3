@@ -5,3 +5,4 @@ pub mod awake;
 pub mod game;
 #[path = "systemd.rs"]
 pub mod manager;
+pub mod process;

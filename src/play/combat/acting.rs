@@ -303,6 +303,7 @@ pub(super) fn free(player: &mut Player, who: &str, t: &mut Turn, guard: &[&'stat
                 let landing = short_of(BESIDE, at[1]);
                 log_info!(LOG, "{who} jumps up beside {kept}, to free it");
                 t.bonus -= 1;
+                t.flight = Some((from, player.bridge.resource(who, "Movement", 0)?.unwrap_or(0.0), closing::LEAP_TAKES));
                 player.bridge.call("UseSpellAtPosition", &[json!(who), json!("Projectile_Jump"), json!(landing[0]), json!(landing[1]), json!(landing[2]), json!(0)])?;
                 t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
                 return Ok(Some(Step::Acted(format!("jumped up to {kept}"))));
@@ -424,6 +425,9 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             return Ok(Some(step));
         }
         if let Some(step) = arts::hush(player, who, t, &afar, movement)? {
+            return Ok(Some(step));
+        }
+        if let Some(step) = arts::light(player, who, t, foes)? {
             return Ok(Some(step));
         }
         if let Some(step) = rescue(player, who, t, movement)? {
@@ -876,7 +880,7 @@ pub(super) fn once_more(player: &mut Player, who: &str, t: &mut Turn, foes: &[Fo
 fn ward(player: &mut Player, who: &str, t: &mut Turn, objective: Option<&'static Objective>) -> Result<Option<(&'static str, &'static str)>, BridgeError> {
     let Some(o) = objective else { return Ok(None) };
     // (Those of the fight for the crown are laid by [`closing::keep`], each in its time: the bond, cast on the way there, had the Emperor's hurt kill Shadowheart, 2026-12-24.)
-    for &spell in o.wards.iter().filter(|_| o.casts.is_empty()) {
+    for &spell in o.wards.iter().filter(|_| o.casts.is_empty() || !o.won_over.is_empty()) {
         for &kept in o.guard.iter().filter(|k| **k != story::HOST) {
             if player.story.warded.contains(&(o.name, spell, kept)) || !player.bridge.has_spell(who, spell)? {
                 continue;

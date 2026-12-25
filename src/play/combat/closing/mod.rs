@@ -25,7 +25,7 @@ use crate::play::{story, Player, Step};
 pub(super) use beside::ally_in_need;
 pub(super) use channel::{hide, keep, unseen};
 pub(super) use goal::{casts_there, go_through, make_for};
-pub(super) use party::{join_fight, regroup, spread, strays, Ground, DISENGAGE};
+pub(super) use party::{join_fight, regroup, spread, strays, Ground, DISENGAGE, SLIPS_OFF};
 pub(super) use refuge::{given_back, step_off};
 pub(super) use sight::{into_cover, into_sight, landed, shut_off, Walls};
 
@@ -54,7 +54,7 @@ pub(super) fn under_way(player: &Player, who: &str, t: &mut Turn, what: &str) ->
 }
 
 /// The metres of its turn's movement a jump takes (the game's `Projectile_Jump`: a bonus action and three metres).
-const LEAP_TAKES: f64 = 3.0;
+pub(super) const LEAP_TAKES: f64 = 3.0;
 /// How far from the nearest of the party in the fight one is that is cut off from it, where it sees no enemy.
 const CUT_OFF: f64 = 10.0;
 
@@ -96,11 +96,10 @@ const STAGE_ROUNDS: i64 = 3;
 /// How near its staging spot a member is taken to be there, in metres.
 const STAGED: f64 = 4.0;
 
-/// Walks `who` back to the objective's staging spot (`Objective::stage`) in the opening rounds of a fight against a crowd, by the map's way, a dash
-/// first where the way is longer than the turn's metres and an action is left: the hall's two dozen then come at the party through a one-wide
-/// corridor a few at a time, as a player pulls them, and the party's walls and blasts have a line to fall on (the cloister's hall, fought in its open
-/// middle at the eleventh level, took the whole party down twice, 2026-12-21). Not for one with an enemy in its weapon's reach (it would draw the free
-/// blow for nothing, and strikes instead). Whether a step was ordered.
+/// Walks `who` back to the objective's staging spot (`Objective::stage`) in the opening rounds of a fight against a crowd, by the map's way, where this turn's
+/// metres get it there (a hurt one also dashes, for twice as far): the hall's two dozen then come at the party a few at a time. Not for one with an enemy in its
+/// weapon's reach (it strikes instead). Whether a step was ordered. (Forty metres off, it was dashed for in three rounds on end: no blast was cast at the twenty
+/// who stood together, they struck at the party's backs, and once nobody ran any more seventeen fell in two rounds, 2026-12-25.)
 pub(super) fn stage(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64, hurt: bool) -> Result<bool, BridgeError> {
     let Some(spot) = t.objective.flatten().and_then(|o| o.stage) else { return Ok(false) };
     // (One hurt falls back in any round, enemy in reach or none: it disengaged first, see `party::ebb`.)
@@ -108,15 +107,19 @@ pub(super) fn stage(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], 
         return Ok(false);
     }
     let Some(from) = player.bridge.position(who)? else { return Ok(false) };
-    if flat_distance(from, spot) <= STAGED {
+    let walk = movement - 0.2;
+    let most = if hurt { 2.0 * walk } else { walk };
+    if flat_distance(from, spot) <= STAGED || flat_distance(from, spot) > most {
         return Ok(false);
     }
-    let walk = movement - 0.2;
     let way = story::chart::walks_to(player, who, from, &[spot])?.and_then(|ways| ways.first().copied().flatten());
     let Some(way) = way else {
         log_info!(LOG, "{who} cannot fall back to the staging spot {:.0} m off: no way of the map leads there", flat_distance(from, spot));
         return Ok(false);
     };
+    if way > most {
+        return Ok(false);
+    }
     if way > walk && !t.dashed && t.actions > 0 {
         if let Some((dash, cost)) = super::arts::dash(player, who, t)? {
             t.dashed = true;
@@ -175,9 +178,17 @@ fn leap_over(player: &mut Player, who: &str, t: &mut Turn, towards: &str, to: Po
     }
     let Some(landing) = story::chart::leap_to(player, who, at)? else { return Ok(false) };
     log_info!(LOG, "{who} jumps the gap towards {towards} ({:.0} m across, {:.0} m down)", flat_distance(from, landing), from[1] - landing[1]);
-    t.bonus -= 1;
-    t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: ACTION_TIME, charged: None, deed: Deed::Spell(JUMP.to_string()), action: false, at: None });
+    leapt(player, who, t, from)?;
     Ok(true)
+}
+
+/// Notes that `who` was ordered to jump from `from`: the bonus action and the metres it takes, and what is waited for.
+fn leapt(player: &Player, who: &str, t: &mut Turn, from: Pos) -> Result<(), BridgeError> {
+    t.bonus -= 1;
+    // (The game takes neither for a jump the story orders: the metres are counted like a flight's.)
+    t.flight = Some((from, player.bridge.resource(who, "Movement", 0)?.unwrap_or(0.0), LEAP_TAKES));
+    t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: ACTION_TIME, charged: None, deed: Deed::Spell(JUMP.to_string()), action: false, at: None });
+    Ok(())
 }
 
 /// The jump every character has.
@@ -201,13 +212,14 @@ pub(super) fn walking(player: &mut Player, who: &str, t: &mut Turn) -> Result<bo
     let at = player.bridge.position(who)?.unwrap_or(c.last);
     // (Up or down counts: a ladder's climb goes nowhere flat.)
     if flat_distance(at, c.last) > 0.2 || (at[1] - c.last[1]).abs() > 0.2 {
-        c.last = at;
-        c.moved = Instant::now();
+        (c.last, c.moved) = (at, Instant::now());
         return Ok(true);
     }
     // (One just ordered off takes a moment to start, however fast the game runs.)
     let starts = if c.moved == c.since { STARTS } else { Duration::ZERO };
-    if c.moved.elapsed() < paced(player, STOOD).max(starts) && c.since.elapsed() < paced(player, WALK_TIME) {
+    // (The game tells of an arrival: nothing is waited for then. "Speed up decision making in battle", the user, 2026-12-26.)
+    let arrived = flat_distance(c.from, at) >= WALKED && player.state.arrived.get(guid(who)).is_some_and(|told| *told > c.since);
+    if !arrived && c.moved.elapsed() < paced(player, STOOD).max(starts) && c.since.elapsed() < paced(player, WALK_TIME) {
         return Ok(true);
     }
     if flat_distance(c.from, at) < WALKED && !t.stepped.contains(&c.towards) {
@@ -546,9 +558,8 @@ pub(super) fn out_of_silence(player: &mut Player, who: &str, t: &mut Turn, movem
         if let Some(landing) = landings.first() {
             if let Some(landing) = story::chart::leap_to(player, who, *landing)?.filter(|at| heard(&spheres, *at)) {
                 log_info!(LOG, "{who} is silenced: it jumps out of the silence ({:.0} m) before it casts", flat_distance(from, landing));
-                t.bonus -= 1;
                 t.mute = true;
-                t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: ACTION_TIME, charged: None, deed: Deed::Spell(JUMP.to_string()), action: false, at: None });
+                leapt(player, who, t, from)?;
                 return Ok(true);
             }
         }

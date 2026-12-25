@@ -102,11 +102,11 @@ pub(in crate::play::combat) fn make_for(player: &mut Player, who: &str, t: &mut 
     let walk = (d - 1.0).min(movement - 0.2);
     // (Its walk spent and the place still out of the spell's reach, the caster dashes on: the turn's action is not the fight's.)
     if caster && walk < LEAST_WALK && !t.dashed && d > reach + 1.0 && t.walks < MAX_WALKS {
-        if let Some((dash, _)) = arts::dash(player, who, t)? {
+        if let Some((dash, cost)) = arts::dash(player, who, t)? {
             (t.dashed, t.ran_on) = (true, true);
             log_info!(LOG, "{who} dashes on, for {}", o.name);
-            player.bridge.use_spell(who, dash, who)?;
-            t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
+            // (Its action is spent on it, as a player's is: it was not until 2026-12-25, and the runner struck or cast after its dash.)
+            cast(player, who, t, dash, &cost, who)?;
             return Ok(Some(Step::Acted("dashed".into())));
         }
     }
@@ -137,12 +137,11 @@ pub(in crate::play::combat) fn make_for(player: &mut Player, who: &str, t: &mut 
         return Ok(None);
     }
     let dash = if !t.dashed && d > movement + reach { arts::dash(player, who, t)? } else { None };
-    if let Some((dash, _)) = dash {
+    if let Some((dash, cost)) = dash {
         // (The metres are walked here: no run at an enemy with them.)
         (t.dashed, t.ran_on) = (true, true);
         log_info!(LOG, "{who} dashes, for {}", o.name);
-        player.bridge.use_spell(who, dash, who)?;
-        t.doing = Some(Doing { since: Instant::now(), seq: player.state.cursor, done: None, wait: QUIET_TIME, charged: None, deed: Deed::Quiet, action: false, at: None });
+        cast(player, who, t, dash, &cost, who)?;
         return Ok(Some(Step::Acted("dashed".into())));
     }
     let ordered = match (&climb, at) {

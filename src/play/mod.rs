@@ -62,6 +62,8 @@ const DEAD_AGAIN: Duration = Duration::from_secs(240);
 const SAVES_KEPT: usize = 40;
 /// How long the map is given to close by itself once nothing of the bot's is under way on it.
 const MAP_CLOSES: Duration = Duration::from_millis(1500);
+/// How long a scene plays before it is skipped (it takes no key as it begins).
+const SCENE_SHOWS: Duration = Duration::from_secs(1);
 /// How long after a save is asked for the game has it written, if it lives on.
 const SAVE_LANDS: Duration = Duration::from_secs(20);
 /// How many times the party may fall from the newest save before an older one is loaded.
@@ -162,8 +164,10 @@ pub struct Player {
     pub speed: f64,
     /// when the game's speed last changed (a run at the quicker clock read at the slower one looks like a leap)
     pub speed_changed: Option<Instant>,
-    /// whether a cutscene or a conversation plays (the host runs the game at normal speed through those)
+    /// whether a cutscene or a conversation plays (the host runs the game at a pace of its own through those)
     pub cutscene: bool,
+    /// whether the screen is black (a passage's fade, a loading screen): nobody walks, and the game may go as fast as it can
+    pub black: bool,
     /// whether the story is at something that needs the game at its own pace (a walk past watchers)
     pub careful: bool,
     /// since when the bot has done nothing but wait
@@ -183,7 +187,7 @@ pub struct Player {
     /// how often Ansur's fight was fought anew for his fall out of the air, and since when he lies fallen on the ground instead
     landings: (u32, Option<Instant>),
     /// the host's passages from one part of a level to another
-    arrival: story::travel::ride::Arrival,
+    pub(crate) arrival: story::travel::ride::Arrival,
     /// when the flags that tell an objective went wrong were last asked about
     undo_asked: Option<Instant>,
     /// when a key was last pressed to unstick the game, and how many so far
@@ -294,6 +298,7 @@ impl Player {
             speed: 1.0,
             speed_changed: None,
             cutscene: false,
+            black: false,
             careful: false,
             waiting_since: None,
             dialog_unshown: None,
@@ -389,8 +394,7 @@ impl Player {
         Ok(members.iter().enumerate().filter(|(i, _)| yes(2 * i, 1) && (*i == 0 || yes(2 * i + 1, 2))).map(|(_, m)| m.clone()).collect())
     }
 
-    /// Keeps the camera on the host (not while a turn is being ended: that goes by who is selected, nor in a
-    /// conversation, which may be a companion's to answer).
+    /// Keeps the camera on the host (not while a turn is being ended: that goes by who is selected, nor in a conversation, which may be a companion's to answer).
     fn watch_with_camera(&mut self) -> Result<(), BridgeError> {
         if self.state.level.is_none() || self.state.in_dialog() || self.combat.ending_turn() {
             return Ok(());
@@ -400,8 +404,7 @@ impl Player {
         self.camera.follow(&self.bridge, &host, fight)
     }
 
-    /// Whether the game is being played: a level loaded and its HUD up, no scene or conversation (what the frame
-    /// rate is measured by).
+    /// Whether the game is being played: a level loaded and its HUD up, no scene or conversation (what the frame rate is measured by).
     pub(crate) fn playing(&self) -> bool {
         self.state.level.is_some() && !self.cutscene && !self.state.in_dialog() && self.no_hud_since.is_none()
     }
@@ -414,8 +417,8 @@ impl Player {
     /// Saves the game (quicksave): the newest save is a good one again.
     pub fn save(&mut self) -> Result<(), BridgeError> {
         if let Some(host) = self.story.host().map(str::to_string) {
-            if !self.fighters(&host)?.is_empty() || self.state.rest_cut.is_some() {
-                // (No save in the middle of a fight, nor of a night called off: it would be no place to go on from.)
+            if !self.fighters(&host)?.is_empty() || self.state.rest_cut.is_some() || chores::just_asked(&self.chores) {
+                // (No save in the middle of a fight, nor of a night called off: it would be no place to go on from. Nor twice in a moment.)
                 return Ok(());
             }
             // (Nor with one dead, mid-trial, mid-talk, with a lasting debuff on somebody, alight, in ground that hurts or parted from the party by a door: the save is gone back to.)
@@ -590,6 +593,7 @@ impl Player {
             return Ok(step);
         }
         // A conversation (played as a scene), the window for a gift it asks for, or a film: the story's own pace.
+        self.black = false;
         self.cutscene = screen.has_widget("Dialogue") || screen.has_widget("Donate") || self.state.movie;
         // (A check's dice are the conversation's too: while they roll the screen shows them, and no line.)
         // (And the window for a gift is: with control handed to and fro behind it, it listed the things of whoever was selected, 2026-12-23.)
@@ -742,6 +746,7 @@ impl Player {
             self.keep_fallen = false;
             self.just_loaded = true;
             self.loaded_at = Some(Instant::now());
+            self.arrival.landed();
             // (A save that opens in the middle of a fight: noted, for a fall from it.)
             self.loaded_into_fight = load && self.state.in_combat();
             self.quickload = None;
@@ -932,17 +937,16 @@ impl Player {
         if let Some(step) = self.stuck_fade(screen, since.elapsed())? {
             return Ok(step);
         }
-        // (A fight that began under a look at the map leaves it open, and takes no Escape: closed by its own key. It was "skipped" as a
-        // cutscene for two minutes of the party's turn, 2026-12-16.)
+        // (A fight that began under a look at the map leaves it open, and takes no Escape: closed by its own key, not "skipped" as a cutscene.)
         if screen.has_widget("JournalMap") && since.elapsed() > MAP_CLOSES {
             return self.perform(Act::Key { key: "m", why: "closing the map left open" });
         }
         let in_story = self.state.level.is_some() || self.state.movie;
-        // (In a level and no HUD: a scene plays. A loading screen, the game's `root` widget, may go as fast as it
-        // can.)
-        self.cutscene |= in_story && !screen.has_widget("root");
+        // (In a level and no HUD: a scene plays. A loading screen, the game's `root` widget, may go as fast as it can.)
+        self.black = screen.has_widget("root");
+        self.cutscene |= in_story && !self.black;
         let recently_skipped = self.last_skip.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
-        if in_story && since.elapsed() > Duration::from_secs(2) && !recently_skipped {
+        if in_story && since.elapsed() > SCENE_SHOWS && !recently_skipped {
             self.last_skip = Some(Instant::now());
             log_info!(LOG, "skipping a cutscene");
             self.bridge.input(&json!([{ "key": "escape" }]))?;

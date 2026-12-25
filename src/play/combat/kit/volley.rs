@@ -16,7 +16,7 @@ use serde_json::json;
 use super::super::budget::{Cooldown, Cost};
 use super::super::tactics::{self, Foe};
 use super::super::{book, can_cast, cast, Deed, Doing, Turn, ACTION_TIME, HELP_REACH, LOG};
-use super::{all_out, grenade, hard, scrolls, short, spend, HASTE_FLASK, SPEEDY};
+use super::{grenade, hard, scrolls, short, spend, spends, HASTE_FLASK, SPEEDY};
 use crate::bridge::osi::{flat_distance, guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
@@ -62,7 +62,7 @@ pub(in crate::play::combat) fn open(player: &mut Player, who: &str, t: &mut Turn
     }
     // (One who fights with weapons and has an enemy within reach of them does more with its three blows than with a flask on two.)
     let armed = !tactics::caster(who) && foes.iter().any(|e| e.seen && !e.asleep && e.distance <= tactics::MELEE_REACH + super::super::arts::metres(player, who, t).unwrap_or(0.0));
-    let (free, least) = if !all_out(player) { (false, VOLLEY.0) } else { (true, if armed { VOLLEY.0 } else { VOLLEY.1 }) };
+    let (free, least) = if !spends(player, foes) { (false, VOLLEY.0) } else { (true, if armed { VOLLEY.0 } else { VOLLEY.1 }) };
     if t.actions == 0 || !(free || hard(foes)) || foes.iter().filter(|e| e.seen && !e.asleep).count() < least {
         return Ok(None);
     }
@@ -96,7 +96,7 @@ fn huddle<'a>(mates: &[(&'a str, Pos)], foes: &[Pos], least: usize) -> Option<(&
 
 /// Has `who` throw a flask of haste spores over itself and whoever of the party stands close about: an action, and one more for each of them. The step, when one was thrown.
 fn spores(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<Option<Step>, BridgeError> {
-    let free = all_out(player);
+    let free = spends(player, foes);
     if t.actions == 0 || !(free || hard(foes)) || !foes.iter().any(|e| e.seen && !e.asleep) || player.bridge.items_in_inventories(&[(HASTE_FLASK.0, who)])?.iter().flatten().next().is_none() {
         return Ok(None);
     }

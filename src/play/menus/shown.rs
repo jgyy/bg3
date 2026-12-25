@@ -3,11 +3,11 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-/// How long a window the bot opens or comes upon is on show before it acts in it, answers it or closes it: long enough to be seen,
-/// and well under the second the party may stand for no reason (the user's rule, 2026-12-14: a second and a half stood it 4.5 minutes of six hours).
-pub(crate) const SHOW_FOR: Duration = Duration::from_millis(600);
+/// How long a window the bot opens or comes upon is on show before it acts in it, answers it or closes it: a moment, for its controls to be there
+/// ("help further reduce delay between ALL actions", the user, 2026-12-26).
+pub(crate) const SHOW_FOR: Duration = Duration::from_millis(150);
 /// The same of a container's window: one after another is opened after every fight.
-const SHOW_LOOT_FOR: Duration = Duration::from_millis(200);
+const SHOW_LOOT_FOR: Duration = Duration::from_millis(60);
 /// The windows that are on show first (by their widgets' names).
 pub(crate) const SHOWN: [&str; 8] = ["Book", "RewardPanel", "MessageBox", "GenericMessageBox", "Dialog_box", "ContainerWidget", "PartyPanel", "Trade"];
 /// Those of them that are pop-ups: answered or closed by the menus once they have been on show.

@@ -52,7 +52,7 @@ use ladders::{doorways, other_end, CLIMBS, GATES, LEAPS};
 use measure::stood_on;
 pub(crate) use measure::{afoot, approach_anyhow, climb_towards, every_way, footholds, ground, ground_about, kept_about, walks_within, walks_within_each, FOOTHOLDS, THERE};
 pub use measure::{approach, comes_back, cramped, deadly_at, on_foot, passes_by, short_of, walk_length, walked_length, walks_from, walks_from_each, walks_to, way_end, way_there, Walks};
-pub(crate) use passages::{doors_into, leads_elsewhere, locked_into, locks_anew, passing, stood_by, try_gaps, unlock_to_use, ways_anew};
+pub(crate) use passages::{doors_into, keys_to, leads_elsewhere, locked_into, locks_anew, passing, stood_by, try_gaps, unlock_to_use, ways_anew};
 use passages::{party_at, passages, usable};
 pub(crate) use watch::things_by;
 use watch::{lit, watched};

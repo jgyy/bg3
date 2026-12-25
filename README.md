@@ -16,7 +16,7 @@ The bot is Rust (`src/`); inside the game it works through a bridge, a Rust libr
 - **Noesis** (the game's UI): it reads the UI tree (widgets, buttons, texts, lists) on the UI thread and clicks,
   selects and types through the controls' own methods;
 - **the clocks** (`clock_gettime`, `gettimeofday`): the game paces itself by the wall clock, so running every clock
-  faster runs the game faster (`--speed`, 4x by default; the bot sets normal speed while a cutscene or a
+  faster runs the game faster (`--speed`, 2x by default; the bot sets normal speed while a cutscene or a
   conversation plays, and the game's speed again a moment after). A fast clock runs ahead of the real one, so the waits the
   game makes *until* a time (`pthread_cond_timedwait`, `sem_timedwait` and their kin) are handed the real time at
   which the game's clock will show it; left as they were, each such wait lasted as long as the game had been running
@@ -555,7 +555,7 @@ game selects whose turn it is.
 
 **How fast the bot thinks.** Each question to the game waits for the story's next tick (the bridge asks for one every
 10 ms of game time, so a request costs 20-40 ms), whatever the number of questions in the request; so a step asks as
-little as it can, in as few requests as it can (the party's spread is asked in one), and the loop pauses 30 ms between steps. A fight runs at the
+little as it can, in as few requests as it can (the party's spread is asked in one), and the loop pauses 5 ms between steps (30 while others take their turns or the screen is black). A fight runs at the
 speed asked for while the others take their turns, and while the party's own blows and spells play out, where nobody
 of it walks.
 
