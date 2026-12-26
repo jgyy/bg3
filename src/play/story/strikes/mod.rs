@@ -2,13 +2,15 @@
 
 pub(super) mod beam;
 pub(super) mod blows;
+pub(super) mod board;
+mod hand;
+pub(super) mod pool;
 mod powder;
 
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use super::walkthrough::allies::hope;
 use super::walkthrough::{Gap, Objective, Struck};
 use super::{party, travel, LOG};
 use crate::bridge::osi::{flat_distance, same, Pos};
@@ -16,6 +18,7 @@ use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::combat::budget;
 use crate::play::{Player, Step};
+pub(super) use hand::cast_from;
 use powder::{blast, off_the_burst, A_FLOOR, BACK_EVERY, BOMB_BURST, BOMB_SHORT, LAY};
 pub(crate) use powder::{bombs_owed, BOMB_KIND};
 pub(super) use powder::{too_far, way_in};
@@ -97,6 +100,8 @@ pub(crate) struct Shot {
     flying: Option<(String, String, String, Option<i64>, i64)>,
     /// each spell and thing it was cast at, with how many of its casts in a row left the thing as it was
     idle: Vec<(String, String, u32)>,
+    /// the party's way into the pool whose spout is used
+    bath: Option<pool::Bath>,
     /// when the last blow at a thing was ordered
     pub(super) blow: Option<Instant>,
     /// the spot walked to for a clear shot at a thing: the thing, the spot (none, where none is to be had), and since when
@@ -775,36 +780,6 @@ const CAST_EVERY: Duration = Duration::from_secs(6);
 /// How many times it is cast before the objective is given up.
 const CASTS: u32 = 3;
 
-/// The spells only the one with a thing in hand knows, and the thing: the Orphic Hammer's.
-const IN_HAND: [(&str, &str); 1] = [(hope::CHAIN_BREAKER, hope::HAMMER)];
-
-/// How near its target one goes to cast such a spell, in metres: the blow's own order steps in the rest, on the target's own floor (Hope's chains are on
-/// platforms of their own, a jump from the others: no blow is walked up to from those).
-const IN_HAND_FROM: f64 = 4.0;
-
-/// How near its target `spell` is cast from, in metres.
-pub(super) fn cast_from(spell: &str) -> f64 {
-    if IN_HAND.iter().any(|(known, _)| *known == spell) {
-        IN_HAND_FROM
-    } else {
-        CAST_FROM
-    }
-}
-
-/// Has whoever carries what `spell` is cast with ([`IN_HAND`]) take it in hand first; None where it is, or where the spell needs none.
-fn taken_in_hand(player: &mut Player, o: &Objective, spell: &str) -> Result<Option<Step>, BridgeError> {
-    let Some((_, thing)) = IN_HAND.iter().find(|(known, _)| *known == spell) else { return Ok(None) };
-    for member in party(player)? {
-        if player.bridge.has_spell(&member, spell)? {
-            return Ok(None);
-        }
-    }
-    let Some(holder) = super::loot::jars::holder(player, thing)? else { return Ok(None) };
-    log_info!(LOG, "{}: {holder} takes {thing} in hand", o.name);
-    player.bridge.call("Equip", &[json!(holder), json!(thing), json!(0), json!(0), json!(1)])?;
-    Ok(Some(Step::Acted(format!("{}: {thing} taken in hand", o.name))))
-}
-
 /// Has a party member by `obj` who knows `spell` and can pay for it cast it at `obj` for the objective (the host first), one cast at a
 /// time and [`CASTS`] at most; where nobody has a slot left for it the party rests, and where nobody knows it the objective is given up.
 pub(super) fn cast_on(player: &mut Player, o: &Objective, spell: &str, obj: &str) -> Result<Step, BridgeError> {
@@ -817,7 +792,7 @@ pub(super) fn cast_on(player: &mut Player, o: &Objective, spell: &str, obj: &str
         player.story.give_up_for_nothing(o.name);
         return Ok(Step::Acted(format!("gave up on {}", o.name)));
     }
-    if let Some(step) = taken_in_hand(player, o, spell)? {
+    if let Some(step) = hand::taken_in_hand(player, o, spell, obj)? {
         return Ok(step);
     }
     player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
@@ -825,7 +800,8 @@ pub(super) fn cast_on(player: &mut Player, o: &Objective, spell: &str, obj: &str
     let mut known = false;
     for member in party(player)? {
         let near = player.bridge.distance(&member, obj)?.is_some_and(|d| d <= CAST_REACH);
-        if !near || !player.bridge.has_spell(&member, spell)? || player.bridge.hitpoints(&member)? == Some(0) {
+        let others = hand::hosts_alone(obj) && !player.story.host.as_deref().is_some_and(|host| same(host, &member));
+        if !near || others || !player.bridge.has_spell(&member, spell)? || player.bridge.hitpoints(&member)? == Some(0) {
             continue;
         }
         known = true;

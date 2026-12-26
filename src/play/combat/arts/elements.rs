@@ -34,7 +34,7 @@ const TOLD_BY: [(&str, Element); 13] = [
 ];
 
 /// Parts of the names of those proof against an element (bg3.wiki's pages of them).
-const PROOF: [(&str, &[Element]); 12] = [
+const PROOF: [(&str, &[Element]); 14] = [
     // (The red dragon the brain holds atop it, its legs and head each a target of their own: fireballs, fire flasks and a flame
     // strike were thrown at it, 2026-12-17.)
     ("S_END_Dragon", &[Element::Fire]),
@@ -49,6 +49,9 @@ const PROOF: [(&str, &[Element]); 12] = [
     ("Imp_", &[Element::Fire, Element::Poison]),
     ("Merregon", &[Element::Fire, Element::Poison]),
     ("GLO_Monitor", &[Element::Fire]),
+    // (Raphael and the balls of flame that walk his halls: Gale threw two fireballs at one, 2026-12-26.)
+    ("FlamingSphere", &[Element::Fire, Element::Poison]),
+    ("Raphael", &[Element::Fire]),
 ];
 
 /// Lorroakan, whom each of his elementals that still lives within thirty metres lends its own proof: which lends what.
@@ -92,6 +95,7 @@ mod tests {
         assert!(harms("Projectile_Fireball", &wizard.name, &fewer) && !harms("Projectile_RayOfFrost", &wizard.name, &fewer), "that one is dead, the water's not");
         assert!(harms("Projectile_MagicMissile", &wizard.name, &all) && harms("Projectile_EldritchBlast", &fire.name, &all));
         assert_eq!(harmed("Projectile_FireBolt", &all, &all).len(), 1, "the water alone");
+        assert!(!harms("Projectile_Fireball", "S_LOW_HouseOfHope_FlamingSphere03_17d05a29", &all) && harms("Projectile_RayOfFrost", "S_LOW_HouseOfHope_FlamingSphere03_17d05a29", &all));
         assert_eq!(harmed("Projectile_FireBolt", std::slice::from_ref(&fire), &all).len(), 1, "sooner that than nothing");
     }
 }

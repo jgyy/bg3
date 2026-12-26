@@ -97,7 +97,7 @@ pub(in crate::play::story) fn near_a_climb(at: Pos) -> bool {
 
 /// The jumps the router does not plan of itself (a ledge higher than its own jumps go, a gap over what the map takes for
 /// deep water): the level and the two spots, seen jumped between in the game where nothing else is said.
-pub(super) const LEAPS: [(&str, Pos, Pos); 13] = [
+pub(super) const LEAPS: [(&str, Pos, Pos); 14] = [
     // (The platform in the colony under Moonrise where the portal out of it opens.)
     ("SCL_Main_A", [869.25, -52.65, -36.25], [869.25, -49.3, -32.25]),
     // (The sunken floor of the colony's Necrotic Laboratory, where Mol's eyepatch lies, 2.3 m under the walkway round it: the router jumped the
@@ -131,6 +131,9 @@ pub(super) const LEAPS: [(&str, Pos, Pos); 13] = [
     // (The rocks south of the corridor to the Blood of Lathander, from the first of its rooms round the second barrier of light into the next: three metres across. The crystal that feeds
     // the barrier is out of sight of the room's floor, and the party stood before it for a minute, 2026-12-25: "stuck in secret chamber fix it"; bg3.wiki, Secret Chamber: "climb them, then follow the path".)
     ("CRE_Main_A", [1121.75, 1.0, -796.75], [1118.75, 0.3, -796.75]),
+    // (The broken stair down to the chessboard of the Wyrmway's trial of Strategy: a step two metres wide is gone from it. In no run had the party come to the board. Read off the game's
+    // ground, 2026-12-26.)
+    ("BGO_Main_A", [-863.25, 23.43, -990.75], [-860.75, 22.91, -990.75]),
 ];
 
 /// The jumps down over deep water, which the router will not plan of itself (one who comes up short drowns), each well

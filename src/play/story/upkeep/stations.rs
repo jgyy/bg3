@@ -55,6 +55,8 @@ const NO_WAY: u32 = 4;
 /// time more. (Ten minutes long at once, it cost two pods that heal everybody: each was left over a lock or a door in its way that was open a few seconds later, and the party went on with one of it at
 /// fifteen hundredths of its life, 2026-12-24.)
 const LEFT_FOR: (Duration, Duration) = (Duration::from_secs(20), Duration::from_secs(600));
+/// The first of these in the last land, where no night is to be had and the next fight stands behind the next door: twenty seconds were enough to walk off into it.
+const LEFT_AT_LAST: Duration = Duration::from_secs(2);
 /// The share of the distance it was left at within which it is walked to again all the same, however lately it was left. (The High Hall's inner pod, left from
 /// its street door as no way led in yet, was let be 25 m off before the brain stem: Shadowheart went up with none of her sixteen slots, no sanctuary was laid on
 /// the Emperor, and the last battle was lost, 2026-12-23.)
@@ -71,9 +73,9 @@ pub(crate) struct Stations {
     out_of_reach: Vec<(String, Instant, f64, u32)>,
 }
 
-/// Whether a station left for the `times`th time `age` ago, `left_at` metres off, is let be still by a party `d` metres from it now.
-fn let_be(age: Duration, times: u32, left_at: f64, d: f64) -> bool {
-    let (first, most) = LEFT_FOR;
+/// Whether a station left for the `times`th time `age` ago, `left_at` metres off, is let be still by a party `d` metres from it now, in the `last` land or another.
+fn let_be(age: Duration, times: u32, left_at: f64, d: f64, last: bool) -> bool {
+    let (first, most) = (if last { LEFT_AT_LAST } else { LEFT_FOR.0 }, LEFT_FOR.1);
     age < most.min(first * 3u32.saturating_pow(times.saturating_sub(1).min(5))) && d > left_at * NEARER
 }
 
@@ -98,7 +100,8 @@ pub(super) fn restore(player: &mut Player, host: &str) -> Result<Option<Step>, B
         return leave(player, host, station);
     }
     // (A lock on the way is being picked: its tries are waited out. One failed roll at the courtyard's gate had the pod behind it left, and the second one opened it.)
-    let picking = player.story.loot.locks.at_work();
+    // (Nor while Guidance is cast for it: the pod that heals everybody was left as Shadowheart cast it, at the gate before it, 2026-12-26.)
+    let picking = player.story.loot.locks.at_work() || player.story.boost.readying();
     let since = if picking { Instant::now() } else { since };
     player.story.upkeep.stations.walking = Some((station.clone(), since));
     if !travel::walk_up(player, host, &station, USE_AT.0, USE_AT.1, "restore the party")? {
@@ -147,6 +150,7 @@ fn nearest(player: &mut Player, host: &str) -> Result<Option<String>, BridgeErro
         .collect();
     let answers = player.bridge.batch(&asks)?;
     let at = |k: usize, i: usize| answers.get(k).filter(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|a| a.pointer(&format!("/args/{i}")).cloned());
+    let last = crate::play::combat::kit::all_out(player);
     let out_of_reach = &player.story.upkeep.stations.out_of_reach;
     Ok(STATIONS
         .iter()
@@ -155,7 +159,7 @@ fn nearest(player: &mut Player, host: &str) -> Result<Option<String>, BridgeErro
             let d = at(3 * i, 2)?.as_f64()?;
             let staged = at(3 * i + 1, 1)?.as_i64()? == 1;
             let template = at(3 * i + 2, 1)?.as_str()?.to_string();
-            let left = out_of_reach.iter().any(|(left, at, from, times)| left == s && let_be(at.elapsed(), *times, *from, d));
+            let left = out_of_reach.iter().any(|(left, at, from, times)| left == s && let_be(at.elapsed(), *times, *from, d, last));
             (staged && d <= WALK_TO && !left && !template.contains(SPENT)).then_some((d, *s))
         })
         .min_by(|a, b| (a.1 == LAST).cmp(&(b.1 == LAST)).then(a.0.total_cmp(&b.0)))
@@ -188,11 +192,12 @@ mod tests {
     #[test]
     fn a_station_left_from_afar_is_gone_to_again_from_near() {
         let after = Duration::from_secs;
-        assert!(let_be(after(10), 1, 88.0, 88.0), "from where no way led");
-        assert!(!let_be(after(10), 1, 88.0, 25.0), "from the hall it stands in");
-        assert!(!let_be(after(30), 1, 88.0, 88.0), "a lock in the way may be open by now");
-        assert!(let_be(after(30), 2, 88.0, 88.0) && let_be(after(500), 9, 88.0, 88.0), "longer with each time more: no pacing before it");
-        assert!(!let_be(after(700), 9, 88.0, 88.0), "nor for good");
+        assert!(let_be(after(10), 1, 88.0, 88.0, false), "from where no way led");
+        assert!(!let_be(after(10), 1, 88.0, 25.0, false), "from the hall it stands in");
+        assert!(!let_be(after(30), 1, 88.0, 88.0, false), "a lock in the way may be open by now");
+        assert!(let_be(after(30), 2, 88.0, 88.0, false) && let_be(after(500), 9, 88.0, 88.0, false), "longer with each time more: no pacing before it");
+        assert!(!let_be(after(700), 9, 88.0, 88.0, false), "nor for good");
+        assert!(!let_be(after(3), 1, 88.0, 88.0, true) && let_be(after(3), 2, 88.0, 88.0, true), "in the last land it is tried again at once, then less and less");
     }
 
     #[test]

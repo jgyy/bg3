@@ -230,8 +230,8 @@ pub struct Player {
     pub(crate) save_owed: Option<Instant>,
     /// whether the save last loaded opened in the middle of a fight
     loaded_into_fight: bool,
-    /// since when one the objective wants kept alive lies dead in the fight
-    kept_dead: Option<Instant>,
+    /// those the objective wants kept alive, as the fight found them
+    guarded: combat::defeat::Guarded,
     /// when the game was last asked whether one of the party's own has turned on it
     among_ourselves: Option<Instant>,
     /// who of the party's own the game has called an enemy ever since, and since when (a Mind Master's mastery lasts two turns: it is waited out)
@@ -328,7 +328,7 @@ impl Player {
             saved_at: None,
             save_owed: None,
             loaded_into_fight: false,
-            kept_dead: None,
+            guarded: combat::defeat::Guarded::default(),
             among_ourselves: None,
             turned_since: None,
             lasting_checked: None,
@@ -455,8 +455,7 @@ impl Player {
         self.saved_epochs.1.drain(..self.saved_epochs.1.len().saturating_sub(SAVES_KEPT));
         self.saved_epochs.0 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         self.saved_before = Some((Instant::now(), std::mem::replace(&mut self.saved_ledger, self.combat.ledger.clone())));
-        self.bridge.input(&json!([{ "key": "f5" }]))?;
-        Ok(())
+        combat::budget::save_unmarked(&self.bridge)
     }
 
     /// Asks the game which level it plays when the events do not say (a level started longer ago than the bridge keeps
@@ -560,8 +559,7 @@ impl Player {
     fn decide(&mut self) -> Result<Step, BridgeError> {
         self.bridge.new_step();
         self.read_events()?;
-        self.combat.rested(self.state.short_rests, self.state.long_rests);
-        self.combat.made_whole(&self.state.whole);
+        combat::budget::keep_books(self);
         self.remember();
         // (A story that is paused, loading or over answers nothing: whoever asks next finds that out for itself.)
         // (Nor under a film or a loading screen, where the last look found no HUD: each question waited four seconds for an answer
@@ -759,6 +757,7 @@ impl Player {
                 self.combat.ledger = held;
             }
             self.story.loaded();
+            self.story.boost.loaded(self.state.lost_roll);
             // (What was used once since that save was made is not used in it: its marks are taken back, the use made again.)
             if load {
                 self.story.rewind_once_used(saved);
@@ -823,8 +822,7 @@ impl Player {
             combat::odds::tale::told(self, false);
             self.combat.fight_over();
             combat::budget::rest_once_drained(self)?;
-            // (The time the fight took was no walking: the walk is not stuck for it. Nor is the walk from before it gone on with:
-            // sent on by it, the host left the fallen behind, came back up a ladder for them, and stood twenty seconds.)
+            // (The time the fight took was no walking. Nor is the walk from before it gone on with: sent on by it, the host left the fallen behind, and came back up a ladder for them.)
             self.travel.forget_ways();
             self.travel.walk = None;
             // (Nor are the ladders climbed in it counted against the errands after it: Minsc was not to be reached up the one fought over.)
@@ -848,13 +846,12 @@ impl Player {
                     self.last_fall = Some(Instant::now());
                     self.reload = true;
                 } else if unraisable {
-                    // A fight the party fell to before, won now: kept, whoever fell in it (they are raised once the
-                    // party has the gold).
+                    // A fight the party fell to before, won now: kept, whoever fell in it (they are raised once the party has the gold).
                     log_info!(LOG, "the fight is won at last: kept, fallen companions and all");
                     self.falls = 0;
                     self.keep_fallen = true;
                     if !downed {
-                        self.save()?;
+                        chores::won_a_fight(&mut self.chores);
                     }
                 } else if downed {
                     // Kept unsaved until the downed are up (a save now could hold them dead).
@@ -863,9 +860,12 @@ impl Player {
                 } else {
                     log_info!(LOG, "the fight is won: saving the game (quicksave)");
                     self.falls = 0;
-                    self.save()?;
+                    chores::won_a_fight(&mut self.chores);
                 }
             }
+        }
+        if chores::win_to_save(&mut self.chores, self.state.in_combat()) {
+            self.save()?;
         }
         if let Some(step) = self.fell_on_the_ground() {
             return Ok(step);
@@ -888,14 +888,14 @@ impl Player {
         if let Some(step) = self.never_left_mute(&screen)? {
             return Ok(step);
         }
-        if let Some(step) = self.never_lose_a_follower()? {
+        if let Some(step) = self.never_fight_a_keeper()?.map_or_else(|| self.never_lose_a_follower(), |step| Ok(Some(step)))? {
             return Ok(step);
         }
         if let Some(step) = self.never_lose_a_quest()? {
             return Ok(step);
         }
         if self.state.in_combat() && !self.fighting {
-            self.fighting_since = Some(Instant::now());
+            (self.fighting_since, self.guarded) = (Some(Instant::now()), self.guarded_now()?);
             self.fight_began = match self.story.host() {
                 Some(host) => self.bridge.position(host)?.zip(self.bridge.level(host)?),
                 None => None,

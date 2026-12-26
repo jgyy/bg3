@@ -51,6 +51,11 @@ impl Loot {
         self.round.clear();
     }
 
+    /// Whether the container `chest` was emptied, or left for good.
+    pub(crate) fn is_emptied(&self, chest: &str) -> bool {
+        self.emptied.iter().any(|c| c == chest)
+    }
+
     /// Leaves `thing` for a while.
     fn put_off(&mut self, thing: &str) {
         self.deferred.retain(|(what, _)| what != thing);
@@ -144,7 +149,7 @@ const KEEP_EVERY: u32 = 3;
 /// saves out of the game's twenty-five, and "a few saves back" came to a minute).
 const KEEP_GAP: std::time::Duration = std::time::Duration::from_secs(4 * 60);
 /// How near something stands to be had whatever the way, and how near the way being walked it stands to be had in
-/// passing: what is farther off waits for its turn (the sweep after exploring), not a walk there and back.
+/// passing: what is farther off waits for its turn (the exploring's tour), not a walk there and back.
 pub(super) const AT_HAND: f64 = 6.0;
 /// How far from the host a container may stand to be emptied in passing.
 const IN_PASSING: f64 = 10.0;
@@ -156,7 +161,7 @@ const ROUND_ABOUT: f64 = 12.0;
 /// How much longer than twice the distance a walk to something to be had may be before it is left.
 const DETOUR: f64 = 20.0;
 /// How much longer than the distance it may be to be made in passing: so many times it, and so many metres more. What is
-/// farther round waits for the sweep after exploring.
+/// farther round waits for the exploring's tour.
 const IN_STRIDE: (f64, f64) = (1.3, 4.0);
 /// How much longer than thrice the distance a walk to food, where the camp is short of it, may be before it is left.
 const HUNGRY_DETOUR: f64 = 60.0;
@@ -204,7 +209,7 @@ pub struct Loot {
     emptied: Vec<String>,
     /// those of them opened and emptied
     had: Vec<String>,
-    /// things and containers a long way round: left for the sweep after exploring
+    /// things and containers a long way round: left
     round: BTreeSet<String>,
     /// the container walked to now, and since when
     foraging: Option<(String, Instant)>,
@@ -617,11 +622,11 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
     // three bottles of wine after it, 2026-12-17.)
     let visiting = o.goal == Goal::Explore && player.story.explore.visits.under_way();
     let afield = !passing_through && !visiting && matches!(o.goal, Goal::Hunt | Goal::Explore);
-    // (A trap spotted close by is made safe before anything else is gone after past it.)
+    // (A trap spotted close by is made safe before anything else is gone after past it. At the last party nothing is: Karlach went round it for fifty forks and cups, 2026-12-26.)
     if let Some(step) = traps::disarm(player, host, if afield { traps::REACHES.1 } else { traps::REACHES.0 })? {
         return Ok(Some(step));
     }
-    if passing_through || crate::play::trade::between_two(player) {
+    if passing_through || crate::play::trade::between_two(player) || player.state.level.as_deref().is_some_and(|land| land.starts_with("EPI")) {
         return Ok(None);
     }
     // (And with few nights in hand it goes for more whatever it is at, if that can wait.)
@@ -650,21 +655,6 @@ pub fn keep(player: &mut Player, host: &str, o: &Objective) -> Result<Option<Ste
         _ => IN_PASSING,
     };
     forage(player, host, reach, hungry)
-}
-
-/// Once the ground is explored, what was passed by off the way is collected, the nearest first, however far: the step,
-/// or None when nothing is left.
-pub(crate) fn sweep(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
-    // (The traps left standing first: what lies beyond them is then got at.)
-    if let Some(step) = traps::disarm(player, host, f64::MAX)? {
-        return Ok(Some(step));
-    }
-    if player.story.loot.foraging.is_none() {
-        if let Some(step) = loose::pick(player, host, loose::Reach::All, 0.0, true)? {
-            return Ok(Some(step));
-        }
-    }
-    forage(player, host, f64::MAX, false)
 }
 
 /// How the walk to `thing` goes: a long way round is not made for it (through caves below for something a few steps off),
@@ -710,7 +700,7 @@ fn nearest_cache(player: &mut Player, host: &str, reach: f64, hungry: bool) -> R
             // (Nor a trapped one while its trap is armed: spotted, it is made safe first; not spotted, it would go off.)
             !loot.emptied.contains(n)
                 && !loot.traps.bites(n)
-                && (reach == f64::MAX || !loot.round.contains(n))
+                && !loot.round.contains(n)
                 && (picks || !loot.locked.contains(n))
                 && !loot.is_put_off(n)
                 && (((at[1] - here[1]).abs() <= if reach > IN_PASSING { SAME_FLOORS } else { SAME_FLOOR } && flat(at) <= about::worth_going(quests, n, reach) && on_the_way(at))
@@ -795,13 +785,8 @@ fn forage(player: &mut Player, host: &str, reach: f64, hungry: bool) -> Result<O
     let since = match &player.story.loot.foraging {
         Some((c, since)) if *c == cache => *since,
         _ => {
-            if !near_enough(player, host, &cache, hungry && player.story.loot.food.holds(&cache), reach < f64::MAX)? {
-                // (Too far round even for the sweep: left for good; else left for it.)
-                if reach == f64::MAX {
-                    player.story.loot.emptied.push(cache);
-                } else {
-                    player.story.loot.round.insert(cache);
-                }
+            if !near_enough(player, host, &cache, hungry && player.story.loot.food.holds(&cache), true)? {
+                player.story.loot.round.insert(cache);
                 return Ok(None);
             }
             log_info!(LOG, "walking to {cache} ({d:.0} m off) for what it holds");

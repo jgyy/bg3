@@ -20,6 +20,7 @@ mod extras;
 pub(super) mod focus;
 pub(crate) mod limits;
 mod report;
+pub(crate) mod rooms;
 pub(crate) mod tinker;
 mod tour;
 pub(crate) mod treasure;
@@ -226,7 +227,7 @@ pub struct Explorer {
     tools_left: BTreeSet<String>,
     /// the treasure that takes a walk and a tool of its own (see [`treasure`])
     treasure: treasure::Treasure,
-    /// the levels given their second look (see `look_again`)
+    /// the passes that have had their second look (see `look_again`)
     looked_again: BTreeSet<String>,
     /// the level whose tiles were last pictured, and when
     pictured: Option<(String, Instant)>,
@@ -459,6 +460,28 @@ impl Explorer {
     }
 }
 
+/// Takes the ground about `from`, where the host stands in `level`, for seen, whatever the party is about: the level's spots are taken up as it is first stood on. Whether
+/// there is a map of it. (Only what was come by while exploring counted, and the ground crossed on every errand was walked to once more after it: eighteen of the ship's
+/// twenty-four, 2026-12-26.)
+pub(super) fn heed(player: &mut Player, level: &str, from: Pos) -> Result<bool, BridgeError> {
+    if player.story.explore.tiles.as_ref().is_none_or(|(of, _)| of != level) {
+        let capped = super::levels::capped(player)?;
+        let Some(map) = player.travel.chart.maps.of(level) else { return Ok(false) };
+        // (A guide's places where there are some, walked to first: they take the party where there is something to do.
+        // Then every part of the ground not seen on the way, so that no corner of the map is left. On the ship, where
+        // everything is touched, the ground alone.)
+        let guided = if super::loot::touch::everything_on(level) { Vec::new() } else { guide::spots(level, &map.grid) };
+        let places = guided.len();
+        // (Every one of the party at the top level: the guide's places only, where the ground earns nothing. The Lower City's plain ground, a thousand parts of it, was roamed over
+        // for experience nobody could be given any more, 2026-12-21.)
+        let all: Vec<Tile> = guided.into_iter().chain(if capped { Vec::new() } else { tiles(&map.grid) }).collect();
+        log_info!(LOG, "{} spots of {level} to see ({places} of a guide, then {} parts of its ground)", all.len(), all.len() - places);
+        player.story.explore.take_up(level, all);
+    }
+    player.story.explore.look(level, from);
+    Ok(true)
+}
+
 /// Sends `who` (the host) on exploring its level; the step, or None when nothing of it is left to see that a walk
 /// leads to.
 pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>, BridgeError> {
@@ -470,22 +493,9 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
             None => return Ok(Some(Step::Waited(format!("{name}: in no level yet")))),
         },
     };
-    if player.story.explore.tiles.as_ref().is_none_or(|(of, _)| *of != level) {
-        let capped = super::levels::capped(player)?;
-        let Some(map) = player.travel.chart.maps.of(&level) else {
-            log_warning!(LOG, "{name}: no map of {level}: it cannot be explored");
-            return Ok(None);
-        };
-        // (A guide's places where there are some, walked to first: they take the party where there is something to do.
-        // Then every part of the ground not seen on the way, so that no corner of the map is left. On the ship, where
-        // everything is touched, the ground alone.)
-        let guided = if super::loot::touch::everything_on(&level) { Vec::new() } else { guide::spots(&level, &map.grid) };
-        let places = guided.len();
-        // (Every one of the party at the top level: the guide's places only, where the ground earns nothing. The Lower City's plain ground, a thousand parts of it, was roamed over
-        // for experience nobody could be given any more, 2026-12-21.)
-        let all: Vec<Tile> = guided.into_iter().chain(if capped { Vec::new() } else { tiles(&map.grid) }).collect();
-        log_info!(LOG, "{name}: {} spots of {level} to see ({places} of a guide, then {} parts of its ground)", all.len(), all.len() - places);
-        player.story.explore.take_up(&level, all);
+    if !heed(player, &level, from)? {
+        log_warning!(LOG, "{name}: no map of {level}: it cannot be explored");
+        return Ok(None);
     }
     if player.story.explore.unreached.0 != name {
         player.story.explore.unreached = (name.to_string(), BTreeSet::new());
@@ -494,7 +504,6 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         player.story.explore.counts.clear();
         player.story.explore.fruitless = (0, 0);
     }
-    player.story.explore.look(&level, from);
     walled::look_for(player, who, &level, from)?;
     // (Stuck about one spot, a ledge no walk or jump leaves: by another waypoint.)
     match player.story.explore.anchor {
@@ -592,7 +601,8 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
         dangers.extend(player.story.explore.turned_back.iter().copied());
         let strength = player.bridge.level(who)?.unwrap_or(1);
         let fell: Vec<Pos> = player.story.hunt.deathly(strength, &level).collect();
-        let closed = closed_off(player, &level);
+        let mut closed = closed_off(player, &level);
+        closed.extend(rooms::shut(name, &level));
         let open: Vec<Tile> = player.story.explore.unseen(&level, &dangers, &fell, &closed).into_iter().filter(|t| !areas::beyond(player, &level, t.spot)).collect();
         let (open, focused) = focus::narrow(player, name, &level, open);
         // (Ground, chests, things lying about and levers in one tour; for experience alone the ground that pays, and nothing on the way.)

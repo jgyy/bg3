@@ -16,12 +16,13 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::bridge::osi::guid;
-use crate::bridge::BridgeError;
-use crate::log_info;
+use crate::bridge::osi::{guid, same};
+use crate::bridge::{Bridge, BridgeError};
 use crate::logging::Logger;
 use crate::map::stats::{self, Stats};
+use crate::play::story::walkthrough::{ASTARION, GALE, HALSIN, JAHEIRA, KARLACH, LAEZEL, MINSC, MINTHARA, SHADOWHEART, WYLL};
 use crate::play::Player;
+use crate::{log_debug, log_info};
 
 /// The logger of this module.
 static LOG: Logger = Logger::new("bg3bot.budget");
@@ -189,7 +190,8 @@ impl Costs {
         let mut name = spell.to_string();
         if let Some(choices) = stats.field(spell, "ContainerSpells") {
             let mut choices = choices.split(';').map(str::trim).filter(|c| !c.is_empty());
-            if let Some(first) = choices.clone().next() {
+            // (One of the choices itself is ordered by its own name.)
+            if let Some(first) = choices.clone().next().filter(|_| !choices.clone().any(|c| c == spell)) {
                 name = choices.find(|c| c.ends_with(PREFERRED)).unwrap_or(first).to_string();
             }
         }
@@ -239,6 +241,11 @@ impl Ledger {
                 *n = n.saturating_sub(1);
             }
         }
+    }
+
+    /// Whether something of what `cost` takes is written down as spent by `who`.
+    pub fn owes(&self, who: &str, cost: &Cost) -> bool {
+        cost.keys("").iter().any(|key| self.spent(who, key) > 0)
     }
 
     /// A short rest: what it brings back is no longer spent.
@@ -374,10 +381,67 @@ pub fn slots(player: &Player, who: &str) -> Result<(f64, f64), BridgeError> {
 /// One kind of what a character's rests give it: what it is written down under, how many are left and how many it has.
 type Left = (String, f64, f64);
 
+/// The kinds of what the rests give, each with its level (0 for what has none).
+fn kinds() -> Vec<(&'static str, i64)> {
+    let levels = (1..=TOP_SLOT).map(|level| (SLOTS, level)).chain((1..=TOP_PACT_SLOT).map(|level| (PACT_SLOTS, level)));
+    levels.chain(OWN.map(|name| (name, 0))).collect()
+}
+
+/// Brings the ledger up to date with the rests the events tell of, and the game's own counts, which its HUD shows, up to date with the ledger.
+pub(in crate::play) fn keep_books(player: &mut Player) {
+    player.combat.rested(player.state.short_rests, player.state.long_rests);
+    player.combat.made_whole(&player.state.whole);
+    // (Nothing answers under a film or a loading screen, and a game just loaded has its ledger laid open a moment later.)
+    if player.no_hud_since.is_none() && player.state.stories == player.stories_seen {
+        if let Err(e) = show_spent(player) {
+            log_debug!(LOG, "what is spent could not be shown: {e}");
+        }
+    }
+}
+
+/// Has the game's count of each thing the rests give lack what the ledger says is spent of it (see [`crate::bridge::Bridge::take_off`]). Nobody's whose order is under way: what it costs is
+/// there till it is done.
+fn show_spent(player: &mut Player) -> Result<(), BridgeError> {
+    let story = player.state.stories;
+    let kinds = kinds();
+    if !player.bridge.taken_in(story) {
+        let mut everybody: Vec<String> = crate::play::story::party(player)?.iter().map(|m| guid(m).to_string()).collect();
+        everybody.extend(player.combat.ledger.spent.keys().filter(|who| !everybody.contains(who)).cloned().collect::<Vec<_>>());
+        player.bridge.give_all_back(Some(story), &everybody, &kinds)?;
+        return Ok(());
+    }
+    let members = crate::play::story::party(player)?;
+    for member in &members {
+        if player.combat.turn.iter().any(|(who, t)| same(who, member) && t.doing.is_some()) {
+            continue;
+        }
+        for (name, level) in &kinds {
+            let under = if *level > 0 { format!("{name}{level}") } else { (*name).to_string() };
+            player.bridge.take_off(member, name, *level, player.combat.ledger.spent(member, &under))?;
+        }
+    }
+    Ok(())
+}
+
+/// Asks the game for a quicksave, none of whose counts lacks what is spent (see [`Bridge::lift_for_a_save`]).
+pub(in crate::play) fn save_unmarked(bridge: &Bridge) -> Result<(), BridgeError> {
+    bridge.lift_for_a_save()?;
+    bridge.input(&json!([{ "key": "f5" }]))?;
+    Ok(())
+}
+
+/// Gives all that is taken off the game's counts back to everybody who may be of the party, as the bot is stopped: whoever plays on by hand finds nobody short for good.
+pub fn give_back(bridge: &Bridge) {
+    let known = [SHADOWHEART, LAEZEL, GALE, ASTARION, WYLL, KARLACH, HALSIN, MINTHARA, JAHEIRA, MINSC];
+    let everybody: Vec<String> = known.iter().map(|who| guid(who).to_string()).chain(bridge.host_character().ok().flatten()).collect();
+    if let Err(e) = bridge.give_all_back(None, &everybody, &kinds()) {
+        log_debug!(LOG, "nothing given back: {e}");
+    }
+}
+
 /// What each of the party (by name) has left of what its rests give it.
 fn left_of(player: &mut Player) -> Result<Vec<(String, Vec<Left>)>, BridgeError> {
-    let levels = (1..=TOP_SLOT).map(|level| (SLOTS, level)).chain((1..=TOP_PACT_SLOT).map(|level| (PACT_SLOTS, level)));
-    let kinds: Vec<(&str, i64)> = levels.chain(OWN.map(|name| (name, 0))).collect();
+    let kinds = kinds();
     let mut all = Vec::new();
     for member in crate::play::story::party(player)? {
         let asks: Vec<Value> = kinds.iter().map(|(name, level)| json!({ "query": "GetActionResourceValuePersonal", "args": [member, name, level, null] })).collect();
@@ -386,7 +450,7 @@ fn left_of(player: &mut Player) -> Result<Vec<(String, Vec<Left>)>, BridgeError>
             .iter()
             .zip(&answers)
             .filter_map(|((name, level), answer)| {
-                let has = answer.pointer("/args/3").and_then(Value::as_f64).filter(|has| *has > 0.0)?;
+                let has = answer.pointer("/args/3").and_then(Value::as_f64).map(|has| has + player.bridge.taken_off(&member, name, *level)).filter(|has| *has > 0.0)?;
                 let under = if *level > 0 { format!("{name}{level}") } else { (*name).to_string() };
                 let left = (has - f64::from(player.combat.ledger.spent(&member, &under))).max(0.0);
                 Some((under, left, has))
@@ -459,15 +523,13 @@ pub(crate) fn tell_low(player: &mut Player) -> Result<(), BridgeError> {
     if player.combat.ledger.told.as_ref().is_some_and(|(_, at)| at.elapsed() < TOLD_EVERY.0) {
         return Ok(());
     }
-    let Some(host) = player.story.host.clone() else { return Ok(()) };
     let now = low(&left_of(player)?).unwrap_or_default();
     let same = player.combat.ledger.told.as_ref().filter(|(said, _)| *said == now);
     if same.is_some_and(|(_, at)| at.elapsed() < TOLD_EVERY.1) {
         return Ok(());
     }
     if !now.is_empty() {
-        log_info!(LOG, "told on the screen: {now}");
-        player.bridge.call("ShowNotification", &[json!(host), json!(now)])?;
+        log_info!(LOG, "{now}");
     }
     player.combat.ledger.told = Some((now, Instant::now()));
     Ok(())

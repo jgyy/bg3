@@ -12,7 +12,7 @@ use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::play::combat::budget::{Cooldown, Cost};
 use crate::play::combat::tactics::{self, Bonus};
-use crate::play::combat::{arts, cast, kit, shaped, Turn, BESIDE, LOG};
+use crate::play::combat::{arts, cast, ending, kit, shaped, Turn, BESIDE, LOG};
 use crate::play::story::walkthrough::{urge, Objective};
 use crate::play::{story, Player, Step};
 
@@ -54,6 +54,23 @@ fn about_to(player: &Player, kept: &str) -> bool {
 fn crowned(objective: Option<&'static Objective>) -> Option<&'static Objective> {
     // (Nor one whose spell wins somebody over: that is Rolan's, in his master's tower.)
     objective.filter(|o| !o.casts.is_empty() && !o.wards.is_empty() && o.won_over.is_empty())
+}
+
+/// Whether the hold `who` has of the crown for the fight's `objective` is made good: its next turn has come with the hold still on it, or what the hold is for is there already. Nothing is
+/// cast then. (The game makes it good as `who` is given over to the player: who shares the turn with another is selected for it.)
+pub(super) fn made_good(player: &mut Player, who: &str, objective: Option<&'static Objective>) -> Result<bool, BridgeError> {
+    let Some(o) = crowned(objective) else { return Ok(false) };
+    if !casts_there(player, who, o, None)? {
+        return Ok(false);
+    }
+    if player.bridge.has_status(who, HOLDS)? {
+        if !ending::selected(player, who)? {
+            player.bridge.control(who)?;
+        }
+        return Ok(true);
+    }
+    let Some(level) = player.state.level.clone() else { return Ok(false) };
+    story::walkthrough::progress::done(player, who, &level, o)
 }
 
 /// How many of the thing made from `template` the party carries, and one of them for `who`: its own, else another's, handed over (a player hands things over in a fight at no cost).

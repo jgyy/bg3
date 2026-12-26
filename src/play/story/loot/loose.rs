@@ -261,12 +261,10 @@ pub(super) enum Reach {
     Passing,
     /// out exploring or hunting
     Afield,
-    /// all of the level's left, once it is explored
-    All,
 }
 
 /// Picks up the nearest thing worth it within `reach` of the host: at hand or by the way being walked, unless the party
-/// is free to go anywhere for it (`anywhere`: a hunt, the sweep after exploring); the step, or None when there is none.
+/// is free to go anywhere for it (`anywhere`: a hunt); the step, or None when there is none.
 pub(super) fn pick(player: &mut Player, host: &str, reach: Reach, food_reach: f64, anywhere: bool) -> Result<Option<Step>, BridgeError> {
     let Some(here) = player.bridge.position(host)? else { return Ok(None) };
     let (far, floors) = match reach {
@@ -274,11 +272,10 @@ pub(super) fn pick(player: &mut Player, host: &str, reach: Reach, food_reach: f6
         // (No farther off at a hunt or exploring, where the party plays for its quests: see `about::worth_going`.)
         Reach::Afield if player.story.lead.quests => (REACHES.0, SAME_FLOOR),
         Reach::Afield => (REACHES.1, SAME_FLOORS),
-        Reach::All => (f64::MAX, f64::MAX),
     };
     let all = things(player)?;
     let (state, round) = (&player.story.loot.loose, &player.story.loot.round);
-    let here_and_now = |n: &String| (reach == Reach::All || !round.contains(n)) && !player.story.loot.is_put_off(n);
+    let here_and_now = |n: &String| !round.contains(n) && !player.story.loot.is_put_off(n);
     let underway = state.going.as_ref().map(|(t, _)| t.clone()).filter(|t| !state.done.contains(t) && all.iter().any(|(n, _, _)| n == t));
     let by_distance = |a: &&Thing, b: &&Thing| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here));
     // (While the larder is not full, food is walked to from farther off than anything else (see `food::reach`): the nearest of it first.)
@@ -312,12 +309,8 @@ pub(super) fn pick(player: &mut Player, host: &str, reach: Reach, food_reach: f6
         player.story.loot.loose.going = None;
         return Ok(None);
     }
-    if new && d > REACH && (!near_enough(player, host, &thing, food_wanted, reach != Reach::All)? || out_of_reach(player, host, &thing)?) {
-        if reach == Reach::All {
-            done(player, thing);
-        } else {
-            player.story.loot.round.insert(thing);
-        }
+    if new && d > REACH && (!near_enough(player, host, &thing, food_wanted, true)? || out_of_reach(player, host, &thing)?) {
+        player.story.loot.round.insert(thing);
         return Ok(None);
     }
     // (Not through a closed door: the walk to it goes by the map, and the door is opened on the way.)

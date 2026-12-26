@@ -2,6 +2,7 @@
 //! Pass (the game's Act 1 and Act 1b).
 
 use super::*;
+use crate::play::story::explore::rooms;
 
 pub(super) mod after;
 pub(crate) mod fights;
@@ -475,7 +476,8 @@ const HELM_DEVILS: &[&str] = &[
 
 /// The stretch's beginning, in order: the Nautiloid, the company, the grove's gate and the child the druids hold.
 pub(super) const LINE: &[Objective] = &[
-    // The Nautiloid: the experience (and help) it holds before the helm, from which nothing leads back.
+    // The Nautiloid: the experience (and help) it holds before the helm, from which nothing leads back. (Room by room, so that no walk goes back: `explore::rooms`.)
+    plain(rooms::PODS, "TUT_Avernus_C", Goal::Explore, Done::GivenUp(rooms::PODS)),
     Objective {
         optional: true,
         // (Never left for want of a walk from the first room: the lab's doors open later, and nothing leads back once the ship has crashed.)
@@ -490,6 +492,8 @@ pub(super) const LINE: &[Objective] = &[
         undo: &["TUT_Lab_State_LobotomizedBrain_d303b55f-b9b1-4acc-b052-26622a337867"],
         ..plain("free the brain in the laboratory", "TUT_Avernus_C", Goal::Talk(DEVOURER_VICTIM), Done::Flag(US_FOLLOWS))
     },
+    plain(rooms::LABORATORY, "TUT_Avernus_C", Goal::Explore, Done::GivenUp(rooms::LABORATORY)),
+    plain(rooms::DECK, "TUT_Avernus_C", Goal::Explore, Done::GivenUp(rooms::DECK)),
     // (Done too once the pod is open: the console swallows the rune. Taken, set in and the pod opened, the rune was sought again
     // while Shadowheart was not yet asked along, and given up as not there, 2026-12-17.)
     Objective {
@@ -502,6 +506,7 @@ pub(super) const LINE: &[Objective] = &[
             Done::Either(&Done::Held(POD_RUNE), &Done::Either(&Done::Flag(SHADOWHEART_OUT), &Done::Either(&Done::InParty(SHADOWHEART), &Done::Dead(SHADOWHEART)))),
         )
     },
+    plain(rooms::EAST, "TUT_Avernus_C", Goal::Explore, Done::GivenUp(rooms::EAST)),
     // (Done as either, not InParty alone: that would ask her to come along from inside the pod.)
     // (The rune in, the console wants a hand laid on it, and then the will to open the pod, a roll: a console that refused once
     // refuses for good, so that roll is taken back.)
@@ -543,7 +548,7 @@ pub(super) const LINE: &[Objective] = &[
         once: true,
         ..plain("fight the captives the mind-drain machine sets loose", "TUT_Avernus_C", Goal::UseOnce(DRAIN_HOSTILE_LEVER), Done::Flag(DRAIN_MACHINE_GONE))
     },
-    // The whole ship is walked before the helm: nothing leads back to it once it has crashed (the crash site, the beach,
+    // What is left of the ship is walked before the helm: nothing leads back to it once it has crashed (the crash site, the beach,
     // is the wilderness's, and explored with it).
     plain("explore the Nautiloid", "TUT_Avernus_C", Goal::Explore, Done::GivenUp("explore the Nautiloid")),
     // The Nautiloid (TUT_Helm.txt): using the helm's control panel (the transponder) starts the crash.

@@ -55,6 +55,9 @@ const MORE: f64 = 1.0;
 /// What one level of a spell slot is worth, one of a class's own few things (a superiority die, a point of ki), and one use between short and between long rests:
 /// next to nothing, only enough for the cheaper of two that do the same (what a rest gives back is spent: see `blasts::PRICE`).
 const PRICES: (f64, f64, f64, f64) = (0.25, 0.0, 0.0, 0.25);
+/// What it is worth to use what costs neither a slot nor anything of the class's own, and what a rest gives back: the skills of the things worn and held above all, which went unused fight
+/// after fight, never quite worth the blow or the cantrip they took the place of (2026-12-26: "try to make full use of all equipment skills", the user).
+const FREE: f64 = 4.0;
 /// What an enemy's fall is worth beside the hit points it had left.
 const FALLS: f64 = 3.0;
 /// Up to which round of a fight a turn's action goes on readying oneself or calling somebody up.
@@ -191,6 +194,9 @@ fn bears(player: &Player, who: &str, status: &str) -> Result<bool, BridgeError> 
 /// What a skill costs, in hit points' worth.
 fn price(cost: &Cost) -> f64 {
     let (slot, own, short, long) = PRICES;
+    if cost.slot.is_none() && cost.other.is_empty() && matches!(cost.cooldown, Cooldown::ShortRest | Cooldown::LongRest) {
+        return -FREE;
+    }
     let rests = match cost.cooldown {
         Cooldown::ShortRest => short,
         Cooldown::LongRest => long,
@@ -247,7 +253,8 @@ fn instead(player: &Player, who: &str, t: &Turn, enemy: &Foe, shot: bool, bonus:
     skills.retain(|(_, cost)| cost.bonus == bonus && cost.action != bonus && (spend || cost.slot.is_none()));
     let Some((worth, skill, cost)) = best(player, skills, blow, enemy)? else { return Ok(None) };
     // (With the bonus action nothing is given up; a spell in place of the blow gives up the extra attack's too.)
-    let blows = if bonus { 0.0 } else { 1.0 + if skill.cast { f64::from(t.extra.unwrap_or(0)) } else { 0.0 } };
+    // (Nor where the plain blow was refused this turn: a weapon of the spirit has none but its own, and lost a second and a half each turn on three plain ones, 2026-12-26.)
+    let blows = if bonus || t.refused_blows > 0 { 0.0 } else { 1.0 + if skill.cast { f64::from(t.extra.unwrap_or(0)) } else { 0.0 } };
     Ok((worth >= blows * LANDS * blow.min(enemy.hp as f64) + MORE).then_some((skill.spell.as_str(), cost)))
 }
 
@@ -402,7 +409,7 @@ fn healing(player: &mut Player, who: &str, t: &Turn, action: bool) -> Result<Opt
 fn curse(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<(&'static Move, String, Cost)>, BridgeError> {
     let blow = blow_of(player, who)?;
     let mut skills = payable(player, who, t, |m| matches!(m.kind, Kind::Bolt(range) if range > MELEE_REACH))?;
-    skills.retain(|(_, cost)| cost.bonus && !cost.action);
+    skills.retain(|(_, cost)| !cost.action);
     let mut found: Option<(f64, &'static Move, String, Cost)> = None;
     for enemy in foes.iter().filter(|e| e.seen && !e.asleep) {
         let near = skills.iter().filter(|(m, _)| matches!(m.kind, Kind::Bolt(range) if enemy.distance <= range)).cloned().collect();

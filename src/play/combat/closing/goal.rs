@@ -1,6 +1,7 @@
 //! A fight's walk to what the story wants under fire: what the objective uses, gets to or breaks.
 
 use super::super::arts;
+use super::super::kit;
 use super::*;
 use crate::log_warning;
 use crate::play::story::walkthrough::{Done, Goal};
@@ -17,6 +18,49 @@ pub(in crate::play::combat) fn casts_there(player: &Player, who: &str, o: &Objec
         }
     }
     Ok(false)
+}
+
+/// The spells an objective's fight needs that lay hold of somebody for many turns, each with the status it leaves on them.
+const LASTS: [(&str, &str); 1] = [("Target_DominatePerson", "DOMINATE_PERSON")];
+
+/// Casts the spell the objective's fight needs cast (see [`Objective::casts`]), by whoever of the party has it, walked
+/// up to within its range first; the step taken, if one was.
+pub(in crate::play::combat) fn story_cast(player: &mut Player, who: &str, t: &mut Turn, objective: Option<&'static Objective>, movement: f64) -> Result<Option<Step>, BridgeError> {
+    // (Cast again as the hold of the crown was made good, a fifth of a second after the way into the mind stood open, it had the story pause the fight a second time, and nothing goes on
+    // with it: a won battle stood still for three minutes, 2026-12-26.)
+    if channel::made_good(player, who, objective)? {
+        return Ok(Some(Step::Waited("the hold is made good: what comes of it plays".into())));
+    }
+    for &(spell, on) in objective.map_or(&[][..], |o| o.casts) {
+        if !player.bridge.has_spell(who, spell)? {
+            continue;
+        }
+        // (Who is won over stays so for ten turns: the spell again would be wasted on them.)
+        let holds = match LASTS.iter().find(|(lasting, _)| *lasting == spell) {
+            Some((_, status)) => player.bridge.has_status(on, status)? || player.bridge.is("IsDead", on)? || !player.bridge.is("IsInCombat", on)?,
+            None => false,
+        };
+        if holds {
+            continue;
+        }
+        let cost = player.combat.costs.of(spell);
+        let turn_has = (!cost.action || t.actions > 0) && (!cost.bonus || t.bonus > 0);
+        let Some(paid) = budget::payable(player, who, spell, &cost, 0.0)?.filter(|_| turn_has) else { continue };
+        let (Some(at), Some(d)) = (player.bridge.position(on)?, player.bridge.distance(who, on)?) else { continue };
+        let range = paid.range.unwrap_or(tactics::SPELL_RANGE);
+        // (A mind is laid hold of only where it is seen: round a corner, half the way there is walked first.)
+        let hidden = LASTS.iter().any(|(lasting, _)| *lasting == spell) && !player.bridge.sees(who, on)?;
+        if d > range || hidden {
+            if walk_nearer(player, who, t, on, at, d, if hidden { (d / 2.0).min(range - 1.0) } else { range - 1.0 }, movement)? {
+                return Ok(Some(Step::Acted(format!("walked towards {on}, to cast {spell}"))));
+            }
+            continue;
+        }
+        log_info!(LOG, "{who} casts {spell} on {on}");
+        cast(player, who, t, spell, &paid, on)?;
+        return Ok(Some(Step::Acted(format!("cast {spell}"))));
+    }
+    Ok(None)
 }
 
 /// How near the place it is cast at the story's spell is cast from, in metres (the crown's compulsion reaches six).
@@ -165,6 +209,10 @@ pub(in crate::play::combat) fn make_for(player: &mut Player, who: &str, t: &mut 
 
 /// How often one is sent through a way each goes by for itself in a turn at most.
 const TRIES: usize = 3;
+/// The followers of the last battle that are of the party for good, and go wherever it goes: Orpheus and the Emperor (GUIDs).
+const GOES_ALONG: [&str; 2] = ["47c90728-af68-4cbc-baaa-6497eebd8d7e", "73d49dc5-8b8b-45dc-a98c-927bb4e3169b"];
+/// The share of its life at which one drinks before it goes through.
+const DRINKS_BEFORE: f64 = 0.5;
 
 /// Whether `done` asks for every member to be somewhere: each gets there for itself.
 fn each_there(done: &Done) -> bool {
@@ -173,6 +221,16 @@ fn each_there(done: &Done) -> bool {
         Done::Either(a, b) => each_there(a) || each_there(b),
         _ => false,
     }
+}
+
+/// Whether `who` is to stay out of the way `o` has each of the party take for itself: an ally called to the battle. The story takes those out of the party as the first goes in, and one sent
+/// through itself is an enemy in there. (The Devilish Ox took three rounds of Lae'zel's five in the brain's mind, 2026-12-26.)
+pub(in crate::play::combat) fn stays_out(player: &Player, who: &str, o: &Objective) -> Result<bool, BridgeError> {
+    if !matches!(o.goal, Goal::Use(_)) || !each_there(&o.done) || GOES_ALONG.contains(&guid(who)) {
+        return Ok(false);
+    }
+    // (Taken out of the party they are no followers any more, though their turns are the bot's still.)
+    Ok(player.bridge.is("IsPartyFollower", who)? || !player.bridge.in_party(who)?)
 }
 
 /// Sends `who` through the way the objective has each of the party take for itself (the portal into the brain's mind), as soon as its turn's
@@ -185,6 +243,12 @@ pub(in crate::play::combat) fn go_through(player: &mut Player, who: &str, t: &mu
     let tried = t.used.iter().filter(|used| *used == item).count();
     if !each_there(&o.done) || tried >= TRIES || player.bridge.distance(who, item)?.is_none_or(|d| d > movement + USE_FROM) {
         return Ok(None);
+    }
+    // (Hurt, it drinks first: Karlach went in with seven hundredths of her life, 2026-12-26.)
+    if t.bonus > 0 && tactics::health(player, who)?.is_some_and(|share| share <= DRINKS_BEFORE) {
+        if let Some(drink) = kit::draught(player, who, t)? {
+            return take_bonus(player, who, t, drink).map(Some);
+        }
     }
     log_info!(LOG, "{who} goes through {item}, for {}", o.name);
     t.used.push(item.to_string());

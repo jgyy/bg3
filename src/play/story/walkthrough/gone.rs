@@ -53,7 +53,10 @@ pub(super) fn held_back(player: &mut Player, host: &str, level: &str, i: usize, 
     // (Nor does a deed nobody is to see, refused a moment ago for somebody who looks on: the party stood three minutes before Tolna's door after a load,
     // 2026-12-26: "characters not moving fix it".)
     let watched = cur.unwatched && crate::play::story::target(&cur.goal).is_some_and(|what| !player.story.loot.locks.may_pick(what));
-    if watched || player.story.waypoints.owed.owes(cur.name) {
+    // (Nor what was pursued before a save was loaded: the save is from before it, and what is found not done is not done. Back before the Wyrmway's last trials the party was off by the map to
+    // the city within a second, twice, by the step that closes the Wyrmway for good, 2026-12-26.)
+    let loaded = player.loaded_at.is_some_and(|at| at.elapsed() < REOPEN_HOLDS * 2);
+    if watched || loaded || player.story.waypoints.owed.owes(cur.name) {
         player.story.reopened = None;
         return Ok(None);
     }
@@ -87,6 +90,8 @@ pub(super) struct Homeward {
     quests: Vec<&'static str>,
     /// whether the party is in the Upper City on that way: of its steps [`SEWERS`] alone are let be, the others lead to the end
     upper: bool,
+    /// whether the campaign is played for its quests: nothing but roaming is let be then
+    all: bool,
 }
 
 /// The Upper City's steps that lead to nothing but a place looked over: its sewers, whose bars cost the host a fall and the party's wizard every slot on the way to
@@ -100,6 +105,10 @@ impl Homeward {
     pub(super) fn lets_be(&self, o: &Objective) -> bool {
         if self.upper {
             return SEWERS.contains(&o.name);
+        }
+        // (With Ansur down the party left his hall without Balduran's helmet, and Shadowheart's parents and the shops before the last fight were next to be passed over, 2026-12-26.)
+        if self.all {
+            return self.on && matches!(o.goal, Goal::Explore | Goal::Hunt | Goal::Busk);
         }
         self.on && o.optional && !o.held && !o.passage && ![hope::LINE, super::allies::TOWER, super::city::TRIP].into_iter().flatten().any(|step| step.name == o.name) && !self.quests.contains(&o.name)
     }
@@ -115,7 +124,7 @@ pub(super) fn homeward(player: &mut Player, host: &str, level: &str) -> Result<H
     if level == "END_Main" {
         return Ok(Homeward { upper: true, ..Homeward::default() });
     }
-    Ok(Homeward { on: true, upper: false, quests: crate::play::story::explore::areas::journal::steps_left(player) })
+    Ok(Homeward { on: true, upper: false, all: player.story.lead.quests, quests: crate::play::story::explore::areas::journal::steps_left(player) })
 }
 
 /// Whether `done` is told by where the party stands, and it stands so now: an alternative of the test, never one of two that must both hold.

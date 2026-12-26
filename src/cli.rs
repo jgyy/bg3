@@ -498,7 +498,14 @@ pub fn main(args: Vec<String>) -> i32 {
                 1
             }
         },
-        Command::Service(action) => service::main(action, &state_dir),
+        Command::Service(action) => {
+            let stops = matches!(action, ServiceAction::Stop);
+            let code = service::main(action, &state_dir);
+            if stops {
+                crate::play::combat::budget::give_back(&bridge);
+            }
+            code
+        }
     }
 }
 

@@ -32,6 +32,7 @@ pub(crate) const QUESTS: &[Quest] = &[
             "pass the trial of Insight",
             "pass the trial of Strategy",
             "break the painting of Justice",
+            "hold the torch of Courage",
             "go down to the wyrm's sanctum",
             "have the sanctum's door opened",
             "wake and beat Ansur",

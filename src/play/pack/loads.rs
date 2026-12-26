@@ -170,10 +170,8 @@ pub(crate) fn in_battle(player: &mut Player) -> Result<Option<Step>, BridgeError
     }
     player.pack.fought = Some(std::time::Instant::now());
     let members = story::party(player)?;
-    if let Some(host) = story::host(player)? {
-        if super::hand_round(player, &host, &members)? {
-            return Ok(Some(Step::Acted("handed scrolls round".into())));
-        }
+    if story::host(player)?.is_some() && super::hand_round(player, &members)? {
+        return Ok(Some(Step::Acted("handed scrolls round".into())));
     }
     if laden(player, &members)?.is_empty() {
         return Ok(None);

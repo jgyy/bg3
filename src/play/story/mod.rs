@@ -126,8 +126,6 @@ const GUIDANCE: (&str, &str) = ("Target_Guidance", "GUIDANCE");
 const GUIDANCE_REACH: f64 = 12.0;
 /// How long the guidance is given to be cast before the one guided tries.
 const GUIDANCE_TIME: Duration = Duration::from_secs(3);
-/// How many times a save is loaded for the whole party to try something again.
-const TRY_AGAIN: u32 = 4;
 /// How long one party member's try at something is given before the next member's.
 const TRY_STEP: Duration = Duration::from_secs(8);
 /// How far from an item, or from what holds it, the character may take it at most, where no walk leads nearer.
@@ -219,8 +217,6 @@ pub struct Story {
     pub(crate) talks: (&'static str, u32),
     /// when the objective's talk was last asked for
     pub(crate) asked_to_talk: Option<Instant>,
-    /// when an answer of the objective's own wishes was last given in a talk
-    pub(crate) own_answer: Option<Instant>,
     /// who of the party had Cull the Weak turned off by the non-lethal blows' toggle (the same group), to have it turned on again
     pub(crate) culls_off: Vec<String>,
     /// the stand by the objective's target (see `orders::stalled`)
@@ -460,9 +456,9 @@ pub(crate) fn target(goal: &Goal) -> Option<&'static str> {
         | Goal::Socket(t, ..)
         | Goal::Vanish(&walkthrough::Gap { shrine: t, .. })
         | Goal::Camp(t) => Some(t),
+        Goal::Play(games) => games.first().and_then(|g| g.moves.first()).map(|m| m.piece),
         Goal::UseEach(items) | Goal::Shock(&walkthrough::Struck { things: items, .. }) => items.first().copied(),
-        // (The first place things are laid in: journeyed to by the map where no walk leads there. The Abbots' stands had none, and the party stood at the head of
-        // the Mountain Pass's trail, 184 m of air from them, until the step was given up, 2026-12-20.)
+        // (The first place things are laid in: journeyed to by the map where no walk leads there, as to the Abbots' stands, 184 m of air from the pass's trail, 2026-12-20.)
         Goal::Lay(things) => things.first().map(|(_, place, _)| *place),
         Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop(_) | Goal::Busk | Goal::Forge => None,
     }
@@ -602,9 +598,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     if let Some(step) = upkeep::camp::fetch_the_absent(player, screen, &host)?.map_or_else(|| roster::step(player, screen, &host, o), |s| Ok(Some(s)))? {
         return Ok(step);
     }
-    if !player.state.in_camp(&host) {
-        player.story.gear.left_camp();
-    } else if !matches!(o.done, Done::InParty(_)) {
+    let in_camp = player.state.in_camp(&host);
+    player.story.camped(in_camp);
+    if in_camp && !matches!(o.done, Done::InParty(_)) {
         // In camp nothing of the walkthrough is pursued but a companion asked along again: the camp is another
         // place (what an objective tells by where the host stands does not hold there), and it is only seen to: its
         // night, the rest, the way out.

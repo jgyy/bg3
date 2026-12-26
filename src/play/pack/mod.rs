@@ -583,13 +583,14 @@ fn hand_scrolls(player: &Player, host: &str, members: &[String]) -> Result<bool,
 /// In the last land hands round what the fights use, a few things at a look, in the midst of a fight too: every scroll evenly among those who read them (thirty-five lay in the Dark Urge's
 /// pack, which reads one a turn, and Shadowheart and the Emperor stood beside it with cantrips: "spam ALL ITEMS SKILLS ETC, its final battle no saving", the user, 2026-12-24), the soul
 /// coins to Karlach, a flask of haste spores to each. Whether anything changed hands.
-pub(super) fn hand_round(player: &Player, host: &str, members: &[String]) -> Result<bool, BridgeError> {
+pub(super) fn hand_round(player: &Player, members: &[String]) -> Result<bool, BridgeError> {
     if !crate::play::combat::kit::all_out(player) {
         return Ok(false);
     }
     let mut readers: Vec<String> = Vec::new();
     for member in members {
-        if same(member, host) || !crate::play::combat::tactics::rager(player, member)? {
+        // (Nor to a host who rages: [`hand_scrolls`] takes them all off it again, and Gale and Karlach passed one scroll to and fro every few seconds, 2026-12-26.)
+        if !crate::play::combat::tactics::rager(player, member)? {
             readers.push(member.clone());
         }
     }
@@ -673,7 +674,7 @@ pub fn tidy(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     let grenades: Vec<&str> = crate::play::combat::kit::grenades().into_iter().filter(|g| !(owed && g.starts_with(crate::play::story::BOMB_KIND))).collect();
     if share(player, &members, &members, &[REVIVIFY_SCROLL], "a scroll of revivify")?
         || even(player, &members, &members, &POTIONS, "a healing potion")?
-        || hand_round(player, host, &members)?
+        || hand_round(player, &members)?
         || hand_scrolls(player, host, &members)?
         || share(player, &members, &strikers, &[crate::play::combat::kit::SPEED], "a potion of speed")?
         || share(player, &members, &strikers, &crate::play::combat::kit::coatings(), "a weapon coating")?

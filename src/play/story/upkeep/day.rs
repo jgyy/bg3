@@ -42,10 +42,31 @@ struct DaySpell {
 }
 
 /// The day's spells, in the order they are cast in: the ally first, for the aid to take it in.
-const DAY_SPELLS: [DaySpell; 3] = [
+const DAY_SPELLS: [DaySpell; 5] = [
     DaySpell { spell: "Target_PlanarAlly_Deva", statuses: &[], slot: 6, aim: Aim::Spot },
+    // (Called up by things worn or held, once between long rests and for nothing: the cambion of an infernal rapier, a raven.)
+    DaySpell { spell: "Target_ORI_Wyll_SummonCambion", statuses: &[], slot: 0, aim: Aim::Spot },
+    DaySpell { spell: "Target_MAG_FindFamiliar_Raven", statuses: &[], slot: 0, aim: Aim::Spot },
     DaySpell { spell: "Shout_Aid", statuses: &["AID_5", "AID_4", "AID_3", "AID"], slot: 4, aim: Aim::Oneself },
     DaySpell { spell: "Target_DeathWard", statuses: &["DEATH_WARD"], slot: 4, aim: Aim::One(GALE) },
+];
+/// What something worn gives back once between long rests, in the order it is used: the skill, the one of its things it is used up with (an amulet's choice of slots is one choice), and what it
+/// gives back, with the level of a slot. (Shadowheart went without a slot into three fights with the amulet that makes one about her neck, 2026-12-26: "try to make full use of all equipment
+/// skills", the user.)
+const GIVES_BACK: [(&str, &str, &str, i64); 13] = [
+    ("Shout_MAG_SpellSlotRestoration_6", "Shout_MAG_SpellSlotRestoration", "SpellSlot", 6),
+    ("Shout_MAG_SpellSlotRestoration_5", "Shout_MAG_SpellSlotRestoration", "SpellSlot", 5),
+    ("Shout_MAG_SpellSlotRestoration_4", "Shout_MAG_SpellSlotRestoration", "SpellSlot", 4),
+    ("Shout_MAG_SpellSlotRestoration_3", "Shout_MAG_SpellSlotRestoration", "SpellSlot", 3),
+    ("Shout_MAG_SpellSlotRestoration_2", "Shout_MAG_SpellSlotRestoration", "SpellSlot", 2),
+    ("Shout_MAG_SpellSlotRestoration_1", "Shout_MAG_SpellSlotRestoration", "SpellSlot", 1),
+    ("Shout_MAG_SpellSlotRestoration_PearlOfPower_3", "Shout_MAG_SpellSlotRestoration_PearlOfPower", "SpellSlot", 3),
+    ("Shout_MAG_SpellSlotRestoration_PearlOfPower_2", "Shout_MAG_SpellSlotRestoration_PearlOfPower", "SpellSlot", 2),
+    ("Shout_MAG_SpellSlotRestoration_PearlOfPower_1", "Shout_MAG_SpellSlotRestoration_PearlOfPower", "SpellSlot", 1),
+    ("Shout_MAG_Monk_Restore_Ki", "Shout_MAG_Monk_Restore_Ki", "KiPoint", 0),
+    ("Shout_MAG_Monk_Restore_Ki_Lesser", "Shout_MAG_Monk_Restore_Ki_Lesser", "KiPoint", 0),
+    ("Shout_MAG_Restore_BardicInspiration", "Shout_MAG_Restore_BardicInspiration", "BardicInspiration", 0),
+    ("Shout_MAG_Restore_ChannelDivinity", "Shout_MAG_Restore_ChannelDivinity", "ChannelOath", 0),
 ];
 /// How often the party is looked at for the day's spells.
 const EVERY: Duration = Duration::from_secs(30);
@@ -145,6 +166,25 @@ pub(super) fn day_spells(player: &mut Player) -> Result<Option<Step>, BridgeErro
             // (Looked at again soon: whether it took hold, and the next of the day's spells.)
             player.story.upkeep.day_spells = Some(Instant::now() - EVERY + TAKES);
             return Ok(Some(Step::Acted(format!("cast {} for the day", day.spell))));
+        }
+    }
+    give_back(player, &members)
+}
+
+/// Has one of `members` use what it wears to have a thing back that it spent ([`GIVES_BACK`]), out of a fight, where that takes no turn: the step, or None.
+fn give_back(player: &mut Player, members: &[String]) -> Result<Option<Step>, BridgeError> {
+    for member in members {
+        for (spell, once, thing, level) in GIVES_BACK {
+            let back = Cost { slot: (level > 0).then_some(level), other: if level > 0 { Vec::new() } else { vec![thing.to_string()] }, ..Cost::default() };
+            if player.combat.ledger.spent(member, &called(once)) > 0 || !player.combat.ledger.owes(member, &back) || !player.bridge.has_spell(member, spell)? {
+                continue;
+            }
+            player.bridge.use_spell(member, spell, member)?;
+            player.combat.ledger.refund(member, &back, spell);
+            player.combat.ledger.spent.entry(guid(member).to_string()).or_default().insert(called(once), 1);
+            log_info!(LOG, "{member} uses {spell}, of what it wears: a {thing}{} is back", if level > 0 { format!(" of level {level}") } else { String::new() });
+            player.story.upkeep.day_spells = Some(Instant::now() - EVERY + TAKES);
+            return Ok(Some(Step::Acted("had something back of what it wears".into())));
         }
     }
     Ok(None)

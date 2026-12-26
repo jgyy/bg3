@@ -446,9 +446,12 @@ impl Bridge {
         Ok(self.query("GetLevel", &[json!(character), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)))
     }
 
-    /// How much of an action resource a character has (`SpellSlot` of a level, `Rage`, `ActionPoint` ...).
+    /// How much of an action resource a character has (`SpellSlot` of a level, `Rage`, `ActionPoint` ...), with what the bot has taken off that count for the HUD to show (see `taken`).
     pub fn resource(&self, character: &str, name: &str, level: i64) -> Result<Option<f64>, BridgeError> {
-        Ok(self.query("GetActionResourceValuePersonal", &[json!(character), json!(name), json!(level), Value::Null])?.and_then(|a| a.get(3).and_then(Value::as_f64)))
+        Ok(self
+            .query("GetActionResourceValuePersonal", &[json!(character), json!(name), json!(level), Value::Null])?
+            .and_then(|a| a.get(3).and_then(Value::as_f64))
+            .map(|has| has + self.taken_off(character, name, level)))
     }
 
     /// Whether a character has a status (`RAGE` ...) on.

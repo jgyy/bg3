@@ -339,6 +339,7 @@ pub fn known(player: &Player, who: &str) -> Result<Vec<&'static str>, BridgeErro
         .chain(&super::arts::SPELLS)
         .chain(&super::arts::WINGS)
         .chain(&super::mind::SPELLS)
+        .chain(&super::mind::FLAYERS)
         .chain(super::arts::calls(player.state.level.as_deref()))
         .copied()
         .chain(super::moves::names());
@@ -859,6 +860,20 @@ pub fn ranged(player: &Player, who: &str, t: &Turn, cantrip: bool) -> Result<Opt
     for spell in cleric.then_some(CLERIC_CANTRIP).into_iter().chain(CANTRIPS) {
         if let Some(cost) = can_cast(player, who, t, spell, 0.0)? {
             return Ok(Some((spell, cost)));
+        }
+    }
+    Ok(None)
+}
+
+/// The cantrip `who` can cast from where it stands that harms one of `afar` in sight, and at whom: the weakest it harms. (The spells from a slot come first, and one of nine metres' reach with no
+/// way nearer kept Gale idle for two turns before a ball of flame fifteen metres off, his ray of frost forgotten, 2026-12-26.)
+pub fn cantrip_at(player: &Player, who: &str, t: &Turn, afar: &[Foe], foes: &[Foe]) -> Result<Option<(&'static str, String, Cost)>, BridgeError> {
+    for spell in CANTRIPS {
+        let Some(cost) = can_cast(player, who, t, spell, 0.0)? else { continue };
+        let range = cost.range.unwrap_or(super::SPELL_RANGE).min(super::SPELL_RANGE);
+        let within = afar.iter().filter(|e| e.seen && !e.asleep && e.distance <= range && super::arts::harms(spell, &e.name, foes));
+        if let Some(enemy) = within.min_by_key(|e| e.hp) {
+            return Ok(Some((spell, enemy.name.clone(), cost)));
         }
     }
     Ok(None)

@@ -131,7 +131,7 @@ const JAILBREAK_STARTED: &str = "MOO_Jailbreak_Event_StartedJailbreak_4f376a54-9
 
 /// Deaths the story brings about once a time has passed that no save after it can mend: who, the flag that tells the
 /// time has passed, and the flag that tells they were saved before it (then a death is one to take back as ever).
-const PAST_SAVING: [(&str, &str, &str); 10] = [
+const PAST_SAVING: [(&str, &str, &str); 11] = [
     // (Minthara, left in Moonrise's prison past the Nightsong's freeing, dies at the debrief after Ketheric's fall
     // (Act2_SCE_MintharaFollowUp.txt): the bot loaded save after save for her, back towards the fight with him.)
     ("Minthara", NIGHTSONG_FATE, "MOO_MintharaFate_State_ToCamp_4e0701b1-c16d-4017-8be6-5781c3c682f4"),
@@ -150,6 +150,8 @@ const PAST_SAVING: [(&str, &str, &str); 10] = [
     // (Alfira, dead by the Dark Urge's own hands as it slept: the story's doing, on whichever night it falls, unless another bard came in her place
     // (Act1_ORI_DarkUrge.txt).)
     ("Alfira", "ORI_DarkUrge_State_MurderedAlfiraOrAlternativeInSleep_1b2a9aa5-7cc1-42d3-98d1-a254d612c37a", "ORI_DarkUrge_MurderOfAlfira_Alternative_1904d9ba-7d71-4f02-8c3c-cd57d7e0606d"),
+    // (The Emperor, refused the stones: he goes over to the brain and is fought atop it. He is the party's again in no story, but where he had them.)
+    ("the Emperor", "END_IllithidOptions_Event_EmperorBetrayal_411c2575-bfbc-449c-9762-edad4285aafd", "END_IllithidOptions_State_GaveStones_18e3be1a-c1c0-437e-ad0a-a1426d8830f4"),
 ];
 
 /// Whether `name`'s death is one the story made unavoidable long before (see [`PAST_SAVING`]): let be, not taken back.

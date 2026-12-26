@@ -1,9 +1,11 @@
 //! The end of the story, from the Morphic Pool to the docks (the user's wish, 2026-12-16, and bg3.wiki/wiki/Endings: the best there is):
-//! the Emperor wields the stones and nobody of the party turns mind flayer, the allies stand by the party in the High Hall, the brain is
-//! told to destroy the tadpoles and itself, and on the docks Lae'zel stays, Gale gives the crown up and Karlach goes home to Avernus with
-//! Wyll. The party six months after is [`party`]'s; what is said in all of it is `dialog::finale`'s.
+//! nobody of the party turns mind flayer, the allies stand by the party in the High Hall, the brain is told to destroy the tadpoles and itself, and on the
+//! docks Lae'zel is asked to stay, Gale gives the crown up and Karlach goes home to Avernus with Wyll. Orpheus is freed with his hammer and turns himself
+//! to wield the stones: given to the Emperor, they cost Lae'zel, who has come over to her prince, but for a roll of 30, and no save is loaded to throw it
+//! again (the user, 2026-12-26: "i cant be save scumming for 20 critical success"). The Emperor has them where the party comes without the hammer. The party six months after is [`party`]'s; what is said in all of it is `dialog::finale`'s.
 
 use super::act3::GORTASH;
+use super::allies::hope::HAMMER;
 use super::*;
 
 pub(super) mod party;
@@ -14,6 +16,20 @@ const GALE_GOES_ALONE: &str = "END_BrainBattle_Event_GaleAscendsTheStalkAlone_21
 const CONFRONT: &str = "S_END_NetherbrainConfrontBox_6f265a52-a652-4762-99ba-4c1a9f8b4c06";
 /// The Emperor.
 pub(in crate::play::story::walkthrough) const EMPEROR: &str = "S_GLO_Emperor_73d49dc5-8b8b-45dc-a98c-927bb4e3169b";
+/// Orpheus, the githyanki's prince, chained in the prism.
+const ORPHEUS: &str = "S_GLO_Orpheus_47c90728-af68-4cbc-baaa-6497eebd8d7e";
+/// The two crystals his chains hang on: a blow with his hammer in hand breaks each (Act3c_END_IllithidOptions.txt).
+const SHACKLES: (&str, &str) = ("S_END_CrystalShakle_001_ce41cb70-e763-460c-a368-61011365e589", "S_END_CrystalShakle_002_75024e98-273c-4967-826c-470ca7ca7879");
+/// The blow that breaks them.
+const BLOW: &str = "Target_MainHandAttack";
+/// The things a plain blow breaks only with something in hand, and what that is.
+pub(in crate::play::story) const STRUCK_WITH: [(&str, &str); 2] = [(SHACKLES.0, HAMMER), (SHACKLES.1, HAMMER)];
+/// The way out of the prism is open, or the party is through it.
+const WAY_OUT: Done = Done::Either(&Done::Flag("END_IllithidOptions_State_ExitPortalAvailable_b97872a1-59cc-40cd-8963-e06be614adc0"), &Done::Flag(LEFT_PRISM));
+/// The Emperor was refused, and is the brain's.
+const REFUSED: Done = Done::Flag("END_IllithidOptions_Event_EmperorBetrayal_411c2575-bfbc-449c-9762-edad4285aafd");
+/// Orpheus is free of his chains, or no longer to be freed.
+const UNCHAINED: Done = Done::Either(&Done::Flag("END_IllithidOptions_State_OrpheusIsFree_3b747050-1be0-432e-9de6-e48faa4b74bb"), &WAY_OUT);
 /// The way out of the prism once the stones are given.
 pub(in crate::play::story::walkthrough) const PRISM_EXIT: &str = "S_END_ResolutionExitPortal_Illithid_2a62d420-290b-47e5-a224-71b5cda70f50";
 /// The party left the astral prism.
@@ -61,10 +77,10 @@ const SEWER_BARS: &str = "S_END_Debug_SewerGratesOutside_af613949-8da2-46e9-a3c4
 const SEWER_DOWN: &str = "S_END_SewerGrateEntrance_dc1ee6b6-ecde-458f-a411-b8881426f7e7";
 /// The way back up, in the sewers' first room.
 const SEWER_UP: &str = "S_END_SewerGrateInside_29bf04f3-2f52-41d8-91fa-8aac0ad82b03";
-/// What tells that the stones went astray in the prism: the Emperor crossed, somebody of the party turned or offered the means to, the
-/// party the brain's, Lae'zel set against it.
+/// What tells that the stones went astray in the prism: somebody of the party turned or offered the means to, the party the brain's, Lae'zel or Orpheus set
+/// against it.
 const STONES_ASTRAY: &[&str] = &[
-    "END_IllithidOptions_Event_EmperorBetrayal_411c2575-bfbc-449c-9762-edad4285aafd",
+    "END_IllithidOptions_State_OrpheusHostile_779f9ca6-4436-46dc-9e68-cb97e9ea1172",
     "END_General_State_PlayerIsMindFlayer_d138f537-2268-49a6-8dc4-256bd9cf5633",
     "END_General_State_SupremeTadpoleAvailable_0177c452-90cc-4c29-83b8-4acaa2902b27",
     "GLO_ThrallOfTheAbsolute_Event_AstralPrism_4d658c40-92a9-4c2b-9828-acc604789025",
@@ -75,12 +91,10 @@ const STONES_ASTRAY: &[&str] = &[
 pub(in crate::play::story::walkthrough) const BRAIN_RULED: &str = "END_BrainBattle_Event_EvilFinalDecision_71617aed-6f56-ad38-5657-189de2628cc8";
 /// Set when Lae'zel holds to her queen on the docks, by a roll of 30 lost or an answer that lets her go.
 const LAEZEL_TO_HER_QUEEN: &str = "END_GameFinale_State_LaezelVlaakithPath_7acb346a-df49-8719-aa2a-124a1c04791f";
-/// Set when she leaves Faerûn, whoever for.
-const LAEZEL_LEAVES: &str = "END_GameFinale_State_LaezelLeavesFaerun_896fb62a-4f56-41d8-a173-7d06c4cb9209";
 /// Set when Karlach's engine burns out, and she with it.
 const KARLACH_BURNED: &str = "ORI_Karlach_State_EngineBurnedOut_2cd8d398-d6ec-3227-2dfb-975127fb5393";
-/// What is taken back on the docks.
-pub(crate) const DOCKS_ASTRAY: &[&str] = &[LAEZEL_TO_HER_QUEEN, LAEZEL_LEAVES, KARLACH_BURNED];
+/// What is taken back on the docks. (Not that Lae'zel flies off to lead her people in Orpheus's stead: she lives, and is no longer her queen's.)
+pub(crate) const DOCKS_ASTRAY: &[&str] = &[LAEZEL_TO_HER_QUEEN, KARLACH_BURNED];
 
 /// The stretch, in order.
 pub(super) const LINE: &[Objective] = &[
@@ -99,17 +113,21 @@ pub(super) const LINE: &[Objective] = &[
             Done::Either(&Done::Flag("END_General_State_CurrentlyInAstralPlane_b3cf6c91-4d1c-4dcf-bc57-262f7d0f02b9"), &Done::Flag(LEFT_PRISM)),
         )
     },
-    // Act3c_END_IllithidOptions.txt: the Emperor takes the stones (nobody of the party turns).
+    // Act3c_END_IllithidOptions.txt: the Emperor is refused the stones and goes over to the brain; with the hammer in hand each of the two crystals is broken
+    // by a blow, and Orpheus, freed, turns himself. No answer of it hangs on a roll. (Without the hammer the Emperor takes the stones, as before.)
     Objective {
-        prefer: &["take the stones", "give the stones", "you do it", "assimilate", "explain", "go on"],
-        avoid: &["orpheus", "i will become", "i'll transform", "attack", "never", "kill you"],
+        prefer: &["i have the hammer", "you do it", "explain", "go on"],
+        avoid: &["i will become", "i'll transform", "attack", "never", "kill you"],
         undo: STONES_ASTRAY,
-        ..plain(
-            "give the Emperor the stones",
-            "END_Main",
-            Goal::Talk(EMPEROR),
-            Done::Either(&Done::Flag("END_IllithidOptions_State_ExitPortalAvailable_b97872a1-59cc-40cd-8963-e06be614adc0"), &Done::Flag(LEFT_PRISM)),
-        )
+        ..plain("refuse the Emperor the stones", "END_Main", Goal::Talk(EMPEROR), Done::Either(&REFUSED, &UNCHAINED))
+    },
+    Objective { undo: STONES_ASTRAY, ..plain("break Orpheus's first chain", "END_Main", Goal::Cast(BLOW, SHACKLES.0), Done::Either(&Done::Destroyed(SHACKLES.0), &UNCHAINED)) },
+    Objective { undo: STONES_ASTRAY, ..plain("break Orpheus's second chain", "END_Main", Goal::Cast(BLOW, SHACKLES.1), Done::Either(&Done::Destroyed(SHACKLES.1), &UNCHAINED)) },
+    Objective {
+        prefer: &["are you willing to do that", "you are a true hero"],
+        avoid: &["i'll do it", "that's what it takes", "i'll do as you say", "attack", "kill"],
+        undo: STONES_ASTRAY,
+        ..plain("hear out Orpheus, who will turn himself", "END_Main", Goal::Talk(ORPHEUS), WAY_OUT)
     },
     // (The way out opens in the same breath as a bad turn is written down: it is looked for here too.)
     Objective { undo: STONES_ASTRAY, ..plain("leave the astral prism", "END_Main", Goal::Use(PRISM_EXIT), Done::Flag(LEFT_PRISM)) },
@@ -178,13 +196,13 @@ pub(super) const LINE: &[Objective] = &[
         avoid: &["farewell", "goodbye", "unleash", "if this is truly", "alone", "only way", "sacrifice will save", "only guarantee", "detonate", "right to the end"],
         undo: &[GALE_GOES_ALONE],
         casts: &[DOMINATION],
-        // (The Emperor channels the compulsion, and it holds only until his next turn: he is kept alive and warded on his way to the
-        // crown, the party at his side (bg3.wiki, The Netherbrain/Combat: a sanctuary, though an arcanist's stun still breaks the
-        // channel). He went for it alone across the tentacles and was down in his first turn, 2026-12-17.)
-        guard: &[EMPEROR],
+        // (Orpheus, a mind flayer now, channels the compulsion, and it holds only until his next turn: he is kept alive and warded on his way to the
+        // crown, the party at his side (bg3.wiki, The Netherbrain/Combat: a sanctuary, though an arcanist's stun still breaks the channel). The Emperor, who
+        // held it in the campaigns before, went for it alone across the tentacles and was down in his first turn, 2026-12-17; refused, he stands with the brain.)
+        guard: &[ORPHEUS],
         wards: &["Target_Sanctuary", "Target_WardingBond"],
         // (The fight atop the brain is won at the crown, not by killing all: a nautiloid lands fresh mind flayers from the fourth turn
-        // on (bg3.wiki, Confront the Elder Brain). The whole party makes for the crown with the Emperor from the first turn, round the
+        // on (bg3.wiki, Confront the Elder Brain). The whole party makes for the crown with him from the first turn, round the
         // brain's back by its ridges, and fights about it: twice it stood and fought by the stem, the red dragon and the thralls, and
         // fell there, 2026-12-17.)
         in_combat: Some(BRAIN_FIGHT),
@@ -206,7 +224,7 @@ pub(super) const LINE: &[Objective] = &[
         focus: &[MIND_BRAIN],
         ..plain("destroy the brain", "END_Main", Goal::Attack(MIND_BRAIN), DESTROYED)
     },
-    // Act3c_END_GameFinale.txt: the docks play of themselves, one talk after another (the Emperor, Lae'zel, Gale, Karlach, the revelry),
+    // Act3c_END_GameFinale.txt: the docks play of themselves, one talk after another (Orpheus, Lae'zel, Gale, Karlach, the revelry),
     // up to the party six months after. The companions in camp stand there too, as the script has it. This is what they are watched for by:
     // who is lost there is lost for good. (Once the brain is no more: held before all else in the land, it had the party stand on the pool's
     // shore for the Emperor, a kilometre off, 2026-12-17.)
@@ -217,7 +235,7 @@ pub(super) const LINE: &[Objective] = &[
         prefer: &["thank you", "celebration"],
         avoid: &["part ways", "goodbye"],
         undo: DOCKS_ASTRAY,
-        ..plain("see the docks through", "END_Main", Goal::Talk(EMPEROR), Done::LeftLevel("END_Main"))
+        ..plain("see the docks through", "END_Main", Goal::Talk(ORPHEUS), Done::LeftLevel("END_Main"))
     },
 ];
 
@@ -228,7 +246,7 @@ mod tests {
     #[test]
     fn whatever_costs_one_of_the_company_is_taken_back() {
         let undo = |name: &str| MAIN_LINE.iter().find(|o| o.name == name).expect("the objective").undo;
-        assert!(undo("give the Emperor the stones").contains(&"END_General_State_PlayerIsMindFlayer_d138f537-2268-49a6-8dc4-256bd9cf5633"));
+        assert!(undo("hear out Orpheus, who will turn himself").contains(&"END_General_State_PlayerIsMindFlayer_d138f537-2268-49a6-8dc4-256bd9cf5633"));
         assert_eq!(undo("leave the astral prism"), STONES_ASTRAY, "the way out opens as the bad turn is written down");
         assert!(undo("dominate the crown atop the brain").contains(&GALE_GOES_ALONE));
         assert!(undo("destroy the brain").contains(&BRAIN_RULED));

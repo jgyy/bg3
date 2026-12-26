@@ -496,6 +496,11 @@ impl Nearing {
 /// Takes a look at the walk of `who` up to `target`, `d` metres off: how many looks in a row it has been no nearer.
 pub(super) fn looked(player: &mut Player, who: &str, target: &str, d: f64) -> Result<u32, BridgeError> {
     let (key, at) = (format!("{who}>{target}"), player.bridge.position(who)?.unwrap_or_default());
+    // (One on a ladder or in the air gets no nearer for a while, and is on its way all the same. Karlach, on the ladder down to the High Hall's restoration pod, was
+    // called off it after two seconds, and the party went into the hall's fight with three of its sixteen slots, and fell, 2026-12-26.)
+    if super::ladder::on_one(player, who, at)? || chart::jumping(player) {
+        return Ok(player.travel.nearing.as_ref().filter(|n| n.key == key).map_or(0, |n| n.looks));
+    }
     let next = match player.travel.nearing.take().filter(|n| n.key == key) {
         Some(before) => before.next(d, at),
         None => Nearing { key, best: d, looks: 0, at, round: 0.0, stood: vec![at] },

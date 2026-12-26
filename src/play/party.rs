@@ -81,17 +81,18 @@ pub fn turned(player: &Player, host: &str) -> Result<Option<&'static str>, Bridg
 
 /// The statuses by which an enemy takes one of the party for its own for a while (the game then calls the victim an enemy of the host): a duergar Mind Master's
 /// mastery (two turns; `Target_MindMastery_Duergar`, `IsConcentration`), a dominated person, a dominated beast, the possession of Oskar's beloved ghost. The victim
-/// is back as the fight's turns pass, or the moment the one who holds it falls.
-pub const CONTROLLING: [&str; 5] = ["MIND_MASTERY", "DOMINATE_PERSON", "DOMINATE_BEAST", "DOMINATE_MONSTER", "LOW_GHOST_POSSESSED"];
-/// How long a company's member under a [`CONTROLLING`] status is waited for before it counts as a quarrel (two turns of a fight are a minute at the longest).
-const CONTROL_HOLDS: Duration = Duration::from_secs(90);
+/// is back as the fight's turns pass, or the moment the one who holds it falls. (Haarlep's charm holds one for three turns, a blow ends it: the save was loaded
+/// in the first round of that fight for Gale, 2026-12-26.)
+pub const CONTROLLING: [&str; 8] = ["MIND_MASTERY", "DOMINATE_PERSON", "DOMINATE_BEAST", "DOMINATE_MONSTER", "LOW_GHOST_POSSESSED", "INCUBUS_CHARM", "PLANAR_BINDING", "UND_NERE_COERCION"];
+/// How long a company's member under a [`CONTROLLING`] status is waited for before it counts as a quarrel (three rounds of a fight are three minutes at the longest).
+const CONTROL_HOLDS: Duration = Duration::from_secs(200);
 /// How long one of the company the game calls an enemy is waited for in a fight, with no status of control known on it, before it counts as a quarrel.
 const FIGHT_FLICKER: Duration = Duration::from_secs(30);
 /// How long after it began the wait is told of (so that it is said once, not at every look).
 const AMONG_OURSELVES_EVERY_TELL: Duration = Duration::from_secs(4);
 
 /// The status of control `mate` is under, if any.
-fn controlling_status(player: &Player, mate: &str) -> Result<Option<&'static str>, BridgeError> {
+pub(crate) fn controlling_status(player: &Player, mate: &str) -> Result<Option<&'static str>, BridgeError> {
     let asks: Vec<Value> = CONTROLLING.iter().map(|s| json!({ "query": "HasActiveStatus", "args": [mate, s, null] })).collect();
     let answers = player.bridge.batch(&asks)?;
     Ok(CONTROLLING.iter().zip(&answers).find(|(_, a)| a.pointer("/args/2").and_then(Value::as_i64) == Some(1)).map(|(s, _)| *s))

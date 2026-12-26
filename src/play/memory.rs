@@ -61,6 +61,12 @@ pub struct Memory {
     /// the enemies no hunt goes after any more: none of the party came to them
     #[serde(default)]
     pub prey_left: BTreeSet<String>,
+    /// the answers that lost their roll before a load, which are given no more (see `dialog::fate`)
+    #[serde(default)]
+    pub rolls_lost: BTreeSet<String>,
+    /// the story's flags a lost roll set, which nothing is taken back for
+    #[serde(default)]
+    pub rolls_borne: BTreeSet<String>,
     /// the party's level when the hunts were last taken up again
     #[serde(default)]
     pub hunted_at: Option<i64>,
@@ -225,6 +231,7 @@ impl Player {
         self.story.restore_came_to(&kept.came_to);
         // (Forgotten, every bot begun again sent the party round all the hunts of the land once more, 2026-12-25.)
         (self.story.hunt.left_for_good, self.story.hunt.taken_up_at) = (kept.prey_left.clone(), kept.hunted_at);
+        (self.story.boost.fate.barred, self.story.boost.fate.borne) = (kept.rolls_lost.clone(), kept.rolls_borne.clone());
         crate::play::story::walkthrough::act1::sweep::hunts_mended(self);
         self.travel.chasms = kept.chasms.clone();
         self.story.waypoints.places = kept.waypoints.clone();
@@ -342,6 +349,8 @@ impl Player {
             fruitless: self.story.fruitless_kept(),
             came_to: self.story.came_to_kept(),
             prey_left: self.story.hunt.left_for_good.clone(),
+            rolls_lost: self.story.boost.fate.barred.clone(),
+            rolls_borne: self.story.boost.fate.borne.clone(),
             hunted_at: self.story.hunt.taken_up_at,
             waypoints: self.story.waypoints.places.clone(),
             walls: self.travel.walls.clone(),

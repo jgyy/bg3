@@ -356,10 +356,18 @@ impl Player {
             log_info!(LOG, "the playthrough begun was closed before its first save: it is begun again");
             self.new_game = true;
         }
-        if !screen.has_widget("MainMenu") || screen.has_widget("LoadGame") || self.reload || self.new_game || self.branches.under.is_some() || self.aside.saves.is_empty() {
+        if !screen.has_widget("MainMenu") || screen.has_widget("LoadGame") || self.reload || self.new_game || self.branches.under.is_some() || self.aside.picked.is_some() {
             return;
         }
-        if let Some((quick, number)) = past_the_aside(&gate::newest_first(), &self.aside.saves) {
+        let saves = gate::newest_first();
+        // (The newest gone on with is a load like any other: what came after it was saved is not in it. Taken for the game the bot had left, the Mac shut down ten minutes after the
+        // last save, the torches of the Wyrmway were held to be lit, and the party left the prison without the dragon, 2026-12-26.)
+        if let Some(newest) = saves.first().filter(|newest| !self.aside.saves.contains(newest)) {
+            self.aside.picked = Some(*newest);
+            self.looked = true;
+            return;
+        }
+        if let Some((quick, number)) = past_the_aside(&saves, &self.aside.saves) {
             log_info!(LOG, "the newest save is one laid aside: it is not continued");
             self.load_numbered(quick, number);
             // (The game is at its main menu: the next story seen is the one loaded, not one that ran before the bot looked.)
@@ -772,8 +780,8 @@ impl Player {
         Some(Step::Acted("the fight with the stuck dragon is taken back".into()))
     }
 
-    /// What the objective was after went wrong beyond mending (one of its `undo` flags is set: a roll failed and a
-    /// talk became a fight): taken back, as a player loads the save before it. Where the saves themselves hold the wrong
+    /// What the objective was after went wrong beyond mending (one of its `undo` flags is set: an answer made a
+    /// talk a fight): taken back, as a player loads the save before it. Never for a lost roll: the dice stand (see `dialog::fate`). Where the saves themselves hold the wrong
     /// outcome (the flag is found set right after a load, of [`OLDER_SAVES`] older ones too where it was seen to happen), or after [`MAX_UNDO`] tries, the objective is given up and
     /// the story goes on without it. The step, or None when nothing went wrong.
     pub(crate) fn undo(&mut self) -> Result<Option<Step>, BridgeError> {
@@ -793,7 +801,8 @@ impl Player {
             return Ok(None);
         };
         let own = if walkthrough::fought_out(self, o) { &[][..] } else { o.undo };
-        let undo: Vec<&'static str> = own.iter().chain(self.story.lead.lost_by(o)).copied().collect();
+        // (What a lost roll set stands: see `dialog::fate`.)
+        let undo: Vec<&'static str> = own.iter().chain(self.story.lead.lost_by(o)).copied().filter(|flag| !self.story.boost.fate.borne.contains(*flag)).collect();
         if undo.is_empty() {
             return Ok(None);
         }
@@ -809,6 +818,11 @@ impl Player {
             }
         }
         let Some(flag) = wrong else { return Ok(None) };
+        if crate::play::dialog::fate::decided(self) {
+            log_info!(LOG, "{flag} is set by a roll lost in {}: the dice stand, and no save is loaded for it", o.name);
+            self.story.boost.fate.borne.insert(flag.to_string());
+            return Ok(None);
+        }
         let fresh = self.loaded_at.is_some_and(|t| t.elapsed() < UNDO_FRESH);
         if !fresh {
             self.undone_seen = self.state.flags.contains(flag);

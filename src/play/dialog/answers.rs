@@ -6,7 +6,7 @@ use super::Answer;
 /// How many times a wished-for answer is given to the same answers offered before it too is left.
 const WISHED_AGAIN: usize = 3;
 /// The skills an answer is checked with, as the game marks them.
-const CHECKS: &[&str] = &["[persuasion]", "[deception]", "[insight]", "[intimidation]", "[performance]", "[history]", "[arcana]", "[religion]", "[nature]"];
+pub(super) const CHECKS: &[&str] = &["[persuasion]", "[deception]", "[insight]", "[intimidation]", "[performance]", "[history]", "[arcana]", "[religion]", "[nature]"];
 /// The classes an answer is kept for, as the game marks them: its check is the easier for it.
 const CLASSES: &[&str] = &["[barbarian]", "[bard]", "[cleric]", "[druid]", "[fighter]", "[monk]", "[paladin]", "[ranger]", "[rogue]", "[sorcerer]", "[warlock]", "[wizard]"];
 

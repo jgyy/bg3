@@ -106,10 +106,48 @@ pub(in crate::play::story) fn in_camp(player: &mut Player, host: &str) -> Result
 
 impl Gear {
     /// The party is out of its camp: the next time it comes there everybody is looked over once more.
-    pub(in crate::play::story) fn left_camp(&mut self) {
+    fn left_camp(&mut self) {
         if self.dressed.1 > 0 {
             self.dressed = (Vec::new(), 0);
             self.hoard = None;
         }
+    }
+}
+
+impl crate::play::story::Story {
+    /// Notes whether the party is `in_camp` now. The time it spends there is not held against the objective pursued: a night there took up the minute a dead foe's body is searched for, and
+    /// the dragon Ansur was given up the moment a hand was laid on his bones, which rose ten seconds after (2026-12-26).
+    pub(in crate::play::story) fn camped(&mut self, in_camp: bool) {
+        if in_camp {
+            self.gear.camped.get_or_insert_with(Instant::now);
+            return;
+        }
+        self.gear.left_camp();
+        if let (Some(came), Some((_, since))) = (self.gear.camped.take(), self.current.as_mut()) {
+            *since += came.max(*since).elapsed();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::play::story::Story;
+
+    #[test]
+    fn a_night_in_camp_is_not_held_against_the_objective() {
+        let ago = |s: u64| Instant::now().checked_sub(Duration::from_secs(s)).unwrap();
+        let mut story = Story { current: Some(("wake and beat Ansur", ago(90))), ..Story::default() };
+        story.gear.camped = Some(ago(70));
+        story.camped(true);
+        assert!(story.current.unwrap().1.elapsed() >= Duration::from_secs(90), "in camp still");
+        story.camped(false);
+        let since = story.current.unwrap().1.elapsed().as_secs();
+        assert!((19..=21).contains(&since) && story.gear.camped.is_none(), "{since}");
+        // (Taken up in camp: nothing of it was spent on the objective.)
+        story.current = Some(("hear what Wyll will be", ago(10)));
+        story.gear.camped = Some(ago(70));
+        story.camped(false);
+        assert!(story.current.unwrap().1.elapsed().as_secs() <= 1);
     }
 }

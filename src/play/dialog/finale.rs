@@ -1,9 +1,10 @@
 //! The talks of the last battle, the docks and the party six months after: what is said in each for the best of the story's ends, and
 //! what never is. Whoever is pursued, they are met by the story's own doing, so they are known by the talk's name.
 //!
-//! (The end aimed at, the user's wish of 2026-12-16 and bg3.wiki/wiki/Endings: the Emperor wields the stones and nobody of the party
-//! turns mind flayer; the brain is told to destroy the tadpoles and itself; Lae'zel stays in Faerûn, Gale hands the crown to Mystra,
-//! Karlach goes back to Avernus with Wyll. Every word below is the game's own, out of the dialogs named.)
+//! (The end aimed at, the user's wish of 2026-12-16 and bg3.wiki/wiki/Endings: nobody of the party turns mind flayer; the brain is told to
+//! destroy the tadpoles and itself; Lae'zel is asked to stay in Faerûn, Gale hands the crown to Mystra, Karlach goes back to Avernus with
+//! Wyll. Orpheus is freed and wields the stones: the Emperor has them only where the party has no hammer, for with him they cost Lae'zel but
+//! for a roll of 30, and no roll is thrown again by a load (the user, 2026-12-26). Every word below is the game's own, out of the dialogs named.)
 
 /// A talk known by a part of its name: what to say in it, best first, and what never to say (see `super::scenes::SCENES`).
 pub(super) type Scene = (&'static str, &'static [&'static str], &'static [&'static str]);
@@ -11,7 +12,7 @@ pub(super) type Scene = (&'static str, &'static [&'static str], &'static [&'stat
 /// The level the last battle and the docks are in.
 pub(super) const LEVEL: &str = "END_Main";
 /// The talks of the finale whose failed checks are not rolled again: the points of inspiration are kept for the one check that counts, a 30
-/// on the docks that keeps Lae'zel in Faerûn. (The brain at the pool cannot be beaten, its last roll asks for 99; the guards who run and
+/// on the docks that keeps Lae'zel, still her queen's, in Faerûn. (The brain at the pool cannot be beaten, its last roll asks for 99; the guards who run and
 /// Voss' ambush go on either way.)
 const POINTS_KEPT: &[&str] = &["MorphicPool_NetherbrainConfrontation", "END_LastStand", "VossEncounter_VossAmbush"];
 
@@ -36,30 +37,49 @@ const FINALE: &[Scene] = &[
             "we're not considering it",
             "we came this far together",
             "never ask you to make such a sacrifice",
+            "at least free orpheus first",
             "give the stones to the emperor",
             "i'll give the stones",
             "none of us is turning",
             "our only option",
             "i know what i need to do",
         ],
-        &["call on you to use the orb", "if this is what you really want", "if the time comes", "karlach wants to transform", "free orpheus", "sacrifice to make", "want it to be me", "attack"],
+        &[
+            "call on you to use the orb",
+            "if this is what you really want",
+            "if the time comes",
+            "karlach wants to transform",
+            "assimilating orpheus",
+            "free orpheus and kill him",
+            "sacrifice to make",
+            "want it to be me",
+            "attack",
+        ],
     ),
-    // (The Emperor takes the stones and the prince's mind. Refused, he goes over to the brain; a devil then bargains for the crown.)
+    // (The Emperor would have the stones and the prince's mind. With the hammer in the party's hands he is refused, before Lae'zel is made to choose, and goes over
+    // to the brain; without it he has them.)
     (
         "IllithidOptions_Assimilation",
         &[
+            // (The stones once given, there is no way back but by the brain's thraldom: it is said at the first question.)
+            "i have the hammer",
+            "we will free orpheus",
+            "use the hammer and set him free",
+            "i can free orpheus",
+            "i'm going to free orpheus",
+            "we can still free orpheus",
+            "you're right, lae'zel",
+            "i will not sacrifice orpheus",
             "take the stones. i trust you",
             "release the netherstones to the emperor",
             "do as the emperor says",
             "give the stones to the emperor",
             "not going to be a mind flayer",
-            "assimilation is our only option",
-            "you can't defeat the netherbrain and end",
             "i'll do it later",
             "when you say 'assimilate'",
         ],
         &[
-            "free orpheus",
+            "[persuasion]",
             "never trust you",
             "kill you",
             "i want to be a mind flayer",
@@ -72,6 +92,50 @@ const FINALE: &[Scene] = &[
             "gale's orb",
             "attack",
             "becoming an illithid",
+        ],
+    ),
+    // (The prince, his chains broken: greeted as one, and asked to turn himself. Nobody of the party does, and nobody lifts a hand against him.)
+    (
+        "IllithidOptions_OrpheusFreed",
+        &[
+            "are you willing to do that",
+            "you are a true hero",
+            "take the tadpole the emperor gave",
+            "yep. go ahead",
+            "well met, your majesty",
+            "it is an honour",
+            "freed you at the first opportunity",
+            "what was i supposed to do",
+            "without your powers, i would have died",
+            "let's forget about the past",
+            "we need to stop it",
+            "let's be allies",
+            "call you an ally",
+            "allies it is",
+            "lead the way",
+            "i'm not becoming a mind flayer",
+            "i will never be a mind flayer",
+        ],
+        &[
+            "ready. do it",
+            "i'll do it",
+            "i'll do as you say",
+            "make the sacrifice",
+            "i will be illithid",
+            "not long for this world",
+            "embrace the parasite",
+            "i need more time",
+            "need a moment",
+            "how would i even transform",
+            "demands your head",
+            "in your chains",
+            "leave you here",
+            "traitor",
+            "you die today",
+            "you will die now",
+            "kill",
+            "no interest in allying",
+            "drop the attitude",
         ],
     ),
     ("RaphaelLastChance", &["never", "not a chance"], &["deal.", "i don't have a choice", "willing to negotiate"]),
@@ -91,6 +155,7 @@ const FINALE: &[Scene] = &[
             "gathering myself",
             "reminding myself of our plan",
             "carry on and end this",
+            "orpheus has already transformed",
             "won't try to force you",
         ],
         &[
@@ -110,13 +175,30 @@ const FINALE: &[Scene] = &[
     (
         "BrainBattle_FinalDecision",
         &["destroy all tadpoles and then itself", "command it to die", "just kill the brain"],
-        &["implore the emperor", "betray the emperor", "dominate the brain", "become the absolute", "claim the absolute", "i believe in us", "finish what we started", "seizing the moment"],
+        &[
+            "implore the emperor",
+            "betray the emperor",
+            "betray orpheus",
+            "dominate the brain",
+            "become the absolute",
+            "claim the absolute",
+            "i believe in us",
+            "finish what we started",
+            "seizing the moment",
+        ],
     ),
     // (The docks. Lae'zel, still the lich queen's, is eaten by her if she flies: one roll of 30 keeps her. Gale brings the crown up for
-    // Mystra, who makes him whole for it.)
+    // Mystra, who makes him whole for it. Orpheus, a mind flayer, asks for his death: he is asked to live, by one roll that stands whichever way it falls; and
+    // Lae'zel, asked to lead her people in his stead, to stay, by another.)
     (
         "BrainBattle_CombatOver",
         &[
+            "you deserve to live",
+            "you don't deserve to die",
+            "no intention of killing you",
+            "found purpose in faer",
+            "found new purpose",
+            "straight into another war",
             "i did. completely",
             "thank you",
             "could not have done it without your help",
@@ -145,12 +227,27 @@ const FINALE: &[Scene] = &[
             "sounds like a fine plan",
             "godsforsaken city",
             "part ways",
+            "in vlaakith's name",
+            "kill orpheus",
+            "do your duty",
+            "your people need you",
+            "call the dragons",
+            "your duty is to your people",
+            "i will join you",
+            "fulfils her destiny",
         ],
     ),
+    // (Karlach the hero, left alone with it on the docks: back to Avernus rather than dead.)
+    ("SoloFates_Karlach", &["time to celebrate", "there has to be another way", "better than dying"], &["time to die", "yes.", "i want to die"]),
     // (Karlach's engine gives out: she lives by going back to Avernus, with Wyll where he is the Blade of it, else with the host.)
     (
         "DeathofKarlach",
         &[
+            // (Karlach the hero, whose own words these are: she holds out and goes back to Avernus, the one way she lives.)
+            "one last chance to find a way back to avernus",
+            "you must resist",
+            "resist! do. not. die",
+            "i am. i can do this",
             "wyll will be with you",
             "it's your decision, karlach",
             "returning to avernus",
@@ -160,7 +257,22 @@ const FINALE: &[Scene] = &[
             "spectacular in every way",
             "did what needed doing",
         ],
-        &["goodbye", "stay with her", "made her choice", "die here", "take me", "face it. proudly", "it should be me who goes", "you've done enough", "the three of us"],
+        &[
+            "goodbye",
+            "stay with her",
+            "made her choice",
+            "die here",
+            "take me",
+            "face it. proudly",
+            "it should be me who goes",
+            "you've done enough",
+            "the three of us",
+            "take me, then",
+            "i'm afraid",
+            "you did everything you set out to do",
+            "time to face it",
+            "let's do this",
+        ],
     ),
 ];
 
@@ -329,7 +441,49 @@ mod tests {
     }
 
     #[test]
-    fn the_emperor_wields_the_stones_and_nobody_turns() {
+    fn orpheus_is_freed_and_turns_himself_and_nobody_of_the_party_does() {
+        let first = [
+            "1. When you say 'assimilate' Orpheus - what do you mean by that?",
+            "2. Release the Netherstones to the Emperor.",
+            "3. Would I be able to wield the stones myself if I become illithid and assimilate Orpheus?",
+            "4. I don't care about Orpheus, but I want to wield the stones myself.",
+            "5. I don't believe a word you just said.",
+            "6. There is another way - we will free Orpheus.",
+        ];
+        assert_eq!(said("END_IllithidOptions_Assimilation_0", &first), first[5]);
+        let then = [
+            "1. Do as the Emperor says.",
+            "2. I trust you. But I want to wield the stones - I want to be a mind flayer.",
+            "3. I will never trust you.",
+            "4. Enough. I have the Hammer - I will free Orpheus!",
+        ];
+        assert_eq!(said("END_IllithidOptions_Assimilation_0", &then), then[3]);
+        let hers = ["1. Wait - we can still free Orpheus.", "2. [PERSUASION] Fool. You can't defeat the Netherbrain and end the Grand Design on your own.", "3. Attack Lae'zel."];
+        assert_eq!(said("END_IllithidOptions_Assimilation_0", &hers), hers[0], "no roll for what needs none");
+        let freed = "END_IllithidOptions_OrpheusFreed_0";
+        let met = ["The queen demands your head. And I mean to take it.", "Well met, Your Majesty.", "I should have left you in your chains.", "Drop the attitude. You're free now, aren't you?"];
+        assert_eq!(said(freed, &met), met[1]);
+        let turn = ["I'm not long for this world. It makes sense that it should be me.", "Someone will need to turn into a mind flayer. Are you willing to do that?", "There has to be another way."];
+        assert_eq!(said(freed, &turn), turn[1]);
+        let last = ["Keep your soul - your people need you. I will make the sacrifice.", "You are a true hero."];
+        assert_eq!(said(freed, &last), last[1]);
+    }
+
+    #[test]
+    fn the_prince_is_asked_to_live_and_laezel_to_stay() {
+        let mark = "END_BrainBattle_CombatOver_0";
+        let death = ["Get up, Orpheus. For what you've done, you deserve to live.", "Give Orpheus the honourable death he craves."];
+        assert_eq!(said(mark, &death), death[0]);
+        let hers = [
+            "Go, and do your duty. I will remain here and follow my own path.",
+            "[PERSUASION] You have found new purpose here, Lae'zel. Stay in Faerûn, craft a new fate.",
+            "This is your choice to make, Lae'zel, not mine. I entrust it to you.",
+        ];
+        assert_eq!(said(mark, &hers), hers[1]);
+    }
+
+    #[test]
+    fn without_the_hammer_the_emperor_wields_the_stones() {
         let asked = [
             "Make me a mind flayer.",
             "We have another option. Gale's orb is still powerful enough to destroy the brain.",
@@ -337,7 +491,6 @@ mod tests {
             "Take the stones. I trust you to wield them.",
             "I'm not going to be a mind flayer. Not in a million years.",
             "What would happen to me?",
-            "No. I'm going to free Orpheus.",
         ];
         assert_eq!(said("END_IllithidOptions_Assimilation_0", &asked), asked[3]);
         let tadpole = [
@@ -397,6 +550,26 @@ mod tests {
         assert_eq!(said("END_BrainBattle_CombatOver_Nested_VlaakithLaezel_0", &laezel), laezel[2]);
         let gale = ["Wear it, and become a god?", "Such power was not meant for mortals. Retrieve the Crown, and give it to Mystra, as she asked.", "Perhaps it's best to leave it where it is."];
         assert_eq!(said("END_BrainBattle_CombatOver_0", &gale), gale[1]);
+    }
+
+    #[test]
+    fn karlach_the_hero_lives() {
+        let mark = "END_GameFinale_DeathofKarlach_e419b950-b6ba-64bc-f041-1d07a602dfc4";
+        let ready = ["Doesn't matter if you're ready, girl. It's time.", "I am. I can do this.", "RESIST!"];
+        assert_ne!(said(mark, &ready), "", "whichever is said leads on");
+        let resist = ["There's no point resisting. It's happening. I'm dying, and I can't stop it.", "RAGE! RESIST! DO. NOT. DIE.", "Take me, then. Go on, death - I'm yours."];
+        assert_eq!(said(mark, &resist), resist[1]);
+        let last = [
+            "You did everything you set out to do. It's time, honey.",
+            "Fuck it. Let's do this.",
+            "I'm afraid.",
+            "No! There's still time - one last chance to find a way back to Avernus. I could live... in a way. I could live...",
+        ];
+        assert_eq!(said(mark, &last), last[3]);
+        let alone = "END_GameFinale_SoloFates_Karlach_0";
+        assert_eq!(said(alone, &["Yes.", "No.", "There has to be another way."]), "There has to be another way.");
+        let hells = ["No! I want to die in the world I love. Not struggle on in the world I hate.", "It's better than dying. I want to live. Even in the Hells."];
+        assert_eq!(said(alone, &hells), hells[1]);
     }
 
     #[test]

@@ -523,6 +523,9 @@ pub(crate) fn note(player: &mut Player, host: &str, land: &str) -> Result<(), Br
     let moved = player.state.moved_at.get(guid(host)).copied();
     let at = player.bridge.position(host)?;
     let brought = brought(player.story.explore.visits.spot, at);
+    if let Some(at) = at {
+        super::heed(player, land, at)?;
+    }
     if !brought && player.story.explore.visits.looked.is_some_and(|t| t.elapsed() < LOOK_EVERY && moved.is_none_or(|m| m < t)) {
         return Ok(());
     }

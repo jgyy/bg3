@@ -50,6 +50,8 @@ pub(crate) struct Book {
     closed: BTreeMap<&'static str, bool>,
     /// the quests seen open in this game (one that closes later closed under the party's hands)
     open: BTreeSet<&'static str>,
+    /// the quests told to be open though all that brings them about is done
+    spent: BTreeSet<&'static str>,
     /// since when a gate holds with nothing left to try, and for which quests
     held: Option<(Instant, Vec<String>)>,
 }
@@ -137,6 +139,16 @@ fn steps(player: &mut Player, host: &str, level: &str, quest: &Quest) -> Result<
     Ok(out)
 }
 
+/// Whether every step that brings `quest` about is done.
+fn all_done(player: &mut Player, host: &str, quest: &Quest) -> Result<bool, BridgeError> {
+    for o in quest.by.iter().filter_map(|name| MAIN_LINE.iter().find(|o| o.name == *name)) {
+        if !progress::done(player, host, o.level, o)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// The steps of the quests the journal has not closed, nor the gates let go.
 pub(crate) fn steps_left(player: &Player) -> Vec<&'static str> {
     let visits = &player.story.explore.visits;
@@ -158,6 +170,14 @@ pub(super) fn owed(player: &mut Player, here: &str, before: &str) -> Result<Vec<
             continue;
         }
         let steps = steps(player, &host, here, quest)?;
+        // (Nor for one whose every step is done and which the journal keeps open all the same: nothing is left that would close it. Valeria, freed by a party that had not heard of the murder yet,
+        // said nothing of it and was gone, and the boat was held while the party set out on a walk of 700 m for an old sword, 2026-12-26.)
+        if steps.is_empty() && all_done(player, &host, quest)? {
+            if player.story.explore.visits.book.spent.insert(quest.id) {
+                log_warning!(LOG, "the quest {} is still open though all that brings it about is done: nothing is held for it", quest.title);
+            }
+            continue;
+        }
         // (The land of the first step that can be taken up: what comes after it, in another land, has its turn at the next look.)
         let first = steps.iter().find(|(_, given_up)| !given_up).or(steps.first()).map(|(o, _)| *o);
         out.push(Owed {

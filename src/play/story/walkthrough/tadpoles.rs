@@ -211,11 +211,10 @@ macro_rules! sharing {
     };
 }
 
-/// The step that talks the companion `who` into the Emperor's gift: a talk that turns on a roll (a lost one is taken back by loading the save
-/// made beside them, so that the companion's regard is not spent for nothing), with the cleric's guidance on it; `with` is who is fetched
+/// The step that talks the companion `who` into the Emperor's gift: a talk that turns on a roll (a lost one stands), with the cleric's guidance on it; `with` is who is fetched
 /// from camp for it.
 const fn gift(name: &'static str, level: &'static str, who: &'static str, done: Done, with: &'static [&'static str]) -> Objective {
-    Objective { optional: true, guided: true, retries: 12, undo: &[DESTROYED], prefer: EVOLVE, avoid: LET_BE, with, ..plain(name, level, Goal::Talk(who), done) }
+    Objective { optional: true, guided: true, undo: &[DESTROYED], prefer: EVOLVE, avoid: LET_BE, with, ..plain(name, level, Goal::Talk(who), done) }
 }
 
 /// The gift shared with every companion, fetched from camp where need be, at Rivington and Wyrm's Crossing. (Not on the astral shore, where it is come by: the game lets no companion talk
@@ -505,9 +504,9 @@ mod tests {
     }
 
     #[test]
-    fn every_step_of_the_gift_is_a_talk_with_the_save_taken_back_on_a_lost_roll() {
+    fn every_step_of_the_gift_is_a_guided_talk() {
         for o in RIVINGTON.iter().chain(CITY) {
-            assert!(o.guided && o.retries > 0 && o.undo == [DESTROYED] && o.prefer == EVOLVE, "{}", o.name);
+            assert!(o.guided && o.undo == [DESTROYED] && o.prefer == EVOLVE, "{}", o.name);
         }
     }
 }

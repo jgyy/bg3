@@ -24,7 +24,7 @@ use crate::play::story::walkthrough::Objective;
 use crate::play::{story, Player, Step};
 pub(super) use beside::ally_in_need;
 pub(super) use channel::{hide, keep, unseen};
-pub(super) use goal::{casts_there, go_through, make_for};
+pub(super) use goal::{casts_there, go_through, make_for, stays_out, story_cast};
 pub(super) use party::{join_fight, regroup, spread, strays, Ground, DISENGAGE, SLIPS_OFF};
 pub(super) use refuge::{given_back, step_off};
 pub(super) use sight::{into_cover, into_sight, landed, shut_off, Walls};
@@ -864,44 +864,6 @@ pub(super) fn turn_the_pack(player: &mut Player, who: &str, t: &mut Turn, foes: 
         return Ok(None);
     }
     Ok(walk_nearer(player, who, t, &second.name, second.at, second.distance, tactics::TURN_RANGE - 2.0 * BESIDE, movement)?.then(|| second.name.clone()))
-}
-
-/// The spells an objective's fight needs that lay hold of somebody for many turns, each with the status it leaves on them.
-const LASTS: [(&str, &str); 1] = [("Target_DominatePerson", "DOMINATE_PERSON")];
-
-/// Casts the spell the objective's fight needs cast (see [`Objective::casts`]), by whoever of the party has it, walked
-/// up to within its range first; the step taken, if one was.
-pub(super) fn story_cast(player: &mut Player, who: &str, t: &mut Turn, objective: Option<&'static Objective>, movement: f64) -> Result<Option<Step>, BridgeError> {
-    for &(spell, on) in objective.map_or(&[][..], |o| o.casts) {
-        if !player.bridge.has_spell(who, spell)? {
-            continue;
-        }
-        // (Who is won over stays so for ten turns: the spell again would be wasted on them.)
-        let holds = match LASTS.iter().find(|(lasting, _)| *lasting == spell) {
-            Some((_, status)) => player.bridge.has_status(on, status)? || player.bridge.is("IsDead", on)? || !player.bridge.is("IsInCombat", on)?,
-            None => false,
-        };
-        if holds {
-            continue;
-        }
-        let cost = player.combat.costs.of(spell);
-        let turn_has = (!cost.action || t.actions > 0) && (!cost.bonus || t.bonus > 0);
-        let Some(paid) = budget::payable(player, who, spell, &cost, 0.0)?.filter(|_| turn_has) else { continue };
-        let (Some(at), Some(d)) = (player.bridge.position(on)?, player.bridge.distance(who, on)?) else { continue };
-        let range = paid.range.unwrap_or(tactics::SPELL_RANGE);
-        // (A mind is laid hold of only where it is seen: round a corner, half the way there is walked first.)
-        let hidden = LASTS.iter().any(|(lasting, _)| *lasting == spell) && !player.bridge.sees(who, on)?;
-        if d > range || hidden {
-            if walk_nearer(player, who, t, on, at, d, if hidden { (d / 2.0).min(range - 1.0) } else { range - 1.0 }, movement)? {
-                return Ok(Some(Step::Acted(format!("walked towards {on}, to cast {spell}"))));
-            }
-            continue;
-        }
-        log_info!(LOG, "{who} casts {spell} on {on}");
-        cast(player, who, t, spell, &paid, on)?;
-        return Ok(Some(Step::Acted(format!("cast {spell}"))));
-    }
-    Ok(None)
 }
 
 /// Takes a bonus action.

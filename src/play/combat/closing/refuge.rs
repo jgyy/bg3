@@ -34,7 +34,8 @@ const WITHIN: f64 = 1.0;
 /// The storm sorcerer's flight: the status a spell from a slot leaves it, the flight and how far it goes, in metres.
 const STORM: (&str, &str, f64) = ("TEMPESTUOUS_MAGIC", "Projectile_Fly_TempestuousMagic", 9.0);
 /// The steps through the mists, for the bonus action too, and how far they go.
-const MISTS: ([&str; 3], f64) = (["Target_MistyStep_Githyanki", "Target_UNI_MistyStep_NightWalkers", "Target_MistyStep"], 18.0);
+const MISTS: ([&str; 5], f64) =
+    (["Target_MistyStep_Githyanki", "Target_UNI_MistyStep_NightWalkers", "Target_UNI_MistyStep_DrowCommander_Amulet", "Target_WYR_Circus_TeleportBoots_MistyStep", "Target_MistyStep"], 18.0);
 
 /// How good `at` is to get clear to: how far the nearest of `foes` is from it, less a share of how far the nearest of `company` is. None where an
 /// enemy is too near, or no farther off than from `from`.

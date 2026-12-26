@@ -86,6 +86,10 @@ pub const BOOSTS: i64 = 6;
 /// The screen's own resolution.
 const SCREEN: (i64, i64) = (2560, 1600);
 
+/// The first resolution below it. (The next one the Mac's display lists, 2336x1460, tried for a sharper picture on 2026-12-26, had the graphics chip at 91% to 99%: "screen just keep on
+/// flickering fix it", the user, the same day.)
+const SMALLER: (i64, i64) = (1920, 1200);
+
 /// The settings at `step` of the ladder: 0 is the baseline (FSR from a third of the resolution), each step below it
 /// (1 to [`STEPS`]) asks less of the GPU than the one before (lower textures, then a lower resolution), each step
 /// above it (-1 to -[`BOOSTS`]) more: first FSR's share of the resolution (50%, 59%, 67%), then better textures,
@@ -104,7 +108,7 @@ pub fn ladder(step: i64) -> Vec<(&'static str, Setting)> {
     // (The resolution is always said: a step back up must undo the one below it.)
     let (w, h) = match step {
         i64::MIN..=1 => SCREEN,
-        2 => (1920, 1200),
+        2 => SMALLER,
         3 => (1680, 1050),
         _ => (1280, 800),
     };
@@ -255,7 +259,7 @@ mod tests {
     fn the_ladder_goes_down_and_up() {
         assert!(ladder(0).contains(&("ScreenWidth", Setting::Int(2560))) && ladder(0).contains(&("FSR2Mode", Setting::Int(3))));
         assert!(ladder(1).contains(&("TextureDetail", Setting::Int(3))) && ladder(1).contains(&("ScreenHeight", Setting::Int(1600))), "a step back up undoes the lower resolution");
-        assert!(ladder(2).contains(&("ScreenWidth", Setting::Int(1920))));
+        assert!(ladder(2).contains(&("ScreenWidth", Setting::Int(SMALLER.0))) && SMALLER.0 < SCREEN.0);
         assert!(ladder(STEPS).contains(&("ScreenHeight", Setting::Int(800))));
         // (Up from the baseline, FSR's share of the resolution first: a half, 59%, two thirds.)
         assert!(ladder(-1).contains(&("FSR2Mode", Setting::Int(2))) && ladder(-2).contains(&("FSR2Mode", Setting::Int(1))) && ladder(-3).contains(&("FSR2Mode", Setting::Int(0))));

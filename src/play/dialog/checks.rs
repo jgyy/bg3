@@ -477,6 +477,37 @@ pub(crate) struct Deck {
     pub(crate) steps: u8,
     /// whether the roll was no safe one when its deck was first looked at (None: not yet): an item is used up on it only then
     pub(crate) hard: Option<bool>,
+    /// its difficulty, as the window told it before the die was thrown
+    pub(crate) dc: Option<i64>,
+    /// the total the window showed as the last bonus was clicked, and when that was
+    pub(crate) before: Option<(String, Instant)>,
+}
+
+/// How long a bonus clicked in the deck is given to show on the roll's total before the die is thrown without it.
+const LANDS: Duration = Duration::from_millis(2500);
+
+/// The bonus the roll's window adds up to ("+12", "13~16").
+pub(crate) fn total<'a>(texts: &[&'a str]) -> Option<&'a str> {
+    texts.iter().skip_while(|t| **t != "Total Bonus").nth(1).copied()
+}
+
+impl Deck {
+    /// Whether the die is to wait yet for the bonus clicked last: the window's total (`now`) is still what it was before the click. (Thrown half a second after
+    /// the click, a roll of 30 went without its Guidance, 2026-12-26.)
+    pub(crate) fn landing(&self, now: Option<&str>) -> bool {
+        self.before.as_ref().is_some_and(|(total, at)| now == Some(total.as_str()) && at.elapsed() < LANDS)
+    }
+}
+
+/// The difficulty from which on a check is a hard one, which the points of inspiration are kept for.
+const HARD: i64 = 20;
+/// How many points of inspiration are kept for the hard checks.
+const HELD_BACK: u32 = 2;
+
+/// Whether a point of inspiration is worth rolling a check of a conversation again with so many `held`: a hard one (or one that counts: `matters`) always, another only out of more
+/// than are kept for those. (Three went on easy rolls, and none was left for the roll of 30 that turned on Lae'zel, 2026-12-26.)
+pub(crate) fn worth_again(held: u32, dc: Option<i64>, matters: bool) -> bool {
+    held > HELD_BACK || held > 0 && (matters || dc.is_none_or(|dc| dc >= HARD))
 }
 
 /// What the checks remember.
@@ -491,9 +522,23 @@ pub(crate) struct Checks {
     cast: Vec<Cast>,
     /// the order the party tries an objective's thing in, fixed as its first try began
     order: Option<(&'static str, Vec<String>)>,
+    /// what the dice have decided
+    pub(crate) fate: super::fate::Fate,
 }
 
 impl Checks {
+    /// A save was loaded: no buff cast before it is on anybody, nor counted as cast. (Taken for just cast, Eagle's Splendour and Guidance were left out of every other try at winning Lae'zel over
+    /// for the Emperor, 2026-12-26.) The party's newest lost roll was the one at `lost`.
+    pub(crate) fn loaded(&mut self, lost: Option<Instant>) {
+        self.cast.clear();
+        self.fate.loaded(lost);
+    }
+
+    /// Whether a buff was cast a moment ago for a check to come: the check is about to be tried.
+    pub(crate) fn readying(&self) -> bool {
+        self.cast.iter().any(|c| c.at.elapsed() < TOLD)
+    }
+
     /// The deck of the roll for `check`, begun anew for another check.
     pub(crate) fn deck(&mut self, check: &str) -> &mut Deck {
         if self.deck.check != check {
@@ -578,6 +623,8 @@ const KEEP: f64 = 1.0;
 /// The share of all its spell slots a caster has left after a buff, at the least (a fight drains the casters under half: no rest is
 /// taken for a buff).
 const SPARE: f64 = 0.6;
+/// How long a buff just cast is taken for held in mind though it shows on nobody yet.
+const TOLD: Duration = Duration::from_secs(5);
 /// How long a buff cast is looked at to tell whether its caster still holds it in mind.
 const MINDED: Duration = Duration::from_secs(3600);
 
@@ -641,7 +688,8 @@ pub(crate) fn prepare(player: &mut Player, ahead: &Ahead) -> Result<Option<Step>
 /// Whether `caster` holds in mind a buff it cast before a check, other than `buff`, that is still on.
 fn minding(player: &Player, caster: &str, buff: Buff) -> Result<bool, BridgeError> {
     for c in player.story.boost.cast.iter().filter(|c| same(&c.caster, caster) && c.buff != buff && c.at.elapsed() < MINDED) {
-        if player.bridge.has_status(&c.on, c.buff.status)? {
+        // (One cast a moment ago shows on nobody yet: Guidance cast a second after Eagle's Splendour ended it, 2026-12-26.)
+        if c.at.elapsed() < TOLD || player.bridge.has_status(&c.on, c.buff.status)? {
             return Ok(true);
         }
     }
@@ -734,6 +782,17 @@ pub(crate) fn try_order(player: &mut Player, name: &'static str, tried: usize) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_die_waits_for_the_bonus_to_land_and_the_points_for_the_hard_rolls() {
+        let window = ["Karlach: Fool.", "Persuasion", "Charisma Check", "Total Bonus", "+12", "+6", "Persuasion Proficiency", "30"];
+        assert_eq!(total(&window), Some("+12"));
+        assert_eq!(total(&["Persuasion"]), None);
+        let deck = Deck { before: Some(("+12".into(), Instant::now())), ..Deck::default() };
+        assert!(deck.landing(Some("+12")) && !deck.landing(Some("13~16")) && !Deck::default().landing(Some("+12")));
+        assert!(worth_again(1, Some(30), false) && worth_again(1, None, false) && worth_again(1, Some(10), true) && worth_again(3, Some(10), false));
+        assert!(!worth_again(2, Some(10), false) && !worth_again(0, Some(30), true));
+    }
 
     #[test]
     fn the_skills_are_all_eighteen_each_with_its_ability() {

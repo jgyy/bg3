@@ -46,6 +46,10 @@ const AGAIN_MOST: u32 = 3;
 const BROKEN_MOST: u32 = 2;
 /// How far off, in metres, a shop lies for the round to go there only for what the party wants most.
 const FAR_SHOP: f64 = 350.0;
+/// How far off a shop is gone to in a campaign played for its quests: for want of healing, and for want of nothing (one passed by). What is wished for by name is gone to wherever it is sold.
+/// (Of the 13 km walked in a morning nearly 3 were from shop to shop, for a flask of fire here and there with eighteen healing potions in the packs, 2026-12-26: "help to be more efficient in
+/// walking around", the user.)
+const WALKS: (f64, f64) = (150.0, 30.0);
 /// How far from the host a trader of the camp's round stands to be in the camp (one of its guests who sells elsewhere too, Barcus at
 /// Last Light, is not walked to from it).
 const CAMP_WIDE: f64 = 80.0;
@@ -168,7 +172,7 @@ fn round(player: &mut Player, host: &str, name: &'static str, shops: &'static [&
     while let Some(purse) = Some(purse).filter(|gold| *gold >= PURSE || last) {
         let (shop, again) = match tour.shop {
             Some(shop) => (shop, true),
-            None => match nearest(player, host, &level, here, within, &mut tour.left)? {
+            None => match nearest(player, host, (&level, purse), here, within, &mut tour.left)? {
                 Some(shop) => (shop, false),
                 None => break,
             },
@@ -221,7 +225,13 @@ fn sells_to(gold: i64) -> bool {
 
 /// Takes the shop nearest to `here` out of `left`: one whose keeper is there (within `within` metres, where that is given, and at its own
 /// stall: [`shops::astray`]), alive, no enemy, trades, and stands on no guarded ground the party keeps out of.
-fn nearest(player: &mut Player, host: &str, level: &str, here: Pos, within: Option<f64>, left: &mut Vec<&'static str>) -> Result<Option<&'static str>, BridgeError> {
+fn nearest(player: &mut Player, host: &str, (level, purse): (&str, i64), here: Pos, within: Option<f64>, left: &mut Vec<&'static str>) -> Result<Option<&'static str>, BridgeError> {
+    let party = story::party(player)?;
+    let far = match player.story.lead.quests && within.is_none() {
+        true if kit::potions(player)? < kit::potions_wanted(party.len(), purse) => WALKS.0,
+        true => WALKS.1,
+        false => FAR_SHOP,
+    };
     let at = player.bridge.positions(left)?;
     let mut open: Vec<(&'static str, Pos)> = left.iter().zip(at).filter_map(|(shop, at)| at.map(|at| (*shop, at))).collect();
     open.sort_by(|a, b| flat_distance(a.1, here).total_cmp(&flat_distance(b.1, here)));
@@ -231,7 +241,9 @@ fn nearest(player: &mut Player, host: &str, level: &str, here: Pos, within: Opti
             log_info!(LOG, "{shop} sells elsewhere now: not gone to on this round");
             continue;
         }
-        if flat_distance(at, here) > FAR_SHOP && wishes::ahead(level, &[shop], &story::party(player)?) == 0 {
+        // (Nor for what is wished for where the purse does not pay for it.)
+        let wished = wishes::ahead(level, &[shop], &party);
+        if flat_distance(at, here) > far && (wished == 0 || far < FAR_SHOP && wished as f64 * RATE > purse as f64) {
             log_info!(LOG, "{shop} is {:.0} m off and sells nothing the party wants most: not gone to on this round", flat_distance(at, here));
             continue;
         }

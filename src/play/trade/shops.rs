@@ -364,6 +364,18 @@ const HOMES: &[(&str, &str, Pos, f64)] = &[
     (ROLAN, "CTY_Main_A", [10.0, 30.0, -80.0], 300.0),
 ];
 
+/// The keepers of shops whom no story of the party's makes a foe: a fight with one is a mishap. (Not the hag, whoever is of the cult or the goblins, nor those some quest may set against the
+/// party: Mystic Carrion, Danthelon, Rolan and Lorroakan.)
+const PEACEFUL: &[&str] = &[
+    DAMMON, ARRON, OKTA, MATTIS, MOL, BLURG, DERRYTH, OMELUUM, TALLI, BARCUS, HUMBLETOES, FENTONSON, FYTZ, TEFOCO, NANSI, TOLNA, MOHAN, HELSIK, THRUMBO, TAMARA, AVERY, DONDO, BAREKI, GANNET, ARKLEIA,
+    HORST, GLYNDA, GRISKA, EXXVIKYAP, BUMPNAGEL, POPPER, BONEY,
+];
+
+/// Whether `who` keeps a shop and has no quarrel with the party ([`PEACEFUL`]).
+pub(super) fn peaceful(who: &str) -> bool {
+    among(PEACEFUL, who)
+}
+
 /// Whether any of `list` is `who`.
 fn among(list: &[&str], who: &str) -> bool {
     list.iter().any(|trader| same(trader, who))

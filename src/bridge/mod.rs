@@ -5,8 +5,10 @@
 
 pub(crate) mod camera;
 mod habit;
+mod known;
 mod listings;
 pub mod osi;
+mod taken;
 pub mod ui;
 mod walks;
 
@@ -183,6 +185,10 @@ pub struct Bridge {
     household: listings::Household,
     /// the walks ordered of each character
     walks: walks::Walks,
+    /// what the bot has taken off the game's counts (see [`taken`])
+    taken: taken::Taken,
+    /// what the things of the level are (see [`known`])
+    lasting: known::Lasting,
 }
 
 /// Batches that took long: what they asked and how long they took.
@@ -243,6 +249,8 @@ impl Bridge {
             ready: listings::Ready::default(),
             household: listings::Household::default(),
             walks: walks::Walks::default(),
+            taken: taken::Taken::default(),
+            lasting: known::Lasting::default(),
         }
     }
 
@@ -465,7 +473,7 @@ impl Bridge {
             return Ok(());
         }
         let requests: Vec<Value> = asks.iter().map(|(name, args)| json!({ "query": name, "args": args })).collect();
-        let answers = self.batch(&requests)?;
+        let answers = self.batch_anew(&requests)?;
         let now = std::time::Instant::now();
         if let Ok(mut ahead) = self.ahead.lock() {
             ahead.retain(|_, (at, _)| at.elapsed() < AHEAD);
@@ -511,7 +519,7 @@ impl Bridge {
         if let Ok(mut habit) = self.habit.lock() {
             habit.note(&key, name, args);
         }
-        if let Some(answer) = self.kept(&key) {
+        if let Some(answer) = self.lasting(name, &key).map(Some).or_else(|| self.kept(&key)) {
             return Ok(answer);
         }
         // (What followed it the last time is asked along with it: see `habit`.)
@@ -526,6 +534,9 @@ impl Bridge {
         self.count(name);
         let v = self.post("/osi", &json!({ "query": name, "args": args }))?;
         let answer = v.get("ok").and_then(Value::as_bool).unwrap_or(false).then(|| v.get("args").and_then(Value::as_array).cloned().unwrap_or_default());
+        if let Some(values) = &answer {
+            self.keep_lasting(name, &key, values);
+        }
         // (Kept for whoever asks the same again within this step: the same thing is asked many times over.)
         if !VOLATILE.contains(&name) {
             if let Ok(mut ahead) = self.ahead.lock() {
@@ -557,9 +568,8 @@ impl Bridge {
         Ok(v.get("ok").and_then(Value::as_bool).unwrap_or(false))
     }
 
-    /// Runs several calls and queries in one pass of the story's thread; each one's answer (`{ok, args}` or
-    /// `{error}`).
-    pub fn batch(&self, requests: &[Value]) -> Result<Vec<Value>, BridgeError> {
+    /// Asks the game all of `requests` in one pass of the story's thread, whatever it has said before (see [`Bridge::batch`]).
+    pub(crate) fn batch_anew(&self, requests: &[Value]) -> Result<Vec<Value>, BridgeError> {
         // (Told apart in the log by what each begins with: which of them a step spends its time on.)
         if requests.is_empty() {
             return Ok(Vec::new());
@@ -613,7 +623,9 @@ impl Bridge {
     /// The events after `since`.
     pub fn events(&self, since: i64) -> Result<EventPage, BridgeError> {
         self.count("events");
-        Ok(lenient::model(&self.get(&format!("/events?since={since}&max=5000"))?))
+        let page: EventPage = lenient::model(&self.get(&format!("/events?since={since}&max=5000"))?);
+        self.heed_levels(&page.events);
+        Ok(page)
     }
 
     /// Sends inputs (see the bridge's `sdl::Input`); the frame the last one is due on.

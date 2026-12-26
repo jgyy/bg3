@@ -14,8 +14,8 @@ use super::{ours, paced, party_summons, Turn, LOG};
 use crate::bridge::osi::{guid, same};
 use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
-use crate::log_info;
 use crate::play::{story, Player, Step};
+use crate::{log_info, log_warning};
 
 /// How long the game is given to select a member before its turn is ended by the story's call instead (a summon
 /// may not be one the player selects).
@@ -39,6 +39,8 @@ const SUMMON_SHOWN: Duration = Duration::from_millis(1500);
 const LOOK_SETTLE: Duration = Duration::from_millis(200);
 /// How many looks at a fight that goes nowhere are in vain before the last save is loaded.
 const LOOKS: u32 = 12;
+/// Of how many of the game's own characters a turn has run out with nothing done for the game's mind for them all to be taken for dead.
+const MINDLESS: usize = 3;
 /// How many looks the summons' turns are ended by the story's call alone, before they are selected and ended on the HUD.
 const CALLS: u32 = 2;
 
@@ -147,7 +149,7 @@ pub(super) fn end_turns(player: &mut Player, turns: &[String]) -> Result<Option<
 /// Who holds the shared turn open and with what, for the log: the first of `turns` that is the party's and not done.
 /// (Seconds went by with every member's blow struck and nobody's turn ended, and nothing said of whose deed was waited for.)
 pub(super) fn holding(player: &Player, turns: &[String]) -> String {
-    for who in turns.iter().filter(|who| player.combat.ours.get(*who) == Some(&true)) {
+    for who in turns.iter().filter(|who| player.combat.ours.get(*who).is_some_and(|(is, _)| *is)) {
         let what = match player.combat.turn.get(who) {
             Some(t) if t.ready.is_some() => continue,
             Some(t) => match (&t.doing, &t.closing) {
@@ -264,6 +266,19 @@ fn ended(player: &mut Player, who: &str, why: &str, how: &str) -> Step {
 /// the player may not select, have their turns ended by the story's call (nothing happens when it is not their turn).
 pub(super) fn unstall(player: &mut Player) -> Result<(), BridgeError> {
     let looks = player.combat.looks;
+    if player.state.held_still(STALL) {
+        // (Nobody's turn runs in a fight the story holds still, and no press of the bot's goes on with it.)
+        log_info!(LOG, "the story holds the fight still, and nothing it waits for comes: loading the last save");
+        (player.combat.looks, player.state.paused, player.reload) = (0, None, true);
+        return Ok(());
+    }
+    // (The game's own mind for its characters dead: turn after turn of theirs ran out with nothing done, and the one of the brain's helper, which never runs out, stood for good, 2026-12-26.)
+    let idle = player.state.stuck.len();
+    if looks > 1 && idle >= MINDLESS {
+        log_warning!(LOG, "{idle} of the game's own let their turns run out with nothing done, and the fight stands: loading the last save");
+        (player.combat.looks, player.reload) = (0, true);
+        return Ok(());
+    }
     if looks > LOOKS {
         log_info!(LOG, "the fight goes nowhere, looked into {LOOKS} times: loading the last save");
         player.combat.looks = 0;

@@ -60,7 +60,7 @@ impl Way {
 /// The ways over, the one that costs least first: the tadpole's flight, wings (the Nightsong's own, a shout's from a cuirass), a mind flayer's
 /// levitation (the Emperor's once a turn, a player's own as often as its metres last), and the steps through the mists. (The Nightsong and the
 /// Emperor stood at the foot of the brain's ridges turn after turn, "on a roof" all that was above them, their wings unknown, 2026-12-22.)
-const WAYS: [Way; 8] = [
+const WAYS: [Way; 11] = [
     way(FLIGHT, 0.5, 0.0),
     way("Projectile_Fly", 0.5, 0.0),
     way("Projectile_Fly_Spell", 0.5, 0.0),
@@ -68,11 +68,22 @@ const WAYS: [Way; 8] = [
     way("Projectile_Levitate_Mindflayer", 0.0, 4.0),
     way("Target_MistyStep_Githyanki", 0.0, 0.0),
     way("Target_UNI_MistyStep_NightWalkers", 0.0, 0.0),
+    way("Target_UNI_MistyStep_DrowCommander_Amulet", 0.0, 0.0),
+    way("Target_WYR_Circus_TeleportBoots_MistyStep", 0.0, 0.0),
+    way("Target_MAG_Legendary_HellCrawler", 0.0, 0.0),
     way("Target_MistyStep", 0.0, 0.0),
 ];
 /// The ways' spells, for what a turn asks the game about (see [`tactics::known`]).
-pub(in crate::play::combat) const WINGS: [&str; 5] =
-    ["Projectile_Fly", "Projectile_Fly_Spell", "Projectile_Levitate_Mindflayer_Player", "Projectile_Levitate_Mindflayer", "Target_UNI_MistyStep_NightWalkers"];
+pub(in crate::play::combat) const WINGS: [&str; 8] = [
+    "Projectile_Fly",
+    "Projectile_Fly_Spell",
+    "Projectile_Levitate_Mindflayer_Player",
+    "Projectile_Levitate_Mindflayer",
+    "Target_UNI_MistyStep_NightWalkers",
+    "Target_UNI_MistyStep_DrowCommander_Amulet",
+    "Target_WYR_Circus_TeleportBoots_MistyStep",
+    "Target_MAG_Legendary_HellCrawler",
+];
 /// The tadpole's rush, taken last and by those who strike with a weapon alone: nine metres at the action's cost (the game's data:
 /// `Rush_ForceTunnel`, once a short rest, which thrusts back whom it meets by four metres), where no step of the mists is left.
 pub(super) const TUNNEL: &str = "Rush_ForceTunnel";
@@ -114,6 +125,10 @@ pub(in crate::play::combat) fn metres(player: &Player, who: &str, t: &mut Turn) 
 /// none is within a walk, when no walk gets it there this turn; whether an order was given. A leader too far off
 /// for the metres the turn has is dashed for first, and flown to by way of a foothold between.
 pub(in crate::play::combat) fn over(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], focus: &[&str], movement: f64) -> Result<bool, BridgeError> {
+    // (Off a platform an orb hangs over before anything else: struck first, the brain halves one's step, and nobody got away any more, 2026-12-26.)
+    if mind::off_the_orb(player, who, t, foes, movement, true)?.is_some() {
+        return Ok(true);
+    }
     // (A caster too in the brain's mind, where it has the brain in no spell's reach: Wyll read a scroll of stoneskin there out of its sight, 2026-12-23.)
     if t.flights >= MOST || (t.actions == 0 && !t.dashed) || tactics::caster(who) && !mind::out_of_shot(foes) || closing::pressed(foes) || closing::party::frail(player, who)? {
         return Ok(false);
@@ -153,7 +168,8 @@ pub(in crate::play::combat) fn over(player: &mut Player, who: &str, t: &mut Turn
     for (way, cost) in ways {
         // (All the way to the fight's leader with a dash's metres added, where it is not without: the dash first. Not for one the next
         // turn's walk gets to: Tav dashed at one four metres off, its blows of the turn gone for it, 2026-12-17.)
-        if leader.is_some() && way.walks() && !t.dashed && t.actions > 0 && d > NEXT_WALK {
+        // (Nor in the brain's mind, whose five rounds every action is for: four of them went on dashes for flights there were metres enough for, 2026-12-26.)
+        if leader.is_some() && !mind::inside(foes) && way.walks() && !t.dashed && t.actions > 0 && d > NEXT_WALK {
             let wants = whole_way(player, from, target.at, way.range).map(|metres| way.price(metres));
             // (And only where the flight it buys is one that is made then: Karlach and Lae'zel dashed so for eight rounds under the Undercity's snipers, no
             // spot to land on found or let, struck at nobody, and the fight was lost, 2026-12-25.)
@@ -286,20 +302,22 @@ fn whole_way(player: &Player, from: Pos, to: Pos, far: f64) -> Option<f64> {
 /// Where one who goes over from `from` towards `to` lands, `far` metres off at most with `left` to fly in all, and whether that is
 /// beside it: beside it on the side it comes from where that is near enough, else the best foothold on the way.
 fn landing(player: &Player, who: &str, from: Pos, to: Pos, (far, left): (f64, f64)) -> Result<Option<(Pos, bool)>, BridgeError> {
+    let pit = mind::Pit::about(player, from)?;
     if apart(from, to) <= far + BESIDE.0 {
         let back = (from[2] - to[2]).atan2(from[0] - to[0]);
         for spot in sides(to, back) {
             let Some(at) = player.bridge.valid_position(spot, 1.0, who)? else { continue };
             let off = flat_distance(at, to);
-            if (at[1] - to[1]).abs() <= LEVEL && (BESIDE.1..=BESIDE.2).contains(&off) && apart(from, at) <= far {
+            if (at[1] - to[1]).abs() <= LEVEL && (BESIDE.1..=BESIDE.2).contains(&off) && apart(from, at) <= far && !pit.takes(from, at) {
                 return Ok(Some((at, true)));
             }
         }
     }
     let d = apart(from, to);
-    for stone in stones(player, from, to, far, left).into_iter().take(STONES) {
+    // (Those over the pit left out before the best are taken: Karlach, all of the first six there, walked, 2026-12-26.)
+    for stone in stones(player, from, to, far, left).into_iter().filter(|stone| !pit.takes(from, *stone)).take(STONES) {
         let Some(at) = player.bridge.valid_position(stone, 1.0, who)? else { continue };
-        if apart(from, at) <= far && apart(at, to) <= d - NEARER && (at[1] - stone[1]).abs() <= LEVEL {
+        if apart(from, at) <= far && apart(at, to) <= d - NEARER && (at[1] - stone[1]).abs() <= LEVEL && !pit.takes(from, at) {
             return Ok(Some((at, false)));
         }
     }

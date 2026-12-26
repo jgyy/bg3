@@ -215,6 +215,13 @@ impl Object {
     pub fn id(&self) -> String {
         format!("{}_{}", self.name, self.guid)
     }
+
+    /// Whether an object that carries a lock's word is the key of it, and not what is locked: a key is called one in every level of the game. (Of the House of Hope's two doors with the same
+    /// word one was gone for as the key of the other, and the Devil's Fee's case of gems was grasped at for ten seconds, 2026-12-26.)
+    pub fn is_key(&self) -> bool {
+        let shuts = ["DOOR_", "Door_", "Hatch", "Gate", "Teleport", "CONT_", "Chest", "Safe"];
+        self.name.to_lowercase().contains("key") && self.lock.is_none() && self.teleport.is_none() && (self.name.contains("Key") || !shuts.iter().any(|w| self.name.contains(w)))
+    }
 }
 
 /// What an LZ4 frame begins with.

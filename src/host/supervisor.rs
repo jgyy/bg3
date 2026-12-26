@@ -71,10 +71,12 @@ const CADENCE_EVERY: Duration = Duration::from_secs(60);
 /// the character under control, and puts it back where it was a moment before once it arrives (a small teleport,
 /// measured: none at 53 milliseconds a frame, some at 77 and more). The game runs no faster than its frames allow.
 pub const FRAME_TIME: f64 = 0.055;
-/// The most frames drawn in a real second: enough for two and a half times the normal speed (see [`FRAME_TIME`]), and no more, so that the graphics chip has
+/// The most frames drawn in a real second: enough for twice the normal speed (see [`FRAME_TIME`]), and no more, so that the graphics chip has
 /// time for the system's other windows. (It was busy 98% of its time and the user's terminal flickered beside the game; measured at 1920x1200: 99% at 60 frames,
-/// 80% at 40, 70% at 30, 2026-12-23.)
-const MOST_FRAMES: u32 = 46;
+/// 80% at 40, 70% at 30, 2026-12-23. The screen flickered again at 46 of 2336x1460: 82% on the average and 94% at the most there, 77% and 91% at 37, 2026-12-26.)
+const MOST_FRAMES: u32 = 38;
+/// The most frames drawn in a real second while the game runs no faster than normal, as in every talk and scene.
+const CALM_FRAMES: u32 = 30;
 /// The span over which the frame rate the speed follows is measured.
 const SPEED_WINDOW: Duration = Duration::from_secs(3);
 /// The speed while the frame rate is not measured yet.
@@ -374,6 +376,15 @@ fn speed_for(wanted: f64, fps: Option<f64>, frame_time: f64) -> f64 {
     wanted.min(most).max(1.0_f64.min(wanted))
 }
 
+/// The most frames to draw in a real second at `speed`: fewer where nothing is sped up, all of them while the frame rate is measured (`probing`).
+fn most_frames(speed: f64, probing: bool) -> u32 {
+    if speed > 1.0 || probing {
+        MOST_FRAMES
+    } else {
+        CALM_FRAMES
+    }
+}
+
 /// The speed to go to from `now` (None: not set yet) when `allowed` is what the frame rate allows: down at once, up
 /// only by two steps or more (the frame rate swings with the speed itself, and the speed would swing with it).
 fn steadied(now: Option<f64>, allowed: f64) -> f64 {
@@ -470,7 +481,7 @@ impl Supervisor {
         if self.speed_now == Some(speed) {
             return;
         }
-        match self.player.bridge.configure(&serde_json::json!({ "clocks": FAST_CLOCKS, "speed": speed, "frames": MOST_FRAMES })) {
+        match self.player.bridge.configure(&serde_json::json!({ "clocks": FAST_CLOCKS, "speed": speed, "frames": most_frames(speed, self.meter.probing()) })) {
             Ok(()) => {
                 match self.speed_now {
                     None => log_info!(LOG, "the game runs at up to {}x as its frame rate allows (cutscenes and conversations at 1x)", self.opts.launcher.speed),
@@ -714,6 +725,8 @@ impl Supervisor {
             return Ok(());
         }
         match self.speed_window {
+            // (Nor of the talks', drawn at fewer frames: the first steps after each would go the slower for it.)
+            _ if self.player.cutscene && self.fps_now.is_some() => self.speed_window = None,
             Some((n0, t0)) if t0.elapsed() >= SPEED_WINDOW => {
                 let fps = (sdl.frame - n0) as f64 / t0.elapsed().as_secs_f64();
                 // (A frame count that fell is a game started again: measured afresh.)
@@ -868,6 +881,8 @@ mod tests {
         assert_eq!(speed_for(4.0, Some(90.0), FRAME_TIME), 4.0, "never past the speed asked for");
         assert_eq!(speed_for(4.0, Some(34.0), FRAME_TIME), 1.75);
         assert_eq!(speed_for(4.0, Some(5.0), FRAME_TIME), 1.0, "never under normal speed");
+        assert_eq!(speed_for(2.0, Some(f64::from(MOST_FRAMES) - 1.0), FRAME_TIME), 2.0, "the most frames carry twice normal speed");
+        assert_eq!((most_frames(2.0, false), most_frames(1.0, false), most_frames(1.0, true)), (MOST_FRAMES, CALM_FRAMES, MOST_FRAMES));
         assert_eq!(speed_for(4.0, None, FRAME_TIME), 2.0, "twice normal speed until the frame rate is known");
         assert_eq!(speed_for(0.5, Some(60.0), FRAME_TIME), 0.5, "slower than normal where asked for");
         assert_eq!(speed_for(10.0, Some(40.0), 0.25), 10.0, "ten times at forty frames a second, where a quarter of a second a frame is let pass");

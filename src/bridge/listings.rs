@@ -140,7 +140,7 @@ impl Bridge {
                     json!({ "call": call, "args": args })
                 })
                 .collect();
-            let taken: Vec<bool> = self.batch(&asks)?.iter().map(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).collect();
+            let taken: Vec<bool> = self.batch_anew(&asks)?.iter().map(|a| a.get("ok").and_then(Value::as_bool) == Some(true)).collect();
             for (i, listing) in listings.found.iter_mut().enumerate() {
                 listing.1 = !taken.get(i).copied().unwrap_or(false);
             }

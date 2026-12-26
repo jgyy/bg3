@@ -656,14 +656,15 @@ pub(crate) fn settling(player: &Player) -> bool {
     player.story.talkers.camped.is_some_and(|at| at.elapsed() < CAMP_SETTLES)
 }
 
-/// Once the ground is explored: the nearest of those seen off the way is gone to; None when nobody is left.
-pub(crate) fn remaining(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError> {
+/// Once the ground is explored: the nearest of those seen off the way is gone to, but none in the boxes `shut`; None when nobody is left.
+pub(crate) fn remaining(player: &mut Player, host: &str, shut: &[[f64; 6]]) -> Result<Option<Step>, BridgeError> {
     if player.story.talkers.going.is_some() {
         return step(player, host, true);
     }
     let Some(here) = player.bridge.position(host)? else { return Ok(None) };
     loop {
-        let nearest = player.story.talkers.later.iter().min_by(|a, b| flat_distance(*a.1, here).total_cmp(&flat_distance(*b.1, here))).map(|(who, _)| who.clone());
+        let to_go = |at: &Pos| !story::explore::limits::within(shut, *at);
+        let nearest = player.story.talkers.later.iter().filter(|(_, at)| to_go(at)).min_by(|a, b| flat_distance(*a.1, here).total_cmp(&flat_distance(*b.1, here))).map(|(who, _)| who.clone());
         let Some(who) = nearest else { return Ok(None) };
         player.story.talkers.later.remove(&who);
         if !player.story.talkers.chatted.insert(who.clone()) || !fair(player, host, &who, AGAIN)? || way_up(player, host, here, &who)? == Way::Never {

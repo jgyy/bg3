@@ -1,8 +1,7 @@
 //! What the bot knows about the game, kept up to date from the story's events (see [`crate::bridge::Event`]).
 //!
-//! The engine tells the story everything that happens: a level loaded (`LevelGameplayStarted`), a character joined
-//! the party, a dialog started or ended, a combat started, a character's turn started or ended, a quest step was
-//! unlocked, the credits ended. The bot reads every event once, in order, and keeps the parts it plays by.
+//! The engine tells the story everything that happens: a level loaded (`LevelGameplayStarted`), a character joined the party, a dialog started or ended, a combat started, a character's turn
+//! started or ended, a quest step was unlocked, the credits ended. The bot reads every event once, in order, and keeps the parts it plays by.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -78,6 +77,8 @@ pub struct GameState {
     pub dialogs: BTreeMap<i64, String>,
     /// combats running now (by combat GUID)
     pub combats: BTreeSet<String>,
+    /// the fight the story holds still, and since when
+    pub paused: Option<(String, std::time::Instant)>,
     /// the characters whose turn is running in combat (GUIDs; party members next in the initiative share a turn)
     pub turns: BTreeSet<String>,
     /// how many combat and turn events came (a fight's progress: a fight with none for long has stalled)
@@ -93,8 +94,7 @@ pub struct GameState {
     pub dead: BTreeSet<String>,
     /// the credits rolled: the playthrough is complete
     pub credits: bool,
-    /// who or what a tadpole specimen last came into the hold of (one of the party, or a body the story put it on), until the
-    /// Illithid Powers screen is thought of
+    /// who or what a tadpole specimen last came into the hold of (one of the party, or a body the story put it on), until the Illithid Powers screen is thought of
     pub tadpole_found: Option<String>,
     /// the things themselves of the kinds the line takes that are made only on the way (by the kind's GUID)
     pub made: BTreeMap<String, String>,
@@ -116,6 +116,8 @@ pub struct GameState {
     pub camp_chest: Option<String>,
     /// the talks running in which one of the party passed a check (their resources)
     pub passed: BTreeSet<String>,
+    /// when the party's newest roll in a talk was lost (None once one was won after it)
+    pub lost_roll: Option<std::time::Instant>,
     /// a movie (cutscene) started and has not finished
     pub movie: bool,
     /// characters in camp (GUIDs): sent there by a rest, back with the camp's way out
@@ -161,11 +163,9 @@ pub struct GameState {
     pub hushed: Option<std::time::Instant>,
     /// the spheres of silence that stand, and who keeps each in mind (GUIDs)
     pub spheres: BTreeMap<String, String>,
-    /// who was taken out of the running fight by whom (GUIDs: the one paralysed, held, put to sleep ..., and the one
-    /// who did it), each pair once
+    /// who was taken out of the running fight by whom (GUIDs: the one paralysed, held, put to sleep ..., and the one who did it), each pair once
     pub disabled: Vec<(String, String)>,
-    /// the newest answer to each roll the bot asked the story for (by the name it asked under): the event it came
-    /// at, what it was rolled against, and whether it succeeded
+    /// the newest answer to each roll the bot asked the story for (by the name it asked under): the event it came at, what it was rolled against, and whether it succeeded
     pub rolls: BTreeMap<String, (i64, String, bool)>,
     /// when the game last told that a use of something tried once (the explorer's) was over
     pub used_at: Option<std::time::Instant>,
@@ -193,9 +193,10 @@ pub struct GameState {
     pub climbs: BTreeMap<String, (String, u32, std::time::Instant)>,
     /// until when blows are not counted: the party has just left what struck it
     pub unhurt_until: Option<std::time::Instant>,
-    /// who struck one of the party in the running fight (their full names, until the fight ends): whoever strikes is a foe, whatever
-    /// the bot was told of it (see `combat::plans::bystander`)
+    /// who struck one of the party in the running fight (their full names, until the fight ends): whoever strikes is a foe, whatever the bot was told of it (see `combat::plans::bystander`)
     pub strikers: std::collections::BTreeSet<String>,
+    /// the number of the cast each made last (GUIDs)
+    pub loosed: BTreeMap<String, serde_json::Value>,
     /// the last event that told of somebody struck or missed (GUIDs): whether what was loosed at them got to them
     pub reached: BTreeMap<String, i64>,
     /// whose turns ran out in the running fight with nothing done (their full names), and how many in a row: the game's own mind for them is stuck
@@ -263,6 +264,11 @@ impl GameState {
         self.carried.insert(guid(e.s(0)).to_string(), Carried { times: times + 1, last: std::time::Instant::now(), owed: true });
     }
 
+    /// Whether the story has held a fight of the party's still for `this_long`, and no talk or picture is on it waits for.
+    pub(crate) fn held_still(&self, this_long: std::time::Duration) -> bool {
+        self.paused.as_ref().is_some_and(|(fight, since)| self.combats.contains(fight) && since.elapsed() >= this_long) && !self.in_dialog()
+    }
+
     /// Whether `name` is one of the party's.
     pub(crate) fn ours(&self, name: &str) -> bool {
         name.contains("Player") || self.party.contains(guid(name))
@@ -312,6 +318,8 @@ impl GameState {
                 self.fight_events += 1;
                 self.combats.insert(guid(e.s(0)).to_string());
             }
+            "CombatPaused" => self.paused = Some((guid(e.s(0)).to_string(), std::time::Instant::now())),
+            "CombatResumed" => self.paused = None,
             "CombatEnded" => {
                 self.fight_events += 1;
                 self.fought = Some(std::time::Instant::now());
@@ -329,8 +337,7 @@ impl GameState {
                 }
             }
             "StatusApplied" => {
-                // (Who lays such a status on whom: a fight's strikers are told apart from those who take the
-                // party's own out of it, turn after turn.)
+                // (Who lays such a status on whom: a fight's strikers are told apart from those who take the party's own out of it, turn after turn.)
                 let (whom, status, by) = (guid(e.s(0)), e.s(1), guid(e.s(2)));
                 if status == SILENCED {
                     self.hushed = Some(std::time::Instant::now());
@@ -413,7 +420,8 @@ impl GameState {
             "FlagCleared" => {
                 self.flags.remove(e.s(0));
             }
-            "MissedBy" => {
+            // (A blow at a hit proxy is told of by the proxy's name here alone: the damage goes by its owner's.)
+            "MissedBy" | "HitProxy" => {
                 self.reached.insert(guid(e.s(0)).to_string(), e.seq);
             }
             "AttackedBy" => {
@@ -428,10 +436,8 @@ impl GameState {
                 if e.i(4) > 0 && self.in_combat() && self.ours(struck) && !self.ours(by) && !by.is_empty() && !by.starts_with("NULL_") {
                     self.strikers.insert(by.to_string());
                 }
-                // (A blow that hurts, struck anew: not the ticks of a bleeding that goes along wherever the party goes,
-                // which sent it fleeing from three harmless places one after another.)
-                // (Nor one of long ago: a bot started again reads the game's events from before it, and fled from the
-                // village for blows struck in another land.)
+                // (A blow that hurts, struck anew: not the ticks of a bleeding that goes along wherever the party goes, which sent it fleeing from three harmless places one after another.)
+                // (Nor one of long ago: a bot started again reads the game's events from before it, and fled from the village for blows struck in another land.)
                 let blow = e.i(4) > 0 && e.s(5) == "Attack" && fresh(e.ms) && self.unhurt_until.is_none_or(|t| std::time::Instant::now() >= t);
                 if blow && !self.in_combat() && self.ours(struck) && !self.ours(by) && !by.is_empty() && !by.starts_with("NULL_") {
                     self.hurt.retain(|(t, _)| t.elapsed() < HURT_KEPT);
@@ -470,9 +476,13 @@ impl GameState {
                 self.listeners.insert(e.s(1).to_string());
             }
             "RollResult" if e.s(0) == "CRIME_MusicalPerformance_PerformanceCheck" => self.judged = Some(e.i(3) == 1),
+            "CastSpell" => {
+                self.loosed.insert(guid(e.s(0)).to_string(), e.args.get(4).cloned().unwrap_or_default());
+            }
             "CastedSpell" | "CastSpellFailed" => {
+                let made = e.args.get(4).is_some_and(|id| self.loosed.get(guid(e.s(0))) == Some(id));
                 let kept = self.casts.entry(guid(e.s(0)).to_string()).or_default();
-                kept.push(Cast { seq: e.seq, spell: e.s(1).to_string(), refused: e.name == "CastSpellFailed" });
+                kept.push(Cast { seq: e.seq, spell: e.s(1).to_string(), refused: e.name == "CastSpellFailed" && !made });
                 if kept.len() > CASTS_KEPT {
                     kept.remove(0);
                 }
@@ -483,8 +493,7 @@ impl GameState {
             "UsingSpell" => {
                 self.begun.insert(guid(e.s(0)).to_string(), (e.seq, e.s(1).to_string()));
             }
-            // (A counterspell that takes: what was being cast is cast and spent all the same, though the game then says
-            // it failed.)
+            // (A counterspell that takes: what was being cast is cast and spent all the same, though the game then says it failed.)
             "UsingSpellOnTarget" if e.s(2).contains("Counterspell_Success") => {
                 self.countered.insert(guid(e.s(1)).to_string(), e.seq);
             }
@@ -519,8 +528,11 @@ impl GameState {
             "RollResult" if e.s(0).ends_with("HiddenItemCheck") && e.i(3) == 1 && self.ours(e.s(1)) => self.found(e.s(1), e.s(2)),
             "DualEntityEvent" if e.s(2) == "PUZZLE_DiscoveredHiddenItem" && self.ours(e.s(0)) => self.found(e.s(0), e.s(1)),
             "UserCampChestChanged" if e.s(1).contains("CampChest") => self.camp_chest = Some(e.s(1).to_string()),
-            "DialogRollResult" if e.i(1) == 1 && self.ours(e.s(0)) => {
-                self.passed.insert(e.s(2).to_string());
+            "DialogRollResult" if self.ours(e.s(0)) => {
+                self.lost_roll = (e.i(1) != 1 && fresh(e.ms)).then(std::time::Instant::now);
+                if e.i(1) == 1 {
+                    self.passed.insert(e.s(2).to_string());
+                }
             }
             "DroppedBy" => self.fell(e.s(0)),
             // (What the Adamantine Forge has cast lies on its anvil.)
@@ -579,14 +591,10 @@ impl GameState {
         self.heard_at.is_some_and(|at| at >= since + within) && !after(self.taken_up.get(guid(who))) && !after(self.casts.get(guid(who)).and_then(|casts| casts.last()).map(|c| &c.seq))
     }
 
-    /// What became of a spell or an attack `who` was ordered after event `seq` (`ordered` tells whether a spell's name
-    /// is the one ordered): Some(false) once it was cast, Some(true) when the game refused it, None while neither is
-    /// heard. (A character also casts and is refused things nobody ordered: an attack of opportunity that found no
-    /// one in reach. Only the one ordered counts.)
-    /// (A refusal the ordered one's beginning follows was not the order's: the game ends whatever blow the character was
-    /// still aiming before it takes up the one ordered, and says so with the same words. Taken for a refusal, the order
-    /// was given again, which ended the blow just begun: three in a third of a second, and the turn passed with nothing
-    /// struck, 2026-12-18.)
+    /// What became of a spell or an attack `who` was ordered after event `seq` (`ordered` tells whether a spell's name is the one ordered): Some(false) once it was cast, Some(true) when the
+    /// game refused it, None while neither is heard. (A character also casts and is refused things nobody ordered: an attack of opportunity that found no one in reach. Only the one ordered counts.)
+    /// (A refusal the ordered one's beginning follows was not the order's: the game ends whatever blow the character was still aiming before it takes up the one ordered, and says so with the
+    /// same words. Taken for a refusal, the order was given again, which ended the blow just begun, 2026-12-18. Nor is one of the cast just made, by its number: loosed all the same, 2026-12-26.)
     pub fn outcome(&self, who: &str, seq: i64, ordered: impl Fn(&str) -> bool) -> Option<bool> {
         let begun = self.begun.get(guid(who)).filter(|(_, spell)| ordered(spell)).map_or(0, |(at, _)| *at);
         let since = self.casts.get(guid(who))?.iter().filter(|c| c.seq > seq && ordered(&c.spell) && !(c.refused && c.seq < begun));
@@ -719,6 +727,9 @@ mod tests {
         assert!(s.turns.contains("58a69333-40bf-8358-1d17-fff240d7fb12"));
         s.apply_all(&[ev(9, "DialogEnded", &[json!("TUT_Start_X"), json!(5)]), ev(10, "CombatEnded", &[json!("Combat_1")])]);
         assert!(!s.in_dialog() && !s.in_combat() && s.turns.is_empty());
+        s.apply_all(&[ev(11, "CombatStarted", &[json!("Combat_2")]), ev(12, "CombatPaused", &[json!("Combat_2")])]);
+        assert!(s.held_still(std::time::Duration::ZERO), "held still by the story");
+        s.apply_all(&[ev(13, "CombatEnded", &[json!("Combat_2")])]);
         s.apply_all(&[ev(3, "CharacterLeftParty", &[json!("S_Player_Laezel_58a69333-40bf-8358-1d17-fff240d7fb12")])]);
         assert_eq!(s.party.len(), 1, "an old event is not read twice");
     }
@@ -754,6 +765,10 @@ mod tests {
         let foe = "S_Mage_1";
         s.apply_all(&[ev(40, "UsingSpellOnTarget", &[json!(foe), json!(gale), json!("Target_Counterspell_Success")]), ev(41, "CastSpellFailed", &[json!(gale), json!("Projectile_Fireball")])]);
         assert_eq!(s.outcome(gale, 39, |spell| spell == "Projectile_Fireball"), Some(false), "counterspelled: spent, not refused");
+        let numbered = |seq, name: &str, id: &str| ev(seq, name, &[json!(gale), json!("Projectile_Disintegrate"), json!("projectile"), json!(""), json!(id)]);
+        s.apply_all(&[numbered(42, "CastSpell", "203880"), numbered(43, "CastSpellFailed", "203880"), numbered(44, "CastSpellFailed", "0")]);
+        assert_eq!(s.outcome(gale, 41, |spell| spell.contains("Disintegrate")), Some(false), "made and loosed at a hit proxy, whatever the game says after");
+        assert_eq!(s.outcome(gale, 43, |spell| spell.contains("Disintegrate")), Some(true), "none was made for this one");
         for seq in 7..30 {
             s.apply(&ev(seq, "CastedSpell", &[json!(gale), json!("Projectile_FireBolt")]));
         }
@@ -937,8 +952,9 @@ mod tests {
         let mut s = GameState::default();
         let rolled = |seq, won: i64| ev(seq, "DialogRollResult", &[json!(wyll), json!(won), json!(talk), json!(0), json!(0)]);
         s.apply_all(&[ev(1, "DialogStarted", &[json!(talk), json!(16890)]), rolled(2, 0)]);
-        assert!(!s.passed_in_talk());
+        assert!(!s.passed_in_talk() && s.lost_roll.is_some());
         s.apply(&rolled(3, 1));
+        assert!(s.lost_roll.is_none());
         assert!(s.passed_in_talk());
         s.apply(&ev(4, "DialogEnded", &[json!(talk), json!(16890)]));
         assert!(!s.passed_in_talk() && s.passed.is_empty(), "the next talk begins afresh");

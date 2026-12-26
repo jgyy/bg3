@@ -20,6 +20,15 @@ const KEPT_DEAD: Duration = Duration::from_secs(45);
 /// How long after a fall was counted the game over it leads to is not counted again.
 pub(crate) const FALL_COUNTED: Duration = Duration::from_secs(60);
 
+/// Those the objective wants kept alive, in the fight under way.
+#[derive(Debug, Default)]
+pub(crate) struct Guarded {
+    /// who of them was dead already as it began
+    dead_before: Vec<&'static str>,
+    /// since when one of the others lies dead in it
+    dead_since: Option<Instant>,
+}
+
 impl Player {
     /// Counts a fall of the party and learns from it.
     pub(crate) fn note_fall(&mut self) {
@@ -75,15 +84,27 @@ impl Player {
     /// Emperor alone dominates the crown atop the brain). Gale fought on alone over his body for minutes, 2026-12-17.
     fn kept_dead(&mut self) -> Result<bool, BridgeError> {
         if !self.kept_fell()? {
-            self.kept_dead = None;
+            self.guarded.dead_since = None;
             return Ok(false);
         }
-        Ok(self.kept_dead.get_or_insert_with(Instant::now).elapsed() > KEPT_DEAD)
+        Ok(self.guarded.dead_since.get_or_insert_with(Instant::now).elapsed() > KEPT_DEAD)
     }
 
-    /// Whether one the objective wants kept alive lies dead now. (Minthara fell in the warehouse's fight, which was won and saved without her, 2026-12-25.)
+    /// Those the objective wants kept alive as a fight finds them.
+    pub(crate) fn guarded_now(&self) -> Result<Guarded, BridgeError> {
+        let mut dead_before = Vec::new();
+        for &kept in self.story.current().map(|o| o.guard).unwrap_or_default().iter().filter(|k| **k != story::HOST) {
+            if self.bridge.is("IsDead", kept)? {
+                dead_before.push(kept);
+            }
+        }
+        Ok(Guarded { dead_before, dead_since: None })
+    }
+
+    /// Whether one the objective wants kept alive has died in the fight under way, or the one just over. (Minthara fell in the warehouse's fight, which was won and saved without her, 2026-12-25.
+    /// Gortash, guarded at the Morphic Pool for a run with his pact, was dead since the day before: the ambush there, won in two rounds, was loaded away for him, 2026-12-26.)
     pub(crate) fn kept_fell(&self) -> Result<bool, BridgeError> {
-        for kept in self.story.current().map(|o| o.guard).unwrap_or_default().iter().filter(|k| **k != story::HOST) {
+        for kept in self.story.current().map(|o| o.guard).unwrap_or_default().iter().filter(|k| **k != story::HOST && !self.guarded.dead_before.contains(k)) {
             if self.bridge.is("IsDead", kept)? {
                 return Ok(true);
             }

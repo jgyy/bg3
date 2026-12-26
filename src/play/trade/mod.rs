@@ -32,6 +32,7 @@ use crate::play::{Player, Step};
 
 mod gift;
 mod kit;
+mod peace;
 pub(crate) use kit::arms_wanted;
 mod sale;
 pub(crate) mod shops;
@@ -176,6 +177,8 @@ struct Known {
 /// What the trading remembers.
 #[derive(Debug, Clone, Default)]
 pub struct Trade {
+    /// the fights with the shops' keepers, taken back
+    peace: peace::Peace,
     /// how far the trade under way has come
     stage: Stage,
     /// the trader of the trade under way
@@ -622,6 +625,11 @@ pub fn errand(player: &mut Player, host: &str, free: bool) -> Result<Option<Step
         // it takes the game down.)
         if !player.bridge.on_stage(&trader)? {
             leave(player, &format!("{trader} is off stage: it has left the world"));
+            return Ok(None);
+        }
+        // (Nor one who lies dead: the window over Derryth's body opened, and nothing could be bartered in it, 2026-12-26: "main character opening trade with dead npc".)
+        if player.bridge.is("IsDead", &trader)? {
+            leave(player, &format!("{trader} is dead"));
             return Ok(None);
         }
         log_info!(LOG, "asking {trader} to trade ({d:.1} m off)");

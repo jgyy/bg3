@@ -365,7 +365,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     let pursued = objective.filter(|o| whole && under_fire(o, foes, player.state.round));
     // (Not while one it is pursued with lies fallen: the Emperor alone dominates the crown, and is raised before anybody goes on.)
     let pursued = match pursued {
-        Some(o) if guard_fallen(player, o)? || part_done(player, who, &o.done)? => None,
+        Some(o) if guard_fallen(player, o)? || part_done(player, who, &o.done)? || closing::stays_out(player, who, o)? => None,
         pursued => pursued,
     };
     if let Some(o) = pursued {
@@ -520,6 +520,11 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
                 return Ok(Some(step));
             }
         }
+        // (A spell that harms none of them gives way to a cantrip that does.)
+        let vain = plain.as_ref().is_some_and(|(spell, _)| !afar.iter().any(|e| arts::harms(spell, &e.name, foes)));
+        if let Some((spell, enemy, cost)) = if vain { tactics::cantrip_at(player, who, t, &afar, foes)? } else { None } {
+            return struck_from_afar(player, who, t, spell, &enemy, &cost);
+        }
         if let Some((spell, cost)) = plain {
             let afar = arts::harmed(spell, &afar, foes);
             let range = cost.range.unwrap_or(SPELL_RANGE).min(SPELL_RANGE);
@@ -553,6 +558,9 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
                 return Ok(Some(Step::Acted(format!("walked towards {}", enemy.name))));
             }
             let Some(enemy) = Some(enemy).filter(|e| e.seen && e.distance <= range).or(another) else {
+                if let Some((spell, enemy, cost)) = tactics::cantrip_at(player, who, t, &afar, foes)? {
+                    return struck_from_afar(player, who, t, spell, &enemy, &cost);
+                }
                 // (Nobody in range, and no way nearer to that one: nearer to whichever of the others there is a way to. The wizard
                 // and the cleric passed six turns at a chasm's edge, the one enemy looked at being beyond it.)
                 let mut others: Vec<&Foe> = afar.iter().filter(|e| e.name != enemy.name && !e.asleep).collect();
@@ -565,12 +573,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
                 }
                 return idle(player, who, t, foes);
             };
-            player.combat.foes.insert(enemy.name.clone());
-            player.combat.last_target = Some(enemy.name.clone());
-            player.combat.strikes(player.state.round);
-            log_info!(LOG, "{who} casts {spell} at {}", enemy.name);
-            cast(player, who, t, spell, &cost, &enemy.name)?;
-            return Ok(Some(Step::Acted(format!("struck at {}", enemy.name))));
+            return struck_from_afar(player, who, t, spell, &enemy.name, &cost);
         }
     }
     // (With only those to be knocked out left, a caster still strikes from afar while one of them is far from falling: a
@@ -808,6 +811,34 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
         }
     }
     Ok(None)
+}
+
+/// Has `who` cast `spell` at `enemy`, in range and in sight.
+fn struck_from_afar(player: &mut Player, who: &str, t: &mut Turn, spell: &'static str, enemy: &str, cost: &Cost) -> Result<Option<Step>, BridgeError> {
+    player.combat.foes.insert(enemy.to_string());
+    player.combat.last_target = Some(enemy.to_string());
+    player.combat.strikes(player.state.round);
+    log_info!(LOG, "{who} casts {spell} at {enemy}");
+    cast(player, who, t, spell, cost, enemy)?;
+    Ok(Some(Step::Acted(format!("struck at {enemy}"))))
+}
+
+/// How long an enemy who has a hold on one of the party is left to play its turn.
+const ANOTHER_S: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Whether the turn of `who` is an enemy's to play, who has a hold on it (asked as the turn begins): it is given no order. (Gale, charmed by Haarlep, was played on against the party's enemies
+/// as he saw them, his own spirit weapon first, and read a scroll of revivify over an imp, 2026-12-26.) After a while it is looked at again.
+pub(super) fn another_s(player: &Player, who: &str, t: &mut Turn) -> Result<bool, BridgeError> {
+    if let Some(since) = t.held {
+        return Ok(since.elapsed() < ANOTHER_S);
+    }
+    if t.knows.is_some() || !player.bridge.in_party(who)? {
+        return Ok(false);
+    }
+    let Some(status) = crate::play::party::controlling_status(player, who)? else { return Ok(false) };
+    log_info!(LOG, "{who}'s turn is an enemy's to play ({status}): it is given no order");
+    t.held = Some(Instant::now());
+    Ok(true)
 }
 
 /// An action nothing was found to strike with, spent on what the pack holds rather than wasted: at a hard fight a scroll read on its reader (haste, a

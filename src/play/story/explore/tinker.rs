@@ -138,7 +138,8 @@ pub(super) fn tinker(player: &mut Player, who: &str, level: &str, from: Pos, nam
     // (Not by what the party is no match for yet, nor in ground it keeps out of; and, as the party explores, only what is near.)
     let mut dangers = travel::dangers(player, from)?;
     dangers.extend(super::super::hunt::beyond(player, who, from)?);
-    let closed = closed_off(player, level);
+    let mut closed = closed_off(player, level);
+    closed.extend(super::rooms::shut(name, level));
     let busy = player.story.explore.tool.as_ref().map(|(id, _)| id.clone());
     // (The one walked to stays the one, to its end or its time: the nearest, picked afresh at each step, swapped between two
     // buttons on different floors of one hall, each "0 m off" and out of reach, and the time of neither ran out.)
@@ -234,22 +235,27 @@ pub(super) fn standing(player: &Player, ids: &[String], owned: bool) -> Result<V
     Ok(found)
 }
 
-/// Where everything is touched (the prologue's ship), a second look once all of it seems done: the ground and the things no walk led to
-/// are tried again (doors opened and ladders climbed since may lead to them now), once. The second time nothing is left to try, what was
-/// never reached is told, and None.
+/// Where everything is touched (the prologue's ship), a second look at the end of each pass `name`, about its own ground: the ground and the things no walk led to
+/// are tried again (doors opened and ladders climbed since may lead to them now), once. None where nothing was left out, and the second time, when what was
+/// never reached is told.
 pub(super) fn look_again(player: &mut Player, level: &str, name: &str) -> Option<Step> {
     if !super::super::loot::touch::everything_on(level) {
         return None;
     }
+    // (A chest left for want of a walk and emptied since is no thing to go back to: a hundred metres were walked for one so, 2026-12-26.)
+    let loot = &player.story.loot;
     let explorer = &mut player.story.explore;
-    if !explorer.looked_again.insert(level.to_string()) {
+    explorer.tools_left.retain(|id| !loot.is_emptied(id));
+    let ground = explorer.tiles.iter().flat_map(|(_, all)| all).any(|t| explorer.unreached.1.contains(&t.key) && super::rooms::open(name, level, t.spot));
+    let first = explorer.looked_again.insert(name.to_string());
+    if !first || explorer.tools_left.is_empty() && !ground {
         if explorer.tools_left.is_empty() {
             return None;
         }
         log_info!(LOG, "{name}: never reached on a second look: {}", std::mem::take(&mut explorer.tools_left).into_iter().collect::<Vec<_>>().join(", "));
         return None;
     }
-    log_info!(LOG, "{name}: a second look about {level}: {} things and what ground no walk led to are tried again", explorer.tools_left.len());
+    log_info!(LOG, "{name}: a second look about: {} things and what ground no walk led to are tried again", explorer.tools_left.len());
     explorer.unreached.1.clear();
     explorer.failed.remove(level);
     if let Some(stood) = explorer.stood_by.get_mut(level) {

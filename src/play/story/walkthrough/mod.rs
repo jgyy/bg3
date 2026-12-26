@@ -36,6 +36,8 @@ pub enum Goal {
     Shock(&'static Struck),
     /// work the Adamantine Forge: mould and ore set in, the platform down, the lava in, Grym beaten, the hammer brought down
     Forge,
+    /// move the pieces of a board as its riddle is solved (see [`super::strikes::board`])
+    Play(&'static [Game]),
     /// have whoever of the party can step through the mists do so over a gap nobody walks round, and find the waypoint beyond it
     Vanish(&'static Gap),
     /// hunt the enemies the party can beat, for their experience (see [`super::hunt`])
@@ -78,6 +80,28 @@ pub struct Struck {
     pub before: crate::bridge::osi::Pos,
     /// the spot it goes to behind it
     pub beyond: crate::bridge::osi::Pos,
+}
+
+/// One of the ways a board may be set up, and what solves it (see [`super::strikes::board`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Game {
+    /// the global flag that tells the board is set up so ("" for the one no flag tells of, the last)
+    pub told_by: &'static str,
+    /// the party's own moves, one after the other (the board makes the other side's)
+    pub moves: &'static [Move],
+}
+
+/// A move on a board.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Move {
+    /// the piece, used as a player clicks on it
+    pub piece: &'static str,
+    /// what using it has its user cast at the square it is to go to
+    pub spell: &'static str,
+    /// the square it stands on before the move
+    pub from: &'static str,
+    /// the square it goes to
+    pub to: &'static str,
 }
 
 /// A gap with a waypoint beyond it (see [`super::strikes`]).
@@ -270,8 +294,8 @@ pub struct Objective {
     pub casts: &'static [(&'static str, &'static str)],
     /// whether it leads into a hard fight: the party takes a long rest first when it is worn
     pub rested: bool,
-    /// global story flags that tell the objective went wrong beyond mending (a roll failed and turned a talk into a
-    /// fight the party cannot win): the last save is loaded, as a player loads one
+    /// global story flags that tell the objective went wrong beyond mending (an answer turned a talk into a
+    /// fight the party cannot win): the last save is loaded, as a player loads one, but never for a lost roll (see `dialog::fate`)
     pub undo: &'static [&'static str],
     /// what must hold before this objective, and everything after it in its level, is taken up (a gate: while it does not,
     /// the line stops here, and what was given up is tried again)
@@ -300,8 +324,7 @@ pub struct Objective {
     /// whether a check of the host's lies ahead (a talk that turns on one roll): the cleric's guidance is kept on
     /// it while it walks there
     pub guided: bool,
-    /// how many times a roll lost in its talk is taken back by loading the save (0: the usual few), and a talk is then lost only when its own
-    /// answers were given, not another's a companion had pending: the Emperor's gift is asked until it is won
+    /// how many times its thing is used before it is left (0: the usual few): a use that is one roll of somebody's, had as often as wanted
     pub retries: u32,
     /// whether it is a side matter: left sooner when nothing comes of it (see `story::orders::patience`), rather
     /// than the story waiting half an hour for it
@@ -401,7 +424,7 @@ pub(crate) use act1::sweep::{at_peace, fought_out, prey_at_peace, spared, BY_MAP
 pub(crate) use act1::{BENRYN, CAVE_IN_CLEARED, INN_DOOR, LEADERS_DEAD};
 mod act2;
 mod curse;
-mod ending;
+pub(in crate::play::story) mod ending;
 mod fought;
 mod gone;
 pub(crate) use act2::{captives_owed, hall_taken, is_of_the_jailbreak, jailed_chance_lost, MOONRISE_VISIT, PRISON_LEVEL, TRIP};
@@ -746,7 +769,7 @@ mod tests {
                     assert!(!items.is_empty() && items.iter().all(|t| t.len() > 36 && t.as_bytes()[t.len() - 37] == b'_'), "{}", o.name);
                     continue;
                 }
-                Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop(_) | Goal::Forge | Goal::Lay(_) | Goal::Busk => continue,
+                Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop(_) | Goal::Forge | Goal::Lay(_) | Goal::Busk | Goal::Play(_) => continue,
             };
             assert!(target.len() > 36 && target.as_bytes()[target.len() - 37] == b'_', "{}: {target}", o.name);
         }

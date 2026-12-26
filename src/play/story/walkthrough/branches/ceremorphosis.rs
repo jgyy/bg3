@@ -26,7 +26,7 @@ pub(super) const CEREMORPH: Branch = Branch {
     name: "ceremorphosis",
     achievement: CEREMORPHOSIS,
     from: IN_THE_PRISM,
-    begins: "give the Emperor the stones",
+    begins: "refuse the Emperor the stones",
     legs: &[
         Leg::Own(&[
             Objective {

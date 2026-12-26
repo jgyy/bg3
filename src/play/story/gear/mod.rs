@@ -117,6 +117,8 @@ pub struct Gear {
     hoard: Option<(Instant, Vec<(String, String)>)>,
     /// who was of the party when it was last dressed from the camp's chest, and how often it was since it came to camp
     dressed: (Vec<String>, u32),
+    /// since when the party is in its camp
+    camped: Option<Instant>,
     /// what was sent to the camp's chest to learn which chest it is
     sent: Option<String>,
     /// when the party's weapons were last seen to

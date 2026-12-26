@@ -32,7 +32,8 @@ pub(super) fn quests(player: &mut Player, who: &str, level: &str, from: Pos, nam
         // (Not into what the party is no match for yet, nor into ground it keeps out of: as the tiles are left.)
         let mut dangers = travel::dangers(player, from)?;
         dangers.extend(crate::play::story::hunt::beyond(player, who, from)?);
-        let closed = closed_off(player, level);
+        let mut closed = closed_off(player, level);
+        closed.extend(super::rooms::shut(name, level));
         let mut open: Vec<([f64; 2], (i32, i32))> = markers
             .iter()
             .filter(|m| m.kind == "QuestMarker")
@@ -186,10 +187,11 @@ pub(super) fn extras(player: &mut Player, who: &str, level: &str, from: Pos, nam
     if !crate::play::story::loot::touch::everything_on(level) {
         return Ok(None);
     }
-    if let Some(step) = crate::play::talkers::remaining(player, who)? {
-        return Ok(Some(step));
-    }
-    if let Some(step) = crate::play::story::loot::sweep(player, who)? {
+    // (Each room's by the room's own pass, the helm's people by nobody: a man in a pod was gone back to over 279 m, and the mind flayer beyond the helm's door
+    // after him, 2026-12-26. What lies about is on the tour itself.)
+    let mut closed = closed_off(player, level);
+    closed.extend(super::rooms::shut(name, level));
+    if let Some(step) = crate::play::talkers::remaining(player, who, &closed)? {
         return Ok(Some(step));
     }
     tinker(player, who, level, from, name, None)

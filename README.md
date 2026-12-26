@@ -564,7 +564,7 @@ counter in its top left corner (MangoHud's, where installed; `--no-fps-counter` 
 with lowered graphics (FSR upscaling from a fraction of the resolution) and a frame-rate ladder that goes both ways,
 judged by the average frame rate at 1x speed (every few minutes the game is slowed to normal speed for some seconds and
 its frames counted; the last three such counts are averaged): a step lower below 30 fps, a step higher above 60, FSR's share of the resolution being the first dial
-(at most 46 frames are drawn in a real second, `MOST_FRAMES`, so that the graphics chip has time for the other windows: at 60 it was busy 99% of its time
+(at most 38 frames are drawn in a real second, `MOST_FRAMES`, and 30 while talks and scenes play at 1x, `CALM_FRAMES`, so that the graphics chip has time for the other windows: at 60 it was busy 99% of its time
 and they flickered; while that limit holds the ladder is climbed by hand only, by the number in the state folder's `graphics_step`)
 (the game is saved and started again at a quiet moment, since it reads its settings as it starts; a step the frame rate
 fell under 30 on is not climbed back onto); restarts a crashed or hung game (a game whose own process is gone at once: the integrated GPU's

@@ -8,6 +8,7 @@
 mod allies;
 mod answers;
 pub(crate) mod checks;
+pub(crate) mod fate;
 mod finale;
 mod scenes;
 mod urge;
@@ -172,7 +173,7 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     }
     let die = w.named("d20").or_else(|| w.named("DiceImg")).and_then(|d| d.centre());
     let Some([x, y]) = die else { return Ok(Some(Step::Waited("the dice are not shown yet".into()))) };
-    if dice_busy(player) {
+    if dice_busy(player) || list_awaited(player, w) {
         return Ok(Some(Step::Waited("the dice are rolling".into())));
     }
     let check = w.texts().into_iter().take(3).collect::<Vec<_>>().join(" / ");
@@ -185,6 +186,9 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     let scale = measured.unwrap_or_else(|| CLICK_SCALES[player.story.click_scale % CLICK_SCALES.len()]);
     if let Some(step) = bonus(player, w, &check, scale)? {
         return Ok(Some(step));
+    }
+    if player.story.boost.deck(&check).landing(checks::total(&w.texts())) {
+        return Ok(Some(Step::Waited("the bonus is to show on the roll first".into())));
     }
     // Dice that do not roll for the clicking are another's to roll: the game shows a check to whoever of the party
     // is selected, and only the one who speaks rolls it. The host is selected again (it is the one the bot talks
@@ -248,6 +252,16 @@ fn dice_busy(player: &mut Player) -> bool {
     }
 }
 
+/// How long a talk's roll is given for its "Add Bonus" list to come up, from when its window is first seen.
+const LIST_BY: Duration = Duration::from_millis(1300);
+
+/// Whether the roll of a talk is to wait for its bonus list yet: it comes up a while after the dice do, later than a lock's. (Thrown a quarter of a second after the window came, the dice of no talk had
+/// Guidance or any bonus for a day, 2026-12-26.)
+fn list_awaited(player: &Player, w: &Node) -> bool {
+    let first = player.story.rolling.is_none() && player.state.in_dialog();
+    first && player.story.dice.is_some_and(|(at, _)| at.elapsed() < LIST_BY) && !w.walk().into_iter().any(|n| ["AddBonusButton", "CloseBoostListButton"].contains(&n.name.as_str()))
+}
+
 /// The button that rolls failed dice again for a point of inspiration, and the pane that holds it (there after a failure alone, while
 /// the party has a point left), where the points are told too.
 const AGAIN: (&str, &str) = ("RollAgainButton", "RerollPaneContent");
@@ -259,10 +273,10 @@ fn points(texts: &[&str]) -> Option<u32> {
     texts.iter().rev().find_map(|t| t.trim_end().strip_suffix(')')?.rsplit('(').next()?.trim().parse().ok())
 }
 
-/// Whether a point of inspiration is worth rolling a check again with so many `held`: any check of a conversation (`talk`), which is
-/// had but once; a lock's or a trap's only out of a full purse, where the next point earned would be lost.
-fn worth_a_point(talk: bool, held: u32) -> bool {
-    held >= FULL || held > 0 && talk
+/// Whether a point of inspiration is worth rolling a check again with so many `held`: one of a conversation (`talk`, had but once) as [`checks::worth_again`]
+/// tells; a lock's or a trap's only out of a full purse, where the next point earned would be lost.
+fn worth_a_point(talk: bool, held: u32, dc: Option<i64>, matters: bool) -> bool {
+    held >= FULL || talk && checks::worth_again(held, dc, matters)
 }
 
 /// Rolls failed dice again for a point of inspiration where it is worth one (bg3.wiki/wiki/Inspiration: as often as there are points,
@@ -279,8 +293,9 @@ fn again(player: &mut Player, w: &Node) -> Result<Option<Step>, BridgeError> {
         log_debug!(LOG, "{check}: failed; the {held} points of inspiration are kept for the docks");
         return Ok(None);
     }
-    if !worth_a_point(talk, held) {
-        log_debug!(LOG, "{check}: failed; the {held} points of inspiration are kept for a conversation");
+    let (dc, matters) = (player.story.boost.deck(&check).dc, player.story.current().is_some_and(|o| !o.undo.is_empty()));
+    if !worth_a_point(talk, held, dc, matters) {
+        log_info!(LOG, "{check}: failed (difficulty {dc:?}); the {held} points of inspiration are kept for a harder check of a conversation");
         return Ok(None);
     }
     if dice_busy(player) {
@@ -304,8 +319,9 @@ const BONUS_STEPS: u8 = 8;
 fn bonus(player: &mut Player, w: &Node, check: &str, scale: f64) -> Result<Option<Step>, BridgeError> {
     // (Whether the roll is a hard one is told once, by the bonus it had before any was added: an item is used up only on such a roll.)
     if player.story.boost.deck(check).hard.is_none() {
-        let hard = checks::hard(&w.texts());
-        player.story.boost.deck(check).hard = Some(hard);
+        let texts = w.texts();
+        let deck = player.story.boost.deck(check);
+        (deck.hard, deck.dc) = (Some(checks::hard(&texts)), checks::difficulty(&texts));
     }
     let deck = player.story.boost.deck(check).clone();
     if deck.steps >= BONUS_STEPS {
@@ -334,7 +350,9 @@ fn bonus(player: &mut Player, w: &Node, check: &str, scale: f64) -> Result<Optio
         match next {
             Some((name, at)) => {
                 log_info!(LOG, "{check}: {name} is added to the roll");
-                player.story.boost.deck(check).clicked.push(name);
+                let deck = player.story.boost.deck(check);
+                deck.clicked.push(name);
+                deck.before = checks::total(&w.texts()).map(|total| (total.to_string(), Instant::now()));
                 ("added a bonus to the roll", Err(at))
             }
             None => ("closed the bonus list", Ok(close.id)),
@@ -503,9 +521,11 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         return Ok(Step::Waited("a dialog line is playing".into()));
     }
     player.story.line = None;
-    if offered.iter().all(|a| SPLITS.iter().any(|w| a.text.to_lowercase().contains(w))) {
-        // Every answer left sets the party's own against each other (a roll failed): none is given. The last save
-        // is loaded and the moment played again, as a player takes it back.
+    // (An answer whose roll was lost before a load is not given again: no roll is thrown twice.)
+    let offered = player.story.boost.fate.unthrown(offered);
+    if offered.iter().all(|a| SPLITS.iter().any(|w| a.text.to_lowercase().contains(w))) && !fate::decided(player) {
+        // Every answer left sets the party's own against each other: none is given. The last save
+        // is loaded and the moment played again, as a player takes it back. (Not where a lost roll led there: the dice stand.)
         if !player.reload {
             log_info!(LOG, "every answer offered turns the party on itself ({:?}): none is given, a save is loaded", offered.iter().map(|a| a.text.as_str()).collect::<Vec<_>>());
             player.reload = true;
@@ -620,9 +640,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
     picked.push(i);
     player.story.menu = Some(Menu::answered(texts, picked, now, player.story.menu.take()));
     let pick = &offered[i];
-    if player.story.current().is_some_and(|o| o.prefer.iter().any(|p| pick.text.to_lowercase().contains(&p.to_lowercase()))) {
-        player.story.own_answer = Some(now);
-    }
+    player.story.boost.fate.answered(&pick.text, player.state.lost_roll);
     log_info!(LOG, "answering: {:?} (of {:?})", pick.text, offered.iter().map(|a| a.text.as_str()).collect::<Vec<_>>());
     if let Some(talk) = player.state.dialogs.iter().rev().find(|(_, d)| !idle_chat(d)).map(|(id, _)| *id) {
         super::story::explore::limits::heed(player, talk)?;
@@ -644,7 +662,8 @@ fn talk_gone_wrong(player: &mut Player, offered: &[Answer], prefer: &[&str]) -> 
     let talk = player.state.dialogs.values().rev().find(|d| !idle_chat(d)).cloned().unwrap_or_default();
     // (Where jail is all that is left, it is taken back every time: there is no answer to give.)
     let only_jail = offered.iter().all(|a| SURRENDERS.iter().any(|w| a.text.to_lowercase().contains(w)));
-    if !player.story.dead_ends.insert(talk.clone()) && !only_jail {
+    // (And nothing else is, where a lost roll led there: the dice stand.)
+    if (fate::decided(player) || !player.story.dead_ends.insert(talk.clone())) && !only_jail {
         return Ok(None);
     }
     if let Some((deed, left)) = only_jail.then(|| player.story.caught()).flatten() {
@@ -673,8 +692,8 @@ mod tests {
         assert_eq!(points(&["Reroll", "Inspiration", "(3)"]), Some(3));
         assert_eq!(points(&["Use Inspiration", "Points: (2)"]), Some(2));
         assert_eq!(points(&["Reroll"]), None);
-        assert!(worth_a_point(true, 1) && !worth_a_point(true, 0));
-        assert!(!worth_a_point(false, 3) && worth_a_point(false, 4), "a lock is tried again anyhow");
+        assert!(worth_a_point(true, 1, Some(30), false) && !worth_a_point(true, 0, Some(30), false) && !worth_a_point(true, 1, Some(10), false));
+        assert!(!worth_a_point(false, 3, Some(30), false) && worth_a_point(false, 4, None, false), "a lock is tried again anyhow");
     }
 
     #[test]

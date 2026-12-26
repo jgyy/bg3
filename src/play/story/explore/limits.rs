@@ -30,8 +30,8 @@ const CAZADORS: &str = "look into the cellars by Gortash's people";
 /// storming it is an objective of its own.
 pub(super) const OFF_LIMITS: [(&str, [f64; 6], &str); 12] = [
     // (The Nautiloid's helm, west of its door at [-22, -389]: the last fight begins as it is walked into, and the ship crashes with it. The explorer
-    // went for ground beyond that door with nineteen parts of the ship not seen yet, and nothing leads back to them, 2026-12-23.)
-    ("TUT_Avernus_C", [-300.0, -23.0, -460.0, -368.0, -1.0e9, 1.0e9], HELM),
+    // went for ground beyond that door with nineteen parts of the ship not seen yet, and nothing leads back to them, 2026-12-23. The torn deck lies beneath it.)
+    ("TUT_Avernus_C", [-300.0, -23.0, -460.0, -368.0, 13.5, 1.0e9], HELM),
     ("SCL_Main_A", [-260.0, -40.0, -310.0, -95.0, -1.0e9, 1.0e9], "storm Moonrise Towers up to the door of its roof"),
     // (The road to the towers' gate, where an army's guards take the party and a scene sets it down in the prison pocket far to the
     // east, its belongings taken and the only way out a portal that kills: the explorer went in at about [-282, -20] on 2026-12-07. Its east
@@ -130,7 +130,7 @@ pub(crate) fn not_yet(player: &Player, level: &str, until: &str) -> bool {
 }
 
 /// Whether `at` lies in one of `boxes` (east, north and height each between the box's two numbers for it).
-pub(super) fn within(boxes: &[[f64; 6]], at: Pos) -> bool {
+pub(crate) fn within(boxes: &[[f64; 6]], at: Pos) -> bool {
     boxes.iter().any(|b| at[0] >= b[0] && at[0] <= b[1] && at[2] >= b[2] && at[2] <= b[3] && at[1] >= b[4] && at[1] <= b[5])
 }
 

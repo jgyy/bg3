@@ -270,6 +270,9 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             if let Some(step) = super::strikes::once_over(player, o) {
                 return Ok(step);
             }
+            if let Some(step) = super::strikes::pool::bathe(player, who, o, item)? {
+                return Ok(step);
+            }
             // What the party carries is used out of the pack of whoever has it (a bell rung, a potion drunk).
             if let Some(holder) = super::loot::jars::holder(player, item)? {
                 if player.bridge.in_party(&holder)? {
@@ -367,19 +370,6 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 if let Some(step) = crate::play::dialog::checks::before_talk(player, who, npc, o)? {
                     return Ok(step);
                 }
-                // (A talk that turns on a roll is begun from a save made beside whoever it is with: a roll lost is taken back to
-                // there. See below.)
-                if rolled(o) {
-                    if player.story.saved_for != Some(o.name) {
-                        player.story.saved_for = Some(o.name);
-                        log_info!(LOG, "{}: a roll ahead: saving the game (quicksave)", o.name);
-                        player.save()?;
-                        return Ok(Step::Acted(format!("{}: saved before the roll", o.name)));
-                    }
-                    if player.saved_at.is_some_and(|t| t.elapsed() < waypoint::AFTER_SAVE) {
-                        return Ok(Step::Waited(format!("{}: the game is being saved", o.name)));
-                    }
-                }
                 // (An animal is spoken to with the tongue of animals where the host can come by it: a spell it knows, a
                 // potion it carries. The walkthrough's talks are the host's own.)
                 if crate::play::talkers::animal(player, npc)? {
@@ -392,14 +382,6 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 // (Asked a moment ago: the conversation is given time to begin.)
                 if player.story.asked_to_talk.is_some_and(|t| t.elapsed() < TALK_BEGINS) {
                     return Ok(Step::Waited(format!("{}: asked to talk", o.name)));
-                }
-                if rolled(o) && lost(player, o) && player.story.talks == (o.name, 1) && player.undone < if o.retries > 0 { o.retries } else { ROLLED_AGAIN } {
-                    // (The talk is over and the roll was lost: whoever it was with says no more.)
-                    player.undone += 1;
-                    player.story.talks = ("", 0);
-                    log_info!(LOG, "{}: the roll was lost: loading the last save to try again (try {})", o.name, player.undone + 1);
-                    player.reload = true;
-                    return Ok(Step::Acted(format!("{}: taken back", o.name)));
                 }
                 // (An optional talk that does not bring the objective about is not asked for ever: a squirrel only one who
                 // speaks with animals befriends was talked to for eight minutes.)
@@ -493,13 +475,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             let members = crate::play::dialog::checks::try_order(player, o.name, tried)?;
             let Some(member) = members.get(tried) else {
                 player.story.sequence = None;
-                if player.undone < TRY_AGAIN {
-                    // Every roll failed: taken back, as a player loads the save before it and tries again.
-                    player.undone += 1;
-                    log_info!(LOG, "{}: everybody has tried, and nothing came of it: loading the last save to try again (try {})", o.name, player.undone + 1);
-                    player.reload = true;
-                    return Ok(Step::Acted(format!("{}: taken back", o.name)));
-                }
+                // (Every roll lost: the dice stand, and no save is loaded to throw them again.)
                 log_info!(LOG, "{}: everybody has tried, and nothing came of it: given up", o.name);
                 player.story.give_up_for_nothing(o.name);
                 return Ok(Step::Acted(format!("gave up on {}", o.name)));
@@ -672,6 +648,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             player.story.give_up(o.name);
         }
         Goal::Shock(struck) => return shock(player, who, o, struck),
+        Goal::Play(games) => return super::strikes::board::play(player, who, o, games),
         Goal::Vanish(gap) => return super::strikes::vanish(player, who, o, gap),
         Goal::Cast(spell, obj) => {
             if travel::walk_up(player, who, obj, super::strikes::cast_from(spell), super::strikes::cast_from(spell), o.name)? {
@@ -907,27 +884,6 @@ const USE_ANSWERS: Duration = Duration::from_secs(4);
 const WALL_ANSWERS: Duration = Duration::from_secs(12);
 /// How long a conversation asked for is given to begin before it is asked for again.
 const TALK_BEGINS: Duration = Duration::from_millis(2500);
-
-/// How many times a talk whose roll was lost is taken back before it is left (its checks together are won about two times in
-/// five). (Three: where the save holds the answer given already, the duergar elder who offered only "Leave." was walked to nine
-/// times over, 2026-12-19: "the character kept on looping in grymforge".)
-const ROLLED_AGAIN: u32 = 3;
-
-/// Whether the talk of the objective `o`, over without bringing it about, lost its roll: a conversation was had (where `retries` is asked for, the one the
-/// objective is for).
-fn lost(player: &Player, o: &Objective) -> bool {
-    if o.retries > 0 {
-        player.story.talk_entered()
-    } else {
-        player.story.talk_began()
-    }
-}
-
-/// Whether the objective is a talk that turns on a roll of the host's, and is lost for good with it (the hatchery's keeper
-/// speaks no more of the egg to whoever failed to move him).
-fn rolled(o: &Objective) -> bool {
-    matches!(o.goal, Goal::Talk(_)) && o.guided && !o.undo.is_empty()
-}
 
 /// The spell that is itself the talk with a body: no body answers one who walks up and speaks to it. (Cast by the cheapest way of the
 /// whole party's, `dead::WAYS`: the cleric's is a ritual out of a fight, its action alone, no slot spent nor written down.)

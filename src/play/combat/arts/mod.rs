@@ -130,7 +130,7 @@ pub(super) fn cast_at(player: &mut Player, who: &str, t: &mut Turn, spell: &str,
 }
 
 /// How far `a` is from `b`, height and all, in metres.
-fn apart(a: Pos, b: Pos) -> f64 {
+pub(super) fn apart(a: Pos, b: Pos) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 

@@ -451,7 +451,7 @@ const FOG_CLOUD: (f64, Duration) = (7.0, Duration::from_secs(66));
 fn call_up_fog(player: &mut Player, who: &str, what: &str, name: &str) -> Result<bool, BridgeError> {
     use crate::play::combat::budget;
     let (Some(door), doer) = (player.bridge.position(what)?, player.bridge.position(who)?) else { return Ok(false) };
-    let at = doer.filter(|at| flat_distance(*at, door) <= FOG_WITHIN).unwrap_or(door);
+    let Some(at) = keys::clear_of_folk(player, what, doer.filter(|at| flat_distance(*at, door) <= FOG_WITHIN).unwrap_or(door))? else { return Ok(false) };
     player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
     let party = story::party(player)?;
     for (spell, member) in FOGS.iter().flat_map(|spell| party.iter().map(move |member| (*spell, member))) {
@@ -540,7 +540,8 @@ pub(crate) fn batter(player: &mut Player, who: &str, door: &str, name: &str) -> 
     }
     let now = player.bridge.hitpoints(door)?.unwrap_or_default();
     let (volleys, first) = player.story.loot.locks.battered.get(door).copied().unwrap_or((0, now));
-    if !gives_way(volleys, now, first) || held_shut(player, door) || onlookers(player, door, who)? != Eyes::None {
+    // (Nobody minds for one that is nobody's: the allies called into the fight stood by the High Hall's gate, and six rolls were lost at it, 2026-12-26.)
+    if !gives_way(volleys, now, first) || held_shut(player, door) || owned(player, door)? && onlookers(player, door, who)? != Eyes::None {
         return Ok(false);
     }
     player.story.loot.locks.battered.insert(door.to_string(), (volleys + 1, first));

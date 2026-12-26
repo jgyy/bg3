@@ -17,6 +17,10 @@ use crate::play::story::travel::{self, ladder};
 use crate::play::Player;
 use crate::{log_debug, log_info};
 
+/// How far off a closed door in the way of a climb or gap is opened from, in metres (the game walks who uses it up to it, over ground the map leaves out).
+const DOOR_BEFORE: f64 = 10.0;
+/// How long a passage behind a shut door is left out of the ways.
+const BEHIND_A_DOOR: Duration = Duration::from_secs(15);
 /// How long after a climb or gap without an item was ordered a walker that has not stirred from where it stood is taken to be on none.
 const CLIMB_BEGINS: Duration = Duration::from_millis(1500);
 /// How far a walker gets from where it was ordered, to have begun a climb or gap, in metres.
@@ -171,6 +175,14 @@ pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name
             player.travel.chart.way = None;
             return Ok(false);
         }
+        // (A closed door right before it is opened first: the step up behind the Wyrmway's door of Courage was ordered six times through the shut door, and the trial given up, 2026-12-26.)
+        if let Some(at) = player.bridge.position(who)? {
+            let door = super::doors::closed_door(player, at, far)?;
+            let door = door.and_then(|door| player.travel.chart.fixtures.doors.iter().find(|(d, spot)| *d == door && flat_distance(at, *spot) <= DOOR_BEFORE).cloned());
+            if let Some((door, spot)) = door.filter(|(door, _)| !player.travel.chart.shut.contains_key(door)) {
+                return try_door(player, who, &door, spot, name);
+            }
+        }
         log_info!(LOG, "{name}: {who} takes the climb to [{key}]");
         if let Some(at) = player.bridge.position(who)? {
             player.travel.chart.climbed_from.insert(guid(who).to_string(), at);
@@ -240,9 +252,21 @@ pub(crate) fn climb(player: &mut Player, who: &str, ladder: &str, far: Pos, name
     if ladder::taken(player, who)? {
         return Ok(true);
     }
+    let foot = player.bridge.position(who)?.unwrap_or_default();
+    // (Nor through a door that is shut: the game carries out the use of what stands right behind one. Six tries at the lock of the Wyrmway's way down had failed, and the party was in the
+    // dragon's hall all the same by the passage a metre and a half behind it, 2026-12-26: that is cheating.)
+    if let Some(at) = player.bridge.position(ladder)? {
+        if let Some(door) = super::doors::closed_door(player, foot, at)?.filter(|door| !same(door, ladder)) {
+            log_info!(LOG, "{name}: the {ladder} lies behind {door}, which is shut: not taken");
+            // (Noted as of a while ago: the door may open any moment, and the passage is asked about again soon.)
+            let now = Instant::now();
+            player.travel.chart.tired.insert(ladder.to_string(), now.checked_sub(passages::LADDER_TIRED.saturating_sub(BEHIND_A_DOOR)).unwrap_or(now));
+            player.travel.chart.way = None;
+            return Ok(false);
+        }
+    }
     player.travel.chart.climbs.push((who.to_string(), ladder.to_string(), Instant::now()));
     passages::by_itself(player, who, ladder, far)?;
-    let foot = player.bridge.position(who)?.unwrap_or_default();
     ladder::note(player, who, ladder, foot, far[1], name);
     if player.story.host().is_some_and(|host| same(host, who)) {
         player.arrival.order(foot, far, Instant::now());

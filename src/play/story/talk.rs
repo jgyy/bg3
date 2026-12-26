@@ -185,12 +185,6 @@ impl Story {
     pub fn talk_began(&self) -> bool {
         self.asked_to_talk.zip(self.dialog_seen).is_some_and(|(asked, seen)| seen >= asked)
     }
-
-    /// Whether an answer of the objective's own wishes was given since the last talk was asked for: the talk the objective is for was had, and
-    /// not another that a companion had pending first (Karlach's engine came before the gift, and was no roll lost).
-    pub fn talk_entered(&self) -> bool {
-        self.asked_to_talk.zip(self.own_answer).is_some_and(|(asked, own)| own >= asked)
-    }
 }
 
 #[cfg(test)]

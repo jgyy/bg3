@@ -225,6 +225,8 @@ pub struct Turn {
     mute: bool,
     /// how many orders the game refused
     refused: u32,
+    /// since when an enemy plays the turn (see [`acting::another_s`])
+    held: Option<Instant>,
     /// whether a spot with an enemy in sight, and one out of their sight, was looked for this turn (see `closing::sight`)
     sought: bool,
     /// where the enemies stood that were to be seen from there, till that is looked at
@@ -329,8 +331,8 @@ pub struct Combat {
     laid: classes::Laid,
     /// who (by GUID) has cast in this fight what it keeps its mind on
     concentrating: BTreeSet<String>,
-    /// whether each character met in this fight is the party's to play (asked once)
-    ours: BTreeMap<String, bool>,
+    /// whether each character met in this fight is the party's to play, and when that was asked
+    ours: BTreeMap<String, (bool, Instant)>,
     /// when the party members out of the fight were last looked for
     gathered: Option<Instant>,
     /// what each spell costs, from the game's data
@@ -657,9 +659,9 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
         // (The others whose turn runs go on with theirs meanwhile.)
         return Ok(None);
     }
-    if player.bridge.hitpoints(who)? == Some(0) {
+    if player.bridge.hitpoints(who)? == Some(0) || acting::another_s(player, who, t)? {
         // Down: it can do nothing with its turn (until one of the others gets it up), and its turn is ended with
-        // theirs, for the game waits for its End Turn like anybody's.
+        // theirs, for the game waits for its End Turn like anybody's. (Or an enemy plays it.)
         return Ok(None);
     }
     moves::slayer::learn(player, who, t)?;
@@ -789,7 +791,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
             return Ok(Some(step));
         }
     }
-    if let Some(step) = mind::off_the_orb(player, who, t, &foes, movement)? {
+    if let Some(step) = mind::off_the_orb(player, who, t, &foes, movement, false)? {
         return Ok(Some(step));
     }
     if t.dashed && !t.ran_on {
@@ -843,14 +845,14 @@ pub(super) fn against(player: &mut Player, who: &str) -> Result<Vec<String>, Bri
 }
 
 /// Whether a character in a fight is the party's to play: a party member, or a summon of the party's (a cleric's
-/// spiritual weapon: its turn is the party's to take, and the fight waits on it). Asked of the game once a fight.
+/// spiritual weapon: its turn is the party's to take, and the fight waits on it). Asked of the game every [`GATHER_EVERY`].
 fn ours(player: &mut Player, who: &str) -> Result<bool, BridgeError> {
-    if let Some(&known) = player.combat.ours.get(who) {
+    if let Some(known) = player.combat.ours.get(who).filter(|(_, asked)| asked.elapsed() < GATHER_EVERY).map(|(is, _)| *is) {
         return Ok(known);
     }
-    // (Whoever is in the party: its summons, and a guest the game does not call a player (Jaheira at Moonrise), whose turn nobody else takes.)
+    // (Whoever is in the party: its summons, and a guest the game does not call a player (Jaheira at Moonrise). Not who has left it: played on, a called ally's turns were the game's too, 2026-12-26.)
     let is = player.bridge.is("IsPlayer", who)? || player.bridge.in_party(who)?;
-    player.combat.ours.insert(who.to_string(), is);
+    player.combat.ours.insert(who.to_string(), (is, Instant::now()));
     Ok(is)
 }
 

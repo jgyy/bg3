@@ -30,7 +30,7 @@ const GROUPS: [(&str, f64); 15] = [
     ("SG_Poisoned", 4.0),
 ];
 /// Statuses whose doing the data do not tell in so many words, or tell too well of: harm and good a turn.
-const KNOWN: [(&str, f64, f64); 22] = [
+const KNOWN: [(&str, f64, f64); 33] = [
     ("BANISHED", 10.0, 0.0),
     ("DISARM", 2.0, 0.0),
     ("POLYMORPH_SHEEP", 9.0, 0.0),
@@ -53,6 +53,19 @@ const KNOWN: [(&str, f64, f64); 22] = [
     ("GASEOUS_FORM", 0.0, 0.0),
     ("ACTION_SURGE", 0.0, 0.0),
     ("DISPEL_EVIL_AND_GOOD", 0.0, 1.0),
+    // (Those only something worn or held lays, whose doing a passive of theirs tells: shields that burn who strikes, a mark, auras, a swing with all one's weight. The user, 2026-12-26: "try
+    // to make full use of all equipment skills".)
+    ("HUNTERS_MARK", 4.0, 0.0),
+    ("FIRE_SHIELD_CHILL", 0.0, 4.0),
+    ("FIRE_SHIELD_WARM", 0.0, 4.0),
+    ("FULL_SWING", 0.0, 4.0),
+    ("MAG_FLAMING_FIST_BLAZING_RETALIATION", 0.0, 3.0),
+    ("MAG_DEVOTEES_MACE_HEALING_AURA", 0.0, 6.0),
+    ("MAG_CHARGED_LIGHTNING_AURA", 0.0, 6.0),
+    ("MAG_CHARGED_LIGHTNING_LIGHTNING_BLAST", 0.0, 3.0),
+    ("MAG_CHARGED_LIGHTNING_ENSNARING_SHOCK", 5.0, 0.0),
+    ("MAG_HARPERS_SINGING_SWORD_SINGING_AURA", 0.0, 4.0),
+    ("MAG_HARPERS_SINGING_SWORD_SHRIEKING_AURA", 0.0, 4.0),
 ];
 /// The most one skill's status is worth: a turn or three of one enemy, or of one of the party.
 const MOST: (f64, f64) = (30.0, 20.0);
@@ -111,6 +124,11 @@ pub(super) fn of(statuses: &Stats, name: &str, turns: f64) -> Worth {
             ("WeaponAttackRollBonus", _) => (0.0, amount(0)),
             ("WeaponEnchantment", _) => (0.0, 2.0 * amount(0)),
             ("HalveWeaponDamage", _) => (BLOW / 2.0, -BLOW / 2.0),
+            // (What the party's blades do is done twice over.)
+            ("Resistance", "Slashing" | "Piercing" | "Bludgeoning" | "All") if arg(1).contains("Vulnerable") => (BLOW, -BLOW),
+            ("Resistance", _) if arg(1).contains("Vulnerable") => (2.0, -2.0),
+            ("ReduceCriticalAttackThreshold", _) => (0.0, 2.0 * amount(0)),
+            ("ProjectileDeflect", _) => (0.0, 3.0),
             ("Resistance", _) if arg(1).contains("Resistant") || arg(1).contains("Immune") => (0.0, 1.0),
             ("WeaponDamageResistance", _) => (0.0, 1.5),
             ("ActionResource", "ActionPoint") => (0.0, BLOW * amount(1).signum()),
@@ -160,6 +178,8 @@ new entry "HOLD"
 data "StatusGroups" "SG_Paralyzed;SG_Condition"
 new entry "BLEEDING"
 data "TickFunctors" "DealDamage(2, Slashing);AI_ONLY:DealDamage(1,Slashing)"
+new entry "BRAND"
+data "Boosts" "Resistance(Slashing, Vulnerable)"
 new entry "PETPAL"
 data "Boosts" "Tag(PETPAL)"
 "#,
@@ -174,6 +194,7 @@ data "Boosts" "Tag(PETPAL)"
         assert!(of("BANE", 10.0).harm > LEAST && of("BANE", 10.0).good < 0.0);
         assert_eq!(of("HOLD", 1.0).harm, 12.0);
         assert_eq!(of("BLEEDING", 2.0).harm, 4.0);
+        assert_eq!(of("BRAND", 3.0).harm, 27.0, "the blades' blows done twice over for three turns");
         assert_eq!(of("PETPAL", -1.0), Worth::default(), "talking with animals wins no fight");
         assert_eq!(of("UNKNOWN", 3.0), Worth::default());
     }

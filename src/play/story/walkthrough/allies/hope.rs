@@ -59,11 +59,13 @@ const NOTES: &str = "S_LOW_HouseOfHope_MasterKeyword_dcd74338-b779-4387-9748-8f8
 const WORD: Done = Done::Flag("LOW_HouseOfHope_Knows_MasterKeyword_e18062be-03c7-7249-bca2-e7a71159020a");
 /// One of the two spouts over the boudoir's pool: used, it makes whoever stands in the water whole, as a night's rest does, as often as wanted
 /// (until Raphael comes).
-const SPOUT: &str = "S_LOW_HouseOfHope_BedroomRestorationDevice1_6a3d622b-9478-45bc-b45c-84f036bf8160";
+pub(crate) const SPOUT: &str = "S_LOW_HouseOfHope_BedroomRestorationDevice1_6a3d622b-9478-45bc-b45c-84f036bf8160";
 /// The other.
-const OTHER_SPOUT: &str = "S_LOW_HouseOfHope_BedroomRestorationDevice2_935ca9e3-4c4b-4e60-8d53-617a7870bfe8";
+pub(crate) const OTHER_SPOUT: &str = "S_LOW_HouseOfHope_BedroomRestorationDevice2_935ca9e3-4c4b-4e60-8d53-617a7870bfe8";
 /// The bathe before the hammer is taken.
 const BATHE: &str = "bathe in the pool of Raphael's boudoir";
+/// The one once the alarm's fights are fought, before the prison's guards: what they took is had back for a minute's walk. (Shadowheart went down there without a slot, 2026-12-26.)
+const BATHE_BETWEEN: &str = "bathe before Hope's prison is gone down to";
 /// The one before the party faces him.
 const BATHE_AGAIN: &str = "bathe again before Raphael is faced";
 /// The plinth in the archive that keeps his treasures until it is told the word.
@@ -257,6 +259,12 @@ pub(in crate::play::story::walkthrough) const LINE: &[Objective] = &[
         Goal::Take(AMULET),
         Done::Either(&Done::Held(AMULET), &Done::GivenUp("take Raphael's amulet of greater health")),
     ),
+    Objective {
+        stays: true,
+        sleepless: true,
+        optional: true,
+        ..loud(BATHE_BETWEEN, &Done::Both(&INSIDE, &HAMMERED), Goal::UseOnce(SPOUT), Done::Either(&Done::GivenUp(BATHE_BETWEEN), &Done::Either(&PRISON, &Done::Either(&RESCUED, &FELL))))
+    },
     loud("go down to Hope's prison", &Done::Both(&INSIDE, &HAMMERED), Goal::Use(HATCH), Done::Either(&PRISON, &RESCUED)),
     loud("open Hope's cell", &Done::Both(&INSIDE, &Done::Both(&HAMMERED, &PRISON)), Goal::Use(CELL_BUTTON), Done::Either(&Done::Opened(CELL), &RESCUED)),
     // (By the one with the hammer alone, the others at the ladder: the guards are beaten by then, and the platforms are small and a jump apart. Called back

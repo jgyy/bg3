@@ -60,7 +60,8 @@ pub(crate) fn to_be_had(player: &mut Player, host: &str) -> Result<Vec<(Had, Str
     let open = |n: &String| !loot.emptied.contains(n) && !loot.traps.bites(n) && (picks || !loot.locked.contains(n)) && !loot.is_put_off(n);
     let containers = containers.into_iter().filter(|(n, _)| open(n)).map(|(n, at)| (Had::Cache, n, at));
     let lying = lying.into_iter().filter(|(n, _, _)| !loot.loose.done(n) && !loot.is_put_off(n)).map(|(n, at, _)| (Had::Loose, n, at));
-    let quests = player.story.lead.quests;
+    // (All of it on the ship, which nothing leads back to.)
+    let quests = player.story.lead.quests && !player.state.level.as_deref().is_some_and(super::touch::everything_on);
     Ok(containers.chain(lying).filter(|(kind, n, _)| !quests || a_stop(*kind, n)).collect())
 }
 

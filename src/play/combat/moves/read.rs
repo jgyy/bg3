@@ -252,6 +252,11 @@ const NO_FIGHTERS: [&str; 13] = [
     "ExplodingFlumph",
 ];
 
+/// Parts of the names of those of them that something worn or held calls up to fight all the same: weapons of the spirit that strike by themselves, a raven that blinds.
+const FIGHTERS: [&str; 2] = ["MAG_SpiritualWeapon", "MAG_FindFamiliar_Raven"];
+/// The beams something held calls down where an enemy stands, with what each hurts there and how wide it is, in metres.
+const BEAMS: [(&str, f64, f64); 1] = [("Target_SHA_SelunesBlessing_Moonbeam", 11.0, 2.5)];
+
 /// How far a skill reaches in metres, where its data say so (the weapon's own reach otherwise).
 fn metres(spells: &Stats, name: &str, field: &str) -> Option<f64> {
     spells.field(name, field).and_then(|r| r.trim().parse().ok())
@@ -260,7 +265,8 @@ fn metres(spells: &Stats, name: &str, field: &str) -> Option<f64> {
 /// What the skill `name` does, or why the bot leaves it be.
 pub(super) fn read(spells: &Stats, statuses: &Stats, name: &str) -> Result<Move, &'static str> {
     let field = |key: &str| spells.field(name, key).unwrap_or("");
-    if !field("ContainerSpells").trim().is_empty() {
+    // (One of the choices may carry the whole list itself: a brand of weakness does, each of its three.)
+    if !field("ContainerSpells").trim().is_empty() && !field("ContainerSpells").split(';').any(|choice| choice.trim() == name) {
         return Err("a choice of others, each looked at by itself");
     }
     if !field("RootSpellID").is_empty() && field("RootSpellID") != name {
@@ -344,9 +350,13 @@ pub(super) fn read(spells: &Stats, statuses: &Stats, name: &str) -> Result<Move,
     };
     // (One that comes of a blow is the blow: "Moonlight Butterflies" strikes with the glaive and leaves its swarm beside whom it struck. Called up at an empty spot, it struck
     // nobody, and Karlach's first action was lost in every fight, 2026-12-24.)
+    if let Some((_, hurts, wide)) = BEAMS.iter().find(|(beam, ..)| *beam == name) {
+        (found.kind, found.hurt, found.chance, found.apart) = (Kind::Ball(*wide), *hurts, worth::LANDS, true);
+        return Ok(found);
+    }
     if summons && hurt <= 0.0 && weapon <= 0.0 {
         found.kind = Kind::Call;
-        let fights = !NO_FIGHTERS.iter().any(|part| name.contains(part)) && ["Summon", "Damage"].contains(&field("VerbalIntent"));
+        let fights = FIGHTERS.iter().any(|part| name.contains(part)) || !NO_FIGHTERS.iter().any(|part| name.contains(part)) && ["Summon", "Damage"].contains(&field("VerbalIntent"));
         return if fights { Ok(found) } else { Err("calls up what does not fight, or what lies where it is called") };
     }
     if mended > 0.0 && !on_enemies {

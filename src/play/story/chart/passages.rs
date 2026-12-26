@@ -495,8 +495,7 @@ pub(crate) fn keys_to(player: &Player, what: &str) -> Vec<String> {
 /// The keys of the locked `door`: the level's items that carry its lock's word and are no doors themselves.
 fn keys_of(map: &LevelMap, door: &str) -> Vec<String> {
     let Some(word) = map.objects.iter().find(|o| same(&o.guid, door)).and_then(|o| o.key.as_ref()) else { return Vec::new() };
-    let a_door = |name: &str| ["DOOR_", "Door_", "Hatch_", "Teleport"].iter().any(|w| name.contains(w)) && !name.contains("Key");
-    map.objects.iter().filter(|o| o.key.as_ref() == Some(word) && o.teleport.is_none() && !same(&o.guid, door) && !a_door(&o.name)).map(|o| o.id()).collect()
+    map.objects.iter().filter(|o| o.key.as_ref() == Some(word) && o.is_key() && !same(&o.guid, door)).map(|o| o.id()).collect()
 }
 
 /// Those of the `locked` doors that lead elsewhere whose key one of the party holds.
@@ -576,7 +575,7 @@ pub(crate) fn ways_anew(player: &mut Player) {
 /// How long a climb or gap that led the party nowhere is left out of the ways (the engine does not carry out an order over it).
 const TIRED: Duration = Duration::from_secs(12 * 3600);
 /// How long a ladder whose climb the game did not take up is (something stood on it, perhaps).
-const LADDER_TIRED: Duration = Duration::from_secs(300);
+pub(super) const LADDER_TIRED: Duration = Duration::from_secs(300);
 
 impl super::Chart {
     /// The ladders and climbs left out of the ways still (those let in again since are not written down: every start of the bot shut them
