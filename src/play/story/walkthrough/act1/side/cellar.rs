@@ -199,6 +199,7 @@ pub(crate) const LINE: &[Objective] = &[
         optional: true,
         prefer: TOME_ANSWERS,
         avoid: TOME_NEVER,
+        each: Some(Ability::Wisdom),
         needs: Some(&Done::Both(&Done::Held(THAY_TOME), &Done::Held(DARK_AMETHYST))),
         ..plain("read the Necromancy of Thay with the dark amethyst", "WLD_Main_A", Goal::Use(THAY_TOME), Done::Flag(TOME_UNLOCKED))
     },
@@ -206,6 +207,7 @@ pub(crate) const LINE: &[Objective] = &[
     Objective {
         optional: true,
         guided: true,
+        each: Some(Ability::Wisdom),
         prefer: TOME_PAGES.0,
         avoid: TOME_PAGES.1,
         needs: Some(&Done::Both(&Done::Held(THAY_TOME), &Done::Flag(TOME_UNLOCKED))),

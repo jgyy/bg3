@@ -185,7 +185,7 @@ pub(in crate::play::combat) fn turn(
         return Ok(Some(Some(Step::Acted(format!("said the word that kills to {}", enemy.name)))));
     }
     // (In the last land only while others hold the crown: nothing is asked of the host's hands there, and the form is as much life again. The user's wish, 2026-12-24.)
-    if last && !at_crown || !last && objective.is_some_and(|o| under_fire(o, foes, player.state.round)) {
+    if last && !at_crown || !last && objective.is_some_and(|o| under_fire(o, foes, player.state.round, player.falls)) {
         return Ok(None);
     }
     let Some(cost) = can_cast(player, who, t, FORM, 0.0)? else { return Ok(None) };
@@ -291,7 +291,7 @@ mod tests {
 
     /// An enemy in sight with so many hit points, so far off.
     fn foe(name: &str, hp: i64, distance: f64) -> Foe {
-        Foe { name: name.into(), distance, hp, seen: true, at: [0.0; 3], asleep: false, controller: false, level: 1, whole: 1 }
+        Foe { name: name.into(), distance, hp, seen: true, at: [0.0; 3], asleep: false, controller: false, level: 1, whole: 1, guard: 0 }
     }
 
     #[test]

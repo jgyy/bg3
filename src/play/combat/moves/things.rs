@@ -1,0 +1,106 @@
+//! What breaks a thing: of the spells the party can cast at it from afar, the one that takes most off it by the game's data. (Two casts of frost, two of a fire bolt with the wall between and
+//! two of a cleric's radiance went at the wine barrel before the burning inn, wood that fire, force and a mace hurt twice over, radiance by half and a rapier not at all: "find skills that can
+//! actually damage the wine barrel", the user, 2026-12-26.)
+
+use super::super::budget::{self, Cost};
+use super::super::odds::sums;
+use super::super::tactics::{CANTRIPS, SLOT_SPELLS};
+use super::{book, odds};
+use crate::bridge::BridgeError;
+use crate::play::Player;
+
+/// A spell to be cast at a thing.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Breaker {
+    /// who casts it
+    pub(crate) by: String,
+    /// the spell, by its own name
+    pub(crate) spell: &'static str,
+    /// the spell as it is ordered, from the slot it takes
+    pub(crate) order: String,
+    /// what it costs
+    pub(crate) paid: Cost,
+    /// what a cast of it takes off the thing on the whole
+    pub(crate) does: f64,
+}
+
+/// The best of `found`: the one that does the most, a slot being spent only in `haste` or where nothing that is free does anything.
+fn best(found: Vec<Breaker>, haste: bool) -> Option<Breaker> {
+    let free = found.iter().any(|b| b.paid.slot.is_none());
+    found.into_iter().filter(|b| haste || !free || b.paid.slot.is_none()).max_by(|a, b| a.does.total_cmp(&b.does))
+}
+
+/// The spell of one of `casters` that does the most to the thing `obj`, of those not `left_off` for doing nothing to it; from a slot too where the party is in `haste`, or where nothing else harms it.
+pub(crate) fn breaker(player: &mut Player, casters: &[String], obj: &str, haste: bool, left_off: impl Fn(&Player, &str) -> bool) -> Result<Option<Breaker>, BridgeError> {
+    player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
+    let has = player.bridge.hitpoints(obj)?.unwrap_or(1).max(1) as f64;
+    sums::thing(player, obj)?;
+    let mut found = Vec::new();
+    for by in casters {
+        sums::ready(player, by, &[])?;
+        for (spell, keep) in SLOT_SPELLS.into_iter().chain(CANTRIPS.map(|spell| (spell, 0.0))) {
+            let Some(skill) = book().find(|m| m.spell == spell) else { continue };
+            let odds = odds(player, by, skill, obj, false);
+            let does = odds.lands * (skill.hurt * odds.takes).min(has);
+            if does <= 0.0 || left_off(player, spell) || !player.bridge.has_spell(by, spell)? {
+                continue;
+            }
+            let cost = player.combat.costs.of(spell);
+            let Some(paid) = budget::payable(player, by, spell, &cost, keep)? else { continue };
+            let order = player.combat.costs.ordered(spell, paid.slot);
+            if !left_off(player, &order) {
+                found.push(Breaker { by: by.clone(), spell, order, paid, does });
+            }
+        }
+    }
+    Ok(best(found, haste))
+}
+
+/// How one of the party sets about breaking a thing.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Way {
+    /// a blow of the weapon in hand
+    Hand,
+    /// a shot
+    Shot,
+    /// a spell
+    Spell(Breaker),
+}
+
+/// How `by`, who stands `beside` the thing `obj` or not and `sees` it or not, does the most to it for nothing, and how much; None where it has no way to harm it. (The game's own order to attack
+/// takes the bow, from beside a door too: a sword that does twenty to its wood stayed in hand while the shots did two or three each and the inn burnt about the party, "character just standing
+/// there taking fire damage", the user, 2026-12-26.)
+pub(crate) fn way(player: &mut Player, by: &str, obj: &str, (beside, sees): (bool, bool), left_off: impl Fn(&Player, &str) -> bool) -> Result<Option<(Way, f64)>, BridgeError> {
+    let mut ways = Vec::new();
+    if sees {
+        ways.extend(breaker(player, &[by.to_string()], obj, false, left_off)?.filter(|b| b.paid.slot.is_none()).map(|b| {
+            let does = b.does;
+            (Way::Spell(b), does)
+        }));
+    }
+    player.combat.costs.load(player.travel.chart.maps.game_dir.as_deref());
+    sums::thing(player, obj)?;
+    sums::ready(player, by, &[])?;
+    let (arms, sheet, has) = (player.combat.sums.arms(by), player.combat.sums.sheet(obj), player.bridge.hitpoints(obj)?.unwrap_or(1).max(1));
+    if beside {
+        ways.push((Way::Hand, arms.hand.lands(&sheet, false, false) * arms.hand.blow(&sheet).min(has as f64)));
+    }
+    if let Some(shot) = arms.shot.as_ref().filter(|_| sees && !beside) {
+        ways.push((Way::Shot, shot.does(&sheet, has, false)));
+    }
+    Ok(ways.into_iter().filter(|(_, does)| *does > 0.0).max_by(|a, b| a.1.total_cmp(&b.1)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slot_is_spent_on_a_thing_in_haste_or_where_nothing_free_harms_it() {
+        let spell = |spell: &'static str, slot: Option<i64>, does: f64| Breaker { by: "Gale".into(), spell, order: spell.into(), paid: Cost { slot, ..Cost::action() }, does };
+        let (bolt, frost, ray) = (spell("Projectile_FireBolt", None, 8.8), spell("Projectile_RayOfFrost", None, 3.6), spell("Projectile_ScorchingRay", Some(2), 28.0));
+        assert_eq!(best(vec![frost.clone(), bolt.clone(), ray.clone()], false), Some(bolt));
+        assert_eq!(best(vec![frost, ray.clone()], true), Some(ray.clone()), "the inn burns");
+        assert_eq!(best(vec![ray.clone()], false), Some(ray), "nothing free harms it");
+    }
+}

@@ -35,6 +35,8 @@ static LOG: Logger = Logger::new("bg3bot.waypoint");
 
 /// How long the map may take to open, or a travel to end, before the try is dropped.
 const PATIENCE: Duration = Duration::from_secs(15);
+/// How long after the click on a waypoint the party is there at the soonest: moved, the world shown, and no more of it read from the disk.
+const LANDED: Duration = Duration::from_millis(1500);
 /// How far the host must have gone for a travel to count as made.
 const TRAVELLED: f64 = 30.0;
 /// How long after the map closed on a waypoint's click the party is at the waypoint, if it is to move at all.
@@ -166,6 +168,8 @@ pub struct Waypoints {
     reading: bool,
     /// who travels alone, the others staying where they are (None: the party does)
     alone: Option<String>,
+    /// one of those the journey under way brings to the host, which stands at its end already (see [`left_behind`])
+    fetched: Option<String>,
     /// the side matters owed a journey, and the waypoint last left (see [`owed`])
     pub(crate) owed: owed::Owed,
     /// what the journey asked for now is for, as the log tells it
@@ -320,7 +324,8 @@ const ALREADY_THERE: f64 = 25.0;
 /// again and again at the Gauntlet of Shar's waypoint.
 fn already_there(player: &mut Player, place: &str) -> bool {
     let Some(set_down) = player.story.waypoints.places.get(place).copied() else { return false };
-    let here = player.story.host.as_deref().and_then(|host| player.bridge.position(host).ok().flatten());
+    // (The host alone, over the lava: the map brings the others. Refused for its sake, the journey took fifty seconds and a detour, 2026-12-27.)
+    let here = player.story.host.as_deref().filter(|host| !super::travel::over(player, host)).and_then(|host| player.bridge.position(host).ok().flatten());
     here.is_some_and(|here| flat_distance(here, set_down) < ALREADY_THERE)
 }
 
@@ -726,10 +731,22 @@ pub(super) fn for_objective(player: &mut Player, host: &str, o: &super::walkthro
     None
 }
 
-/// Where the one who travels stands: the one sent alone, else the host.
+/// Where the one who travels stands: the one sent alone, one of those fetched to where the host is already, else the host.
 fn stands(player: &mut Player) -> Result<Option<Pos>, BridgeError> {
-    let who = player.story.waypoints.alone.clone().map_or_else(|| super::host(player), |who| Ok(Some(who)))?;
+    let w = &player.story.waypoints;
+    let who = w.alone.clone().or_else(|| w.fetched.clone()).map_or_else(|| super::host(player), |who| Ok(Some(who)))?;
     who.map_or(Ok(None), |who| player.bridge.position(&who))
+}
+
+/// The one a journey is told by where the host itself went over a gap to the waypoint it leads to: one of those it fetches (see [`super::strikes::gap`]).
+fn left_behind(player: &mut Player) -> Result<Option<String>, BridgeError> {
+    let Some(host) = super::host(player)?.filter(|host| super::travel::over(player, host)) else { return Ok(None) };
+    Ok(super::party(player)?.into_iter().find(|member| !same(member, &host) && !super::travel::over(player, member)))
+}
+
+/// Whether the game shows the world again: neither a loading screen, a fade nor the map is up.
+fn shown(screen: &Screen) -> bool {
+    !screen.has_widget("root") && !screen.has_widget("JournalMap") && !crate::play::menus::faded(screen)
 }
 
 /// Whether the map, asked for `since` ago with the game running at `speed` times its pace, is open to be read and clicked
@@ -825,6 +842,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                 return Ok(Some(Step::Acted("closed the map".into())));
             };
             player.asked = Some(Instant::now());
+            player.story.waypoints.fetched = left_behind(player)?;
             let at = stands(player)?;
             let before = player.story.waypoints.journeyed.map(|t| t.elapsed().as_secs());
             if player.story.waypoints.alone.is_none() {
@@ -864,10 +882,12 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                     }
                 }
             }
-            if since.elapsed() < Duration::from_secs(6) || (screen.has_widget("JournalMap") && since.elapsed() < PATIENCE) {
+            let now = stands(player)?;
+            // (There already, seen to be: the game moves the party a tenth of a second after the click, and each journey stood six seconds for it, 2026-12-27.)
+            let there = since.elapsed() >= LANDED && !player.arrival.loading && shown(screen) && was.zip(now).is_some_and(|(a, b)| crate::bridge::osi::flat_distance(a, b) >= TRAVELLED);
+            if !there && since.elapsed() < Duration::from_secs(6) || (screen.has_widget("JournalMap") && since.elapsed() < PATIENCE) {
                 return Ok(Some(Step::Waited("travelling".into())));
             }
-            let now = stands(player)?;
             let moved = match (was, now) {
                 (Some(a), Some(b)) => crate::bridge::osi::flat_distance(a, b) >= TRAVELLED,
                 _ => true,
@@ -909,6 +929,10 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                 }
             }
             player.travel.forget_ways();
+            // (What is about it is to come in first; and whoever went over a gap ahead of the others has them with it again.)
+            player.arrival.landed();
+            super::travel::came_back(player);
+            player.story.waypoints.fetched = None;
             Ok(Some(Step::Acted("arrived at a waypoint".into())))
         }
     }

@@ -133,6 +133,9 @@ const MAIN_TALK_TRIES: u32 = 12;
 /// a half: "now stuck talking to wyll", the user, 2026-12-24.)
 const REMARK_TRIES: u32 = 2;
 
+/// How soon after the objective's thing was used a talk is the one that use began.
+const OF_ITS_USE: Duration = Duration::from_secs(60);
+
 impl Story {
     /// How many talks the objective pursued is given to come about, an `optional` one or not, by what the last one was.
     pub fn talk_tries(&self, optional: bool) -> u32 {
@@ -172,12 +175,24 @@ impl Story {
     /// Whether the conversation left just now, not for the first time running, is one the party asked for itself for the talk it is about: nobody turns it back
     /// there, they have no more to say, and that talk is asked for no more. (Jaheira and Art Cullagh, whose one answer left was "Leave.", were asked six times
     /// each, with a journey by the map in between for being "turned back": "characters seems stuck", 2026-12-23.)
+    ///
+    /// Nor is it turned back by a talk its own use of the objective's thing began. (The sword in its stone, both rolls lost, had "Leave." left to say; the fourth time it was said the
+    /// party went off by the map, out of the Underdark and into sixteen goblins, 2026-12-27.)
     pub fn heard_out(&mut self) -> bool {
+        let of_use = self.current().is_some_and(|o| o.name == self.uses.0 && matches!(o.goal, Goal::Use(_) | Goal::UseOnce(_)));
+        if of_use && self.used_at.zip(self.dialog_seen).is_some_and(|(used, seen)| seen >= used && seen.duration_since(used) < OF_ITS_USE) {
+            return true;
+        }
         let own = self.talk_began() && self.current().is_some_and(|o| o.name == self.talks.0 && matches!(o.goal, Goal::Talk(_)));
         if own {
             self.talks.1 = self.talks.1.max(OPEN_TALK_TRIES);
         }
         own
+    }
+
+    /// Whether what the step `name` uses was used within the last `span`.
+    pub(crate) fn just_used(&self, name: &str, span: Duration) -> bool {
+        self.uses.0 == name && self.used_at.is_some_and(|t| t.elapsed() < span)
     }
 
     /// Whether a conversation has been shown since the last talk was asked for: one that never began lost no roll (the save loaded for it brought the

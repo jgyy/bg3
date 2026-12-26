@@ -795,6 +795,9 @@ impl Player {
             self.reload = true;
             return Ok(Some(Step::Acted("a fight is taken back for its achievement".into())));
         }
+        if let Some(step) = crate::play::dialog::fate::thrown_again(self) {
+            return Ok(Some(step));
+        }
         // (In a fight, the objective the fight is fought for, though the story may still believe its talk pursued.)
         let fought = self.story.fought_for.filter(|_| self.state.in_combat()).and_then(|name| walkthrough::MAIN_LINE.iter().find(|o| o.name == name));
         let Some(o) = fought.filter(|o| !o.undo.is_empty()).or_else(|| self.story.current().filter(|o| !o.undo.is_empty() || !self.story.lead.lost_by(o).is_empty())) else {

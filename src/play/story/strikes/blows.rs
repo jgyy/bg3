@@ -8,6 +8,7 @@ use super::Shot;
 use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
+use crate::play::combat::things::{self, Way};
 use crate::play::{Player, Step};
 
 /// How many rounds of blows in a row that leave a thing as whole as it was it is given, before it is struck no more.
@@ -21,6 +22,8 @@ const BESIDE: (f64, f64) = (3.0, 1.0);
 const AT_IT: f64 = 3.0;
 /// How far one walks at most for a clear shot at a thing, in metres, and how near the spot is near enough.
 const WALKS: (f64, f64) = (45.0, 1.0);
+/// How much nearer the thing one goes who does not see it from where the map has the line open, in metres.
+const NEARER: f64 = 3.0;
 /// How long the walk to a clear shot may take.
 const WALK_TIME: Duration = Duration::from_secs(20);
 /// How much of the line to a thing, at its end, is the thing's own: rubble and doors are walls to the map themselves, in metres.
@@ -39,15 +42,23 @@ fn open_line(player: &Player, from: Pos, at: Pos) -> Option<bool> {
 /// "characters just cannot reach the barrel", the user, 2026-12-24.)
 pub(super) fn vantage(player: &mut Player, o: &Objective, who: &str, obj: &str) -> Result<Option<Step>, BridgeError> {
     let (Some(from), Some(at)) = (player.bridge.position(who)?, player.bridge.position(obj)?) else { return Ok(None) };
-    if o.stays || flat_distance(from, at) <= AT_IT || open_line(player, from, at) != Some(false) {
+    if flat_distance(from, at) <= AT_IT || o.stays && player.bridge.is("IsCharacter", obj)? {
         return Ok(None);
     }
+    // (The map knows no thin wall: what it holds for open is asked of the game, and one who sees nothing from an open spot goes nearer.)
+    let walled = open_line(player, from, at) == Some(false);
+    if !walled && player.bridge.sees(who, obj)? {
+        return Ok(None);
+    }
+    let nearer = if walled { f64::MAX } else { flat_distance(from, at) - NEARER };
     let sought = player.story.shot.vantage.clone().filter(|(thing, ..)| same(thing, obj));
     let (spot, since) = match sought {
         Some((_, spot, since)) => (spot, since),
         None => {
-            let spots: Vec<Pos> =
-                chart::footholds(player, at, ATTACK_RANGE - 1.0, chart::FOOTHOLDS).into_iter().filter(|spot| flat_distance(*spot, at) > AT_IT && open_line(player, *spot, at) == Some(true)).collect();
+            let spots: Vec<Pos> = chart::footholds(player, at, ATTACK_RANGE - 1.0, chart::FOOTHOLDS)
+                .into_iter()
+                .filter(|spot| (AT_IT..nearer).contains(&flat_distance(*spot, at)) && open_line(player, *spot, at) == Some(true))
+                .collect();
             let ways = chart::walks_to(player, who, from, &spots)?.unwrap_or_default();
             let best = spots.iter().zip(ways).filter_map(|(spot, way)| way.filter(|way| *way <= WALKS.0).map(|way| (way, *spot))).min_by(|a, b| a.0.total_cmp(&b.0));
             match best {
@@ -88,32 +99,63 @@ impl Shot {
     }
 }
 
-/// Orders a round of blows at the thing `obj`, by `who` and by all of the party who stand beside it. False, and nothing ordered, where the last rounds did
-/// nothing to it.
+/// Orders a round of blows at the thing `obj`: `who` and all of the party who stand beside it or have it in sight each do what harms it most, a blow, a shot or a cantrip (see
+/// [`things::way`]). False, and nothing ordered, where the last rounds did nothing to it.
 pub(in crate::play::story) fn round(player: &mut Player, who: &str, obj: &str, name: &str) -> Result<bool, BridgeError> {
     let life = player.bridge.hitpoints(obj)?;
     if player.story.shot.struck_in_vain(obj, life) {
         log_info!(LOG, "{name}: {IN_VAIN} rounds of blows did nothing to {obj} ({life:?} hit points): it is struck no more");
         return Ok(false);
     }
-    let near = player.bridge.distance(who, obj)?.map_or(BESIDE.0, |d| (d + BESIDE.1).max(BESIDE.0));
-    let mut strikers = vec![who.to_string()];
-    for member in crate::play::story::party(player)? {
-        if !same(&member, who)
-            && player.bridge.distance(&member, obj)?.is_some_and(|d| d <= near)
-            && player.bridge.hitpoints(&member)?.is_some_and(|hp| hp > 0)
-            && (near <= BESIDE.0 + BESIDE.1 || clear_shot(player, &member, obj)?)
-        {
-            strikers.push(member);
+    let mut told = Vec::new();
+    let members = crate::play::story::party(player)?;
+    for member in std::iter::once(who.to_string()).chain(members.into_iter().filter(|m| !same(m, who))) {
+        let Some(far) = player.bridge.distance(&member, obj)?.filter(|far| *far <= ATTACK_RANGE) else { continue };
+        if player.bridge.hitpoints(&member)?.is_none_or(|hp| hp <= 0) {
+            continue;
         }
+        // (The host has come up to it as near as the map leads: what is big has its middle metres in.)
+        let beside = far <= BESIDE.0 + BESIDE.1 || same(&member, who) && far <= REACH.1;
+        let sees = player.bridge.sees(&member, obj)?;
+        let Some((way, does)) = things::way(player, &member, obj, (beside, sees), |player, spell| player.story.shot.useless(spell, obj))? else { continue };
+        let with = match &way {
+            Way::Hand => {
+                player.bridge.use_spell(&member, BY_HAND, obj)?;
+                "a blow".to_string()
+            }
+            Way::Shot => {
+                player.bridge.use_spell_here(&member, crate::play::combat::tactics::SHOT, obj)?;
+                "a shot".to_string()
+            }
+            Way::Spell(spell) => {
+                player.bridge.use_spell_here(&member, &spell.order, obj)?;
+                spell.order.clone()
+            }
+        };
+        told.push(format!("{member} with {with} ({does:.0})"));
     }
-    log_info!(LOG, "{name}: {} attacks {obj} ({life:?} hit points)", strikers.join(", "));
-    for striker in &strikers {
-        player.bridge.attack(striker, obj)?;
+    // (Nothing the data know harms it: the game's own order is tried.)
+    if told.is_empty() {
+        player.bridge.attack(who, obj)?;
+        told.push(format!("{who} as the game has it"));
     }
+    log_info!(LOG, "{name}: {obj} is struck ({life:?} hit points) by {}", told.join(", "));
     player.story.shot.struck(obj, life);
     Ok(true)
 }
+
+/// Whether the last round of blows at `obj` has landed and harmed it: the next is struck at once, not when so many seconds are over.
+pub(in crate::play::story) fn landed(player: &Player, obj: &str) -> Result<bool, BridgeError> {
+    let shot = &player.story.shot;
+    if shot.blow.is_none_or(|at| at.elapsed() < LANDS.div_f64(player.speed.max(1.0))) {
+        return Ok(false);
+    }
+    let Some((_, had, _)) = shot.blows.as_ref().filter(|(at, ..)| same(at, obj)) else { return Ok(false) };
+    Ok(player.bridge.hitpoints(obj)? != *had)
+}
+
+/// How long the blows of a round, and the bolts of those who stand farther off, take to land at the least.
+const LANDS: Duration = Duration::from_millis(1500);
 
 /// The blow with the weapon in hand at what stands beside one.
 const BY_HAND: &str = "Target_MainHandAttack";
@@ -210,10 +252,10 @@ pub(in crate::play::story) fn go_on(player: &mut Player, name: &str) -> Result<O
     Ok(break_down(player, &who, &obj, &spots, &by)?.then(|| Step::Acted(format!("{by}: breaking a way through"))))
 }
 
-/// Whether `who` has nothing of the level's map between itself and the thing `obj`, within a shot of it.
+/// Whether `who` has the thing `obj` in sight, by the game and with nothing of the level's map between them, within a shot of it.
 fn clear_shot(player: &Player, who: &str, obj: &str) -> Result<bool, BridgeError> {
     let (Some(from), Some(at)) = (player.bridge.position(who)?, player.bridge.position(obj)?) else { return Ok(false) };
-    Ok(flat_distance(from, at) < ATTACK_RANGE && open_line(player, from, at) == Some(true))
+    Ok(flat_distance(from, at) < ATTACK_RANGE && open_line(player, from, at) == Some(true) && player.bridge.sees(who, obj)?)
 }
 
 /// Orders `who`'s blow at `obj` for the objective `o`: a thing is shot at where the shot is clear and harms it, else walked up to first. False once blows do nothing to it: the objective is given up. (The rusted

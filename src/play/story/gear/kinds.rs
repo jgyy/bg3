@@ -66,6 +66,8 @@ pub(super) struct Weapon {
     pub(super) two_handed: bool,
     /// whether it shoots
     pub(super) ranged: bool,
+    /// whether the nimble strike with it as well as the strong
+    pub(super) finesse: bool,
     /// what it brings beside its blow
     pub(super) gift: Gift,
     /// whom of the party it is wished for by name, and what that adds to its worth in their hand
@@ -76,6 +78,8 @@ pub(super) struct Weapon {
 const GIFT_STRUCK: f64 = 0.4;
 /// How much a weapon's blow counts for one who casts, and hardly ever strikes with it.
 const BLOW_CAST: f64 = 0.2;
+/// The modifier a weapon's own worth is told for, and how much more (or less) often a blow lands with each point above it (or below): one throw in twenty more of the twelve or so that land.
+const USUAL: (i64, f64) = (3, 0.08);
 
 impl Weapon {
     /// What a blow of it does in the hand of one whose other hand is `free` or not (None: it cannot be held so).
@@ -93,9 +97,10 @@ impl Weapon {
         Weapon { gift: gifts.get(stat).copied().unwrap_or_default(), meant: wishes::meant(stat, party), ..self }
     }
 
-    /// What it is worth in `member`'s hand, the other hand `free` or not: None where it cannot be held so, or is wished for for another.
-    pub(super) fn serves_to(&self, member: &str, free: bool) -> Option<f64> {
-        let plain = self.serves(free, caster(member))?;
+    /// What it is worth in the hand of `member`, whose modifiers of `strength` and dexterity are these, the other hand `free` or not: None where it cannot be held so, or is wished for for
+    /// another.
+    pub(super) fn serves_to(&self, member: &str, able: (i64, i64), free: bool) -> Option<f64> {
+        let plain = self.serves(free, caster(member), able)?;
         match self.meant {
             Some((who, points)) if same(who, member) => Some(plain + points),
             Some(_) => None,
@@ -104,9 +109,17 @@ impl Weapon {
     }
 
     /// What it is worth in the hand of one whose other hand is `free` or not: by its blow mostly to one who strikes, by what else
-    /// it brings to a `caster`.
-    pub(super) fn serves(&self, free: bool, caster: bool) -> Option<f64> {
-        let blow = self.blow(free)?;
+    /// it brings to a `caster`. (A blow is as good as the arm behind it, strong or nimble: Astarion, nimble and weak, took a longsword for its die over the dagger he hits with half as often
+    /// again, and harder, 2026-12-26.)
+    pub(super) fn serves(&self, free: bool, caster: bool, (strength, dexterity): (i64, i64)) -> Option<f64> {
+        let arm = if self.ranged {
+            dexterity
+        } else if self.finesse {
+            strength.max(dexterity)
+        } else {
+            strength
+        };
+        let blow = (self.blow(free)? + arm as f64).max(1.0) * (1.0 + USUAL.1 * (arm - USUAL.0) as f64).max(0.1);
         Some(if caster { BLOW_CAST * blow + self.gift.caster } else { blow + GIFT_STRUCK * self.gift.striker })
     }
 }
@@ -140,7 +153,7 @@ pub(super) fn weapons(stats: &Stats) -> HashMap<String, Weapon> {
         let own = more + ENCHANTED * enchantment;
         let one = damage + own;
         let both = stats.field(name, "VersatileDamage").and_then(dice).map_or(one, |d| d + own);
-        out.insert(name.clone(), Weapon { one, both, two_handed: properties.contains("Twohanded"), ranged, gift: Gift::default(), meant: None });
+        out.insert(name.clone(), Weapon { one, both, two_handed: properties.contains("Twohanded"), ranged, finesse: properties.contains("Finesse"), gift: Gift::default(), meant: None });
     }
     out
 }
@@ -201,6 +214,9 @@ using "_BaseWeapon"
         assert_eq!((long.blow(true), long.blow(false)), (Some(5.5), Some(4.5)), "a versatile sword does more in both hands");
         assert_eq!(known["MAG_Moonlight_Glaive"].blow(true), Some(5.5 + 2.5 + 3.0), "its own dice go with every blow");
         assert!(bow.ranged && !sword.ranged && bow.blow(true) == Some(3.5));
+        let dagger = Weapon { finesse: true, both: 2.5, one: 2.5, ..long };
+        assert!(dagger.serves(true, false, (-1, 3)) > long.serves(true, false, (-1, 3)), "the nimble strike with what is made for them");
+        assert!(dagger.serves(true, false, (3, 1)) < long.serves(true, false, (3, 1)), "and the strong with what weighs");
     }
 
     #[test]

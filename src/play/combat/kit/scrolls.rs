@@ -310,7 +310,7 @@ mod tests {
 
     /// An enemy of this name and life standing there, the reader at the origin.
     fn foe(name: &str, hp: i64, x: f64, z: f64) -> Foe {
-        Foe { name: name.into(), distance: x.hypot(z), hp, seen: true, at: [x, 0.0, z], asleep: false, controller: false, level: 1, whole: 1 }
+        Foe { name: name.into(), distance: x.hypot(z), hp, seen: true, at: [x, 0.0, z], asleep: false, controller: false, level: 1, whole: 1, guard: 0 }
     }
 
     #[test]

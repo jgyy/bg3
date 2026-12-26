@@ -179,13 +179,25 @@ pub(crate) const A: &[Objective] = &[
     // The Blighted Village first, for the experience the party is short of: every goblin and whatever else stands in the village is fought before any
     // errand is run or ground walked (the user, 2026-12-20: "the blighted village just kill goblins and everything there for exp").
     Objective { optional: true, ground: Ground::Around(BLIGHTED_WAYPOINT, BLIGHTED_WIDE), ..plain(BLIGHTED_HUNT, "WLD_Main_A", Goal::Hunt, Done::GivenUp(BLIGHTED_HUNT)) },
+    // (The gnolls on the road's edge above it: four of level 4 with some 14 hit points each, the best paid of all a party of level 3 can take on.)
+    Objective { optional: true, ground: Ground::Around(GNOLL, 35.0), ..plain(GNOLLS, "WLD_Main_A", Goal::Hunt, Done::Either(&Done::GivenUp(GNOLLS), &Done::PartyLevel(5))) },
     // Then the spiders' depths under the village (the user, 2026-12-20: "there are underground maps below blighted village clear these too"): the well in the village's
     // square is climbed down (dialog FOR_BottomlessWell_InteractWithWell: a coin thrown in or a look down shows there is a floor, then "Climb down the bucket rope",
     // which sets the flag and has the story set the party down by the well's wall, Act1_FOR_BottomlessWell.txt:66-76; no walk of the map leads there, and the
     // Matriarch stood "out of reach" for every hunt). From then on the well is a way down of its own. Down there every spider is hunted, the Matriarch with them: her
     // death opens the dark amethyst, the thief's journal and the tome of Thay (`side::cellar`).
-    Objective { optional: true, prefer: WELL_ANSWERS, avoid: &["Leave"], ..plain(DOWN_THE_WELL, "WLD_Main_A", Goal::Use(VILLAGE_WELL), Done::Either(&Done::Flag(WELL_DESCENDED), &DEPTHS_DONE)) },
-    Objective { optional: true, needs: Some(&Done::Flag(WELL_DESCENDED)), ..plain(DOWN_AGAIN, "WLD_Main_A", Goal::Use(WELL_WAY_DOWN), Done::Either(&IN_THE_DEPTHS, &DEPTHS_DONE)) },
+    Objective {
+        optional: true,
+        needs: Some(&DEPTHS_LEVEL),
+        prefer: WELL_ANSWERS,
+        avoid: &["Leave"],
+        ..plain(DOWN_THE_WELL, "WLD_Main_A", Goal::Use(VILLAGE_WELL), Done::Either(&Done::Flag(WELL_DESCENDED), &DEPTHS_DONE))
+    },
+    Objective {
+        optional: true,
+        needs: Some(&Done::Both(&Done::Flag(WELL_DESCENDED), &DEPTHS_LEVEL)),
+        ..plain(DOWN_AGAIN, "WLD_Main_A", Goal::Use(WELL_WAY_DOWN), Done::Either(&IN_THE_DEPTHS, &DEPTHS_DONE))
+    },
     Objective { optional: true, needs: Some(&IN_THE_DEPTHS), ground: Ground::Around(WELL_EXIT, DEPTHS_WIDE), ..plain(DEPTHS_HUNT, "WLD_Main_A", Goal::Hunt, Done::GivenUp(DEPTHS_HUNT)) },
     // The way down under the temple is open by now, and others with it: the Underdark, and what was shut before, are
     // seen the guide's way before anything there is sought. (Most of the land's places left unseen lie below.)
@@ -204,6 +216,10 @@ const BLIGHTED_WAYPOINT: &str = "S_FOR_WaypointShrine_3884f144-3777-468d-88c9-b7
 const BLIGHTED_WIDE: f64 = 170.0;
 /// The hunt of the Blighted Village, taken before any other errand of the first act when the party is back for experience.
 pub(crate) const BLIGHTED_HUNT: &str = "clear the Blighted Village of its goblins and all else there";
+/// One of the gnoll pack at the edge of the Risen Road, by the dying hyenas (Act1_PLA_DyingHyenas.txt), and the hunt of the pack.
+const GNOLL: &str = "S_PLA_DyingHyena_GnollPack_C_Gnawer_01_3348d3cd-745e-419e-a0a7-e4ae94cf496e";
+/// See [`GNOLL`].
+pub(crate) const GNOLLS: &str = "hunt down the gnolls at the edge of the Risen Road";
 
 /// The well in the Blighted Village's square, about (24, 401): the way down into the Whispering Depths (Act1_FOR_BottomlessWell.txt).
 const VILLAGE_WELL: &str = "S_FOR_VillageWell_21be1469-8f1c-4934-9235-112364aa3df9";
@@ -221,6 +237,9 @@ const DEPTHS_WIDE: f64 = 140.0;
 const IN_THE_DEPTHS: Done = Done::Near(WELL_EXIT, DEPTHS_WIDE);
 /// The depths are done with: the Matriarch is dead, or their hunt was given up.
 const DEPTHS_DONE: Done = Done::Either(&Done::Flag(MATRIARCH_DOWN), &Done::GivenUp(DEPTHS_HUNT));
+/// The depths' own level, their area's (FOR_Bottomless): below it their spiders are let be, and the party that came down the well climbed out again at once, at level 3 and at level 4
+/// (2026-12-26: "try to be more efficient in roaming around", the user).
+const DEPTHS_LEVEL: Done = Done::PartyLevel(5);
 /// The well's dialog: the rope is climbed down once a coin or a look has shown the floor below.
 const WELL_ANSWERS: &[&str] = &["Climb down the bucket rope", "Throw a coin into the well", "Peer into the well"];
 /// The climb down the village's well, the first time.

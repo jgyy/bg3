@@ -279,6 +279,9 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                     if let Some(step) = super::strikes::not_again(player, o) {
                         return Ok(step);
                     }
+                    if let Some(step) = travel::to_the_ablest(player, &holder, item, o)? {
+                        return Ok(step);
+                    }
                     log_info!(LOG, "{}: {holder} uses {item} out of its pack", o.name);
                     if !crate::play::combat::kit::read_out(player, &holder, item)? {
                         player.bridge.use_item(&holder, item, "bg3bot_use")?;
@@ -290,8 +293,13 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 // (In a pack or a chest: taken out first. The thief's journal was "used" there from 200 m off for 15 s, nothing done, 2026-12-22.)
                 return ordered(player, who, &Objective { goal: Goal::Take(item), ..*o });
             }
-            if o.anyone {
-                if let Some((step, now)) = travel::by_nearest(player, who, item, o.name)? {
+            if o.anyone || o.each.is_some() {
+                let times = if player.story.uses.0 == o.name { player.story.uses.1 } else { 0 };
+                let by = match o.each {
+                    Some(ability) => travel::by_the_next(player, who, item, o.name, (ability, times))?,
+                    None => travel::by_nearest(player, who, item, o.name)?,
+                };
+                if let Some((step, now)) = by {
                     if now {
                         used(player, o);
                     }
@@ -337,6 +345,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 // had the party walk out of it, 2026-12-25.)
                 player.asked = Some(Instant::now());
                 player.bridge.use_item(who, item, "bg3bot_use")?;
+                // (Up out of the hag's lair by its own portal, the party was held to have been led back from the one down: the only way in was left out of the ways, 2026-12-27.)
+                super::travel::ladder::called_off(player, who);
                 used(player, o);
             }
         }
@@ -369,6 +379,13 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
                 }
                 if let Some(step) = crate::play::dialog::checks::before_talk(player, who, npc, o)? {
                     return Ok(step);
+                }
+                // (Its roll is had again where it is lost: from right before it, with all that helps it on. From the save before that the party went to camp and slept anew for each throw,
+                // three quarters of a minute, 2026-12-27.)
+                if o.rethrown && player.story.boost.fate.ready.insert(o.name) {
+                    log_info!(LOG, "{}: ready for its roll: saving the game (quicksave)", o.name);
+                    player.save()?;
+                    return Ok(Step::Acted("saved before a roll".into()));
                 }
                 // (An animal is spoken to with the tongue of animals where the host can come by it: a spell it knows, a
                 // potion it carries. The walkthrough's talks are the host's own.)
@@ -488,7 +505,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             if let Some(guide) = guidance(player, member, &members)? {
                 // (A cleric's guidance first: a die more on the roll.)
                 log_info!(LOG, "{}: {guide} guides {member}", o.name);
-                player.bridge.use_spell(&guide, GUIDANCE.0, member)?;
+                player.bridge.use_spell(&guide, GUIDANCE.spell, member)?;
                 player.story.sequence = Some((o.name, tried, Instant::now() - TRY_STEP + GUIDANCE_TIME));
             } else {
                 log_info!(LOG, "{}: {member} tries {item} ({} of {})", o.name, tried + 1, members.len());
@@ -565,7 +582,8 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             }
         }
         Goal::Travel(place) => {
-            if !player.travel.solo && !travel::together(player, who) {
+            // (Where the host has gone over a gap ahead of them, the map itself brings the others.)
+            if !player.travel.solo && !travel::over(player, who) && !travel::together(player, who) {
                 travel::look_again(player);
                 return Ok(Step::Waited(format!("{}: waiting for the party to gather", o.name)));
             }
@@ -649,7 +667,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
         }
         Goal::Shock(struck) => return shock(player, who, o, struck),
         Goal::Play(games) => return super::strikes::board::play(player, who, o, games),
-        Goal::Vanish(gap) => return super::strikes::vanish(player, who, o, gap),
+        Goal::Vanish(gap) => return super::strikes::gap::vanish(player, who, o, gap),
         Goal::Cast(spell, obj) => {
             if travel::walk_up(player, who, obj, super::strikes::cast_from(spell), super::strikes::cast_from(spell), o.name)? {
                 return cast_on(player, o, spell, obj);
@@ -725,7 +743,7 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             let spare = o.knock_out.iter().any(|k| crate::bridge::osi::same(k, obj));
             let struck = spare || obj.contains("Door") || obj.contains("_Obstruction_") || obj.contains("_CaveIn_");
             // (A blow under way is let land: a walk ordered meanwhile calls it off.)
-            if player.story.shot.blow.is_some_and(|t| t.elapsed() < BLOW_EVERY.div_f64(player.speed.max(1.0))) {
+            if player.story.shot.blow.is_some_and(|t| t.elapsed() < BLOW_EVERY.div_f64(player.speed.max(1.0))) && !super::strikes::blows::landed(player, obj)? {
                 return Ok(Step::Waited(format!("{}: a blow is on its way", o.name)));
             }
             // (A big thing's middle is never nearer than its sides let: the blow's own order steps in the rest. The rubble before the
@@ -733,27 +751,15 @@ fn ordered(player: &mut Player, who: &str, o: &Objective) -> Result<Step, Bridge
             if struck && !reach && !travel::walk_up(player, who, obj, 1.5, 6.0, o.name)? {
                 return Ok(Step::Acted(format!("{}: walking up", o.name)));
             }
-            let mut ranged = None;
-            if !reach && !struck {
-                // (Whoever of the party knows one, the host first: a barbarian has none, and struck at the outpost's moonstone
-                // nine metres overhead with an axe.)
-                let casters: Vec<String> = std::iter::once(who.to_string()).chain(player.story.companions().into_iter().filter(|c| !crate::bridge::osi::same(c, who))).collect();
-                'found: for spell in RANGED_CANTRIPS.into_iter().filter(|spell| !player.story.shot.useless(spell, obj)) {
-                    for caster in &casters {
-                        if (caster == who || player.bridge.in_party(caster)?) && player.bridge.has_spell(caster, spell)? {
-                            ranged = Some((caster.clone(), spell));
-                            break 'found;
-                        }
-                    }
-                }
-            }
+            // (Whoever of the party has a spell for it, the host first: a barbarian has none, and struck at the outpost's moonstone nine metres overhead with an axe.)
+            let ranged = if reach || struck { None } else { super::strikes::ranged(player, o, who, obj)? };
             match ranged {
                 Some((caster, spell)) => {
-                    if let Some(step) = shoot(player, o, &caster, spell, obj)? {
+                    if let Some(step) = shoot(player, o, &caster, &spell, obj)? {
                         return Ok(step);
                     }
                     // (One that does nothing to it: the next, else a blow.)
-                    if player.story.shot.useless(spell, obj) {
+                    if player.story.shot.useless(&spell, obj) {
                         return Ok(Step::Acted(format!("{}: {spell} left off", o.name)));
                     }
                     // (Whole after its casts: struck by hand, not given up: the jar of Carrion's heart, left as it was by three casts, 2026-12-21.)

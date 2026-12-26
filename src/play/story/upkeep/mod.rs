@@ -64,6 +64,8 @@ const SLOTS_LOW: f64 = 0.2;
 const ONE_DRAINED: (f64, i64) = (0.26, 3);
 /// How long after asking for a rest it is not asked again (the rest takes a while to start).
 const REST_EVERY: Duration = Duration::from_secs(90);
+/// The same after a short rest, whose gains show at once. (Short rested, the party walked 450 m into the goblins' temple with one spell slot of fourteen, the night asked for in there, 2026-12-26.)
+const AFTER_A_BREATHER: Duration = Duration::from_secs(8);
 /// How long after no way to camp was found one is looked for again.
 const NO_CAMP_FOR: Duration = Duration::from_secs(10);
 /// How long after an objective whose end is lost once the party leaves (a burning inn) no long rest is taken.
@@ -775,7 +777,7 @@ pub fn step(player: &mut Player, screen: &Screen, host: &str) -> Result<Option<S
     let ahead = !player.story.upkeep.long && player.story.current().is_some_and(|o| o.rested && player.story.upkeep.rested_for != Some(o.name));
     let nights = player.story.current().is_some_and(|o| o.goal == Goal::Nights && !player.state.in_combat());
     // (A night the story wants does not wait for the breather before it: the party stood a minute before the wizard's portal so, 2026-12-16.)
-    let soon = player.story.upkeep.last_rest.is_some_and(|t| t.elapsed() < REST_EVERY) && !(nights && player.story.upkeep.breather);
+    let soon = player.story.upkeep.last_rest.is_some_and(|t| t.elapsed() < if player.story.upkeep.breather { AFTER_A_BREATHER } else { REST_EVERY }) && !(nights && player.story.upkeep.breather);
     // (The next of the nights an objective rests is asked for as soon as the last has ended and the party stands in the world
     // again: held to a rest every minute and a half like any other, the party stood that long after each of six nights. Not in camp:
     // once it has woken there, the game takes the asking for a leave of the camp.)

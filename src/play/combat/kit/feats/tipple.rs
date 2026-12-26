@@ -51,7 +51,7 @@ mod tests {
 
     /// An enemy of these life and distance, seen and awake.
     fn foe(hp: i64, distance: f64) -> Foe {
-        Foe { name: "S_Goblin".into(), distance, hp, seen: true, at: [0.0; 3], asleep: false, controller: false, level: 1, whole: 1 }
+        Foe { name: "S_Goblin".into(), distance, hp, seen: true, at: [0.0; 3], asleep: false, controller: false, level: 1, whole: 1, guard: 0 }
     }
 
     #[test]

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::super::chart::Walks;
+use super::super::walkthrough::Ground;
 use super::super::{explore, waypoint};
 use super::{Hunt, DETOUR_ADD, DETOUR_TIMES, FIRST_BLOW, LOG, RANGED, SHOTS, WALK_SHORT};
 use crate::bridge::osi::{flat_distance, same, Pos, Sighting};
@@ -37,6 +38,18 @@ impl Hunt {
         self.stood = Some((at, begun, now));
         begun.elapsed() > STOOD.0
     }
+}
+
+/// Whether the hunt `name` has a ground of its own with no enemy alive on it, `who` looking from wherever it stands: nothing is there to walk to. (The Blighted Village, cleared, was a stop
+/// of the round once more with each level gained, 435 m off: "try to be more efficient in roaming around", the user, 2026-12-26.)
+pub(crate) fn empty(player: &mut Player, who: &str, name: &str) -> Result<bool, BridgeError> {
+    let ground = super::super::walkthrough::MAIN_LINE.iter().find(|o| o.name == name).map_or(Ground::Anywhere, |o| o.ground);
+    if !matches!(ground, Ground::Around(..)) {
+        return Ok(false);
+    }
+    let Some(from) = player.bridge.position(who)? else { return Ok(false) };
+    super::survey(player, who, from, name, ground)?;
+    Ok(player.story.hunt.foes(&player.state.dead).is_empty())
 }
 
 /// Whether prey of `level`, a walk of `walk` metres off, is worth it to a party that hunts to grow, its host of level `growing` (None: any is).

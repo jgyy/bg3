@@ -27,6 +27,7 @@ mod days;
 mod draughts;
 mod elixirs;
 mod feats;
+mod hurl;
 mod scrolls;
 mod volley;
 mod wards;
@@ -47,6 +48,7 @@ pub(crate) use days::{days, read_out, small};
 pub(super) use draughts::draught;
 pub(crate) use elixirs::elixirs;
 pub(super) use feats::{armed_again, fists, spare_bonus};
+pub(super) use hurl::{flask, hurl};
 pub(super) use scrolls::pick;
 pub(crate) use volley::TWO_BIRDS;
 pub(super) use volley::{mend, open, MEND};
@@ -340,7 +342,7 @@ mod tests {
         let bought: Vec<&str> = shopping().iter().map(|(t, _)| *t).collect();
         assert_eq!(bought.iter().collect::<std::collections::BTreeSet<_>>().len(), bought.len(), "nothing is on the list twice");
         assert!(bought.iter().any(|t| t.starts_with("GRN_Bomb_A")), "smokepowder bombs are bought");
-        let foe = |hp: i64| Foe { name: "ogre".into(), distance: 5.0, hp, seen: true, at: [0.0; 3], asleep: false, controller: false, level: 1, whole: 1 };
+        let foe = |hp: i64| Foe { name: "ogre".into(), distance: 5.0, hp, seen: true, at: [0.0; 3], asleep: false, controller: false, level: 1, whole: 1, guard: 0 };
         assert!(!hard(&[foe(30), foe(30)]), "two weak ones");
         assert!(worthy(&[foe(30), foe(30)]) && !worthy(&[foe(9), foe(12)]), "worth a bonus action, and as good as over");
         assert!(hard(&[foe(95)]), "one strong one");
@@ -349,7 +351,7 @@ mod tests {
 
     #[test]
     fn a_burst_catches_who_stands_in_it_on_its_floor() {
-        let foe = |x: f64, y: f64, hp: i64| Foe { name: "goblin".into(), distance: x, hp, seen: true, at: [x, y, 0.0], asleep: false, controller: false, level: 1, whole: 1 };
+        let foe = |x: f64, y: f64, hp: i64| Foe { name: "goblin".into(), distance: x, hp, seen: true, at: [x, y, 0.0], asleep: false, controller: false, level: 1, whole: 1, guard: 0 };
         let foes = [foe(0.0, 0.0, 10), foe(2.0, 0.0, 20), foe(3.5, 0.0, 5), foe(1.0, 6.0, 40)];
         assert_eq!(crowd(&foes, [0.0; 3], 2.0), (2, 30), "the one beside it, not the one farther off nor the one on a ledge above");
         assert_eq!(crowd(&foes, [0.0; 3], 4.0), (3, 35));

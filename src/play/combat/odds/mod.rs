@@ -5,6 +5,7 @@
 //! but the one whose fall spares the party most for each blow spent. A mage of thirty hit points goes before a lackey of twenty-five, and eight lackeys before their
 //! captain of two hundred.
 
+pub(in crate::play::combat) mod sums;
 pub(crate) mod tale;
 
 use serde_json::json;
@@ -55,9 +56,14 @@ fn danger(foe: &Foe) -> f64 {
     (BLOWS.0 + BLOWS.1 * foe.level.max(1) as f64 + BLOWS.2 * foe.whole.max(foe.hp).clamp(0, 1000) as f64) * apart
 }
 
-/// How many rounds one of the party (a match for `foe`) takes to fell it: one at the least.
+/// How often a blow lands where [`ROUND`] was measured, about.
+const USUAL: f64 = 0.65;
+
+/// How many rounds one of the party (a match for `foe`) takes to fell it: one at the least. (The better its armour, the fewer blows land: a cambion in plate is a longer work than an ogre of
+/// as many hit points.)
 fn rounds(foe: &Foe) -> f64 {
-    (foe.hp.max(1) as f64 / (ROUND.0 * foe.level.max(1) as f64).max(ROUND.1)).max(1.0)
+    let lands = if foe.guard > 0 { sums::hits(3 + sums::proficiency(foe.level), foe.guard) / USUAL } else { 1.0 };
+    (foe.hp.max(1) as f64 / ((ROUND.0 * foe.level.max(1) as f64).max(ROUND.1) * lands)).max(1.0)
 }
 
 /// What it costs to leave the others for `foe`: the rounds it takes to fell, for each hit point its fall spares a round. The least of the enemies goes first.
@@ -95,7 +101,7 @@ mod tests {
 
     /// An enemy with these hit points and level.
     fn foe(name: &str, hp: i64, level: i64) -> Foe {
-        Foe { name: name.into(), distance: 5.0, hp, seen: true, at: [5.0, 0.0, 0.0], asleep: false, controller: false, level, whole: hp }
+        Foe { name: name.into(), distance: 5.0, hp, seen: true, at: [5.0, 0.0, 0.0], asleep: false, controller: false, level, whole: hp, guard: 0 }
     }
 
     /// The names in the order they are struck.
@@ -113,6 +119,13 @@ mod tests {
                 passed * danger(f)
             })
             .sum()
+    }
+
+    #[test]
+    fn whoever_is_easier_hit_falls_first() {
+        let plate = Foe { guard: 20, ..foe("S_Guard_Plate", 40, 5) };
+        let rags = Foe { guard: 11, ..foe("S_Guard_Rags", 50, 5) };
+        assert_eq!(order(vec![plate, rags]), ["S_Guard_Rags", "S_Guard_Plate"]);
     }
 
     #[test]

@@ -903,7 +903,7 @@ impl Player {
         }
         self.fighting = self.state.in_combat();
         if self.state.in_combat() {
-            if let Some(step) = self.dragon_stuck() {
+            if let Some(step) = self.arrival.comes_in().or_else(|| self.dragon_stuck()) {
                 return Ok(step);
             }
             story::travel::keep_chained_in_fights(self)?;

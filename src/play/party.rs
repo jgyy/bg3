@@ -419,6 +419,11 @@ impl Player {
         self.lasting_loads += 1;
         self.bad_saves = (self.lasting_loads - 1).min(super::MAX_FALLS);
         log_warning!(LOG, "{who} has {status}, a debuff that lasts for good: loading a save ({} skipped)", self.bad_saves);
+        // (What brought it on is not done again: the roll lost stands. Lae'zel read the tome of Thay a second time, lost the saves again, and a third save, older still, was loaded, 2026-12-27.)
+        if let Some(o) = self.story.current().filter(|o| o.optional) {
+            log_info!(LOG, "{}: it cost {who} that: left for good", o.name);
+            self.story.give_up(o.name);
+        }
         self.reload = true;
         Ok(Some(Step::Acted("a debuff that lasts for good is taken back".into())))
     }

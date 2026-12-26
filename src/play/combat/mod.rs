@@ -54,6 +54,7 @@ use budget::{Cooldown, Cost};
 use closing::{first_down, pressed, rescue, spend_scroll, stand_by, story_cast, take_bonus, turn_the_pack, under_fire, under_way, walk_nearer, walking, withdraw, Closing};
 use ending::{confirm, end_turns, had_its_turn, selected, stalled, unstall};
 pub(crate) use moves::slayer::{shaped, take_off};
+pub(crate) use moves::things;
 use tactics::{Foe, MELEE_REACH, SPELL_RANGE};
 
 /// The logger of this module.
@@ -251,6 +252,10 @@ pub struct Turn {
     selected: Option<Instant>,
     /// when End Turn was last pressed
     pressed: Option<Instant>,
+    /// the summon's turn is ended by the story's call already, while the party's members still act (see [`ending`])
+    called: Option<Instant>,
+    /// how many actions and bonus actions the game's HUD shows of the turn (see [`budget`])
+    shown: Option<(u32, u32)>,
 }
 
 impl Turn {
@@ -353,6 +358,8 @@ pub struct Combat {
     raisers: BTreeSet<String>,
     /// the enemies of this fight asked about, and whether each may call others into it (see `odds::callers`)
     callers: BTreeMap<String, bool>,
+    /// what the sums of this fight are made with
+    sums: odds::sums::Sums,
     /// what stands between the party and its enemies in this fight (see `closing::sight`)
     walls: closing::Walls,
     /// the enemies seen to take one of the party out of this fight (paralysed, held, put to sleep), first seen first
@@ -406,6 +413,7 @@ impl Combat {
         self.around = None;
         self.raisers.clear();
         self.callers.clear();
+        self.sums = odds::sums::Sums::default();
         self.walls = closing::Walls::default();
         self.disablers.clear();
         self.joined_from.clear();
@@ -531,29 +539,6 @@ fn book(player: &mut Player, who: &str, t: &mut Turn, spell: &str, cost: &Cost) 
     Ok(paid)
 }
 
-/// The turn `who` has just begun: with what it has beyond one action and one bonus action (a thief's quick hands give a
-/// second bonus action, haste a second action).
-fn begun(player: &Player, who: &str) -> Result<Turn, BridgeError> {
-    let mut t = Turn::fresh();
-    if player.bridge.has_passive(who, "FastHands")? {
-        t.bonus += 1;
-    }
-    if hasted(player, who)? {
-        t.actions += 1;
-    }
-    Ok(t)
-}
-
-/// Whether `who` has a second action each turn from a haste of any kind.
-fn hasted(player: &Player, who: &str) -> Result<bool, BridgeError> {
-    for haste in ["HASTE", kit::SPEEDY, BOWS_HASTE.1] {
-        if player.bridge.has_status(who, haste)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 /// Acts for one party member whose turn runs; the step, or None when this member needs nothing now.
 fn act_for(player: &mut Player, who: &str) -> Result<Option<Step>, BridgeError> {
     // (Only while no turn has started since: with the enemies quick about theirs, every member stood a second or three into its next turn.)
@@ -562,7 +547,7 @@ fn act_for(player: &mut Player, who: &str) -> Result<Option<Step>, BridgeError> 
     }
     let mut t = match player.combat.turn.remove(who) {
         Some(t) => t,
-        None => begun(player, who)?,
+        None => classes::begun(player, who)?,
     };
     let step = play(player, who, &mut t);
     player.combat.turn.insert(who.to_string(), t);
@@ -742,7 +727,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
         return Ok(Some(Step::Acted("turned the forge's valve".into())));
     }
     // (Not where the story's objective is pursued in this fight: the Emperor, near the crown, went over a gap instead of casting at it, 2026-12-17.)
-    let free = t.blows == 0 && !posted && !objective.is_some_and(|o| under_fire(o, &foes, player.state.round));
+    let free = t.blows == 0 && !posted && !closing::helm::errand(player, who, &foes, objective)?;
     if free && (!mind::inside(&foes) && closing::regroup(player, who, t, &foes, movement)? || arts::over(player, who, t, &foes, focus, movement)?) {
         return Ok(Some(Step::Acted("went back to the party or over to an enemy no walk gets to".into())));
     }
@@ -763,7 +748,7 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
     }
     if t.blows == 0 && t.actions > 0 && kit::hard(&foes) {
         if let Some(cost) = can_cast(player, who, t, BOWS_HASTE.0, 0.0)? {
-            if !hasted(player, who)? {
+            if !classes::hasted(player, who)? {
                 log_info!(LOG, "{who} takes its bow's haste: a second action, this turn and the next four");
                 cast(player, who, t, BOWS_HASTE.0, &cost, who)?;
                 t.actions += 1;
@@ -792,6 +777,9 @@ fn play(player: &mut Player, who: &str, t: &mut Turn) -> Result<Option<Step>, Br
         }
     }
     if let Some(step) = mind::off_the_orb(player, who, t, &foes, movement, false)? {
+        return Ok(Some(step));
+    }
+    if let Some(step) = acting::run_on(player, who, t, &foes, movement, objective)? {
         return Ok(Some(step));
     }
     if t.dashed && !t.ran_on {

@@ -98,15 +98,18 @@ impl Meter {
 /// How long what the game reads is counted at a time.
 const LOOK: Duration = Duration::from_millis(200);
 /// How many bytes a second it reads while a part of the world comes in (a load's last half second and a passage's: 100 to 590 million; standing about: under two).
-const HEAVY: f64 = 40.0e6;
+const HEAVY: f64 = 10.0e6;
+/// How long it is to read less than that before the world about the party is taken to be there: it comes in by bursts, with breaks between them.
+const QUIET: Duration = Duration::from_millis(600);
 
-/// The watch on what the game still reads of the world about the party. ("The game speed will cause map and etc not to fully load before character starts moving", the user, 2026-12-26.)
+/// The watch on what the game still reads of the world about the party. ("The game speed will cause map and etc not to fully load before character starts moving", the user, 2026-12-26;
+/// and again the same evening, "sometimes it didnt load map fully and characters started moving around": the first break of a fifth of a second was taken for the end of it.)
 #[derive(Debug, Default)]
 pub struct Reads {
     /// how many bytes it had read at the last look, and when that was
     last: Option<(u64, Instant)>,
-    /// whether it reads a lot now
-    heavy: bool,
+    /// when it last was seen to read a lot
+    heavy: Option<Instant>,
 }
 
 impl Reads {
@@ -121,12 +124,14 @@ impl Reads {
             return;
         }
         self.last = Some((bytes, now));
-        self.heavy = bytes.saturating_sub(before) as f64 / span.as_secs_f64() >= HEAVY;
+        if bytes.saturating_sub(before) as f64 / span.as_secs_f64() >= HEAVY {
+            self.heavy = Some(now);
+        }
     }
 
-    /// Whether a part of the world is being read in now.
-    pub fn busy(&self) -> bool {
-        self.heavy
+    /// Whether a part of the world is being read in `now`, or was until a moment ago.
+    pub fn busy(&self, now: Instant) -> bool {
+        self.heavy.is_some_and(|heavy| now.duration_since(heavy) < QUIET)
     }
 }
 
@@ -141,13 +146,15 @@ mod tests {
         let mut reads = Reads::default();
         reads.note(1_000_000_000, at(0));
         reads.note(1_000_300_000, at(250));
-        assert!(!reads.busy(), "a trickle");
+        assert!(!reads.busy(at(250)), "a trickle");
         reads.note(1_050_300_000, at(500));
-        assert!(reads.busy(), "a passage's burst");
-        reads.note(1_060_300_000, at(550));
-        assert!(reads.busy(), "looked at again too soon to tell");
-        reads.note(1_060_400_000, at(1200));
-        assert!(!reads.busy(), "all there");
+        assert!(reads.busy(at(500)), "a passage's burst");
+        reads.note(1_050_300_000, at(750));
+        assert!(reads.busy(at(750)), "a break between two bursts");
+        reads.note(1_060_300_000, at(1000));
+        reads.note(1_060_400_000, at(1400));
+        assert!(reads.busy(at(1400)), "quiet for a moment only");
+        assert!(!reads.busy(at(1700)), "all there");
     }
 
     /// A whole measurement starting at `at` in which `fps` frames a second are drawn.

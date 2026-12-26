@@ -633,9 +633,8 @@ fn approached(player: &mut Player, who: &str, to: Pos, reach: f64, round: bool) 
     let Some(map) = ready(player, who)? else { return Ok(None) };
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
     let jumps = leap(player, who)?;
-    let (shut, no_jump) = (if round { kept_off(player, &map.grid) } else { Vec::new() }, player.travel.chart.no_jumps());
-    let Some(found) = route_for(&map.grid, from, to, &player.travel.chart.fixtures.links, Avoid { shut: &shut, no_jump: &no_jump, bars: &shut_bars(player, &map.grid), ..Avoid::default() }, jumps)
-    else {
+    let (links, shut, no_jump) = (usable(player)?, if round { kept_off(player, &map.grid) } else { Vec::new() }, player.travel.chart.no_jumps());
+    let Some(found) = route_for(&map.grid, from, to, &links, Avoid { shut: &shut, no_jump: &no_jump, bars: &shut_bars(player, &map.grid), ..Avoid::default() }, jumps) else {
         return Ok(None);
     };
     if found.short > OUT_OF_WALKS {
@@ -659,9 +658,10 @@ pub(crate) fn climb_towards(player: &mut Player, who: &str, to: Pos, reach: f64)
     let Some(map) = ready(player, who)? else { return Ok(None) };
     let Some(from) = player.bridge.position(who)? else { return Ok(None) };
     let jumps = leap(player, who)?;
-    let (shut, no_jump) = (kept_off(player, &map.grid), player.travel.chart.no_jumps());
-    let Some(found) = route_for(&map.grid, from, to, &player.travel.chart.fixtures.links, Avoid { shut: &shut, no_jump: &no_jump, bars: &shut_bars(player, &map.grid), ..Avoid::default() }, jumps)
-    else {
+    // (By the ladders that stand still: both of the lone duergar's house were smashed in the fight, and four of the party ordered themselves down them for eight rounds, the last of the
+    // enemies at their foot, 2026-12-27.)
+    let (links, shut, no_jump) = (usable(player)?, kept_off(player, &map.grid), player.travel.chart.no_jumps());
+    let Some(found) = route_for(&map.grid, from, to, &links, Avoid { shut: &shut, no_jump: &no_jump, bars: &shut_bars(player, &map.grid), ..Avoid::default() }, jumps) else {
         return Ok(None);
     };
     Ok(next_climb(&found.legs, from, reach))

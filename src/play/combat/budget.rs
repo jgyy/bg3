@@ -35,8 +35,27 @@ const SPELL_FILES: [&str; 9] =
 const NOT_KEPT: [&str; 8] = ["ActionPoint", "BonusActionPoint", "Movement", "ReactionActionPoint", "SneakAttack_Charge", "SwarmCharge", "CurvingShot_Charge", "EyeStalkActionPoint"];
 /// The resources a short rest brings back (the others come back with a long rest).
 const SHORT_REST: [&str; 8] = ["ChannelDivinity", "SuperiorityDie", "KiPoint", "ChannelOath", "WildShape", "ArcaneShot", "TidesOfChaos", "WeaponActionPoint"];
-/// The resources of the classes' own a fight spends, slots apart.
-const OWN: [&str; 7] = ["Rage", "SuperiorityDie", "ChannelDivinity", "ChannelOath", "KiPoint", "SorceryPoint", "BardicInspiration"];
+/// The resources of the classes' own a fight spends, slots apart: all that a rest brings back and that the bot's orders pay for, for the game's HUD to show each as it goes (the user,
+/// 2026-12-27: "update replenishable resources count in game ui after using skills and etc in battle").
+const OWN: [&str; 17] = [
+    "Rage",
+    "SuperiorityDie",
+    "ChannelDivinity",
+    "ChannelOath",
+    "KiPoint",
+    "SorceryPoint",
+    "BardicInspiration",
+    "LayOnHandsCharge",
+    "WildShape",
+    "WarPriestActionPoint",
+    "ArcaneRecoveryPoint",
+    "NaturalRecoveryPoint",
+    "LuckPoint",
+    "TidesOfChaos",
+    "WeaponActionPoint",
+    "ArcaneShot",
+    "FungalInfestationCharge",
+];
 /// The slots of the spells a character learnt by a lesson or from its level: most casters'.
 const SLOTS: &str = "SpellSlot";
 /// A warlock's own slots: few, all of its highest level, and back with a short rest.
@@ -178,6 +197,7 @@ impl Costs {
             let read = game_dir.map(spells).unwrap_or_default();
             log_info!(LOG, "{} spells and actions in the game's data", read.len());
             super::moves::learn(game_dir, &read);
+            super::odds::sums::learn(game_dir);
             self.stats = Some(read);
         }
     }
@@ -387,6 +407,44 @@ fn kinds() -> Vec<(&'static str, i64)> {
     levels.chain(OWN.map(|name| (name, 0))).collect()
 }
 
+/// The turn's bonus action, by the game's name: taken off the count its HUD shows as a slot is, and there again as the turn ends.
+const BONUS: &str = "BonusActionPoint";
+
+/// All that may be taken off the game's counts.
+fn all_kinds() -> Vec<(&'static str, i64)> {
+    kinds().into_iter().chain(std::iter::once((BONUS, 0))).collect()
+}
+
+/// How many of the game's `has` action points are taken off as the turn has `left` where its HUD showed `shown`: what was spent since, no more than there are.
+/// (One given meanwhile, a surge's or a haste's, the game counts itself.)
+fn spent_points(shown: u32, left: u32, has: f64) -> u32 {
+    shown.saturating_sub(left).min(has.max(0.0) as u32)
+}
+
+/// Has the game's HUD show the action and the bonus action of `member`'s turn as spent once what they went on is done. ("MUST update replenishable resources in existing game UI during
+/// battle not just your internal bot variables", the user, 2026-12-26: the HUD showed both as unspent through every turn, for the game takes neither for what the story orders.)
+fn show_turn(player: &mut Player, member: &str) -> Result<(), BridgeError> {
+    let turn = player.combat.turn.iter().find(|(who, _)| same(who, member)).map(|(who, t)| (who.clone(), t.actions, t.bonus, t.blows, t.shown));
+    let Some((who, actions, bonus, blows, shown)) = turn else {
+        player.bridge.take_off(member, BONUS, 0, 0)?;
+        return Ok(());
+    };
+    // (The extra attack's blows are the action's: it is spent with the last.)
+    let Some(shown) = shown.filter(|_| blows == 0) else { return Ok(()) };
+    if actions < shown.0 {
+        let off = spent_points(shown.0, actions, player.bridge.resource(member, "ActionPoint", 0)?.unwrap_or(0.0));
+        if off > 0 {
+            player.bridge.call("AddActionPoints", &[json!(member), json!(-i64::from(off))])?;
+        }
+    }
+    let most = shown.1.max(bonus);
+    player.bridge.take_off(member, BONUS, 0, most - bonus)?;
+    if let Some(t) = player.combat.turn.get_mut(&who) {
+        t.shown = Some((actions, most));
+    }
+    Ok(())
+}
+
 /// Brings the ledger up to date with the rests the events tell of, and the game's own counts, which its HUD shows, up to date with the ledger.
 pub(in crate::play) fn keep_books(player: &mut Player) {
     player.combat.rested(player.state.short_rests, player.state.long_rests);
@@ -407,7 +465,7 @@ fn show_spent(player: &mut Player) -> Result<(), BridgeError> {
     if !player.bridge.taken_in(story) {
         let mut everybody: Vec<String> = crate::play::story::party(player)?.iter().map(|m| guid(m).to_string()).collect();
         everybody.extend(player.combat.ledger.spent.keys().filter(|who| !everybody.contains(who)).cloned().collect::<Vec<_>>());
-        player.bridge.give_all_back(Some(story), &everybody, &kinds)?;
+        player.bridge.give_all_back(Some(story), &everybody, &all_kinds())?;
         return Ok(());
     }
     let members = crate::play::story::party(player)?;
@@ -419,6 +477,7 @@ fn show_spent(player: &mut Player) -> Result<(), BridgeError> {
             let under = if *level > 0 { format!("{name}{level}") } else { (*name).to_string() };
             player.bridge.take_off(member, name, *level, player.combat.ledger.spent(member, &under))?;
         }
+        show_turn(player, member)?;
     }
     Ok(())
 }
@@ -434,7 +493,7 @@ pub(in crate::play) fn save_unmarked(bridge: &Bridge) -> Result<(), BridgeError>
 pub fn give_back(bridge: &Bridge) {
     let known = [SHADOWHEART, LAEZEL, GALE, ASTARION, WYLL, KARLACH, HALSIN, MINTHARA, JAHEIRA, MINSC];
     let everybody: Vec<String> = known.iter().map(|who| guid(who).to_string()).chain(bridge.host_character().ok().flatten()).collect();
-    if let Err(e) = bridge.give_all_back(None, &everybody, &kinds()) {
+    if let Err(e) = bridge.give_all_back(None, &everybody, &all_kinds()) {
         log_debug!(LOG, "nothing given back: {e}");
     }
 }
@@ -464,13 +523,30 @@ fn left_of(player: &mut Player) -> Result<Vec<(String, Vec<Left>)>, BridgeError>
 }
 
 /// What a member of the party is called.
-fn called(member: &str) -> String {
-    let known = NAMES.iter().find(|(id, _)| *id == guid(member)).map(|(_, name)| *name);
+pub(crate) fn called(member: &str) -> String {
+    let known = NAMES.iter().find(|(id, _)| same(id, member)).map(|(_, name)| *name);
     known.or_else(|| member.strip_prefix("S_Player_").and_then(|name| name.split('_').next())).unwrap_or("the host").to_string()
 }
 
-/// Those whose story names do not tell (the host goes by its GUID alone).
-const NAMES: [(&str, &str); 3] = [("2c76687d-93a2-477b-8b18-8a14b549304c", "Karlach"), ("c774d764-4a17-48dc-b470-32ace9ce447d", "Wyll"), ("3ed74f06-3c60-42dc-83f6-f034cb47c679", "Shadowheart")];
+/// The companions by name. (All of them: the story names one by the number alone now and then, and Gale, taken for somebody unknown, was given a fourth power before Shadowheart her second,
+/// 2026-12-27.)
+const NAMES: [(&str, &str); 10] = [
+    (SHADOWHEART, "Shadowheart"),
+    (LAEZEL, "Laezel"),
+    (GALE, "Gale"),
+    (ASTARION, "Astarion"),
+    (WYLL, "Wyll"),
+    (KARLACH, "Karlach"),
+    (HALSIN, "Halsin"),
+    (MINTHARA, "Minthara"),
+    (JAHEIRA, "Jaheira"),
+    (MINSC, "Minsc"),
+];
+
+/// Whether `member` is one of the ten companions, who stay with the party.
+pub(crate) fn companion(member: &str) -> bool {
+    NAMES.iter().any(|(id, _)| same(id, member))
+}
 
 /// What each of the party has left of what its rests give it, for the log at a fight's end: "Laezel SuperiorityDie 1/4; Wyll WarlockSpellSlot3 0/2".
 pub(crate) fn left_over(player: &mut Player) -> Result<String, BridgeError> {
@@ -582,6 +658,14 @@ pub(crate) fn rest_once_drained(player: &mut Player) -> Result<(), BridgeError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spent_action_is_taken_off_the_game_s_count_once() {
+        assert_eq!(spent_points(1, 0, 1.0), 1, "spent: the HUD's circle goes out");
+        assert_eq!(spent_points(1, 0, 0.0), 0, "the game took it itself");
+        assert_eq!(spent_points(0, 1, 1.0), 0, "a surge's: the game gave it");
+        assert_eq!(spent_points(2, 1, 2.0), 1, "one of a hasted turn's two");
+    }
 
     #[test]
     fn the_screen_is_told_what_is_low_and_nothing_else() {

@@ -2,8 +2,10 @@
 //! walk), a cleric's walks to where its turning of the undead counts, and who is struck down first.
 
 mod beside;
+pub(super) mod blade;
 mod channel;
 mod goal;
+pub(super) mod helm;
 pub(super) mod party;
 mod refuge;
 mod sight;
@@ -197,10 +199,13 @@ const JUMP: &str = "Projectile_Jump";
 /// How far above or below it an enemy stands that no straight walk gets to.
 const LEDGE: f64 = 2.5;
 
-/// Whether `o` is pursued now in a fight against `foes` at its `round`, before any fighting.
-pub(super) fn under_fire(o: &Objective, foes: &[Foe], round: i64) -> bool {
-    let spared = !o.spare.is_empty() && foes.iter().all(|f| o.spare.iter().any(|s| f.name.contains(s)));
-    (round >= o.after_round || spared) && o.in_combat.is_some_and(|enemy| enemy.is_empty() || foes.iter().any(|f| f.name.contains(enemy)))
+/// How often the party falls in a fight before the enemies its objective yields to are left alone.
+const YIELDS: i64 = 2;
+
+/// Whether `o` is pursued now in a fight against `foes` at its `round`, the party having fallen `falls` times in it, before any fighting.
+pub(super) fn under_fire(o: &Objective, foes: &[Foe], round: i64, falls: i64) -> bool {
+    let only = |names: &[&str]| !names.is_empty() && foes.iter().all(|f| names.iter().any(|s| f.name.contains(s)));
+    (round >= o.after_round || only(o.spare) || falls >= YIELDS && only(o.yields)) && o.in_combat.is_some_and(|enemy| enemy.is_empty() || foes.iter().any(|f| f.name.contains(enemy)))
 }
 
 /// How long one ordered to walk is given to take its first step, by the clock.
@@ -208,6 +213,11 @@ const STARTS: Duration = Duration::from_millis(500);
 
 /// Goes on with `who`'s walk nearer an enemy; whether it is still walking.
 pub(super) fn walking(player: &mut Player, who: &str, t: &mut Turn) -> Result<bool, BridgeError> {
+    // (A ladder the engine goes on with, up and down, is cut off here too: Lae'zel went up and down one thirty-six times in the first round at the lone duergar's house, and every order of
+    // that turn waited for it, 2026-12-27.)
+    if player.state.loops_on_a_ladder(who) && story::travel::ladder::climbers(player)?.iter().any(|m| same(m, who)) {
+        return Ok(true);
+    }
     let Some(c) = t.closing.as_mut() else { return Ok(false) };
     let at = player.bridge.position(who)?.unwrap_or(c.last);
     // (Up or down counts: a ladder's climb goes nowhere flat.)
@@ -365,7 +375,7 @@ fn refused(player: &mut Player, who: &str, t: &Turn, towards: &str, from: Pos, a
     if spent {
         return Ok(Some("near death"));
     }
-    if foes.iter().any(|e| e.name == towards) && party::frail(player, who)? {
+    if foes.iter().any(|e| e.name == towards) && party::frail(player, who, &foes)? {
         return Ok(Some("it is to be kept alive: it stays behind the others"));
     }
     // (One who casts with words does not walk to where none is heard.)
@@ -916,11 +926,13 @@ mod tests {
     #[test]
     fn the_helm_is_fought_for_all_it_holds_until_the_ship_is_about_to_crash() {
         let helm = crate::play::story::walkthrough::MAIN_LINE.iter().find(|o| o.name == "use the Nautiloid's transponder").expect("in the line");
-        let foe = |name: &str| Foe { name: name.into(), distance: 3.0, hp: 105, seen: true, at: [0.0; 3], asleep: false, controller: false, level: 1, whole: 1 };
+        let foe = |name: &str| Foe { name: name.into(), distance: 3.0, hp: 105, seen: true, at: [0.0; 3], asleep: false, controller: false, level: 1, whole: 1, guard: 0 };
         let zhalk = [foe("S_TUT_Helm_Devil_005_ed103005-fd71-457d-ae6c-39654bbd8f2e"), foe("S_TUT_Helm_BackUpCambion_001_dfd44248")];
-        assert!(!under_fire(helm, &zhalk, 5), "his experience first");
-        assert!(!under_fire(helm, &zhalk[1..], 8), "the cambions' too");
-        assert!(under_fire(helm, &zhalk, 12), "before the ship crashes");
+        assert!(!under_fire(helm, &zhalk, 5, 0), "his experience first");
+        assert!(!under_fire(helm, &zhalk[1..], 7, YIELDS - 1), "the cambions' too");
+        assert!(under_fire(helm, &zhalk[1..], 7, YIELDS), "not after falling to them so often");
+        assert!(!under_fire(helm, &zhalk, 7, YIELDS), "his all the same");
+        assert!(under_fire(helm, &zhalk, 12, 0), "before the ship crashes (who goes, and when: `helm`)");
         assert!(helm.focus.iter().any(|f| zhalk[0].name.contains(f)));
     }
 
@@ -938,7 +950,7 @@ mod tests {
 
     #[test]
     fn a_part_of_a_name_is_everybody_s_who_bears_it() {
-        let foe = |name: &str, hp: i64, seen: bool| Foe { name: name.into(), distance: 5.0, hp, seen, at: [0.0; 3], asleep: false, controller: false, level: 1, whole: 1 };
+        let foe = |name: &str, hp: i64, seen: bool| Foe { name: name.into(), distance: 5.0, hp, seen, at: [0.0; 3], asleep: false, controller: false, level: 1, whole: 1, guard: 0 };
         let foes = [foe("S_LOW_Cultist_2", 40, true), foe("S_LOW_Guard_1", 5, true), foe("S_LOW_Cultist_1", 12, true), foe("S_LOW_Cultist_3", 1, false)];
         assert_eq!(wanted(&["S_LOW_Cultist", "S_LOW_Guard"], &foes), ["S_LOW_Cultist_1", "S_LOW_Cultist_2", "S_LOW_Cultist_3", "S_LOW_Guard_1"]);
         assert!(wanted(&["S_LOW_Orin"], &foes).is_empty());
@@ -946,7 +958,7 @@ mod tests {
 
     #[test]
     fn nobody_walks_out_of_an_enemy_s_reach() {
-        let foe = |distance: f64, asleep: bool| Foe { name: "ogre".into(), distance, hp: 20, seen: true, at: [distance, 0.0, 0.0], asleep, controller: false, level: 1, whole: 1 };
+        let foe = |distance: f64, asleep: bool| Foe { name: "ogre".into(), distance, hp: 20, seen: true, at: [distance, 0.0, 0.0], asleep, controller: false, level: 1, whole: 1, guard: 0 };
         let here = [0.0, 0.0, 0.0];
         assert_eq!(free_blows(&[foe(1.5, false)], here, [-8.0, 0.0, 0.0]), 1, "away from one in reach");
         assert_eq!(free_blows(&[foe(1.5, false)], here, [1.5, 0.0, 1.5]), 0, "still beside it");

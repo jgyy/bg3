@@ -33,6 +33,7 @@ use crate::bridge::osi::same;
 use crate::bridge::ui::{Node, Screen};
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
+use crate::play::combat::budget::called;
 use crate::play::{Player, Step};
 use crate::{log_info, log_warning};
 
@@ -154,6 +155,10 @@ pub struct Tadpoles {
     round: (u32, usize),
     /// how many powers were unlocked in this opening
     unlocked: u32,
+    /// how many powers each of the party has who will take a tadpole, by name (letters only), the host's under the empty name
+    had: Vec<(String, i64)>,
+    /// whether whoever comes next has one, the one with the fewest powers having nothing on offer
+    anybody: bool,
     /// whose powers the screen showed as the last portrait was clicked (its name plate)
     shown: Option<String>,
     /// since when the HUD has shown tadpoles to spend
@@ -186,6 +191,33 @@ fn turned(before: Option<&str>, now: Option<&str>, since: Duration) -> bool {
 /// user, 2026-12-15), so the host's page is the last of every round.
 fn in_turn(len: usize, nth: usize) -> Option<usize> {
     (nth < len).then(|| if nth + 1 == len { 0 } else { len - 1 - nth })
+}
+
+/// Set on a companion who will have nothing to do with the parasites.
+const REFUSES: &str = "TADPOLE_REFUSAL_e7aa40e4-05e4-41c4-a3ee-bc95d934d35c";
+
+/// The letters of a name, small: the name plate writes "Lae'zel", the story "Laezel".
+fn letters(name: &str) -> String {
+    name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// How many powers each of the party has who will take a tadpole (see [`Tadpoles::had`]).
+fn had(player: &Player) -> Result<Vec<(String, i64)>, BridgeError> {
+    let mut all = Vec::new();
+    let host = player.story.host().map(str::to_string);
+    for (who, name) in host.into_iter().map(|h| (h, String::new())).chain(player.story.companions().into_iter().map(|c| (c.clone(), letters(&called(&c))))) {
+        if !player.bridge.tagged(&who, REFUSES)? {
+            all.push((name, player.bridge.query("GetTadpolePowersCount", &[json!(who), Value::Null])?.and_then(|a| a.get(1)?.as_i64()).unwrap_or(0)));
+        }
+    }
+    Ok(all)
+}
+
+/// Whether the one named `who` is the next to have a tadpole: nobody of those who `had` powers has fewer. (Turn and turn about, each find of one began with the same companion: Gale
+/// had five powers, Astarion three and Lae'zel, who strikes the most, one, 2026-12-26.)
+fn has_fewest(had: &[(String, i64)], who: &str) -> bool {
+    let Some((_, own)) = had.iter().find(|(name, _)| name == who) else { return true };
+    had.iter().all(|(_, others)| own <= others)
 }
 
 /// How many tadpoles the screen says are to spend ("x3"; nothing shown: none).
@@ -255,9 +287,9 @@ fn due(player: &mut Player, screen: &Screen) -> bool {
     player.story.tadpoles.gone_through.unwrap_or(began).elapsed() >= EVERY
 }
 
-/// The going through the screen was cut short by a fight: the tadpoles not yet spent are not left for
+/// The going through the screen was cut short by a fight or a talk: the tadpoles not yet spent are not left for
 /// the two hours between the goings through (the screen opened at 08:31:14 on 2026-12-18 and a fight closed it a second later, with
-/// a point unspent for good as far as the clock went): it is due again as soon as the party is out of fights.
+/// a point unspent for good as far as the clock went; a guard's talk left four of five, 2026-12-26): it is due again as soon as the party is out of them.
 fn interrupted(player: &mut Player) {
     player.story.tadpoles.found = Instant::now().checked_sub(GATHERED);
 }
@@ -269,6 +301,15 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
     match stage {
         Stage::Idle => {
             if let Some(tree) = up {
+                // (Back from behind the talk or the scene that had hidden it: gone on with.)
+                if player.story.tadpoles.found.is_some_and(|t| t.elapsed() >= GATHERED) && !player.state.in_combat() && !player.state.in_dialog() {
+                    log_info!(LOG, "the Illithid Powers screen is up again: gone on with");
+                    let had = had(player)?;
+                    let kept = &mut player.story.tadpoles;
+                    (kept.found, kept.opened, kept.round, kept.had, kept.anybody) = (None, Some(Instant::now()), (0, 0), had, false);
+                    kept.stage = Stage::Turning(0, None);
+                    return Ok(Some(Step::Waited("the Illithid Powers screen is up again".into())));
+                }
                 // (Up with nobody having asked for it: a key of the player's, or a bot started again over it.)
                 return close(player, &tree, "it was up unasked");
             }
@@ -294,6 +335,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             player.story.tadpoles.names.clear();
             player.story.tadpoles.unlocked = 0;
             player.story.tadpoles.round = (0, 0);
+            (player.story.tadpoles.had, player.story.tadpoles.anybody) = (had(player)?, false);
             player.bridge.input(&json!([{ "key": KEY }]))?;
             Ok(Some(Step::Acted("opened the Illithid Powers screen".into())))
         }
@@ -321,8 +363,9 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
             portraits.sort_by(|a, b| a.rect.map_or(0.0, |r| r[1]).total_cmp(&b.rect.map_or(0.0, |r| r[1])));
             player.story.tadpoles.round.1 = portraits.len();
             let Some(portrait) = in_turn(portraits.len(), member).and_then(|at| portraits[at].centre()) else {
-                // (Another round while the last one spent a tadpole and there are more: one each, turn and turn about.)
-                if player.story.tadpoles.round.0 > 0 && to_spend(&tree) > 0 {
+                // (Another round while the last one spent a tadpole and there are more; one that spent none, for whoever has a power on offer.)
+                if (player.story.tadpoles.round.0 > 0 || !player.story.tadpoles.anybody) && to_spend(&tree) > 0 {
+                    player.story.tadpoles.anybody = player.story.tadpoles.round.0 == 0;
                     player.story.tadpoles.round.0 = 0;
                     player.story.tadpoles.stage = Stage::Turning(0, None);
                     return Ok(Some(Step::Waited("another round of the party's tadpoles".into())));
@@ -388,12 +431,11 @@ fn spend(player: &mut Player, tree: &Node, member: usize, sent: Option<Sent>) ->
         player.story.tadpoles.stage = Stage::Turning(member + 1, None);
         Ok(Some(Step::Waited(format!("{who}'s tadpoles are seen to"))))
     };
-    let (spent, pages) = player.story.tadpoles.round;
+    // (The host's is the last page of every round.)
+    let own = if member + 1 == player.story.tadpoles.round.1 { String::new() } else { letters(&who) };
     let Some(mut under_way) = sent else {
         let left = to_spend(tree);
-        // (The host's page, the last: none where a companion took one in this round.)
-        if left > 0 && pages > 1 && member + 1 == pages && spent > 0 {
-            log_info!(LOG, "{who}'s page shows {left} tadpoles: left for the others' next round, who have fewer powers");
+        if left > 0 && !player.story.tadpoles.anybody && !has_fewest(&player.story.tadpoles.had, &own) {
             return next(player);
         }
         let Some(pick) = choose(&names, &offered).filter(|_| left > 0) else { return next(player) };
@@ -411,6 +453,9 @@ fn spend(player: &mut Player, tree: &Node, member: usize, sent: Option<Sent>) ->
         Some(_) if !still_offered => {
             player.story.tadpoles.unlocked += 1;
             player.story.tadpoles.round.0 += 1;
+            if let Some((_, powers)) = player.story.tadpoles.had.iter_mut().find(|(name, _)| *name == own) {
+                *powers += 1;
+            }
             log_info!(LOG, "{who} has unlocked {} ({} tadpoles left)", under_way.power, to_spend(tree));
             // (One a round: the next member's page, and this one's again in the next round.)
             player.story.tadpoles.stage = Stage::Turning(member + 1, None);
@@ -432,6 +477,8 @@ fn spend(player: &mut Player, tree: &Node, member: usize, sent: Option<Sent>) ->
 
 /// The screen went by itself (a scene, a fight): nothing more is done in it.
 fn gone(player: &mut Player) -> Result<Option<Step>, BridgeError> {
+    log_info!(LOG, "the Illithid Powers screen went by itself: gone through again once the party is free");
+    interrupted(player);
     player.story.tadpoles.stage = Stage::Idle;
     Ok(None)
 }
@@ -460,6 +507,15 @@ mod tests {
     fn tree(count: Option<&str>) -> Node {
         let text = Node { name: "TadpoleCountTxt".into(), kind: "TextBlock".into(), text: count.map(str::to_string), ..Node::default() };
         Node { name: WIDGET.into(), kind: "ls.UIWidget".into(), children: vec![text], ..Node::default() }
+    }
+
+    #[test]
+    fn a_tadpole_goes_to_whoever_has_the_fewest_powers() {
+        let had = [(String::new(), 1), (letters("Gale"), 5), (letters("Astarion"), 3)];
+        assert!(has_fewest(&had, "") && !has_fewest(&had, "gale") && !has_fewest(&had, "astarion"));
+        assert!(has_fewest(&[(String::new(), 3), ("gale".into(), 3)], "gale"), "none has fewer");
+        assert!(has_fewest(&had, "nobody known"), "whom the list does not name is not kept waiting");
+        assert_eq!((letters("Lae'zel"), letters("Shadowheart")), ("laezel".to_string(), "shadowheart".to_string()));
     }
 
     #[test]

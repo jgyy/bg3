@@ -109,6 +109,10 @@ const WALK_PATIENCE: Duration = Duration::from_secs(240);
 const LEAST_PURSE: i64 = 40;
 /// How long a thing put in the offer is given to show in what the offer is worth before the next is put in.
 const OFFER_LAG: Duration = Duration::from_millis(200);
+/// How long a barter may take to go through: one that does takes a fifth of a second. (The party stood twelve seconds before a trader who did not take the offer for a bow, 2026-12-27.)
+const BARTER_WITHIN: Duration = Duration::from_secs(4);
+/// How long after the barter was pressed it is pressed once more, no gold having gone.
+const PRESS_AGAIN: Duration = Duration::from_millis(1500);
 /// How long what was bought is given to come into the pack once the gold for it is gone.
 const COMES_WITHIN: Duration = Duration::from_millis(1500);
 /// How long after a trade is asked for what the story stocks the trader with is in its pack.
@@ -237,6 +241,8 @@ pub struct Trade {
     tour: Option<tour::Tour>,
     /// since when the window has been asked to close and stays up
     closing_since: Option<Instant>,
+    /// the barter that was pressed once more, by when it was first pressed
+    pressed_again: Option<Instant>,
     /// when the window was last closed by the escape key
     escaped: Option<Instant>,
 }
@@ -919,8 +925,11 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
                 player.trade.stage = if more { Stage::Picking } else { Stage::Closing(None) };
                 return Ok(Some(Step::Acted("bought camp supplies".into())));
             }
-            if since.elapsed() > PATIENCE {
+            if since.elapsed() > BARTER_WITHIN {
                 leave(player, "the barter did not go through");
+            } else if player.trade.pressed_again != Some(since) && since.elapsed() > PRESS_AGAIN && click(player, button("BarterBtn"))? {
+                player.trade.pressed_again = Some(since);
+                return Ok(Some(Step::Acted("bartered once more".into())));
             }
             Ok(Some(Step::Waited("the barter goes through".into())))
         }

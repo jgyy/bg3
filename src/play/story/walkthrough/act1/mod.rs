@@ -427,6 +427,12 @@ const LOCKET_RETURNED: &str = "DEN_Thieflings_Event_ItemReturned_6c915bf1-176e-8
 pub(crate) const BENRYN: &str = "S_PLA_StuckHalfElf_5fcc3167-5a0c-41e7-b44c-d629d34370cb";
 /// Set once the beam is off Benryn (they then make their own way out).
 const BENRYN_FREED: &str = "PLA_StuckHalfElf_State_Freed_b45d2b7b-a865-4612-8138-e19c7ae17044";
+/// The inner door of the chapel in the Overgrown Ruins, about (-178, -330), and the hunt of the looters behind it.
+const SANCTUM_DOOR: &str = "S_CHA_FL1_InnerSanctumDoor_6d33d273-9582-4242-b7f5-fe68c0de6f78";
+/// See [`SANCTUM_DOOR`].
+const LOOTERS: &str = "fight the looters in the chapel";
+/// One of them.
+const LOOTER: &str = "S_CHA_FL1_BanditSanctum_f0945b85-3cfe-4312-b49a-3741b1f0bfc7";
 /// The button of the side chamber in the Dank Crypt (the secret door and the skeletons), and the flag it sets.
 const JERGAL_BUTTON: &str = "S_CHA_FL0_ButtonToSecretDoor_51cdb6e6-e998-46ad-af8c-e6a531654137";
 /// Set once the secret room is open and Jergal lies in his sarcophagus.
@@ -555,10 +561,12 @@ pub(super) const LINE: &[Objective] = &[
     Objective {
         in_combat: Some("TUT_Helm"),
         // (All are fought for their experience, the user's wish, 2026-12-23: "eat up all possible exp there", and 2026-12-24: "maximise exp gain": with the devils, Zhalk and the mind
-        // flayer dead by the 7th round and nobody hurt, the party was 42 points short of the second level, which the two cambions have. They come last, and from the 12th round (the
-        // ship crashes as the 16th begins) the transponder is made for.)
+        // flayer dead by the 7th round and nobody hurt, the party was 42 points short of the second level, which the two cambions have. They come last, and one of the party
+        // makes for the transponder in time (the ship crashes as the 16th round begins): see `combat::closing::helm`, asked from the 8th on.)
         focus: HELM_DEVILS,
-        after_round: 12,
+        after_round: 8,
+        // ("If you really tried all form of strategy really cannot defeat everyone then just farm whatever you can and move on", the user, 2026-12-26.)
+        yields: &["BackUpCambion"],
         spare: &["Helm_Dead_"],
         ..plain("use the Nautiloid's transponder", "TUT_Avernus_C", Goal::Use("S_TUT_Helm_ControlPanel_bcbba417-6403-40a6-aef6-6785d585df2a"), Done::LeftLevel("TUT_Avernus_C"))
     },
@@ -796,6 +804,8 @@ pub(super) const WILDS: &[Objective] = &[
         avoid: &["attack", "strike", "fight", "kill"],
         ..plain("open Jergal's tomb", "WLD_Main_A", Goal::Use(JERGAL_LID), Done::Either(&Done::Flag(JERGAL_SPOKEN), &Done::Either(&Done::Flag(JERGAL_MET.0), &Done::On(JERGAL_MET.1, WITHERS))))
     },
+    // (The looters behind the chapel's inner door, a floor above the tomb, while the party is there.)
+    Objective { optional: true, ground: Ground::Around(SANCTUM_DOOR, 45.0), ..plain(LOOTERS, "WLD_Main_A", Goal::Hunt, Done::Either(&Done::GivenUp(LOOTERS), &Done::Dead(LOOTER))) },
     // (Every enemy left in it, for its experience.)
     plain("hunt down what is left in the wild country", "WLD_Main_A", Goal::Hunt, Done::GivenUp("hunt down what is left in the wild country")),
     // The Mountain Pass warns a party below level 5 ("bitterly difficult"): experience first.

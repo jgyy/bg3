@@ -41,6 +41,8 @@ const LOOK_SETTLE: Duration = Duration::from_millis(200);
 const LOOKS: u32 = 12;
 /// Of how many of the game's own characters a turn has run out with nothing done for the game's mind for them all to be taken for dead.
 const MINDLESS: usize = 3;
+/// How long, on the clock, the HUD is looked at for a turn still running once a summon's was ended by the story's call and all others' are over.
+const CALLED: Duration = Duration::from_millis(600);
 /// How many looks the summons' turns are ended by the story's call alone, before they are selected and ended on the HUD.
 const CALLS: u32 = 2;
 
@@ -106,6 +108,7 @@ fn press_end_turn(player: &Player) -> Result<bool, BridgeError> {
 /// Ends the turns of the party members whose turns run, once every one of them has nothing more to do (or is down): the members' first, then the
 /// party's summons'. The step, or None while somebody still acts.
 pub(super) fn end_turns(player: &mut Player, turns: &[String]) -> Result<Option<Step>, BridgeError> {
+    call_off(player, turns)?;
     let (mut members, mut summons, mut down) = (Vec::new(), Vec::new(), Vec::new());
     for who in turns {
         if !ours(player, who)? {
@@ -146,6 +149,45 @@ pub(super) fn end_turns(player: &mut Player, turns: &[String]) -> Result<Option<
     Ok(did)
 }
 
+/// Ends the turns of those of the party's summons that have nothing more to do by the story's call, while the members they share the turn with still act: it takes
+/// the game a second, which nobody waits for then. (Ended last, by selecting it, the summon had its owner selected in its place, whose turn, ended already, ran anew:
+/// the fight stood for five and a half seconds each round, every round Us fought in, until the ends were looked at again. "No delay between actions", the user, 2026-12-26.)
+fn call_off(player: &mut Player, turns: &[String]) -> Result<(), BridgeError> {
+    for who in turns {
+        if !player.combat.turn.get(who).is_some_and(|t| t.ready.is_some() && t.called.is_none()) || !ours(player, who)? || player.bridge.is("IsPlayer", who)? {
+            continue;
+        }
+        player.bridge.call("EndTurn", &[json!(who)])?;
+        log_info!(LOG, "ended {who}'s turn (a summon's, by the story's call)");
+        player.combat.ended.insert(who.clone(), Instant::now());
+        player.combat.ended_at.insert(who.clone(), player.state.turn_starts);
+        if let Some(t) = player.combat.turn.get_mut(who) {
+            t.called = Some(Instant::now());
+        }
+    }
+    Ok(())
+}
+
+/// Sees `who`'s turn, a summon's ended by the story's call, out once all others' are over: where the HUD offers End Turn all the same it is pressed, whoever it is for.
+/// The step, and whether the turn is over.
+fn called_off(player: &mut Player, who: &str, t: &mut Turn, settled: bool) -> Result<(Option<Step>, bool), BridgeError> {
+    player.combat.ending = Some(who.to_string());
+    let since = t.selected.get_or_insert_with(Instant::now).elapsed();
+    match end_turn_offer(player)? {
+        EndTurn::Open(id) if settled && since < BY_HAND => {
+            if t.pressed.is_none_or(|at| at.elapsed() > PRESS_AGAIN) {
+                player.bridge.ui_act(&json!({ "click": { "id": id } }))?;
+                t.pressed = Some(Instant::now());
+                return Ok((Some(Step::Acted("pressed End Turn".into())), false));
+            }
+            Ok((Some(Step::Waited("the turn's end: End Turn is pressed".into())), false))
+        }
+        EndTurn::Ended | EndTurn::Shut if t.pressed.is_none() && since < CALLED => Ok((Some(Step::Waited("the turn's end: the summon's is over".into())), false)),
+        EndTurn::Open(_) if since < BY_HAND => Ok((Some(Step::Waited("the turn's end: the summon's is over".into())), false)),
+        _ => Ok((Some(over(player, who)), true)),
+    }
+}
+
 /// Who holds the shared turn open and with what, for the log: the first of `turns` that is the party's and not done.
 /// (Seconds went by with every member's blow struck and nobody's turn ended, and nothing said of whose deed was waited for.)
 pub(super) fn holding(player: &Player, turns: &[String]) -> String {
@@ -181,6 +223,9 @@ fn finish(player: &mut Player, who: &str, t: &mut Turn, why: &'static str) -> Re
                 t.ending = None;
                 return Ok((None, false));
             }
+        }
+        if t.called.is_some() {
+            return called_off(player, who, t, settled);
         }
         player.combat.ending = Some(who.to_string());
         if t.asked.is_none() && !(settled && matches!(end_turn_offer(player)?, EndTurn::Open(_))) {
@@ -365,7 +410,7 @@ fn look(player: &mut Player, member: &str) -> Result<(), BridgeError> {
 }
 
 /// How long after the last end the engine is given to say the shared turn has ended, in the game's time.
-const CONFIRM: Duration = Duration::from_secs(6);
+const CONFIRM: Duration = Duration::from_secs(4);
 
 /// The engine says nothing of one member's turn ending, only of the shared turn's once all have ended theirs: where
 /// it has not a moment after the last end, a press was lost (the button shut that instant), and the members whose

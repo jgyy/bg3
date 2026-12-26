@@ -30,6 +30,8 @@ const ANSWERS: &[&str] = &["[strength]", "strength", "[religion]", "blood", "fre
 pub(crate) const LINE: &[Objective] = &[Objective {
     optional: true,
     prefer: ANSWERS,
+    // (Both rolls are lost for good to whoever lost them, and to nobody else: Lae'zel lost both, and the sword stayed where it was, 2026-12-27.)
+    each: Some(Ability::Strength),
     ..plain("free the sword of the dark dancer from its stone", "WLD_Main_A", Goal::Use(SWORD), Done::Either(&Done::Flag(FREED), &Done::Either(&Done::Flag(UNLOCKED), &Done::Gone(SWORD))))
 }];
 

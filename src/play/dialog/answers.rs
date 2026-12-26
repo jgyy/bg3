@@ -45,6 +45,10 @@ const NEVER: &[&str] = &[
     "love a glass",
     "how to find your camp",
     "accept happiness",
+    // (A companion turned on in the camp: Karlach, before Wyll, 2026-12-26.)
+    "you're as good as dead",
+    "let's cut her down",
+    "brought you your target",
     // (A companion's courtship that goes to blows: Lae'zel's night in camp asks for a duel, and the one who wins is no longer in the party.)
     "i'd rather fight. let's see who's worthy",
     "let's fight. i will show you that i'm worthy",
@@ -532,6 +536,17 @@ mod tests {
         assert_eq!(civil_check("2. [BARBARIAN] [INTIMIDATION] NO. KISS MY FOOT."), None);
         assert_eq!(civil_check("3. [DECEPTION] I am a friend."), None);
         assert_eq!(civil_check("4. Leave."), None);
+    }
+
+    #[test]
+    fn no_companion_is_turned_on_whatever_answer_is_listed_first() {
+        let camp = offered(&[
+            "3. I should never have trusted you, Karlach. You're as good as dead.",
+            "1. Stand down. You saw what I saw - Karlach is not a danger.",
+            "2. Be practical. She's infected, same as us. We need allies, not enemies.",
+            "4. You want a fight Wyll? I'll give you one.",
+        ]);
+        assert!(matches!(choose(&camp, &[], &[]), Some(1 | 2)), "with no wish of anybody's");
     }
 
     #[test]

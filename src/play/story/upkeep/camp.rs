@@ -325,6 +325,11 @@ pub(super) fn stow(player: &mut Player, host: &str) -> Result<Option<Step>, Brid
         player.story.upkeep.camp.stowed = Some(Instant::now());
         return Ok(None);
     }
+    // (Another camp's, no walk leads to it: ten seconds were stood at every night in the goblins' temple, the chest 221 m off in the camp of before, 2026-12-26.)
+    if player.bridge.distance(host, &chest)?.is_none_or(|d| d > IN_CAMP) {
+        (player.story.upkeep.camp.to_chest, player.story.upkeep.camp.stowed) = (None, Some(Instant::now()));
+        return Ok(None);
+    }
     let since = *player.story.upkeep.camp.to_chest.get_or_insert_with(Instant::now);
     if since.elapsed() < WALK && !travel::walk_up(player, host, &chest, BY.0, BY.1, "the camp's chest")? {
         return Ok(Some(Step::Acted("walking up to the camp's chest".into())));

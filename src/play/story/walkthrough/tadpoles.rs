@@ -100,6 +100,7 @@ const EVOLVE: &[&str] = &[
     "when our minds mingled",
     "walked between planes",
     "uncomfortable with our new power",
+    "[persuasion]",
 ];
 /// What is not said in those talks: what lets the matter drop for good, and what wounds.
 const LET_BE: &[&str] = &[
@@ -164,9 +165,29 @@ const JOIN_IN: &[&str] = &[
     "illithid potential the dream visitor",
     "just look at me, how potent",
     "shouldn't we seize every possible advantage",
+    // (Karlach, who asks after it herself once the host has used one, and is asked later on by the first of these: without it the host took leave of her seven times over, 2026-12-27.)
+    "about our tadpole powers",
+    "these tadpoles could give us powers",
+    "next tadpole we find is yours",
+    "i was hoping you might",
+    "can't you see by my example",
+    "you deserve power like this",
+    "there's a lot to be gained here",
+    "we need all the help we can get",
+    // (What each of them hangs on, for the party to be ready for the first roll: see `dialog::checks::expected`.)
+    "[persuasion]",
 ];
 /// What is not said there: what lets the matter drop.
-const NOT_NOW: &[&str] = &["change subjects", "move on to other matters", "perhaps you're right", "excessive caution"];
+const NOT_NOW: &[&str] = &[
+    "i'll have to think about it",
+    "maybe later",
+    "don't expect you to do anything you don't want",
+    "not at all",
+    "change subjects",
+    "move on to other matters",
+    "perhaps you're right",
+    "excessive caution",
+];
 
 /// The step that brings the companion `$who` round to the tadpole they carry, once the powers are open and while they walk with the host: each specimen found is shared out from
 /// then on, one power to each page a round. (Gale and Astarion need no asking, nobody carries one of Halsin and Jaheira. "Make full use of all available tadpole", the user, 2026-12-24:
@@ -176,6 +197,7 @@ macro_rules! joins {
         Objective {
             optional: true,
             guided: true,
+            rethrown: true,
             prefer: JOIN_IN,
             avoid: NOT_NOW,
             needs: Some(&Done::Both(&Done::Flag(POWERS_OPEN), &Done::InParty($who))),
@@ -211,10 +233,10 @@ macro_rules! sharing {
     };
 }
 
-/// The step that talks the companion `who` into the Emperor's gift: a talk that turns on a roll (a lost one stands), with the cleric's guidance on it; `with` is who is fetched
+/// The step that talks the companion `who` into the Emperor's gift: a talk that turns on a roll (a lost one is had again, the user's wish), with the cleric's guidance on it; `with` is who is fetched
 /// from camp for it.
 const fn gift(name: &'static str, level: &'static str, who: &'static str, done: Done, with: &'static [&'static str]) -> Objective {
-    Objective { optional: true, guided: true, undo: &[DESTROYED], prefer: EVOLVE, avoid: LET_BE, with, ..plain(name, level, Goal::Talk(who), done) }
+    Objective { optional: true, guided: true, rethrown: true, undo: &[DESTROYED], prefer: EVOLVE, avoid: LET_BE, with, ..plain(name, level, Goal::Talk(who), done) }
 }
 
 /// The gift shared with every companion, fetched from camp where need be, at Rivington and Wyrm's Crossing. (Not on the astral shore, where it is come by: the game lets no companion talk
@@ -317,6 +339,7 @@ pub const ACT1: &[Objective] = &[
     joins!("bring Shadowheart round to the tadpole she carries", SHADOWHEART),
     joins!("bring Lae'zel round to the tadpole she carries", LAEZEL),
     joins!("bring Wyll round to the tadpole he carries", WYLL),
+    joins!("bring Karlach round to the tadpole she carries", KARLACH),
     found!("take the parasite from the druids' library", "WLD_Main_A", LIBRARY_JAR),
     search!("search Edowin's body for a parasite", "WLD_Main_A", EDOWIN),
     search!("search the flind's body for a parasite", "WLD_Main_A", FLIND),

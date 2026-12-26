@@ -35,6 +35,28 @@ const WAY_IN: (f64, f64) = (11.0, 15.0);
 const BACK_OFF: f64 = 12.0;
 /// How often the walk off out of a laid one's reach is ordered again.
 pub(super) const BACK_EVERY: Duration = Duration::from_secs(2);
+/// What the names of those who walk a round hold, and how long one by the rubble is waited for to go on: it stands about nowhere.
+const PATROL: (&str, Duration) = ("ScryingEye", Duration::from_secs(90));
+/// How long after it was last seen there the wait for the next to go by begins anew.
+const ANOTHER_ROUND: Duration = Duration::from_secs(20);
+
+/// Whether all of `bystanders` only go by on their round, and are waited for. (The scrying eye of Grymforge came by the cave-in over Nere twice as a bomb was to be thrown at it: a night was slept for
+/// nothing and the cave-in given up, the eye nineteen metres off by then, 2026-12-27.)
+pub(super) fn goes_by(player: &mut Player, bystanders: &[String]) -> bool {
+    if !bystanders.iter().all(|other| other.contains(PATROL.0)) {
+        return false;
+    }
+    let now = Instant::now();
+    let since = player.story.shot.patrol.filter(|(_, last)| last.elapsed() < ANOTHER_ROUND).map_or(now, |(since, _)| since);
+    player.story.shot.patrol = Some((since, now));
+    let waits = since.elapsed() < PATROL.1;
+    if waits {
+        // (Nor is the party taken to stand about for nothing meanwhile.)
+        player.story.used_at = Some(now);
+    }
+    waits
+}
+
 /// How long somebody not of the party is given to step out of a laid one's reach (the gnome who digs at the cave-in cries "Get back - one
 /// spark and it'll blow!" as one is laid there, UND_GnomeWorkerDaffy_AD_BarrelPlaced) before the rubble is left for now: nobody beside it
 /// is to be harmed (the gnomes and the duergar who watch them; the gnomes all dead, the duergar turn on the party).

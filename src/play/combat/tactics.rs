@@ -116,7 +116,7 @@ pub(super) const CLEAR_OF_BLAST: f64 = 1.0;
 /// The companions who fight from afar (Gale the wizard, Shadowheart the cleric, Wyll the warlock); the Dark Urge, a sorcerer, does too.
 const CASTERS: [&str; 3] = ["ad9af97d-75da-406a-ae13-7071c563f604", "3ed74f06-3c60-42dc-83f6-f034cb47c679", "c774d764-4a17-48dc-b470-32ace9ce447d"];
 /// Ranged cantrips, best first: cast by casters, and by anyone whose enemy is out of reach.
-const CANTRIPS: [&str; 8] =
+pub(super) const CANTRIPS: [&str; 8] =
     ["Projectile_EldritchBlast", "Projectile_FireBolt", "Target_SacredFlame", "Target_TollTheDead", "Projectile_RayOfFrost", "Target_ViciousMockery", "Target_ThornWhip", "Projectile_AcidSplash"];
 /// A cleric's own cantrip: cast with its wisdom, where the fire bolt its blood gave it goes by an intelligence it
 /// has little of.
@@ -126,7 +126,7 @@ const CLERIC_CANTRIP: &str = "Target_SacredFlame";
 pub const RECKLESS: &str = "Target_RecklessAttack";
 /// Spells that strike from afar with a spell slot, best first, and how many slots of their level are kept back (a
 /// cleric keeps one for a healing word).
-const SLOT_SPELLS: [(&str, f64); 4] = [("Projectile_ScorchingRay", 0.0), ("Projectile_ChromaticOrb", 0.0), ("Projectile_MagicMissile", 0.0), ("Projectile_GuidingBolt", 1.0)];
+pub(super) const SLOT_SPELLS: [(&str, f64); 4] = [("Projectile_ScorchingRay", 0.0), ("Projectile_ChromaticOrb", 0.0), ("Projectile_MagicMissile", 0.0), ("Projectile_GuidingBolt", 1.0)];
 /// A barbarian's rages: each path knows its own in place of the plain one.
 const RAGES: [&str; 9] = [
     "Shout_Rage_Frenzy",
@@ -225,6 +225,8 @@ pub struct Foe {
     pub level: i64,
     /// the hit points it has when whole
     pub whole: i64,
+    /// its armour class (nought: not known)
+    pub guard: i64,
 }
 
 /// What a healing word gives, in hit points, at the levels the party plays most of the story at.
@@ -321,11 +323,16 @@ pub fn foes(player: &mut Player, who: &str) -> Result<Vec<Foe>, BridgeError> {
             controller: int(10, 2) == Some(1) || c.contains(CONTROLLER_NAME),
             level: int(11, 1).unwrap_or(1),
             whole: int(12, 1).unwrap_or(1),
+            guard: 0,
         });
     }
     // (While enemies are in the fight, those who are not, a hall away or a floor below, are left alone: a turn spent running at them is a turn the fight's own enemies have free.)
     if !fighting.is_empty() {
         out.retain(|f| fighting.contains(&f.name));
+        super::odds::sums::ready(player, who, &out)?;
+        for foe in &mut out {
+            foe.guard = player.combat.sums.sheet(&foe.name).guard;
+        }
     }
     Ok(out)
 }
@@ -865,20 +872,6 @@ pub fn ranged(player: &Player, who: &str, t: &Turn, cantrip: bool) -> Result<Opt
     Ok(None)
 }
 
-/// The cantrip `who` can cast from where it stands that harms one of `afar` in sight, and at whom: the weakest it harms. (The spells from a slot come first, and one of nine metres' reach with no
-/// way nearer kept Gale idle for two turns before a ball of flame fifteen metres off, his ray of frost forgotten, 2026-12-26.)
-pub fn cantrip_at(player: &Player, who: &str, t: &Turn, afar: &[Foe], foes: &[Foe]) -> Result<Option<(&'static str, String, Cost)>, BridgeError> {
-    for spell in CANTRIPS {
-        let Some(cost) = can_cast(player, who, t, spell, 0.0)? else { continue };
-        let range = cost.range.unwrap_or(super::SPELL_RANGE).min(super::SPELL_RANGE);
-        let within = afar.iter().filter(|e| e.seen && !e.asleep && e.distance <= range && super::arts::harms(spell, &e.name, foes));
-        if let Some(enemy) = within.min_by_key(|e| e.hp) {
-            return Ok(Some((spell, enemy.name.clone(), cost)));
-        }
-    }
-    Ok(None)
-}
-
 /// How near a downed ally an enemy stands to strike it down again the moment it is up.
 const STANDS_OVER: f64 = 3.0;
 
@@ -911,7 +904,7 @@ mod tests {
 
     /// An enemy with these hit points at this distance, in sight or not.
     fn foe(name: &str, hp: i64, distance: f64, seen: bool) -> Foe {
-        Foe { name: name.into(), distance, hp, seen, at: [distance, 0.0, 0.0], asleep: false, controller: false, level: 1, whole: 1 }
+        Foe { name: name.into(), distance, hp, seen, at: [distance, 0.0, 0.0], asleep: false, controller: false, level: 1, whole: 1, guard: 0 }
     }
 
     #[test]

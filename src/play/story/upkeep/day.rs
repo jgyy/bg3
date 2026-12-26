@@ -42,7 +42,10 @@ struct DaySpell {
 }
 
 /// The day's spells, in the order they are cast in: the ally first, for the aid to take it in.
-const DAY_SPELLS: [DaySpell; 5] = [
+const DAY_SPELLS: [DaySpell; 6] = [
+    // (A githyanki's knowledge of the astral plane, for nothing and till the next long rest: Persuasion, Deception, Intimidation and Performance are Lae'zel's trade for the day, who speaks for
+    // the party with a Charisma of 8. "Improve chances", the user, 2026-12-27, of the rolls that bring the companions round to their tadpoles.)
+    DaySpell { spell: "Shout_AstralKnowledge_Charisma", statuses: &["ASTRAL_KNOWLEDGE_CHARISMA"], slot: 0, aim: Aim::Oneself },
     DaySpell { spell: "Target_PlanarAlly_Deva", statuses: &[], slot: 6, aim: Aim::Spot },
     // (Called up by things worn or held, once between long rests and for nothing: the cambion of an infernal rapier, a raven.)
     DaySpell { spell: "Target_ORI_Wyll_SummonCambion", statuses: &[], slot: 0, aim: Aim::Spot },
@@ -68,6 +71,10 @@ const GIVES_BACK: [(&str, &str, &str, i64); 13] = [
     ("Shout_MAG_Restore_BardicInspiration", "Shout_MAG_Restore_BardicInspiration", "BardicInspiration", 0),
     ("Shout_MAG_Restore_ChannelDivinity", "Shout_MAG_Restore_ChannelDivinity", "ChannelOath", 0),
 ];
+/// What a caster has its own spent slots back by, once it is spelt out with the slot's level, and the points that pays for it: as many as the level.
+const RECOVERS: [(&str, &str); 2] = [("Shout_ArcaneRecovery", "ArcaneRecoveryPoint"), ("Shout_NaturalRecovery", "NaturalRecoveryPoint")];
+/// The highest level of a slot recovered so.
+const RECOVERED: u32 = 5;
 /// How often the party is looked at for the day's spells.
 const EVERY: Duration = Duration::from_secs(30);
 /// How long a day's spell is given to take hold before it is looked whether it did.
@@ -168,7 +175,36 @@ pub(super) fn day_spells(player: &mut Player) -> Result<Option<Step>, BridgeErro
             return Ok(Some(Step::Acted(format!("cast {} for the day", day.spell))));
         }
     }
+    if let Some(step) = recover(player, &members)? {
+        return Ok(Some(step));
+    }
     give_back(player, &members)
+}
+
+/// Has a wizard or a druid of the land among `members` recover a slot they spent, for the points a long rest gives for it ([`RECOVERS`]), the highest first: the step, or None. The game lets it be
+/// done out of a fight alone. (Gale never once used it, and went from fight to fight with a slot or two, 2026-12-27.)
+fn recover(player: &mut Player, members: &[String]) -> Result<Option<Step>, BridgeError> {
+    for member in members {
+        for (kind, points) in RECOVERS {
+            if !player.bridge.has_spell(member, kind)? {
+                continue;
+            }
+            let has = player.bridge.resource(member, points, 0)?.unwrap_or(0.0) - f64::from(player.combat.ledger.spent(member, points));
+            for level in (1..=RECOVERED).rev().filter(|level| f64::from(*level) <= has) {
+                let (spell, slot) = (format!("{kind}_{level}"), Cost { slot: Some(i64::from(level)), ..Cost::default() });
+                if !player.combat.ledger.owes(member, &slot) || !player.bridge.has_spell(member, &spell)? {
+                    continue;
+                }
+                player.bridge.use_spell(member, &spell, member)?;
+                player.combat.ledger.refund(member, &slot, &spell);
+                player.combat.ledger.charge(member, &Cost { other: vec![points.to_string(); level as usize], ..Cost::default() }, &spell);
+                log_info!(LOG, "{member} recovers a spell slot of level {level} ({:.0} {points} left)", has - f64::from(level));
+                player.story.upkeep.day_spells = Some(Instant::now() - EVERY + TAKES);
+                return Ok(Some(Step::Acted("recovered a spell slot".into())));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Has one of `members` use what it wears to have a thing back that it spent ([`GIVES_BACK`]), out of a fight, where that takes no turn: the step, or None.

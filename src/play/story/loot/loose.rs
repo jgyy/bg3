@@ -56,6 +56,9 @@ struct Sweep {
 /// What names of things say they are kept whatever they are worth.
 // (A night orchid is one of the achievement "To Bloom in Darkest Night": Shadowheart is given it in a camp talk.)
 const KEPT: [&str; 8] = ["Key", "BOOK_", "Scroll", "SCR_", "Gold", "Rune", "TadpolePowerJar", "NightOrchid"];
+/// What names of books say they tell of the world and of nothing the party needs, and what those among them say that are read for more. (Three of them on the way to the tollhouse's fight
+/// took a quarter of a minute, 2026-12-26.)
+const LORE: (&str, [&str; 3]) = ("BOOK_GEN_", ["Recipe", "Alchem", "Extract"]);
 /// What names of things say they are no thing to carry off: furniture, ornaments, a puzzle's pieces, barrels and
 /// crates.
 const SCENERY: [&str; 6] = ["FUR_", "DEC_", "PUZ_", "CONT_", "Barrel", "Crate"];
@@ -127,6 +130,9 @@ fn never(name: &str) -> bool {
 /// Whether a thing of this name, worth, supply value and weight is worth picking up.
 fn wanted(name: &str, worth: i64, supply: i64, worn: bool, weight: f64) -> bool {
     if never(name) {
+        return false;
+    }
+    if name.contains(LORE.0) && !LORE.1.iter().any(|w| name.contains(w)) {
         return false;
     }
     if KEPT.iter().any(|w| name.contains(w)) {
@@ -371,6 +377,7 @@ mod tests {
         assert!(!wanted("S_UND_SussurFlower_001_bc63faa4-22d4-4103-a37f-302a95ce563c", 500, 0, false, 0.1), "nor a bloom that lets nobody cast");
         assert!(!wanted("S_CRE_BloodOfLathander_e26f0c19-6185-43a7-b7f7-7155b936c59c", 900, 0, true, 2.0), "nor the monastery's mace");
         assert!(wanted("S_TUT_PodKey", 0, 0, false, 0.1) && wanted("BOOK_Diary", 1, 0, false, 0.5), "keys and books whatever their worth");
+        assert!(!wanted("BOOK_GEN_World_GuideRisenRoad_000", 20, 0, false, 0.5), "the world's lore stays where it lies");
         assert!(wanted("GEN_Gem_Ruby", 40, 0, false, 0.1));
         assert!(!wanted("S_Plate", 2, 0, false, 0.5) && !wanted("FUR_Vase", 20, 0, false, 1.0), "no crockery, no furniture");
         assert!(!wanted("CONT_Barrel_Oil_A", 20, 0, false, 1.0) && !wanted("S_Anvil", 20, 0, false, 80.0), "no barrels, nothing heavy");

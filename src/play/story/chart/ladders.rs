@@ -2,8 +2,11 @@
 //! whose ground the grid leaves out.
 
 use crate::bridge::osi::{flat_distance, same, Pos};
+use crate::bridge::BridgeError;
+use crate::map::falls;
 use crate::map::grid::{place_of, Grid, Node, CELL, STEP};
-use crate::map::route::Link;
+use crate::map::route::{route_for, Avoid, Link, Route, FALL};
+use crate::play::Player;
 
 /// How far from a ladder the floor it leads to is looked for.
 const LADDER_REACH: f64 = 3.0;
@@ -139,7 +142,7 @@ pub(super) const LEAPS: [(&str, Pos, Pos); 14] = [
 /// The jumps down over deep water, which the router will not plan of itself (one who comes up short drowns), each well
 /// within a jump: the level, the take-off and the landing. Only one who goes with nobody linked to it takes them (those
 /// who follow jump from wherever they stand). Nothing leads back up.
-pub(super) const DROPS: [(&str, Pos, Pos); 9] = [
+pub(super) const DROPS: [(&str, Pos, Pos); 10] = [
     // (The way into the orthon Yurgir's lair in the Gauntlet of Shar: from the south walkway, 2.1 m across a flooded
     // chasm and 2.6 m down. The party leaves it by the map.)
     ("SCL_Main_A", [-688.75, 1.31, -785.75], [-687.25, -1.34, -787.25]),
@@ -159,7 +162,29 @@ pub(super) const DROPS: [(&str, Pos, Pos); 9] = [
     ("WLD_Main_A", [-29.25, 31.98, -297.75], [-28.75, 28.86, -300.25]),
     ("WLD_Main_A", [-33.25, 24.46, -303.75], [-34.25, 21.61, -303.75]),
     ("WLD_Main_A", [-34.25, 21.53, -304.25], [-35.75, 12.37, -304.25]),
+    // (The cellar under the barn at Waukeen's Rest: the walkway from its ladder ends over the lower floor, 4.3 m down, with the wardrobe before the Zhentarim's hideout at the far end of
+    // that. No water there, only a drop deeper than the router plans: the party stood on the walkway and left again, 2026-12-27. The hideout's own ways lead out.)
+    ("WLD_Main_A", [393.25, 23.65, -272.25], [393.25, 19.38, -270.75]),
 ];
+
+/// How far short of its target a walked way ends before a short drop is looked for, and how far short one with a drop in it ends at the most, in metres.
+const DROP_WORTH: (f64, f64) = (6.0, 3.0);
+/// How much ground a walker stands on at the most to be shut in on it, out of a fight, in the map's cells (a quarter of a square metre each).
+const SHUT_IN: usize = 1200;
+
+/// `walked`, the way from `from` to `to`, or where it ends well short of there, one jump down off the edge of the ground walked, deeper than the router's own jumps go but one that hurts
+/// little ([`falls::short_drop`]): in a fight, or for one shut in on a small piece of ground. (The party stood on the upper floor of the lone duergar's house with the last zombie 3.9 m under it and
+/// both ladders smashed, eight rounds long; and on the walkway in the cellar of Waukeen's barn, 4.3 m over its floor, and gave the Zhentarim's hideout up, both 2026-12-27.)
+pub(super) fn or_a_short_drop(player: &Player, grid: &Grid, (from, to): (Pos, Pos), usable: &[Link], avoid: Avoid, reach: f64, walked: Option<Route>) -> Result<Option<Route>, BridgeError> {
+    let Some(short) = walked.as_ref().map(|way| way.short).filter(|short| *short > DROP_WORTH.0) else { return Ok(walked) };
+    if from[1] - to[1] < f64::from(STEP) || !(player.state.in_combat() || falls::pocket(grid, from, SHUT_IN)) {
+        return Ok(walked);
+    }
+    let Some((high, low)) = falls::short_drop(grid, from, to, reach, avoid.no_jump) else { return Ok(walked) };
+    let mut links = usable.to_vec();
+    links.push(Link { item: FALL.to_string(), low, high, one_way: false });
+    Ok(route_for(grid, from, to, &links, avoid, reach).filter(|way| way.short <= DROP_WORTH.1.min(short)).or(walked))
+}
 
 /// The gaps the party crosses one at a time, either way, too wide for some of it without the jump spell: the level and
 /// the two sides (see `jumps::jump`).

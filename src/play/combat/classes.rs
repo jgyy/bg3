@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use super::budget::Cost;
 use super::tactics::{self, Bonus, Foe};
-use super::{can_cast, moves, Turn};
+use super::{can_cast, kit, moves, Turn, BOWS_HASTE};
 use crate::bridge::osi::{guid, same, Pos};
 use crate::bridge::BridgeError;
 use crate::play::{story, Player};
@@ -31,6 +31,30 @@ pub(super) fn extra_blows(player: &Player, who: &str, t: &mut Turn) -> Result<u3
     }
     t.extra = Some(extra);
     Ok(extra)
+}
+
+/// The turn `who` has just begun: with what it has beyond one action and one bonus action (a thief's quick hands give a
+/// second bonus action, haste a second action).
+pub(super) fn begun(player: &Player, who: &str) -> Result<Turn, BridgeError> {
+    let mut t = Turn::fresh();
+    if player.bridge.has_passive(who, "FastHands")? {
+        t.bonus += 1;
+    }
+    if hasted(player, who)? {
+        t.actions += 1;
+    }
+    t.shown = Some((t.actions, t.bonus));
+    Ok(t)
+}
+
+/// Whether `who` has a second action each turn from a haste of any kind.
+pub(super) fn hasted(player: &Player, who: &str) -> Result<bool, BridgeError> {
+    for haste in ["HASTE", kit::SPEEDY, BOWS_HASTE.1] {
+        if player.bridge.has_status(who, haste)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The marks laid on one enemy for the rest of a fight, each with its moving on once that one has fallen, and the

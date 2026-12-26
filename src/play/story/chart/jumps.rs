@@ -727,8 +727,8 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     let mut spot = landing;
     missed.extend(player.travel.chart.no_landings(landing));
     // (The others come after the host, who stands about the landing: the game refuses a jump onto somebody.)
+    let mut taken = missed.clone();
     if long || !missed.is_empty() || !host_leads {
-        let mut taken = missed.clone();
         for member in party(player)? {
             if !same(&member, who) {
                 taken.extend(player.bridge.position(&member)?);
@@ -759,7 +759,9 @@ pub(super) fn jump(player: &mut Player, grid: &Grid, who: &str, landing: Pos) ->
     // about the landing are asked too: with the host on the one spot asked, Astarion was led 1 km round the cove's rift, 2026-12-18.)
     if chasm && player.bridge.valid_position(spot, ON_GROUND, who)?.is_none() {
         let mut ground = None;
-        for p in falls::around(grid, landing, from, reach + LEAP_SLACK).into_iter().take(GROUND_ASKED) {
+        // (None that is taken: with three over already the eight nearest were all under their feet, and the last was called for ten seconds and gone back for, twice, 2026-12-27.)
+        let free = |p: &Pos| taken.iter().all(|t| flat_distance(*t, *p) > TAKEN);
+        for p in falls::around(grid, landing, from, reach + LEAP_SLACK).into_iter().filter(free).take(GROUND_ASKED) {
             if let Some(on) = player.bridge.valid_position(p, ON_GROUND, who)?.filter(|on| flat_distance(from, *on) <= reach + LEAP_SLACK) {
                 (ground, spot) = (Some(on), on);
                 break;

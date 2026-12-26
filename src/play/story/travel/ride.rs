@@ -20,8 +20,8 @@ const TAKEN: (f64, f64) = (60.0, 9.0);
 const LOOKED: Duration = Duration::from_secs(5);
 /// How long nothing is ordered or saved where the party was just taken: the screen turns black a moment after, and shows the place when it is ready.
 const ARRIVES: Duration = Duration::from_millis(1500);
-/// How long nobody sets out where the party was just taken while the game still reads that part of the world from the disk, at the most.
-const READ_IN: Duration = Duration::from_millis(2500);
+/// How long nobody sets out where the party was just taken while the game still reads that part of the world from the disk, at the most (it is over as soon as that is all there).
+const READ_IN: Duration = Duration::from_secs(8);
 /// How far a way through something leads, flat and in height, that takes its user there in a moment: no ladder goes so far across, nor so high.
 const PASSAGE: (f64, f64) = (25.0, 20.0);
 /// How near the end of one just ordered the host has come through it, flat and in height.
@@ -77,6 +77,11 @@ impl Arrival {
         let waits = self.loading && now.duration_since(since) < READ_IN;
         self.coming_in = waits.then_some(Some(since));
         waits
+    }
+
+    /// The step of a party in a fight, a save of it just loaded, while the world about it still comes in: none is made.
+    pub(crate) fn comes_in(&mut self) -> Option<Step> {
+        self.still_coming_in(Instant::now()).then(|| Step::Waited("the world about the party comes in".into()))
     }
 
     /// Notes that a save was loaded: what is about the party is to come in first.
@@ -268,6 +273,22 @@ mod tests {
         assert!(arrival.at([-6456.3, -51.6, 2920.2], at(1800)));
         assert!(!arrival.at([-6456.3, -51.6, 2920.2], at(2200)), "arrived");
         assert!(!arrival.at([-6300.0, -51.6, 2920.2], at(60_000)), "a look too old to tell by");
+    }
+
+    #[test]
+    fn nobody_sets_out_before_the_world_about_the_party_is_there() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut arrival = Arrival { loading: true, ..Arrival::default() };
+        assert!(!arrival.still_coming_in(at(0)), "what is read on a walk holds nobody");
+        arrival.landed();
+        assert!(arrival.still_coming_in(at(100)) && arrival.still_coming_in(at(4000)));
+        arrival.loading = false;
+        assert!(!arrival.still_coming_in(at(4100)), "all there");
+        arrival.loading = true;
+        assert!(!arrival.still_coming_in(at(4200)), "once after each arrival");
+        arrival.landed();
+        assert!(arrival.still_coming_in(at(5000)) && !arrival.still_coming_in(at(13_100)), "nor for ever");
     }
 
     #[test]

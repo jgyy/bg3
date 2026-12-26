@@ -237,9 +237,16 @@ pub(super) fn survey(player: &mut Player) -> Result<(), BridgeError> {
     Ok(())
 }
 
+/// Cells open to a ledge behind them and locked before: no way leads through one. (The grove's prison, where the goblin Sazza sits: the party jumped down into it on its way from the camp to the
+/// traders, and stood before its lock for forty seconds, 2026-12-26.)
+const CELLS: [&str; 1] = ["S_DEN_GoblinCageDoor_208e7554-1199-4737-b107-b3c1ccddd588"];
+
 /// Whether the locked `door` may be opened by the party: by a lever, or picked or broken with nobody to see it. It is
 /// judged anew only where `judge` allows (else what was found before holds on, and None where nothing was).
 fn openable(player: &mut Player, door: &str, judge: bool) -> Result<Option<bool>, BridgeError> {
+    if CELLS.iter().any(|cell| same(cell, door)) {
+        return Ok(Some(false));
+    }
     if LEVERED.iter().any(|g| same(g.1, door)) {
         return Ok(Some(true));
     }
@@ -386,7 +393,8 @@ pub(super) fn try_door(player: &mut Player, who: &str, door: &str, at: Pos, name
     // (Tried a moment ago: it may be swinging open yet. Or only just come to, after a walk up to it: used once more as it swung, the cellar's door was shut
     // again, and opened by a third, 2026-12-23.)
     let swings = DOOR_SWINGS.div_f64(player.speed.max(1.0)).max(LEAST_SWINGS);
-    if when.is_some_and(|at| at.elapsed() < swings) || player.state.last_use.as_ref().is_some_and(|(used, at)| same(used, door) && at.elapsed() < swings) {
+    let tried = when.is_some_and(|at| at.elapsed() < swings) || player.state.last_use.as_ref().is_some_and(|(used, at)| same(used, door) && at.elapsed() < swings);
+    if tried && !crate::play::story::strikes::blows::landed(player, door)? {
         return Ok(true);
     }
     // (Boards across the way, crumbling walls and barriers of light are broken down, and no hand opens them.)

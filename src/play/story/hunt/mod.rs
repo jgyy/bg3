@@ -15,6 +15,7 @@ mod reach;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
+pub(crate) use self::reach::empty;
 use self::reach::{by_walk, journey, on_stage, petrified, shoot, stone, Journey};
 use super::travel;
 use super::walkthrough::Ground;
@@ -559,6 +560,9 @@ pub fn order(player: &mut Player, who: &str, name: &str) -> Result<Option<Step>,
     if let (true, Ground::Around(centre, reach)) = (BY_MAP.contains(&name) && !player.story.hunt.travelled_for.contains(name), ground) {
         if let Some(c) = player.bridge.position(centre)?.filter(|c| flat_distance(from, *c) > reach && travel::together(player, who)) {
             player.story.hunt.travelled_for.insert(name.to_string());
+            if empty(player, who, name)? {
+                return Ok(None);
+            }
             if let Some(place) = super::waypoint::leading_to(player, who, c, WALK_SHORT)?.filter(|place| super::waypoint::travel(player, place)) {
                 log_info!(LOG, "{name}: the party is far from its ground: by the map to {place}");
                 return Ok(Some(Step::Acted("fast travel".into())));

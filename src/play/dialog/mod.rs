@@ -222,7 +222,12 @@ pub fn roll(player: &mut Player, screen: &Screen) -> Result<Option<Step>, Bridge
         }
     }
     let scale = if measured.is_some() { scale } else { CLICK_SCALES[player.story.click_scale % CLICK_SCALES.len()] };
-    log_info!(LOG, "rolling the dice: {check}");
+    let texts = w.texts();
+    let shows = checks::total(&texts).unwrap_or("no bonus");
+    match &player.story.boost.deck(&check).before {
+        Some((before, at)) => log_info!(LOG, "rolling the dice: {check}: {shows} (it was {before} {:.1} s ago, as the last bonus was added)", at.elapsed().as_secs_f64()),
+        None => log_info!(LOG, "rolling the dice: {check}: {shows}"),
+    }
     let offered: Vec<String> = w.walk().into_iter().filter(|n| n.is_button()).map(|n| format!("{}{:?}", n.name, n.texts())).collect();
     log_debug!(LOG, "the roll's screen: {:?}; its buttons: {offered:?}", w.texts());
     let (x, y) = ((x * scale).round() as i64, (y * scale).round() as i64);
@@ -293,7 +298,7 @@ fn again(player: &mut Player, w: &Node) -> Result<Option<Step>, BridgeError> {
         log_debug!(LOG, "{check}: failed; the {held} points of inspiration are kept for the docks");
         return Ok(None);
     }
-    let (dc, matters) = (player.story.boost.deck(&check).dc, player.story.current().is_some_and(|o| !o.undo.is_empty()));
+    let (dc, matters) = (player.story.boost.deck(&check).dc, player.story.current().is_some_and(|o| !o.undo.is_empty() || o.rethrown));
     if !worth_a_point(talk, held, dc, matters) {
         log_info!(LOG, "{check}: failed (difficulty {dc:?}); the {held} points of inspiration are kept for a harder check of a conversation");
         return Ok(None);
@@ -521,8 +526,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         return Ok(Step::Waited("a dialog line is playing".into()));
     }
     player.story.line = None;
-    // (An answer whose roll was lost before a load is not given again: no roll is thrown twice.)
-    let offered = player.story.boost.fate.unthrown(offered);
+    // (An answer whose roll was lost before a load is not given again: no roll is thrown twice, but in the talks that bring a companion round to the tadpoles.)
+    let offered = if player.story.current().is_some_and(|o| o.rethrown) { offered } else { player.story.boost.fate.unthrown(offered) };
     if offered.iter().all(|a| SPLITS.iter().any(|w| a.text.to_lowercase().contains(w))) && !fate::decided(player) {
         // Every answer left sets the party's own against each other: none is given. The last save
         // is loaded and the moment played again, as a player takes it back. (Not where a lost roll led there: the dice stand.)

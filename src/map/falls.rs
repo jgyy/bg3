@@ -3,7 +3,7 @@
 //! `HighGroundRangeMultiplier` = 1 metre across for each metre down; a little less is asked of it here), and with
 //! Feather Fall no landing hurts: the Shadowfell's floating rocks are made to be crossed so.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::grid::{Grid, Node, CELL, STEP};
 use crate::bridge::osi::{flat_distance, Pos};
@@ -212,6 +212,75 @@ pub fn falls(grid: &Grid, from: Pos, to: Pos, reach: f64) -> Vec<(Pos, Pos)> {
     jumps
 }
 
+/// The deepest drop that hurts little (a few hit points at the most), in metres.
+const SHORT_DROP: f64 = 5.0;
+/// How far about a walker, and about where it goes, the ground is looked over for such a drop, in metres.
+const ABOUT: f64 = 30.0;
+/// How near a spot no jump is made about a drop's landing or its take-off may not lie, in metres.
+const BANNED: f64 = 2.0;
+
+/// The ground walked to from `start` without a jump, no farther than `within` metres from it across and no more than `most` cells of it.
+fn ground_about(grid: &Grid, start: Node, within: f64, most: usize) -> HashSet<Node> {
+    let middle = grid.position(start);
+    let (mut cells, mut open) = (HashSet::from([start]), VecDeque::from([start]));
+    while let Some(n) = open.pop_front() {
+        let height = grid.position(n)[1] as f32;
+        for (de, dn) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let Some(next) = grid.floor_near(n.0 + de, n.1 + dn, height, STEP) else { continue };
+            if cells.len() < most && flat_distance(grid.position(next), middle) <= within && cells.insert(next) {
+                open.push_back(next);
+            }
+        }
+    }
+    cells
+}
+
+/// Whether the ground walked to from `from` without a jump is no more than `most` cells: a ledge, an upper floor, a rock.
+pub fn pocket(grid: &Grid, from: Pos, most: usize) -> bool {
+    grid.nearest(from, 4.0).is_some_and(|start| ground_about(grid, start, f64::MAX, most + 1).len() <= most)
+}
+
+/// The one jump down of `reach` metres across at the most, no deeper than [`SHORT_DROP`], from the edge of the ground `from` stands on to that `to` lies on, which makes the shortest way there,
+/// neither end by a spot of `banned`; None where there is none.
+pub fn short_drop(grid: &Grid, from: Pos, to: Pos, reach: f64, banned: &[Pos]) -> Option<(Pos, Pos)> {
+    let (start, goal) = (grid.nearest(from, 4.0)?, grid.nearest(to, 3.0)?);
+    let (above, below) = (ground_about(grid, start, ABOUT, MOST), ground_about(grid, goal, ABOUT, MOST));
+    if above.contains(&goal) {
+        return None;
+    }
+    let span = (reach / CELL).ceil() as i32;
+    let allowed = |p: Pos| banned.iter().all(|b| flat_distance(*b, p) > BANNED);
+    let mut best: Option<(f64, Pos, Pos)> = None;
+    for &edge in above.iter().filter(|&&n| at_edge(grid, n)) {
+        let a = grid.position(edge);
+        if !allowed(a) {
+            continue;
+        }
+        for (de, dn) in (-span..=span).flat_map(|de| (-span..=span).map(move |dn| (de, dn))) {
+            for k in 0..grid.floors(edge.0 + de, edge.1 + dn).len() {
+                let land = (edge.0 + de, edge.1 + dn, k as u8);
+                if !below.contains(&land) {
+                    continue;
+                }
+                let b = grid.position(land);
+                let across = flat_distance(a, b);
+                if !(SHALLOWEST..=SHORT_DROP).contains(&(a[1] - b[1])) || !(LEAST_ACROSS..=reach).contains(&across) || !allowed(b) {
+                    continue;
+                }
+                // (A landing with room all round is better than one by a wall, which the game may refuse.)
+                let cost = flat_distance(from, a) + across + flat_distance(b, to) + if roomy(grid, land) { 0.0 } else { 6.0 };
+                if best.is_none_or(|(least, ..)| cost < least) {
+                    best = Some((cost, a, b));
+                }
+            }
+        }
+    }
+    best.map(|(_, a, b)| (a, b))
+}
+
+/// The least a jump goes across, in metres (the game refuses one of half a metre).
+const LEAST_ACROSS: f64 = 1.5;
+
 /// The distance between two positions, height counted.
 fn distance(a: Pos, b: Pos) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
@@ -248,6 +317,21 @@ mod tests {
         let first = landing(&small, [1.75, 0.0, 1.75], &[]);
         let second = landing(&small, first, &[first]);
         assert!(flat_distance(second, first) > CROWDED && small.nearest(second, 0.3).is_some(), "{first:?} {second:?}");
+    }
+
+    #[test]
+    fn an_upper_floor_with_no_ladder_left_is_jumped_off() {
+        // An upper floor of six metres by six, 3.9 m over a yard that goes on under it and about it, and a pit nine metres down beside the yard.
+        let cells: Vec<(i32, i32, f32)> = rock(10, 10, 12, 11.4).chain(rock(0, 0, 40, 7.5)).chain(rock(45, 0, 12, -1.6)).collect();
+        let grid = Grid::of(cells);
+        let (up, under) = ([8.0, 11.4, 8.0], [8.25, 7.5, 8.25]);
+        let (high, low) = short_drop(&grid, up, under, 4.5, &[]).expect("a jump down to whoever stands right under it");
+        assert!((high[1], low[1]) == (f64::from(11.4f32), 7.5) && flat_distance(high, low) >= LEAST_ACROSS && flat_distance(high, low) <= 4.5, "{high:?} {low:?}");
+        assert!(short_drop(&grid, up, [25.0, -1.6, 3.0], 4.5, &[]).is_none(), "nothing leads down into the pit from up there");
+        assert!(short_drop(&grid, [18.0, 7.5, 2.0], [25.0, -1.6, 3.0], 4.5, &[]).is_none(), "and nine metres is no short drop");
+        assert!(short_drop(&grid, under, up, 4.5, &[]).is_none(), "nor is there one up");
+        assert!(short_drop(&grid, up, under, 4.5, &[high]).is_some_and(|(other, _)| flat_distance(other, high) > BANNED), "where one failed, another edge");
+        assert!(pocket(&grid, up, 200) && !pocket(&grid, under, 200), "shut in on the upper floor, not in the yard");
     }
 
     #[test]

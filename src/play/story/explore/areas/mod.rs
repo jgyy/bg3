@@ -430,7 +430,18 @@ pub(crate) fn beyond(player: &Player, land: &str, at: Pos) -> bool {
     // (An area asks its own level, with no exception: Moonrise's prison's is 8 for every step in it, Minthara's rescue included. The user, 2026-12-20: "there is no need
     // to even make any exceptions for moonrise prison level 7 at all".)
     // (But for the Dark Urge's party, which goes in at 7: see `Lead::prison_level`.)
-    strength > 0 && player.travel.chart.maps.areas_read().is_some_and(|all| all.iter().any(|a| a.land == land && a.level_at(at) > open_to(&all, land, strength) && !let_in(player, a) && a.holds(at)))
+    strength > 0
+        && player.travel.chart.maps.areas_read().is_some_and(|all| all.iter().any(|a| a.land == land && a.level_at(at) > open_to(&all, land, strength) && !let_in(player, a) && a.holds(at)))
+        && !open_early(land, at, strength)
+}
+
+/// Spots at the edge of an area above the party's level that are open to it before the rest: the land, the middle, how far about it in metres, and the level asked. The gnoll pack at the edge of
+/// the Risen Road (an area of level 4) are four with some 14 hit points each, and pay a party of level 3 what it lacks for the fourth level.
+const EARLY: [(&str, Pos, f64, i64); 1] = [("WLD_Main_A", [-3.0, 37.0, 547.0], 35.0, 3)];
+
+/// Whether `at` in `land` lies in one of the spots open early to a party of level `strength` (see [`EARLY`]).
+fn open_early(land: &str, at: Pos, strength: i64) -> bool {
+    EARLY.iter().any(|(of, middle, wide, asks)| *of == land && strength >= *asks && flat_distance(*middle, at) <= *wide)
 }
 
 /// Whether `area` is Moonrise's prison and the party has the level it asks of it.
@@ -488,16 +499,18 @@ fn newly_open<'a>(all: &'a [Area], stood: &BTreeMap<String, (i64, u64)>, land: &
 
 /// Takes up the exploring and the hunting of `land` again where a level gained opened areas of it to the party: both are done
 /// with once, at the level it came with, and what lay above that level was left unseen for good.
-fn reopened(player: &mut Player, all: &[Area], land: &str, level: i64) {
+fn reopened(player: &mut Player, host: &str, all: &[Area], land: &str, level: i64) -> Result<(), BridgeError> {
     let now = open_to(all, land, level);
     let last = player.story.explore.visits.opened.insert(land.to_string(), now).unwrap_or(0);
     let new = newly_open(all, &player.story.explore.visits.stood, land, last, now).len();
     if now <= last || new == 0 {
-        return;
+        return Ok(());
     }
     let mut again = Vec::new();
     for o in MAIN_LINE.iter().filter(|o| o.level == land && matches!(o.goal, Goal::Explore | Goal::Hunt)) {
-        if player.story.given_up.remove(o.name).is_some() {
+        // (But for a hunt whose own ground holds nobody alive.)
+        if player.story.given_up.contains_key(o.name) && !(o.goal == Goal::Hunt && crate::play::story::hunt::empty(player, host, o.name)?) {
+            player.story.given_up.remove(o.name);
             again.push(o.name);
         }
     }
@@ -505,6 +518,7 @@ fn reopened(player: &mut Player, all: &[Area], land: &str, level: i64) {
         log_info!(LOG, "{new} areas of {land} are open to a party of level {level} now: taken up again: {}", again.join(", "));
         player.story.explore.tiles = None;
     }
+    Ok(())
 }
 
 /// How far from where it was last looked at the host must stand to have been brought there, not to have walked, in metres.
@@ -549,7 +563,7 @@ pub(crate) fn note(player: &mut Player, host: &str, land: &str) -> Result<(), Br
     let level = player.bridge.level(host)?.unwrap_or(0);
     let strength = player.story.lead.reach(land, level);
     player.story.explore.visits.strength = strength;
-    reopened(player, &all, land, strength);
+    reopened(player, host, &all, land, strength)?;
     let mut new = Vec::new();
     for area in all.iter().filter(|a| a.land == land && a.holds(at)) {
         if !player.story.explore.visits.stood.contains_key(&area.name) {
@@ -691,6 +705,12 @@ mod tests {
         assert_eq!(visits.stood.len(), 2, "a save of no known time takes nothing back");
         visits.rewind(200);
         assert_eq!(visits.stood.keys().collect::<Vec<_>>(), ["FOR_Forest"]);
+    }
+
+    #[test]
+    fn the_gnolls_at_the_road_s_edge_are_open_a_level_early() {
+        assert!(open_early("WLD_Main_A", [-2.0, 37.0, 549.0], 3) && !open_early("WLD_Main_A", [-2.0, 37.0, 549.0], 2));
+        assert!(!open_early("WLD_Main_A", [34.0, 45.0, 597.0], 3), "the flind's own band waits for level 4");
     }
 
     #[test]

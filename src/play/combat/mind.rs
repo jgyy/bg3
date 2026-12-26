@@ -51,8 +51,6 @@ const EMPERORS: &str = "Projectile_END_Emperor_ChainLightning";
 pub(super) const FLAYERS: [&str; 2] = ["Target_MF_ConcentratedBlast", "Target_MF_BlackHole"];
 /// How far from the hole's middle one of the party is not drawn to it, in metres.
 const DRAWN: f64 = 11.0;
-/// The mark of a turn in which one more action was found left than the bot had counted.
-const ONE_MORE: &str = "mind:one more";
 /// The mark of a turn in which no way off a doomed platform was found before the blow.
 const STAYS: &str = "mind:stays";
 /// The spells thrown at it.
@@ -218,11 +216,7 @@ pub(super) fn strike(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe])
     if !inside(foes) || t.blows > 0 || t.silenced || !throws {
         return Ok(None);
     }
-    // (The game's own count where the bot's is done: a spell it called failed, though it hurt the brain, left Gale the action for one more, 2026-12-26.)
-    if t.actions == 0 && !t.used.iter().any(|u| u == ONE_MORE) && player.bridge.resource(who, "ActionPoint", 0)?.is_some_and(|left| left >= 1.0) {
-        t.used.push(ONE_MORE.to_string());
-        t.actions = 1;
-    }
+    // (No action beyond the bot's own count: the game's stays whole after every cast the story orders, and took each caster's turn for two, until 2026-12-26. "No cheating", the user.)
     if t.actions == 0 {
         return Ok(None);
     }
@@ -286,7 +280,7 @@ mod tests {
 
     /// An enemy in sight so far off.
     fn foe(name: &str, distance: f64) -> Foe {
-        Foe { name: name.into(), distance, hp: 168, seen: true, at: [distance, 0.0, 0.0], asleep: false, controller: false, level: 1, whole: 1 }
+        Foe { name: name.into(), distance, hp: 168, seen: true, at: [distance, 0.0, 0.0], asleep: false, controller: false, level: 1, whole: 1, guard: 0 }
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! enemies out of the fight, else a blow at an enemy (from afar or walked up to).
 
 use super::classes;
+use super::closing::blade;
 use super::*;
 use crate::play::story::walkthrough::{Done, Goal};
 
@@ -30,6 +31,9 @@ const HALE_AFAR: i64 = 34;
 pub(super) fn mind_the_blows(player: &mut Player, objective: Option<&'static Objective>) -> Result<bool, BridgeError> {
     if player.combat.blows_toggled.is_none_or(|t| t.elapsed() >= TOGGLES) {
         player.combat.blows_toggled = Some(Instant::now());
+        if player.combat.to_draw.as_ref().is_some_and(|(list, _)| list.is_empty()) {
+            player.combat.to_draw = None;
+        }
         let members = story::party(player)?;
         player.combat.sparing = objective.is_some_and(|o| !o.knock_out.is_empty()) || members.first().map(|host| kept_alive_about(player, host)).transpose()?.unwrap_or(false);
         let wanted = player.combat.sparing;
@@ -59,7 +63,7 @@ pub(super) fn mind_the_blows(player: &mut Player, objective: Option<&'static Obj
         player.combat.to_draw = None;
         return Ok(false);
     }
-    draw_melee(player)
+    blade::draw_melee(player)
 }
 
 /// What the game tells of why it may have refused `who`'s blow at `target`, for the log: how far the one it was aimed at
@@ -119,12 +123,6 @@ pub(super) fn to_shoot_at(foes: &[Foe], objective: Option<&'static Objective>) -
     foes.iter().filter(|f| !spared(objective, &f.name)).cloned().collect()
 }
 
-/// How many steps drawing one member's melee weapons may take before the member is passed over.
-const DRAW_STEPS: u32 = 4;
-
-/// The hotbar's toggle for the melee weapons.
-const MELEE_SET: &str = "MeleeToggle";
-
 /// Reads a scroll `who`'s pack holds at an enemy worth it (see [`kit::pick`]; `cantrips`: a cantrip's too), and spends
 /// it; the step, or None when it holds none to read now.
 fn read_scroll(player: &mut Player, who: &str, t: &mut Turn, afar: &[Foe], focus: &[&str], cantrips: bool) -> Result<Option<Step>, BridgeError> {
@@ -146,37 +144,6 @@ fn idle(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe]) -> Result<Op
     log_info!(LOG, "{who} uses {power} on {target} (nothing is within its reach)");
     cast(player, who, t, power, &cost, &target)?;
     Ok(Some(Step::Acted(format!("used {power}"))))
-}
-
-/// Draws the melee weapons of those yet to (the plain attack uses whichever weapons are out, and an arrow kills), one
-/// step at a time, as a player does: the member selected, then the hotbar's toggle clicked; whether a step was taken.
-fn draw_melee(player: &mut Player) -> Result<bool, BridgeError> {
-    if player.combat.to_draw.is_none() {
-        player.combat.to_draw = Some((story::party(player)?, 0));
-    }
-    let Some((who, steps)) = player.combat.to_draw.as_mut().and_then(|(list, steps)| {
-        *steps += 1;
-        list.first().cloned().map(|who| (who, *steps))
-    }) else {
-        return Ok(false);
-    };
-    if steps <= DRAW_STEPS {
-        if player.bridge.host_character()?.is_none_or(|selected| !crate::bridge::osi::same(&selected, &who)) {
-            player.bridge.control(&who)?;
-            return Ok(true);
-        }
-        let screen = crate::bridge::ui::Screen::new(player.bridge.ui()?);
-        if let Some(toggle) = screen.named(MELEE_SET).filter(|t| !t.checked()) {
-            log_info!(LOG, "{who} draws its melee weapons");
-            player.bridge.ui_act(&json!({ "click": { "id": toggle.id } }))?;
-            return Ok(true);
-        }
-    }
-    if let Some((list, steps)) = player.combat.to_draw.as_mut() {
-        list.remove(0);
-        *steps = 0;
-    }
-    Ok(true)
 }
 
 /// Whether `who` has done its own part of what is done once every member stands somewhere: it stands there (in the brain's mind,
@@ -335,6 +302,30 @@ pub(super) fn free(player: &mut Player, who: &str, t: &mut Turn, guard: &[&'stat
     Ok(None)
 }
 
+/// What the story needs of `who` under fire, before any fighting: the fight's `objective`, where it is pursued now.
+fn needed(player: &mut Player, who: &str, foes: &[Foe], objective: Option<&'static Objective>) -> Result<Option<&'static Objective>, BridgeError> {
+    // (Not while one it is pursued with lies fallen: the Emperor alone dominates the crown, and is raised before anybody goes on.)
+    if !closing::helm::errand(player, who, foes, objective)? {
+        return Ok(None);
+    }
+    Ok(match objective {
+        Some(o) if guard_fallen(player, o)? || part_done(player, who, &o.done)? || closing::stays_out(player, who, o)? => None,
+        needed => needed,
+    })
+}
+
+/// Walks the metres of `who`'s dash for what the story needs under fire, its action being spent on the dash; the step, if one was taken. (The party dashed for the Nautiloid's transponder
+/// four rounds long and walked no step, for a walk was only ordered with an action left: it fell where it stood, 2026-12-26.)
+pub(super) fn run_on(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64, objective: Option<&'static Objective>) -> Result<Option<Step>, BridgeError> {
+    if !t.dashed || t.blows > 0 {
+        return Ok(None);
+    }
+    match needed(player, who, foes, objective)? {
+        Some(o) => closing::make_for(player, who, t, o, movement),
+        None => Ok(None),
+    }
+}
+
 /// Spends `who`'s action (or goes on with the attack it was spent on); None when there is nothing to spend it on.
 pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], movement: f64, objective: Option<&'static Objective>, focus: &[&str]) -> Result<Option<Step>, BridgeError> {
     if t.blows == 0 {
@@ -362,12 +353,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
     }
     // (What the story needs under fire before walking off: in the High Hall nothing was struck at, and the party walked off from the
     // nautiloid's mind flayers turn after turn, the way up left alone, 2026-12-17.)
-    let pursued = objective.filter(|o| whole && under_fire(o, foes, player.state.round));
-    // (Not while one it is pursued with lies fallen: the Emperor alone dominates the crown, and is raised before anybody goes on.)
-    let pursued = match pursued {
-        Some(o) if guard_fallen(player, o)? || part_done(player, who, &o.done)? || closing::stays_out(player, who, o)? => None,
-        pursued => pursued,
-    };
+    let pursued = if whole { needed(player, who, foes, objective)? } else { None };
     if let Some(o) = pursued {
         if let Some(step) = closing::go_through(player, who, t, o, movement)? {
             return Ok(Some(step));
@@ -515,15 +501,17 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
         // From afar: where the enemy is in sight and in range, else from nearer, else at another that is.
         // (A slot in any fight, an easy one too: the party rests often, and what a rest gives back is spent.)
         let plain = tactics::ranged(player, who, t, false)?;
+        // (Which of them, and at whom of those in range: what does the most by the sums.)
+        let chosen = moves::chosen(player, who, t, &afar, foes, focus)?;
         if afar.len() == foes.len() {
-            if let Some(step) = moves::bolt(player, who, t, &afar, focus, plain.as_ref().map(|(spell, _)| *spell))? {
+            if let Some(step) = moves::bolt(player, who, t, &afar, focus, (plain.as_ref().map(|(spell, _)| *spell), chosen.as_ref().map(|(worth, ..)| *worth)))? {
                 return Ok(Some(step));
             }
         }
         // (A spell that harms none of them gives way to a cantrip that does.)
         let vain = plain.as_ref().is_some_and(|(spell, _)| !afar.iter().any(|e| arts::harms(spell, &e.name, foes)));
-        if let Some((spell, enemy, cost)) = if vain { tactics::cantrip_at(player, who, t, &afar, foes)? } else { None } {
-            return struck_from_afar(player, who, t, spell, &enemy, &cost);
+        if let Some((_, spell, enemy, cost)) = chosen.as_ref().filter(|_| vain) {
+            return struck_from_afar(player, who, t, spell, enemy, cost);
         }
         if let Some((spell, cost)) = plain {
             let afar = arts::harmed(spell, &afar, foes);
@@ -558,7 +546,7 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
                 return Ok(Some(Step::Acted(format!("walked towards {}", enemy.name))));
             }
             let Some(enemy) = Some(enemy).filter(|e| e.seen && e.distance <= range).or(another) else {
-                if let Some((spell, enemy, cost)) = tactics::cantrip_at(player, who, t, &afar, foes)? {
+                if let Some((_, spell, enemy, cost)) = chosen {
                     return struck_from_afar(player, who, t, spell, &enemy, &cost);
                 }
                 // (Nobody in range, and no way nearer to that one: nearer to whichever of the others there is a way to. The wizard
@@ -573,7 +561,8 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
                 }
                 return idle(player, who, t, foes);
             };
-            return struck_from_afar(player, who, t, spell, &enemy.name, &cost);
+            let (_, spell, enemy, cost) = chosen.unwrap_or_else(|| (0.0, spell, enemy.name.clone(), cost));
+            return struck_from_afar(player, who, t, spell, &enemy, &cost);
         }
     }
     // (With only those to be knocked out left, a caster still strikes from afar while one of them is far from falling: a
@@ -633,6 +622,9 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
                 t.blows = if moves::is_cast(spell) { 0 } else { more };
                 return Ok(Some(Step::Acted(format!("struck at {}", enemy.name))));
             }
+        }
+        if tactics::in_reach(here, enemy) && within && spared(objective, &enemy.name) && blade::blade_first(player, who, t, &enemy.name)? {
+            return Ok(Some(Step::Acted("drew its blade for one to be spared".into())));
         }
         if tactics::in_reach(here, enemy) && within {
             if whole {
@@ -771,6 +763,11 @@ pub(super) fn act(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], mo
             return Ok(Some(step));
         }
     }
+    if whole && !caster && objective.is_none_or(|o| o.knock_out.is_empty()) {
+        if let Some(step) = kit::hurl(player, who, t, &afar, focus)? {
+            return Ok(Some(step));
+        }
+    }
     // A shot at one in sight with the bow or crossbow carried (the extra attack's second blow may be one too), else a
     // cantrip, for who knows one.
     let again = std::mem::take(&mut t.blows) > 0 && !whole;
@@ -852,6 +849,9 @@ pub(super) fn spare_action(player: &mut Player, who: &str, t: &mut Turn, foes: &
         return Ok(None);
     }
     if let Some(step) = kit::mend(player, who, t, player.campaign.difficulty.share(kit::MEND))? {
+        return Ok(Some(step));
+    }
+    if let Some(step) = kit::flask(player, who, t, foes, player.campaign.difficulty.share(kit::MEND))? {
         return Ok(Some(step));
     }
     if !tactics::raging(player, who)? {

@@ -55,8 +55,11 @@ const WEAKER: i64 = 2;
 
 /// Whether `who` fights on the party's side, is to be kept alive by the walkthrough, and is too weak to stand before the others: it goes up to no enemy, and strikes what comes to it. (Minthara,
 /// of the sixth level beside a party of the eighth, her torturers' 36 hit points left her, stepped through the mist to the warehouse's three guards sixteen metres off before anybody else had
-/// moved, and was dead in the second round, 2026-12-25.)
-pub(in crate::play::combat) fn frail(player: &Player, who: &str) -> Result<bool, BridgeError> {
+/// moved, and was dead in the second round, 2026-12-25. Us dashed sixteen metres ahead of everybody at the helm's two cambions, and was dead within the round, twice over, 2026-12-26.)
+pub(in crate::play::combat) fn frail(player: &Player, who: &str, foes: &[Foe]) -> Result<bool, BridgeError> {
+    if super::helm::waits(player, who, foes)? {
+        return Ok(true);
+    }
     let Some(host) = player.story.host.clone() else { return Ok(false) };
     if same(&host, who) || !player.story.current().is_some_and(|o| o.guard.iter().any(|kept| same(kept, who))) {
         return Ok(false);
@@ -460,7 +463,7 @@ mod tests {
 
     /// An enemy able to strike at `at`.
     fn foe(at: Pos) -> Foe {
-        Foe { name: "ogre".into(), distance: 9.0, hp: 20, seen: true, at, asleep: false, controller: false, level: 1, whole: 1 }
+        Foe { name: "ogre".into(), distance: 9.0, hp: 20, seen: true, at, asleep: false, controller: false, level: 1, whole: 1, guard: 0 }
     }
 
     #[test]

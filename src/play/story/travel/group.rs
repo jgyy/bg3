@@ -169,7 +169,8 @@ pub(crate) fn before_the_gap(player: &Player, p: Pos) -> bool {
 /// Whether the host holds where it landed until the others have come over the gap it jumped (not in a fight, nor on its way
 /// back for one of them).
 pub(crate) fn holds_for_others(player: &mut Player, who: &str) -> Result<bool, BridgeError> {
-    if player.state.in_combat() || player.travel.fetch.is_some() || player.story.host().is_none_or(|host| !same(host, who)) {
+    // (Nor in the camp, where nobody follows: nineteen seconds at a ledge on the way to its trader, 2026-12-27.)
+    if player.state.in_combat() || player.state.in_camp(who) || player.travel.fetch.is_some() || player.story.host().is_none_or(|host| !same(host, who)) {
         return Ok(false);
     }
     yet_to_cross(player, who)
@@ -299,6 +300,10 @@ pub(in crate::play::story) fn mustered_in_vain(player: &mut Player, host: &str, 
 
 /// [`muster`], with everybody brought within `near` metres of the host.
 fn muster_within(player: &mut Player, host: &str, what: &str, near: f64) -> Result<Option<Step>, BridgeError> {
+    // (Nobody walks over what the host went over by itself: those left on the far side were called and waited for, 25 seconds, 2026-12-27.)
+    if super::leaps::over(player, host) {
+        return Ok(None);
+    }
     let was_whole = player.travel.mustering.as_ref().is_some_and(|m| m.what == what && m.whole);
     let behind = strays(player, host, if was_whole { near.max(STRAYED) } else { near }, false)?;
     let now = Instant::now();
@@ -411,6 +416,10 @@ fn chained_in_fight(both_fight: bool, loose: bool) -> bool {
 /// already, at once; one still up on the ledge would jump after the host from where it stands, and is linked as it lands. (All three were left unlinked for a minute after each such
 /// jump, a gap of three metres on the way to the forge too: "can dont split party up thanks", the user, 2026-12-25.)
 pub fn keep_chained(player: &mut Player, host: &str) -> Result<(), BridgeError> {
+    // (Nor to a host that went over a gap by itself: linked, they go after it through what lies in it.)
+    if super::leaps::over(player, host) {
+        return Ok(());
+    }
     let falling = player.travel.falling.is_some_and(|t| t.elapsed() < FALLING_FOR);
     if player.travel.chain_looked.is_some_and(|t| t.elapsed() < if falling { CHAIN_IN_FIGHTS } else { CHAIN_EVERY }) {
         return Ok(());
@@ -660,6 +669,8 @@ const PASSAGE_OFF: f64 = 150.0;
 const CALLED_FOR: Duration = Duration::from_secs(3);
 /// How long the host waits for one no way joins it to, with no journey by the map to be had, before it goes on.
 const WALLED_PATIENCE: Duration = Duration::from_secs(8);
+/// How long it waits for anybody in the burning inn. (Half a minute in its burning hall for one, 2026-12-26.)
+const IN_THE_FIRE: Duration = Duration::from_secs(5);
 
 /// The companion called back whom no way leads to the host, nor the host to them, if there is one: neither calling nor going back
 /// brings the two together. (Shadowheart stood in a pocket of the foundry's wrecked yard, and the party a minute and a half before it,
@@ -710,6 +721,12 @@ pub(in crate::play::story) fn gather(player: &mut Player, host: &str, o: &Object
     }
     if !regroup(player, host)? {
         player.story.gather_since = None;
+        return Ok(None);
+    }
+    // (Never for long in a burning house: whoever is behind comes after.)
+    if player.story.holding_inn.0 && player.story.gather_since.get_or_insert_with(Instant::now).elapsed() > IN_THE_FIRE {
+        log_info!(LOG, "the house burns: the party goes on, and whoever is behind comes after");
+        (player.story.gather_since, player.story.gather_held, player.travel.fetch) = (None, Some(Instant::now()), None);
         return Ok(None);
     }
     // (The host stands and waits: looked at again in a moment, to walk on as soon as the party is together.)

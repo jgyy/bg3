@@ -10,6 +10,7 @@
 
 mod read;
 pub(super) mod slayer;
+pub(crate) mod things;
 mod worth;
 
 use std::path::Path;
@@ -20,6 +21,7 @@ use serde_json::{json, Value};
 
 use super::budget::{self, Cooldown, Cost};
 use super::closing::step_off;
+use super::odds::sums::{self, Odds, Roll};
 use super::tactics::{self, Bonus, Foe, MELEE_REACH, SPELL_RANGE};
 use super::{arts, blasts, can_cast, cast, classes, kit, mind, Deed, Doing, Turn, ACTION_TIME};
 use crate::bridge::osi::{guid, same, Pos};
@@ -205,29 +207,55 @@ fn price(cost: &Cost) -> f64 {
     slot * cost.slot.unwrap_or(0) as f64 + own * cost.other.len() as f64 + rests
 }
 
-/// What a plain blow of `who` does where it lands, about: more with every level.
+/// What a turn of `who`'s is worth beside what a help given in its place lays on the party, about: more with every level.
 fn blow_of(player: &Player, who: &str) -> Result<f64, BridgeError> {
     Ok(5.0 + player.bridge.level(who)?.unwrap_or(1) as f64)
 }
 
-/// What `skill` does to an enemy with `hp` hit points on the whole, a plain blow doing `blow`: what it takes off it (never more than it has), and what it
+/// What `skill` does to an enemy with `hp` hit points on the whole, with these `odds`: what it takes off it (never more than it has), and what it
 /// lays on it where that is not on it yet (`fresh`) and it still stands.
-fn does(skill: &Move, blow: f64, hp: i64, fresh: bool) -> f64 {
-    let whole = skill.weapon * blow + skill.hurt;
-    let has = hp as f64;
+fn does(skill: &Move, odds: Odds, hp: i64, fresh: bool) -> f64 {
+    let whole = skill.weapon * odds.blow + skill.hurt * odds.takes;
+    let has = hp.max(1) as f64;
     // (What is laid is worth no more than the enemy is; one that falls to it does nothing more at all.)
-    let laid = if whole >= has {
-        FALLS
-    } else if fresh {
-        skill.laid.min(has)
-    } else {
-        0.0
-    };
-    skill.chance * (whole.min(has) + laid) + skill.own
+    let ends = falls(whole, has);
+    let laid = ends * FALLS + (1.0 - ends) * if fresh { skill.laid.min(has) } else { 0.0 };
+    odds.lands * (whole.min(has) + laid) + (1.0 - odds.lands) * (whole * skill.spared).min(has) + skill.own
 }
 
-/// The best of `skills` against `enemy`: what it does less its price, itself and its cost.
-fn best(player: &Player, skills: Vec<(&'static Move, Cost)>, blow: f64, enemy: &Foe) -> Result<Option<(f64, &'static Move, Cost)>, BridgeError> {
+/// How often what hurts `whole` on the average ends one who `has` so many hit points: half the time where that is just what it has, never where it is half, always where it is half as much again.
+fn falls(whole: f64, has: f64) -> f64 {
+    (whole / has - 0.5).clamp(0.0, 1.0)
+}
+
+/// What is to be expected of `skill` of `who`'s against `enemy`, `badly` aimed (one of them in the face of who aims it) or not.
+fn odds(player: &Player, who: &str, skill: &Move, enemy: &str, badly: bool) -> Odds {
+    let arms = player.combat.sums.arms(who);
+    let kind = if skill.sort.contains("WeaponDamageType") { arms.hand.kind.as_str() } else { skill.sort.as_str() };
+    let mut odds = player.combat.sums.odds(who, enemy, (skill.roll, kind, skill.cast), badly);
+    if skill.grows {
+        // (A cantrip's dice: one, two from the fifth level, three from the tenth.)
+        odds.takes *= f64::from(1 + u8::from(arms.level >= 5) + u8::from(arms.level >= 10));
+    }
+    odds
+}
+
+/// What a plain blow (or a `shot`) of `who`'s does to `enemy` on the whole.
+pub(super) fn plainly(player: &Player, who: &str, enemy: &Foe, shot: bool) -> f64 {
+    let odds = player.combat.sums.odds(who, &enemy.name, (if shot { Roll::Shot } else { Roll::Hand }, "", false), false);
+    let has = enemy.hp.max(1) as f64;
+    odds.lands * (odds.blow.min(has) + falls(odds.blow, has) * FALLS)
+}
+
+/// What `enemy`, caught in the area `spell` of `who`'s, takes of its hurt on the whole, and how often what it lays besides stays on it; None where the data tell nothing of it.
+pub(super) fn share(player: &Player, who: &str, spell: &str, enemy: &Foe) -> Option<(f64, f64)> {
+    let skill = book().find(|m| m.spell == spell)?;
+    let odds = odds(player, who, skill, &enemy.name, false);
+    Some(((odds.lands + (1.0 - odds.lands) * skill.spared) * odds.takes, odds.lands))
+}
+
+/// The best of `skills` of `who`'s against `enemy`: what it does less its price, itself and its cost.
+fn best(player: &Player, who: &str, skills: Vec<(&'static Move, Cost)>, enemy: &Foe, badly: bool) -> Result<Option<(f64, &'static Move, Cost)>, BridgeError> {
     let mut found: Option<(f64, &'static Move, Cost)> = None;
     for (skill, cost) in skills {
         if !meets(player, &enemy.name, &skill.asks, Some(enemy.hp))? {
@@ -237,7 +265,7 @@ fn best(player: &Player, skills: Vec<(&'static Move, Cost)>, blow: f64, enemy: &
             Some(status) => !player.bridge.has_status(&enemy.name, status)?,
             None => true,
         };
-        let worth = does(skill, blow, enemy.hp, fresh) - price(&cost);
+        let worth = does(skill, odds(player, who, skill, &enemy.name, badly), enemy.hp, fresh) - price(&cost);
         if found.as_ref().is_none_or(|(w, ..)| worth > *w) {
             found = Some((worth, skill, cost));
         }
@@ -248,14 +276,13 @@ fn best(player: &Player, skills: Vec<(&'static Move, Cost)>, blow: f64, enemy: &
 /// The blow to strike `enemy`, in reach of the weapon, with in place of a plain one: a weapon's own (a cleave, a topple), a class's (a manoeuvre, a smite) or a
 /// spell by touch, where it does more. (`kind` is a blow's or a shot's; a slot is spent on those worth one: `spend`.)
 fn instead(player: &Player, who: &str, t: &Turn, enemy: &Foe, shot: bool, bonus: bool, spend: bool) -> Result<Option<(&'static str, Cost)>, BridgeError> {
-    let blow = blow_of(player, who)?;
     let mut skills = payable(player, who, t, |m| if shot { m.kind == Kind::Shot } else { m.kind == Kind::Blow || matches!(m.kind, Kind::Bolt(range) if range <= MELEE_REACH) })?;
     skills.retain(|(_, cost)| cost.bonus == bonus && cost.action != bonus && (spend || cost.slot.is_none()));
-    let Some((worth, skill, cost)) = best(player, skills, blow, enemy)? else { return Ok(None) };
+    let Some((worth, skill, cost)) = best(player, who, skills, enemy, false)? else { return Ok(None) };
     // (With the bonus action nothing is given up; a spell in place of the blow gives up the extra attack's too.)
     // (Nor where the plain blow was refused this turn: a weapon of the spirit has none but its own, and lost a second and a half each turn on three plain ones, 2026-12-26.)
     let blows = if bonus || t.refused_blows > 0 { 0.0 } else { 1.0 + if skill.cast { f64::from(t.extra.unwrap_or(0)) } else { 0.0 } };
-    Ok((worth >= blows * LANDS * blow.min(enemy.hp as f64) + MORE).then_some((skill.spell.as_str(), cost)))
+    Ok((worth >= blows * plainly(player, who, enemy, shot) + MORE).then_some((skill.spell.as_str(), cost)))
 }
 
 /// The blow in place of a plain one at `enemy`, in reach (see [`instead`]).
@@ -273,31 +300,62 @@ pub(super) fn follow_up(player: &Player, who: &str, t: &Turn, enemy: &Foe) -> Re
     Ok(instead(player, who, t, enemy, false, true, true)?.map(|(spell, cost)| Bonus::Spell(spell, enemy.name.clone(), cost)))
 }
 
-/// The spell to aim at one of `foes` in place of `plain`, the one the caster would cast at `focus` or the weakest: which, at whom, at what cost.
-fn aimed(player: &Player, who: &str, t: &Turn, foes: &[Foe], focus: &[&str], plain: Option<&str>) -> Result<Option<(&'static str, String, Cost)>, BridgeError> {
-    let blow = blow_of(player, who)?;
+/// What a spell the data tell nothing of does, about: one from a slot, and a cantrip.
+const UNTOLD: (f64, f64) = (13.5, 5.5);
+/// The cantrip Shadowheart has by blood, cast with an intelligence she has little of.
+const BY_BLOOD: &str = "Projectile_FireBolt";
+
+/// A spell chosen by the sums: what it does on the whole, less its price; which, at whom, at what cost.
+pub(super) type Chosen = (f64, &'static str, String, Cost);
+
+/// The one of the spells the code knows by name for striking from afar (those from a slot while it has one, and the cantrips) that does the most from where `who` stands, and to whom of
+/// `afar`: by how often it lands on each, what each takes of its hurt and what each has left. (The first in a list it could pay for was cast, at the weakest: a scorching ray at a devil whom
+/// fire hurts by half, a ray of frost at one in plate whose nimbleness is its weak side.)
+pub(super) fn chosen(player: &Player, who: &str, t: &Turn, afar: &[Foe], foes: &[Foe], focus: &[&str]) -> Result<Option<Chosen>, BridgeError> {
+    let badly = sums::in_the_face(foes);
+    let cleric = same(who, story::walkthrough::SHADOWHEART);
+    let mut found: Option<Chosen> = None;
+    for (spell, keep) in tactics::SLOT_SPELLS.into_iter().chain(tactics::CANTRIPS.map(|spell| (spell, 0.0))).filter(|(spell, _)| !cleric || *spell != BY_BLOOD) {
+        let Some(cost) = can_cast(player, who, t, spell, keep)? else { continue };
+        let range = cost.range.unwrap_or(SPELL_RANGE).min(SPELL_RANGE);
+        let skill = book().find(|m| m.spell == spell);
+        for enemy in afar.iter().filter(|e| e.seen && !e.asleep && e.distance <= range && arts::harms(spell, &e.name, foes)) {
+            let does = match skill {
+                Some(skill) => does(skill, odds(player, who, skill, &enemy.name, badly), enemy.hp, true),
+                None => LANDS * if cost.slot.is_some() { UNTOLD.0 } else { UNTOLD.1 }.min(enemy.hp as f64),
+            };
+            let worth = does - price(&cost) + if focus.contains(&enemy.name.as_str()) { MORE * 2.0 } else { 0.0 };
+            if does > 0.0 && found.as_ref().is_none_or(|(w, ..)| worth > *w) {
+                found = Some((worth, spell, enemy.name.clone(), cost.clone()));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The spell to aim at one of `foes` in place of `plain`, the one the caster would cast (and what that does): which, at whom, at what cost.
+fn aimed(player: &Player, who: &str, t: &Turn, foes: &[Foe], focus: &[&str], plain: (Option<&str>, Option<f64>)) -> Result<Option<(&'static str, String, Cost)>, BridgeError> {
+    let badly = sums::in_the_face(foes);
     let mut skills = payable(player, who, t, |m| matches!(m.kind, Kind::Bolt(_)))?;
     skills.retain(|(_, cost)| cost.action && !cost.bonus);
     let mut found: Option<(f64, &'static Move, String, Cost)> = None;
     for enemy in foes.iter().filter(|e| e.seen && !e.asleep) {
         let near: Vec<(&'static Move, Cost)> =
             skills.iter().filter(|(m, _)| matches!(m.kind, Kind::Bolt(range) if enemy.distance <= range.max(MELEE_REACH)) && arts::harms(&m.spell, &enemy.name, foes)).cloned().collect();
-        let Some((worth, skill, cost)) = best(player, near, blow, enemy)? else { continue };
+        let Some((worth, skill, cost)) = best(player, who, near, enemy, badly)? else { continue };
         // (Struck where the others strike, by preference.)
         let worth = worth + if focus.contains(&enemy.name.as_str()) { MORE * 2.0 } else { 0.0 };
         if found.as_ref().is_none_or(|(w, ..)| worth > *w) {
             found = Some((worth, skill, enemy.name.clone(), cost));
         }
     }
-    let target = tactics::target(foes, focus, &t.out_of_reach, SPELL_RANGE);
-    let plainly = plain.and_then(|spell| book().find(|m| m.spell == spell)).zip(target).map_or(0.0, |(m, enemy)| does(m, blow, enemy.hp, true) - price(&player.combat.costs.of(&m.spell)));
-    // (One whose spell the data tell nothing of does a cantrip's harm at the least.)
-    let plainly = if plain.is_some() { plainly.max(LANDS * 5.5) } else { 0.0 };
+    // (One with nobody in range yet does a cantrip's harm once it has walked nearer.)
+    let plainly = plain.1.or(plain.0.map(|_| LANDS * UNTOLD.1)).unwrap_or(0.0);
     Ok(found.filter(|(worth, ..)| *worth >= plainly + MORE).map(|(_, skill, target, cost)| (skill.spell.as_str(), target, cost)))
 }
 
 /// Has `who`, a caster, cast a spell the code does not name at one of `foes` where that does more than `plain` (see [`aimed`]).
-pub(super) fn bolt(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], focus: &[&str], plain: Option<&str>) -> Result<Option<Step>, BridgeError> {
+pub(super) fn bolt(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], focus: &[&str], plain: (Option<&str>, Option<f64>)) -> Result<Option<Step>, BridgeError> {
     let Some((spell, target, cost)) = aimed(player, who, t, foes, focus, plain)? else { return Ok(None) };
     log_info!(LOG, "{who} casts {spell} at {target}");
     player.combat.foes.insert(target.clone());
@@ -315,7 +373,7 @@ pub(super) fn heedless(spell: &str) -> bool {
 /// The areas `who` knows and can pay for, for the [blasts] to be chosen among.
 pub(super) fn areas(player: &Player, who: &str, t: &Turn) -> Result<Vec<(blasts::Blast, Cost)>, BridgeError> {
     let skills = payable(player, who, t, |m| matches!(m.kind, Kind::Ball(_) | Kind::Around(_) | Kind::Cone(..) | Kind::Line(..)))?;
-    let blow = blow_of(player, who)?;
+    let hand = player.combat.sums.arms(who).hand;
     Ok(skills
         .into_iter()
         .filter(|(_, cost)| cost.action && !cost.bonus)
@@ -327,7 +385,7 @@ pub(super) fn areas(player: &Player, who: &str, t: &Turn) -> Result<Vec<(blasts:
                 Kind::Line(long, wide) => blasts::Shape::Line(long, wide),
                 _ => return None,
             };
-            Some((blasts::Blast::of(&m.spell, shape, m.hurt + m.weapon * blow, m.chance * m.laid, (m.choosy, m.sculpted), m.apart), cost))
+            Some((blasts::Blast::of(&m.spell, shape, m.hurt + m.weapon * (hand.dice + hand.more), m.laid, (m.choosy, m.sculpted), m.apart), cost))
         })
         .collect())
 }
@@ -407,13 +465,13 @@ fn healing(player: &mut Player, who: &str, t: &Turn, action: bool) -> Result<Opt
 
 /// The curse or vow laid on one of `foes` for the bonus action, before the blows: the strongest in range.
 fn curse(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result<Option<(&'static Move, String, Cost)>, BridgeError> {
-    let blow = blow_of(player, who)?;
+    let badly = sums::in_the_face(foes);
     let mut skills = payable(player, who, t, |m| matches!(m.kind, Kind::Bolt(range) if range > MELEE_REACH))?;
     skills.retain(|(_, cost)| !cost.action);
     let mut found: Option<(f64, &'static Move, String, Cost)> = None;
     for enemy in foes.iter().filter(|e| e.seen && !e.asleep) {
         let near = skills.iter().filter(|(m, _)| matches!(m.kind, Kind::Bolt(range) if enemy.distance <= range)).cloned().collect();
-        if let Some((worth, skill, cost)) = best(player, near, blow, enemy)?.filter(|(worth, ..)| *worth >= MORE && found.as_ref().is_none_or(|(w, ..)| worth > w)) {
+        if let Some((worth, skill, cost)) = best(player, who, near, enemy, badly)?.filter(|(worth, ..)| *worth >= MORE && found.as_ref().is_none_or(|(w, ..)| worth > w)) {
             found = Some((worth, skill, enemy.name.clone(), cost));
         }
     }
@@ -555,11 +613,12 @@ fn rush(player: &mut Player, who: &str, t: &mut Turn, foes: &[Foe], focus: &[&st
         return Ok(None);
     }
     let Some(here) = player.bridge.position(who)? else { return Ok(None) };
-    let blow = blow_of(player, who)?;
     for (skill, cost) in payable(player, who, t, |m| matches!(m.kind, Kind::Rush(_)))? {
         let Kind::Rush(range) = skill.kind else { continue };
         let within: Vec<Foe> = foes.iter().filter(|e| e.seen && !e.asleep && (RUN_AT.0..=range).contains(&e.distance) && (e.at[1] - here[1]).abs() <= RUN_AT.1).cloned().collect();
-        let Some(enemy) = tactics::target(&within, focus, &t.out_of_reach, range).filter(|_| does(skill, blow, i64::MAX, true) > price(&cost)) else { continue };
+        let Some(enemy) = tactics::target(&within, focus, &t.out_of_reach, range).filter(|enemy| does(skill, odds(player, who, skill, &enemy.name, false), i64::MAX, true) > price(&cost)) else {
+            continue;
+        };
         log_info!(LOG, "{who} runs at {} with {}", enemy.name, skill.spell);
         player.combat.foes.insert(enemy.name.clone());
         player.combat.last_target = Some(enemy.name.clone());
@@ -584,7 +643,10 @@ mod tests {
             laid,
             own: 0.0,
             status: None,
-            chance: LANDS,
+            roll: Roll::Hand,
+            sort: "Fire".into(),
+            spared: 0.0,
+            grows: false,
             asks: Vec::new(),
             needs: Vec::new(),
             choosy: false,
@@ -597,9 +659,12 @@ mod tests {
 
     #[test]
     fn a_skill_does_no_more_than_its_enemy_has_left_and_lays_nothing_on_the_fallen() {
-        assert_eq!(does(&skill(4.0, 1.0, 5.0), 10.0, 100, true), LANDS * 19.0);
-        assert_eq!(does(&skill(4.0, 1.0, 5.0), 10.0, 100, false), LANDS * 14.0, "what is on it already is not laid again");
-        assert_eq!(does(&skill(4.0, 1.0, 5.0), 10.0, 6, true), LANDS * (6.0 + FALLS));
+        let even = Odds { lands: LANDS, blow: 10.0, takes: 1.0 };
+        assert_eq!(does(&skill(4.0, 1.0, 5.0), even, 100, true), LANDS * 19.0);
+        assert_eq!(does(&skill(4.0, 1.0, 5.0), even, 100, false), LANDS * 14.0, "what is on it already is not laid again");
+        assert_eq!(does(&skill(4.0, 1.0, 5.0), even, 6, true), LANDS * (6.0 + FALLS));
+        assert_eq!(does(&skill(4.0, 1.0, 0.0), Odds { takes: 0.0, ..even }, 100, true), LANDS * 10.0, "one whom the fire in it does nothing to");
+        assert_eq!(does(&Move { spared: 0.5, ..skill(20.0, 0.0, 0.0) }, Odds { lands: 0.5, ..even }, 100, true), 15.0, "half of it to one who saves");
     }
 
     #[test]
@@ -634,8 +699,8 @@ mod tests {
                 Ok(m) => {
                     told += 1;
                     println!(
-                        "{:?} | {name} | hurt {:.1} weapon {} laid {:.1} own {:.1} {:?} chance {} asks {:?} needs {:?} metres {}",
-                        m.kind, m.hurt, m.weapon, m.laid, m.own, m.status, m.chance, m.asks, m.needs, m.metres
+                        "{:?} | {name} | hurt {:.1} weapon {} laid {:.1} own {:.1} {:?} roll {:?} {} asks {:?} needs {:?} metres {}",
+                        m.kind, m.hurt, m.weapon, m.laid, m.own, m.status, m.roll, m.sort, m.asks, m.needs, m.metres
                     );
                 }
                 Err(why) => println!("LEFT | {name} | {why}"),

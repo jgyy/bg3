@@ -384,7 +384,7 @@ pub fn arms(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     let gifts = gifts_known(player);
     // The whole weapons the party carries that nobody holds: the host's are anybody's to take, a companion's own
     // are its own (a hireling comes with an axe in its pack and a hatchet in hand).
-    let members = super::party(player)?;
+    let members = bare::dressed(player)?;
     let mut spare: Vec<(String, Weapon, String)> = Vec::new();
     let chest = player.pack.chest.clone().unwrap_or_default();
     for (item, stat) in hoard(player, host)? {
@@ -420,6 +420,7 @@ pub fn arms(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     let mut changed = 0;
     foresee_slots(player, &members)?;
     for member in members.clone() {
+        let able = (modifier(player, &member, "Strength")?, modifier(player, &member, "Dexterity")?);
         for ranged in [false, true] {
             // (The host's striking hand is the torch's while it walks the dark: see `light`. A torch nobody needs any more gives way to a weapon.)
             if !ranged && same(&member, host) && (lit && !player.story.gear.torch_only || player.story.gear.stowed.is_some()) {
@@ -434,13 +435,13 @@ pub fn arms(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
                 Some(item) => {
                     let stat = stat_names(player, std::slice::from_ref(item))?.pop().flatten();
                     let weapon = stat.and_then(|stat| known.get(&stat).map(|w| w.of(&stat, &gifts, &members)));
-                    weapon.filter(|w| w.meant.is_some() || !walkthrough::needed(item)).and_then(|w| w.serves_to(&member, free)).unwrap_or(0.0)
+                    weapon.filter(|w| w.meant.is_some() || !walkthrough::needed(item)).and_then(|w| w.serves_to(&member, able, free)).unwrap_or(0.0)
                 }
                 None => 0.0,
             };
             let mut better: Vec<(f64, usize)> = Vec::new();
             for (i, (_, weapon, owner)) in spare.iter().enumerate() {
-                let Some(blow) = weapon.serves_to(&member, free).filter(|_| weapon.ranged == ranged && (same(owner, host) || same(owner, &member) || *owner == chest)) else { continue };
+                let Some(blow) = weapon.serves_to(&member, able, free).filter(|_| weapon.ranged == ranged && (same(owner, host) || same(owner, &member) || *owner == chest)) else { continue };
                 if blow >= now + BETTER {
                     better.push((blow, i));
                 }
@@ -541,7 +542,7 @@ pub fn wear(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
         return Ok(None);
     }
     player.story.gear.worn = Some(Instant::now());
-    let (gifts, members) = (gifts_known(player), super::party(player)?);
+    let (gifts, members) = (gifts_known(player), bare::dressed(player)?);
     let brings = |stat: Option<&String>, member: &str| stat.map_or(0.0, |stat| worth_to(&gifts, stat, member, &members));
     let chest = player.pack.chest.clone().unwrap_or_default();
     let mut spare: Vec<(i64, String, String, String)> = Vec::new();

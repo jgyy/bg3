@@ -568,7 +568,7 @@ fn way_to(player: &mut Player, who: &str, map: &Arc<LevelMap>, from: Pos, to: Po
     let walked = route_for(&map.grid, from, to, &usable, avoid, reach);
     let walked = diag::retry(map, from, to, &usable, avoid, reach, walked);
     if walked.as_ref().is_some_and(|way| way.short <= FALL_SHORT) || !floats(player, who)? {
-        return Ok(walked.map(|way| jumps::without_drops(way, from, to)));
+        return ladders::or_a_short_drop(player, &map.grid, (from, to), &usable, avoid, reach, walked.map(|way| jumps::without_drops(way, from, to)));
     }
     // (Drops the weakest of those who follow can make too, where there are such: the host over one they cannot is alone beyond it.)
     let follow = avoid.drop_leap.map_or(reach, |most| reach.min(most + jumps::FOLLOWER_SPARE));

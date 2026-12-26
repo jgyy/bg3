@@ -41,6 +41,23 @@ pub(super) fn worth_going(quests: bool, name: &str, reach: f64) -> f64 {
     }
 }
 
+/// Of a body only a jump leads to: how many hit points its owner had at the least, or how much gold is on it, for the party to jump there. (The whole of it jumps after the host, one after
+/// another: over a ledge of the goblins' gate that took 25 seconds, for one guard's piece of gold, 2026-12-26. That guard had 10 hit points, on Explorer.)
+const WORTH_A_JUMP: (i64, i64) = (25, 25);
+
+/// Whether the body is walked to, or worth the party's jumping to it (see [`WORTH_A_JUMP`]). One no way is known to is left to the walk to find out.
+pub(super) fn worth_the_way(player: &mut Player, host: &str, body: &str) -> Result<bool, BridgeError> {
+    let (Some(from), Some(to)) = (player.bridge.position(host)?, player.bridge.position(body)?) else { return Ok(true) };
+    if story::chart::on_foot(player, host, from, to)? || story::chart::walk_length(player, host, from, to)?.is_none() {
+        return Ok(true);
+    }
+    if player.bridge.max_hitpoints(body)?.is_some_and(|most| most >= WORTH_A_JUMP.0) {
+        return Ok(true);
+    }
+    let gold = player.bridge.query("GetGold", &[json!(body), Value::Null])?.and_then(|a| a.get(1).and_then(Value::as_i64)).unwrap_or(0);
+    Ok(gold >= WORTH_A_JUMP.1)
+}
+
 /// Whether `name` is a stop of its own on the round of a land for a party that plays for its quests: a chest, or a thing put down by hand. The rest is had as the round comes by it: nine
 /// hundred sacks, bottles and plates of the shadow-cursed lands would be a stop each.
 fn a_stop(kind: Had, name: &str) -> bool {

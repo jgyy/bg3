@@ -816,7 +816,7 @@ impl Supervisor {
             if let Some(bytes) = self.answered.and_then(|pid| super::os::process::bytes_read(pid as i32)) {
                 self.reads.note(bytes, Instant::now());
             }
-            self.player.arrival.loading = self.reads.busy();
+            self.player.arrival.loading = self.reads.busy(Instant::now());
             self.set_speed();
             if self.opts.new_game && !self.player.new_game {
                 // The new playthrough has started: a bot started again goes on with it instead of starting another.

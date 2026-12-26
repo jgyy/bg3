@@ -9,8 +9,10 @@ use super::super::act1::side::{boosters, forge, hidden};
 use super::super::interlude::INTERLUDE;
 use super::super::{act2, Done, Goal, Ground, Objective, MAIN_LINE};
 use super::urge::{for_its_own_sake, Lead};
+use crate::bridge::BridgeError;
 use crate::log_info;
 use crate::logging::Logger;
+use crate::play::story::hunt;
 use crate::play::Player;
 
 /// The logger of this module.
@@ -112,20 +114,28 @@ pub(crate) fn hunts_to_grow(lead: Lead, name: &str) -> bool {
 /// then may not be now, and prey is worth more than ground not seen yet. (Four hunts were done with by the fifth level, and for an hour the party walked over what was left of the land with
 /// forty enemies alive in it, 2026-12-25: "picking items is good but still a lot of roaming around not gaing exp fix it".) Not on a journey back there from the cursed lands, which is for the
 /// quest it was made for.
-pub(in crate::play::story::walkthrough) fn hunts_again(player: &mut Player, land: &str) {
+pub(in crate::play::story::walkthrough) fn hunts_again(player: &mut Player, host: &str, land: &str) -> Result<(), BridgeError> {
     if !player.story.lead.quests
         || land != super::super::act1::nearest::LAND
         || super::super::progress::revisiting(player, land)
         || player.state.in_combat()
         || !player.story.hunt.grown(player.story.lead.level)
     {
-        return;
+        return Ok(());
     }
     let hunts = MAIN_LINE.iter().filter(|o| o.level == land && o.goal == Goal::Hunt && matches!(o.done, Done::GivenUp(_)));
-    let again: Vec<&str> = hunts.map(|o| o.name).filter(|name| player.story.given_up.remove(name).is_some()).collect();
+    let mut again: Vec<&str> = Vec::new();
+    for name in hunts.map(|o| o.name) {
+        // (But for one whose own ground holds nobody alive.)
+        if player.story.given_up.contains_key(name) && !hunt::empty(player, host, name)? {
+            player.story.given_up.remove(name);
+            again.push(name);
+        }
+    }
     if !again.is_empty() {
         log_info!(LOG, "the party is of level {}: taken up again: {}", player.story.lead.level, again.join("; "));
     }
+    Ok(())
 }
 
 /// Whom no hunt of a campaign played for its quests goes for: the Zhentarim of the hideout, enemies till the pass-phrase is said, whose shipment and artist are quests.

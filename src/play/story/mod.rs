@@ -39,6 +39,7 @@ use crate::bridge::osi::{flat_distance, same};
 use crate::bridge::ui::Screen;
 use crate::bridge::BridgeError;
 use crate::logging::Logger;
+use crate::play::dialog::checks::{guidance, GUIDANCE};
 use crate::{log_debug, log_info, log_warning};
 use walkthrough::interlude;
 use walkthrough::progress::done;
@@ -120,10 +121,6 @@ const USE_RANGE: f64 = 6.0;
 const SEQUENCE_STEP: Duration = Duration::from_secs(4);
 /// How long after the last use of a sequence it is begun again, the objective not being done.
 const SEQUENCE_AGAIN: Duration = Duration::from_secs(15);
-/// A cleric's guidance, and the status it leaves on the one guided.
-const GUIDANCE: (&str, &str) = ("Target_Guidance", "GUIDANCE");
-/// How far the guidance reaches (a touch, walked up to by the engine: the party stands together).
-const GUIDANCE_REACH: f64 = 12.0;
 /// How long the guidance is given to be cast before the one guided tries.
 const GUIDANCE_TIME: Duration = Duration::from_secs(3);
 /// How long one party member's try at something is given before the next member's.
@@ -219,6 +216,8 @@ pub struct Story {
     pub(crate) asked_to_talk: Option<Instant>,
     /// who of the party had Cull the Weak turned off by the non-lethal blows' toggle (the same group), to have it turned on again
     pub(crate) culls_off: Vec<String>,
+    /// what was handed last to the one best at what it is rolled with, and to whom (see `travel::to_the_ablest`)
+    pub(crate) handed: Option<(String, String)>,
     /// the stand by the objective's target (see `orders::stalled`)
     stand: orders::Stand,
     /// objectives given up, and when (as the bot's clock tells it, and as the calendar does: the second is kept across runs)
@@ -360,8 +359,8 @@ impl Story {
         self.roster_of = roster::Roster::default();
         self.inn_entered = false;
         self.holding_inn = (false, None);
-        // (The rescue at the burning inn is tried again with every game loaded: given up in fire it was for good, the key never taken.)
-        self.given_up.retain(|name, _| !walkthrough::act1::inn_named(name));
+        // (The rescue at the burning inn is tried again with every game loaded: given up in fire it was for good, the key never taken. So is a talk whose roll was taken back.)
+        self.given_up.retain(|name, _| !walkthrough::act1::inn_named(name) && !walkthrough::rethrown(name));
         self.upkeep.loaded();
         self.levels.loaded();
         self.talkers.loaded();
@@ -400,7 +399,7 @@ impl Story {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         for (name, at) in kept {
             let age = Duration::from_secs(now.saturating_sub(*at));
-            let Some(o) = walkthrough::branches::step_named(name) else { continue };
+            let Some(o) = walkthrough::branches::step_named(name).filter(|o| !o.rethrown) else { continue };
             // (A journey made, a one-time objective, stays done for good: a bot started again must not set out on it afresh.)
             // (An exploring or a hunt given up is one done with, not one that failed: it is not taken up again for the hours gone by,
             // which sent the bot back over lands it had seen.)
@@ -462,20 +461,6 @@ pub(crate) fn target(goal: &Goal) -> Option<&'static str> {
         Goal::Lay(things) => things.first().map(|(_, place, _)| *place),
         Goal::Hunt | Goal::Explore | Goal::Travel(_) | Goal::Nights | Goal::Shop(_) | Goal::Busk | Goal::Forge => None,
     }
-}
-
-/// Who of `members` can give `who` a cleric's guidance now (a cantrip: a die more on `who`'s next roll of an
-/// ability), if `who` has none on.
-fn guidance(player: &Player, who: &str, members: &[String]) -> Result<Option<String>, BridgeError> {
-    if player.bridge.has_status(who, GUIDANCE.1)? {
-        return Ok(None);
-    }
-    for member in members {
-        if player.bridge.has_spell(member, GUIDANCE.0)? && player.bridge.distance(member, who)?.is_some_and(|d| d <= GUIDANCE_REACH) {
-            return Ok(Some(member.clone()));
-        }
-    }
-    Ok(None)
 }
 
 /// Asks the game in one go what seeing to the party is about to ask one thing at a time (who is in the party, how
@@ -584,6 +569,8 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         return Ok(Step::Waited("no objective in this level".into()));
     };
     if player.story.current.is_none_or(|(n, _)| n != o.name) && !player.state.in_combat() && travel::ride::arriving(player)? {
+        // (Nor does what was chosen in the fall hold: no walk led to anything in the cellar then, and the party left it for a fight 400 m off.)
+        player.story.explore.nearness.chosen = None;
         return Ok(Step::Waited("arriving".into()));
     }
     if o.level == interlude::INTERLUDE {
@@ -644,7 +631,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
         }
         let flickered = player.story.previous == Some(o.name) || deed.is_some();
         player.story.previous = before.map(|(name, _)| name);
-        if won && !o.unsaved && !flickered && player.saved_at.is_none_or(|t| t.elapsed() >= upkeep::OBJECTIVE_SAVES) {
+        if (won || o.rethrown) && !o.unsaved && !flickered && player.saved_at.is_none_or(|t| t.elapsed() >= upkeep::OBJECTIVE_SAVES) {
             // An objective was done: keep it (quicksave), so that a fall later costs little.
             player.falls = 0;
             log_info!(LOG, "saving the game (quicksave)");
@@ -701,7 +688,7 @@ pub fn step(player: &mut Player, screen: &Screen) -> Result<Step, BridgeError> {
             // (A check ahead: a die more on it, cast again as often as it wears off on the way.)
             log_info!(LOG, "{}: {guide} guides {host}", o.name);
             player.story.hid = Some(Instant::now());
-            player.bridge.use_spell(&guide, GUIDANCE.0, &host)?;
+            player.bridge.use_spell(&guide, GUIDANCE.spell, &host)?;
         }
     }
     if goer != host {

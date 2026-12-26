@@ -727,10 +727,48 @@ fn cast(player: &mut Player, ahead: &Ahead, buff: Buff, on: &str, members: &[Str
     Ok(None)
 }
 
+/// How far from whom it guides a cleric may stand, in metres.
+const GUIDES_FROM: f64 = 12.0;
+/// The spell whose forms are [`ENHANCE`]'s.
+const ENHANCES: &str = "Target_EnhanceAbility";
+
+/// Who of `members` can give `who` a cleric's guidance now (a cantrip: a die more on `who`'s next roll of an ability), if `who` has none on. Nobody who may be holding an advantage of
+/// `who`'s in mind, which the guidance would end. (Eagle's Splendour was cast on Lae'zel for the talk with Shadowheart about the tadpoles, and ended two seconds later by the same
+/// caster's Guidance: worth half of what it took away, 2026-12-27.)
+pub(crate) fn guidance(player: &Player, who: &str, members: &[String]) -> Result<Option<String>, BridgeError> {
+    if player.bridge.has_status(who, GUIDANCE.status)? {
+        return Ok(None);
+    }
+    let raised = enhanced(player, who, None)?;
+    for member in members {
+        let near = player.bridge.has_spell(member, GUIDANCE.spell)? && player.bridge.distance(member, who)?.is_some_and(|d| d <= GUIDES_FROM);
+        if near && !(raised && player.bridge.has_spell(member, ENHANCES)?) {
+            return Ok(Some(member.clone()));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether one of Enhance Ability's forms rests on `who`: the one for `ability`, or any where None is asked for.
+fn enhanced(player: &Player, who: &str, ability: Option<Ability>) -> Result<bool, BridgeError> {
+    for (_, buff) in ENHANCE.iter().filter(|(of, _)| ability.is_none_or(|asked| asked == *of)) {
+        if player.bridge.has_status(who, buff.status)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Whether an advantage on `check` (the one a roll's window shows) cast before it by one of the party still rests on whom it was
 /// cast on: the roll's deck then adds nothing that is held in mind (a second spell held ends the first, and the advantage with it).
 pub(crate) fn advantage_kept(player: &Player, check: Option<Check>) -> Result<bool, BridgeError> {
     let Some(check) = check else { return Ok(false) };
+    // (As the game has it: a save loaded has the buffs on that were cast before it was made, which the bot has written down no more.)
+    if let Some(host) = player.story.host().filter(|_| !matches!(check, Check::Save(_))) {
+        if enhanced(player, host, Some(check.ability()))? {
+            return Ok(true);
+        }
+    }
     let gives = buffs_for(check, true);
     for c in player.story.boost.cast.iter().filter(|c| c.buff.gives == Gives::Advantage && gives.contains(&c.buff) && c.at.elapsed() < MINDED) {
         if player.bridge.has_status(&c.on, c.buff.status)? {

@@ -130,7 +130,7 @@ pub(in crate::play::combat) fn over(player: &mut Player, who: &str, t: &mut Turn
         return Ok(true);
     }
     // (A caster too in the brain's mind, where it has the brain in no spell's reach: Wyll read a scroll of stoneskin there out of its sight, 2026-12-23.)
-    if t.flights >= MOST || (t.actions == 0 && !t.dashed) || tactics::caster(who) && !mind::out_of_shot(foes) || closing::pressed(foes) || closing::party::frail(player, who)? {
+    if t.flights >= MOST || (t.actions == 0 && !t.dashed) || tactics::caster(who) && !mind::out_of_shot(foes) || closing::pressed(foes) || closing::party::frail(player, who, foes)? {
         return Ok(false);
     }
     let mut ways = Vec::new();
@@ -349,7 +349,7 @@ mod tests {
 
     #[test]
     fn who_shoots_down_out_of_sight_is_flown_up_to() {
-        let foe = |at: Pos, seen: bool| Foe { name: "a".into(), distance: 26.0, hp: 47, seen, at, asleep: false, controller: false, level: 11, whole: 47 };
+        let foe = |at: Pos, seen: bool| Foe { name: "a".into(), distance: 26.0, hp: 47, seen, at, asleep: false, controller: false, level: 11, whole: 47, guard: 0 };
         let (from, sniper) = ([-116.8, -5.4, 994.2], foe([-97.6, 7.8, 994.6], false));
         assert!(shot_from_above(from, &sniper, std::slice::from_ref(&sniper)));
         assert!(!shot_from_above(from, &sniper, &[sniper.clone(), foe([-110.0, -5.0, 990.0], true)]), "one in sight is struck first");

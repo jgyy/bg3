@@ -947,6 +947,11 @@ pub fn step(player: &mut Player, host: &str) -> Result<Option<Step>, BridgeError
     let since = match &player.story.loot.going {
         Some((b, since)) if *b == body => *since,
         _ => {
+            if !about::worth_the_way(player, host, &body)? {
+                log_info!(LOG, "leaving the body of {body} ({d:.0} m off): only a jump leads to it, and it has little on it");
+                player.story.loot.done(&body);
+                return Ok(None);
+            }
             player.story.loot.going = Some((body.clone(), Instant::now()));
             Instant::now()
         }

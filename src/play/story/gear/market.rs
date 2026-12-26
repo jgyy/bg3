@@ -63,7 +63,7 @@ pub(in crate::play) fn best(player: &mut Player, host: &str, wares: &[(&str, i64
     let items: Vec<String> = open.iter().map(|(_, item, _)| item.clone()).collect();
     let (stats, slots, wearable) = (stat_names(player, &items)?, numbers(player, "GetEquipmentSlotForItem", &items)?, numbers(player, "IsEquipable", &items)?);
     let (weapons, gifts, armours) = (weapons_known(player), gifts_known(player), armours_known(player));
-    let (members, land) = (crate::play::story::party(player)?, player.state.level.clone().unwrap_or_default());
+    let (members, land) = (super::bare::dressed(player)?, player.state.level.clone().unwrap_or_default());
     foresee_slots(player, &members)?;
     let mut found: Vec<(f64, f64, Option<&'static str>, Buy)> = Vec::new();
     for member in &members {
@@ -83,15 +83,16 @@ pub(in crate::play) fn best(player: &mut Player, host: &str, wares: &[(&str, i64
             now.insert(slot, least);
         }
         let (struck_with, shield) = (worn(HANDS.0)?, worn(HANDS.2)?);
+        let dexterity = modifier(player, member, "Dexterity")?;
+        let able = (modifier(player, member, "Strength")?, dexterity);
         let free = shield.is_none();
         for (slot, held, free) in [(MAIN_HAND, struck_with.clone(), free), (RANGED_HAND, worn(HANDS.1)?, true)] {
-            now.insert(slot, held.and_then(|stat| weapons.get(&stat).and_then(|w| w.of(&stat, &gifts, &members).serves_to(member, free))).unwrap_or(0.0));
+            now.insert(slot, held.and_then(|stat| weapons.get(&stat).and_then(|w| w.of(&stat, &gifts, &members).serves_to(member, able, free))).unwrap_or(0.0));
         }
         // (A shield for the arm of one who casts from the back with a weapon for one hand, as it is worn: see `wear`.)
         if casts && struck_with.is_none_or(|stat| weapons.get(&stat).is_some_and(|w| !w.two_handed)) {
             now.insert(SHIELD_HAND, shield.map_or(0.0, |stat| brings(&stat)));
         }
-        let dexterity = modifier(player, member, "Dexterity")?;
         let barbarian = int(player, "HasPassive", &[json!(member), json!("UnarmouredDefence_Barbarian"), Value::Null], 2)? == Some(1);
         let unarmoured = if barbarian { modifier(player, member, "Constitution")?.max(0) } else { 0 };
         let dressed_in = |stat: &str| armours.get(stat).map(|a| a.worn(dexterity, unarmoured) as f64 + GIFT_ARMOUR * brings(stat));
@@ -106,7 +107,9 @@ pub(in crate::play) fn best(player: &mut Player, host: &str, wares: &[(&str, i64
             }
             let Some(before) = now.get(&slot).filter(|_| wearable[k] == Some(1) && !dressed.contains(&(member.clone(), slot))) else { continue };
             let after = match slot {
-                MAIN_HAND | RANGED_HAND => weapons.get(stat).filter(|w| w.ranged == (slot == RANGED_HAND)).and_then(|w| w.of(stat, &gifts, &members).serves_to(member, free || slot == RANGED_HAND)),
+                MAIN_HAND | RANGED_HAND => {
+                    weapons.get(stat).filter(|w| w.ranged == (slot == RANGED_HAND)).and_then(|w| w.of(stat, &gifts, &members).serves_to(member, able, free || slot == RANGED_HAND))
+                }
                 BODY_SLOT => dressed_in(stat),
                 _ => Some(brings(stat)),
             };

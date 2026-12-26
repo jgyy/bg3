@@ -43,7 +43,7 @@ mod leaps;
 pub(crate) use leaps::{came_back, leave_behind, may_be_a_wall, over, scatter, sent_over};
 pub(crate) mod ride;
 
-pub use cut_off::{by_nearest, look_afresh, still_cut_off, stranded};
+pub use cut_off::{by_nearest, by_the_next, look_afresh, still_cut_off, stranded, to_the_ablest};
 use felt::{board, next_spot, step_towards};
 pub(crate) use felt::{reachable, walkable};
 pub(in crate::play::story) use flood::{leads as flood_leads, worth as flood_worth};
@@ -796,7 +796,7 @@ pub(super) fn all_down(player: &mut Player, host: &str, at: Pos) -> Result<bool,
 /// unlinked it), and one the following left behind is led back by the map's way, a hop at a time; whether the host
 /// should wait for one being led back.
 pub fn regroup(player: &mut Player, host: &str) -> Result<bool, BridgeError> {
-    let Some(at) = player.bridge.position(host)? else { return Ok(false) };
+    let Some(at) = player.bridge.position(host)?.filter(|_| !leaps::over(player, host)) else { return Ok(false) };
     let mut called = false;
     let mut fetch = None;
     let falling = player.travel.falling.is_some_and(|t| t.elapsed() < FALLING_FOR);

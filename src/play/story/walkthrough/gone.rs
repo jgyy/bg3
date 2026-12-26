@@ -127,6 +127,16 @@ pub(super) fn homeward(player: &mut Player, host: &str, level: &str) -> Result<H
     Ok(Homeward { on: true, upper: false, all: player.story.lead.quests, quests: crate::play::story::explore::areas::journal::steps_left(player) })
 }
 
+/// Whether a passage done by `done` is a way into some place, not one out of it. (Where the nearest step is taken first, a later one given up does not tell that the party is past it: with
+/// Ethel fled to her lair the hatch to the Zhentarim, chosen ten seconds before, was passed over for the goblins' temple, 455 m off, 2026-12-26.)
+pub(super) fn leads_in(done: &Done) -> bool {
+    match *done {
+        Done::Far(..) => false,
+        Done::Either(a, b) | Done::Both(a, b) => leads_in(a) && leads_in(b),
+        _ => true,
+    }
+}
+
 /// Whether `done` is told by where the party stands, and it stands so now: an alternative of the test, never one of two that must both hold.
 fn stands_by(player: &mut Player, host: &str, done: &Done) -> Result<bool, BridgeError> {
     Ok(match *done {
@@ -148,11 +158,31 @@ pub(crate) fn note_come_to(player: &mut Player, host: &str, o: &'static Objectiv
         crate::play::story::travel::harm::safe_again(player);
     }
     if o.optional && !o.stays && !o.held && !player.story.came_to.contains_key(o.name) && stands_by(player, host, &o.done)? {
+        if let Some(next) = still_ahead(player, host, o)? {
+            log_info!(LOG, "{}: come to, and not done with before what it leads to: {next}", o.name);
+            return Ok(());
+        }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         player.story.came_to.insert(o.name, now);
         log_info!(LOG, "{}: come to: done with, wherever the party goes next", o.name);
     }
     Ok(())
+}
+
+/// What the way in `o` was gone through for, where that can be done and is neither done nor given up: the way in after it in the line. (The hatch down to the Zhentarim's hideout was done with
+/// as the party stood in the cellar; it left for a fight 400 m off, and the hideout with its two quests was never to be come back to, 2026-12-26.)
+fn still_ahead(player: &mut Player, host: &str, o: &Objective) -> Result<Option<&'static str>, BridgeError> {
+    let Some(next) = after(o).filter(|next| next.passage && !player.story.given_up.contains_key(next.name)) else { return Ok(None) };
+    let open = match next.needs {
+        Some(needs) => holds(player, host, next.level, needs)?,
+        None => true,
+    };
+    Ok((open && !holds(player, host, next.level, &next.done)?).then_some(next.name))
+}
+
+/// The step the line goes on with after `o`, a way into some place: what it is gone through for.
+pub(super) fn after(o: &Objective) -> Option<&'static Objective> {
+    MAIN_LINE.iter().skip_while(|m| m.name != o.name).nth(1).filter(|next| o.passage && next.level == o.level)
 }
 
 /// Whether the party came to the place `o` is done by coming to (see [`note_come_to`]).
@@ -198,6 +228,13 @@ pub(super) fn stood_near(done: &Done, places: &mut Vec<&'static str>) {
 mod tests {
     use super::super::MAIN_LINE;
     use super::*;
+
+    #[test]
+    fn a_way_in_is_told_from_a_way_out() {
+        let step = |name: &str| MAIN_LINE.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("no step {name}"));
+        assert!(leads_in(&step("go down the hatch in the barn at Waukeen's Rest").done) && leads_in(&step("slide the Zhentarim's wardrobe aside").done));
+        assert!(!leads_in(&step("leave the owlbear's cave").done) && !leads_in(&step("come back up from the hag's lair").done));
+    }
 
     #[test]
     fn of_the_upper_city_the_sewers_alone_are_let_be_on_the_way_home() {

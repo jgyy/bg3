@@ -28,6 +28,9 @@ pub(super) fn prey_on_guard(player: &Player) -> Result<Option<Wishes>, BridgeErr
 /// never to say. (The gnoll flind turned on its own pack; the ogres cowed by the Absolute's brand; the githyanki
 /// patrol played along with; the lich queen knelt to; no companion given to the fish god.)
 pub(super) const SCENES: &[(&str, &[&str], &[&str])] = &[
+    // Astarion, who would have a parasite of the party's too (`Astarion_InParty2_Nested_TadpolePowers`): he is offered one, and not put off ("Maybe another time" and "they're mine"
+    // stand beside it; "make full use of all tadpoles", the user, 2026-12-26).
+    ("Astarion_InParty", &["have another in my pack", "it's in my pack if you want it"], &["these parasites are rare", "it's mine - don't touch it"]),
     // The bear cub's bad night by the campfire, Scratch beside him (`CAMP_OwlbearCub_CFM_Dog`; the achievement "You Have Two Hands for a Reason": both petted in this one
     // talk, GLO_Achievements_Gustav.txt). Who cannot speak with animals calls to them and pets the one, then the other (the cub is offered only after the dog); who can
     // asks after the name the dog gave the party and bids both welcome, which counts for both. "Pet Scratch" was in none of the lists, and the scene ended on the
@@ -99,8 +102,25 @@ pub(super) const SCENES: &[(&str, &[&str], &[&str])] = &[
             "thank the gods. i thought",
             "find a cure for these parasites",
             "you should remain here",
+            // (And another the leader, both of them in the camp's night: Wyll is told she is no danger. Lae'zel answered "You're as good as dead", the first of the list and no wish of
+            // anybody's, and Karlach turned on the camp, 2026-12-26.)
+            "karlach's not about to hurt anyone",
+            "stand down. you saw what i saw",
+            "karlach is not a danger",
+            "be practical. she's infected",
+            "gods, you're stubborn",
+            "you saw karlach's thoughts",
+            "fine, but he needs to stand down",
         ],
         &[
+            "never have trusted you",
+            "as good as dead",
+            "i brought you your target",
+            "do the honours",
+            "let's cut her down",
+            "it's you i don't trust",
+            "be only a memory",
+            "it's over, 'blade'",
             "violence is the solution",
             "you want a fight",
             "best if you get on your way",
@@ -195,6 +215,43 @@ pub(super) const SCENES: &[(&str, &[&str], &[&str])] = &[
     // (A guard's warning off ground the party is going to: "I'll be on my way" sets the party back, and it walked straight
     // in again, over and over. Talking its way through is tried.)
     ("Warning_Trespassing", &["belong here"], &["on my way", "attack", "buy your way"]),
+    // (The night Shadowheart and Lae'zel have it out over the relic, `CAMP_Shadowheart_IVB_CFM_LaezelFight`, whichever of them leads: the relic is let be, or shown, and nobody's throat is cut. Both
+    // of its bad ends are for good. Lae'zel leads the campaign of 2026-12-26.)
+    (
+        "Shadowheart_IVB_CFM_LaezelFight",
+        &[
+            "consider the matter resolved",
+            "only the occupant inside it",
+            "means nothing to me. you can do with it",
+            "let the matter drop",
+            "produce the artefact",
+            "tuck the relic away",
+            "confess everything",
+            "no sense in us fighting",
+            "merely curious about",
+            "any ideas on how we settle",
+            "what's this even about",
+        ],
+        &[
+            "attack",
+            "have your head",
+            "hunt you down",
+            "die to protect",
+            "would-be murderer",
+            "do your worst",
+            "as much my affair",
+            "do not believe you",
+            "refuse",
+            "do nothing",
+            "none of your concern",
+        ],
+    ),
+    // (Shadowheart come to the camp by night with a blade and the whispers in her head, `CAMP_Shadowheart_CFM_Ultimatum`: calmed and kept.)
+    (
+        "Shadowheart_CFM_Ultimatum",
+        &["i'll watch over you", "you need to rest", "put down the blade", "just talk this over", "controlling your mind", "interfering with your thoughts", "has to be an explanation"],
+        &["attack her", "leaving - now", "can't risk having you", "stare her down", "last thing you do"],
+    ),
     // (Her night with Vlaakith in camp: standing up to the queen keeps her.)
     ("Laezel_VlaakithVisit", &["stand your ground", "vlaakith's lies", "reject her", "denounce her", "vlaakith's mind"], &["kneel", "commander of dragons"]),
     ("CAMP_VoloOperation", &["leave.", "stop", "no, thank"], &["do it", "carry on", "go ahead", "any means"]),

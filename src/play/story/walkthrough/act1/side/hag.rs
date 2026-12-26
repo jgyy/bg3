@@ -105,8 +105,10 @@ pub(crate) const LINE: &[Objective] = &[
     // The way down (Act1_HAG_ForestIllusion.txt:39, 911-918): each of the party who comes into the box about the fire rolls Investigation against
     // 10, once; one success sets NOTICED and opens the door-proxy of the way. (The ring of mushrooms in the backyard is off the stage until a lair
     // ring was used, and the Underdark's likewise.) Done by all four standing there: the rolls are theirs, and are not made again.
+    // (At level 5, as all that it leads to: at the fire Ethel fell upon a party of level 4 with four redcaps, and it would have come the whole way again a level later, 2026-12-26.)
     Objective {
         optional: true,
+        needs: Some(&Done::PartyLevel(5)),
         ..plain("look at the teahouse's fireplace", "WLD_Main_A", Goal::Reach(FIREPLACE_ILLUSION, 3.0), Done::Either(&WAY_DOWN_KNOWN, &Done::AllNear(FIREPLACE_ILLUSION, LOOKING)))
     },
     // Down behind the fireplace by its portal, the party gathered, as the hag herself goes. With Ethel in her house the walk through is a

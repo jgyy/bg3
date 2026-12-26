@@ -6,9 +6,12 @@
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use serde_json::json;
+
 use crate::bridge::osi::{flat_distance, same, Pos};
 use crate::bridge::BridgeError;
 use crate::log_info;
+use crate::play::dialog::checks::{best_roller, modifier, Ability, Check};
 use crate::play::story::walkthrough::Objective;
 use crate::play::{story, Player, Step};
 
@@ -128,14 +131,57 @@ pub fn by_nearest(player: &mut Player, host: &str, item: &str, name: &str) -> Re
             nearest = Some((d, member));
         }
     }
-    let Some((d, member)) = nearest.filter(|(_, member)| !same(member, host)) else { return Ok(None) };
+    let Some((_, member)) = nearest.filter(|(_, member)| !same(member, host)) else { return Ok(None) };
+    by_member(player, &member, item, name, "the host cut off from it")
+}
+
+/// How long after a companion used something, or was sent to it, nothing else is asked of it, in seconds.
+const GIVEN: u64 = 3;
+
+/// Has `holder` hand `item`, used out of a pack, to the one of the party who is best at what it is rolled with ([`Objective::each`]): the step, or None where that is the holder, or no matter.
+/// (The tome of Thay asks three saves of Wisdom of its reader, and Lae'zel, who carried it, lost them with Shadowheart at hand, 2026-12-27.)
+pub fn to_the_ablest(player: &mut Player, holder: &str, item: &str, o: &Objective) -> Result<Option<Step>, BridgeError> {
+    let Some(ability) = o.each else { return Ok(None) };
+    let members = story::party(player)?;
+    let (by, adds) = best_roller(player, &members, Check::Save(ability), holder, 1)?;
+    if same(&by, holder) || player.story.handed.as_ref().is_some_and(|(what, to)| what == item && same(to, &by)) {
+        return Ok(None);
+    }
+    log_info!(super::LOG, "{}: {holder} hands {item} to {by}, who adds {adds} to its rolls", o.name);
+    player.bridge.call("ToInventory", &[json!(item), json!(by), json!(1), json!(0), json!(0)])?;
+    player.story.handed = Some((item.to_string(), by));
+    Ok(Some(Step::Acted(format!("{}: handed over", o.name))))
+}
+
+/// Has the member whose throw is next use `item`, the ablest of them first (`next`: by which ability, and how many have had theirs); the step, and whether it was used now.
+/// None where that is the `host`, or everybody has had a throw.
+pub fn by_the_next(player: &mut Player, host: &str, item: &str, name: &str, next: (Ability, u32)) -> Result<Option<(Step, bool)>, BridgeError> {
+    let mut able: Vec<(i64, String)> = Vec::new();
+    for member in story::party(player)? {
+        if player.bridge.hitpoints(&member)?.is_some_and(|hp| hp > 0) {
+            able.push((modifier(player, &member, Check::Ability(next.0))?.unwrap_or(0), member));
+        }
+    }
+    // (Of two as able the host first: it stands there already.)
+    able.sort_by_key(|(adds, member)| (-adds, !same(member, host)));
+    let Some((_, member)) = able.into_iter().nth(next.1 as usize).filter(|(_, member)| !same(member, host)) else { return Ok(None) };
+    if player.story.just_used(name, std::time::Duration::from_secs(GIVEN)) {
+        return Ok(Some((Step::Waited(format!("{name}: used")), false)));
+    }
+    by_member(player, &member, item, name, "its own throw to make")
+}
+
+/// Has `member` go up to `item` and use it, the log told `why` it is no other: the step, and whether it was used now. None where the item is nowhere, or not to be got to.
+fn by_member(player: &mut Player, member: &str, item: &str, name: &str, why: &str) -> Result<Option<(Step, bool)>, BridgeError> {
+    let (Some(at), Some(here)) = (player.bridge.position(item)?, player.bridge.position(member)?) else { return Ok(None) };
+    let d = super::distance3(here, at);
     if d <= AT_HAND {
-        log_info!(super::LOG, "{name}: {member} uses {item}, the host cut off from it");
-        player.bridge.use_item(&member, item, "bg3bot_use")?;
+        log_info!(super::LOG, "{name}: {member} uses {item}, {why}");
+        player.bridge.use_item(member, item, "bg3bot_use")?;
         return Ok(Some((Step::Acted(format!("{name}: a companion used it")), true)));
     }
-    let Some(spot) = player.bridge.valid_position(at, AT_HAND, &member)? else { return Ok(None) };
-    log_info!(super::LOG, "{name}: {member} goes to {item} ({d:.0} m), the host cut off from it");
-    super::walk_to(player, &member, spot, "bg3bot_walk")?;
+    let Some(spot) = player.bridge.valid_position(at, AT_HAND, member)? else { return Ok(None) };
+    log_info!(super::LOG, "{name}: {member} goes to {item} ({d:.0} m), {why}");
+    super::walk_to(player, member, spot, "bg3bot_walk")?;
     Ok(Some((Step::Acted(format!("{name}: a companion goes to it")), false)))
 }

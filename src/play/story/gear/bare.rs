@@ -19,6 +19,14 @@ pub(crate) fn seen_to(player: &mut Player, host: &str, o: &Objective) -> Result<
     dress(player)
 }
 
+/// Who of the party is dressed and armed out of what it finds: the host and the companions, none of its passing guests, who go off with what they are given. (Glut the myconid was put into the
+/// Boots of Speed two minutes before he turned on the party, 2026-12-27.)
+pub(super) fn dressed(player: &mut Player) -> Result<Vec<String>, BridgeError> {
+    let party = crate::play::story::party(player)?;
+    let host = player.story.host();
+    Ok(party.into_iter().filter(|member| crate::play::combat::budget::companion(member) || host.is_some_and(|host| same(host, member))).collect())
+}
+
 /// Takes off what `who` wears on the chest; whether something came off now.
 fn strip(player: &mut Player, who: &str, name: &str) -> Result<bool, BridgeError> {
     let Some(item) = text(player, "GetEquippedItem", &[json!(who), json!(BODY), Value::Null], 2)?.filter(|item| !item.is_empty() && !same(item, NULL_GUID)) else { return Ok(false) };

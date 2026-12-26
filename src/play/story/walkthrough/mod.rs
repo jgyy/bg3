@@ -5,6 +5,7 @@
 //! are named by their story name and GUID (the GUID is what counts).
 
 use crate::bridge::osi::same;
+use crate::play::dialog::checks::Ability;
 
 /// What an objective needs done.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -276,6 +277,8 @@ pub struct Objective {
     pub after_round: i64,
     /// enemies (names holding these) not worth fighting for: with only they left, it is pursued so at once
     pub spare: &'static [&'static str],
+    /// enemies (names holding these) left alone once the party has fallen in this fight a few times: with only they left it is pursued so at once
+    pub yields: &'static [&'static str],
     /// enemies struck first in the fights met while pursuing it (a fight's leader: it ends with him)
     pub focus: &'static [&'static str],
     /// enemies knocked out rather than killed: the party strikes them with blows only, non-lethal ones (one to be
@@ -297,6 +300,9 @@ pub struct Objective {
     /// global story flags that tell the objective went wrong beyond mending (an answer turned a talk into a
     /// fight the party cannot win): the last save is loaded, as a player loads one, but never for a lost roll (see `dialog::fate`)
     pub undo: &'static [&'static str],
+    /// whether a roll lost with one of its `prefer` answers is had again by the last save, against the rule that the dice stand (the user, 2026-12-26: "save scum if needed
+    /// to get all party members to use tadpoles"; see `dialog::fate::thrown_again`)
+    pub rethrown: bool,
     /// what must hold before this objective, and everything after it in its level, is taken up (a gate: while it does not,
     /// the line stops here, and what was given up is tried again)
     pub needs: Option<&'static Done>,
@@ -312,6 +318,8 @@ pub struct Objective {
     pub apart: bool,
     /// whether whoever of the party stands nearest to what is used goes and uses it (the host may be cut off from it)
     pub anyone: bool,
+    /// the ability what is used is rolled with, where each member has a throw of their own: they use it one after the other, the ablest first
+    pub each: Option<Ability>,
     /// who of the company must be in the party while it is pursued (a companion's own quest): fetched from camp, another of the
     /// four staying there meanwhile (see [`super::roster`])
     pub with: &'static [&'static str],
@@ -380,6 +388,7 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
         avoid: &[],
         in_combat: None,
         after_round: 0,
+        yields: &[],
         spare: &[],
         focus: &[],
         knock_out: &[],
@@ -389,11 +398,13 @@ const fn plain(name: &'static str, level: &'static str, goal: Goal, done: Done) 
         casts: &[],
         rested: false,
         undo: &[],
+        rethrown: false,
         needs: None,
         unsaved: false,
         alone: false,
         apart: false,
         anyone: false,
+        each: None,
         with: &[],
         unwatched: false,
         unseen: &[],
@@ -626,6 +637,11 @@ pub(crate) const QUESTS: [&[Quest]; 4] = [act2::QUESTS, city::QUESTS, city::rivi
 
 /// The main line, in order.
 pub static MAIN_LINE: &[Objective] = &WHOLE;
+
+/// Whether a roll lost in the step `name` is had again by the last save.
+pub(crate) fn rethrown(name: &str) -> bool {
+    MAIN_LINE.iter().any(|o| o.rethrown && o.name == name)
+}
 
 /// Whether the main line, or a side branch, needs `item` as it is: a thing it takes, uses, sets somewhere or looks for in the party's
 /// packs. (The forge's mould, of 6 kg, went to the camp's chest and was fetched out of it three times in two minutes, 2026-12-22.)

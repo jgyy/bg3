@@ -10,7 +10,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use super::super::progress::{done, farming, flag_set, open, rounds};
-use super::super::{urge, Done, Goal, Ground, Objective, MAIN_LINE};
+use super::super::{gone, urge, Done, Goal, Ground, Objective, MAIN_LINE};
 use super::side::forge::ACROSS;
 use super::side::underdark::{FOR_THE_TOWER, TAKEN_BY};
 use super::{after, side, LEADERS_DEAD};
@@ -46,7 +46,7 @@ const HOLDS: Duration = Duration::from_secs(20);
 const BEAMS: (&str, f64) = ("break the moonstone of the Selûnite outpost", 100.0);
 
 /// The steps that build on another done elsewhere, which no flag of the story asks for: each with the one it comes after.
-const AFTER: [(&str, &str); 24] = [
+const AFTER: [(&str, &str); 25] = [
     ("go down Doni's hatch", "ask Doni for the Dragon's Lair"),
     ("meet Mol in the children's hideout", "go down Doni's hatch"),
     ("take the story the rescued boy wrote", "meet Mol in the children's hideout"),
@@ -63,6 +63,8 @@ const AFTER: [(&str, &str); 24] = [
     ("take the infernal iron from the smith's cellar", "take the masterwork cellar's key"),
     ("unmask BOOOAL at the kuo-toa's altar and put the false god down", "climb down the cragged rock into the kuo-toa's cove"),
     ("sail on to the duergar's shore", "sail out on the Underdark's dark lake"),
+    // (The way up stands two metres from where the way down ends: left at once, the hag 322 m on never seen, 2026-12-27.)
+    ("leave the hag's lair for the teahouse", "face Auntie Ethel in her lair"),
     // (The elder's duergar fight Nere at the party's side once his offer is taken; with the rubble the nearer of the two it was broken first, and four of the party stood against Nere's
     // men and the elder's, eleven of them, 2026-12-23.)
     ("break the cave-in over Nere", "take up the duergar elder's offer"),
@@ -90,11 +92,16 @@ const CAMP_AHEAD: &str = "grow to level 4 for the goblin camp";
 
 /// The level the party is to have for what the areas' own levels do not tell of: the goblins and ogres of the Blighted Village, the owlbear and its mate, the phase spiders with their matriarch,
 /// and the hag, whose lair is gone down into once, for the fight with her.
-const RIPE: [(&str, i64); 6] = [
+/// The trader in the goblins' yard waits for the level the camp itself is gone to at: with 119 gold and 380 experience short of it, 420 m were to be walked there and back for a shop the party
+/// passes by an hour later ("so close to level 4 be efficient in farming the remaining exp", the user, 2026-12-26).
+/// (The owlbear at level 3, its cave's own level: a party of level 3 that puts ten goblins down in five rounds is a match for it, and it is well paid.)
+const RIPE: [(&str, i64); 8] = [
+    (after::GNOLLS, 3),
+    ("buy from the goblin camp's trader", 4),
     ("go down behind the teahouse's fireplace", 5),
     (after::BLIGHTED_HUNT, 3),
-    ("enter the owlbear's cave", 4),
-    ("slay the owlbear in its cave", 4),
+    ("enter the owlbear's cave", 3),
+    ("slay the owlbear in its cave", 3),
     (after::DOWN_THE_WELL, 4),
     (after::DOWN_AGAIN, 4),
 ];
@@ -165,15 +172,17 @@ pub(crate) struct Nearness {
     /// when steps to do by the way were last looked for
     looked: Option<Instant>,
     /// the step last chosen as the nearest, and when
-    chosen: Option<(&'static str, Instant)>,
+    pub(crate) chosen: Option<(&'static str, Instant)>,
     /// whether the step last chosen was chosen in the camp, from where no walk leads to any: the choice is made again outside it
     in_camp: bool,
     /// whether the next choice is made with nothing held to that was chosen in the camp
-    afresh: bool,
+    pub(crate) afresh: bool,
     /// the steps no way led to that were looked at for a jump held against the ways (see [`unbarred`])
     unbarred: std::collections::BTreeSet<&'static str>,
     /// when all the steps that came open were last found too far off to leave the exploring for
     far_off: Option<Instant>,
+    /// when no walk was last found to lead to any step, where the host stood, and the step taken up for want of one
+    none_led: Option<(Instant, Pos, Option<&'static str>)>,
 }
 
 /// Whether `o` is a side matter with a place of its own, taken up by its nearness: a quest's step or a trader. (Exploring, hunting, resting and journeys are none.)
@@ -246,6 +255,21 @@ fn goes_on(last: &Objective, next: &Objective) -> bool {
     let begun = flags(&last.done);
     let broken = matches!((last.goal, next.needs), (Goal::Attack(a), Some(Done::Destroyed(b))) if a == *b);
     last.name != next.name && (broken || next.needs.is_some_and(|needs| flags(needs).iter().any(|flag| begun.contains(flag))))
+}
+
+/// How far off the main story's next step is at hand, and how far the nearest side matter has to be for that step to go before it, in metres. (At the gate of the goblins' camp, its guards down,
+/// the party would have gone 550 m back to the Risen Road and come the same way again, 2026-12-26: "try to be more efficient in roaming around", the user.)
+const MAIN_AT_HAND: (f64, f64) = (200.0, 300.0);
+
+/// Whether the main story's next step, `to_it` metres off, goes before the `nearest` side matter there is (see [`MAIN_AT_HAND`]).
+fn at_hand(to_it: f64, nearest: Option<f64>) -> bool {
+    to_it <= MAIN_AT_HAND.0 && nearest.is_none_or(|walk| walk >= MAIN_AT_HAND.1)
+}
+
+/// Whether `next` is what `last`, a way into some place, was gone through for: the step after it in the line. (Down the hatch of the barn at Waukeen's Rest for the Zhentarim's hideout, and
+/// up again at once for a fight 400 m off, the hideout's wardrobe 20 m away, 2026-12-26: "try to be more efficient in roaming around", the user.)
+fn leads_to(last: &Objective, next: &Objective) -> bool {
+    gone::after(last).is_some_and(|o| o.name == next.name)
 }
 
 /// About how long the walk between two stops is, by the walks from the walker to each and the line between them: no longer than by way of the walker, and no shorter than one of
@@ -358,6 +382,14 @@ pub(in crate::play::story::walkthrough) fn nearest(
     if let Some(same) = under_way.and_then(|o| among(o.name)).or_else(|| chosen.and_then(among)) {
         return Ok(Some((same, 0.0)));
     }
+    let here = player.bridge.position(host)?;
+    if let Some((_, _, step)) = none_led(player, host, here).filter(|_| !anyhow && !afresh) {
+        match step.map(among) {
+            None => return Ok(None),
+            Some(Some(o)) => return Ok(Some((o, f64::MAX))),
+            Some(None) => (),
+        }
+    }
     let mut free: Vec<&'static Objective> = Vec::new();
     for (_, o) in candidates {
         if !builds_on(player, host, o)? {
@@ -368,7 +400,6 @@ pub(in crate::play::story::walkthrough) fn nearest(
     let placed: Vec<(&'static Objective, Pos)> = first_of_their_place(&places).into_iter().filter_map(|k| Some((free[k], places[k]?))).collect();
     let onward = then.map_or(Ok(None), |then| self::places(player, &[then]).map(|at| at.first().copied().flatten()))?;
     let spots: Vec<(Pos, f64)> = placed.iter().map(|(o, at)| (*at, reach(o))).chain(onward.map(|at| (at, then.map_or(chart::THERE, reach)))).collect();
-    let here = player.bridge.position(host)?;
     let walks = match here {
         Some(from) => chart::walks_from(player, host, from)?.map(|walks| walks.within(&spots)).unwrap_or_default(),
         None => Vec::new(),
@@ -377,7 +408,7 @@ pub(in crate::play::story::walkthrough) fn nearest(
     // (What goes on here with the step just done is not left for later, though no walk leads there yet: the healer Nettie was still on her way to open her library's door when the
     // party left for the next quest, 235 m off, to come back a quarter of an hour later, 2026-12-24.)
     if let Some(last) = player.story.current() {
-        let near = |k: &usize| goes_on(last, free[*k]) && places[*k].map_or(matches!(free[*k].goal, Goal::Take(_)), |at| off(at) <= ONE_PLACE);
+        let near = |k: &usize| (goes_on(last, free[*k]) || leads_to(last, free[*k])) && places[*k].map_or(matches!(free[*k].goal, Goal::Take(_)), |at| off(at) <= ONE_PLACE);
         if let Some(k) = (0..free.len()).find(near) {
             log_info!(LOG, "{}: it goes on here with \"{}\": before the {} other steps that can be done now", free[k].name, last.name, candidates.len() - 1);
             player.story.explore.nearness.chosen = Some((free[k].name, Instant::now()));
@@ -417,10 +448,19 @@ pub(in crate::play::story::walkthrough) fn nearest(
         let told: Vec<String> = planned.iter().map(|&k| format!("{} ({:.0} m)", reached[k].0.name, reached[k].1)).collect();
         log_info!(LOG, "the round ahead: {}", told.join(", "));
     }
+    // (Nor is the main story's next step, at the party's feet, walked away from for what lies far off: that is come by on the next way, or by the map.)
+    if let Some((next, to_it)) = then.zip(onward).filter(|(next, _)| !anyhow && !roams(next) && !next.done.leaves()) {
+        if at_hand(to_it.0, reached.first().map(|(_, walk, _)| *walk)) {
+            log_info!(LOG, "{}: at hand, a walk of {:.0} m, and all else is far off: the main story goes on first", next.name, to_it.0);
+            return Ok(None);
+        }
+    }
     let best = planned.first().map(|&k| (reached[k].0, reached[k].1));
     // (Nor is what no walk leads to gone for before a way opens: 450 m back from the goblins' camp for a prayer sheet in the owlbear's cave, whose mouth is a step of its own, 2026-12-24.)
     if best.is_none() && !anyhow {
-        return Ok((0..free.len()).find(|&k| places[k].is_none()).map(|k| (free[k], f64::MAX)));
+        let placeless = (0..free.len()).find(|&k| places[k].is_none()).map(|k| free[k]);
+        player.story.explore.nearness.none_led = here.map(|at| (Instant::now(), at, placeless.map(|o| o.name)));
+        return Ok(placeless.map(|o| (o, f64::MAX)));
     }
     let by_the_line = || placed.iter().min_by(|a, b| off(a.1).total_cmp(&off(b.1))).map(|(o, _)| *o);
     let (o, walk) = best.unwrap_or_else(|| (by_the_line().or(free.first().copied()).unwrap_or(candidates[0].1), f64::MAX));
@@ -438,9 +478,20 @@ pub(in crate::play::story::walkthrough) fn nearest(
     Ok(Some((o, walk)))
 }
 
+/// How long the finding that no walk leads to any step holds, and how long in the camp, from where none ever does; and how far the host goes for it to be made again, in metres.
+const NONE_LED: (Duration, Duration, f64) = (Duration::from_secs(2), HOLDS, 15.0);
+
+/// That finding, while it holds for the host at `here`. (Made anew at every step, four and five times a second, it took most of the time of a night in the camp, 2026-12-27.)
+fn none_led(player: &Player, host: &str, here: Option<Pos>) -> Option<(Instant, Pos, Option<&'static str>)> {
+    let holds = if player.state.in_camp(host) { NONE_LED.1 } else { NONE_LED.0 };
+    player.story.explore.nearness.none_led.filter(|(at, spot, _)| at.elapsed() < holds && here.is_some_and(|here| flat_distance(here, *spot) <= NONE_LED.2))
+}
+
 /// The fights worth more experience than whatever lies nearer, the best paid first, each with the level of the party it is asked of: Grym alone is worth the seven hundred and fifty points the
 /// party lacked for the sixth level while it went the round of the Underdark's errands. ("so close to level 6 fast earn exp", the user, 2026-12-25.)
-const WELL_PAID: [(&str, i64); 1] = [(side::forge::CASTS, 5)];
+/// (And the gnolls at the Risen Road's edge: a level 3 party 87 points short of the fourth was sent after a dead man's pockets with those four 130 m off, "so close to level 4 faster level up",
+/// the user, 2026-12-26.)
+const WELL_PAID: [(&str, i64); 2] = [(side::forge::CASTS, 5), (after::GNOLLS, 3)];
 
 /// The best paid fight that can be had now among the steps `free` to be taken up; it has leave for its journey by the map.
 fn well_paid(player: &mut Player, free: &[&'static Objective]) -> Option<&'static Objective> {
@@ -570,7 +621,7 @@ pub(in crate::play::story::walkthrough) fn before(
     let from_camp = std::mem::replace(&mut player.story.explore.nearness.in_camp, in_camp) && !in_camp;
     player.story.explore.nearness.afresh |= from_camp;
     // (Nor is what the party grows by gone to after everything else: the hunt is on till the level is had, and what lies by its way is done as it comes by.)
-    let under_way = !from_camp && player.story.current().is_some_and(|current| current.name == o.name) || super::super::questing::grows_by(player.story.lead, o);
+    let under_way = !player.story.explore.nearness.afresh && player.story.current().is_some_and(|current| current.name == o.name) || super::super::questing::grows_by(player.story.lead, o);
     if !under_way {
         // (Past the first act's land what no walk leads to is tried all the same before the story goes on, as the line has it: a way by the map leads to most of it.)
         // (And before that land is left for good. From the first room of the hag's lair, shut in there, no walk and no waypoint led to any of thirty quests, and the party would have
@@ -723,7 +774,7 @@ mod tests {
         assert!(LOOSE.iter().all(|name| line.iter().any(|(_, o)| o.name == *name && !o.optional)) && RIPE.iter().all(|(name, _)| line.iter().any(|(_, o)| o.name == *name)));
         assert!(!ripe(2, moved[at(after::BLIGHTED_HUNT)].1), "sought by a party of the first level off the beach, 2026-12-24");
         assert!(has_a_place(moved[at(after::BLIGHTED_HUNT)].1) && !has_a_place(moved[at(WIDE_HUNT)].1));
-        assert!(!ripe(3, moved[at("enter the owlbear's cave")].1) && ripe(4, moved[at("enter the owlbear's cave")].1));
+        assert!(!ripe(2, moved[at("enter the owlbear's cave")].1) && ripe(3, moved[at("enter the owlbear's cave")].1));
     }
 
     #[test]
@@ -745,6 +796,16 @@ mod tests {
         let step = |name: &str| MAIN_LINE.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("{name}: no step of the line"));
         assert!(goes_on(step("tell the healer Nettie of the parasite"), step("follow the healer Nettie into her library")));
         assert!(!goes_on(step("tell the healer Nettie of the parasite"), step("ask Doni for the Dragon's Lair")));
+        let (hatch, wardrobe) = (step("go down the hatch in the barn at Waukeen's Rest"), step("slide the Zhentarim's wardrobe aside"));
+        assert!(leads_to(hatch, wardrobe) && !leads_to(wardrobe, hatch) && !leads_to(hatch, step("strike down the false paladins at the tollhouse")));
+    }
+
+    #[test]
+    fn what_is_at_hand_goes_before_what_is_far_off() {
+        assert!(at_hand(120.0, Some(548.0)), "the goblins' temple before the Zhentarim's hatch");
+        assert!(!at_hand(120.0, Some(90.0)), "the owlbear's cub is in the camp itself");
+        assert!(!at_hand(405.0, Some(548.0)), "both of them a journey");
+        assert!(at_hand(120.0, None));
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! The fields read are those the game itself goes by (`SpellRoll`, `SpellSuccess`, `SpellProperties`, `TargetConditions` and the like in `Spell_*.txt`), so a skill
 //! of any class, race, feat, weapon or worn thing is known without being named here. One the bot can do nothing with says why ([`read`]'s error).
 
+use super::super::odds::sums::{Roll, ABILITIES};
 use super::worth::{self, Worth};
 use crate::map::stats::Stats;
 
@@ -67,8 +68,14 @@ pub(super) struct Move {
     pub(super) own: f64,
     /// the first status it lays, for not laying it twice
     pub(super) status: Option<String>,
-    /// how often it lands
-    pub(super) chance: f64,
+    /// what tells whether it lands
+    pub(super) roll: Roll,
+    /// the kind of its hurt (`Fire`)
+    pub(super) sort: String,
+    /// the share of its hurt it does where it does not land
+    pub(super) spared: f64,
+    /// whether its dice are more with its caster's level, as a cantrip's are
+    pub(super) grows: bool,
     /// what it asks of the one it is aimed at
     pub(super) asks: Vec<Ask>,
     /// what it asks of the one who uses it
@@ -176,8 +183,8 @@ pub(super) fn average(sum: &str) -> f64 {
         }
         let digits = |text: &str| text.chars().take_while(char::is_ascii_digit).collect::<String>().parse::<f64>().ok();
         let value = if let Some(map) = part.strip_prefix("LevelMapValue(") {
-            // (A cantrip's dice: one more at the fifth level, another at the tenth. Any other map is a die that grows with the level.)
-            map.find('D').and_then(|at| digits(&map[at + 1..])).map_or(5.0, |die| (die + 1.0) / 2.0 * 1.5)
+            // (A cantrip's dice: one more at the fifth level, another at the tenth, told by `grows`. Any other map is a die that grows with the level.)
+            map.find('D').and_then(|at| digits(&map[at + 1..])).map_or(5.0, |die| (die + 1.0) / 2.0 * if map.contains("Cantrip") { 1.0 } else { 1.5 })
         } else if let Some((many, die)) = part.split_once('d').and_then(|(many, die)| Some((many.trim().parse::<f64>().ok()?, digits(die)?))) {
             many * (die + 1.0) / 2.0
         } else if part.ends_with("Modifier") {
@@ -230,6 +237,18 @@ fn asked(conditions: &str) -> Vec<Ask> {
         }
     }
     out
+}
+
+/// What tells whether a skill lands, by its `SpellRoll`.
+fn rolled(roll: &str) -> Roll {
+    if roll.trim().is_empty() {
+        return Roll::Sure;
+    }
+    if let Some(ability) = roll.split("SavingThrow(Ability.").nth(1) {
+        return ABILITIES.iter().position(|a| ability.starts_with(a)).map_or(Roll::Unread, Roll::Save);
+    }
+    let kinds = [("RangedSpellAttack", Roll::Spell), ("MeleeSpellAttack", Roll::Touch), ("RangedWeaponAttack", Roll::Shot), ("MeleeWeaponAttack", Roll::Hand), ("MeleeUnarmedAttack", Roll::Hand)];
+    kinds.into_iter().find(|(kind, _)| roll.contains(kind)).map_or(Roll::Unread, |(_, roll)| roll)
 }
 
 /// What an enemy standing in a surface loses, by the surface a skill makes: it slips, it is held, it chokes, it is cut.
@@ -331,6 +350,8 @@ pub(super) fn read(spells: &Stats, statuses: &Stats, name: &str) -> Result<Move,
     }
     let range = metres(spells, name, "TargetRadius").unwrap_or(1.5);
     let many = |field: &str| metres(spells, name, field).unwrap_or(1.0).max(1.0);
+    // (The kind of the first hurt it does, where the skill has none for itself.)
+    let sort = done.iter().filter(|c| c.what == "DealDamage").find_map(|c| c.with.get(1)).map_or(field("DamageType"), String::as_str);
     let mut found = Move {
         spell: name.to_string(),
         kind: Kind::Ready,
@@ -339,7 +360,11 @@ pub(super) fn read(spells: &Stats, statuses: &Stats, name: &str) -> Result<Move,
         laid: laid.harm,
         own: own.good - own.harm,
         status,
-        chance: if roll.is_empty() { 1.0 } else { worth::LANDS },
+        roll: rolled(roll),
+        sort: sort.to_string(),
+        // (What an evoker's cantrip alone does to one who saves is not counted.)
+        spared: if calls(field("SpellFail")).iter().any(|c| c.what == "DealDamage" && c.when.is_none()) { 0.5 } else { 0.0 },
+        grows: field("SpellSuccess").contains("Cantrip)") || field("AmountOfTargets").contains("LevelMapValue"),
         asks: asked(conditions),
         needs: asked(field("RequirementConditions")),
         apart: surface.is_some(),
@@ -351,7 +376,7 @@ pub(super) fn read(spells: &Stats, statuses: &Stats, name: &str) -> Result<Move,
     // (One that comes of a blow is the blow: "Moonlight Butterflies" strikes with the glaive and leaves its swarm beside whom it struck. Called up at an empty spot, it struck
     // nobody, and Karlach's first action was lost in every fight, 2026-12-24.)
     if let Some((_, hurts, wide)) = BEAMS.iter().find(|(beam, ..)| *beam == name) {
-        (found.kind, found.hurt, found.chance, found.apart) = (Kind::Ball(*wide), *hurts, worth::LANDS, true);
+        (found.kind, found.hurt, found.roll, found.apart) = (Kind::Ball(*wide), *hurts, Roll::Unread, true);
         return Ok(found);
     }
     if summons && hurt <= 0.0 && weapon <= 0.0 {
@@ -401,7 +426,7 @@ mod tests {
     fn a_sum_is_read_with_its_dice_its_maps_and_its_half() {
         assert_eq!(average("3d8"), 13.5);
         assert_eq!(average("(2d8)/2"), 4.5);
-        assert_eq!(average("LevelMapValue(D10Cantrip)"), 8.25);
+        assert_eq!(average("LevelMapValue(D10Cantrip)"), 5.5);
         assert_eq!(average("max(1, 1d8+StrengthModifier)"), 7.5);
         assert_eq!(average("MainMeleeWeapon + LevelMapValue(SuperiorityDie)"), 5.0);
         assert_eq!(average("4*ClassLevel(Paladin)"), 20.0);

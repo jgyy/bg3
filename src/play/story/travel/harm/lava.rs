@@ -29,6 +29,11 @@ const BERTH: (f64, f64) = (0.4, 1.0);
 /// How near a landing ground that hurts may lie, in metres, and how many other spots about it are asked for one that is clear.
 const LANDING: (f64, usize) = (1.0, 40);
 
+/// How far from the spot a jump is meant for another may lie that is landed on in its place, in metres: on the same side of the gap.
+const ABOUT: f64 = 2.5;
+/// How many hit points one is to have at the least to land in a fire.
+const BURNS: i64 = 20;
+
 /// What is known of it.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Lava {
@@ -91,16 +96,28 @@ pub(super) fn look(player: &mut Player, host: &str) -> Result<(), BridgeError> {
     Ok(())
 }
 
-/// Where `who` may land that is to jump to `spot`: there, or the nearest of `others` with no ground that hurts about it; None, the ways found
-/// anew, where all of it hurts.
+/// Whether one with `hp` hit points of `most` lands in a fire that burns out rather than stay where it is: half of them and more, and enough for a few burns.
+fn braves(hp: i64, most: i64) -> bool {
+    2 * hp >= most && hp >= BURNS
+}
+
+/// Where `who` may land that is to jump to `spot`: there, or the nearest of `others` about it with no ground that hurts; None, the ways found anew, where all of it hurts. (But for a fire that
+/// burns out, by one hale enough: Gale was let out of the room of the burning inn's beam by no jump, its far side being on fire, and hopped about in it for half a minute, offered spots on his
+/// own side of the gap, while the others waited for him in the burning hall: "character just standing there taking fire damage", the user, 2026-12-26.)
 pub(crate) fn landing(player: &mut Player, who: &str, spot: Pos, others: Vec<Pos>) -> Result<Option<Pos>, BridgeError> {
-    let places: Vec<(String, Pos)> = std::iter::once(spot).chain(others).take(LANDING.1).map(|at| (who.to_string(), at)).collect();
+    let about = others.into_iter().filter(|at| flat_distance(*at, spot) <= ABOUT);
+    let places: Vec<(String, Pos)> = std::iter::once(spot).chain(about).take(LANDING.1).map(|at| (who.to_string(), at)).collect();
     let hurts = super::dangerous_within(player, &places, LANDING.0)?;
     let clear = places.iter().zip(&hurts).find(|(_, hurts)| !**hurts).map(|((_, at), _)| *at);
     match clear {
         Some(at) if flat_distance(at, spot) > 0.1 => log_info!(LOG, "{who} does not jump to {spot:.1?}, where the ground hurts: to {at:.1?} instead"),
         Some(_) => {}
         None => {
+            let lava = player.state.level.as_deref().is_some_and(|level| molten(level, spot));
+            if !lava && player.bridge.hitpoints(who)?.zip(player.bridge.max_hitpoints(who)?).is_some_and(|(hp, most)| braves(hp, most)) {
+                log_info!(LOG, "{who} jumps to {spot:.1?} through what burns there, and on");
+                return Ok(Some(spot));
+            }
             log_info!(LOG, "no jump for {who} to {spot:.1?}: the ground there hurts, and all about it");
             player.travel.chart.missed_jump(&[spot], false);
             player.travel.chart.forget_way();
@@ -123,6 +140,12 @@ mod tests {
         assert_eq!(lava.kept().count(), 2, "what was not asked about again stays");
         assert!(!lava.learn(&[hall, by_it], Vec::new()));
         assert_eq!(lava.kept().map(|(at, _)| at).collect::<Vec<_>>(), [far]);
+    }
+
+    #[test]
+    fn one_hale_enough_lands_in_a_fire() {
+        assert!(braves(40, 57), "Gale in the burning inn");
+        assert!(!braves(20, 57) && !braves(12, 18), "no more than half, or too little for a few burns");
     }
 
     #[test]

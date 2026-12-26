@@ -641,7 +641,7 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
     if let Some(step) = super::urge::pressing(player, &host, &level)? {
         return Ok(Some((step, host)));
     }
-    super::questing::hunts_again(player, &level);
+    super::questing::hunts_again(player, &host, &level)?;
     let mut held_at: Option<&'static str> = None;
     let enough = super::urge::enough(player, &level)?;
     // (The first side matter of the line owed a journey by the map: `waypoint::owed`.)
@@ -690,6 +690,7 @@ fn line_now(player: &mut Player) -> Result<Option<(&'static Objective, String)>,
             let past = o.passage
                 && !o.hurried
                 && rounds::over(player.story.lead, &level).is_none()
+                && !(super::act1::nearest::gathers(player, o) && super::gone::leads_in(&o.done))
                 && o.name != act2::OUT_OF_THE_COLONY
                 && (player.story.furthest.get(o.level).is_some_and(|&reached| reached > i) || given_up_beyond(player, o.level, i));
             if !past && !player.story.given_up.contains_key(o.name) && !done(player, &host, &level, o)? {

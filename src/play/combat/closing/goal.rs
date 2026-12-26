@@ -241,7 +241,7 @@ pub(in crate::play::combat) fn stays_out(player: &Player, who: &str, o: &Objecti
 pub(in crate::play::combat) fn go_through(player: &mut Player, who: &str, t: &mut Turn, o: &Objective, movement: f64) -> Result<Option<Step>, BridgeError> {
     let Goal::Use(item) = o.goal else { return Ok(None) };
     let tried = t.used.iter().filter(|used| *used == item).count();
-    if !each_there(&o.done) || tried >= TRIES || player.bridge.distance(who, item)?.is_none_or(|d| d > movement + USE_FROM) {
+    if !each_there(&o.done) && !super::helm::at_the_transponder(o) || tried >= TRIES || player.bridge.distance(who, item)?.is_none_or(|d| d > movement + USE_FROM) {
         return Ok(None);
     }
     // (Hurt, it drinks first: Karlach went in with seven hundredths of her life, 2026-12-26.)

@@ -55,9 +55,7 @@ pub(super) struct Blast {
     more: f64,
     /// whether an evoker's friends are left whole by it
     sculpted: bool,
-    /// whether its hurt is lightning (it does twice as much to what is made of steel)
-    lightning: bool,
-    /// what else it does to each it catches, in hit points' worth: a turn lost, a step not taken
+    /// what else it does to each it lands on, in hit points' worth: a turn lost, a step not taken
     daze: f64,
     /// whether it harms enemies alone, whoever throws it (a power of the tadpole's, no spell)
     choosy: bool,
@@ -66,24 +64,24 @@ pub(super) struct Blast {
 }
 
 /// A spell of a wizard's or a cleric's: the usual one, which hurts whoever stands in it.
-const SPELL: Blast = Blast { spell: "", shape: Shape::Ball(0.0), level: 0, hurt: 0.0, more: 0.0, sculpted: true, lightning: false, daze: 0.0, choosy: false, apart: false };
+const SPELL: Blast = Blast { spell: "", shape: Shape::Ball(0.0), level: 0, hurt: 0.0, more: 0.0, sculpted: true, daze: 0.0, choosy: false, apart: false };
 
 /// The spells, with the game's data for each (`Spell_Projectile.txt`, `Spell_Target.txt`, `Spell_Zone.txt`).
 const BLASTS: [Blast; 12] = [
     // (The Emperor's own, once a short rest and at no slot.)
-    Blast { spell: "Projectile_END_Emperor_ChainLightning", shape: Shape::Chain(3, 18.0), hurt: 45.0, lightning: true, ..SPELL },
-    Blast { spell: "Projectile_ChainLightning", shape: Shape::Chain(3, 18.0), level: 6, hurt: 45.0, lightning: true, ..SPELL },
+    Blast { spell: "Projectile_END_Emperor_ChainLightning", shape: Shape::Chain(3, 18.0), hurt: 45.0, ..SPELL },
+    Blast { spell: "Projectile_ChainLightning", shape: Shape::Chain(3, 18.0), level: 6, hurt: 45.0, ..SPELL },
     Blast { spell: "Zone_ConeOfCold", shape: Shape::Cone(9.0, 60.0), level: 5, hurt: 36.0, more: 4.5, ..SPELL },
     Blast { spell: "Target_FlameStrike", shape: Shape::Ball(3.0), level: 5, hurt: 35.0, more: 3.5, ..SPELL },
     Blast { spell: "Target_IceStorm", shape: Shape::Ball(6.0), level: 4, hurt: 23.0, more: 4.5, sculpted: false, ..SPELL },
     Blast { spell: "Projectile_Fireball", shape: Shape::Ball(4.0), level: 3, hurt: 28.0, more: 3.5, ..SPELL },
-    Blast { spell: "Zone_LightningBolt", shape: Shape::Line(30.0, 2.0), level: 3, hurt: 28.0, more: 3.5, lightning: true, ..SPELL },
+    Blast { spell: "Zone_LightningBolt", shape: Shape::Line(30.0, 2.0), level: 3, hurt: 28.0, more: 3.5, ..SPELL },
     Blast { spell: "Target_Shatter", shape: Shape::Ball(3.0), level: 2, hurt: 13.5, more: 4.5, ..SPELL },
     // (The tadpole's: the mind blast stuns for a turn, the black hole draws them together and slows them, for the next blast.)
-    Blast { spell: "Zone_TAD_MindBlast", shape: Shape::Cone(14.0, 60.0), hurt: 20.0, daze: 12.0, choosy: true, ..SPELL },
+    Blast { spell: "Zone_TAD_MindBlast", shape: Shape::Cone(14.0, 60.0), hurt: 20.0, daze: 20.0, choosy: true, ..SPELL },
     // (The Emperor's own, once a short rest: he never threw it, 2026-12-22. Those it stuns are a mind flayer's to feed on: `arts::feast`.)
-    Blast { spell: "Zone_END_Emperor_MindBlast", shape: Shape::Cone(12.0, 60.0), hurt: 23.0, daze: 12.0, choosy: true, ..SPELL },
-    Blast { spell: "Target_TAD_BlackHole", shape: Shape::Ball(9.0), daze: 9.0, choosy: true, ..SPELL },
+    Blast { spell: "Zone_END_Emperor_MindBlast", shape: Shape::Cone(12.0, 60.0), hurt: 23.0, daze: 20.0, choosy: true, ..SPELL },
+    Blast { spell: "Target_TAD_BlackHole", shape: Shape::Ball(9.0), daze: 15.0, choosy: true, ..SPELL },
     // (The white dragonborn's breath, the Dark Urge's own, once a short rest and at no slot: 2d6, a die more from the sixth level and another from the eleventh.)
     Blast { spell: "Zone_BreathWeapon_Cold", shape: Shape::Cone(5.0, 60.0), hurt: 7.0, sculpted: false, ..SPELL },
 ];
@@ -104,8 +102,8 @@ pub(super) const NAMES: [&str; 12] = [
 ];
 /// The passive of a wizard whose blasts leave his friends whole.
 const SCULPTED: &str = "SculptSpells";
-/// What share of a blast's hurt is done on the whole: half of those it catches save, for half.
-const DONE: f64 = 0.75;
+/// What share of a blast's hurt is done on the whole, and how often what else it does stays on, where the data tell nothing of it: half of those it catches save, for half.
+const DONE: (f64, f64) = (0.75, 0.6);
 /// How far from what stays on the ground (a web, a cloud) the party's own stand, in metres: the next steps are not to lead into it.
 const APART: f64 = 5.0;
 /// The level at which blows are worth so much (see [`BLOWS`]).
@@ -118,14 +116,12 @@ const PRICE: f64 = 0.5;
 const WALK: f64 = 9.0;
 /// What the blows of one who fights with a weapon are worth a turn, in hit points: a blast it throws in their place does more.
 const BLOWS: f64 = 45.0;
-/// What a plain blow is worth beside the level of who strikes it.
+/// How much more than the plain blow one of the weapon's own that strikes several does at least.
 const BLOW: f64 = 1.0;
 /// How many hit points one enemy alone has at least to be worth a blast.
 const ALONE: i64 = 15;
 /// How wide of a line's or a cone's edge one counts as caught still, in metres (a body is no point).
 const BODY: f64 = 0.3;
-/// Names of those made of steel: lightning does them twice the harm (the Steel Watch: bg3.wiki/wiki/Steel_Watcher_(creature)).
-const STEEL: [&str; 3] = ["SteelWatch", "DockWatchers", "SteelDefender"];
 
 impl Shape {
     /// Whether `at` lies in what is covered when somebody at `from` aims at `aim` (a chain covers nobody but those it leaps to).
@@ -161,6 +157,9 @@ fn ahead(from: Pos, aim: Pos, at: Pos) -> Option<(f64, f64)> {
     (on > 0.0).then(|| (on, (e * north - n * east).abs() / long))
 }
 
+/// What an enemy caught takes of a blast's hurt on the whole, and how often what else it does stays on it (see [`super::moves::share`]).
+type Share<'a> = dyn Fn(&Foe) -> (f64, f64) + 'a;
+
 impl Blast {
     /// One read from the game's data (see `super::moves`): its shape, what it does to each, what it lays on each, whether it spares the party's own and an evoker's friends, and whether it stays on the ground.
     pub(super) fn of(spell: &'static str, shape: Shape, hurt: f64, daze: f64, (choosy, sculpted): (bool, bool), apart: bool) -> Blast {
@@ -180,10 +179,10 @@ impl Blast {
         foes.iter().filter(|f| self.shape.covers(from, aim.at, f.at, 0.0)).filter(harmed).collect()
     }
 
-    /// What it takes off `caught` cast from a slot of level `slot`.
-    fn takes(&self, caught: &[&Foe], slot: i64) -> f64 {
-        let each = DONE * (self.hurt + self.more * (slot - self.level).max(0) as f64);
-        caught.iter().map(|f| (each * if self.lightning && STEEL.iter().any(|s| f.name.contains(s)) { 2.0 } else { 1.0 }).min(f.hp as f64) + self.daze).sum()
+    /// What it takes off `caught` cast from a slot of level `slot`, each taking its `share` of the hurt and of what else is done.
+    fn takes(&self, caught: &[&Foe], slot: i64, share: &Share) -> f64 {
+        let each = self.hurt + self.more * (slot - self.level).max(0) as f64;
+        caught.iter().map(|f| (share(f), f)).map(|((hurt, lands), f)| (each * hurt).min(f.hp as f64) + self.daze * lands).sum()
     }
 
     /// How far off it is aimed from at most.
@@ -197,13 +196,13 @@ impl Blast {
 
 /// Whom `blast` is worth throwing at from `from`, out of a slot of level `slot`, with what that comes to: each enemy in sight and in
 /// range where it catches two or more, or one with life enough.
-fn aims<'a>(blast: &Blast, from: Pos, foes: &'a [Foe], slot: i64) -> Vec<(f64, &'a Foe)> {
+fn aims<'a>(blast: &Blast, from: Pos, foes: &'a [Foe], slot: i64, share: &Share) -> Vec<(f64, &'a Foe)> {
     foes.iter()
         .filter(|f| f.seen && !f.asleep && f.distance <= blast.range())
         .filter_map(|aim| {
             let caught = blast.catches(from, aim, foes);
             let enough = caught.len() >= 2 || caught.iter().any(|f| f.hp >= ALONE);
-            enough.then(|| (blast.takes(&caught, slot) - PRICE * slot as f64, aim))
+            enough.then(|| (blast.takes(&caught, slot, share) - PRICE * slot as f64, aim))
         })
         .collect()
 }
@@ -220,18 +219,23 @@ pub(super) fn best(player: &Player, who: &str, t: &Turn, foes: &[Foe]) -> Result
     for blast in &BLASTS {
         let Some(cost) = can_cast(player, who, t, blast.spell, 0.0)? else { continue };
         let slot = cost.slot.unwrap_or(blast.level);
-        found.extend(aims(blast, from, foes, slot).into_iter().map(|(worth, aim)| (worth, aim, *blast, cost.clone())));
+        found.extend(aims(blast, from, foes, slot, &|f| super::moves::share(player, who, blast.spell, f).unwrap_or(DONE)).into_iter().map(|(worth, aim)| (worth, aim, *blast, cost.clone())));
     }
     // (And whatever else the caster knows that falls on more than one.)
     for (blast, cost) in super::moves::areas(player, who, t)? {
-        found.extend(aims(&blast, from, foes, cost.slot.unwrap_or(0)).into_iter().map(|(worth, aim)| (worth, aim, blast, cost.clone())));
+        found.extend(
+            aims(&blast, from, foes, cost.slot.unwrap_or(0), &|f| super::moves::share(player, who, blast.spell, f).unwrap_or(DONE)).into_iter().map(|(worth, aim)| (worth, aim, blast, cost.clone())),
+        );
     }
+    // (One that all it catches are proof against is thrown at nobody.)
+    found.retain(|(worth, ..)| *worth > 0.0);
     // (One with an enemy within its weapon's reach this turn strikes it, unless the blast does more than its blows.)
     if !tactics::caster(who) && foes.iter().any(|e| e.seen && !e.asleep && e.distance <= WALK + tactics::MELEE_REACH) {
         // (One of the weapon's own, a cleave, is a blow itself: it has only to do more than the plain one.)
         let level = player.bridge.level(who)?.unwrap_or(1) as f64;
+        let plain = foes.iter().filter(|e| e.seen && !e.asleep && e.distance <= WALK).map(|e| super::moves::plainly(player, who, e, false)).fold(0.0, f64::max);
         found.retain(|(worth, _, blast, cost)| {
-            *worth > if cost.slot.is_none() && blast.level == 0 && cost.cooldown == Cooldown::ShortRest { level + BLOW } else { BLOWS * (level / BLOWS_AT).min(1.0) }
+            *worth > if cost.slot.is_none() && blast.level == 0 && cost.cooldown == Cooldown::ShortRest { plain + BLOW } else { BLOWS * (level / BLOWS_AT).min(1.0) }
         });
     }
     if found.is_empty() {
@@ -333,7 +337,7 @@ mod tests {
 
     /// An enemy with these hit points standing at `at`, seen from the origin.
     fn foe(name: &str, hp: i64, at: Pos) -> Foe {
-        Foe { name: name.into(), distance: flat_distance([0.0; 3], at), hp, seen: true, at, asleep: false, controller: false, level: 1, whole: 1 }
+        Foe { name: name.into(), distance: flat_distance([0.0; 3], at), hp, seen: true, at, asleep: false, controller: false, level: 1, whole: 1, guard: 0 }
     }
 
     /// The blast of this name.
@@ -357,6 +361,7 @@ mod tests {
 
     #[test]
     fn lightning_leaps_to_three_more_and_hurts_steel_twice() {
+        let steel = |f: &Foe| if f.name.contains("DockWatchers") { (1.5, 0.6) } else { DONE };
         let foes = vec![
             foe("S_LOW_CountingHouse_DockWatchers_000", 206, [8.0, 0.0, 0.0]),
             foe("S_LOW_CountingHouse_Guard_04", 85, [10.0, 0.0, 0.0]),
@@ -367,21 +372,21 @@ mod tests {
         let chain = blast("Projectile_ChainLightning");
         let caught = chain.catches([0.0; 3], &foes[0], &foes);
         assert_eq!(caught.len(), 4, "it and the three nearest to it");
-        assert_eq!(chain.takes(&caught, 6), 67.5 + 33.75 + 33.75 + 10.0, "no more than is left of one");
+        assert_eq!(chain.takes(&caught, 6, &steel), 67.5 + 33.75 + 33.75 + 10.0, "no more than is left of one");
     }
 
     #[test]
     fn no_slot_is_kept_back_but_for_the_all_but_dead() {
         let two = vec![foe("S_Guard_1", 60, [5.0, 0.0, 0.0]), foe("S_Guard_2", 60, [6.0, 0.0, 0.0])];
-        assert_eq!(aims(&blast("Zone_ConeOfCold"), [0.0; 3], &two, 5).len(), 2, "two in a small fight");
-        assert_eq!(aims(&blast("Projectile_Fireball"), [0.0; 3], &two, 3).len(), 2);
+        assert_eq!(aims(&blast("Zone_ConeOfCold"), [0.0; 3], &two, 5, &|_| DONE).len(), 2, "two in a small fight");
+        assert_eq!(aims(&blast("Projectile_Fireball"), [0.0; 3], &two, 3, &|_| DONE).len(), 2);
         let five: Vec<Foe> = (0..5).map(|k| foe(&format!("S_Guard_{k}"), 60, [5.0 + f64::from(k) / 2.0, 0.0, 0.0])).collect();
-        let cone = aims(&blast("Zone_ConeOfCold"), [0.0; 3], &five, 5);
-        assert!(cone.iter().any(|(worth, _)| *worth > aims(&blast("Projectile_Fireball"), [0.0; 3], &five, 3)[0].0), "five in the cone: the dearer does more");
+        let cone = aims(&blast("Zone_ConeOfCold"), [0.0; 3], &five, 5, &|_| DONE);
+        assert!(cone.iter().any(|(worth, _)| *worth > aims(&blast("Projectile_Fireball"), [0.0; 3], &five, 3, &|_| DONE)[0].0), "five in the cone: the dearer does more");
         let lone = vec![foe("S_Rat", 12, [5.0, 0.0, 0.0])];
-        assert!(aims(&blast("Projectile_Fireball"), [0.0; 3], &lone, 3).is_empty(), "a rat is worth none");
+        assert!(aims(&blast("Projectile_Fireball"), [0.0; 3], &lone, 3, &|_| DONE).is_empty(), "a rat is worth none");
         let weak = vec![foe("S_Guard_1", 8, [5.0, 0.0, 0.0]), foe("S_Guard_2", 8, [6.0, 0.0, 0.0])];
-        assert!(aims(&blast("Target_Shatter"), [0.0; 3], &weak, 2)[0].0 > aims(&blast("Projectile_Fireball"), [0.0; 3], &weak, 3)[0].0, "of two that do the same the cheaper");
+        assert!(aims(&blast("Target_Shatter"), [0.0; 3], &weak, 2, &|_| DONE)[0].0 > aims(&blast("Projectile_Fireball"), [0.0; 3], &weak, 3, &|_| DONE)[0].0, "of two that do the same the cheaper");
     }
 
     #[test]

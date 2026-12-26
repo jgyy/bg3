@@ -83,6 +83,9 @@ const HIDEOUT_FALLEN: &str = "PLA_ZhentDungeon_State_FallBack_7a94f079-2bc8-495e
 /// The way down is worth taking: the pass-phrase is known and the hideout stands. (Else the party went to the barn and down the hatch and up again, each
 /// of the objectives behind it needing the trust only the hideout's own welcome gives, 2026-12-19: "characters still going back and forth the door".)
 const HATCH_WORTH: Done = Done::Both(&PASSWORD_KNOWN, &Done::Unset(HIDEOUT_FALLEN));
+/// The hideout has been come to and its captain heard: the map brings the party back to what is left there. (By the map to the teahouse with Zarys and the artist
+/// seen to, the party walked 578 metres to the barn, down its hatch and off again by the map, 2026-12-27.)
+const HIDEOUT_DONE_WITH: Done = Done::Both(&Done::Waypoint("Zhentarim Hideout"), &SHIPMENT_REWARDED);
 /// The way on past the cellar's wardrobe is worth taking: the guard let the party by and the hideout stands.
 const CELLAR_WORTH: Done = Done::Both(&Done::Flag(PERMITTED), &Done::Unset(HIDEOUT_FALLEN));
 /// What Zarys is told when the party comes in (dialog `PLA_ZhentDungeon_Zhent02_Stage1`; `SaidPassword` is set by "Come down, then", "Any friend of Rugan's", the
@@ -250,7 +253,7 @@ pub(crate) const LINE: &[Objective] = &[
         prefer: PASSWORD_ANSWERS,
         avoid: ZHENT_NEVER,
         needs: Some(&HATCH_WORTH),
-        ..plain("go down the hatch in the barn at Waukeen's Rest", "WLD_Main_A", Goal::Use(BARN_HATCH), Done::Near(HIDEOUT_WAYPOINT, HIDEOUT_AREA))
+        ..plain("go down the hatch in the barn at Waukeen's Rest", "WLD_Main_A", Goal::Use(BARN_HATCH), Done::Either(&Done::Near(HIDEOUT_WAYPOINT, HIDEOUT_AREA), &HIDEOUT_DONE_WITH))
     },
     // (A key of the wardrobe in the pack, or a picked lock; the party's own at the cellar, none of the hideout's keys is taken.)
     Objective {
